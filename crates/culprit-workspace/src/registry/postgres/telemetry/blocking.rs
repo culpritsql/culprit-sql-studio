@@ -44,7 +44,7 @@ fn open(
     Ok(Box::new(FrozenSource::bind(Box::new(reader), bind_postgres_blocking, &request)?))
 }
 fn selected(request: &CollectionRequest) -> Result<BlockingRequest> {
-    let CollectionSelection::Activity { focus: Some(focus) } = &request.selection else {
+    let CollectionSelection::Activity { focus: Some(focus), .. } = &request.selection else {
         return Err(invalid());
     };
     if focus.target.engine() != culprit_portable_roster::engine_ids::POSTGRES {
@@ -86,7 +86,7 @@ async fn capture_with_profile<R: NativeRead>(
         profile.guard.ensure_active()?;
     }
     request.validate()?;
-    let CollectionSelection::Activity { focus: Some(focus) } = &request.selection else {
+    let CollectionSelection::Activity { focus: Some(focus), .. } = &request.selection else {
         return Err(invalid());
     };
     let selection = native_capture::BlockingSelection {

@@ -70,6 +70,8 @@ impl Look {
         let frame = frame(&source, seen, self.complete);
         let original = rows[0].clone();
         let result = ActivityBlockingFocusResult {
+            chain: Vec::new(),
+            answers: Vec::new(),
             focus: ActivityRequestFocus {
                 parent: receipts(&source, rows).remove(0),
                 target: source.target.clone(),

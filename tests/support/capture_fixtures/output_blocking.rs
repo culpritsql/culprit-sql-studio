@@ -161,7 +161,7 @@ pub fn output_blocking_fixture(case: OutputBlockingCaseFixture) -> OutputBlockin
     let DiagnosticFocusPlan::Ready(focus) = episode.plan_focus(&original_source, &victim, &reference).unwrap() else {
         unreachable!()
     };
-    let DiagnosticFocus::Blocking { focus } = *focus else { unreachable!() };
+    let DiagnosticFocus::Blocking { focus, .. } = *focus else { unreachable!() };
     let mut context = NativeBlockingOwnerContext {
         owner: identity.clone(),
         actor: Some(owner.key.clone()),
@@ -286,6 +286,8 @@ pub fn output_blocking_fixture(case: OutputBlockingCaseFixture) -> OutputBlockin
                 ),
             },
             Box::new(ActivityBlockingFocusResult {
+                chain: Vec::new(),
+                answers: Vec::new(),
                 focus: *focus,
                 binding: FocusedRequestBinding::Matched,
                 membership: FocusedRequestMembership::Observed,

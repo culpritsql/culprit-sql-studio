@@ -84,7 +84,7 @@ impl RecipeSelector {
 
     fn for_selection(selection: &CollectionSelection) -> Option<Self> {
         match selection {
-            CollectionSelection::Activity { focus: Some(_) } => Some(Self::Focused(FocusedRecipeKind::Blocking)),
+            CollectionSelection::Activity { focus: Some(_), .. } => Some(Self::Focused(FocusedRecipeKind::Blocking)),
             CollectionSelection::SourceRead { focus, .. } => Some(focus.question.selector()),
             CollectionSelection::Snapshot { dataset, input: Some(input) } => match input {
                 SnapshotInput::Source(source) => {

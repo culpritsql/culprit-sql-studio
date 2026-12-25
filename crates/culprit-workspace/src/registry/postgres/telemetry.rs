@@ -58,7 +58,7 @@ pub(crate) fn safety_source(
         return recipes::profile_source(driver, request, profile);
     }
     match &request.selection {
-        CollectionSelection::Activity { focus: Some(_) } => blocking::profile_source(driver, request, profile),
+        CollectionSelection::Activity { focus: Some(_), .. } => blocking::profile_source(driver, request, profile),
         CollectionSelection::SourceRead { focus, .. }
             if focus.question == SourceReadQuestion::ReadableSecondaryRecovery =>
         {

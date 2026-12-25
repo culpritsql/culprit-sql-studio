@@ -54,7 +54,7 @@ fn must_not_confirm_without_the_list(case: &str) -> Option<UnknownTaker> {
     })
 }
 
-fn recorded(case: &str) -> Value {
+pub(crate) fn recorded(case: &str) -> Value {
     let mut lines = RECORDED.lines().map(|line| serde_json::from_str::<Value>(line).unwrap());
     lines.find(|line| line["case"] == case).unwrap_or_else(|| panic!("{case} is recorded"))
 }
@@ -81,7 +81,7 @@ fn key(session: i16, request: bool) -> ActivityKey {
         transaction: None,
     }
 }
-fn row(ordinal: i64, line: &Value) -> NativeRow {
+pub(crate) fn row(ordinal: i64, line: &Value) -> NativeRow {
     let mut columns = vec![("ordinal", Val::Int(ordinal)), ("locks", Val::Text(line["locks"].to_string()))];
     for column in [
         "list",

@@ -14,10 +14,18 @@ pub trait NativeRequests: Send + Sync {
         false
     }
 
+    /// Whether the server still knows a statement by its name after the request that ran it is over. Every engine says
+    /// so itself, because a question about an ended wait is only worth its load if the answer can be yes.
+    fn knows_statements_by_name(&self) -> bool;
+
     /// Whether a request can still wait after its last statement has ended.
     fn waits_between_statements(&self) -> bool {
         false
     }
 }
 
-impl NativeRequests for super::Portable {}
+impl NativeRequests for super::Portable {
+    fn knows_statements_by_name(&self) -> bool {
+        false
+    }
+}

@@ -317,8 +317,15 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
                 return Err(error.clone());
             }
             let frame = match &request.selection {
-                CollectionSelection::Activity { focus: None } => {
+                CollectionSelection::Activity { focus: None, .. } => {
                     assert!(admission.investigation.is_none());
+                    self.activity.clone()
+                }
+                CollectionSelection::Activity { focus: Some(_), .. } => {
+                    let intent = admission.investigation.as_ref().expect("only an incident asks about a chain");
+                    assert_eq!(intent.selection().unwrap(), request.selection);
+                    assert_eq!(intent.qualification.budget(), &request.budget);
+                    assert!(self.focus_failure.is_some(), "this server only plays a read that fails");
                     self.activity.clone()
                 }
                 CollectionSelection::DeadlockHistory { from, until } => {

@@ -109,7 +109,7 @@ impl CollectionDescription {
     pub fn diagnostic_focus(&self) -> Option<DiagnosticFocus> {
         match &self.observation {
             SourceObservation::Activity { header: Some(ActivityCaptureHeader::FocusedBlocking { result }), .. } => {
-                Some(DiagnosticFocus::Blocking { focus: Box::new(result.focus.clone()) })
+                Some(DiagnosticFocus::Blocking { focus: Box::new(result.focus.clone()), chain: result.chain.clone() })
             }
             SourceObservation::Snapshot {
                 header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader { profile: Some(_), result })),

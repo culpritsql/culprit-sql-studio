@@ -168,7 +168,7 @@ pub use activity::{
     ActivityEvidence, ActivityObservation, ActivitySessionContext, ActivityWait, CapturedActivity, SessionNativeContext,
 };
 pub use activity_frame::{ActivityFrameEvidence, ActivityFrameRow};
-pub use blocking::ActivityBlockingFocusResult;
+pub use blocking::{ActivityBlockingFocusResult, ChainMember};
 pub use catalog::{ObjectDefinitionFact, ObjectDefinitionRecord};
 pub use counter_history::{
     CounterIncidentFrame, CounterIncidentInterval, PostgresErrorFrame, counter_history_barrier, counter_history_depth,

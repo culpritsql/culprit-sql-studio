@@ -202,7 +202,7 @@ impl DiagnosticEpisode {
     }
 
     /// Classify any paired-evidence requirement needed to plan `selector` for this episode (`W9`).
-    pub fn paired_focus_requirement<'a>(
+    pub fn page_focus_requirement<'a>(
         &'a self,
         selector: &crate::telemetry::RecipeSelector,
     ) -> Option<culprit_protocol::collector_diagnostics::PairedFocusRequirement<'a>> {
@@ -217,11 +217,6 @@ impl DiagnosticEpisode {
             return Some(PairedFocusRequirement::OriginalPopulation { activity_evidence: &self.first });
         }
         None
-    }
-
-    /// Plan an original-population investigation from the authenticated trigger Activity frame (`W9`).
-    pub fn plan_original_population_focus(&self, frame: &ActivityFrameEvidence<'_>) -> Result<DiagnosticFocusPlan> {
-        self.plan_page_wait_tasks_focus(frame)
     }
 
     /// Plan and verify a paired-original investigation from its primary observation and parent Activity frame (`W9`).

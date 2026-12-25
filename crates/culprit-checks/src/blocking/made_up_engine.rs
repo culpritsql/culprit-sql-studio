@@ -78,6 +78,7 @@ impl BlockingClassifier for MadeUpEngine {
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub(crate) struct Details {
     transaction: Option<String>,
+    last_request: Option<[String; 2]>,
 }
 
 impl NativeSessionDetails for Details {
@@ -89,6 +90,9 @@ impl NativeSessionDetails for Details {
     }
     fn open_transaction(&self) -> Option<&str> {
         self.transaction.as_deref()
+    }
+    fn last_request(&self) -> Option<(&str, &str)> {
+        self.last_request.as_ref().map(|[began, ended]| (began.as_str(), ended.as_str()))
     }
 }
 
@@ -141,8 +145,26 @@ pub(crate) fn idle_session<Lock>(id: &str) -> Point<Lock> {
     point
 }
 
+/// The text of a statement, if there is one.
+pub(crate) fn text_of(sql: &DefinitionPayload) -> Option<&str> {
+    match sql {
+        DefinitionPayload::Available { text, .. } => Some(text),
+        DefinitionPayload::Unavailable { .. } => None,
+    }
+}
+
 /// Says which transaction the session has open.
-pub(crate) fn in_transaction<Lock>(mut point: Point<Lock>, transaction: &str) -> Point<Lock> {
+pub(crate) fn in_transaction<Lock>(point: Point<Lock>, transaction: &str) -> Point<Lock> {
+    let details = Details { transaction: Some(transaction.into()), last_request: None };
+    Point { open_transactions: Some(1), ..with_details(point, details) }
+}
+
+/// Says when the last request of a session began and ended.
+pub(super) fn after_request<Lock>(point: Point<Lock>, began: &str, ended: &str) -> Point<Lock> {
+    with_details(point, Details { transaction: None, last_request: Some([began.into(), ended.into()]) })
+}
+
+fn with_details<Lock>(mut point: Point<Lock>, details: Details) -> Point<Lock> {
     let lifecycle = if point.idle { SessionLifecycle::Idle } else { SessionLifecycle::Running };
     point.session_context = Some(Box::new(ActivitySessionContext {
         lifecycle,
@@ -150,9 +172,8 @@ pub(crate) fn in_transaction<Lock>(mut point: Point<Lock>, transaction: &str) ->
         last_request_end_age_ms: None,
         client_library: None,
         client_process_id: None,
-        native: Some(Box::new(Details { transaction: Some(transaction.into()) })),
+        native: Some(Box::new(details)),
     }));
-    point.open_transactions = Some(1);
     point
 }
 
@@ -237,6 +258,8 @@ pub(crate) fn receipt(point: &Point) -> DiagnosticEvidenceRef {
 pub(crate) fn focus_on(waiter: &Point) -> ActivityBlockingFocusResult<Point> {
     let context = context();
     ActivityBlockingFocusResult {
+        chain: Vec::new(),
+        answers: Vec::new(),
         focus: ActivityRequestFocus {
             parent: receipt(waiter),
             target: context.target,

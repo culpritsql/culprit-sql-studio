@@ -118,6 +118,10 @@ impl NativeSessionDetails for SessionNativeContext {
     fn open_transaction(&self) -> Option<&str> {
         ask_the_engine!(self, native => native.open_transaction())
     }
+
+    fn last_request(&self) -> Option<(&str, &str)> {
+        ask_the_engine!(self, native => native.last_request())
+    }
 }
 
 #[cfg(test)]

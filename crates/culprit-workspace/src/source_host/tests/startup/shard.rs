@@ -438,7 +438,7 @@ impl Reads {
             rows.clear();
         }
         match &request.selection {
-            CollectionSelection::Activity { focus: None } => {
+            CollectionSelection::Activity { focus: None, .. } => {
                 let SourceObservation::Activity { snapshot, .. } = &mut source.observation else {
                     panic!("no activity")
                 };

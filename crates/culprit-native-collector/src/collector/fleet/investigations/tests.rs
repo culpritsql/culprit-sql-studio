@@ -1,4 +1,5 @@
 //! Runtime tests use sealed fixture evidence; no production source or native SQL is executed.
+mod chain;
 mod compiler_admission;
 mod current_request_work;
 pub(in crate::collector::fleet::investigations) mod page_tasks;

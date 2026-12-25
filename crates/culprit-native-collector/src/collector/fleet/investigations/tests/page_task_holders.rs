@@ -58,7 +58,7 @@ pub(in crate::collector::fleet::investigations) async fn paired_harness() -> Har
         .unwrap()
         .entries
         .into_iter()
-        .find(|entry| matches!(entry.request.selection, CollectionSelection::Activity { focus: None }))
+        .find(|entry| matches!(entry.request.selection, CollectionSelection::Activity { focus: None, .. }))
         .unwrap()
         .capture;
     let original =

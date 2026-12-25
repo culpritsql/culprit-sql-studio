@@ -1,18 +1,32 @@
 use super::*;
 use crate::blocking::made_up_engine::{
-    Point, idle_session, in_transaction, index, receipt, request, session_owner, waits_on,
+    Point, after_request, focus_on, idle_session, in_transaction, index, receipt, request, session_owner, text_of,
+    waits_on,
 };
-use culprit_model::{NativeIdentity, plan::DefinitionPayload, wait_resources::WaitResourceKind};
-use culprit_protocol::{UnknownWaitOwner, derived_diagnosis::participants::DerivedParticipantStatement};
+use crate::case::Case as WholeCase;
+use culprit_model::{
+    NativeIdentity,
+    derived_diagnosis::{DerivedAttributionStatus as Status, DerivedLockBasis},
+    plan::PayloadUnavailable,
+    wait_resources::WaitResourceKind,
+};
+use culprit_protocol::{
+    UnknownWaitOwner,
+    activity::{ChainAnswer, CodeContent, CodeIdentity},
+    derived_diagnosis::participants::{DerivedParticipantStatement, DerivedUnproven},
+};
 
 const AT: &str = "2026-11-13T11:00:00.1Z";
 
-fn read(rows: &[Point], complete: bool, key: &ActivityKey, page: Option<&ObservedWaitResource>) -> DerivedParticipants {
+fn seen<T>(rows: &[Point], complete: bool, look: impl FnOnce(SeenAt<'_, '_, Point>) -> T) -> T {
     let index = index(rows);
     let receipts: Vec<_> = rows.iter().map(receipt).collect();
     let receipts = rows.iter().zip(&receipts).map(|(row, receipt)| (row.key.clone(), receipt)).collect();
-    let seen = SeenAt { index: &index, receipts: &receipts, at: AT, sees_every_session: complete };
-    let taken = taking_part(&seen, key, page).unwrap();
+    look(SeenAt { index: &index, receipts: &receipts, at: AT, sees_every_session: complete, answers: None })
+}
+
+fn read(rows: &[Point], complete: bool, key: &ActivityKey, page: Option<&ObservedWaitResource>) -> DerivedParticipants {
+    let taken = seen(rows, complete, |seen| taking_part(&seen, key, page).unwrap());
     assert!(taken.is_valid());
     taken
 }
@@ -228,4 +242,159 @@ fn a_later_read_counts_only_if_the_first_one_named_no_blocker() {
     };
     assert_eq!((chosen(&nameless, &named), chosen(&named, &nameless), chosen(&nameless, &nameless)), (1, 1, 0));
     assert_eq!(first_that_names_a_blocker(DerivedParticipants::default(), nameless.clone()), nameless);
+}
+
+fn without_text(mut row: Point) -> Point {
+    row.statement = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
+    row
+}
+
+/// The first row is the one that the question is about. Every answer is a text.
+fn asked(rows: &[Point], answers: &[(&Point, &str)]) -> ActivityBlockingFocusResult<Point> {
+    let mut result = focus_on(&rows[0]);
+    let member = |row: &Point| ChainMember { parent: receipt(row), original: row.clone() };
+    result.chain = rows[1..].iter().map(member).collect();
+    let answer = |(row, text): &(&Point, &str)| {
+        let text = DefinitionPayload::from_redacted_text((*text).to_string());
+        let missing = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Missing };
+        let batch = |text| RequestCode {
+            identity: CodeIdentity::new(NativeIdentity::new("last-batch")),
+            content: CodeContent::Batch { text },
+        };
+        let (statement, code) = if row.idle { (missing, Some(batch(text))) } else { (text, None) };
+        ChainAnswer { key: row.key.clone(), statement, code, lock: None }
+    };
+    result.answers = answers.iter().map(answer).collect();
+    result
+}
+
+fn read_with(rows: &[Point], result: &ActivityBlockingFocusResult<Point>) -> DerivedParticipants {
+    seen(rows, true, |seen| taking_part(&seen.with_answers(Some(result)), &rows[0].key, None).unwrap())
+}
+
+fn shown<'t>(taken: &'t DerivedParticipants, id: &str) -> Option<&'t str> {
+    let [only] = taken.get(id).unwrap().statements.as_slice() else { return None };
+    let batch = only.statement().code.as_ref().and_then(RequestCode::batch);
+    text_of(&only.statement().sql).or(batch.and_then(text_of))
+}
+
+#[test]
+fn a_follow_up_adds_the_texts_of_what_the_poll_only_named() {
+    let blocker = after_request(idle_session("51"), "10:58", "10:59");
+    let rows = [without_text(behind("60", session("51"), 900)), blocker];
+    assert_eq!(shown(&read(&rows, true, &rows[0].key, None), "60"), None);
+    let result = asked(&rows, &[(&rows[0], "UPDATE orders"), (&rows[1], "UPDATE orders; WAIT")]);
+    let taken = read_with(&rows, &result);
+    assert_eq!(shown(&taken, "60"), Some("UPDATE orders"));
+    assert_eq!(shown(&taken, "51"), Some("UPDATE orders; WAIT"));
+    let last = &taken.get("51").unwrap().statements;
+    assert!(matches!(last.as_slice(), [DerivedParticipantStatement::Previous { .. }]), "it proves nothing");
+    assert!(!last[0].statement().sql.is_available(), "a whole batch isn't the statement");
+}
+
+/// The same session can have been asked about in a later poll, when it already did something else.
+#[test]
+fn a_text_never_belongs_to_another_statement_of_the_same_session() {
+    let opened = [
+        without_text(behind("60", session("51"), 900)),
+        without_text(behind("61", session("51"), 800)),
+        after_request(idle_session("51"), "10:58", "10:59"),
+    ];
+    let mut later = opened.clone();
+    later[1].statement_identity = Some(NativeIdentity::new("the-next-one"));
+    later[2] = after_request(idle_session("51"), "11:01", "11:02");
+    let texts = [(&later[0], "UPDATE orders"), (&later[1], "DELETE orders"), (&later[2], "INSERT orders")];
+    let taken = read_with(&opened, &asked(&later, &texts));
+    assert_eq!(shown(&taken, "60"), Some("UPDATE orders"));
+    assert_eq!((shown(&taken, "61"), shown(&taken, "51")), (None, None));
+}
+
+/// What the case amounts to once the server said who took the lock of the one at the end of the chain.
+fn judged(end: Point, lock: LockTaker) -> (DerivedParticipants, Status) {
+    let rows = [behind("60", session("51"), 900), end];
+    let mut result = asked(&rows, &[(&rows[1], "UPDATE orders")]);
+    result.answers[0].lock = Some(lock);
+    let mut case = WholeCase::default();
+    case.merge(read_with(&rows, &result)).unwrap();
+    let judged = case.judge();
+    assert!(judged.participants.is_valid());
+    (judged.participants, judged.status)
+}
+
+#[test]
+fn only_a_statement_that_took_the_lock_is_responsible() {
+    let basis = DerivedLockBasis::ServerListed;
+    let idle = || after_request(idle_session("51"), "10:58", "10:59");
+    for (end, lock, status) in [
+        (request("51"), LockTaker::Statement { basis }, Status::StatementConfirmed),
+        (request("51"), LockTaker::ProbablyStatement, Status::CandidatesOnly),
+        (idle(), LockTaker::LastRequest { basis }, Status::CandidatesOnly),
+    ] {
+        let (taken, found) = judged(end, lock.clone());
+        assert_eq!(found, status, "{lock:?}");
+        assert!(
+            taken
+                .get("60")
+                .unwrap()
+                .statements
+                .iter()
+                .all(|one| { matches!(one, DerivedParticipantStatement::Suffered { .. }) })
+        );
+    }
+}
+
+/// It is the right session, but it already ran something else when somebody asked about its lock.
+#[test]
+fn a_session_that_has_gone_on_is_named_and_its_new_statement_is_never_blamed() {
+    let reason = DerivedUnproven::StatementChanged;
+    let (taken, status) = judged(request("51"), LockTaker::Unknown { reason: reason.clone() });
+    assert_eq!(status, Status::ActorOnly);
+    let head = taken.get("51").unwrap();
+    assert!(head.is(Role::HeadBlocker));
+    assert_eq!(head.unproven, Some(reason));
+    assert!(matches!(head.statements.as_slice(), [DerivedParticipantStatement::Current { .. }]));
+}
+
+#[test]
+fn a_question_names_the_blockers_first_and_has_room_for_twelve() {
+    let mut rows = chain();
+    rows.extend((70..90).map(|id| behind(&id.to_string(), session("62"), 100)));
+    let members = seen(&rows, true, |seen| rest_of_the_chain(&seen, &rows[0].key));
+    let ids: Vec<_> = members.iter().map(|member| member.original.key.session.id.as_str()).collect();
+    assert_eq!((ids.len(), &ids[..3]), (MAX_CHAIN_MEMBERS - 1, &["51", "62", "61"][..]));
+    assert!(members.iter().all(|member| member.parent == receipt(&member.original)));
+}
+
+#[test]
+fn a_question_asks_only_once_about_waiters_that_run_the_same() {
+    let same = |id: u32| {
+        let mut row = behind(&id.to_string(), session("62"), 100);
+        row.statement_identity = Some(NativeIdentity::new("the same update"));
+        row
+    };
+    let mut rows = chain();
+    rows.extend((70..90).map(same));
+    rows.push(behind("95", session("62"), 1));
+    let ids = |rows: &[Point]| {
+        let members = seen(rows, true, |seen| rest_of_the_chain(&seen, &rows[0].key));
+        members.into_iter().map(|member| member.original.key.session.id).collect::<Vec<_>>()
+    };
+    assert_eq!(ids(&rows), ["51", "62", "61", "70", "95"]);
+    rows[0].statement_identity = Some(NativeIdentity::new("the same update"));
+    assert_eq!(ids(&rows), ["51", "62", "61", "95"], "the request that the question is about runs it too");
+}
+
+#[test]
+fn one_text_serves_everybody_who_ran_the_same_statement() {
+    let same = |id: &str| {
+        let mut row = without_text(behind(id, session("51"), 900));
+        row.statement_identity = Some(NativeIdentity::new("the same update"));
+        row
+    };
+    let rows = [same("60"), same("61"), without_text(behind("62", session("51"), 800)), idle_session("51")];
+    let mut result = asked(&rows, &[(&rows[0], "UPDATE orders")]);
+    result.chain.retain(|member| member.original.key != rows[1].key);
+    let taken = read_with(&rows, &result);
+    assert_eq!((shown(&taken, "60"), shown(&taken, "61")), (Some("UPDATE orders"), Some("UPDATE orders")));
+    assert_eq!((shown(&taken, "62"), shown(&taken, "51")), (None, None), "they ran something else, or nothing");
 }

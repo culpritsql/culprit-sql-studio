@@ -150,7 +150,7 @@ impl DiagnosticEpisode {
                         .get_focus(focus)
                         .is_some_and(|stage| stage.focus == **focus && stage.matches_episode(self))
             }
-            DiagnosticFocus::Blocking { focus } => self.matches_blocking_focus(focus),
+            DiagnosticFocus::Blocking { focus, .. } => self.matches_blocking_focus(focus),
             DiagnosticFocus::CurrentRequestWork { focus } => self.matches_current_request_work_focus(focus),
             DiagnosticFocus::Mssql(focus) => self.matches_mssql_focus(focus),
         }

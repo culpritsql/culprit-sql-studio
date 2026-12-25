@@ -301,6 +301,27 @@ fn a_question_that_nobody_asked_says_why_in_plain_words() {
 }
 
 #[test]
+fn a_question_that_the_load_stopped_says_so_and_what_happens_next() {
+    let said = |stopped| issue_message(&DiagnosticAnalysisIssue::SourceUnavailable { code: None, stopped }).render();
+    assert_eq!(
+        said(Some(CollectionStop::Pressure)),
+        "The server was too busy for this follow-up, so it wasn't sent. Culprit asks again when the server has room."
+    );
+    assert_eq!(
+        said(Some(CollectionStop::PressureUnavailable)),
+        "Culprit couldn't measure how busy the server was, so it didn't send this follow-up. It asks again later."
+    );
+    assert_eq!(
+        said(Some(CollectionStop::CancellationUnconfirmed)),
+        "This follow-up was cut off, and the server hasn't confirmed that it stopped. Until it has, Culprit reads \
+         nothing more there."
+    );
+    for other in [None, Some(CollectionStop::TimedOut)] {
+        assert_eq!(said(other), "The source was unavailable.");
+    }
+}
+
+#[test]
 fn a_question_that_culprit_could_not_plan_names_the_rule() {
     let sentence = |rule: Option<&str>| {
         issue_message(&DiagnosticAnalysisIssue::NotPlanned { rule: rule.map(str::to_owned) }).render()

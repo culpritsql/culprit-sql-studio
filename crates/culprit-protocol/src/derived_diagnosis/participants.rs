@@ -14,7 +14,7 @@ use crate::{ActivityWaitOwner, DiagnosticCaptureRef, DiagnosticEvidenceRef, Unkn
 use culprit_model::{
     ActivityKey, ClientName, Counter, Result,
     derived_diagnosis::{
-        DerivedAttributionStatus as Status, DerivedParticipantRole as Role, DerivedSessionState,
+        DerivedAttributionStatus as Status, DerivedLockBasis, DerivedParticipantRole as Role, DerivedSessionState,
         DerivedTransactionStart, DerivedUnseen, DerivedWaitBasis,
     },
     error_detail::DeliveryProblem,
@@ -351,6 +351,48 @@ impl DerivedParticipant {
         }
         participant.hide_secrets();
         participant
+    }
+
+    /// Gives a reason why the statement that it ran at that moment may be responsible. What waited, or ran before, keeps the
+    /// meaning it has.
+    pub fn supported(mut self, support: &DerivedStatementSupport) -> Self {
+        for known in &mut self.statements {
+            if let DerivedParticipantStatement::Current { statement } = known
+                && statement.is_known()
+            {
+                let support = vec![support.clone()];
+                *known = DerivedParticipantStatement::Supported { statement: statement.clone(), support };
+            }
+        }
+        self
+    }
+
+    /// The transaction that the others wait for began in the last request of this idle session.
+    pub fn supported_by_its_last_request(mut self, basis: DerivedLockBasis) -> Self {
+        for known in &mut self.statements {
+            if let DerivedParticipantStatement::Previous { statement } = known
+                && statement.is_known()
+            {
+                let support = vec![DerivedStatementSupport::InLastRequest { basis }];
+                *known = DerivedParticipantStatement::Supported { statement: statement.clone(), support };
+            }
+        }
+        self
+    }
+
+    /// The statement that it ran at that moment is responsible. If the server has no name of its own for it, nobody can
+    /// tell it from the next one, and it stays what it was.
+    pub fn responsible(mut self, proof: &DerivedStatementProof, evidence: &[DiagnosticEvidenceRef]) -> Result<Self> {
+        for known in &mut self.statements {
+            if let DerivedParticipantStatement::Current { statement } = known
+                && let Some(identity) = statement.identity.clone()
+            {
+                let statement =
+                    ResponsibleStatement::new(identity, statement.clone(), proof.clone(), evidence.to_vec())?;
+                *known = DerivedParticipantStatement::Responsible { statement };
+            }
+        }
+        Ok(self)
     }
 
     pub fn id(&self) -> &str {

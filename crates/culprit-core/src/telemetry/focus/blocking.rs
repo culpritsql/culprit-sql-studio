@@ -3,14 +3,50 @@ use super::{
     ActivityObservation, ActivityRequestFocus, CollectionDescription, CollectionStop, DiagnosticEvidenceRef,
     DiagnosticFocus, DiagnosticFocusPlan, Result,
 };
-use crate::telemetry::{DiagnosticEpisode, DiagnosticSignal};
-use culprit_protocol::collector_fleet::MissingIdentity;
+use crate::telemetry::{ActivityFrameEvidence, DiagnosticEpisode, DiagnosticSignal, FocusedRecipeKind, RecipeSelector};
+use culprit_protocol::{
+    NativeRecordIdentity, collector_diagnostics::PairedFocusRequirement, collector_fleet::MissingIdentity,
+};
 
 impl DiagnosticEpisode {
     pub fn matches_blocking_focus(&self, focus: &ActivityRequestFocus) -> bool {
         self.matches_request_origin(focus)
             && focus.is_blocking_focus()
             && matches!(self.signal, DiagnosticSignal::LockWait { .. })
+    }
+
+    /// What a question needs besides the row that it is about.
+    pub fn paired_focus_requirement(&self, selector: &RecipeSelector) -> Option<PairedFocusRequirement<'_>> {
+        match selector {
+            RecipeSelector::Focused(FocusedRecipeKind::Blocking) => {
+                Some(PairedFocusRequirement::OriginalPopulation { activity_evidence: &self.latest })
+            }
+            _ => self.page_focus_requirement(selector),
+        }
+    }
+
+    /// Plans a question that needs every row of the poll that opened the incident, or saw it last.
+    pub fn plan_original_population_focus(&self, frame: &ActivityFrameEvidence<'_>) -> Result<DiagnosticFocusPlan> {
+        match self.signal {
+            DiagnosticSignal::LockWait { .. } => self.plan_chain_focus(frame),
+            _ => self.plan_page_wait_tasks_focus(frame),
+        }
+    }
+
+    /// The question also names the others of the chain, because a server can still name their statements when they are
+    /// gone.
+    fn plan_chain_focus(&self, frame: &ActivityFrameEvidence<'_>) -> Result<DiagnosticFocusPlan> {
+        let NativeRecordIdentity::Activity(key) = &self.latest.native_key else {
+            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
+        };
+        let seen = frame.row(key).filter(|seen| seen.reference == Some(&self.latest));
+        let seen = seen.ok_or_else(|| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))?;
+        let plan = self.plan_blocking_focus(frame.source(), seen.observation, &self.latest)?;
+        let DiagnosticFocusPlan::Ready(mut question) = plan else { return Ok(plan) };
+        if let DiagnosticFocus::Blocking { chain, .. } = question.as_mut() {
+            *chain = culprit_checks::blocking::rest_of_the_chain(&frame.into(), key);
+        }
+        Ok(DiagnosticFocusPlan::Ready(question))
     }
 
     pub(super) fn plan_blocking_focus(
@@ -32,6 +68,9 @@ impl DiagnosticEpisode {
         if !self.matches_blocking_focus(&focus) {
             return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
         }
-        Ok(DiagnosticFocusPlan::Ready(Box::new(DiagnosticFocus::Blocking { focus: Box::new(focus) })))
+        Ok(DiagnosticFocusPlan::Ready(Box::new(DiagnosticFocus::Blocking {
+            focus: Box::new(focus),
+            chain: Vec::new(),
+        })))
     }
 }

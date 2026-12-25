@@ -669,7 +669,7 @@ async fn telemetry_roundtrip(spec: ConnectionSpec, activity: bool) {
         assert_eq!(manifest.status, CollectionStatus::Complete, "{selection:?}: {manifest:?}");
         drop(outbox);
         outbox = Outbox::open(workspace.shared_roster(), &path).unwrap();
-        if matches!(selection, CollectionSelection::Activity { focus: None }) {
+        if matches!(selection, CollectionSelection::Activity { focus: None, .. }) {
             use culprit_native_collector::collector::diagnostics::{DiagnosticPolicies, drain_pending};
             assert_eq!(manifest.files.len(), 1);
             assert_eq!(manifest.files[0].stream, TelemetryStream::ActivityObservations);

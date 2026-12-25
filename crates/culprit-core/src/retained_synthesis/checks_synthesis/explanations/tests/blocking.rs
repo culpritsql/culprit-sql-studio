@@ -7,16 +7,24 @@ use crate::{
 };
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_model::{
-    Counter, NativeActivityIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind, UtcInstant,
+    ActivityKey, Counter, NativeActivityIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind,
+    UtcInstant,
     derived_diagnosis::DerivedParticipantRole,
+    plan::{DefinitionPayload, PayloadUnavailable},
 };
 use culprit_protocol::{
-    ActivityBlockingStatus, ActivityCondition, ActivityWaitOwner, SourcePartition, collector_fleet::ActivityPolicy,
+    ActivityBlockingStatus, ActivityCondition, ActivityWaitOwner, CollectionStop, DiagnosticAnalysisStatus,
+    SourcePartition,
+    collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue},
     derived_diagnosis::participants::DerivedParticipant,
 };
 
 /// Session 61 waits for session 64, which runs nothing and has a transaction open. Session 63 can stand between them.
 async fn idle_transaction(between: bool) -> EvidenceCapture {
+    poll(between, true).await
+}
+
+async fn poll(between: bool, texts: bool) -> EvidenceCapture {
     let (mut source, mut rows) = captures::activity();
     let snapshot = source.observation.activity().unwrap().clone();
     source.partition = SourcePartition::InstanceLocal {
@@ -45,18 +53,36 @@ async fn idle_transaction(between: bool) -> EvidenceCapture {
     if between {
         waits_for(middle, &blocker.key.session);
     }
+    if !texts {
+        for row in [waiter, middle, blocker] {
+            row.statement = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
+        }
+    }
     ReadOnlyFixture::capture_selected(source, rows, 1, &at, &[EvidenceFamily::ActivityObservations]).await
 }
 
 /// The incident that the row at this position opened.
 fn incident(poll: &EvidenceCapture, position: usize, condition: ActivityCondition) -> Explanation {
+    let policy = ActivityPolicy::default();
+    explained(poll, position, |key| DiagnosticSignal::Activity { key, condition, policy }, None)
+}
+
+fn explained(
+    poll: &EvidenceCapture,
+    position: usize,
+    signal: impl FnOnce(ActivityKey) -> DiagnosticSignal,
+    unread: Option<DiagnosticAnalysisIssue>,
+) -> Explanation {
     let poll = poll.verified_original().unwrap();
     let TelemetryRecord::Activity(row) = &poll.records()[position].row().record else { panic!("expected activity") };
-    let policy = ActivityPolicy::default();
-    let signal = DiagnosticSignal::Activity { key: row.key.clone(), condition, policy };
+    let signal = signal(row.key.clone());
     let opened = UtcInstant::parse(&poll.source().observation.activity().unwrap().at).unwrap();
     let scope = poll.source().diagnostic_scope().unwrap();
-    let episode = DiagnosticEpisode::start(scope, signal, opened, poll.reference(position).unwrap()).unwrap();
+    let mut episode = DiagnosticEpisode::start(scope, signal, opened, poll.reference(position).unwrap()).unwrap();
+    if unread.is_some() {
+        episode.analysis = DiagnosticAnalysisStatus::Deferred;
+        episode.issue = unread;
+    }
     let roster = culprit_portable_roster::builtin_roster();
     IncidentExplanations::new(&[&poll]).for_episode_in(&episode, &roster).unwrap()
 }
@@ -104,4 +130,24 @@ async fn the_first_poll_alone_names_everybody_in_the_chain_and_who_waited_for_wh
     let edges: Vec<_> = taken.edges.iter().map(|edge| (edge.waiter.as_str(), edge.blocker_id().unwrap())).collect();
     assert_eq!(edges, [("61", "63"), ("63", "64")]);
     assert!(taken.is_valid() && said.culprits.is_empty(), "nobody is blamed by a chain alone");
+}
+
+/// The read of the texts can wait, be refused because of the load, or be cut off. None of that costs the chain.
+#[tokio::test]
+async fn an_incident_without_the_texts_keeps_its_chain_and_says_what_is_missing() {
+    let named = poll(true, false).await;
+    let stopped = |stopped| DiagnosticAnalysisIssue::SourceUnavailable { code: None, stopped: Some(stopped) };
+    let lock_wait = |key| DiagnosticSignal::LockWait { key, head: None };
+    for (issue, expected) in [
+        (DiagnosticAnalysisIssue::Queued, "The SQL of these statements is on its way."),
+        (stopped(CollectionStop::Pressure), "The server was too busy for this follow-up, so it wasn't sent."),
+        (stopped(CollectionStop::CancellationUnconfirmed), "the server hasn't confirmed that it stopped."),
+    ] {
+        let said = explained(&named, 0, lock_wait, Some(issue));
+        let limits: Vec<_> = said.limitations.iter().map(|limit| limit.render()).collect();
+        assert!(limits.iter().any(|limit| limit.contains(expected)), "{limits:?}");
+        assert_eq!((said.participants.entries.len(), said.participants.edges.len()), (3, 2));
+    }
+    let said = explained(&poll(true, true).await, 0, lock_wait, Some(DiagnosticAnalysisIssue::Queued));
+    assert!(!said.limitations.iter().any(|limit| limit.render().contains("SQL of these")), "nothing is missing");
 }

@@ -4,7 +4,7 @@ use crate::facts::EngineFact;
 use crate::retained_synthesis::{activity, operational_reports::SingleSource};
 use crate::telemetry::{NativeDataset, NativeDiagnosticReport, ProviderIncident};
 use culprit_check_kit::incident_limit::Trouble;
-use culprit_checks::views::retained_failures::FailurePoint;
+use culprit_checks::{blocking::SeenAt, views::retained_failures::FailurePoint};
 use culprit_protocol::DeadlockEvent;
 use culprit_protocol::synthesis_output_budget::incident_queries::deduplicate;
 
@@ -163,6 +163,11 @@ impl<'a> IncidentExplanations<'a> {
         if let Some(first) = self.first_reading(episode)? {
             explanation.participants =
                 culprit_checks::blocking::first_that_names_a_blocker(first, explanation.participants);
+            if matches!(episode.signal, DiagnosticSignal::LockWait { .. }) {
+                let (analysis, issue) = (episode.analysis, episode.issue.as_ref());
+                let missing = culprit_checks::blocking::about_missing_texts(&explanation.participants, analysis, issue);
+                missing.into_iter().for_each(|sentence| explanation.add_limitation(sentence));
+            }
         }
         for sentence in episode.recurrence.iter().flat_map(culprit_checks::blocking::how_often) {
             explanation.append_mechanism_message(sentence);
@@ -179,7 +184,13 @@ impl<'a> IncidentExplanations<'a> {
         let recorded = activity::recorded(poll)?;
         let frame = recorded.frame()?;
         let resource = episode.signal.contended_resource();
-        culprit_checks::blocking::taking_part(&(&frame).into(), &actor.key, resource).map(Some)
+        let answers = match &episode.statements {
+            Some(read) => self.originals.capture(read)?,
+            None => None,
+        };
+        let answers = answers.and_then(|read| read.projection().source().observation.focused_blocking_result());
+        let seen = SeenAt::from(&frame).with_answers(answers.map(|(_, result)| result));
+        culprit_checks::blocking::taking_part(&seen, &actor.key, resource).map(Some)
     }
 }
 

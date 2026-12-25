@@ -31,6 +31,10 @@ pub fn analyze_diagnostic_blocking(
         [&result.focus.parent],
         |before| before.analysis.needs_work() && before.matches_blocking_focus(&result.focus),
         |_| {
+            let known = result.answers.iter().any(|answer| answer.is_known());
+            let found = |found: FocusResult<DiagnosticReport>| {
+                if known { found.with_statements(input.clone()) } else { found }
+            };
             if result.binding == FocusedRequestBinding::Matched
                 && result.membership == FocusedRequestMembership::Observed
                 && let Some(waiter) = frame.row(&result.focus.original.key).and_then(|row| row.reference)
@@ -44,16 +48,20 @@ pub fn analyze_diagnostic_blocking(
                         .collect(),
                 };
                 if frame.has_complete_owner_context(result) {
-                    return Ok(FocusResult::analyzed(report));
+                    return Ok(found(FocusResult::analyzed(report)));
                 }
                 let issue = if result.closure.is_limited() {
                     DiagnosticAnalysisIssue::BudgetExhausted
                 } else {
                     DiagnosticAnalysisIssue::EvidenceUnavailable
                 };
-                return Ok(FocusResult::partial(Some(report), issue));
+                return Ok(found(FocusResult::partial(Some(report), issue)));
             }
-            Ok(FocusResult::missing_detail(result.binding))
+            Ok(if known {
+                found(FocusResult::partial(None, DiagnosticAnalysisIssue::OnlyStatements))
+            } else {
+                FocusResult::missing_detail(result.binding)
+            })
         },
     )
 }

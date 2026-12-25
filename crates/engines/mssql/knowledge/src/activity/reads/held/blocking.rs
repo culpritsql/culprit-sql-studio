@@ -8,7 +8,7 @@ use culprit_model::error::SourceRefusal;
 use culprit_model::identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership};
 use culprit_model::{ActivityKey, NativeActivityIdentity, ObservationBounds, Result, StateSourceCoverage};
 use culprit_protocol::activity::{
-    ActivityWaitOwner, BlockingClosureDescription, BlockingClosureStatus, BlockingContextSelection,
+    ActivityWaitOwner, BlockingClosureDescription, BlockingClosureStatus, BlockingContextSelection, ChainAnswer,
     MAX_ACTIVITY_LOCK_RESOURCES, MAX_BLOCKING_DEPTH, RequestWork,
 };
 use culprit_protocol::{CollectionBudget, CollectionStop, MAX_BLOCKING_LOOKUPS, MAX_BLOCKING_PARTICIPANTS};
@@ -18,6 +18,10 @@ use std::collections::BTreeSet;
 pub mod fixture;
 pub mod metadata_locks;
 pub mod output_context;
+mod recall;
+mod takers;
+pub use recall::RecordedWork;
+pub use takers::ChainEnd;
 
 pub use crate::activity::blocking::SOURCE;
 use crate::activity::blocking::{BlockingLookup, BlockingRead};
@@ -76,7 +80,19 @@ impl<R: SqlServerSession> ActivityReader<R> {
         };
         self.require_blocking_connection(connection_generation)?;
         let completed = pending.finish(self).await?;
-        finish_observation(completed, focus, selected, check)
+        // The sessions may be gone or may run something else by now. What the poll saw is still known by its name. This
+        // comes last, so that a text that takes too long costs nothing else.
+        let answers = self.answer_about_the_chain(focus, &completed.frame).await?;
+        finish_observation(completed, focus, selected, check, answers)
+    }
+    async fn answer_about_the_chain(
+        &mut self,
+        focus: &BlockingLookup,
+        frame: &ActivityFrame,
+    ) -> Result<Vec<ChainAnswer>> {
+        let (mut answers, stopped) = self.recall(&focus.recorded, frame).await?;
+        self.find_lock_takers(&focus.ends, stopped, &mut answers).await?;
+        Ok(answers)
     }
     fn require_blocking_connection(&self, original: Option<u64>) -> Result<()> {
         if self.connection_generation() != original {
@@ -149,6 +165,7 @@ fn finish_observation(
     focus: &BlockingLookup,
     selected: BlockingSelection,
     check: FinalRequestCheck,
+    answers: Vec<ChainAnswer>,
 ) -> Result<BlockingRead> {
     let context = completed.action_context.as_ref().ok_or_else(|| CollectionStop::SourceUnavailable.error())?;
     if !focus.origin.as_origin().matches_scope(context)
@@ -170,6 +187,7 @@ fn finish_observation(
         outcome: FocusedRequestOutcome { binding: selected.binding, membership },
         request_end: check.state,
         closure: selected.context.closure,
+        answers,
         detail: (),
     })
 }

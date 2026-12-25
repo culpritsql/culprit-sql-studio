@@ -2282,6 +2282,7 @@ prefixes = [
   "view.blocking.limit.",
   "view.blocking.summary.",
   "view.blocking.synthesis.idle_transaction.",
+  "view.blocking.texts.",
   "view.brief.",
   "view.cleanup.limit.",
   "view.cleanup.summary.",

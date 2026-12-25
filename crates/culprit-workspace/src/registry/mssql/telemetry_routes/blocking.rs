@@ -80,7 +80,7 @@ fn blocking_replies(rows: Vec<NativeRow>, observed: bool, enrich: bool) -> Repli
 async fn blocking_focus() -> ActivityRequestFocus {
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::Activity { focus: None },
+        selection: CollectionSelection::plain_activity(),
         budget: CollectionBudget::default(),
     };
     let mut values = bound();

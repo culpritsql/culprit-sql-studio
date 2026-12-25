@@ -185,11 +185,12 @@ where
         match (observation, &request.selection) {
             (
                 Self::Activity { header: Some(ActivityCaptureHeader::FocusedBlocking { .. }), .. },
-                CollectionSelection::Activity { focus: Some(_) },
+                CollectionSelection::Activity { focus: Some(_), .. },
             ) => Self::matches_focused_blocking(source, request),
-            (Self::Activity { snapshot, header: None, scope: None }, CollectionSelection::Activity { focus: None }) => {
-                snapshot.matches_census(source, &request.budget)
-            }
+            (
+                Self::Activity { snapshot, header: None, scope: None },
+                CollectionSelection::Activity { focus: None, .. },
+            ) => snapshot.matches_census(source, &request.budget),
             (Self::CollectorConnection(_), CollectionSelection::CollectorConnection { attempt }) => {
                 Self::matches_connection_attempt(source, attempt)
             }
@@ -303,7 +304,8 @@ where
         }
         if !matches!(
             &request.selection,
-            CollectionSelection::Activity { focus: Some(focus) } if focus.as_ref() == &result.focus
+            CollectionSelection::Activity { focus: Some(focus), chain }
+                if focus.as_ref() == &result.focus && *chain == result.chain
         ) {
             return Err(locate_error!(invalid_page(), "telemetry.request.focused_blocking_focus_matches"));
         }

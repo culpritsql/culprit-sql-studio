@@ -195,7 +195,7 @@ async fn database_worker_request(edition: i64, writable: bool) -> CollectionRequ
     };
     let baseline = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::Activity { focus: None },
+        selection: CollectionSelection::plain_activity(),
         budget: CollectionBudget::default(),
     };
     let (mut src, _) = source(data, &baseline, Some(1));
@@ -261,7 +261,7 @@ async fn shared_azure_node_worker_request() -> CollectionRequest {
     // Obtain the authentic Azure Hyperscale Node member and partition from the installed binding.
     let baseline = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::Activity { focus: None },
+        selection: CollectionSelection::plain_activity(),
         budget: CollectionBudget::default(),
     };
     let (mut src, _) = source(

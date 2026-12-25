@@ -1,0 +1,145 @@
+use super::super::fixture::{lookup_of, owner, poll, reader, replies, waiter};
+use super::*;
+use crate::activity::blocking::BlockingLookup;
+use crate::activity::reads::held::fixture::without_statement;
+use crate::row::{NativeRow, Val, replace};
+use crate::session::scripted::FakeRead;
+use crate::session::{ReadError, ReadResult};
+use crate::sql_parameter::SqlParameter;
+use culprit_model::identity::FocusedRequestBinding;
+use culprit_protocol::{CollectionBudget, SourceShutdown};
+
+async fn asking_about(sessions: Vec<NativeRow>) -> BlockingLookup {
+    let recorded = poll(sessions.clone()).await.rows.iter().filter_map(RecordedWork::of).collect();
+    BlockingLookup { recorded, ..lookup_of(sessions[0].clone()).await }
+}
+
+fn text(ordinal: i64, text: Option<&str>, module: Option<&str>, last_batch: Option<&str>) -> NativeRow {
+    let shown = |text: Option<&str>| text.map_or(Val::Null, |text| Val::Text(text.into()));
+    let held_back = if text.is_none() { Some("being-changed") } else { None };
+    NativeRow::of(&[
+        ("ordinal", Val::Int(ordinal)),
+        ("missing", shown(held_back)),
+        ("encrypted", Val::Null),
+        ("bytes", text.map_or(Val::Null, |text| Val::Int(text.len() as i64 * 2))),
+        ("payload", shown(text)),
+        ("module_name", shown(module)),
+        ("last_handle", shown(last_batch)),
+        ("last_database", last_batch.map_or(Val::Null, |_| Val::Int(5))),
+    ])
+}
+
+fn with_answers(
+    mut replies: Vec<ReadResult<Vec<NativeRow>>>,
+    texts: Vec<NativeRow>,
+) -> Vec<ReadResult<Vec<NativeRow>>> {
+    replies.push(Ok(texts));
+    replies
+}
+
+/// The texts are the last thing that the read asks for.
+fn asked(reader: &ActivityReader<FakeRead>) -> &str {
+    let SqlParameter::Text(asked) = &reader.session().calls.last().unwrap().parameters[0] else { panic!("handles") };
+    asked
+}
+
+fn text_of(sql: &DefinitionPayload) -> &str {
+    let DefinitionPayload::Available { text, .. } = sql else { panic!("{sql:?}") };
+    text
+}
+
+fn about<'a>(answers: &'a [ChainAnswer], session: &str) -> &'a ChainAnswer {
+    answers.iter().find(|answer| answer.key.session.id == session).unwrap()
+}
+
+#[tokio::test]
+async fn a_chain_that_is_gone_still_brings_the_texts_of_what_the_poll_saw() {
+    let lookup = asking_about(vec![waiter(), owner()]).await;
+    let batch = "02".repeat(20);
+    let texts = vec![
+        text(0, Some("SELECT * FROM dbo.orders WHERE id=42"), None, None),
+        text(1, Some("UPDATE dbo.orders SET note='private'"), None, Some(&batch)),
+    ];
+    let mut current = reader(with_answers(replies(vec![], false, false), texts), CollectionBudget::default());
+    let read = current.capture_focused_blocking_with_profile(&lookup, None).await.unwrap();
+    assert_eq!(read.outcome.binding, FocusedRequestBinding::ParticipantMissing);
+    assert!(read.frame.rows.is_empty());
+    let waited = text_of(&about(&read.answers, "42").statement);
+    assert!(waited.contains("dbo.orders") && !waited.contains("42"), "{waited}");
+    let last = about(&read.answers, "55");
+    assert!(!last.statement.is_available(), "a whole batch isn't the statement");
+    let last = text_of(last.code.as_ref().and_then(RequestCode::batch).unwrap());
+    assert!(last.contains("dbo.orders") && !last.contains("private"), "{last}");
+    assert_eq!(current.query_count(), 8, "one query more, whatever the number of sessions");
+    assert_eq!(current.close().await, SourceShutdown::Quiescent);
+}
+
+/// The session is the right one, but it has gone on. Its new statement never stands in for the one that the poll saw.
+#[tokio::test]
+async fn a_statement_that_changed_since_the_poll_is_looked_up_by_the_name_that_the_poll_recorded() {
+    let lookup = asking_about(vec![waiter()]).await;
+    let goes_on = replace(&waiter(), &[("statement_start", Val::Int(2))]);
+    let texts = vec![text(0, Some("SELECT 1 FROM dbo.first"), None, None)];
+    let mut current = reader(with_answers(replies(vec![goes_on], false, false), texts), CollectionBudget::default());
+    let read = current.capture_focused_blocking_with_profile(&lookup, None).await.unwrap();
+    assert_eq!(read.outcome.binding, FocusedRequestBinding::ParticipantChanged);
+    assert!(text_of(&read.answers[0].statement).contains("dbo.first"));
+    let asked = asked(&current);
+    assert!(asked.contains("begin=\"0\"") && !asked.contains("begin=\"2\""), "{asked}");
+    assert_eq!(current.close().await, SourceShutdown::Quiescent);
+}
+
+#[tokio::test]
+async fn a_text_that_the_sessions_still_show_is_not_read_twice() {
+    let lookup = asking_about(vec![waiter()]).await;
+    let mut current = reader(replies(vec![waiter(), owner()], true, true), CollectionBudget::default());
+    let read = current.capture_focused_blocking_with_profile(&lookup, None).await.unwrap();
+    assert!(read.answers.is_empty());
+    assert_eq!(current.query_count(), 9);
+    assert_eq!(current.close().await, SourceShutdown::Quiescent);
+}
+
+#[tokio::test]
+async fn a_procedure_that_is_being_changed_gives_its_name_and_says_why_it_has_no_text() {
+    let procedure = replace(&waiter(), &[("sql_handle", Val::Text(format!("03000500E1A3B20E{}", "0".repeat(24))))]);
+    for (session, asks_for_a_text) in [(procedure.clone(), true), (without_statement(&procedure), false)] {
+        let lookup = asking_about(vec![session]).await;
+        let texts = vec![text(0, None, Some("dbo.close_day"), None)];
+        let mut current = reader(with_answers(replies(vec![], false, false), texts), CollectionBudget::default());
+        let read = current.capture_focused_blocking_with_profile(&lookup, None).await.unwrap();
+        let [answer] = read.answers.as_slice() else { panic!("one session, one answer") };
+        let reason = PayloadUnavailable::BeingChanged;
+        assert_eq!(answer.statement, DefinitionPayload::Unavailable { reason });
+        let Some(RequestCode { content: CodeContent::Module { name, .. }, .. }) = &answer.code else { panic!() };
+        assert_eq!(name.as_deref(), Some("dbo.close_day"));
+        assert!(answer.is_known());
+        let asked = asked(&current);
+        assert_eq!(!asked.contains("largest=\"0\""), asks_for_a_text, "{asked}");
+        assert_eq!(current.close().await, SourceShutdown::Quiescent);
+    }
+}
+
+#[tokio::test]
+async fn a_text_that_takes_too_long_costs_the_read_only_if_nobody_confirms_the_stop() {
+    let lookup = asking_about(vec![waiter()]).await;
+    for (stop, shutdown) in [
+        (CollectionStop::TimedOut, SourceShutdown::Quiescent),
+        (CollectionStop::CancellationUnconfirmed, SourceShutdown::Unconfirmed),
+    ] {
+        let mut values = replies(vec![], false, false);
+        values.push(Err(ReadError::Stopped(stop)));
+        let mut current = reader(values, CollectionBudget::default());
+        current.fixture_session_mut().shutdown = shutdown;
+        let read = current.capture_focused_blocking_with_profile(&lookup, None).await;
+        assert_eq!(current.query_count(), 8);
+        if stop == CollectionStop::TimedOut {
+            let read = read.unwrap();
+            assert_eq!(read.outcome.binding, FocusedRequestBinding::ParticipantMissing);
+            let reason = PayloadUnavailable::NotInTime;
+            assert_eq!(read.answers[0].statement, DefinitionPayload::Unavailable { reason });
+            assert!(!read.answers[0].is_known());
+        } else {
+            assert_eq!(CollectionStop::from_error(&read.err().unwrap()), CollectionStop::CancellationUnconfirmed);
+        }
+    }
+}

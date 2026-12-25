@@ -2,7 +2,7 @@
 //! An explicit partition is only meaningful for a focused lookup.
 use crate::{
     DatasetFields, DiagnosticCaptureRef, SourcePartition, TelemetryCollection,
-    activity::{ActivityRequestFocus, ActivityWaitFocus, SnapshotSelectionFocus},
+    activity::{ActivityRequestFocus, ActivityWaitFocus, ChainMember, SnapshotSelectionFocus},
     source_read::{ReadQuestion, SelectedRead},
 };
 use culprit_model::CaptureIdentity;
@@ -55,6 +55,10 @@ pub enum CollectionSelection<D, Row, Target, Focus, Execution> {
         #[serde(skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         focus: Option<Box<ActivityRequestFocus<Row>>>,
+        /// The others of a chain, whose statements the read also brings.
+        #[serde(default = "Vec::new", skip_serializing_if = "Vec::is_empty")]
+        #[ts(as = "Option<Vec<ChainMember<Row>>>", optional)]
+        chain: Vec<ChainMember<Row>>,
     },
     Snapshot {
         dataset: DatasetFields<D>,
@@ -81,11 +85,15 @@ pub enum CollectionSelection<D, Row, Target, Focus, Execution> {
 
 impl<D, Row, Target, Focus, Execution> CollectionSelection<D, Row, Target, Focus, Execution> {
     pub const fn plain_activity() -> Self {
-        Self::Activity { focus: None }
+        Self::Activity { focus: None, chain: Vec::new() }
     }
 
     pub fn focused_blocking(focus: impl Into<Box<ActivityRequestFocus<Row>>>) -> Self {
-        Self::Activity { focus: Some(focus.into()) }
+        Self::blocking_chain(focus, Vec::new())
+    }
+
+    pub fn blocking_chain(focus: impl Into<Box<ActivityRequestFocus<Row>>>, chain: Vec<ChainMember<Row>>) -> Self {
+        Self::Activity { focus: Some(focus.into()), chain }
     }
 
     pub const fn plain_snapshot(dataset: DatasetFields<D>) -> Self {
@@ -198,7 +206,7 @@ impl<D, Row, Target, Focus, Execution> CollectionSelection<D, Row, Target, Focus
         Target: SelectionTarget<Row>,
     {
         match self {
-            Self::Activity { focus } => focus.as_deref(),
+            Self::Activity { focus, .. } => focus.as_deref(),
             Self::Snapshot { input: Some(SnapshotInput::Focused { focus, .. }), .. } => Some(focus.participant()),
             _ => self.snapshot_target().and_then(SelectionTarget::selection_activity_focus),
         }

@@ -37,6 +37,10 @@ pub trait ActivitySession {
     }
     /// The transaction that this session has open, if the activity key doesn't already name it.
     fn open_transaction(&self) -> Option<&str>;
+    /// When the last request of the session began and ended.
+    fn last_request(&self) -> Option<(&str, &str)> {
+        None
+    }
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
@@ -125,6 +129,28 @@ impl<Session, Lock> ActivityPoint<Session, Lock> {
         Session: ActivitySession,
     {
         self.key.transaction.as_deref().or_else(|| self.session_context.open_transaction())
+    }
+
+    /// When a session that runs nothing began and ended its last request.
+    pub fn last_request(&self) -> Option<(&str, &str)>
+    where
+        Session: ActivitySession,
+    {
+        if self.idle { self.session_context.last_request() } else { None }
+    }
+
+    /// Whether both rows show the same session with the same statement, or idle after the same request.
+    pub fn shows_the_same_work(&self, other: &Self) -> bool
+    where
+        Session: ActivitySession,
+    {
+        self.key == other.key
+            && match (self.work(), other.work()) {
+                (RequestWork::Unnamed, RequestWork::Unnamed) => {
+                    self.last_request().is_some() && self.last_request() == other.last_request()
+                }
+                (work, others) => work == others,
+            }
     }
 
     pub fn work(&self) -> RequestWork<'_> {
@@ -280,6 +306,9 @@ impl<S: ActivitySession> ActivitySession for Option<Box<S>> {
     }
     fn open_transaction(&self) -> Option<&str> {
         self.as_deref().and_then(S::open_transaction)
+    }
+    fn last_request(&self) -> Option<(&str, &str)> {
+        self.as_deref().and_then(S::last_request)
     }
 }
 

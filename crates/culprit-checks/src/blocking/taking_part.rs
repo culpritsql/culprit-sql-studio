@@ -5,17 +5,23 @@ use super::waits::{WaitGroup, Waits, is_own_request, session_party, waited_ms};
 use culprit_model::{
     ActivityKey, Counter, Result,
     derived_diagnosis::{DerivedParticipantRole as Role, DerivedTransactionStart, DerivedUnseen, DerivedWaitBasis},
+    plan::DefinitionPayload,
     wait_resources::ObservedWaitResource,
 };
 use culprit_protocol::{
     ActivityWaitOwner, DiagnosticEvidenceRef,
-    activity::{ActivityFrameEvidence, ActivityIndex, ActivityLock, NativeSessionDetails, RequestPoint},
+    activity::{
+        ActivityBlockingFocusResult, ActivityFrameEvidence, ActivityIndex, ActivityLock, ChainMember, LockTaker,
+        MAX_CHAIN_MEMBERS, NativeSessionDetails, PreviousRequest, RequestCode, RequestPoint, RequestWork,
+    },
     blocking::{WaitNode, WaitPosition},
     derived_diagnosis::participants::{
-        DerivedActor, DerivedParticipant, DerivedParticipants, DerivedSharedWait, DerivedWaitBlocker, DerivedWaitCount,
-        DerivedWaitEdge, DerivedWaitResource, MAX_PARTICIPANTS, MAX_SHARED_WAITS, MAX_WAIT_EDGES,
+        DerivedActor, DerivedParticipant, DerivedParticipants, DerivedSharedWait, DerivedStatementProof,
+        DerivedStatementSupport, DerivedWaitBlocker, DerivedWaitCount, DerivedWaitEdge, DerivedWaitResource,
+        MAX_PARTICIPANTS, MAX_SHARED_WAITS, MAX_WAIT_EDGES,
     },
 };
+use std::borrow::Cow;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -25,6 +31,8 @@ pub struct SeenAt<'f, 'a, Row> {
     pub receipts: &'f BTreeMap<ActivityKey, &'a DiagnosticEvidenceRef>,
     pub at: &'f str,
     pub sees_every_session: bool,
+    /// The follow-up that read the texts of what these rows only name.
+    pub answers: Option<&'f ActivityBlockingFocusResult<Row>>,
 }
 
 impl<'f, 'a, Row: culprit_protocol::activity::ActivityFrameEntry, Source>
@@ -36,7 +44,35 @@ impl<'f, 'a, Row: culprit_protocol::activity::ActivityFrameEntry, Source>
             receipts: frame.references(),
             at: &frame.native().at,
             sees_every_session: frame.sees_every_session(),
+            answers: None,
         }
+    }
+}
+
+impl<'f, N: NativeSessionDetails + Clone, L: Clone> SeenAt<'f, '_, RequestPoint<N, L>> {
+    pub fn with_answers(self, answers: Option<&'f ActivityBlockingFocusResult<RequestPoint<N, L>>>) -> Self {
+        Self { answers, ..self }
+    }
+
+    /// A text that the row has itself stays.
+    fn with_text<'r>(&self, row: &'r RequestPoint<N, L>) -> Cow<'r, RequestPoint<N, L>> {
+        let Some(answer) = self.answers.and_then(|result| result.texts_for(row)) else {
+            return Cow::Borrowed(row);
+        };
+        let mut row = row.clone();
+        if row.idle {
+            let ended = answer.code.clone().map(|code| PreviousRequest::Code { code });
+            row.previous = row.previous.or(ended);
+            return Cow::Owned(row);
+        }
+        if !row.statement.is_available() {
+            row.statement = answer.statement.clone();
+        }
+        let has_batch = row.code.as_ref().and_then(RequestCode::batch).is_some_and(DefinitionPayload::is_available);
+        if let Some(code) = answer.code.as_ref().filter(|_| !has_batch) {
+            row.code = Some(code.clone());
+        }
+        Cow::Owned(row)
     }
 }
 
@@ -44,12 +80,45 @@ impl<'f, 'a, Row: culprit_protocol::activity::ActivityFrameEntry, Source>
 ///
 /// One case has a fixed size. The request itself comes first, then those at the end of a chain, those in the middle, and
 /// the ones who waited longest. The others are counted.
-pub fn taking_part<N: NativeSessionDetails + Clone, L: ActivityLock>(
+pub fn taking_part<N: NativeSessionDetails + Clone, L: ActivityLock + Clone>(
     seen: &SeenAt<'_, '_, RequestPoint<N, L>>,
     key: &ActivityKey,
     resource: Option<&ObservedWaitResource>,
 ) -> Result<DerivedParticipants> {
     let waits = Waits::for_anything(seen.index, seen.sees_every_session);
+    let (groups, candidates) = candidates(seen, &waits, key, resource);
+    let case = Case { seen, groups, candidates };
+    largest_that_fits(|most| case.listing(most))
+}
+
+/// The others of the chain that a follow-up asks about. Those who blocked come first, because one question has room for
+/// few of them. Of those who only wait and all run the same, one is enough: its text is the text of all.
+pub fn rest_of_the_chain<N: NativeSessionDetails + Clone, L: ActivityLock + Clone>(
+    seen: &SeenAt<'_, '_, RequestPoint<N, L>>,
+    key: &ActivityKey,
+) -> Vec<ChainMember<RequestPoint<N, L>>> {
+    let waits = Waits::for_anything(seen.index, seen.sees_every_session);
+    let (_, candidates) = candidates(seen, &waits, key, None);
+    let mut known: Vec<_> = seen.index.by_key().get(key).map(|row| row.work()).into_iter().collect();
+    let mut others = Vec::new();
+    for one in &candidates {
+        let Some(row) = one.row.filter(|row| row.key != *key) else { continue };
+        let is_new = row.work() == RequestWork::Unnamed || !known.contains(&row.work());
+        known.push(row.work());
+        let Some(parent) = seen.receipts.get(&row.key).filter(|_| one.waiters > 0 || is_new) else { continue };
+        others.push(ChainMember { parent: (*parent).clone(), original: row.clone() });
+    }
+    others.truncate(MAX_CHAIN_MEMBERS - 1);
+    others
+}
+
+/// Everybody whom the case concerns, the most useful ones first.
+fn candidates<'w, 'a, N: NativeSessionDetails, L: ActivityLock>(
+    seen: &SeenAt<'_, 'a, RequestPoint<N, L>>,
+    waits: &'w Waits<'a, RequestPoint<N, L>>,
+    key: &ActivityKey,
+    resource: Option<&ObservedWaitResource>,
+) -> (Vec<&'w WaitGroup<'a, RequestPoint<N, L>>>, Vec<Candidate<'a, RequestPoint<N, L>>>) {
     let own = session_party(&key.session);
     let wanted = |row: &RequestPoint<N, L>| resource.is_some_and(|resource| waits_for(row, resource));
     let concerns = |group: &&WaitGroup<'_, RequestPoint<N, L>>| {
@@ -62,8 +131,7 @@ pub fn taking_part<N: NativeSessionDetails + Clone, L: ActivityLock>(
     let alone: Vec<_> = seen.index.by_key().values().filter(alone).copied().collect();
     candidates.extend(alone.into_iter().map(Candidate::alone));
     candidates.sort_by_key(|one| (one.rank(key), Reverse(one.waiters), Reverse(one.waited()), one.label()));
-    let case = Case { seen, groups, candidates };
-    largest_that_fits(|most| case.listing(most))
+    (groups, candidates)
 }
 
 /// Long texts can use up the space of a case before the number of its participants does.
@@ -209,13 +277,13 @@ struct Listed<'c> {
     requests: BTreeMap<&'c ActivityKey, String>,
 }
 
-impl<N: NativeSessionDetails + Clone, L: ActivityLock> Case<'_, '_, '_, N, L> {
+impl<N: NativeSessionDetails + Clone, L: ActivityLock + Clone> Case<'_, '_, '_, N, L> {
     fn listing(&self, most: usize) -> Result<DerivedParticipants> {
         let mut taken = DerivedParticipants::default();
         let mut listed = Listed::default();
         for one in self.candidates.iter().take(most) {
             let Some(participant) = self.participant(one) else { continue };
-            let id = taken.add(participant)?;
+            let id = taken.add(participant?)?;
             if one.waiters > 0 {
                 listed.blockers.insert(&one.party, id.clone());
             }
@@ -229,22 +297,28 @@ impl<N: NativeSessionDetails + Clone, L: ActivityLock> Case<'_, '_, '_, N, L> {
         Ok(taken)
     }
 
-    fn participant(&self, one: &Candidate<'_, RequestPoint<N, L>>) -> Option<DerivedParticipant> {
+    fn participant(&self, one: &Candidate<'_, RequestPoint<N, L>>) -> Option<Result<DerivedParticipant>> {
         let roles = one.roles.iter().copied();
         let Some(row) = one.row else {
             let mut named = DerivedParticipant::new(Some(DerivedActor::WaitOwner(one.party.clone())), roles);
             named.unseen = one.unseen;
             // They all name the same session, so the first of them is enough to look it up.
             named.evidence = one.named_by.iter().take(1).map(|&reference| reference.clone()).collect();
-            return Some(named);
+            return Some(Ok(named));
         };
         let receipt = (*self.seen.receipts.get(&row.key)?).clone();
-        let mut participant = DerivedParticipant::from_activity(row, roles, self.seen.at, one.waits, receipt);
+        let shown = self.seen.with_text(row);
+        let mut participant =
+            DerivedParticipant::from_activity(&shown, roles, self.seen.at, one.waits, receipt.clone());
         for transaction in participant.sightings.iter_mut().filter_map(|sighting| sighting.transaction.as_mut()) {
             transaction.id = row.open_transaction().map(str::to_owned);
             transaction.began = began(row);
         }
-        Some(participant)
+        let answer = self.seen.answers.and_then(|result| result.answer_about(row));
+        match answer.and_then(|answer| answer.lock.as_ref()) {
+            Some(lock) => Some(with_lock(participant, lock, &receipt)),
+            None => Some(Ok(participant)),
+        }
     }
 
     fn connect(&self, listed: &Listed<'_>, taken: &mut DerivedParticipants) -> Result<()> {
@@ -334,6 +408,27 @@ impl<N: NativeSessionDetails + Clone, L: ActivityLock> Case<'_, '_, '_, N, L> {
             })?;
         }
         Ok(())
+    }
+}
+
+/// A statement counts as responsible only if the server shows that it took the lock. That another one of the same session
+/// can have done it is said, and then nobody is blamed for more than being there.
+fn with_lock(
+    mut participant: DerivedParticipant,
+    lock: &LockTaker,
+    receipt: &DiagnosticEvidenceRef,
+) -> Result<DerivedParticipant> {
+    match lock {
+        LockTaker::Statement { basis } => {
+            let proof = DerivedStatementProof::StatementTransaction { basis: *basis };
+            participant.responsible(&proof, std::slice::from_ref(receipt))
+        }
+        LockTaker::ProbablyStatement => Ok(participant.supported(&DerivedStatementSupport::OwnTransaction)),
+        LockTaker::LastRequest { basis } => Ok(participant.supported_by_its_last_request(*basis)),
+        LockTaker::Unknown { reason } => {
+            participant.unproven = Some(reason.clone());
+            Ok(participant)
+        }
     }
 }
 

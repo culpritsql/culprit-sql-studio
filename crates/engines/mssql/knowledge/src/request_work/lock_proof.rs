@@ -22,7 +22,7 @@ use std::collections::BTreeSet;
 
 mod sql;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 /// One read asks about this many heads.
 pub const MAX_LOCK_HEADS: usize = 12;

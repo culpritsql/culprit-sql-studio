@@ -597,7 +597,7 @@ fn a_native_lock_point_does_not_require_an_owner_or_borrow_the_requests_age_as_w
     assert_eq!(episode.lifecycle, DiagnosticLifecycle::Active);
     assert_eq!(episode.analysis, DiagnosticAnalysisStatus::Pending);
     assert!(episode.report.is_none() && episode.peak.is_none());
-    let [(episode_id, DiagnosticFocus::Blocking { focus })] = first.focuses.as_slice() else {
+    let [(episode_id, DiagnosticFocus::Blocking { focus, .. })] = first.focuses.as_slice() else {
         panic!("one question about the exact native lock-wait request")
     };
     assert_eq!(episode_id, &episode.id);

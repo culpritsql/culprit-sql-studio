@@ -7,15 +7,15 @@ use culprit_model::error_detail::CollectionStop;
 use culprit_mssql::activity::blocking::{BlockingLookup, BlockingRead, SOURCE};
 use culprit_mssql::activity::reads::held::telemetry::participants::BlockingRequest;
 
-pub fn blocking_lookup(focus: &ActivityRequestFocus) -> Result<BlockingLookup> {
-    BlockingLookup::from_focus(focus)
+pub fn blocking_lookup(focus: &ActivityRequestFocus, chain: &[ChainMember]) -> Result<BlockingLookup> {
+    BlockingLookup::from_focus(focus, chain)
 }
 
 fn bind_blocking(read: BlockingRead, request: &CollectionRequest) -> Result<FrozenObservation> {
-    let CollectionSelection::Activity { focus: Some(focus) } = &request.selection else {
+    let CollectionSelection::Activity { focus: Some(focus), chain } = &request.selection else {
         return Err(CollectionStop::InvalidPage.error());
     };
-    let result = read.receipt(focus.as_ref().clone());
+    let result = read.receipt(focus.as_ref().clone(), chain.clone());
     let frame = read.frame;
     crate::read_adapter::blocking_frame(
         request,
@@ -33,10 +33,10 @@ impl CaptureBinding for BlockingRequest {
 
     fn admit(request: &CollectionRequest) -> Result<Self> {
         request.subject.require_database()?;
-        let CollectionSelection::Activity { focus: Some(focus) } = &request.selection else {
+        let CollectionSelection::Activity { focus: Some(focus), chain } = &request.selection else {
             return Err(CollectionStop::InvalidPage.error());
         };
-        Ok(Self { lookup: blocking_lookup(focus)?, profile: None })
+        Ok(Self { lookup: blocking_lookup(focus, chain)?, profile: None })
     }
 
     fn bind(read: BlockingRead, request: &CollectionRequest) -> Result<FrozenObservation> {

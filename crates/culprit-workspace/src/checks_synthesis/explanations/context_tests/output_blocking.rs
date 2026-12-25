@@ -28,7 +28,7 @@ async fn scenario(case: Case, sequence: u64) -> (EvidenceCapture, EvidenceCaptur
     let DiagnosticFocusPlan::Ready(focus) = episode.plan_focus(original.source(), victim, &reference).unwrap() else {
         panic!()
     };
-    let DiagnosticFocus::Blocking { focus } = *focus else { panic!() };
+    let DiagnosticFocus::Blocking { focus, .. } = *focus else { panic!() };
     let mut source = fixture.source;
     let SourceObservation::Activity { header: Some(ActivityCaptureHeader::FocusedBlocking { result }), .. } =
         &mut source.observation

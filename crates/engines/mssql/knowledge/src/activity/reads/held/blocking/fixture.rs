@@ -1,3 +1,4 @@
+use crate::activity::MssqlActivityPoint;
 use crate::activity::blocking::BlockingLookup;
 use crate::activity::reads::held::database_context::fixture::row as authority;
 use crate::activity::reads::held::fixture::{details, metadata};
@@ -6,7 +7,7 @@ use crate::instance::fixture::{epoch, metadata as platform};
 use crate::row::{NativeRow, Val, replace};
 use crate::session::ReadResult;
 use crate::session::scripted::FakeRead;
-use culprit_protocol::activity::ActivityWaitOwner;
+use culprit_protocol::activity::{ActivityFrame, ActivityWaitOwner};
 use culprit_protocol::request_work::RequestOrigin;
 use culprit_protocol::{CollectionBudget, SourceShutdown};
 
@@ -79,17 +80,25 @@ pub async fn native_lookup() -> BlockingLookup {
     lookup_of(waiter()).await
 }
 
-pub async fn lookup_of(waiter: NativeRow) -> BlockingLookup {
+/// What a poll makes of these sessions.
+pub async fn poll(sessions: Vec<NativeRow>) -> ActivityFrame<MssqlActivityPoint> {
     let mut values = bound();
-    values.push(Ok(vec![waiter, owner()]));
+    values.push(Ok(sessions));
     values.extend(bound());
     let mut original = reader(values, CollectionBudget::default());
     let frame = crate::activity::reads::held::census::capture(&mut original, None).await.unwrap();
     assert_eq!(original.close().await, SourceShutdown::Quiescent);
+    frame
+}
+
+pub async fn lookup_of(waiter: NativeRow) -> BlockingLookup {
+    let frame = poll(vec![waiter, owner()]).await;
     let current = frame.rows.iter().find(|row| row.key.session.id == "42").unwrap();
     let owners = current.wait.iter().flat_map(|wait| &wait.owners).filter_map(ActivityWaitOwner::session).collect();
     let statement_identity = current.statement_identity.as_ref();
     BlockingLookup {
+        recorded: Vec::new(),
+        ends: Vec::new(),
         origin: RequestOrigin {
             target: &frame.context.target,
             partition: &frame.context.partition,

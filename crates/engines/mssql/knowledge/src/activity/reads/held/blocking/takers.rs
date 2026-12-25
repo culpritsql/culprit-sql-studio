@@ -1,0 +1,165 @@
+//! Whether the statement at the end of the chain took the lock that the others wait for.
+//!
+//! What the poll saw is asked about, so a session that has gone on since then proves nothing.
+use super::super::{ActivityReader, SqlServerSession};
+use crate::request_work::lock_proof::{self as proof, LockHead, NotTried, ShownBy, UnknownTaker, lock_takers};
+use crate::rights;
+use culprit_model::{
+    ActivityKey, Result, derived_diagnosis::DerivedLockBasis, error::SourceRefusal, plan::DefinitionPayload,
+    plan::PayloadUnavailable,
+};
+use culprit_protocol::{
+    CollectionStop,
+    activity::{ActivityWait, ChainAnswer, LockTaker, NativeSessionDetails, RequestPoint},
+    derived_diagnosis::participants::DerivedUnproven,
+};
+
+/// What SQL Server calls a resource in front of a lock's name. An application chooses the rest of some of them.
+const LOCK_KINDS: [&str; 14] = [
+    "DATABASE",
+    "FILE",
+    "OBJECT",
+    "PAGE",
+    "KEY",
+    "EXTENT",
+    "RID",
+    "APPLICATION",
+    "METADATA",
+    "HOBT",
+    "ALLOCATION_UNIT",
+    "XACT",
+    "OIB",
+    "ROW_GROUP",
+];
+
+/// A session that waits for nobody while others wait for a lock of it, as the poll saw it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChainEnd {
+    key: ActivityKey,
+    head: Result<LockHead, UnknownTaker>,
+    wait_type: String,
+    kind: Option<&'static str>,
+}
+
+impl ChainEnd {
+    pub fn all_in<N: NativeSessionDetails, L>(rows: &[&RequestPoint<N, L>]) -> Vec<Self> {
+        let lock_waits =
+            rows.iter().filter(|row| row.waiting_on_lock == Some(true)).filter_map(|row| row.wait.as_ref());
+        let lock_waits = lock_waits.collect::<Vec<_>>();
+        let waits_for_nobody = |row: &&&RequestPoint<N, L>| row.wait.as_ref().is_none_or(|wait| wait.owners.is_empty());
+        let ends = rows.iter().filter(waits_for_nobody).filter_map(|end| {
+            let is_named = |wait: &&&ActivityWait<L>| {
+                wait.owners.iter().any(|owner| owner.session().as_ref() == Some(&end.key.session))
+            };
+            let mut asked = lock_waits.iter().filter(is_named).map(|wait| Self::new(end, wait));
+            let first = asked.next()?;
+            // The others can wait for a lock that is easier to judge.
+            Some(if first.head.is_ok() { first } else { asked.find(|next| next.head.is_ok()).unwrap_or(first) })
+        });
+        ends.collect()
+    }
+
+    fn new<N: NativeSessionDetails, L>(end: &RequestPoint<N, L>, wait: &ActivityWait<L>) -> Self {
+        let wait_type = wait.native_type.clone().unwrap_or_default();
+        let resource = wait.identified_resources.first().map(|resource| resource.native.id.as_str());
+        let head = match (end.open_transaction(), resource) {
+            (Some(transaction), Some(resource)) => match end.last_request() {
+                Some((began, _)) => LockHead::idle(&end.key, began, transaction, &wait_type, resource),
+                None => LockHead::new(&end.key, end.statement_identity.as_ref(), transaction, &wait_type, resource),
+            },
+            _ => Err(UnknownTaker::Unclear),
+        };
+        let named = resource.and_then(|resource| resource.split(':').next());
+        let kind = LOCK_KINDS.into_iter().find(|kind| Some(*kind) == named);
+        Self { key: end.key.clone(), head, wait_type, kind }
+    }
+
+    fn answer(&self, taker: proof::LockTaker) -> LockTaker {
+        let basis = |shown| match shown {
+            ShownBy::Locks => DerivedLockBasis::ServerListed,
+            ShownBy::Transaction => DerivedLockBasis::ConcludedFromTransaction,
+        };
+        match taker {
+            proof::LockTaker::CurrentStatement(shown) => LockTaker::Statement { basis: basis(shown) },
+            proof::LockTaker::ProbablyCurrentStatement => LockTaker::ProbablyStatement,
+            proof::LockTaker::LastRequest(shown) => LockTaker::LastRequest { basis: basis(shown) },
+            proof::LockTaker::Unknown(reason) => LockTaker::Unknown { reason: self.unproven(reason) },
+        }
+    }
+
+    fn unproven(&self, reason: UnknownTaker) -> DerivedUnproven {
+        let situation = |name: &str| DerivedUnproven::UntestedSituation { native_kind: name.into() };
+        match reason {
+            UnknownTaker::RightMissing => {
+                DerivedUnproven::Refused { refusal: SourceRefusal::missing_right(rights::STATE) }
+            }
+            UnknownTaker::NotAsked => DerivedUnproven::NotAsked,
+            UnknownTaker::ReadFailed(stop) => DerivedUnproven::ReadStopped { stop },
+            UnknownTaker::NoStatement => DerivedUnproven::NoCurrentStatement,
+            UnknownTaker::MovedOn => DerivedUnproven::StatementChanged,
+            UnknownTaker::NoConflictingLock => DerivedUnproven::QueuedBehindAnother,
+            UnknownTaker::WaitEnded => DerivedUnproven::WaitEnded,
+            UnknownTaker::HeldByCursor | UnknownTaker::HeldBySession | UnknownTaker::InsideAnotherStatement => {
+                DerivedUnproven::NotOfTheStatement
+            }
+            UnknownTaker::OpenCursor => DerivedUnproven::AnotherHolderPossible,
+            UnknownTaker::OpenTransaction => DerivedUnproven::EarlierStatements,
+            UnknownTaker::Unclear => DerivedUnproven::AnswerIncomplete,
+            UnknownTaker::NotTried(NotTried::LockedResource) => match self.kind {
+                Some(kind) => DerivedUnproven::UntestedLock { native_kind: kind.into() },
+                None => DerivedUnproven::AnswerIncomplete,
+            },
+            UnknownTaker::NotTried(NotTried::LockMode) => {
+                DerivedUnproven::UntestedLock { native_kind: self.wait_type.clone() }
+            }
+            UnknownTaker::NotTried(NotTried::SeveralRequests) => situation("MARS"),
+            UnknownTaker::NotTried(NotTried::DistributedTransaction) => situation("DTC"),
+            UnknownTaker::NotTried(NotTried::ClrCode) => situation("CLR"),
+            UnknownTaker::NotTried(NotTried::CompiledToNativeCode) => situation("NATIVE_COMPILATION"),
+            UnknownTaker::NotTried(NotTried::ServiceBroker) => situation("SERVICE_BROKER"),
+        }
+    }
+}
+
+impl<R: SqlServerSession> ActivityReader<R> {
+    /// One query for every end of the chain, and none if nothing of them can be asked about.
+    pub(super) async fn find_lock_takers(
+        &mut self,
+        ends: &[ChainEnd],
+        stopped: Option<CollectionStop>,
+        answers: &mut Vec<ChainAnswer>,
+    ) -> Result<()> {
+        let heads = ends.iter().filter_map(|end| end.head.clone().ok()).collect::<Vec<_>>();
+        let not_read = |stop| vec![proof::LockTaker::Unknown(UnknownTaker::ReadFailed(stop)); heads.len()];
+        let takers = match stopped {
+            Some(stop) => not_read(stop),
+            None => match lock_takers(&mut self.io, &heads).await {
+                Ok(found) => found.takers,
+                // SQL Server confirmed that it stopped, so what was read before still holds.
+                Err(error) if CollectionStop::from_error(&error) == CollectionStop::TimedOut => {
+                    not_read(CollectionStop::TimedOut)
+                }
+                Err(error) => return Err(error),
+            },
+        };
+        let mut takers = takers.into_iter();
+        for end in ends {
+            let taker = match &end.head {
+                Ok(_) => takers.next().unwrap_or(proof::LockTaker::Unknown(UnknownTaker::NotAsked)),
+                Err(reason) => proof::LockTaker::Unknown(reason.clone()),
+            };
+            let lock = Some(end.answer(taker));
+            match answers.iter_mut().find(|answer| answer.key == end.key) {
+                Some(answer) => answer.lock = lock,
+                None => {
+                    let statement = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
+                    answers.push(ChainAnswer { key: end.key.clone(), statement, code: None, lock });
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -91,7 +91,7 @@ impl<'a, Focus: ReadFocus<Answer>, Answer> ReadProgress<'a, Focus, Answer> {
             && history.analysis.needs_work()
             && !(history.lifecycle == DiagnosticLifecycle::Resolved
                 && history.analysis == DiagnosticAnalysisStatus::Partial
-                && history.report.is_some())
+                && history.brought_something())
     }
 
     pub fn has_owed_question(&self) -> bool {

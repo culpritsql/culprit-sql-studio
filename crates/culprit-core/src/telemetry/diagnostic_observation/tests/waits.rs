@@ -4,7 +4,9 @@ use super::{
 };
 use culprit_model::{Counter, EngineId};
 use culprit_portable_roster::engine_ids::{MYSQL, POSTGRES, YUGABYTE};
-use culprit_protocol::{ActivityWaitOwner, UnknownWaitOwner};
+use culprit_protocol::{
+    ActivityWaitOwner, DiagnosticAnalysisStatus, UnknownWaitOwner, collector_fleet::DiagnosticAnalysisIssue,
+};
 
 fn session(id: &str) -> ActivityWaitOwner {
     ActivityWaitOwner::Session { id: id.into(), generation: Some(actor().key.session.generation) }
@@ -64,7 +66,7 @@ fn eighteen_sessions_behind_one_are_one_case_that_names_whom_they_wait_for() {
     let case = only(&first.checkpoint.episodes);
     assert_eq!(head(case), Some((&session("51"), Some("9001"))));
     assert_eq!(case.signal.activity_key().unwrap().session.id, "80", "it waited longest");
-    let [(id, DiagnosticFocus::Blocking { focus })] = first.focuses.as_slice() else { panic!("one question") };
+    let [(id, DiagnosticFocus::Blocking { focus, .. })] = first.focuses.as_slice() else { panic!("one question") };
     assert_eq!((id, &focus.original.key.session.id), (&case.id, &"80".to_owned()));
 }
 
@@ -76,7 +78,7 @@ fn a_case_goes_on_with_the_same_head_whoever_waits_then() {
     let case = only(&next.checkpoint.episodes);
     assert_eq!((&case.id, case.lifecycle, &case.first), (&opened.id, DiagnosticLifecycle::Active, &opened.first));
     assert!(case.last_seen_at > opened.last_seen_at && case.latest != opened.latest);
-    let [(_, DiagnosticFocus::Blocking { focus })] = next.focuses.as_slice() else { panic!("one question") };
+    let [(_, DiagnosticFocus::Blocking { focus, .. })] = next.focuses.as_slice() else { panic!("one question") };
     assert_eq!(focus.original.key.session.id, "70", "the question is about somebody who still waits");
     assert_eq!(next.revisions.len(), 1);
 }
@@ -192,6 +194,29 @@ fn engines_whose_poll_names_no_blocker_keep_a_case_for_each_waiter() {
         let next = observe(&frame_for(2, rows(&["61"]), true, engine.clone(), port), Some(&first.checkpoint));
         assert_eq!(only(&next.checkpoint.episodes).signal.activity_key().unwrap().session.id, "61");
         let ended = next.revisions.iter().find(|revision| revision.episode.lifecycle == DiagnosticLifecycle::Resolved);
-        assert_eq!(ended.unwrap().episode.signal.activity_key().unwrap().session.id, "60");
+        let ended = &ended.unwrap().episode;
+        assert_eq!(ended.signal.activity_key().unwrap().session.id, "60");
+        assert_eq!(ended.issue, Some(DiagnosticAnalysisIssue::NativeContextGone), "nothing is left to ask about");
     }
+}
+
+/// SQL Server still knows the statements by the names that the poll recorded.
+#[test]
+fn a_question_that_nobody_asked_yet_outlives_the_wait() {
+    let first = observe(&frame(1, vec![behind("60", "51"), idle("51", "9001")], true), None);
+    let [(_, DiagnosticFocus::Blocking { chain, .. })] = first.focuses.as_slice() else { panic!("one question") };
+    assert_eq!(chain.iter().map(|member| member.original.key.session.id.as_str()).collect::<Vec<_>>(), ["51"]);
+    let over = observe(&frame(2, vec![], true), Some(&first.checkpoint));
+    let case = only(&over.checkpoint.episodes);
+    assert_eq!((case.lifecycle, case.issue.as_ref()), (DiagnosticLifecycle::Resolved, None));
+    assert!(case.needs_question(&first.focuses[0].1));
+
+    // The question was asked and brought nothing. Nobody asks again.
+    let mut asked = first.checkpoint.clone();
+    asked.episodes[0].analysis = DiagnosticAnalysisStatus::Partial;
+    asked.episodes[0].issue = Some(DiagnosticAnalysisIssue::NativeContextGone);
+    let over = observe(&frame(2, vec![], true), Some(&asked));
+    assert!(over.checkpoint.episodes.is_empty());
+    let [ended] = over.revisions.as_slice() else { panic!("one revision") };
+    assert_eq!(ended.episode.analysis, DiagnosticAnalysisStatus::Unresolved);
 }

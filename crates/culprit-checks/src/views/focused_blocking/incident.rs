@@ -25,7 +25,7 @@ type Report<Lock, Command, Wait, Resource, Candidate, Relation> = BlockingReport
     OutputBlockingReport<Relation>,
 >;
 
-impl<S: NativeSessionDetails + Clone + serde::Serialize, L: ActivityLock, Source>
+impl<S: NativeSessionDetails + Clone + serde::Serialize, L: ActivityLock + Clone, Source>
     FocusedClosure<'_, '_, RequestPoint<S, L>, Source>
 {
     pub fn incident<Cached: CachedStatementEvidence, Command, Wait, Resource, Candidate, Relation>(

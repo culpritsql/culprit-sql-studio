@@ -1,25 +1,37 @@
 //! A focused explanation can change only disposition and report. It cannot rewrite the original symptom, peak, native
 //! clocks or other owed questions, and it says nothing about whether the trouble goes on. The polls do.
-use crate::{DiagnosticAnalysisStatus, collector_fleet::DiagnosticAnalysisIssue};
+use crate::{
+    DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticLifecycle, collector_fleet::DiagnosticAnalysisIssue,
+};
 use culprit_model::identity::FocusedRequestBinding;
 
 pub struct FocusResult<Report> {
     analysis: DiagnosticAnalysisStatus,
     issue: Option<DiagnosticAnalysisIssue>,
     report: Option<Report>,
+    statements: Option<DiagnosticCaptureRef>,
 }
 
 impl<Report> FocusResult<Report> {
+    fn new(analysis: DiagnosticAnalysisStatus, issue: Option<DiagnosticAnalysisIssue>, report: Option<Report>) -> Self {
+        Self { analysis, issue, report, statements: None }
+    }
+
+    /// The same capture also has statements that the poll had named.
+    pub fn with_statements(self, capture: DiagnosticCaptureRef) -> Self {
+        Self { statements: Some(capture), ..self }
+    }
+
     pub fn analyzed(report: Report) -> Self {
-        Self { analysis: DiagnosticAnalysisStatus::Analyzed, issue: None, report: Some(report) }
+        Self::new(DiagnosticAnalysisStatus::Analyzed, None, Some(report))
     }
 
     pub fn partial(report: Option<Report>, issue: DiagnosticAnalysisIssue) -> Self {
-        Self { analysis: DiagnosticAnalysisStatus::Partial, issue: Some(issue), report }
+        Self::new(DiagnosticAnalysisStatus::Partial, Some(issue), report)
     }
 
     pub fn unresolved(report: Option<Report>, issue: DiagnosticAnalysisIssue) -> Self {
-        Self { analysis: DiagnosticAnalysisStatus::Unresolved, issue: Some(issue), report }
+        Self::new(DiagnosticAnalysisStatus::Unresolved, Some(issue), report)
     }
 
     /// Missing detail at a later guard never establishes recovery from an earlier symptom.
@@ -41,6 +53,14 @@ impl<Report> FocusResult<Report> {
         state.issue = self.issue;
         if let Some(report) = self.report {
             state.report = Some(report.into());
+        }
+        if self.statements.is_some() {
+            state.statements = self.statements;
+        }
+        // Another try wouldn't find it either once the wait is over.
+        let gone = matches!(state.issue, Some(DiagnosticAnalysisIssue::NativeContextGone));
+        if gone && state.lifecycle == DiagnosticLifecycle::Resolved && !state.brought_something() {
+            state.analysis = DiagnosticAnalysisStatus::Unresolved;
         }
     }
 }

@@ -1,4 +1,5 @@
 //! Implemented questions retain an exact original receipt; only request questions carry an Activity participant.
+use crate::telemetry::ChainMember;
 use crate::telemetry::NativeDataset;
 use crate::telemetry::RequestFocusPolicy;
 use crate::telemetry::SnapshotInput;
@@ -28,6 +29,10 @@ pub enum DiagnosticFocus {
     },
     Blocking {
         focus: Box<ActivityRequestFocus>,
+        /// The others of the chain, whose statements a server can name after they ended.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        #[ts(as = "Option<Vec<ChainMember>>", optional)]
+        chain: Vec<ChainMember>,
     },
     CurrentRequestWork {
         focus: Box<ActivityRequestFocus>,
@@ -48,7 +53,7 @@ impl DiagnosticFocus {
         match self {
             Self::RecordedExecution { focus } => Origin::Execution(focus),
             Self::SourceRead { focus } => Origin::Source(focus),
-            Self::Blocking { focus } | Self::CurrentRequestWork { focus } => Origin::Request(focus),
+            Self::Blocking { focus, .. } | Self::CurrentRequestWork { focus } => Origin::Request(focus),
             Self::Mssql(focus) => Origin::Request(focus.participant()),
         }
     }
@@ -72,7 +77,7 @@ impl DiagnosticFocus {
     pub fn activity_participant_mut(&mut self) -> Option<&mut ActivityRequestFocus> {
         match self {
             Self::RecordedExecution { .. } | Self::SourceRead { .. } => None,
-            Self::Blocking { focus } | Self::CurrentRequestWork { focus } => Some(focus),
+            Self::Blocking { focus, .. } | Self::CurrentRequestWork { focus } => Some(focus),
             Self::Mssql(focus) => Some(focus.participant_mut()),
         }
     }
@@ -103,7 +108,7 @@ impl DiagnosticFocus {
         match self {
             Self::RecordedExecution { focus } => focus.is_valid(),
             Self::SourceRead { focus } => focus.is_valid(),
-            Self::Blocking { focus } => focus.is_blocking_focus(),
+            Self::Blocking { focus, chain } => focus.is_blocking_focus() && focus.accepts_chain(chain),
             Self::CurrentRequestWork { focus } => focus.is_current_request_work_focus(),
             Self::Mssql(focus) => focus.is_valid(),
         }
@@ -112,7 +117,7 @@ impl DiagnosticFocus {
         Some(match self {
             Self::RecordedExecution { focus } => focus.selection(),
             Self::SourceRead { .. } => return None,
-            Self::Blocking { focus } => CollectionSelection::focused_blocking(focus.clone()),
+            Self::Blocking { focus, chain } => CollectionSelection::blocking_chain(focus.clone(), chain.clone()),
             Self::CurrentRequestWork { focus } => {
                 CollectionSelection::focused_request_snapshot(SnapshotDataset::CurrentRequestWork, focus.clone())
             }
@@ -122,7 +127,9 @@ impl DiagnosticFocus {
     pub fn from_selection(selection: &CollectionSelection) -> Option<Self> {
         match selection {
             CollectionSelection::SourceRead { focus, .. } => Some(Self::SourceRead { focus: focus.clone() }),
-            CollectionSelection::Activity { focus: Some(focus) } => Some(Self::Blocking { focus: focus.clone() }),
+            CollectionSelection::Activity { focus: Some(focus), chain } => {
+                Some(Self::Blocking { focus: focus.clone(), chain: chain.clone() })
+            }
             CollectionSelection::Snapshot {
                 dataset: SnapshotDataset::Native(NativeDataset::Mssql(dataset)),
                 input: Some(SnapshotInput::Focused { focus, partition }),
@@ -186,7 +193,10 @@ impl DiagnosticFocus {
         let originals = match self {
             Self::SourceRead { focus } => focus.references().collect(),
             Self::Mssql(focus) => focus.references(),
-            _ => vec![self.parent()],
+            Self::Blocking { focus, chain } => {
+                std::iter::once(&focus.parent).chain(chain.iter().map(|member| &member.parent)).collect()
+            }
+            Self::RecordedExecution { .. } | Self::CurrentRequestWork { .. } => vec![self.parent()],
         };
         originals.into_iter().filter(move |reference| {
             if seen.contains(reference) {

@@ -85,7 +85,7 @@ pub(super) fn selection(request: &CollectionRequest) -> CaptureSelection {
     if let CollectionSubject::Shared { resource } = &request.subject {
         return CaptureSelection::Node(resource.clone());
     }
-    if matches!(&request.selection, CollectionSelection::Activity { focus: None }) {
+    if matches!(&request.selection, CollectionSelection::Activity { focus: None, .. }) {
         return CaptureSelection::Activity(None);
     }
     if let Some(focus) = request.selection.database_request_focus(SnapshotDataset::CurrentRequestWork) {

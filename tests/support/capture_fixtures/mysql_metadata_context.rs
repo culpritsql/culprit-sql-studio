@@ -202,6 +202,8 @@ pub fn metadata_lock_context_result(
             Box::new(context),
             Box::new(MetadataLockContextDescription {
                 request: ActivityBlockingFocusResult {
+                    chain: Vec::new(),
+                    answers: Vec::new(),
                     focus: original.clone(),
                     binding: if case == EndedRequest {
                         FocusedRequestBinding::ParticipantMissing

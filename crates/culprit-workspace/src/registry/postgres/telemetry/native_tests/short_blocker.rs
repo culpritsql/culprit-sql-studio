@@ -85,7 +85,7 @@ async fn sample_while_blocked(
         .focuses
         .into_iter()
         .find_map(|(_, focus)| match focus {
-            DiagnosticFocus::Blocking { focus } if focus.original.key.session == *waiter => Some(focus),
+            DiagnosticFocus::Blocking { focus, .. } if focus.original.key.session == *waiter => Some(focus),
             _ => None,
         })
         .expect("one native wait under the default diagnostic policy");

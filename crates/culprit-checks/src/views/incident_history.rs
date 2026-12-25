@@ -12,8 +12,8 @@ use culprit_protocol::reports::incident_history_report::{
     selection::{Revision, ordered},
 };
 use culprit_protocol::{
-    DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticEvidenceRef, DiagnosticLifecycle, NativeRecordIdentity,
-    SourceWorkState,
+    CollectionStop, DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticEvidenceRef, DiagnosticLifecycle,
+    NativeRecordIdentity, SourceWorkState,
     collector_fleet::{DiagnosticAnalysisIssue, MissingIdentity},
     diagnostic_revision::{DiagnosticInvestigationOutcome, DiagnosticRevision, FocusIntent, RevisionEpisode},
     source_observation::DIAGNOSTICS_SOURCE,
@@ -393,7 +393,7 @@ fn analysis(value: DiagnosticAnalysisStatus) -> &'static str {
         DiagnosticAnalysisStatus::Unresolved => "unresolved",
     }
 }
-fn issue_message(issue: &DiagnosticAnalysisIssue) -> Message {
+pub(crate) fn issue_message(issue: &DiagnosticAnalysisIssue) -> Message {
     let reason = match issue {
         DiagnosticAnalysisIssue::Queued => "queued",
         DiagnosticAnalysisIssue::NoGapBetweenPolls => "no-gap",
@@ -415,12 +415,18 @@ fn issue_message(issue: &DiagnosticAnalysisIssue) -> Message {
             return message!("view.incident_history.not_planned", rule = rule.as_deref().unwrap_or("unknown"));
         }
         DiagnosticAnalysisIssue::NativeContextGone => "gone",
+        DiagnosticAnalysisIssue::OnlyStatements => "statements",
         DiagnosticAnalysisIssue::SourceChanged => "changed",
         DiagnosticAnalysisIssue::SourceUnavailable {
             code: Some(culprit_model::error::ErrorCode::PermissionDenied),
             ..
         } => "denied",
-        DiagnosticAnalysisIssue::SourceUnavailable { .. } => "source",
+        DiagnosticAnalysisIssue::SourceUnavailable { stopped, .. } => match stopped {
+            Some(CollectionStop::Pressure) => "busy",
+            Some(CollectionStop::PressureUnavailable) => "load-unknown",
+            Some(CollectionStop::CancellationUnconfirmed) => "cut-off",
+            _ => "source",
+        },
         DiagnosticAnalysisIssue::BudgetExhausted => "budget",
         DiagnosticAnalysisIssue::Unsupported => "unsupported",
         DiagnosticAnalysisIssue::EvidenceUnavailable => "evidence",

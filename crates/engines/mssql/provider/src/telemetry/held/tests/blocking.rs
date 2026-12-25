@@ -50,6 +50,8 @@ async fn seen_by<R: SqlServerSession>(mut original: ActivityReader<R>) -> (Block
     }
     .into_owned();
     let lookup = BlockingLookup {
+        recorded: Vec::new(),
+        ends: Vec::new(),
         origin,
         epoch: frame.snapshot.epoch.clone().unwrap(),
         query_hash: current.query_hash.clone(),
@@ -59,11 +61,11 @@ async fn seen_by<R: SqlServerSession>(mut original: ActivityReader<R>) -> (Block
 }
 
 #[test]
-fn the_selected_schema_lock_envelope_pays_twelve_total_and_preserves_every_tighter_caller_limit() {
+fn the_follow_up_may_send_every_query_that_a_chain_can_need_and_keeps_every_tighter_limit() {
     let budget = bounded_budget(&CollectionBudget::default());
-    assert_eq!(budget.max_queries, 12);
+    assert_eq!(budget.max_queries, 15);
     assert_eq!(bounded("mssql.activity", &CollectionBudget::default()).max_queries, 8);
-    assert_eq!(ReadSession::budget_after_setup(budget.clone()).unwrap().max_queries, 11);
+    assert_eq!(ReadSession::budget_after_setup(budget.clone()).unwrap().max_queries, 14);
     assert_eq!(budget.statement_timeout_ms, 1_000);
     assert_eq!(budget.total_timeout_ms, 15_000);
     assert_eq!(budget.max_snapshot_rows, 500);
@@ -139,6 +141,8 @@ async fn focused_safety_profile_checks_the_selected_source_and_the_original_conn
             reader,
             BlockingRequest {
                 lookup: BlockingLookup {
+                    recorded: Vec::new(),
+                    ends: Vec::new(),
                     origin: lookup.origin.clone(),
                     epoch: lookup.epoch.clone(),
                     query_hash: lookup.query_hash.clone(),

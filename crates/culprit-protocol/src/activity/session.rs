@@ -35,6 +35,11 @@ pub trait NativeSessionDetails: Sized {
     }
     /// The transaction that this session has open, if the activity key doesn't already name it.
     fn open_transaction(&self) -> Option<&str>;
+    /// When the last request of the session began and ended, as the server says it. A session that runs nothing did
+    /// nothing else since if both are still the same.
+    fn last_request(&self) -> Option<(&str, &str)> {
+        None
+    }
 }
 
 impl<Native> ActivitySessionContext<Native> {
@@ -114,5 +119,9 @@ impl<Native: NativeSessionDetails> ActivitySession for ActivitySessionContext<Na
 
     fn open_transaction(&self) -> Option<&str> {
         self.native.as_deref().and_then(Native::open_transaction)
+    }
+
+    fn last_request(&self) -> Option<(&str, &str)> {
+        self.native.as_deref().and_then(Native::last_request)
     }
 }

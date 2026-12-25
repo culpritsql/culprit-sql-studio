@@ -317,7 +317,7 @@ fn select_episodes(
     let DiagnosticFocusPlan::Ready(planned) = lock_ep.plan_focus(source, waiter_obs, &refs[waiter_pos])? else {
         panic!()
     };
-    let DiagnosticFocus::Blocking { focus: lock_focus } = *planned else { panic!() };
+    let DiagnosticFocus::Blocking { focus: lock_focus, .. } = *planned else { panic!() };
     Ok((output_ep, output_focus, output_exec, lock_ep, *lock_focus))
 }
 

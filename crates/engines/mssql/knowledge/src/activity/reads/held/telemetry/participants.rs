@@ -15,8 +15,9 @@ use culprit_protocol::{CollectionBudget, NativeReadContext, activity::ActivityFr
 const MAX_BASELINE_ROWS: u32 = 500;
 pub const MAX_BASELINE_READER_QUERIES: u32 = 7;
 /// Two local authority checks, activity and current statements, one participant recheck,
-/// and two additional endpoint snapshots for a selected schema-lock victim.
-const MAX_BLOCKING_READER_QUERIES: u32 = 11;
+/// two additional endpoint snapshots for a selected schema-lock victim, and the texts of what the poll had seen. The
+/// texts are read twice if somebody begins to change a procedure in between. The last one asks who took the lock.
+const MAX_BLOCKING_READER_QUERIES: u32 = 14;
 
 pub fn census_budget(requested: &CollectionBudget) -> CollectionBudget {
     let mut bounded = requested.clone();

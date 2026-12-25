@@ -97,7 +97,7 @@ pub struct StatementText {
 }
 
 impl StatementText {
-    fn missing(reason: PayloadUnavailable) -> Self {
+    pub(crate) fn missing(reason: PayloadUnavailable) -> Self {
         Self { text: Err(reason), module: None, code: None }
     }
 }

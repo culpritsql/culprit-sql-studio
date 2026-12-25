@@ -3,9 +3,12 @@
 
 use super::{
     ActivityFocusSource, ActivityIndex, ActivityLock, ActivityRequestFocus, BlockingClosureDescription,
-    BlockingClosureStatus, RequestPoint, RequestSession, all_observed,
+    BlockingClosureStatus, ChainAnswer, ChainMember, NativeSessionDetails, RequestPoint, RequestSession, RequestWork,
+    all_observed, chain::answers_question,
 };
-use crate::{ActivitySnapshotDescription, NativeReadContext, request_work::FocusedRequestOutcome};
+use crate::{
+    ActivitySnapshotDescription, DiagnosticEvidenceRef, NativeReadContext, request_work::FocusedRequestOutcome,
+};
 use culprit_model::{
     ActivityScopeBasis, ObservationBounds,
     error::ErrorCode,
@@ -20,6 +23,14 @@ use ts_rs::TS;
 #[engine_owners(api = culprit_model)]
 pub struct ActivityBlockingFocusResult<Row> {
     pub focus: ActivityRequestFocus<Row>,
+    /// The others of the chain that the question named.
+    #[serde(default = "Vec::new", skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<ChainMember<Row>>>", optional)]
+    pub chain: Vec<ChainMember<Row>>,
+    /// What the rows of the question had named. It doesn't need the chain to be there still.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<ChainAnswer>>", optional)]
+    pub answers: Vec<ChainAnswer>,
     pub binding: FocusedRequestBinding,
     pub membership: FocusedRequestMembership,
     /// Final request guard, separate from the earlier native point and from incident recovery.
@@ -34,13 +45,20 @@ pub struct NativeBlockingRead<Row, Detail = ()> {
     pub outcome: FocusedRequestOutcome,
     pub request_end: BlockingRequestState,
     pub closure: BlockingClosureDescription,
+    pub answers: Vec<ChainAnswer>,
     pub detail: Detail,
 }
 
 impl<Row, Detail> NativeBlockingRead<Row, Detail> {
-    pub fn receipt<Actor>(&self, focus: ActivityRequestFocus<Actor>) -> ActivityBlockingFocusResult<Actor> {
+    pub fn receipt<Actor>(
+        &self,
+        focus: ActivityRequestFocus<Actor>,
+        chain: Vec<ChainMember<Actor>>,
+    ) -> ActivityBlockingFocusResult<Actor> {
         ActivityBlockingFocusResult {
             focus,
+            chain,
+            answers: self.answers.clone(),
             binding: self.outcome.binding,
             membership: self.outcome.membership,
             request_end: self.request_end,
@@ -67,9 +85,39 @@ impl<Row> ActivityBlockingFocusResult<Row> {
     }
 }
 
+impl<N, L> ActivityBlockingFocusResult<RequestPoint<N, L>> {
+    /// The rows of the poll that the question named, and the receipt of each.
+    pub fn asked(&self) -> impl Iterator<Item = (&RequestPoint<N, L>, &DiagnosticEvidenceRef)> {
+        let own = (&self.focus.original, &self.focus.parent);
+        std::iter::once(own).chain(self.chain.iter().map(|member| (&member.original, &member.parent)))
+    }
+
+    /// What the read brought back for this row of a poll. The same session can have run something else in another poll.
+    pub fn answer_about(&self, row: &RequestPoint<N, L>) -> Option<&ChainAnswer>
+    where
+        N: NativeSessionDetails,
+    {
+        let was_asked = self.asked().any(|(asked, _)| asked.shows_the_same_work(row));
+        was_asked.then(|| self.answers.iter().find(|answer| answer.key == row.key))?
+    }
+
+    /// The texts of what this row ran. The same statement has the same text, whichever session ran it.
+    pub fn texts_for(&self, row: &RequestPoint<N, L>) -> Option<&ChainAnswer>
+    where
+        N: NativeSessionDetails,
+    {
+        let work = row.work();
+        let runs_the_same = |asked: &&RequestPoint<N, L>| work != RequestWork::Unnamed && asked.work() == work;
+        let mut same = self.asked().map(|(asked, _)| asked).filter(runs_the_same);
+        self.answer_about(row).or_else(|| same.find_map(|asked| self.answer_about(asked)))
+    }
+}
+
 impl<N: RequestSession, L: ActivityLock> ActivityBlockingFocusResult<RequestPoint<N, L>> {
     pub fn is_valid_header(&self, snapshot: &ActivitySnapshotDescription) -> bool {
         self.focus.is_blocking_focus()
+            && self.focus.accepts_chain(&self.chain)
+            && answers_question(&self.answers, self.asked().map(|(row, _)| row))
             && snapshot.is_valid()
             && !snapshot.coverage.complete_scope
             && self.closure.is_valid()

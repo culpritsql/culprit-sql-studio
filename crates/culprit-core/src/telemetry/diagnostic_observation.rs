@@ -144,8 +144,9 @@ pub fn observe_diagnostic_activity(
         let issue = if gone {
             // A request that ended can't be read any more. What an earlier read found or brought back still counts.
             let read = episode.analysis == DiagnosticAnalysisStatus::Collecting
-                || episode.analysis == DiagnosticAnalysisStatus::Partial && episode.report.is_some();
-            (episode.owes_primary_analysis() && !read).then_some(DiagnosticAnalysisIssue::NativeContextGone)
+                || episode.analysis == DiagnosticAnalysisStatus::Partial && episode.brought_something();
+            (episode.owes_primary_analysis() && !read && !can_still_ask(episode))
+                .then_some(DiagnosticAnalysisIssue::NativeContextGone)
         } else {
             matches!(&episode.signal, DiagnosticSignal::Activity { policy: original, .. } if original != policy)
                 .then_some(DiagnosticAnalysisIssue::PolicyChanged)
@@ -156,6 +157,16 @@ pub fn observe_diagnostic_activity(
         })
     })?;
     Ok(batch.finish()?.with_focuses(focuses))
+}
+
+/// Who blocked whom is in the poll. The question about it also brings the statements, and a server that knows them by
+/// name answers that after the wait is over.
+fn can_still_ask(episode: &DiagnosticEpisode) -> bool {
+    let not_asked = matches!(episode.analysis, DiagnosticAnalysisStatus::Pending | DiagnosticAnalysisStatus::Deferred);
+    let engine = episode.scope.target.engine();
+    not_asked
+        && matches!(episode.signal, DiagnosticSignal::LockWait { .. })
+        && crate::engines::native_spec_for_id(&engine).requests().knows_statements_by_name()
 }
 
 fn signals(

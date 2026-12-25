@@ -437,6 +437,8 @@ pub enum DiagnosticAnalysisIssue {
         part: MissingIdentity,
     },
     NativeContextGone,
+    /// The wait was over, and the read still brought statements that the poll had named.
+    OnlyStatements,
     SourceChanged,
     SourceUnavailable {
         code: Option<ErrorCode>,

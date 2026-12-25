@@ -2,8 +2,8 @@
 use super::{DiagnosticRevision, FocusIntent, RevisionEpisode};
 use crate::{DiagnosticAnalysisStatus, collector_fleet::DiagnosticAnalysisIssue};
 use crate::{
-    DiagnosticEvidenceRef, DiagnosticLifecycle, DiagnosticRecoveryProof, activity::ActivityRequestFocus,
-    blocking::Recurrence, diagnostic_scope::DiagnosticScope,
+    DiagnosticCaptureRef, DiagnosticEvidenceRef, DiagnosticLifecycle, DiagnosticRecoveryProof,
+    activity::ActivityRequestFocus, blocking::Recurrence, diagnostic_scope::DiagnosticScope,
 };
 use crate::{
     NativeRecordIdentity, capture_digest,
@@ -57,6 +57,11 @@ pub struct EpisodeHistory<Source, Signal, Report, Stages> {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub recurrence: Option<Recurrence>,
+    /// The follow-up that read the statements of the poll by their names. It can have them without a row, because the
+    /// sessions were gone by then.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub statements: Option<DiagnosticCaptureRef>,
     /// Compact reference only; the complete event belongs to immutable revision history.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -130,6 +135,7 @@ impl<Source: DiagnosticSource, Signal: RevisionSignal, Report, Stages: Default>
             latest: evidence,
             recovery: None,
             recurrence: None,
+            statements: None,
             investigation_event: None,
         })
     }
@@ -228,6 +234,11 @@ impl<Source, Signal, Report, Stages> EpisodeHistory<Source, Signal, Report, Stag
         Report: RevisionReport<Signal>,
     {
         self.report.as_ref().map(RevisionReport::evidence)
+    }
+
+    /// Whether a follow-up found the wait, or at least statements that the poll had named.
+    pub fn brought_something(&self) -> bool {
+        self.report.is_some() || self.statements.is_some()
     }
 
     pub fn analysis_is_consistent(&self) -> bool
@@ -433,6 +444,7 @@ mod tests {
             latest: evidence.clone(),
             recovery: None,
             recurrence: None,
+            statements: None,
             investigation_event: None,
         };
         assert!(history.is_single_point(&evidence, "2026-10-01T10:00:00.120000000Z"));

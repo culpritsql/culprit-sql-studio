@@ -21,6 +21,7 @@ pub fn may_ask_again(issue: &DiagnosticAnalysisIssue) -> bool {
         | Issue::PolicyChanged
         | Issue::MissingNativeIdentity { .. }
         | Issue::NativeContextGone
+        | Issue::OnlyStatements
         | Issue::SourceChanged
         | Issue::BudgetExhausted
         | Issue::Unsupported

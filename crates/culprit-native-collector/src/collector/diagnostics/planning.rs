@@ -24,6 +24,7 @@ pub(crate) fn outlasts_polls(issue: &DiagnosticAnalysisIssue) -> bool {
         | Issue::PolicyChanged
         | Issue::MissingNativeIdentity { .. }
         | Issue::NativeContextGone
+        | Issue::OnlyStatements
         | Issue::SourceChanged
         | Issue::Unsupported
         | Issue::EvidenceUnavailable => true,

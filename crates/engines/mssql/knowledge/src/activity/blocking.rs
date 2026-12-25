@@ -1,8 +1,12 @@
 //! Native coordinates selected from a blocking parent and the completed bounded follow-up.
-use super::MssqlActivityPoint;
+use super::{
+    MssqlActivityPoint,
+    reads::held::blocking::{ChainEnd, RecordedWork},
+};
 use culprit_model::{NativeActivityIdentity, Result};
 use culprit_protocol::{
-    CollectionStop, CollectionTarget, SourcePartition, activity::ACTIVITY_SESSIONS_SOURCE,
+    CollectionStop, CollectionTarget, SourcePartition,
+    activity::{ACTIVITY_SESSIONS_SOURCE, ChainMember},
     request_work::NativeRequestOrigin,
 };
 
@@ -34,6 +38,10 @@ pub struct BlockingLookup {
     pub epoch: String,
     pub query_hash: Option<String>,
     pub owner_sessions: Vec<NativeActivityIdentity>,
+    /// What the poll had recorded of everybody in the question.
+    pub recorded: Vec<RecordedWork>,
+    /// Those of them for whom others waited, and who waited for nobody.
+    pub ends: Vec<ChainEnd>,
 }
 
 impl BlockingLookup {
@@ -41,6 +49,7 @@ impl BlockingLookup {
         focus: &culprit_protocol::activity::ActivityRequestFocus<
             culprit_protocol::activity::RequestPoint<SessionCtx, Lock>,
         >,
+        chain: &[ChainMember<culprit_protocol::activity::RequestPoint<SessionCtx, Lock>>],
     ) -> Result<Self>
     where
         SessionCtx: culprit_protocol::activity::RequestSession,
@@ -60,7 +69,11 @@ impl BlockingLookup {
             .iter()
             .flat_map(|wait| &wait.owners)
             .filter_map(culprit_protocol::ActivityWaitOwner::session);
+        let rows = std::iter::once(&focus.original).chain(chain.iter().map(|member| &member.original));
+        let rows = rows.collect::<Vec<_>>();
         Ok(Self {
+            recorded: rows.iter().filter_map(|row| RecordedWork::of(row)).collect(),
+            ends: ChainEnd::all_in(&rows),
             origin: focus.request_origin().into_owned(),
             epoch: focus.epoch.clone(),
             query_hash: focus.original.query_hash.clone(),

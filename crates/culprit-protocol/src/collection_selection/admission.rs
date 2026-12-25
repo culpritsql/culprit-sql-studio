@@ -124,10 +124,10 @@ where
                 }
                 true
             }
-            CollectionSelection::Activity { focus: None } => true,
-            CollectionSelection::Activity { focus: Some(focus) } => {
+            CollectionSelection::Activity { focus: None, chain } => chain.is_empty(),
+            CollectionSelection::Activity { focus: Some(focus), chain } => {
                 self.subject.require_database()?;
-                focus.is_blocking_focus()
+                focus.is_blocking_focus() && focus.accepts_chain(chain)
             }
             CollectionSelection::Snapshot { dataset, input } => {
                 return validate_snapshot(*dataset, input.as_ref(), &self.subject);

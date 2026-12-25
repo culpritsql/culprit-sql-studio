@@ -161,7 +161,7 @@ async fn activity_focus(
 ) -> (CollectionDescription, ActivityRequestFocus) {
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::Activity { focus: None },
+        selection: CollectionSelection::plain_activity(),
         budget: CollectionBudget::default(),
     };
     let (mut source, _) = source(

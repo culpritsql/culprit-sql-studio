@@ -231,7 +231,7 @@ fn recovery_replies() -> Replies {
 async fn request() -> CollectionRequest {
     let baseline = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::Activity { focus: None },
+        selection: CollectionSelection::plain_activity(),
         budget: CollectionBudget::default(),
     };
     let metadata_at_original =

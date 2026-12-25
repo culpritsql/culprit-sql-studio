@@ -156,6 +156,11 @@ impl DerivedStatement {
         }
     }
 
+    /// Whether anything tells which statement it is. Without that there is nothing that could be responsible.
+    pub fn is_known(&self) -> bool {
+        self.identity.is_some() || self.code.is_some() || self.query_hash.is_some() || self.sql.is_available()
+    }
+
     fn redact(&mut self, grammar: &GrammarProfile) {
         self.texts_mut().for_each(|text| text.redact_for_grammar(grammar));
         let Self { identity, code, query_hash, object, sql, observed_at, history } = self;
@@ -284,6 +289,8 @@ pub enum DerivedStatementSupport {
     /// The server opened its transaction for this one statement. Whether something else of the session has the lock, such as
     /// an open cursor, isn't known.
     OwnTransaction,
+    /// The transaction began in this request, which has ended. So one of its statements has the lock.
+    InLastRequest { basis: DerivedLockBasis },
     /// The same transaction was seen with it on that object earlier.
     SeenOnObject { observed_at: String, evidence: Vec<DiagnosticEvidenceRef> },
     /// It held part of the memory or the workers that ran short.
@@ -294,13 +301,17 @@ impl DerivedStatementSupport {
     fn redact(&mut self) {
         match self {
             Self::WritesBlockedObject | Self::OwnTransaction | Self::HeldScarceResource => {}
+            Self::InLastRequest { basis } => public(basis),
             Self::SeenOnObject { observed_at, evidence } => public((observed_at, evidence)),
         }
     }
 
     fn is_valid(&self) -> bool {
         match self {
-            Self::WritesBlockedObject | Self::OwnTransaction | Self::HeldScarceResource => true,
+            Self::WritesBlockedObject
+            | Self::OwnTransaction
+            | Self::InLastRequest { .. }
+            | Self::HeldScarceResource => true,
             Self::SeenOnObject { observed_at, evidence } => super::utc(observed_at) && cited(evidence),
         }
     }
@@ -441,7 +452,7 @@ impl DerivedUnproven {
         }
     }
 
-    pub(super) fn is_valid(&self) -> bool {
+    pub(crate) fn is_valid(&self) -> bool {
         match self {
             Self::UntestedLock { native_kind } | Self::UntestedSituation { native_kind } => bounded(native_kind),
             Self::Refused { refusal: SourceRefusal::MissingRight { rights } } => {

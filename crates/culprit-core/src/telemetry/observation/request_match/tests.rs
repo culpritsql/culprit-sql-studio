@@ -434,7 +434,7 @@ fn focused_blocking_defenses_check_coverage_source_and_subject_in_order() {
     let (source, result, _) = crate::telemetry::blocking::tests::fixture(true);
     let request = request(CollectionSelection::focused_blocking(Box::new(result.focus.clone())));
     let mut switched = request.clone();
-    let CollectionSelection::Activity { focus: Some(other) } = &mut switched.selection else { unreachable!() };
+    let CollectionSelection::Activity { focus: Some(other), .. } = &mut switched.selection else { unreachable!() };
     other.parent.payload_sha256 = digest(b"another original participant");
     assert_rule(
         SourceObservation::matches_focused_blocking(&source, &switched),

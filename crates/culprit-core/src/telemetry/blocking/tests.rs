@@ -11,7 +11,7 @@ use crate::telemetry::{
 };
 use culprit_model::MeasurementScope;
 use culprit_model::identity::BlockingRequestState;
-use culprit_model::plan::digest;
+use culprit_model::plan::{DefinitionPayload, digest};
 use culprit_model::{
     ActivityScopeBasis,
     identity::{FocusedRequestBinding, FocusedRequestMembership},
@@ -23,13 +23,15 @@ use culprit_model::{
 use culprit_protocol::ActivityWaitOwner;
 use culprit_protocol::{
     ActivityBlockingStatus, ActivityCondition, ActivityPopulation, DiagnosticAnalysisStatus, DiagnosticLifecycle,
-    TransactionWaitOwner, activity::ActivityCounters, collector_fleet::ActivityPolicy,
+    TransactionWaitOwner,
+    activity::ActivityCounters,
+    collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue},
 };
 use culprit_protocol::{ActivitySnapshotDescription, SourcePartition};
 use culprit_protocol::{CollectionBudget, CollectionSubject, DiagnosticEvidenceRef};
 use culprit_protocol::{
     MAX_BLOCKING_LOOKUPS, MAX_BLOCKING_PARTICIPANTS,
-    activity::{BlockingClosureDescription, BlockingClosureStatus, MAX_BLOCKING_DEPTH},
+    activity::{BlockingClosureDescription, BlockingClosureStatus, LockTaker, MAX_BLOCKING_DEPTH},
 };
 
 mod maintenance;
@@ -97,6 +99,8 @@ fn fixture_from(
     ];
     let rows = vec![waiter, owner];
     let result = ActivityBlockingFocusResult {
+        chain: Vec::new(),
+        answers: Vec::new(),
         focus,
         binding: if qualified_parent {
             FocusedRequestBinding::Matched
@@ -403,7 +407,7 @@ fn native_lock_wait_without_a_duration_plans_one_question_and_a_timed_symptom_do
             .unwrap();
         assert_eq!(update.focuses.len(), 1, "native and timed symptoms must not open duplicate native questions");
         assert_eq!(update.focuses[0].0, native.id);
-        let DiagnosticFocus::Blocking { focus } = &update.focuses[0].1 else { panic!("native blocking question") };
+        let DiagnosticFocus::Blocking { focus, .. } = &update.focuses[0].1 else { panic!("native blocking question") };
         assert!(focus.matches_parent(&source, &row, &refs[0]));
         let timed = update
             .checkpoint
@@ -458,7 +462,7 @@ fn a_genuinely_qualified_original_plans_one_question_and_retains_every_explanati
     let DiagnosticFocusPlan::Ready(question) = planned else {
         panic!("qualified original asks a native lock question")
     };
-    assert_eq!(*question, DiagnosticFocus::Blocking { focus: Box::new(result.focus.clone()) });
+    assert_eq!(*question, DiagnosticFocus::Blocking { focus: Box::new(result.focus.clone()), chain: Vec::new() });
     assert_eq!(DiagnosticFocus::from_selection(&question.activity_selection().unwrap()), Some(*question));
 
     let references = current_references(&source, &rows);
@@ -701,4 +705,84 @@ fn a_same_session_relationship_keeps_both_requests_but_never_selects_an_owner_re
         update.checkpoint.episodes[0].report.is_some(),
         "the authentic raw relationship remains explained as unresolved"
     );
+}
+
+/// Without a row, only the texts say that this read belongs to the incident.
+#[test]
+fn a_chain_that_is_gone_leaves_its_statements_if_the_server_still_knew_them() {
+    for known in [true, false] {
+        let (mut source, asked, rows) = fixture(true);
+        let (_, checkpoint) = original_checkpoint(&asked.focus);
+        let input = current_references(&source, &rows)[0].capture_ref();
+        let SourceObservation::Activity {
+            snapshot,
+            header: Some(ActivityCaptureHeader::FocusedBlocking { result }),
+            ..
+        } = &mut source.observation
+        else {
+            unreachable!()
+        };
+        snapshot.observations = 0;
+        snapshot.coverage = StateSourceCoverage::observed("focused-blocking".into(), 0, false);
+        result.binding = FocusedRequestBinding::ParticipantMissing;
+        result.membership = FocusedRequestMembership::NotObserved;
+        result.request_end = BlockingRequestState::NotRead;
+        result.closure.status = BlockingClosureStatus::NotRead;
+        if known {
+            result.answers = vec![culprit_protocol::activity::ChainAnswer {
+                key: asked.focus.original.key.clone(),
+                statement: DefinitionPayload::from_redacted_text("UPDATE orders SET paid = ?".into()),
+                code: None,
+                lock: None,
+            }];
+        }
+        let update =
+            analyze_diagnostic_blocking(&source, &input, &[], &checkpoint, "2026-11-13T11:00:01Z", None).unwrap();
+        let episode = &update.checkpoint.episodes[0];
+        let issue =
+            if known { DiagnosticAnalysisIssue::OnlyStatements } else { DiagnosticAnalysisIssue::NativeContextGone };
+        assert_eq!((episode.issue.as_ref(), episode.report.is_none()), (Some(&issue), true));
+        assert_eq!(episode.statements, known.then_some(input));
+        assert_eq!(episode.recovery, None, "a later look at the sessions says nothing about the end of the wait");
+    }
+}
+
+#[test]
+fn a_question_names_each_session_of_the_same_poll_once_and_every_answer_is_about_one_of_them() {
+    let (source, result, _) = fixture(true);
+    let (snapshot, _) = source.observation.focused_blocking_result().unwrap();
+    let other = |id: &str| {
+        let mut row = result.focus.original.clone();
+        row.key.session.id = id.into();
+        let mut parent = result.focus.parent.clone();
+        parent.native_key = culprit_protocol::NativeRecordIdentity::Activity(row.key.clone());
+        crate::telemetry::ChainMember { parent, original: row }
+    };
+    let answer = |id: &str| culprit_protocol::activity::ChainAnswer {
+        key: other(id).original.key,
+        statement: DefinitionPayload::from_redacted_text("SELECT ?".into()),
+        code: None,
+        lock: None,
+    };
+    let accepts = |chain: Vec<_>, answers: Vec<_>| {
+        ActivityBlockingFocusResult { chain, answers, ..result.clone() }.is_valid_header(snapshot)
+    };
+    assert!(accepts(vec![other("43"), other("44")], vec![answer("44"), answer("42")]));
+    let basis = culprit_model::derived_diagnosis::DerivedLockBasis::ServerListed;
+    for (lock, fits) in [(LockTaker::Statement { basis }, true), (LockTaker::LastRequest { basis }, false)] {
+        let taker = vec![culprit_protocol::activity::ChainAnswer { lock: Some(lock), ..answer("42") }];
+        assert_eq!(accepts(vec![], taker), fits, "the request still ran, so it had no last one");
+    }
+    assert!(!accepts(vec![other("43"), other("43")], vec![]), "twice");
+    assert!(!accepts(vec![other("42")], vec![]), "the request itself is in the question already");
+    let mut foreign = other("43");
+    foreign.parent.manifest_sha256 = digest(b"another poll");
+    assert!(!accepts(vec![foreign], vec![]));
+    let mut exchanged = other("43");
+    exchanged.original.key.session.id = "44".into();
+    assert!(!accepts(vec![exchanged], vec![]), "the receipt is about another session");
+    let many = |last: u32| (43..=last).map(|id| other(&id.to_string())).collect::<Vec<_>>();
+    assert!(accepts(many(53), vec![]) && !accepts(many(54), vec![]), "twelve with the request itself");
+    assert!(!accepts(vec![other("43")], vec![answer("44")]), "nobody asked about it");
+    assert!(!accepts(vec![other("43")], vec![answer("43"), answer("43")]));
 }

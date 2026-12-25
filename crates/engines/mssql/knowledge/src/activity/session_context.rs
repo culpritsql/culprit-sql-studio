@@ -218,6 +218,12 @@ impl NativeSessionDetails for MssqlSessionContext {
         let statement = || self.request.as_ref()?.transaction_id.as_deref().filter(|id| *id != "0");
         self.transaction.as_ref().map(|open| open.id.as_str()).or_else(statement)
     }
+
+    fn last_request(&self) -> Option<(&str, &str)> {
+        let MssqlSessionTimeTokens { last_request_start_without_offset, last_request_end_without_offset, .. } =
+            &self.times;
+        Some((last_request_start_without_offset.as_deref()?, last_request_end_without_offset.as_deref()?))
+    }
 }
 
 impl MssqlSessionTimeTokens {
