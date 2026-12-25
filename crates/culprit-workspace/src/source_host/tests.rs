@@ -647,7 +647,7 @@ fn clickhouse_configuration_uses_its_password_profile_without_acquiring_it_offli
 #[test]
 fn collector_runtime_credentials_and_synthesizer_are_set_once() {
     use culprit_auth::{BearerTokenProvider, CredentialResolver, DatabaseTokenProvider, PasswordCredential};
-    use culprit_native_collector::collector::synthesis::{SynthesisInput, Synthesizer};
+    use culprit_native_collector::collector::synthesis::{Synthesis, SynthesisInput, Synthesizer};
 
     struct UnusedResolver;
     impl CredentialResolver for UnusedResolver {
@@ -677,7 +677,7 @@ fn collector_runtime_credentials_and_synthesizer_are_set_once() {
         fn rules_version(&self) -> &str {
             "test-rules-1"
         }
-        fn synthesize(&self, _: &SynthesisInput) -> Result<culprit_core::telemetry::DerivedDiagnosis> {
+        fn synthesize(&self, _: &SynthesisInput) -> Result<Synthesis> {
             panic!("not invoked")
         }
     }

@@ -103,7 +103,8 @@ async fn automatic_capture_wide_synthesis_keeps_unresolved_reference_coverage_wi
     install(&mut outbox, &automatic).await;
     let manifest = informational_capture(&mut outbox).await;
     let primary = original(&root, &manifest);
-    let SynthesisTurn::Committed { primary: actual, output, queue_retired } = turn(&outbox, &automatic).await else {
+    let SynthesisTurn::Committed { primary: actual, output, queue_retired, .. } = turn(&outbox, &automatic).await
+    else {
         panic!("a completely authenticated informational capture must reach capture-wide synthesis")
     };
     assert_eq!(actual, primary);
@@ -128,8 +129,8 @@ impl Synthesizer for InventedInformationalReference {
     fn rules_version(&self) -> &str {
         self.analysis.rules_version()
     }
-    fn synthesize(&self, input: &SynthesisInput) -> Result<DerivedDiagnosis> {
-        let mut output = self.analysis.synthesize(input)?;
+    fn synthesize(&self, input: &SynthesisInput) -> Result<Synthesis> {
+        let mut output = self.analysis.synthesize(input)?.diagnosis;
         let capture = input.primary();
         let (position, row) = capture.records().iter().enumerate().find(|(_, row)| row.record_id.is_none()).unwrap();
         assert!(capture.reference(position).is_err());
@@ -157,7 +158,7 @@ impl Synthesizer for InventedInformationalReference {
         output.description.counts.findings = 1;
         output.description.output_coverage.findings = DerivedOutputCoverage::Evaluated;
         output.validate()?;
-        Ok(output)
+        Ok(output.into())
     }
 }
 fn invented_analysis() -> Arc<dyn Synthesizer> {

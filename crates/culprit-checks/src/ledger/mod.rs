@@ -16,7 +16,7 @@ mod room;
 pub use growth::{Grown, Growth};
 pub use heavy_hour::{HEAVY_HOUR_MS, HeavyHour, HeavyHourState, HourOfWork, incident_measures};
 pub use pages::{Taken, day, take};
-pub use ranked::{ReadInterval, page_of};
+pub use ranked::{ReadInterval, page_of, scope};
 pub use room::{PageSize, Saving, next_saving, subjects, thin};
 
 /// A day is closed when its hours are older than this many days. Today is one of them.

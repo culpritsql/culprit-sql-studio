@@ -3,13 +3,16 @@
 use culprit_core::evidence::EvidenceCapture;
 use culprit_evidence::delivery::recovery::RangeProof;
 use culprit_model::{
-    MeasurementScope,
+    MeasurementScope, UtcInstant,
+    cause::CauseSubject,
     coverage::StateSourceCoverage,
     derived_diagnosis::{DerivedAttributionStatus, DerivedContextIssue, DerivedDisplayContext, DerivedOutputCoverage},
     error::{ErrorDetail, Result},
     error_detail::DeliveryProblem,
     events::EventSource,
+    ledger::{LedgerMeasure, UtcHour},
     time::canonical_time,
+    workload::share::WorkMeasure,
 };
 use culprit_protocol::settings::{SettingDefaultSource, SettingNature, SettingObservation};
 use culprit_protocol::{
@@ -243,6 +246,51 @@ async fn authenticated_query_original_uses_same_gold_rules_english_and_display_w
     assert_eq!(capture.source(), &source);
     assert!(!serde_json::to_string(&output).unwrap().contains("fixture-private-literal"));
     output.validate().unwrap();
+}
+
+/// Five runs of one statement took five seconds between 06:00 and 07:00.
+fn recorded_hour() -> (CollectionDescription, Vec<TelemetryRecord>) {
+    use crate::capture_fixtures::{queries::query_runtime_fragments_for, window::rebind};
+    use culprit_model::runtime_measurement::RuntimeMetricKey;
+    let (source, mut rows) = query_runtime_fragments_for(culprit_portable_roster::engine_ids::MSSQL, false);
+    for row in &mut rows {
+        let key = match row {
+            TelemetryRecord::QueryDefinition(query) => &mut query.identity.qualifiers,
+            TelemetryRecord::PlanDefinition(plan) => &mut plan.identity.query.qualifiers,
+            TelemetryRecord::QueryRuntime(runtime) => {
+                let duration = runtime.metrics.iter_mut().find(|metric| metric.key == RuntimeMetricKey::Duration);
+                duration.unwrap().average = Some(1_000_000.0);
+                &mut runtime.key.references.query.as_mut().unwrap().native.qualifiers
+            }
+            TelemetryRecord::QueryWaits(wait) => &mut wait.key.references.query.as_mut().unwrap().native.qualifiers,
+            _ => panic!("a recorded hour has only these rows"),
+        };
+        key.insert("query_hash".into(), "0A".into());
+    }
+    rebind(&source, &mut rows);
+    (source, rows)
+}
+
+#[tokio::test]
+async fn an_analyzed_hour_comes_with_its_statements() {
+    let (source, rows) = recorded_hour();
+    let capture = ReadOnlyFixture::capture_selected(source, rows, 302, "2020-01-01T12:00:00Z", QUERY_FAMILIES).await;
+    let original = capture.verified_original().unwrap();
+    let hours = policy(false).replay(&[&original], RECORDED_AT, &display(), vec![]).unwrap().hours;
+    let [hour] = &hours[..] else { panic!("one interval") };
+    assert_eq!(
+        (&hour.scope, &hour.source),
+        (&original.source().target.telemetry_id().unwrap(), &original.source().source)
+    );
+    assert_eq!(hour.hour, UtcHour::containing(&UtcInstant::parse("2020-01-01T06:00:00Z").unwrap()));
+    assert!(hour.is_valid() && hour.is_whole());
+    let elapsed = |is_wanted: fn(&CauseSubject) -> bool| {
+        let time = LedgerMeasure::Work(WorkMeasure::Elapsed);
+        let entries = hour.entries.iter().filter(|(key, _)| key.measure == time && is_wanted(&key.subject));
+        entries.map(|(_, value)| value.size()).collect::<Vec<_>>()
+    };
+    assert_eq!(elapsed(|subject| *subject == CauseSubject::Database), [5_000.0]);
+    assert_eq!(elapsed(|subject| matches!(subject, CauseSubject::Statement { .. })), [5_000.0]);
 }
 
 #[tokio::test]

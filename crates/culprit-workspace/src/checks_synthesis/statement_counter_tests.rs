@@ -238,7 +238,7 @@ async fn automatic_completed_counter_capture_seals_its_assessment_through_the_ex
     let original = fixture.original_reference();
     let outbox = fixture.outbox.as_mut().unwrap();
     let guard = OperationGuard::new(CompletedCaptureBudget::default().timeout).unwrap();
-    let SynthesisTurn::Committed { primary, output, queue_retired } =
+    let SynthesisTurn::Committed { primary, output, queue_retired, .. } =
         outbox.delivery().synthesize_pending(&automatic, guard.handle(), ()).await.unwrap()
     else {
         panic!("actual queued synthesis commits")
@@ -795,7 +795,7 @@ async fn automatic_synthesis_selects_retained_same_owner_definitions_and_publish
     loop {
         let guard = OperationGuard::new(CompletedCaptureBudget::default().timeout).unwrap();
         let turn = outbox.delivery().synthesize_pending(&automatic, guard.handle(), ()).await.unwrap();
-        let SynthesisTurn::Committed { primary, output, queue_retired } = turn else { break };
+        let SynthesisTurn::Committed { primary, output, queue_retired, .. } = turn else { break };
         assert!(queue_retired);
         let sealed = outbox.verify(&output.capture.observation_id).await.unwrap();
         assert_eq!(sealed.status, CollectionStatus::Complete);

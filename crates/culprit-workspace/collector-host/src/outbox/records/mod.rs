@@ -3,6 +3,7 @@ pub mod connection_control;
 pub mod diagnostics;
 pub mod file_feeds;
 pub mod heads;
+pub mod ledger;
 pub mod outputs;
 pub mod qualifications;
 pub mod queue;
@@ -29,7 +30,7 @@ fn capacity() -> culprit_model::Error {
 /// accounts for all durable participants regardless of the native adapter installed.
 /// Connection control keeps its columns in the capture's own row.
 pub(super) const SCHEMAS: &[&str] =
-    &[file_feeds::SCHEMA, diagnostics::SCHEMA, qualifications::SCHEMA, outputs::SCHEMA, queue::SCHEMA];
+    &[file_feeds::SCHEMA, diagnostics::SCHEMA, qualifications::SCHEMA, outputs::SCHEMA, queue::SCHEMA, ledger::SCHEMA];
 
 pub(super) fn charged_bytes(conn: &JournalRead<'_>) -> Result<u64> {
     [
@@ -39,6 +40,7 @@ pub(super) fn charged_bytes(conn: &JournalRead<'_>) -> Result<u64> {
         qualifications::charged_bytes(conn)?,
         outputs::charged_bytes(conn)?,
         queue::charged_bytes(conn)?,
+        ledger::charged_bytes(conn)?,
     ]
     .into_iter()
     .try_fold(0_u64, |total, charge| total.checked_add(charge).ok_or_else(|| locate_error!(capacity())))

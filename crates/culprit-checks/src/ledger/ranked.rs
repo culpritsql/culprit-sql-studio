@@ -1,8 +1,9 @@
 //! The page of a closed hour of recorded statements.
 use crate::query_family::recorded::TEXT_RULES;
 use culprit_model::{
-    Digest, UtcInstant, WaitClass,
+    Digest, Result, UtcInstant, WaitClass,
     cause::CauseSubject,
+    derived_diagnosis::CollectedQueryPopulation,
     ledger::{Covered, HourPage, LedgerKey, LedgerMeasure, LedgerValue, LeftOut, UtcHour},
     workload::{
         family::RecordedWork,
@@ -13,6 +14,16 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// Raise it when an amount means something else than before, so that nobody compares the two.
 const RECORDED_WORK: &str = "recorded-work-1";
+
+/// The work of a readable secondary isn't work of the primary database, so each history of a database has pages of its
+/// own. `None` when nobody knows which history it was.
+pub fn scope(database: &str, population: &CollectedQueryPopulation) -> Result<Option<String>> {
+    Ok(match population {
+        CollectedQueryPopulation::Unpartitioned => Some(database.into()),
+        CollectedQueryPopulation::Population { identity } => Some(format!("{database}/{}", identity.key()?)),
+        CollectedQueryPopulation::Unknown => None,
+    })
+}
 
 /// Where an interval was read. Together with its hour it names the page.
 pub struct ReadInterval {

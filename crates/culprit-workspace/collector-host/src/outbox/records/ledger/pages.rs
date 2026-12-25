@@ -1,0 +1,338 @@
+//! The saved form of an hour and of a day. A collector keeps thousands of them, so a page has numbers instead of names:
+//! each subject has its number in the dictionary of its scope.
+use culprit_model::{
+    Digest, Result, UtcInstant, WaitClass,
+    cause::CauseSubject,
+    ledger::{
+        Combined, Covered, DayPage, HourPage, HoursOfDay, LedgerKey, LedgerMeasure, LedgerValue, LeftOut, TextRules,
+        UtcDay, UtcHour,
+    },
+    locate_error,
+    workload::{family::WorkExtent, share::WorkMeasure},
+};
+use std::collections::BTreeMap;
+
+/// What the columns of a saved page say.
+pub struct Place {
+    pub scope: String,
+    pub source: String,
+    /// The hour or the day.
+    pub at: i64,
+}
+
+pub fn write_hour(page: &HourPage, number: impl FnMut(&CauseSubject) -> Result<u64>) -> Result<Vec<u8>> {
+    let mut out = Writer(Vec::new());
+    out.text(&page.epoch);
+    out.text_rules(page.text_rules);
+    out.text(page.read_at.as_str());
+    out.text(page.input.as_str());
+    out.count(page.covered.parts().len());
+    for &(from, until) in page.covered.parts() {
+        out.whole(from.into());
+        out.whole(until.into());
+    }
+    out.whole(page.skipped.into());
+    out.count(page.measured.len());
+    page.measured.iter().for_each(|&measure| out.whole(code(measure)));
+    out.numbers(&page.entries, &page.left_out, number)?;
+    Ok(out.0)
+}
+
+pub fn read_hour(place: Place, saved: &[u8], subjects: &BTreeMap<u64, CauseSubject>) -> Result<HourPage> {
+    let mut from = Reader(saved);
+    let epoch = from.text()?.to_owned();
+    let text_rules = from.text_rules()?;
+    let read_at = UtcInstant::parse(from.text()?)?;
+    let input = Digest::parse(from.text()?)?;
+    let mut covered = Covered::default();
+    for _ in 0..from.whole()? {
+        covered.add(&Covered::part(from.small()?, from.small()?)?);
+    }
+    let skipped = from.whole()? == 1;
+    let measured = (0..from.whole()?).map(|_| from.measure()).collect::<Result<_>>()?;
+    let (entries, left_out) = from.numbers(subjects)?;
+    let Place { scope, source, at } = place;
+    let hour = UtcHour(at);
+    let page = HourPage {
+        scope,
+        source,
+        hour,
+        epoch,
+        text_rules,
+        read_at,
+        input,
+        covered,
+        skipped,
+        measured,
+        entries,
+        left_out,
+    };
+    if !from.0.is_empty() || !page.is_valid() {
+        return Err(locate_error!(super::integrity()));
+    }
+    Ok(page)
+}
+
+pub fn write_day(page: &DayPage, number: impl FnMut(&CauseSubject) -> Result<u64>) -> Result<Vec<u8>> {
+    let mut out = Writer(Vec::new());
+    out.text(&page.epoch);
+    out.text_rules(page.text_rules);
+    out.count(page.measured.len());
+    for (&measure, hours) in &page.measured {
+        out.whole(code(measure));
+        out.whole(hours.bits().into());
+    }
+    out.numbers(&page.entries, &page.left_out, number)?;
+    Ok(out.0)
+}
+
+pub fn read_day(place: Place, saved: &[u8], subjects: &BTreeMap<u64, CauseSubject>) -> Result<DayPage> {
+    let mut from = Reader(saved);
+    let epoch = from.text()?.to_owned();
+    let text_rules = from.text_rules()?;
+    let mut measured = BTreeMap::new();
+    for _ in 0..from.whole()? {
+        measured.insert(from.measure()?, HoursOfDay::from_bits(from.small()?));
+    }
+    let (entries, left_out) = from.numbers(subjects)?;
+    if !from.0.is_empty() {
+        return Err(locate_error!(super::integrity()));
+    }
+    let Place { scope, source, at } = place;
+    Ok(DayPage { scope, source, day: UtcDay(at), epoch, text_rules, measured, entries, left_out })
+}
+
+const WAITS: u64 = 32;
+
+/// These numbers are saved. A new measure gets a new one, and none ever means something else.
+fn code(measure: LedgerMeasure) -> u64 {
+    match measure {
+        LedgerMeasure::Work(work) => match work {
+            WorkMeasure::Elapsed => 0,
+            WorkMeasure::Cpu => 1,
+            WorkMeasure::Calls => 2,
+            WorkMeasure::Rows => 3,
+            WorkMeasure::LogicalReads => 4,
+            WorkMeasure::PhysicalReads => 5,
+            WorkMeasure::Wait { class } => WAITS + wait_code(class),
+        },
+        LedgerMeasure::Failures => 6,
+        LedgerMeasure::LongestRun => 7,
+        LedgerMeasure::WaitingAtOnce => 8,
+        LedgerMeasure::Used => 9,
+        LedgerMeasure::SecondsRead => 10,
+        LedgerMeasure::SecondsNearLimit => 11,
+        LedgerMeasure::SecondsAtLimit => 12,
+    }
+}
+
+fn wait_code(class: WaitClass) -> u64 {
+    match class {
+        WaitClass::Cpu => 0,
+        WaitClass::Workers => 1,
+        WaitClass::Rpc => 2,
+        WaitClass::Storage => 3,
+        WaitClass::Io => 4,
+        WaitClass::Rows => 5,
+        WaitClass::Lock => 6,
+        WaitClass::Latch => 7,
+        WaitClass::Log => 8,
+        WaitClass::LogGovernance => 9,
+        WaitClass::Network => 10,
+        WaitClass::Parallelism => 11,
+        WaitClass::Memory => 12,
+        WaitClass::Compilation => 13,
+        WaitClass::Other => 14,
+    }
+}
+
+fn measures() -> impl Iterator<Item = LedgerMeasure> {
+    use LedgerMeasure::{
+        Failures, LongestRun, SecondsAtLimit, SecondsNearLimit, SecondsRead, Used, WaitingAtOnce, Work,
+    };
+    use WorkMeasure::{Calls, Cpu, Elapsed, LogicalReads, PhysicalReads, Rows, Wait};
+    let work = [Elapsed, Cpu, Calls, Rows, LogicalReads, PhysicalReads].into_iter();
+    let waits = WaitClass::ALL.iter().map(|&class| Wait { class });
+    work.chain(waits).map(Work).chain([
+        Failures,
+        LongestRun,
+        WaitingAtOnce,
+        Used,
+        SecondsRead,
+        SecondsNearLimit,
+        SecondsAtLimit,
+    ])
+}
+
+struct Writer(Vec<u8>);
+
+impl Writer {
+    /// Seven bits in a byte, the lowest first. Small numbers need one byte.
+    fn whole(&mut self, mut value: u64) {
+        while value > 0x7F {
+            self.0.push(value as u8 | 0x80);
+            value >>= 7;
+        }
+        self.0.push(value as u8);
+    }
+
+    fn count(&mut self, count: usize) {
+        self.whole(count as u64);
+    }
+
+    fn text(&mut self, text: &str) {
+        self.count(text.len());
+        self.0.extend_from_slice(text.as_bytes());
+    }
+
+    /// No version is zero.
+    fn text_rules(&mut self, rules: Option<TextRules>) {
+        self.whole(rules.map_or(0, |rules| rules.redaction).into());
+        self.whole(rules.map_or(0, |rules| rules.comparison).into());
+    }
+
+    /// Most numbers are counts or milliseconds with three decimals, and both are saved as whole numbers.
+    fn number(&mut self, value: f64, flag: bool) {
+        const MOST: f64 = (1_u64 << 52) as f64;
+        let flag = u64::from(flag) << 2;
+        let is_whole = |value: f64| (0.0..MOST).contains(&value) && value.fract() == 0.0 && value.is_sign_positive();
+        let thousandths = (value * 1_000.0).round();
+        if is_whole(value) {
+            self.whole((value as u64) << 3 | flag);
+        } else if is_whole(thousandths) && thousandths / 1_000.0 == value {
+            self.whole((thousandths as u64) << 3 | flag | 1);
+        } else {
+            self.whole(flag | 2);
+            self.0.extend_from_slice(&value.to_le_bytes());
+        }
+    }
+
+    fn value(&mut self, value: LedgerValue) {
+        match value {
+            LedgerValue::Sum { amount, extent } => self.number(amount, extent == WorkExtent::AtLeast),
+            LedgerValue::Highest { value } => self.number(value, false),
+            LedgerValue::Level { first, last, lowest, highest, limit } => {
+                self.number(first, limit.is_some());
+                [last, lowest, highest].into_iter().chain(limit).for_each(|value| self.number(value, false));
+            }
+        }
+    }
+
+    fn numbers(
+        &mut self,
+        entries: &BTreeMap<LedgerKey, LedgerValue>,
+        left_out: &BTreeMap<LedgerMeasure, LeftOut>,
+        mut number: impl FnMut(&CauseSubject) -> Result<u64>,
+    ) -> Result<()> {
+        self.count(entries.len());
+        for (key, &value) in entries {
+            self.whole(number(&key.subject)?);
+            self.whole(key.by.as_ref().map(&mut number).transpose()?.map_or(0, |by| by + 1));
+            self.whole(code(key.measure));
+            self.value(value);
+        }
+        self.count(left_out.len());
+        for (&measure, left) in left_out {
+            self.whole(code(measure));
+            self.whole(left.subjects.into());
+            self.value(left.value);
+            self.number(left.unidentified, false);
+        }
+        Ok(())
+    }
+}
+
+type Numbers = (BTreeMap<LedgerKey, LedgerValue>, BTreeMap<LedgerMeasure, LeftOut>);
+
+struct Reader<'a>(&'a [u8]);
+
+impl<'a> Reader<'a> {
+    fn bytes(&mut self, count: usize) -> Result<&'a [u8]> {
+        let (bytes, rest) = self.0.split_at_checked(count).ok_or_else(|| locate_error!(super::integrity()))?;
+        self.0 = rest;
+        Ok(bytes)
+    }
+
+    fn whole(&mut self) -> Result<u64> {
+        let mut value = 0;
+        for shift in (0..64).step_by(7) {
+            let byte = self.bytes(1)?[0];
+            value |= u64::from(byte & 0x7F) << shift;
+            if byte & 0x80 == 0 {
+                return Ok(value);
+            }
+        }
+        Err(locate_error!(super::integrity()))
+    }
+
+    fn small<T: TryFrom<u64>>(&mut self) -> Result<T> {
+        T::try_from(self.whole()?).map_err(|_| locate_error!(super::integrity()))
+    }
+
+    fn text(&mut self) -> Result<&'a str> {
+        let count = self.small()?;
+        std::str::from_utf8(self.bytes(count)?).map_err(|_| locate_error!(super::integrity()))
+    }
+
+    fn text_rules(&mut self) -> Result<Option<TextRules>> {
+        let (redaction, comparison) = (self.small()?, self.small()?);
+        Ok((redaction != 0).then_some(TextRules { redaction, comparison }))
+    }
+
+    fn measure(&mut self) -> Result<LedgerMeasure> {
+        let saved = self.whole()?;
+        measures().find(|&measure| code(measure) == saved).ok_or_else(|| locate_error!(super::integrity()))
+    }
+
+    fn number(&mut self) -> Result<(f64, bool)> {
+        let saved = self.whole()?;
+        let value = match saved & 3 {
+            0 => (saved >> 3) as f64,
+            1 => (saved >> 3) as f64 / 1_000.0,
+            _ => f64::from_le_bytes(self.bytes(8)?.try_into().map_err(|_| locate_error!(super::integrity()))?),
+        };
+        Ok((value, saved & 4 != 0))
+    }
+
+    fn value(&mut self, measure: LedgerMeasure) -> Result<LedgerValue> {
+        let (first, flag) = self.number()?;
+        Ok(match measure.combined() {
+            Combined::Sum => {
+                let extent = if flag { WorkExtent::AtLeast } else { WorkExtent::Exact };
+                LedgerValue::Sum { amount: first, extent }
+            }
+            Combined::Highest => LedgerValue::Highest { value: first },
+            Combined::Level => LedgerValue::Level {
+                first,
+                last: self.number()?.0,
+                lowest: self.number()?.0,
+                highest: self.number()?.0,
+                limit: if flag { Some(self.number()?.0) } else { None },
+            },
+        })
+    }
+
+    fn numbers(&mut self, subjects: &BTreeMap<u64, CauseSubject>) -> Result<Numbers> {
+        let subject = |number: u64| subjects.get(&number).cloned().ok_or_else(|| locate_error!(super::integrity()));
+        let mut entries = BTreeMap::new();
+        for _ in 0..self.whole()? {
+            let named = subject(self.whole()?)?;
+            let by = match self.whole()? {
+                0 => None,
+                by => Some(subject(by - 1)?),
+            };
+            let measure = self.measure()?;
+            entries.insert(LedgerKey { subject: named, by, measure }, self.value(measure)?);
+        }
+        let mut left_out = BTreeMap::new();
+        for _ in 0..self.whole()? {
+            let measure = self.measure()?;
+            let (subjects, value) = (self.small()?, self.value(measure)?);
+            left_out.insert(measure, LeftOut { subjects, value, unidentified: self.number()?.0 });
+        }
+        Ok((entries, left_out))
+    }
+}
+
+#[cfg(test)]
+mod tests;

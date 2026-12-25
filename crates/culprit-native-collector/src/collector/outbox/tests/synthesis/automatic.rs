@@ -43,7 +43,7 @@ impl Synthesizer for QueueAnalysis {
     fn rules_version(&self) -> &str {
         "queue-controlled-1"
     }
-    fn synthesize(&self, input: &SynthesisInput) -> Result<DerivedDiagnosis> {
+    fn synthesize(&self, input: &SynthesisInput) -> Result<Synthesis> {
         self.seen.lock().unwrap().push(Seen {
             primary: input.primary().original().clone(),
             context: input.context().iter().map(|capture| capture.original().clone()).collect(),
@@ -89,7 +89,8 @@ impl Synthesizer for QueueAnalysis {
         if let Some(owner) = &self.cancel {
             drop(owner.lock().unwrap().take());
         }
-        Ok(DerivedDiagnosis { description, incidents: vec![], findings: vec![], changes: vec![] })
+        let diagnosis = DerivedDiagnosis { description, incidents: vec![], findings: vec![], changes: vec![] };
+        Ok(diagnosis.into())
     }
 }
 fn automatic(seen: Arc<Mutex<Vec<Seen>>>, cancel: Option<Arc<Mutex<Option<OperationGuard>>>>) -> AutomaticSynthesis {
@@ -127,7 +128,7 @@ impl Synthesizer for JobChangeAnalysis {
         "queue-job-1"
     }
 
-    fn synthesize(&self, input: &SynthesisInput) -> Result<DerivedDiagnosis> {
+    fn synthesize(&self, input: &SynthesisInput) -> Result<Synthesis> {
         use culprit_synthesis::checks_synthesis::{SynthesisRequest, analyze_originals_in, replay_captures_in};
         let checks = culprit_core::retained_synthesis::ChecksSynthesizer::new(
             Arc::new(culprit_core::analysis::Pipeline::builtin()),
@@ -147,6 +148,7 @@ impl Synthesizer for JobChangeAnalysis {
                     rules_version: self.rules_version(),
                 };
                 analyze_originals_in(request, |selection, roster| checks.prepare(selection, roster))
+                    .map(|replayed| replayed.diagnosis)
             })?;
         let [row] = output.changes.as_mut_slice() else { panic!("one Timescale job event") };
         let event = &mut row.change;
@@ -168,7 +170,7 @@ impl Synthesizer for JobChangeAnalysis {
             event.id = format!("job-execution:{}:{}", job.reference.key()?, event.at);
         }
         input.validate_diagnosis(&output, &self.analyzer())?;
-        Ok(output)
+        Ok(output.into())
     }
 }
 
@@ -197,7 +199,7 @@ async fn scoped_worker_rejects_a_foreign_analyzer_reply_before_reserving_output(
                 assert_eq!(counts(&outbox).await, (0, 1, 0, 0));
                 assert_eq!(outbox.status(20, None).await.unwrap().entries.len(), 1);
             }
-            SynthesisTurn::Committed { primary, output, queue_retired: true } if !foreign => {
+            SynthesisTurn::Committed { primary, output, queue_retired: true, hours_saved: true } if !foreign => {
                 assert_eq!(primary, expected);
                 assert_eq!(counts(&outbox).await, (0, 1, 1, 0));
                 assert_eq!(
@@ -223,10 +225,12 @@ impl Synthesizer for IncidentCallerAnalysis {
         "queue-controlled-1"
     }
 
-    fn synthesize(&self, input: &SynthesisInput) -> Result<DerivedDiagnosis> {
-        let mut output = QueueAnalysis { seen: Arc::default(), cancel: None }.synthesize(input)?;
+    fn synthesize(&self, input: &SynthesisInput) -> Result<Synthesis> {
+        let mut output = QueueAnalysis { seen: Arc::default(), cancel: None }.synthesize(input)?.diagnosis;
         let primary = input.primary();
-        let SourceObservation::Diagnostics(_) = &primary.source().observation else { return Ok(output) };
+        let SourceObservation::Diagnostics(_) = &primary.source().observation else {
+            return Ok(output.into());
+        };
         let [activity] = input.context() else { panic!("expected the authenticated activity original") };
         let TelemetryRecord::Activity(observation) = &activity.records()[0].record else { panic!("activity") };
         let mut caller = DerivedCaller::from_activity(observation, &activity.reference(0)?)?.unwrap();
@@ -289,7 +293,7 @@ impl Synthesizer for IncidentCallerAnalysis {
             messages,
         });
         output.validate()?;
-        Ok(output)
+        Ok(output.into())
     }
 }
 
@@ -369,7 +373,7 @@ async fn scoped_worker_binds_incident_callers_to_authenticated_activity() {
             assert_eq!(counts(&outbox).await, (0, 2, 1, 0));
             assert_eq!(outbox.status(20, None).await.unwrap().captures, 3);
         } else {
-            let SynthesisTurn::Committed { primary, output, queue_retired: true } = state else {
+            let SynthesisTurn::Committed { primary, output, queue_retired: true, .. } = state else {
                 panic!("expected a committed incident: {state:?}")
             };
             assert_eq!(primary.capture, diagnostic);
@@ -409,7 +413,8 @@ async fn automatic_jobs_pin_committed_originals_survive_restart_and_never_enroll
         "a persisted host policy cannot run with no installed callback"
     );
     install(&mut outbox, &automatic).await;
-    let SynthesisTurn::Committed { primary: actual, output, queue_retired } = turn(&outbox, &automatic).await else {
+    let SynthesisTurn::Committed { primary: actual, output, queue_retired, .. } = turn(&outbox, &automatic).await
+    else {
         panic!()
     };
     assert_eq!(actual, primary);
@@ -952,7 +957,7 @@ impl Synthesizer for HeldAnalysis {
     fn rules_version(&self) -> &str {
         self.ordinary.rules_version()
     }
-    fn synthesize(&self, input: &SynthesisInput) -> Result<DerivedDiagnosis> {
+    fn synthesize(&self, input: &SynthesisInput) -> Result<Synthesis> {
         self.entered.lock().unwrap().take().unwrap().send(()).unwrap();
         let (mutex, ready) = self.release.as_ref();
         let mut released = mutex.lock().unwrap();
@@ -1027,6 +1032,7 @@ async fn malformed_terminal_health_cannot_be_reported_as_an_empty_healthy_queue(
 }
 
 mod failures;
+mod hours;
 mod informational;
 
 mod points;

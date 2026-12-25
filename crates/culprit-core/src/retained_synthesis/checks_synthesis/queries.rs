@@ -23,6 +23,7 @@ pub(super) fn findings(
         catalogs,
         context.engine.roster(),
         |checked| {
+            context.hours.extend(checked.hour.cloned());
             context.project(
                 DerivedFindingScope::QueryHistory { population: checked.population.clone() },
                 checked.report,

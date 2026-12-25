@@ -10,7 +10,9 @@ use culprit_model::{
     plan::digest,
 };
 use culprit_model::{ComponentVersion, serialization::json_size};
-use culprit_native_collector::collector::synthesis::{AutomaticSynthesis, SynthesisInput, SynthesisTurn, Synthesizer};
+use culprit_native_collector::collector::synthesis::{
+    AutomaticSynthesis, Synthesis, SynthesisInput, SynthesisTurn, Synthesizer,
+};
 use culprit_protocol::{
     ActivityWaitOwner, CollectionStatus, DiagnosticCaptureRef, DiagnosticEvidenceRef, MAX_DERIVED_OUTPUT_BYTES,
     derived_diagnosis::DerivedDiagnosisDescription,
@@ -40,11 +42,12 @@ impl Synthesizer for ObservingSynthesizer {
     fn rules_version(&self) -> &str {
         self.real.rules_version()
     }
-    fn synthesize(&self, input: &SynthesisInput) -> Result<DerivedDiagnosis> {
-        let output = self.real.synthesize(input).inspect_err(|error| {
+    fn synthesize(&self, input: &SynthesisInput) -> Result<Synthesis> {
+        let synthesis = self.real.synthesize(input).inspect_err(|error| {
             eprintln!("native fixture default synthesis failed: {:?} {:?}", error.code, error.detail);
         })?;
-        json_size(&output, MAX_DERIVED_OUTPUT_BYTES).map_err(|_| DeliveryProblem::Capacity.error())?;
+        let output = &synthesis.diagnosis;
+        json_size(output, MAX_DERIVED_OUTPUT_BYTES).map_err(|_| DeliveryProblem::Capacity.error())?;
         // A capture can contain distinct attention and mechanism episodes for one original row.
         // Preserve every output under the same production byte limit and archive row allowance.
         let owner = culprit_portable_roster::builtin_roster().require(&input.primary().source().target.engine())?;
@@ -91,7 +94,7 @@ impl Synthesizer for ObservingSynthesizer {
             description: output.description.clone(),
             digests: DerivedDigests { incidents: incident_digests, findings: finding_digests, changes: change_digests },
         });
-        Ok(output)
+        Ok(synthesis)
     }
 }
 pub(in crate::source_host::tests::monitoring) struct NativeSynthesis {
@@ -146,7 +149,7 @@ impl NativeSynthesis {
             )
             .await?;
             let (primary, output) = match turn {
-                SynthesisTurn::Committed { primary, output, queue_retired: true } => (primary, output),
+                SynthesisTurn::Committed { primary, output, queue_retired: true, .. } => (primary, output),
                 SynthesisTurn::Idle => {
                     let backlog =
                         case::admitted(cancellation, outbox.delivery().synthesis_backlog(archive.operation(), ()))

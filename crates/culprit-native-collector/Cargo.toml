@@ -22,6 +22,7 @@ test-support = [
 [dependencies]
 culprit-admission.workspace = true
 culprit-auth = { workspace = true, optional = true }
+culprit-checks.workspace = true
 culprit-collector.workspace = true
 culprit-collector-host.workspace = true
 culprit-core.workspace = true
@@ -47,7 +48,6 @@ tokio-util.workspace = true
 winapi-util = "0.1"
 
 [dev-dependencies]
-culprit-checks.workspace = true
 culprit-clickhouse-knowledge.workspace = true
 culprit-core = { workspace = true, features = ["test-support"] }
 culprit-evidence = { workspace = true, features = ["test-support"] }

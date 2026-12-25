@@ -1,0 +1,130 @@
+use super::*;
+use crate::collector::outbox::repository::Journal;
+use culprit_checks::ledger::{DailyLedger, Ledger};
+use culprit_model::{
+    Digest, UtcInstant,
+    cause::CauseSubject,
+    ledger::{Covered, LedgerKey, LedgerMeasure, LedgerValue, NotRead, Reading},
+    workload::family::WorkExtent,
+};
+use culprit_protocol::OutboxLimits;
+
+fn journal(root: &std::path::Path) -> Journal {
+    let limits = OutboxLimits { max_bytes: 1 << 30, max_captures: 2 };
+    Journal::create(&root.join("journal.sqlite3"), &"a".repeat(32), limits).unwrap()
+}
+
+fn failures(name: &str) -> LedgerKey {
+    LedgerKey { subject: CauseSubject::Application { name: name.into() }, by: None, measure: LedgerMeasure::Failures }
+}
+
+fn sum(amount: f64) -> LedgerValue {
+    LedgerValue::Sum { amount, extent: WorkExtent::Exact }
+}
+
+/// Some seconds of an hour in which each application failed this often.
+fn part(hour: i64, covered: Covered, failed: &[(&str, f64)]) -> HourPage {
+    HourPage {
+        scope: "database-1".into(),
+        source: "made-up".into(),
+        hour: UtcHour(hour),
+        epoch: "first".into(),
+        text_rules: None,
+        read_at: UtcInstant::parse("2030-05-06T05:01:00Z").unwrap(),
+        input: Digest::sha256(format!("{hour} {covered:?} {failed:?}").as_bytes()),
+        covered,
+        skipped: false,
+        measured: [LedgerMeasure::Failures].into(),
+        entries: failed.iter().map(|&(name, amount)| (failures(name), sum(amount))).collect(),
+        left_out: BTreeMap::new(),
+    }
+}
+
+fn whole(hour: i64, amount: f64) -> HourPage {
+    part(hour, Covered::whole(), &[("shop", amount)])
+}
+
+fn write(journal: &mut Journal, parts: Vec<HourPage>) {
+    journal.with_tx(|tx| save(tx, parts, &OutboxLimits::default())).unwrap();
+}
+
+fn hours(journal: &Journal, name: &str, before: i64, hours: u16) -> Vec<Reading> {
+    journal
+        .with_conn(|conn| {
+            let window = HoursBefore { before: UtcHour(before), hours };
+            let ledger = Ledger::open(&SavedPages(conn), "database-1", window)?;
+            Ok(ledger.hours(&failures(name)).map(|(_, reading)| reading).collect())
+        })
+        .unwrap()
+}
+
+fn days(journal: &Journal, before: i64, days: u16) -> Vec<Reading> {
+    journal
+        .with_conn(|conn| {
+            let window = DaysBefore { before: UtcDay(before), days };
+            let ledger = DailyLedger::open(&SavedPages(conn), "database-1", window)?;
+            Ok(ledger.days(&failures("shop")).map(|(_, reading, _)| reading).collect())
+        })
+        .unwrap()
+}
+
+const NO_PAGE: Reading = Reading::NotRead(NotRead::NoPage);
+
+#[test]
+fn parts_of_an_hour_add_up_and_a_repeated_delivery_changes_nothing() {
+    let root = tempfile::tempdir().unwrap();
+    let mut journal = journal(root.path());
+    let first = part(50, Covered::part(0, 1_800).unwrap(), &[("shop", 5.0)]);
+    let second = part(50, Covered::part(1_800, 3_600).unwrap(), &[("shop", 2.0)]);
+    write(&mut journal, vec![first.clone()]);
+    assert_eq!(hours(&journal, "shop", 51, 1), [Reading::at_least(sum(5.0))]);
+    write(&mut journal, vec![second.clone(), first.clone()]);
+    write(&mut journal, vec![first, second]);
+    assert_eq!(hours(&journal, "shop", 51, 2), [NO_PAGE, Reading::known(sum(7.0))]);
+}
+
+#[test]
+fn a_day_keeps_its_numbers_when_its_hours_go_and_a_late_hour_does_not_replace_it() {
+    let root = tempfile::tempdir().unwrap();
+    let mut journal = journal(root.path());
+    write(&mut journal, (0..48).map(|hour| whole(hour, 1.0)).collect());
+    // The twelfth day with the first one: the hours of the first day go.
+    write(&mut journal, vec![whole(11 * 24, 9.0)]);
+    assert_eq!(hours(&journal, "shop", 48, 48)[..24], [NO_PAGE; 24]);
+    assert_eq!(hours(&journal, "shop", 48, 24), [Reading::known(sum(1.0)); 24]);
+    let expected = [Reading::known(sum(24.0)); 2];
+    assert_eq!(days(&journal, 2, 2), expected);
+    write(&mut journal, vec![whole(3, 50.0)]);
+    assert_eq!(days(&journal, 2, 2), expected);
+    // The day that is 35 days old goes too.
+    write(&mut journal, vec![whole(34 * 24, 9.0)]);
+    assert_eq!(days(&journal, 2, 2), expected);
+    write(&mut journal, vec![whole(35 * 24, 9.0)]);
+    assert_eq!(days(&journal, 2, 2), [NO_PAGE, Reading::known(sum(24.0))]);
+}
+
+#[test]
+fn small_numbers_of_old_hours_go_first_and_the_reader_says_so() {
+    let root = tempfile::tempdir().unwrap();
+    let mut journal = journal(root.path());
+    let names: Vec<_> = (0..40).map(|number| format!("application-{number:02}")).collect();
+    let busy = |hour| {
+        let failed: Vec<_> = names.iter().zip(1..).map(|(name, amount)| (name.as_str(), f64::from(amount))).collect();
+        part(hour, Covered::whole(), &failed)
+    };
+    write(&mut journal, (0..48).map(busy).collect());
+    let used = |journal: &Journal| journal.with_conn(|conn| saved::scope_bytes(conn, "database-1")).unwrap();
+    let room = used(&journal) * 9 / 10;
+    journal.with_tx(|tx| make_room(tx, "database-1", room)).unwrap();
+    assert!(used(&journal) <= room);
+    let (largest, smallest) = (names.last().unwrap(), &names[0]);
+    assert_eq!(hours(&journal, largest, 48, 48), [Reading::known(sum(40.0)); 48]);
+    let small = hours(&journal, smallest, 48, 48);
+    assert!(small[0].proven() == Some(0.0) && small[0].possible() > Some(1.0), "{:?}", small[0]);
+    assert_eq!(small[47], Reading::known(sum(1.0)));
+
+    // Next to no room: the newest hour stays, and all older ones are missing instead of zero.
+    journal.with_tx(|tx| make_room(tx, "database-1", 1)).unwrap();
+    let left = hours(&journal, largest, 48, 48);
+    assert_eq!((left[..47].to_vec(), left[47]), (vec![NO_PAGE; 47], Reading::known(sum(40.0))));
+}

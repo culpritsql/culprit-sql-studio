@@ -1,6 +1,7 @@
 //! Automatic work remains local and serialized by the existing Files owner. Native authority is unchanged.
 
 use super::capture::SynthesisCapture;
+use crate::collector::ledger;
 use crate::collector::outbox::{
     CAPTURE_ALLOWANCE, CompletedCaptureBudget, Files, MAX_REQUEST_BYTES, Outbox, OutboxDelivery,
     artifacts::VerificationObserver,
@@ -118,11 +119,21 @@ impl OutboxDelivery {
                 files.synthesize_input(&mut read, input, analyzer.as_ref(), Some(&registration), roster.as_deref())
             })();
             match attempted {
-                Ok(output) => {
+                Ok((output, hours)) => {
                     // Once output commit is known, cancellation or an acknowledgement failure cannot erase it.
-                    let queue_retired =
-                        files.journal.with_accounted_tx(|tx| journal::complete(tx, &job, &output)).is_ok();
-                    Ok(CaptureWork::Committed(SynthesisTurn::Committed { primary: job.primary, output, queue_retired }))
+                    let limits = files.journal.limits().clone();
+                    let retired = files.journal.with_accounted_tx(|tx| {
+                        journal::complete(tx, &job, &output)?;
+                        ledger::save(tx, hours, &limits)
+                    });
+                    // Hours that can't be saved are missing in the ledger, which says so. They don't stop the queue.
+                    let hours_saved = retired.is_ok();
+                    let queue_retired = hours_saved
+                        || files.journal.with_accounted_tx(|tx| journal::complete(tx, &job, &output)).is_ok();
+                    let hours_saved = hours_saved || !queue_retired;
+                    let primary = job.primary;
+                    let turn = SynthesisTurn::Committed { primary, output, queue_retired, hours_saved };
+                    Ok(CaptureWork::Committed(turn))
                 }
                 Err(error) => {
                     if control.is_cancelled() {

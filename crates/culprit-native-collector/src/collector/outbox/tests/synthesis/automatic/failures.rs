@@ -18,10 +18,10 @@ impl Synthesizer for ScopedAssessment {
         self.observer.rules_version()
     }
 
-    fn synthesize(&self, input: &SynthesisInput) -> Result<DerivedDiagnosis> {
+    fn synthesize(&self, input: &SynthesisInput) -> Result<Synthesis> {
         use culprit_model::{check_evidence::CheckStatus, derived_diagnosis::DerivedCheckEvaluation};
         use culprit_protocol::derived_diagnosis::{DerivedFindingAssessment, DerivedFindingScope};
-        let mut output = self.observer.synthesize(input)?;
+        let mut output = self.observer.synthesize(input)?.diagnosis;
         output.description.output_coverage.findings = DerivedOutputCoverage::Evaluated;
         output.description.finding_evaluations = DerivedFindingEvaluations {
             checks: vec![DerivedCheckEvaluation {
@@ -43,7 +43,7 @@ impl Synthesizer for ScopedAssessment {
             omitted_assessments: 0,
         };
         input.validate_diagnosis(&output, &self.analyzer())?;
-        Ok(output)
+        Ok(output.into())
     }
 }
 
@@ -94,7 +94,7 @@ impl Synthesizer for FailureOnce {
     fn rules_version(&self) -> &str {
         self.ordinary.rules_version()
     }
-    fn synthesize(&self, input: &SynthesisInput) -> Result<DerivedDiagnosis> {
+    fn synthesize(&self, input: &SynthesisInput) -> Result<Synthesis> {
         if self.first.swap(false, Ordering::AcqRel) {
             return Err(self.reason.error());
         }
@@ -152,7 +152,7 @@ impl Synthesizer for HeldOnce {
     fn rules_version(&self) -> &str {
         self.ordinary.rules_version()
     }
-    fn synthesize(&self, input: &SynthesisInput) -> Result<DerivedDiagnosis> {
+    fn synthesize(&self, input: &SynthesisInput) -> Result<Synthesis> {
         if let Some(entered) = self.entered.lock().unwrap().take() {
             entered.send(()).unwrap();
             let (mutex, ready) = self.release.as_ref();
@@ -233,11 +233,11 @@ impl Synthesizer for NewRules {
     fn rules_version(&self) -> &str {
         "queue-controlled-2"
     }
-    fn synthesize(&self, input: &SynthesisInput) -> Result<DerivedDiagnosis> {
-        let mut diagnosis = self.0.synthesize(input)?;
+    fn synthesize(&self, input: &SynthesisInput) -> Result<Synthesis> {
+        let mut diagnosis = self.0.synthesize(input)?.diagnosis;
         diagnosis.description.rules_version = self.rules_version().into();
         diagnosis.description.analysis_id = diagnosis.description.expected_analysis_id()?;
-        Ok(diagnosis)
+        Ok(diagnosis.into())
     }
 }
 

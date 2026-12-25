@@ -96,7 +96,7 @@ async fn materialize(
     for turn in 1..=count {
         let operation = OperationGuard::new(CompletedCaptureBudget::default().timeout).unwrap();
         let result = outbox.delivery().synthesize_pending(automatic, operation.handle(), ()).await.unwrap();
-        let SynthesisTurn::Committed { primary, output, queue_retired } = result else {
+        let SynthesisTurn::Committed { primary, output, queue_retired, .. } = result else {
             panic!("automatic turn {turn} of {count} must commit, got {result:?}")
         };
         assert!(queue_retired);

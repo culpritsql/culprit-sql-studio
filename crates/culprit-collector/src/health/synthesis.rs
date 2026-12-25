@@ -14,6 +14,7 @@ pub(super) struct SynthesisHealth {
     completed: u64,
     pub(super) failures: u64,
     retirement_pending: u64,
+    lost_hours: u64,
     pub(super) deferred: Option<SynthesisDeferral>,
 }
 impl CollectorHealth {
@@ -25,8 +26,11 @@ impl CollectorHealth {
             let synthesis = state.synthesis.get_or_insert_default();
             synthesis.deferred = None;
             match turn {
-                SynthesisTurn::Committed { queue_retired, .. } => {
+                SynthesisTurn::Committed { queue_retired, hours_saved, .. } => {
                     synthesis.completed = synthesis.completed.saturating_add(1);
+                    if !hours_saved {
+                        synthesis.lost_hours = synthesis.lost_hours.saturating_add(1);
+                    }
                     if !queue_retired {
                         synthesis.retirement_pending = synthesis.retirement_pending.saturating_add(1);
                     }
@@ -77,6 +81,7 @@ impl SynthesisHealth {
             ("failed_analyses_total", self.failures),
             ("durable_failed_analyses_total", self.failure_watermark.total),
             ("pending_retirement_total", self.retirement_pending),
+            ("lost_comparison_hours_total", self.lost_hours),
         ] {
             writeln!(body, "culprit_collector_synthesis_{name} {value}").map_err(|_| locate_error!(metric_error()))?;
         }
@@ -171,6 +176,24 @@ mod tests {
         assert!(health.synthesis_backlog(&SynthesisBacklog { pending: 1, ..empty() }).is_err());
         let body = String::from_utf8(health.reply().unwrap().metrics).unwrap();
         assert!(body.contains("culprit_collector_synthesis_pending_captures 1"));
+    }
+
+    #[test]
+    fn an_analysis_whose_hour_could_not_be_saved_is_counted() {
+        let health = initialized();
+        health.synthesis_registered().unwrap();
+        let committed = |hours_saved| SynthesisTurn::Committed {
+            primary: fixture_reference(),
+            output: fixture_reference(),
+            queue_retired: true,
+            hours_saved,
+        };
+        for hours_saved in [true, false, true] {
+            health.synthesis(&committed(hours_saved)).unwrap();
+        }
+        let body = String::from_utf8(health.reply().unwrap().metrics).unwrap();
+        assert!(body.contains("culprit_collector_synthesis_completed_analyses_total 3"));
+        assert!(body.contains("culprit_collector_synthesis_lost_comparison_hours_total 1"));
     }
 
     #[test]

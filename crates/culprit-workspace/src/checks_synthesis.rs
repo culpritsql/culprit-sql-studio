@@ -2,6 +2,7 @@
 use culprit_core::DerivedDiagnosis;
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::NativeProjection;
+use culprit_core::retained_synthesis::checks_synthesis::NativeReplay;
 #[cfg(test)]
 use culprit_core::{telemetry::*, *};
 use culprit_model::{
@@ -10,7 +11,7 @@ use culprit_model::{
     error::Result,
 };
 #[cfg(feature = "collector")]
-use culprit_native_collector::collector::synthesis::{SynthesisCapture, SynthesisInput, Synthesizer};
+use culprit_native_collector::collector::synthesis::{Synthesis, SynthesisCapture, SynthesisInput, Synthesizer};
 use culprit_synthesis::checks_synthesis as synthesis;
 use std::sync::Arc;
 
@@ -51,6 +52,16 @@ impl ChecksSynthesizer {
         display: &DerivedDisplayContext,
         context_issues: Vec<DerivedContextIssue>,
     ) -> Result<DerivedDiagnosis> {
+        self.replay(originals, recorded_at, display, context_issues).map(|replayed| replayed.diagnosis)
+    }
+
+    fn replay<'a>(
+        &'a self,
+        originals: &'a [&'a NativeProjection<'a>],
+        recorded_at: &str,
+        display: &DerivedDisplayContext,
+        context_issues: Vec<DerivedContextIssue>,
+    ) -> Result<synthesis::Replayed<NativeReplay<'a>>> {
         synthesis::analyze_originals_in(
             synthesis::SynthesisRequest {
                 originals,
@@ -87,10 +98,13 @@ impl Synthesizer for ChecksSynthesizer {
     fn rules_version(&self) -> &str {
         self.rules_version()
     }
-    fn synthesize(&self, input: &SynthesisInput) -> Result<DerivedDiagnosis> {
+    fn synthesize(&self, input: &SynthesisInput) -> Result<Synthesis> {
         let context = input.context().iter().collect::<Vec<_>>();
         synthesis::replay_captures_in(input.primary(), &context, SynthesisCapture::verified_original, |originals| {
-            self.analyze_originals(originals, input.recorded_at(), input.display(), input.derived_context_issues())
+            let issues = input.derived_context_issues();
+            let synthesis::Replayed { diagnosis, hours } =
+                self.replay(originals, input.recorded_at(), input.display(), issues)?;
+            Ok(Synthesis { diagnosis, hours })
         })
     }
 }

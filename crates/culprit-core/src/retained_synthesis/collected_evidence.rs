@@ -3,7 +3,7 @@
 use crate::evidence::EvidenceCapture;
 use crate::evidence::{NativeProjection, NativeRange};
 use crate::{SNAPSHOT_FORMAT, SnapshotDraft as Snapshot, Workload, collected_analysis::*};
-use culprit_checks::query_ranking::rank_statements;
+use culprit_checks::{ledger, query_ranking::rank_statements};
 use culprit_evidence::original_projection::analysis::{
     AnalysisBudget, MAX_RETAINED_ANALYSIS_BYTES, apply_executable_fix_policy, report_limitations,
 };
@@ -11,7 +11,8 @@ use culprit_evidence::original_projection::coverage::RetainedCoverage;
 use culprit_evidence::original_projection::window::history::index::{HistoryInput, QueryHistory};
 use culprit_model::derived_diagnosis::{CollectedAnalysisLimitation, CollectedQueryInput, CollectedQueryPopulation};
 use culprit_model::{
-    Environment, analysis_provenance::AnalysisOrigin, locate_error, workload::family::RecordedInterval,
+    Digest, Environment, UtcInstant, analysis_provenance::AnalysisOrigin, ledger::HourPage, locate_error,
+    workload::family::RecordedInterval,
 };
 use culprit_model::{Result, Roster, derived_diagnosis::runtime::CapturedTotals, error_detail::DeliveryProblem};
 use culprit_protocol::derived_diagnosis::DerivedFindingScope;
@@ -118,6 +119,7 @@ pub(super) struct CheckedPopulation<'a> {
     pub population: &'a CollectedQueryPopulation,
     pub query_inputs: &'a [CollectedQueryInput],
     pub limitations: &'a [CollectedAnalysisLimitation],
+    pub hour: Option<&'a HourPage>,
 }
 
 pub(super) fn analyze_history<'policy>(
@@ -185,6 +187,7 @@ fn finish_population(
     let PreparedPopulation { population, totals, query_inputs, workload, partial, limitations: observations } =
         prepared;
     let runtime_totals = totals.as_ref().map(CapturedTotals::report);
+    let hour = hour_of(capture, &population, workload.as_ref())?;
     let mut snapshot = snapshot(capture, database.clone(), workload, partial, policy, engine)?;
     policy.catalogs.apply(&mut snapshot);
     let mut limitations = report_limitations(
@@ -198,6 +201,7 @@ fn finish_population(
         population: &population,
         query_inputs: &query_inputs,
         limitations: &limitations,
+        hour: hour.as_ref(),
     })?;
     Ok(CollectedQueryAnalysisResult {
         runtime_totals,
@@ -210,6 +214,25 @@ fn finish_population(
         limitations,
         provenance: report.provenance,
     })
+}
+
+/// What later hours are compared with. `None` if the statements weren't ranked, or if the interval isn't a part of one
+/// hour.
+fn hour_of(
+    capture: &NativeProjection<'_>,
+    population: &CollectedQueryPopulation,
+    workload: Option<&Workload>,
+) -> Result<Option<HourPage>> {
+    let Some(ranked) = workload.and_then(|workload| workload.contributors.as_ref()) else { return Ok(None) };
+    let source = capture.source();
+    let Some(scope) = ledger::scope(&source.target.telemetry_id()?, population)? else { return Ok(None) };
+    let read = ledger::ReadInterval {
+        scope,
+        source: source.source.clone(),
+        read_at: UtcInstant::parse(capture.collected_until()).map_err(|_| locate_error!(invalid()))?,
+        input: Digest::json(capture.original()).map_err(|_| locate_error!(invalid()))?,
+    };
+    Ok(ledger::page_of(read, ranked))
 }
 
 fn snapshot(

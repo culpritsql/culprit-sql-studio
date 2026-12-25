@@ -198,7 +198,8 @@ impl SynthesisProjection for NativeReplay<'_> {
         let originals = selection.all();
         let database = primary.source().target.database().map(IncidentDatabaseSelector::from_route).transpose()?;
         let rows = FindingRows::new(description, database, engine.owner().spec(), budget);
-        let mut context = FindingContext { pipeline: builder, engine, rows, evaluations, evaluated: false };
+        let mut context =
+            FindingContext { pipeline: builder, engine, rows, evaluations, evaluated: false, hours: Vec::new() };
         let meaning = declared_meaning(primary.source())?;
         if primary.source().query_history().is_some() {
             queries::findings(&selection, &catalogs, &mut context)?;
@@ -212,13 +213,14 @@ impl SynthesisProjection for NativeReplay<'_> {
         } else if let Some(projection) = primary_settings {
             settings::findings(*projection, &mut context)?;
         }
-        let findings = if context.evaluated {
-            ProjectedFindings::Evaluated(context.rows.finish())
+        let FindingContext { rows, evaluated, hours, .. } = context;
+        let findings = if evaluated {
+            ProjectedFindings::Evaluated(rows.finish())
         } else {
             collected_evidence::own::without_findings(primary.source())
         };
         let changes = changes.project(description, engine.owner().grammar(), budget)?;
-        Ok(ProjectedEvidence { incidents, findings, changes })
+        Ok(ProjectedEvidence { incidents, findings, changes, hours })
     }
 }
 

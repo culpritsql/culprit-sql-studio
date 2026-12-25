@@ -47,7 +47,7 @@ async fn run(
             SynthesisRequest { primary: original(fixture), context, budget: CompletedCaptureBudget::default() },
             guard.handle(),
             (),
-            move |input| synthesizer.synthesize(&input),
+            move |input| synthesizer.synthesize(&input).map(|synthesis| synthesis.diagnosis),
         )
         .await
 }
@@ -89,7 +89,7 @@ async fn sealed_query_original_reuses_native_checks_without_warehouse_handles_or
                         Ok(())
                     },
                 )?;
-                let output = policy.synthesize(&input)?;
+                let output = policy.synthesize(&input)?.diagnosis;
                 assert_eq!(output.findings.iter().map(|row| row.finding.clone()).collect::<Vec<_>>(), expected);
                 assert_eq!(output.description.inputs[0].capture, *input.primary().original());
                 assert_eq!(output.description.recorded_at, canonical_time(input.recorded_at())?);
@@ -420,8 +420,8 @@ async fn the_workspace_synthesis_adapter_admits_before_running_checks_and_preser
             guard.handle(),
             (),
             move |input| {
-                let saved = saved.synthesize(&input)?;
-                let scoped = scoped.synthesize(&input)?;
+                let saved = saved.synthesize(&input)?.diagnosis;
+                let scoped = scoped.synthesize(&input)?.diagnosis;
                 assert!(!scoped.findings.is_empty());
                 assert_eq!(serde_json::to_vec(&saved).unwrap(), serde_json::to_vec(&scoped).unwrap());
                 Ok(())

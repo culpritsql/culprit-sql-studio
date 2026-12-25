@@ -6,9 +6,20 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug)]
 pub enum SynthesisTurn {
     Idle,
-    Deferred { reason: SynthesisDeferral },
-    Committed { primary: DiagnosticCaptureRef, output: DiagnosticCaptureRef, queue_retired: bool },
-    Failed { primary: DiagnosticCaptureRef, code: culprit_model::ErrorCode },
+    Deferred {
+        reason: SynthesisDeferral,
+    },
+    Committed {
+        primary: DiagnosticCaptureRef,
+        output: DiagnosticCaptureRef,
+        queue_retired: bool,
+        /// False if its numbers are lost for later comparisons. An analysis that stays queued tries it again.
+        hours_saved: bool,
+    },
+    Failed {
+        primary: DiagnosticCaptureRef,
+        code: culprit_model::ErrorCode,
+    },
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SynthesisDeferral {

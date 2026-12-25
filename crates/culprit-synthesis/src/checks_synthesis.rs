@@ -8,6 +8,7 @@ use culprit_model::{
         valid_derived_label,
     },
     error_detail::DeliveryProblem,
+    ledger::HourPage,
     locate_error,
     time::canonical_time,
 };
@@ -24,6 +25,12 @@ pub type SynthesisOutput<P> = DerivedDiagnosis<
     <P as SynthesisProjection>::JobIdentity,
 >;
 
+/// The diagnosis, and what a later one has to know of these originals.
+pub struct Replayed<P: SynthesisProjection> {
+    pub diagnosis: SynthesisOutput<P>,
+    pub hours: Vec<HourPage>,
+}
+
 pub struct SynthesisRequest<'a, D: culprit_protocol::RetainedRecord> {
     pub originals: &'a [&'a OriginalProjection<'a, D>],
     pub recorded_at: &'a str,
@@ -39,7 +46,7 @@ pub struct SynthesisRequest<'a, D: culprit_protocol::RetainedRecord> {
 pub fn analyze_originals_in<'a, D, P>(
     request: SynthesisRequest<'a, D>,
     prepare: impl FnOnce(SelectedOriginals<'a, D>, &'a Roster) -> Result<P>,
-) -> Result<SynthesisOutput<P>>
+) -> Result<Replayed<P>>
 where
     D: culprit_protocol::RetainedRecord + 'a,
     D::Source: ReplaySource,
@@ -67,10 +74,7 @@ where
     })
 }
 
-fn publish<P: SynthesisProjection>(
-    mut description: DerivedDiagnosisDescription,
-    projection: P,
-) -> Result<SynthesisOutput<P>> {
+fn publish<P: SynthesisProjection>(mut description: DerivedDiagnosisDescription, projection: P) -> Result<Replayed<P>> {
     let mut output = SynthesisOutput::<P>::empty(description.clone());
     let mut budget = OutputBudget::for_replay(&output)?;
     let mut evaluations = crate::evaluation::Evaluations::default();
@@ -94,7 +98,7 @@ fn publish<P: SynthesisProjection>(
     budget.admit_header_growth(&output.description, &description)?;
     output.description = description;
     output.validate()?;
-    Ok(output)
+    Ok(Replayed { diagnosis: output, hours: projected.hours })
 }
 
 fn description<D: culprit_protocol::RetainedRecord>(

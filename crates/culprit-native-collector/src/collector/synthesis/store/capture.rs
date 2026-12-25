@@ -6,10 +6,11 @@ use crate::collector::{
         artifacts::VerificationObserver,
         completed_capture::{CaptureWork, CompletedCapture, CompletedCaptureRead},
     },
-    synthesis::{SynthesisInput, SynthesisRequest, Synthesizer},
+    synthesis::{Synthesis, SynthesisInput, SynthesisRequest, Synthesizer},
 };
 use culprit_core::telemetry::*;
 use culprit_model::error_detail::DeliveryProblem;
+use culprit_model::ledger::HourPage;
 use culprit_model::locate_error;
 use culprit_model::{Result, limits::OperationHandle};
 use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef, ReferenceCoverage, TelemetryStream};
@@ -94,7 +95,9 @@ impl OutboxDelivery {
         synthesizer: Arc<dyn Synthesizer>,
     ) -> Result<DiagnosticCaptureRef> {
         self.with_synthesis_worker(request, operation, worker_guard, move |files, read, input| {
-            files.synthesize_input(read, input, synthesizer.as_ref(), None, None).map(CaptureWork::Committed)
+            // Only the queue keeps numbers of hours, because it sees each original once and in order.
+            let (output, _) = files.synthesize_input(read, input, synthesizer.as_ref(), None, None)?;
+            Ok(CaptureWork::Committed(output))
         })
         .await
     }
@@ -135,14 +138,14 @@ impl Files {
         synthesizer: &dyn Synthesizer,
         registration: Option<&crate::collector::synthesis::SynthesisRegistration>,
         roster: Option<&culprit_model::Roster>,
-    ) -> Result<DiagnosticCaptureRef> {
+    ) -> Result<(DiagnosticCaptureRef, Vec<HourPage>)> {
         if registration.is_some_and(|identity| !identity.matches(&synthesizer.analyzer(), synthesizer.rules_version()))
         {
             return Err(locate_error!(DeliveryProblem::Conflict.error()));
         }
         let analyzer = synthesizer.analyzer();
         let rules_version = synthesizer.rules_version().to_owned();
-        let diagnosis = culprit_model::i18n::scope("en", || synthesizer.synthesize(&input))?;
+        let Synthesis { diagnosis, hours } = culprit_model::i18n::scope("en", || synthesizer.synthesize(&input))?;
         if diagnosis.description.rules_version != rules_version
             || synthesizer.analyzer() != analyzer
             || synthesizer.rules_version() != rules_version
@@ -152,7 +155,8 @@ impl Files {
             return Err(locate_error!(DeliveryProblem::Conflict.error()));
         }
         read.check()?;
-        self.commit_synthesized_output(&input, diagnosis, &analyzer, roster, &|| read.check())
+        let output = self.commit_synthesized_output(&input, diagnosis, &analyzer, roster, &|| read.check())?;
+        Ok((output, hours))
     }
 }
 

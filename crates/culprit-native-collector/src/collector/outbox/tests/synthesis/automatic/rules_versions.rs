@@ -6,7 +6,7 @@ async fn analyses_due(outbox: &mut Outbox, automatic: &AutomaticSynthesis) -> Ve
     let mut analyzed = Vec::new();
     loop {
         match turn(outbox, automatic).await {
-            SynthesisTurn::Committed { primary, output, queue_retired: true } => {
+            SynthesisTurn::Committed { primary, output, queue_retired: true, hours_saved: true } => {
                 let manifest = outbox.verify(&output.capture.observation_id).await.unwrap();
                 let CollectionSelection::DerivedDiagnosis { analysis_id } = manifest.request.selection else {
                     panic!("an analysis")

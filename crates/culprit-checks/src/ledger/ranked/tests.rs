@@ -1,6 +1,6 @@
 use super::{super::tests::*, *};
 use culprit_model::{
-    NativeQueryIdentity, TelemetryInterval,
+    NativeIdentity, NativeQueryIdentity, TelemetryInterval,
     workload::{
         RecordedTotals, RecordedWaits,
         family::{FamilyBasis, FamilyMember, RecordedPeriod, StatementFamily, StatementId, WorkExtent},
@@ -93,6 +93,16 @@ fn what_the_ranking_left_out_is_an_upper_limit_for_every_other_statement() {
     assert_eq!(time.unidentified, 9.0, "nobody knows how much of it, so it can be all");
     let key = LedgerKey { subject: CauseSubject::Statement { id: id() }, by: None, measure: LOCKS };
     assert_eq!(page.entries[&key], sum(0.0), "its zero is known, although others were left out");
+}
+
+#[test]
+fn a_readable_secondary_has_pages_of_its_own() {
+    let identity = NativeIdentity { id: "2".into(), qualifiers: BTreeMap::new() };
+    let secondary = CollectedQueryPopulation::Population { identity: identity.clone() };
+    let of = |population| scope("database-1", &population).unwrap();
+    assert_eq!(of(CollectedQueryPopulation::Unpartitioned).as_deref(), Some("database-1"));
+    assert_eq!(of(secondary), Some(format!("database-1/{}", identity.key().unwrap())));
+    assert_eq!(of(CollectedQueryPopulation::Unknown), None);
 }
 
 #[test]

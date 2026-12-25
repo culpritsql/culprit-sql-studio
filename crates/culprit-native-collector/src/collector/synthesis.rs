@@ -6,7 +6,9 @@ use culprit_core::telemetry::*;
 use culprit_model::ComponentVersion;
 use culprit_model::Result;
 use culprit_model::locate_error;
-use culprit_model::{derived_diagnosis::DerivedDisplayContext, error_detail::DeliveryProblem, time::canonical_time};
+use culprit_model::{
+    derived_diagnosis::DerivedDisplayContext, error_detail::DeliveryProblem, ledger::HourPage, time::canonical_time,
+};
 use culprit_protocol::{DiagnosticCaptureRef, MAX_SYNTHESIS_CAPTURES as MAX_DERIVED_CAPTURES};
 mod automatic;
 mod context;
@@ -20,7 +22,20 @@ pub use store::capture::SynthesisCapture;
 pub trait Synthesizer: Send + Sync {
     fn analyzer(&self) -> ComponentVersion;
     fn rules_version(&self) -> &str;
-    fn synthesize(&self, input: &SynthesisInput) -> Result<DerivedDiagnosis>;
+    fn synthesize(&self, input: &SynthesisInput) -> Result<Synthesis>;
+}
+
+pub struct Synthesis {
+    pub diagnosis: DerivedDiagnosis,
+    /// For later hours to be compared with. Empty if the original isn't a closed interval of recorded statements.
+    pub hours: Vec<HourPage>,
+}
+
+/// Of an original that says nothing about an hour.
+impl From<DerivedDiagnosis> for Synthesis {
+    fn from(diagnosis: DerivedDiagnosis) -> Self {
+        Self { diagnosis, hours: Vec::new() }
+    }
 }
 
 /// Context keeps each original's own scope and clock. Its presence alone establishes no causal relationship.

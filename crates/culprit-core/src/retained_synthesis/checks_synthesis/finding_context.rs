@@ -3,7 +3,10 @@
 use super::{Finding, ReportPartsBuilder, ResolvedSnapshot, Result, RetainedAccess};
 use crate::Report;
 use culprit_evidence::original_projection::finding::{FindingEvidence, FindingRows};
-use culprit_model::derived_diagnosis::{CollectedAnalysisLimit, CollectedAnalysisLimitation};
+use culprit_model::{
+    derived_diagnosis::{CollectedAnalysisLimit, CollectedAnalysisLimitation},
+    ledger::HourPage,
+};
 use culprit_protocol::{AssessedChecks, EvaluationSink, derived_diagnosis::DerivedFindingScope};
 
 pub(super) struct FindingContext<'a> {
@@ -12,6 +15,8 @@ pub(super) struct FindingContext<'a> {
     pub rows: FindingRows<'a, Finding>,
     pub evaluated: bool,
     pub evaluations: &'a mut dyn EvaluationSink,
+    /// For later hours to be compared with.
+    pub hours: Vec<HourPage>,
 }
 
 impl FindingContext<'_> {
