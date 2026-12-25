@@ -61,6 +61,8 @@ def source_packages(root):
 ROSTER_GENERATOR = runpy.run_path(str(ROOT / "dev/engine-roster.py"))
 ROSTER_PATH = Path("crates/culprit-portable-roster")
 ROSTER_PACKAGE = "culprit-portable-roster"
+# The generated list of the engines' Knowledge. Only Core reads it, and every line in it comes from engines.toml.
+KNOWLEDGE_ROSTER = "culprit-knowledge-roster"
 FAMILY_PACKAGE = "culprit-postgres-family-portable"
 FAMILY_PATH = Path("crates/engines/postgres-family/portable")
 FAMILY_CLIENTS = {"postgres", "yugabyte"}
@@ -378,7 +380,8 @@ def verify_foundation_dependencies(*, include_knowledge=True):
     verify("culprit-check-kit", ALL_FEATURES, PORTABLE_FORBIDDEN, target="all", edges="normal,build,dev")
 
     if include_knowledge:
-        verify_knowledge_consumers("culprit-mssql", {"culprit-core", "culprit-mssql-provider"})
+        verify_knowledge_consumers("culprit-mssql", {"culprit-core", KNOWLEDGE_ROSTER, "culprit-mssql-provider"})
+        verify_knowledge_consumers(KNOWLEDGE_ROSTER, {"culprit-core"})
 
 
 def verify_knowledge_consumers(package, allowed):
@@ -408,7 +411,7 @@ def final_knowledge_rules(root):
         if owner == family:
             consumers = {packages[client] for client in FAMILY_CLIENTS}
         else:
-            consumers = {"culprit-core", f"culprit-{owner}-provider"}
+            consumers = {"culprit-core", KNOWLEDGE_ROSTER, f"culprit-{owner}-provider"}
             if owner in FAMILY_CLIENTS:
                 allowed |= {packages[family], scopes[family]}
         yield owner, package, allowed, consumers
@@ -432,6 +435,7 @@ def verify_direct_owner_dependencies(workspace, knowledge_rules):
     allowed_consumers["culprit-read"] = SOURCES | {"culprit-workspace", NATIVE_COLLECTOR, "culprit-pgwire", PGWIRE_HOST, DRIVER_STREAM}
     allowed_consumers[DRIVER_STREAM] = STREAM_CONSUMERS
     allowed_consumers["culprit-workspace"] = NATIVE_APPLICATIONS
+    allowed_consumers[KNOWLEDGE_ROSTER] = {"culprit-core"}
     # Workspace can name neither the journals nor the capture loop, so collector code cannot come back to it.
     allowed_consumers |= {NATIVE_COLLECTOR: {"culprit-workspace", "culprit-cli"}, "culprit-collector-host": {NATIVE_COLLECTOR},
                           "culprit-collector": {"culprit-collector-host", NATIVE_COLLECTOR}}
@@ -472,7 +476,7 @@ def final_forbidden_dependencies(package, knowledge_rules):
     if package == "culprit-protocol":
         forbidden |= KNOWLEDGE_IO | {"keyring", "process-wrap", "ring"}
     if package in ENGINE_NEUTRAL_GRAPHS:
-        forbidden |= SOURCES | PORTABLE_ENGINE_PACKAGES | {ROSTER_PACKAGE}
+        forbidden |= SOURCES | PORTABLE_ENGINE_PACKAGES | {ROSTER_PACKAGE, KNOWLEDGE_ROSTER}
         forbidden.update(owner for _, owner, _, _ in knowledge_rules)
     if package == "culprit-warehouse":
         forbidden |= WAREHOUSE_FORBIDDEN_ADAPTERS

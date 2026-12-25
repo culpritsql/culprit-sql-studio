@@ -22,6 +22,7 @@ culprit-evidence.workspace = true
 culprit-postgres-knowledge = { path = "../engines/postgres/knowledge" }
 culprit-sqlite-knowledge.workspace = true
 culprit-yugabyte-knowledge = { path = "../engines/yugabyte/knowledge" }
+culprit-knowledge-roster = { path = "../culprit-knowledge-roster" }
 culprit-portable-roster = { path = "../culprit-portable-roster", default-features = false, features = ["native-profile", "plan-codecs"] }
 culprit-mssql-portable = { path = "../engines/mssql/portable", default-features = false }
 culprit-postgres-portable = { path = "../engines/postgres/portable", default-features = false }

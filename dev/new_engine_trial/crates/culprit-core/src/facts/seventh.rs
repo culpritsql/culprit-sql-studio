@@ -1,22 +1,15 @@
 //! The new engine trial's facts.
 
-use super::{EngineFact, NativeSlot, required::RequiredAnswers};
+use super::required::RequiredAnswers;
 use crate::redact::SourceLabels;
 use crate::telemetry::publication::PreparedNative;
 use culprit_model::{DatabaseIdentity, GrammarProfile, MeasurementScope, NativeIdentity, Result, redact::HiddenValues};
 use culprit_protocol::{DefinitionFields, ObservedSourceId, redact::FactShareDisposition};
 use culprit_seventh_knowledge::facts::SeventhFact;
-use std::mem::discriminant;
-
-impl From<SeventhFact> for EngineFact {
-    fn from(fact: SeventhFact) -> Self {
-        Self::Seventh(fact)
-    }
-}
 
 impl RequiredAnswers for SeventhFact {
-    fn snapshot_slot(&self) -> Option<(NativeSlot, (&str, MeasurementScope))> {
-        Some((NativeSlot::Seventh(discriminant(self)), self.singleton_envelope()))
+    fn snapshot_slot(&self) -> Option<(Option<&'static str>, (&str, MeasurementScope))> {
+        Some((None, self.singleton_envelope()))
     }
 
     fn redact_sample(&mut self, _: &GrammarProfile) {}

@@ -85,6 +85,7 @@ class EngineRosterTests(unittest.TestCase):
             self.assertIn("Cargo.toml", missing.stderr)
             self.assertIn("src/entries.rs", missing.stderr)
             self.assertIn("src/plan_entries.rs", missing.stderr)
+            self.assertIn(str(roster.KNOWLEDGE_CRATE / "src/lib.rs"), missing.stderr)
             self.assertFalse((root / roster.CRATE / "Cargo.toml").exists())
             result = command("--write")
             self.assertEqual(result.returncode, 0, result.stderr)
@@ -103,6 +104,13 @@ class EngineRosterTests(unittest.TestCase):
             drift = command("--check")
             self.assertEqual(drift.returncode, 1)
             self.assertIn("src/plan_entries.rs", drift.stderr)
+            self.assertEqual(command("--write").returncode, 0)
+            # The knowledge roster holds nothing by hand, so one added line is a difference too.
+            union = root / roster.KNOWLEDGE_CRATE / "src/lib.rs"
+            union.write_text(union.read_text(encoding="utf-8") + "\npub const LIMIT: usize = 5;\n", encoding="utf-8")
+            drift = command("--check")
+            self.assertEqual(drift.returncode, 1)
+            self.assertIn(str(roster.KNOWLEDGE_CRATE / "src/lib.rs"), drift.stderr)
             self.assertEqual(command("--write").returncode, 0)
             self.assertEqual(app_binding.read_bytes(), b"untouched")
 
@@ -169,6 +177,58 @@ class EngineRosterTests(unittest.TestCase):
         self.assertEqual(features["default"], [])
         self.assertEqual(features["plan-codecs"], sorted(f"{owner.package}/plan-codecs" for owner in self.manifest.owners))
         self.assertTrue(all(entry.endswith("/native-profile") for entry in features["native-profile"]))
+
+    def test_every_engine_has_a_place_among_the_facts_and_answers_only_its_groups(self):
+        union = roster.render_knowledge_union(self.manifest)
+        _, declared = union.split("macro_rules! engine_facts")
+        declared, asked = declared.split("macro_rules! ask_engines")
+        every = asked.split("    (")[1]
+        for owner in self.manifest.owners:
+            self.assertEqual(declared.count(f"            {owner.variant}($crate::"), 1)
+            self.assertIn(f"$($union)+::{owner.variant}($fact) => $answer,", every)
+            self.assertEqual(asked.count(f"::{owner.variant}($fact)"), 1 + len(owner.knowledge.answers))
+        self.assertNotIn("_ =>", every)
+        self.assertNotIn("$none", every)
+
+    def test_only_an_engine_with_reports_of_its_own_has_a_place_among_them(self):
+        union = roster.render_knowledge_union(self.manifest)
+        _, reports = union.split("macro_rules! engine_reports")
+        reporting = {owner.tag for owner in self.manifest.owners if owner.knowledge.reports}
+        self.assertTrue(reporting)
+        for owner in self.manifest.owners:
+            named = owner.tag in reporting
+            self.assertEqual(f"$crate::{owner.tag}::{owner.knowledge.reports}" in reports, named, owner.tag)
+            self.assertEqual(f"|fact: &$facts| match fact {{ $facts::{owner.variant}(own) => Some(own), _ => None }}" in reports, named)
+        nobody = deepcopy(self.data)
+        for row in nobody["engines"]:
+            row["knowledge"].pop("reports", None)
+        self.assertNotIn("engine_reports", roster.render_knowledge_union(roster.parse_manifest(nobody)))
+
+    def test_manifest_rejects_bad_knowledge_declarations(self):
+        cases = (
+            ({"package": "culprit-core"}, "must name the engine's own package"),
+            ({"fact": "facts::MssqlFact<Row>"}, "must be the path of a Rust type"),
+            ({"over": ["Row", "Row"]}, "duplicate mssql over"),
+            ({"over": ["row"]}, "must name types of the host"),
+            ({"answers": ["samples", "samples"]}, "duplicate mssql answers"),
+            ({"answers": ["every"]}, "answer groups without a declaration or an engine"),
+            ({"reports": "own_reports::reports()"}, "must be the path of a Rust type"),
+            ({"limit": 5}, "knowledge must declare"),
+        )
+        for change, message in cases:
+            with self.subTest(change=change):
+                modified = deepcopy(self.data)
+                next(row for row in modified["engines"] if row["tag"] == "mssql")["knowledge"].update(change)
+                with self.assertRaisesRegex(ValueError, message):
+                    roster.parse_manifest(modified)
+        nobody = deepcopy(self.data)
+        nobody["answer_groups"]["unasked"] = "A group that no engine answers."
+        with self.assertRaisesRegex(ValueError, "answer groups without a declaration or an engine: unasked"):
+            roster.parse_manifest(nobody)
+        everyone = deepcopy(self.data)
+        everyone["answer_groups"]["every"] = "Declared by hand."
+        with self.assertRaisesRegex(ValueError, "asks all engines"):
+            roster.parse_manifest(everyone)
 
 
 if __name__ == "__main__":

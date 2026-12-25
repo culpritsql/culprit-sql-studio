@@ -1,6 +1,5 @@
 //! ClickHouse native facts (`ClickhouseFact`).
 
-use crate::facts::NativeSlot;
 use crate::facts::required::RequiredAnswers;
 use crate::redact::SourceLabels;
 use crate::telemetry::SnapshotInput;
@@ -24,12 +23,6 @@ pub(crate) mod validation;
 
 use culprit_clickhouse_knowledge::evidence::ClickhouseFact;
 
-impl From<ClickhouseFact> for EngineFact {
-    fn from(fact: ClickhouseFact) -> Self {
-        Self::Clickhouse(fact)
-    }
-}
-
 impl EngineFact {
     pub(crate) fn is_recorded_execution_selection(&self, dataset: crate::telemetry::SnapshotDataset) -> bool {
         matches!(self, Self::Clickhouse(fact) if fact.is_recorded_execution_selection(dataset))
@@ -45,7 +38,7 @@ impl EngineFact {
 }
 
 impl RequiredAnswers for ClickhouseFact {
-    fn snapshot_slot(&self) -> Option<(NativeSlot, (&str, MeasurementScope))> {
+    fn snapshot_slot(&self) -> Option<(Option<&'static str>, (&str, MeasurementScope))> {
         None
     }
 

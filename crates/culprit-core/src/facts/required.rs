@@ -1,6 +1,5 @@
 //! What every engine must say about its facts before Culprit reads, stores, publishes or shares one.
 
-use super::NativeSlot;
 use crate::redact::SourceLabels;
 use crate::telemetry::publication::PreparedNative;
 use culprit_model::{DatabaseIdentity, GrammarProfile, MeasurementScope, NativeIdentity, Result, redact::HiddenValues};
@@ -10,8 +9,8 @@ use culprit_protocol::{DefinitionFields, ObservedSourceId, redact::FactShareDisp
 /// it has answered.
 pub(super) trait RequiredAnswers {
     /// The one place this fact has in a snapshot, and the read it must come from. `None` is a fact with no place there,
-    /// and nothing checks which read it came from.
-    fn snapshot_slot(&self) -> Option<(NativeSlot, (&str, MeasurementScope))>;
+    /// and nothing checks which read it came from. A kind of fact that fills several places names the one it is for.
+    fn snapshot_slot(&self) -> Option<(Option<&'static str>, (&str, MeasurementScope))>;
     /// Redact a collected row before it is stored.
     fn redact_sample(&mut self, grammar: &GrammarProfile);
     /// Name each definition in a row, such as its SQL and plans. Those that aren't named are never checked.

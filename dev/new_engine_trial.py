@@ -28,7 +28,7 @@ POLICIES = "crates/engines/{}/portable/src"
 POLICY_FILES = ("advice_fragments.rs", "brief_rules.rs", "dialect.rs", "plan/redaction.rs", "profile.rs", "query_log.rs")
 NAMES = {'id: "sqlite"': 'id: "seventh"', ' label: "SQLite"': ' label: "Seventh"', 'debug_name: "Sqlite"': 'debug_name: "Seventh"'}
 # What a new engine may cost in shared files. A number here only goes down.
-TARGET = {"enum variant": 2, "dispatch arm": 1, "Core registry line": 1, "Workspace registration": 1,
+TARGET = {"Core registry line": 1, "Workspace registration": 1,
           "roster row": 1, "module line": 3, "dependency line": 2, "feature line": 2}
 
 
@@ -40,12 +40,6 @@ class Edit(NamedTuple):
 
 
 EDITS = (
-    Edit("enum variant", "crates/culprit-core/src/facts/mod.rs", "    Sqlite(SqliteFact),\n",
-         "    Seventh(culprit_seventh_knowledge::facts::SeventhFact),\n"),
-    Edit("enum variant", "crates/culprit-core/src/facts/mod.rs", "    Sqlite(Discriminant<SqliteFact>),\n",
-         "    Seventh(Discriminant<culprit_seventh_knowledge::facts::SeventhFact>),\n"),
-    Edit("dispatch arm", "crates/culprit-core/src/facts/ask.rs",
-         "(every, $($ask:tt)+) => { ask!(@ [Mssql Postgres Mysql Yugabyte Clickhouse Sqlite", " Seventh"),
     Edit("Core registry line", "crates/culprit-core/src/engines/native/registry.rs",
          "    Registration { spec: &clickhouse::ClickHouse, policy: &clickhouse::ANALYSIS_POLICY },\n",
          "    Registration { spec: &crate::engines::seventh::Seventh, policy: &crate::engines::seventh::ANALYSIS_POLICY },\n"),
@@ -53,7 +47,7 @@ EDITS = (
          "    (engine_ids::SQLITE, culprit_sqlite_provider::sources::ALL, sqlite_registration),\n",
          '    #[cfg(feature = "seventh")]\n'
          "    (culprit_seventh_provider::ID, culprit_seventh_provider::SOURCES, seventh::registration),\n"),
-    Edit("roster row", "crates/culprit-portable-roster/engines.toml", 'products = ["clickhouse"]\n', """
+    Edit("roster row", "crates/culprit-portable-roster/engines.toml", '\nanswers = ["samples", "request_work"]\n', """
 [[engines]]
 package = "culprit-seventh-portable"
 path = "crates/engines/seventh/portable"
@@ -65,6 +59,12 @@ presentation_rank = 6
 comparison_rank = 6
 sql_syntax = "sqlite"
 products = ["seventh"]
+
+[engines.knowledge]
+package = "culprit-seventh-knowledge"
+fact = "facts::SeventhFact"
+over = []
+answers = []
 """),
     Edit("module line", "crates/culprit-core/src/facts/mod.rs", "\npub mod sqlite;\n", "mod seventh;\n"),
     Edit("module line", "crates/culprit-core/src/engines/mod.rs", "\nmod postgres_family;\n", "mod seventh;\n"),

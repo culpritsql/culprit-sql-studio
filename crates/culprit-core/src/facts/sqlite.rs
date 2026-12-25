@@ -1,22 +1,15 @@
 //! SQLite native facts (`SqliteFact`).
 
 use crate::SnapshotDraft as Snapshot;
-use crate::facts::{EngineFact, NativeSlot, required::RequiredAnswers, singleton::snapshot_field};
+use crate::facts::{EngineFact, required::RequiredAnswers, singleton::snapshot_field};
 use crate::redact::SourceLabels;
 use crate::telemetry::publication::PreparedNative;
 use culprit_model::{DatabaseIdentity, GrammarProfile, MeasurementScope, NativeIdentity, Result, redact::HiddenValues};
 use culprit_protocol::{DefinitionFields, ObservedSourceId, redact::FactShareDisposition};
 use culprit_sqlite_knowledge::evidence::SqliteFact;
 use culprit_sqlite_knowledge::{file::SqliteFileHealth, foreign_keys::BrokenForeignKeys};
-use std::mem::discriminant;
 
 pub mod selected;
-
-impl From<SqliteFact> for EngineFact {
-    fn from(fact: SqliteFact) -> Self {
-        Self::Sqlite(fact)
-    }
-}
 
 impl EngineFact {
     pub fn as_file_health(&self) -> Option<&SqliteFileHealth> {
@@ -26,8 +19,8 @@ impl EngineFact {
 }
 
 impl RequiredAnswers for SqliteFact {
-    fn snapshot_slot(&self) -> Option<(NativeSlot, (&str, MeasurementScope))> {
-        Some((NativeSlot::Sqlite(discriminant(self)), self.singleton_envelope()))
+    fn snapshot_slot(&self) -> Option<(Option<&'static str>, (&str, MeasurementScope))> {
+        Some((None, self.singleton_envelope()))
     }
 
     fn redact_sample(&mut self, _: &GrammarProfile) {

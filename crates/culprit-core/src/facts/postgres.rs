@@ -1,6 +1,5 @@
 //! PostgreSQL and TimescaleDB native facts (`PostgresFact`).
 
-use crate::facts::NativeSlot;
 use crate::facts::required::RequiredAnswers;
 use crate::facts::singleton::{is_maintenance, snapshot_field};
 use crate::redact::SourceLabels;
@@ -14,7 +13,6 @@ use culprit_postgres_knowledge::{
     maintenance_progress::PostgresMaintenanceProgressObservation, retention::RetentionObservation,
 };
 use culprit_protocol::{DefinitionFields, ObservedSourceId, redact::FactShareDisposition};
-use std::mem::discriminant;
 
 use culprit_postgres_knowledge::native_failures::log::{PostgresLogFailureObservation, PostgresLogFailuresSnapshot};
 
@@ -39,12 +37,6 @@ pub type PostgresFact = culprit_postgres_knowledge::facts::PostgresFact<
     NativeCounterSet,
     NativeReplicationSample,
 >;
-
-impl From<PostgresFact> for EngineFact {
-    fn from(fact: PostgresFact) -> Self {
-        Self::Postgres(fact)
-    }
-}
 
 impl EngineFact {
     pub fn as_multixact(&self) -> Option<&FreezeAge> {
@@ -85,8 +77,8 @@ impl From<RetentionObservation> for EngineFact {
 }
 
 impl RequiredAnswers for PostgresFact {
-    fn snapshot_slot(&self) -> Option<(NativeSlot, (&str, MeasurementScope))> {
-        Some((NativeSlot::Postgres(discriminant(self)), self.singleton_envelope()?))
+    fn snapshot_slot(&self) -> Option<(Option<&'static str>, (&str, MeasurementScope))> {
+        Some((None, self.singleton_envelope()?))
     }
 
     fn redact_sample(&mut self, grammar: &GrammarProfile) {

@@ -1,6 +1,5 @@
 //! MySQL and MariaDB native facts (`MysqlFact`).
 
-use crate::facts::NativeSlot;
 use crate::facts::required::RequiredAnswers;
 use crate::facts::singleton::snapshot_field;
 use crate::redact::SourceLabels;
@@ -14,7 +13,6 @@ use culprit_mysql_knowledge::{
     source_question::MysqlQuestion,
 };
 use culprit_protocol::{DefinitionFields, ObservedSourceId, redact::FactShareDisposition};
-use std::mem::discriminant;
 
 use culprit_protocol::{ActivitySnapshotDescription, NativeReadContext};
 
@@ -31,12 +29,6 @@ use culprit_mysql_knowledge::galera::ClusterHealth;
 pub type MysqlFact =
     culprit_mysql_knowledge::facts::MysqlFact<Observation, CapturedOperationalRead, ActivityBlockingFocusResult>;
 
-impl From<MysqlFact> for EngineFact {
-    fn from(fact: MysqlFact) -> Self {
-        Self::Mysql(fact)
-    }
-}
-
 impl EngineFact {
     pub(super) fn statement_event_work(
         &self,
@@ -47,8 +39,8 @@ impl EngineFact {
 }
 
 impl RequiredAnswers for MysqlFact {
-    fn snapshot_slot(&self) -> Option<(NativeSlot, (&str, MeasurementScope))> {
-        Some((NativeSlot::Mysql(discriminant(self)), self.singleton_envelope()?))
+    fn snapshot_slot(&self) -> Option<(Option<&'static str>, (&str, MeasurementScope))> {
+        Some((None, self.singleton_envelope()?))
     }
 
     fn redact_sample(&mut self, _: &GrammarProfile) {

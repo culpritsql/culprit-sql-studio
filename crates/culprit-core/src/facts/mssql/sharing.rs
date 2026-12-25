@@ -1,6 +1,5 @@
 //! Bind the policy owner's typed native readers to the host observation union.
 use super::MssqlFact;
-use crate::facts::NativeSlot;
 use crate::facts::{EngineFact, required::RequiredAnswers};
 use crate::redact::{SourceLabels, redact_activity_context_for_sharing};
 use crate::telemetry::{
@@ -24,12 +23,11 @@ use culprit_protocol::{
     captured_snapshot::{CapturedPopulation, CapturedSnapshotRead},
     redact::FactShareDisposition,
 };
-use std::mem::discriminant;
 
 impl RequiredAnswers for MssqlFact {
-    fn snapshot_slot(&self) -> Option<(NativeSlot, (&str, MeasurementScope))> {
-        let section = self.attached_section().map(|(section, _)| section);
-        Some((NativeSlot::Mssql(discriminant(self), section), self.singleton_envelope()?))
+    fn snapshot_slot(&self) -> Option<(Option<&'static str>, (&str, MeasurementScope))> {
+        let section = self.attached_section().map(|(section, _)| labelled(section).decl.id);
+        Some((section, self.singleton_envelope()?))
     }
 
     fn redact_sample(&mut self, grammar: &GrammarProfile) {

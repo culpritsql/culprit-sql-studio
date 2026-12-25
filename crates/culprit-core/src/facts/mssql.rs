@@ -102,12 +102,6 @@ pub use snapshot::{
     take_database_properties, take_storage_read, task_space, task_space_mut,
 };
 
-impl From<MssqlFact> for EngineFact {
-    fn from(fact: MssqlFact) -> Self {
-        Self::Mssql(fact)
-    }
-}
-
 impl EngineFact {
     pub(crate) fn original_resource_condition(
         &self,

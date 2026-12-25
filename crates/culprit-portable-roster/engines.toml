@@ -44,6 +44,23 @@ plan_rules = [
     "index-ignored",
 ]
 
+# The groups of questions that an engine's own facts answer. An engine answers a group whole or not at all: naming a
+# group in its `answers` makes the compiler ask it for every answer of that group.
+[answer_groups]
+samples = "Rows sampled again and again, each with its own time and proof."
+request_work = "Statements running now."
+jobs = "Scheduled jobs and their last runs."
+failures = "Failures the engine wrote to its own log."
+questions = "A question about the source that a read of the current state answers."
+health = "Counters and files whose state is a health verdict."
+maintenance = "Progress of vacuums and index builds."
+recovery = "Requests canceled on a readable secondary."
+failure_files = "Failure files opened without a server."
+wording = "Text recorded in one language and shown in the reader's."
+definitions = "Definitions of modules and tables."
+investigations = "Reads that follow one finding, session or request."
+replication = "Replicas and their links."
+
 [union_docs]
 Engine = ""
 DatabaseProduct = "The database product a provider identified. Product branding does not select an execution provider."
@@ -62,6 +79,13 @@ comparison_rank = 1
 sql_syntax = "mssql"
 products = ["mssql"]
 
+[engines.knowledge]
+package = "culprit-mssql"
+fact = "facts::MssqlFact"
+over = ["Activity", "Source", "Row"]
+answers = ["samples", "request_work", "jobs", "failures", "questions", "recovery", "failure_files", "wording", "definitions", "investigations", "replication"]
+features = ["plan-codecs"]
+
 [[engines]]
 package = "culprit-postgres-portable"
 path = "crates/engines/postgres/portable"
@@ -73,6 +97,12 @@ presentation_rank = 1
 comparison_rank = 2
 sql_syntax = "postgres"
 products = ["postgres", "timescale"]
+
+[engines.knowledge]
+package = "culprit-postgres-knowledge"
+fact = "facts::PostgresFact"
+over = ["Row", "FocusedRequest", "Activity", "RequestFocus", "CounterSet", "ReplicaSample"]
+answers = ["samples", "request_work", "jobs", "failures", "questions", "health", "maintenance", "recovery", "failure_files"]
 
 [[engines]]
 package = "culprit-yugabyte-portable"
@@ -87,6 +117,12 @@ comparison_rank = 3
 sql_syntax = "postgres"
 products = ["yugabyte"]
 
+[engines.knowledge]
+package = "culprit-yugabyte-knowledge"
+fact = "evidence::YugabyteFact"
+over = ["MaintenanceRead"]
+answers = ["samples", "maintenance", "wording"]
+
 [[engines]]
 package = "culprit-mysql-portable"
 path = "crates/engines/mysql/portable"
@@ -98,6 +134,12 @@ presentation_rank = 3
 comparison_rank = 4
 sql_syntax = "mysql"
 products = ["mysql", "mariadb"]
+
+[engines.knowledge]
+package = "culprit-mysql-knowledge"
+fact = "facts::MysqlFact"
+over = ["Row", "SnapshotRead", "BlockingFocus"]
+answers = ["samples", "request_work", "jobs", "failures", "questions", "health"]
 
 [[engines]]
 package = "culprit-sqlite-portable"
@@ -111,6 +153,12 @@ comparison_rank = 5
 sql_syntax = "sqlite"
 products = ["sqlite"]
 
+[engines.knowledge]
+package = "culprit-sqlite-knowledge"
+fact = "evidence::SqliteFact"
+over = []
+answers = ["health"]
+
 [[engines]]
 package = "culprit-clickhouse-portable"
 path = "crates/engines/clickhouse/portable"
@@ -123,3 +171,9 @@ presentation_rank = 5
 comparison_rank = 0
 sql_syntax = "clickhouse"
 products = ["clickhouse"]
+
+[engines.knowledge]
+package = "culprit-clickhouse-knowledge"
+fact = "evidence::ClickhouseFact"
+over = []
+answers = ["samples", "request_work"]

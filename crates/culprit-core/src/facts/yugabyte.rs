@@ -1,6 +1,5 @@
 //! YugabyteDB native facts (`YugabyteFact`).
 
-use crate::facts::NativeSlot;
 use crate::facts::required::RequiredAnswers;
 use crate::facts::singleton::{is_maintenance, snapshot_field};
 use crate::redact::SourceLabels;
@@ -10,7 +9,6 @@ use culprit_model::Result;
 use culprit_model::{DatabaseIdentity, GrammarProfile, redact::HiddenValues};
 use culprit_protocol::{DefinitionFields, ObservedSourceId, redact::FactShareDisposition};
 use culprit_yugabyte_knowledge::evidence::YsqlTerminationObservation;
-use std::mem::discriminant;
 
 use culprit_model::identity::NativeIdentity;
 
@@ -22,12 +20,6 @@ use culprit_yugabyte_portable::reports::{NodeResources, TerminationHistory};
 
 use culprit_yugabyte_knowledge::evidence::YugabyteFact;
 
-impl From<YugabyteFact<MaintenanceProgressSnapshot>> for EngineFact {
-    fn from(fact: YugabyteFact<MaintenanceProgressSnapshot>) -> Self {
-        Self::Yugabyte(fact)
-    }
-}
-
 impl ObservationBody {
     pub(crate) fn terminated_query(&self) -> Option<&YsqlTerminationObservation> {
         let Self::Engine(EngineFact::Yugabyte(YugabyteFact::Termination(point))) = self else { return None };
@@ -36,8 +28,8 @@ impl ObservationBody {
 }
 
 impl RequiredAnswers for YugabyteFact<MaintenanceProgressSnapshot> {
-    fn snapshot_slot(&self) -> Option<(NativeSlot, (&str, MeasurementScope))> {
-        Some((NativeSlot::Yugabyte(discriminant(self)), self.singleton_envelope(|read| &read.source)?))
+    fn snapshot_slot(&self) -> Option<(Option<&'static str>, (&str, MeasurementScope))> {
+        Some((None, self.singleton_envelope(|read| &read.source)?))
     }
 
     fn redact_sample(&mut self, _: &GrammarProfile) {

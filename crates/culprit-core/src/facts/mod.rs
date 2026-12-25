@@ -9,7 +9,6 @@
 export_bindings!(EngineFact,);
 
 use culprit_model::i18n::ReportText;
-use std::mem::Discriminant;
 mod ask;
 pub(crate) use ask::{ask, native_fact};
 pub mod clickhouse;
@@ -34,13 +33,9 @@ pub mod yugabyte;
 use crate::telemetry::MssqlFocusFact;
 use clickhouse::CaptureEnvelope;
 pub(crate) use clickhouse::ClickHouseInvestigationSelection;
-use culprit_clickhouse_knowledge::evidence::ClickhouseFact;
 use culprit_mssql::resources::history::scope::ScopedHistory;
-use culprit_mssql_portable::capture::LabelledSection;
 use culprit_protocol::redact::FactShareDisposition;
 use culprit_protocol::{CollectionStop, SampleHistoryHeader};
-use culprit_sqlite_knowledge::evidence::SqliteFact;
-use culprit_yugabyte_knowledge::evidence::YugabyteFact;
 pub use mssql::MssqlFact;
 use mssql::{MssqlCaptureFact, MssqlHostFact, MssqlReportFact};
 pub use mysql::MysqlFact;
@@ -53,27 +48,39 @@ use yugabyte::YugabyteEnvelope;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::{ObservationBody, SnapshotDraft as Snapshot};
+use crate::telemetry::{
+    ActivityBlockingFocusResult, ActivityObservation, ActivityRequestFocus, CapturedOperationalRead,
+    CollectionDescription, FocusedRequestResult, MaintenanceProgressSnapshot,
+};
+use crate::{Observation, ObservationBody, SnapshotDraft as Snapshot};
 use culprit_model::catalog::IndexUsageScope;
 use culprit_model::resources::SpaceUsage;
 use culprit_model::resources::{OperationalCounter, SequenceCapacity};
 use culprit_model::workload::LoggedFailure;
+use culprit_model::{native_counters::NativeCounterSet, replication::NativeReplicationSample};
 use culprit_mysql_knowledge::galera::ClusterHealth;
 use culprit_postgres_knowledge::maintenance::FreezeAge;
 use culprit_protocol::DefinitionReference;
 use culprit_sqlite_knowledge::file::SqliteFileHealth;
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[serde(tag = "engine", content = "fact", rename_all = "lowercase")]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(owner = Self::admission_owner)]
-pub enum EngineFact {
-    Mssql(MssqlFact),
-    Postgres(PostgresFact),
-    Mysql(MysqlFact),
-    Yugabyte(YugabyteFact<crate::telemetry::MaintenanceProgressSnapshot>),
-    Clickhouse(ClickhouseFact),
-    Sqlite(SqliteFact),
+culprit_knowledge_roster::engine_facts! {
+    #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
+    #[serde(tag = "engine", content = "fact", rename_all = "lowercase")]
+    #[derive(culprit_model::EngineOwners)]
+    #[engine_owners(owner = Self::admission_owner)]
+    pub enum EngineFact {
+        Activity = ActivityObservation,
+        BlockingFocus = ActivityBlockingFocusResult,
+        CounterSet = NativeCounterSet,
+        FocusedRequest = FocusedRequestResult,
+        MaintenanceRead = MaintenanceProgressSnapshot,
+        ReplicaSample = NativeReplicationSample,
+        RequestFocus = ActivityRequestFocus,
+        Row = Observation,
+        SnapshotRead = CapturedOperationalRead,
+        Source = CollectionDescription,
+    }
+    kinds EngineFactKind
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -81,12 +88,8 @@ enum NativeSlot {
     Jobs,
     NativeFailures,
     Maintenance,
-    /// Every section of labels and values has a place of its own.
-    Mssql(Discriminant<MssqlFact>, Option<LabelledSection>),
-    Mysql(Discriminant<MysqlFact>),
-    Postgres(Discriminant<PostgresFact>),
-    Yugabyte(Discriminant<YugabyteFact<crate::telemetry::MaintenanceProgressSnapshot>>),
-    Sqlite(Discriminant<SqliteFact>),
+    /// A place of the engine's own. If one kind of fact fills several places, the engine names each of them.
+    Own(EngineFactKind, Option<&'static str>),
 }
 
 /// Typed setters must identify their engine even when the input is a clear.
@@ -262,7 +265,7 @@ impl EngineFact {
     /// engines can supply a schedule, failure log or maintenance read, but the
     /// snapshot has just one place for each of those assessments.
     fn snapshot_binding(&self) -> Option<(NativeSlot, &str, culprit_model::MeasurementScope)> {
-        let (native, (source, scope)) = ask!(every, self, |fact| RequiredAnswers::snapshot_slot(fact))?;
+        let (part, (source, scope)) = ask!(every, self, |fact| RequiredAnswers::snapshot_slot(fact))?;
         let slot = if self.is_jobs_fact() {
             NativeSlot::Jobs
         } else if self.is_native_failures_fact() {
@@ -270,7 +273,7 @@ impl EngineFact {
         } else if self.maintenance_progress().is_some() {
             NativeSlot::Maintenance
         } else {
-            native
+            NativeSlot::Own(self.kind(), part)
         };
         Some((slot, source, scope))
     }

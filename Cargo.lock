@@ -1272,6 +1272,7 @@ dependencies = [
  "culprit-clickhouse-knowledge",
  "culprit-clickhouse-portable",
  "culprit-evidence",
+ "culprit-knowledge-roster",
  "culprit-model",
  "culprit-mssql",
  "culprit-mssql-portable",
@@ -1339,6 +1340,18 @@ dependencies = [
  "rustls",
  "rustls-pki-types",
  "ureq",
+]
+
+[[package]]
+name = "culprit-knowledge-roster"
+version = "0.7.3"
+dependencies = [
+ "culprit-clickhouse-knowledge",
+ "culprit-mssql",
+ "culprit-mysql-knowledge",
+ "culprit-postgres-knowledge",
+ "culprit-sqlite-knowledge",
+ "culprit-yugabyte-knowledge",
 ]
 
 [[package]]

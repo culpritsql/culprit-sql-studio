@@ -1,12 +1,13 @@
 //! What each engine answers when shared code asks its facts, on rows an engine really records.
 //!
 //! `dev/rule_mutation.py --answers` silences these answers one by one and expects a test here to notice.
-use super::super::{EngineFact, MysqlFact, PostgresFact, SqliteFact};
+use super::super::{EngineFact, MysqlFact, PostgresFact};
 use crate::telemetry::SourceReadQuestion;
 use crate::{CommitPipelineFact, Observation, ObservationBody, SnapshotDraft};
 use culprit_model::{FileKind, identity::BlockingRequestState};
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::source_observation::ReadScope;
+use culprit_sqlite_knowledge::evidence::SqliteFact;
 use serde_json::{Value, json};
 
 fn fact(engine: &str, kind: &str, data: Value) -> EngineFact {
