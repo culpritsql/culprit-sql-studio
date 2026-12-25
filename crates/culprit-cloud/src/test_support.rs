@@ -1,7 +1,7 @@
 use crate::*;
 use culprit_model::Secret;
 use culprit_model::error::Result;
-struct NoIo;
+pub(crate) struct NoIo;
 #[async_trait]
 impl culprit_auth::CommandRunner for NoIo {
     async fn output(&self, _: &[&str], _: &[(&str, &str)]) -> Result<std::process::Output> {

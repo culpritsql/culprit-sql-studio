@@ -13,7 +13,7 @@ use culprit_portable_roster::engine_ids;
 use serde::Deserialize;
 use serde_json::Value;
 
-use super::{CloudAssessment, Resource, Target, finish, iso, normalize_time, period_for};
+use super::{Answer, Answers, CloudAssessment, Gaps, Resource, Target, finish, iso, normalize_time, period_for};
 use crate::discovery as discover;
 
 pub(crate) async fn resolve_azure_sql(client: &AzureCloud, server: &str, database: &str) -> Result<Resource> {
@@ -146,6 +146,35 @@ fn azure_metrics(target: &Target) -> &'static [(&'static str, &'static str, Clou
     }
 }
 
+/// The metrics Azure publishes for every tier. For Azure SQL Database, Culprit reads only the first of them.
+const EVERY_TIER: [&str; 3] = ["cpu_percent", "memory_percent", "storage_percent"];
+
+/// Why Culprit asked a second time, only for the metrics of [`EVERY_TIER`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Refusal {
+    /// Azure doesn't know one of the metrics for this resource, which depends on its tier.
+    MetricName,
+    /// Anything else, which says nothing about the tier.
+    Other,
+}
+
+impl Refusal {
+    /// What `error` refused, when a smaller request can still answer. Sign-in and permission stop both requests.
+    fn of(error: &Error) -> Option<Self> {
+        (error.code == ErrorCode::QueryFailed).then(|| {
+            if error.message.contains("Failed to find metric configuration") { Self::MetricName } else { Self::Other }
+        })
+    }
+
+    fn note(self, asked: &[String], skipped: &[String]) -> String {
+        let (asked, skipped) = (format::list(asked), format::list(skipped));
+        match self {
+            Self::MetricName => t!("engine.cloud.azure.note.basic_metrics", asked = asked, skipped = skipped),
+            Self::Other => t!("engine.cloud.azure.note.smaller_request", asked = asked, skipped = skipped),
+        }
+    }
+}
+
 async fn az_metrics(
     client: &AzureCloud,
     id: &str,
@@ -210,23 +239,18 @@ pub(crate) async fn azure_signals(
     }
     let wanted = azure_metrics(target);
     let names: Vec<&str> = wanted.iter().map(|(m, _, _)| *m).collect();
+    let mut refusal = None;
     // A metric this resource doesn't publish fails the whole call; fall back to the ones every tier has.
-    let mut notes = Vec::new();
     // Process failures (including output limits) bypass the fallback for server-rejected metric names.
     let json = match parse_az_metrics(az_metrics(client, &id, &names, start, end, period).await?) {
         Ok(json) => json,
-        Err(e) if e.code == ErrorCode::QueryFailed => {
-            notes.push(t!("engine.cloud.azure.note.basic_metrics"));
-            let basic: Vec<&str> = names
-                .iter()
-                .copied()
-                .filter(|m| matches!(*m, "cpu_percent" | "memory_percent" | "storage_percent"))
-                .collect();
+        Err(e) => {
+            refusal = Some(Refusal::of(&e).ok_or(e)?);
+            let basic: Vec<&str> = names.iter().copied().filter(|m| EVERY_TIER.contains(m)).collect();
             parse_az_metrics(az_metrics(client, &id, &basic, start, end, period).await?)?
         }
-        Err(e) => return Err(e),
     };
-    let mut raw: std::collections::BTreeMap<String, Vec<CloudPoint>> = Default::default();
+    let mut raw = Answers::new();
     for metric in json.get("value").and_then(|v| v.as_array()).into_iter().flatten() {
         let name = metric.get("name").and_then(|n| n.get("value")).and_then(|v| v.as_str()).unwrap_or_default();
         let mut points: Vec<CloudPoint> = metric
@@ -243,9 +267,10 @@ pub(crate) async fn azure_signals(
             })
             .collect();
         points.sort_by(|a, b| a.at.cmp(&b.at));
-        raw.insert(name.to_string(), points);
+        let status = metric.get("errorCode").and_then(|c| c.as_str()).filter(|c| *c != "Success").map(str::to_string);
+        raw.insert(name.to_string(), Answer { points, status });
     }
-    Ok(azure_judge(target, resource, raw, notes, start, end, period))
+    Ok(azure_judge(target, resource, raw, refusal, start, end, period))
 }
 
 /// How an Azure metric is judged: the kind of episode, the threshold, whether lower is worse, the title (and how a
@@ -255,8 +280,8 @@ type Judged = (ThrottleKind, f64, bool, (Message, String), Box<dyn Fn(f64, &str)
 pub(crate) fn azure_judge(
     target: &Target,
     resource: &Resource,
-    mut raw: std::collections::BTreeMap<String, Vec<CloudPoint>>,
-    notes: Vec<String>,
+    mut raw: Answers,
+    refusal: Option<Refusal>,
     start: f64,
     end: f64,
     period: u32,
@@ -265,12 +290,24 @@ pub(crate) fn azure_judge(
     let burstable = resource.sku_tier.as_deref().is_some_and(|t| t.eq_ignore_ascii_case("burstable"));
     let mut series = Vec::new();
     let mut found = Vec::new();
+    let mut gaps = Gaps::default();
+    let (mut asked, mut skipped) = (Vec::new(), Vec::new());
     for (metric, label, unit) in azure_metrics(target) {
-        let points = raw.remove(*metric).unwrap_or_default();
+        let label = culprit_model::i18n::t(label, &[]);
+        // Only a burstable server has credits to spend.
+        let published = *metric != "cpu_credits_remaining" || burstable;
+        if refusal.is_some() && !EVERY_TIER.contains(metric) {
+            skipped.extend(published.then_some(label));
+            continue;
+        }
+        asked.push(label.clone());
+        let answer = raw.remove(*metric);
+        gaps.check(label.clone(), answer.as_ref(), Some(published));
+        let points = answer.unwrap_or_default().points;
         if points.is_empty() {
             continue;
         }
-        let mut s = CloudSeries::new(metric, &culprit_model::i18n::t(label, &[]), *unit, points);
+        let mut s = CloudSeries::new(metric, &label, *unit, points);
         let sku_words = sku.clone();
         // The sentence `key` says of a metric near its tier's limit.
         let limit_detail = move |key: &'static str| {
@@ -371,6 +408,7 @@ pub(crate) fn azure_judge(
         }
         series.push(s);
     }
+    gaps.unasked.extend(refusal.map(|refusal| refusal.note(&asked, &skipped)));
     let tier = [resource.sku.clone(), resource.sku_tier.clone()].into_iter().flatten().collect::<Vec<_>>().join(" · ");
     let tier = if let Some(iops) = resource.iops.filter(|i| *i > 0.0) {
         vec![tier, t!("engine.cloud.azure.tier.iops", iops = format::count(iops))]
@@ -384,7 +422,8 @@ pub(crate) fn azure_judge(
         tier,
         series,
         episodes: found,
-        notes,
+        notes: Vec::new(),
+        gaps,
         start,
         end,
         period,
