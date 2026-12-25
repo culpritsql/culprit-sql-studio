@@ -1,5 +1,5 @@
 //! Cleanup observations must retain their original authority and process through final verification.
-use crate::activity::profile::{ActivityBinding, supports_builtin_census};
+use crate::activity::profile::ActivityBinding;
 use crate::cleanup::capture::CleanupRead;
 use crate::cleanup::capture::CleanupRow;
 use crate::local_source::Context;
@@ -192,12 +192,8 @@ impl FrozenDeclaration for Capture {
         }
         let context = Context::read(io, &self.host, self.port).await?;
         require_cleanup_owner(&context)?;
-        if matches!(self.profile, Some(ActivityBinding::Builtin(_)))
-            && !supports_builtin_census(context.activity.edition, context.activity.major)
-        {
-            return Err(CollectionStop::SourceChanged.error());
-        }
         if let Some(approval) = &self.profile {
+            approval.check_release(context.activity.edition, context.activity.major)?;
             approval
                 .guard()
                 .bind_native(&cleanup_read_context(&context, &context.activity.at)?, context.connection_generation())?;

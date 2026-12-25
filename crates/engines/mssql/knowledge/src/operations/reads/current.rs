@@ -3,7 +3,7 @@ mod local;
 pub mod pool;
 
 use super::point;
-use crate::activity::profile::{ActivityBinding, supports_builtin_census};
+use crate::activity::profile::ActivityBinding;
 use crate::catalog::database_properties::DATABASE_PROPERTIES_SOURCE;
 use crate::database_identity::GovernanceProjection;
 use crate::operations::current::{OperationalBatch, OperationalFrame, OperationalPopulation};
@@ -55,9 +55,9 @@ impl Capture {
         Ok((coverage, rows.batches))
     }
     fn admit_profile(&self, owner: &subject::Identity) -> Result<()> {
-        if !matches!(self.profile, Some(ActivityBinding::Builtin(_))) {
+        let Some(profile @ ActivityBinding::Builtin(_)) = &self.profile else {
             return Ok(());
-        }
+        };
         let (edition, major) = match owner {
             subject::Identity::LocalDatabase(owner) => (owner.activity.edition, owner.activity.major),
             subject::Identity::Instance(owner) => (owner.engine_edition(), owner.major),
@@ -66,7 +66,7 @@ impl Capture {
             }
             _ => return Err(CollectionStop::SourceChanged.error()),
         };
-        supports_builtin_census(edition, major).then_some(()).ok_or_else(|| CollectionStop::SourceChanged.error())
+        profile.check_release(edition, major)
     }
     fn bind_profile(
         &self,

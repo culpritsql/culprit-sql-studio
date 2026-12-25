@@ -72,6 +72,46 @@ async fn profiled_census_preserves_a_refused_database_read_and_stops_before_requ
 }
 
 #[tokio::test]
+async fn an_activity_poll_of_an_unapproved_release_names_it_and_does_not_look_like_another_server() {
+    use culprit_model::error::SourceRefusal;
+    use culprit_mssql::row::Val;
+    use culprit_mssql_provider::native_test_support::scripted::{
+        self, database_context, instance_epoch, metadata_of, replace,
+    };
+
+    let request = census_request();
+    let registration = crate::registry::registration(engine_ids::MSSQL).unwrap();
+    let recipe = registration.telemetry_recipes().iter().find(|recipe| recipe.accepts(&request)).unwrap();
+    let culprit_core::telemetry::RecipeAdmission::BuiltinSafety(policy) = &recipe.admission else {
+        panic!("the collector polls with the built-in approval")
+    };
+    let admission = SourceProfileAdmission::for_builtin(
+        culprit_model::plan::digest(b"installed-activity-route"),
+        *policy.clone(),
+        None,
+        request.budget.clone(),
+        || true,
+    )
+    .unwrap();
+    let replies = vec![
+        Ok(vec![replace(&metadata_of(3), &[("major", Val::Text("15".into()))])]),
+        Ok(vec![instance_epoch(100)]),
+        Ok(vec![replace(&database_context(3), &[("major", Val::Int(15))])]),
+    ];
+    let (driver, _) = scripted::provider("fixture.invalid", 1433, Some(1), replies).unwrap();
+    let provider = MssqlBinding(driver);
+    let mut source =
+        provider.telemetry_source(TelemetryRequest::Profiled { request: &request, profile: &admission }).unwrap();
+    let refused = source.describe().await.unwrap_err();
+    assert_eq!(source.close().await, SourceShutdown::Quiescent);
+    assert_eq!(CollectionStop::from_error(&refused), CollectionStop::SourceUnavailable);
+    let Some(SourceRefusal::UnapprovedRelease { found, .. }) = &refused.diagnostic().unwrap().refusal else {
+        panic!("{refused:?}")
+    };
+    assert_eq!(found, "SQL Server 2019");
+}
+
+#[tokio::test]
 async fn retired_builtin_profile_starts_no_authentication_setup_or_native_source_work() {
     let active = Arc::new(AtomicBool::new(true));
     let flag = active.clone();

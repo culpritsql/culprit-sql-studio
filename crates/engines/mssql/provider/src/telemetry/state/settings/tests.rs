@@ -453,7 +453,9 @@ async fn profiled_settings_bind_builtin_safety_emit_snapshot_acquisition_and_ref
     sql15[1] = Ok(vec![replace(&metadata(), &[("major", Val::Text("15".into()))])]);
     sql15[3] = Ok(vec![replace(&authority("2020-01-01T06:00:00Z"), &[("major", Val::Int(15))])]);
     let mut refused = fixture(reader(sql15, &bounded), &bounded, Some(approve().await));
-    assert_eq!(CollectionStop::from_error(&refused.observe().await.err().unwrap()), CollectionStop::SourceChanged);
+    let error = refused.observe().await.err().unwrap();
+    assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceUnavailable);
+    assert!(error.diagnostic().unwrap().refusal.is_some());
     assert_eq!(refused.query_count(), 4);
     assert_eq!(refused.close().await, SourceShutdown::Quiescent);
 }

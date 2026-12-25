@@ -2,6 +2,7 @@
 use super::capture::{CompletedActivityFrame, PendingActivityFrame};
 use super::participants::RequestState;
 use super::{ActivityFrame, ActivityReader, ActivityRecord, RequestLocator, SqlServerSession, participants};
+use culprit_model::error::SourceRefusal;
 use culprit_model::identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership};
 use culprit_model::{ActivityKey, NativeActivityIdentity, ObservationBounds, Result, StateSourceCoverage};
 use culprit_protocol::activity::{
@@ -184,6 +185,11 @@ impl BlockingScope {
             && activity.replica_id.is_none();
         let azure = activity.edition == crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE
             && crate::activity::profile::supports_builtin_census(activity.edition, activity.major);
+        let release = crate::SqlServerVersion::from_native(activity.edition, activity.major)?;
+        if !azure && !crate::platform::qualified_enterprise_2022(activity.edition, activity.major) {
+            let approved = &["SQL Server 2022 Enterprise", "Azure SQL Database"];
+            return Err(SourceRefusal::unapproved_release(&release.product_and_edition(), approved).into_error());
+        }
         if (!standalone && !azure) || activity.writable != Some(true) {
             return Err(culprit_model::Error::new(
                 culprit_model::ErrorCode::Unsupported,

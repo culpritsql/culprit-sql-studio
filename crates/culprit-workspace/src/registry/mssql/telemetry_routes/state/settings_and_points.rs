@@ -2,7 +2,8 @@ use super::super::*;
 use super::fixtures::*;
 use culprit_core::telemetry::NativeDataset;
 use culprit_model::Counter;
-use culprit_model::{coverage::SourceState, error::ErrorCode, error_detail::CollectionStop, time::ResetMarker};
+use culprit_model::error::{ErrorCode, SourceRefusal};
+use culprit_model::{coverage::SourceState, error_detail::CollectionStop, time::ResetMarker};
 use culprit_mssql::{catalog::settings::bounded_budget as settings_budget, resources::counter_capture::wait_budget};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::settings::SettingNature;
@@ -290,7 +291,10 @@ async fn boxed_mi_azure_and_profiled_settings_compose_export_and_safety_acquisit
     sql15[1] = Ok(vec![replace(&instance_metadata(), &[("major", Val::Text("15".into()))])]);
     sql15[3] = Ok(vec![replace(&local_authority(3, "2020-01-01T06:00:00Z", true), &[("major", Val::Int(15))])]);
     let (mut refused, _) = safety_source(sql15, &request, &admission, Some(1));
-    assert_eq!(CollectionStop::from_error(&refused.describe().await.unwrap_err()), CollectionStop::SourceChanged);
+    let error = refused.describe().await.unwrap_err();
+    let refusal = error.diagnostic().and_then(|diagnostic| diagnostic.refusal.as_ref());
+    let Some(SourceRefusal::UnapprovedRelease { found, .. }) = refusal else { panic!("{error:?}") };
+    assert_eq!(found, "SQL Server 2019");
     assert_eq!(refused.query_count(), 4);
     assert_eq!(refused.close().await, SourceShutdown::Quiescent);
 

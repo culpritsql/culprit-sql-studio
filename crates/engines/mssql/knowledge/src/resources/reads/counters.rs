@@ -1,5 +1,5 @@
 //! Waits and memory failures retain their native authority and independent coverage.
-use crate::activity::profile::{ActivityBinding, supports_builtin_census};
+use crate::activity::profile::ActivityBinding;
 use crate::database_identity::{GovernanceProjection, profile};
 use crate::resources::counter_capture::{CounterFrame, CounterRead, CounterRows};
 use crate::resources::pool::{MssqlPoolCurrentAuthority, MssqlPoolScopeQualification};
@@ -138,8 +138,8 @@ impl crate::session::FrozenDeclaration for Capture {
             Identity::Instance(owner) => (owner.engine_edition(), owner.major),
             _ => (crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE, 12),
         };
-        if matches!(self.profile, Some(ActivityBinding::Builtin(_))) && !supports_builtin_census(edition, major) {
-            return Err(CollectionStop::SourceChanged.error());
+        if let Some(profile) = &self.profile {
+            profile.check_release(edition, major)?;
         }
         let instance_generation = if self.point == CounterRead::Waits && matches!(owner, Identity::Instance(_)) {
             Some(

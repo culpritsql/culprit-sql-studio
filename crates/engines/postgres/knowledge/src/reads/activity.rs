@@ -4,7 +4,7 @@ use super::{
         local_context::{self, Context},
         metadata,
     },
-    recipes::TELEMETRY,
+    recipes::{TELEMETRY, check_release},
 };
 use crate::{
     family::{
@@ -38,11 +38,9 @@ pub async fn capture<R: QueryRead>(
         profile.ensure_active()?;
     }
     let before = metadata::activity(reader, host, port).await?;
+    check_release(required_major, before.version)?;
     if before.version < 120_000 {
         return Err(Error::new(ErrorCode::Unsupported, t!("collection.unsupported")));
-    }
-    if required_major.is_some_and(|major| before.version / 10_000 != major) {
-        return Err(CollectionStop::SourceChanged.error());
     }
     let owner = Context::observe(reader, &before).await?;
     if let Some(profile) = profile {

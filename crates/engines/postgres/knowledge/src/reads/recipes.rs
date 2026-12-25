@@ -5,7 +5,7 @@ use crate::paged_capture::PageRead::{
     self, Catalog, Cleanup, Definitions, Indexes, InstanceOperational, Operational, Replication, Sequences, Settings,
     Statements, Tables,
 };
-use culprit_model::{Result, SharedResourceKind::Instance};
+use culprit_model::{Result, SharedResourceKind::Instance, error::SourceRefusal};
 use culprit_protocol::{
     CatalogDefinitionKind as Kind, CollectionBudget, RecipePurpose,
     recipes::RecipeSubject::{self, Database, Shared},
@@ -17,6 +17,18 @@ mod tests;
 
 /// The release that the built-in safety policy covers.
 pub const TESTED_MAJOR: u32 = 18;
+
+/// Refuse a server of another release than the approval covers. Without an approval every supported one is read.
+pub(super) fn check_release(approved_major: Option<u32>, version: u32) -> Result<()> {
+    let major = version / 10_000;
+    match approved_major {
+        Some(approved) if approved != major => {
+            let approved = format!("PostgreSQL {approved}");
+            Err(SourceRefusal::unapproved_release(&format!("PostgreSQL {major}"), &[&approved]).into_error())
+        }
+        _ => Ok(()),
+    }
+}
 
 /// A capture gives up early, so a slow server keeps its capacity for its own work.
 pub(super) const TELEMETRY: CollectionBudget =

@@ -218,6 +218,7 @@ fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::error::StepTime::export(&config)?;
     crate::error::ReadStep::export(&config)?;
     crate::error::TimeLimit::export(&config)?;
+    crate::error::SourceRefusal::export(&config)?;
     crate::error::FailureClass::export(&config)?;
     crate::error::HttpFailure::export(&config)?;
     crate::error::IoFailure::export(&config)?;

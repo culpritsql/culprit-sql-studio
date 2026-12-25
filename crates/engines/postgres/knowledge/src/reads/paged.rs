@@ -8,7 +8,7 @@ use super::{
         self,
         metadata::{self, Metadata},
     },
-    recipes::TELEMETRY,
+    recipes::{TELEMETRY, TESTED_MAJOR, check_release},
 };
 use crate::paged_capture::{PageHeader, PageRead as Recipe, PageRow};
 use crate::settings::cohort::PostgresSettingsContext;
@@ -93,9 +93,7 @@ impl PageRequest {
     }
 
     fn verify_profile_native(&self, metadata: &Metadata) -> Result<()> {
-        if metadata.version / 10_000 != 18 {
-            return Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")));
-        }
+        check_release(Some(TESTED_MAJOR), metadata.version)?;
         match self.recipe {
             Recipe::Settings => (),
             Recipe::Statements | Recipe::Definitions => {
@@ -103,10 +101,7 @@ impl PageRequest {
             }
             _ => return Err(native::invalid()),
         }
-        if self.required_major.is_some_and(|major| metadata.version / 10_000 != major) {
-            return Err(CollectionStop::SourceChanged.error());
-        }
-        Ok(())
+        check_release(self.required_major, metadata.version)
     }
 
     fn brackets_owner(&self, meta: &Metadata) -> bool {

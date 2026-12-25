@@ -1,7 +1,7 @@
 //! Read a bounded retained-event window and verify its original owner before publication.
 use super::{ConfiguredDatabaseSession, native, system_health};
 use crate::{
-    activity::profile::{ActivityReadApproval, supports_builtin_census},
+    activity::profile::ActivityReadApproval,
     database_identity::profile,
     deadlock_history::DeadlockHistoryHeader,
     resources::reads::admission::admit_resources,
@@ -118,10 +118,7 @@ impl<R: SqlServerSession> EventRead<R> {
         matches!(self.approval, Some(ActivityReadApproval::Builtin(_)))
     }
     fn check_platform(&self, edition: i64, major: u32) -> Result<()> {
-        if self.builtin() && !supports_builtin_census(edition, major) {
-            return Err(CollectionStop::SourceChanged.error());
-        }
-        Ok(())
+        self.approval.as_ref().map_or(Ok(()), |approval| approval.check_release(edition, major))
     }
     async fn page(&mut self) -> Result<EventPage> {
         if self.positions.is_none() {

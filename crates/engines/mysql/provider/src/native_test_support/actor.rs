@@ -61,7 +61,10 @@ impl Actor {
             || id != self.id
             || readonly != 0
             || instrumented != 1
-            || !crate::native_profile::supported(crate::connect::Flavor::of_version(&version), &version)
+            || !culprit_mysql_knowledge::reads::capture::profile::supported(
+                crate::connect::Flavor::of_version(&version),
+                &version,
+            )
         {
             self.uncertain = true;
             return Err(CollectionStop::SourceChanged.error());

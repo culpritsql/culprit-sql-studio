@@ -5,7 +5,7 @@ use crate::reads::native::{
     local_context::{self, Context, SameConnection},
     metadata::{self, Metadata},
 };
-use crate::reads::recipes::TELEMETRY;
+use crate::reads::recipes::{TELEMETRY, TESTED_MAJOR, check_release};
 use crate::secondary_recovery::RecoveryRead;
 use culprit_model::{
     Error, ErrorCode, Result,
@@ -64,16 +64,13 @@ pub async fn capture<R: QueryRead>(
     }
     let opening = reader.connection_generation();
     let meta = Box::new(Box::pin(metadata::activity(reader, host, port)).await?);
-    if meta.version / 10000 != 18 || !meta.standby {
+    check_release(required_major?, meta.version)?;
+    check_release(Some(TESTED_MAJOR), meta.version)?;
+    if !meta.standby {
         return Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")));
     }
     if !meta.full_visibility {
         return Err(Error::new(ErrorCode::PermissionDenied, culprit_model::t!("collection.invalid_source")));
-    }
-    if let Some(major) = required_major?
-        && major != meta.version / 10_000
-    {
-        return Err(CollectionStop::SourceChanged.error());
     }
     let generation =
         reader.connection_generation().filter(|id| *id > 0).ok_or_else(|| CollectionStop::SourceUnavailable.error())?;

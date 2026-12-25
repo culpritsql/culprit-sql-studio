@@ -766,6 +766,13 @@ fn a_read_whose_answer_was_refused_names_the_column_and_never_its_value() {
 }
 
 #[test]
+fn the_reason_of_a_refused_read_is_one_of_its_lines() {
+    let refusal = culprit_model::error::SourceRefusal::unapproved_release("PostgreSQL 17", &["PostgreSQL 18"]);
+    let error = refusal.clone().into_error();
+    assert_eq!(diagnostic_lines(error.diagnostic()).collect::<Vec<_>>(), [refusal.message().render()]);
+}
+
+#[test]
 fn cli_storage_diagnostics_use_the_admitted_namespace_display() {
     let (kind, native) = StorageCode::classify_local_journal(13).unwrap();
     let error = Error::internal("unchanged").with_class(FailureClass::Io { kind, code: Some(native) });

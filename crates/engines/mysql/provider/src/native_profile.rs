@@ -35,8 +35,8 @@ impl NativeProfile {
     }
 
     pub(crate) fn verify_version(&self, flavor: Flavor, version: &str) -> Result<()> {
-        if self.compiled_policy.is_some() && !supported(flavor, version) {
-            return Err(CollectionStop::SourceChanged.error());
+        if self.compiled_policy.is_some() {
+            check_release(flavor, version)?;
         }
         self.verify_compiled_policy()
     }
@@ -52,8 +52,7 @@ impl NativeProfile {
 }
 
 use crate::connect::Connector;
-pub(crate) use culprit_mysql_knowledge::reads::capture::profile::supported;
-use culprit_mysql_knowledge::reads::capture::profile::{CaptureHost, CaptureProfile};
+use culprit_mysql_knowledge::reads::capture::profile::{CaptureHost, CaptureProfile, check_release};
 use culprit_protocol::NativeReadContext;
 
 impl CaptureProfile for NativeProfile {
@@ -105,7 +104,9 @@ mod tests {
                 move || Ok(checked.fetch_add(1, Ordering::Relaxed) == 0)
             })),
         );
-        assert!(profile.verify_version(Flavor::Mysql, "8.0.40").is_err());
+        let refused = profile.verify_version(Flavor::Mysql, "8.0.40").unwrap_err();
+        assert_eq!(CollectionStop::from_error(&refused), CollectionStop::SourceUnavailable);
+        assert!(refused.diagnostic().unwrap().refusal.is_some());
         assert_eq!(checked.load(Ordering::Relaxed), 0);
         assert!(profile.verify_version(Flavor::Mysql, "8.4.0").is_ok());
         let error = profile.verify_version(Flavor::Mysql, "8.4.0").unwrap_err();

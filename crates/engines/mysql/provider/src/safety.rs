@@ -10,7 +10,7 @@ use culprit_protocol::declared_read_fingerprint;
 use std::time::Duration;
 
 #[cfg(test)]
-use crate::native_profile::supported;
+use culprit_mysql_knowledge::reads::capture::profile::supported;
 
 pub fn compiled_read_signature(declaration: &ReadDeclaration) -> Result<String> {
     let timeout = Duration::from_millis(declaration.budget().statement_timeout_ms.into());

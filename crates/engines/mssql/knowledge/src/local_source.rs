@@ -8,6 +8,7 @@ use crate::session::{ReadError, SqlServerSession, stops_remaining_reads};
 use crate::sql_parameter::SqlParameter;
 use culprit_model::{
     Error, ErrorCode, NativeIdentity, ObservationBounds, Result, SharedResourceIdentity, SharedResourceKind,
+    error::DatabaseFailure,
 };
 use culprit_protocol::{CollectionStop, NativeReadContext, SourcePartition};
 #[cfg(any(test, feature = "native-test-support"))]
@@ -93,6 +94,17 @@ impl Context {
     }
     pub fn is_qualified(&self) -> bool {
         self.qualification_error.is_none() && self.activity.writable.is_some() && self.native_identity().is_ok()
+    }
+    /// Without an answer from the views about the running server, nobody knows which server the rows are from. That is
+    /// what the server refused, and it doesn't make it another one.
+    pub fn require_server(&self) -> Result<()> {
+        match self.qualification_error {
+            Some(ErrorCode::PermissionDenied) => {
+                Err(Error::database(ErrorCode::PermissionDenied, DatabaseFailure::Permission, None))
+            }
+            Some(_) => Err(CollectionStop::SourceUnavailable.error()),
+            None => Ok(()),
+        }
     }
     pub fn native_identity(&self) -> Result<NativeIdentity> {
         let identity = if self.activity.edition == crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE {

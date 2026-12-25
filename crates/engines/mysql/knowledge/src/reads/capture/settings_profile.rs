@@ -22,11 +22,9 @@ pub fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
 }
 
 use crate::reads::native::metadata::Metadata;
-use culprit_model::{Error, ErrorCode, Result};
+use culprit_model::Result;
 pub fn verify_metadata(metadata: &Metadata, profile: Option<&dyn super::profile::CaptureProfile>) -> Result<()> {
-    if !super::profile::supported(metadata.connection.flavor, &metadata.connection.version) {
-        return Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")));
-    }
+    super::profile::check_release(metadata.connection.flavor, &metadata.connection.version)?;
     if let Some(profile) = profile {
         profile.verify_metadata(metadata)?;
     }

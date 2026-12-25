@@ -105,11 +105,8 @@ impl PendingActivityFrame {
         census_scope.validate_authority(before.context.as_ref(), reader.io.connection_generation())?;
         if let Some(profile) = &profile {
             let context = before.context.as_ref().ok_or_else(|| CollectionStop::SourceChanged.error())?;
-            if matches!(profile, super::ActivityApproval::Builtin(_))
-                && matches!(projection, MetadataProjection::Census)
-                && !crate::activity::profile::supports_builtin_census(context.activity.edition, context.activity.major)
-            {
-                return Err(CollectionStop::SourceChanged.error());
+            if matches!(projection, MetadataProjection::Census) {
+                profile.check_release(context.activity.edition, context.activity.major)?;
             }
             profile
                 .guard()

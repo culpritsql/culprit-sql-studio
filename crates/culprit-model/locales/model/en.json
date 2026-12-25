@@ -15,6 +15,7 @@
   "collection.catalog_part.start": "{source} was read only up to object ID {to}. The catalog didn't fit into one read, so the next one goes on from there.",
   "collection.invalid_source": "The telemetry source returned missing, invalid or unsupported fields.",
   "collection.more_rows": "Only the first {rows} rows of {source} were read. There are more.",
+  "collection.read_refused.release": "Culprit doesn't make this read by itself on {found}. It is approved for {approved}.",
   "collection.refused_column": "The server's answer couldn't be used. Its column {column} should have {expected, select, whole_number {a whole number} number {a number} flag {yes or no} text {text} id {an ID} time {a time} log_position {a log position} other {no value}}, but {found, select, no_column {the answer has no such column} null {it was NULL} other_type {it had another type} out_of_range {the number was out of range} other {it had a value that can't stand there}}.",
   "collection.refused_rows": "The server's answer couldn't be used. It should have {expected, plural, one {# row} other {# rows}}, but {found, plural, =0 {none came} one {# came} other {# came}}.",
   "collection.rows_left_out": "{rows, plural, one {# row of {source} had a number in {column} that can't be a count, so it was left out and the source is incomplete.} other {# rows of {source} had a number in {column} that can't be a count, so they were left out and the source is incomplete.}}",

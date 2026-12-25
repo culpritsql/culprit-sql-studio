@@ -3290,6 +3290,7 @@ prefixes = [
 [owners."model"]
 fragment = "crates/culprit-model/locales/model"
 prefixes = [
+  "collection.read_refused.",
   "common.duration.",
   "common.error.",
   "common.list.",

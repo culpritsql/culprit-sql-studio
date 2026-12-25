@@ -1,6 +1,7 @@
 mod classification;
 mod locator;
 mod pressure;
+mod refusal;
 mod refused_answer;
 mod stopped_read;
 
@@ -10,6 +11,7 @@ pub use locator::NamedRule;
 #[doc(hidden)]
 pub use locator::RuleLocator;
 pub use pressure::PressureReading;
+pub use refusal::SourceRefusal;
 pub use refused_answer::{ExpectedValue, FoundValue, RefusedAnswer};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -74,6 +76,9 @@ pub struct ErrorDiagnostic {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub stopped_read: Option<StoppedRead>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub refusal: Option<SourceRefusal>,
 }
 
 impl ErrorDiagnostic {
@@ -300,6 +305,11 @@ impl Error {
 
     pub fn refused_answer(&self) -> Option<&RefusedAnswer> {
         self.diagnostic()?.stopped_read.as_ref()?.refused.as_ref()
+    }
+
+    pub fn with_refusal(mut self, refusal: SourceRefusal) -> Self {
+        self.diagnostic.get_or_insert_with(Default::default).refusal = Some(refusal);
+        self
     }
 
     pub fn diagnostic(&self) -> Option<&ErrorDiagnostic> {

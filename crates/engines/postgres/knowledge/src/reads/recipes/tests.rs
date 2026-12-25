@@ -400,3 +400,12 @@ fn each_capture_keeps_its_queries_and_its_deadline() {
         assert_eq!(read.route.bounded(&tighter), tighter);
     }
 }
+
+#[test]
+fn only_the_approved_release_is_read_and_another_one_is_named() {
+    assert!(check_release(None, 150_004).is_ok());
+    assert!(check_release(Some(18), 180_006).is_ok());
+    let refused = check_release(Some(18), 170_002).unwrap_err();
+    let expected = SourceRefusal::unapproved_release("PostgreSQL 17", &["PostgreSQL 18"]);
+    assert_eq!(refused.diagnostic().unwrap().refusal, Some(expected));
+}

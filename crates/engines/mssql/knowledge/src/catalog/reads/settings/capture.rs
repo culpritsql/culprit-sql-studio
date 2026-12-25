@@ -1,7 +1,7 @@
 //! Observe settings on the selected database and retain per-family coverage.
 use super::{Kind, read, read_current};
 use crate::{
-    activity::profile::{ActivityBinding, supports_builtin_census},
+    activity::profile::ActivityBinding,
     catalog::settings::{LocalSettingsVersion, SettingRow, SettingsFrame},
     database_identity::GovernanceProjection,
     platform::{ENGINE_EDITION_AZURE_SQL_DATABASE, ENGINE_EDITION_MANAGED_INSTANCE},
@@ -45,8 +45,8 @@ impl Capture {
             Identity::Database { .. } => (ENGINE_EDITION_AZURE_SQL_DATABASE, 12),
             _ => return Err(unsupported()),
         };
-        if matches!(self.profile, Some(ActivityBinding::Builtin(_))) && !supports_builtin_census(edition, major) {
-            return Err(CollectionStop::SourceChanged.error());
+        if let Some(profile) = &self.profile {
+            profile.check_release(edition, major)?;
         }
         if let Identity::LocalDatabase(local) = owner
             && !(local.is_qualified()

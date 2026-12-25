@@ -78,13 +78,8 @@ pub async fn capture<R: QueryRead>(
     host.check_profile()?;
     let opening = reader.connection_generation();
     let before = Box::new(Box::pin(metadata::activity(reader, host.target())).await?);
-    if matches!(detail, Detail::MetadataLocks)
-        && !super::profile::supported(before.connection.flavor, &before.connection.version)
-    {
-        return Err(culprit_model::Error::new(
-            culprit_model::ErrorCode::Unsupported,
-            culprit_model::t!("collection.unsupported"),
-        ));
+    if matches!(detail, Detail::MetadataLocks) {
+        super::profile::check_release(before.connection.flavor, &before.connection.version)?;
     }
     if !before.connection.performance_schema || !before.process_wide {
         return Err(CollectionStop::SourceUnavailable.error());

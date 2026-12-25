@@ -183,12 +183,47 @@ impl SqlServerVersion {
         self.is_azure_database() && self.major.get() >= 11 || self.is_boxed_since(16)
     }
 
+    /// The product and its release, as a person knows them.
+    pub fn product(self) -> String {
+        let major = self.major.get();
+        let release = match (self.engine_edition(), major) {
+            (edition, 12..=17) if edition.is_azure_database() => return "Azure SQL Database".into(),
+            (edition, 12..=17) if edition.is_managed_instance() => return "Azure SQL Managed Instance".into(),
+            (edition, _) if edition.is_azure_database() => return format!("Azure SQL Database {major}"),
+            (edition, _) if edition.is_managed_instance() => return format!("Azure SQL Managed Instance {major}"),
+            (edition, _) if !edition.is_boxed() => return format!("SQL Server edition {}", edition.code()),
+            (_, 11) => 2012,
+            (_, 12) => 2014,
+            (_, 13) => 2016,
+            (_, 14) => 2017,
+            (_, 15) => 2019,
+            (_, 16) => 2022,
+            (_, 17) => 2025,
+            (_, other) => other,
+        };
+        format!("SQL Server {release}")
+    }
+
+    /// Standard and Enterprise are one product with different limits, so a read approved on one of them names both.
+    pub fn product_and_edition(self) -> String {
+        let edition = match self.engine_edition().code() {
+            ENGINE_EDITION_STANDARD => " Standard",
+            ENGINE_EDITION_ENTERPRISE => " Enterprise",
+            ENGINE_EDITION_EXPRESS => " Express",
+            _ => "",
+        };
+        self.product() + edition
+    }
+
     /// The built-in profile reflects versions qualified against a live server.
     pub const fn supports_builtin_census(self) -> bool {
         self.engine_edition().is_boxed() && self.major.get() == 16
             || self.engine_edition().is_managed() && matches!(self.major.get(), 12..=17)
     }
 }
+
+/// What [`SqlServerVersion::supports_builtin_census`] accepts, for whoever reads why another release was refused.
+pub const APPROVED_RELEASES: &[&str] = &["SQL Server 2022", "Azure SQL Database", "Azure SQL Managed Instance"];
 
 /// Blocking authority and local recovery share this qualification, while their database roles differ.
 pub const fn qualified_enterprise_2022(edition: i64, major: u32) -> bool {
@@ -471,5 +506,37 @@ mod tests {
             PlatformCapabilities { database_writable: Some(true), ..caps }.database_role(Some(false)),
             ObservedDatabaseRole::WritablePrimary
         );
+    }
+    #[test]
+    fn a_release_is_named_as_a_person_knows_it() {
+        for (edition, major, name) in [
+            (2, 11, "SQL Server 2012 Standard"),
+            (2, 12, "SQL Server 2014 Standard"),
+            (3, 13, "SQL Server 2016 Enterprise"),
+            (3, 14, "SQL Server 2017 Enterprise"),
+            (4, 15, "SQL Server 2019 Express"),
+            (3, 16, "SQL Server 2022 Enterprise"),
+            (3, 17, "SQL Server 2025 Enterprise"),
+            (3, 18, "SQL Server 18 Enterprise"),
+            (5, 12, "Azure SQL Database"),
+            (5, 18, "Azure SQL Database 18"),
+            (8, 16, "Azure SQL Managed Instance"),
+            (8, 18, "Azure SQL Managed Instance 18"),
+            (73, 16, "SQL Server edition 73"),
+        ] {
+            assert_eq!(SqlServerVersion::from_native(edition, major).unwrap().product_and_edition(), name);
+        }
+    }
+
+    #[test]
+    fn the_approved_releases_are_the_ones_that_the_refusal_names() {
+        let versions =
+            [2, 3, 4, 5, 6, 8, 11].into_iter().flat_map(|edition| (10..=19).map(move |major| (edition, major)));
+        let approved: std::collections::BTreeSet<_> = versions
+            .map(|(edition, major)| SqlServerVersion::from_native(edition, major).unwrap())
+            .filter(|version| version.supports_builtin_census())
+            .map(SqlServerVersion::product)
+            .collect();
+        assert_eq!(approved, APPROVED_RELEASES.iter().map(|name| (*name).to_owned()).collect());
     }
 }
