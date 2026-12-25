@@ -601,9 +601,9 @@ not establish the current statement, latch acquisition, a current holder or the 
 reader rechecks the waiter, mapped target and request generations, then binds selected write operators to the
 original object or index. A planned write makes that statement a candidate contributor; it does not establish
 physical-page access or latch ownership. Read-only and unrelated plans remain distinct. Changed or missing
-requests never inherit another request's SQL. This profile adds no ordinary scan queries and remains
-cost-unqualified. Its automatic stage requires authenticated original Activity/page receipts and a measured
-source-cost approval. Preview-only bodies stay unavailable until explicit bounded recovery hydration.
+requests never inherit another request's SQL. This profile adds no ordinary scan queries. The collector asks it by
+itself, within the row and time limits of Culprit's built-in safety policy, once it has authenticated the original
+Activity and page receipts. Preview-only bodies stay unavailable until explicit bounded recovery hydration.
 
 ```sh
 culprit collect evidence analyze --config archive.json --range "$CULPRIT_CAPTURE_RANGE" \
@@ -631,16 +631,34 @@ option; recovery cannot replace missing warehouse rows. This command opens no so
 The SDK's `PageWaitTasks` selection binds a page-task population to an exact earlier Activity capture before native
 work starts. The immutable request and manifest retain that association; outbox and recovery retain both original
 receipts. A follow-up answers only that task's point question and does not resolve its coordinator's incident.
-Ordinary unpaired page captures remain raw evidence. The existing investigation queue can select a paired population
-from a recorded long-running incident's first authenticated Activity capture when the source catalog has no narrower
-current-request reader. Sibling incidents from that frame share one population stage; later baselines do not replace
-its original context. Admission still requires the exact route, original native member/process/role, independent
-source-cost approval and caller budgets. The complete eligible original request roster is authenticated before
+Ordinary unpaired page captures remain raw evidence.
+
+The collector asks about the tasks by itself when the first activity poll that saw a long-running request shows it
+waiting for its own workers: a wait of the kinds `CXPACKET`, `CXCONSUMER`, `CXSYNC_PORT` and the like. It asks before
+the general question about that request, because a page wait is over in moments, and the general question follows in any
+case. When a task waits for a page, that wait becomes an incident of its own, and the question about who holds the page
+is planned as soon as the answer about the tasks is analyzed. A request that begins to wait for its workers only after
+that first poll gets the general question alone. That doesn't mean that it ran without workers.
+
+Sibling incidents from that frame share one population stage; later baselines do not replace its original context. The
+stage gets one chance: if the read fails, it isn't repeated for that poll, because by then the tasks wait for something
+else. Admission still requires the exact route, the original native member, process and role, a safety or cost approval
+and the caller's budgets. The complete eligible original request roster is authenticated before
 reservation. Current rows must match its database, native session/request generations and statement tokens before
 using page-enrichment slots or reading page headers, SQL and index context. New or recycled requests are excluded;
-a roster exceeding the existing request-size limit is refused without trimming it. The population and holder
-recipes remain cost-unqualified and add no default production reads. Missing task rows leave the original incident
-unexplained; they do not establish recovery.
+a roster exceeding the existing request-size limit is refused without trimming it. Both reads run under Culprit's
+built-in safety policy, which fixes their statements and their row and time limits. Nobody has measured what they cost
+on a production server. Missing task rows leave the original incident as it was; they do not establish recovery.
+
+To see tasks, a login needs `VIEW SERVER STATE`, from SQL Server 2022 on `VIEW SERVER PERFORMANCE STATE`, and on Azure
+SQL Database `VIEW DATABASE STATE` and the `##MS_ServerStateReader##` role. To see what a page belongs to, `VIEW
+DATABASE STATE` is enough. Without the first right, the long-running request still gets its general answer, and its
+history names the missing right. Without the second, the wait of the task is still recorded as an incident that names
+the missing right. In both cases every other question and incident goes on.
+
+The answer about the holder names the request that held the page, its login, application and host, its statement, and
+how long the task had waited by then. SQL Server doesn't tell since when a request holds a page. The answer is also one
+point in time, so it doesn't prove that this request caused the whole wait.
 
 The SQL Server shared-tempdb reader separately verifies the native instance, process, tempdb and selected files.
 The affected request keeps its application database; the mapped page keeps its shared-resource owner. Scans reuse
@@ -1389,6 +1407,7 @@ When the source refuses an investigation because the login lacks a right, the co
 investigation to the same connection again for 24 hours. Each new incident records the missing permission
 as its reason, and the collector's log names the investigation and the missing right once. The next incident
 after a day asks once more, so a right that you grant later is noticed.
+An investigation that nobody may ask doesn't hold up the next question about the same incident.
 A restart or a changed connection ends the wait at once. A failed login, a timeout or a busy server
 doesn't start it.
 
@@ -1436,20 +1455,22 @@ Admission reserves the full execution and shutdown time and protects long-runnin
 On a healthy pool, the next short background read waits for the largest charge from the previous read.
 The charges are elapsed time, 100 ms per statement, one second per 8 MiB, and, where measured, one second
 per 20 ms of CPU or 5,000 logical reads. This wait ranges from two to 60 seconds. Two investigations on
-the same pool start at least 60 seconds apart, except for the first question about a wait that a poll has just seen.
+the same pool start at least 60 seconds apart, except for first follow-ups, as described below.
 
-For a long-running query the collector first asks what the query is doing. On a PostgreSQL standby it first asks what
-holds up recovery, because the server cancels a query that does, by default after 30 seconds
-(`max_standby_streaming_delay`). The general question follows at least 60 seconds later. If the server has cancelled the
-query by then, that answer is missing.
+For a long-running query the collector first asks what the query is doing. A SQL Server request that waits for its own
+workers is first asked what they wait for, as described under `page-task-holders`; the general question comes next and
+is still a first follow-up. On a PostgreSQL standby the collector first asks what holds up recovery, because the server
+cancels a query that does, by default after 30 seconds (`max_standby_streaming_delay`). The general question follows at
+least 60 seconds later. If the server has cancelled the query by then, that answer is missing.
 
 A wait can be over in seconds. So after each activity poll the collector plans the follow-ups of that database at once,
-the newest incident first. A first follow-up waits only for the measured rest of its pool, and for 15 seconds after the
-last follow-up of the same kind in its database. With an activity and a deadlock poll every 60 seconds in each of three
-databases, it can start up to 17 seconds after the poll, because other polls that are due at the same moment go first.
-No other read may run past its start, except one that has waited 8 minutes for its turn, as described above. A first
-follow-up that was refused because the server is at its limit stays a first one. A repeated one waits 60 seconds. When a
-complete poll shows that the request has ended, its open question is closed as gone and nothing is read for it.
+the newest incident first. A follow-up about a request that a poll saw is a first one until its incident has an answer.
+A first follow-up waits only for the measured rest of its pool, and for 15 seconds after the last follow-up of the same
+kind in its database. With an activity and a deadlock poll every 60 seconds in each of three databases, it can start up
+to 17 seconds after the poll, because other polls that are due at the same moment go first. No other read may run past
+its start, except one that has waited 8 minutes for its turn, as described above. A first follow-up that was refused
+because the server is at its limit stays a first one. A repeated one waits 60 seconds. When a complete poll shows that
+the request has ended, its open question is closed as gone and nothing is read for it.
 
 All reads of a collector share one slot, so its polls also decide whether a follow-up fits. A follow-up of 15 seconds
 needs a gap of 24 seconds: 5 to start, 15 to read, 2 to stop and 2 of rest before the next poll. With 3 seconds for a

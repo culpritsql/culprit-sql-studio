@@ -657,16 +657,17 @@ analysis debt. Revisions are separate operational facts; the full working-set ch
 commit atomically in a derived capture. There are no inline blocker, activity-incident or activity-checkpoint streams.
 Missing or partial observations preserve uncertainty. Absence-based recovery is scoped to the native source,
 epoch, population and measurement scope; a different native epoch cannot resolve the old source.
-One-off page-wait investigations use the existing durable fleet scheduler, resource admission and cooldowns.
-Periodic work takes precedence; a focused attempt must fit its start window, native deadline, shutdown and resource
-gap before the next periodic deadline. A fresh baseline binds the selected saved route to its native source, epoch
-and population. Authentication uses the same frozen saved metadata and cannot start native work after admission
-expires. The capture owner returns native settlement independently of success or failure; interrupted ownership
-remains unconfirmed after restart. Built-in recipes remain cost-unqualified and do not enable automatic extra reads.
-Per-template read accounting retains the original owner's typed stop request separately from final native settlement.
-For example, a byte limit remains visible when cancellation is unconfirmed. Native errors and abandoned guards do
-not establish an original stop request; an unknown cause stays absent. Unconfirmed ownership keeps admission fenced
-even when the stop cause is known.
+One-off page-wait investigations use the existing durable fleet scheduler, resource admission and cooldowns. Periodic
+work takes precedence; a focused attempt must fit its start window, native deadline, shutdown and resource gap before
+the next periodic deadline. A fresh baseline binds the selected saved route to its native source, epoch and population.
+Authentication uses the same frozen saved metadata and cannot start native work after admission expires. The capture
+owner returns native settlement independently of success or failure; interrupted ownership remains unconfirmed after
+restart. A built-in recipe runs automatically only under a built-in safety policy or a measured source-cost approval. An
+incident's next question starts once the last one has its result, was refused or used up its one chance. It doesn't wait
+until the archive has confirmed that result. Per-template read accounting retains the original owner's typed stop
+request separately from final native settlement. For example, a byte limit remains visible when cancellation is
+unconfirmed. Native errors and abandoned guards do not establish an original stop request; an unknown cause stays
+absent. Unconfirmed ownership keeps admission fenced even when the stop cause is known.
 
 `Workspace::monitor_activity` owns a single-target loop, cancellation and bounded failure backoff. It schedules the
 next poll after completion, at least one minute later. It invokes that same worker and reports active and uncertain
@@ -960,12 +961,13 @@ Its typed explanation distinguishes native user-object, internal-object and mixe
 deallocations. Missing counters cannot establish a zero class or exclusive use; no subtraction constructs a
 footprint. The scan, archive, UI, CLI and MCP consume that same explanation.
 
-The existing page-target reader also retains parallel native task waits without rewriting their coordinator.
-Task addresses and execution-context IDs distinguish capture-local rows, not persistent generations or latch
-owners. Exact request/statement and task/wait rechecks qualify enrichment; ended tasks retain original evidence
-without acquiring later SQL. Task visibility is admitted separately from database request visibility, and denied
-task access preserves coordinator facts with partial coverage. This extended native projection remains
-cost-unqualified. Durable activity-focused lookups name only their original coordinator and reject task substitutes.
+The existing page-target reader also retains parallel native task waits without rewriting their coordinator. Task
+addresses and execution-context IDs distinguish capture-local rows, not persistent generations or latch owners. Exact
+request/statement and task/wait rechecks qualify enrichment; ended tasks retain original evidence without acquiring
+later SQL. Task visibility is admitted separately from database request visibility, and denied task access preserves
+coordinator facts with partial coverage. When a follow-up asks for nothing but the tasks, denied task access is a
+refusal that names the missing right. The follow-up reads run under the built-in safety policy. Durable activity-focused
+lookups name only their original coordinator and reject task substitutes.
 
 [The performance reader](../crates/engines/mssql/knowledge/src/resources/reads/performance.rs) reads shared native counter facts once for pressure and connection churn. Typed units and
 counter nature come from the native counter format, not its display name. Unknown formats keep raw values and have
