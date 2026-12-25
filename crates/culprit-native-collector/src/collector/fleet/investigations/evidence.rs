@@ -49,55 +49,66 @@ pub(super) fn evidence_unavailable(error: &Error) -> bool {
     error.detail == Some(ErrorDetail::Outbox(OutboxProblem::MissingCapture)) || unreachable(error) || is_unusable(error)
 }
 
+/// What a question may run on: the provider's own rule, or a cost that a read has shown.
+#[derive(Debug, PartialEq)]
+pub(super) enum Authority<'a> {
+    Builtin(&'a BuiltinRecipeSafety),
+    Measured { receipt: &'a RecipeCostReceipt, source: CollectionDescription, row: ExportedRecord },
+}
+impl Authority<'_> {
+    /// Asks the provider whether it still holds. The evidence isn't read again.
+    pub(super) fn refusal(
+        &self,
+        backend: &dyn crate::collector::fleet::FleetBackend<BuiltinCaptureFiles>,
+        connection: &str,
+    ) -> Result<Option<DiagnosticAnalysisIssue>> {
+        let (holds, refusal) = match self {
+            Self::Builtin(policy) => {
+                (backend.verify_builtin_safety(connection, policy)?, DiagnosticAnalysisIssue::PolicyChanged)
+            }
+            Self::Measured { receipt, source, row } => {
+                (backend.verify_cost(connection, receipt, source, row)?, DiagnosticAnalysisIssue::CostUnqualified)
+            }
+        };
+        Ok((!holds).then_some(refusal))
+    }
+}
+
 /// One outcome owner keeps unconfirmed/missing evidence distinct from an actual verifier refusal.
-#[derive(Debug, PartialEq, Eq)]
-pub(super) enum ExecutionAdmissionStatus {
-    Verified,
+#[derive(Debug, PartialEq)]
+pub(super) enum ExecutionAdmissionStatus<'a> {
+    Verified(Box<Authority<'a>>),
     EvidenceUnavailable,
     Refused(DiagnosticAnalysisIssue),
 }
 
 /// Resolve native-cost evidence only for measured authority. Built-in safety is revalidated by the selected
 /// trusted source registration, with the same authenticated parent/focus and native capture guards.
-pub(super) async fn verify_execution_admission(
+pub(super) async fn verify_execution_admission<'a>(
     backend: &dyn crate::collector::fleet::FleetBackend<BuiltinCaptureFiles>,
     outbox: &mut Outbox,
     connection: &str,
-    admission: &RecipeExecutionAdmission,
+    admission: &'a RecipeExecutionAdmission,
     recovery: Option<&dyn RecoveryStore<NativeRange>>,
     cancellation: &CancellationToken,
-) -> Result<ExecutionAdmissionStatus> {
+) -> Result<ExecutionAdmissionStatus<'a>> {
     if cancellation.is_cancelled() || !admission.is_valid() {
         return Ok(ExecutionAdmissionStatus::EvidenceUnavailable);
     }
-    match admission {
-        RecipeExecutionAdmission::BuiltinSafety { policy, .. } => {
-            backend.verify_builtin_safety(connection, policy).map(|verified| {
-                if verified {
-                    ExecutionAdmissionStatus::Verified
-                } else {
-                    ExecutionAdmissionStatus::Refused(DiagnosticAnalysisIssue::PolicyChanged)
-                }
-            })
-        }
+    let authority = match admission {
+        RecipeExecutionAdmission::BuiltinSafety { policy, .. } => Authority::Builtin(policy),
         RecipeExecutionAdmission::Measured { receipt } => {
-            let Some((source, row)) =
-                resolve_optional_evidence(outbox, connection, &receipt.evidence, recovery, cancellation).await?
-            else {
-                return Ok(ExecutionAdmissionStatus::EvidenceUnavailable);
-            };
-            if cancellation.is_cancelled() {
-                return Ok(ExecutionAdmissionStatus::EvidenceUnavailable);
+            let evidence = resolve_optional_evidence(outbox, connection, &receipt.evidence, recovery, cancellation);
+            match evidence.await? {
+                Some((source, row)) if !cancellation.is_cancelled() => Authority::Measured { receipt, source, row },
+                _ => return Ok(ExecutionAdmissionStatus::EvidenceUnavailable),
             }
-            backend.verify_cost(connection, receipt, &source, &row).map(|verified| {
-                if verified {
-                    ExecutionAdmissionStatus::Verified
-                } else {
-                    ExecutionAdmissionStatus::Refused(DiagnosticAnalysisIssue::CostUnqualified)
-                }
-            })
         }
-    }
+    };
+    Ok(match authority.refusal(backend, connection)? {
+        Some(issue) => ExecutionAdmissionStatus::Refused(issue),
+        None => ExecutionAdmissionStatus::Verified(Box::new(authority)),
+    })
 }
 
 #[cfg(test)]

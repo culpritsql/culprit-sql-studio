@@ -22,7 +22,7 @@ use culprit_protocol::{
 };
 use tokio_util::sync::CancellationToken;
 
-mod archive;
+pub(super) mod archive;
 mod failures;
 pub(super) mod log_rates;
 mod output_grants;

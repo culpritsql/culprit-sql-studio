@@ -25,7 +25,11 @@ use culprit_native_collector::collector::fleet::{FleetCaptureOutcome, FleetMetad
 use culprit_native_collector::collector::outbox::Outbox;
 use culprit_protocol::collector_fleet::DiagnosticAttemptReceipt;
 use culprit_protocol::connection_control::AttemptPurpose;
-use std::path::Path;
+use culprit_protocol::lost_read::SessionJournal;
+use std::{
+    path::Path,
+    sync::{Arc, Mutex},
+};
 use tokio_util::sync::CancellationToken;
 
 /// What to collect from: a connection that is already looked up, or a name to look up when the collection starts.
@@ -57,15 +61,17 @@ struct AuthenticatedSource<'a> {
     workspace: &'a Workspace,
     admission: &'a SourceAdmission,
     observation_id: &'a str,
+    /// Where the provider writes down each session of this read, once the read's own record exists.
+    sessions: Mutex<Option<Arc<dyn SessionJournal>>>,
     selection: SourceSelection<'a>,
     route: &'a SavedRoute,
 }
 enum SourceSelection<'a> {
-    Ordinary { admitted: Option<&'a FleetSourceAdmission> },
+    Ordinary { admitted: Option<&'a FleetSourceAdmission<'a>> },
     Qualification { registration: &'a crate::ProviderRegistration },
 }
 impl SourceSelection<'_> {
-    fn admission(&self) -> Option<&FleetSourceAdmission> {
+    fn admission(&self) -> Option<&FleetSourceAdmission<'_>> {
         match self {
             Self::Ordinary { admitted } => *admitted,
             Self::Qualification { .. } => None,
@@ -80,8 +86,18 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Authenticat
         self.workspace.capture_admission()
     }
 
-    fn admission_window(&self) -> Option<capture::CollectionAdmissionWindow> {
-        self.selection.admission().map(|admitted| admitted.window)
+    fn admission(&self) -> Option<&capture::ReadAdmission<'_>> {
+        self.selection.admission().map(|admitted| &admitted.start)
+    }
+    /// After a crash, this record says that the read may still run.
+    async fn record_start(&self) -> Result<Option<Arc<dyn SessionJournal>>> {
+        let connections = self.workspace.connections();
+        connections.require_current_route(self.route)?;
+        let start = crate::source_operation::OperationRoute::saved(self.route).start();
+        let idle = connections.idle_sessions(self.route);
+        let sessions = self.admission.started_on(self.observation_id.to_owned(), start, idle).await?;
+        *self.sessions.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(sessions.clone());
+        Ok(Some(sessions))
     }
     fn investigation_intent(&self) -> Option<&culprit_core::telemetry::DiagnosticInvestigationIntent> {
         self.selection.admission().and_then(|admitted| admitted.investigation.as_ref())
@@ -93,19 +109,10 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Authenticat
     async fn open(&self, request: &CollectionRequest) -> Result<Box<TelemetrySource>> {
         let admitted = self.selection.admission();
         if let Some(admitted) = admitted {
-            admitted.window.check_start()?;
+            admitted.start.window()?.check_start()?;
         }
         let route = self.route;
         let connections = self.workspace.connections();
-        connections.require_current_route(route)?;
-        let sessions = self
-            .admission
-            .started_on(
-                self.observation_id.to_owned(),
-                crate::source_operation::OperationRoute::saved(route).start(),
-                connections.idle_sessions(route),
-            )
-            .await?;
         connections.require_current_route(route)?;
         let profile_registration = admitted
             .and_then(|value| value.profile.as_ref())
@@ -145,11 +152,12 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Authenticat
                 std::sync::Arc::from(connections.provider_at_route_in(route, self.workspace.roster()).await?)
             }
         };
-        if let Ok(telemetry) = provider.telemetry() {
+        let sessions = self.sessions.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
+        if let (Some(sessions), Ok(telemetry)) = (sessions, provider.telemetry()) {
             telemetry.journal_sessions(sessions);
         }
         if let Some(admitted) = admitted {
-            admitted.window.check_start()?;
+            admitted.start.window()?.check_start()?;
         }
         connections.require_current_route(route)?;
         if let (Some(registration), Some(profile)) =
@@ -204,7 +212,7 @@ impl Workspace {
         &self,
         name: &str,
         request: &culprit_protocol::collector_fleet::IntervalDiscoveryRequest,
-        admitted: &FleetSourceAdmission,
+        admitted: &FleetSourceAdmission<'_>,
     ) -> FleetMetadataResult<culprit_protocol::collector_fleet::IntervalDiscoveryPage> {
         self.read_history(name, request, Some(admitted)).await
     }
@@ -212,7 +220,7 @@ impl Workspace {
         &self,
         name: &str,
         request: &culprit_protocol::query_definitions::hydration::BodyRequest,
-        admitted: &FleetSourceAdmission,
+        admitted: &FleetSourceAdmission<'_>,
     ) -> FleetMetadataResult<culprit_protocol::query_definitions::hydration::BodyBatch> {
         self.read_history(name, request, Some(admitted)).await
     }
@@ -248,6 +256,7 @@ impl Workspace {
             workspace: self,
             admission: &admission.journal,
             observation_id: &identity.observation_id,
+            sessions: Mutex::default(),
             selection: SourceSelection::Ordinary { admitted: None },
             route: &route,
         };
@@ -271,16 +280,8 @@ impl Workspace {
         request: CollectionRequest,
         outbox: &mut Outbox,
         cancellation: &CancellationToken,
-        admitted: &FleetSourceAdmission,
+        admitted: &FleetSourceAdmission<'_>,
     ) -> FleetCaptureOutcome<BuiltinCaptureFiles> {
-        if let Err(error) = admitted.window.check_start() {
-            return FleetCaptureOutcome {
-                result: Err(error),
-                diagnostic: None,
-                source_work: culprit_protocol::SourceWorkState::NotStarted,
-                attempt: None,
-            };
-        }
         self.collect_into_outbox_with_admission(name.into(), request, outbox, cancellation, Some(admitted)).await
     }
     async fn collect_into_outbox_with_admission(
@@ -289,7 +290,7 @@ impl Workspace {
         request: CollectionRequest,
         outbox: &mut Outbox,
         cancellation: &CancellationToken,
-        admitted: Option<&FleetSourceAdmission>,
+        admitted: Option<&FleetSourceAdmission<'_>>,
     ) -> FleetCaptureOutcome<BuiltinCaptureFiles> {
         use culprit_protocol::SourceWorkState;
         let mut source_work = SourceWorkState::NotStarted;
@@ -369,6 +370,7 @@ impl Workspace {
                 workspace: self,
                 admission: &admission.journal,
                 observation_id: &identity.observation_id,
+                sessions: Mutex::default(),
                 selection: SourceSelection::Ordinary { admitted },
                 route: &route,
             };
@@ -387,6 +389,14 @@ impl Workspace {
             // cannot prove an older journal debt quiet, and another operation cannot race this receipt.
             source_work = if admission.gate.is_closed() { SourceWorkState::Unconfirmed } else { lease.source_work() };
             let settlement = self.settle_collection(&admission).await;
+            // A collector that wasn't ready in time, or that lost its permission just before, has sent nothing. What it
+            // prepared is given back: it's no evidence of anything, and nobody has to wait for it.
+            if let Some(error) = admitted.and_then(|admitted| admitted.unsent(&result, source_work)) {
+                lease.withdraw().await?;
+                (source_work, attempt) = (SourceWorkState::NotStarted, None);
+                settlement?;
+                return Err(error);
+            }
             let outcome = match &result {
                 Ok(_) => CollectorCaptureOutcome::Returned,
                 Err(error) => CollectorCaptureOutcome::Failed { code: error.code },

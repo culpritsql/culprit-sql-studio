@@ -1251,9 +1251,9 @@ impl Connections<'_> {
     pub(crate) async fn provider_admitted(
         &self,
         name: &str,
-        admission: &culprit_native_collector::collector::fleet::FleetSourceAdmission,
+        admission: &culprit_native_collector::collector::fleet::FleetSourceAdmission<'_>,
     ) -> Result<std::sync::Arc<dyn Provider>> {
-        admission.window.check_start()?;
+        admission.start.window()?.check_start()?;
         let route = self.saved_route(name)?.for_collection();
         self.provider_admitted_on(&route, admission, &culprit_portable_roster::builtin_roster()).await
     }
@@ -1270,10 +1270,11 @@ impl Connections<'_> {
     pub(crate) async fn provider_admitted_on(
         &self,
         route: &SavedRoute,
-        admission: &culprit_native_collector::collector::fleet::FleetSourceAdmission,
+        admission: &culprit_native_collector::collector::fleet::FleetSourceAdmission<'_>,
         roster: &Roster,
     ) -> Result<std::sync::Arc<dyn Provider>> {
-        admission.window.check_start()?;
+        let window = admission.start.window()?;
+        window.check_start()?;
         let mut route = route.clone();
         route.changed = |_| culprit_model::error_detail::CollectionStop::SourceChanged.error();
         self.require_current_route(&route)?;
@@ -1281,12 +1282,15 @@ impl Connections<'_> {
             return Err((route.changed)(&route.name));
         }
         let engine = roster.require(&route.stored.engine)?;
-        let spec =
-            tokio::time::timeout_at(admission.window.start_before(), self.spec_at_route_for_engine(&route, engine))
-                .await;
+        let spec = tokio::time::timeout_at(window.start_before(), self.spec_at_route_for_engine(&route, engine)).await;
         self.require_current_route(&route)?;
-        let spec = spec.map_err(|_| culprit_model::error_detail::CollectionStop::TimedOut.error())??;
-        admission.window.check_start()?;
+        let spec = spec.map_err(|_| {
+            culprit_model::locate_error!(
+                culprit_model::error_detail::CollectionStop::AdmissionExpired.error(),
+                "source.open.deadline"
+            )
+        })??;
+        window.check_start()?;
         self.open_or_reuse_provider(&route.name, &route.revision, &spec, Some(engine))
     }
 

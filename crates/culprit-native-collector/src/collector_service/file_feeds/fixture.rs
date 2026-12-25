@@ -1,7 +1,10 @@
 //! One log rotation and the route that may publish it, shared with the tests of a real host.
 use super::*;
 pub use crate::collector::analytical::test_support::CurrentRoute;
-use crate::collector::{capture::CollectionAdmissionWindow, outbox::Outbox};
+use crate::collector::{
+    capture::{CollectionAdmissionWindow, ReadAdmission},
+    outbox::Outbox,
+};
 use culprit_model::identity::NativeIdentity;
 use culprit_protocol::{CollectionStatus, FileFeedPosition, OutboxLimits};
 use serde_json::json;
@@ -85,7 +88,10 @@ impl Fixture {
     }
     pub async fn capture(&self, outbox: &mut Outbox) -> Result<CollectionManifest> {
         let admission = FleetSourceAdmission {
-            window: CollectionAdmissionWindow::new(tokio::time::Instant::now(), &self.request.budget)?,
+            start: ReadAdmission::granted(CollectionAdmissionWindow::new(
+                tokio::time::Instant::now(),
+                &self.request.budget,
+            )?),
             route_revision: Some(self.feed.route.revision.clone()),
             investigation: None,
             profile: None,

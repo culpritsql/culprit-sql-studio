@@ -15,9 +15,7 @@ use super::super::{
     planning::{PreparedInvestigation, prepare},
 };
 use crate::capture_fixtures::investigations::{investigation_cost_record, investigation_fixture};
-use crate::collector::capture::CollectionAdmissionWindow;
-use crate::collector::capture::SourceFactory;
-use crate::collector::capture::collect;
+use crate::collector::capture::{ReadAdmission, SourceFactory, collect, collect_diagnosed};
 use crate::collector::diagnostics::DiagnosticPolicies;
 use crate::collector::diagnostics::drain_pending;
 use crate::collector::fleet::FleetBackend;
@@ -52,9 +50,12 @@ use culprit_protocol::{
     collector_fleet::{ActivityPolicy, DiagnosticAttemptReceipt, IntervalDiscoveryPage, IntervalDiscoveryRequest},
 };
 use culprit_read::{FrozenSource, ObservationReader};
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, AtomicUsize, Ordering},
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    },
+    time::Duration,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -71,17 +72,20 @@ pub(in crate::collector::fleet::investigations) struct NativeCalls {
     pub closed: AtomicUsize,
     pub captured: AtomicUsize,
 }
-struct Factory {
+struct Factory<'a> {
     frame: Frame,
-    admission: Option<CollectionAdmissionWindow>,
+    start: Option<&'a ReadAdmission<'a>>,
     intent: Option<DiagnosticInvestigationIntent>,
     calls: Arc<NativeCalls>,
     failure: Option<CollectionStop>,
     refusal: Option<culprit_model::ErrorCode>,
+    /// What happens after the admission was saved.
+    while_signing_in: Option<(&'a Backend, Meanwhile, &'a CancellationToken)>,
 }
-impl Factory {
+impl Factory<'_> {
     fn manual(frame: Frame) -> Self {
-        Self { frame, admission: None, intent: None, calls: Arc::default(), failure: None, refusal: None }
+        let while_signing_in = None;
+        Self { frame, start: None, intent: None, calls: Arc::default(), failure: None, refusal: None, while_signing_in }
     }
 }
 struct Reader {
@@ -91,7 +95,7 @@ struct Reader {
     failure: Option<CollectionStop>,
 }
 #[async_trait::async_trait]
-impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory {
+impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory<'_> {
     fn capture_admission(
         &self,
     ) -> std::sync::Arc<dyn crate::collector::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>>
@@ -99,13 +103,16 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory {
         crate::collector::capture::test_capture_admission()
     }
 
-    fn admission_window(&self) -> Option<CollectionAdmissionWindow> {
-        self.admission
+    fn admission(&self) -> Option<&ReadAdmission<'_>> {
+        self.start
     }
     fn investigation_intent(&self) -> Option<&DiagnosticInvestigationIntent> {
         self.intent.as_ref()
     }
     async fn open(&self, request: &CollectionRequest) -> Result<Box<TelemetrySource>> {
+        if let Some((backend, meanwhile, cancellation)) = self.while_signing_in {
+            backend.happens(meanwhile, cancellation).await;
+        }
         self.calls.opened.fetch_add(1, Ordering::SeqCst);
         if self.refusal == Some(culprit_model::ErrorCode::Unsupported) {
             return Err(unapproved_release().into_error());
@@ -153,7 +160,22 @@ impl ObservationReader<BuiltinCaptureFiles> for Reader {
     }
 }
 
+/// What happens while a question is prepared, or between its admission and its first statement.
+#[derive(Clone, Copy, Debug)]
+pub(in crate::collector::fleet::investigations) enum Meanwhile {
+    SecondsPass(u64),
+    RouteChanges,
+    PermissionEnds,
+    BudgetShrinks,
+    ShutdownBegins,
+}
+
 pub(in crate::collector::fleet::investigations) struct Backend {
+    /// Before the question asks for its admission.
+    pub(in crate::collector::fleet::investigations) meanwhile: Option<Meanwhile>,
+    pub(in crate::collector::fleet::investigations) while_signing_in: Option<Meanwhile>,
+    pub(in crate::collector::fleet::investigations) revoked: AtomicBool,
+    pub(in crate::collector::fleet::investigations) shrunk: AtomicBool,
     pub(in crate::collector::fleet::investigations) recipe: RecipeDescriptor,
     pub(in crate::collector::fleet::investigations) additional_recipes: Vec<RecipeDescriptor>,
     pub(in crate::collector::fleet::investigations) component: ComponentVersion,
@@ -179,6 +201,17 @@ pub(in crate::collector::fleet::investigations) struct Backend {
     pub(in crate::collector::fleet::investigations) focus_failure: Option<CollectionStop>,
     pub(in crate::collector::fleet::investigations) focus_refusal: Option<culprit_model::ErrorCode>,
     pub(in crate::collector::fleet::investigations) calls: Arc<NativeCalls>,
+}
+impl Backend {
+    async fn happens(&self, meanwhile: Meanwhile, cancellation: &CancellationToken) {
+        match meanwhile {
+            Meanwhile::SecondsPass(seconds) => tokio::time::sleep(Duration::from_secs(seconds)).await,
+            Meanwhile::RouteChanges => self.changed.store(true, Ordering::SeqCst),
+            Meanwhile::PermissionEnds => self.revoked.store(true, Ordering::SeqCst),
+            Meanwhile::BudgetShrinks => self.shrunk.store(true, Ordering::SeqCst),
+            Meanwhile::ShutdownBegins => cancellation.cancel(),
+        }
+    }
 }
 #[async_trait::async_trait]
 impl FleetBackend<BuiltinCaptureFiles> for Backend {
@@ -206,6 +239,10 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
         _: &CollectionSubject,
         _: TelemetryCollection,
     ) -> Result<Option<CollectionBudget>> {
+        if self.shrunk.load(Ordering::SeqCst) {
+            let budget = CollectionBudget::default();
+            return Ok(Some(CollectionBudget { total_timeout_ms: budget.total_timeout_ms / 2, ..budget }));
+        }
         Ok(self.followup_budget.clone())
     }
     fn verify_builtin_safety(&self, _: &str, policy: &BuiltinRecipeSafety) -> Result<bool> {
@@ -217,6 +254,7 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
             return Err(DeliveryProblem::Integrity.error());
         }
         Ok(self.accept
+            && !self.revoked.load(Ordering::SeqCst)
             && policy.matches_recipe(&self.recipe)
             && matches!(&self.recipe.admission, RecipeAdmission::BuiltinSafety(selected) if selected.as_ref() == policy))
     }
@@ -248,13 +286,13 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
         if self.fail {
             return Err(DeliveryProblem::Integrity.error());
         }
-        Ok(self.accept)
+        Ok(self.accept && !self.revoked.load(Ordering::SeqCst))
     }
     async fn discover(
         &self,
         _: &str,
         _: &IntervalDiscoveryRequest,
-        _: FleetSourceAdmission,
+        _: FleetSourceAdmission<'_>,
     ) -> FleetMetadataResult<IntervalDiscoveryPage> {
         panic!("planning must never discover a native source")
     }
@@ -264,14 +302,13 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
         request: CollectionRequest,
         outbox: &mut Outbox,
         cancellation: &CancellationToken,
-        admission: FleetSourceAdmission,
+        admission: FleetSourceAdmission<'_>,
     ) -> FleetCaptureOutcome<BuiltinCaptureFiles> {
         let gate = SourceGate::default();
         let mut source_work = SourceWorkState::NotStarted;
         let mut attempt = None;
         let result = async {
             assert_eq!(connection, "saved-source");
-            admission.window.check_start()?;
             assert_eq!(admission.route_revision.as_deref(), Some(self.revision.as_str()));
             if admission.investigation.is_some()
                 && let Some(error) = &self.preflight_error
@@ -488,11 +525,15 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
             let investigation = admission.investigation.is_some();
             let factory = Factory {
                 frame,
-                admission: Some(admission.window),
-                intent: admission.investigation,
+                start: Some(&admission.start),
+                intent: admission.investigation.clone(),
                 calls: self.calls.clone(),
                 failure: investigation.then_some(self.focus_failure).flatten(),
                 refusal: investigation.then_some(self.focus_refusal).flatten(),
+                while_signing_in: self
+                    .while_signing_in
+                    .filter(|_| investigation)
+                    .map(|meanwhile| (self, meanwhile, cancellation)),
             };
             let mut lease = outbox
                 .reserve_saved(
@@ -505,9 +546,26 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
             attempt = Some(DiagnosticAttemptReceipt { capture: capture.clone(), manifest_sha256: None });
             let owner = factory.intent.as_ref().map(DiagnosticInvestigationLineage::from_intent).transpose()?;
             let directory = lease.directory().to_owned();
-            let captured =
-                collect(&gate, &factory, request, &directory, capture.clone(), cancellation, Some(&mut lease)).await;
+            if let Some(meanwhile) = self.meanwhile.filter(|_| investigation) {
+                self.happens(meanwhile, cancellation).await;
+            }
+            let captured = collect_diagnosed(
+                &gate,
+                &factory,
+                request,
+                &directory,
+                capture.clone(),
+                cancellation,
+                Some(&mut lease),
+            )
+            .await;
             source_work = if gate.is_closed() { SourceWorkState::Unconfirmed } else { SourceWorkState::Quiescent };
+            if let Some(error) = admission.unsent(&captured, source_work) {
+                lease.withdraw().await?;
+                (source_work, attempt) = (SourceWorkState::NotStarted, None);
+                return Err(error);
+            }
+            let captured = captured.map(|captured| captured.manifest);
             let finished = lease.finish().await;
             attempt = Some(outbox.attempt_receipt(&capture, owner.as_ref()).await?);
             finished?;
@@ -714,6 +772,10 @@ impl Harness {
             journal,
             bindings,
             backend: Backend {
+                meanwhile: None,
+                while_signing_in: None,
+                revoked: AtomicBool::new(false),
+                shrunk: AtomicBool::new(false),
                 recipe,
                 additional_recipes,
                 component: fixture.intent.qualification.component().clone(),

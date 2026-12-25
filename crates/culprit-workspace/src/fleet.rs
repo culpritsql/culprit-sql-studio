@@ -25,11 +25,6 @@ impl Workspace {
         Arc::new(DeclaredCaptures::new(self.shared_roster()))
     }
 
-    fn validate_fleet_source(&self, connection: &str, admission: &FleetSourceAdmission) -> Result<()> {
-        admission.window.check_start()?;
-        self.validate_target(connection)
-    }
-
     /// Validate connection existence, roster admission, installed driver, its declared reads, and `(engine, auth)`
     /// compatibility before resolving any background source credential profile.
     pub(crate) fn validate_target_route(&self, connection: &str) -> Result<crate::store::StoredConnection> {
@@ -87,18 +82,18 @@ impl FleetBackend<BuiltinCaptureFiles> for Workspace {
         &self,
         connection: &str,
         request: &IntervalDiscoveryRequest,
-        admission: FleetSourceAdmission,
+        admission: FleetSourceAdmission<'_>,
     ) -> FleetMetadataResult<IntervalDiscoveryPage> {
-        self.validate_fleet_source(connection, &admission).map_err(FleetMetadataFailure::not_started)?;
+        self.validate_target(connection).map_err(FleetMetadataFailure::not_started)?;
         self.discover_intervals_admitted(connection, request, &admission).await
     }
     async fn definitions(
         &self,
         connection: &str,
         request: &culprit_protocol::query_definitions::hydration::BodyRequest,
-        admission: FleetSourceAdmission,
+        admission: FleetSourceAdmission<'_>,
     ) -> FleetMetadataResult<culprit_protocol::query_definitions::hydration::BodyBatch> {
-        self.validate_fleet_source(connection, &admission).map_err(FleetMetadataFailure::not_started)?;
+        self.validate_target(connection).map_err(FleetMetadataFailure::not_started)?;
         self.read_definitions_admitted(connection, request, &admission).await
     }
     async fn unsettled_reads(&self, captures: &[UnsettledCapture]) -> Result<UnsettledReads> {
@@ -113,9 +108,9 @@ impl FleetBackend<BuiltinCaptureFiles> for Workspace {
         request: CollectionRequest,
         outbox: &mut Outbox,
         cancellation: &CancellationToken,
-        admission: FleetSourceAdmission,
+        admission: FleetSourceAdmission<'_>,
     ) -> FleetCaptureOutcome<BuiltinCaptureFiles> {
-        if let Err(error) = self.validate_fleet_source(connection, &admission) {
+        if let Err(error) = self.validate_target(connection) {
             return FleetCaptureOutcome {
                 result: Err(error),
                 diagnostic: None,

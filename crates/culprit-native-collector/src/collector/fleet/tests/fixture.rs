@@ -125,9 +125,10 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
         &self,
         connection: &str,
         request: &IntervalDiscoveryRequest,
-        admission: FleetSourceAdmission,
+        admission: FleetSourceAdmission<'_>,
     ) -> FleetMetadataResult<IntervalDiscoveryPage> {
-        admission.window.check_start()?;
+        let window = admission.start.admit(&request.budget).await;
+        window.and_then(|window| window.check_start()).map_err(FleetMetadataFailure::not_started)?;
         self.start(connection)?;
         *self.discoveries.lock().unwrap() += 1;
         // A run on the real clock is long after the day of these two hours, so it finds none.
@@ -150,14 +151,14 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
         request: CollectionRequest,
         _: &mut Outbox,
         _: &CancellationToken,
-        admission: FleetSourceAdmission,
+        admission: FleetSourceAdmission<'_>,
     ) -> FleetCaptureOutcome<BuiltinCaptureFiles> {
         if let Err(error) = self.validate_target(connection) {
             let source_work = SourceWorkState::NotStarted;
             return FleetCaptureOutcome { result: Err(error), diagnostic: None, source_work, attempt: None };
         }
         let result = async {
-            admission.window.check_start()?;
+            admission.start.admit(&request.budget).await?.check_start()?;
             self.start(connection)?;
             self.requests.lock().unwrap().push(request.clone());
             if self.refused.lock().unwrap().as_deref() == Some(connection) {

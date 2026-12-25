@@ -172,7 +172,7 @@ impl FleetBackend<BuiltinCaptureFiles> for Shard {
         &self,
         connection: &str,
         request: &IntervalDiscoveryRequest,
-        _: FleetSourceAdmission,
+        _: FleetSourceAdmission<'_>,
     ) -> FleetMetadataResult<IntervalDiscoveryPage> {
         let (from, until) = request.bounds()?;
         // Nothing ran before nine o'clock.
@@ -200,7 +200,7 @@ impl FleetBackend<BuiltinCaptureFiles> for Shard {
         &self,
         connection: &str,
         request: &BodyRequest,
-        _: FleetSourceAdmission,
+        _: FleetSourceAdmission<'_>,
     ) -> FleetMetadataResult<BodyBatch> {
         let now = *self.now.lock().unwrap();
         let asked = request.versions.iter().map(|version| (now, (version.kind, version.native_id.parse().unwrap())));
@@ -218,7 +218,7 @@ impl FleetBackend<BuiltinCaptureFiles> for Shard {
         request: CollectionRequest,
         outbox: &mut Outbox,
         cancellation: &CancellationToken,
-        admission: FleetSourceAdmission,
+        admission: FleetSourceAdmission<'_>,
     ) -> FleetCaptureOutcome<BuiltinCaptureFiles> {
         let CollectionSelection::QueryHistory { from, until } = &request.selection else {
             panic!("only histories are captured here")

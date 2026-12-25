@@ -12,7 +12,7 @@ use culprit_model::plan::digest;
 use culprit_protocol::DiagnosticLifecycle;
 use std::collections::BTreeMap;
 
-pub(super) struct Archive {
+pub(in crate::collector::fleet::investigations::tests) struct Archive {
     pub blobs: std::sync::Arc<MemoryBlobs>,
     contract: Contract,
     pub store: ObjectRecoveryStore,

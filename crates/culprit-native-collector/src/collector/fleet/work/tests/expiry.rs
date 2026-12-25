@@ -47,7 +47,7 @@ impl FleetBackend<BuiltinCaptureFiles> for Retaining {
         &self,
         _: &str,
         _: &IntervalDiscoveryRequest,
-        _: FleetSourceAdmission,
+        _: FleetSourceAdmission<'_>,
     ) -> FleetMetadataResult<IntervalDiscoveryPage> {
         unreachable!("resource windows do not discover query intervals")
     }
@@ -58,7 +58,7 @@ impl FleetBackend<BuiltinCaptureFiles> for Retaining {
         request: CollectionRequest,
         outbox: &mut Outbox,
         cancellation: &CancellationToken,
-        admission: FleetSourceAdmission,
+        admission: FleetSourceAdmission<'_>,
     ) -> FleetCaptureOutcome<BuiltinCaptureFiles> {
         let at = *self.clock.lock().unwrap();
         let begins = (self.begins)(at);

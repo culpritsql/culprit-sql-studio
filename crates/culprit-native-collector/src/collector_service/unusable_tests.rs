@@ -9,7 +9,7 @@ use super::{
 };
 use crate::collector::analytical::test_support::CurrentRoute;
 use crate::collector::{
-    capture::CollectionAdmissionWindow,
+    capture::{CollectionAdmissionWindow, ReadAdmission},
     fleet::{
         FleetBackend, FleetCaptureOutcome, FleetMetadataFailure, FleetMetadataResult, FleetSourceAdmission,
         UnsettledReads,
@@ -86,7 +86,7 @@ impl FleetBackend<BuiltinCaptureFiles> for Host {
         &self,
         connection: &str,
         _: &IntervalDiscoveryRequest,
-        _: FleetSourceAdmission,
+        _: FleetSourceAdmission<'_>,
     ) -> FleetMetadataResult<IntervalDiscoveryPage> {
         self.read.lock().unwrap().push(connection.into());
         Err(FleetMetadataFailure::quiescent(CollectionStop::SourceUnavailable.error()))
@@ -103,7 +103,7 @@ impl FleetBackend<BuiltinCaptureFiles> for Host {
         _: CollectionRequest,
         _: &mut Outbox,
         _: &CancellationToken,
-        _: FleetSourceAdmission,
+        _: FleetSourceAdmission<'_>,
     ) -> FleetCaptureOutcome<BuiltinCaptureFiles> {
         self.read.lock().unwrap().push(connection.into());
         FleetCaptureOutcome {
@@ -284,9 +284,11 @@ fn targets(enrollment: &Enrollment) -> Vec<&str> {
     inventory.targets.iter().map(|target| target.id.as_str()).collect()
 }
 
-fn admission() -> FleetSourceAdmission {
+fn admission() -> FleetSourceAdmission<'static> {
     FleetSourceAdmission {
-        window: CollectionAdmissionWindow::new(tokio::time::Instant::now(), &CollectionBudget::default()).unwrap(),
+        start: ReadAdmission::granted(
+            CollectionAdmissionWindow::new(tokio::time::Instant::now(), &CollectionBudget::default()).unwrap(),
+        ),
         route_revision: None,
         investigation: None,
         profile: None,

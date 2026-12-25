@@ -225,7 +225,7 @@ impl Assignments {
         request: &CollectionRequest,
         outbox: &mut Outbox,
         cancellation: &CancellationToken,
-        admission: &FleetSourceAdmission,
+        admission: &FleetSourceAdmission<'_>,
     ) -> Option<FleetCaptureOutcome<BuiltinCaptureFiles>> {
         if self.feeds.is_empty() || admission.investigation.is_some() || admission.profile.is_some() {
             return None;
@@ -260,11 +260,10 @@ impl BoundFeed {
         request: &CollectionRequest,
         outbox: &mut Outbox,
         cancellation: &CancellationToken,
-        admission: &FleetSourceAdmission,
+        admission: &FleetSourceAdmission<'_>,
         source_work: &mut SourceWorkState,
         authority: impl SourcePublication,
     ) -> Result<crate::collector::capture::CaptureResult> {
-        admission.window.check_start()?;
         if cancellation.is_cancelled() {
             return Err(CollectionStop::Cancelled.error());
         }
@@ -279,7 +278,13 @@ impl BoundFeed {
             .reserve_saved_connection(connection, request, route, revision, engine, AttemptPurpose::FileFeed)
             .await?;
         let limits = limits(&request.budget);
-        let window = admission.window;
+        let window = match admission.start.admit(&request.budget).await {
+            Ok(window) => window,
+            Err(error) => {
+                lease.withdraw().await?;
+                return Err(error);
+            }
+        };
         let feed = self.clone();
         let stop = cancellation.clone();
         // Joining this worker closes every source handle before the outbox starts writing.
@@ -308,6 +313,11 @@ impl BoundFeed {
             }
             other => {
                 let error = other.err().unwrap_or_else(|| CollectionStop::Cancelled.error());
+                if CollectionStop::from_error(&error) == CollectionStop::AdmissionExpired {
+                    *source_work = SourceWorkState::NotStarted;
+                    lease.withdraw().await?;
+                    return Err(error);
+                }
                 let outcome = CollectorCaptureOutcome::Failed { code: error.code };
                 lease.finish_observed(outcome, started.elapsed().as_secs_f64() * 1000.0).await?;
                 Err(error)

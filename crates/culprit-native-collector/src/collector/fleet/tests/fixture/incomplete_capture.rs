@@ -94,7 +94,7 @@ impl FleetBackend<BuiltinCaptureFiles> for BackendFor {
         &self,
         _: &str,
         _: &IntervalDiscoveryRequest,
-        _: FleetSourceAdmission,
+        _: FleetSourceAdmission<'_>,
     ) -> FleetMetadataResult<IntervalDiscoveryPage> {
         unreachable!("snapshot work does not discover intervals")
     }
@@ -104,7 +104,7 @@ impl FleetBackend<BuiltinCaptureFiles> for BackendFor {
         request: CollectionRequest,
         outbox: &mut Outbox,
         cancellation: &CancellationToken,
-        _: FleetSourceAdmission,
+        _: FleetSourceAdmission<'_>,
     ) -> FleetCaptureOutcome<BuiltinCaptureFiles> {
         let mut lease = outbox.reserve(connection, &request).await.unwrap();
         let directory = lease.directory().to_owned();

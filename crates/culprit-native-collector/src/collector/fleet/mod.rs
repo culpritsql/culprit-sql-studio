@@ -24,7 +24,7 @@ pub use admission_state::MIN_RESOURCE_GAP_SECONDS;
 pub use holds::{UnsettledRead, UnsettledReads, settle_outbox};
 pub use journal::{FleetJournal, accept_database, recorded_gaps, saved_inventory};
 
-use crate::collector::capture::CollectionAdmissionWindow;
+use crate::collector::capture::ReadAdmission;
 use crate::collector::outbox::{Outbox, UnsettledCapture};
 use async_trait::async_trait;
 use culprit_collector::service::SourceNotice;
@@ -50,10 +50,10 @@ pub enum PlannedWait<'a> {
     Turn(Duration),
 }
 
-/// The selected operation retains its persisted window and, when available, a frozen saved-route revision.
-#[derive(Clone, Debug)]
-pub struct FleetSourceAdmission {
-    pub window: CollectionAdmissionWindow,
+/// The selected operation asks for its admission just before it starts. When available, it has a frozen saved-route
+/// revision.
+pub struct FleetSourceAdmission<'a> {
+    pub start: ReadAdmission<'a>,
     pub route_revision: Option<String>,
     pub investigation: Option<DiagnosticInvestigationIntent>,
     /// Authenticated standard source work, independent of any diagnostic episode.
@@ -142,13 +142,13 @@ pub trait FleetBackend<D: CaptureFileDomain<Request: Send>>: Send + Sync {
         &self,
         connection: &str,
         request: &IntervalDiscoveryRequest,
-        admission: FleetSourceAdmission,
+        admission: FleetSourceAdmission<'_>,
     ) -> FleetMetadataResult<IntervalDiscoveryPage>;
     async fn definitions(
         &self,
         _connection: &str,
         _request: &culprit_protocol::query_definitions::hydration::BodyRequest,
-        _admission: FleetSourceAdmission,
+        _admission: FleetSourceAdmission<'_>,
     ) -> FleetMetadataResult<culprit_protocol::query_definitions::hydration::BodyBatch> {
         Err(FleetMetadataFailure::not_started(culprit_protocol::CollectionStop::SourceUnavailable.error()))
     }
@@ -165,7 +165,7 @@ pub trait FleetBackend<D: CaptureFileDomain<Request: Send>>: Send + Sync {
         request: D::Request,
         outbox: &mut Outbox,
         cancellation: &CancellationToken,
-        admission: FleetSourceAdmission,
+        admission: FleetSourceAdmission<'_>,
     ) -> FleetCaptureOutcome<D>;
 }
 
@@ -289,11 +289,6 @@ impl<'a> FleetRunner<'a> {
         self.initialized = true;
         Ok(())
     }
-    async fn save_admission(&mut self, admitted_at: Duration) -> Result<()> {
-        let checkpoint = self.scheduler.admission_checkpoint(admitted_at, culprit_collector::clock::now())?;
-        let clock = self.journal.update_scheduler(checkpoint).await?;
-        self.scheduler.persisted(clock)
-    }
     async fn save_completion(&mut self) -> Result<()> {
         let checkpoint =
             self.scheduler.completion_checkpoint(self.started.elapsed(), culprit_collector::clock::now())?;
@@ -333,7 +328,7 @@ impl<'a> FleetRunner<'a> {
             // Asking for the delay may refuse a read that has only just come due.
             let delay = next.is_none().then(|| self.next_delay(&turn));
             let read_waits = turn.refusal().is_some_and(|error| self.storage.outbox.refused_for_room(error));
-            let Some((job, admitted_at)) = next else {
+            let Some(job) = next else {
                 let waits = diagnosis_waits || read_waits;
                 let delay = delay.unwrap_or_default();
                 // Work that is due and still isn't taken is no decision to wait.
@@ -343,7 +338,6 @@ impl<'a> FleetRunner<'a> {
                 wait(cancellation, delay, waits.then_some(&mut freed)).await;
                 continue;
             };
-            self.save_admission(admitted_at).await?;
             if cancellation.is_cancelled() {
                 let outcome = match &job {
                     Work::Scheduled(_) => scheduler::Outcome::NotStarted,
@@ -365,8 +359,8 @@ impl<'a> FleetRunner<'a> {
                 Work::Scheduled(_) => None,
             };
             let started = culprit_collector::clock::now();
-            let mut result = match self.execute_work(&job, admitted_at, cancellation).await {
-                // The receipt of this read never found room. Its saved admission stands, as after a crash.
+            let mut result = match self.execute_work(&job, cancellation).await {
+                // The receipt of this read never found room. A saved admission stands, as after a crash.
                 Err(error) if cancellation.is_cancelled() && OutboxProblem::refused_for_room(&error) => break,
                 result => result?,
             };
@@ -470,21 +464,16 @@ impl<'a> FleetRunner<'a> {
                 .prepare(self.backend, self.journal, &mut self.storage, &mut self.scheduler, self.started, cancellation)
                 .await;
             self.unless_full(prepared.map(drop))?;
-            admitted_at = self.started.elapsed();
-            next = self.take_work(turn, admitted_at)?;
+            return self.take_work(turn, self.started.elapsed());
         }
-        Ok(next.map(|job| (job, admitted_at)))
+        Ok(next)
     }
 
-    async fn execute_work(
-        &mut self,
-        job: &Work,
-        admitted_at: Duration,
-        cancellation: &CancellationToken,
-    ) -> Result<work::WorkResult> {
-        let backend = admission::AdmittedBackend::new(self.backend, self.started + admitted_at);
+    async fn execute_work(&mut self, job: &Work, cancellation: &CancellationToken) -> Result<work::WorkResult> {
+        let backend =
+            admission::AdmittedBackend::waiting(self.backend, &mut self.scheduler, self.journal, self.started);
         // Discovery retains native ownership until its bounded completion; capture has its own cancellation owner.
-        match job {
+        let result = match job {
             Work::Scheduled(job) => {
                 let result = work::execute(
                     &backend,
@@ -519,6 +508,10 @@ impl<'a> FleetRunner<'a> {
                     result => result,
                 }
             }
+        };
+        match backend.failure() {
+            Some(error) => Err(error),
+            None => result,
         }
     }
     /// True when the queue has no room for a diagnosis. It stays pending and comes before the next read.

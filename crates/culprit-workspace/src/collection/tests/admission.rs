@@ -18,7 +18,10 @@ use culprit_model::{
 };
 use culprit_mssql::request_work::page_waits::capture::ActivityRequestSelector;
 use culprit_mssql_portable::capture::MssqlDataset;
-use culprit_native_collector::collector::{capture::CollectionAdmissionWindow, fleet::FleetSourceAdmission};
+use culprit_native_collector::collector::{
+    capture::{CollectionAdmissionWindow, ReadAdmission},
+    fleet::FleetSourceAdmission,
+};
 use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::connection::{ConnectionSpec, SshConfig};
@@ -278,9 +281,11 @@ fn baseline_request() -> CollectionRequest {
         budget: CollectionBudget::default(),
     }
 }
-fn admitted(workspace: &Workspace) -> FleetSourceAdmission {
+fn admitted(workspace: &Workspace) -> FleetSourceAdmission<'static> {
     FleetSourceAdmission {
-        window: CollectionAdmissionWindow::new(Instant::now(), &baseline_request().budget).unwrap(),
+        start: ReadAdmission::granted(
+            CollectionAdmissionWindow::new(Instant::now(), &baseline_request().budget).unwrap(),
+        ),
         route_revision: Some(workspace.connections().route_revision("pilot").unwrap()),
         investigation: None,
         profile: None,
@@ -421,7 +426,7 @@ async fn a_mutated_saved_route_or_expired_start_fails_before_ssh_authentication_
     let expired = admitted(&workspace);
     tokio::time::advance(culprit_native_collector::collector::capture::SOURCE_ADMISSION_START_WINDOW).await;
     let error = workspace.connections().provider_admitted("pilot", &expired).await.err().unwrap();
-    assert_eq!(CollectionStop::from_error(&error), CollectionStop::TimedOut);
+    assert_eq!(CollectionStop::from_error(&error), CollectionStop::AdmissionExpired);
     assert_eq!(state.authentication.load(Ordering::SeqCst), 0);
     assert_no_source(&state);
     assert!(!workspace.collection_admission_path().exists());
@@ -480,6 +485,22 @@ async fn admitted_authentication_keeps_the_captured_route_and_never_opens_after_
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_read_that_waits_too_long_for_an_earlier_one_says_so_and_opens_nothing() {
+    let directory = tempfile::tempdir().unwrap();
+    let state = Arc::new(Boundaries::default());
+    let workspace = configured(directory.path(), &state);
+    let gate = workspace.source_gate_for("pilot");
+    let _earlier = gate.acquire().await.unwrap();
+    let (admission, budget) = (admitted(&workspace), baseline_request().budget);
+    let connections = workspace.connections();
+    let late = connections.observed_provider_admitted("pilot", &admission, &budget, workspace.roster()).await;
+    let error = late.err().unwrap();
+    assert_eq!(CollectionStop::from_error(&error), CollectionStop::AdmissionExpired);
+    assert_eq!(error.diagnostic().unwrap().locator(), Some("source.admission.deadline"), "it names the step");
+    assert_no_source(&state);
+}
+
+#[tokio::test(start_paused = true)]
 async fn authentication_that_outlives_the_reserved_start_never_reaches_the_lazy_provider_factory() {
     let directory = tempfile::tempdir().unwrap();
     let state = Arc::new(Boundaries::default());
@@ -492,7 +513,8 @@ async fn authentication_that_outlives_the_reserved_start_never_reaches_the_lazy_
     tokio::select! { biased; _ = &mut provider => panic!("authentication must still own its gated future"), _ = state.entered.notified() => {} }
     tokio::time::advance(culprit_native_collector::collector::capture::SOURCE_ADMISSION_START_WINDOW).await;
     let error = provider.await.err().unwrap();
-    assert_eq!(CollectionStop::from_error(&error), CollectionStop::TimedOut);
+    assert_eq!(CollectionStop::from_error(&error), CollectionStop::AdmissionExpired);
+    assert_eq!(error.diagnostic().unwrap().locator(), Some("source.open.deadline"), "it names the step");
     assert_eq!(state.authentication.load(Ordering::SeqCst), 1);
     assert_eq!(state.authenticated.load(Ordering::SeqCst), 0);
     assert!(!state.active_authentication.load(Ordering::SeqCst));
@@ -551,7 +573,7 @@ async fn capture_controller_cancels_late_authentication_without_telemetry_or_nat
     let admission = admitted(&workspace);
     let request = baseline_request();
     let cancellation = CancellationToken::new();
-    let manifest = {
+    let late = {
         let capture = workspace.collect_into_outbox_admitted("pilot", request, &mut outbox, &cancellation, &admission);
         tokio::pin!(capture);
         tokio::select! { biased; _ = &mut capture => panic!("capture must reach the controlled authentication boundary"), _ = state.entered.notified() => {} }
@@ -561,29 +583,26 @@ async fn capture_controller_cancels_late_authentication_without_telemetry_or_nat
             culprit_native_collector::collector::capture::SOURCE_ADMISSION_START_WINDOW + Duration::from_millis(1),
         )
         .await;
-        let outcome = capture.await;
-        assert_eq!(outcome.source_work, SourceWorkState::NotStarted);
-        assert!(
-            outcome.attempt.as_ref().is_some_and(|receipt| receipt.is_valid() && receipt.manifest_sha256.is_some())
-        );
-        outcome.result.unwrap()
+        capture.await
     };
-    assert_eq!(manifest.status, CollectionStatus::Incomplete(CollectionStop::TimedOut));
-    assert_eq!(manifest.source_queries, 0);
+    assert_eq!((late.source_work, late.attempt), (SourceWorkState::NotStarted, None));
+    let error = late.result.unwrap_err();
+    assert_eq!(CollectionStop::from_error(&error), CollectionStop::AdmissionExpired);
+    assert_eq!(error.diagnostic().unwrap().locator(), Some("capture.open.deadline"));
     assert_eq!(state.authenticated.load(Ordering::SeqCst), 0);
     assert!(!state.active_authentication.load(Ordering::SeqCst));
     assert_no_source(&state);
-    assert!(!serde_json::to_string(&manifest).unwrap().contains("admission-fixture-private-token"));
+    assert!(!format!("{error:?}").contains("admission-fixture-private-token"));
     assert!(!workspace.collection_admission_status().await.unwrap().source_quiescence_required);
     let expired = workspace
         .collect_into_outbox_admitted("pilot", baseline_request(), &mut outbox, &CancellationToken::new(), &admission)
         .await;
     assert_eq!(expired.source_work, SourceWorkState::NotStarted);
     assert!(expired.attempt.is_none(), "an expired dispatch must not invent an allocated attempt");
-    assert_eq!(CollectionStop::from_error(&expired.result.unwrap_err()), CollectionStop::TimedOut);
+    assert_eq!(CollectionStop::from_error(&expired.result.unwrap_err()), CollectionStop::AdmissionExpired);
     let status = outbox.status(10, None).await.unwrap();
-    assert_eq!((status.captures, status.source_debts, status.unconfirmed_sources), (1, 0, 0));
-    assert_eq!(status.entries[0].source_work, SourceWorkState::NotStarted);
+    assert_eq!((status.captures, status.charged_bytes), (0, 0), "nothing was sent, so nothing is kept");
+    assert_eq!((status.source_debts, status.unconfirmed_sources, status.connection_controls_pending), (0, 0, 0));
 }
 
 #[tokio::test]

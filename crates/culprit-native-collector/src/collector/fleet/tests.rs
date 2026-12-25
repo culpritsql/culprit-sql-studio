@@ -288,14 +288,23 @@ async fn local_history_stops_preserve_discovery_without_charging_the_pool() {
     let cancelled = CancellationToken::new();
     cancelled.cancel();
     let expired = tokio::time::Instant::now() - scheduler::ADMISSION_START_WINDOW;
-    for (owner, token, reason) in [
-        (admitted(&backend), cancelled, CollectionStop::Cancelled),
-        (admission::AdmittedBackend::new(&backend, expired), CancellationToken::new(), CollectionStop::TimedOut),
+    for (owner, token, reason, started_late) in [
+        (admitted(&backend), cancelled, CollectionStop::Cancelled, false),
+        (
+            admission::AdmittedBackend::new(&backend, expired),
+            CancellationToken::new(),
+            CollectionStop::AdmissionExpired,
+            true,
+        ),
     ] {
         let result = work::execute(&owner, &journal, &mut storage, &job, &token, now()).await.unwrap();
         assert_eq!(result.event.work, FleetWork::DiscoverIntervals);
         assert_eq!(result.event.status, CollectionStatus::Incomplete(reason));
-        assert!(matches!(result.outcome, scheduler::Outcome::NotStarted));
+        match result.outcome {
+            scheduler::Outcome::NotStarted => assert!(!started_late),
+            scheduler::Outcome::AdmissionExpired => assert!(started_late),
+            _ => panic!("{reason:?} is no fault of the pool"),
+        }
         assert_eq!(*backend.discoveries.lock().unwrap(), 0);
     }
     let retry = work::execute(&admitted(&backend), &journal, &mut storage, &job, &CancellationToken::new(), now())

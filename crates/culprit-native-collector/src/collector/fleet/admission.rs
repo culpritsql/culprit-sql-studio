@@ -1,15 +1,16 @@
-//! A durable reservation grants a bounded start window; waiting on disk cannot authorize a late native start.
+//! A read asks for its admission when it is ready to start. The durable reservation then grants a bounded start window,
+//! so waiting on disk can neither use up an admission nor authorize a late native start.
 
 use super::{
-    FleetBackend, FleetMetadataFailure, FleetMetadataResult, FleetSourceAdmission, schedule::recorded_cost,
-    scheduler::ADMISSION_START_WINDOW,
+    FleetBackend, FleetJournal, FleetMetadataFailure, FleetMetadataResult, FleetSourceAdmission, Scheduler,
+    schedule::recorded_cost,
 };
-use crate::collector::capture::{CaptureResult, CollectionAdmissionWindow};
+use crate::collector::capture::{Admits, CaptureResult, CollectionAdmissionWindow, ReadAdmission};
 use crate::collector::outbox::Outbox;
 use culprit_core::telemetry::*;
-use culprit_model::Result;
 use culprit_model::error_detail::{CollectionStop, DeliveryProblem};
 use culprit_model::locate_error;
+use culprit_model::{Error, Result};
 use culprit_protocol::{
     CollectionBudget, CollectionStatus, SourceWorkState,
     collector_fleet::{DiagnosticAttemptReceipt, IntervalDiscoveryPage, IntervalDiscoveryRequest},
@@ -24,11 +25,103 @@ use tokio_util::sync::CancellationToken;
 
 pub(super) struct AdmittedBackend<'a> {
     backend: &'a dyn FleetBackend<BuiltinCaptureFiles>,
-    admitted_at: Instant,
-    start_before: Instant,
+    turn: Turn<'a>,
     claimed: AtomicBool,
-    dispatch_route: OnceLock<Option<String>>,
+    prepared: OnceLock<Prepared>,
     capture: Mutex<AdmittedCapture>,
+}
+/// The turn that the scheduler gave to a read. The read turns it into an admission when it is ready to start.
+pub(super) enum Turn<'a> {
+    Waiting {
+        scheduler: Mutex<&'a mut Scheduler>,
+        journal: &'a FleetJournal,
+        /// The start of the scheduler's clock.
+        started: Instant,
+        /// Nobody knows what the journal holds after a write that failed, so nothing more may start.
+        failure: Mutex<Option<Error>>,
+    },
+    #[cfg(any(test, feature = "test-support"))]
+    Admitted(Instant),
+}
+impl Turn<'_> {
+    async fn save(&self) -> Result<()> {
+        let (scheduler, journal, started, failure) = match self {
+            Self::Waiting { scheduler, journal, started, failure } => (scheduler, journal, started, failure),
+            #[cfg(any(test, feature = "test-support"))]
+            Self::Admitted(_) => return Ok(()),
+        };
+        let saved = async {
+            let wall = culprit_collector::clock::now();
+            let checkpoint = scheduler.lock().map_err(poisoned)?.admission_checkpoint(started.elapsed(), wall)?;
+            let clock = journal.update_scheduler(checkpoint).await?;
+            scheduler.lock().map_err(poisoned)?.persisted(clock)
+        }
+        .await;
+        if let Err(error) = &saved {
+            *failure.lock().map_err(poisoned)? = Some(error.clone());
+        }
+        saved
+    }
+}
+fn poisoned<T>(_: std::sync::PoisonError<T>) -> Error {
+    locate_error!(CollectionStop::CancellationUnconfirmed.error())
+}
+/// What the read was prepared for. It's checked again when the read asks for its admission.
+struct Prepared {
+    connection: String,
+    route_revision: Option<String>,
+}
+#[async_trait::async_trait]
+impl Admits for AdmittedBackend<'_> {
+    fn recheck(&self) -> Result<()> {
+        let prepared =
+            self.prepared.get().ok_or_else(|| locate_error!(CollectionStop::CancellationUnconfirmed.error()))?;
+        if self.backend.route_revision(&prepared.connection)? != prepared.route_revision {
+            return Err(locate_error!(CollectionStop::SourceChanged.error(), "fleet.admission.same_route"));
+        }
+        Ok(())
+    }
+    async fn save(&self) -> Result<()> {
+        self.turn.save().await
+    }
+}
+/// A question that lost its permission while it was prepared or admitted isn't sent.
+struct Question<'q, 'b> {
+    backend: &'q AdmittedBackend<'b>,
+    is_permitted: &'q (dyn Fn() -> Result<bool> + Send + Sync),
+}
+#[async_trait::async_trait]
+impl Admits for Question<'_, '_> {
+    fn recheck(&self) -> Result<()> {
+        if !(self.is_permitted)()? {
+            return Err(locate_error!(CollectionStop::SourceChanged.error(), "fleet.admission.question_permitted"));
+        }
+        self.backend.recheck()
+    }
+    async fn save(&self) -> Result<()> {
+        self.backend.save().await
+    }
+}
+impl FleetSourceAdmission<'_> {
+    /// Why the source never got this read, if its admission was refused or came too late. What was prepared for such a
+    /// read shows nothing, so its owner gives it back.
+    pub fn unsent(&self, result: &Result<CaptureResult>, source_work: SourceWorkState) -> Option<Error> {
+        if matches!(source_work, SourceWorkState::Active | SourceWorkState::Unconfirmed) {
+            return None;
+        }
+        let error = match result {
+            Err(error) => error.clone(),
+            Ok(CaptureResult { manifest, diagnostic }) => {
+                let CollectionStatus::Incomplete(stopped) = manifest.status else { return None };
+                match diagnostic {
+                    Some(diagnostic) => stopped.error().with_diagnostic(diagnostic.clone()),
+                    None => stopped.error(),
+                }
+            }
+        };
+        let is_late = CollectionStop::from_error(&error) == CollectionStop::AdmissionExpired;
+        (is_late || self.start.window().is_err()).then_some(error)
+    }
 }
 struct AdmittedCapture {
     source_work: SourceWorkState,
@@ -37,13 +130,25 @@ struct AdmittedCapture {
     cost: ReadCost,
 }
 impl<'a> AdmittedBackend<'a> {
+    pub fn waiting(
+        backend: &'a dyn FleetBackend<BuiltinCaptureFiles>,
+        scheduler: &'a mut Scheduler,
+        journal: &'a FleetJournal,
+        started: Instant,
+    ) -> Self {
+        let scheduler = Mutex::new(scheduler);
+        Self::on(backend, Turn::Waiting { scheduler, journal, started, failure: Mutex::default() })
+    }
+    #[cfg(any(test, feature = "test-support"))]
     pub fn new(backend: &'a dyn FleetBackend<BuiltinCaptureFiles>, admitted_at: Instant) -> Self {
+        Self::on(backend, Turn::Admitted(admitted_at))
+    }
+    fn on(backend: &'a dyn FleetBackend<BuiltinCaptureFiles>, turn: Turn<'a>) -> Self {
         Self {
             backend,
-            admitted_at,
-            start_before: admitted_at + ADMISSION_START_WINDOW,
+            turn,
             claimed: AtomicBool::new(false),
-            dispatch_route: OnceLock::new(),
+            prepared: OnceLock::new(),
             capture: Mutex::new(AdmittedCapture {
                 source_work: SourceWorkState::NotStarted,
                 attempt: None,
@@ -51,35 +156,42 @@ impl<'a> AdmittedBackend<'a> {
             }),
         }
     }
-    fn check(&self) -> Result<()> {
-        if Instant::now() >= self.start_before {
-            return Err(locate_error!(CollectionStop::TimedOut.error()));
+    /// Why the admission couldn't be saved, if that is what happened.
+    pub fn failure(&self) -> Option<Error> {
+        match &self.turn {
+            Turn::Waiting { failure, .. } => {
+                failure.lock().map_or_else(|error| Some(poisoned(error)), |mut failure| failure.take())
+            }
+            #[cfg(any(test, feature = "test-support"))]
+            Turn::Admitted(_) => None,
         }
-        if self.claimed.compare_exchange(false, true, Ordering::Relaxed, Ordering::Relaxed).is_err() {
-            return Err(locate_error!(CollectionStop::QueryLimit.error()));
-        }
-        Ok(())
     }
-    fn context(
+    /// One turn is good for one read.
+    fn prepare(
         &self,
         connection: &str,
         budget: &CollectionBudget,
         expected: Option<&str>,
-    ) -> Result<FleetSourceAdmission> {
-        self.check()?;
-        let window = CollectionAdmissionWindow::new(self.admitted_at, budget)?;
+    ) -> Result<FleetSourceAdmission<'_>> {
+        if self.claimed.compare_exchange(false, true, Ordering::Relaxed, Ordering::Relaxed).is_err() {
+            return Err(locate_error!(CollectionStop::QueryLimit.error()));
+        }
         let route_revision = self.backend.route_revision(connection)?;
         if expected.is_some_and(|expected| route_revision.as_deref() != Some(expected)) {
             return Err(locate_error!(CollectionStop::SourceChanged.error()));
         }
-        window.check_start()?;
-        self.dispatch_route
-            .set(route_revision.clone())
+        self.prepared
+            .set(Prepared { connection: connection.to_owned(), route_revision: route_revision.clone() })
             .map_err(|_| locate_error!(CollectionStop::QueryLimit.error()))?;
-        Ok(FleetSourceAdmission { window, route_revision, investigation: None, profile: None, definitions: None })
+        let start = match self.turn {
+            Turn::Waiting { .. } => ReadAdmission::asked_of(self),
+            #[cfg(any(test, feature = "test-support"))]
+            Turn::Admitted(at) => ReadAdmission::granted(CollectionAdmissionWindow::new(at, budget)?),
+        };
+        Ok(FleetSourceAdmission { start, route_revision, investigation: None, profile: None, definitions: None })
     }
     pub fn used_route_revision(&self) -> Option<&str> {
-        self.dispatch_route.get().and_then(|revision| revision.as_deref())
+        self.prepared.get().and_then(|prepared| prepared.route_revision.as_deref())
     }
     pub fn source_work(&self) -> SourceWorkState {
         self.capture.lock().map_or(SourceWorkState::Unconfirmed, |state| state.source_work)
@@ -102,7 +214,7 @@ impl<'a> AdmittedBackend<'a> {
         connection: &str,
         request: &IntervalDiscoveryRequest,
     ) -> FleetMetadataResult<IntervalDiscoveryPage> {
-        let admission = self.context(connection, &request.budget, None).map_err(FleetMetadataFailure::not_started)?;
+        let admission = self.prepare(connection, &request.budget, None).map_err(FleetMetadataFailure::not_started)?;
         self.backend.discover(connection, request, admission).await
     }
     pub async fn definitions(
@@ -112,7 +224,7 @@ impl<'a> AdmittedBackend<'a> {
         original_route: &str,
     ) -> FleetMetadataResult<culprit_protocol::query_definitions::hydration::BodyBatch> {
         let admission = self
-            .context(connection, &request.budget, Some(original_route))
+            .prepare(connection, &request.budget, Some(original_route))
             .map_err(FleetMetadataFailure::not_started)?;
         self.backend.definitions(connection, request, admission).await
     }
@@ -125,7 +237,7 @@ impl<'a> AdmittedBackend<'a> {
         journal: &super::FleetJournal,
         reasons: std::collections::BTreeMap<String, culprit_model::plan::PayloadUnavailable>,
     ) -> Result<(CaptureResult, Vec<culprit_protocol::query_definitions::hydration::MissingBody>)> {
-        let mut admission = self.context(&job.connection, &request.budget, None)?;
+        let mut admission = self.prepare(&job.connection, &request.budget, None)?;
         let index =
             admission.route_revision.as_deref().map(|route| journal.definition_index(&job.key, route)).transpose()?;
         let index = index.map(|index| index.explained_by(reasons));
@@ -144,7 +256,7 @@ impl<'a> AdmittedBackend<'a> {
         outbox: &mut Outbox,
         cancellation: &CancellationToken,
     ) -> Result<CaptureResult> {
-        let admission = self.context(connection, &request.budget, None)?;
+        let admission = self.prepare(connection, &request.budget, None)?;
         self.capture_admitted(connection, request, outbox, cancellation, admission).await
     }
     pub async fn capture_routed(
@@ -155,8 +267,9 @@ impl<'a> AdmittedBackend<'a> {
         cancellation: &CancellationToken,
         expected_route: &str,
         intent: &DiagnosticInvestigationIntent,
+        is_permitted: &(dyn Fn() -> Result<bool> + Send + Sync),
     ) -> Result<CaptureResult> {
-        let mut admission = self.context(connection, &request.budget, Some(expected_route))?;
+        let mut admission = self.prepare(connection, &request.budget, Some(expected_route))?;
         if !intent.is_valid()
             || &request.budget != intent.qualification.budget()
             || request.selection != intent.selection()?
@@ -165,6 +278,8 @@ impl<'a> AdmittedBackend<'a> {
             return Err(locate_error!(CollectionStop::InvalidPage.error()));
         }
         admission.investigation = Some(intent.clone());
+        let question = Question { backend: self, is_permitted };
+        admission.start = ReadAdmission::asked_of(&question);
         self.capture_admitted(connection, request, outbox, cancellation, admission).await
     }
     async fn capture_admitted(
@@ -173,7 +288,7 @@ impl<'a> AdmittedBackend<'a> {
         request: CollectionRequest,
         outbox: &mut Outbox,
         cancellation: &CancellationToken,
-        admission: FleetSourceAdmission,
+        admission: FleetSourceAdmission<'_>,
     ) -> Result<CaptureResult> {
         let expected = admission.investigation.as_ref().map(DiagnosticInvestigationIntent::key).transpose()?;
         self.record_capture(AdmittedCapture {
@@ -251,8 +366,12 @@ impl<'a> AdmittedBackend<'a> {
 // A manifest may be sealed while waiting for admission or authentication. Never accept a
 // pre-dispatch receipt for a completed capture or one that carries native evidence.
 fn stopped_before_dispatch(manifest: &CollectionManifest) -> bool {
-    matches!(manifest.status, CollectionStatus::Incomplete(CollectionStop::TimedOut | CollectionStop::Cancelled))
-        && manifest.finished_at.is_some()
+    matches!(
+        manifest.status,
+        CollectionStatus::Incomplete(
+            CollectionStop::AdmissionExpired | CollectionStop::TimedOut | CollectionStop::Cancelled
+        )
+    ) && manifest.finished_at.is_some()
         && manifest.description.is_none()
         && manifest.source_queries == 0
         && manifest.read_metrics.is_none()

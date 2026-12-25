@@ -33,6 +33,7 @@ use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 mod first_follow_up;
+mod late_admission;
 mod provenance;
 
 pub(super) struct Runtime {

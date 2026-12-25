@@ -1541,17 +1541,24 @@ A longer investigation must fit before every protected deadline, including the r
 Settings and structural catalog refreshes may yield for at most half their configured period, capped at
 five minutes. A restart preserves the original grace period and what each unfinished Query Store interval reads next.
 
-The existing schedule journal persists due times, retry and pressure counters, fairness and resource/family
-cooldowns, including each catalog's protected deadline. A reservation commits before a backend call can start;
-slow journal I/O cannot authorize a late start.
-A read with a period of more than 15 minutes, for example a catalog every six hours, doesn't lose its whole period to one
-failure that may pass: a timeout, a failed statement, a lost connection or a table that changed during the read. Once
-the source confirms that the read stopped, the collector tries it again after 15 minutes, then after 30, and so on until
-the wait is as long as the period. Up to a tenth is added to each wait, so that reads that failed together don't come back
-together. A pool gets one such retry at a time, with five minutes between two of them, and none while its last answer was
-that it is busy or while a read in it may still run. The waits and the pool's turn survive a restart. A complete read
-goes back to its period. A refused or unsupported read, one that reached its own limits, one that never started and one
-that a busy server put off keep their period.
+The existing schedule journal persists due times, retry and pressure counters, fairness and resource/family cooldowns,
+including each catalog's protected deadline. A read first prepares what can take long: its evidence, its place in the
+outbox and its files. Then it asks for its admission. The collector checks once more that the connection, its scope and
+the permission for the read are the same, and saves the admission before anything is sent. From then on the read has
+five seconds to start. The collector's own disk doesn't use them up: after each write that has to be safe before the
+first statement, it checks everything again and the five seconds begin again. So a slow disk makes a read late and never
+stops it. These writes don't count in the time limit of the read either. If the credentials aren't there in that time,
+or an earlier read of the connection hasn't ended, nothing is sent, and what was prepared is given back. The schedule
+ends with `admission-expired`, which isn't a timeout of the database, so its pool doesn't rest. The read gets its next
+turn at once. If it starts late again, it waits for a minute, and then twice as long each time, up to 15 minutes and
+never longer than its period. A read with a period of more than 15 minutes, for example a catalog every six hours,
+doesn't lose its whole period to one failure that may pass: a timeout, a failed statement, a lost connection or a table
+that changed during the read. Once the source confirms that the read stopped, the collector tries it again after 15
+minutes, then after 30, and so on until the wait is as long as the period. Up to a tenth is added to each wait, so that
+reads that failed together don't come back together. A pool gets one such retry at a time, with five minutes between two
+of them, and none while its last answer was that it is busy or while a read in it may still run. The waits and the
+pool's turn survive a restart. A complete read goes back to its period. A refused or unsupported read, one that reached
+its own limits, one that was cancelled before its start and one that a busy server put off keep their period.
 
 After an interrupted turn, its conservative reservation is restored without crediting downtime and rebased
 durably before another admission. Completed schedules can credit valid elapsed wall time; a backward clock never
@@ -2899,8 +2906,12 @@ rest or a hold ends, the reason goes away at once, and each schedule stays overd
 wait for that.
 
 `culprit_collector_stopped_operations_total{connection,reason}` counts reads and other work that ended early, with
-their follow-ups, by the same reasons. A rising `admission-expired` means that the collector waits too long for the
-credentials of a read, for example for a token: nothing was sent, and the database has no part in it.
+their follow-ups, by the same reasons. A rising `admission-expired` means that the collector itself was too late:
+nothing was sent, and the database has no part in it. The `locator` in the event of the read, and in
+`culprit_collector_failure_diagnostics_total`, names the step that used up the time. In
+`capture.admission.deadline` and `source.admission.deadline` an earlier read of the same connection was still ending. In
+`capture.open.deadline` and `source.open.deadline` the credentials weren't there, for example a token. A write to the
+collector's own disk isn't among them, because the five seconds begin again after each one.
 
 `culprit_collector_schedule_lost_history_seconds_total` adds up the history that expired before a schedule read it.
 `culprit_collector_schedule_resting_definitions` counts the query texts and plans that SQL Server didn't deliver in time

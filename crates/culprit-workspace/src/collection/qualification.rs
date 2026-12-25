@@ -211,6 +211,7 @@ impl NativeQualificationSource for LiveIssuer<'_> {
             observation_id: &capture.observation_id,
             selection: SourceSelection::Qualification { registration: &self.registration },
             route: &self.route,
+            sessions: Default::default(),
         })
     }
     fn saved_route(&self) -> culprit_native_collector::collector::outbox::CaptureRoute<'_> {

@@ -487,7 +487,7 @@ impl<H> EnrolledBackend<'_, H> {
             None => Ok(()),
         }
     }
-    fn admit_history(&self, connection: &str, admission: &mut FleetSourceAdmission) -> Result<()> {
+    fn admit_history(&self, connection: &str, admission: &mut FleetSourceAdmission<'_>) -> Result<()> {
         if self.file_feeds.file_only(connection) {
             return Err(CollectionStop::SourceUnavailable.error());
         }
@@ -559,7 +559,7 @@ impl<H: SourceHost> FleetBackend<BuiltinCaptureFiles> for EnrolledBackend<'_, H>
         &self,
         connection: &str,
         request: &IntervalDiscoveryRequest,
-        mut admission: FleetSourceAdmission,
+        mut admission: FleetSourceAdmission<'_>,
     ) -> FleetMetadataResult<IntervalDiscoveryPage> {
         self.require_usable(connection).map_err(FleetMetadataFailure::not_started)?;
         self.admit_history(connection, &mut admission).map_err(FleetMetadataFailure::not_started)?;
@@ -569,7 +569,7 @@ impl<H: SourceHost> FleetBackend<BuiltinCaptureFiles> for EnrolledBackend<'_, H>
         &self,
         connection: &str,
         request: &culprit_protocol::query_definitions::hydration::BodyRequest,
-        mut admission: FleetSourceAdmission,
+        mut admission: FleetSourceAdmission<'_>,
     ) -> FleetMetadataResult<culprit_protocol::query_definitions::hydration::BodyBatch> {
         self.require_usable(connection).map_err(FleetMetadataFailure::not_started)?;
         self.admit_history(connection, &mut admission).map_err(FleetMetadataFailure::not_started)?;
@@ -587,7 +587,7 @@ impl<H: SourceHost> FleetBackend<BuiltinCaptureFiles> for EnrolledBackend<'_, H>
         request: CollectionRequest,
         outbox: &mut Outbox,
         cancellation: &CancellationToken,
-        mut admission: FleetSourceAdmission,
+        mut admission: FleetSourceAdmission<'_>,
     ) -> FleetCaptureOutcome<BuiltinCaptureFiles> {
         if let Err(error) = self.require_usable(connection) {
             return FleetCaptureOutcome {

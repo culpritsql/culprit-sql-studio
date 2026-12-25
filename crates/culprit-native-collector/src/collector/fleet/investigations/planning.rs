@@ -509,7 +509,7 @@ impl EvidencePlanner<'_> {
             )
             .await,
         )?
-        .is_some_and(|status| status == super::evidence::ExecutionAdmissionStatus::Verified);
+        .is_some_and(|status| matches!(status, super::evidence::ExecutionAdmissionStatus::Verified(_)));
         if self.cancellation.is_cancelled()
             || !authority
             || metadata(self.backend.route_revision(&target.connection))?.flatten().as_deref()

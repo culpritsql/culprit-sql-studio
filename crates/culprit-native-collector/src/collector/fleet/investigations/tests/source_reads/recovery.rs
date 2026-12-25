@@ -193,6 +193,15 @@ pub(in crate::collector::fleet::investigations::tests) async fn restart(
     runtime: Runtime,
     expected_source_debts: u32,
 ) -> Runtime {
+    restart_during(runtime, 0, expected_source_debts).await
+}
+
+/// The process ended during so many reads.
+pub(in crate::collector::fleet::investigations::tests) async fn restart_during(
+    runtime: Runtime,
+    reads: u32,
+    expected_source_debts: u32,
+) -> Runtime {
     let crowded = runtime.crowded;
     let Harness { _directory, inventory, outbox, journal, bindings, backend } = runtime.fixture;
     drop(outbox);
@@ -200,7 +209,10 @@ pub(in crate::collector::fleet::investigations::tests) async fn restart(
     let mut outbox =
         Outbox::open(crate::collector::capture::test_capture_admission(), &_directory.path().join("outbox")).unwrap();
     let recovered = outbox.recover().await.unwrap();
-    assert_eq!((recovered.interrupted, recovered.quarantined, recovered.source_debts), (0, 0, expected_source_debts));
+    assert_eq!(
+        (recovered.interrupted, recovered.quarantined, recovered.source_debts),
+        (reads, 0, expected_source_debts)
+    );
     let journal = FleetJournal::open(&_directory.path().join("fleet"), &inventory, "one").await.unwrap();
     let started = Instant::now();
     let mut scheduler = Scheduler::new(&inventory, "one").unwrap();

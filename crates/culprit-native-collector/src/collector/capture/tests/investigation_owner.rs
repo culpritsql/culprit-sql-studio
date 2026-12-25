@@ -32,7 +32,7 @@ struct AdmittedQuestion {
     output: PathBuf,
     stage: FailureStage,
     boundaries: Arc<Boundaries>,
-    window: Option<CollectionAdmissionWindow>,
+    start: Option<ReadAdmission<'static>>,
 }
 struct FailingSource {
     question: DiagnosticInvestigationIntent,
@@ -53,7 +53,7 @@ fn question(output: PathBuf, stage: FailureStage) -> AdmittedQuestion {
         output,
         stage,
         boundaries: Arc::new(Boundaries::default()),
-        window: None,
+        start: None,
     }
 }
 fn request(question: &DiagnosticInvestigationIntent) -> CollectionRequest {
@@ -77,8 +77,8 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for AdmittedQue
         crate::collector::capture::test_capture_admission()
     }
 
-    fn admission_window(&self) -> Option<CollectionAdmissionWindow> {
-        self.window
+    fn admission(&self) -> Option<&ReadAdmission<'_>> {
+        self.start.as_ref()
     }
     fn investigation_intent(&self) -> Option<&DiagnosticInvestigationIntent> {
         self.boundaries.owner_reads.fetch_add(1, Ordering::SeqCst);
@@ -299,10 +299,9 @@ async fn the_bounded_initial_manifest_rejects_an_oversized_admitted_envelope_bef
 async fn an_expired_admission_keeps_the_initial_owner_manifest_without_opening_a_native_source() {
     let root = tempfile::tempdir().unwrap();
     let mut factory = question(root.path().join("capture"), FailureStage::AuthenticationFailed);
-    factory.window = Some(
-        CollectionAdmissionWindow::new(Instant::now() - Duration::from_secs(6), factory.intent.qualification.budget())
-            .unwrap(),
-    );
+    let late = Instant::now() - Duration::from_secs(6);
+    let window = CollectionAdmissionWindow::new(late, factory.intent.qualification.budget()).unwrap();
+    factory.start = Some(ReadAdmission::granted(window));
     let manifest = collect_once(
         &SourceGate::default(),
         &factory,
@@ -312,7 +311,7 @@ async fn an_expired_admission_keeps_the_initial_owner_manifest_without_opening_a
     )
     .await
     .unwrap();
-    assert_eq!(manifest.status, CollectionStatus::Incomplete(CollectionStop::TimedOut));
+    assert_eq!(manifest.status, CollectionStatus::Incomplete(CollectionStop::AdmissionExpired));
     assert_owner(&manifest, &factory.intent);
     assert!(manifest.description.is_none());
     assert_eq!(factory.boundaries.opens.load(Ordering::SeqCst), 0);

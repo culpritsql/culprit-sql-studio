@@ -821,7 +821,7 @@ async fn dropping_resource_discovery_preserves_admission_debt_and_blocks_a_repla
 #[tokio::test]
 async fn fleet_capture_uses_the_same_outbox_and_native_shutdown_fence_as_one_off_collection() {
     use culprit_native_collector::collector::{
-        capture::CollectionAdmissionWindow,
+        capture::{CollectionAdmissionWindow, ReadAdmission},
         fleet::{FleetBackend, FleetSourceAdmission},
         outbox::Outbox,
     };
@@ -833,7 +833,9 @@ async fn fleet_capture_uses_the_same_outbox_and_native_shutdown_fence_as_one_off
         outbox.recover().await.unwrap();
         let collection = request();
         let admission = FleetSourceAdmission {
-            window: CollectionAdmissionWindow::new(tokio::time::Instant::now(), &collection.budget).unwrap(),
+            start: ReadAdmission::granted(
+                CollectionAdmissionWindow::new(tokio::time::Instant::now(), &collection.budget).unwrap(),
+            ),
             route_revision: FleetBackend::route_revision(&ws, "pilot").unwrap(),
             investigation: None,
             profile: None,
@@ -2300,7 +2302,7 @@ async fn cumulative_statement_counters_survive_durable_outbox_restart_and_replay
 #[tokio::test]
 async fn fleet_owner_receipt_after_restart_never_calls_an_older_durable_native_debt_quiet() {
     use culprit_native_collector::collector::{
-        capture::CollectionAdmissionWindow,
+        capture::{CollectionAdmissionWindow, ReadAdmission},
         fleet::{FleetBackend, FleetSourceAdmission},
         outbox::Outbox,
     };
@@ -2313,7 +2315,9 @@ async fn fleet_owner_receipt_after_restart_never_calls_an_older_durable_native_d
     outbox.recover().await.unwrap();
     let collection = request();
     let admitted = FleetSourceAdmission {
-        window: CollectionAdmissionWindow::new(tokio::time::Instant::now(), &collection.budget).unwrap(),
+        start: ReadAdmission::granted(
+            CollectionAdmissionWindow::new(tokio::time::Instant::now(), &collection.budget).unwrap(),
+        ),
         route_revision: FleetBackend::route_revision(&workspace, "pilot").unwrap(),
         investigation: None,
         profile: None,
@@ -2357,7 +2361,9 @@ async fn fleet_owner_receipt_after_restart_never_calls_an_older_durable_native_d
     let mut outbox = Outbox::open(restarted.shared_roster(), &outbox_path).unwrap();
     let collection = request();
     let admitted = FleetSourceAdmission {
-        window: CollectionAdmissionWindow::new(tokio::time::Instant::now(), &collection.budget).unwrap(),
+        start: ReadAdmission::granted(
+            CollectionAdmissionWindow::new(tokio::time::Instant::now(), &collection.budget).unwrap(),
+        ),
         route_revision: FleetBackend::route_revision(&restarted, "pilot").unwrap(),
         investigation: None,
         profile: None,
@@ -2394,7 +2400,7 @@ async fn fleet_owner_receipt_after_restart_never_calls_an_older_durable_native_d
 async fn fleet_owner_receipt_retains_confirmed_close_and_partial_native_evidence_when_capture_fails() {
     use culprit_core::telemetry::{CollectionManifest, ExportedRecord};
     use culprit_native_collector::collector::{
-        capture::CollectionAdmissionWindow,
+        capture::{CollectionAdmissionWindow, ReadAdmission},
         fleet::{FleetBackend, FleetSourceAdmission},
         outbox::Outbox,
     };
@@ -2407,7 +2413,9 @@ async fn fleet_owner_receipt_retains_confirmed_close_and_partial_native_evidence
     outbox.recover().await.unwrap();
     let collection = request();
     let admitted = FleetSourceAdmission {
-        window: CollectionAdmissionWindow::new(tokio::time::Instant::now(), &collection.budget).unwrap(),
+        start: ReadAdmission::granted(
+            CollectionAdmissionWindow::new(tokio::time::Instant::now(), &collection.budget).unwrap(),
+        ),
         route_revision: FleetBackend::route_revision(&workspace, "pilot").unwrap(),
         investigation: None,
         profile: None,

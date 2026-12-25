@@ -14,7 +14,7 @@ use culprit_model::{
     snapshot_options::SnapshotOptions,
 };
 use culprit_native_collector::collector::{
-    capture::CollectionAdmissionWindow,
+    capture::{CollectionAdmissionWindow, ReadAdmission},
     fleet::{FleetBackend, FleetSourceAdmission},
     outbox::Outbox,
 };
@@ -191,9 +191,11 @@ impl Fixture {
         Self { root, workspace, server }
     }
 
-    fn admission(&self) -> FleetSourceAdmission {
+    fn admission(&self) -> FleetSourceAdmission<'static> {
         FleetSourceAdmission {
-            window: CollectionAdmissionWindow::new(tokio::time::Instant::now(), &Default::default()).unwrap(),
+            start: ReadAdmission::granted(
+                CollectionAdmissionWindow::new(tokio::time::Instant::now(), &Default::default()).unwrap(),
+            ),
             route_revision: Some(self.workspace.connections().route_revision("fixture").unwrap()),
             investigation: None,
             profile: None,

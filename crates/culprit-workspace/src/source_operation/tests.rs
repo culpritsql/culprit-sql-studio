@@ -13,6 +13,10 @@ use culprit_model::{
     snapshot_options::SnapshotOptions,
 };
 use culprit_model::{error::Result, error_detail::CollectionStop};
+use culprit_native_collector::collector::{
+    capture::{CollectionAdmissionWindow, ReadAdmission},
+    fleet::FleetSourceAdmission,
+};
 use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::SourceAdmissionRoute;
@@ -905,16 +909,11 @@ fn request() -> CollectionRequest {
     }
 }
 
-fn discovery_admission(
-    workspace: &Workspace,
-    name: &str,
-) -> culprit_native_collector::collector::fleet::FleetSourceAdmission {
-    culprit_native_collector::collector::fleet::FleetSourceAdmission {
-        window: culprit_native_collector::collector::capture::CollectionAdmissionWindow::new(
-            tokio::time::Instant::now(),
-            &Default::default(),
-        )
-        .unwrap(),
+fn discovery_admission(workspace: &Workspace, name: &str) -> FleetSourceAdmission<'static> {
+    FleetSourceAdmission {
+        start: ReadAdmission::granted(
+            CollectionAdmissionWindow::new(tokio::time::Instant::now(), &Default::default()).unwrap(),
+        ),
         route_revision: Some(workspace.connections().route_revision(name).unwrap()),
         investigation: None,
         profile: None,
@@ -983,9 +982,9 @@ async fn admitted_discovery_times_out_on_an_occupied_permit_without_authenticati
     occupied.begin().unwrap();
     let admitted = discovery_admission(&workspace, "pilot");
     let failure = workspace.discover_intervals_admitted("pilot", &discovery_request(), &admitted).await.unwrap_err();
-    assert_eq!(CollectionStop::from_error(&failure.error), CollectionStop::TimedOut);
+    assert_eq!(CollectionStop::from_error(&failure.error), CollectionStop::AdmissionExpired);
     assert_eq!(failure.source_work, Some(culprit_protocol::SourceWorkState::NotStarted));
-    assert!(tokio::time::Instant::now() >= admitted.window.start_before());
+    assert!(tokio::time::Instant::now() >= admitted.start.window().unwrap().start_before());
     assert_eq!(authentication.0.load(Ordering::SeqCst), 0);
     assert_eq!(state.factories.load(Ordering::SeqCst), 0);
     assert!(!gate.is_closed(), "timing out a ready permit waiter cannot settle or fence its current owner");

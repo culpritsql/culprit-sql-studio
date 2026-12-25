@@ -196,7 +196,7 @@ impl FleetBackend<BuiltinCaptureFiles> for Shard {
         &self,
         connection: &str,
         request: &IntervalDiscoveryRequest,
-        _: FleetSourceAdmission,
+        _: FleetSourceAdmission<'_>,
     ) -> FleetMetadataResult<IntervalDiscoveryPage> {
         let (from, until) = request.bounds()?;
         let mut epoch = self.epoch.lock().unwrap();
@@ -246,7 +246,7 @@ impl FleetBackend<BuiltinCaptureFiles> for Shard {
         &self,
         _: &str,
         request: &BodyRequest,
-        _: FleetSourceAdmission,
+        _: FleetSourceAdmission<'_>,
     ) -> FleetMetadataResult<BodyBatch> {
         let ids = request.versions.iter().map(|version| version.native_id.clone()).collect::<Vec<_>>();
         let hour = &request.interval.native_id;
@@ -274,7 +274,7 @@ impl FleetBackend<BuiltinCaptureFiles> for Shard {
         request: CollectionRequest,
         outbox: &mut Outbox,
         cancellation: &CancellationToken,
-        admission: FleetSourceAdmission,
+        admission: FleetSourceAdmission<'_>,
     ) -> FleetCaptureOutcome<BuiltinCaptureFiles> {
         let now = *self.now.lock().unwrap();
         let CollectionSelection::QueryHistory { from, until } = &request.selection else {

@@ -31,6 +31,7 @@ impl CatalogPosition {
         if !matches!(
             stop,
             CollectionStop::Cancelled
+                | CollectionStop::AdmissionExpired
                 | CollectionStop::Pressure
                 | CollectionStop::PressureUnavailable
                 | CollectionStop::SourceNotReady

@@ -13,7 +13,7 @@ use culprit_protocol::{
 };
 use tokio_util::sync::CancellationToken;
 
-async fn owner_events(runtime: &Runtime) -> Vec<(DiagnosticEvidenceRef, DiagnosticInvestigationEvent)> {
+pub(super) async fn owner_events(runtime: &Runtime) -> Vec<(DiagnosticEvidenceRef, DiagnosticInvestigationEvent)> {
     let mut history = Vec::new();
     let entries = runtime.fixture.outbox.status(100, None).await.unwrap().entries;
     for entry in entries.into_iter().filter(|entry| entry.request.collection() == TelemetryCollection::Diagnostics) {

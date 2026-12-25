@@ -464,6 +464,6 @@ async fn a_turn_admits_only_one_native_call_and_slow_durability_cannot_authorize
     let expired = admission::AdmittedBackend::new(&backend, tokio::time::Instant::now());
     tokio::time::advance(ADMISSION_START_WINDOW).await;
     let error = expired.capture("fixture", request, &mut outbox, &CancellationToken::new()).await.unwrap_err();
-    assert_eq!(CollectionStop::from_error(&error), CollectionStop::TimedOut);
+    assert_eq!(CollectionStop::from_error(&error), CollectionStop::AdmissionExpired);
     assert_eq!(backend.requests.lock().unwrap().len(), 1);
 }

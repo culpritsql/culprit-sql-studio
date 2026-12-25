@@ -4,7 +4,7 @@ use culprit_model::{
     error::ErrorDetail,
     error_detail::{CollectionStop, OutboxProblem},
 };
-use culprit_native_collector::collector::capture::CollectionAdmissionWindow;
+use culprit_native_collector::collector::capture::{CollectionAdmissionWindow, ReadAdmission};
 use culprit_protocol::{CollectionBudget, CollectionTarget, SourceWorkState, collector_fleet::ActivityPolicy};
 
 #[tokio::test]
@@ -56,7 +56,9 @@ async fn an_admitted_shared_question_requires_its_sealed_owner_before_route_cred
         budget: intent.qualification.budget().clone(),
     };
     let admitted = FleetSourceAdmission {
-        window: CollectionAdmissionWindow::new(tokio::time::Instant::now(), &request.budget).unwrap(),
+        start: ReadAdmission::granted(
+            CollectionAdmissionWindow::new(tokio::time::Instant::now(), &request.budget).unwrap(),
+        ),
         route_revision: Some(route.revision.clone()),
         investigation: Some(intent),
         profile: None,

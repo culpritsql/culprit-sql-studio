@@ -3,8 +3,11 @@ use culprit_model::{
     Error, Result, error::ErrorDiagnostic, error_detail::CollectionStop, limits::STOP_CONFIRMATION_TIMEOUT,
     locate_error,
 };
-use culprit_protocol::CollectionBudget;
-use std::time::Duration;
+use culprit_protocol::{CollectionBudget, lost_read::SessionJournal};
+use std::{
+    sync::{Mutex, PoisonError},
+    time::Duration,
+};
 use tokio::time::Instant;
 
 /// How long a source may take to close once the collector shuts down.
@@ -43,7 +46,70 @@ impl CaptureStop {
     }
 }
 
-/// An already persisted fleet reservation. Slow storage/authentication cannot move its native work window.
+/// Who decides about a read that is ready to start.
+#[async_trait::async_trait]
+pub trait Admits: Send + Sync {
+    /// Whether the read may still start. Nothing is written for this, and nobody is asked who could take long.
+    fn recheck(&self) -> Result<()>;
+    /// Saves that the read may be running from now on.
+    async fn save(&self) -> Result<()>;
+}
+
+/// The admission of one read. It's asked for just before the start, so that preparing the read can take as long as it
+/// needs. The window protects what was checked from getting old. A write to the collector's own disk can take longer
+/// than the window, so everything is checked again after such a write, and the window begins again.
+pub struct ReadAdmission<'a> {
+    admits: Option<&'a dyn Admits>,
+    window: Mutex<Option<CollectionAdmissionWindow>>,
+}
+impl<'a> ReadAdmission<'a> {
+    pub fn asked_of(admits: &'a dyn Admits) -> Self {
+        Self { admits: Some(admits), window: Mutex::default() }
+    }
+    /// For a read that was admitted before. Nobody can check it again, so its window stays as it is.
+    pub fn granted(window: CollectionAdmissionWindow) -> Self {
+        Self { admits: None, window: Mutex::new(Some(window)) }
+    }
+    pub async fn admit(&self, budget: &CollectionBudget) -> Result<CollectionAdmissionWindow> {
+        let Some(admits) = self.admits else { return self.window() };
+        admits.recheck()?;
+        admits.save().await?;
+        self.open(admits, budget)
+    }
+    /// After a write to the collector's own disk, and before anything else is done for the read.
+    pub fn renew(&self, budget: &CollectionBudget) -> Result<CollectionAdmissionWindow> {
+        let window = self.window()?;
+        match self.admits {
+            Some(admits) => self.open(admits, budget),
+            None => Ok(window),
+        }
+    }
+    fn open(&self, admits: &dyn Admits, budget: &CollectionBudget) -> Result<CollectionAdmissionWindow> {
+        let window = admits.recheck().and_then(|()| CollectionAdmissionWindow::new(Instant::now(), budget));
+        *self.window.lock().unwrap_or_else(PoisonError::into_inner) = window.as_ref().ok().copied();
+        window
+    }
+    /// The window, unless the read wasn't admitted or has lost its admission.
+    pub fn window(&self) -> Result<CollectionAdmissionWindow> {
+        let window = *self.window.lock().unwrap_or_else(PoisonError::into_inner);
+        window.ok_or_else(|| locate_error!(CollectionStop::AdmissionExpired.error()))
+    }
+}
+
+/// Waits until the time of a read is over. What it waited for its own record in the meantime comes on top.
+pub async fn time_is_over(deadline: Instant, record: Option<&dyn SessionJournal>) {
+    let waited = || record.map_or(Duration::ZERO, SessionJournal::waited);
+    let before = waited();
+    loop {
+        let deadline = deadline + waited().saturating_sub(before);
+        if Instant::now() >= deadline {
+            return;
+        }
+        tokio::time::sleep_until(deadline).await;
+    }
+}
+
+/// When a read has to start, to finish and to settle. Signing in uses up the time to start.
 #[derive(Clone, Copy, Debug)]
 pub struct CollectionAdmissionWindow {
     start_before: Instant,
@@ -66,7 +132,7 @@ impl CollectionAdmissionWindow {
     }
     pub fn check_start(&self) -> Result<()> {
         if Instant::now() >= self.start_before {
-            return Err(locate_error!(CollectionStop::TimedOut.error()));
+            return Err(locate_error!(CollectionStop::AdmissionExpired.error()));
         }
         Ok(())
     }
@@ -80,3 +146,6 @@ impl CollectionAdmissionWindow {
         self.settle_before
     }
 }
+
+#[cfg(test)]
+mod tests;

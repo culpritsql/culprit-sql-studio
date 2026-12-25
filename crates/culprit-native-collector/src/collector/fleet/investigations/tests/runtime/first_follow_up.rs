@@ -79,7 +79,7 @@ impl FleetBackend<BuiltinCaptureFiles> for Busy<'_> {
         &self,
         connection: &str,
         request: &IntervalDiscoveryRequest,
-        admission: FleetSourceAdmission,
+        admission: FleetSourceAdmission<'_>,
     ) -> FleetMetadataResult<IntervalDiscoveryPage> {
         self.source.discover(connection, request, admission).await
     }
@@ -89,7 +89,7 @@ impl FleetBackend<BuiltinCaptureFiles> for Busy<'_> {
         request: CollectionRequest,
         outbox: &mut Outbox,
         cancellation: &CancellationToken,
-        admission: FleetSourceAdmission,
+        admission: FleetSourceAdmission<'_>,
     ) -> FleetCaptureOutcome<BuiltinCaptureFiles> {
         let read = match (&request.selection, &admission.investigation) {
             (CollectionSelection::Activity { .. }, _) => Read::Poll,

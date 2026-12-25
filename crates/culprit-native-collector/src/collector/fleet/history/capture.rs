@@ -300,6 +300,8 @@ mod tests {
             (CollectionStop::Cancelled, Quiescent),
             (CollectionStop::Cancelled, NotStarted),
             (CollectionStop::TimedOut, NotStarted),
+            (CollectionStop::AdmissionExpired, NotStarted),
+            (CollectionStop::AdmissionExpired, Quiescent),
         ] {
             assert!(!tried(stop.error(), source_work), "{stop:?} {source_work:?}");
         }

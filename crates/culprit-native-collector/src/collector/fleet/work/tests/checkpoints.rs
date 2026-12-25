@@ -155,7 +155,7 @@ impl FleetBackend<BuiltinCaptureFiles> for RetiringSource<'_> {
         &self,
         _: &str,
         _: &IntervalDiscoveryRequest,
-        _: FleetSourceAdmission,
+        _: FleetSourceAdmission<'_>,
     ) -> FleetMetadataResult<IntervalDiscoveryPage> {
         unreachable!("resource windows do not discover query intervals")
     }
@@ -166,7 +166,7 @@ impl FleetBackend<BuiltinCaptureFiles> for RetiringSource<'_> {
         request: CollectionRequest,
         outbox: &mut Outbox,
         cancellation: &CancellationToken,
-        admission: FleetSourceAdmission,
+        admission: FleetSourceAdmission<'_>,
     ) -> FleetCaptureOutcome<BuiltinCaptureFiles> {
         let pending = self.journal.load(self.key).await.unwrap();
         assert_eq!(pending.pending.as_ref(), Some(&request), "write ahead of native work");
