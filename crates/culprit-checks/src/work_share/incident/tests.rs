@@ -1,0 +1,55 @@
+use super::*;
+use crate::query_family::recorded::TEXT_RULES;
+use culprit_model::{NativeQueryIdentity, UtcInstant, WaitClass, workload::family::StatementId};
+
+fn work(measure: WorkMeasure, own_seconds: u32, whole_seconds: u32, highest_before_seconds: u32) -> HeavyWork {
+    HeavyWork { measure, own_seconds, whole_seconds, highest_before_seconds, hours_read: 20, is_unusual: true }
+}
+
+fn opened(work: Vec<HeavyWork>) -> HeavyStatement {
+    HeavyStatement {
+        statement: StatementId::HashOnly { hash: "0A".into(), schema: None },
+        text_rules: TEXT_RULES,
+        hour: UtcInstant::parse("2030-05-06T04:00:00Z").unwrap(),
+        queries: vec![NativeQueryIdentity { query_id: "7".into(), qualifiers: Default::default() }],
+        work,
+    }
+}
+
+fn english(message: &Message) -> String {
+    message.render()
+}
+
+#[test]
+fn it_says_the_share_with_both_times_and_what_was_normal() {
+    let locks = WorkMeasure::Wait { class: WaitClass::Lock };
+    let opened = opened(vec![work(locks, 900, 1_000, 60), work(WorkMeasure::Elapsed, 1_200, 4_000, 0)]);
+    assert_eq!(english(&title(&opened).unwrap()), "One statement had 90% of all recorded lock waits in an hour");
+    let said: Vec<_> = details(&opened).iter().map(english).collect();
+    let [locks, before, elapsed, new] = said.as_slice() else { panic!("{said:#?}") };
+    for part in ["2030-05-06", "90% of all recorded lock waits", "(15 min of 17 min)"] {
+        assert!(locks.contains(part), "{part}: {locks}");
+    }
+    assert_eq!(before, "In the hours before, it had at most 1 min in one hour. Culprit read 20 of these hours.");
+    assert!(elapsed.contains("30% of all recorded run time"), "{elapsed}");
+    assert_eq!(new, "In the 20 hours before that Culprit read, it had almost none of this.");
+}
+
+#[test]
+fn it_says_when_it_was_over() {
+    let at = |time| UtcInstant::parse(time).unwrap();
+    let said = english(&over(&at("2030-05-06T05:00:00Z"), &at("2030-05-06T08:00:00Z")));
+    assert!(said.starts_with("It's over. From 2030-05-06") && said.contains("08:00"), "{said}");
+}
+
+#[test]
+fn the_advice_fits_the_largest_share() {
+    let locks = opened(vec![work(WorkMeasure::Wait { class: WaitClass::Lock }, 900, 1_000, 60)]);
+    let time = opened(vec![work(WorkMeasure::Elapsed, 900, 1_000, 60)]);
+    assert!(english(&next_step(&locks).unwrap()).contains("which statements change the same rows"));
+    assert!(english(&next_step(&time).unwrap()).contains("time of one run"));
+    let said: IncidentExplanation<()> = explanation(&time);
+    assert_eq!((said.victim_summary, said.action), (title(&time), next_step(&time)));
+    assert!(said.mechanism.is_some() && said.verify.is_some());
+    assert!(said.culprits.is_empty() && said.candidates.is_empty(), "its rows name the statement");
+}

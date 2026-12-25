@@ -1,0 +1,82 @@
+//! What the incident of a statement says about the hour that opened it. Each share comes with both of its times.
+use super::kind;
+use culprit_model::{
+    UtcInstant,
+    i18n::{Message, MessageValue},
+    message,
+    workload::{
+        heavy::{HeavyStatement, HeavyWork},
+        share::WorkMeasure,
+    },
+};
+use culprit_protocol::derived_diagnosis::explanation::IncidentExplanation;
+
+/// The first kind of work is the one with the largest share.
+pub fn title(opened: &HeavyStatement) -> Option<Message> {
+    let work = opened.work.first()?;
+    Some(message!(
+        "check.work_share.incident.title",
+        share = MessageValue::Percent(work.ratio()),
+        of = of(work.measure)
+    ))
+}
+
+/// What it had of each kind of work, and whether that is normal for it.
+pub fn details(opened: &HeavyStatement) -> Vec<Message> {
+    opened.work.iter().flat_map(|work| [hour(opened, work), before(work)]).collect()
+}
+
+/// The quiet hours that ended it.
+pub fn over(since: &UtcInstant, until: &UtcInstant) -> Message {
+    let time = |at: &UtcInstant| MessageValue::Timestamp(at.to_string());
+    message!("check.work_share.incident.over", since = time(since), until = time(until))
+}
+
+pub fn next_step(opened: &HeavyStatement) -> Option<Message> {
+    let measure = opened.work.first()?.measure;
+    Some(message!("check.work_share.fix", of = MessageValue::keyword(kind(measure))))
+}
+
+pub fn verification() -> Message {
+    message!("check.work_share.verify")
+}
+
+pub fn explanation<Query>(opened: &HeavyStatement) -> IncidentExplanation<Query> {
+    IncidentExplanation {
+        victim_summary: title(opened),
+        mechanism: Some(Message::sequence(details(opened), " ")),
+        action: next_step(opened),
+        verify: Some(verification()),
+        ..Default::default()
+    }
+}
+
+fn hour(opened: &HeavyStatement, work: &HeavyWork) -> Message {
+    message!(
+        "check.work_share.incident.hour",
+        time = MessageValue::Timestamp(opened.hour.to_string()),
+        share = MessageValue::Percent(work.ratio()),
+        of = of(work.measure),
+        own = seconds(work.own_seconds),
+        whole = seconds(work.whole_seconds)
+    )
+}
+
+fn before(work: &HeavyWork) -> Message {
+    let read = MessageValue::Count(f64::from(work.hours_read));
+    if work.highest_before_seconds == 0 {
+        return message!("check.work_share.incident.new", read = read);
+    }
+    message!("check.work_share.incident.before", highest = seconds(work.highest_before_seconds), read = read)
+}
+
+fn of(measure: WorkMeasure) -> Message {
+    message!("check.work_share.of", of = MessageValue::keyword(kind(measure)))
+}
+
+fn seconds(seconds: u32) -> MessageValue {
+    MessageValue::Duration(f64::from(seconds) * 1_000.0)
+}
+
+#[cfg(test)]
+mod tests;
