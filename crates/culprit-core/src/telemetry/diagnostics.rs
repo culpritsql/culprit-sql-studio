@@ -9,7 +9,7 @@ use super::{
     SourceObservation, SourceReadStages, TS, TelemetryRecord,
 };
 use culprit_check_kit::incident_limit::{IncidentLimit, Trouble, WaitLimit};
-use culprit_checks::blocking::nobody_waits_for;
+use culprit_checks::blocking::{nobody_waits_for, stopped_waiting};
 use culprit_model::{
     ActivityKey, UtcInstant,
     error_detail::CollectionStop,
@@ -191,7 +191,7 @@ pub enum DiagnosticSignal {
         /// The request that waited longest when the case was opened. Others can carry the case on.
         key: ActivityKey,
         /// Whom they waited for. The case goes on as long as somebody waits behind it. `None` if the poll didn't know,
-        /// and then the case ends with its request.
+        /// and then the case ends when its request stops waiting.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         head: Option<WaitHead>,
@@ -308,13 +308,15 @@ impl DiagnosticSignal {
             _ => self.activity_key() == Some(request),
         }
     }
-    /// Only a complete poll can show that nobody waits behind the session any more, or that the request is gone.
+    /// Only a complete poll can show that nobody waits behind the session any more, or that the request is gone. If nobody
+    /// knows the session, the request itself has to stop waiting.
     pub(super) fn has_ended(&self, frame: &super::ActivityFrameEvidence<'_>, waits: &LockWaits<'_>) -> bool {
         if let Some(resource) = self.contended_resource() {
             return nobody_waits_for(frame.index(), frame.sees_every_session(), resource);
         }
         match self {
             Self::LockWait { head: Some(head), .. } => waits.exclude(head),
+            Self::LockWait { head: None, key } => stopped_waiting(frame.index(), frame.sees_every_session(), key),
             _ => self.activity_key().is_some_and(|key| frame.proves_absence(key)),
         }
     }

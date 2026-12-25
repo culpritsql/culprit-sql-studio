@@ -1,5 +1,6 @@
 use super::*;
 use crate::blocking::made_up_engine::{Point, idle_session, in_transaction, index, request, session_owner, waits_on};
+use crate::blocking::stopped_waiting;
 use culprit_model::{ActivityScopeBasis, Counter};
 use culprit_protocol::{ActivityBlockingStatus, ActivityWaitOwner, UnknownWaitOwner};
 
@@ -132,6 +133,22 @@ fn a_case_without_a_known_head_ends_with_its_request() {
     assert_eq!(only(&next).told(), (1, "60", None, "60"), "the waiter carries it, also once the head is known");
     let gone = read(&[behind("61", "51"), idle("51", "9001")], &next);
     assert_eq!(only(&gone).told(), (2, "61", Some("9001"), "61"));
+}
+
+/// Nobody can say of a session out of sight that others stopped waiting for it. They can say it themselves.
+#[test]
+fn a_request_behind_a_session_out_of_sight_stops_waiting_when_a_complete_read_shows_it() {
+    let hidden = ActivityWaitOwner::Session { id: "77".into(), generation: None };
+    let first = read(&[waiter("60", Some(hidden.clone()), 1_000), waiter("61", Some(hidden.clone()), 900)], &[]);
+    let case = only(&first);
+    assert_eq!(case.told(), (1, "60", None, "60"));
+    let over = |rows: &[Point], complete: bool| stopped_waiting(&index(rows), complete, &case.request);
+    assert!(!over(&[waiter("60", Some(hidden), 61_000)], true));
+    assert!(over(&[request("60")], true), "it runs on");
+    assert!(over(&[], true) && !over(&[], false) && !over(&[request("60")], false));
+    let mut unknown = request("60");
+    unknown.blocking_status = ActivityBlockingStatus::Unknown;
+    assert!(!over(&[unknown], true));
 }
 
 /// Some servers name no blocker in the same read. No waiter is lost then.

@@ -203,6 +203,30 @@ fn engines_whose_poll_names_no_blocker_keep_a_case_for_each_waiter() {
     }
 }
 
+/// A login with rights in one database sees that database whole. Of a session in another one it only learns the number.
+#[test]
+fn a_case_behind_a_session_out_of_sight_ends_when_its_request_stops_waiting() {
+    let hidden = |id: &str, waited_ms: u64| {
+        waiter(id, Some(ActivityWaitOwner::Session { id: "77".into(), generation: None }), waited_ms)
+    };
+    let first = observe(&frame(1, vec![hidden("60", 1_000), hidden("61", 900)], true), None);
+    let opened = only(&first.checkpoint.episodes);
+    assert_eq!((head(opened), opened.signal.activity_key().unwrap().session.id.as_str()), (None, "60"));
+    let after = |rows: Vec<ActivityObservation>, complete: bool| {
+        let next = observe(&frame(2, rows, complete), Some(&first.checkpoint));
+        next.revisions.iter().find(|revision| revision.episode.id == opened.id).unwrap().episode.lifecycle
+    };
+    use DiagnosticLifecycle::{Active, Resolved, Uncertain};
+    let mut runs_on = waiter("60", None, 10);
+    (runs_on.waiting_on_lock, runs_on.wait) = (None, None);
+    assert_eq!(after(vec![hidden("60", 61_000)], true), Active);
+    assert_eq!(after(vec![runs_on.clone()], true), Resolved, "the request can go on as long as it doesn't wait");
+    assert_eq!(after(vec![], true), Resolved);
+    assert_eq!(after(vec![runs_on.clone()], false), Uncertain);
+    runs_on.blocking_status = ActivityBlockingStatus::Unknown;
+    assert_eq!(after(vec![runs_on], true), Uncertain, "the poll doesn't know whether it waits");
+}
+
 #[test]
 fn a_question_that_nobody_asked_yet_outlives_the_wait_if_the_server_remembers_the_statement() {
     let opened = |row: ActivityObservation| observe(&frame(1, vec![row, idle("51", "9001")], true), None);

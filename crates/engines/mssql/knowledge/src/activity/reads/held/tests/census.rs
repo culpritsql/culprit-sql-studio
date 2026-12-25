@@ -8,8 +8,9 @@ use crate::activity::session_context::{
 use crate::row::{NativeRow, Val};
 use crate::sql_parameter::SqlParameter;
 use crate::test_support::{activity::ActivitySource, request_memory::context};
-use culprit_protocol::activity::ActivityIndex as NativeActivityIndex;
-use culprit_protocol::{CollectionStop, SourceShutdown};
+use culprit_model::MeasurementScope;
+use culprit_protocol::activity::{ActivityIndex as NativeActivityIndex, ActivitySession as _};
+use culprit_protocol::{ActivityBlockingStatus, ActivityWaitOwner, CollectionStop, SourceShutdown};
 use std::collections::BTreeSet;
 
 #[tokio::test]
@@ -214,6 +215,27 @@ async fn limits_keep_request_priority_and_explicit_original_population_gaps() {
     assert!(query.contains("OR s.database_id=DB_ID()"));
     assert!(!query.contains("sys.dm_exec_sql_text"));
     assert!(crate::statement_texts::query().contains("c.most_recent_session_id=s.session_id"));
+}
+
+/// A login with rights in one database sees every session of it. Of a blocker elsewhere SQL Server names only the
+/// number, and the poll still shows when nobody waits any more.
+#[tokio::test]
+async fn a_poll_is_complete_for_its_database_although_a_blocker_is_out_of_sight() {
+    let hidden = [("blocking_session_id", Val::Int(77)), ("blocker_generation", Val::Null)];
+    let waits = replace(&census_row(42, Some(0), "Running"), &hidden);
+    let none = [("wait_type", Val::Null), ("wait_ms", Val::Null), ("wait_resource", Val::Null)];
+    let runs_on = replace(&replace(&waits, &none), &[("blocking_session_id", Val::Int(0))]);
+    let owner = ActivityWaitOwner::Session { id: "77".into(), generation: None };
+    for (row, waiting, owners) in [(waits, Some(true), vec![owner]), (runs_on, None, vec![])] {
+        let mut reader = baseline_reader(vec![row]);
+        let frame = crate::activity::reads::held::census::capture(&mut reader, None).await.unwrap();
+        assert!(frame.snapshot.coverage.fully_observed() && frame.snapshot.epoch.is_some());
+        assert!(frame.snapshot.scope == MeasurementScope::Database && frame.context.partition.is_qualified());
+        let [row] = frame.rows.as_slice() else { panic!("one session") };
+        assert_eq!((row.waiting_on_lock, row.blocking_status), (waiting, ActivityBlockingStatus::Known));
+        assert_eq!(row.wait.as_ref().map_or(vec![], |wait| wait.owners.clone()), owners);
+        assert!(row.session_context.as_ref().unwrap().has_session_generation_authority(&row.key));
+    }
 }
 
 /// The server has far more sessions than a poll takes. SQL Server sorts them, so what matters comes in the first rows.

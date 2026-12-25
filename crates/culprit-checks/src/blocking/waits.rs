@@ -92,6 +92,19 @@ pub fn waits_for_lock<S, L>(row: &ActivityPoint<S, L>) -> bool {
     row.waiting_on_lock == Some(true)
 }
 
+/// Whether a read shows that this request doesn't wait for a lock any more. It can run on, or be over.
+pub fn stopped_waiting<S: ActivitySession, L: ActivityLock>(
+    index: &ActivityIndex<'_, ActivityPoint<S, L>>,
+    sees_every_session: bool,
+    key: &ActivityKey,
+) -> bool {
+    let goes_on =
+        |row: &&ActivityPoint<S, L>| row.blocking_status == ActivityBlockingStatus::Known && !waits_for_lock(row);
+    sees_every_session
+        && !index.session_generation_is_disqualified(&key.session)
+        && index.by_key().get(key).is_none_or(goes_on)
+}
+
 /// Joins the requests that `waits` selects with those they wait for.
 fn groups<'a, S: ActivitySession, L: ActivityLock>(
     index: &ActivityIndex<'a, ActivityPoint<S, L>>,
