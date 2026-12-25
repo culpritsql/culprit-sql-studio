@@ -31,7 +31,7 @@ use culprit_protocol::{
     TelemetryStream, source_observation::SourceObservation,
 };
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     net::SocketAddr,
     ops::Range,
     path::PathBuf,
@@ -725,7 +725,7 @@ impl Samples {
 pub(super) struct Diagnosis {
     pub(super) sampled: Instant,
     pub(super) records: u64,
-    pub(super) refusal: Option<DiagnosisRefusal>,
+    pub(super) refusals: BTreeSet<DiagnosisRefusal>,
 }
 
 impl Shard<Samples> {
@@ -742,7 +742,7 @@ impl Shard<Samples> {
         let taken = taken[database].iter().filter(|(at, _)| *at < until);
         let diagnosed = taken.map(|(at, id)| {
             let found = diagnoses.remove(id).unwrap_or_else(|| panic!("{database} has no diagnosis after {at:?}"));
-            Diagnosis { sampled: *at, records: found.records.into(), refusal: found.refusal }
+            Diagnosis { sampled: *at, records: found.records.into(), refusals: found.refusals }
         });
         diagnosed.collect()
     }

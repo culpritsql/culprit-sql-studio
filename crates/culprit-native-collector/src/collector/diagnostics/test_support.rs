@@ -28,7 +28,7 @@ pub fn qualify_questions(
     update: &mut DiagnosticUpdate,
 ) -> Result<()> {
     let refused = planning::qualify_questions(input, policies.assignment(input)?, update)?;
-    assert_eq!(refused, None, "a follow-up question failed instead of saying that it doesn't fit");
+    assert!(refused.is_empty(), "a follow-up question failed instead of saying that it doesn't fit: {refused:?}");
     Ok(())
 }
 

@@ -8,15 +8,15 @@ use culprit_protocol::DiagnosticCaptureRef;
 use culprit_protocol::RecipePurpose;
 use culprit_protocol::collector_fleet::DiagnosticAnalysisIssue;
 use culprit_protocol::source_read::ReadQuestion;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 pub(in crate::collector::diagnostics) fn qualify(
     input: &DiagnosticInput,
     assignment: &DiagnosticAssignment,
     update: &mut DiagnosticUpdate,
-) -> Result<Option<DiagnosisRefusal>> {
+) -> Result<BTreeSet<DiagnosisRefusal>> {
     let rows = InputRows::index(&input.parent, &input.rows)?;
-    let refused = ask_each(&mut update.checkpoint.episodes, |episode, question| {
+    let failed = ask_each(&mut update.checkpoint.episodes, |episode, question| {
         with_question(input, &rows, assignment, episode, question)
     });
     update.step_id = digest(
@@ -24,28 +24,29 @@ pub(in crate::collector::diagnostics) fn qualify(
             .map_err(|_| locate_error!(CollectionStop::InvalidPage.error()))?,
     );
     rebuild_revisions(input, update)?;
-    Ok(refused.map(|(question, error)| DiagnosisRefusal::Question {
-        question: match (recipe_of(assignment, question), question.policy().source.selector()) {
+    let refusal = |(question, error): &(SourceReadQuestion, Error)| DiagnosisRefusal::Question {
+        question: match (recipe_of(assignment, *question), question.policy().source.selector()) {
             (Some(recipe), _) => recipe.id.clone(),
             (None, source) => source.unwrap_or("unknown").into(),
         },
-        rule: rule_of(&error),
-    }))
+        rule: rule_of(error),
+    };
+    Ok(failed.iter().map(refusal).collect())
 }
 
-/// Every question about every incident, and the first one that failed. A question can only add itself to an incident, so
+/// Every question about every incident, and those that failed. A question can only add itself to an incident, so
 /// whatever is wrong with it costs neither the answers that are there nor the questions behind it.
 fn ask_each(
     episodes: &mut [DiagnosticEpisode],
     with: impl Fn(&DiagnosticEpisode, SourceReadQuestion) -> Result<Option<DiagnosticEpisode>>,
-) -> Option<(SourceReadQuestion, Error)> {
-    let mut failed = None;
+) -> Vec<(SourceReadQuestion, Error)> {
+    let mut failed = Vec::new();
     for episode in episodes {
         for question in SourceReadQuestion::all() {
             match with(episode, question) {
                 Ok(Some(asked)) => *episode = asked,
                 Ok(None) => (),
-                Err(error) => _ = failed.get_or_insert((question, error)),
+                Err(error) => failed.push((question, error)),
             }
         }
     }
@@ -163,11 +164,13 @@ mod tests {
     #[test]
     fn a_question_that_fails_costs_neither_the_answer_nor_the_questions_behind_it() {
         let fixture = current_execution_profile_fixture(ExecutionProfileCase::Observed);
-        let (first, fits) = (SourceReadQuestion::all().next().unwrap(), fixture.focus.question);
-        assert_ne!(first, fits);
+        let fits = fixture.focus.question;
+        let others = SourceReadQuestion::all().filter(|question| *question != fits).take(2).collect::<Vec<_>>();
         let mut episodes = [fixture.episode.clone(), fixture.episode.clone()];
         let failed = ask_each(&mut episodes, |episode, question| match question {
-            _ if question == first => Err(locate_error!(CollectionStop::InvalidPage.error(), "fixture.question")),
+            _ if others.contains(&question) => {
+                Err(locate_error!(CollectionStop::InvalidPage.error(), "fixture.question"))
+            }
             _ if question == fits => episode.enroll_source_read(fixture.focus.clone()).map(Some),
             _ => Ok(None),
         });
@@ -175,9 +178,11 @@ mod tests {
             assert!(episode.report.is_some() && episode.report == fixture.episode.report);
             assert_eq!(episode.source_reads.iter().map(|stage| stage.focus.question).collect::<Vec<_>>(), [fits]);
         }
-        let (question, error) = failed.unwrap();
-        assert_eq!((question, rule_of(&error).as_deref()), (first, Some("fixture.question")));
-        assert!(ask_each(&mut episodes, |_, _| Ok(None)).is_none());
+        // Each of them, for each incident.
+        let expected = others.iter().chain(&others).map(|question| (*question, Some("fixture.question".to_owned())));
+        let failed = failed.iter().map(|(question, error)| (*question, rule_of(error))).collect::<Vec<_>>();
+        assert_eq!(failed, expected.collect::<Vec<_>>());
+        assert!(ask_each(&mut episodes, |_, _| Ok(None)).is_empty());
     }
 
     #[test]

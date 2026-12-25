@@ -288,7 +288,7 @@ pub fn query_compilation_followup_evidence(
             records: 1,
             checkpoint_records: 1,
             scope_bindings: [(revision.episode.scope.key().unwrap(), revision.episode.scope.clone())].into(),
-            refusal: None,
+            refusals: Default::default(),
         }),
     };
     let records = vec![

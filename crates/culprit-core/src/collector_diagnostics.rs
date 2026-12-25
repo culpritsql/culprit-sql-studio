@@ -11,20 +11,20 @@ use culprit_protocol::collector_diagnostics::RetainedRoute;
 use culprit_protocol::{
     DiagnosisRefusal, DiagnosticCaptureRef, DiagnosticEvidenceRef, capture_digest, collector_fleet::ActivityPolicy,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub type DiagnosticUpdate =
     culprit_protocol::collector_diagnostics::DiagnosticUpdate<DiagnosticEpisode, DiagnosticInvestigationIntent>;
 
-/// The update to commit, and why it has no findings, or not all of them, when the sample couldn't be used in full.
+/// The update to commit, and everything that it is missing because a part of the sample couldn't be used.
 pub struct Diagnosis {
     pub update: DiagnosticUpdate,
-    pub refusal: Option<DiagnosisRefusal>,
+    pub refusals: BTreeSet<DiagnosisRefusal>,
 }
 
 impl From<DiagnosticUpdate> for Diagnosis {
     fn from(update: DiagnosticUpdate) -> Self {
-        Self { update, refusal: None }
+        Self { update, refusals: BTreeSet::new() }
     }
 }
 
@@ -117,7 +117,11 @@ impl DiagnosticAnalysisInput<'_> {
         let continued =
             |episode: &&DiagnosticEpisode| update.revisions.iter().any(|revision| revision.episode.id == episode.id);
         Ok(Diagnosis {
-            refusal: update.refusal.or(history_missing.then_some(DiagnosisRefusal::HistoryMissing)),
+            refusals: update
+                .refusal
+                .into_iter()
+                .chain(history_missing.then_some(DiagnosisRefusal::HistoryMissing))
+                .collect(),
             update: DiagnosticUpdate {
                 step_id,
                 analyzed_at: culprit_model::UtcInstant::parse(analyzed_at)

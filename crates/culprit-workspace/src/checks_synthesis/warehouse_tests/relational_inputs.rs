@@ -212,7 +212,7 @@ async fn captures(case: TvpLoopCase) -> Captures {
         source: DIAGNOSTICS_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::Diagnostics(DiagnosticCaptureDescription {
-            refusal: None,
+            refusals: Default::default(),
             controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
             parent: basis.capture_ref(),
             step_id: digest(b"controlled-relational-answer-step"),
@@ -530,7 +530,7 @@ async fn custom_retained_gold(
         source: DIAGNOSTICS_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::Diagnostics(DiagnosticCaptureDescription {
-            refusal: None,
+            refusals: Default::default(),
             controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
             parent: basis.capture_ref(),
             step_id: digest(format!("tvp-track-63-step-{seq}").as_bytes()),

@@ -1076,7 +1076,7 @@ fn export_refuses_checkpoint_and_revision_bindings_before_normalized_shape() {
     part.id = part.expected_id().unwrap();
     let episode_scope = &revision.episode.scope;
     let header = DiagnosticCaptureDescription {
-        refusal: None,
+        refusals: Default::default(),
         controller_version: part.controller_version,
         parent: part.input.clone(),
         step_id: digest(b"step"),

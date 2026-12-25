@@ -9,7 +9,7 @@ use culprit_protocol::{
     ActivityCondition, CollectionBudget, CollectionSubject, DiagnosticAnalysisStatus,
     collector_fleet::DiagnosticAnalysisIssue,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 pub(super) mod source_read;
 pub(crate) use source_read::continuation_due;
 
@@ -35,9 +35,9 @@ pub(super) fn qualify_questions(
     input: &DiagnosticInput,
     assignment: Option<&DiagnosticAssignment>,
     update: &mut DiagnosticUpdate,
-) -> Result<Option<DiagnosisRefusal>> {
+) -> Result<BTreeSet<DiagnosisRefusal>> {
     let Some(assignment) = assignment else {
-        return Ok(None);
+        return Ok(BTreeSet::new());
     };
     if diagnostic_original_source_kind(&input.source).is_some() {
         if let Some(recipes) = &assignment.recipes {
@@ -74,11 +74,11 @@ pub(super) fn qualify_questions(
         return if input.source.observation.activity().is_some() {
             source_read::qualify(input, assignment, update)
         } else {
-            Ok(None)
+            Ok(BTreeSet::new())
         };
     };
     if !matches!(input.source.observation, SourceObservation::Activity { header: None, scope: None, .. }) {
-        return Ok(None);
+        return Ok(BTreeSet::new());
     }
     let mut rows = BTreeMap::new();
     for row in &input.rows {

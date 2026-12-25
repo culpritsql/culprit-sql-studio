@@ -326,8 +326,7 @@ async fn analyze_known(
     };
     let assignment = policies.assignment(input)?;
     Ok(Some(analyzed.and_then(|mut diagnosis| {
-        let refused = planning::qualify_questions(input, assignment, &mut diagnosis.update)?;
-        diagnosis.refusal = diagnosis.refusal.or(refused);
+        diagnosis.refusals.extend(planning::qualify_questions(input, assignment, &mut diagnosis.update)?);
         planning::settle_original_observations(input, &mut diagnosis.update)?;
         Ok(diagnosis)
     })))
@@ -383,7 +382,7 @@ fn refuse(input: &DiagnosticInput, refusal: DiagnosisRefusal, at: &str) -> Resul
         historical_episodes: Vec::new(),
         checkpoint,
     };
-    Ok(Diagnosis { update, refusal: Some(refusal) })
+    Ok(Diagnosis { update, refusals: [refusal].into() })
 }
 
 enum FollowUp {

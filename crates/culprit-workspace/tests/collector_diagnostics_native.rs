@@ -423,9 +423,9 @@ fn missing(focus: ActivityWaitFocus, second: u32) -> Frame {
         records: vec![],
     }
 }
-fn refusal(diagnosis: &culprit_core::evidence::CommittedRange) -> Option<&culprit_protocol::DiagnosisRefusal> {
+fn refusals(diagnosis: &culprit_core::evidence::CommittedRange) -> Vec<&culprit_protocol::DiagnosisRefusal> {
     let SourceObservation::Diagnostics(description) = &diagnosis.manifest().source.observation else { panic!() };
-    description.refusal.as_ref()
+    description.refusals.iter().collect()
 }
 async fn replay(path: &Path, capture: &CaptureIdentity, directory: &Path) -> Vec<ExportedRecord> {
     let receipt = Outbox::replay(capture_admission(), path, &capture.observation_id, directory).await.unwrap();

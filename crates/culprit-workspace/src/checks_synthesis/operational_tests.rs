@@ -1073,7 +1073,7 @@ fn shared_and_database_deadlock_captures_project_both_gold_incidents_and_databas
         source: DIAGNOSTICS_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::Diagnostics(DiagnosticCaptureDescription {
-            refusal: None,
+            refusals: Default::default(),
             controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
             parent: shared_basis.original().clone(),
             step_id: digest(b"deadlock-gold-step"),

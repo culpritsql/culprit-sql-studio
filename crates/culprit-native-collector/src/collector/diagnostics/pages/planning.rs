@@ -7,21 +7,23 @@ use culprit_model::{error_detail::CollectionStop, plan::digest};
 use culprit_protocol::DiagnosticAnalysisStatus;
 use culprit_protocol::PageInvestigation;
 use culprit_protocol::RecipePurpose;
+use std::collections::BTreeSet;
 
 pub(in crate::collector::diagnostics) fn qualify(
     route: RetainedRoute<'_>,
     input: &DiagnosticInput,
     assignment: &DiagnosticAssignment,
     update: &mut DiagnosticUpdate,
-) -> Option<Result<Option<DiagnosisRefusal>>> {
+) -> Option<Result<BTreeSet<DiagnosisRefusal>>> {
     match route {
         RetainedRoute::QualifyQuestions => Some(source_read::qualify(input, assignment, update)),
-        RetainedRoute::AttachContext(_) => {
-            Some(qualify_writer_question(input, assignment, assignment.recipes.as_deref()?, update).map(|()| None))
-        }
-        RetainedRoute::PairedActivity(_) => {
-            Some(qualify_task_questions(input, assignment, assignment.recipes.as_deref()?, update).map(|()| None))
-        }
+        RetainedRoute::AttachContext(_) => Some(
+            qualify_writer_question(input, assignment, assignment.recipes.as_deref()?, update)
+                .map(|()| BTreeSet::new()),
+        ),
+        RetainedRoute::PairedActivity(_) => Some(
+            qualify_task_questions(input, assignment, assignment.recipes.as_deref()?, update).map(|()| BTreeSet::new()),
+        ),
         RetainedRoute::VerifyParents => None,
     }
 }

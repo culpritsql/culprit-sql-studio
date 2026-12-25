@@ -258,9 +258,10 @@ pub struct DiagnosticCaptureDescription<Scope> {
     /// Private recovery bindings for every native scope referenced by this update, including older epochs.
     /// Warehouse projections expose only these keys; exact native identities remain authenticated here.
     pub scope_bindings: BTreeMap<String, Scope>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub refusal: Option<DiagnosisRefusal>,
+    /// What this diagnosis is missing.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    #[ts(as = "Option<BTreeSet<DiagnosisRefusal>>", optional)]
+    pub refusals: BTreeSet<DiagnosisRefusal>,
 }
 impl<Scope: DiagnosticScopeKey> DiagnosticCaptureDescription<Scope> {
     pub fn accepts_scope(&self, scope: &Scope) -> bool {

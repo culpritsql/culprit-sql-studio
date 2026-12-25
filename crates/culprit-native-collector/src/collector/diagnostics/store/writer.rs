@@ -134,7 +134,7 @@ impl Files {
         &mut self,
         input: &DiagnosticInput,
         mut diagnosis: Diagnosis,
-    ) -> Result<HistoryStep<Option<DiagnosisRefusal>>> {
+    ) -> Result<HistoryStep<BTreeSet<DiagnosisRefusal>>> {
         let mut tried = self.commit_with_room(input, &mut diagnosis)?;
         if let Commit::Refused(error) = &tried {
             let at = diagnosis.update.analyzed_at;
@@ -146,7 +146,7 @@ impl Files {
             Commit::Refused(error) => return Err(error),
         };
         Ok(match step {
-            HistoryStep::Saved(_) => HistoryStep::Saved(diagnosis.refusal),
+            HistoryStep::Saved(_) => HistoryStep::Saved(diagnosis.refusals),
             HistoryStep::Stale(moved) => HistoryStep::Stale(moved),
         })
     }
@@ -244,7 +244,7 @@ impl Files {
                     .chain(update.revisions.iter().map(|revision| &revision.episode.scope))
                     .map(|scope| Ok((scope.key()?, scope.clone())))
                     .collect::<Result<_>>()?,
-                refusal: diagnosis.refusal.clone(),
+                refusals: diagnosis.refusals.clone(),
             }),
         };
         let encoded_update = encode(update)?;
@@ -331,7 +331,7 @@ impl Files {
         }
         let transition = super::journal::validate_transition(current.checkpoint.as_ref(), update)?;
         // Without the evidence behind the question there is nothing to verify it against. It only ends.
-        let history_missing = diagnosis.refusal == Some(DiagnosisRefusal::HistoryMissing);
+        let history_missing = diagnosis.refusals.contains(&DiagnosisRefusal::HistoryMissing);
         let intent = current.investigation_intent()?.filter(|_| !history_missing);
         if let Some(intent) = intent {
             self.verify_investigation_intent(intent)?;

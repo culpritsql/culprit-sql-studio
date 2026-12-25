@@ -319,13 +319,13 @@ async fn a_sample_is_diagnosed_without_the_history_that_the_archive_lost_and_oth
             let mut repeated = frame(0, 2);
             source_at(&mut repeated.source, second);
             let (_, diagnosis, seen_again) = fixture.process(repeated).await;
-            assert_eq!(refusal(&diagnosis), Some(&DiagnosisRefusal::HistoryMissing), "{fault}");
+            assert_eq!(refusals(&diagnosis), [&DiagnosisRefusal::HistoryMissing], "{fault}");
             assert_eq!(seen_again.len(), found, "{fault}: a lost incident is neither changed nor opened again");
             assert!(seen_again.iter().all(|revision| revision.episode.id == revisions[1].episode.id), "{fault}");
 
             let other = format!("other-{second}");
             let (_, diagnosis, opened) = fixture.process(frame_of(Some(&other), 0, 0..1)).await;
-            assert_eq!((refusal(&diagnosis), opened.len()), (None, 1), "{fault}");
+            assert_eq!((refusals(&diagnosis), opened.len()), (vec![], 1), "{fault}");
         }
     }
 }

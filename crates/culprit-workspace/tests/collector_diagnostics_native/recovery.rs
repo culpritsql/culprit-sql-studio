@@ -432,7 +432,7 @@ async fn a_read_whose_original_sample_is_lost_ends_its_question_and_other_databa
             std::fs::rename(&away, &kept).unwrap();
         }
         let diagnosis = archive_capture(outbox, store, &cold.owner, &original.contract, &diagnosis).await;
-        assert_eq!(refusal(&diagnosis), Some(&DiagnosisRefusal::HistoryMissing), "{fault}");
+        assert_eq!(refusals(&diagnosis), [&DiagnosisRefusal::HistoryMissing], "{fault}");
     }
 }
 

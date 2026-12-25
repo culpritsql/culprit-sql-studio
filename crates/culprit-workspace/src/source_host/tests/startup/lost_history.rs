@@ -46,7 +46,7 @@ impl Shard<Samples> {
         self.archive.find_everything_again();
         for (database, _) in DATABASES {
             let diagnoses = self.diagnoses(database, until).await;
-            let refused = diagnoses.iter().filter(|diagnosis| diagnosis.refusal.is_some()).count();
+            let refused = diagnoses.iter().filter(|diagnosis| !diagnosis.refusals.is_empty()).count();
             assert_eq!(refused, 0, "{database}: {diagnoses:#?}");
             assert!(diagnoses.last().unwrap().records > 0, "{database} has an open incident");
         }

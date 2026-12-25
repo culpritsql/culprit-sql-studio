@@ -210,7 +210,7 @@ async fn append_revision(
         source: DIAGNOSTICS_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::Diagnostics(DiagnosticCaptureDescription {
-            refusal: None,
+            refusals: Default::default(),
             parent,
             controller_version: revision.controller_version,
             step_id: digest(format!("controlled-step-{sequence}").as_bytes()),
