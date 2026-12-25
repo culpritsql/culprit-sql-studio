@@ -250,7 +250,11 @@ mod tests {
         let time = RoundTime::default();
         let round = time.begin(Duration::MAX);
         let work = Box::pin(async {
-            read_recovery(async { Ok(tokio::time::sleep(S(9)).await) }, &round).await.unwrap().unwrap();
+            let slow = async {
+                tokio::time::sleep(S(9)).await;
+                Ok(())
+            };
+            read_recovery(slow, &round).await.unwrap().unwrap();
             tokio::time::sleep(Duration::from_millis(1_900)).await;
             assert!(!round.stopped.is_cancelled());
             round.stopped.cancelled().await;
