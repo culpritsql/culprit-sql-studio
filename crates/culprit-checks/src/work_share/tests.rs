@@ -42,6 +42,13 @@ fn a_statement_with_nearly_all_lock_waits_is_named_with_how_little_time_it_is() 
 }
 
 #[test]
+fn every_wait_is_judged_that_says_what_a_statement_waited_for() {
+    let judged = |class| MEASURES.contains(&WorkMeasure::Wait { class });
+    let others: Vec<_> = WaitClass::ALL.iter().copied().filter(|&class| !judged(class)).collect();
+    assert_eq!(others, [WaitClass::Cpu, WaitClass::Other]);
+}
+
+#[test]
 fn half_of_a_second_is_the_least_that_is_named() {
     let of = |own: f64, rest: f64| {
         found(

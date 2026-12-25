@@ -247,6 +247,12 @@ impl RankedStatements {
         share.is_valid().then_some(share)
     }
 
+    /// Whether this kind of work was measured for every listed statement and for all of them together.
+    pub fn knows(&self, measure: WorkMeasure) -> bool {
+        let listed = self.statements.iter().flat_map(StatementFamily::periods);
+        self.whole.iter().chain(listed).all(|period| period.work.amount(measure).is_some())
+    }
+
     pub fn call_pattern(&self, statement: &StatementFamily) -> Option<&CallPattern> {
         self.call_patterns.iter().find(|pattern| pattern.statement == statement.id)
     }

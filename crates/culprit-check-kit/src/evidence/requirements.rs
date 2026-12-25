@@ -14,6 +14,7 @@ use culprit_model::resources::{Pressure, Signal, SignalStatus, StorageIdentities
 use culprit_model::waits::{RecordedWait, WaitClass, WaitStat};
 use culprit_model::workload::{
     PlanVariant, QueryCosts, QueryStat, QueryTrend, Spread, StatementTemporaryWork, Timeline, TimelineSource, Workload,
+    share::WorkMeasure,
 };
 use culprit_model::{
     FindingId, LocalizedText, Profile, ServerInfo, SnapshotBase, Source, SourceOutcome, SourceState, format, message,
@@ -97,6 +98,8 @@ pub enum Observation {
 #[derive(Clone, Copy, Debug)]
 pub enum QueryMeasure {
     Work,
+    /// How much of each of these kinds of work the main statements did, and how much all of them did together.
+    Shares(&'static [WorkMeasure]),
     /// How often a statement runs and how many rows each run handles.
     RoundTrips,
     /// Families of statements, or a cache full of plans that ran once. Each is read by itself and shown without the other.
@@ -721,7 +724,10 @@ fn assessed_query_ids<S: ScanEvidenceSource + ?Sized>(
                     w.measurement_hours().is_some_and(|hours| hours > 0.0)
                         && (q.executions <= 0.0 || q.rows_handled_per_execution().is_some())
                 }
-                QueryMeasure::Work | QueryMeasure::FamiliesOrPlanCache | QueryMeasure::CapturedPlans => true,
+                QueryMeasure::Work
+                | QueryMeasure::Shares(_)
+                | QueryMeasure::FamiliesOrPlanCache
+                | QueryMeasure::CapturedPlans => true,
             }
         })
         .map(|(_, q)| q.id.clone())
@@ -946,6 +952,12 @@ fn query<S: ScanEvidenceSource + ?Sized>(
     if let Some(reason) = workload_absence_problem(s) {
         return Insufficient(reason);
     }
+    let is_ranked_by = |measures: &[WorkMeasure]| {
+        workload.contributors.as_ref().is_some_and(|ranked| measures.iter().all(|&measure| ranked.knows(measure)))
+    };
+    if !workload.ranking_is_whole() || matches!(measure, QueryMeasure::Shares(measures) if !is_ranked_by(measures)) {
+        return insufficient(message!("evidence.unmeasured"));
+    }
     if matches!(measure, QueryMeasure::FamiliesOrPlanCache)
         && let Unavailable(reason) | Insufficient(reason) | NotApplicable(reason) =
             recorded_source(s, sources::QUERY_FAMILIES)
@@ -978,8 +990,10 @@ fn query<S: ScanEvidenceSource + ?Sized>(
         return Insufficient(reason);
     }
     let assessed = assessed_query_ids(s, measure, engine, contribution);
-    if matches!(measure, QueryMeasure::Work | QueryMeasure::RoundTrips | QueryMeasure::Histograms)
-        && assessed.len() == query_count
+    if matches!(
+        measure,
+        QueryMeasure::Work | QueryMeasure::Shares(_) | QueryMeasure::RoundTrips | QueryMeasure::Histograms
+    ) && assessed.len() == query_count
     {
         Available
     } else if assessed.len() == query_count {

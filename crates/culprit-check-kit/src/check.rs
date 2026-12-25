@@ -502,6 +502,7 @@ mod tests {
         evidence::requirements::{QueryMeasure, Requirement},
         test_support::ScanFixture,
     };
+    use culprit_model::workload::family::RecordedWork;
 
     /// "Nothing found" is a claim about the whole database, so anything unread leaves the check not assessed.
     #[test]
@@ -531,6 +532,29 @@ mod tests {
         declaration.capabilities = &[];
         declaration.applicability = Applicability::Where(|_| false);
         assert!(!assessed(&declaration, healthy()));
+    }
+
+    #[test]
+    fn a_missing_share_is_only_told_where_everybodys_work_was_measured() {
+        use culprit_model::workload::share::WorkMeasure::{Cpu, Elapsed};
+        let text = || CheckText { title: String::new(), description: String::new() };
+        let judging = |requires| CheckDecl::new(SharedCheck::WorkShare, Category::Queries, requires, text);
+        let time = judging(&[Requirement::Query(QueryMeasure::Shares(&[Elapsed]))]);
+        let both = judging(&[Requirement::Query(QueryMeasure::Shares(&[Elapsed, Cpu]))]);
+        let work = |cpu_ms| RecordedWork { elapsed_ms: Some(5_000.0), cpu_ms, ..RecordedWork::nothing() };
+        let query = || ScanFixture::healthy().query("orders", "SELECT 1", |_| {});
+        let ranked = |cpu_ms| query().recorded_statement("0A", &[("orders", work(cpu_ms))]);
+        let assessed = |declaration: &CheckDecl, fixture: ScanFixture| {
+            let fixture = fixture.admit();
+            declaration.can_assess_absence(&fixture.scan())
+        };
+        assert!(assessed(&time, ranked(None)) && assessed(&both, ranked(Some(1.0))));
+        assert!(!assessed(&both, ranked(None)), "nobody measured the time on a processor");
+        assert!(!assessed(&time, query()), "nobody ranked the statements");
+        let unnamed = ranked(None).workload(|workload| workload.queries[0].statement = None);
+        assert!(!assessed(&time, unnamed), "nobody says which statement the query is");
+        let unranked = ranked(None).workload(|workload| workload.contributors = None);
+        assert!(!assessed(&judging(&[Requirement::Query(QueryMeasure::Work)]), unranked), "the ranking got lost");
     }
 
     #[test]

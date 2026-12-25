@@ -304,6 +304,16 @@ impl<P, C, V, W> Workload<P, C, V, W> {
         !self.windowed
     }
 
+    /// Either nobody ranked the statements, or the ranking is here and the queries say which statement they are. With
+    /// only one of the two, a statement that isn't found can still be there.
+    pub fn ranking_is_whole(&self) -> bool {
+        let says_which = self.queries.iter().any(|query| query.statement.is_some());
+        match &self.contributors {
+            Some(ranked) => says_which || ranked.statements.is_empty(),
+            None => !says_which,
+        }
+    }
+
     pub fn is_windowed(&self) -> bool {
         self.windowed
     }

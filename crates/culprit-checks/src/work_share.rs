@@ -30,8 +30,9 @@ const MOST_FINDINGS: usize = 3;
 
 /// Every kind of work of which the statement did most, the largest share first.
 pub fn main_shares(ranked: &RankedStatements, statement: &StatementFamily) -> Vec<RecordedShare> {
-    let mut shares: Vec<_> = measures()
-        .filter_map(|measure| ranked.share(statement, measure))
+    let mut shares: Vec<_> = MEASURES
+        .iter()
+        .filter_map(|&measure| ranked.share(statement, measure))
         .filter(|share| {
             let least = if share.measure.unit() == Unit::Ms { LEAST_MS } else { LEAST_COUNT };
             share.ratio() >= MOST && share.own >= least
@@ -43,12 +44,25 @@ pub fn main_shares(ranked: &RankedStatements, statement: &StatementFamily) -> Ve
 
 /// Many calls or rows alone are no reason to look at a statement. Time on a processor is in the CPU time already, and
 /// the other waits don't say what a statement waited for.
-pub(crate) fn measures() -> impl Iterator<Item = WorkMeasure> {
-    let waits = WaitClass::ALL.iter().filter(|class| !matches!(class, WaitClass::Cpu | WaitClass::Other));
-    [WorkMeasure::Elapsed, WorkMeasure::Cpu, WorkMeasure::LogicalReads, WorkMeasure::PhysicalReads]
-        .into_iter()
-        .chain(waits.map(|&class| WorkMeasure::Wait { class }))
-}
+pub(crate) const MEASURES: &[WorkMeasure] = &[
+    WorkMeasure::Elapsed,
+    WorkMeasure::Cpu,
+    WorkMeasure::LogicalReads,
+    WorkMeasure::PhysicalReads,
+    WorkMeasure::Wait { class: WaitClass::Workers },
+    WorkMeasure::Wait { class: WaitClass::Rpc },
+    WorkMeasure::Wait { class: WaitClass::Storage },
+    WorkMeasure::Wait { class: WaitClass::Io },
+    WorkMeasure::Wait { class: WaitClass::Rows },
+    WorkMeasure::Wait { class: WaitClass::Lock },
+    WorkMeasure::Wait { class: WaitClass::Latch },
+    WorkMeasure::Wait { class: WaitClass::Log },
+    WorkMeasure::Wait { class: WaitClass::LogGovernance },
+    WorkMeasure::Wait { class: WaitClass::Network },
+    WorkMeasure::Wait { class: WaitClass::Parallelism },
+    WorkMeasure::Wait { class: WaitClass::Memory },
+    WorkMeasure::Wait { class: WaitClass::Compilation },
+];
 
 /// What a finding says about the whole statement, whatever led to it.
 pub fn facts(workload: &Workload, statement: &StatementFamily) -> Option<Box<FindingStatement>> {
@@ -61,12 +75,15 @@ pub fn facts(workload: &Workload, statement: &StatementFamily) -> Option<Box<Fin
 }
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    CheckDecl::new(SharedCheck::WorkShare, Category::Queries, &[Requirement::Query(QueryMeasure::Work)], || {
-        culprit_check_kit::CheckText {
+    CheckDecl::new(
+        SharedCheck::WorkShare,
+        Category::Queries,
+        &[Requirement::Query(QueryMeasure::Shares(MEASURES))],
+        || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.work_share.info.title"),
             description: culprit_model::t!("check.work_share.info.description"),
-        }
-    })
+        },
+    )
 });
 
 pub struct WorkShareDiagnosis;
@@ -102,7 +119,8 @@ impl Diagnosis for WorkShareDiagnosis {
     }
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
-        let Some(workload) = scan.base().fields().workload.as_ref() else { return Ok(Vec::new()) };
+        let workload = scan.base().fields().workload.as_ref().filter(|workload| workload.ranking_is_whole());
+        let Some(workload) = workload else { return Ok(Vec::new()) };
         let application: Vec<_> = scan.application_queries().map(|(_, query)| query).collect();
         let mut cases = Vec::new();
         let ranked = workload.contributors.iter();

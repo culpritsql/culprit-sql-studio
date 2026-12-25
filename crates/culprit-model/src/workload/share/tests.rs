@@ -70,6 +70,18 @@ fn a_share_has_both_amounts_and_says_which_hours_it_covers() {
 }
 
 #[test]
+fn a_kind_of_work_is_known_only_if_every_amount_was_measured() {
+    let without = |change: fn(&mut RankedStatements)| {
+        let mut ranked = hours(&HOURS[..2]);
+        change(&mut ranked);
+        ranked.knows(LOCKS)
+    };
+    assert!(without(|_| ()));
+    assert!(!without(|ranked| ranked.whole[1].work.totals.waits = None));
+    assert!(!without(|ranked| ranked.statements[0].members[0].periods[0].work.totals.waits = None));
+}
+
+#[test]
 fn a_missing_hour_is_counted_as_missing() {
     let share = share(&hours(&[HOURS[0], HOURS[1], HOURS[4]]), LOCKS).unwrap();
     assert_eq!((share.periods, share.expected_periods), (3, 5));
