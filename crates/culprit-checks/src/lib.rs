@@ -36,6 +36,7 @@ pub mod query_ranking;
 pub mod refine;
 pub mod regression;
 pub mod repeated_request;
+pub mod repeated_wait;
 pub mod replica_lag;
 pub mod runtime_variation;
 pub mod sequence_capacity;

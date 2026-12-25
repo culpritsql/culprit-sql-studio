@@ -1,11 +1,12 @@
 use crate::{
-    CheckDecl, SharedCheck,
+    CheckDecl, SavedHours, SharedCheck,
     captured::Captured,
     engine_policy::{AnalysisPolicies, EngineAnalysisPolicy, PlanAnalysisPolicy},
     outlook::{EarlierLevels, SoonFull},
 };
 use culprit_model::finding::DashboardSignalSlot;
 use culprit_model::outlook::LimitReading;
+use culprit_model::wait_resources::RepeatedWait;
 use culprit_model::workload::{QueryStat, share::ContendedTime};
 use culprit_model::{
     CheckPlans, Engine, EngineOwners, EngineRefusal, Environment, GenericSection, JobEntryRow, JobsSection, Metric,
@@ -127,6 +128,8 @@ pub struct Contributions {
     pub captured: Option<Captured>,
     /// How full the limits of this database were before. `None` where nobody keeps the hours.
     pub earlier_levels: Option<EarlierLevels>,
+    /// What many sessions waited for at once, if this hour is the first to show it. `None` where nobody keeps the hours.
+    pub repeated_waits: Option<Vec<RepeatedWait>>,
 }
 
 impl Contributions {
@@ -187,8 +190,15 @@ impl<'s> Scan<'s> {
     /// Whether the check may judge what the scan is about, on any engine.
     pub fn is_for(&self, declaration: &CheckDecl) -> bool {
         declaration.judges.covers(self.whole_server())
-            && (!declaration.needs_hours || self.contended().is_some())
+            && declaration.needs_hours.is_none_or(|hours| self.has_hours(hours))
             && self.contributions.captured.as_ref().is_none_or(|captured| captured.is_for(declaration.requires))
+    }
+
+    fn has_hours(&self, hours: SavedHours) -> bool {
+        match hours {
+            SavedHours::ContendedTime => self.contended().is_some(),
+            SavedHours::RepeatedWaits => self.contributions.repeated_waits.is_some(),
+        }
     }
 
     /// The server, pool, cluster or node that all of the evidence is about. `None` for a scan of one database.
@@ -199,6 +209,12 @@ impl<'s> Scan<'s> {
     /// How long the statements of the last day waited for each other. `None` where nobody keeps the hours.
     pub fn contended(&self) -> Option<&'s ContendedTime> {
         self.base.fields().workload.as_ref()?.contributors.as_ref()?.contended.as_ref()
+    }
+
+    /// What many sessions waited for at once just now, and in how many hours before. Empty also where nobody keeps the
+    /// hours.
+    pub fn repeated_waits(&self) -> &'s [RepeatedWait] {
+        self.contributions.repeated_waits.as_deref().unwrap_or_default()
     }
 
     /// Whether this limit is reached soon. `None` also where nobody keeps the hours.

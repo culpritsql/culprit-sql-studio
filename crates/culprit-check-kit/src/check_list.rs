@@ -77,6 +77,7 @@ check_list! {
         QueryFamily = "query-family",
         Regression = "regression",
         RepeatedRequest = "repeated-request",
+        RepeatedWait = "repeated-wait",
         ReplicaLag = "replica-lag",
         ScanHeavy = "scan-heavy",
         SequenceCapacity = "sequence-capacity",

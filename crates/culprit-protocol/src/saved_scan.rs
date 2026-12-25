@@ -19,6 +19,7 @@ use culprit_model::{
     posture::UpkeepReading,
     replication::NativeReplicationSample,
     resources::{DataIoAccounting, Pressure, Replica, ResourceMetricSample, SequenceCapacity, SpaceUsage},
+    wait_resources::{ObservedWaitResource, SharedThing},
     waits::NamedWait,
 };
 use std::convert::Infallible;
@@ -269,6 +270,9 @@ pub struct SampledUse<'a> {
 /// `None` if the sample says nothing about a limit.
 pub type ReadLimits = fn(SampledUse<'_>) -> Option<LimitsInUse>;
 
+/// `None` if several sessions that wait for it have nothing in common.
+pub type NameShared = fn(&ObservedWaitResource) -> Option<SharedThing>;
+
 type ReadRows<Own, Source, Row, Recorded> = fn(&SavedCapture<'_, Own, Source, Row>) -> Result<ScanParts<Own, Recorded>>;
 
 pub enum ScanRead<Own, Source, Row, Recorded: OwnParts> {
@@ -285,6 +289,8 @@ pub enum ScanRead<Own, Source, Row, Recorded: OwnParts> {
     /// Each row is a sample of a resource history. The host adds up how long each limit was reached, also in the
     /// captures before this one.
     Limits(ReadLimits),
+    /// Each row is a session of a poll. The host counts in how many hours many of them waited for the same thing.
+    SharedWaits(NameShared),
 }
 
 /// An engine's answer for each kind of capture. It names every kind, so a new dataset doesn't compile without one.

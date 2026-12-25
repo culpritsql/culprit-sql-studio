@@ -49,6 +49,7 @@ pub static ANALYSIS_POLICY: EngineAnalysisPolicy = EngineAnalysisPolicy {
         SharedCheck::PublicEndpoint,
         SharedCheck::Regression,
         SharedCheck::RepeatedRequest,
+        SharedCheck::RepeatedWait,
         SharedCheck::ReplicaLag,
         SharedCheck::SequenceCapacity,
         SharedCheck::StaleStatistics,

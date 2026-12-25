@@ -75,8 +75,8 @@ mod wording;
 
 pub use check::{
     Applicability, Check, CheckDecl, CheckText, Decision, Diagnosis, Evidence, Findings, GradedSignal, ImpactEvidence,
-    Judges, MetricEvidence, MetricValue, ScoreBasis, SignalGradeKind, Tense, Verdict, Words, WorstCases, first_few,
-    run_diagnosis, run_diagnosis_with, severity_score, share_score, word_decision,
+    Judges, MetricEvidence, MetricValue, SavedHours, ScoreBasis, SignalGradeKind, Tense, Verdict, Words, WorstCases,
+    first_few, run_diagnosis, run_diagnosis_with, severity_score, share_score, word_decision,
 };
 pub use check_list::{ListedCheck, SharedCheck};
 pub use scan::{CaptureModeRemedy, ConfigCase, Contributed, Contributions, DashboardSignal, Scan};

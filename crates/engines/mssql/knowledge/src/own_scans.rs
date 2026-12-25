@@ -26,6 +26,7 @@ use crate::{
         compilation::{capture::CompilationSample, saved},
     },
     read_sources::catalog::SEQUENCE_CAPACITY,
+    request_work::page_waits::shared_thing,
     resources::{
         sample::ResourceSample,
         space::read::{StorageEvidence, StorageRead, StorageSource},
@@ -132,7 +133,7 @@ where
         match source {
             SavedSource::QueryHistory | SavedSource::DeadlockHistory => ScanUse::Shared,
             SavedSource::ResourceHistory => ScanUse::Read(ScanRead::Limits(limits_in_use)),
-            SavedSource::Activity => ScanUse::EvidenceOnly(EvidenceUse::Incidents),
+            SavedSource::Activity => ScanUse::Read(ScanRead::SharedWaits(shared_thing)),
             SavedSource::Snapshot(dataset) => match dataset {
                 Operational => ScanUse::Read(ScanRead::Rows(operational)),
                 Cleanup => ScanUse::Read(ScanRead::Rows(cleanup)),
@@ -167,7 +168,8 @@ where
             SavedSource::DeadlockHistory => Some(ScanUse::Shared),
             // A pool and a managed instance have limits of their own.
             SavedSource::ResourceHistory => Some(ScanUse::Read(ScanRead::Limits(limits_in_use))),
-            SavedSource::QueryHistory | SavedSource::Activity | SavedSource::Snapshot(_) => None,
+            SavedSource::Activity => Some(ScanUse::EvidenceOnly(EvidenceUse::Incidents)),
+            SavedSource::QueryHistory | SavedSource::Snapshot(_) => None,
         }
     }
 }

@@ -3,7 +3,7 @@
 use super::{Finding, ReportPartsBuilder, ResolvedSnapshot, Result, RetainedAccess};
 use crate::{Report, analysis::cases::with_its_case};
 use culprit_checks::{
-    cause,
+    cause::{self, Places},
     ledger::{ReadInterval, page_of_levels},
 };
 use culprit_evidence::original_projection::finding::{FindingEvidence, FindingRows};
@@ -29,6 +29,8 @@ pub(super) struct FindingContext<'a> {
     pub hours: Vec<AnalyzedHour>,
     /// The database or the server that the original is about, and when it was read.
     pub read: ReadInterval,
+    /// The server that the database runs on, if the original names it.
+    pub server: Option<String>,
 }
 
 impl FindingContext<'_> {
@@ -59,7 +61,8 @@ impl FindingContext<'_> {
         for finding in &report.findings {
             let FindingEvidence { text, measured, links } = evidence(finding)?;
             let public = crate::redact::redact_finding_in(finding, &snapshot)?;
-            let identity = cause::identify(&self.read.scope, finding, |id| {
+            let places = Places { own: &self.read.scope, server: self.server.as_deref() };
+            let identity = cause::identify(places, finding, |id| {
                 let queries = &report.snapshot.workload.as_ref()?.queries;
                 queries.iter().find(|query| query.id == id).map(Into::into)
             })?;

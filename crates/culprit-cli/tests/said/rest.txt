@@ -127,6 +127,8 @@ work-share        Statements with most of one kind of recorded work
                   SQL Server, MySQL/MariaDB · A statement that had at least half of all recorded run time, CPU time, page reads or waits of one kind. It can need little time overall, so a list of the most expensive statements doesn't show it.
 contention-share  Statements that wait for each other
                   SQL Server, MySQL/MariaDB · A day in which statements waited for each other, for example for a lock, for at least a quarter of their run time. More load makes this worse quickly. Waits for storage don't count.
+repeated-wait     Many sessions that wait for the same thing again and again
+                  SQL Server · Something that at least five sessions waited for at the same moment, such as a page in memory, in at least three hours of the last day. Only the collector keeps the hours for this, so a single scan doesn't judge it.
 big-result        Queries that return huge results
                   SQL Server, PostgreSQL, YugabyteDB, MySQL/MariaDB · Reads that send tens of thousands of rows to the application on every run, with an estimate in bytes from the plan's row width where the engine gives one.
 hot-rows          Rows that many sessions fight over

@@ -24,10 +24,12 @@ pub mod holders;
 mod read_once;
 pub mod report;
 mod resource;
+mod shared;
 mod tasks;
 pub mod writers;
 pub use read_once::PageReadOnce;
 pub use resource::{same_sql_server_page, space_page};
+pub use shared::shared_thing;
 pub use tasks::MssqlPageTaskWait;
 
 pub trait PageWaitRequest: RequestObservation {

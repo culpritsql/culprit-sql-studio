@@ -37,11 +37,11 @@ use culprit_model::{
     resources::{Replica, SequenceCapacity},
 };
 use culprit_protocol::{
-    CollectionTarget, IntervalRecording, ObservedSample, ProjectedFindings, QueryIdGeneration,
+    CollectionTarget, IntervalRecording, ObservedSample, ProjectedFindings, QueryIdGeneration, SourcePartition,
     saved_scan::{
-        CaptureSubject, CopyFact, DatabaseWaits, EarlierCapture, MeasuredRow, OwnParts, ReadLimits, SampledUse,
-        SavedCapture, SavedRow, SavedScans, SavedSource, ScanAnswer, ScanCatalog, ScanParts, ScanRead, ScanSources,
-        ScanUse,
+        CaptureSubject, CopyFact, DatabaseWaits, EarlierCapture, MeasuredRow, NameShared, OwnParts, ReadLimits,
+        SampledUse, SavedCapture, SavedRow, SavedScans, SavedSource, ScanAnswer, ScanCatalog, ScanParts, ScanRead,
+        ScanSources, ScanUse,
     },
     wait_semantics::{WaitCounterObservation, counters::WaitCounterRead},
 };
@@ -105,7 +105,7 @@ pub struct Beside<'a> {
     /// The newest query history of the same database, for the texts of its statements.
     history: Option<&'a NativeProjection<'a>>,
     /// What was read of the hours before, and of the same hour. `None` where nobody keeps it.
-    earlier: Option<&'a EarlierPages>,
+    pub earlier: Option<&'a EarlierPages>,
 }
 
 impl<'a> Beside<'a> {
@@ -130,6 +130,8 @@ pub trait SavedCaptures: RowRules {
     fn needs_statements(&self, source: SavedSource<NativeDataset>, subject: CaptureSubject) -> bool;
     /// How a resource history is read. `None` if no check judges this one.
     fn limits(&self, subject: CaptureSubject) -> Option<ReadLimits>;
+    /// How a poll names what several sessions can wait for. `None` if no check judges this one.
+    fn shared_waits(&self, subject: CaptureSubject) -> Option<NameShared>;
     /// Only for a dataset that the engine reads for a scan.
     fn write(
         &self,
@@ -206,6 +208,10 @@ impl SavedCaptures for SharedCaptures {
         None
     }
 
+    fn shared_waits(&self, _: CaptureSubject) -> Option<NameShared> {
+        None
+    }
+
     fn write(
         &self,
         _dataset: SnapshotDataset,
@@ -278,6 +284,13 @@ where
         }
     }
 
+    fn shared_waits(&self, subject: CaptureSubject) -> Option<NameShared> {
+        match self.answer(SavedSource::Activity, subject) {
+            ScanUse::Read(ScanRead::SharedWaits(name)) => Some(name),
+            _ => None,
+        }
+    }
+
     fn write(
         &self,
         dataset: SnapshotDataset,
@@ -344,8 +357,8 @@ where
                 let copies = |original| copies(original, self.fact, explain);
                 write_copies(copies(original)?, beside.before.map(copies).transpose()?, original, snapshot, measured)
             }
-            // A resource history isn't a snapshot of something. See `write_limits`.
-            ScanRead::Limits(_) => Err(locate_error!(invalid())),
+            // Neither is a snapshot of something. See `write_limits` and `crowds::read`.
+            ScanRead::Limits(_) | ScanRead::SharedWaits(_) => Err(locate_error!(invalid())),
         }
     }
 }
@@ -586,6 +599,14 @@ pub(crate) fn write_limits(
         }
     }
     Ok(pages)
+}
+
+/// The server that the capture names, as a telemetry ID. Several databases can run on it.
+pub fn server_of(source: &CollectionDescription) -> Result<Option<String>> {
+    match &source.partition {
+        SourcePartition::InstanceLocal { member: Some(member), .. } => member.telemetry_id().map(Some),
+        SourcePartition::InstanceLocal { member: None, .. } | SourcePartition::Target => Ok(None),
+    }
 }
 
 /// Where and when a capture was read, for the pages of the ledger. What a history says of its own IDs and of its

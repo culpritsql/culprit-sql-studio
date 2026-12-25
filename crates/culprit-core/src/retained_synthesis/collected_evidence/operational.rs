@@ -1,7 +1,8 @@
-//! Database-scoped Operational, Cleanup, PlanCacheSummary, WaitCounters, and DeadlockHistory captures feed pure checks without a connection.
+//! Database-scoped Operational, Cleanup, PlanCacheSummary, WaitCounters, Activity, and DeadlockHistory captures feed pure checks without a connection.
 
 use super::{
-    AnalysisOrigin, AnalysisPolicy, Result, RetainedAccess, Roster, catalogs, finish_retained_report, invalid,
+    AnalysisOrigin, AnalysisPolicy, Result, RetainedAccess, RetainedCoverage, Roster, catalogs, crowds,
+    finish_retained_report, invalid,
     own::{Beside, write_limits},
 };
 use crate::SnapshotDraft as Snapshot;
@@ -11,7 +12,7 @@ use culprit_evidence::original_projection::analysis::report_limitations;
 use culprit_evidence::original_projection::finding::OperationalEvidence;
 use culprit_evidence::original_projection::state::CapturedRows;
 use culprit_model::derived_diagnosis::CollectedAnalysisLimitation;
-use culprit_model::{ledger::HourPage, locate_error};
+use culprit_model::{SourceId, SourceState, ledger::HourPage, locate_error};
 use culprit_protocol::{derived_diagnosis::DerivedFindingScope, saved_scan::ScanUse};
 
 pub struct RetainedOperationalAnalysis {
@@ -26,7 +27,10 @@ pub struct RetainedOperationalAnalysis {
 pub fn supports_operational(original: &NativeProjection<'_>) -> bool {
     let source = original.source();
     match super::own::use_in_scan(source) {
-        Some(ScanUse::Read(())) => source.observation.snapshot().is_some() || source.observation.samples().is_some(),
+        Some(ScanUse::Read(())) => {
+            let read = &source.observation;
+            read.snapshot().is_some() || read.samples().is_some() || read.activity().is_some()
+        }
         Some(ScanUse::Shared) => source.observation.events().is_some(),
         _ => false,
     }
@@ -79,6 +83,8 @@ pub(crate) fn analyze_operational_original_registered(
             return Err(locate_error!(invalid()));
         }
         samples.observed_at().to_owned()
+    } else if let Some(poll) = source.observation.activity() {
+        poll.observed_until.clone()
     } else {
         return Err(locate_error!(invalid()));
     };
@@ -129,6 +135,13 @@ pub(crate) fn analyze_operational_original_registered(
         captures.write(header.dataset, original, beside, &mut snapshot, &mut measured)?;
     } else if source.observation.samples().is_some() {
         hours = write_limits(original, captures, beside, &mut snapshot, &mut measured)?;
+    } else if source.observation.activity().is_some() {
+        let seen = crowds::read(original, beside, &mut measured)?;
+        hours = seen.pages;
+        contributions.repeated_waits = Some(seen.new_hours);
+        let complete = original.is_read_complete();
+        let outcome = SourceState::Collected.recorded_outcome(SourceId::parse(&source.source)?, complete);
+        RetainedCoverage::record(&mut snapshot.sources, outcome);
     } else if source.observation.events().is_some() {
         populate_deadlocks(original, &mut snapshot, engine, &mut measured)?;
     } else {
@@ -162,6 +175,6 @@ fn populate_deadlocks(
         snapshot.deadlocks.as_ref(),
         complete,
     )?;
-    super::RetainedCoverage::record(&mut snapshot.sources, outcome);
+    RetainedCoverage::record(&mut snapshot.sources, outcome);
     Ok(())
 }

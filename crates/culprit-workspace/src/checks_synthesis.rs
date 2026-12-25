@@ -137,6 +137,8 @@ mod metadata_queue_tests;
 #[cfg(test)]
 mod operational_tests;
 #[cfg(test)]
+mod repeated_wait_tests;
+#[cfg(test)]
 mod saved_source_tests;
 #[cfg(test)]
 mod settings_tests;

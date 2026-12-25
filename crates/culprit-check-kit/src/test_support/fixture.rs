@@ -9,6 +9,7 @@ use culprit_model::{
     coverage::sources,
     engine_access::CheckPlans,
     resources::{Pressure, Signal, SignalUnit},
+    wait_resources::RepeatedWait,
     workload::{
         QueryStat, Workload,
         family::{FamilyBasis, FamilyMember, FollowedAs, RecordedPeriod, RecordedWork, StatementFamily, StatementId},
@@ -347,6 +348,11 @@ impl FixtureScan {
     /// What was read of its limits in the hours and days before.
     pub fn with_earlier_levels(mut self, levels: EarlierLevels) -> Self {
         self.contributions.earlier_levels = Some(levels);
+        self
+    }
+
+    pub fn with_repeated_waits(mut self, waits: impl IntoIterator<Item = RepeatedWait>) -> Self {
+        self.contributions.repeated_waits = Some(waits.into_iter().collect());
         self
     }
 

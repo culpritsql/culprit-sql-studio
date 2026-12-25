@@ -1,7 +1,7 @@
-//! Warehouse synthesis for database-scoped Operational, PlanCacheSummary, and Cleanup captures.
+//! Warehouse synthesis for database-scoped Operational, PlanCacheSummary, Activity, and Cleanup captures.
 use super::{Finding, FindingContext, Result};
 use crate::evidence::NativeProjection;
-use crate::retained_synthesis::collected_evidence::{catalogs::CatalogContext, own::Beside};
+use crate::retained_synthesis::collected_evidence::{catalogs::CatalogContext, crowds::is_quiet_poll, own::Beside};
 use crate::telemetry::TelemetryRecord;
 use culprit_evidence::original_projection::finding::{FindingEvidence, FindingLinks, OperationalEvidence};
 use culprit_model::resources::OpenTransaction;
@@ -18,6 +18,10 @@ pub(super) fn findings(
     context: &mut FindingContext<'_>,
 ) -> Result<()> {
     let primary = selection.primary();
+    if is_quiet_poll(primary)? {
+        context.evaluated = true;
+        return Ok(());
+    }
     let analysis = crate::retained_synthesis::collected_evidence::analyze_operational_original_registered(
         primary,
         Beside::select(selection, context.earlier)?,

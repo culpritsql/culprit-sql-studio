@@ -29,6 +29,10 @@ fn finding(check: &str, key: &str, kind: SubjectKind, name: &str, refs: &[Catalo
     }
 }
 
+fn at(database: &str) -> Places<'_> {
+    Places { own: database, server: None }
+}
+
 fn statement(text: &str) -> StatementId {
     StatementId::HashAndText { hash: "0x11".into(), schema: None, text_digest: text.into() }
 }
@@ -45,7 +49,7 @@ fn about_query(
     native: Option<&NativeQueryIdentity>,
 ) -> CauseIdentity {
     let finding = finding(check, key, SubjectKind::Query, id, &[]);
-    identify("shop", &finding, |asked| (asked == id).then_some(QueryNames { statement, native })).unwrap()
+    identify(at("shop"), &finding, |asked| (asked == id).then_some(QueryNames { statement, native })).unwrap()
 }
 
 #[test]
@@ -86,7 +90,7 @@ fn a_table_and_its_index_are_two_subjects_and_a_table_is_the_same_for_each_check
     let index = CatalogObjectRef::Index { schema: "dbo".into(), table: "orders".into(), index: "ix_status".into() };
     let of = |check: &str, kind, refs: &[CatalogObjectRef]| {
         let found = finding(check, "dbo.orders", kind, "dbo.orders", refs);
-        identify("shop", &found, |_| unreachable!("it isn't about a query")).unwrap()
+        identify(at("shop"), &found, |_| unreachable!("it isn't about a query")).unwrap()
     };
     let scanned = of("scan-heavy", SubjectKind::Table, &[index.clone(), table.clone()]);
     assert_eq!(scanned.subject, of("missing-index", SubjectKind::Table, std::slice::from_ref(&table)).subject);
@@ -98,7 +102,7 @@ fn a_table_and_its_index_are_two_subjects_and_a_table_is_the_same_for_each_check
 #[test]
 fn a_part_of_the_database_is_known_by_the_name_that_its_check_gives_it() {
     let of = |scope: &str, key: &str, kind| {
-        identify(scope, &finding("tier-limit", key, kind, "shop", &[]), |_| None).unwrap()
+        identify(at(scope), &finding("tier-limit", key, kind, "shop", &[]), |_| None).unwrap()
     };
     let cpu = of("shop", "cpu", SubjectKind::Database);
     let log = of("shop", "log-write", SubjectKind::Database);
@@ -112,7 +116,20 @@ fn a_part_of_the_database_is_known_by_the_name_that_its_check_gives_it() {
 #[test]
 fn words_and_severity_change_nothing() {
     let mut found = finding("tier-limit", "cpu", SubjectKind::Database, "shop", &[]);
-    let before = identify("shop", &found, |_| None).unwrap();
+    let before = identify(at("shop"), &found, |_| None).unwrap();
     (found.severity, found.title, found.summary) = (Severity::High, "Ein Titel".into(), "Ein Text".into());
-    assert_eq!(identify("shop", &found, |_| None).unwrap(), before);
+    assert_eq!(identify(at("shop"), &found, |_| None).unwrap(), before);
+}
+
+#[test]
+fn what_a_server_shares_is_one_subject_for_all_its_databases() {
+    let of = |own: &str, server: Option<&str>, of_the_server: bool| {
+        let mut found = finding("repeated-wait", "2:1:122", SubjectKind::Database, "", &[]);
+        let thing = CauseSubject::Shared { resource: "2:1:122".into() };
+        found.facts.outlook = Some(Outlook::SameThingAgain { thing, of_the_server, hours: 3, of: 24, at_once: 5 });
+        identify(Places { own, server }, &found, |_| unreachable!("it isn't about a query")).unwrap()
+    };
+    assert_eq!(of("shop", Some("server"), true), of("stock", Some("server"), true));
+    assert_ne!(of("shop", Some("server"), false), of("stock", Some("server"), false), "each database has its own");
+    assert_ne!(of("shop", None, true), of("stock", None, true), "nobody knows that it's one server");
 }

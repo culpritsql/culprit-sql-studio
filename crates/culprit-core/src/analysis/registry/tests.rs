@@ -394,6 +394,7 @@ const ENGINES_OF_EACH_CHECK: &str = "
     lock-time                  mssql postgres yugabyte mysql sqlite clickhouse
     work-share                 mssql mysql
     contention-share           mssql mysql
+    repeated-wait              mssql
     big-result                 mssql postgres yugabyte mysql
     hot-rows                   mssql
     lock-escalations           mssql

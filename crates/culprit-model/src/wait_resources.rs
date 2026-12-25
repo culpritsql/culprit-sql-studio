@@ -1,5 +1,5 @@
 //! Native resources a request was observed waiting on. Ownership is separate evidence.
-use crate::NativeIdentity;
+use crate::{LocalizedText, NativeIdentity, cause::CauseSubject};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -56,4 +56,32 @@ mod tests {
         assert_eq!(one, other);
         assert_eq!(one.native, NativeIdentity::new("KEY: 5:72057594043432960"));
     }
+}
+
+/// Something that several sessions can wait for at once.
+#[derive(Clone, Debug, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub struct SharedThing {
+    /// It has the same name in each poll.
+    pub subject: CauseSubject,
+    /// What a reader calls it.
+    pub name: LocalizedText,
+    /// What it's for, or what it takes to find that out.
+    pub about: Option<LocalizedText>,
+    /// What to change, if its name already says it.
+    pub advice: Option<LocalizedText>,
+    /// It belongs to the server, so the sessions of all its databases wait for the same one.
+    pub of_the_server: bool,
+}
+
+/// In how many hours of a day many sessions waited for the same thing at once.
+#[derive(Clone, Debug, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub struct RepeatedWait {
+    pub thing: SharedThing,
+    pub hours: u16,
+    pub of: u16,
+    pub most_at_once: u32,
+    /// The application that most of them came from in more than half of these hours, and in how many.
+    pub mostly: Option<(String, u16)>,
 }

@@ -31,6 +31,7 @@ use culprit_protocol::{
 
 pub mod catalog_findings;
 pub mod catalogs;
+pub(super) mod crowds;
 mod history;
 pub mod native_operations;
 mod operational;
@@ -44,7 +45,7 @@ pub use catalog_findings::analyze_catalog_originals_in;
 pub use operational::analyze_operational_original_in;
 pub(crate) use operational::analyze_operational_original_registered;
 pub use operational::{RetainedOperationalAnalysis, supports_operational};
-pub use own::{captures_of, is_shared, needs_statements};
+pub use own::{captures_of, is_shared, needs_statements, server_of};
 pub use settings::RetainedSettingsAnalysis;
 #[cfg(test)]
 mod tests;

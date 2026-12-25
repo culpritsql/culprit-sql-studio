@@ -122,7 +122,10 @@ impl Synthesizer for ControlledAnalysis {
                     .transpose()?,
                 display: input.display().clone(),
                 identity: culprit_checks::cause::identify(
-                    &input.primary().source().target.telemetry_id()?,
+                    culprit_checks::cause::Places {
+                        own: &input.primary().source().target.telemetry_id()?,
+                        server: None,
+                    },
                     &finding,
                     |_| None,
                 )?,

@@ -9,6 +9,7 @@ use culprit_model::{
     cause::{CauseId, CauseIdentity, CauseSubject, SubjectId},
     finding::{CatalogObjectRef, Finding, SubjectKind},
     identity::NativeQueryIdentity,
+    outlook::Outlook,
     workload::{QueryStat, family::StatementId},
 };
 
@@ -25,15 +26,32 @@ impl<'a, P, C, V, W> From<&'a QueryStat<P, C, V, W>> for QueryNames<'a> {
     }
 }
 
-/// `scope` is the telemetry ID of the database or the shared resource that was judged. `query` finds a query of the
-/// report by its ID.
+/// Where the things are that one capture is about, as telemetry IDs.
+#[derive(Clone, Copy, Debug)]
+pub struct Places<'a> {
+    /// The database or the server that was judged.
+    pub own: &'a str,
+    /// The server that the database runs on, if it's known. Its other databases share what belongs to it.
+    pub server: Option<&'a str>,
+}
+
+impl<'a> Places<'a> {
+    pub fn of(self, of_the_server: bool) -> &'a str {
+        self.server.filter(|_| of_the_server).unwrap_or(self.own)
+    }
+}
+
+/// `query` finds a query of the report by its ID.
 pub fn identify<'q, Facts: PortableFacts>(
-    scope: &str,
+    places: Places<'_>,
     finding: &Finding<Facts>,
     query: impl FnOnce(&str) -> Option<QueryNames<'q>>,
 ) -> Result<CauseIdentity> {
     let named = (finding.subject.kind == SubjectKind::Query).then(|| query(&finding.subject.name)).flatten();
-    let subject = SubjectId::of(scope, &subject(finding, named))?;
+    let subject = match &finding.facts.portable().outlook {
+        Some(Outlook::SameThingAgain { thing, of_the_server, .. }) => SubjectId::of(places.of(*of_the_server), thing),
+        _ => SubjectId::of(places.own, &subject(finding, named)),
+    }?;
     let id = CauseId::of(&subject, &trouble(finding, named)?)?;
     Ok(CauseIdentity { subject, id })
 }

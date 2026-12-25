@@ -69,6 +69,15 @@ pub struct CheckText {
     pub description: String,
 }
 
+/// What was kept of the hours before.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SavedHours {
+    /// How long statements waited for each other.
+    ContendedTime,
+    /// What many sessions waited for at once.
+    RepeatedWaits,
+}
+
 /// Static semantics for registration, evidence assessment, refinement, and views.
 #[derive(Clone)]
 pub struct CheckDecl {
@@ -78,7 +87,7 @@ pub struct CheckDecl {
     pub applicability: Applicability,
     pub judges: Judges,
     /// It compares hours. Where nobody keeps them, such as in a scan, it doesn't run and has nothing to say.
-    pub needs_hours: bool,
+    pub needs_hours: Option<SavedHours>,
     pub capabilities: &'static [Capability],
     pub requires: &'static [Requirement<'static>],
     pub refine_role: Option<FindingRole>,
@@ -102,7 +111,7 @@ impl CheckDecl {
             text,
             applicability: Applicability::All,
             judges: Judges::OneDatabase,
-            needs_hours: false,
+            needs_hours: None,
             capabilities: &[],
             requires,
             refine_role: None,

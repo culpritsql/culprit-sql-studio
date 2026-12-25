@@ -233,6 +233,7 @@ impl SynthesisProjection for NativeReplay<'_> {
             earlier: earlier_hours,
             hours: Vec::new(),
             read: collected_evidence::own::read_of(primary)?,
+            server: collected_evidence::own::server_of(primary.source())?,
         };
         let meaning = declared_meaning(primary.source())?;
         if primary.source().query_history().is_some() {

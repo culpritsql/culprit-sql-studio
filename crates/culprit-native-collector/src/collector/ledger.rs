@@ -5,11 +5,14 @@ use crate::collector::outbox::{
     repository::{CaptureTx, JournalRead},
 };
 use culprit_checks::ledger::{self as rules, DAYS_KEPT, DaysBefore, HoursBefore, LedgerPages, PageSize, Saving, Taken};
-use culprit_core::telemetry::{CollectionDescription, ExportedRecord};
+use culprit_core::{
+    retained_synthesis::collected_evidence::server_of,
+    telemetry::{CollectionDescription, ExportedRecord},
+};
 use culprit_model::{
     Result, UtcInstant,
     error_detail::DeliveryProblem,
-    ledger::{DayPage, EarlierPages, HourPage, UtcDay, UtcHour},
+    ledger::{DayPage, EarlierPages, HourPage, LedgerMeasure, UtcDay, UtcHour},
     locate_error,
 };
 use culprit_protocol::{OutboxLimits, blocking::LongRequest};
@@ -45,6 +48,9 @@ pub(crate) fn to_compare(
     if let Some(snapshot) = source.observation.snapshot() {
         return of_same_source(conn, source, &snapshot.observed_until);
     }
+    if let Some(poll) = source.observation.activity() {
+        return of_polls(conn, source, &poll.at);
+    }
     let samples = source.observation.samples();
     let Some(window) = samples.and_then(|read| rules::hours_for_limits(read.from(), read.until())) else {
         return Ok(EarlierPages::default());
@@ -71,6 +77,24 @@ fn of_same_source(conn: &JournalRead<'_>, source: &CollectionDescription, until:
     hours.retain(|page| page.source == own);
     days.retain(|page| page.source == own);
     Ok(EarlierPages { hours, days, ..EarlierPages::default() })
+}
+
+/// The last day of the polls that saw many sessions wait for the same thing. Most polls see none and save nothing.
+fn of_polls(conn: &JournalRead<'_>, source: &CollectionDescription, at: &str) -> Result<EarlierPages> {
+    let at = UtcInstant::parse(at).map_err(|_| locate_error!(DeliveryProblem::Integrity.error()))?;
+    let window = rules::hours_for_crowds(&at);
+    let database = source.target.telemetry_id()?;
+    let own = source.partition.logical_source_id(&source.target, &source.source)?;
+    let mut hours = Vec::new();
+    if saved::saved_hours(conn, &database)?.iter().any(|page| page.source == own) {
+        hours.extend(SavedPages(conn).hours(&database, window)?);
+    }
+    // What belongs to the server is known from the polls of all its databases.
+    if let Some(server) = server_of(source)? {
+        hours.extend(SavedPages(conn).hours(&server, window)?);
+    }
+    hours.retain(|page| page.measured.contains(&LedgerMeasure::WaitingAtOnce));
+    Ok(EarlierPages { hours, ..EarlierPages::default() })
 }
 
 /// The caller's transaction also saves the result that the numbers come from. The same evidence again changes nothing.

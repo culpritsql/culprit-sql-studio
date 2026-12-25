@@ -2,7 +2,7 @@ use super::*;
 use crate::collector::outbox::repository::Journal;
 use culprit_checks::ledger::{DailyLedger, Ledger};
 use culprit_model::{
-    Digest, NativeQueryIdentity, TelemetryInterval, UtcInstant,
+    Digest, NativeQueryIdentity, SharedResourceIdentity, TelemetryInterval, UtcInstant,
     cause::CauseSubject,
     ledger::{Covered, LedgerKey, LedgerMeasure, LedgerValue, NotRead, Reading},
     workload::{
@@ -313,4 +313,66 @@ fn a_saved_state_gets_every_hour_and_day_of_its_own_source() {
     read.sort();
     assert_eq!(read, (470..500).map(UtcDay).collect::<Vec<_>>());
     assert_eq!(days.len(), 30 - usize::from(rules::DAYS_WITH_HOURS));
+}
+
+/// A poll of the database ten minutes after this hour, on a server that is known or not.
+fn poll(hour: i64, member: Option<SharedResourceIdentity>) -> CollectionDescription {
+    let at = culprit_model::format::iso_from_epoch((hour * 3_600 + 600) as f64);
+    CollectionDescription {
+        partition: culprit_protocol::SourcePartition::InstanceLocal { member, epoch: None },
+        observation: culprit_core::telemetry::SourceObservation::plain_activity(
+            culprit_protocol::ActivitySnapshotDescription {
+                epoch: None,
+                database_writable: None,
+                observed_from: at.clone(),
+                at: at.clone(),
+                observed_until: at,
+                scope: culprit_model::MeasurementScope::Database,
+                population: culprit_protocol::ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers,
+                native_rows: 0,
+                counted: Default::default(),
+                observations: 0,
+                coverage: culprit_model::StateSourceCoverage::collected("sessions".into(), 0),
+            },
+        ),
+        ..resource_history(hour)
+    }
+}
+
+#[test]
+fn a_poll_gets_the_last_day_of_the_waits_that_its_database_and_its_server_had() {
+    let member = SharedResourceIdentity {
+        engine: culprit_portable_roster::engine_ids::MSSQL,
+        kind: culprit_model::SharedResourceKind::Instance,
+        namespace: culprit_model::NativeIdentity::new("fixture-network"),
+        native: culprit_model::NativeIdentity::new("db-host-1"),
+    };
+    let server = member.telemetry_id().unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let mut journal = journal(root.path());
+    let source = poll(500, Some(member));
+    let database = source.target.telemetry_id().unwrap();
+    let own = source.partition.logical_source_id(&source.target, &source.source).unwrap();
+    let waits = |scope: &str, source: &str, hour| HourPage {
+        scope: scope.into(),
+        source: source.into(),
+        measured: [LedgerMeasure::WaitingAtOnce].into(),
+        entries: BTreeMap::new(),
+        ..whole(hour, 1.0)
+    };
+    let found = |journal: &Journal, source: &CollectionDescription| {
+        let mut hours = journal.with_conn(|conn| to_compare(conn, source, &[])).unwrap().hours;
+        hours.sort_by(|one, other| (&one.scope, one.hour).cmp(&(&other.scope, other.hour)));
+        hours
+    };
+    let of_another_kind = HourPage { scope: database.clone(), ..whole(499, 1.0) };
+    write(&mut journal, vec![of_another_kind, waits(&server, "poll of stock", 498)]);
+    assert_eq!(found(&journal, &source), [waits(&server, "poll of stock", 498)]);
+    assert_eq!(found(&journal, &poll(500, None)), [], "nobody knows its server");
+
+    write(&mut journal, [476, 477, 500].map(|hour| waits(&database, &own, hour)).into());
+    let mut expected = [477, 500].map(|hour| waits(&database, &own, hour)).to_vec();
+    expected.push(waits(&server, "poll of stock", 498));
+    expected.sort_by(|one, other| (&one.scope, one.hour).cmp(&(&other.scope, other.hour)));
+    assert_eq!(found(&journal, &source), expected);
 }

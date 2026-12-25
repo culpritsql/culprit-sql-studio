@@ -2,6 +2,7 @@
 
 mod activity;
 mod cases;
+mod crowds;
 mod earlier_texts;
 mod focus;
 mod graph;
@@ -25,6 +26,7 @@ mod wording;
 mod worth;
 pub use activity::from_activity;
 pub use cases::{OpenCase, WaitCase};
+pub use crowds::{Crowd, crowds};
 pub use earlier_texts::{Earlier, about_earlier_texts, earlier_texts, remember_texts};
 pub(crate) use focus::focused_root;
 pub use graph::analyze_graph_in;

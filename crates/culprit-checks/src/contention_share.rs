@@ -3,8 +3,8 @@
 use std::sync::LazyLock;
 
 use culprit_check_kit::{
-    Applicability, CheckDecl, Decision, Diagnosis, Evidence, ImpactEvidence, Scan, ScoreBasis, SharedCheck, Verdict,
-    Wording, Words,
+    Applicability, CheckDecl, Decision, Diagnosis, Evidence, ImpactEvidence, SavedHours, Scan, ScoreBasis, SharedCheck,
+    Verdict, Wording, Words,
     evidence::requirements::{QueryMeasure, Requirement},
     severity_score, share_score,
     workload_finding::number,
@@ -39,7 +39,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
         },
     );
     declaration.applicability = Applicability::OptIn;
-    declaration.needs_hours = true;
+    declaration.needs_hours = Some(SavedHours::ContendedTime);
     declaration
 });
 

@@ -191,6 +191,9 @@ pub enum Requirement<'a> {
     Replicas,
     /// How long each limit was reached. A scan that only has samples of the last hour can't prove that none was.
     TimeAtLimits,
+    /// In how many hours sessions waited for the same thing. A check asks for these hours too, so it runs only where the
+    /// host has counted them.
+    RepeatedWaits,
     Settings,
     /// Settings that all come from this group of the list, where the engine reads the list in groups.
     SettingsGroup(&'a str),
@@ -932,6 +935,7 @@ impl Requirement<'_> {
                 }
                 Some(Some(_)) => insufficient(message!("evidence.limits_too_short")),
             },
+            Self::RepeatedWaits => Available,
             Self::Deadlocks if s.deadlocks().is_none() => insufficient(message!("evidence.no_deadlocks")),
             Self::ConfigurationApplicability => match contribution.configuration_applicability_problem(s) {
                 Some(problem) => Insufficient(problem),

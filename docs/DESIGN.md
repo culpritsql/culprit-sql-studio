@@ -467,6 +467,7 @@ Time and reads say where the work is; these say what else a statement, file or t
 | Lock time per statement (`lock-time`) | Query Store lock waits | not kept; Live shows blocking | `SUM_LOCK_TIME` (row locks from MySQL 8.0.28) |
 | Most of one kind of work (`work-share`) | a statement with at least half of an hour's recorded run time, CPU time, page reads or waits of one kind in Query Store, however little time that is | — | the same from the digests of an hour |
 | Statements that wait for each other (`contention-share`) | Query Store waits for locks and latches over the last 24 hours, from the collector's saved hours | — | the lock time of the digests over the same hours |
+| Many sessions that wait for the same thing (`repeated-wait`) | pages in memory from the activity polls, over the collector's saved hours of a day | — | — |
 | Result size (`big-result`) | rows per run ≈ bytes from the plan's AvgRowSize | rows per run ≈ bytes from the plan width | rows sent per run |
 | Storage latency (`slow-storage`) | `dm_io_virtual_file_stats` per file, this database and tempdb | `pg_stat_io` by object (16+), `pg_stat_database` read time before; needs `track_io_timing` | `file_summary_by_instance` per file (performance_schema) |
 | Connection churn (`connection-churn`) | Logins/sec and pooled reuse (Connection Reset) | sessions, length and abandoned, 14+ | Connections, threads created, aborted connects |
