@@ -1,5 +1,6 @@
 //! What Culprit collects either reaches a check, or the engine says why not.
 use culprit_core::{
+    Observation, ObservationBody,
     retained_synthesis::collected_evidence::{captures_of, is_shared},
     telemetry::*,
 };
@@ -7,6 +8,7 @@ use culprit_model::{
     DatabaseIdentity, Engine, MeasurementScope, NativeIdentity, StateSourceCoverage,
     derived_diagnosis::{DerivedOutputCoverage, EvidenceUse},
     native_counters::{CounterUnit, NativeCounterSample, NativeCounterSet},
+    resources::SequenceCapacity,
 };
 use culprit_mssql::focused_recipe;
 use culprit_mssql_portable::capture::MssqlDataset;
@@ -174,7 +176,7 @@ fn mysql_transaction(isolation: &str, seconds: u64) -> Capture {
         ratios: vec![],
         ratio_gaps: vec![],
     };
-    let row = culprit_core::Observation::from_counters(SOURCE, transaction).unwrap();
+    let row = Observation::from_counters(SOURCE, transaction).unwrap();
     (source, vec![TelemetryRecord::Operational(row)])
 }
 
@@ -191,4 +193,33 @@ async fn a_saved_mysql_transaction_is_reported_when_it_is_old_and_surely_keeps_a
         assert_eq!(found.iter().any(|check| check == "held-cleanup"), expected, "{isolation}, {seconds} s");
         assert!(expected || found.is_empty(), "{found:?}");
     }
+}
+
+/// The saved state of a SQL Server database with one sequence that has given out this number.
+fn mssql_sequence(current: &str) -> Capture {
+    let id = culprit_core::source_id::SEQUENCE_CAPACITY;
+    let sources = vec![StateSourceCoverage::collected(id.into(), 1)];
+    let sequence = SequenceCapacity {
+        name: "dbo.order_no".into(),
+        table: None,
+        current: current.into(),
+        increment: "1".into(),
+        minimum: "1".into(),
+        maximum: "2147483647".into(),
+        cycles: false,
+        allocated: true,
+    };
+    let row = Observation::sample(id, "dbo.order_no", ObservationBody::Sequence(sequence));
+    (mssql_database_base(SnapshotDataset::Operational, sources, 1), vec![TelemetryRecord::Operational(row)])
+}
+
+#[tokio::test]
+async fn a_saved_sequence_is_reported_near_its_end_without_the_tables_and_indexes() {
+    let (coverage, found) = published(mssql_sequence("2147480000")).await;
+    assert_eq!(coverage, DerivedOutputCoverage::Evaluated);
+    assert_eq!(found, ["sequence-capacity"]);
+
+    let (coverage, found) = published(mssql_sequence("5000")).await;
+    assert_eq!(coverage, DerivedOutputCoverage::Evaluated);
+    assert!(found.is_empty(), "{found:?}");
 }

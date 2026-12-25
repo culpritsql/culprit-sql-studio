@@ -1,0 +1,243 @@
+//! Suggested indexes, index counters and tuning advice say little alone. They are judged beside the saved catalog.
+use super::*;
+use culprit_core::{
+    Observation, ObservationBody,
+    facts::{EngineFact, MssqlFact},
+    source_id,
+};
+use culprit_model::{ResetMarker, check_evidence::CheckStatus};
+use culprit_mssql::catalog::{
+    capture::CatalogRead,
+    index_operations::{MssqlIndexCounter as Counted, MssqlIndexIdentity, MssqlIndexOperations},
+    missing_indexes::MssqlMissingIndexSnapshot,
+    tables::{MssqlTableSizeSource, MssqlTableSnapshot},
+};
+use culprit_mssql_portable::capture::MssqlDataset;
+
+const RECORDED_AT: &str = "2020-01-01T12:02:00Z";
+
+fn native(dataset: MssqlDataset) -> SnapshotDataset {
+    SnapshotDataset::Native(NativeDataset::Mssql(dataset))
+}
+
+async fn state(
+    anchor: &NativeProjection<'_>,
+    dataset: MssqlDataset,
+    source_id: &str,
+    key: String,
+    fact: MssqlFact,
+) -> EvidenceCapture {
+    let body = ObservationBody::Engine(EngineFact::Mssql(fact));
+    let rows = vec![TelemetryRecord::Operational(Observation::sample(source_id, key, body))];
+    let at = "2020-01-01T11:00:00Z";
+    let source = source(anchor, native(dataset), source_id, at, rows.len(), false);
+    capture(source, rows, 40, at, EvidenceFamily::OperationalSamples).await
+}
+
+/// The saved catalog that the other captures are judged beside. Its table is large enough for an index to pay.
+async fn catalog(anchor: &NativeProjection<'_>) -> (MssqlTableSnapshot, [EvidenceCapture; 4]) {
+    let at = "2020-01-01T10:00:00Z";
+    let (source, mut rows) = table_rows(anchor, at, false);
+    let TelemetryRecord::Operational(Observation {
+        body: ObservationBody::Engine(EngineFact::Mssql(MssqlFact::MssqlTable(table))),
+        ..
+    }) = &mut rows[0]
+    else {
+        panic!("table")
+    };
+    table.estimated_rows = Some(Counter::new(5_000_000));
+    table.size_source = MssqlTableSizeSource::PartitionStatistics;
+    table.data_bytes = Some(Counter::new(2_000_000_000));
+    let table = table.as_ref().clone();
+    let tables = capture(source, rows, 30, at, EvidenceFamily::OperationalSamples).await;
+    let indexes = index(anchor, "2020-01-01T10:01:00Z", 31, false, false).await;
+    let at = "2020-01-01T10:03:00Z";
+    let name = culprit_model::coverage::sources::FOREIGN_KEYS;
+    let source = self::source(anchor, SnapshotDataset::ForeignKeys, name, at, 0, false);
+    let foreign_keys = capture(source, vec![], 33, at, EvidenceFamily::ObjectDefinitions).await;
+    (table, [tables, indexes, columns(anchor, "2020-01-01T10:02:00Z", 32).await, foreign_keys])
+}
+
+fn found(diagnosis: &culprit_core::DerivedDiagnosis, check: &str) -> usize {
+    diagnosis.findings.iter().filter(|row| row.finding.check == check).count()
+}
+
+fn status(diagnosis: &culprit_core::DerivedDiagnosis, check: &str) -> (CheckStatus, bool) {
+    let checks = &diagnosis.description.finding_evaluations.checks;
+    let state = checks.iter().find(|state| state.check == check).unwrap_or_else(|| panic!("{check}"));
+    (state.status, state.reason.is_some())
+}
+
+fn suggestion(table: &MssqlTableSnapshot, seeks: u64) -> MssqlMissingIndexSnapshot {
+    MssqlMissingIndexSnapshot {
+        table: table.identity.clone(),
+        schema: table.schema.clone(),
+        table_name: table.name.clone(),
+        index_handle: 3,
+        group_handle: 4,
+        equality: vec!["customer_id".into()],
+        inequality: vec![],
+        include: vec![],
+        seeks: Counter::new(seeks),
+        scans: Counter::new(0),
+        average_query_cost: 120.0,
+        estimated_impact_percent: 95.0,
+        last_seek_without_offset: Some("2020-01-01T10:59:00".into()),
+        last_scan_without_offset: None,
+        last_used: Some("2020-01-01T10:59:00Z".into()),
+        reset: ResetMarker::Unknown,
+        query_hashes: Some(vec![]),
+    }
+}
+
+#[tokio::test]
+async fn a_saved_suggestion_is_advice_beside_its_table_and_says_so_when_the_table_is_missing() {
+    let query = query().await;
+    let anchor = query.verified_original().unwrap();
+    let (table, catalog) = catalog(&anchor).await;
+    let catalog = catalog.each_ref();
+    let suggested = async |seeks| {
+        let row = suggestion(&table, seeks);
+        assert!(row.is_valid());
+        let source_id = culprit_mssql::read_sources::catalog::MISSING_INDEXES.id;
+        let key = row.key().unwrap();
+        state(&anchor, MssqlDataset::MissingIndexes, source_id, key, MssqlFact::MssqlMissingIndex(Box::new(row))).await
+    };
+
+    let often = suggested(50_000).await;
+    let advised = policy().synthesize_captures(&often, &catalog, RECORDED_AT, &display()).unwrap();
+    advised.validate().unwrap();
+    assert_eq!(found(&advised, "missing-index"), 1);
+
+    // Asked for three times: below the limit of the check.
+    let rarely = suggested(3).await;
+    let quiet = policy().synthesize_captures(&rarely, &catalog, RECORDED_AT, &display()).unwrap();
+    assert_eq!(quiet.description.output_coverage.findings, DerivedOutputCoverage::Evaluated);
+    assert_eq!(found(&quiet, "missing-index"), 0);
+
+    // Without the tables nobody can say what the index would cost, and the check doesn't stay silent about that.
+    let alone = policy().synthesize_captures(&often, &[], RECORDED_AT, &display()).unwrap();
+    assert_eq!(found(&alone, "missing-index"), 0);
+    assert_eq!(status(&alone, "missing-index"), (CheckStatus::Unavailable, true));
+}
+
+/// What SQL Server counted on the saved index since its metadata was loaded.
+fn counted(table: &MssqlTableSnapshot, waits: &[(Counted, u64)]) -> MssqlIndexOperations {
+    use Counted::*;
+    let mut counters: std::collections::BTreeMap<_, _> = [
+        RowLockWaits,
+        RowLockWaitMs,
+        PageLockWaits,
+        PageLockWaitMs,
+        PageLatchWaits,
+        PageLatchWaitMs,
+        LockEscalations,
+        LockEscalationAttempts,
+        LeafInserts,
+    ]
+    .map(|counter| (counter, Some(Counter::new(0))))
+    .into();
+    counters.extend(waits.iter().map(|&(counter, value)| (counter, Some(Counter::new(value)))));
+    MssqlIndexOperations {
+        identity: MssqlIndexIdentity {
+            database_id: table.identity.database_id,
+            object_id: table.identity.object_id,
+            index_id: 2,
+            partition_number: 1,
+            hobt_id: Some("9007199254740993".into()),
+        },
+        schema: Some(table.schema.clone()),
+        object: Some(table.name.clone()),
+        index: Some("ix_recorded".into()),
+        object_type: Some("U".into()),
+        engine_internal: Some(false),
+        leading_key_is_identity: Some(false),
+        leading_key_default: None,
+        optimize_for_sequential_key: Some(false),
+        counters,
+        reset: ResetMarker::Unknown,
+    }
+}
+
+#[tokio::test]
+async fn saved_index_waits_are_judged_on_the_saved_index() {
+    use Counted::*;
+    let query = query().await;
+    let anchor = query.verified_original().unwrap();
+    let (table, catalog) = catalog(&anchor).await;
+    let catalog = catalog.each_ref();
+    let judged = async |waits: &[(Counted, u64)]| {
+        let row = counted(&table, waits);
+        assert!(row.is_valid());
+        let source_id = CatalogRead::IndexOperations.source();
+        let key = row.identity.key().unwrap();
+        let fact = MssqlFact::MssqlIndexOperations(Box::new(row));
+        let counters = state(&anchor, MssqlDataset::IndexOperations, source_id, key, fact).await;
+        policy().synthesize_captures(&counters, &catalog, RECORDED_AT, &display()).unwrap()
+    };
+
+    let waited =
+        [(RowLockWaits, 5_000), (RowLockWaitMs, 900_000), (PageLatchWaits, 50_000), (PageLatchWaitMs, 900_000)];
+    let busy = judged(&waited).await;
+    busy.validate().unwrap();
+    assert_eq!(found(&busy, "hot-rows"), 1);
+    assert_eq!(found(&busy, "last-page-insert"), 1);
+
+    let quiet = judged(&[]).await;
+    assert_eq!(quiet.description.output_coverage.findings, DerivedOutputCoverage::Evaluated);
+    for check in ["hot-rows", "last-page-insert", "lock-escalations"] {
+        assert_eq!(found(&quiet, check), 0, "{check}");
+    }
+}
+
+/// The state of Query Store, as the collector saves it with the other settings.
+async fn query_store(anchor: &NativeProjection<'_>) -> EvidenceCapture {
+    let at = "2020-01-01T10:02:00Z";
+    let (_, mut rows) = settings_rows(anchor, at, Some("READ_WRITE"), false);
+    let TelemetryRecord::Setting(setting) = &mut rows[0] else { panic!("setting") };
+    setting.source = source_id::QUERY_STORE_SETTINGS.into();
+    setting.namespace = "sys.database_query_store_options".into();
+    setting.name = "actual_state_desc".into();
+    let source = source(anchor, SnapshotDataset::Settings, source_id::QUERY_STORE_SETTINGS, at, rows.len(), false);
+    capture(source, rows, 32, at, EvidenceFamily::SettingObservations).await
+}
+
+#[tokio::test]
+async fn saved_tuning_advice_is_judged_and_a_forced_plan_only_while_query_store_is_known_to_work() {
+    let query = query().await;
+    let anchor = query.verified_original().unwrap();
+    let settings = query_store(&anchor).await;
+    let at = "2020-01-01T11:00:00Z";
+    let (_, rows) = crate::capture_fixtures::tuning::tuning_scope_evidence();
+    // The first two rows are the forced plan and the recommendation of the database's own history.
+    let [forced, recommended]: [TelemetryRecord; 2] = rows.into_iter().take(2).collect::<Vec<_>>().try_into().unwrap();
+    let saved = async |row: TelemetryRecord, source_id: &str, context: &[&EvidenceCapture]| {
+        let source = source(&anchor, native(MssqlDataset::Tuning), source_id, at, 1, false);
+        let tuning = capture(source, vec![row], 41, at, EvidenceFamily::TuningObservations).await;
+        policy().synthesize_captures(&tuning, context, RECORDED_AT, &display()).unwrap()
+    };
+
+    let failing = saved(forced.clone(), source_id::FORCED_PLANS, &[&settings]).await;
+    failing.validate().unwrap();
+    assert_eq!(found(&failing, "tuning-advice"), 1, "forcing the plan fails");
+
+    let unknown = saved(forced, source_id::FORCED_PLANS, &[]).await;
+    assert_eq!(found(&unknown, "tuning-advice"), 0, "a plan forced in a Query Store that is off changes nothing");
+    assert!(status(&unknown, "tuning-advice").1, "the check says what it didn't see");
+
+    let waiting = saved(recommended.clone(), source_id::TUNING_RECOMMENDATIONS, &[]).await;
+    assert_eq!(found(&waiting, "tuning-advice"), 1, "the recommendation still waits");
+
+    let mut applied = recommended;
+    let TelemetryRecord::Tuning(culprit_core::telemetry::TuningObservation {
+        fact: TuningFact::Engine(EngineFact::Mssql(MssqlFact::MssqlTuningRecommendation(advice))),
+        ..
+    }) = &mut applied
+    else {
+        panic!("recommendation")
+    };
+    advice.state = Some("Success".into());
+    let quiet = saved(applied, source_id::TUNING_RECOMMENDATIONS, &[]).await;
+    assert_eq!(quiet.description.output_coverage.findings, DerivedOutputCoverage::Evaluated);
+    assert_eq!(found(&quiet, "tuning-advice"), 0, "SQL Server already applied it");
+}

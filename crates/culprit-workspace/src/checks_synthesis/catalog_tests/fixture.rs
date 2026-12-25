@@ -63,7 +63,7 @@ pub(super) fn set_native_clock(source: &mut CollectionDescription, at: &str) {
     header.observed_from = at.into();
     header.observed_until = (culprit_model::parse_utc_instant(at).unwrap() + chrono::Duration::seconds(1)).to_rfc3339();
 }
-fn source(
+pub(super) fn source(
     primary: &NativeProjection<'_>,
     dataset: SnapshotDataset,
     name: &str,

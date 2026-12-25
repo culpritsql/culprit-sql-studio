@@ -35,6 +35,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 mod fixture;
 mod local_owner;
+mod saved_state;
 mod schema;
 use fixture::*;
 

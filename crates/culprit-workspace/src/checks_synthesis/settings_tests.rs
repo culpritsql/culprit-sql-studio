@@ -573,6 +573,47 @@ async fn mssql_and_managed_instance_settings_reach_config_check_with_row_lineage
     }
 }
 
+/// Azure SQL Database shows no server settings, and its capture belongs to the database and not to an instance.
+#[tokio::test]
+async fn the_saved_settings_of_an_azure_sql_database_are_judged_as_its_own() {
+    let (mut source, mut records) = mssql_settings(NativeSettingsFormat::AzureSqlDatabaseSettings, "12");
+    records
+        .retain(|row| matches!(row, TelemetryRecord::Setting(setting) if setting.scope == MeasurementScope::Database));
+    source.partition = SourcePartition::Target;
+    let CollectionTarget::Database(database) = &mut source.target else { panic!() };
+    database.incarnation = Some("logical-guid".into());
+    let SourceObservation::Snapshot {
+        snapshot,
+        header: Some(SnapshotCaptureHeader::Acquisition { execution, .. }),
+        ..
+    } = &mut source.observation
+    else {
+        panic!()
+    };
+    execution.partition = SourcePartition::Target;
+    execution.target = source.target.clone();
+    snapshot.records = records.len() as u32;
+    snapshot.sources.retain(|read| read.source != culprit_core::source_id::SERVER_SETTINGS);
+    let judged = async |records: Vec<TelemetryRecord>| {
+        let capture = read(source.clone(), records, EvidenceFamily::SettingObservations).await;
+        let output = policy().synthesize_captures(&capture, &[], RECORDED_AT, &display()).unwrap();
+        output.validate().unwrap();
+        assert_eq!(output.description.output_coverage.findings, DerivedOutputCoverage::Evaluated);
+        let subjects = output.findings.iter().filter(|row| row.finding.check == "config");
+        subjects.map(|row| row.finding.subject.name.clone()).collect::<Vec<_>>()
+    };
+
+    let mut found = judged(records.clone()).await;
+    found.sort();
+    assert_eq!(found, ["compatibility-level", "query-store", "read-committed-snapshot"]);
+
+    for (row, healthy) in records.iter_mut().zip(["170", "1", "READ_WRITE"]) {
+        let TelemetryRecord::Setting(setting) = row else { panic!() };
+        setting.value = Some(healthy.into());
+    }
+    assert!(judged(records).await.is_empty());
+}
+
 mod global_variables;
 
 mod server_version_pins;
