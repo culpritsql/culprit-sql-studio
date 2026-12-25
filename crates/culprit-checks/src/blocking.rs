@@ -12,6 +12,7 @@ mod output;
 mod participants;
 mod queue;
 mod recurring;
+mod seen;
 mod status;
 mod taking_part;
 mod waits;
@@ -29,6 +30,7 @@ pub use queue::metadata_queue;
 pub use recurring::{
     SharedWait, asks_again, how_often, is_over, is_same_trouble, nobody_waits_for, seen_again, shared_waits, watched,
 };
+pub use seen::seen_in_hour;
 pub(crate) use status::blocking_status;
 pub(crate) use taking_part::largest_that_fits;
 pub use taking_part::{SeenAt, first_that_names_a_blocker, rest_of_the_chain, taking_part};
