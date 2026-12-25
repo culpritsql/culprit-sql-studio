@@ -212,7 +212,7 @@ async fn changed_request_at_the_pre_header_check_cannot_be_mapped_as_the_origina
     assert_eq!(check.request, PageWaitRequestState::Changed);
     assert!(!check.permits_page_lookup(lookup.origin.as_origin().observed_at));
     assert_eq!(native.query_count(), 4);
-    assert!(native.session().calls.iter().all(|call| !call.sql.contains("OUTER APPLY sys.dm_db_page_info")));
+    assert!(native.session().calls.iter().all(|call| !call.sql.contains("FROM sys.dm_db_page_info")));
 }
 
 /// The next command of the same request, while it still waits for the same page.

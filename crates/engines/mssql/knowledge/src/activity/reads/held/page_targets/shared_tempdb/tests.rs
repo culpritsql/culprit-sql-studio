@@ -42,11 +42,8 @@ async fn shared_tempdb_headers_keep_the_original_application_request_and_verify_
     assert!(target.object.is_none());
     assert!(matches!(target.scope, PageTargetScope::SharedResource { .. }));
     assert!(matches!(row.index_operations, Some(PageIndexOperations::Unavailable)));
-    assert!(
-        reader.session().calls.iter().filter(|call| call.sql.contains("OUTER APPLY sys.dm_db_page_info(2,")).count()
-            == 2
-    );
-    assert!(!reader.session().calls.iter().any(|call| call.sql.contains("OUTER APPLY sys.dm_db_page_info(DB_ID()")));
+    assert!(reader.session().calls.iter().filter(|call| call.sql.contains("FROM sys.dm_db_page_info(2,")).count() == 2);
+    assert!(!reader.session().calls.iter().any(|call| call.sql.contains("FROM sys.dm_db_page_info(DB_ID()")));
     assert!(!reader.session().calls.iter().any(|call| call.sql.contains("sys.dm_db_index_operational_stats")));
     assert!(reader.verify_page_wait_context(&captured.guard).await.unwrap());
     assert_eq!(reader.query_count(), 18);
@@ -109,7 +106,7 @@ async fn shared_permission_gaps_keep_observed_waits_without_running_a_header_fun
     let captured = reader.capture_shared_tempdb_page_wait_targets(&resource).await.unwrap();
     assert_eq!(captured.snapshot.observations[0].resolution, PageWaitResolution::PermissionDenied);
     assert!(captured.snapshot.observations[0].target.is_none());
-    assert!(reader.session().calls.iter().all(|call| !call.sql.contains("OUTER APPLY sys.dm_db_page_info")));
+    assert!(reader.session().calls.iter().all(|call| !call.sql.contains("FROM sys.dm_db_page_info")));
     assert_eq!(reader.query_count(), 10);
 }
 
@@ -137,10 +134,7 @@ async fn missing_tempdb_database_identity_keeps_the_application_wait_without_rea
         assert_eq!(row.request.database.as_deref(), Some("shop"), "{field}");
         assert_eq!(row.resolution, PageWaitResolution::UnverifiedSource, "{field}");
         assert!(row.target.is_none(), "{field}");
-        assert!(
-            reader.session().calls.iter().all(|call| !call.sql.contains("OUTER APPLY sys.dm_db_page_info")),
-            "{field}"
-        );
+        assert!(reader.session().calls.iter().all(|call| !call.sql.contains("FROM sys.dm_db_page_info")), "{field}");
         assert_eq!(reader.query_count(), 10, "{field}");
     }
 }
@@ -219,12 +213,8 @@ async fn one_scan_population_can_preserve_app_pages_and_shared_tempdb_pages_with
         reader.session().calls.iter().filter(|call| call.sql.contains("FROM sys.dm_exec_requests r")).count(),
         1
     );
-    let headers = reader
-        .session()
-        .calls
-        .iter()
-        .filter(|call| call.sql.contains("OUTER APPLY sys.dm_db_page_info"))
-        .collect::<Vec<_>>();
+    let headers =
+        reader.session().calls.iter().filter(|call| call.sql.contains("FROM sys.dm_db_page_info")).collect::<Vec<_>>();
     assert_eq!(headers.len(), 2);
     for call in headers {
         assert!(call.sql.contains("sys.dm_db_page_info(DB_ID()"));
@@ -329,7 +319,7 @@ async fn a_shared_subject_is_not_permission_to_inspect_other_foreign_databases()
     let captured = reader.capture_shared_tempdb_page_wait_targets(&resource).await.unwrap();
     assert_eq!(captured.snapshot.observations[0].resolution, PageWaitResolution::OutsideDatabase);
     assert!(captured.snapshot.observations[0].target.is_none());
-    assert!(reader.session().calls.iter().all(|call| !call.sql.contains("OUTER APPLY sys.dm_db_page_info")));
+    assert!(reader.session().calls.iter().all(|call| !call.sql.contains("FROM sys.dm_db_page_info")));
 }
 
 #[tokio::test]
@@ -372,7 +362,7 @@ async fn unavailable_shared_proof_does_not_remove_readable_application_pages_fro
         captured.snapshot.observations[1].target.as_ref().unwrap().scope,
         PageTargetScope::RequestDatabase
     ));
-    assert!(!reader.session().calls.iter().any(|call| call.sql.contains("OUTER APPLY sys.dm_db_page_info(2,")));
+    assert!(!reader.session().calls.iter().any(|call| call.sql.contains("FROM sys.dm_db_page_info(2,")));
 }
 
 #[tokio::test]
@@ -389,7 +379,7 @@ async fn an_azure_database_route_does_not_invent_a_tempdb_instance_from_a_replic
             .session()
             .calls
             .iter()
-            .any(|call| call.sql.contains("tempdb.sys") || call.sql.contains("OUTER APPLY sys.dm_db_page_info"))
+            .any(|call| call.sql.contains("tempdb.sys") || call.sql.contains("FROM sys.dm_db_page_info"))
     );
 }
 
@@ -457,6 +447,12 @@ async fn unsupported_boxed_versions_or_missing_native_functions_never_start_shar
         let error = native.capture_shared_tempdb_page_wait_targets(&resource).await.err().unwrap();
         assert_eq!(error.code, ErrorCode::Unsupported);
         assert_eq!(native.query_count(), 3);
-        assert!(native.session().calls.iter().all(|call|!call.sql.contains("FROM tempdb.")&&!call.sql.contains("OUTER APPLY sys.dm_db_page_info")));
+        assert!(
+            native
+                .session()
+                .calls
+                .iter()
+                .all(|call| !call.sql.contains("FROM tempdb.") && !call.sql.contains("FROM sys.dm_db_page_info"))
+        );
     }
 }

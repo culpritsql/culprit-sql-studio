@@ -117,6 +117,8 @@ fn header_clock() -> &'static str {
     "DECLARE /* culprit */ @targets xml=CAST(@P1 AS xml),@at datetime2=SYSUTCDATETIME();"
 }
 
+/// A page has one header. SQL Server expects a thousand from the function, and would reserve memory to sort them: the
+/// read would wait in the same queue as the requests of a memory incident.
 fn header_select(database: &str, catalog: &str, guard: &str, path: &str) -> String {
     format!(
         r#"
@@ -135,7 +137,7 @@ SELECT /* culprit */
 FROM @targets.nodes('{path}') t(n)
 CROSS APPLY(SELECT t.n.value('@ordinal[1]','int') AS ordinal,t.n.value('@database[1]','int') AS database_id,
  t.n.value('@file[1]','int') AS file_id,t.n.value('@page[1]','int') AS page_id) a
-OUTER APPLY sys.dm_db_page_info({database},a.file_id,a.page_id,'LIMITED') p
+OUTER APPLY(SELECT TOP (1) i.* FROM sys.dm_db_page_info({database},a.file_id,a.page_id,'LIMITED') i) p
 LEFT JOIN {catalog}.database_files f ON f.file_id=a.file_id
 LEFT JOIN {catalog}.all_objects o ON o.object_id=p.object_id
 LEFT JOIN {catalog}.schemas s ON s.schema_id=o.schema_id

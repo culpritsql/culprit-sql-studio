@@ -85,7 +85,7 @@ async fn denied_boxed_authority_preserves_waits_but_never_reads_headers_or_verif
     assert_eq!(capture.snapshot.observations[0].resolution, PageWaitResolution::PermissionDenied);
     assert!(capture.snapshot.observations[0].target.is_none());
     assert!(!reader.verify_page_wait_context(&capture.guard).await.unwrap());
-    assert!(reader.session().calls.iter().all(|call| !call.sql.contains("OUTER APPLY sys.dm_db_page_info")));
+    assert!(reader.session().calls.iter().all(|call| !call.sql.contains("FROM sys.dm_db_page_info")));
 }
 
 #[tokio::test]
@@ -123,12 +123,7 @@ async fn first_or_second_azure_pressure_deferral_stops_optional_work_without_mor
             assert_eq!(CollectionStop::from_error(&error), stop);
             assert_eq!(native.query_count(), guard as u32 + 1, "no SQL after a pressure deferral");
             assert_eq!(
-                native
-                    .session()
-                    .calls
-                    .iter()
-                    .filter(|call| call.sql.contains("OUTER APPLY sys.dm_db_page_info"))
-                    .count(),
+                native.session().calls.iter().filter(|call| call.sql.contains("FROM sys.dm_db_page_info")).count(),
                 usize::from(guard == 6)
             );
             assert_eq!(native.close().await, SourceShutdown::Quiescent);
@@ -327,7 +322,7 @@ async fn unsupported_or_denied_page_sources_still_preserve_native_waits_without_
         let capture = reader.capture_page_wait_targets().await.unwrap();
         assert_eq!(capture.snapshot.observations[0].resolution, resolution);
         assert_eq!(reader.query_count(), 4);
-        assert!(reader.session().calls.iter().all(|call| !call.sql.contains("OUTER APPLY sys.dm_db_page_info")));
+        assert!(reader.session().calls.iter().all(|call| !call.sql.contains("FROM sys.dm_db_page_info")));
     }
 }
 
@@ -356,7 +351,7 @@ async fn foreign_tempdb_and_unrecognized_addresses_never_reach_the_header_functi
         );
         assert!(original.target.is_none());
         assert_eq!(reader.query_count(), 4);
-        assert!(reader.session().calls.iter().all(|call| !call.sql.contains("OUTER APPLY sys.dm_db_page_info")));
+        assert!(reader.session().calls.iter().all(|call| !call.sql.contains("FROM sys.dm_db_page_info")));
     }
 }
 
@@ -528,7 +523,7 @@ async fn allocation_page_types_remain_distinct_without_extra_reads_or_last_leaf_
         assert!(observation.index_operations.is_none(), "an allocation map does not acquire index point counters");
         assert_eq!(reader.query_count(), expected_queries);
         assert_eq!(
-            reader.session().calls.iter().filter(|call| call.sql.contains("OUTER APPLY sys.dm_db_page_info")).count(),
+            reader.session().calls.iter().filter(|call| call.sql.contains("FROM sys.dm_db_page_info")).count(),
             2
         );
         assert!(reader.session().calls.iter().all(|call| !call.sql.contains("'DETAILED'")));
@@ -635,5 +630,16 @@ fn address_and_native_field_decoding_preserve_signed_ids_and_reject_overflow_or_
     let projection = sql::headers();
     for field in fields::NATIVE_FIELDS {
         assert!(projection.contains(&format!("p.{field}")), "{field}");
+    }
+}
+
+#[test]
+fn a_page_has_one_header_so_the_statement_needs_no_memory_grant() {
+    for (statement, pages) in
+        [(sql::headers(), 1), (sql::shared_tempdb_headers(), 1), (sql::headers_with_shared_tempdb(), 2)]
+    {
+        assert_eq!(statement.matches("sys.dm_db_page_info(").count(), pages);
+        // Without the TOP SQL Server reserves up to 17 MB, and in a memory incident the read never gets them.
+        assert_eq!(statement.matches("SELECT TOP (1) i.* FROM sys.dm_db_page_info(").count(), pages, "{statement}");
     }
 }

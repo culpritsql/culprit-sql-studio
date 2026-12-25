@@ -299,7 +299,7 @@ pub const DECLARED: &[CaptureRead] = &[
     },
     CaptureRead {
         id: "mssql.page-wait-targets",
-        version: 4,
+        version: 5,
         purpose: RecipePurpose::Investigation,
         selects: Selects::Dataset(Native(MssqlDataset::PageWaitTargets)),
         subjects: &[RecipeSubject::Database],
@@ -316,7 +316,7 @@ pub const DECLARED: &[CaptureRead] = &[
     },
     CaptureRead {
         id: "mssql.page-wait-tasks",
-        version: 5,
+        version: 6,
         purpose: RecipePurpose::Investigation,
         selects: Selects::Focused(MssqlFocusedRecipeKind::PageWaitTasks),
         subjects: &[RecipeSubject::Database],
@@ -333,7 +333,7 @@ pub const DECLARED: &[CaptureRead] = &[
     },
     CaptureRead {
         id: "mssql.shared-tempdb-page-wait-targets",
-        version: 5,
+        version: 6,
         purpose: RecipePurpose::Investigation,
         selects: Selects::Dataset(Native(MssqlDataset::PageWaitTargets)),
         subjects: &[RecipeSubject::Shared(SharedResourceKind::Instance)],
@@ -350,7 +350,7 @@ pub const DECLARED: &[CaptureRead] = &[
     },
     CaptureRead {
         id: "mssql.focused-page-wait",
-        version: 4,
+        version: 5,
         purpose: RecipePurpose::Investigation,
         selects: Selects::Focused(MssqlFocusedRecipeKind::PageWait),
         subjects: &[RecipeSubject::Database],
@@ -367,7 +367,7 @@ pub const DECLARED: &[CaptureRead] = &[
     },
     CaptureRead {
         id: "mssql.focused-page-task-holders",
-        version: 4,
+        version: 5,
         purpose: RecipePurpose::Investigation,
         selects: Selects::Focused(MssqlFocusedRecipeKind::PageTaskHolders),
         subjects: &[RecipeSubject::Database],
@@ -384,7 +384,7 @@ pub const DECLARED: &[CaptureRead] = &[
     },
     CaptureRead {
         id: "mssql.focused-page-wait-writers",
-        version: 5,
+        version: 6,
         purpose: RecipePurpose::Investigation,
         selects: Selects::Focused(MssqlFocusedRecipeKind::PageWaitWriters),
         subjects: &[RecipeSubject::Database],
@@ -401,7 +401,7 @@ pub const DECLARED: &[CaptureRead] = &[
     },
     CaptureRead {
         id: "mssql.focused-shared-tempdb-page-wait",
-        version: 5,
+        version: 6,
         purpose: RecipePurpose::Investigation,
         selects: Selects::Focused(MssqlFocusedRecipeKind::PageWait),
         subjects: &[RecipeSubject::Shared(SharedResourceKind::Instance)],
