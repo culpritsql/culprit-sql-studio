@@ -219,7 +219,7 @@ fn id_text(id: &StatementId) -> &str {
 }
 
 fn unnamed(id: &StatementId) -> String {
-    t!("check.work_share.unnamed", hash = id_text(id))
+    t!("check.work_share.unnamed", hash = format::name(id_text(id)))
 }
 
 fn words(case: &WorkShare<'_>, handle: String) -> Words {

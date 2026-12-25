@@ -1,7 +1,9 @@
 use super::*;
-use culprit_check_kit::test_support::{ScanFixture, findings};
+use culprit_check_kit::test_support::{ScanFixture, assert_reports, findings, profile::PROFILE};
 use culprit_model::{
+    MonitoringProfile, Profile,
     finding::Finding,
+    profile::ReportingProfile,
     workload::{RecordedTotals, RecordedWaits, family::RecordedWork, share::EarlierHours},
 };
 
@@ -29,7 +31,7 @@ fn found(scan: ScanFixture) -> Vec<Finding> {
 fn a_statement_with_nearly_all_lock_waits_is_named_with_how_little_time_it_is() {
     let findings = found(locks());
     let [finding] = findings.as_slice() else { panic!("{findings:#?}") };
-    assert_eq!((finding.id.as_str(), finding.severity), ("work-share:update", Severity::Low));
+    assert_reports("work-share:update", Severity::Low, findings.clone());
     assert!(finding.title.contains("98% of all recorded lock waits (4.8 s of 5.0 s)"), "{}", finding.title);
     for said in ["1.0K times", "4.8 ms for each run", "6.0 s, <1% of all recorded run time"] {
         assert!(finding.summary.contains(said), "{said}: {}", finding.summary);
@@ -105,13 +107,24 @@ fn a_statement_that_others_call_says_that_its_time_is_in_theirs_too() {
     assert!(says(called(true)) && !says(called(false)));
 }
 
+/// Its `server` schema shows what the server itself does.
+static SHOWS_ITSELF: Profile = Profile {
+    reporting: &ReportingProfile {
+        monitoring: MonitoringProfile { schemas: &["server"], ..MonitoringProfile::EMPTY },
+        ..*PROFILE.reporting
+    },
+    ..PROFILE
+};
+
+/// Culprit's own statements aren't here at all. Their capture says which they are, and nobody ranks them.
 #[test]
-fn a_statement_that_is_not_the_applications_is_left_out() {
-    let own = |text: &str| {
-        ScanFixture::healthy().query("one", text, |_| {}).recorded_statement("0A", &[("one", work(10.0, 9_000.0, 0.0))])
+fn a_read_of_what_the_server_does_is_left_out() {
+    let reads = |text: &str| {
+        let scan = ScanFixture::of(&SHOWS_ITSELF).query("one", text, |_| {});
+        found(scan.recorded_statement("0A", &[("one", work(10.0, 9_000.0, 0.0))]))
     };
-    assert_eq!(found(own(UPDATE)).len(), 1);
-    assert!(found(own("/* culprit */ SELECT 1")).is_empty());
+    assert_eq!(reads("SELECT state FROM app.sessions").len(), 1);
+    assert!(reads("SELECT state FROM server.sessions").is_empty());
 }
 
 #[test]
