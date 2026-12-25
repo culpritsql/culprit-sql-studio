@@ -35,7 +35,7 @@ async fn scenario(gone: bool, sequence: u64) -> (EvidenceCapture, EvidenceCaptur
     let DiagnosticFocusPlan::Ready(focus) = episode.plan_focus(original.source(), victim, &reference).unwrap() else {
         panic!("the wait asks who holds the row")
     };
-    let DiagnosticFocus::Blocking { focus } = *focus else { panic!() };
+    let DiagnosticFocus::Blocking { focus, .. } = *focus else { panic!() };
     drop(original);
     request.selection = CollectionSelection::focused_blocking(focus);
     let declared = DECLARED.iter().find(|read| read.id == "mysql.blocking").unwrap();
