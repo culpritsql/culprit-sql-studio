@@ -126,10 +126,10 @@
       "reason": {
         "source": {
           "arguments": {},
-          "key": "evidence.source_not_recorded",
+          "key": "evidence.source_outcome_missing",
           "kind": "catalog"
         },
-        "text": "This source was not recorded, was not applicable, or did not expose visible objects. No clean result can be established from its absence."
+        "text": "This scan did not record the required source's collection outcome."
       },
       "status": "insufficient-evidence",
       "title": "SQLite WAL file size and growth"

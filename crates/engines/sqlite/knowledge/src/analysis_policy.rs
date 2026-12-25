@@ -35,6 +35,7 @@ pub static ANALYSIS_POLICY: EngineAnalysisPolicy = EngineAnalysisPolicy {
 };
 
 pub const EVIDENCE_POLICY: EvidencePolicy = EvidencePolicy {
+    declared: crate::reads::SOURCES,
     settings_sources: &[],
     operational_sources: &[],
     per_node_index_usage_source: None,

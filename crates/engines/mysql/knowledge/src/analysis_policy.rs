@@ -63,6 +63,7 @@ pub static ANALYSIS_POLICY: EngineAnalysisPolicy = EngineAnalysisPolicy {
 };
 
 pub const EVIDENCE_POLICY: EvidencePolicy = EvidencePolicy {
+    declared: crate::reads::sources::ALL,
     settings_sources: &[
         (crate::reads::sources::SERVER_VARIABLES.name, EVERY_SETTING),
         (crate::reads::sources::GLOBAL_STATUS.name, EVERY_SETTING),

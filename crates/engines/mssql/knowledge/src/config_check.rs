@@ -663,20 +663,25 @@ mod tests {
                 crate::analysis_policy::EVIDENCE_POLICY
             }
         }
-        let without = |source: &culprit_model::Source| {
-            let fixture = crate::tests::healthy().setting("MAXDOP", "0").source(source.name, SourceState::Unavailable);
+        use crate::sources::{PERFORMANCE_COUNTERS, PLAN_CACHE_USE, PROCESSOR_TOPOLOGY, SETTINGS, STATISTICS, TABLES};
+        let without = |unread: &culprit_model::Source| {
+            let needed = [SETTINGS, TABLES, STATISTICS, PROCESSOR_TOPOLOGY, PERFORMANCE_COUNTERS, PLAN_CACHE_USE];
+            let fixture = needed.iter().fold(crate::tests::healthy().setting("MAXDOP", "0"), |fixture, source| {
+                let state = if source == unread { SourceState::Unavailable } else { SourceState::Collected };
+                fixture.source(source.name, state)
+            });
             let fixture = fixture.admit();
             let access = EngineAccess::admitted(fixture.scan().engine());
             assess_with(CONFIGURATION.requires, fixture.base(), access, &Declared, None)
         };
-        let CheckEvidence::AllBut { findings, .. } = without(&crate::sources::PROCESSOR_TOPOLOGY) else {
+        let CheckEvidence::AllBut { findings, .. } = without(&PROCESSOR_TOPOLOGY) else {
             panic!("the limit can't be judged")
         };
         assert_eq!(findings.iter().map(|finding| finding.as_str()).collect::<Vec<_>>(), ["config:maxdop"]);
-        for source in [crate::sources::PERFORMANCE_COUNTERS, crate::sources::PLAN_CACHE_USE] {
+        for source in [PERFORMANCE_COUNTERS, PLAN_CACHE_USE] {
             assert!(matches!(without(&source), CheckEvidence::Available), "{}", source.name);
         }
-        assert!(matches!(without(&crate::sources::SETTINGS), CheckEvidence::Insufficient(_)));
+        assert!(matches!(without(&SETTINGS), CheckEvidence::Insufficient(_)));
     }
 
     #[test]

@@ -75,6 +75,7 @@ pub static ANALYSIS_POLICY: EngineAnalysisPolicy = EngineAnalysisPolicy {
 };
 
 pub const EVIDENCE_POLICY: EvidencePolicy = EvidencePolicy {
+    declared: crate::sources::ALL,
     // Only this case needs more than the settings themselves: the number of processors.
     settings_sources: &[(
         crate::resources::processor::PROCESSOR_TOPOLOGY_SOURCE,

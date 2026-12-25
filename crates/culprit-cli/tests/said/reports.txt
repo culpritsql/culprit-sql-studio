@@ -58,7 +58,7 @@ Information and history (5)
  27  ○  An update of wide writes 7.9 KB of transaction log per row it changes
        log-volume:255
 
-Check coverage: 4 assessed without a finding; 40 limited by missing or incomplete evidence. JSON includes each check's reason.
+Check coverage: 4 assessed without a finding; 41 limited by missing or incomplete evidence. JSON includes each check's reason.
 
 ! 1 check is locked (Repeated statements within logged requests).
 
@@ -264,7 +264,7 @@ Information and history (4)
  17  ○  A call to pg_sleep takes 20.0 s of database time over the 5 hours since statistics were reset (12%), sleeping
        heavy-query:-8886085649470066503
 
-Check coverage: 4 assessed without a finding; 35 limited by missing or incomplete evidence. JSON includes each check's reason.
+Check coverage: 4 assessed without a finding; 36 limited by missing or incomplete evidence. JSON includes each check's reason.
 
 ! 1 check is locked (Repeated statements within logged requests).
 
@@ -436,7 +436,7 @@ Information and history (1)
  14  ○  A read from orders: Recorded internal temporary-table work
        temp-spill:04cd7be9c366fadc
 
-Check coverage: 4 assessed without a finding; 26 limited by missing or incomplete evidence. JSON includes each check's reason.
+Check coverage: 4 assessed without a finding; 28 limited by missing or incomplete evidence. JSON includes each check's reason.
 
 ! 1 check is locked (Repeated statements within logged requests).
 
@@ -827,7 +827,7 @@ $ culprit --format text findings x --report fixtures/clickhouse-demo.json
   3  ●  An insert into events takes 1.0 s of database time over the last 7 days (44%)  · 1.0 s of database time over the last 7 days (44%)
        heavy-query:795823348355037883
 
-Check coverage: 1 assessed without a finding; 6 limited by missing or incomplete evidence. JSON includes each check's reason.
+Check coverage: 1 assessed without a finding; 7 limited by missing or incomplete evidence. JSON includes each check's reason.
 
 Next: culprit show fixtures/clickhouse-demo.json 'clickhouse-health:3d1f90108ca277bd16d35eb79cf27bdff24e67162a54f73f6c4e5525ec8ad036'
 $ culprit --format text top x --report <repo>/fixtures/clickhouse-demo.json

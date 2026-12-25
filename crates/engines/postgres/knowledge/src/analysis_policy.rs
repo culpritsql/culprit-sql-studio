@@ -67,6 +67,7 @@ pub static ANALYSIS_POLICY: EngineAnalysisPolicy = EngineAnalysisPolicy {
 };
 
 pub const EVIDENCE_POLICY: EvidencePolicy = EvidencePolicy {
+    declared: crate::scan_sources::ALL,
     settings_sources: &[(crate::scan_sources::ADVICE_SETTINGS.name, EVERY_SETTING)],
     operational_sources: crate::scan_sources::OPERATIONAL_COUNTER_SOURCES,
     per_node_index_usage_source: None,

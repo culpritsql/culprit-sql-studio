@@ -1069,7 +1069,9 @@ be read, and `not_applicable` only after establishing that a source does not app
 conservatively: one successful part cannot erase a failure. Detail collectors use `Coverage::apply_to`; top-level
 collectors retain `outcomes()` before consuming the original `finish()` tuple. Informational `note`s do not change
 outcomes, and are never read as one. A source a scan didn't record has neither a problem nor a clean result: the checks
-that need it stay unassessed.
+that need it stay unassessed, and what they found still stands. An engine lists its sources in
+`EvidencePolicy::declared`, so a shared rule doesn't wait for a source of another engine. A scan that skips a read
+records `Unavailable` with the reason, or `NotApplicable` when there is nothing to read.
 
 Each source either delivers a `Capability` or doesn't. A provider keeps that account in a `culprit_model::Coverage`,
 starting from what its probe found: `delivered`, `lacking` (with the reason and the fix), `lost` (the probe expected it,

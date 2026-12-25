@@ -1,16 +1,16 @@
 $ culprit --format json findings x --report fixtures/pg-demo.report.json
 assessments[].assessed_queries[] = "5308963031944094559"  (first of 79, #49d4a4eb)
 assessments[].check = "filtered-scan"  (first of 48, #89b7765c)
-assessments[].reason = null  (all 13)
-assessments[].reason.source.arguments = {}  (all 34)
-assessments[].reason.source.key = "evidence.some_unmeasured"  (first of 34, #016ad27a)
-assessments[].reason.source.kind = "catalog"  (first of 35, #0bb39116)
+assessments[].reason = null  (all 12)
+assessments[].reason.source.arguments = {}  (all 35)
+assessments[].reason.source.key = "evidence.some_unmeasured"  (first of 35, #434fe393)
+assessments[].reason.source.kind = "catalog"  (first of 36, #c56860b8)
 assessments[].reason.source.messages[].arguments.capability.kind = "text"
 assessments[].reason.source.messages[].arguments.capability.value = "QueryLog"
 assessments[].reason.source.messages[].key = "pipeline.not_collected"
 assessments[].reason.source.messages[].kind = "catalog"
 assessments[].reason.source.separator = " "
-assessments[].reason.text = "Some statements lack the measurements this check needs; only measured statements were assessed."  (first of 35, #5c32e82b)
+assessments[].reason.text = "Some statements lack the measurements this check needs; only measured statements were assessed."  (first of 36, #58309b34)
 assessments[].reason_about[] = "slow-storage:a24878324a50cc1aad2e78c2bdf62b98e4eb56436340848472324e8c011732cd"
 assessments[].status = "findings"  (first of 48, #35607e06)
 assessments[].title = "Scans an index would avoid"  (first of 48, #e5a07a30)

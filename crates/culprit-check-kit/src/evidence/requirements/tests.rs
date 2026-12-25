@@ -18,8 +18,8 @@ use culprit_model::workload::{
 };
 use culprit_model::{
     Capability, Counter, Coverage, Environment, FileKind, LocalizedText, MeasurementScope, MissingCapability,
-    NativeIdentity, ServerInfo, SignalScope, SnapshotBase, SnapshotBaseFields, SourceId, SourceOutcome, SourceState,
-    UtcInstant, message, t,
+    NativeIdentity, ServerInfo, SignalScope, SnapshotBase, SnapshotBaseFields, Source, SourceId, SourceOutcome,
+    SourceState, UtcInstant, message, t,
 };
 
 use super::{
@@ -1168,6 +1168,42 @@ fn engine_contributions_drive_sharding_settings_applicability_and_per_node_reset
     assert_eq!(reason.text(), "extra settings denied");
     assert!(matches!(judged(&[("others", &["y"])]), CheckEvidence::Available));
     assert!(matches!(judged(&[("engine-extra-settings", EVERY_SETTING)]), CheckEvidence::Insufficient(_)));
+
+    // A source that the engine has must say what became of it. Another engine's name says nothing.
+    struct Declared(&'static [Source]);
+    impl EvidenceContribution<SnapshotBase> for Declared {
+        fn policy(&self) -> EvidencePolicy {
+            EvidencePolicy { declared: self.0, ..Default::default() }
+        }
+    }
+    const TABLES: Source =
+        Source { name: "Tables", reads: culprit_model::catalog_key!("evidence.no_settings"), delivers: &[] };
+    const OTHER: Source = Source { name: "other", ..TABLES };
+    let silent = |declared, recorded: bool| {
+        let mut f = settings_base.clone().into_fields();
+        f.sources.clear();
+        if recorded {
+            f.sources.push(outcome(sources::TABLES, SourceState::Empty, None));
+        }
+        assess_with(&[Requirement::Settings], &assemble(f), access, &Declared(declared), None)
+    };
+    assert!(matches!(
+        silent(&[OTHER, TABLES], false),
+        CheckEvidence::Insufficient(reason) if reason.text() == t!("evidence.source_outcome_missing")
+    ));
+    assert!(matches!(silent(&[OTHER, TABLES], true), CheckEvidence::Available));
+    assert!(matches!(silent(&[OTHER], false), CheckEvidence::Available));
+    // Data without a word about its source still counts as seen. A read that failed saw nothing.
+    let catalog = |state: Option<SourceState>| {
+        let mut f = settings_base.clone().into_fields();
+        f.sources = state.into_iter().map(|state| outcome(sources::TABLES, state, Some("denied"))).collect();
+        let base = assemble(f);
+        let claim = index_catalog_with(&base, access, &Declared(&[TABLES])).is_none();
+        (assess_with(&[Requirement::IndexCatalog], &base, access, &Declared(&[TABLES]), None), claim)
+    };
+    assert!(matches!(catalog(None), (CheckEvidence::Insufficient(_), false)));
+    assert!(matches!(catalog(Some(SourceState::Unavailable)), (CheckEvidence::Unavailable(_), false)));
+    assert!(matches!(catalog(Some(SourceState::Collected)), (CheckEvidence::Available, true)));
 
     // IndexHistory fails closed on plain SnapshotBase (nobody says whose reads were counted) and respects per-node reset source.
     assert!(matches!(

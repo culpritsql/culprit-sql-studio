@@ -1,10 +1,10 @@
 $ culprit --format json findings x --report fixtures/clickhouse-demo.json
 assessments[].check = "heavy-query"  (first of 9, #b4b90a38)
-assessments[].reason = null  (all 3)
-assessments[].reason.source.arguments = {}  (all 6)
-assessments[].reason.source.key = "evidence.unmeasured"  (first of 6, #677e854a)
-assessments[].reason.source.kind = "catalog"  (all 6)
-assessments[].reason.text = "This scan did not record the measurements this check needs."  (first of 6, #28f75211)
+assessments[].reason = null  (all 2)
+assessments[].reason.source.arguments = {}  (all 7)
+assessments[].reason.source.key = "evidence.unmeasured"  (first of 7, #6b3d726e)
+assessments[].reason.source.kind = "catalog"  (all 7)
+assessments[].reason.text = "This scan did not record the measurements this check needs."  (first of 7, #08120071)
 assessments[].status = "findings"  (first of 9, #f289d9d1)
 assessments[].title = "Queries that dominate database time"  (first of 9, #d1a65616)
 change_capture = {}

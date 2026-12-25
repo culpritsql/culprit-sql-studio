@@ -167,6 +167,13 @@ fn the_configuration_declaration_cannot_certify_absence_without_settings() {
     let registration =
         crate::analysis::checks::builtins().find(|check| check.declaration().id == CONFIGURATION.id).unwrap();
     let access = EngineAccess::admitted(engine);
+    let silent = registration.evidence_in(&snapshot, access);
+    assert!(matches!(silent, CheckEvidence::AllBut { .. }), "nothing says that the processors were read: {silent:?}");
+    snapshot.sources.push(culprit_model::SourceOutcome {
+        source: culprit_model::SourceId::parse(culprit_mssql::sources::PROCESSOR_TOPOLOGY.name).unwrap(),
+        state: culprit_model::SourceState::Collected,
+        reason: None,
+    });
     let original = snapshot.checked_base().unwrap();
     let contributions = Contributions::default();
     let measured = Scan::open(&original, engine, &contributions, crate::engines::builtin_analysis_policies()).unwrap();

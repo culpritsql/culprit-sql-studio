@@ -1,9 +1,9 @@
 //! Missing evidence never raises a severity, clears a problem or creates a finding.
 //!
 //! Every demo scan, and a small scan for each problem no demo has, is analyzed again without one thing it measured:
-//! first each number, time and yes-or-no, blanked in every row that has it, then each source, read in part and not at
-//! all. No list says what a check reads. A check that reads more than it declares gives itself away: it loses its
-//! finding and still says that it looked.
+//! first each number, time and yes-or-no, blanked in every row that has it, then each source, read in part, not at all
+//! and without a word about it. No list says what a check reads. A check that reads more than it declares gives itself
+//! away: it loses its finding and still says that it looked.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -138,12 +138,14 @@ enum Loss {
     /// Half of the rows are missing: the even ones or the odd ones.
     Part(String, usize),
     Source(String),
+    /// Nobody read it, and the scan doesn't say so.
+    Unrecorded(String),
 }
 
 impl Loss {
     fn name(&self) -> &str {
         match self {
-            Self::Value(name) | Self::Part(name, _) | Self::Source(name) => name,
+            Self::Value(name) | Self::Part(name, _) | Self::Source(name) | Self::Unrecorded(name) => name,
         }
     }
 }
@@ -154,6 +156,7 @@ impl std::fmt::Display for Loss {
             Self::Value(path) => write!(f, "without {path}"),
             Self::Part(source, _) => write!(f, "with half of what \"{source}\" reads"),
             Self::Source(source) => write!(f, "without what \"{source}\" reads"),
+            Self::Unrecorded(source) => write!(f, "without a word about \"{source}\""),
         }
     }
 }
@@ -197,7 +200,12 @@ impl Demo {
             |(path, places): &(&String, &Vec<String>)| is_measured(path, self.scan.pointer(&places[0]).unwrap());
         let values = self.places.iter().filter(measured).map(|(path, _)| Loss::Value(path.clone()));
         let sources = self.sources().flat_map(|source| {
-            [Loss::Part(source.into(), 0), Loss::Part(source.into(), 1), Loss::Source(source.into())]
+            [
+                Loss::Part(source.into(), 0),
+                Loss::Part(source.into(), 1),
+                Loss::Source(source.into()),
+                Loss::Unrecorded(source.into()),
+            ]
         });
         values.chain(sources).collect()
     }
@@ -230,6 +238,10 @@ impl Demo {
                 });
             }
             Loss::Source(source) => self.drop_rows(&mut scan, source, "unavailable", &mut |_| false),
+            Loss::Unrecorded(source) => {
+                self.drop_rows(&mut scan, source, "unavailable", &mut |_| false);
+                scan["sources"].as_array_mut().unwrap().retain(|outcome| outcome["source"] != source.as_str());
+            }
         }
         scan
     }
@@ -371,11 +383,16 @@ fn the_plan_cache_totals_complete_the_check_that_needs_them() {
 #[test]
 fn a_value_with_a_source_of_its_own_is_missed_by_nobody_else() {
     use culprit_postgres_knowledge::scan_sources::{
-        BLOAT_ESTIMATE, CONNECTIONS, STATEMENT_RESET, UNENCRYPTED_SESSIONS, WAL_BUFFERS,
+        ADVICE_SETTINGS, BLOAT_ESTIMATE, CONNECTIONS, STATEMENT_RESET, UNENCRYPTED_SESSIONS, WAL_BUFFERS,
     };
     let mut postgres: SnapshotDraft =
         serde_json::from_str(include_str!("../../../../../fixtures/postgres-demo.json")).unwrap();
     crate::analysis::postgres_settings_fixture::record_settings_acquisition(&mut postgres, true);
+    postgres.sources.push(culprit_model::SourceOutcome {
+        source: culprit_model::SourceId::parse(ADVICE_SETTINGS.name).unwrap(),
+        state: culprit_model::SourceState::Collected,
+        reason: None,
+    });
     let mssql: SnapshotDraft = serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
     for (scan, source, needed_by) in [
         (&postgres, CONNECTIONS, &[][..]),
@@ -435,9 +452,13 @@ fn a_family_that_is_gone_is_fixed_although_the_plan_cache_was_too_large_to_add_u
     assert_eq!(fixed.collect::<Vec<_>>(), [FAMILY]);
 }
 
-/// No demo has slow storage. With these numbers every file that a check judges is slow.
-fn with_slow_files(scan: &Value) -> Value {
+/// No demo has slow storage or many processors. With these numbers every file that a check judges is slow, and a query
+/// may use too many processors.
+fn with_slow_files_and_many_processors(scan: &Value) -> Value {
     let mut scan = scan.clone();
+    if let Some(pressure) = scan.pointer_mut("/pressure").and_then(Value::as_object_mut) {
+        pressure.insert("cpus".into(), json!(64.0));
+    }
     for file in scan.pointer_mut("/pressure/files").and_then(Value::as_array_mut).into_iter().flatten() {
         for (count, time) in [("reads", "read_ms"), ("writes", "write_ms")] {
             (file[count], file[time]) = (json!(1e4), json!(1e7));
@@ -502,8 +523,9 @@ fn less_evidence_never_makes_a_report_say_more() {
 
     let doubted = doubted.into_inner().unwrap();
     assert!(!doubted.is_empty());
-    let slow: Vec<_> = demos.iter().map(|demo| analyze(with_slow_files(&demo.scan)).unwrap()).collect();
-    let reports = || demos.iter().map(|demo| &demo.report).chain(&slow);
+    let worse: Vec<_> =
+        demos.iter().map(|demo| analyze(with_slow_files_and_many_processors(&demo.scan)).unwrap()).collect();
+    let reports = || demos.iter().map(|demo| &demo.report).chain(&worse);
     for id in doubted {
         let known = reports().any(|report| report.findings.iter().any(|finding| finding.id == id));
         assert!(known, "a reason is about {id}, which no check reports");
