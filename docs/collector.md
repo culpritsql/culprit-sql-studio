@@ -3015,6 +3015,9 @@ fleet` has no metrics. It reports the same event, and `samples` in it is the cou
   digest. Incidents that need it become uncertain, or are left out when nothing else is known about them, and a question
   about it ends without an answer. Everything else in the sample is diagnosed. An archive that had checked the lost
   object before still accepts later diagnoses that carry it on unchanged. It accepts nothing new that refers to it.
+- `capture-quarantined`: a file of the capture is damaged, so nobody can diagnose it. It stays in the outbox in
+  quarantine. No incident changes, and the next capture is diagnosed. If it was the answer to a question, the question
+  ends, and the incident says so. The event names the rule of the quarantine in `rule`.
 - `answer-does-not-fit`: a read answered a question, but the answer no longer fits the record that the question was asked
   about, which is a fault in Culprit. The question ends without an answer, the incident says so and goes on, and nothing
   of the answer is used. The event names the broken rule in `rule`.
@@ -3042,7 +3045,8 @@ service reports the event `evidence-unusable` once for each sample, with the con
 its owner epoch and sequence, and the reason. `culprit_collector_evidence_unusable_total{connection,reason}` counts these
 samples since the start.
 
-- `missing-capture`: the archive doesn't have the sample, and neither does the outbox, or it has a quarantined copy.
+- `missing-capture`: the archive doesn't have the sample, and neither does the outbox, or the outbox has only a
+  quarantined copy.
   The collector looks for it again later.
 - `oversized-item`: the sample takes more than the 4 MiB that the outbox takes back at once. The message has its size and
   the limit. The collector doesn't read it again before the next start.
@@ -3060,10 +3064,11 @@ you need the data. An archive that doesn't answer never leads there.
 An uncertain incident from before a server restart or a failover never ends by itself. When the saved state of a
 database is full (4 MiB), the oldest quarter of its uncertain incidents leaves it. They stay uncertain in the archive.
 
-A capture in the outbox that is damaged stops the collector, because nothing else may have a copy of it. The message
-names the file. Discard that capture as described below for quarantined ones, then start the collector again. If the
-command refuses, start with an empty outbox directory. The archive then restores the open incidents, and only
-captures that it didn't have yet are lost.
+A capture in the outbox that turns out to be damaged goes into quarantine, and the event `capture-quarantined` names it.
+Its own diagnosis is lost, and everything that would build on it goes on without it: a question about it isn't asked, and
+an incident that only this capture had recorded isn't continued. Discard it as described below. Damage to the outbox's
+journal still stops the collector. Then start with an empty outbox directory. The archive restores the open incidents,
+and only captures that it didn't have yet are lost.
 
 Four ages show where evidence is stuck. All of them count from the end of the capture, so a capture keeps its age when it
 moves on:

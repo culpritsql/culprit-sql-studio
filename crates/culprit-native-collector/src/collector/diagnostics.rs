@@ -26,6 +26,7 @@ use crate::collector::outbox::DiagnosticUpdate;
 use crate::collector::outbox::EvidenceRead;
 use crate::collector::outbox::Outbox;
 use crate::collector::outbox::SelectedInput;
+use crate::collector::outbox::is_missing;
 use culprit_core::collector_diagnostics::{Diagnosis, DiagnosticAnalysisInput};
 // Concrete receipt and policy types supplied by the existing Outbox and fleet.
 use culprit_core::telemetry::{
@@ -226,6 +227,8 @@ impl DiagnosticQueue for NativeQueue<'_> {
                 self.outbox.release_original_histories().await?;
                 Ok(DiagnosticTurn::Blocked(error))
             }
+            // A capture that it needs was put aside since this input was selected. The next look counts it as lost.
+            Err(error) if is_missing(&error) => Ok(DiagnosticTurn::Stale(error)),
             turn => turn,
         }
     }
@@ -303,10 +306,7 @@ async fn analyze_input(
         Ok(None) => return Ok(DiagnosticTurn::Waiting),
         Err(Rejected::Rule(error)) => Ok(drop_answer(&input, &error, &culprit_collector::clock::now().to_rfc3339())?),
         // What isn't here is asked of the archive first. A queue without one has lost it.
-        Err(Rejected::Failed(error))
-            if recovery.is_some() && is_unusable(&error)
-                || error.detail == Some(ErrorDetail::Outbox(OutboxProblem::MissingCapture)) =>
-        {
+        Err(Rejected::Failed(error)) if recovery.is_some() && is_unusable(&error) || is_missing(&error) => {
             Ok(refuse(&input, DiagnosisRefusal::HistoryMissing, &culprit_collector::clock::now().to_rfc3339())?)
         }
         Err(Rejected::Failed(error)) => return Err(error),
@@ -572,7 +572,7 @@ pub(crate) async fn resolve_evidence(
         return Ok(None);
     }
     match outbox.hold_evidence(reference).await {
-        Err(error) if error.detail == Some(ErrorDetail::Outbox(OutboxProblem::MissingCapture)) => {
+        Err(error) if is_missing(&error) => {
             let read = EvidenceRead {
                 operation: "read-evidence",
                 connection,

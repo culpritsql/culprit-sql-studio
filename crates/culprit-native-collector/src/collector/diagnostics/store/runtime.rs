@@ -324,14 +324,17 @@ impl Outbox {
         waiting: Vec<String>,
         passed: i64,
     ) -> Result<Option<(i64, Box<DiagnosticInput>)>> {
-        self.files
+        let (next, losses) = self
+            .files
             .run(|| {
                 move |files| {
-                    let next = files.next_diagnostic_input_beside(controller_version, inputs, &waiting, passed)?;
-                    Ok(next.map(|(passed, input)| (passed, Box::new(input))))
+                    let next = files.next_diagnostic_input_beside(controller_version, inputs, &waiting, passed);
+                    Ok((next, std::mem::take(&mut files.losses)))
                 }
             })
-            .await
+            .await?;
+        self.tell(losses);
+        Ok(next?.map(|(passed, input)| (passed, Box::new(input))))
     }
 
     /// Consume only sealed native evidence; this path never creates a native source session.

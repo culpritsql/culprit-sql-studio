@@ -1,10 +1,13 @@
 //! Parent evidence is pinned before canonical enrollment; journal acknowledgement precedes pin release.
 
 use super::evidence::resolve_question;
+use super::refusals::without_answer;
 use super::round_time::{Round, RoundTime};
 use super::*;
 use crate::collector::delivery::recovery::is_unusable;
-use crate::collector::diagnostics::{check_archive_answers, defer_question, lose_question, read_recovery};
+use crate::collector::diagnostics::{
+    check_archive_answers, defer_question, lose_question, read_recovery, record_investigation,
+};
 use crate::collector::fleet::FleetBackend;
 use crate::collector::fleet::FleetJournal;
 use crate::collector::fleet::admission_state::FocusStatus;
@@ -12,10 +15,13 @@ use crate::collector::fleet::admission_state::state_failed;
 use crate::collector::fleet::schedule::Scheduler;
 use crate::collector::fleet::scheduler::{FocusEnrollment, FocusedRuntimeState};
 use crate::collector::fleet::storage::CaptureStorage;
-use crate::collector::outbox::{DiagnosticInputState, Outbox};
-use culprit_model::error_detail::{DeliveryProblem, OutboxProblem};
+use crate::collector::outbox::{DiagnosticInputState, Outbox, is_missing};
+use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::{Error, locate_error};
-use culprit_protocol::{DiagnosticCaptureRef, SourceWorkState, collector_fleet::DiagnosticAnalysisIssue};
+use culprit_protocol::{
+    DiagnosticCaptureRef, SourceWorkState,
+    collector_fleet::{DiagnosticAnalysisIssue, DiagnosticAttemptReceipt},
+};
 use std::{collections::BTreeSet, sync::Arc, time::Duration};
 use tokio_util::sync::CancellationToken;
 
@@ -508,38 +514,41 @@ impl Investigations {
             lose(outbox, intent, job, &broken);
             Ok(true)
         };
-        let locally_consumed =
-            match storage.outbox.diagnostic_input_state(result, DIAGNOSTIC_CONTROLLER_VERSION).await? {
-                DiagnosticInputState::Pending => return Ok(false),
-                state @ (DiagnosticInputState::Consumed | DiagnosticInputState::EvidenceOnly) => {
-                    let authenticated = async {
-                        let input = storage
-                            .outbox
-                            .diagnostic_input(&result.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION)
-                            .await?;
-                        let manifest = storage.outbox.verify(&result.capture.observation_id).await?;
-                        let is_answer = input.parent == *result
-                            && result_matches_intent(&input.source, manifest.investigation.as_ref(), intent)?;
-                        Ok::<_, Error>(is_answer)
-                    }
-                    .await;
-                    match authenticated {
-                        Ok(true) => state == DiagnosticInputState::Consumed,
-                        Ok(false) => return lost(storage.outbox),
-                        // Archive acknowledgement may evict raw bytes before compacting their consumption row.
-                        // Only actual absence may use the configured archive; a corrupt local artifact still fails.
-                        Err(error)
-                            if storage.recovery.is_some()
-                                && error.detail
-                                    == Some(culprit_model::ErrorDetail::Outbox(OutboxProblem::MissingCapture)) =>
-                        {
-                            false
-                        }
-                        Err(error) => return Err(error),
-                    }
+        let state = storage.outbox.diagnostic_input_state(result, DIAGNOSTIC_CONTROLLER_VERSION).await?;
+        if storage.outbox.is_quarantined(&result.capture.observation_id).await? {
+            match state {
+                DiagnosticInputState::Consumed => return Ok(true),
+                DiagnosticInputState::Missing => {
+                    leave_unanswered(storage.outbox, intent, result).await?;
+                    return Ok(true);
                 }
-                DiagnosticInputState::Missing => false,
-            };
+                DiagnosticInputState::Pending | DiagnosticInputState::EvidenceOnly => {}
+            }
+        }
+        let locally_consumed = match state {
+            DiagnosticInputState::Pending => return Ok(false),
+            state @ (DiagnosticInputState::Consumed | DiagnosticInputState::EvidenceOnly) => {
+                let authenticated = async {
+                    let input = storage
+                        .outbox
+                        .diagnostic_input(&result.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION)
+                        .await?;
+                    let manifest = storage.outbox.verify(&result.capture.observation_id).await?;
+                    let is_answer = input.parent == *result
+                        && result_matches_intent(&input.source, manifest.investigation.as_ref(), intent)?;
+                    Ok::<_, Error>(is_answer)
+                }
+                .await;
+                match authenticated {
+                    Ok(true) => state == DiagnosticInputState::Consumed,
+                    Ok(false) => return lost(storage.outbox),
+                    // Archive acknowledgement may evict raw bytes before compacting their consumption row.
+                    Err(error) if storage.recovery.is_some() && is_missing(&error) => false,
+                    Err(error) => return Err(error),
+                }
+            }
+            DiagnosticInputState::Missing => false,
+        };
         let Some(recovery) = storage.recovery else {
             return Ok(locally_consumed);
         };
@@ -612,6 +621,19 @@ pub(super) fn lose(
 ) -> DiagnosticAnalysisIssue {
     let server = intent.qualification.scope().target();
     lose_question(outbox, &job.connection, &server, &intent.episode_id, broken)
+}
+
+/// The answer arrived and was damaged before its diagnosis, so the question ends, and its incident says that the
+/// evidence isn't available. The receipt names the capture and says nothing about its content.
+async fn leave_unanswered(
+    outbox: &mut Outbox,
+    intent: &DiagnosticInvestigationIntent,
+    result: &DiagnosticCaptureRef,
+) -> Result<()> {
+    let attempt = DiagnosticAttemptReceipt { capture: result.capture.clone(), manifest_sha256: None };
+    let ended = without_answer(DiagnosticAnalysisIssue::EvidenceUnavailable);
+    let event = intent.record_attempt(Some(attempt), SourceWorkState::Quiescent, ended)?;
+    record_investigation(outbox, event).await.map(drop)
 }
 
 async fn cancel(

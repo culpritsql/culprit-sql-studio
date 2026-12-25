@@ -192,6 +192,24 @@ async fn a_sample_of_which_only_a_quarantined_copy_is_left_costs_its_question_an
     assert_eq!(open_incidents(&runtime.fixture.outbox).await, [incident]);
 }
 
+/// The diagnosis that an earlier incident ended with is damaged here. The sample that would continue this incident is
+/// diagnosed without it.
+#[tokio::test]
+async fn a_damaged_diagnosis_costs_only_the_incident_that_it_ended() {
+    let archive = Archive::new().await;
+    let mut runtime = one_failed_plan(&archive).await;
+    let first = open_incidents(&runtime.fixture.outbox).await.pop().unwrap();
+    assert!(runtime.try_enroll(Some(&archive.store)).await.unwrap());
+    archive.answer(&mut runtime).await;
+    let (earlier, _) = retired_episode(&runtime.fixture.outbox, &first).await;
+    let delivery = runtime.fixture.outbox.delivery();
+    delivery.quarantine_archive(&earlier.capture.observation_id, None).await.unwrap();
+    // This expects one open incident, the one of the new plan.
+    read_again(&archive, &mut runtime).await;
+    let refusals = delivery.newest_refusals().into_keys().map(|(_, refusal)| refusal).collect::<Vec<_>>();
+    assert_eq!(refusals, [culprit_protocol::DiagnosisRefusal::HistoryMissing]);
+}
+
 /// Neither an archive that doesn't answer nor one that has lost or damaged the sample ends the process. Nobody asks a
 /// question whose sample can't be checked.
 #[tokio::test]

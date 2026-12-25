@@ -171,15 +171,18 @@ fn checkpoint_assembly_requires_each_part_and_rechecks_episode_ownership_and_uni
 }
 
 #[test]
-fn only_a_refusal_of_the_content_the_clock_or_the_history_loses_the_whole_sample() {
+fn a_refusal_says_whether_it_loses_the_whole_sample_and_whether_its_question_can_still_be_proven() {
     let (rule, name) = (None, String::from("one"));
-    for (refusal, loses_sample) in [
-        (DiagnosisRefusal::ClockWentBack, true),
-        (DiagnosisRefusal::HistoryMissing, true),
-        (DiagnosisRefusal::Content { rule: rule.clone() }, true),
-        (DiagnosisRefusal::Question { question: name.clone(), rule: rule.clone() }, false),
-        (DiagnosisRefusal::Incident { incident: name, rule }, false),
+    for (refusal, loses_sample, leaves_question_unproven) in [
+        (DiagnosisRefusal::ClockWentBack, true, false),
+        (DiagnosisRefusal::HistoryMissing, true, true),
+        (DiagnosisRefusal::Content { rule: rule.clone() }, true, false),
+        (DiagnosisRefusal::Answer { rule: rule.clone() }, true, true),
+        (DiagnosisRefusal::Quarantined { rule: rule.clone() }, true, false),
+        (DiagnosisRefusal::Question { question: name.clone(), rule: rule.clone() }, false, false),
+        (DiagnosisRefusal::Incident { incident: name, rule }, false, false),
     ] {
         assert_eq!(refusal.loses_sample(), loses_sample, "{refusal:?}");
+        assert_eq!(refusal.leaves_question_unproven(), leaves_question_unproven, "{refusal:?}");
     }
 }

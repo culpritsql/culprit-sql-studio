@@ -1837,6 +1837,7 @@ keys = [
   "outbox.diagnosis_refused_content",
   "outbox.diagnosis_refused_history",
   "outbox.diagnosis_refused_incident",
+  "outbox.diagnosis_refused_quarantined",
   "outbox.diagnosis_refused_question",
   "outbox.evidence_unusable",
   "outbox.held",

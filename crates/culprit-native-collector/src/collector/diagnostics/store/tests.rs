@@ -22,6 +22,7 @@ mod focus;
 #[cfg(feature = "analytical-delivery")]
 mod lower_limits;
 mod page_writers;
+mod quarantined;
 mod refused;
 mod request_memory;
 mod retirement;

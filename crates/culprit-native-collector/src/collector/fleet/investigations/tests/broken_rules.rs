@@ -1,8 +1,9 @@
-//! What the collector writes about one incident can break a rule at twelve places. Each of them costs this incident a
-//! step, and its server and the other servers are read as if nothing had happened.
+//! What the collector writes about one incident can break a rule at twelve places, and a capture that it still needs can
+//! be damaged. Each of them costs this incident a step, and its server and the other servers are read as if nothing had
+//! happened.
 
 use super::{
-    support::Harness,
+    support::{Harness, SPOILED, Spoiled},
     three_servers::{self, is_in_time, polls_of},
 };
 use crate::collector::{
@@ -17,9 +18,12 @@ use crate::collector::{
 use culprit_core::telemetry::*;
 use culprit_model::{Counter, error_detail::CollectionStop};
 use culprit_protocol::{
-    CollectionBudget, DiagnosisRefusal, SourceWorkState, collector_fleet::DiagnosticAnalysisIssue, lost_read::ReadEnd,
+    CollectionBudget, SourceWorkState, collector_fleet::DiagnosticAnalysisIssue, lost_read::ReadEnd,
 };
-use std::{sync::atomic::Ordering, time::Duration};
+use std::{
+    sync::atomic::{AtomicBool, Ordering},
+    time::Duration,
+};
 use tokio_util::sync::CancellationToken;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -36,11 +40,14 @@ enum Place {
     Diagnosis,
     AnswerToSomethingElse,
     AnswerAboutAnotherRecord,
+    DamagedPoll,
+    DamagedAnswer,
+    DamagedQuestion,
 }
 use Place::*;
 
 const PLANTED: &str = "diagnostic.commit.planted";
-const PLACES: [(Place, &str); 12] = [
+const PLACES: [(Place, &str); 15] = [
     (WhyNobodyAsks, PLANTED),
     (ThatItIsAsked, PLANTED),
     (SavedQuestion, "investigation.question.other_record"),
@@ -53,6 +60,9 @@ const PLACES: [(Place, &str); 12] = [
     (Diagnosis, PLANTED),
     (AnswerToSomethingElse, "investigation.answer.other_request"),
     (AnswerAboutAnotherRecord, "diagnostic.answer.planted"),
+    (DamagedPoll, SPOILED),
+    (DamagedAnswer, SPOILED),
+    (DamagedQuestion, SPOILED),
 ];
 
 /// Whether this change is what the incident can't take at this place.
@@ -104,69 +114,81 @@ async fn save_question(harness: &mut Harness, journal: &FleetJournal, place: Pla
     }
 }
 
-#[tokio::test]
-async fn whatever_breaks_a_rule_about_one_incident_costs_only_this_step() {
-    for (place, rule) in PLACES {
-        let mut harness = Harness::new(1).await;
-        harness.plant(move |change| breaks(place, change).then_some(Planted::BrokenRule)).await;
-        let backend = &mut harness.backend;
-        match place {
-            WhyNobodyAsks => backend.accept = false,
-            PlannedQuestion => {
-                let RecipeAdmission::Measured(receipt) = &mut backend.recipe.admission else { panic!() };
-                receipt.selector = RecipeSelector::Focused(FocusedRecipeKind::Blocking);
-                assert!(!backend.recipe.is_valid());
-            }
-            PlannedBudget => backend.followup_budget = Some(CollectionBudget { max_queries: 0, ..Default::default() }),
-            ReceiptOfAFailure => backend.focus_failure = Some(CollectionStop::CancellationUnconfirmed),
-            QueuedQuestion => {
-                let plant = || {
-                    |files: &mut crate::collector::outbox::Files| {
-                        files.refuses_questions = true;
-                        Ok(())
-                    }
-                };
-                harness.outbox.files.run(plant).await.unwrap();
-            }
-            AnswerToSomethingElse => backend.mixes_up = Some(|answer| answer.request.budget.max_queries += 1),
-            AnswerAboutAnotherRecord => harness.refuse_answers().await,
-            _ => {}
-        }
-        let journal = three_servers::open(&mut harness).await;
-        if matches!(place, SavedQuestion | SavedResult) {
-            save_question(&mut harness, &journal, place).await;
-        }
-        let opened = harness.backend.calls.opened.load(Ordering::SeqCst);
-        // The third question comes about seven minutes after the read was lost.
-        let answers = [ReadEnd::Running, ReadEnd::Running, ReadEnd::Ended];
-        let answers = if place == ReceiptOfAFailure { &answers[..] } else { &[] };
-        let (reads, holds) = three_servers::run(&mut harness, &journal, answers).await;
+/// Each place has a run of its own, so that all places that fail are named at once.
+#[test]
+fn whatever_is_wrong_about_one_incident_costs_only_this_step() {
+    let fails = |&(place, rule): &(Place, &'static str)| {
+        let run = || {
+            let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+            runtime.block_on(costs_only_this_step(place, rule));
+        };
+        std::panic::catch_unwind(run).is_err()
+    };
+    let failed = PLACES.iter().filter(|place| fails(place)).map(|(place, _)| place).collect::<Vec<_>>();
+    assert!(failed.is_empty(), "{failed:?}");
+}
 
-        for connection in ["second", "third"] {
-            assert!(is_in_time(&polls_of(&reads, connection)), "{place:?} {connection}: {reads:?}");
+async fn costs_only_this_step(place: Place, rule: &str) {
+    let mut harness = Harness::new(1).await;
+    harness.plant(move |change| breaks(place, change).then_some(Planted::BrokenRule)).await;
+    let backend = &mut harness.backend;
+    match place {
+        WhyNobodyAsks => backend.accept = false,
+        PlannedQuestion => backend.loses_catalog = Some(AtomicBool::new(false)),
+        PlannedBudget => backend.followup_budget = Some(CollectionBudget { max_queries: 0, ..Default::default() }),
+        ReceiptOfAFailure => backend.focus_failure = Some(CollectionStop::CancellationUnconfirmed),
+        QueuedQuestion => {
+            let plant = || {
+                |files: &mut crate::collector::outbox::Files| {
+                    files.refuses_questions = true;
+                    Ok(())
+                }
+            };
+            harness.outbox.files.run(plant).await.unwrap();
         }
-        let own = polls_of(&reads, "saved-source");
-        assert_eq!(is_in_time(&own), place != ReceiptOfAFailure, "{place:?}: {reads:?}");
-        assert_eq!(holds.is_empty(), place != ReceiptOfAFailure, "{place:?}: {holds:?}");
-        assert!(harness.backend.calls.opened.load(Ordering::SeqCst) > opened);
+        AnswerToSomethingElse => backend.mixes_up = Some(|answer| answer.request.budget.max_queries += 1),
+        AnswerAboutAnotherRecord => harness.refuse_answers().await,
+        DamagedPoll => backend.spoils = Some(Spoiled::Poll),
+        DamagedAnswer => backend.spoils = Some(Spoiled::Answer),
+        DamagedQuestion => backend.spoils = Some(Spoiled::AskedAbout),
+        _ => {}
+    }
+    let journal = three_servers::open(&mut harness).await;
+    if matches!(place, SavedQuestion | SavedResult) {
+        save_question(&mut harness, &journal, place).await;
+    }
+    let opened = harness.backend.calls.opened.load(Ordering::SeqCst);
+    // The third question comes about seven minutes after the read was lost.
+    let answers = [ReadEnd::Running, ReadEnd::Running, ReadEnd::Ended];
+    let answers = if place == ReceiptOfAFailure { &answers[..] } else { &[] };
+    let (reads, holds) = three_servers::run(&mut harness, &journal, answers).await;
 
-        let refusals = harness.outbox.delivery().newest_refusals();
-        assert!(refusals.keys().all(|(connection, _)| connection == "saved-source"), "{place:?}: {refusals:?}");
-        let named = refusals.iter().filter(|((_, refusal), _)| refusal.rule() == Some(rule)).collect::<Vec<_>>();
-        let [((_, refusal), samples)] = named[..] else { panic!("{place:?}: {refusals:?}") };
-        assert_eq!(refusal.loses_sample(), matches!(place, Diagnosis | AnswerAboutAnotherRecord), "{place:?}");
-        let is_planned = rule != PLANTED;
-        assert!(!is_planned || *samples <= own.len() as u64, "{place:?} isn't tried again in each round: {refusals:?}");
+    for connection in ["second", "third"] {
+        assert!(is_in_time(&polls_of(&reads, connection)), "{place:?} {connection}: {reads:?}");
+    }
+    let own = polls_of(&reads, "saved-source");
+    assert_eq!(is_in_time(&own), place != ReceiptOfAFailure, "{place:?}: {reads:?}");
+    assert_eq!(holds.is_empty(), place != ReceiptOfAFailure, "{place:?}: {holds:?}");
+    assert!(harness.backend.calls.opened.load(Ordering::SeqCst) > opened);
 
-        let questions = reads.iter().filter(|read| read.is_question).map(|read| read.at).collect::<Vec<_>>();
-        let rest = Duration::from_secs(u64::from(FOCUSED_COOLDOWN_SECONDS));
-        assert!(questions.windows(2).all(|pair| pair[1] - pair[0] >= rest), "{place:?}: {questions:?}");
-        if matches!(place, AnswerToSomethingElse | AnswerAboutAnotherRecord) {
-            assert_eq!(questions.len(), 1, "{place:?}: the question is over");
-            let page = harness.outbox.diagnostic_checkpoints(DIAGNOSTIC_CONTROLLER_VERSION, None, 10).await.unwrap();
-            let incidents = page.checkpoints.iter().flat_map(|checkpoint| &checkpoint.episodes).collect::<Vec<_>>();
-            let said = incidents.iter().map(|incident| incident.issue.clone()).collect::<Vec<_>>();
-            assert_eq!(said, [Some(DiagnosticAnalysisIssue::EvidenceUnavailable)], "{place:?}");
-        }
+    let refusals = harness.outbox.delivery().newest_refusals();
+    assert!(refusals.keys().all(|(connection, _)| connection == "saved-source"), "{place:?}: {refusals:?}");
+    let named = refusals.iter().filter(|((_, refusal), _)| refusal.rule() == Some(rule)).collect::<Vec<_>>();
+    let [((_, refusal), samples)] = named[..] else { panic!("{place:?}: {refusals:?}") };
+    let loses_sample = matches!(place, Diagnosis | AnswerAboutAnotherRecord | DamagedPoll | DamagedAnswer);
+    assert_eq!(refusal.loses_sample(), loses_sample, "{place:?}");
+    let is_planned = rule != PLANTED;
+    assert!(!is_planned || *samples <= own.len() as u64, "{place:?} isn't tried again in each round: {refusals:?}");
+
+    let questions = reads.iter().filter(|read| read.is_question).map(|read| read.at).collect::<Vec<_>>();
+    let rest = Duration::from_secs(u64::from(FOCUSED_COOLDOWN_SECONDS));
+    assert!(questions.windows(2).all(|pair| pair[1] - pair[0] >= rest), "{place:?}: {questions:?}");
+    let is_over = matches!(place, AnswerToSomethingElse | AnswerAboutAnotherRecord | DamagedAnswer | DamagedQuestion);
+    if is_over {
+        assert_eq!(questions.len(), 1, "{place:?}: the question is over");
+        let page = harness.outbox.diagnostic_checkpoints(DIAGNOSTIC_CONTROLLER_VERSION, None, 10).await.unwrap();
+        let incidents = page.checkpoints.iter().flat_map(|checkpoint| &checkpoint.episodes).collect::<Vec<_>>();
+        let said = incidents.iter().map(|incident| incident.issue.clone()).collect::<Vec<_>>();
+        assert_eq!(said, [Some(DiagnosticAnalysisIssue::EvidenceUnavailable)], "{place:?}");
     }
 }

@@ -16,6 +16,7 @@ pub(crate) use rule_broken;
 
 mod focus_pins;
 mod input;
+pub(super) use input::QuarantinedInput;
 pub(crate) mod journal;
 mod original_history;
 mod page_selection;

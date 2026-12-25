@@ -1,17 +1,21 @@
 use super::*;
-use crate::collector::{delivery::recovery::too_large, diagnostics::Inputs, outbox::queue_room};
+use crate::collector::{
+    delivery::recovery::too_large,
+    diagnostics::Inputs,
+    outbox::{is_missing, queue_room},
+};
 use culprit_collector_host::outbox::room::{Entrant, QueueRoom, Space};
 use culprit_core::telemetry::MssqlDiagnosticFocus;
 use culprit_model::locate_error;
 use culprit_model::{
-    CaptureIdentity, CaptureRevision, ErrorDetail,
-    error_detail::{CollectionStop, DeliveryProblem, OutboxProblem},
+    CaptureIdentity, CaptureRevision,
+    error_detail::{CollectionStop, DeliveryProblem},
 };
 use culprit_mssql_portable::reports::page_holders::ActivityRequestSelector;
 use culprit_protocol::replication_pressure::{REPLICATION_PRESSURE_CAPTURE_COUNT, ReplicationSource};
 use culprit_protocol::{
-    CollectionTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext, NativeRecordIdentity,
-    TelemetryStream,
+    CollectionTarget, DiagnosisRefusal, DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext,
+    NativeRecordIdentity, TelemetryStream,
 };
 mod rows;
 pub(super) use rows::RowSelection;
@@ -32,6 +36,12 @@ enum InputInstallation {
 enum ReferenceUse {
     Evidence,
     ActivityAuthority,
+}
+
+pub(in crate::collector::diagnostics) struct QuarantinedInput {
+    pub(in crate::collector::diagnostics) connection: String,
+    pub(in crate::collector::diagnostics) target: CollectionTarget,
+    pub(in crate::collector::diagnostics) rule: Option<String>,
 }
 
 /// One fully authenticated local/restored body. A selected batch keeps it only while checking that capture.
@@ -109,15 +119,61 @@ impl CaptureStore {
         Ok(self.next_diagnostic_input_beside(controller_version, Inputs::All, &[], 0)?.map(|(_, input)| input))
     }
 
-    /// The next pending input of a target that isn't waiting, with the position of the last one passed over. A target
-    /// keeps its order. Among the oldest inputs of all targets, a poll or an answer goes before any other capture.
+    /// The next pending input of a target that isn't waiting, with the position of the last one passed over. One that
+    /// can't be read any more is lost, and the search goes on.
     pub(super) fn next_diagnostic_input_beside(
         &mut self,
         controller_version: u32,
         inputs: Inputs,
         waiting: &[String],
-        mut passed: i64,
+        passed: i64,
     ) -> Result<Option<(i64, DiagnosticInput)>> {
+        while let Some((passed, id)) = self.next_waiting(controller_version, inputs, waiting, passed)? {
+            if let Some(input) = self.input_or_loss(&id, controller_version)? {
+                return Ok(Some((passed, input)));
+            }
+        }
+        Ok(None)
+    }
+
+    /// None when the capture of this input is in quarantine. Nobody can make its diagnosis any more, so the input is done
+    /// and counted. Every incident stays as it was.
+    fn input_or_loss(&mut self, id: &str, controller_version: u32) -> Result<Option<DiagnosticInput>> {
+        let error = match self.diagnostic_input(id, controller_version) {
+            Err(error) if is_missing(&error) => error,
+            input => return input.map(Some),
+        };
+        let Some(QuarantinedInput { connection, target, rule }) = self.quarantined_input(id)? else {
+            return Err(error);
+        };
+        self.journal.with_tx(|tx| stored::discard(tx, id))?;
+        self.losses.diagnoses.push((connection, target, DiagnosisRefusal::Quarantined { rule }));
+        Ok(None)
+    }
+
+    /// Whose input this is and why its capture is in quarantine, if it is.
+    pub(in crate::collector::diagnostics) fn quarantined_input(&self, id: &str) -> Result<Option<QuarantinedInput>> {
+        if !self.is_quarantined(id)? {
+            return Ok(None);
+        }
+        let rule = self.journal.capture(id)?.quarantine_rule.map(|rule| rule.as_str().to_owned());
+        let input = self
+            .journal
+            .with_conn(|conn| stored::contents(conn, id))?
+            .ok_or_else(|| locate_error!(DeliveryProblem::Conflict.error()))?;
+        let target = decode::<CollectionDescription>(&input.source)?.target;
+        Ok(Some(QuarantinedInput { connection: input.connection, target, rule }))
+    }
+
+    /// The next one of a target that isn't waiting, with the position of the last one passed over. A target keeps its
+    /// order. Among the oldest inputs of all targets, a poll or an answer goes before any other capture.
+    fn next_waiting(
+        &self,
+        controller_version: u32,
+        inputs: Inputs,
+        waiting: &[String],
+        mut passed: i64,
+    ) -> Result<Option<(i64, String)>> {
         let (mut position, mut others) = (passed, Vec::<(String, String)>::new());
         while others.len() < MAX_OTHERS
             && let Some((next, id)) =
@@ -131,13 +187,12 @@ impl CaptureStore {
                 }
             } else if !others.iter().any(|(known, _)| *known == target) {
                 if is_quick {
-                    return Ok(Some((passed, self.diagnostic_input(&id, controller_version)?)));
+                    return Ok(Some((passed, id)));
                 }
                 others.push((target, id));
             }
         }
-        let oldest = others.into_iter().next().filter(|_| inputs == Inputs::All);
-        oldest.map(|(_, id)| Ok((passed, self.diagnostic_input(&id, controller_version)?))).transpose()
+        Ok(others.into_iter().next().filter(|_| inputs == Inputs::All).map(|(_, id)| (passed, id)))
     }
 
     /// The target whose checkpoint the analysis of this input continues, and whether this is a poll or an answer.
@@ -204,7 +259,10 @@ impl CaptureStore {
         if ids.len() > max_count as usize {
             return Err(locate_error!(integrity()));
         }
-        ids.iter().map(|id| self.diagnostic_reference_rows(id)).collect()
+        // The history of this diagnosis is shorter by a sample that is damaged by now.
+        let mut held = ids.iter().map(|id| self.diagnostic_reference_rows(id)).collect::<Vec<_>>();
+        held.retain(|rows| !rows.as_ref().is_err_and(is_missing));
+        held.into_iter().collect()
     }
 
     fn replication_predecessors(&mut self, parent: &DiagnosticCaptureRef) -> Result<Vec<ReplicationHistoryFrame>> {
@@ -531,7 +589,7 @@ impl CaptureStore {
     ) -> Result<Option<(DiagnosticEvidenceRef, CollectionDescription, ExportedRecord)>> {
         let (validated, rows) = match self.validated_rows(&identity.observation_id, RowSelection::SharedOwner) {
             // The archive may have taken over a capture that nothing here waits for. The next one names the owner again.
-            Err(error) if error.detail == Some(ErrorDetail::Outbox(OutboxProblem::MissingCapture)) => return Ok(None),
+            Err(error) if is_missing(&error) => return Ok(None),
             validated => validated?,
         };
         if validated.manifest.capture != *identity {
@@ -599,7 +657,7 @@ impl CaptureStore {
         }
         let input = match self.diagnostic_input(&reference.capture.observation_id, controller_version) {
             // The record of a diagnosed input can outlive its rows.
-            Err(error) if error.detail == Some(ErrorDetail::Outbox(OutboxProblem::MissingCapture)) => return Ok(None),
+            Err(error) if is_missing(&error) => return Ok(None),
             input => input?,
         };
         self.hold_capture(&reference.capture)?;

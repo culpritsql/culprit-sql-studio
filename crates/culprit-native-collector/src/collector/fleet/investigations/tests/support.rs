@@ -179,6 +179,8 @@ pub(in crate::collector::fleet::investigations) struct Backend {
     pub(in crate::collector::fleet::investigations) shrunk: AtomicBool,
     pub(in crate::collector::fleet::investigations) recipe: RecipeDescriptor,
     pub(in crate::collector::fleet::investigations) additional_recipes: Vec<RecipeDescriptor>,
+    /// The catalog was valid when the run began, and isn't any more.
+    pub(in crate::collector::fleet::investigations) loses_catalog: Option<AtomicBool>,
     pub(in crate::collector::fleet::investigations) component: ComponentVersion,
     pub(in crate::collector::fleet::investigations) revision: String,
     pub(in crate::collector::fleet::investigations) verified: AtomicUsize,
@@ -205,9 +207,38 @@ pub(in crate::collector::fleet::investigations) struct Backend {
     pub(in crate::collector::fleet::investigations) focus_refusal: Option<culprit_model::ErrorCode>,
     /// What a faulty provider changes in what it returns for a question.
     pub(in crate::collector::fleet::investigations) mixes_up: Option<fn(&mut CollectionManifest)>,
+    /// What turns out to be damaged as soon as such a read has ended.
+    pub(in crate::collector::fleet::investigations) spoils: Option<Spoiled>,
     pub(in crate::collector::fleet::investigations) calls: Arc<NativeCalls>,
 }
+/// The capture that goes into quarantine while the run still needs it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::collector::fleet::investigations) enum Spoiled {
+    /// Each poll, before its diagnosis.
+    Poll,
+    /// The answer to a question, before its diagnosis.
+    Answer,
+    /// The poll that a question was asked about, once it is answered.
+    AskedAbout,
+}
+pub(in crate::collector::fleet::investigations) const SPOILED: &str = "fixture.capture.spoiled";
+
 impl Backend {
+    async fn spoil(
+        &self,
+        outbox: &Outbox,
+        own: &CaptureIdentity,
+        question: Option<&DiagnosticInvestigationIntent>,
+    ) -> Result<()> {
+        let spoiled = match (self.spoils, question) {
+            (Some(Spoiled::Poll), None) | (Some(Spoiled::Answer), Some(_)) => own,
+            (Some(Spoiled::AskedAbout), Some(question)) => &question.focus.parent().capture,
+            _ => return Ok(()),
+        };
+        let rule = serde_json::from_value(SPOILED.into()).unwrap();
+        outbox.delivery().quarantine_archive(&spoiled.observation_id, Some(rule)).await
+    }
+
     async fn happens(&self, meanwhile: Meanwhile, cancellation: &CancellationToken) {
         match meanwhile {
             Meanwhile::SecondsPass(seconds) => tokio::time::sleep(Duration::from_secs(seconds)).await,
@@ -236,7 +267,11 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
         Ok(())
     }
     fn telemetry_recipes(&self, _: &str) -> Result<Vec<RecipeDescriptor>> {
-        Ok(std::iter::once(self.recipe.clone()).chain(self.additional_recipes.iter().cloned()).collect())
+        let mut recipe = self.recipe.clone();
+        if self.loses_catalog.as_ref().is_some_and(|began| began.swap(true, Ordering::SeqCst)) {
+            recipe.version = 0;
+        }
+        Ok(std::iter::once(recipe).chain(self.additional_recipes.iter().cloned()).collect())
     }
     fn route_revision(&self, _: &str) -> Result<Option<String>> {
         if let Some(error) = &self.route_error {
@@ -591,6 +626,7 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
             let finished = lease.finish().await;
             attempt = Some(outbox.attempt_receipt(&capture, owner.as_ref()).await?);
             finished?;
+            self.spoil(outbox, &capture, factory.intent.as_ref()).await?;
             captured
         }
         .await;
@@ -827,6 +863,7 @@ impl Harness {
                 shrunk: AtomicBool::new(false),
                 recipe,
                 additional_recipes,
+                loses_catalog: None,
                 component: fixture.intent.qualification.component().clone(),
                 revision,
                 verified: AtomicUsize::new(0),
@@ -851,6 +888,7 @@ impl Harness {
                 focus_failure: None,
                 focus_refusal: None,
                 mixes_up: None,
+                spoils: None,
                 calls: Arc::default(),
             },
         }

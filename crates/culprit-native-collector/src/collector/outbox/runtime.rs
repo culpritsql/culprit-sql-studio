@@ -25,7 +25,7 @@ use std::{collections::BTreeMap, path::Path, sync::Arc};
 /// The observation that analysis can't get past and what moved under it. Health reads it beside the writer.
 type StaleSlot = tokio::sync::watch::Sender<Option<(String, Option<culprit_model::error::NamedRule>)>>;
 
-type QuarantinedCapture = (String, Option<culprit_model::error::NamedRule>);
+pub(super) type QuarantinedCapture = (String, Option<culprit_model::error::NamedRule>);
 /// What samples miss since the start, by connection and cause.
 pub(crate) type RefusedDiagnoses = std::collections::BTreeMap<(String, RefusalCause), RefusedSamples>;
 
@@ -194,6 +194,19 @@ impl Outbox {
         refusal: DiagnosisRefusal,
     ) {
         self.refused_sample(connection, target, [refusal]);
+    }
+    pub(crate) fn tell(&self, losses: super::Losses) {
+        let super::Losses { quarantined, diagnoses } = losses;
+        if !quarantined.is_empty() {
+            self.quarantined.send_modify(|captures| captures.extend(quarantined));
+        }
+        for (connection, target, refusal) in diagnoses {
+            self.refused_diagnosis(&connection, &target, refusal);
+        }
+    }
+    pub(crate) async fn is_quarantined(&self, observation_id: &str) -> Result<bool> {
+        let id = observation_id.to_owned();
+        self.files.run(|| move |files| files.is_quarantined(&id)).await
     }
     /// Everything that one sample misses. An input that came back from the archive has a digest in place of the
     /// connection, which tells nobody anything.
@@ -527,7 +540,8 @@ impl OutboxDelivery {
     pub(crate) fn refusal(&self) -> Option<Error> {
         self.room.refusal()
     }
-    /// The captures that the archive couldn't take or has lost since the last call, and those that a provider mixed up.
+    /// Since the last call: the captures that the archive couldn't take or has lost, those that a provider mixed up, and
+    /// those that a diagnosis found damaged.
     pub(crate) fn take_quarantined(&self) -> Vec<QuarantinedCapture> {
         self.quarantined.send_replace(Vec::new())
     }

@@ -1,12 +1,11 @@
-//! Optional native questions wait for sealed evidence that is absent or that the archive lost. They never repair it or
-//! acknowledge it, and a damaged local file still stops the run.
+//! Optional native questions wait for sealed evidence that is absent, damaged or lost by the archive. They never repair it
+//! or acknowledge it.
 
 use crate::collector::delivery::recovery::{RecoveryStore, is_unusable, unreachable};
 use crate::collector::diagnostics::{ArchiveWait, resolve_evidence};
-use crate::collector::outbox::Outbox;
+use crate::collector::outbox::{Outbox, is_missing};
 use culprit_core::telemetry::*;
-use culprit_model::error_detail::OutboxProblem;
-use culprit_model::{Error, ErrorDetail, Result};
+use culprit_model::{Error, Result};
 use culprit_protocol::{DiagnosticEvidenceRef, collector_fleet::DiagnosticAnalysisIssue};
 
 pub(super) async fn resolve_optional_evidence(
@@ -45,7 +44,7 @@ pub(super) async fn resolve_question(
 }
 
 pub(super) fn evidence_unavailable(error: &Error) -> bool {
-    error.detail == Some(ErrorDetail::Outbox(OutboxProblem::MissingCapture)) || unreachable(error) || is_unusable(error)
+    is_missing(error) || unreachable(error) || is_unusable(error)
 }
 
 /// What a question may run on: the provider's own rule, or a cost that a read has shown.

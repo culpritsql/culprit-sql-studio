@@ -16,7 +16,7 @@ use crate::collector::fleet::scheduler::FocusRetry;
 use crate::collector::fleet::scheduler::Outcome;
 use crate::collector::fleet::storage::CaptureStorage;
 use crate::collector::fleet::work::{self, Doubt};
-use crate::collector::outbox::Outbox;
+use crate::collector::outbox::{Outbox, is_missing};
 use crate::collector::quarantine::code_rule;
 use culprit_model::locate_error;
 use culprit_model::{
@@ -295,10 +295,11 @@ impl Investigations {
         if let Err(broken) = storage.outbox.pin_investigation_parent(intent).await? {
             return Ok(Revalidation::Withheld(lose(storage.outbox, intent, job, &broken)));
         }
-        let current = storage
-            .outbox
-            .diagnostic_input(&intent.focus.parent().capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION)
-            .await?;
+        let asked_about = &intent.focus.parent().capture.observation_id;
+        let current = match storage.outbox.diagnostic_input(asked_about, DIAGNOSTIC_CONTROLLER_VERSION).await {
+            Err(error) if is_missing(&error) => return Ok(missing_evidence(cancellation)),
+            current => current?,
+        };
         let episode = current
             .checkpoint
             .as_ref()
@@ -364,7 +365,11 @@ async fn read_answer(
     {
         return Ok(Ok(answer));
     }
-    let input = outbox.diagnostic_input(&manifest.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).await?;
+    let input = match outbox.diagnostic_input(&manifest.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).await {
+        // It is damaged already. Its diagnosis is lost next, and that ends the question.
+        Err(error) if is_missing(&error) => return Ok(Ok(answer)),
+        input => input?,
+    };
     if answer.result.as_ref() != Some(&input.parent) || manifest.description.as_ref() != Some(&input.source) {
         return Ok(Err(other_question()));
     }

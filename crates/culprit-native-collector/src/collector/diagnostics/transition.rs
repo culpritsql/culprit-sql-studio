@@ -1,8 +1,8 @@
 //! Admission decisions append revisions through the existing offline CAS owner, without replaying a baseline.
 
-use super::store::{Judged, Rejected, rule_broken};
+use super::store::{Judged, QuarantinedInput, Rejected, rule_broken};
 use super::*;
-use crate::collector::outbox::Files;
+use crate::collector::outbox::{Files, is_missing};
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
 #[cfg(any(test, feature = "test-support"))]
@@ -192,7 +192,18 @@ fn change_incident(
     change: AnalysisChange,
 ) -> Result<Option<Refused>> {
     files.finish_leftovers()?;
-    let input = files.diagnostic_input(&parent.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION)?;
+    let id = &parent.capture.observation_id;
+    let input = match files.diagnostic_input(id, DIAGNOSTIC_CONTROLLER_VERSION) {
+        // The change is checked against its record, and nobody can read that any more.
+        Err(error) if is_missing(&error) => {
+            let Some(QuarantinedInput { connection, target, rule }) = files.quarantined_input(id)? else {
+                return Err(error);
+            };
+            let refusal = DiagnosisRefusal::Incident { incident: episode_id.to_owned(), rule };
+            return Ok(Some((connection, target, refusal)));
+        }
+        input => input?,
+    };
     #[cfg(any(test, feature = "test-support"))]
     if matches!(change, AnalysisChange::Unfocused { .. }) {
         // A test wants to see the rule itself.

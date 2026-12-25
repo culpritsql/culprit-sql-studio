@@ -90,6 +90,20 @@ struct Identity {
     id: String,
     authority: RevisionAuthority,
 }
+/// What a diagnosis couldn't read. The operator hasn't heard of it yet.
+#[derive(Default)]
+pub(crate) struct Losses {
+    /// The captures that turned out to be damaged.
+    pub(crate) quarantined: Vec<runtime::QuarantinedCapture>,
+    /// The diagnoses that nobody can make any more: the connection, its database and why.
+    pub(crate) diagnoses: Vec<(String, culprit_protocol::CollectionTarget, culprit_protocol::DiagnosisRefusal)>,
+}
+
+/// Nobody has this capture any more, or its copy here is an operator's.
+pub(crate) fn is_missing(error: &culprit_model::Error) -> bool {
+    error.detail == Some(culprit_model::ErrorDetail::Outbox(OutboxProblem::MissingCapture))
+}
+
 pub(crate) struct CaptureStore {
     pub(crate) capture_admission: Arc<dyn CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>>,
     pub(crate) root: PathBuf,
@@ -97,6 +111,7 @@ pub(crate) struct CaptureStore {
     pub(crate) lifecycle: StoreLifecycle,
     pub(crate) authority: RevisionAuthority,
     recovery_quarantines: Option<OutboxQuarantines>,
+    pub(crate) losses: Losses,
     /// The largest poll of the running schedule. Every other read leaves room for one.
     poll: Option<Space>,
     /// What a test lets go wrong when an incident changes.
@@ -273,6 +288,7 @@ impl Files {
                 lifecycle: StoreLifecycle::initial(),
                 authority: identity.authority,
                 recovery_quarantines: None,
+                losses: Losses::default(),
                 poll: None,
                 #[cfg(test)]
                 planted: None,
@@ -306,6 +322,7 @@ impl Files {
                 lifecycle: StoreLifecycle::initial(),
                 authority: identity.authority,
                 recovery_quarantines: None,
+                losses: Losses::default(),
                 poll: None,
                 #[cfg(test)]
                 planted: None,

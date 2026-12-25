@@ -6339,6 +6339,7 @@
   "outbox.diagnosis_refused_content": "A sample of {connection} could not be analyzed (rule {rule}). It stays in the archive without a diagnosis.",
   "outbox.diagnosis_refused_history": "Earlier history of {connection} is missing or damaged in the archive. Incidents that need it become uncertain, and later samples are diagnosed without it.",
   "outbox.diagnosis_refused_incident": "The next step for an incident of {connection} could not be planned (rule {rule}). The newest such incident is {incident}. Samples with this problem so far: {samples}. The incident keeps what was found, the other incidents go on, and the next poll plans the step again.",
+  "outbox.diagnosis_refused_quarantined": "A capture of {connection} is damaged and stays in the outbox in quarantine (rule {rule}), so it can't be diagnosed. The incidents keep what was found, and the next capture is diagnosed.",
   "outbox.diagnosis_refused_question": "The follow-up question {question} about an incident of {connection} could not be planned (rule {rule}). The incident keeps the answers it has, and its other questions are asked.",
   "outbox.evidence_unusable": "A sample of {connection} can't be used (capture {observation}). Questions about it aren't asked, and diagnoses are made without it. {reason}",
   "outbox.held": "Captures of {connection} from earlier runs stay in the telemetry outbox until somebody decides about them. Failed an integrity check: {quarantined}. Database work not confirmed to have stopped: {unconfirmed}. `culprit collect outbox status` lists them.",
