@@ -15,7 +15,7 @@ use culprit_protocol::{
     diagnostic_revision::RevisionEvidence,
 };
 mod originals;
-use crate::collector::diagnostics::{broken_rule, with_less};
+use crate::collector::diagnostics::with_less;
 use culprit_core::collector_diagnostics::Diagnosis;
 use culprit_protocol::{DiagnosisRefusal, DiagnosticEvidenceRef};
 use originals::CommitOriginals;
@@ -150,20 +150,12 @@ impl Files {
         }
     }
 
-    /// What a question changes in one incident. Over a fixed limit nothing is saved: the incident stays as it was, and
-    /// the refusal says so.
-    pub(crate) fn commit_change(
-        &mut self,
-        input: &DiagnosticInput,
-        update: DiagnosticUpdate,
-    ) -> Judged<Option<DiagnosisRefusal>> {
+    /// What a question changes in one incident. If the change breaks a rule or a fixed limit, nothing is saved and the
+    /// incident stays as it was.
+    pub(crate) fn commit_change(&mut self, input: &DiagnosticInput, update: DiagnosticUpdate) -> Judged<()> {
         match self.commit_with_room(input, &mut update.into())? {
-            Commit::Step(step) => {
-                step.saved()?;
-                Ok(None)
-            }
-            Commit::Refused(error) => Ok(Some(broken_rule(&error))),
-            Commit::Broken(error) => Err(Rejected::Rule(error)),
+            Commit::Step(step) => Ok(step.saved().map(drop)?),
+            Commit::Refused(error) | Commit::Broken(error) => Err(Rejected::Rule(error)),
         }
     }
 

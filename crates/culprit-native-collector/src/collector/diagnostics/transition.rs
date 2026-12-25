@@ -171,17 +171,15 @@ pub(super) type Refused = (String, CollectionTarget, DiagnosisRefusal);
 
 /// A change that breaks a rule is lost and counted. Its incident stays as it was, and everything else goes on. Damage to
 /// what is saved still ends the run.
-fn lose_only_the_change(
-    input: &DiagnosticInput,
-    incident: &str,
-    changed: Judged<Option<Refused>>,
-) -> Result<Option<Refused>> {
+fn lose_only_the_change(input: &DiagnosticInput, incident: &str, changed: Judged<()>) -> Result<Option<Refused>> {
     match changed {
-        Err(Rejected::Rule(error)) => {
+        Ok(()) => Ok(None),
+        Err(Rejected::Failed(error)) if !is_missing(&error) => Err(error),
+        // It breaks a rule, or a record that it is checked against is damaged by now.
+        Err(Rejected::Rule(error) | Rejected::Failed(error)) => {
             let refusal = DiagnosisRefusal::Incident { incident: incident.to_owned(), rule: rule_of(&error) };
             Ok(Some((input.connection.clone(), input.source.target.clone(), refusal)))
         }
-        changed => Ok(changed?),
     }
 }
 
@@ -207,7 +205,7 @@ fn change_incident(
     #[cfg(any(test, feature = "test-support"))]
     if matches!(change, AnalysisChange::Unfocused { .. }) {
         // A test wants to see the rule itself.
-        return Ok(apply(files, &input, parent, episode_id, change)?);
+        return Ok(apply(files, &input, parent, episode_id, change).map(|()| None)?);
     }
     let changed = apply(files, &input, parent, episode_id, change);
     lose_only_the_change(&input, episode_id, changed)
@@ -219,7 +217,7 @@ fn apply(
     parent: &DiagnosticEvidenceRef,
     episode_id: &str,
     change: AnalysisChange,
-) -> Judged<Option<Refused>> {
+) -> Judged<()> {
     if input.parent != parent.capture_ref() {
         return Err(rule_broken!(DeliveryProblem::Integrity.error()));
     }
@@ -229,7 +227,7 @@ fn apply(
         .find(|row| row.reference == *parent)
         .ok_or_else(|| rule_broken!(DeliveryProblem::Integrity.error()))?;
     let episodes = input.checkpoint.iter().flat_map(|checkpoint| &checkpoint.episodes);
-    let Some(episode) = episodes.into_iter().find(|episode| episode.id == episode_id) else { return Ok(None) };
+    let Some(episode) = episodes.into_iter().find(|episode| episode.id == episode_id) else { return Ok(()) };
     let task_question = if let Some(task) = episode.signal.task_point() {
         if task.parent != parent {
             return Err(rule_broken!(DeliveryProblem::Integrity.error()));
@@ -284,18 +282,18 @@ fn apply(
     })
 }
 
-/// None when the incident is over, or says the same already.
+/// Nothing is saved when the incident is over, or says the same already.
 fn commit_revision(
     files: &mut Files,
     input: &DiagnosticInput,
     episode_id: &str,
     revise: impl FnOnce(&DiagnosticEpisode) -> Result<Option<DiagnosticRevision>>,
-) -> Judged<Option<Refused>> {
-    let Some(mut checkpoint) = input.checkpoint.clone() else { return Ok(None) };
+) -> Judged<()> {
+    let Some(mut checkpoint) = input.checkpoint.clone() else { return Ok(()) };
     let Some(episode) = checkpoint.episodes.iter_mut().find(|episode| episode.id == episode_id) else {
-        return Ok(None);
+        return Ok(());
     };
-    let Some(revision) = revise(episode).map_err(Rejected::Rule)? else { return Ok(None) };
+    let Some(revision) = revise(episode).map_err(Rejected::Rule)? else { return Ok(()) };
     *episode = revision.episode.clone();
     checkpoint.input = input.parent.clone();
     checkpoint.episodes.retain(DiagnosticEpisode::retained_in_checkpoint);
@@ -307,6 +305,5 @@ fn commit_revision(
         revisions: vec![revision],
         checkpoint,
     };
-    let refused = files.commit_change(input, update)?;
-    Ok(refused.map(|refusal| (input.connection.clone(), input.source.target.clone(), refusal)))
+    files.commit_change(input, update)
 }

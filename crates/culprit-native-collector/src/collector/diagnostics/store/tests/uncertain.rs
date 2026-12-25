@@ -155,16 +155,16 @@ async fn a_question_makes_room_like_a_diagnosis_and_never_ends_the_run() {
             revisions: vec![revision.clone()],
             checkpoint,
         };
-        let refused = files.commit_change(&input, change).unwrap();
+        let changed = files.commit_change(&input, change);
         let after = files.diagnostic_input(&latest, DIAGNOSTIC_CONTROLLER_VERSION).unwrap().checkpoint.unwrap();
         if lifecycle == DiagnosticLifecycle::Uncertain {
-            assert_eq!(refused, None);
+            changed.unwrap();
             assert_eq!(after.episodes[0], revision.episode);
             let gone = older.len() + 1 - after.episodes.len();
             assert!(gone >= older.len() / 5 && gone <= older.len() / 3, "{gone} of {}", older.len());
         } else {
-            let rule = Some("diagnostic.commit.size".into());
-            assert_eq!(refused, Some(culprit_protocol::DiagnosisRefusal::Content { rule }));
+            let Err(Rejected::Rule(refused)) = changed else { panic!("{changed:?}") };
+            assert_eq!(refused.diagnostic().unwrap().locator(), Some("diagnostic.commit.size"));
             assert_eq!(after, before);
         }
     }

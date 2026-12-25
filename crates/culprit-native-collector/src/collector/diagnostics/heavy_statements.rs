@@ -72,6 +72,6 @@ fn change_incidents(files: &mut Files, waiting: &stored::WaitingHour, analyzed_a
     };
     match files.commit_change(&input, update) {
         Err(Rejected::Rule(error)) => Ok(refused(broken_rule(&error))),
-        judged => Ok(judged?.and_then(refused)),
+        saved => Ok(saved.map(|()| None)?),
     }
 }
