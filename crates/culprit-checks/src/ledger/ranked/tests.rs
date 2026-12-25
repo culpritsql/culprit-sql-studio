@@ -61,11 +61,16 @@ pub(in crate::ledger) fn prove(statement: &mut StatementFamily) -> StatementId {
 }
 
 pub(in crate::ledger) fn page(ranked: &RankedStatements) -> Option<HourPage> {
+    page_with(ranked, QueryIdGeneration::InTarget, b"read")
+}
+
+fn page_with(ranked: &RankedStatements, query_ids: QueryIdGeneration, input: &[u8]) -> Option<HourPage> {
     let read = ReadInterval {
         scope: "database-1".into(),
         source: "history".into(),
+        query_ids,
         read_at: UtcInstant::parse("2030-05-06T05:01:00Z").unwrap(),
-        input: Digest::sha256(b"read"),
+        input: Digest::sha256(input),
     };
     page_of(read, ranked).unwrap()
 }
@@ -110,6 +115,26 @@ fn what_the_ranking_left_out_is_an_upper_limit_for_every_other_statement() {
     assert_eq!(time.unidentified, 9.0, "nobody knows how much of it, so it can be all");
     let key = LedgerKey { subject: CauseSubject::Statement { id: id() }, by: None, measure: LOCKS };
     assert_eq!(page.entries[&key], sum(0.0), "its zero is known, although others were left out");
+}
+
+/// A restore starts another set of query IDs. A restart doesn't.
+#[test]
+fn hours_from_before_and_after_a_restore_arent_compared() {
+    let known = |id: &str| QueryIdGeneration::Known { id: id.into() };
+    let unknown = || QueryIdGeneration::Unknown { refusal: None };
+    let of = |query_ids, input: &[u8]| page_with(&ranked(FROM, UNTIL, None), query_ids, input).unwrap();
+    let (before, restarted) = (of(known("before"), b"first"), of(known("before"), b"second"));
+    assert_eq!(before.epoch, restarted.epoch);
+    let restored = of(known("after"), b"third");
+    assert_ne!(before.epoch, restored.epoch);
+    assert_eq!((&before.scope, &before.source), (&restored.scope, &restored.source), "it's still that database");
+
+    let (first, second) = (of(unknown(), b"first"), of(unknown(), b"second"));
+    assert!(first.is_valid() && !first.entries.is_empty(), "the numbers of the hour count all the same");
+    assert_eq!(first.epoch, of(unknown(), b"first").epoch);
+    for other in [&second, &before, &page(&ranked(FROM, UNTIL, None)).unwrap()] {
+        assert_ne!(first.epoch, other.epoch);
+    }
 }
 
 #[test]

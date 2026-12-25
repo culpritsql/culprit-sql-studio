@@ -34,6 +34,7 @@ fn original(count: usize) -> CapturedQueryHistoryRead {
         source: "native-query-history".into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::QueryHistory(QueryHistoryDescription {
+            query_ids: culprit_protocol::QueryIdGeneration::InTarget,
             acquisition_owner: None,
             interval: TelemetryInterval {
                 native_id: "1".into(),

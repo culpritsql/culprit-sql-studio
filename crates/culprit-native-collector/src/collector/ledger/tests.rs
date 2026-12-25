@@ -186,6 +186,7 @@ fn read_of(
     let read = rules::ReadInterval {
         scope: source.target.telemetry_id().unwrap(),
         source: "history".into(),
+        query_ids: culprit_protocol::QueryIdGeneration::InTarget,
         read_at: UtcInstant::parse(&interval.until).unwrap(),
         input: Digest::sha256(interval.native_id.as_bytes()),
     };

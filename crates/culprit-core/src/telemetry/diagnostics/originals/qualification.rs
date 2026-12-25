@@ -8,7 +8,7 @@ use crate::telemetry::SourceObservation;
 use crate::{NativeDiagnosticInputs, QualifiedDiagnosticInput};
 use culprit_model::{MeasurementScope, SharedResourceKind};
 use culprit_mssql::diagnostic_signal::original::MssqlOriginalCondition;
-use culprit_protocol::{DiagnosticInputIneligibility, qualify_history_reader};
+use culprit_protocol::{DiagnosticInputIneligibility, QueryIdGeneration, qualify_history_reader};
 
 pub type DiagnosticInputQualification = culprit_protocol::DiagnosticInputQualification<DiagnosticSourceKind>;
 
@@ -34,7 +34,7 @@ pub(super) fn qualify(source: &CollectionDescription) -> QualifiedDiagnosticInpu
     let input = match &source.observation {
         SourceObservation::QueryHistory(history) => {
             <dyn NativeDiagnosticInputs>::for_target(target, |owner| {
-                owner.query_history_namespace(name, target, partition)
+                owner.query_history_namespace(name, target, partition, &history.query_ids)
             })?;
             qualify_history_reader(target, history.acquisition_owner.as_deref())?;
             if !history.is_valid() {
@@ -115,7 +115,13 @@ impl DiagnosticOriginalCondition {
         let target = &scope.target;
         let partition = &scope.partition;
         let engine = target.engine();
-        if scope.native_epoch.as_deref() != partition.native_epoch()
+        let is_history = matches!(
+            scope.population,
+            DiagnosticPopulation::QueryHistory { .. }
+                | DiagnosticPopulation::Source { source: DiagnosticSourceKind::QueryHistory, .. }
+        );
+        // The hours of a history aren't tied to a run of the server, but to the IDs of its queries.
+        if (!is_history && scope.native_epoch.as_deref() != partition.native_epoch())
             || self.admission_owner().is_some_and(|owner| owner != engine)
             || !<dyn NativeDiagnosticInputs>::permits_source(&engine, &scope.source)
         {
@@ -124,7 +130,7 @@ impl DiagnosticOriginalCondition {
         let source = match (&scope.population, self) {
             (DiagnosticPopulation::QueryHistory { .. }, Self::HeavyStatement { .. }) => {
                 let namespace = <dyn NativeDiagnosticInputs>::for_target(target, |owner| {
-                    owner.query_history_namespace(&scope.source, target, partition)
+                    owner.query_history_namespace(&scope.source, target, partition, &QueryIdGeneration::of_scope(scope))
                 });
                 return namespace.is_ok() && scope.measurement_scope == MeasurementScope::Database;
             }

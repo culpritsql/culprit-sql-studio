@@ -26,6 +26,8 @@ mod live_plan;
 mod long_chain;
 mod lost_history;
 #[cfg(all(feature = "mssql", debug_assertions))]
+mod own_server_hours;
+#[cfg(all(feature = "mssql", debug_assertions))]
 mod parallel_tasks;
 #[cfg(all(feature = "mssql", debug_assertions))]
 mod scripted_server;

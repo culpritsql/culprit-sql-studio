@@ -41,6 +41,7 @@ pub(super) async fn read<R: SqlServerSession>(
         history: HistoryMetadata {
             interval,
             owner: acquisition.owner()?,
+            query_ids: acquisition.query_id_generation()?,
             settings,
             population_catalog,
             replica_group_ids,

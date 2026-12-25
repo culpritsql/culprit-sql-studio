@@ -14,7 +14,7 @@ use culprit_model::{ErrorCode, Result};
 use culprit_model::{error_detail::CollectionStop, time::ObservationBounds};
 use culprit_protocol::{
     CollectionBudget, CollectionStatus, CollectionTarget, DiagnosticEvidenceRef, LocalResourceReadScope,
-    SourcePartition, TelemetryStream, collector_fleet::DiagnosticAnalysisIssue,
+    QueryIdGeneration, SourcePartition, TelemetryStream, collector_fleet::DiagnosticAnalysisIssue,
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -107,7 +107,7 @@ impl RouteBinding {
                 match scope.partition {
                     // Historical logical data has no proven executor. Its independently qualified acquisition
                     // owner may route a new read without becoming that historical population's member/clock.
-                    SourcePartition::Target => scope.partition.identifies_database(&context.target),
+                    SourcePartition::Target => QueryIdGeneration::of_scope(scope).owner(&context.target).is_some(),
                     SourcePartition::InstanceLocal { .. } => context.partition == scope.partition,
                 }
             });
@@ -196,11 +196,12 @@ impl RouteBindings {
         }
         let local_scope = scope.native_epoch.is_some() && scope.partition.is_qualified();
         let context = source.source_read_context();
-        let acquired_history = matches!(source.observation, SourceObservation::QueryHistory(_))
-            && context.as_ref().is_ok_and(|context| {
+        let acquired_history = source.query_history().is_some_and(|history| {
+            context.as_ref().is_ok_and(|context| {
                 LocalResourceReadScope::from_context(context).is_ok()
-                    && SourcePartition::Target.identifies_database(&context.target)
-            });
+                    && history.query_id_owner(&context.target).is_some()
+            })
+        });
         let native_authority = source.observation.activity().is_some()
             || context.is_ok_and(|context| context.has_qualified_local_owner() && context.database_writable.is_some());
         native_authority && (local_scope || acquired_history)

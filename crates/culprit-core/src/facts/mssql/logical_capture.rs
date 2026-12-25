@@ -11,7 +11,7 @@ use culprit_model::error::Result;
 use culprit_model::{error_detail::CollectionStop, time::SourceContinuity};
 use culprit_mssql::{
     row::invalid_data,
-    source_read::logical::{LogicalFocus, LogicalHeader, LogicalRead, LogicalRow},
+    source_read::logical::{LogicalFocus, LogicalHeader, LogicalRead, LogicalRow, RecordedQuery},
 };
 
 pub struct LogicalBinding {
@@ -28,13 +28,13 @@ impl LogicalBinding {
             return Ok((Self { read, focus_key: None }, None));
         }
         let (focus, owner) = request.selection.local_read(SourceReadQuestion::Mssql(read.question()))?;
-        let query_id = match &focus.prerequisite {
-            SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedQueryHistoryFailure { query }) => {
-                Some(query.query_id.clone())
+        let query = match &focus.prerequisite {
+            SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedQueryHistoryFailure { query, query_ids }) => {
+                Some(RecordedQuery { id: query.query_id.clone(), query_ids: query_ids.clone() })
             }
             _ => None,
         };
-        Ok((Self { read, focus_key: Some(focus.key()?) }, Some(LogicalFocus { owner: owner.clone(), query_id })))
+        Ok((Self { read, focus_key: Some(focus.key()?) }, Some(LogicalFocus { owner: owner.clone(), query })))
     }
 }
 impl PageBinding<BuiltinCaptureFiles, LogicalHeader, LogicalRow> for LogicalBinding {

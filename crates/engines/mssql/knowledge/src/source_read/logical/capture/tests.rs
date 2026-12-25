@@ -10,6 +10,7 @@ use crate::{
     session::{StreamDeclaration, scripted::FakeRead},
 };
 use culprit_model::error::SourceRefusal;
+use culprit_protocol::QueryIdGeneration;
 
 const HOST: &str = "fixture.invalid";
 const PORT: u16 = 1433;
@@ -47,13 +48,18 @@ fn calm(edition: i64) -> Vec<NativeRow> {
     vec![replace(&latest_row("2020-01-01T06:01:30Z"), &idle.map(|name| (name, Val::Float(10.0))))]
 }
 
-async fn owner(edition: i64) -> LocalResourceReadScope {
+/// The incident comes from this server. A failed run also names its query.
+async fn focus(edition: i64, id: Option<&str>) -> LogicalFocus {
     let mut answers = authority(edition, BEFORE);
     if edition == AZURE {
         answers.insert(0, Ok(vec![crate::local_source::fixture::azure_platform()]));
     }
     let context = Context::read(&mut FakeRead::new(answers), HOST, PORT).await.unwrap();
-    LocalResourceReadScope::from_context(&context.completed(&context).unwrap()).unwrap()
+    let query_ids = query_id_generation(&context).unwrap();
+    LogicalFocus {
+        owner: LocalResourceReadScope::from_context(&context.completed(&context).unwrap()).unwrap(),
+        query: id.map(|id| RecordedQuery { id: id.into(), query_ids }),
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -97,10 +103,10 @@ async fn read(edition: i64, asked: Asked, recorded: usize, state: &str, max_snap
     }
     let mut io = FakeRead::new(answers);
     let budget = CollectionBudget { max_snapshot_rows, ..CollectionBudget::default() };
-    let query_id = matches!(asked, Asked::Query).then(|| "1".to_owned());
     let focus = match asked {
         Asked::Export => None,
-        Asked::Query | Asked::AfterACompileWait => Some(LogicalFocus { owner: owner(edition).await, query_id }),
+        Asked::Query => Some(focus(edition, Some("1")).await),
+        Asked::AfterACompileWait => Some(focus(edition, None).await),
     };
     let read = LogicalRead::QueryCompilation;
     let mut capture = LogicalCapture::new(read, &budget, focus, HOST.into(), PORT, SnapshotPurpose::Dataset);
@@ -165,7 +171,7 @@ async fn an_answer_without_the_right_to_see_the_server_names_the_right_and_no_ch
         Err(refused),
         Ok(vec![database]),
     ]);
-    let focus = Some(LogicalFocus { owner: owner(ENTERPRISE).await, query_id: None });
+    let focus = Some(focus(ENTERPRISE, None).await);
     let (read, budget) = (LogicalRead::QueryCompilation, CollectionBudget::default());
     let mut capture = LogicalCapture::new(read, &budget, focus, HOST.into(), PORT, SnapshotPurpose::Dataset);
     assert_eq!(capture.describe(&mut io).await.err().unwrap().code, ErrorCode::PermissionDenied);
@@ -218,5 +224,24 @@ async fn queries_from_before_query_store_stopped_are_kept_as_a_part() {
     for asked in [Asked::Query, Asked::AfterACompileWait, Asked::Export] {
         let kept = read(AZURE, asked, 1, "READ_ONLY", 256).await;
         assert_eq!((kept.rows, kept.complete), (1, Ok(false)));
+    }
+}
+
+/// After a restore, Query Store can have another query under the same ID.
+#[tokio::test]
+async fn a_failed_run_from_before_a_restore_isnt_looked_up() {
+    let budget = CollectionBudget::default();
+    let before = QueryIdGeneration::Known { id: "before the restore".into() };
+    for state in [before, QueryIdGeneration::InTarget, QueryIdGeneration::Unknown { refusal: None }] {
+        let mut focus = focus(ENTERPRISE, Some("1")).await;
+        focus.query.as_mut().unwrap().query_ids = state;
+        let mut answers = vec![Ok(one("edition", Val::Int(ENTERPRISE)))];
+        answers.extend(authority(ENTERPRISE, BEFORE));
+        let mut io = FakeRead::new(answers);
+        let read = LogicalRead::QueryCompilation;
+        let mut capture = LogicalCapture::new(read, &budget, Some(focus), HOST.into(), PORT, SnapshotPurpose::Dataset);
+        let error = capture.describe(&mut io).await.err().unwrap();
+        assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
+        assert!(io.calls.iter().all(|call| !call.sql.contains("query_store_query")));
     }
 }

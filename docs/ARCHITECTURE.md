@@ -486,6 +486,10 @@ cannot bypass that completion. Acquisition ownership neither invents a global da
 member-local investigation or collection cost. SQL Server history reuses its existing native context, Query Store
 layout, decoding and paging for supported Azure and boxed SQL2022 profiles.
 
+[`QueryIdGeneration`](../crates/culprit-protocol/src/query_history/owner.rs) says which state of its database the query
+IDs of a history belong to. The engine's Knowledge finds it out. The ledger of the hours, the incidents of heavy
+statements and failed runs, and their follow-ups all compare queries through it, and never by a database's name alone.
+
 The shared export boundary canonicalizes runtime UTC instants without changing their nanosecond value. Equivalent
 offset or fractional spellings produce the same authenticated payload; oversized or subnanosecond values are
 rejected rather than truncated. Opaque native generation timestamps remain unchanged.

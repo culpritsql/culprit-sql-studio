@@ -1,9 +1,10 @@
 //! Query compilation and log component observations use the original database and native layout. Every edition keeps the
 //! compiles in Query Store. The log components exist on Azure SQL Database only.
-use super::{LogicalFocus, LogicalHeader, LogicalRead, LogicalRow};
+use super::{LogicalFocus, LogicalHeader, LogicalRead, LogicalRow, RecordedQuery};
 use crate::activity::reads::IdentityDetail;
 use crate::database_identity::{GovernanceProjection, profile};
 use crate::local_source::Context;
+use crate::query_store::identity::query_id_generation;
 use crate::query_store::reads::compilation::{CompilationLayout, Recording, recording};
 use crate::resources::hyperscale_log_components::{Layout, read_layout};
 use crate::row::{NativeRow, invalid_data};
@@ -132,7 +133,9 @@ impl LogicalCapture {
         }
         let actual = context.completed(&context)?;
         if let Some(focus) = &self.focus {
-            if !focus.owner.matches_context(&actual) {
+            let has_query =
+                |query: &RecordedQuery| -> Result<bool> { Ok(query_id_generation(&context)? == query.query_ids) };
+            if !focus.owner.matches_context(&actual) || !focus.query.as_ref().map_or(Ok(true), has_query)? {
                 return Err(CollectionStop::SourceChanged.error());
             }
         } else if one_server {

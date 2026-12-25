@@ -12,6 +12,7 @@ use culprit_model::{
         share::{OmittedStatements, RankedStatements},
     },
 };
+use culprit_protocol::QueryIdGeneration;
 
 const UPDATE: &str = "UPDATE app.orders SET state = @state WHERE id = @id";
 /// The source gave it the same hash.
@@ -99,6 +100,7 @@ impl Collector {
         let read = ReadInterval {
             scope: "database-1".into(),
             source: "history".into(),
+            query_ids: QueryIdGeneration::InTarget,
             read_at: UtcInstant::parse(&start(until).replace(":00:00", &format!(":{minute:02}:00"))).unwrap(),
             input: Digest::sha256(format!("{} {minute}", hour.0).as_bytes()),
         };
@@ -339,5 +341,35 @@ fn a_weekly_job_is_known_by_a_week_that_had_another_name_for_it() {
         let finding = only(collector.read(0, 1, &[seen(texts[1], "42")]));
         assert!(finding.summary.contains("looks like a planned job"), "{texts:?}: {}", finding.summary);
         assert_eq!(collector.incidents, []);
+    }
+}
+
+/// Somebody emptied the history of the source, and since then it numbers its queries from 1 again.
+#[test]
+fn a_query_number_that_another_statement_has_by_now_brings_nothing_from_the_former_one() {
+    for nobody_read_the_hour_between in [false, true] {
+        let mut collector = Collector::after_a_quiet_day();
+        let before = only(collector.read(0, 1, &[seen(Some(UPDATE), "1")]));
+        if !nobody_read_the_hour_between {
+            collector.read(1, 1, &[]);
+        }
+        let after = only(collector.read(2, 1, &[seen(Some(OTHER), "1")]));
+        assert_ne!(after.id, before.id);
+        assert_eq!((&before.subject.name, &after.subject.name), (&"1".into(), &"1".into()));
+
+        assert_eq!(collector.incidents[0].statement, with_text(UPDATE));
+        assert_eq!(collector.after[0], AfterHour::Undecided, "the other statement doesn't carry it on");
+        let others: Vec<_> = collector.incidents[1..].iter().map(|opened| &opened.statement).collect();
+        // With a gap, nobody knows whether the other one is new.
+        let expected = if nobody_read_the_hour_between { vec![] } else { vec![with_text(OTHER)] };
+        assert_eq!(others, expected.iter().collect::<Vec<_>>());
+
+        let ledger = open(collector.pages.clone(), HoursBefore { before: UtcHour(FIRST + 3), hours: 3 });
+        let hours =
+            |text| -> Vec<_> { ledger.hours(&statement(with_text(text))).map(|(_, reading)| reading).collect() };
+        let (ten_minutes, none) = (Reading::known(sum(600_000.0)), Reading::known(sum(0.0)));
+        let between = if nobody_read_the_hour_between { NO_PAGE } else { none };
+        assert_eq!(hours(UPDATE), [ten_minutes, between, none]);
+        assert_eq!(hours(OTHER), [none, between, ten_minutes]);
     }
 }

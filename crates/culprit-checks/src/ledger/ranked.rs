@@ -10,10 +10,21 @@ use culprit_model::{
         share::{RankedStatements, WorkMeasure},
     },
 };
+use culprit_protocol::QueryIdGeneration;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Raise it when an amount means something else than before, so that nobody compares the two.
 const RECORDED_WORK: &str = "recorded-work-1";
+
+/// Two hours are compared only when their queries have the same IDs. An hour of which nobody knows that has an epoch of
+/// its own, so it's compared with nothing.
+fn epoch(query_ids: &QueryIdGeneration, input: &Digest) -> String {
+    match query_ids {
+        QueryIdGeneration::InTarget => RECORDED_WORK.into(),
+        QueryIdGeneration::Known { id } => format!("{RECORDED_WORK}/{id}"),
+        QueryIdGeneration::Unknown { .. } => format!("{RECORDED_WORK}/unknown/{input}"),
+    }
+}
 
 /// The work of a readable secondary isn't work of the primary database, so each history of a database has pages of its
 /// own. `None` when nobody knows which history it was.
@@ -34,6 +45,7 @@ pub fn is_history_of(database: &str, scope: &str) -> bool {
 pub struct ReadInterval {
     pub scope: String,
     pub source: String,
+    pub query_ids: QueryIdGeneration,
     pub read_at: UtcInstant,
     pub input: Digest,
 }
@@ -49,7 +61,7 @@ pub fn page_of(read: ReadInterval, ranked: &RankedStatements) -> Result<Option<H
         scope: read.scope,
         source: read.source,
         hour,
-        epoch: RECORDED_WORK.into(),
+        epoch: epoch(&read.query_ids, &read.input),
         text_rules: Some(TEXT_RULES),
         read_at: read.read_at,
         input: read.input,

@@ -9,6 +9,8 @@ mod closed_interval;
 pub(crate) mod closing_hour;
 mod family;
 mod page_server;
+#[cfg(feature = "collector")]
+pub(crate) mod recorded_hours;
 
 use super::*;
 use culprit_mssql::query_store::runtime_fields::{MetricFields, fields as runtime_metric_fields};

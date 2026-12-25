@@ -4,7 +4,7 @@ use crate::query_store::reads::costs;
 use crate::query_store::reads::reader::ids_parameter;
 use crate::row::{NativeRow, optional_text};
 use crate::session::{ReadError, SqlServerSession, StreamQuery};
-use crate::source_read::logical::LogicalFocus;
+use crate::source_read::logical::{LogicalFocus, RecordedQuery};
 use culprit_model::{Result, error::SourceRefusal};
 use culprit_protocol::{CollectionBudget, CollectionStop};
 
@@ -35,7 +35,7 @@ pub enum CompilationLayout {
 impl CompilationLayout {
     pub fn of(focus: Option<&LogicalFocus>) -> Result<Self> {
         let Some(focus) = focus else { return Ok(Self::Recorded) };
-        let Some(id) = &focus.query_id else { return Ok(Self::Heaviest) };
+        let Some(RecordedQuery { id, .. }) = &focus.query else { return Ok(Self::Heaviest) };
         ids_parameter(std::slice::from_ref(id))?;
         Ok(Self::Query(id.clone()))
     }

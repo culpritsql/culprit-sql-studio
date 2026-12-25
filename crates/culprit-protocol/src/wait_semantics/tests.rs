@@ -125,6 +125,7 @@ fn enabled_capture_requires_a_dictionary_but_never_establishes_read_completeness
         assert!(evidence.is_valid());
     }
     let mut source = QueryHistoryDescription {
+        query_ids: crate::QueryIdGeneration::InTarget,
         acquisition_owner: None,
         population_binding: crate::QueryHistoryPopulationBinding::Unknown,
         population_catalog: None,

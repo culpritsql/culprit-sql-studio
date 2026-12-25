@@ -44,6 +44,7 @@ impl Fixture {
             source: "original-query-definitions".into(),
             continuity: SourceContinuity::Unverified,
             observation: SourceObservation::QueryHistory(QueryHistoryDescription {
+                query_ids: culprit_protocol::QueryIdGeneration::InTarget,
                 acquisition_owner: None,
                 // A definition's runtime interval supplies no compiler acquisition clock or execution cohort.
                 interval: TelemetryInterval {

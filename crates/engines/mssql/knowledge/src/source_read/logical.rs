@@ -5,7 +5,9 @@ use crate::{
     dataset::MssqlDataset, query_store::compilation::MssqlQueryCompilation, read_sources,
     resources::hyperscale_log_components::HyperscaleLogComponent, source_read::MssqlQuestion,
 };
-use culprit_protocol::{CollectionTarget, LocalResourceReadScope, NativeReadContext, SourcePartition};
+use culprit_protocol::{
+    CollectionTarget, LocalResourceReadScope, NativeReadContext, QueryIdGeneration, SourcePartition,
+};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum LogicalRead {
@@ -40,7 +42,12 @@ impl LogicalRead {
 }
 pub struct LogicalFocus {
     pub owner: LocalResourceReadScope,
-    pub query_id: Option<String>,
+    /// The query that a failed run names.
+    pub query: Option<RecordedQuery>,
+}
+pub struct RecordedQuery {
+    pub id: String,
+    pub query_ids: QueryIdGeneration,
 }
 pub struct LogicalHeader {
     pub read: LogicalRead,

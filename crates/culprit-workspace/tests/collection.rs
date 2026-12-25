@@ -196,6 +196,7 @@ fn description() -> CollectionDescription {
         source: "fixture-statistics".into(),
         observation: culprit_core::telemetry::SourceObservation::QueryHistory(
             culprit_protocol::QueryHistoryDescription {
+                query_ids: culprit_protocol::QueryIdGeneration::InTarget,
                 acquisition_owner: None,
                 population_binding: culprit_protocol::QueryHistoryPopulationBinding::Unknown,
                 population_catalog: None,

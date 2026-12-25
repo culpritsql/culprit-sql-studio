@@ -8,7 +8,7 @@ use crate::telemetry::{
 use culprit_model::error::Result;
 use culprit_mssql::source_read::prerequisite::selection::ReadTrigger;
 use culprit_mssql_portable::capture::MssqlQuestion;
-use culprit_protocol::{ActivityCondition, NativeReadContext};
+use culprit_protocol::{ActivityCondition, NativeReadContext, QueryIdGeneration};
 
 impl CollectionDescription {
     pub(in crate::telemetry::source_read) fn mssql_prerequisite_context(
@@ -55,7 +55,7 @@ impl DiagnosticEpisode {
                     condition: DiagnosticOriginalCondition::Mssql(condition), ..
                 },
                 Some(DiagnosticReport::OriginalObservation { .. }),
-            ) => ReadTrigger::from_original(condition),
+            ) => ReadTrigger::from_original(condition, QueryIdGeneration::of_scope(&self.scope)),
             (DiagnosticSignal::ClientResultOutput { key, statement_identity: Some(statement) }, None) => {
                 self.output_grant_question()?;
                 Some(ReadTrigger::ClientOutput { key, statement })

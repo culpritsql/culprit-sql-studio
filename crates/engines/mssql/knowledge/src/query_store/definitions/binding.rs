@@ -2,14 +2,14 @@
 //! The caller authenticates each capture and its canonical rows before handing over the borrowed evidence.
 
 use crate::query_store::identity::{
-    query_store_database_namespace, query_store_query_identity_is_complete, query_store_query_incarnation_key,
+    query_store_owner, query_store_query_identity_is_complete, query_store_query_incarnation_key,
 };
 use culprit_model::{Error, NativeQueryIdentity, Result, error_detail::CollectionStop, locate_error};
 use culprit_mssql_portable::reports::compilation::{
     QueryStoreDefinitionNamespace, QueryStoreDefinitionRead, QueryStoreStatementBinding,
 };
 use culprit_protocol::{
-    CollectionTarget, NativeReadContext, SourcePartition,
+    CollectionTarget, NativeReadContext, QueryIdGeneration, QueryIdOwner, SourcePartition,
     captured_snapshot::{
         CapturedReadRef,
         history::{
@@ -40,7 +40,9 @@ impl<'a> DefinitionIndex<'a> {
         S::Record: From<&'a QueryDefinition>,
     {
         let original = match context {
-            Some(context) if context.is_valid() => namespace(&context.target, &context.partition)?,
+            Some(context) if context.is_valid() => {
+                owner(&context.target, &context.partition, &QueryIdGeneration::InTarget)?
+            }
             Some(_) => return Err(locate_error!(invalid())),
             None => None,
         };
@@ -58,10 +60,14 @@ impl<'a> DefinitionIndex<'a> {
         S::Record: From<&'a QueryDefinition>,
     {
         let same_capture = input.shares_capture_with(source, read)?;
-        Self::bind(input, namespace(scope.target, scope.partition)?, same_capture)
+        Self::bind(input, owner_of(scope)?, same_capture)
     }
 
-    fn bind<S>(input: QueryDefinitionEvidence<'a, S>, original: Option<String>, same_capture: bool) -> Result<Self>
+    fn bind<S>(
+        input: QueryDefinitionEvidence<'a, S>,
+        original: Option<QueryIdOwner>,
+        same_capture: bool,
+    ) -> Result<Self>
     where
         S: HistorySource + DefinitionSource,
         S::Record: From<&'a QueryDefinition>,
@@ -70,7 +76,7 @@ impl<'a> DefinitionIndex<'a> {
             return Err(locate_error!(invalid()));
         }
         let scope = input.checked_scope()?;
-        let namespace = match (original, namespace(scope.target, scope.partition)?) {
+        let namespace = match (original, owner_of(&scope)?) {
             (Some(left), Some(right)) if left == right => QueryStoreDefinitionNamespace::Matched,
             (Some(_), Some(_)) => QueryStoreDefinitionNamespace::Changed,
             _ => QueryStoreDefinitionNamespace::Unverified,
@@ -165,11 +171,19 @@ impl<'a> DefinitionBinding<'a> {
     }
 }
 
-fn namespace(target: &CollectionTarget, partition: &SourcePartition) -> Result<Option<String>> {
+fn owner_of(scope: &HistoryScope<'_>) -> Result<Option<QueryIdOwner>> {
+    owner(scope.target, scope.partition, &scope.history.query_ids)
+}
+
+fn owner(
+    target: &CollectionTarget,
+    partition: &SourcePartition,
+    query_ids: &QueryIdGeneration,
+) -> Result<Option<QueryIdOwner>> {
     if target.engine() != crate::ID || target.database().is_none() || *partition != SourcePartition::Target {
         return Err(locate_error!(invalid()));
     }
-    Ok(query_store_database_namespace(target, partition))
+    Ok(query_store_owner(target, partition, query_ids))
 }
 fn invalid() -> Error {
     CollectionStop::InvalidPage.error()
@@ -187,10 +201,16 @@ mod tests {
             database.incarnation = incarnation.map(str::to_owned);
             CollectionTarget::Database(database)
         };
+        let namespace = |target: &_, partition: &_| owner(target, partition, &QueryIdGeneration::InTarget);
         let own = database(crate::ID, Some("restored-once"));
         assert!(namespace(&own, &SourcePartition::Target).unwrap().is_some());
         let unknown = database(crate::ID, None);
         assert_eq!(namespace(&unknown, &SourcePartition::Target).unwrap(), None, "it may have been restored since");
+        let state = |id: &str| {
+            owner(&unknown, &SourcePartition::Target, &QueryIdGeneration::Known { id: id.into() }).unwrap().unwrap()
+        };
+        assert_eq!(state("before"), state("before"));
+        assert_ne!(state("before"), state("after a restore"));
 
         let another = database(EngineId::from_static("other-engine"), Some("restored-once"));
         assert!(namespace(&another, &SourcePartition::Target).is_err());

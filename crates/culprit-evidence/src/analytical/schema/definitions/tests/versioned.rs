@@ -9,6 +9,7 @@ fn opt_in_changes_only_standalone_query_and_plan_payloads() {
 
     let history: QueryHistoryDescription = serde_json::from_value(json!({
         "interval": { "native_id": "period-4", "from": "2026-01-08T03:04:05Z", "until": "2026-01-08T04:04:05Z" },
+        "query_ids": { "kind": "in-target" },
         "population_binding": { "kind": "unknown" },
         "waits": null,
         "dimensions": {},

@@ -51,6 +51,7 @@ fn source() -> CollectionDescription {
                 from: "2026-11-19T13:00:00.000000000Z".into(),
                 until: "2026-11-19T14:00:00.000000000Z".into(),
             },
+            query_ids: culprit_protocol::QueryIdGeneration::InTarget,
             acquisition_owner: Some(Box::new(owner)),
             population_catalog: None,
             population_binding: QueryHistoryPopulationBinding::Unknown,

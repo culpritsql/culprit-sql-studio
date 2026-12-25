@@ -245,10 +245,12 @@ fn hour_of(
 ) -> Result<Option<AnalyzedHour>> {
     let Some(ranked) = workload.and_then(|workload| workload.contributors.as_ref()) else { return Ok(None) };
     let source = capture.source();
+    let Some(history) = source.query_history() else { return Ok(None) };
     let Some(scope) = ledger::scope(&source.target.telemetry_id()?, population)? else { return Ok(None) };
     let read = ledger::ReadInterval {
         scope,
         source: source.source.clone(),
+        query_ids: history.query_ids.clone(),
         read_at: UtcInstant::parse(capture.collected_until()).map_err(|_| locate_error!(invalid()))?,
         input: Digest::json(capture.original()).map_err(|_| locate_error!(invalid()))?,
     };

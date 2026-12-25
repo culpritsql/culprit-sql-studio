@@ -27,7 +27,7 @@ use culprit_model::{
 };
 use culprit_protocol::{
     CollectionTarget, DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticEvidenceRef, DiagnosticLifecycle,
-    QueryHistoryDescription, QueryHistoryPopulationBinding, SourcePartition,
+    QueryHistoryDescription, QueryHistoryPopulationBinding, QueryIdGeneration, SourcePartition,
     query_definitions::NativeDefinitionIdentity, runtime_population::NativeRuntimePopulationCatalog,
 };
 use std::collections::BTreeMap;
@@ -79,9 +79,18 @@ struct Captured {
 
 /// Each row is one plan of a query, with the time of one of its ten runs.
 fn captured(number: i64, rows: &[(NativeQueryIdentity, f64)], heavy: Vec<HeavyStatement>) -> Captured {
+    captured_from(QueryIdGeneration::InTarget, number, rows, heavy)
+}
+
+fn captured_from(
+    query_ids: QueryIdGeneration,
+    number: i64,
+    rows: &[(NativeQueryIdentity, f64)],
+    heavy: Vec<HeavyStatement>,
+) -> Captured {
     let mut owner = read_context();
     let CollectionTarget::Database(database) = &mut owner.target else { panic!("a database") };
-    database.incarnation = Some("shop-incarnation".into());
+    database.incarnation = (query_ids == QueryIdGeneration::InTarget).then(|| "shop-incarnation".into());
     let at = |number| hour_of_day(number).start().unwrap();
     (owner.observed_from, owner.observed_until) =
         (at(number + 1).to_string(), at(number + 1).to_string().replace(":00:00", ":01:00"));
@@ -96,6 +105,7 @@ fn captured(number: i64, rows: &[(NativeQueryIdentity, f64)], heavy: Vec<HeavySt
                 from: at(number).to_string(),
                 until: at(number + 1).to_string(),
             },
+            query_ids,
             acquisition_owner: Some(Box::new(owner)),
             population_catalog: Some(NativeRuntimePopulationCatalog {
                 source: "replicas".into(),
@@ -248,6 +258,39 @@ fn the_same_incident_goes_on_and_ends_after_three_quiet_hours() {
     assert!(last.evidence().unwrap().confirms_recovery(&revision.episode, proof));
     assert!(!quiet(3).evidence().unwrap().confirms_recovery(&revision.episode, proof), "another hour");
     assert!(!revision.episode.was_seen_in_hour_of(&last.source));
+}
+
+#[test]
+fn an_incident_belongs_to_the_state_of_the_database_that_its_queries_are_from() {
+    let from = |query_ids, number| {
+        let rows = [(query("4", ORDERS), 50_000.0)];
+        captured_from(query_ids, number, &rows, vec![heavy(number, ORDERS, &["4"], true)])
+    };
+    let known = |id: &str| QueryIdGeneration::Known { id: id.into() };
+    let first = from(known("before the restore"), 0).observe(None).unwrap();
+    let opened = &first.revisions[0].episode;
+    assert_eq!(opened.scope.native_epoch.as_deref(), Some("before the restore"));
+    let again = from(known("before the restore"), 1).observe(Some(&first.checkpoint)).unwrap();
+    assert_eq!(again.revisions[0].episode.id, opened.id);
+
+    let restored = from(known("after the restore"), 1).observe(Some(&first.checkpoint)).unwrap();
+    let [revision] = restored.revisions.as_slice() else { panic!("only the incident of the restored database") };
+    assert_ne!(revision.episode.id, opened.id, "query 4 may be another one by now");
+
+    let nameless = from(QueryIdGeneration::Unknown { refusal: None }, 0);
+    assert!(nameless.evidence().is_err(), "nobody could say which later hour is about the same query");
+}
+
+/// Query Store was cleared between the two hours. That changes nothing about the database, but query 4 is another one.
+#[test]
+fn an_incident_never_goes_on_with_another_statement_that_has_its_query_number() {
+    let first = opened().observe(None).unwrap();
+    let incident = &first.revisions[0].episode;
+    let rows = [(query("4", STOCK), 50_000.0)];
+    let cleared = captured(1, &rows, vec![heavy(1, STOCK, &["4"], true)]).observe(Some(&first.checkpoint)).unwrap();
+    let [revision] = cleared.revisions.as_slice() else { panic!("only the incident of the other statement") };
+    assert_ne!(revision.episode.id, incident.id);
+    assert!(cleared.checkpoint.episodes.contains(incident), "the first one is still as that hour left it");
 }
 
 #[test]

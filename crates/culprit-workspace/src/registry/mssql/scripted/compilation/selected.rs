@@ -53,6 +53,7 @@ fn original_query(query_id: &str) -> OriginalQuery {
                 from: "2020-01-01T07:00:00Z".into(),
                 until: "2020-01-01T08:00:00Z".into(),
             },
+            query_ids: culprit_protocol::QueryIdGeneration::InTarget,
             acquisition_owner: Some(Box::new(NativeReadContext {
                 target: focus.target.clone(),
                 partition: execution.partition().clone(),
@@ -103,7 +104,10 @@ fn original_query(query_id: &str) -> OriginalQuery {
     .unwrap();
     *focus.basis =
         DiagnosticEvidenceRef::from_export(&source, &digest(b"selected-query-original-manifest"), &row, 0).unwrap();
-    focus.prerequisite = SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedQueryHistoryFailure { query });
+    focus.prerequisite = SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedQueryHistoryFailure {
+        query,
+        query_ids: source.query_history().unwrap().query_ids.clone(),
+    });
     request.validate().unwrap();
     OriginalQuery { source, row, request }
 }

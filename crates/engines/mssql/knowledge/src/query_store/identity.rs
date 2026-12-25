@@ -2,8 +2,11 @@
 use culprit_model::{
     Counter, NativePlanIdentity, NativeQueryIdentity, Result, locate_error, plan::digest, time::canonical_time,
 };
-use culprit_protocol::{CollectionStop, CollectionTarget, DiagnosticInputIneligibility, SourcePartition};
+use culprit_protocol::{
+    CollectionStop, CollectionTarget, DiagnosticInputIneligibility, QueryIdGeneration, QueryIdOwner, SourcePartition,
+};
 
+use crate::local_source::Context;
 use crate::row::{NativeRow, integer, text};
 use culprit_protocol::query_definitions::{DefinitionSource, StatementReferencesExt};
 
@@ -92,14 +95,34 @@ pub fn plan_identity_for_query(
     }))
 }
 
+/// Query Store and its IDs stay through a restart, a rename, and a detach and attach. A restore over the database begins
+/// another recovery fork, and a copy or a new database gets a GUID of its own. Azure SQL Database has neither, and there
+/// the target has its own ID. A copied file keeps both, so they never stand without the server and the name.
+pub fn query_id_generation(context: &Context) -> Result<QueryIdGeneration> {
+    if context.activity.edition == crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE {
+        return Ok(QueryIdGeneration::InTarget);
+    }
+    // Every login that can open the database sees them, so there's no right to name if they're missing.
+    let (Some(database), Some(fork)) = (&context.database_guid, &context.recovery_fork_guid) else {
+        return Ok(QueryIdGeneration::Unknown { refusal: None });
+    };
+    let id = serde_json::to_vec(&("query-store-of-a-database-v1", database, fork))
+        .map_err(|_| locate_error!(CollectionStop::InvalidPage.error()))?;
+    Ok(QueryIdGeneration::Known { id: digest(&id) })
+}
+
+/// Whose Query Store it is. `None` when the name of the database is all that is known.
+pub fn query_store_owner(
+    target: &CollectionTarget,
+    partition: &SourcePartition,
+    query_ids: &QueryIdGeneration,
+) -> Option<QueryIdOwner> {
+    (*partition == SourcePartition::Target && target.engine() == crate::ID).then(|| query_ids.owner(target)).flatten()
+}
+
 /// Query Store's logical namespace needs no invented acquisition context from a runtime interval.
 pub fn query_store_database_namespace(target: &CollectionTarget, partition: &SourcePartition) -> Option<String> {
-    let database = target.database()?;
-    (*partition == SourcePartition::Target
-        && database.engine == crate::ID
-        && database.incarnation.as_ref().is_some_and(|id| !id.is_empty()))
-    .then(|| target.telemetry_id().ok())
-    .flatten()
+    query_store_owner(target, partition, &QueryIdGeneration::InTarget).map(|owner| owner.database)
 }
 
 /// A complete source-owned incarnation is required; a query number or hash alone is never a statement link.
@@ -150,11 +173,12 @@ pub fn qualify_query_history_namespace(
     source: &str,
     target: &CollectionTarget,
     partition: &SourcePartition,
+    query_ids: &QueryIdGeneration,
 ) -> std::result::Result<(), DiagnosticInputIneligibility> {
     if source != crate::read_sources::query_store::QUERY_STORE.id || target.engine() != crate::ID {
         return Err(DiagnosticInputIneligibility::UnsupportedSource);
     }
-    query_store_database_namespace(target, partition)
+    query_store_owner(target, partition, query_ids)
         .map(|_| ())
         .ok_or(DiagnosticInputIneligibility::HistoricalNamespaceUnavailable)
 }
@@ -170,11 +194,17 @@ mod tests {
         database.incarnation = Some("native-db".into());
         let known = CollectionTarget::Database(database.clone());
         let source = crate::read_sources::query_store::QUERY_STORE.id;
-        let qualify = |source, target| qualify_query_history_namespace(source, target, &SourcePartition::Target);
+        let of = |source, target, query_ids| {
+            qualify_query_history_namespace(source, target, &SourcePartition::Target, &query_ids)
+        };
+        let qualify = |source, target| of(source, target, QueryIdGeneration::InTarget);
         assert_eq!(qualify(source, &known), Ok(()));
         assert_eq!(qualify("other", &known), Err(DiagnosticInputIneligibility::UnsupportedSource));
         database.incarnation = None;
         let unnamed = CollectionTarget::Database(database);
         assert_eq!(qualify(source, &unnamed), Err(DiagnosticInputIneligibility::HistoricalNamespaceUnavailable));
+        assert_eq!(of(source, &unnamed, QueryIdGeneration::Known { id: "since the restore".into() }), Ok(()));
+        let unknown = QueryIdGeneration::Unknown { refusal: None };
+        assert_eq!(of(source, &unnamed, unknown), Err(DiagnosticInputIneligibility::HistoricalNamespaceUnavailable));
     }
 }

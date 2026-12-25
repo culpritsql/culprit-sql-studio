@@ -180,6 +180,22 @@ fn equal_calls_are_found_in_the_hours_whose_runs_were_all_counted() {
     assert_eq!(after(|saved| saved[0].text_rules = None), Some(3), "its statement can have another ID now");
 }
 
+/// The source numbers its queries anew after somebody emptied its history. The first compile tells them apart.
+#[test]
+fn queries_that_have_the_numbers_of_former_ones_have_no_calls_from_them() {
+    let of_former_queries = |hour: &mut HourPage| {
+        let mut former = equal();
+        for member in &mut former.statements[0].members {
+            member.query.qualifiers.insert("first_compiled".into(), "before".into());
+        }
+        hour.matching_calls = page(&former).unwrap().matching_calls;
+    };
+    let emptied = |hours_ago: usize| {
+        hours_with_equal_calls(&equal(), |saved| saved[hours_ago - 1..].iter_mut().for_each(of_former_queries))
+    };
+    assert_eq!([emptied(1), emptied(2), emptied(3)], [None, None, Some(3)], "only the hours since then count");
+}
+
 #[test]
 fn an_hour_that_is_not_over_has_no_pattern_yet() {
     let mut ranked = equal();

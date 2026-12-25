@@ -97,6 +97,7 @@ fn recorded() -> (Snapshot, CollectionDescription, Vec<TelemetryRecord>) {
         source: culprit_core::source_id::QUERY_STORE.into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::QueryHistory(QueryHistoryDescription {
+            query_ids: culprit_protocol::QueryIdGeneration::InTarget,
             acquisition_owner: None,
             population_binding: QueryHistoryPopulationBinding::Unpartitioned,
             population_catalog: Some(culprit_protocol::runtime_population::NativeRuntimePopulationCatalog {

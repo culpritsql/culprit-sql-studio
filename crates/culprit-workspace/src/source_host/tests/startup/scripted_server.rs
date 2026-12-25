@@ -4,7 +4,9 @@
 use super::shard::{self, Archive, Samples, Warehouse, schedule};
 use super::*;
 use crate::ProviderConstructionPolicy;
-use crate::registry::mssql::telemetry_routes::query_history::closing_hour::ClosingHour;
+use crate::registry::mssql::telemetry_routes::query_history::{
+    closing_hour::ClosingHour, recorded_hours::RecordedHours,
+};
 use chrono::{DateTime, TimeDelta, Utc};
 use culprit_collector::clock;
 use culprit_core::evidence::NativeRange;
@@ -112,6 +114,12 @@ pub(super) struct Server {
     pub(super) censuses: usize,
     /// With it, every census finds requests that have only just begun to wait.
     pub(super) hour: Option<ClosingHour>,
+    /// A Query Store that goes on for hours.
+    pub(super) hours: Option<RecordedHours>,
+    /// Changes when the server starts again.
+    pub(super) started: i64,
+    /// Changes when somebody restores the database.
+    pub(super) fork: &'static str,
     /// The first statement that fits runs into its time limit. The server confirms its end.
     pub(super) stalls: Option<Stall>,
     /// The rest of what a follow-up reads about a request that still waits.
@@ -138,6 +146,9 @@ impl Server {
             first_census: None,
             censuses: 0,
             hour: None,
+            hours: None,
+            started: 100,
+            fork: "native-recovery-fork",
             stalls: None,
             followup,
             scripts: vec![],
@@ -167,11 +178,16 @@ impl Server {
                 changed.push((name, text(now.format("%Y-%m-%dT%H:%M:%S%.6fZ").to_string())));
             }
         }
-        for name in ["incarnation", "physical_incarnation", "database_file_guid"] {
-            if has(name) {
-                changed.push((name, text(format!("{name} of {}", self.database))));
-            }
-        }
+        let id = |name: &str| text(format!("{name} of {}", self.database));
+        let ids = if self.edition == AZURE {
+            ["incarnation", "physical_incarnation", "database_file_guid"].map(|name| (name, id(name))).to_vec()
+        } else {
+            let fork = ("recovery_fork_guid", text(self.fork));
+            let own = [("database_file_guid", id("database_file_guid")), ("database_guid", id("database_guid")), fork];
+            // Only Azure SQL Database has these two.
+            own.into_iter().chain([("incarnation", Val::Null), ("physical_incarnation", Val::Null)]).collect()
+        };
+        changed.extend(ids.into_iter().filter(|(name, _)| has(name)));
         let hidden = self.lacks.map(|right| match right {
             Right::SeeTasks => ("task_visibility", Val::Bool(false)),
             Right::SeePages => ("page_permission", Val::Int(0)),
@@ -255,12 +271,14 @@ impl Server {
 
     /// The number of parameters tells these statements apart.
     fn unscripted(&mut self, sql: &str, parameters: &[SqlParameter], now: DateTime<Utc>) -> Vec<NativeRow> {
-        if let Some(rows) = self.hour.as_ref().and_then(|hour| hour.answer(sql, parameters, now)) {
+        let hour = self.hour.as_ref().and_then(|hour| hour.answer(sql, parameters, now));
+        let hours = || self.hours.as_ref().and_then(|hours| hours.answer(sql, parameters, now));
+        if let Some(rows) = hour.or_else(hours) {
             return rows;
         }
         let context = self.row(&scripted::database_context(self.edition), now);
         match parameters.len() {
-            0 if sql.contains("AS started_at_ticks") => vec![scripted::instance_epoch(100)],
+            0 if sql.contains("AS started_at_ticks") => vec![scripted::instance_epoch(self.started)],
             // A database of Azure SQL Database says how busy it is before some follow-ups, and this one isn't.
             0 if sql.contains("sys.dm_db_resource_stats") => vec![self.row(&scripted::catalog::pressure(), now)],
             0 => vec![self.row(&scripted::metadata_of(self.edition), now)],
@@ -336,7 +354,7 @@ type Servers = Arc<Mutex<BTreeMap<String, Server>>>;
 /// The installed SQL Server reader with its own recipes and safety rules. Of the baseline it has the activity poll, and
 /// Query Store if a server has an hour of it.
 fn installed(servers: &Servers) -> ProviderRegistration {
-    let hour = servers.lock().unwrap().values().any(|server| server.hour.is_some());
+    let hour = servers.lock().unwrap().values().any(|server| server.hour.is_some() || server.hours.is_some());
     use crate::registry::mssql::{builtin_safety, recipes};
     let polled = move |selector: &RecipeSelector| match selector {
         RecipeSelector::Collection(TelemetryCollection::Activity) => true,

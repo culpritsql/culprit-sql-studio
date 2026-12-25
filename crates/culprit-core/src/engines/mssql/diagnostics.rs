@@ -38,8 +38,9 @@ impl NativeDiagnosticInputs for Mssql {
         name: &str,
         target: &culprit_protocol::CollectionTarget,
         partition: &culprit_protocol::SourcePartition,
+        query_ids: &culprit_protocol::QueryIdGeneration,
     ) -> std::result::Result<(), culprit_protocol::DiagnosticInputIneligibility> {
-        culprit_mssql::query_store::identity::qualify_query_history_namespace(name, target, partition)
+        culprit_mssql::query_store::identity::qualify_query_history_namespace(name, target, partition, query_ids)
     }
 
     fn replay(
@@ -56,7 +57,8 @@ impl NativeDiagnosticInputs for Mssql {
         let target = &scope.target;
         let partition = &scope.partition;
         if matches!(native, MssqlOriginalCondition::QueryHistory { .. }) {
-            culprit_mssql::query_store::identity::qualify_query_history_namespace(&scope.source, target, partition)?;
+            let query_ids = culprit_protocol::QueryIdGeneration::of_scope(scope);
+            self.query_history_namespace(&scope.source, target, partition, &query_ids)?;
             return Ok((DiagnosticSourceKind::QueryHistory, culprit_model::MeasurementScope::Database));
         }
         let family = native.resource_family().ok_or(UnsupportedSource)?;

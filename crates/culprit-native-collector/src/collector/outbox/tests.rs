@@ -56,6 +56,7 @@ pub(in crate::collector) fn source() -> CollectionDescription {
         source: "query_store".into(),
         observation: culprit_core::telemetry::SourceObservation::QueryHistory(
             culprit_protocol::QueryHistoryDescription {
+                query_ids: culprit_protocol::QueryIdGeneration::InTarget,
                 acquisition_owner: None,
                 population_binding: culprit_protocol::QueryHistoryPopulationBinding::Unknown,
                 population_catalog: None,
@@ -262,6 +263,7 @@ fn marked_query_history(engine: &culprit_model::EngineId) -> (CollectionDescript
                 from: from.to_rfc3339(),
                 until: until.to_rfc3339(),
             },
+            query_ids: culprit_protocol::QueryIdGeneration::InTarget,
             acquisition_owner: None,
             population_catalog: None,
             population_binding: QueryHistoryPopulationBinding::Unknown,

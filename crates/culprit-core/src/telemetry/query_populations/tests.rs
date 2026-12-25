@@ -17,6 +17,7 @@ fn history() -> QueryHistoryDescription {
         NativeIdentity::new("same-native-id").qualified("generation", "second"),
     ];
     QueryHistoryDescription {
+        query_ids: culprit_protocol::QueryIdGeneration::InTarget,
         acquisition_owner: None,
         interval: TelemetryInterval {
             native_id: "source-interval".into(),

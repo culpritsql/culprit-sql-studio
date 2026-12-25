@@ -311,7 +311,11 @@ pub(super) fn scope(source: &CollectionDescription) -> Result<DiagnosticScope> {
         population: DiagnosticPopulation::Source { source: kind, range: source.observation.range()?.canonical()? },
         measurement_scope,
         // Query history remains in its data namespace. The present acquisition process is not a historical executor.
-        native_epoch: source.partition.native_epoch().map(str::to_owned),
+        native_epoch: match source.query_history() {
+            Some(history) => history.query_ids.id(),
+            None => source.partition.native_epoch(),
+        }
+        .map(str::to_owned),
     };
     scope.is_valid().then_some(scope).ok_or_else(|| culprit_model::locate_error!(invalid()))
 }

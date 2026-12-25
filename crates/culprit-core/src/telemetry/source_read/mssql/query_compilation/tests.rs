@@ -27,7 +27,9 @@ use culprit_mssql::source_read::query_compilation::{
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::query_definitions::NativeDefinitionIdentity;
-use culprit_protocol::{CollectionTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef, SourcePartition};
+use culprit_protocol::{
+    CollectionTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef, QueryIdGeneration, SourcePartition,
+};
 use culprit_protocol::{QueryHistoryDescription, QueryHistoryPopulationBinding, SourceReadHeader};
 
 struct Originals {
@@ -140,6 +142,7 @@ fn originals_for(nomination: NativeQueryIdentity) -> Originals {
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::QueryHistory(QueryHistoryDescription {
             interval,
+            query_ids: culprit_protocol::QueryIdGeneration::InTarget,
             acquisition_owner: Some(Box::new(context.clone())),
             population_catalog: None,
             population_binding: QueryHistoryPopulationBinding::Unknown,
@@ -199,6 +202,7 @@ fn originals_for(nomination: NativeQueryIdentity) -> Originals {
         question: SourceReadQuestion::Mssql(MssqlQuestion::CompilationHistory),
         prerequisite: SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedQueryHistoryFailure {
             query: nomination,
+            query_ids: QueryIdGeneration::InTarget,
         }),
     };
     context.observed_from = "2020-01-01T12:00:02.000000000Z".into();
@@ -305,7 +309,7 @@ fn detached_compilation_answers_stay_with_their_failed_runtime_population_and_or
     let saved = SourceReadAnswer::Mssql(MssqlAnswer::QueryCompilation(Box::new(answer)));
     assert!(saved.matches_focus(&values.focus));
     let mut forged = values.focus;
-    let SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedQueryHistoryFailure { query }) =
+    let SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedQueryHistoryFailure { query, .. }) =
         &mut forged.prerequisite
     else {
         panic!()
@@ -564,7 +568,7 @@ fn sealed_question_selects_changed_incarnation_candidates_but_cannot_change_the_
         "foreign families must reach refusal, not disappear as unrelated queries"
     );
     let mut forged = values.focus.clone();
-    let SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedQueryHistoryFailure { query }) =
+    let SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedQueryHistoryFailure { query, .. }) =
         &mut forged.prerequisite
     else {
         panic!()

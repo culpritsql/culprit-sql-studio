@@ -9,14 +9,14 @@ use crate::{
     operations::compiler_receipts::CompilationAdmissionReport,
     plan_cache::runtime::{CachedStatementContext, CachedStatementLocator},
     plan_capture::cache::CacheSelection,
-    query_store::identity::query_store_query_identity_is_complete,
+    query_store::identity::{query_store_owner, query_store_query_identity_is_complete},
     request_work::{execution_profile::MssqlParallelExchangeWait, participant::MssqlRequestFocus},
 };
 use culprit_model::{
     ActivityScopeBasis, NativeActivityIdentity, NativeQueryIdentity, ObservationBounds, i18n::Message,
 };
 use culprit_protocol::{
-    ActivityWaitClass, CollectionTarget, DiagnosticEvidenceRef, TelemetryStream,
+    ActivityWaitClass, CollectionTarget, DiagnosticEvidenceRef, QueryIdGeneration, SourcePartition, TelemetryStream,
     activity::{ActivityFocusSource, ActivityLock, ActivityRequestFocus, RequestPoint, RequestSession, RequestWork},
 };
 use serde::{Deserialize, Serialize};
@@ -74,6 +74,8 @@ pub enum MssqlPrerequisite<Row> {
     },
     ObservedQueryHistoryFailure {
         query: NativeQueryIdentity,
+        /// The ID of the query means this one only there.
+        query_ids: QueryIdGeneration,
     },
     ObservedWorkerQueue,
     ObservedCurrentExecutionRequest(CurrentExecutionPrerequisite<Row>),
@@ -174,7 +176,7 @@ impl<N: RequestSession, L: ActivityLock> MssqlPrerequisite<RequestPoint<N, L>> {
         self.question() == question
             && match self {
                 Self::CompilationAdmission { report } => report.is_valid(),
-                Self::ObservedQueryHistoryFailure { query } => query_store_query_identity_is_complete(query),
+                Self::ObservedQueryHistoryFailure { query, .. } => query_store_query_identity_is_complete(query),
                 Self::ObservedLogRateWait | Self::ObservedWorkerQueue => true,
                 Self::ObservedClientOutputWait { request } => request.output_memory_wait().is_some(),
                 Self::ObservedCurrentExecutionRequest(proof) => proof.is_valid(),
@@ -267,7 +269,21 @@ impl<Row> MssqlPrerequisite<Row> {
     }
 
     pub fn result_query(&self) -> Option<&NativeQueryIdentity> {
-        if let Self::ObservedQueryHistoryFailure { query } = self { Some(query) } else { None }
+        if let Self::ObservedQueryHistoryFailure { query, .. } = self { Some(query) } else { None }
+    }
+
+    /// The query of a failed run, if its original has `history` and the answer is from the same Query Store. The server
+    /// compared its own state with the one in the question before it answered.
+    pub fn query_in(
+        &self,
+        history: &QueryIdGeneration,
+        original: (&CollectionTarget, &SourcePartition),
+        answer: (&CollectionTarget, &SourcePartition),
+    ) -> Option<&NativeQueryIdentity> {
+        let Self::ObservedQueryHistoryFailure { query, query_ids } = self else { return None };
+        let owner = |(target, partition)| query_store_owner(target, partition, query_ids);
+        let expected = owner(original)?;
+        (query_ids == history && owner(answer) == Some(expected)).then_some(query)
     }
 
     pub fn requires_latest_original(&self) -> bool {
@@ -278,5 +294,35 @@ impl<Row> MssqlPrerequisite<Row> {
         if self.result_query().is_some() {
             reasons.push(crate::incident_history::compilation_prerequisite());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn a_failed_run_is_looked_up_only_in_its_own_query_store() {
+        let (local, _) = crate::authority::fixture::local();
+        let CollectionTarget::Database(mut database) = local.target else { panic!("native database fixture") };
+        database.incarnation = None;
+        let shop = CollectionTarget::Database(database.clone());
+        database.database = "stock".into();
+        let stock = CollectionTarget::Database(database);
+        let (before, after) = (QueryIdGeneration::Known { id: "before".into() }, QueryIdGeneration::InTarget);
+        let query = NativeQueryIdentity { query_id: "7".into(), qualifiers: BTreeMap::new() };
+        let failed = |query_ids: &QueryIdGeneration| {
+            let query_ids = query_ids.clone();
+            MssqlPrerequisite::<()>::ObservedQueryHistoryFailure { query: query.clone(), query_ids }
+        };
+        let found = |asked: &QueryIdGeneration, history: &QueryIdGeneration, answer: &CollectionTarget| {
+            let place = |target| (target, &SourcePartition::Target);
+            failed(asked).query_in(history, place(&shop), place(answer)).cloned()
+        };
+        assert_eq!(found(&before, &before, &shop), Some(query.clone()));
+        assert_eq!(found(&before, &before, &stock), None, "another database");
+        assert_eq!(found(&before, &after, &shop), None, "the original is from another state of the database");
+        assert_eq!(found(&after, &after, &shop), None, "nobody knows which state it was");
     }
 }

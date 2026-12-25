@@ -1,7 +1,7 @@
 //! Original evidence and retained diagnostic scopes use the same engine registration.
 use crate::telemetry::{CollectionDescription, DiagnosticOriginalCondition, DiagnosticScope, DiagnosticSourceKind};
 use culprit_model::MeasurementScope;
-use culprit_protocol::{CollectionTarget, DiagnosticInputIneligibility, SourcePartition};
+use culprit_protocol::{CollectionTarget, DiagnosticInputIneligibility, QueryIdGeneration, SourcePartition};
 
 pub type QualifiedDiagnosticInput = Result<(DiagnosticSourceKind, MeasurementScope), DiagnosticInputIneligibility>;
 
@@ -25,6 +25,7 @@ pub trait NativeDiagnosticInputs: Send + Sync {
         _name: &str,
         _target: &CollectionTarget,
         _partition: &SourcePartition,
+        _query_ids: &QueryIdGeneration,
     ) -> Result<(), DiagnosticInputIneligibility> {
         Err(DiagnosticInputIneligibility::UnsupportedSource)
     }

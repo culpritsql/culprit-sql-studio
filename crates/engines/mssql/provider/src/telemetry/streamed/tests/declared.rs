@@ -7,7 +7,9 @@ use culprit_mssql_knowledge::{
     catalog::{capture::CatalogRead, reads::capture::CatalogRequest},
     plan_cache::reads::capture::CacheRequest,
     plan_capture::cache::{CacheFocus, CacheRead, CacheSelection},
+    query_store::identity::query_id_generation,
     safety::{Admission, Owner},
+    source_read::logical::RecordedQuery,
 };
 use culprit_protocol::{CollectionSubject, LocalResourceReadScope};
 use futures_util::future::LocalBoxFuture;
@@ -163,11 +165,12 @@ async fn logical_on(server: Server, read: &CaptureRead, kind: LogicalRead, row: 
     let owner = LocalResourceReadScope::from_context(&context.completed(&context).unwrap()).unwrap();
     let mut focuses = vec![(None, 1)];
     if kind == LogicalRead::QueryCompilation {
-        let query_id = Some(crate::read::text(row, "query_id").unwrap());
-        focuses.push((Some(LogicalFocus { owner: owner.clone(), query_id }), 1));
+        let id = crate::read::text(row, "query_id").unwrap();
+        let query = Some(RecordedQuery { id, query_ids: query_id_generation(&context).unwrap() });
+        focuses.push((Some(LogicalFocus { owner: owner.clone(), query }), 1));
     }
     // The log components are also read from a server whose configured rate has no readable column.
-    focuses.push((Some(LogicalFocus { owner, query_id: None }), 0));
+    focuses.push((Some(LogicalFocus { owner, query: None }), 0));
     let mut captured = Vec::new();
     for (focus, configured_rate_columns) in focuses {
         let layout = in_this_database(&culprit_mssql_knowledge::query_store::reads::history::fixture::layout_row());

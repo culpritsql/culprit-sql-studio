@@ -33,16 +33,7 @@ impl ClosingHour {
     /// None is a statement that has nothing to do with Query Store.
     pub(crate) fn answer(&self, sql: &str, parameters: &[SqlParameter], now: DateTime<Utc>) -> Option<Vec<NativeRow>> {
         let asks = |what: &str| sql.contains(what);
-        // The reader asks for the sizes first, and then names the most that it takes.
-        let definition = |row: NativeRow| {
-            let Some(SqlParameter::Integer(most)) = parameters.last().filter(|_| asks("AS payload")) else {
-                return lengths(&row);
-            };
-            let fits = row
-                .columns()
-                .any(|(name, value)| name == "source_bytes" && matches!(value, Val::Int(bytes) if bytes <= most));
-            if fits { row } else { replace(&row, &[("payload", Val::Null)]) }
-        };
+        let definition = |row: NativeRow| definition(row, sql, parameters);
         let rows = if asks("AS metadata_from") {
             vec![NativeRow::of(&[("observed_at", Val::Text(utc(now))), ("metadata_from", Val::Null)])]
         } else if asks("runtime_stats_interval_id AS id") {
@@ -127,12 +118,22 @@ impl ClosingHour {
     }
 }
 
-fn of_plan(row: &NativeRow, plan: i64) -> NativeRow {
+/// The reader asks for the sizes first, and then names the most that it takes.
+pub(super) fn definition(row: NativeRow, sql: &str, parameters: &[SqlParameter]) -> NativeRow {
+    let Some(SqlParameter::Integer(most)) = parameters.last().filter(|_| sql.contains("AS payload")) else {
+        return lengths(&row);
+    };
+    let fits =
+        row.columns().any(|(name, value)| name == "source_bytes" && matches!(value, Val::Int(bytes) if bytes <= most));
+    if fits { row } else { replace(&row, &[("payload", Val::Null)]) }
+}
+
+pub(super) fn of_plan(row: &NativeRow, plan: i64) -> NativeRow {
     replace(row, &["id", "plan_id", "definition_plan_id"].map(|column| (column, Val::Int(plan))))
 }
 
 /// A plan whose text the server has.
-fn with_text(plan: i64) -> NativeRow {
+pub(super) fn with_text(plan: i64) -> NativeRow {
     let xml = format!(
         r#"<ShowPlanXML xmlns="http://schemas.microsoft.com/sqlserver/2004/07/showplan" Version="1.{plan}"><BatchSequence/></ShowPlanXML>"#
     );
@@ -146,6 +147,6 @@ fn at(recorded: &str) -> Val {
     Val::Text(recorded.into())
 }
 
-fn utc(at: DateTime<Utc>) -> String {
+pub(super) fn utc(at: DateTime<Utc>) -> String {
     at.format("%Y-%m-%dT%H:%M:%S%.6fZ").to_string()
 }

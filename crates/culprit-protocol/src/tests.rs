@@ -508,6 +508,7 @@ fn export_protocol_declarations() {
     query_definitions::NativeRetainedPlan::export(&config).unwrap();
     query_definitions::ObjectDefinitionRecord::<()>::export(&config).unwrap();
     QueryHistoryDescription::export(&config).unwrap();
+    QueryIdGeneration::export(&config).unwrap();
     QueryHistoryPopulationBinding::export(&config).unwrap();
     QueryHistoryPopulationBindingEntry::export(&config).unwrap();
     SampleHistoryDescription::export(&config).unwrap();

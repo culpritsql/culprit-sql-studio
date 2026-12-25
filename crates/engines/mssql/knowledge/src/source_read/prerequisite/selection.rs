@@ -8,15 +8,15 @@ use crate::{
 };
 use culprit_model::{ActivityKey, NativeActivityIdentity, NativeIdentity, NativeQueryIdentity};
 use culprit_protocol::{
-    DiagnosticEvidenceRef,
+    DiagnosticEvidenceRef, QueryIdGeneration,
     activity::{ActivityLock, ActivityRequestFocus, RequestPoint, RequestSession},
     source_read::FollowupOrigin,
 };
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub enum ReadTrigger<'a> {
     Admission(&'a CompilationAdmissionReport),
-    History(&'a NativeIdentity),
+    History { query: &'a NativeIdentity, query_ids: QueryIdGeneration },
     Cleanup { session: &'a NativeActivityIdentity, transaction: &'a NativeActivityIdentity },
     WorkerQueue,
     LogRate,
@@ -34,9 +34,10 @@ impl<'a> ReadTrigger<'a> {
         }
     }
 
-    pub fn from_original(condition: &'a MssqlOriginalCondition) -> Option<Self> {
+    /// `query_ids` belong to the original, and only a query from Query Store has an ID that needs them.
+    pub fn from_original(condition: &'a MssqlOriginalCondition, query_ids: QueryIdGeneration) -> Option<Self> {
         match condition {
-            MssqlOriginalCondition::QueryHistory { query, .. } => Some(Self::History(query)),
+            MssqlOriginalCondition::QueryHistory { query, .. } => Some(Self::History { query, query_ids }),
             MssqlOriginalCondition::CleanupBoundary { session, transaction } => {
                 Some(Self::Cleanup { session, transaction })
             }
@@ -63,9 +64,10 @@ impl<'a> ReadTrigger<'a> {
             (Self::Admission(report), MssqlQuestion::CompilationHistory) => {
                 MssqlPrerequisite::CompilationAdmission { report: Box::new(report.clone()) }
             }
-            (Self::History(query), MssqlQuestion::CompilationHistory) => {
+            (Self::History { query, query_ids }, MssqlQuestion::CompilationHistory) => {
                 MssqlPrerequisite::ObservedQueryHistoryFailure {
                     query: NativeQueryIdentity { query_id: query.id.clone(), qualifiers: query.qualifiers.clone() },
+                    query_ids,
                 }
             }
             (Self::WorkerQueue, MssqlQuestion::WorkerStarvation) => MssqlPrerequisite::ObservedWorkerQueue,
@@ -85,9 +87,10 @@ impl<'a> ReadTrigger<'a> {
             (Self::Admission(original), MssqlPrerequisite::CompilationAdmission { report }) => {
                 original == report.as_ref()
             }
-            (Self::History(original), MssqlPrerequisite::ObservedQueryHistoryFailure { query }) => {
-                query.query_id == original.id && query.qualifiers == original.qualifiers
-            }
+            (
+                Self::History { query: original, query_ids: owner },
+                MssqlPrerequisite::ObservedQueryHistoryFailure { query, query_ids },
+            ) => query.query_id == original.id && query.qualifiers == original.qualifiers && owner == *query_ids,
             (
                 Self::Cleanup { session: original_session, transaction: original_transaction },
                 MssqlPrerequisite::ObservedCleanupBoundary { session, transaction },
@@ -117,7 +120,7 @@ impl<N: RequestSession, L: ActivityLock> MssqlPrerequisite<RequestPoint<N, L>> {
         condition: MssqlOriginalCondition,
         boundary: Option<&MssqlCleanupTransaction>,
     ) -> bool {
-        if let Self::ObservedQueryHistoryFailure { query } = self {
+        if let Self::ObservedQueryHistoryFailure { query, .. } = self {
             let MssqlOriginalCondition::QueryHistory { query: original, .. } = condition else {
                 return false;
             };
@@ -133,7 +136,8 @@ impl<N: RequestSession, L: ActivityLock> MssqlPrerequisite<RequestPoint<N, L>> {
         {
             return false;
         }
-        ReadTrigger::from_original(&condition).is_some_and(|trigger| trigger.accepts(self))
+        // Only a failed run needs the IDs of a history, and it has returned above.
+        ReadTrigger::from_original(&condition, QueryIdGeneration::InTarget).is_some_and(|trigger| trigger.accepts(self))
     }
 }
 

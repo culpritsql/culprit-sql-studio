@@ -165,6 +165,16 @@ Query Store can have only a statement's hash in one hour and its text in the nex
 finding and one incident. If two statements can have the hash, nobody knows whose hour it was. Its finding says so, and
 the hour counts for neither of them.
 
+Hours are only compared if their query IDs mean the same queries, and an incident only goes on for as long as they do.
+On Azure SQL Database, the database's own ID says that. On SQL Server 2022, Culprit uses `database_guid` and
+`recovery_fork_guid` from `sys.database_recovery_status`, which every login that can connect sees. Both stay as they are
+when the server restarts and when the database is renamed, taken offline or attached again. After a restore, the
+comparison starts again, because query 3 may be another one by then. The findings of each hour stay in any case.
+
+In an availability group, Culprit expects both IDs to be the same on every replica, so that an incident goes on after a
+failover. If a failover starts a new recovery fork, the comparison starts again as after a restore. Neither has been
+measured yet.
+
 ### Sustained replication pressure
 
 Culprit compares three consecutive scheduled replication captures from the same native owner. It opens one incident for the affected PostgreSQL slot or sender, MySQL or MariaDB channel, Group Replication member queue, or Galera member queue when both later measurements exceed the baseline by at least 64 MiB of WAL, 30 seconds of unconfigured channel lag, or 100 queued transactions, respectively. A plateau above that threshold keeps the incident active. Each comparison requires complete coverage, consistent roles and nonoverlapping capture windows at most an hour apart.

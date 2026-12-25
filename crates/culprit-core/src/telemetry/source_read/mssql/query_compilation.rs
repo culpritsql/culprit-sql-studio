@@ -28,13 +28,10 @@ impl SourceReadResponse<'_> {
         else {
             return Err(culprit_model::locate_error!(invalid()));
         };
-        let query = proof.result_query().ok_or_else(|| culprit_model::locate_error!(invalid()))?;
-        let namespace =
-            original_source.query_store_namespace().ok_or_else(|| culprit_model::locate_error!(invalid()))?;
-        if self.rows.source().query_store_namespace() != Some(namespace) {
-            return Err(culprit_model::locate_error!(invalid()));
-        }
         let history = original_source.query_history().ok_or_else(|| culprit_model::locate_error!(invalid()))?;
+        let [failed, answer] = [original_source, self.rows.source()].map(|source| (&source.target, &source.partition));
+        let query = proof.query_in(&history.query_ids, failed, answer);
+        let query = query.ok_or_else(|| culprit_model::locate_error!(invalid()))?;
         let selection = QueryCompilationSelection::from_candidates(
             query,
             &self.receipts.result,

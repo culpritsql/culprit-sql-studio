@@ -3,7 +3,7 @@ use crate::local_source::Context;
 use crate::row::invalid_data;
 use crate::session::{ReadError, SqlServerSession};
 use culprit_model::{Error, ErrorCode, Result};
-use culprit_protocol::{CollectionStop, CollectionTarget, NativeReadContext};
+use culprit_protocol::{CollectionStop, CollectionTarget, NativeReadContext, QueryIdGeneration};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Profile {
@@ -79,6 +79,9 @@ impl DatabaseAcquisition {
     }
     pub fn owner(&self) -> Result<NativeReadContext> {
         self.native.completed(&self.native)
+    }
+    pub fn query_id_generation(&self) -> Result<QueryIdGeneration> {
+        crate::query_store::identity::query_id_generation(&self.native)
     }
     pub fn target(&self) -> CollectionTarget {
         self.native.activity.database.clone().into()
