@@ -155,6 +155,17 @@ fn a_shared_report_cuts_a_password_from_the_scan_a_file_is_compared_with() {
     assert!(!serde_json::to_string(&health).unwrap().contains("hunter2"));
 }
 
+/// The row ID of a broken key can be a value of the table.
+#[test]
+fn a_row_of_sqlite_loses_its_row_ids_before_it_is_saved() {
+    let key = json!({"table": "orders", "columns": ["customer_id"], "parent": "customers", "rows": 2, "more": false,
+                     "row_ids": ["4711", "4712"]});
+    let mut row = ObservationBody::Engine(fact("sqlite", "broken-foreign-keys", json!({"keys": [key]})));
+    row.redact_sample(&culprit_sqlite_portable::PROFILE);
+    let saved = serde_json::to_string(&row).unwrap();
+    assert!(saved.contains("customer_id") && !saved.contains("471"), "{saved}");
+}
+
 /// A log file, its catalog entry and the log-rate component of a Hyperscale database.
 fn log_facts() -> [EngineFact; 3] {
     let mut io: Value =
