@@ -10,6 +10,7 @@ use super::{
 };
 use crate::collector::capture::{CaptureResult, ReadStage};
 use chrono::{DateTime, Utc};
+use culprit_collector::ending::Ending;
 use culprit_core::telemetry::*;
 use culprit_model::error_detail::{CollectionStop, OutboxProblem};
 use culprit_model::locate_error;
@@ -60,6 +61,8 @@ pub(super) struct WorkResult {
     pub passed: Vec<culprit_model::MeasurementScope>,
     /// The full queue that refused this read.
     pub refused: Option<Error>,
+    /// The queue takes nothing more before it has settled what an earlier read left behind.
+    pub needs_recovery: bool,
     pub changed: Option<Box<ChangedDatabase>>,
     /// The source's own record has to show that this read has ended.
     pub doubt: Option<Doubt>,
@@ -317,6 +320,7 @@ pub(super) fn completed_for(
         cost,
         passed,
         refused: None,
+        needs_recovery: false,
         changed: None,
         doubt: None,
     })
@@ -360,10 +364,7 @@ pub(super) fn failure_for(
         (true, Some(_)) => CollectionStop::CancellationUnconfirmed.error().with_diagnostic_from(&error),
         (true, None) => locate_error!(CollectionStop::CancellationUnconfirmed.error()),
     };
-    if let Some(ErrorDetail::Outbox(problem)) = error.detail
-        && problem != OutboxProblem::Capacity
-        && !problem.is_full()
-    {
+    if !unconfirmed && Ending::of(&error).is_some() {
         return Err(error);
     }
     let stopped = CollectionStop::from_error(&error);
@@ -397,6 +398,7 @@ pub(super) fn failure_for(
         outcome,
         cost: Default::default(),
         passed: vec![],
+        needs_recovery: error.detail == Some(ErrorDetail::Outbox(OutboxProblem::RecoveryRequired)),
         refused: refused.then_some(error),
         changed: None,
         doubt: None,

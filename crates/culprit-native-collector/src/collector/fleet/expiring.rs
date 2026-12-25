@@ -38,10 +38,12 @@ impl FleetRunner<'_> {
     /// After a start, what every schedule has read before.
     pub(super) async fn restore_retention(&mut self) -> Result<()> {
         self.retention = Retention::declared(self.backend, &self.scheduler);
+        let mut noted = Ok(());
         for key in self.retention.0.keys().cloned().collect::<Vec<_>>() {
-            self.note_what_expires(&key).await?;
+            // One that nobody can read here costs no other its place.
+            noted = noted.and(self.note_what_expires(&key).await);
         }
-        Ok(())
+        noted
     }
 
     /// Once a read has ended, whatever became of it.

@@ -1,5 +1,9 @@
 //! Reporting durable and live collection outcomes without opening a native source.
-use crate::delivery::{journal::DeliveryJournal, recovery::EvidenceProblem, worker::DeliveryWorker};
+use crate::{
+    delivery::{journal::DeliveryJournal, recovery::EvidenceProblem, worker::DeliveryWorker},
+    ending::Ended,
+    failing::{Failed, Fate, Stage, rule_of},
+};
 use culprit_model::{CaptureIdentity, DatabaseIdentity, DatabaseLocation, Error, Result, error::NamedRule};
 use culprit_model::{format, t};
 use culprit_protocol::lost_read::{EndUnknown, ReadEnd};
@@ -33,6 +37,30 @@ pub struct UnusableEvidence {
     pub error: Error,
 }
 
+/// A piece of the collector's own work that failed for a reason nobody planned for. The rest goes on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FailedWork {
+    pub stage: Stage,
+    /// The sample, the hour, the question or the range. For work that comes back anyway, the word of its stage.
+    pub piece: String,
+    pub connection: Option<String>,
+    /// The place in the code that reported the error.
+    pub rule: String,
+    /// It isn't tried again.
+    pub given_up: bool,
+}
+impl FailedWork {
+    pub fn new(failed: Failed<'_>, error: &Error, fate: Fate) -> Self {
+        Self {
+            stage: failed.stage,
+            piece: failed.piece.into(),
+            connection: failed.connection.map(str::to_owned),
+            rule: rule_of(error),
+            given_up: fate.is_given_up(),
+        }
+    }
+}
+
 /// No capture leaves the queue meanwhile.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ArchiveOutage {
@@ -44,6 +72,10 @@ pub struct ArchiveOutage {
 }
 
 pub trait ServiceReporter: Sync {
+    /// Told when a piece fails for the first time and when it is given up.
+    fn work_failed(&self, _work: &FailedWork) -> Result<()> {
+        Ok(())
+    }
     /// A persisted retry can postpone the first attempt after restart.
     fn restored_retry(&self, _retry: FleetScheduleRetry<'_>) -> Result<()> {
         Ok(())
@@ -301,14 +333,17 @@ pub async fn run_delivery<D: RangeDomain + PartialEq>(
     worker: &mut DeliveryWorker<'_, D>,
     cancellation: &CancellationToken,
     reporter: &dyn ServiceReporter,
-) -> Result<()> {
+) -> Result<(), Ended> {
     worker.run(cancellation, &|id, result| reporter.delivery(id, result)).await
 }
 
 #[cfg(test)]
 mod tests {
     use crate::lifecycle::with_background;
-    use culprit_model::error_detail::{CollectionStop, DeliveryProblem};
+    use culprit_model::{
+        Error,
+        error_detail::{CollectionStop, DeliveryProblem},
+    };
     use std::sync::atomic::{AtomicBool, Ordering};
     use tokio_util::sync::CancellationToken;
 
@@ -340,7 +375,7 @@ mod tests {
             saved.store(true, Ordering::Release);
             Ok(())
         };
-        assert_eq!(with_background(&cancellation, async { Ok(7) }, delivery).await.unwrap(), 7);
+        assert_eq!(with_background(&cancellation, async { Ok::<_, Error>(7) }, delivery).await.unwrap(), 7);
         assert!(saved.load(Ordering::Acquire));
     }
 }

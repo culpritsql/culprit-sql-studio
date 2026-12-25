@@ -22,6 +22,7 @@ impl DiagnosticAnalysisIssue {
             Self::Queued
             | Self::NoGapBetweenPolls
             | Self::NotPlanned { .. }
+            | Self::GivenUp { .. }
             | Self::CostUnqualified
             | Self::PolicyChanged
             | Self::MissingNativeIdentity { .. }
@@ -50,6 +51,7 @@ impl DiagnosticAnalysisIssue {
             | Self::Unsupported
             | Self::EvidenceUnavailable
             | Self::ConnectionUnproven
+            | Self::GivenUp { .. }
             | Self::Capacity => true,
             Self::Refused { .. } | Self::SourceUnavailable { .. } => self.may_be_asked_again(),
             Self::Queued

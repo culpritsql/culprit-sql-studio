@@ -12,11 +12,15 @@ pub(super) const WITHOUT_ARCHIVE: Duration = Duration::from_secs(60);
 
 /// One reading of the queue for one turn of the fleet.
 pub(super) struct Turn {
-    /// None without an archive. A read is then tried, and its refusal reported.
+    /// None without an archive, or if nobody could look. A read is then tried, and its refusal reported.
     queue: Option<QueueRoom>,
     refusal: OnceLock<Error>,
 }
 impl Turn {
+    /// Nobody could look at the queue.
+    pub fn unknown() -> Self {
+        Self { queue: None, refusal: OnceLock::new() }
+    }
     /// Asked only about reads that could start now, so a refusal is one that delays work.
     pub fn fits(&self, due: Due<'_, NativeDataset>) -> bool {
         let Some(queue) = &self.queue else { return true };

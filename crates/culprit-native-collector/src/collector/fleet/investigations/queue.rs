@@ -6,7 +6,7 @@ use super::round_time::{Round, RoundTime};
 use super::*;
 use crate::collector::delivery::recovery::is_unusable;
 use crate::collector::diagnostics::{
-    check_archive_answers, defer_question, lose_question, read_recovery, record_investigation,
+    Judged, Rejected, check_archive_answers, defer_question, lose_question, read_recovery, record_investigation,
 };
 use crate::collector::fleet::FleetBackend;
 use crate::collector::fleet::FleetJournal;
@@ -16,6 +16,7 @@ use crate::collector::fleet::schedule::Scheduler;
 use crate::collector::fleet::scheduler::{FocusEnrollment, FocusedRuntimeState};
 use crate::collector::fleet::storage::CaptureStorage;
 use crate::collector::outbox::{DiagnosticInputState, Outbox, is_missing};
+use culprit_collector::failing::{Failed, Fate, Stage, is_its_own, rule_of};
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::{Error, locate_error};
 use culprit_protocol::{
@@ -105,9 +106,11 @@ impl Investigations {
         let outbox = &mut *owners.storage.outbox;
         let checkpoint = outbox.diagnostic_checkpoint(&binding.source.target, DIAGNOSTIC_CONTROLLER_VERSION).await?;
         let Some(checkpoint) = checkpoint else { return Ok(Vec::new()) };
+        let records = owners.storage.outbox.records().clone();
         let mut queued = BTreeSet::new();
         for intent in owners.journal.focused_intents().await? {
-            let state = owners.scheduler.focused_state(&intent.key()?).ok_or_else(|| locate_error!(state_failed()))?;
+            let key = intent.key()?;
+            let state = owners.scheduler.focused_state(&key).ok_or_else(|| locate_error!(state_failed()))?;
             if state.status.is_completed() {
                 continue;
             }
@@ -118,8 +121,14 @@ impl Investigations {
                     || had_its_chance(&intent, &state)
                     || intent.focus.activity_participant().is_some()
                         && !checkpoint.episodes.iter().any(|episode| episode.id == intent.episode_id));
-            if over && is_idle(&state) && !round.stopped.is_cancelled() {
-                self.cancel_stale(owners, started, round, &intent, &state.job).await?;
+            let may_go = !round.stopped.is_cancelled() && !records.waits(Stage::AskedQuestions, &key);
+            let has_left = if over && is_idle(&state) && may_go {
+                let cancelled = self.cancel_stale(owners, started, round, &intent, &state.job).await;
+                self.costs_only_itself(owners, started, &intent, cancelled).await?
+            } else {
+                false
+            };
+            if has_left {
                 round.finished_one();
             } else {
                 queued.insert(intent.episode_id);
@@ -154,9 +163,17 @@ impl Investigations {
             {
                 continue;
             }
+            debug_assert_eq!(candidate.piece, planning::saved_piece(&candidate.job.target, &candidate.intent)?);
             if let Err(broken) = storage.outbox.pin_investigation_parent(&candidate.intent).await? {
-                if self.bindings.remember_lost(candidate.question) {
-                    lose(storage.outbox, &candidate.intent, &candidate.job, &broken);
+                let tried = planning::Tried {
+                    piece: &candidate.piece,
+                    connection: &candidate.job.connection,
+                    server: &candidate.intent.qualification.scope().target(),
+                    incident: &candidate.intent.episode_id,
+                };
+                let over = tried.failed(storage.outbox, Rejected::Rule(broken)).await?;
+                if let (Some(issue), Some(note)) = (over, &candidate.note) {
+                    note.say(storage.outbox, issue).await?;
                 }
                 continue;
             }
@@ -164,6 +181,7 @@ impl Investigations {
                 FocusEnrollment::Enqueued(update) => {
                     let clock = journal.enqueue_focused(candidate.intent, *update).await?;
                     scheduler.persisted(clock)?;
+                    storage.outbox.records().stage_works(Stage::Questions).await?;
                     enqueued = true;
                     if let Some(note) = &candidate.note {
                         note.say(storage.outbox, DiagnosticAnalysisIssue::Queued).await?;
@@ -250,6 +268,8 @@ impl Investigations {
         mut intents: Vec<DiagnosticInvestigationIntent>,
     ) -> Result<()> {
         let cancellation = &round.stopped;
+        let records = owners.storage.outbox.records().clone();
+        intents.retain(|intent| !intent.key().is_ok_and(|key| records.waits(Stage::AskedQuestions, &key)));
         if let Some(after) = &self.maintenance.after {
             let split = intents.partition_point(|intent| intent.key().is_ok_and(|key| key <= *after));
             intents.rotate_left(split);
@@ -258,29 +278,10 @@ impl Investigations {
             if cancellation.is_cancelled() {
                 return Ok(());
             }
-            let key = intent.key()?;
             // A missing artifact cannot monopolize every later metadata pass.
-            let before = self.maintenance.after.replace(key.clone());
-            let state = owners.scheduler.focused_state(&key).ok_or_else(|| locate_error!(state_failed()))?;
-            if !crate::collector::fleet::schedule::matches_intent(&state.job, &intent) {
-                return Err(locate_error!(state_failed()));
-            }
-            if let FocusStatus::Completed { result } = &state.status {
-                if self.result_consumed(owners.storage, &intent, &state.job, result, round).await? {
-                    let update =
-                        owners.scheduler.retire_focused(&key, started.elapsed(), culprit_collector::clock::now())?;
-                    owners.scheduler.persisted(owners.journal.retire_focused(update).await?)?;
-                    owners.storage.outbox.release_investigation_parent(&key).await?;
-                }
-            } else {
-                let has_result = state.status == FocusStatus::Pending
-                    && matches!(intent.focus, DiagnosticFocus::SourceRead { .. })
-                    && matches!(state.source_work, SourceWorkState::Quiescent | SourceWorkState::Unconfirmed)
-                    && self.reconcile_source_read(owners, started, round, &intent, &state.job).await?;
-                if !has_result && is_idle(&state) && self.bindings.get(&state.job.target).is_some() {
-                    self.cancel_stale(owners, started, round, &intent, &state.job).await?;
-                }
-            }
+            let before = self.maintenance.after.replace(intent.key()?);
+            let maintained = self.maintain_one(owners, started, round, &intent).await;
+            self.costs_only_itself(owners, started, &intent, maintained).await?;
             if cancellation.is_cancelled() {
                 // The next round begins with it and has more time. Behind a quick one it would never have enough. For the
                 // archive no round waits longer, so there the others go first.
@@ -305,6 +306,72 @@ impl Investigations {
         self.prune_receipts(owners.journal, owners.storage.outbox, started.elapsed(), cancellation).await
     }
 
+    async fn maintain_one(
+        &self,
+        owners: &mut QueueOwners<'_, '_>,
+        started: tokio::time::Instant,
+        round: &Round,
+        intent: &DiagnosticInvestigationIntent,
+    ) -> Judged<()> {
+        let key = intent.key()?;
+        let state = owners.scheduler.focused_state(&key).ok_or_else(|| locate_error!(state_failed()))?;
+        if !crate::collector::fleet::schedule::matches_intent(&state.job, intent) {
+            return Err(locate_error!(state_failed()).into());
+        }
+        if let FocusStatus::Completed { result } = &state.status {
+            if self.result_consumed(owners.storage, intent, &state.job, result, round).await? {
+                was_answered(owners.storage.outbox, intent, &state.job).await?;
+                retire(owners, started, &key).await?;
+            }
+            return Ok(());
+        }
+        let has_result = state.status == FocusStatus::Pending
+            && matches!(intent.focus, DiagnosticFocus::SourceRead { .. })
+            && matches!(state.source_work, SourceWorkState::Quiescent | SourceWorkState::Unconfirmed)
+            && self.reconcile_source_read(owners, started, round, intent, &state.job).await?;
+        if !has_result && is_idle(&state) && self.bindings.get(&state.job.target).is_some() {
+            self.cancel_stale(owners, started, round, intent, &state.job).await?;
+        }
+        Ok(())
+    }
+
+    /// A question that fails for a reason nobody planned for rests while the others go on, and then this is false. After its
+    /// last try it leaves the queue, and its incident says why. One that breaks a rule itself has only that try.
+    async fn costs_only_itself(
+        &self,
+        owners: &mut QueueOwners<'_, '_>,
+        started: tokio::time::Instant,
+        intent: &DiagnosticInvestigationIntent,
+        result: Judged<()>,
+    ) -> Result<bool> {
+        let key = intent.key()?;
+        let records = owners.storage.outbox.records().clone();
+        let (error, breaks_a_rule) = match result {
+            Ok(()) => {
+                records.went_well(Stage::AskedQuestions, &key).await?;
+                return Ok(true);
+            }
+            Err(Rejected::Rule(error)) => (error, true),
+            Err(Rejected::Failed(error)) if is_its_own(&error) => (error, false),
+            Err(Rejected::Failed(error)) => return Err(error),
+        };
+        let state = owners.scheduler.focused_state(&key);
+        if let Some(state) = state.as_ref().filter(|_| breaks_a_rule) {
+            lose(owners.storage.outbox, intent, &state.job, &error);
+        }
+        let connection = state.as_ref().map(|state| state.job.connection.as_str());
+        let (is_final, is_own_fault) = (breaks_a_rule, breaks_a_rule);
+        let failed = Failed { connection, is_final, is_own_fault, ..Failed::new(Stage::AskedQuestions, &key) };
+        if let Fate::GivenUp { failures } = records.failed(failed, &error).await?
+            && let Some(state) = &state
+        {
+            let issue = DiagnosticAnalysisIssue::GivenUp { rule: rule_of(&error), tries: failures };
+            give_up(owners, started, intent, state, issue).await?;
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
     async fn reconcile_source_read(
         &self,
         owners: &mut QueueOwners<'_, '_>,
@@ -327,6 +394,7 @@ impl Investigations {
             culprit_collector::clock::now(),
         )?;
         owners.scheduler.persisted(owners.journal.update_scheduler(update).await?)?;
+        was_answered(owners.storage.outbox, intent, job).await?;
         Ok(true)
     }
 
@@ -337,16 +405,15 @@ impl Investigations {
         round: &Round,
         intent: &DiagnosticInvestigationIntent,
         job: &FocusedJob,
-    ) -> Result<()> {
+    ) -> Judged<()> {
         let storage = &mut *owners.storage;
         let Some((source, row)) =
             resolve_question(storage.outbox, &job.connection, &intent.focus, storage.recovery, round).await?
         else {
             return Ok(());
         };
-        if let Err(broken) = check_record(intent, &source, &row) {
-            return self.cancel_lost(owners, started, round, intent, job, &broken).await;
-        }
+        // One that isn't about its record or its incident any more can't be answered.
+        check_record(intent, &source, &row).map_err(Rejected::Rule)?;
         let current = owners
             .storage
             .outbox
@@ -358,7 +425,7 @@ impl Investigations {
         let episode = checkpoint.episodes.iter().find(|episode| episode.id == intent.episode_id);
         if episode.is_some_and(|episode| !episode.matches_focus(&intent.focus)) {
             let broken = locate_error!(DeliveryProblem::Integrity.error(), "investigation.question.other_incident");
-            return self.cancel_lost(owners, started, round, intent, job, &broken).await;
+            return Err(Rejected::Rule(broken));
         }
         let owed = episode.filter(|episode| episode.needs_question(&intent.focus));
         let issue = match owed {
@@ -384,24 +451,8 @@ impl Investigations {
         if owed.is_some() {
             defer_question(owners.storage.outbox, intent, issue.clone()).await?;
         }
-        cancel(owners, started, job, issue).await
-    }
-
-    /// A saved question that isn't about its record or its incident any more can't be answered.
-    async fn cancel_lost(
-        &self,
-        owners: &mut QueueOwners<'_, '_>,
-        started: tokio::time::Instant,
-        round: &Round,
-        intent: &DiagnosticInvestigationIntent,
-        job: &FocusedJob,
-        broken: &Error,
-    ) -> Result<()> {
-        if round.stopped.is_cancelled() {
-            return Ok(());
-        }
-        let issue = lose(owners.storage.outbox, intent, job, broken);
-        cancel(owners, started, job, issue).await
+        cancel(owners, started, &job.key, issue).await?;
+        Ok(())
     }
 
     fn metadata_issue(
@@ -612,6 +663,11 @@ pub(super) fn check_record(
     Err(locate_error!(DeliveryProblem::Integrity.error(), "investigation.question.other_record"))
 }
 
+/// Its answer was used, so what went wrong on the way to it doesn't count any more.
+async fn was_answered(outbox: &Outbox, intent: &DiagnosticInvestigationIntent, job: &FocusedJob) -> Result<()> {
+    outbox.records().went_well(Stage::Questions, &planning::saved_piece(&job.target, intent)?).await
+}
+
 /// This question breaks a rule. Returns what its incident says about it.
 pub(super) fn lose(
     outbox: &Outbox,
@@ -636,15 +692,43 @@ async fn leave_unanswered(
     record_investigation(outbox, event).await.map(drop)
 }
 
+async fn retire(owners: &mut QueueOwners<'_, '_>, started: tokio::time::Instant, key: &str) -> Result<()> {
+    let update = owners.scheduler.retire_focused(key, started.elapsed(), culprit_collector::clock::now())?;
+    owners.scheduler.persisted(owners.journal.retire_focused(update).await?)?;
+    owners.storage.outbox.release_investigation_parent(key).await
+}
+
 async fn cancel(
     owners: &mut QueueOwners<'_, '_>,
     started: tokio::time::Instant,
-    job: &FocusedJob,
+    key: &str,
     issue: DiagnosticAnalysisIssue,
 ) -> Result<()> {
-    let update = owners.scheduler.cancel_focused(&job.key, started.elapsed(), culprit_collector::clock::now())?;
+    let update = owners.scheduler.cancel_focused(key, started.elapsed(), culprit_collector::clock::now())?;
     owners.scheduler.persisted(owners.journal.cancel_focused(update, issue).await?)?;
-    owners.storage.outbox.release_investigation_parent(&job.key).await
+    owners.storage.outbox.release_investigation_parent(key).await
+}
+
+/// A read that may still run keeps its place until it has ended.
+async fn give_up(
+    owners: &mut QueueOwners<'_, '_>,
+    started: tokio::time::Instant,
+    intent: &DiagnosticInvestigationIntent,
+    state: &FocusedRuntimeState,
+    issue: DiagnosticAnalysisIssue,
+) -> Result<()> {
+    if matches!(state.status, FocusStatus::Completed { .. }) {
+        return retire(owners, started, &state.job.key).await;
+    }
+    if !is_idle(state) {
+        return Ok(());
+    }
+    // What is wrong with the question may be its incident. Then only the receipt has the reason.
+    match defer_question(owners.storage.outbox, intent, issue.clone()).await {
+        Err(error) if !is_its_own(&error) => return Err(error),
+        _ => {}
+    }
+    cancel(owners, started, &state.job.key, issue).await
 }
 
 /// Nothing of it runs at the source, so it can be dropped.

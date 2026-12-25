@@ -3,10 +3,22 @@
 use super::*;
 use culprit_model::workload::heavy::RecordedHour;
 
+#[derive(Clone)]
 pub struct WaitingHour {
     number: i64,
     pub observation_id: String,
-    pub recorded: RecordedHour,
+    /// Its database. The hours of one database follow one another.
+    pub connection: String,
+    recorded: String,
+}
+impl WaitingHour {
+    /// The name of this piece of work, for whoever keeps what failed.
+    pub fn piece(&self) -> String {
+        format!("{}/{}", self.observation_id, self.number)
+    }
+    pub fn recorded(&self) -> Result<RecordedHour> {
+        serde_json::from_str(&self.recorded).map_err(|_| locate_error!(integrity()))
+    }
 }
 
 /// Only a capture that the controller diagnoses can open an incident. A later analysis of the same one replaces the
@@ -35,22 +47,26 @@ pub fn save_hour(tx: &CaptureTx<'_>, observation_id: &str, recorded: &RecordedHo
     capture_journal::pin(tx, &hour_owner(number), observation_id)
 }
 
-/// The oldest one whose own diagnosis is done.
-pub fn next_hour(conn: &JournalRead<'_>, controller_version: u32) -> Result<Option<WaitingHour>> {
-    let found: Option<(i64, String, String)> = conn
-        .db()
+/// The oldest one whose own diagnosis is done, of a database that isn't `resting`.
+pub fn next_hour(conn: &JournalRead<'_>, controller_version: u32, resting: &[String]) -> Result<Option<WaitingHour>> {
+    conn.db()
         .query_row(
-            "SELECT h.number,h.observation_id,h.recorded FROM diagnostic_hours h
+            "SELECT h.number,h.observation_id,i.connection,h.recorded FROM diagnostic_hours h
              JOIN diagnostic_inputs i ON i.observation_id=h.observation_id
-             WHERE i.acknowledged=1 AND i.controller_version=?1 ORDER BY h.number LIMIT 1",
-            [controller_version],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+             WHERE i.acknowledged=1 AND i.controller_version=?1 AND i.connection NOT IN (SELECT value FROM json_each(?2))
+             ORDER BY h.number LIMIT 1",
+            params![controller_version, encode(&resting)?],
+            |row| {
+                Ok(WaitingHour {
+                    number: row.get(0)?,
+                    observation_id: row.get(1)?,
+                    connection: row.get(2)?,
+                    recorded: row.get(3)?,
+                })
+            },
         )
         .optional()
-        .map_err(failed_here!())?;
-    let Some((number, observation_id, recorded)) = found else { return Ok(None) };
-    let recorded = serde_json::from_str(&recorded).map_err(|_| locate_error!(integrity()))?;
-    Ok(Some(WaitingHour { number, observation_id, recorded }))
+        .map_err(failed_here!())
 }
 
 /// What waits for this capture, for each history that it has.

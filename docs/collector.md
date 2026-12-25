@@ -2782,7 +2782,8 @@ manifests are cached within bounded process-local limits; restarting reopens the
 
 An answer from the warehouse that can't be read counts as a failed request, whatever its HTTP status. The range is tried
 again after at most five minutes, like after any failed request. Delivery gives a range up only after 10,000 failures, or
-at once when the warehouse shows other rows than the archive has, or when its tables or the destination have changed.
+at once when the warehouse shows other rows than the archive has, or when its tables or the destination have changed. A
+failure that no rule expects is [work that failed](#what-ends-the-collector-and-what-only-fails).
 
 If the archive lists a range but answers that its manifest is missing or damaged, delivery reports the range once, counts
 it with its own quarantined ranges and goes on with the next one. After a restart it looks at the range again. When the
@@ -3050,6 +3051,7 @@ The body of `/ready` names every reason, also when it answers 200, and puts the 
 | `every-read-failing` | 503 | The reads of every database fail, and none has been complete for 15 minutes. |
 | `analysis-silent` | 503 | The analysis worker hasn't reported for 30 seconds. |
 | `analysis-settings` | 503 | The saved analyses belong to other settings, so no analysis runs. |
+| `work-broken` | 503 | Everything in one stage fails at the same place in the code. The text names the stage and the place. Nothing is given up. See [what only fails](#what-ends-the-collector-and-what-only-fails). |
 | `group-held` | 200 | An earlier read of this group may still run. The other groups go on, and the hold is likely to end by itself. |
 | `reads-failing` | 200 | The reads of some databases fail. The text says how many and since when. |
 | `reads-late` | 200 | Some schedules are overdue, but the collector is still running: it reads other databases, or it waits until a read is allowed again. |
@@ -3064,6 +3066,48 @@ The body of `/ready` names every reason, also when it answers 200, and puts the 
 | `diagnosis-stale` | 200 | An analysis starts over again and again, and the later captures of its database wait. |
 | `analysis-failed` | 200 | Analyses have failed. |
 | `analysis-waits` | 200 | Analysis waits for room in the outbox, or its last turn reached a limit. |
+| `work-failing` | 200 | Single pieces of a stage failed. The text says how many are tried again, how many were given up within a day, and names one of them with its place in the code. |
+
+### What ends the collector, and what only fails
+
+While it runs, only three things end the service:
+
+- Another collector has taken over the archive or the state directory.
+- The outbox or a journal in the state directory can't be read or written, for example because its disk is full.
+- Work may still run on a database server, and nothing can keep the next read away from it.
+
+A start also ends with the first error of the configuration or of the saved state, and a run with `--max-work` ends with
+any error. Everything else costs only the piece of work that it happened to. The collector keeps the piece with the
+reason, tries it again after one, two, four and then every eight minutes, and gives it up after some tries. It remembers
+this in its state directory, so a restart doesn't begin with the piece that failed.
+
+| Stage | One piece | Given up after |
+|---|---|---|
+| `restore` | what the archive gives back to a new outbox: the last diagnosis of one database, or one sample | 2 tries. Its database then begins a new history. |
+| `archive` | one sample on its way to the archive | 4 tries. The outbox keeps it for an operator. |
+| `eviction` | one archived sample on its way out of the outbox | 6 tries. The outbox keeps it for an operator. |
+| `delivery` | one range on its way to the warehouse | 6 tries. The archive keeps it, and `culprit collect service send-again` sends it again. |
+| `analysis` | the findings of one sample | 4 tries. The sample stays in the archive without findings. |
+| `hours` | what one hour of statements changes in the incidents | 6 tries. The incidents stay as they were. |
+| `questions` | one question about an incident | 6 tries. The incident says that nobody could ask it. |
+| `asked-questions` | one question that waits for its read or was answered | 6 tries. It leaves the queue, and the incident says so. |
+| `search` | the search for questions | never |
+| `upkeep` | what answered questions leave behind | never |
+| `schedule` | the choice of the next read | never |
+| `synthesis` | the reports about saved samples | never |
+| `health` | the state that `/ready` and `/metrics` show | never |
+
+When three different pieces of a stage fail one after the other at the same place in the code, not the pieces are broken
+but the stage. If the collector knows their connections, these have to be three different ones too, or all of them if it
+reads fewer. Then nothing is given up, `/ready` answers 503 with `work-broken`, and one try after at most nine minutes
+shows whether it works again. The reads go on. Tries during that time don't count for the piece.
+
+The log has the event `work-failed` for the first failure of a piece and once more when it is given up, with the stage,
+the piece and the place in the code. `culprit_collector_work_resting{stage}` counts the pieces that are tried again,
+`culprit_collector_work_given_up_total{stage}` the ones that were given up since the state directory exists, and
+`culprit_collector_work_broken{stage}` is 1 while a stage is broken.
+
+### Overdue and failing reads
 
 A schedule is overdue when it had no attempt for twice its interval plus its jitter and its time limit. A failed
 attempt counts. A rest after a failure or on a busy server, a wait for room in the outbox and a hold don't count against
@@ -3194,9 +3238,10 @@ An uncertain incident from before a server restart or a failover never ends by i
 database is full (4 MiB), the oldest quarter of its uncertain incidents leaves it. They stay uncertain in the archive.
 
 A capture in the outbox that turns out to be damaged goes into quarantine, and the event `capture-quarantined` names it.
-Its own diagnosis is lost, and everything that would build on it goes on without it: a question about it isn't asked, and
-an incident that only this capture had recorded isn't continued. Discard it as described below. Damage to the outbox's
-journal still stops the collector. Then start with an empty outbox directory. The archive restores the open incidents,
+It stays there, because nothing else may have a copy of it. Its own diagnosis is lost, and everything that would build on
+it goes on without it: a question about it isn't asked, and an incident that only this capture had recorded isn't
+continued. Discard it as described below if you can do without it. Damage to the outbox's journal still stops the
+collector, and the command refuses. Then start with an empty outbox directory. The archive restores the open incidents,
 and only captures that it didn't have yet are lost.
 
 Four ages show where evidence is stuck. All of them count from the end of the capture, so a capture keeps its age when it

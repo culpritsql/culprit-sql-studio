@@ -3,14 +3,27 @@
 use super::super::Investigations;
 use super::{
     runtime::Runtime,
+    source_reads::recovery::restart,
     support::{Frame, Harness, WITHOUT_RECIPES},
 };
-use crate::{capture_fixtures::investigations::investigation_fixture, collector::diagnostics::Planted};
+use crate::{
+    capture_fixtures::investigations::investigation_fixture,
+    collector::{
+        diagnostics::{Planted, drain_pending},
+        outbox::pass,
+    },
+};
+use culprit_collector::failing::Stage;
 use culprit_core::telemetry::*;
 use culprit_model::identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
 use culprit_mssql_portable::capture::MssqlFocusedRecipeKind;
 use culprit_protocol::{CollectionBudget, DiagnosisRefusal, SourcePartition, collector_fleet::DiagnosticAnalysisIssue};
-use std::{collections::BTreeSet, sync::atomic::Ordering};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::atomic::{AtomicBool, Ordering},
+    time::Duration,
+};
+use tokio_util::sync::CancellationToken;
 
 #[tokio::test]
 async fn a_question_that_can_not_be_asked_tells_its_incident_why() {
@@ -47,6 +60,117 @@ async fn a_question_that_can_not_be_asked_tells_its_incident_why() {
         assert!(!runtime.enroll().await, "{cause}");
         assert_eq!(runtime.only_issue().await, Some(expected), "{cause}");
         assert_eq!(runtime.native_calls(), before, "{cause}");
+    }
+}
+
+/// Nobody planned for this failure, so only the shared rule says what becomes of the question.
+#[tokio::test]
+async fn a_question_that_always_fails_costs_only_itself_over_two_restarts() {
+    use DiagnosticAnalysisIssue::{GivenUp, Queued};
+    let mut runtime = Runtime::new().await;
+    let rows = runtime.fixture.backend.activity.records.clone();
+    runtime.fixture.backend.fail = true;
+    let mut tries = 0;
+    for minute in 0..30 {
+        if minute > 0 {
+            pass(Duration::from_secs(60)).await;
+        }
+        if minute == 2 || minute == 10 {
+            let backend = &runtime.fixture.backend;
+            let (source, revision) = (backend.activity.source.clone(), backend.revision.clone());
+            runtime = restart(runtime, 0).await;
+            runtime.investigations.bindings.observe("target", &source, &revision).unwrap();
+        }
+        // The polls go on, and the incident with them.
+        runtime.next_baseline(rows.clone()).await;
+        let before = runtime.fixture.backend.verified.load(Ordering::SeqCst);
+        assert!(!runtime.enroll().await);
+        let tried = runtime.fixture.backend.verified.load(Ordering::SeqCst) > before;
+        // After 1, 2, 4, 8 and 8 minutes.
+        assert_eq!(tried, [0, 1, 3, 7, 15, 23].contains(&minute), "minute {minute}");
+        tries += u32::from(tried);
+        let issue = runtime.only_issue().await.unwrap();
+        if tries < 6 {
+            assert_eq!(issue, Queued, "minute {minute}");
+        } else {
+            assert!(matches!(&issue, GivenUp { tries: 6, .. }), "minute {minute}: {issue:?}");
+        }
+    }
+    let failing = runtime.fixture.outbox.records().failing();
+    assert_eq!((tries, failing.given_up_in_all(Stage::Questions)), (6, 1));
+    runtime.fixture.backend.fail = false;
+    assert!(!runtime.enroll().await, "nobody asks it again by itself");
+}
+
+/// The catalog is invalid from the start of the run, or the queue refuses the question itself. Then a neighbour on the
+/// same connection gets its answer all the while.
+#[tokio::test]
+async fn a_question_that_breaks_a_rule_at_every_try_says_so_in_the_end() {
+    use DiagnosticAnalysisIssue::{GivenUp, NativeContextGone, Queued};
+    for (rule, has_neighbour) in [("investigation.catalog", false), ("diagnostic.pin.planted", true)] {
+        let mut runtime = Runtime::from_fixture(Harness::new(1 + usize::from(has_neighbour)).await).await;
+        let rows = runtime.fixture.backend.activity.records.clone();
+        let incidents = runtime.issues().await.into_iter().map(|(incident, _)| incident).collect::<Vec<_>>();
+        let (refused, neighbour) = (&incidents[0], incidents.get(1));
+        if let Some(neighbour) = neighbour {
+            runtime.queue_only_questions_of(neighbour).await;
+        } else {
+            runtime.fixture.backend.loses_catalog = Some(AtomicBool::new(true));
+        }
+        let (mut tries, mut answers) = (0, 0);
+        for minute in 0..30 {
+            if minute > 0 {
+                pass(Duration::from_secs(60)).await;
+            }
+            runtime.next_baseline(rows.clone()).await;
+            let is_answered = runtime.enroll().await;
+            if is_answered {
+                runtime.answer().await;
+                answers += 1;
+            }
+            // After 1, 2, 4, 8 and 8 minutes.
+            tries += u64::from([0, 1, 3, 7, 15, 23].contains(&minute));
+            let refusal = DiagnosisRefusal::Incident { incident: refused.clone(), rule: Some(rule.to_owned()) };
+            let counted = [(("saved-source".to_owned(), refusal), tries)].into();
+            assert_eq!(runtime.fixture.outbox.delivery().newest_refusals(), counted, "{rule}, minute {minute}");
+
+            let issues = runtime.issues().await.into_iter().collect::<BTreeMap<_, _>>();
+            let expected = if tries < 6 { Queued } else { GivenUp { rule: rule.to_owned(), tries: 6 } };
+            assert_eq!(issues[refused], Some(expected), "{rule}, minute {minute}");
+            if is_answered {
+                assert_eq!(issues[neighbour.unwrap()], Some(NativeContextGone), "minute {minute}");
+            }
+        }
+        assert_eq!((tries, answers), (6, usize::from(has_neighbour)));
+        let failing = runtime.fixture.outbox.records().failing();
+        assert_eq!(failing.given_up_in_all(Stage::Questions), 1);
+        let now = culprit_collector::clock::now().timestamp_millis();
+        assert_eq!(failing.broken(Stage::Questions, now), None, "nothing is wrong with the other questions");
+    }
+}
+
+/// The incident couldn't take the reason when the last try failed. The next search writes it, and only once.
+#[tokio::test]
+async fn a_question_that_was_given_up_says_so_although_its_first_note_was_lost() {
+    use DiagnosticAnalysisIssue::{GivenUp, Queued};
+    let mut runtime = Runtime::new().await;
+    let (incident, _) = runtime.issues().await.pop().unwrap();
+    runtime.fixture.backend.fail = true;
+    for refused in [Some(incident), None] {
+        runtime.refuse_changes(refused.clone().into_iter().collect()).await;
+        let before = runtime.written().await;
+        for minutes in [0, 1, 2, 4, 8, 8] {
+            pass(Duration::from_secs(60 * minutes)).await;
+            assert!(!runtime.enroll().await);
+        }
+        assert_eq!(runtime.fixture.outbox.records().failing().given_up_in_all(Stage::Questions), 1);
+        let issue = runtime.only_issue().await;
+        if refused.is_some() {
+            assert_eq!(issue, Some(Queued));
+        } else {
+            assert!(matches!(issue, Some(GivenUp { tries: 6, .. })), "{issue:?}");
+        }
+        assert_eq!(runtime.written().await, before + u64::from(refused.is_none()));
     }
 }
 
@@ -207,6 +331,27 @@ impl Runtime {
     /// From now on, every change of these incidents breaks a rule.
     async fn refuse_changes(&mut self, incidents: BTreeSet<String>) {
         self.fixture.plant(move |change| incidents.contains(&change.episode.id).then_some(Planted::BrokenRule)).await;
+    }
+
+    async fn queue_only_questions_of(&mut self, incident: &str) {
+        let plant = || {
+            let incidents = Some([incident.to_owned()].into());
+            move |files: &mut crate::collector::outbox::Files| {
+                files.questions_only_of = incidents;
+                Ok(())
+            }
+        };
+        self.fixture.outbox.files.run(plant).await.unwrap();
+    }
+
+    /// Everything that comes of the queued question.
+    async fn answer(&mut self) {
+        let job = self.take_focus().await;
+        let result = self.execute(&job).await;
+        self.finish(result.outcome).await;
+        let policies = self.policies();
+        drain_pending(&mut self.fixture.outbox, &policies, &CancellationToken::new(), None).await.unwrap();
+        self.reconcile().await;
     }
 
     async fn captures(&self) -> usize {

@@ -140,7 +140,7 @@ async fn costs_only_this_step(place: Place, rule: &str) {
         QueuedQuestion => {
             let plant = || {
                 |files: &mut crate::collector::outbox::Files| {
-                    files.refuses_questions = true;
+                    files.questions_only_of = Some(Default::default());
                     Ok(())
                 }
             };

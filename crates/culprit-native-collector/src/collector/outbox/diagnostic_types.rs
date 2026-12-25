@@ -25,11 +25,23 @@ pub enum DiagnosticInputState {
 }
 
 /// The sample that the analysis works on.
+#[derive(Debug)]
 pub(crate) struct SelectedInput {
     pub observation: String,
-    /// All inputs of one target continue the same checkpoint, so they keep their order.
-    pub target: String,
+    /// All inputs of one target continue the same checkpoint, so they keep their order. None if the input doesn't say it.
+    pub target: Option<String>,
 }
+
+/// What the choice of the next input passes over.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct PassedOver {
+    pub targets: Vec<String>,
+    /// Inputs whose target nobody knows.
+    pub inputs: Vec<String>,
+}
+
+/// An input that was chosen, or why it can't be loaded.
+pub(crate) type ChosenInput = std::result::Result<Box<DiagnosticInput>, (SelectedInput, culprit_model::Error)>;
 
 /// Diagnostic-role rows have verified original receipts. A typed SourceRead control input retains only its
 /// authenticated capture/header/lineage; its history body is not materialized as a diagnostic row roster.

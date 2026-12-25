@@ -223,7 +223,7 @@ mod tests {
         let source = async {
             active.check()?;
             started.send(()).unwrap();
-            Ok(CollectionStop::from_error(&active.stopped().await))
+            Ok::<_, Error>(CollectionStop::from_error(&active.stopped().await))
         };
         let delivery = async {
             ready.await.unwrap();

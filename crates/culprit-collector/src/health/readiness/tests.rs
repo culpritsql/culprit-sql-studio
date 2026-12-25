@@ -369,3 +369,46 @@ fn a_failed_sign_in_is_named_with_its_reason_and_not_as_a_silent_store() {
     health.warehouse_sign_in("ADX", None).unwrap();
     is(&health, true, &[], "it answered");
 }
+
+#[test]
+fn a_failed_piece_is_named_and_only_a_stage_in_which_all_fail_makes_the_collector_unready() {
+    use crate::failing::{Failed, Failing, Stage};
+    let health = two_pools();
+    for database in ["poll", "catalog"] {
+        attempt(&health, database, CollectionStatus::Complete, None);
+    }
+    let now = crate::clock::now().timestamp_millis();
+    let damaged = || locate_error!(OutboxProblem::Integrity.error(), "outbox.test.damaged");
+    let (mut outbox, mut delivery) = (Failing::default(), Failing::default());
+    let show = |outbox: &Failing, delivery: &Failing| {
+        health.failing([outbox.clone(), Failing::default(), delivery.clone()], now).unwrap();
+        let (_, lines) = health.readiness().unwrap();
+        (lines, String::from_utf8(health.reply().unwrap().metrics).unwrap())
+    };
+    let (_, metrics) = show(&outbox, &delivery);
+    is(&health, true, &[], "nothing failed");
+    assert!(metrics.contains("culprit_collector_work_resting{stage=\"analysis\"} 0\n"), "a zero is a statement");
+
+    let final_one = Failed { is_final: true, ..Failed::new(Stage::Analysis, "older-sample") };
+    outbox.failed(final_one, &damaged(), now);
+    let (lines, _) = show(&outbox, &delivery);
+    assert!(lines[0].contains("older-sample") && lines[0].contains("1 given up today"), "{lines:?}");
+    outbox.failed(Failed::new(Stage::Analysis, "sample"), &damaged(), now);
+    let (lines, metrics) = show(&outbox, &delivery);
+    is(&health, true, &["work-failing"], "everything else goes on");
+    assert!(lines[0].contains("`analysis`: 1 to be tried again, 1 given up today"), "{lines:?}");
+    assert!(lines[0].contains("sample, at outbox.test.damaged") && !lines[0].contains("older"), "{lines:?}");
+    for line in
+        ["resting{stage=\"analysis\"} 1", "given_up_total{stage=\"analysis\"} 1", "broken{stage=\"analysis\"} 0"]
+    {
+        assert!(metrics.contains(&format!("culprit_collector_work_{line}\n")), "{line}");
+    }
+
+    for range in ["a", "b", "c"] {
+        delivery.failed(Failed::new(Stage::Delivery, range), &damaged(), now);
+    }
+    let (lines, metrics) = show(&outbox, &delivery);
+    is(&health, false, &["work-broken", "work-failing"], "nothing can be delivered");
+    assert!(lines[0].contains("`delivery`") && lines[0].contains("outbox.test.damaged"), "{lines:?}");
+    assert!(metrics.contains("culprit_collector_work_broken{stage=\"delivery\"} 1\n"));
+}

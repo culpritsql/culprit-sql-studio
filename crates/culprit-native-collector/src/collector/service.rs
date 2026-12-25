@@ -3,13 +3,16 @@ use crate::collector::delivery::worker::DeliveryWorker;
 use crate::collector::fleet::{FleetRunner, PlannedWait};
 use crate::collector::lifecycle::with_background;
 use crate::collector::outbox::{Outbox, OutboxDelivery};
-use culprit_model::Result;
+use culprit_collector::ending::Ended;
+use culprit_model::{Error, Result};
 use culprit_protocol::{FleetCollectionEvent, FleetSummary, OutboxRecovery, RangeDomain};
 use tokio_util::sync::CancellationToken;
 
+pub use culprit_collector::failing::Stage;
 pub use culprit_collector::service::{
-    ArchiveOutage, CLOCK_MOVED_BACK, DatabaseChange, DeliveryJournalRole, GroupWait, ServiceReporter, SourceNotice,
-    UnreadableRecord, UnusableEvidence, WaitReason, database_text, name_text, report_saved_quarantines, run_delivery,
+    ArchiveOutage, CLOCK_MOVED_BACK, DatabaseChange, DeliveryJournalRole, FailedWork, GroupWait, ServiceReporter,
+    SourceNotice, UnreadableRecord, UnusableEvidence, WaitReason, database_text, name_text, report_saved_quarantines,
+    run_delivery,
 };
 
 mod lost_answers;
@@ -51,7 +54,7 @@ pub async fn collect_fleet(
     let notice = |notice: &SourceNotice| reporter.source_notice(notice);
     let collected = source.run_reporting(cancellation, max_work, |_| Ok(()), notice, behind_a_read).await;
     let told = lost.tell(outbox, reporter);
-    let summary = collected?;
+    let summary = collected.map_err(Error::from)?;
     told.map(|()| summary)
 }
 
@@ -70,7 +73,7 @@ impl<'a, D: RangeDomain + PartialEq> CollectorService<'a, D> {
         cancellation: &CancellationToken,
         max_work: Option<u32>,
         reporter: &dyn ServiceReporter,
-    ) -> Result<FleetSummary> {
+    ) -> Result<FleetSummary, Ended> {
         let source = self.source.run_reporting(
             cancellation,
             max_work,

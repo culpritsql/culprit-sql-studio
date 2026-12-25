@@ -25,8 +25,7 @@ use crate::collector::outbox::DiagnosticInput;
 use crate::collector::outbox::DiagnosticUpdate;
 use crate::collector::outbox::EvidenceRead;
 use crate::collector::outbox::Outbox;
-use crate::collector::outbox::SelectedInput;
-use crate::collector::outbox::is_missing;
+use crate::collector::outbox::{PassedOver, SelectedInput, is_missing};
 use culprit_core::collector_diagnostics::{Diagnosis, DiagnosticAnalysisInput};
 // Concrete receipt and policy types supplied by the existing Outbox and fleet.
 use culprit_core::telemetry::{
@@ -118,8 +117,13 @@ impl DiagnosticPolicies {
     /// Bind declarations from the selected provider without constructing it or resolving source credentials.
     /// No declaration authorizes native work or identifies the resource behind a saved route.
     pub fn with_recipes(mut self, connection: &str, recipes: Vec<RecipeDescriptor>) -> Result<Self> {
+        self.set_recipes(connection, recipes)?;
+        Ok(self)
+    }
+    pub(crate) fn set_recipes(&mut self, connection: &str, recipes: Vec<RecipeDescriptor>) -> Result<()> {
         if !recipe_catalog_is_valid(&recipes) {
-            return Err(locate_error!(CollectionStop::InvalidPage.error()));
+            let invalid = CollectionStop::InvalidPage.error();
+            return Err(locate_error!(invalid.with_message(culprit_model::t!("collector.source.invalid_reads"))));
         }
         let recipes = planning::canonical_catalog(recipes)?;
         let mut matched = false;
@@ -130,7 +134,7 @@ impl DiagnosticPolicies {
         if !matched {
             return Err(locate_error!(CollectionStop::InvalidPage.error()));
         }
-        Ok(self)
+        Ok(())
     }
     pub(crate) fn set_crowded(&mut self, connections: &std::collections::BTreeSet<String>) {
         for assignment in &mut self.assignments {
@@ -154,8 +158,9 @@ impl DiagnosticPolicies {
     }
 }
 
-use culprit_collector::diagnostics::{
-    DiagnosticQueue, DiagnosticTurn, analyze_next_in, analyze_pending_in, drain_pending_in,
+use culprit_collector::{
+    diagnostics::{DiagnosticQueue, DiagnosticTurn, analyze_next_in, analyze_pending_in, drain_pending_in},
+    failing::{Failed, Stage, is_its_own},
 };
 
 /// Which inputs a turn takes.
@@ -178,6 +183,52 @@ struct NativeQueue<'a> {
     passed: i64,
 }
 
+/// Over after a while, so this input only waits for the next turn.
+fn waits(error: &Error) -> bool {
+    unreachable(error) || OutboxProblem::refused_for_room(error)
+}
+
+impl NativeQueue<'_> {
+    fn waiting(&self) -> PassedOver {
+        let records = self.outbox.records();
+        let mut waiting =
+            PassedOver { targets: records.waiting_groups(Stage::Analysis), inputs: records.resting(Stage::Analysis) };
+        for (input, _) in &self.outbox.set_aside {
+            waiting.targets.extend(input.target.clone());
+            waiting.inputs.push(input.observation.clone());
+        }
+        waiting
+    }
+
+    /// Keeps the input with its reason. After its last try it is finished like one that breaks a rule, so that the later
+    /// ones of its database go on.
+    async fn failed(
+        &mut self,
+        SelectedInput { observation, target }: SelectedInput,
+        connection: Option<String>,
+        error: &Error,
+    ) -> Result<DiagnosticTurn> {
+        let failed = Failed {
+            connection: connection.as_deref(),
+            group: target.as_deref(),
+            ..Failed::new(Stage::Analysis, &observation)
+        };
+        if !self.outbox.records().failed(failed, error).await?.is_given_up() {
+            return Ok(DiagnosticTurn::Resting);
+        }
+        let finished = match self.outbox.load_input(&observation).await {
+            Ok(input) => save(self.outbox, input, Err(error.clone())).await,
+            Err(error) => Err(error),
+        };
+        match self.outbox.finish_step(finished).await {
+            Ok(DiagnosticTurn::Committed) => {}
+            Err(error) if !is_its_own(&error) => return Err(error),
+            _ => self.outbox.discard_input(&observation).await?,
+        }
+        Ok(DiagnosticTurn::Resting)
+    }
+}
+
 impl<'a> NativeQueue<'a> {
     fn new(
         outbox: &'a mut Outbox,
@@ -194,18 +245,30 @@ impl DiagnosticQueue for NativeQueue<'_> {
     type Input = Box<DiagnosticInput>;
 
     async fn next(&mut self) -> Result<Option<Self::Input>> {
-        let waiting = self.outbox.set_aside.iter().map(|(input, _)| input.target.clone()).collect();
-        let next = self
-            .outbox
-            .next_diagnostic_input_beside(DIAGNOSTIC_CONTROLLER_VERSION, self.inputs, waiting, self.passed)
-            .await?;
-        let Some((passed, input)) = next else { return Ok(None) };
-        self.passed = passed;
-        self.selected = Some(SelectedInput {
-            observation: input.parent.capture.observation_id.clone(),
-            target: input.controller_target()?.telemetry_id()?,
-        });
-        Ok(Some(input))
+        // Also when every input that this loop tried failed in the same way.
+        while !self.outbox.records().stage_waits(Stage::Analysis) {
+            let waiting = self.waiting();
+            let next = self
+                .outbox
+                .next_diagnostic_input_beside(DIAGNOSTIC_CONTROLLER_VERSION, self.inputs, waiting, self.passed)
+                .await?;
+            let Some((passed, chosen)) = next else { return Ok(None) };
+            self.passed = passed;
+            match chosen {
+                Ok(input) => {
+                    self.selected = Some(SelectedInput {
+                        observation: input.parent.capture.observation_id.clone(),
+                        target: Some(input.controller_target()?.telemetry_id()?),
+                    });
+                    return Ok(Some(input));
+                }
+                // The inputs of the other databases go on.
+                Err((selected, error)) if is_its_own(&error) => _ = self.failed(selected, None, &error).await?,
+                Err((selected, error)) if waits(&error) => self.outbox.set_aside.push((selected, error)),
+                Err((_, error)) => return Err(error),
+            }
+        }
+        Ok(None)
     }
 
     async fn process(&mut self, input: Self::Input) -> Result<DiagnosticTurn> {
@@ -215,19 +278,28 @@ impl DiagnosticQueue for NativeQueue<'_> {
             self.outbox.queue_room().await?.admit_diagnosis()?;
         }
         let observation = input.parent.capture.observation_id.clone();
+        let connection = Some(input.connection.clone()).filter(|connection| !culprit_model::valid_digest(connection));
         let turn = Box::pin(analyze_input(self.outbox, input, self.policies, self.recovery, self.cancellation)).await;
         match self.outbox.finish_step(turn).await {
             Ok(DiagnosticTurn::Committed) => {
                 self.outbox.got_past(&observation);
+                self.outbox.records().went_well(Stage::Analysis, &observation).await?;
                 Ok(DiagnosticTurn::Committed)
             }
             // It fitted at the start, so what no longer fits is an unusually long history of this database alone.
-            Err(error) if unreachable(&error) || OutboxProblem::refused_for_room(&error) => {
+            Err(error) if waits(&error) => {
                 self.outbox.release_original_histories().await?;
                 Ok(DiagnosticTurn::Blocked(error))
             }
             // A capture that it needs was put aside since this input was selected. The next look counts it as lost.
             Err(error) if is_missing(&error) => Ok(DiagnosticTurn::Stale(error)),
+            Err(error) if is_its_own(&error) => {
+                self.outbox.release_original_histories().await?;
+                match self.selected.take() {
+                    Some(selected) => self.failed(selected, connection, &error).await,
+                    None => Err(error),
+                }
+            }
             turn => turn,
         }
     }

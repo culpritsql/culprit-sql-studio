@@ -31,6 +31,7 @@ use culprit_model::{
     CaptureIdentity, Error, ErrorCode, Result,
     error::{FailureClass, HttpFailure, NamedRule},
     error_detail::{DeliveryProblem, OutboxProblem},
+    locate_error,
     plan::digest,
 };
 use culprit_protocol::{ArchiveOutbox, ArchivedCapture, CapturedRange, DiagnosticCaptureRef};
@@ -235,6 +236,8 @@ pub struct ScriptedOutbox {
     /// Captures whose files are damaged, and whether that shows only once the store has them.
     pub damaged: BTreeMap<String, bool>,
     pub quarantined: Arc<Mutex<BTreeMap<String, Option<NamedRule>>>>,
+    /// Captures that always fail for a reason that nobody planned for.
+    pub strange: BTreeSet<String>,
     /// The next acknowledgement is lost, as if the process ended before it.
     pub loses_next_mark: Arc<AtomicBool>,
 }
@@ -244,6 +247,7 @@ impl ScriptedOutbox {
             store_id: store.id.clone(),
             waiting: Arc::default(),
             damaged: BTreeMap::new(),
+            strange: BTreeSet::new(),
             quarantined: Arc::default(),
             loses_next_mark: Arc::default(),
         }
@@ -281,6 +285,9 @@ impl ArchiveOutbox<Contract, PreparedRange<FixtureDomain>, CommittedRange<Fixtur
     async fn prepare_archive(&self, observation: &str, _: Contract) -> Result<PreparedRange<FixtureDomain>> {
         let is_asked_for = |manifest: &&Manifest| manifest.capture.observation_id == observation;
         let next = self.waiting.lock().unwrap().iter().find(is_asked_for).cloned().unwrap();
+        if self.strange.contains(observation) {
+            return Err(unplanned());
+        }
         self.check_files(&next, false)?;
         Ok(PreparedRange::for_fixture(next, "captures".into()))
     }
@@ -308,6 +315,11 @@ impl ArchiveOutbox<Contract, PreparedRange<FixtureDomain>, CommittedRange<Fixtur
     }
 }
 
+/// As a new line of code could fail: nothing in the collector matches it.
+pub fn unplanned() -> Error {
+    locate_error!(Error::new(ErrorCode::Internal, "nobody planned for this"), "delivery.test.unplanned")
+}
+
 /// Nothing at all for a zero pause, so a test that never waits keeps its clock.
 async fn pause(time: Duration) {
     if !time.is_zero() {
@@ -324,6 +336,8 @@ pub struct ScriptedWarehouse {
     pub slow: BTreeMap<String, Duration>,
     /// Ranges whose calls all fail.
     pub refused: BTreeSet<String>,
+    /// Ranges whose calls all fail for a reason that nobody planned for.
+    pub strange: Mutex<BTreeSet<String>>,
     /// When it refuses every call as one too many, and how many seconds it asks the caller to wait.
     pub busy: Option<(std::ops::Range<Duration>, Option<u32>)>,
     pub refusals: AtomicUsize,
@@ -355,6 +369,7 @@ impl ScriptedWarehouse {
             call_takes: Duration::ZERO,
             slow: BTreeMap::new(),
             refused: BTreeSet::new(),
+            strange: Mutex::default(),
             busy: None,
             refusals: AtomicUsize::new(0),
             signed_out: AtomicBool::new(false),
@@ -400,6 +415,9 @@ impl ScriptedWarehouse {
             self.refusals.fetch_add(1, Ordering::SeqCst);
             let throttled = HttpFailure::Throttled { retry_after_seconds: *retry_after_seconds };
             return Err(DeliveryProblem::Transport.error().with_class(FailureClass::Http(throttled)));
+        }
+        if self.strange.lock().unwrap().contains(range_id) {
+            return Err(unplanned());
         }
         if self.refused.contains(range_id) { Err(DeliveryProblem::Transport.error()) } else { Ok(()) }
     }
@@ -490,6 +508,10 @@ impl Machine {
         Self { archive: open("archive"), analytical: open("analytical"), policy }
     }
     /// Commits these ranges and puts them in delivery's queue, as an earlier hour would have done.
+    /// What the archive's journal rests or has given up.
+    pub fn archive_failing(&self) -> crate::failing::Failing {
+        self.archive.health_reader().failing()
+    }
     pub async fn holds(&self, store: &ScriptedStore, ranges: &[Manifest]) {
         for range in ranges {
             store.commit_elsewhere(range);

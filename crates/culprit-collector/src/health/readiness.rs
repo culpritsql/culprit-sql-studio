@@ -48,6 +48,7 @@ reason_codes! {
     EveryReadFailing, "every-read-failing", true;
     AnalysisSilent, "analysis-silent", true;
     AnalysisSettings, "analysis-settings", true;
+    WorkBroken, "work-broken", true;
     GroupHeld, "group-held", false;
     ReadsFailing, "reads-failing", false;
     ReadsLate, "reads-late", false;
@@ -62,6 +63,7 @@ reason_codes! {
     DiagnosisStale, "diagnosis-stale", false;
     AnalysisFailed, "analysis-failed", false;
     AnalysisWaits, "analysis-waits", false;
+    WorkFailing, "work-failing", false;
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -136,6 +138,7 @@ impl State {
         if self.stale_input.is_some() {
             reasons.push(Reason::new(ReasonCode::DiagnosisStale, t!("collector.ready.diagnosis_stale")));
         }
+        reasons.extend(self.failed_work.reasons());
         reasons.extend(self.synthesis.iter().flat_map(|synthesis| synthesis.reasons(now)));
         reasons.sort_by_key(|reason| reason.code);
         reasons

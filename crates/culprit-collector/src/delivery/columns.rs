@@ -88,10 +88,10 @@ impl ColumnCheck {
         sink: &dyn TelemetrySink<D>,
         policy: DeliveryPolicy,
         report: &Report<'_>,
-    ) -> Result<bool> {
+    ) -> bool {
         let mut asking = self.asking.lock().await;
         if asking.complete {
-            return Ok(true);
+            return true;
         }
         if asking.not_before.is_none_or(|at| at <= Instant::now()) {
             let limit = Duration::from_millis(policy.request_timeout_ms.into());
@@ -102,7 +102,7 @@ impl ColumnCheck {
                     *self.obstacles.known() = Known { columns, ..Default::default() };
                     let Some(error) = error else {
                         asking.complete = true;
-                        return Ok(true);
+                        return true;
                     };
                     error
                 }
@@ -120,9 +120,9 @@ impl ColumnCheck {
             asking.failures = asking.failures.saturating_add(1);
             let delay = retry_delay_ms("columns", asking.failures, policy.retry_delay_ms, &error);
             asking.not_before = Some(Instant::now() + Duration::from_millis(delay.unsigned_abs()));
-            report.emit(None, Err(error))?;
+            report.emit(None, Err(error));
         }
-        Ok(false)
+        false
     }
 
     /// What the step of a range has shown about the warehouse.

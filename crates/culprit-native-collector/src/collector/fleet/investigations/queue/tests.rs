@@ -12,6 +12,7 @@ use crate::collector::fleet::investigations::tests::support::Harness;
 use crate::collector::fleet::investigations::tests::support::capture_frame;
 use crate::collector::fleet::schedule::Work;
 use crate::collector::fleet::scheduler::Outcome;
+use crate::collector::outbox::pass;
 use culprit_core::telemetry::NativeDataset;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::recovery::RecoveryRead as _;
@@ -264,14 +265,14 @@ async fn declared_missing_metadata_cancels_only_the_queued_stage_and_keeps_perio
 }
 
 #[tokio::test]
-async fn typed_integrity_and_storage_metadata_errors_preserve_the_queued_stage_and_fail_closed() {
+async fn a_queued_question_that_fails_keeps_its_place_and_rests() {
     for problem in [DeliveryProblem::Integrity, DeliveryProblem::Storage] {
         let mut harness = Harness::new(1).await;
         let mut scheduler = scheduler(&harness).await;
         let intent = enqueue(&mut harness, &mut scheduler).await;
         let mut manager = investigations(&mut harness);
         harness.backend.route_error = Some(problem.error());
-        let error = manager
+        manager
             .reconcile(
                 &harness.backend,
                 &harness.journal,
@@ -281,12 +282,57 @@ async fn typed_integrity_and_storage_metadata_errors_preserve_the_queued_stage_a
                 &CancellationToken::new(),
             )
             .await
-            .unwrap_err();
-        assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(problem)));
+            .unwrap();
+        let told = harness.outbox.records().take_untold();
+        assert!(told.len() == 1 && told[0].stage == Stage::AskedQuestions && !told[0].given_up, "{told:?}");
+        assert_eq!(told[0].piece, intent.key().unwrap());
         assert_eq!(harness.journal.focused_intent(&intent.key().unwrap()).await.unwrap(), Some(intent.clone()));
         assert_eq!(harness.outbox.investigation_parent_keys().await.unwrap(), [intent.key().unwrap()]);
         assert_eq!(harness.backend.calls.captured.load(std::sync::atomic::Ordering::SeqCst), 0);
     }
+}
+
+#[tokio::test]
+async fn a_queued_question_that_always_fails_leaves_the_queue_and_its_incident_says_why() {
+    let mut harness = Harness::new(1).await;
+    let mut scheduler = scheduler(&harness).await;
+    let intent = enqueue(&mut harness, &mut scheduler).await;
+    let mut manager = investigations(&mut harness);
+    harness.backend.route_error = Some(DeliveryProblem::Integrity.error());
+    let (key, started) = (intent.key().unwrap(), tokio::time::Instant::now());
+    let mut left_at = None;
+    for minute in 0..30 {
+        if minute > 0 {
+            pass(Duration::from_secs(60)).await;
+        }
+        manager
+            .reconcile(
+                &harness.backend,
+                &harness.journal,
+                &mut CaptureStorage::local(&mut harness.outbox),
+                &mut scheduler,
+                started,
+                &CancellationToken::new(),
+            )
+            .await
+            .unwrap();
+        if harness.journal.focused_intent(&key).await.unwrap().is_none() {
+            left_at.get_or_insert(minute);
+        }
+    }
+    assert_eq!(left_at, Some(23), "after 1, 2, 4, 8 and 8 minutes");
+    assert_eq!(harness.outbox.records().failing().given_up_in_all(Stage::AskedQuestions), 1);
+    assert!(harness.outbox.investigation_parent_keys().await.unwrap().is_empty());
+    let receipt = harness.journal.focused_receipt(&intent.episode_stage_key().unwrap()).await.unwrap().unwrap();
+    let crate::collector::fleet::journal::FocusedSettlement::Cancelled { reason } = receipt.settlement else {
+        panic!("{receipt:?}")
+    };
+    assert!(matches!(reason, DiagnosticAnalysisIssue::GivenUp { tries: 6, .. }), "{reason:?}");
+    let observation = &intent.focus.parent().capture.observation_id;
+    let input = harness.outbox.diagnostic_input(observation, DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap();
+    let episodes = input.checkpoint.unwrap().episodes;
+    let episode = episodes.into_iter().find(|episode| episode.id == intent.episode_id).unwrap();
+    assert_eq!((episode.analysis, episode.issue.clone()), (DiagnosticAnalysisStatus::Deferred, Some(reason)));
 }
 
 #[tokio::test]

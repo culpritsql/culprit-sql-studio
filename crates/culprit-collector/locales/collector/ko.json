@@ -34,6 +34,8 @@
       "collector.ready.reads_stopped": "92b2f09e7c73ff565591c3a951665564687feabc809a562586188537b099a08b",
       "collector.ready.starting": "9684c7e8e580b2d709baa54e05278e6e118c37552eb41bf2d5b6a0ce7bbf2e5d",
       "collector.ready.warehouse_sign_in": "4e95b5d1bac3778e0a2b971387db668531783baae1c5bab932c86fddb37e7e81",
+      "collector.ready.work_broken": "14458f6d7f59840f04a4523c9fd4527439b1ac9afa9c3b3a389e6eec8d51c545",
+      "collector.ready.work_failing": "5bc40c2554addbcb7c08d868bca026fc8f2a0c31169d7b1a41c6d95b2fe5cdac",
       "collector.source.continued": "9d13e696a79f87bed9ec3b1ec9efe778477ed43f39769c67febc87b53be6ba97",
       "collector.source.database_accepted": "57104dc07b4571c31becc69adb3de8d7040e15e557853fee1874ba7fda9ca67a",
       "collector.source.database_changed": "e326c3eb04955e9d579c256ede303661f6315c72f7747a47bf80596bf071ce12",
@@ -97,7 +99,7 @@
       "outbox.bytes_full": "b1f782c5cdc7b9610e2b6f4be4f1874cf2136944de9fd2e3a041cb2fd11b22cc",
       "outbox.capacity": "e3bdf9ed127adc557ea77f49688daffe1ca7c3c554bfe8f52c4fa858c5899d2e",
       "outbox.captures_full": "7e29f92d8e7b36eff75d5406f305c11e6846b83014442c6abc2eb866620ecc10",
-      "outbox.damaged": "15182a258a82db509abb269a1e658fabdd926fb9f30fb4a949aa7b5f52e29901",
+      "outbox.damaged": "32cf515d4353b65fbde5e028a0e78606d3461370b9db4acb8d972035cf562fab",
       "outbox.diagnosis_refused_answer": "e87531b0358b71974e7784c2ef655a1d844f94d83de9f0d7ff3bb38ff723869c",
       "outbox.diagnosis_refused_clock": "17b72f12c764bd089b2af2560544c404a225ddb6c30c9988aa94c91a350095ef",
       "outbox.diagnosis_refused_content": "f1f091d2a0a98700ecb8254206f5a7fbd58f76db69e6adeca4829c94a8b6692b",
@@ -122,7 +124,9 @@
       "outbox.source_unconfirmed": "132c02a0ccd380021e239cf66f739d38c278dd1c5b9a7bfa4b6cca0295de2163",
       "outbox.storage": "e14d5e5101fbd9191ad62f4dc80a986c078d323df01715cae40cf12722172105",
       "outbox.unconfirmed": "1bfba78214a0c59dace3646891e90d0662523d2e171069d2155ca3e1119db35d",
-      "outbox.unsupported_format": "1f776173ab0e5bd6d3377aa56e8f5b5e7432a856a261ca2eda348c35a9a6c1c3"
+      "outbox.unsupported_format": "1f776173ab0e5bd6d3377aa56e8f5b5e7432a856a261ca2eda348c35a9a6c1c3",
+      "outbox.work_failed": "22f078ec904544818ced50bdbb3bbf08b6894bc1c6a8c90cb5a57b782a376c98",
+      "outbox.work_given_up": "d514084e7f64cabec6afa60f1ce44a1c7a7e03558a151e49921760cd54c63bb0"
     }
   },
   "collector.quarantine.archive": "아카이브 저널의 격리 항목",
@@ -158,6 +162,8 @@
   "collector.ready.reads_stopped": "수집기가 읽기를 멈췄습니다. 기한이 지난 일정: {count}.",
   "collector.ready.starting": "수집기가 아직 시작 중입니다.",
   "collector.ready.warehouse_sign_in": "수집기가 {store}에 로그인할 수 없어 아무것도 보내지 않습니다. 아카이브가 캡처를 보관합니다. 이유: {reason}",
+  "collector.ready.work_broken": "`{stage}` 단계의 모든 작업이 {rule}에서 실패합니다. 버려지는 것은 없으며, 가끔 다시 시도해 정상으로 돌아왔는지 확인합니다. 이 규칙을 알려 주세요.",
+  "collector.ready.work_failing": "`{stage}` 단계에서 실패한 작업: 재시도 대기 {resting}개, 오늘 포기 {given_up}개. 그중 하나는 {piece}이며 위치는 {rule}입니다. 나머지는 계속됩니다.",
   "collector.source.continued": "그룹 {group}을(를) 다시 시작합니다. {connection}의 이전 읽기는 서버 자체의 시간 제한으로 이미 끝났습니다. 먼저 읽기 하나만 실행하고, 완료되면 나머지를 계속합니다.",
   "collector.source.database_accepted": "{connection}의 새 데이터베이스가 승인되었습니다. 수집기가 처음부터 읽습니다.",
   "collector.source.database_changed": "{connection}이(가) 이전과 다른 데이터베이스로 연결되어 수집기가 더 이상 읽지 않습니다. 다른 데이터베이스는 모두 계속됩니다. 예상: {expected}. 발견: {found}. 연결이 잘못되었다면 수정하고 수집기를 다시 시작하세요. 새 데이터베이스가 맞다면 'culprit collect admission accept-database {connection} --state \"{state}\"'을(를) 실행하세요. 그러면 수집기가 처음부터 읽습니다.",
@@ -221,7 +227,7 @@
   "outbox.bytes_full": "텔레메트리 아웃박스가 바이트 한도에 도달했습니다.",
   "outbox.capacity": "이 항목은 텔레메트리 아웃박스의 고정 한도를 초과합니다.",
   "outbox.captures_full": "텔레메트리 아웃박스가 캡처 한도에 도달했습니다.",
-  "outbox.damaged": "텔레메트리 아웃박스의 {file}이(가) 손상되어 수집기가 중지됩니다. 이 캡처 없이 계속하려면 {observation}에 대해 `--quarantined`와 함께 `culprit collect outbox discard`를 실행한 다음 수집기를 다시 시작하세요.",
+  "outbox.damaged": "텔레메트리 아웃박스의 {file}이(가) 손상되어 캡처 {observation}을(를) 사용할 수 없습니다. 다른 복사본이 없을 수 있으므로 아웃박스가 이 캡처를 보관합니다. 필요하지 않다면 수집기를 중지하고 {observation}에 대해 `--quarantined`와 함께 `culprit collect outbox discard`를 실행하세요.",
   "outbox.diagnosis_refused_answer": "{connection} 인시던트에 대한 후속 질문의 답변이 질문한 대상과 더 이상 일치하지 않습니다(규칙 {rule}). 질문은 답변 없이 종료됩니다. 인시던트는 지금까지의 결과를 유지하고 계속 진행됩니다.",
   "outbox.diagnosis_refused_clock": "{connection}의 서버 시계가 뒤로 돌아갔습니다. 이 샘플은 아카이브에 남지만 인시던트를 변경하지 않습니다. 진행 중인 인시던트는 시계가 따라잡으면 계속됩니다.",
   "outbox.diagnosis_refused_content": "{connection}의 샘플을 분석하지 못했습니다(규칙 {rule}). 진단 없이 아카이브에 남습니다.",
@@ -246,5 +252,7 @@
   "outbox.source_unconfirmed": "이전 캡처의 데이터베이스 작업 중지 여부가 확인되지 않았습니다. 작업이 중지되었는지 확인한 뒤 소스 유휴 상태(quiescence)를 승인하고 다시 수집하세요.",
   "outbox.storage": "텔레메트리 아웃박스를 읽거나 업데이트할 수 없습니다.",
   "outbox.unconfirmed": "데이터베이스 작업의 중지가 확인될 때까지 텔레메트리 아웃박스에 남는 캡처: {count}개. `culprit collect outbox status`로 목록을 볼 수 있습니다. 수집기가 중지를 확인할 수 없으면 서버를 확인한 다음 각 캡처에 대해 `culprit collect admission acknowledge OBSERVATION --source-quiescent`를 실행하세요.",
-  "outbox.unsupported_format": "이 텔레메트리 아웃박스 또는 내보내기 파일은 지원되지 않는 형식을 사용합니다."
+  "outbox.unsupported_format": "이 텔레메트리 아웃박스 또는 내보내기 파일은 지원되지 않는 형식을 사용합니다.",
+  "outbox.work_failed": "`{stage}` 단계에서 작업이 실패했습니다: {piece}, 위치 {rule}. 다시 시도하며 나머지는 계속됩니다.",
+  "outbox.work_given_up": "`{stage}` 단계의 작업이 여러 번 실패하여 포기했습니다: {piece}, 위치 {rule}. 나머지는 계속됩니다. 이 규칙을 알려 주세요."
 }

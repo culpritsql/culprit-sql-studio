@@ -290,13 +290,15 @@ async fn more_than_4096_groups_across_intervals_archive_restart_and_reconcile_th
     assert_eq!(fixture.harness.calls.counts(), [66, 66, 66, 66]);
 }
 #[tokio::test]
-async fn history_that_no_archive_can_be_asked_for_defers_its_input() {
+async fn history_that_no_archive_can_be_asked_for_rests_its_input_and_names_it() {
     let mut fixture = History::new().await;
     fixture.process(frame(0, 1)).await;
     let input = fixture.seen_again(0..1).await;
     let captures = fixture.harness.outbox.status(20, None).await.unwrap().captures;
     let (outbox, policies) = (&mut fixture.harness.outbox, &fixture.harness.policies);
-    assert!(analyze_pending(outbox, policies, &CancellationToken::new(), 1, None).await.is_err());
+    assert_eq!(analyze_pending(outbox, policies, &CancellationToken::new(), 1, None).await.unwrap(), 0);
+    let told = outbox.records().take_untold();
+    assert!(told.len() == 1 && told[0].piece == input.observation_id && !told[0].given_up, "{told:?}");
     assert_eq!(outbox.status(20, None).await.unwrap().captures, captures);
     let pending = outbox.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap().unwrap();
     assert_eq!(pending.parent.capture, input);

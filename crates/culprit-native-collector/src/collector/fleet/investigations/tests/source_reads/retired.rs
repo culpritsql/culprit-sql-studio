@@ -6,8 +6,8 @@ use super::query_history::{fixture_with, retired_episode, two_failed_plans};
 use super::*;
 use crate::capture_fixtures::diagnostic_originals::{DiagnosticOriginalCase, diagnostic_original_evidence};
 use crate::collector::diagnostics::resolve_evidence;
-use crate::collector::fleet::investigations::tests::support::capture_frame;
-use culprit_model::error_detail::DeliveryProblem;
+use crate::collector::fleet::investigations::tests::support::{capture_frame, failed_questions};
+use crate::collector::outbox::pass;
 
 async fn one_failed_plan(archive: &Archive) -> Runtime {
     let (source, records) = diagnostic_original_evidence(DiagnosticOriginalCase::HistoryException);
@@ -269,8 +269,8 @@ async fn neither_another_archive_nor_a_stopped_process_leaves_a_question_or_a_he
     let mut runtime = one_failed_plan(&archive).await;
     let incident = open_incidents(&runtime.fixture.outbox).await.pop().unwrap();
     archive.take_over(&mut runtime).await;
-    let refused = runtime.try_enroll(Some(&other.store)).await.unwrap_err();
-    assert_eq!(refused.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::DestinationChanged)));
+    assert!(!runtime.try_enroll(Some(&other.store)).await.unwrap());
+    assert_eq!(failed_questions(&runtime.fixture.outbox), 1);
     assert_eq!(still_read(&runtime.fixture.outbox).await, 0);
 
     // The process ends between the read and the end of its step.
@@ -280,6 +280,8 @@ async fn neither_another_archive_nor_a_stopped_process_leaves_a_question_or_a_he
     assert_eq!(still_read(outbox).await, 1);
     let mut runtime = archive.restart(runtime).await;
     assert_eq!(still_read(&runtime.fixture.outbox).await, 1);
+    // The question rests after its failure, also in the next process.
+    pass(std::time::Duration::from_secs(60)).await;
     assert!(runtime.try_enroll(Some(&archive.store)).await.unwrap());
     assert_eq!(still_read(&runtime.fixture.outbox).await, 0);
     archive.answer(&mut runtime).await;

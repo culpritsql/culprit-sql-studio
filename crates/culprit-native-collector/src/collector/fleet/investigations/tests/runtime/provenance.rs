@@ -211,21 +211,23 @@ async fn a_read_that_nobody_settled_is_over_for_the_scheduler_and_may_still_run_
 }
 
 #[tokio::test]
-async fn absent_local_authority_defers_only_the_unstarted_question_and_corruption_still_stops_the_runner() {
+async fn absent_or_damaged_local_authority_defers_only_the_unstarted_question_and_says_which() {
     use culprit_model::error_detail::OutboxProblem;
-    for problem in [OutboxProblem::MissingCapture, OutboxProblem::Integrity] {
+    let unavailable = DiagnosticAnalysisIssue::SourceUnavailable {
+        code: Some(OutboxProblem::Integrity.error().code),
+        stopped: Some(CollectionStop::SourceUnavailable),
+    };
+    for (problem, expected) in [
+        (OutboxProblem::MissingCapture, DiagnosticAnalysisIssue::EvidenceUnavailable),
+        (OutboxProblem::Integrity, unavailable),
+    ] {
         let mut runtime = Runtime::new().await;
         assert!(runtime.enroll().await);
         let job = runtime.take_focus().await;
         let calls = runtime.native_calls();
         runtime.fixture.backend.preflight_error = Some(problem.error());
-        let result = runtime.try_execute(&job).await;
+        let result = runtime.try_execute(&job).await.unwrap();
         assert_eq!(runtime.native_calls(), calls);
-        if problem == OutboxProblem::Integrity {
-            assert_eq!(result.err().unwrap().detail, problem.error().detail);
-            continue;
-        }
-        let result = result.unwrap();
         assert!(matches!(
             result.outcome,
             Outcome::FocusedRetry { source_work: SourceWorkState::NotStarted, attempt: None, .. }
@@ -236,8 +238,8 @@ async fn absent_local_authority_defers_only_the_unstarted_question_and_corruptio
         assert!(saved.clock.pending_job.is_none());
         assert_eq!(saved.focused[&job.key].source_work, SourceWorkState::NotStarted);
         assert!(owner_events(&runtime).await.iter().any(|(_, event)| matches!(
-            event.outcome,
-            DiagnosticInvestigationOutcome::Stopped { issue: DiagnosticAnalysisIssue::EvidenceUnavailable }
+            &event.outcome,
+            DiagnosticInvestigationOutcome::Stopped { issue } if *issue == expected
         )));
     }
 }

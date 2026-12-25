@@ -21,6 +21,17 @@ pub(super) enum Piece {
     Search,
 }
 
+impl Piece {
+    fn stage(self) -> Stage {
+        match self {
+            Self::Quick | Self::Capture => Stage::Analysis,
+            Self::Hour => Stage::Hours,
+            Self::Upkeep => Stage::Upkeep,
+            Self::Questions | Self::Search => Stage::Search,
+        }
+    }
+}
+
 const ALL: [Piece; 6] = [Piece::Quick, Piece::Questions, Piece::Capture, Piece::Hour, Piece::Upkeep, Piece::Search];
 /// Nobody knows how long the first piece of its kind takes. Chosen, not measured.
 const UNKNOWN: Duration = Duration::from_secs(5);
@@ -68,6 +79,11 @@ impl Between {
 
     fn waiting(&self) -> impl Iterator<Item = (Piece, Duration)> {
         ALL.into_iter().filter_map(|piece| Some((piece, self.kinds.get(&piece)?.waits_since?)))
+    }
+
+    /// It isn't tried now, and comes back with the next look.
+    pub fn leave(&mut self, piece: Piece) {
+        self.kinds.entry(piece).or_default().waits_since = None;
     }
 
     /// The first kind that has something to do.
@@ -147,10 +163,31 @@ impl FleetRunner<'_> {
         !goes_first && self.scheduler.has_time_for(now, takes)
     }
 
-    pub(super) async fn do_piece(&mut self, piece: Piece, cancellation: &CancellationToken) -> Result<()> {
+    /// A piece that fails costs only its turn. A stage that keeps failing rests, and the reads go on.
+    pub(super) async fn do_piece(
+        &mut self,
+        piece: Piece,
+        is_service: bool,
+        cancellation: &CancellationToken,
+    ) -> Result<(), Ended> {
+        let records = self.storage.outbox.records().clone();
+        if records.waits(piece.stage(), piece.stage().word()) {
+            self.between.leave(piece);
+            return Ok(());
+        }
         let began = self.started.elapsed();
         let in_time = self.scheduler.has_time_for(began, self.between.takes(piece));
-        let (more, is_full) = match piece {
+        let tried = self.try_piece(piece, cancellation).await;
+        let (more, is_full) = records.turn(piece.stage(), is_service, tried).await?.unwrap_or_default();
+        // A piece that needs room comes back with the next look.
+        self.between.is_full |= is_full && matches!(piece, Piece::Quick | Piece::Capture | Piece::Hour);
+        self.between.done(piece, began, self.started.elapsed(), more, in_time);
+        Ok(())
+    }
+
+    /// Whether this kind may have something left, and whether the queue has no room for it.
+    async fn try_piece(&mut self, piece: Piece, cancellation: &CancellationToken) -> Result<(bool, bool)> {
+        Ok(match piece {
             Piece::Quick => self.analyze_next(Inputs::Quick, cancellation).await?,
             Piece::Capture => self.analyze_next(Inputs::All, cancellation).await?,
             Piece::Questions => {
@@ -163,20 +200,20 @@ impl FleetRunner<'_> {
             Piece::Hour => self.follow_hour().await?,
             Piece::Upkeep => (false, self.reconcile(cancellation).await?),
             Piece::Search => (false, self.search(cancellation).await?),
-        };
-        // A piece that needs room comes back with the next look.
-        self.between.is_full |= is_full && matches!(piece, Piece::Quick | Piece::Capture | Piece::Hour);
-        self.between.done(piece, began, self.started.elapsed(), more, in_time);
-        Ok(())
+        })
     }
 
     /// A run with a fixed amount of work ends with everything that its reads left to do.
-    pub(super) async fn do_the_rest(&mut self, cancellation: &CancellationToken) -> Result<()> {
+    pub(super) async fn do_the_rest(
+        &mut self,
+        is_service: bool,
+        cancellation: &CancellationToken,
+    ) -> Result<(), Ended> {
         while let Some(piece) = self.between.first().filter(|piece| *piece != Piece::Search) {
             if cancellation.is_cancelled() {
                 break;
             }
-            self.do_piece(piece, cancellation).await?;
+            self.do_piece(piece, is_service, cancellation).await?;
         }
         Ok(())
     }

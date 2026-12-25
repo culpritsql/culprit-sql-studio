@@ -5,8 +5,8 @@ use crate::collector::{
     delivery,
     diagnostics::Inputs,
     outbox::{
-        DiagnosticCheckpointPage, DiagnosticInput, DiagnosticInputState, DiagnosticUpdate, Files,
-        OriginalHistoryWitness, Outbox,
+        ChosenInput, DiagnosticCheckpointPage, DiagnosticInput, DiagnosticInputState, DiagnosticUpdate, Files,
+        OriginalHistoryWitness, Outbox, PassedOver, records::diagnostics as stored,
     },
 };
 use culprit_core::{collector_diagnostics::Diagnosis, telemetry::*};
@@ -321,9 +321,9 @@ impl Outbox {
         &self,
         controller_version: u32,
         inputs: Inputs,
-        waiting: Vec<String>,
+        waiting: PassedOver,
         passed: i64,
-    ) -> Result<Option<(i64, Box<DiagnosticInput>)>> {
+    ) -> Result<Option<(i64, ChosenInput)>> {
         let (next, losses) = self
             .files
             .run(|| {
@@ -334,7 +334,18 @@ impl Outbox {
             })
             .await?;
         self.tell(losses);
-        Ok(next?.map(|(passed, input)| (passed, Box::new(input))))
+        next
+    }
+
+    /// Finishes an input that was tried too often. If not even that works, its sample stays without a diagnosis.
+    pub(crate) async fn discard_input(&mut self, observation_id: &str) -> Result<()> {
+        let id = observation_id.to_owned();
+        self.files.run(|| move |files| files.journal.with_tx(|tx| stored::discard(tx, &id))).await
+    }
+
+    pub(crate) async fn load_input(&self, observation_id: &str) -> Result<Box<DiagnosticInput>> {
+        let id = observation_id.to_owned();
+        self.files.run(|| move |files| files.diagnostic_input(&id, DIAGNOSTIC_CONTROLLER_VERSION).map(Box::new)).await
     }
 
     /// Consume only sealed native evidence; this path never creates a native source session.

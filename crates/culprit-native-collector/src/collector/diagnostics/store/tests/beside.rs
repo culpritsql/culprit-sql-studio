@@ -3,7 +3,7 @@ use super::*;
 use crate::collector::{
     capture::test_capture_admission,
     diagnostics::{DiagnosticPolicies, Inputs, NativeQueue, analyze_pending},
-    outbox::Outbox,
+    outbox::{Outbox, PassedOver},
 };
 use culprit_collector::diagnostics::{DiagnosticQueue, DiagnosticTurn, analyze_next_in, drain_pending_in};
 use culprit_model::error_detail::DeliveryProblem;
@@ -51,7 +51,7 @@ fn target(database: &str) -> CollectionTarget {
     culprit_model::DatabaseIdentity::server(engine, database, "fixture.invalid", 1433, None).into()
 }
 
-fn poll(files: &mut Files, template: &CollectionDescription, database: &str) -> String {
+pub(super) fn poll(files: &mut Files, template: &CollectionDescription, database: &str) -> String {
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::plain_activity(),
@@ -74,7 +74,7 @@ fn snapshot(files: &mut Files, database: &str) -> String {
     shared::seal(files, request, source, vec![fixture.owner_record.record], None).observation_id
 }
 
-async fn reopened(path: &Path) -> Outbox {
+pub(super) async fn reopened(path: &Path) -> Outbox {
     let mut outbox = Outbox::open(test_capture_admission(), path).unwrap();
     outbox.recover().await.unwrap();
     outbox
@@ -143,8 +143,10 @@ async fn polls_of_every_database_go_before_an_older_large_capture_and_each_datab
     let behind = poll(&mut files, &template, "large");
     let last = poll(&mut files, &template, "other");
     let next = |files: &mut Files, inputs, waiting: &[String]| {
-        let next = files.next_diagnostic_input_beside(DIAGNOSTIC_CONTROLLER_VERSION, inputs, waiting, 0).unwrap();
+        let waiting = PassedOver { targets: waiting.to_vec(), ..Default::default() };
+        let next = files.next_diagnostic_input_beside(DIAGNOSTIC_CONTROLLER_VERSION, inputs, &waiting, 0).unwrap();
         next.map(|(_, input)| {
+            let input = input.unwrap();
             (input.parent.capture.observation_id.clone(), input.source.target.telemetry_id().unwrap())
         })
     };

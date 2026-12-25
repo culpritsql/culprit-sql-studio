@@ -18,6 +18,9 @@ pub enum DiagnosticTurn {
     Stale(Error),
     /// Something this input needs isn't there for now: an archive that answers, or room for its earlier incidents.
     Blocked(Error),
+    /// It failed for a reason nobody planned for. The queue passes over it, and over what builds on it, until its rest is
+    /// over.
+    Resting,
 }
 
 /// One queue owned by the host.
@@ -69,6 +72,7 @@ async fn step<Q: DiagnosticQueue>(queue: &mut Q, cancellation: &CancellationToke
                 queue.set_aside(error);
                 return Ok(Step::SetAside);
             }
+            DiagnosticTurn::Resting => return Ok(Step::SetAside),
             DiagnosticTurn::Waiting => break,
         }
     }

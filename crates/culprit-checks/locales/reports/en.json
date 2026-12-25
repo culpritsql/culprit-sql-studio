@@ -974,6 +974,7 @@
   "view.incident_history.field.scope": "Original native scope identity",
   "view.incident_history.field.source": "Original source",
   "view.incident_history.field.target": "Original target identity",
+  "view.incident_history.given_up": "Culprit could not ask the server this follow-up question. All {tries} tries failed because of an error in Culprit (rule {rule}), so it has stopped. The rest of the incident isn't affected. Please report the rule. `culprit live` shows what the server is doing now.",
   "view.incident_history.import.filter": "OperationalSamples JSONL",
   "view.incident_history.import.intro": "Choose the OperationalSamples JSONL retained by a diagnostic capture. It is checked locally and remains unverified; no database is contacted.",
   "view.incident_history.import.open": "Open diagnostic JSONL…",

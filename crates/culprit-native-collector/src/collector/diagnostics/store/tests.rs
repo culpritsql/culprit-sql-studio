@@ -18,6 +18,7 @@ use culprit_protocol::{
 mod beside;
 mod canonical_rows;
 mod events;
+mod failing;
 mod focus;
 #[cfg(feature = "analytical-delivery")]
 mod lower_limits;

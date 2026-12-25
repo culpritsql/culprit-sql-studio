@@ -35,6 +35,8 @@
       "collector.ready.reads_stopped": "92b2f09e7c73ff565591c3a951665564687feabc809a562586188537b099a08b",
       "collector.ready.starting": "9684c7e8e580b2d709baa54e05278e6e118c37552eb41bf2d5b6a0ce7bbf2e5d",
       "collector.ready.warehouse_sign_in": "4e95b5d1bac3778e0a2b971387db668531783baae1c5bab932c86fddb37e7e81",
+      "collector.ready.work_broken": "14458f6d7f59840f04a4523c9fd4527439b1ac9afa9c3b3a389e6eec8d51c545",
+      "collector.ready.work_failing": "5bc40c2554addbcb7c08d868bca026fc8f2a0c31169d7b1a41c6d95b2fe5cdac",
       "collector.source.connection_unusable": "6c7814292a5b9898034cf91526133ca211d794bdbed14666228aeb68f96a50a6",
       "collector.source.continued": "9d13e696a79f87bed9ec3b1ec9efe778477ed43f39769c67febc87b53be6ba97",
       "collector.source.database_accepted": "57104dc07b4571c31becc69adb3de8d7040e15e557853fee1874ba7fda9ca67a",
@@ -102,7 +104,7 @@
       "outbox.capacity": "e3bdf9ed127adc557ea77f49688daffe1ca7c3c554bfe8f52c4fa858c5899d2e",
       "outbox.captures_full": "7e29f92d8e7b36eff75d5406f305c11e6846b83014442c6abc2eb866620ecc10",
       "outbox.context_dropped": "e234b7ed22f4765b76f2617a3446228689f0a1cebf7d6068779589a986b4caf3",
-      "outbox.damaged": "15182a258a82db509abb269a1e658fabdd926fb9f30fb4a949aa7b5f52e29901",
+      "outbox.damaged": "32cf515d4353b65fbde5e028a0e78606d3461370b9db4acb8d972035cf562fab",
       "outbox.diagnosis_refused_answer": "e87531b0358b71974e7784c2ef655a1d844f94d83de9f0d7ff3bb38ff723869c",
       "outbox.diagnosis_refused_clock": "17b72f12c764bd089b2af2560544c404a225ddb6c30c9988aa94c91a350095ef",
       "outbox.diagnosis_refused_content": "f1f091d2a0a98700ecb8254206f5a7fbd58f76db69e6adeca4829c94a8b6692b",
@@ -127,7 +129,9 @@
       "outbox.source_unconfirmed": "132c02a0ccd380021e239cf66f739d38c278dd1c5b9a7bfa4b6cca0295de2163",
       "outbox.storage": "e14d5e5101fbd9191ad62f4dc80a986c078d323df01715cae40cf12722172105",
       "outbox.unconfirmed": "1bfba78214a0c59dace3646891e90d0662523d2e171069d2155ca3e1119db35d",
-      "outbox.unsupported_format": "1f776173ab0e5bd6d3377aa56e8f5b5e7432a856a261ca2eda348c35a9a6c1c3"
+      "outbox.unsupported_format": "1f776173ab0e5bd6d3377aa56e8f5b5e7432a856a261ca2eda348c35a9a6c1c3",
+      "outbox.work_failed": "22f078ec904544818ced50bdbb3bbf08b6894bc1c6a8c90cb5a57b782a376c98",
+      "outbox.work_given_up": "d514084e7f64cabec6afa60f1ce44a1c7a7e03558a151e49921760cd54c63bb0"
     }
   },
   "collector.file_feed.other_engine": "Los archivos de registro son de {expected}, pero esta conexión guardada lleva a {found}.",
@@ -164,6 +168,8 @@
   "collector.ready.reads_stopped": "El recopilador ha dejado de leer. Programaciones atrasadas: {count}.",
   "collector.ready.starting": "El recopilador todavía se está iniciando.",
   "collector.ready.warehouse_sign_in": "El recopilador no puede iniciar sesión en {store}, así que no se envía nada. El archivo conserva las capturas. Motivo: {reason}",
+  "collector.ready.work_broken": "Todo falla en la etapa `{stage}`, en {rule}. No se abandona nada, y un intento de vez en cuando muestra si vuelve a funcionar. Informe de esta regla.",
+  "collector.ready.work_failing": "Trabajo fallido en la etapa `{stage}`: {resting} por reintentar, {given_up} abandonados hoy. Uno de ellos es {piece}, en {rule}. Todo lo demás continúa.",
   "collector.source.connection_unusable": "No se lee nada a través de {connection}, porque esta conexión guardada no se puede usar. Corríjala y reinicie el recopilador. Todas las demás conexiones continúan. Motivo: {cause}",
   "collector.source.continued": "El grupo {group} continúa: el límite de tiempo del propio servidor ya ha terminado la lectura anterior de {connection}. Primero se hace una sola lectura y las demás siguen cuando esté completa.",
   "collector.source.database_accepted": "Se aceptó la nueva base de datos de {connection}. El recopilador la lee desde el principio.",
@@ -231,7 +237,7 @@
   "outbox.capacity": "Esta entrada supera un límite fijo del búfer de salida de telemetría.",
   "outbox.captures_full": "El búfer de salida de telemetría ha alcanzado su límite de capturas.",
   "outbox.context_dropped": "Tipos de captura guardada que faltan en los análisis de `{connection}` porque el búfer de salida de telemetría necesitaba el espacio: {count}. Las comprobaciones que los necesitan no tienen respuesta hasta que se guarde la siguiente. Si esto continúa, aumenta los `limits` del búfer de salida.",
-  "outbox.damaged": "{file} en el búfer de salida de telemetría está dañado, por lo que el recopilador se detiene. Para continuar sin esta captura, ejecute `culprit collect outbox discard` para {observation} con `--quarantined` y vuelva a iniciar el recopilador.",
+  "outbox.damaged": "{file} en el búfer de salida de telemetría está dañado, por lo que la captura {observation} no se puede usar. El búfer de salida la conserva, porque quizá no haya otra copia. Si puede prescindir de ella, detenga el recopilador y ejecute `culprit collect outbox discard` para {observation} con `--quarantined`.",
   "outbox.diagnosis_refused_answer": "La respuesta a una pregunta de seguimiento sobre un incidente de {connection} ya no corresponde a lo que se preguntó (regla {rule}). La pregunta termina sin respuesta. El incidente conserva lo que se encontró y continúa.",
   "outbox.diagnosis_refused_clock": "El reloj del servidor de {connection} retrocedió. Esta muestra permanece en el archivo, pero no cambia ningún incidente. Los incidentes en curso continúan cuando el reloj se haya puesto al día.",
   "outbox.diagnosis_refused_content": "No se pudo analizar una muestra de {connection} (regla {rule}). Permanece en el archivo sin diagnóstico.",
@@ -256,5 +262,7 @@
   "outbox.source_unconfirmed": "No se ha confirmado el estado del trabajo de base de datos de una captura anterior. Comprueba que se haya detenido y confírmalo antes de volver a recopilar datos.",
   "outbox.storage": "No se pudo leer o actualizar el búfer de salida de telemetría.",
   "outbox.unconfirmed": "Capturas que permanecen en el búfer de salida de telemetría hasta que se confirme que su trabajo en la base de datos ha terminado: {count}. `culprit collect outbox status` las muestra. Si el recopilador no puede confirmarlo, comprueba el servidor y ejecuta `culprit collect admission acknowledge OBSERVATION --source-quiescent` para cada una.",
-  "outbox.unsupported_format": "Este búfer de salida de telemetría o esta exportación usa un formato no compatible."
+  "outbox.unsupported_format": "Este búfer de salida de telemetría o esta exportación usa un formato no compatible.",
+  "outbox.work_failed": "Falló un trabajo en la etapa `{stage}`: {piece}, en {rule}. Se vuelve a intentar y todo lo demás continúa.",
+  "outbox.work_given_up": "Un trabajo de la etapa `{stage}` falló varias veces y se abandona: {piece}, en {rule}. Todo lo demás continúa. Informe de esta regla."
 }

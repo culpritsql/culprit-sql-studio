@@ -7,8 +7,8 @@ use culprit_evidence::delivery::sign_in::SignIn;
 use culprit_model::error::{Error, ErrorDetail, Result};
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_native_collector::collector::service::{
-    ArchiveOutage, DatabaseChange, DeliveryJournalRole, GroupWait, ServiceReporter, SourceNotice, UnreadableRecord,
-    UnusableEvidence, WaitReason, name_text,
+    ArchiveOutage, DatabaseChange, DeliveryJournalRole, FailedWork, GroupWait, ServiceReporter, SourceNotice,
+    UnreadableRecord, UnusableEvidence, WaitReason, name_text,
 };
 use culprit_native_collector::collector_service::SourceMode;
 use culprit_native_collector::collector_service::config::CollectorConfig;
@@ -528,6 +528,21 @@ impl ServiceReporter for Reporter<'_> {
             observation = capture.observation_id.as_str(),
             reason = error.message.as_str()
         ));
+        Ok(())
+    }
+    fn work_failed(&self, work: &FailedWork) -> Result<()> {
+        let FailedWork { stage, piece, connection, rule, given_up } = work;
+        if self.out.format() == Format::Json {
+            return self.out.event(serde_json::json!({
+                "kind":"work-failed","stage":stage,"piece":piece,"connection":connection,"rule":rule,"given_up":given_up
+            }));
+        }
+        let (stage, piece, rule) = (stage.word(), piece.as_str(), rule.as_str());
+        self.out.warning(&if *given_up {
+            culprit_model::t!("outbox.work_given_up", stage = stage, piece = piece, rule = rule)
+        } else {
+            culprit_model::t!("outbox.work_failed", stage = stage, piece = piece, rule = rule)
+        });
         Ok(())
     }
     fn capture_quarantined(&self, observation: &str, rule: Option<&culprit_model::error::NamedRule>) -> Result<()> {
@@ -1100,6 +1115,31 @@ mod tests {
         assert!(refused.contains("--quarantined") && refused.contains("copy `captures/sample`"), "{refused}");
         discarded.quarantine_rule = None;
         assert!(!crate::outbox_cmd::discard_refusal(&discarded).contains("captures/sample"));
+    }
+
+    #[test]
+    fn work_that_failed_is_one_event_with_its_piece_and_its_rule() {
+        use super::*;
+        use culprit_native_collector::collector::service::Stage;
+        let output = tempfile::tempfile().unwrap();
+        let out = Out::plain(Format::Json, Some(output.try_clone().unwrap()));
+        let work = |given_up| FailedWork {
+            stage: Stage::AskedQuestions,
+            piece: "question".into(),
+            connection: Some("orders".into()),
+            rule: "fixture.rule".into(),
+            given_up,
+        };
+        for given_up in [false, true] {
+            Reporter::new(&out).work_failed(&work(given_up)).unwrap();
+        }
+        let expected = [false, true].map(|given_up| {
+            serde_json::json!({
+                "kind":"work-failed","stage":"asked-questions","piece":"question","connection":"orders",
+                "rule":"fixture.rule","given_up":given_up
+            })
+        });
+        assert_eq!(read_events(output), expected);
     }
 
     #[test]

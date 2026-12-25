@@ -7,7 +7,7 @@ use culprit_mysql_knowledge::request_work::{
 
 use super::{
     runtime::Runtime,
-    support::{Frame, Harness},
+    support::{Frame, Harness, failed_questions},
 };
 use crate::capture_fixtures::investigations::investigation_fixture;
 use crate::collector::diagnostics::analyze_pending;
@@ -310,6 +310,7 @@ async fn unqualified_or_selector_mismatched_cost_never_enrolls_a_current_work_so
         } else {
             let lost = runtime.fixture.outbox.delivery().newest_refusals();
             assert!(!lost.is_empty() && lost.keys().all(|(_, lost)| lost.rule() == Some("investigation.catalog")));
+            assert!(failed_questions(&runtime.fixture.outbox) > 0, "it is tried again");
         }
     }
 }

@@ -1,10 +1,12 @@
 use super::super::tests::support::*;
 use super::*;
 use crate::collector::diagnostics::{DiagnosticPolicies, drain_pending};
-use crate::collector::fleet::{schedule::Scheduler, scheduler::FocusEnrollment};
+use crate::collector::{
+    fleet::{schedule::Scheduler, scheduler::FocusEnrollment},
+    outbox::pass,
+};
 use culprit_admission::disk::slow::{self, Disk};
-use culprit_model::ErrorDetail;
-use culprit_model::{error_detail::DeliveryProblem, plan::digest};
+use culprit_model::plan::digest;
 use culprit_protocol::{ActivityBlockingStatus, CollectionBudget};
 use std::{sync::atomic::Ordering, time::Duration};
 use tokio_util::sync::CancellationToken;
@@ -147,13 +149,20 @@ async fn existing_outstanding_stage_is_skipped_before_cost_artifact_verification
 }
 
 #[tokio::test]
-async fn verifier_refusal_is_withheld_but_integrity_errors_propagate() {
+async fn a_refused_question_is_withheld_and_one_that_fails_rests() {
     let mut harness = Harness::new(1).await;
     harness.backend.accept = false;
     assert!(harness.prepare(&CancellationToken::new()).await.unwrap().is_empty());
+    assert!(harness.outbox.records().take_untold().is_empty());
     harness.backend.fail = true;
-    let error = harness.prepare(&CancellationToken::new()).await.err().unwrap();
-    assert_eq!(error.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+    assert!(harness.prepare(&CancellationToken::new()).await.unwrap().is_empty());
+    let told = harness.outbox.records().take_untold();
+    assert!(told.len() == 1 && told[0].stage == Stage::Questions && !told[0].given_up, "{told:?}");
+    harness.backend.fail = false;
+    harness.backend.accept = true;
+    assert!(harness.prepare(&CancellationToken::new()).await.unwrap().is_empty(), "it rests for a minute");
+    pass(Duration::from_secs(60)).await;
+    assert_eq!(harness.prepare(&CancellationToken::new()).await.unwrap().len(), 1);
 }
 
 #[tokio::test]

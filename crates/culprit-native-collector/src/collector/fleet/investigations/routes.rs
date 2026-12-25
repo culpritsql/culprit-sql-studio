@@ -17,20 +17,16 @@ use culprit_protocol::{
     QueryIdGeneration, SourcePartition, TelemetryStream, collector_fleet::DiagnosticAnalysisIssue,
 };
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeMap,
     sync::{Mutex, PoisonError},
     time::Duration,
 };
-
-const MAX_LOST_QUESTIONS: usize = 1024;
 
 #[derive(Default)]
 pub(in crate::collector::fleet) struct RouteBindings {
     routes: BTreeMap<String, RouteBinding>,
     pub(super) refusals: Refusals,
     planning: Mutex<PlanningPosition>,
-    /// Questions that broke a rule. Nobody tries them again before a new poll changes them.
-    lost: Mutex<BTreeSet<String>>,
     /// Which target gave the reason that an incident shows for one of its questions. Two connections to the same database
     /// can have different rights, and each would write its own reason over the one of the other with every poll.
     reasons: Mutex<BTreeMap<String, String>>,
@@ -208,19 +204,6 @@ impl RouteBindings {
         let native_authority = source.observation.activity().is_some()
             || context.is_ok_and(|context| context.has_qualified_local_owner() && context.database_writable.is_some());
         native_authority && (local_scope || acquired_history)
-    }
-
-    /// False if this question was lost before.
-    pub(super) fn remember_lost(&self, question: String) -> bool {
-        let mut lost = self.lost.lock().unwrap_or_else(PoisonError::into_inner);
-        if lost.len() >= MAX_LOST_QUESTIONS {
-            lost.clear();
-        }
-        lost.insert(question)
-    }
-
-    pub(super) fn is_lost(&self, question: &str) -> bool {
-        self.lost.lock().unwrap_or_else(PoisonError::into_inner).contains(question)
     }
 
     pub fn get(&self, target: &str) -> Option<&RouteBinding> {

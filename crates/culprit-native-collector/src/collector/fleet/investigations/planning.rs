@@ -17,6 +17,7 @@ use crate::collector::fleet::admission_state::{FocusedJob, LiveRequest};
 use crate::collector::fleet::journal::FocusedStage;
 use crate::collector::outbox::DiagnosticInput;
 use crate::collector::outbox::Outbox;
+use culprit_collector::failing::{Failed, Fate, Piece, Stage, is_its_own, rule_of};
 use culprit_core::telemetry::*;
 use culprit_model::ComponentVersion;
 use culprit_model::error_detail::{CollectionStop, DeliveryProblem};
@@ -25,7 +26,8 @@ use culprit_model::{Error, ErrorCode, Result};
 use culprit_protocol::RecipePurpose;
 use culprit_protocol::recipes::recipe_catalog_is_valid;
 use culprit_protocol::{
-    DiagnosticCaptureRef, DiagnosticEvidenceRef, DiagnosticLifecycle, SourceWorkState, capture_digest,
+    CollectionTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef, DiagnosticLifecycle, SourceWorkState,
+    capture_digest,
     collector_fleet::{DiagnosticAnalysisIssue, MAX_FLEET_TARGETS},
 };
 use std::cmp::Reverse;
@@ -47,8 +49,8 @@ pub(super) struct PreparedInvestigation {
     pub intent: DiagnosticInvestigationIntent,
     pub job: FocusedJob,
     pub route_revision: String,
-    /// Names the question while nothing new is known about its incident.
-    pub question: String,
+    /// Whoever counts the tries of this question knows it by this name.
+    pub piece: String,
     /// None if its incident doesn't say that it waits for its turn.
     pub note: Option<QuestionNote>,
 }
@@ -161,6 +163,66 @@ impl<'a> EpisodeQuestion<'a> {
             Self::Primary(selector) => selector.clone(),
             Self::Followup(stage) => stage.focus.question.selector(),
         }
+    }
+
+    fn piece(&self, target: &str, episode: &DiagnosticEpisode) -> Result<String> {
+        match self {
+            Self::Primary(selector) => piece_of(target, &episode.id, None, selector),
+            Self::Followup(stage) => piece_of(target, &episode.id, Some(&stage.focus), &self.selector()),
+        }
+    }
+}
+
+/// The name of a question for whoever counts its tries. It stays the same from poll to poll. Two connections can lead to
+/// the same database, and one of them may work.
+fn piece_of(
+    target: &str,
+    episode: &str,
+    followup: Option<&SourceReadFocus>,
+    selector: &RecipeSelector,
+) -> Result<String> {
+    match followup {
+        Some(focus) => capture_digest(&(target, focus.stage_key(episode)?)),
+        None => capture_digest(&(target, episode, selector)),
+    }
+}
+
+/// A saved question has the name that it was planned with.
+pub(super) fn saved_piece(target: &str, intent: &DiagnosticInvestigationIntent) -> Result<String> {
+    let followup = match &intent.focus {
+        DiagnosticFocus::SourceRead { focus } => Some(focus.as_ref()),
+        _ => None,
+    };
+    piece_of(target, &intent.episode_id, followup, &intent.focus.selector())
+}
+
+/// A question that somebody tries to ask, for whoever counts its tries.
+pub(super) struct Tried<'a> {
+    pub piece: &'a str,
+    pub connection: &'a str,
+    pub server: &'a CollectionTarget,
+    pub incident: &'a str,
+}
+
+impl Tried<'_> {
+    /// It rests longer after each try while the others go on. Returns what its incident says about it after the last one.
+    pub async fn failed(&self, outbox: &Outbox, rejected: Rejected) -> Result<Option<DiagnosticAnalysisIssue>> {
+        let (error, is_own_fault) = match rejected {
+            Rejected::Rule(error) => {
+                lose_question(outbox, self.connection, self.server, self.incident, &error);
+                (error, true)
+            }
+            Rejected::Failed(error) if is_its_own(&error) => (error, false),
+            Rejected::Failed(error) => return Err(error),
+        };
+        let connection = Some(self.connection);
+        let failed = Failed { connection, is_own_fault, ..Failed::new(Stage::Questions, self.piece) };
+        Ok(match outbox.records().failed(failed, &error).await? {
+            Fate::GivenUp { failures: tries } => {
+                Some(DiagnosticAnalysisIssue::GivenUp { rule: rule_of(&error), tries })
+            }
+            Fate::Rests { .. } => None,
+        })
     }
 }
 
@@ -349,20 +411,31 @@ impl<'a> Questions<'a> {
             let resource = binding.budget(self.evidence.backend, target).and_then(|budget| {
                 budget.map(|_| binding.source.target.telemetry_id()).transpose().map_err(Rejected::Rule)
             });
-            let resource = match resource {
-                Ok(resource) => resource,
-                Err(error) => {
-                    self.lose(outbox, (target, binding), episode, target.id.clone(), error)?;
+            // Every question to this connection breaks the same rule. Another one may still lead to the same database.
+            let refused = match resource {
+                Ok(Some(resource)) => {
+                    if !selected_resources.insert(resource) {
+                        continue;
+                    }
                     None
                 }
+                Ok(None) => continue,
+                Err(error) => Some(error),
             };
-            if !resource.is_some_and(|resource| selected_resources.insert(resource)) {
-                continue;
-            }
             let question_offset = if target_index == resume_target { resume_offset } else { 0 };
             for question in available.iter().skip(question_offset) {
                 if self.is_over() {
                     return Ok(false);
+                }
+                let (piece, records) = (question.piece(&target.id, episode)?, outbox.records());
+                if let Some(Piece { rule, failures: tries, .. }) = records.given_up(Stage::Questions, &piece) {
+                    // The incident may have had no room or no sample for the reason when the last try failed.
+                    let issue = DiagnosticAnalysisIssue::GivenUp { rule, tries };
+                    self.explain(outbox, sample, target, episode, question, issue, &mut said).await?;
+                    continue;
+                }
+                if records.waits(Stage::Questions, &piece) {
+                    continue;
                 }
                 // Each inspected question pays before metadata or recovery work. The cursor only ensures
                 // fairness; native identity and admission are always checked again through their owners.
@@ -373,11 +446,9 @@ impl<'a> Questions<'a> {
                     place.question = Some(PlanningQuestionCursor::after(episode, question.selector()));
                     bindings.set_planning_position(place.clone());
                 }
-                let key = capture_digest(&(&target.id, &episode.id, &episode.latest, question.selector()))?;
-                let asked = if bindings.is_lost(&key) {
-                    Err(Unasked::NotNow)
-                } else {
-                    self.can_ask(outbox, (target, binding), episode, question, &key).await
+                let asked = match &refused {
+                    Some(error) => Err(Unasked::Failed(error.clone())),
+                    None => self.can_ask(outbox, (target, binding), episode, question, &piece).await,
                 };
                 match asked {
                     // An incident has one question in work at a time, so its others go first.
@@ -394,7 +465,14 @@ impl<'a> Questions<'a> {
                     Err(Unasked::Never(issue)) => {
                         self.explain(outbox, sample, target, episode, question, issue, &mut said).await?;
                     }
-                    Err(Unasked::Failed(error)) => self.lose(outbox, (target, binding), episode, key, error)?,
+                    Err(Unasked::Failed(error)) => {
+                        let (connection, server) = (&target.connection, &binding.source.target);
+                        let tried = Tried { piece: &piece, connection, server, incident: &episode.id };
+                        // The other questions go on. After its last try, the incident says that nobody could ask this one.
+                        if let Some(issue) = tried.failed(outbox, error).await? {
+                            self.explain(outbox, sample, target, episode, question, issue, &mut said).await?;
+                        }
+                    }
                 }
                 if self.is_stopped() {
                     let before = before.filter(|_| !self.evidence.round.gave_the_archive_up());
@@ -418,26 +496,6 @@ impl<'a> Questions<'a> {
             self.evidence.round.finished_one();
         }
         Ok(true)
-    }
-
-    /// Counts a question that breaks a rule, unless it was lost before. The next poll may plan another one, so the
-    /// incident goes on saying what the last poll found. A failure is about more than this question and ends the round.
-    fn lose(
-        &self,
-        outbox: &Outbox,
-        (target, binding): (&FleetTarget, &RouteBinding),
-        episode: &DiagnosticEpisode,
-        key: String,
-        rejected: Rejected,
-    ) -> Result<()> {
-        let error = match rejected {
-            Rejected::Rule(error) => error,
-            Rejected::Failed(error) => return Err(error),
-        };
-        if self.bindings.remember_lost(key) {
-            lose_question(outbox, &target.connection, &binding.source.target, &episode.id, &error);
-        }
-        Ok(())
     }
 
     /// Whether the server run that this incident comes from can't be asked any more. After a restart nothing of it is
@@ -474,7 +532,7 @@ impl<'a> Questions<'a> {
         (target, binding): (&FleetTarget, &RouteBinding),
         episode: &DiagnosticEpisode,
         question: &EpisodeQuestion<'_>,
-        key: &str,
+        piece: &str,
     ) -> Planned<PreparedInvestigation> {
         let journal = self.evidence.journal;
         let requested = question.selector();
@@ -523,7 +581,7 @@ impl<'a> Questions<'a> {
         if self.bindings.was_refused(&job) {
             job = job.asked_again_after_a_refusal();
         }
-        Ok(PreparedInvestigation { intent, job, route_revision: route.revision, question: key.to_owned(), note: None })
+        Ok(PreparedInvestigation { intent, job, route_revision: route.revision, piece: piece.to_owned(), note: None })
     }
 
     /// Says once in a search why this connection can't ask the question.

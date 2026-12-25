@@ -2,7 +2,7 @@ use super::*;
 use crate::collector::{
     delivery::recovery::too_large,
     diagnostics::Inputs,
-    outbox::{is_missing, queue_room},
+    outbox::{ChosenInput, PassedOver, SelectedInput, is_missing, queue_room},
 };
 use culprit_collector_host::outbox::room::{Entrant, QueueRoom, Space};
 use culprit_core::telemetry::MssqlDiagnosticFocus;
@@ -26,6 +26,9 @@ use rows::referenced_rows;
 const READER: &str = "reader";
 /// So many targets with an older capture are passed over in the search for a poll. This bounds one look at a long queue.
 const MAX_OTHERS: usize = 64;
+
+/// An input whose turn it is, or why nobody can tell whose it is.
+type WaitingInput = std::result::Result<SelectedInput, (SelectedInput, culprit_model::Error)>;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum InputInstallation {
@@ -116,21 +119,30 @@ impl CaptureStore {
     }
 
     pub(super) fn next_diagnostic_input(&mut self, controller_version: u32) -> Result<Option<DiagnosticInput>> {
-        Ok(self.next_diagnostic_input_beside(controller_version, Inputs::All, &[], 0)?.map(|(_, input)| input))
+        let next = self.next_diagnostic_input_beside(controller_version, Inputs::All, &PassedOver::default(), 0)?;
+        next.map(|(_, input)| input.map(|input| *input).map_err(|(_, error)| error)).transpose()
     }
 
     /// The next pending input of a target that isn't waiting, with the position of the last one passed over. One that
-    /// can't be read any more is lost, and the search goes on.
+    /// can't be read any more is lost, and the search goes on. One that can't be loaded for another reason is named, so
+    /// that the others needn't wait for it.
     pub(super) fn next_diagnostic_input_beside(
         &mut self,
         controller_version: u32,
         inputs: Inputs,
-        waiting: &[String],
-        passed: i64,
-    ) -> Result<Option<(i64, DiagnosticInput)>> {
-        while let Some((passed, id)) = self.next_waiting(controller_version, inputs, waiting, passed)? {
-            if let Some(input) = self.input_or_loss(&id, controller_version)? {
-                return Ok(Some((passed, input)));
+        waiting: &PassedOver,
+        mut passed: i64,
+    ) -> Result<Option<(i64, ChosenInput)>> {
+        while let Some((next, found)) = self.next_waiting(controller_version, inputs, waiting, passed)? {
+            passed = next;
+            let selected = match found {
+                Ok(selected) => selected,
+                Err(unread) => return Ok(Some((passed, Err(unread)))),
+            };
+            match self.input_or_loss(&selected.observation, controller_version) {
+                Ok(None) => {}
+                Ok(Some(input)) => return Ok(Some((passed, Ok(Box::new(input))))),
+                Err(error) => return Ok(Some((passed, Err((selected, error))))),
             }
         }
         Ok(None)
@@ -171,28 +183,38 @@ impl CaptureStore {
         &self,
         controller_version: u32,
         inputs: Inputs,
-        waiting: &[String],
+        waiting: &PassedOver,
         mut passed: i64,
-    ) -> Result<Option<(i64, String)>> {
+    ) -> Result<Option<(i64, WaitingInput)>> {
         let (mut position, mut others) = (passed, Vec::<(String, String)>::new());
         while others.len() < MAX_OTHERS
             && let Some((next, id)) =
                 self.journal.with_conn(|conn| stored::next_input(conn, controller_version, position))?
         {
             position = next;
-            let (target, is_quick) = self.input_target(&id)?;
-            if waiting.contains(&target) {
+            let known = match self.input_target(&id) {
+                _ if waiting.inputs.contains(&id) => None,
+                Ok((target, _)) if waiting.targets.contains(&target) => None,
+                Ok(known) => Some(known),
+                Err(error) => {
+                    return Ok(Some((passed, Err((SelectedInput { observation: id, target: None }, error)))));
+                }
+            };
+            let Some((target, is_quick)) = known else {
                 if others.is_empty() {
                     passed = position;
                 }
-            } else if !others.iter().any(|(known, _)| *known == target) {
+                continue;
+            };
+            if !others.iter().any(|(known, _)| *known == target) {
                 if is_quick {
-                    return Ok(Some((passed, id)));
+                    return Ok(Some((passed, Ok(SelectedInput { observation: id, target: Some(target) }))));
                 }
                 others.push((target, id));
             }
         }
-        Ok(others.into_iter().next().filter(|_| inputs == Inputs::All).map(|(_, id)| (passed, id)))
+        let oldest = others.into_iter().next().filter(|_| inputs == Inputs::All);
+        Ok(oldest.map(|(target, id)| (passed, Ok(SelectedInput { observation: id, target: Some(target) }))))
     }
 
     /// The target whose checkpoint the analysis of this input continues, and whether this is a poll or an answer.

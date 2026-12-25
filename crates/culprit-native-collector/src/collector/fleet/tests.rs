@@ -6,6 +6,7 @@ use tokio_util::sync::CancellationToken;
 mod completion;
 mod definitions;
 mod expiring;
+mod failing;
 mod history_turns;
 mod readiness;
 mod remote_receipts;

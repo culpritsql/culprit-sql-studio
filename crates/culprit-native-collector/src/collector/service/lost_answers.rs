@@ -1,4 +1,4 @@
-//! What the analysis lost: a sample or a question without an answer, and evidence that nobody can use.
+//! What the analysis lost: a sample or a question without an answer, evidence that nobody can use, and work that failed.
 use crate::collector::outbox::{OutboxDelivery, RefusedDiagnoses, RefusedSamples};
 use culprit_collector::service::ServiceReporter;
 use culprit_model::Result;
@@ -20,6 +20,9 @@ impl LostAnswers {
         self.refused(outbox.refused_diagnoses(), reporter)?;
         for (observation, rule) in outbox.take_quarantined() {
             reporter.capture_quarantined(&observation, rule.as_ref())?;
+        }
+        for work in outbox.records().take_untold() {
+            reporter.work_failed(&work)?;
         }
         for evidence in outbox.take_unusable() {
             reporter.evidence_unusable(&evidence)?;

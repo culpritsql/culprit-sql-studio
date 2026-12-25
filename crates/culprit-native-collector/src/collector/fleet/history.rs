@@ -578,6 +578,7 @@ fn metadata_result(job: &Job, work: FleetWork, more: bool) -> WorkResult {
             Outcome::Complete
         },
         refused: None,
+        needs_recovery: false,
         changed: None,
         doubt: None,
     }

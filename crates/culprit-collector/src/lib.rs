@@ -20,6 +20,8 @@ pub mod record_file;
 
 pub mod delivery;
 pub mod diagnostics;
+pub mod ending;
+pub mod failing;
 pub mod health;
 pub mod onboarding;
 pub mod service;

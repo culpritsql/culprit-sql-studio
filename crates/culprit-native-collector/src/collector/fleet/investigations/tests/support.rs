@@ -25,6 +25,7 @@ use crate::collector::fleet::FleetMetadataResult;
 use crate::collector::fleet::FleetSourceAdmission;
 use crate::collector::outbox::Outbox;
 use culprit_admission::SourceGate;
+use culprit_collector::failing::Stage;
 use culprit_core::read_adapter::FrozenObservation;
 use culprit_core::telemetry::*;
 use culprit_evidence::delivery::mutations::Fence;
@@ -251,6 +252,12 @@ impl Backend {
             Meanwhile::ShutdownBegins => cancellation.cancel(),
         }
     }
+}
+/// The questions that failed since the last look, for a reason that nobody planned for. Each of them rests now.
+pub(in crate::collector::fleet::investigations) fn failed_questions(outbox: &Outbox) -> usize {
+    let told = outbox.records().take_untold();
+    assert!(told.iter().all(|failed| failed.stage == Stage::Questions && !failed.given_up), "{told:?}");
+    told.len()
 }
 #[async_trait::async_trait]
 impl FleetBackend<BuiltinCaptureFiles> for Backend {

@@ -3,6 +3,7 @@ use super::{
     driver::DeliveryPolicy,
     journal::{DeliveryJournal, PendingRange},
 };
+use crate::failing::{self, Failed, Fate, Stage};
 use culprit_evidence::{analytical::answer::has_other_columns, delivery::sign_in::SignIn};
 use culprit_model::{
     Error, ErrorDetail, Result,
@@ -44,6 +45,13 @@ pub(super) fn asked_to_wait(error: &Error) -> bool {
     matches!(class, Some(FailureClass::Http(HttpFailure::Throttled { .. })))
 }
 
+/// Whether the error says something about this range or this capture alone. The others needn't wait for it. What is only
+/// early, too much at once or changed by somebody else is tried again within the budget of the range.
+pub(super) fn is_its_own(error: &Error) -> bool {
+    use DeliveryProblem::{Capacity, Conflict, NotReady};
+    failing::is_its_own(error) && !matches!(error.detail, Some(ErrorDetail::Delivery(NotReady | Capacity | Conflict)))
+}
+
 pub async fn finish<D: RangeDomain>(
     journal: &DeliveryJournal,
     id: &str,
@@ -60,6 +68,12 @@ pub async fn finish<D: RangeDomain>(
             Err(locate_error!(DeliveryProblem::Transport.error(), "delivery.operation.deadline"))
         }
     };
+    // Until it is committed, a range is on its way to the archive, which knows it by its capture.
+    let (stage, piece) = if entry.state.phase == DeliveryPhase::Captured {
+        (Stage::Archive, entry.manifest.capture.observation_id.clone())
+    } else {
+        (Stage::Delivery, id.to_owned())
+    };
     if let Err(mut error) = result {
         let mut problem = match error.detail {
             Some(ErrorDetail::Delivery(problem)) => problem,
@@ -75,9 +89,14 @@ pub async fn finish<D: RangeDomain>(
                     | DeliveryProblem::DestinationChanged
                     | DeliveryProblem::UnsupportedSchema
             );
+        let mut rests_until = None;
         if entry.state.phase != DeliveryPhase::Quarantined {
-            if permanent {
-                entry.state.phase = DeliveryPhase::Quarantined;
+            if permanent || is_its_own(&error) {
+                let failed = Failed { is_final: permanent, ..Failed::new(stage, &piece) };
+                match journal.failed(failed, &error, now).await? {
+                    Fate::GivenUp { .. } => entry.state.phase = DeliveryPhase::Quarantined,
+                    Fate::Rests { until_ms, .. } => rests_until = Some(until_ms),
+                }
             } else if !pauses && !asked_to_wait(&error) {
                 entry.state.retry_failures = entry.state.retry_failures.saturating_add(1);
                 if entry.state.retry_failures >= policy.max_attempts {
@@ -95,12 +114,17 @@ pub async fn finish<D: RangeDomain>(
             entry.state.retry_at_ms = 0;
         } else {
             let failures = entry.state.retry_failures.max(1);
-            entry.state.retry_at_ms = now.saturating_add(retry_delay_ms(id, failures, policy.retry_delay_ms, &error));
+            let retry_at = now.saturating_add(retry_delay_ms(id, failures, policy.retry_delay_ms, &error));
+            entry.state.retry_at_ms = rests_until.unwrap_or(retry_at);
         }
         journal.save(&mut entry).await?;
         // These say what somebody has to correct, and the sentence for the problem wouldn't.
         let says_why = pauses || SignIn::of(&error).is_some();
         return Err(if says_why { error } else { problem.error().with_diagnostic_from(&error) });
+    }
+    // The step before the first transfer asks nobody, so it shows nothing. The archive isn't done before the queue knows it.
+    if stage == Stage::Delivery && entry.state.phase != DeliveryPhase::DispatchPending {
+        journal.went_well(stage, &piece).await?;
     }
     Ok(entry.status())
 }

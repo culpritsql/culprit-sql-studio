@@ -414,6 +414,13 @@ pub(crate) fn issue_message(issue: &DiagnosticAnalysisIssue) -> Message {
         DiagnosticAnalysisIssue::NotPlanned { rule } => {
             return message!("view.incident_history.not_planned", rule = rule.as_deref().unwrap_or("unknown"));
         }
+        DiagnosticAnalysisIssue::GivenUp { rule, tries } => {
+            return message!(
+                "view.incident_history.given_up",
+                rule = rule.as_str(),
+                tries = MessageValue::Digits(tries.to_string())
+            );
+        }
         DiagnosticAnalysisIssue::NativeContextGone => "gone",
         DiagnosticAnalysisIssue::OnlyStatements => "statements",
         DiagnosticAnalysisIssue::SourceChanged => "changed",

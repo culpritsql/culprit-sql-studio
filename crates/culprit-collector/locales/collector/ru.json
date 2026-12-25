@@ -34,6 +34,8 @@
       "collector.ready.reads_stopped": "92b2f09e7c73ff565591c3a951665564687feabc809a562586188537b099a08b",
       "collector.ready.starting": "9684c7e8e580b2d709baa54e05278e6e118c37552eb41bf2d5b6a0ce7bbf2e5d",
       "collector.ready.warehouse_sign_in": "4e95b5d1bac3778e0a2b971387db668531783baae1c5bab932c86fddb37e7e81",
+      "collector.ready.work_broken": "14458f6d7f59840f04a4523c9fd4527439b1ac9afa9c3b3a389e6eec8d51c545",
+      "collector.ready.work_failing": "5bc40c2554addbcb7c08d868bca026fc8f2a0c31169d7b1a41c6d95b2fe5cdac",
       "collector.source.continued": "9d13e696a79f87bed9ec3b1ec9efe778477ed43f39769c67febc87b53be6ba97",
       "collector.source.database_accepted": "57104dc07b4571c31becc69adb3de8d7040e15e557853fee1874ba7fda9ca67a",
       "collector.source.database_changed": "e326c3eb04955e9d579c256ede303661f6315c72f7747a47bf80596bf071ce12",
@@ -97,7 +99,7 @@
       "outbox.bytes_full": "b1f782c5cdc7b9610e2b6f4be4f1874cf2136944de9fd2e3a041cb2fd11b22cc",
       "outbox.capacity": "e3bdf9ed127adc557ea77f49688daffe1ca7c3c554bfe8f52c4fa858c5899d2e",
       "outbox.captures_full": "7e29f92d8e7b36eff75d5406f305c11e6846b83014442c6abc2eb866620ecc10",
-      "outbox.damaged": "15182a258a82db509abb269a1e658fabdd926fb9f30fb4a949aa7b5f52e29901",
+      "outbox.damaged": "32cf515d4353b65fbde5e028a0e78606d3461370b9db4acb8d972035cf562fab",
       "outbox.diagnosis_refused_answer": "e87531b0358b71974e7784c2ef655a1d844f94d83de9f0d7ff3bb38ff723869c",
       "outbox.diagnosis_refused_clock": "17b72f12c764bd089b2af2560544c404a225ddb6c30c9988aa94c91a350095ef",
       "outbox.diagnosis_refused_content": "f1f091d2a0a98700ecb8254206f5a7fbd58f76db69e6adeca4829c94a8b6692b",
@@ -122,7 +124,9 @@
       "outbox.source_unconfirmed": "132c02a0ccd380021e239cf66f739d38c278dd1c5b9a7bfa4b6cca0295de2163",
       "outbox.storage": "e14d5e5101fbd9191ad62f4dc80a986c078d323df01715cae40cf12722172105",
       "outbox.unconfirmed": "1bfba78214a0c59dace3646891e90d0662523d2e171069d2155ca3e1119db35d",
-      "outbox.unsupported_format": "1f776173ab0e5bd6d3377aa56e8f5b5e7432a856a261ca2eda348c35a9a6c1c3"
+      "outbox.unsupported_format": "1f776173ab0e5bd6d3377aa56e8f5b5e7432a856a261ca2eda348c35a9a6c1c3",
+      "outbox.work_failed": "22f078ec904544818ced50bdbb3bbf08b6894bc1c6a8c90cb5a57b782a376c98",
+      "outbox.work_given_up": "d514084e7f64cabec6afa60f1ce44a1c7a7e03558a151e49921760cd54c63bb0"
     }
   },
   "collector.quarantine.archive": "Записи в карантине в журнале архивации",
@@ -158,6 +162,8 @@
   "collector.ready.reads_stopped": "Сборщик перестал читать. Просроченные расписания: {count}.",
   "collector.ready.starting": "Сборщик ещё запускается.",
   "collector.ready.warehouse_sign_in": "Сборщик не может войти в {store}, поэтому ничего не отправляется. Архив хранит записи сбора. Причина: {reason}",
+  "collector.ready.work_broken": "На этапе `{stage}` всё завершается ошибкой в {rule}. Ничего не отбрасывается, а редкие попытки покажут, когда всё снова заработает. Сообщите об этом правиле.",
+  "collector.ready.work_failing": "Работа с ошибками на этапе `{stage}`: ожидает повтора: {resting}, отброшено сегодня: {given_up}. Среди них {piece}, правило {rule}. Всё остальное продолжается.",
   "collector.source.continued": "Группа {group} продолжает работу: собственное ограничение времени на сервере уже завершило предыдущее чтение {connection}. Сначала выполняется одно чтение, остальные последуют, когда оно завершится полностью.",
   "collector.source.database_accepted": "Новая база данных для {connection} принята. Сборщик читает её с начала.",
   "collector.source.database_changed": "{connection} ведёт к другой базе данных, чем раньше, поэтому сборщик её больше не читает. Все остальные базы продолжают работу. Ожидалась: {expected}. Найдена: {found}. Если подключение неверно, исправьте его и перезапустите сборщик. Если новая база верна, выполните 'culprit collect admission accept-database {connection} --state \"{state}\"'. Тогда сборщик прочитает её с начала.",
@@ -221,7 +227,7 @@
   "outbox.bytes_full": "Исходящий буфер телеметрии достиг лимита по объёму в байтах.",
   "outbox.capacity": "Эта запись превышает фиксированный лимит исходящего буфера телеметрии.",
   "outbox.captures_full": "Исходящий буфер телеметрии достиг лимита по количеству записей сбора.",
-  "outbox.damaged": "Файл {file} в исходящем буфере телеметрии повреждён, поэтому сборщик останавливается. Чтобы продолжить без этой записи сбора, выполните `culprit collect outbox discard` для {observation} с `--quarantined`, затем снова запустите сборщик.",
+  "outbox.damaged": "Файл {file} в исходящем буфере телеметрии повреждён, поэтому запись сбора {observation} нельзя использовать. Она остаётся в исходящем буфере, так как другой копии может не быть. Если она вам не нужна, остановите сборщик и выполните `culprit collect outbox discard` для {observation} с `--quarantined`.",
   "outbox.diagnosis_refused_answer": "Ответ на уточняющий вопрос об инциденте ({connection}, правило {rule}) больше не соответствует тому, о чём был вопрос. Вопрос завершается без ответа. Инцидент сохраняет найденное и продолжается.",
   "outbox.diagnosis_refused_clock": "Часы сервера {connection} перевели назад. Этот образец остаётся в архиве, но не меняет ни одного инцидента. Текущие инциденты продолжатся, когда часы догонят прежнее время.",
   "outbox.diagnosis_refused_content": "Образец {connection} не удалось проанализировать (правило {rule}). Он остаётся в архиве без диагноза.",
@@ -246,5 +252,7 @@
   "outbox.source_unconfirmed": "Завершение работы в базе данных от предыдущего сбора не подтверждено. Убедитесь, что она остановлена, и подтвердите покой источника перед следующим сбором.",
   "outbox.storage": "Не удалось прочитать или обновить исходящий буфер телеметрии.",
   "outbox.unconfirmed": "Записи сбора, которые остаются в исходящем буфере телеметрии, пока не подтверждена остановка их работы в базе данных: {count}. Их список выводит `culprit collect outbox status`. Если коллектор не может её подтвердить, проверьте сервер и выполните `culprit collect admission acknowledge OBSERVATION --source-quiescent` для каждой.",
-  "outbox.unsupported_format": "Этот исходящий буфер телеметрии или экспорт использует неподдерживаемый формат."
+  "outbox.unsupported_format": "Этот исходящий буфер телеметрии или экспорт использует неподдерживаемый формат.",
+  "outbox.work_failed": "Ошибка в работе на этапе `{stage}`: {piece}, правило {rule}. Попытка будет повторена, всё остальное продолжается.",
+  "outbox.work_given_up": "Работа на этапе `{stage}` несколько раз завершилась ошибкой и отброшена: {piece}, правило {rule}. Всё остальное продолжается. Сообщите об этом правиле."
 }

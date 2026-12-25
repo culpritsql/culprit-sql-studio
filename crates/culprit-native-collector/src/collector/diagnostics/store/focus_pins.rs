@@ -33,7 +33,7 @@ impl CaptureStore {
         let owner = owner(&intent.key()?)?;
         self.verify_investigation_intent(intent)?;
         #[cfg(test)]
-        if self.refuses_questions {
+        if self.questions_only_of.as_ref().is_some_and(|incidents| !incidents.contains(&intent.episode_id)) {
             return Err(Rejected::Rule(locate_error!(integrity(), "diagnostic.pin.planted")));
         }
         let mut expected = intent

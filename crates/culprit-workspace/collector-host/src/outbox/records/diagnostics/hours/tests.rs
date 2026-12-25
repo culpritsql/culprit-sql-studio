@@ -48,7 +48,7 @@ fn save(journal: &mut CaptureJournal<FixtureCaptures>, id: &str, recorded: &Reco
 }
 
 fn next(journal: &CaptureJournal<FixtureCaptures>) -> Option<WaitingHour> {
-    journal.with_conn(|conn| next_hour(conn, VERSION)).unwrap()
+    journal.with_conn(|conn| next_hour(conn, VERSION, &[])).unwrap()
 }
 
 fn pins(journal: &CaptureJournal<FixtureCaptures>) -> i64 {
@@ -66,7 +66,7 @@ fn an_hour_waits_with_its_capture_until_it_is_removed() {
     save(&mut journal, "first", &hour("2030-05-06T04:00:00Z"));
     save(&mut journal, "second", &hour("2030-05-06T05:00:00Z"));
     let waiting = next(&journal).unwrap();
-    assert_eq!((waiting.observation_id.as_str(), &waiting.recorded), ("first", &hour("2030-05-06T04:00:00Z")));
+    assert_eq!((waiting.observation_id.as_str(), waiting.recorded().unwrap()), ("first", hour("2030-05-06T04:00:00Z")));
     assert_eq!(pins(&journal), 2);
     journal.with_tx(|tx| remove_hour(tx, &waiting)).unwrap();
     assert_eq!((next(&journal).unwrap().observation_id.as_str(), pins(&journal)), ("second", 1));
@@ -100,7 +100,7 @@ fn only_a_capture_with_an_own_diagnosis_that_is_done_opens_incidents() {
     let done = "UPDATE diagnostic_inputs SET acknowledged=1";
     journal.with_tx(|tx| tx.db().execute(done, []).map(drop).map_err(failed_here!())).unwrap();
     assert_eq!(next(&journal).unwrap().observation_id, "first");
-    assert!(journal.with_conn(|conn| next_hour(conn, VERSION + 1)).unwrap().is_none());
+    assert!(journal.with_conn(|conn| next_hour(conn, VERSION + 1, &[])).unwrap().is_none());
 }
 
 #[test]

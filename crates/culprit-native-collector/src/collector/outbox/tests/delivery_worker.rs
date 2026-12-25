@@ -216,7 +216,7 @@ async fn run_worker_with_fault(fault: WorkerFault) -> (Result<()>, Vec<(bool, cu
     if let Some(committed) = committed {
         assert_eq!(store.load(first).await.unwrap(), *committed.manifest(), "the archive keeps what it has");
     }
-    (result, errors.into_inner().unwrap(), outbox.status(50, None).await.unwrap())
+    (result.map_err(Error::from), errors.into_inner().unwrap(), outbox.status(50, None).await.unwrap())
 }
 
 #[tokio::test]

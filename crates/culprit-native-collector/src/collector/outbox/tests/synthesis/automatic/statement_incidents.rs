@@ -292,14 +292,15 @@ async fn a_statement_that_the_capture_does_not_have_is_refused_and_does_not_stop
 async fn refuse_waiting(outbox: &mut Outbox) {
     let plan = || {
         |files: &mut crate::collector::outbox::Files| {
-            let next = files.journal.with_conn(|conn| waiting::next_hour(conn, DIAGNOSTIC_CONTROLLER_VERSION))?;
+            let next = files.journal.with_conn(|conn| waiting::next_hour(conn, DIAGNOSTIC_CONTROLLER_VERSION, &[]))?;
             let hour = next.expect("an hour waits");
+            let recorded = hour.recorded()?;
             let input = files.diagnostic_input(&hour.observation_id, DIAGNOSTIC_CONTROLLER_VERSION)?;
-            let of = scope(&input.source.target.telemetry_id()?, &hour.recorded.history)?.expect("a known history");
-            let window = hours_to_follow(UtcHour::containing(&hour.recorded.hour));
+            let of = scope(&input.source.target.telemetry_id()?, &recorded.history)?.expect("a known history");
+            let window = hours_to_follow(UtcHour::containing(&recorded.hour));
             let ledger = files.journal.with_conn(|conn| Ledger::open(&SavedPages(conn), &of, window))?;
             let rows = input.original_rows();
-            let evidence = HeavyStatementEvidence::new(&input.source, &input.parent, &rows, &hour.recorded)?;
+            let evidence = HeavyStatementEvidence::new(&input.source, &input.parent, &rows, &recorded)?;
             let opened = evidence.observe(input.checkpoint.as_ref(), &ledger, "2020-01-01T10:00:00Z")?;
             let opened = opened.expect("the hour opens an incident").revisions;
             let ids: Vec<_> = opened.into_iter().map(|revision| revision.episode.id.clone()).collect();

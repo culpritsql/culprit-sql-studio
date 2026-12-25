@@ -52,6 +52,8 @@
   "collector.ready.reads_stopped": "The collector has stopped reading. Overdue schedules: {count}.",
   "collector.ready.starting": "The collector is still starting.",
   "collector.ready.warehouse_sign_in": "The collector can't sign in to {store}, so nothing is sent. The archive keeps the captures. Reason: {reason}",
+  "collector.ready.work_broken": "Everything in the stage `{stage}` fails at {rule}. Nothing is given up, and a try now and then shows whether it works again. Please report this rule.",
+  "collector.ready.work_failing": "Failed work in the stage `{stage}`: {resting} to be tried again, {given_up} given up today. One of them is {piece}, at {rule}. Everything else goes on.",
   "collector.source.connection_unusable": "Nothing is read over {connection}, because this saved connection can't be used. Correct it and restart the collector. All other connections go on. Reason: {cause}",
   "collector.source.continued": "Group {group} goes on: the server's own time limit has ended the earlier read of {connection} by now. One read goes first, and the others follow when it is complete.",
   "collector.source.database_accepted": "The new database behind {connection} was accepted. The collector reads it from the beginning.",
@@ -119,7 +121,7 @@
   "outbox.capacity": "This entry exceeds a fixed limit of the telemetry outbox.",
   "outbox.captures_full": "The telemetry outbox has reached its capture limit.",
   "outbox.context_dropped": "Kinds of saved capture that analyses of `{connection}` miss because the telemetry outbox needed the room: {count}. Checks that need them have no answer until the next one is saved. If this goes on, raise the `limits` of the outbox.",
-  "outbox.damaged": "{file} in the telemetry outbox is damaged, so the collector stops. To go on without this capture, run `culprit collect outbox discard` for {observation} with `--quarantined`, then start the collector again.",
+  "outbox.damaged": "{file} in the telemetry outbox is damaged, so nothing can be done with capture {observation}. The outbox keeps the capture, because nothing else may have a copy of it. If you can do without it, stop the collector and run `culprit collect outbox discard` for {observation} with `--quarantined`.",
   "outbox.diagnosis_refused_answer": "The answer to a follow-up question about an incident of {connection} no longer fits what the question was asked about (rule {rule}). The question ends without an answer. The incident keeps what was found and goes on.",
   "outbox.diagnosis_refused_clock": "The server clock of {connection} went back. This sample stays in the archive but changes no incident. Ongoing incidents continue once the clock has caught up.",
   "outbox.diagnosis_refused_content": "A sample of {connection} could not be analyzed (rule {rule}). It stays in the archive without a diagnosis.",
@@ -144,5 +146,7 @@
   "outbox.source_unconfirmed": "Database work from an earlier capture is unconfirmed. Verify it has stopped, then acknowledge source quiescence before collecting again.",
   "outbox.storage": "The telemetry outbox could not be read or updated.",
   "outbox.unconfirmed": "Captures that stay in the telemetry outbox until it is confirmed that their database work has stopped: {count}. `culprit collect outbox status` lists them. If the collector can't confirm it, check the server, then run `culprit collect admission acknowledge OBSERVATION --source-quiescent` for each one.",
-  "outbox.unsupported_format": "This telemetry outbox or export uses an unsupported format."
+  "outbox.unsupported_format": "This telemetry outbox or export uses an unsupported format.",
+  "outbox.work_failed": "Work failed in the stage `{stage}`: {piece}, at {rule}. It is tried again, and everything else goes on.",
+  "outbox.work_given_up": "Work in the stage `{stage}` failed several times and is given up: {piece}, at {rule}. Everything else goes on. Please report this rule."
 }

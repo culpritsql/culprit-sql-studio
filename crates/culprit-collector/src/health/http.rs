@@ -34,19 +34,19 @@ impl HealthServer {
     pub async fn bind(address: SocketAddr, health: CollectorHealth) -> Result<Self> {
         Ok(Self { listener: TcpListener::bind(address).await.map_err(|_| locate_error!(failed()))?, health })
     }
-    pub async fn run(self, cancellation: &CancellationToken) -> Result<()> {
-        serve(self.listener, self.health, cancellation).await
+    /// Nothing that a probe does can end the collector.
+    pub async fn run(self, cancellation: &CancellationToken) {
+        serve(self.listener, self.health, cancellation).await;
     }
 }
-async fn serve(listener: impl Accept, health: CollectorHealth, cancellation: &CancellationToken) -> Result<()> {
+async fn serve(listener: impl Accept, health: CollectorHealth, cancellation: &CancellationToken) {
     let mut tasks = JoinSet::new();
-    let result = loop {
+    loop {
         tokio::select! {
             biased;
-            _=cancellation.cancelled()=>break Ok(()),
-            result=tasks.join_next(),if !tasks.is_empty()=>{
-                if result.is_some_and(|r|r.is_err()){break Err(locate_error!(failed()));}
-            },
+            _=cancellation.cancelled()=>break,
+            // Its caller gets no answer and asks again.
+            _=tasks.join_next(),if !tasks.is_empty()=>{},
             accepted=listener.accept(),if tasks.len()<MAX_CONNECTIONS=>{
                 // The machine can be out of file descriptors for a moment, or the caller is gone already. That is no
                 // reason to end the collector, and a caller that waits is accepted at the next try.
@@ -59,11 +59,10 @@ async fn serve(listener: impl Accept, health: CollectorHealth, cancellation: &Ca
                 tasks.spawn(async move{let _=language.run_async(reply(socket,health)).await;});
             },
         }
-    };
+    }
     drop(listener);
     // Every accepted socket has a deadline. Shutdown retains ownership until these tasks end.
     while tasks.join_next().await.is_some() {}
-    result
 }
 async fn reply(mut socket: TcpStream, health: CollectorHealth) -> Result<()> {
     let Some(request) = tokio::time::timeout(REQUEST_TIMEOUT, read_request(&mut socket))
@@ -160,7 +159,7 @@ mod tests {
         assert!(metrics.contains("{connection=\"private-connection-canary\","));
         assert!(get(address, "/not-a-route").await.starts_with("HTTP/1.1 404"));
         cancellation.cancel();
-        tokio::time::timeout(REQUEST_TIMEOUT * 2, worker).await.unwrap().unwrap().unwrap();
+        tokio::time::timeout(REQUEST_TIMEOUT * 2, worker).await.unwrap().unwrap();
         // The joined owner has dropped its listener. Probing its old port races another test acquiring that port.
     }
 
@@ -185,6 +184,6 @@ mod tests {
         let worker = tokio::spawn(async move { serve(exhausted, health, &ending).await });
         assert!(get(address, "/live").await.starts_with("HTTP/1.1 200"));
         cancellation.cancel();
-        tokio::time::timeout(REQUEST_TIMEOUT * 2, worker).await.unwrap().unwrap().unwrap();
+        tokio::time::timeout(REQUEST_TIMEOUT * 2, worker).await.unwrap().unwrap();
     }
 }

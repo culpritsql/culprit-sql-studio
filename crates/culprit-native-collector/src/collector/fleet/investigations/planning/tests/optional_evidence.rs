@@ -3,8 +3,8 @@ use crate::collector::delivery::object_store::{ObjectRecoveryStore, files::FileO
 use crate::collector::fleet::investigations::evidence::resolve_optional_evidence;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::recovery::RecoveryRead;
+use culprit_model::ErrorDetail;
 use culprit_model::error_detail::DeliveryProblem;
-use culprit_model::error_detail::OutboxProblem;
 use culprit_model::plan::digest;
 use culprit_protocol::DiagnosticEvidenceRef;
 use culprit_protocol::batch_id;
@@ -76,12 +76,12 @@ async fn an_uncommitted_archive_capture_is_temporarily_unavailable_without_becom
 }
 
 #[tokio::test]
-async fn a_forged_optional_receipt_still_fails_integrity_before_cost_verification_or_source_work() {
+async fn a_forged_optional_receipt_costs_its_question_before_cost_verification_or_source_work() {
     let mut harness = Harness::new(1).await;
     let RecipeAdmission::Measured(receipt) = &mut harness.backend.recipe.admission else { panic!() };
     receipt.evidence.payload_sha256 = digest(b"forged native experiment payload");
-    let error = harness.prepare(&CancellationToken::new()).await.err().unwrap();
-    assert_eq!(error.detail, Some(ErrorDetail::Outbox(OutboxProblem::Integrity)));
+    assert!(harness.prepare(&CancellationToken::new()).await.unwrap().is_empty());
+    assert_eq!(failed_questions(&harness.outbox), 1);
     assert_eq!(harness.backend.verified.load(Ordering::SeqCst), 0);
     assert_eq!(harness.backend.calls.opened.load(Ordering::SeqCst), 0);
     assert_eq!(harness.backend.calls.captured.load(Ordering::SeqCst), 0);

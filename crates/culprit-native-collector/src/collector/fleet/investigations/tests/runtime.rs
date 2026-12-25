@@ -153,7 +153,11 @@ impl Runtime {
         let recipes = std::iter::once(self.fixture.backend.recipe.clone())
             .chain(self.fixture.backend.additional_recipes.iter().cloned())
             .collect();
-        let mut policies = policies.unwrap().with_recipes("saved-source", recipes).unwrap();
+        let mut policies = policies.unwrap();
+        // As in the service, a connection whose list of reads is invalid goes on without it.
+        if let Err(error) = policies.set_recipes("saved-source", recipes) {
+            assert!(!self.fixture.backend.recipe.is_valid(), "{error}");
+        }
         policies.set_crowded(&self.crowded.then(|| "saved-source".to_owned()).into_iter().collect());
         policies
     }
@@ -807,6 +811,7 @@ fn sibling_read(
         passed: vec![],
         outcome: Outcome::More,
         refused: None,
+        needs_recovery: false,
         changed: None,
         doubt: None,
     };

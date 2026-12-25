@@ -1,4 +1,5 @@
 //! Process health and expected work, independent of a healthy source or destination. Metrics contain no SQL.
+mod failing;
 mod http;
 mod readiness;
 mod synthesis;
@@ -65,6 +66,7 @@ struct State {
     /// Why nobody could sign in to the archive.
     archive_sign_in: Option<String>,
     stale_input: Option<StaleInput>,
+    failed_work: failing::FailedWork,
     refused_diagnoses: BTreeMap<(String, RefusalCause), u64>,
     unusable_evidence: BTreeMap<(String, EvidenceProblem), u64>,
     undelivered: Option<Undelivered>,
@@ -300,6 +302,7 @@ impl CollectorHealth {
                 archive_silent_since: None,
                 archive_sign_in: None,
                 stale_input: None,
+                failed_work: Default::default(),
                 refused_diagnoses: BTreeMap::new(),
                 unusable_evidence: BTreeMap::new(),
                 undelivered: None,
@@ -523,6 +526,11 @@ impl CollectorHealth {
     pub fn stale_input(&self, input: Option<StaleInput>) -> Result<()> {
         self.with(|state| state.stale_input = input)
     }
+    /// What the outbox and both delivery journals know about work that failed.
+    pub fn failing(&self, lists: [crate::failing::Failing; 3], now_ms: i64) -> Result<()> {
+        let failed = failing::FailedWork::new(&lists, now_ms);
+        self.with(|state| state.failed_work = failed)
+    }
     /// How many samples of this connection ended without findings, and why.
     pub fn refused_diagnosis(&self, connection: &str, refusal: &DiagnosisRefusal, samples: u64) -> Result<()> {
         self.with(|state| {
@@ -717,6 +725,7 @@ impl CollectorHealth {
         let silent = state.archive_silent_since.map_or(0, |since| now.duration_since(since).as_secs().max(1));
         writeln!(body, "culprit_collector_archive_silent_seconds {silent}")
             .map_err(|_| locate_error!(metric_error()))?;
+        state.failed_work.write_metrics(&mut body)?;
         if let Some(input) = &state.stale_input {
             let moved = input.moved.as_ref().map_or("unknown", |rule| rule.as_str());
             writeln!(body, "culprit_collector_diagnosis_stale{{moved=\"{moved}\"}} 1")

@@ -435,6 +435,11 @@ pub enum DiagnosticAnalysisIssue {
     NotPlanned {
         rule: Option<String>,
     },
+    /// The same, after so many tries that nobody asks it any more.
+    GivenUp {
+        rule: String,
+        tries: u32,
+    },
     CostUnqualified,
     PolicyChanged,
     MissingNativeIdentity {

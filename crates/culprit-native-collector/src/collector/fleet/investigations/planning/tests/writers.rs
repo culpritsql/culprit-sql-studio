@@ -123,12 +123,9 @@ async fn no_writer_recipe_or_wrong_cost_selector_can_borrow_the_mapping_approval
         }
         let before = native_calls(&harness);
         let costs = harness.backend.verified.load(Ordering::SeqCst);
-        let result = harness.prepare(&CancellationToken::new()).await;
-        if policy == "cost" {
-            assert!(result.is_err(), "corrupt evidence is never treated as ordinary unavailability");
-        } else {
-            assert!(result.unwrap().is_empty(), "{policy}");
-        }
+        assert!(harness.prepare(&CancellationToken::new()).await.unwrap().is_empty(), "{policy}");
+        // Corrupt evidence is never treated as ordinary unavailability. Two questions need it.
+        assert_eq!(failed_questions(&harness.outbox), if policy == "cost" { 2 } else { 0 }, "{policy}");
         assert_eq!(native_calls(&harness), before, "{policy}");
         assert_eq!(harness.backend.verified.load(Ordering::SeqCst), costs, "{policy}");
         assert!(harness.journal.focused_intents().await.unwrap().is_empty());

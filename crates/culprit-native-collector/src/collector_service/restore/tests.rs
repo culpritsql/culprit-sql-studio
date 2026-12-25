@@ -255,6 +255,51 @@ async fn a_queue_that_still_has_its_samples_takes_a_copy_only_of_a_damaged_one()
     }
 }
 
+/// Nobody planned for this failure. Before, the process ended with it and began with the same sample again.
+#[tokio::test]
+async fn a_sample_that_always_fails_costs_only_itself_over_two_restarts() {
+    use DiagnosticInputState::{Missing, Pending};
+    let mut before = Before::new().await;
+    let (broken, other) = (before.sample(0).await, before.sample(1).await);
+    let mut outbox = before.replacement("next", OutboxLimits::default()).await;
+    let id = &broken.manifest().capture.observation_id;
+    let damage = format!(
+        "CREATE TRIGGER broken BEFORE INSERT ON diagnostic_inputs WHEN new.observation_id='{id}'
+         BEGIN SELECT RAISE(ABORT,'nobody planned for this'); END"
+    );
+    let break_it = move |files: &mut crate::collector::outbox::Files| {
+        files.journal.test_conn().execute_batch(&damage).unwrap();
+        Ok(())
+    };
+    outbox.files.run(|| break_it).await.unwrap();
+    for start in 0..3 {
+        if start > 0 {
+            drop(outbox);
+            let path = before.root.path().join("next");
+            outbox = Outbox::open(crate::collector::capture::test_capture_admission(), &path).unwrap();
+            outbox.recover().await.unwrap();
+        }
+        let mut restoration = plan(&outbox, &before.store).await;
+        advance(&mut restoration, &mut outbox, &before.store).await.unwrap();
+        let failing = outbox.records().failing();
+        let now = culprit_collector::clock::now().timestamp_millis();
+        let names = failing.resting(Stage::Restore, now).map(|(piece, why)| (piece, why.failures)).collect::<Vec<_>>();
+        if start < 2 {
+            assert_eq!(names, [(id.as_str(), 1)], "it rests, also after a restart");
+            assert_eq!(states(&outbox, &[&broken, &other]).await, [Missing, Missing]);
+            assert!(!restoration.is_finished());
+        }
+        if start == 1 {
+            crate::collector::outbox::pass(Duration::from_secs(60)).await;
+        }
+        if start == 2 {
+            assert_eq!((names.len(), failing.given_up_in_all(Stage::Restore)), (0, 1));
+            assert_eq!(states(&outbox, &[&broken, &other]).await, [Missing, Pending], "the archive still has it");
+            assert!(restoration.is_finished());
+        }
+    }
+}
+
 /// An earlier diagnosis asked for its rows, and nobody has diagnosed the sample itself.
 #[tokio::test]
 async fn a_sample_that_is_here_as_evidence_only_comes_back_as_work() {
@@ -303,7 +348,9 @@ async fn finish(
     (has_fleet, max_work): (bool, Option<u32>),
     cancellation: &CancellationToken,
 ) -> Result<()> {
-    finish_pending(outbox, restoration, &policies(), &before.store, has_fleet, max_work, cancellation).await
+    let ended =
+        finish_pending(outbox, restoration, &policies(), &before.store, has_fleet, max_work, cancellation).await;
+    ended.map_err(Error::from)
 }
 
 #[tokio::test(start_paused = true)]

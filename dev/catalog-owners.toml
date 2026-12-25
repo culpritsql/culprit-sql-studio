@@ -1857,6 +1857,8 @@ keys = [
   "outbox.source_unconfirmed",
   "outbox.storage",
   "outbox.unsupported_format",
+  "outbox.work_failed",
+  "outbox.work_given_up",
 ]
 
 [owners."feature.core"]
@@ -2519,6 +2521,7 @@ keys = [
   "view.incident_history.analysis_retained",
   "view.incident_history.condition",
   "view.incident_history.entries",
+  "view.incident_history.given_up",
   "view.incident_history.investigation",
   "view.incident_history.issue",
   "view.incident_history.native_scope",

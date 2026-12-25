@@ -48,7 +48,7 @@ pub(crate) mod repository;
 pub use culprit_collector_host::outbox::repository::UnsettledCapture;
 #[cfg(test)]
 pub(crate) use culprit_core::telemetry::diagnostic_custody::eligible_source as diagnostic_source_eligible;
-pub(crate) use diagnostic_types::SelectedInput;
+pub(crate) use diagnostic_types::{ChosenInput, PassedOver, SelectedInput};
 pub use diagnostic_types::{
     DiagnosticCheckpointPage, DiagnosticInput, DiagnosticInputRow, DiagnosticInputState, DiagnosticUpdate,
 };
@@ -60,6 +60,10 @@ mod room;
 mod runtime;
 pub use runtime::{CaptureLease, CapturePublication, Outbox, OutboxDelivery};
 pub(crate) use runtime::{RefusedDiagnoses, RefusedSamples};
+mod service_records;
+pub use service_records::ServiceRecords;
+#[cfg(test)]
+pub(crate) use service_records::pass;
 mod unusable;
 pub(crate) use unusable::EvidenceRead;
 pub(crate) mod saved_binding;
@@ -117,9 +121,9 @@ pub(crate) struct CaptureStore {
     /// What a test lets go wrong when an incident changes.
     #[cfg(test)]
     pub(crate) planted: Option<crate::collector::diagnostics::Plant>,
-    /// Every question that a test wants to queue breaks a rule.
+    /// Only the questions of these incidents can be queued. Every other one breaks a rule.
     #[cfg(test)]
-    pub(crate) refuses_questions: bool,
+    pub(crate) questions_only_of: Option<std::collections::BTreeSet<String>>,
     /// No answer fits the record that its question was about.
     #[cfg(test)]
     pub(crate) refuses_answers: bool,
@@ -293,7 +297,7 @@ impl Files {
                 #[cfg(test)]
                 planted: None,
                 #[cfg(test)]
-                refuses_questions: false,
+                questions_only_of: None,
                 #[cfg(test)]
                 refuses_answers: false,
             },
@@ -327,7 +331,7 @@ impl Files {
                 #[cfg(test)]
                 planted: None,
                 #[cfg(test)]
-                refuses_questions: false,
+                questions_only_of: None,
                 #[cfg(test)]
                 refuses_answers: false,
             },

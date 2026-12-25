@@ -15,6 +15,10 @@ use crate::collector::{
     service::{DeliveryJournalRole, ServiceReporter, recover_outbox, report_saved_quarantines},
     synthesis::AutomaticSynthesis,
 };
+use culprit_collector::{
+    ending::Ended,
+    failing::{Failed, Stage, is_its_own},
+};
 use culprit_core::{
     evidence::{NativeRange, RangeManifest},
     telemetry::BuiltinCaptureFiles,
@@ -152,14 +156,14 @@ pub(super) async fn finish_pending(
     has_fleet: bool,
     max_work: Option<u32>,
     cancellation: &CancellationToken,
-) -> Result<()> {
+) -> Result<(), Ended> {
     let mut freed = outbox.room_freed();
     loop {
-        match restoration.settle(outbox, policies, store, has_fleet, cancellation).await {
-            // As at the start, a service waits for the archive and finite work reports the error.
-            Err(error) if max_work.is_none() && unreachable(&error) => {}
-            result => result?,
-        }
+        // As at the start, a service waits for the archive and finite work reports the error.
+        let settled = restoration.settle(outbox, policies, store, has_fleet, cancellation).await;
+        let settled =
+            settled.or_else(|error| if max_work.is_none() && unreachable(&error) { Ok(()) } else { Err(error) });
+        outbox.records().turn(Stage::Restore, max_work.is_none(), settled).await?;
         if cancellation.is_cancelled() || has_fleet && restoration.is_finished() {
             return Ok(());
         }
@@ -245,10 +249,24 @@ impl Restoration {
     ) -> Result<()> {
         while !cancellation.is_cancelled() {
             if let Some(head) = self.heads.front() {
-                recovery::restore_head(outbox, store, head).await?;
+                let piece = head.capture.capture.observation_id.clone();
+                if outbox.records().waits(Stage::Restore, &piece) {
+                    break;
+                }
+                let restored = recovery::restore_head(outbox, store, head).await;
+                if !is_settled(outbox, &piece, restored).await? {
+                    break;
+                }
                 self.heads.pop_front();
             } else if let Some(input) = self.inputs.front() {
-                recovery::restore_original(outbox, store, input).await?;
+                let piece = input.capture.observation_id.clone();
+                if outbox.records().waits(Stage::Restore, &piece) {
+                    break;
+                }
+                let restored = recovery::restore_original(outbox, store, input).await;
+                if !is_settled(outbox, &piece, restored).await? {
+                    break;
+                }
                 self.inputs.pop_front();
             } else if let Some(pages) = &mut self.more_inputs {
                 let queue = outbox.recovery_store_id();
@@ -287,6 +305,18 @@ impl Restoration {
             }
         }
         Ok(())
+    }
+}
+
+/// Whether the next one may follow. One that can't be restored is tried again a few times. Then it stays in the archive
+/// alone, and its database begins a new history: without this end no database would ever be read.
+async fn is_settled(outbox: &Outbox, piece: &str, restored: Result<()>) -> Result<bool> {
+    match restored {
+        Ok(()) => outbox.records().went_well(Stage::Restore, piece).await.map(|()| true),
+        Err(error) if is_its_own(&error) => {
+            Ok(outbox.records().failed(Failed::new(Stage::Restore, piece), &error).await?.is_given_up())
+        }
+        Err(error) => Err(error),
     }
 }
 

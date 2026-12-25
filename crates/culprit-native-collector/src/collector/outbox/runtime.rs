@@ -2,7 +2,9 @@
 
 use super::{
     Files, OutboxQuarantines, Reservation, SelectedInput, UnsettledCapture, extensions, problem,
-    records::connection_control as record, room::Room,
+    records::connection_control as record,
+    room::Room,
+    service_records::{SavedRecords, ServiceRecords},
 };
 use crate::collector::{
     blocking_state::{BlockingAccess, BlockingState},
@@ -68,6 +70,7 @@ pub struct Outbox {
     pub(crate) holds_evidence: bool,
     pub(super) unusable: super::unusable::Remembered,
     pub(super) untold: super::unusable::Untold,
+    records: ServiceRecords,
 }
 /// Delivery can inspect and prepare sealed captures while the source runner owns the capture interface.
 /// Every handle retains the same filesystem owner and serialized journal access.
@@ -81,6 +84,7 @@ pub struct OutboxDelivery {
     refused_diagnoses: tokio::sync::watch::Sender<RefusedDiagnoses>,
     quarantined: tokio::sync::watch::Sender<Vec<QuarantinedCapture>>,
     pub(super) untold: super::unusable::Untold,
+    records: ServiceRecords,
 }
 /// A host may fence publication with the authority captured before the source was read.
 pub trait CapturePublication: Send + 'static {
@@ -98,7 +102,7 @@ impl Outbox {
         limits: OutboxLimits,
         extensions: Box<dyn extensions::OutboxExtensions>,
     ) -> Result<Self> {
-        Ok(Self::from_files(Files::create_with_extensions(capture_admission, path, limits, extensions)?))
+        Self::from_files(Files::create_with_extensions(capture_admission, path, limits, extensions)?)
     }
     pub(crate) fn create_remote_with_extensions(
         capture_admission: Arc<dyn CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>>,
@@ -107,13 +111,7 @@ impl Outbox {
         store_id: &str,
         extensions: Box<dyn extensions::OutboxExtensions>,
     ) -> Result<Self> {
-        Ok(Self::from_files(Files::create_remote_with_extensions(
-            capture_admission,
-            path,
-            limits,
-            store_id,
-            extensions,
-        )?))
+        Self::from_files(Files::create_remote_with_extensions(capture_admission, path, limits, store_id, extensions)?)
     }
     /// Initialize allocation from a freshly acquired remote epoch and the recovered sequence high-water mark.
     /// The caller must establish source quiescence separately before resuming after volume loss. This method
@@ -148,16 +146,19 @@ impl Outbox {
         path: &Path,
         extensions: Box<dyn extensions::OutboxExtensions>,
     ) -> Result<Self> {
-        Ok(Self::from_files(Files::open_with_extensions(capture_admission, path, extensions)?))
+        Self::from_files(Files::open_with_extensions(capture_admission, path, extensions)?)
     }
-    fn from_files(files: Files) -> Self {
+    fn from_files(files: Files) -> Result<Self> {
+        let saved = SavedRecords::read(&files)?;
         let recovery_store_id = match &files.authority {
             super::RevisionAuthority::Local => None,
             super::RevisionAuthority::Recovery { store_id } => Some(store_id.clone()),
         };
         let root = Arc::from(files.root.as_path());
-        Self {
-            files: BlockingState::new(files, || locate_error!(problem(OutboxProblem::Storage))),
+        let files = BlockingState::new(files, || locate_error!(problem(OutboxProblem::Storage)));
+        Ok(Self {
+            records: saved.beside(files.clone()),
+            files,
             recovery_store_id,
             root,
             room: Room::default(),
@@ -168,7 +169,11 @@ impl Outbox {
             holds_evidence: true,
             unusable: Default::default(),
             untold: Default::default(),
-        }
+        })
+    }
+    /// What failed here, and what is known about earlier runs.
+    pub fn records(&self) -> &ServiceRecords {
+        &self.records
     }
     /// Room freed after this call wakes the receiver, so take it before trying.
     pub(crate) fn room_freed(&self) -> tokio::sync::watch::Receiver<()> {
@@ -247,6 +252,7 @@ impl Outbox {
             refused_diagnoses: self.refused_diagnoses.clone(),
             quarantined: self.quarantined.clone(),
             untold: self.untold.clone(),
+            records: self.records.clone(),
         }
     }
     pub(crate) async fn inspect_with_metadata(path: &Path, limit: u32, cursor: Option<&str>) -> Result<OutboxStatus> {
@@ -544,6 +550,9 @@ impl OutboxDelivery {
     /// those that a diagnosis found damaged.
     pub(crate) fn take_quarantined(&self) -> Vec<QuarantinedCapture> {
         self.quarantined.send_replace(Vec::new())
+    }
+    pub fn records(&self) -> &ServiceRecords {
+        &self.records
     }
     pub(crate) fn refused_diagnoses(&self) -> RefusedDiagnoses {
         self.refused_diagnoses.borrow().clone()

@@ -1,9 +1,11 @@
 use super::*;
 use crate::delivery::scripted::{Machine, Manifest, ScriptedOutbox, ScriptedStore, ScriptedWarehouse, captures};
+use crate::{ending::Ending, failing::Stage};
 use culprit_evidence::{
     analytical::test_support::FixtureDomain,
     delivery::{object_store::state::order_key, recovery::RecoveryOrder},
 };
+use culprit_model::error_detail::OutboxProblem;
 use culprit_protocol::{DeliveryEntry, DeliveryPhase};
 use std::{
     collections::BTreeSet,
@@ -18,14 +20,17 @@ const fn secs(seconds: u64) -> Duration {
     Duration::from_secs(seconds)
 }
 /// Runs all loops on the test's clock until the script ends. Also returns the second in which the worker ended.
-async fn run(worker: &mut DeliveryWorker<'_, FixtureDomain>, script: impl Future<Output = ()>) -> (Result<()>, u64) {
+async fn run(
+    worker: &mut DeliveryWorker<'_, FixtureDomain>,
+    script: impl Future<Output = ()>,
+) -> (Result<(), Ended>, u64) {
     run_reporting(worker, &|_, _| Ok(()), script).await
 }
 async fn run_reporting(
     worker: &mut DeliveryWorker<'_, FixtureDomain>,
     report: &ReportDelivery<'_>,
     script: impl Future<Output = ()>,
-) -> (Result<()>, u64) {
+) -> (Result<(), Ended>, u64) {
     let started = Instant::now();
     let cancellation = CancellationToken::new();
     let worker = async {
@@ -124,7 +129,7 @@ async fn no_more_ranges_than_places_have_an_open_call() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_fatal_error_ends_the_worker_when_the_open_calls_have_ended() {
+async fn a_lost_owner_ends_the_worker_when_the_open_calls_have_ended() {
     let root = tempfile::tempdir().unwrap();
     let store = ScriptedStore::new();
     store.replaced.store(true, Ordering::SeqCst);
@@ -138,7 +143,7 @@ async fn a_fatal_error_ends_the_worker_when_the_open_calls_have_ended() {
     outbox.finish(ranges.clone());
     // One look for the rows and one for the marker, a minute each. Then the store refuses the retirement.
     let (result, ended) = run(&mut worker, sleep(secs(1_000))).await;
-    assert_eq!(result.unwrap_err().detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Fenced)));
+    assert_eq!(result.unwrap_err().ending(), Some(Ending::OwnerLost));
     assert!((150..=152).contains(&ended), "ended at {ended} s");
     drop(worker);
     let phases = [published, slow].map(|range| machine.analytical.status(&range.range_id));
@@ -437,12 +442,14 @@ async fn archive(worker: &mut DeliveryWorker<'_, FixtureDomain>, outbox: &Script
         rules.lock().unwrap().extend(rule_of(&result));
         Ok(())
     };
-    for _ in 0..40 {
+    // A turn each minute, because a capture that failed rests.
+    for minute in 0..40 {
         if outbox.is_empty() {
             break;
         }
-        if let Err(error) = worker.archive.work_once(0, &CancellationToken::new(), &Report(&report)).await {
-            assert!(!fatal(&error), "{error:?} would end the worker");
+        let now = minute * 60_000;
+        if let Err(error) = worker.archive.work_once(now, &CancellationToken::new(), &Report(&report)).await {
+            assert_eq!(Ending::of(&error), None, "{error:?} would end the worker");
         }
     }
     assert!(outbox.is_empty(), "a capture still waits behind a damaged one");
@@ -519,6 +526,107 @@ async fn a_capture_that_cannot_be_archived_is_quarantined_and_the_next_one_goes_
     }
     assert_eq!(quarantined.len(), expected.len());
     assert_eq!(store.commits(), 2, "the last capture, and the one that was damaged after its commit");
+}
+
+/// Nobody planned for this failure, so only the shared rule says what becomes of the capture.
+#[tokio::test(start_paused = true)]
+async fn a_capture_that_always_fails_costs_only_itself_over_two_restarts() {
+    let root = tempfile::tempdir().unwrap();
+    let store = ScriptedStore::new();
+    let mut outbox = ScriptedOutbox::new(&store);
+    let warehouse = ScriptedWarehouse::arriving_after(0);
+    let ranges = captures(1..=5);
+    let (known, waiting) = ranges.split_at(2);
+    let strange = &waiting[0].capture.observation_id;
+    outbox.strange = [strange.clone()].into();
+    let mut machine = Machine::new(root.path());
+    machine.holds(&store, known).await;
+    outbox.finish(waiting.to_vec());
+    let reported = Mutex::new(0);
+    let report = |_: Option<&DeliveryEntry>, result: Result<DeliveryEntry>| {
+        *reported.lock().unwrap() += u32::from(result.is_err());
+        Ok(())
+    };
+    // The clock of each start begins at zero, and a pause that is left goes on. The tries fall on 0 and 60 s, then on
+    // 180 s, and the last one on 420 s.
+    for (seconds, tries, committed) in [(100, 2, 2), (200, 3, 2), (430, 4, 4)] {
+        let mut worker = machine.worker(&outbox, &store, &warehouse);
+        let (result, ended) = run_reporting(&mut worker, &report, sleep(secs(seconds))).await;
+        assert!(result.is_ok() && ended == seconds, "the worker ended after {ended} s: {result:?}");
+        drop(worker);
+        assert_eq!((*reported.lock().unwrap(), store.commits()), (tries, committed), "after {seconds} s");
+        assert!(known.iter().all(|range| warehouse.sent(&range.range_id).len() == 1), "delivery goes on");
+        let failing = machine.archive_failing();
+        let named = failing.resting(Stage::Archive, seconds as i64 * 1_000).map(|(piece, _)| piece).collect::<Vec<_>>();
+        assert_eq!(named, if tries < 4 { vec![strange.as_str()] } else { vec![] });
+        assert_eq!(failing.given_up(Stage::Archive, strange).is_some(), tries == 4);
+        machine = machine.restarted(root.path());
+    }
+    let quarantined = outbox.quarantined.lock().unwrap();
+    assert_eq!(quarantined[strange].as_ref().map(|rule| rule.as_str()), Some("delivery.test.unplanned"));
+    assert!(quarantined.len() == 1 && outbox.is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_range_that_always_fails_costs_only_itself_over_two_restarts() {
+    let root = tempfile::tempdir().unwrap();
+    let store = ScriptedStore::new();
+    let outbox = ScriptedOutbox::new(&store);
+    let ranges = captures(1..=6);
+    let strange = &ranges[0].range_id;
+    let warehouse = ScriptedWarehouse::arriving_after(0);
+    warehouse.strange.lock().unwrap().insert(strange.clone());
+    let mut machine = Machine::new(root.path());
+    machine.holds(&store, &ranges).await;
+    // It is tried after 0, 1, 3, 7, 15 and 23 minutes, and each start begins at zero.
+    for (seconds, tries) in [(100, 2), (500, 4), (1_500, 6)] {
+        let mut worker = machine.worker(&outbox, &store, &warehouse);
+        let (result, ended) = run(&mut worker, sleep(secs(seconds))).await;
+        assert!(result.is_ok() && ended == seconds, "the worker ended after {ended} s: {result:?}");
+        drop(worker);
+        assert_eq!(warehouse.sent(strange).len(), tries, "after {seconds} s");
+        assert!(ranges[1..].iter().all(|range| warehouse.sent(&range.range_id).len() == 1), "the others go on");
+        machine = machine.restarted(root.path());
+    }
+    let entry = machine.analytical.status(strange).await.unwrap();
+    assert_eq!(entry.phase, DeliveryPhase::Quarantined);
+    assert_eq!(entry.quarantine_rule.as_ref().map(|rule| rule.as_str()), Some("delivery.test.unplanned"));
+    let failing = machine.analytical.health_reader().failing();
+    assert!(failing.given_up(Stage::Delivery, strange).is_some() && failing.given_up_in_all(Stage::Delivery) == 1);
+}
+
+/// Then not the ranges are broken but what sends them.
+#[tokio::test(start_paused = true)]
+async fn when_every_range_fails_the_same_way_none_is_given_up_and_all_arrive_later() {
+    const HOUR: u64 = 3_600;
+    let root = tempfile::tempdir().unwrap();
+    let store = ScriptedStore::new();
+    let outbox = ScriptedOutbox::new(&store);
+    let ranges = captures(1..=6);
+    let warehouse = ScriptedWarehouse::arriving_after(0);
+    warehouse.strange.lock().unwrap().extend(ranges.iter().map(|range| range.range_id.clone()));
+    let mut machine = Machine::new(root.path());
+    machine.holds(&store, &ranges).await;
+    let health = machine.analytical.health_reader();
+    let mut worker = machine.worker(&outbox, &store, &warehouse);
+    let script = async {
+        sleep(secs(2 * HOUR)).await;
+        let failing = health.failing();
+        assert_eq!(failing.broken(Stage::Delivery, 2 * HOUR as i64 * 1_000), Some("delivery.test.unplanned"));
+        for range in &ranges {
+            let tries = warehouse.sent(&range.range_id).len();
+            assert!((7..=11).contains(&tries), "more often than one alone, and still only now and then: {tries}");
+        }
+        assert_eq!(health.backlog().await.unwrap().quarantined, 0);
+        warehouse.strange.lock().unwrap().clear();
+        sleep(secs(HOUR / 2)).await;
+    };
+    let (result, ended) = run(&mut worker, script).await;
+    assert!(result.is_ok() && ended == 2 * HOUR + HOUR / 2, "the worker ended after {ended} s: {result:?}");
+    let (failing, now) = (health.failing(), ended as i64 * 1_000);
+    assert_eq!((failing.broken(Stage::Delivery, now), failing.resting(Stage::Delivery, now).count()), (None, 0));
+    let backlog = health.backlog().await.unwrap();
+    assert_eq!((backlog.pending, backlog.quarantined, failing.given_up_in_all(Stage::Delivery)), (0, 0, 0));
 }
 
 #[tokio::test(start_paused = true)]
@@ -670,29 +778,40 @@ async fn a_stop_never_waits_for_a_page_of_a_slow_archive() {
 }
 
 #[test]
-fn a_full_outbox_never_stops_the_worker_that_empties_it() {
+fn a_turn_that_fails_is_tried_again_for_ever_unless_the_owner_or_the_journal_is_lost() {
     let policy = DeliveryPolicy { max_attempts: 2, ..Default::default() };
-    let emitted = std::sync::atomic::AtomicU32::new(0);
+    let told = AtomicUsize::new(0);
     let callback = |_: Option<&DeliveryEntry>, result: Result<DeliveryEntry>| {
         assert!(result.is_err());
-        emitted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        Ok(())
+        told.fetch_add(1, Ordering::SeqCst);
+        // Whoever is told can't end the worker either.
+        Err(DeliveryProblem::Fenced.error())
     };
     let report = Report(&callback);
-    for full in [OutboxProblem::CapturesFull, OutboxProblem::BytesFull] {
+    let costs_a_turn = [
+        OutboxProblem::CapturesFull.error(),
+        OutboxProblem::BytesFull.error(),
+        OutboxProblem::Integrity.error(),
+        OutboxProblem::Capacity.error(),
+        DeliveryProblem::Transport.error(),
+    ];
+    for error in &costs_a_turn {
         let mut failed = 0;
-        for _ in 0..policy.max_attempts * 2 {
-            handle_turn(Err(full.error()), &report, policy, "archive", &mut failed).unwrap();
+        for turn in 1..=policy.max_attempts * 2 {
+            handle_turn(Err(error.clone()), &report, policy, "archive", &mut failed).unwrap();
+            assert_eq!(failed, turn);
         }
+        handle_turn(Ok(()), &report, policy, "archive", &mut failed).unwrap();
+        assert_eq!(failed, 0);
     }
-    assert_eq!(emitted.load(std::sync::atomic::Ordering::SeqCst), 8);
-    for refused in [OutboxProblem::Integrity, OutboxProblem::SourceUnconfirmed, OutboxProblem::Capacity] {
-        assert!(handle_turn(Err(refused.error()), &report, policy, "archive", &mut 0).is_err());
+    for (error, ending) in [
+        (OutboxProblem::SourceUnconfirmed.error(), Ending::WorkUnconfirmed),
+        (DeliveryProblem::Fenced.error(), Ending::OwnerLost),
+    ] {
+        let ended = handle_turn(Err(error), &report, policy, "archive", &mut 0).unwrap_err();
+        assert_eq!(ended.ending(), Some(ending));
     }
-    let mut failed = 0;
-    let transport = || DeliveryProblem::Transport.error();
-    handle_turn(Err(transport()), &report, policy, "archive", &mut failed).unwrap();
-    assert!(handle_turn(Err(transport()), &report, policy, "archive", &mut failed).is_err());
+    assert_eq!(told.load(Ordering::SeqCst), 4 * costs_a_turn.len() + 2);
 }
 
 /// How the rows of one range travel when the tables' batching window is `window` seconds: the time in seconds from

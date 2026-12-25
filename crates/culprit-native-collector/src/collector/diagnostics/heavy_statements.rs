@@ -10,30 +10,53 @@ use crate::collector::{
     outbox::{Files, records::diagnostics as stored},
 };
 use culprit_checks::ledger::{self as rules, Ledger};
+use culprit_collector::failing::{Failed, Stage, is_its_own};
 use culprit_core::telemetry::{HeavyStatementEvidence, can_change_incidents};
 use culprit_model::ledger::UtcHour;
 
-/// False when no hour waits. The oldest one goes first, and only one at a time, because its capture is read again.
+/// False when no hour waits. The oldest one goes first, and only one at a time, because its capture is read again. One
+/// that fails holds up the later hours of its database, and no other.
 pub(crate) async fn follow_hour(outbox: &mut Outbox) -> Result<bool> {
-    let followed =
-        outbox.files.run(|| |files| follow_next_hour(files, &culprit_collector::clock::now().to_rfc3339())).await?;
-    let has_followed = followed.is_some();
-    report(outbox, followed.flatten());
-    Ok(has_followed)
+    let resting = outbox.records().waiting_groups(Stage::Hours);
+    let find = move |files: &mut Files| {
+        files.finish_leftovers()?;
+        files.journal.with_conn(|conn| stored::next_hour(conn, DIAGNOSTIC_CONTROLLER_VERSION, &resting))
+    };
+    let Some(waiting) = outbox.files.run(|| find).await? else { return Ok(false) };
+    let (piece, connection) = (waiting.piece(), waiting.connection.clone());
+    let hour = waiting.clone();
+    let at = culprit_collector::clock::now().to_rfc3339();
+    match outbox.files.run(|| move |files| follow(files, &hour, &at)).await {
+        Ok(refused) => {
+            report(outbox, refused);
+            outbox.records().went_well(Stage::Hours, &piece).await?;
+        }
+        Err(error) if is_its_own(&error) => {
+            let failed =
+                Failed { connection: Some(&connection), group: Some(&connection), ..Failed::new(Stage::Hours, &piece) };
+            // The incidents of its statements stay as they were.
+            if outbox.records().failed(failed, &error).await?.is_given_up() {
+                outbox.files.run(|| move |files| finish(files, &waiting)).await?;
+            }
+        }
+        Err(error) => return Err(error),
+    }
+    Ok(true)
 }
 
-fn follow_next_hour(files: &mut Files, analyzed_at: &str) -> Result<Option<Option<Refused>>> {
-    files.finish_leftovers()?;
-    let next = files.journal.with_conn(|conn| stored::next_hour(conn, DIAGNOSTIC_CONTROLLER_VERSION))?;
-    let Some(waiting) = next else { return Ok(None) };
-    let refused = change_incidents(files, &waiting, analyzed_at)?;
+fn follow(files: &mut Files, waiting: &stored::WaitingHour, analyzed_at: &str) -> Result<Option<Refused>> {
+    let refused = change_incidents(files, waiting, analyzed_at)?;
     // After a crash before this, the step is found by its ID.
-    files.journal.with_accounted_tx(|tx| stored::remove_hour(tx, &waiting))?;
-    Ok(Some(refused))
+    finish(files, waiting)?;
+    Ok(refused)
+}
+
+fn finish(files: &mut Files, waiting: &stored::WaitingHour) -> Result<()> {
+    files.journal.with_accounted_tx(|tx| stored::remove_hour(tx, waiting))
 }
 
 fn change_incidents(files: &mut Files, waiting: &stored::WaitingHour, analyzed_at: &str) -> Result<Option<Refused>> {
-    let stored::WaitingHour { observation_id, recorded, .. } = waiting;
+    let (observation_id, recorded) = (&waiting.observation_id, &waiting.recorded()?);
     let source = files.diagnostic_source(observation_id)?;
     let Some(scope) = rules::scope(&source.target.telemetry_id()?, &recorded.history)? else { return Ok(None) };
     let window = rules::hours_to_follow(UtcHour::containing(&recorded.hour));

@@ -7,8 +7,12 @@ use crate::collector::{
     outbox::OutboxDelivery,
     service::{ArchiveOutage, LostAnswers, ServiceReporter, UnusableEvidence},
 };
-use culprit_collector::service::SourceNotice;
-use culprit_model::{Result, error::NamedRule};
+use culprit_collector::{
+    ending::Ended,
+    failing::Stage,
+    service::{FailedWork, SourceNotice},
+};
+use culprit_model::{ErrorDetail, Result, error::NamedRule};
 use culprit_protocol::{
     DeliveryEntry, DiagnosisRefusal, FleetCollectionEvent, FleetScheduleRetry, HeldCaptures,
     MonitoringEnrollmentSummary, MonitoringGap,
@@ -51,6 +55,9 @@ impl ServiceReporter for ObservedReporter<'_> {
     fn resting(&self, rest: Duration) -> Result<()> {
         self.health.resting(rest)?;
         self.delegate.resting(rest)
+    }
+    fn work_failed(&self, work: &FailedWork) -> Result<()> {
+        self.delegate.work_failed(work)
     }
     fn enrollment(&self, summary: &MonitoringEnrollmentSummary) -> Result<()> {
         self.delegate.enrollment(summary)
@@ -117,51 +124,19 @@ impl HealthSources {
         Self { outbox, recovery, backlogs, obstacles, store }
     }
 
-    pub async fn refresh(&self, observed: &ObservedReporter<'_>, cancellation: &CancellationToken) -> Result<()> {
-        let health = observed.health;
-        let (mut reported, mut unconfirmed) = (None::<(_, tokio::time::Instant)>, 0);
-        let (mut archive, mut lost) = (ArchiveNotice::default(), LostAnswers::default());
-        let mut dropped = BTreeMap::new();
+    pub async fn refresh(
+        &self,
+        observed: &ObservedReporter<'_>,
+        cancellation: &CancellationToken,
+    ) -> Result<(), Ended> {
+        let mut told = Told::default();
         while !cancellation.is_cancelled() {
-            let silence = self.recovery.silence();
-            let outage = silence.map(|silence| ArchiveOutage {
-                lasted: silence.since.elapsed(),
-                collecting: true,
-                sign_in: silence.sign_in,
-            });
-            archive.update(observed, outage)?;
-            let status = self.outbox.status(1, None).await?;
-            if status.unconfirmed_sources > 0 && status.unconfirmed_sources != unconfirmed {
-                observed.outbox_unconfirmed(status.unconfirmed_sources)?;
-            }
-            unconfirmed = status.unconfirmed_sources;
-            if status.dropped_context != dropped {
-                if !status.dropped_context.is_empty() {
-                    observed.outbox_context_dropped(&status.dropped_context)?;
-                }
-                dropped.clone_from(&status.dropped_context);
-            }
-            let refusal = self.outbox.refusal();
-            health.outbox_refusal(refusal.as_ref())?;
-            if let Some(error) = refusal {
-                let state = (error.detail, status.held());
-                // A queue near its limit is refused and freed many times a minute, which is still one message.
-                if reported.as_ref().is_none_or(|(last, at)| *last != state || at.elapsed() >= REMINDER) {
-                    observed.outbox_full(&error, state.1)?;
-                    reported = Some((state, tokio::time::Instant::now()));
-                }
-            }
-            health.outbox(&status)?;
-            health.stale_input(self.outbox.stale_input().await?)?;
-            for ((connection, _), refused) in self.outbox.refused_diagnoses() {
-                health.refused_diagnosis(&connection, &refused.newest, refused.samples)?;
-            }
-            lost.tell(&self.outbox, observed)?;
-            health.archive_backlog(self.backlogs.archive.backlog().await?)?;
-            health.missing_columns(self.obstacles.columns())?;
-            health.unverified_columns(self.obstacles.unverified_columns())?;
-            health.warehouse_sign_in(self.store, self.obstacles.sign_in())?;
-            health.backlog(self.store, self.backlogs.analytical.backlog().await?, self.recovery.undelivered())?;
+            let looked = self.look(observed, &mut told).await;
+            self.outbox.records().turn(Stage::Health, true, looked).await?;
+            // Last, so that it also says why the look failed.
+            let failing =
+                [self.outbox.records().failing(), self.backlogs.archive.failing(), self.backlogs.analytical.failing()];
+            _ = observed.health.failing(failing, culprit_collector::clock::now().timestamp_millis());
             tokio::select! {
                 biased;
                 _ = cancellation.cancelled() => return Ok(()),
@@ -170,6 +145,59 @@ impl HealthSources {
         }
         Ok(())
     }
+
+    async fn look(&self, observed: &ObservedReporter<'_>, told: &mut Told) -> Result<()> {
+        let health = observed.health;
+        let silence = self.recovery.silence();
+        let outage = silence.map(|silence| ArchiveOutage {
+            lasted: silence.since.elapsed(),
+            collecting: true,
+            sign_in: silence.sign_in,
+        });
+        told.archive.update(observed, outage)?;
+        let status = self.outbox.status(1, None).await?;
+        if status.unconfirmed_sources > 0 && status.unconfirmed_sources != told.unconfirmed {
+            observed.outbox_unconfirmed(status.unconfirmed_sources)?;
+        }
+        told.unconfirmed = status.unconfirmed_sources;
+        if status.dropped_context != told.dropped {
+            if !status.dropped_context.is_empty() {
+                observed.outbox_context_dropped(&status.dropped_context)?;
+            }
+            told.dropped.clone_from(&status.dropped_context);
+        }
+        let refusal = self.outbox.refusal();
+        health.outbox_refusal(refusal.as_ref())?;
+        if let Some(error) = refusal {
+            let state = (error.detail, status.held());
+            // A queue near its limit is refused and freed many times a minute, which is still one message.
+            if told.refusal.as_ref().is_none_or(|(last, at)| *last != state || at.elapsed() >= REMINDER) {
+                observed.outbox_full(&error, state.1)?;
+                told.refusal = Some((state, tokio::time::Instant::now()));
+            }
+        }
+        health.outbox(&status)?;
+        health.stale_input(self.outbox.stale_input().await?)?;
+        for ((connection, _), refused) in self.outbox.refused_diagnoses() {
+            health.refused_diagnosis(&connection, &refused.newest, refused.samples)?;
+        }
+        told.lost.tell(&self.outbox, observed)?;
+        health.archive_backlog(self.backlogs.archive.backlog().await?)?;
+        health.missing_columns(self.obstacles.columns())?;
+        health.unverified_columns(self.obstacles.unverified_columns())?;
+        health.warehouse_sign_in(self.store, self.obstacles.sign_in())?;
+        health.backlog(self.store, self.backlogs.analytical.backlog().await?, self.recovery.undelivered())
+    }
+}
+
+/// What the operator knows already.
+#[derive(Default)]
+struct Told {
+    archive: ArchiveNotice,
+    lost: LostAnswers,
+    unconfirmed: u32,
+    dropped: BTreeMap<String, u32>,
+    refusal: Option<((Option<ErrorDetail>, HeldCaptures), tokio::time::Instant)>,
 }
 
 #[cfg(test)]

@@ -47,10 +47,11 @@ use crate::collector::{
     synthesis::AutomaticSynthesis,
 };
 use config::*;
+use culprit_collector::ending::Ended;
 use culprit_core::{evidence::NativeRange, telemetry::*};
 use culprit_evidence::analytical::write_store::StoreWriteDestination;
 use culprit_evidence::delivery::{contract::Contract, object_store::transport::ObjectTransport, sign_in::SignIn};
-use culprit_model::{Result, error_detail::DeliveryProblem};
+use culprit_model::{Error, Result, error_detail::DeliveryProblem};
 use culprit_protocol::FleetSummary;
 use observed::{ArchiveNotice, HealthSources, ObservedReporter};
 use restore::{Journals, RecoveredOutbox, Restoration};
@@ -161,7 +162,11 @@ async fn run_with_runtime<H: SourceHost>(
     let probes = HealthServer::bind(config.health_listen, health.clone()).await?;
     let observed = ObservedReporter { health: &health, delegate: reporter };
     let run = ServiceRun { config, cancellation, observed, mode, max_work };
-    with_background(cancellation, run_configured(runtime, delivery, &run), probes.run(cancellation)).await
+    let probes = async {
+        probes.run(cancellation).await;
+        Ok(())
+    };
+    with_background(cancellation, run_configured(runtime, delivery, &run), probes).await
 }
 
 /// Everything that needs the archive before the first read.
@@ -278,7 +283,8 @@ async fn run_configured<H: SourceHost>(
         synthesis::run(outbox.delivery(), &automatic, run.cancellation, health, &run.observed),
     );
     let work = run_workers(run, &sources, outbox, restoration, &recovery, delivery);
-    with_background(run.cancellation, work, background).await
+    let ended = with_background(run.cancellation, work, background).await;
+    ended.map_err(Error::from)
 }
 
 async fn run_workers<H: SourceHost>(
@@ -288,16 +294,17 @@ async fn run_workers<H: SourceHost>(
     restoration: &mut Restoration,
     recovery: &ObjectRecoveryStore,
     mut delivery: DeliveryWorker<'_, NativeRange>,
-) -> Result<FleetSummary> {
-    let fleet = sources.fleet(run).await?;
+) -> Result<FleetSummary, Ended> {
+    let fleet = sources.fleet(run).await.map_err(Ended::at_start)?;
     if fleet.is_none() || !restoration.is_finished() {
         let ended = run.cancellation.child_token();
-        let policies = DiagnosticPolicies::from_inventory(&run.config.inventory, &run.config.shard)?;
+        let policies = DiagnosticPolicies::from_inventory(&run.config.inventory, &run.config.shard);
+        let policies = policies.map_err(Ended::at_start)?;
         let (has_fleet, max_work) = (fleet.is_some(), run.max_work);
         let pending = restore::finish_pending(outbox, restoration, &policies, recovery, has_fleet, max_work, &ended);
         with_background(&ended, pending, run_delivery(&mut delivery, &ended, &run.observed)).await?;
     }
     let Some(fleet) = fleet else { return Ok(FleetSummary::default()) };
-    let source = fleet.runner(outbox, recovery)?;
+    let source = fleet.runner(outbox, recovery).map_err(Ended::at_start)?;
     CollectorService::new(source, delivery).run(run.cancellation, run.max_work, &run.observed).await
 }

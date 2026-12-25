@@ -1,5 +1,6 @@
 use super::*;
 use crate::collector::service::{ServiceReporter, SourceNotice, collect_fleet};
+use culprit_collector::failing::{Failed, Stage};
 use culprit_model::{ErrorCode, Result};
 use culprit_protocol::{DiagnosisRefusal, HeldCaptures};
 
@@ -66,6 +67,50 @@ async fn a_connection_that_cannot_be_used_is_named_once_and_holds_no_other_read(
     let mut read = backend.reads.lock().unwrap().clone();
     read.sort();
     assert_eq!(read, ["other", "second"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_invalid_list_of_reads_costs_only_the_connection_of_its_engine() {
+    let root = tempfile::tempdir().unwrap();
+    let mut inventory = servers(ScheduledCollection::Snapshot { dataset: SnapshotDataset::Settings });
+    // Only a connection whose polls can raise questions needs the list.
+    inventory.targets[0].schedules[0].collection = ScheduledCollection::Activity { policy: Default::default() };
+    let journal = FleetJournal::open(&root.path().join("state"), &inventory, "one").await.unwrap();
+    let mut outbox = outbox(&root.path().join("outbox")).await;
+    let backend = Backend::new();
+    let without_version = culprit_core::telemetry::RecipeDescriptor {
+        id: "fixture".into(),
+        version: 0,
+        purpose: culprit_protocol::RecipePurpose::Investigation,
+        selector: RecipeSelector::Focused(FocusedRecipeKind::RecordedExecution),
+        subjects: vec![culprit_protocol::recipes::RecipeSubject::Database],
+        budget: culprit_protocol::CollectionBudget::default(),
+        admission: RecipeAdmission::Unqualified,
+        keeps_seconds: None,
+        late_by_seconds: 0,
+    };
+    *backend.recipes.lock().unwrap() = Some(("first", vec![without_version]));
+    let mut named = vec![];
+    let notice = |notice: &SourceNotice| {
+        let SourceNotice::Unusable { connection, cause } = notice else { panic!("no read was lost") };
+        named.push((connection.clone(), cause.clone()));
+        Ok(())
+    };
+    let records = outbox.records().clone();
+    let mut runner = FleetRunner::new(&backend, &inventory, "one", &journal, &mut outbox).unwrap();
+    runner.run_reporting(&CancellationToken::new(), Some(6), |_| Ok(()), notice, |_| Ok(())).await.unwrap();
+    assert_eq!(named, [("first".into(), culprit_model::t!("collector.source.invalid_reads"))]);
+    // Two are left, so what fails for one of them alone is no broken stage.
+    for (piece, connection) in [("1", "second"), ("2", "second"), ("3", "second"), ("4", "other")] {
+        let now = culprit_collector::clock::now().timestamp_millis();
+        assert_eq!(records.failing().broken(Stage::Questions, now), None, "before {piece}");
+        let failed = Failed { connection: Some(connection), ..Failed::new(Stage::Questions, piece) };
+        records.failed(failed, &Error::invalid("odd")).await.unwrap();
+    }
+    let now = culprit_collector::clock::now().timestamp_millis();
+    assert!(records.failing().broken(Stage::Questions, now).is_some());
+    let read = backend.reads.lock().unwrap().clone();
+    assert!(["second", "other"].iter().all(|name| read.iter().any(|other| other == name)), "{read:?}");
 }
 
 /// Nobody reads the health state of such a run, so its output is the only place that can say it.

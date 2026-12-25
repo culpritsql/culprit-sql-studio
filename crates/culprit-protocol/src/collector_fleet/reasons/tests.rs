@@ -20,6 +20,7 @@ fn only_a_question_that_the_server_refused_may_be_asked_again() {
         Issue::EvidenceUnavailable,
         Issue::SourceChanged,
         Issue::Interrupted,
+        Issue::GivenUp { rule: "fixture".into(), tries: 6 },
     ] {
         assert!(!ended.may_be_asked_again(), "{ended:?}");
     }
@@ -50,7 +51,8 @@ fn all() -> Vec<DiagnosticAnalysisIssue> {
             Issue::EvidenceUnavailable => Issue::ConnectionUnproven,
             Issue::ConnectionUnproven => Issue::Interrupted,
             Issue::Interrupted => Issue::Capacity,
-            Issue::Capacity => return None,
+            Issue::Capacity => Issue::GivenUp { rule: "fixture".into(), tries: 6 },
+            Issue::GivenUp { .. } => return None,
         })
     };
     std::iter::successors(Some(Issue::Queued), next).collect()

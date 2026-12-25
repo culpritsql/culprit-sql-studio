@@ -44,6 +44,8 @@ pub(super) struct Backend {
     pub(super) unsettled: Mutex<Vec<UnsettledRead>>,
     /// These saved connections can't be used.
     pub(super) wrong: Mutex<Vec<&'static str>>,
+    /// The engine of this connection declares these reads.
+    pub(super) recipes: Mutex<Option<(&'static str, Vec<RecipeDescriptor>)>>,
     /// The queue refuses this connection, because it remembers a lost read.
     pub(super) refused: Mutex<Option<String>>,
     /// What the server says about the lost read, one answer for each question. Nothing more to say means no answer.
@@ -103,6 +105,7 @@ impl Backend {
             loses: Mutex::default(),
             unsettled: Mutex::default(),
             wrong: Mutex::default(),
+            recipes: Mutex::default(),
             refused: Mutex::default(),
             answers: Mutex::default(),
             questions: Mutex::default(),
@@ -123,7 +126,7 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
         }
         Ok(())
     }
-    fn telemetry_recipes(&self, _: &str) -> Result<Vec<RecipeDescriptor>> {
+    fn telemetry_recipes(&self, connection: &str) -> Result<Vec<RecipeDescriptor>> {
         let keeps_seconds = *self.keeps_seconds.lock().unwrap();
         let samples = keeps_seconds.map(|_| RecipeDescriptor {
             id: "fixture.samples".into(),
@@ -136,7 +139,9 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
             keeps_seconds,
             late_by_seconds: 0,
         });
-        Ok(samples.into_iter().collect())
+        let recipes = self.recipes.lock().unwrap();
+        let declared = recipes.iter().filter(|(name, _)| *name == connection).flat_map(|(_, recipes)| recipes.clone());
+        Ok(declared.chain(samples).collect())
     }
     async fn unsettled_reads(&self, _: &[UnsettledCapture]) -> Result<UnsettledReads> {
         Ok(UnsettledReads { reads: self.unsettled.lock().unwrap().clone(), unreadable: vec![] })
