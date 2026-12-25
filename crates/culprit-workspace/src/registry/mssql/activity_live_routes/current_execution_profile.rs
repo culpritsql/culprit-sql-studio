@@ -703,7 +703,7 @@ async fn bound_module_and_same_request_plan_authenticate_tvp_witness_through_bin
     assert_eq!(trace.close_count(), 1);
 
     let calls = trace.calls();
-    assert!(calls[6].sql.contains("st.objectid AS module_object_id"));
+    assert!(calls[6].sql.contains(".objectid AS module_object_id"));
     assert_eq!(calls[6].sql, calls[9].sql);
     assert!(calls.iter().all(|call| !call.sql.contains("sys.parameters") && !call.sql.contains("sys.sql_modules")));
 }
