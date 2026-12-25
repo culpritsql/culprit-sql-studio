@@ -1056,6 +1056,93 @@ fn clickhouse_poll_seconds(recipes: &[RecipeDescriptor]) -> u32 {
     (seconds * 4).div_ceil(3)
 }
 
+fn distinct(subjects: impl Iterator<Item = RecipeSubject>) -> Vec<RecipeSubject> {
+    let mut distinct = Vec::new();
+    for subject in subjects {
+        if !distinct.contains(&subject) {
+            distinct.push(subject);
+        }
+    }
+    distinct
+}
+
+/// A collector with one target for each of these subjects, whose configuration says nothing about a budget.
+fn without_configured_budget(
+    root: &Path,
+    registration: ProviderRegistration,
+    subjects: &[RecipeSubject],
+) -> (CollectorConfig, Workspace) {
+    let engine = registration.engine().clone();
+    let mut config = config(root);
+    config.source_credentials.clear();
+    config.monitoring = MonitoringPolicy::default();
+    let mut template = config.inventory.targets.remove(0);
+    template.schedules.clear();
+    for (index, subject) in subjects.iter().enumerate() {
+        config.inventory.targets.push(FleetTarget {
+            id: format!("target-{index}"),
+            subject: match subject {
+                RecipeSubject::Database => CollectionSubject::Database,
+                RecipeSubject::Shared(kind) => CollectionSubject::Shared {
+                    resource: SharedResourceIdentity {
+                        engine: engine.clone(),
+                        kind: *kind,
+                        namespace: NativeIdentity::new("fixture-network"),
+                        native: NativeIdentity::new("fixture-instance"),
+                    },
+                },
+            },
+            ..template.clone()
+        });
+    }
+    let runtime = CollectorRuntime::empty(Arc::new(culprit_portable_roster::builtin_roster()))
+        .with_provider(engine.clone(), registration)
+        .unwrap();
+    let workspace = runtime.host(&config.workspace);
+    let mut stored = workspace.store.get("fixture").unwrap();
+    stored.engine = engine;
+    stored.auth = AuthKind::PASSWORD;
+    stored.password_env = Some("PATH".into());
+    workspace.store.put("fixture", stored).unwrap();
+    (config, workspace)
+}
+
+/// Its own limit can allow a read far more, for a configuration that asks for it. SQL Server's query history has 100,000.
+#[test]
+fn no_scheduled_read_of_any_engine_takes_more_than_500_rows_unless_a_budget_is_configured() {
+    let mut scheduled = 0;
+    let mut larger = Vec::new();
+    for owner in culprit_portable_roster::builtin_roster().engines() {
+        let Ok(registration) = crate::registry::registration(owner.id()) else { continue };
+        let recipes = registration.telemetry_recipes().iter().filter(|recipe| {
+            recipe.purpose == RecipePurpose::Baseline && matches!(recipe.admission, RecipeAdmission::BuiltinSafety(_))
+        });
+        for subject in distinct(recipes.flat_map(|recipe| recipe.subjects.iter().copied())) {
+            let root = tempfile::tempdir().unwrap();
+            let registration = crate::registry::registration(owner.id()).unwrap();
+            let (config, workspace) = without_configured_budget(root.path(), registration, &[subject]);
+            let plan = Enrollment::resolve(&workspace, &config).unwrap();
+            let unplanned = plan.summary.gaps.iter().find(|gap| {
+                matches!(
+                    gap.reason,
+                    MonitoringGapReason::InfeasibleCadence
+                        | MonitoringGapReason::ScheduleCapacity
+                        | MonitoringGapReason::Capacity
+                )
+            });
+            assert!(unplanned.is_none(), "{} {subject:?}: {unplanned:?}", owner.id());
+            for read in plan.inventory.unwrap().targets.iter().flat_map(|target| &target.schedules) {
+                scheduled += 1;
+                if read.budget.max_snapshot_rows > 500 {
+                    larger.push((read.id.clone(), read.budget.max_snapshot_rows));
+                }
+            }
+        }
+    }
+    assert!(larger.is_empty(), "reads that take more than 500 rows: {larger:?}");
+    assert!(scheduled > 0);
+}
+
 /// Only a poll that counts as looking for incidents gets the 60 seconds. Every other read waits longer.
 #[test]
 fn every_activity_and_deadlock_read_of_every_engine_is_polled_each_minute() {
@@ -1082,44 +1169,9 @@ fn every_activity_and_deadlock_read_of_every_engine_is_polled_each_minute() {
         if expected.is_empty() {
             continue;
         }
-        let mut subjects: Vec<RecipeSubject> = Vec::new();
-        for (_, subject) in &expected {
-            if !subjects.contains(subject) {
-                subjects.push(*subject);
-            }
-        }
+        let subjects = distinct(expected.iter().map(|(_, subject)| *subject));
         let root = tempfile::tempdir().unwrap();
-        let mut config = config(root.path());
-        config.source_credentials.clear();
-        config.monitoring = MonitoringPolicy::Standard { budget: CollectionBudget::default() };
-        let mut template = config.inventory.targets.remove(0);
-        template.schedules.clear();
-        for (index, subject) in subjects.iter().enumerate() {
-            config.inventory.targets.push(FleetTarget {
-                id: format!("target-{index}"),
-                subject: match subject {
-                    RecipeSubject::Database => CollectionSubject::Database,
-                    RecipeSubject::Shared(kind) => CollectionSubject::Shared {
-                        resource: SharedResourceIdentity {
-                            engine: engine.clone(),
-                            kind: *kind,
-                            namespace: NativeIdentity::new("fixture-network"),
-                            native: NativeIdentity::new("fixture-instance"),
-                        },
-                    },
-                },
-                ..template.clone()
-            });
-        }
-        let runtime = CollectorRuntime::empty(Arc::new(culprit_portable_roster::builtin_roster()))
-            .with_provider(engine.clone(), registration)
-            .unwrap();
-        let workspace = runtime.host(&config.workspace);
-        let mut stored = workspace.store.get("fixture").unwrap();
-        stored.engine = engine.clone();
-        stored.auth = AuthKind::PASSWORD;
-        stored.password_env = Some("PATH".into());
-        workspace.store.put("fixture", stored).unwrap();
+        let (config, workspace) = without_configured_budget(root.path(), registration, &subjects);
         let preview = Enrollment::preview(&workspace, &config).unwrap();
         for (recipe, subject) in expected {
             let target = format!("target-{}", subjects.iter().position(|known| *known == subject).unwrap());
