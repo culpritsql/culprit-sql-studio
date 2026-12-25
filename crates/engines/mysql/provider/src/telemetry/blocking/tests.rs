@@ -2,7 +2,9 @@ use super::super::activity::tests::{connector, context, epoch, original_actor_on
 use super::*;
 use crate::{native::activity::test_support as actor, read::test_support::Read};
 #[cfg(test)]
-use culprit_protocol::CollectionReadFields;
+use culprit_model::{Counter, plan::DefinitionPayload};
+#[cfg(test)]
+use culprit_protocol::{CollectionReadFields, activity::ActivityWaitOwner, activity::PreviousRequest};
 use culprit_protocol::{LocalResourceReadScope, activity::ActivityFrame};
 #[cfg(test)]
 use culprit_read::FrozenStream;
@@ -55,8 +57,21 @@ pub(super) fn waiter(at: &str, payload: bool) -> Rec {
         row
     }
 }
+/// It sleeps in a transaction, and the server keeps the last statement of its thread.
 pub(super) fn holder(at: &str, thread: u64) -> Rec {
-    actor::row_with(2, "Sleep", false, &[("thread_id", thread.into()), ("observed_at", at.into())])
+    let sql = "UPDATE shop.items SET note='private' WHERE id=42";
+    let row = actor::row_with(
+        2,
+        "Sleep",
+        false,
+        &[
+            ("thread_id", thread.into()),
+            ("observed_at", at.into()),
+            ("previous_text", sql.into()),
+            ("previous_text_bytes", (sql.len() as u64).into()),
+        ],
+    );
+    actor::in_transaction(row, 420, 90_000, None)
 }
 #[cfg(test)]
 async fn request() -> Fixture {
@@ -145,8 +160,7 @@ async fn selected_native_metadata_owner_survives_both_points_eof_and_all_thirty_
         assert!(!capture.frame.snapshot.coverage.complete_scope);
         assert_eq!(capture.frame.rows.len(), 2);
         let holder = capture.frame.rows.iter().find(|row| row.key.session.id == "2").unwrap();
-        assert!(holder.idle);
-        assert!(!holder.statement.is_available());
+        assert_idle_holder(holder);
         let keys = capture.frame.rows.into_iter().map(|row| row.key).collect();
         let mut buffer = FrozenStream::new(keys);
         assert!(matches!(
@@ -155,6 +169,138 @@ async fn selected_native_metadata_owner_survives_both_points_eof_and_all_thirty_
         ));
         assert!(reader.verify().await.unwrap());
         assert_eq!(reader.query_count(), 33, "paging and verification cannot dispatch another native phase");
+        assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+    }
+}
+/// Its last statement is context: it isn't what the session runs, and any statement of the transaction can have locked.
+#[cfg(test)]
+fn assert_idle_holder(holder: &MysqlActivityPoint) {
+    assert!(holder.idle && holder.key.request.is_none() && !holder.statement.is_available());
+    assert_eq!(holder.key.transaction.as_deref(), Some("420"));
+    assert_eq!((holder.open_transactions, holder.transaction_age_ms), (Some(1), Some(Counter::new(90_000))));
+    let Some(PreviousRequest::Statement { text: DefinitionPayload::Available { text, .. } }) = &holder.previous else {
+        panic!("the last statement of the holder: {:?}", holder.previous)
+    };
+    assert!(text.starts_with("UPDATE shop.items SET note") && !text.contains("private"), "{text}");
+}
+fn row_edge() -> Rec {
+    metadata_edge().with_fields(&[
+        ("mode", "X,REC_NOT_GAP".into()),
+        ("resource", "RECORD".into()),
+        ("index_name", "PRIMARY".into()),
+        ("native_lock_id", "140:2:4:2:140".into()),
+        ("native_engine", "INNODB".into()),
+        ("requesting_transaction_id", 421u64.into()),
+        ("blocking_transaction_id", 420u64.into()),
+    ])
+}
+/// Session 1 has waited 40 seconds for a row that session 2 changed before it went to sleep. The process list calls the
+/// waiting one "updating". With `gone`, nobody holds the row anymore when the question about it is asked.
+async fn row_lock(gone: bool) -> (Fixture, Reader<Read>) {
+    let updating = |at: &str, payload| {
+        let row = waiter(at, payload).with_fields(&[("state", "updating".into())]);
+        actor::in_transaction(row, 421, 45_000, Some(40_000))
+    };
+    let version = "8.4.6";
+    let mut request = request_on(version).await;
+    request.original =
+        original_actor_on(updating("2020-01-01T06:00:00.100000Z", false), version, member(version)).await;
+    let mut reader = reader(&request);
+    reader.io.replies[5] = Ok(vec![updating("2020-01-01T06:00:01.100000Z", true)]);
+    for (edges, participants, at) in [(6, 8, "2020-01-01T06:00:01.200000Z"), (9, 11, "2020-01-01T06:00:01.300000Z")] {
+        reader.io.replies[edges + 1] = Ok(vec![]);
+        (reader.io.replies[edges], reader.io.replies[participants]) = if gone {
+            let working = updating(at, false).with_fields(&[("transaction_state", "RUNNING".into())]);
+            (Ok(vec![]), Ok(vec![working.with_fields(&[("row_wait_ms", Value::Null)])]))
+        } else {
+            (Ok(vec![row_edge()]), Ok(vec![updating(at, false), holder(at, 102)]))
+        };
+    }
+    (request, reader)
+}
+#[cfg(feature = "native-test-support")]
+pub async fn acquire_row_lock_fixture(
+    gone: bool,
+) -> Result<(Box<Original>, Box<culprit_mysql_knowledge::blocking_capture::BlockingCapture>)> {
+    let (request, mut reader) = row_lock(gone).await;
+    let capture = observe_blocking(&mut reader).await?;
+    assert!(reader.verify().await.unwrap());
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+    Ok((request.original, capture))
+}
+#[cfg(test)]
+#[tokio::test]
+async fn an_update_that_waits_for_a_row_names_the_idle_session_with_its_transaction_and_its_last_statement() {
+    let (request, mut reader) = row_lock(false).await;
+    let polled = &request.original.rows[0];
+    assert_eq!((polled.waiting_on_lock, polled.state.as_str()), (Some(true), "updating"));
+    let capture = observe_blocking(&mut reader).await.unwrap();
+    assert_eq!(capture.closure.status, BlockingClosureStatus::Observed);
+    assert_eq!(capture.request_end, BlockingRequestState::SameStatement);
+    assert_eq!(reader.query_count(), 33, "the transaction and the last statement come with the sessions");
+    let [waiter, holder] = capture.frame.rows.as_slice() else { panic!("both sessions") };
+    assert!(waiter.statement.is_available() && waiter.waiting_on_lock == Some(true));
+    let wait = waiter.wait.as_ref().unwrap();
+    assert_eq!((wait.native_type.as_deref(), wait.elapsed_ms), (Some("LOCK WAIT"), Some(Counter::new(40_000))));
+    assert!(matches!(wait.owners.as_slice(), [ActivityWaitOwner::Session { id, .. }] if id == "2"));
+    assert_eq!(wait.resources.as_ref().unwrap()[0].object.as_deref(), Some("shop.items"));
+    assert_idle_holder(holder);
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+}
+#[cfg(test)]
+#[tokio::test]
+async fn a_server_that_records_no_metadata_locks_still_names_who_holds_a_row() {
+    let (_, mut reader) = row_lock(false).await;
+    reader.io.replies[4] = Ok(vec![Rec::from_values(vec![("enabled", "NO".into())])]);
+    for metadata_locks in [10, 7] {
+        reader.io.replies.remove(metadata_locks);
+    }
+    let capture = observe_blocking(&mut reader).await.unwrap();
+    assert_eq!(capture.closure.status, BlockingClosureStatus::Observed);
+    let holder = capture.frame.rows.iter().find(|row| row.key.session.id == "2").unwrap();
+    assert_idle_holder(holder);
+    assert!(reader.io.queries.iter().all(|(sql, _, _)| !sql.contains("performance_schema.metadata_locks")));
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+}
+#[cfg(test)]
+#[tokio::test]
+async fn a_row_that_nobody_holds_anymore_leaves_the_wait_of_the_poll_and_no_owner() {
+    let (request, mut reader) = row_lock(true).await;
+    let capture = observe_blocking(&mut reader).await.unwrap();
+    assert_eq!(request.original.rows[0].waiting_on_lock, Some(true));
+    assert!(capture.closure.status.is_limited());
+    let [waiter] = capture.frame.rows.as_slice() else { panic!("only the session that waited") };
+    assert!(waiter.waiting_on_lock.is_none() && waiter.wait.as_ref().is_none_or(|wait| wait.owners.is_empty()));
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+}
+#[cfg(test)]
+#[tokio::test]
+async fn an_owner_that_works_keeps_its_statement_only_while_it_runs_the_same_one() {
+    let working = |at: &str, event: u64| {
+        let sql = "UPDATE shop.items SET price=price+1";
+        let row = actor::row_with(
+            2,
+            "Query",
+            true,
+            &[
+                ("observed_at", at.into()),
+                ("event_id", event.into()),
+                ("sql_text", sql.into()),
+                ("sql_text_bytes", (sql.len() as u64).into()),
+            ],
+        );
+        actor::in_transaction(row, 420, 90_000, None)
+    };
+    for (last, kept) in [(3, true), (5, false)] {
+        let request = request().await;
+        let mut reader = reader(&request);
+        for (index, at, event) in [(8, "2020-01-01T06:00:01.200000Z", 3), (11, "2020-01-01T06:00:01.300000Z", last)] {
+            reader.io.replies[index] = Ok(vec![waiter(at, false), working(at, event)]);
+        }
+        let capture = observe_blocking(&mut reader).await.unwrap();
+        let owner = capture.frame.rows.iter().find(|row| row.key.session.id == "2").unwrap();
+        assert_eq!(owner.statement.is_available(), kept, "event {last}");
+        assert!(owner.previous.is_none(), "it runs a statement, so nothing is its last one");
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
 }
@@ -334,7 +480,7 @@ async fn source_owned_admission_binds_compiled_profile_and_refuses_a_foreign_epo
 
 #[cfg(test)]
 #[tokio::test]
-async fn actual_selected_reader_binds_native_index_keys_and_withholds_owner_sql_bodies() {
+async fn actual_selected_reader_binds_native_index_keys_and_bounds_the_text_of_each_participant() {
     for version in ["8.4.6", "11.8.9-MariaDB-ubu2404"] {
         let request = request_on(version).await;
         let mut native = reader(&request);
@@ -357,9 +503,12 @@ async fn actual_selected_reader_binds_native_index_keys_and_withholds_owner_sql_
             assert_eq!(native.io.queries[index].1, [Value::UInt(101)]);
         }
         for index in [8, 11] {
-            assert_eq!(native.io.queries[index].1, [Value::UInt(1), Value::UInt(2)]);
-            assert!(!native.io.queries[index].0.contains("AS sql_text"));
-            assert!(!native.io.queries[index].0.contains("OCTET_LENGTH"));
+            let [current, previous, ids @ ..] = native.io.queries[index].1.as_slice() else { panic!("two limits") };
+            assert_eq!(ids, [Value::UInt(1), Value::UInt(2)]);
+            assert_eq!(current, previous);
+            assert!(
+                matches!(current, Value::UInt(bytes) if (1..=u64::from(request.budget.max_sql_bytes)).contains(bytes))
+            );
         }
         if !version.contains("MariaDB") {
             assert!(native.io.queries[6].0.contains("WHERE w.REQUESTING_THREAD_ID=?"));

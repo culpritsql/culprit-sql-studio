@@ -74,10 +74,9 @@ async fn deep_both_flavor_frame_pays_thirty_seven_phases_and_never_invents_a_pen
             assert_eq!(reader.io.queries[index].1, vec![Value::UInt(101), Value::from("shop")]);
             assert_eq!(reader.io.queries[index].2, 65);
         }
-        assert_eq!(reader.io.queries[9].1[1..], vec![Value::UInt(1), Value::UInt(2), Value::UInt(3)]);
+        assert_eq!(reader.io.queries[9].1[2..], vec![Value::UInt(1), Value::UInt(2), Value::UInt(3)]);
         for index in [9, 13] {
             assert!(reader.io.queries[index].0.contains("e.END_EVENT_ID IS NULL AND t.PROCESSLIST_COMMAND<>'Sleep'"));
-            assert_eq!(reader.io.queries[index].0.matches("ELSE NULL END").count(), 4);
         }
 
         assert!(reader.verify().await.unwrap());

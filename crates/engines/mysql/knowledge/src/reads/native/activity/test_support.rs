@@ -42,6 +42,15 @@ pub fn consumers(enabled: bool) -> Vec<Rec> {
 pub fn row(id: u64, command: &str, current: bool) -> Rec {
     row_with(id, command, current, &[])
 }
+/// InnoDB lists an open transaction of the session, which waits for a row if `row_wait_ms` is there.
+pub fn in_transaction(row: Rec, transaction: u64, age_ms: u64, row_wait_ms: Option<u64>) -> Rec {
+    row.with_fields(&[
+        ("transaction_id", Value::from(transaction)),
+        ("transaction_state", Value::from(if row_wait_ms.is_some() { "LOCK WAIT" } else { "RUNNING" })),
+        ("transaction_ms", Value::from(age_ms)),
+        ("row_wait_ms", row_wait_ms.map_or(Value::Null, Value::from)),
+    ])
+}
 pub fn row_with(id: u64, command: &str, current: bool, changes: &[(&str, Value)]) -> Rec {
     let mut values = vec![
         ("id", Value::from(id)),
@@ -62,6 +71,15 @@ pub fn row_with(id: u64, command: &str, current: bool, changes: &[(&str, Value)]
         ("request_db", Value::from("shop")),
         ("query_hash", Value::from("native-digest")),
         ("observed_at", Value::from("2020-01-01T06:00:00.100000Z")),
+        ("transaction_id", Value::Null),
+        ("transaction_state", Value::Null),
+        ("transaction_ms", Value::Null),
+        ("row_wait_ms", Value::Null),
+        ("info", Value::Null),
+        ("sql_text", Value::Null),
+        ("sql_text_bytes", Value::Null),
+        ("previous_text", Value::Null),
+        ("previous_text_bytes", Value::Null),
     ];
     for (name, value) in changes {
         values.iter_mut().find(|(column, _)| column == name).expect("known native activity field").1 = value.clone();

@@ -1,7 +1,12 @@
-//! Current foreground metadata only. No SQL text, transaction scan or lock-manager walk precedes baseline persistence.
+//! Current foreground metadata and who has a transaction open or waits for a row. No SQL text and no walk over the locks
+//! precedes baseline persistence.
 use super::*;
 use crate::reads::session::Value;
-use crate::{activity::ActivityRow, session_context::MysqlSessionContext};
+use crate::{
+    activity::ActivityRow,
+    innodb_transactions::{LOCK_WAIT, OpenTransaction},
+    session_context::MysqlSessionContext,
+};
 use culprit_model::{
     ActivityKey, ActivityScopeBasis, ClientName, Counter, ErrorCode, NativeActivityIdentity, StateSourceCoverage,
     UtcInstant,
@@ -10,7 +15,10 @@ use culprit_model::{
 };
 use culprit_protocol::{
     CollectionBudget, CollectionStop,
-    activity::{ActivityBlockingStatus, ActivityCounters, ActivityIndex, ActivityWait},
+    activity::{
+        ActivityBlockingStatus, ActivityCounters, ActivityIndex, ActivityWait, MAX_ACTIVITY_NATIVE_ROWS,
+        PreviousRequest,
+    },
 };
 #[cfg(any(test, feature = "native-test-support"))]
 pub mod test_support;
@@ -25,6 +33,8 @@ pub use crate::activity::{
 pub struct Frame {
     pub observations: Vec<MysqlActivityPoint>,
     pub native_rows: u32,
+    /// How many of them waited for a lock. `None` if the server didn't count them, or didn't show who waits for a row.
+    pub waiting_rows: Option<u32>,
     pub at: String,
     pub coverage: StateSourceCoverage,
 }
@@ -36,7 +46,7 @@ pub async fn observe<R: QueryRead>(
     meta.connection.require_performance_schema()?;
     let instrumented = instrumentation_enabled(reader).await?;
     let limit = budget.max_snapshot_rows as usize;
-    let rows = sessions(reader, &meta.connection.database_name, limit + 1).await?;
+    let rows = sessions(reader, meta, limit + 1).await?;
     if rows.len() > limit + 1 {
         return Err(invalid());
     }
@@ -74,7 +84,21 @@ pub async fn observe<R: QueryRead>(
     } else if !complete {
         coverage.stopped = Some(CollectionStop::SourceUnavailable);
     }
-    Ok(Frame { observations, native_rows: rows.len() as u32, at, coverage })
+    let native_rows = native_rows(&rows)?;
+    let waiting_rows = counted(&rows, "waiting_sessions")?.map(|waiting| waiting.min(native_rows));
+    Ok(Frame { observations, native_rows, waiting_rows, at, coverage })
+}
+
+/// A count of the server over all its sessions. It's the same in every row.
+fn counted(rows: &[Rec], column: &str) -> Result<Option<u32>> {
+    let row = rows.first().filter(|row| row.has_column(column));
+    row.map(|row| Ok(u32::try_from(integer(row, column)?).unwrap_or(u32::MAX))).transpose()
+}
+
+/// How many sessions the server had. A release that can't count them has at least the ones that it sent.
+fn native_rows(rows: &[Rec]) -> Result<u32> {
+    let counted = counted(rows, "sessions")?.unwrap_or(0).min(MAX_ACTIVITY_NATIVE_ROWS);
+    Ok(counted.max(rows.len() as u32))
 }
 
 /// The census query has a database bind and thread generation. Selected participant reads use
@@ -116,10 +140,11 @@ pub fn target_query() -> String {
     selected_request_query("t.PROCESSLIST_INFO AS info", 1)
 }
 
-async fn sessions<R: QueryRead>(reader: &mut R, database: &str, limit: usize) -> Result<Vec<Rec>> {
+async fn sessions<R: QueryRead>(reader: &mut R, meta: &metadata::Metadata, limit: usize) -> Result<Vec<Rec>> {
     let limit_for_sql = u32::try_from(limit).map_err(|_| invalid())?;
-    let sql = crate::activity::instrumented_query(limit_for_sql);
-    reader.read(&sql, vec![Value::from(database)], limit).await
+    let server = &meta.connection;
+    let sql = crate::activity::instrumented_query(server.flavor, &server.version, limit_for_sql, meta.process_wide);
+    reader.read(&sql, vec![Value::from(server.database_name.as_str())], limit).await
 }
 pub fn decode(row: &Rec, database: &str, instrumentation_enabled: bool) -> Result<Option<MysqlActivityPoint>> {
     let Some(command) = row.native_text("command")?.filter(|value| !value.is_empty()) else {
@@ -153,11 +178,16 @@ pub fn decode(row: &Rec, database: &str, instrumentation_enabled: bool) -> Resul
     let statement_identity =
         request.as_ref().and_then(|request| crate::activity::activity_statement_identity(&session, request));
     let state = row.native_text("state")?.filter(|value| !value.is_empty()).unwrap_or_else(|| command.clone());
-    let lock_wait = waiting_on_lock(Some(&state), false);
-    let wait_elapsed = if lock_wait.is_some() {
-        row.unsigned("seconds")?.and_then(|seconds| seconds.checked_mul(1000)).map(Counter::new)
-    } else {
-        None
+    let transaction = OpenTransaction::from_native(row)?;
+    let row_wait = transaction.as_ref().filter(|transaction| transaction.waits_for_a_row);
+    let lock_wait = waiting_on_lock(Some(&state), row_wait.is_some());
+    let (native_wait, wait_elapsed) = match row_wait {
+        Some(transaction) => (LOCK_WAIT.to_owned(), transaction.row_wait_ms),
+        None if lock_wait.is_some() => {
+            let elapsed = row.unsigned("seconds")?.and_then(|seconds| seconds.checked_mul(1000)).map(Counter::new);
+            (state.clone(), elapsed)
+        }
+        None => (state.clone(), None),
     };
     let native_context = MysqlSessionContext::from_native(row, request.is_some())?;
     let request_db = native_context.request_schema.clone();
@@ -166,12 +196,17 @@ pub fn decode(row: &Rec, database: &str, instrumentation_enabled: bool) -> Resul
         session_context: native_context,
         blocking_status: ActivityBlockingStatus::Unknown,
         last_request_age_ms: None,
-        transaction_age_ms: None,
-        open_transactions: None,
+        transaction_age_ms: transaction.as_ref().and_then(|transaction| transaction.age_ms),
+        open_transactions: transaction.as_ref().map(|_| 1),
         session_counters: ActivityCounters::default(),
         request_counters: request.as_ref().map(|_| ActivityCounters::default()),
         waiting_on_lock: request.as_ref().and(lock_wait),
-        key: ActivityKey { session, request: request.clone(), transaction: None },
+        // A session can begin another transaction between two polls. A request has an identity of its own.
+        key: ActivityKey {
+            session,
+            request: request.clone(),
+            transaction: transaction.filter(|_| idle).and_then(|transaction| transaction.id),
+        },
         idle,
         scope: if request.is_some() && request_db.as_deref() == Some(database) {
             ActivityScopeBasis::RequestDatabase
@@ -183,7 +218,7 @@ pub fn decode(row: &Rec, database: &str, instrumentation_enabled: bool) -> Resul
         command: Some(command),
         elapsed_ms: if request.is_some() { elapsed.map(|value| Counter::new(value / 1_000_000_000)) } else { None },
         wait: lock_wait.map(|_| ActivityWait {
-            native_type: Some(state),
+            native_type: Some(native_wait),
             elapsed_ms: wait_elapsed,
             class: None,
             identified_resources: vec![],

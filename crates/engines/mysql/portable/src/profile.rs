@@ -68,15 +68,23 @@ pub const MARIADB_PRODUCT: ProductDescriptor = ProductDescriptor {
 
 pub static PRODUCTS: &[ProductDescriptor] = &[PRIMARY_PRODUCT, MARIADB_PRODUCT];
 
-const MYSQL_LOCK_WAIT_STATES: &[&str] = &[
+/// What the process list calls a statement that waits for a lock. A wait for a row has no such name there. A session that
+/// waits for a lock which the application itself made up ("User lock") isn't in here.
+pub const LOCK_WAIT_STATES: &[&str] = &[
+    "Waiting for backup lock",
+    "Waiting for check constraint metadata lock",
     "Waiting for commit lock",
-    "Waiting for table level lock",
     "Waiting for event metadata lock",
+    "Waiting for foreign key metadata lock",
     "Waiting for global read lock",
+    "Waiting for resource groups metadata lock",
     "Waiting for schema metadata lock",
     "Waiting for stored function metadata lock",
+    "Waiting for stored package body metadata lock",
     "Waiting for stored procedure metadata lock",
+    "Waiting for table level lock",
     "Waiting for table metadata lock",
+    "Waiting for tablespace metadata lock",
     "Waiting for trigger metadata lock",
 ];
 
@@ -131,7 +139,7 @@ fn is_public_mysql_progress_phase(phase: &str) -> bool {
 }
 
 fn is_public_mysql_progress_wait(wait: &str) -> bool {
-    MYSQL_LOCK_WAIT_STATES.iter().any(|known| wait.eq_ignore_ascii_case(known))
+    LOCK_WAIT_STATES.iter().any(|known| wait.eq_ignore_ascii_case(known))
         || MYSQL_PUBLIC_WAITS.iter().any(|known| wait.eq_ignore_ascii_case(known))
 }
 

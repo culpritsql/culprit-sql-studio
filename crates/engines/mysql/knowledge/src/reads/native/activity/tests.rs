@@ -1,6 +1,6 @@
-use super::test_support::{consumers, metadata, row, row_with};
+use super::test_support::{consumers, in_transaction, metadata, row, row_with};
 use super::*;
-use crate::reads::testing::Read;
+use crate::reads::{Flavor, testing::Read};
 use culprit_protocol::ActivityBlockingStatus;
 
 fn decode_point(row: &Rec, database: &str) -> MysqlActivityPoint {
@@ -28,11 +28,11 @@ fn baseline_keeps_ordinary_sessions_and_short_native_requests_without_owner_or_s
         assert!(idle.open_transactions.is_none());
         assert_eq!(reader.queries.len(), 2);
         let sql = &reader.queries[1].0;
-        assert!(sql.contains("t.PROCESSLIST_DB=?") && sql.find("t.PROCESSLIST_DB=?") < sql.find("LIMIT"));
+        assert!(sql.contains("t.PROCESSLIST_DB=?") && sql.find("t.PROCESSLIST_DB=?") < sql.rfind("LIMIT"));
         assert_eq!(reader.queries[1].1, vec![Value::from("shop")]);
         assert!(reader.queries.iter().all(|(sql, _, _)| !sql.to_lowercase().contains("sql_text")
-            && !sql.contains("innodb_trx")
-            && !sql.contains("data_lock_waits")));
+            && !sql.contains("data_lock")
+            && !sql.contains("INNODB_LOCK")));
     });
 }
 
@@ -83,8 +83,8 @@ fn a_forty_second_metadata_lock_point_survives_without_owner_or_sql_investigatio
         assert!(matches!(row.statement, DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected }));
         assert_eq!(reader.queries.len(), 2);
         assert!(reader.queries.iter().all(|(sql, _, _)| !sql.to_lowercase().contains("sql_text")
-            && !sql.contains("innodb_trx")
-            && !sql.contains("data_lock_waits")));
+            && !sql.contains("data_lock")
+            && !sql.contains("INNODB_LOCK")));
     });
 }
 
@@ -241,4 +241,104 @@ fn selected_default_schema_frame_refuses_a_foreign_or_null_native_default_withou
             assert_eq!(reader.queries.len(), 2);
         }
     });
+}
+
+/// One poll of a server that answers with these rows.
+fn poll(meta: &metadata::Metadata, max_rows: u32, rows: Vec<Rec>) -> (Frame, String) {
+    crate::reads::testing::complete(async {
+        let mut reader = Read::with(vec![Ok(consumers(true)), Ok(rows)]);
+        let budget = CollectionBudget { max_snapshot_rows: max_rows, ..Default::default() };
+        let frame = observe(&mut reader, meta, &budget).await.unwrap();
+        assert_eq!(reader.queries.len(), 2);
+        (frame, reader.queries.pop().unwrap().0)
+    })
+}
+
+#[test]
+fn an_update_that_waits_for_a_row_is_a_lock_wait_although_the_process_list_says_that_it_works() {
+    let updating = || row_with(1, "Query", true, &[("state", "updating".into()), ("seconds", 40u64.into())]);
+    let waiter = in_transaction(updating(), 421, 45_000, Some(40_000));
+    let holder = in_transaction(row(2, "Sleep", false), 420, 90_000, None);
+    let (frame, _) = poll(&metadata(), 500, vec![waiter, holder, updating().with_fields(&[("id", 3u64.into())])]);
+    let [waiter, holder, working] = frame.observations.as_slice() else { panic!("three sessions") };
+
+    assert_eq!(waiter.waiting_on_lock, Some(true));
+    let wait = waiter.wait.as_ref().unwrap();
+    assert_eq!((wait.native_type.as_deref(), wait.elapsed_ms), (Some("LOCK WAIT"), Some(Counter::new(40_000))));
+    assert_eq!(waiter.state, "updating");
+    assert!(waiter.key.transaction.is_none(), "the statement already names this work");
+    assert_eq!((waiter.open_transactions, waiter.transaction_age_ms), (Some(1), Some(Counter::new(45_000))));
+
+    assert_eq!(holder.key.transaction.as_deref(), Some("420"));
+    assert_eq!((holder.open_transactions, holder.transaction_age_ms), (Some(1), Some(Counter::new(90_000))));
+    assert!(holder.waiting_on_lock.is_none() && holder.wait.is_none());
+
+    // No transaction in the list isn't the proof that there is none.
+    assert!(working.waiting_on_lock.is_none() && working.wait.is_none() && working.open_transactions.is_none());
+    assert!(frame.coverage.complete_scope);
+}
+
+#[test]
+fn a_wait_or_a_transaction_of_unknown_age_is_still_there() {
+    let waiter = in_transaction(row(1, "Query", true), 421, 0, Some(0))
+        .with_fields(&[("transaction_ms", Value::Null), ("row_wait_ms", Value::Null)]);
+    let (frame, _) = poll(&metadata(), 500, vec![waiter]);
+    let waiter = &frame.observations[0];
+    assert_eq!((waiter.waiting_on_lock, waiter.open_transactions), (Some(true), Some(1)));
+    assert!(waiter.wait.as_ref().unwrap().elapsed_ms.is_none() && waiter.transaction_age_ms.is_none());
+}
+
+#[test]
+fn a_login_without_process_gets_its_poll_without_a_verdict_on_row_locks() {
+    let mut meta = metadata();
+    meta.process_wide = false;
+    let updating = row_with(1, "Query", true, &[("state", "updating".into())]);
+    let (frame, sql) = poll(&meta, 500, vec![updating]);
+    assert!(!sql.contains("INNODB_TRX"), "the server refuses the whole statement");
+    assert!(sql.contains("ORDER BY") && !sql.contains("trx."), "{sql}");
+    let row = &frame.observations[0];
+    assert!(row.waiting_on_lock.is_none() && row.open_transactions.is_none());
+    assert_eq!(frame.coverage.error_code, Some(ErrorCode::PermissionDenied));
+    assert!(!frame.coverage.complete_scope);
+}
+
+#[test]
+fn a_poll_at_its_limit_says_how_many_sessions_the_server_had() {
+    let with_count =
+        |id| row(id, "Query", true).with_fields(&[("sessions", 1_234u64.into()), ("waiting_sessions", 7u64.into())]);
+    let (frame, sql) = poll(&metadata(), 1, vec![with_count(1), with_count(2)]);
+    assert_eq!((frame.observations.len(), frame.native_rows, frame.waiting_rows), (1, 1_234, Some(7)));
+    assert_eq!(frame.coverage.stopped, Some(CollectionStop::RowLimit));
+    assert!(sql.contains("COUNT(*) OVER()") && sql.contains("COUNT(CASE WHEN trx.trx_state='LOCK WAIT' OR "));
+
+    let mut old = metadata();
+    old.connection.version = "5.7.44".into();
+    let (frame, sql) = poll(&old, 1, vec![row(1, "Query", true), row(2, "Query", true)]);
+    assert_eq!((frame.observations.len(), frame.native_rows), (1, 2), "at least the ones that it sent");
+    assert_eq!(frame.waiting_rows, None, "nobody counted them");
+    assert!(!sql.contains("OVER"), "{sql}");
+}
+
+#[test]
+fn the_poll_reads_each_list_of_the_server_once_and_not_again_for_every_session() {
+    let sql = crate::activity::instrumented_query(Flavor::Mariadb, "11.8.0", 501, true);
+    for list in ["performance_schema.events_statements_current", "information_schema.INNODB_TRX"] {
+        assert!(sql.contains(&format!("FROM {list} LIMIT 100000) ")), "{list} in {sql}");
+        assert_eq!(sql.matches(list).count(), 1, "{sql}");
+    }
+}
+
+#[test]
+fn a_limit_cuts_off_the_sessions_that_explain_a_block_last() {
+    let sql = crate::activity::instrumented_query(Flavor::Mysql, "8.4.0", 501, true);
+    let order = &sql[sql.find("ORDER BY").unwrap()..];
+    let places = [
+        "WHEN trx.trx_state='LOCK WAIT' OR t.PROCESSLIST_STATE IN (",
+        "'Waiting for table metadata lock'",
+        "THEN 0 WHEN trx.trx_id IS NOT NULL THEN 1",
+        "WHEN t.PROCESSLIST_COMMAND<>'Sleep' THEN 2 ELSE 3 END",
+        "trx.trx_started, t.PROCESSLIST_ID LIMIT 501",
+    ]
+    .map(|part| order.find(part).unwrap_or_else(|| panic!("{part} in {order}")));
+    assert!(places.is_sorted(), "{order}");
 }

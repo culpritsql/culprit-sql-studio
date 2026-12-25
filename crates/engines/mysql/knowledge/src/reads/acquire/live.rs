@@ -1,13 +1,17 @@
 //! Process-list reads and native action authority share the same held database identity.
 use super::deadlocks::BlockingEvidence;
-use crate::reads::{
-    Flavor,
-    native::{
-        self,
-        local_context::{self as context, Context},
-        locks::LiveLockWait,
+use crate::{
+    innodb_transactions::waits_for_a_row,
+    reads::{
+        Flavor,
+        native::{
+            self,
+            local_context::{self as context, Context},
+            locks::LiveLockWait,
+        },
+        session::{QueryRead, Rec, TAG, Target, Value},
     },
-    session::{QueryRead, Rec, TAG, Target, Value},
+    scan::pressure::observation,
 };
 use culprit_model::{
     ClientName, Error, GrammarProfile, Result, SessionAction, format, i18n::ReportText, message, session_number, t,
@@ -204,8 +208,11 @@ impl LiveRows {
         }
         .to_owned();
         let wait = if active { r.text("state").filter(|s| !s.is_empty()) } else { None };
+        let transaction_state = r.text("trx_state");
+        let row_wait = active && waits_for_a_row(transaction_state.as_deref());
         let blocked = blocking.blockers.contains_key(&id);
-        let waiting_on_lock = native::activity::waiting_on_lock(wait.as_deref(), blocked);
+        // Who blocks it is a read of its own, which can fail or come too late. The wait is there without it.
+        let waiting_on_lock = native::activity::waiting_on_lock(wait.as_deref(), blocked || row_wait);
         let raw_wait = wait.as_deref().unwrap_or_default().to_ascii_lowercase();
         let unresolved_metadata = !blocked && raw_wait.contains("metadata lock");
         let wait_class = active.then_some(if waiting_on_lock == Some(true) {
@@ -234,8 +241,13 @@ impl LiveRows {
             database: r.text("db"),
             command: active.then(|| command.to_uppercase()),
             waiting_on_lock,
-            wait: wait.map(|w| with_progress(w, r)),
-            wait_ms: None,
+            // The process list calls it "updating". The scan has the same words for it.
+            wait: if row_wait {
+                Some(observation(wait, transaction_state).1)
+            } else {
+                wait.map(|w| with_progress(w, r))
+            },
+            wait_ms: r.number("row_wait_ms").filter(|_| row_wait),
             wait_resources: blocking.resources.get(&id).cloned(),
             elapsed_ms: r.number("ms").or_else(|| r.number("seconds").map(|s| s * 1000.0)),
             transaction_ms,

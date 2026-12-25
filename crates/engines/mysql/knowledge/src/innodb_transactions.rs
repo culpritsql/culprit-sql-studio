@@ -1,0 +1,96 @@
+//! InnoDB's open transactions, from `information_schema.INNODB_TRX`. A login without the PROCESS privilege can't read it.
+//!
+//! The process list calls a session that waits for a row "updating", as if it worked. Only this list says that it waits.
+use culprit_model::{Counter, Result};
+
+use crate::{reads::NativeEvidenceRow, server_clock};
+
+/// Joins the open transaction to a row of `performance_schema.threads t`. A session has at most one.
+///
+/// The list has no index. The `LIMIT` makes the server read it once and keep it, instead of again for every session.
+pub(crate) const JOIN: &str = "LEFT JOIN (SELECT trx_mysql_thread_id,trx_id,trx_state,trx_started,trx_wait_started
+        FROM information_schema.INNODB_TRX LIMIT 100000) trx ON trx.trx_mysql_thread_id=t.PROCESSLIST_ID";
+
+/// InnoDB's own name for the state of a transaction that waits for a lock on a row, or on a table of InnoDB.
+pub const LOCK_WAIT: &str = "LOCK WAIT";
+
+pub(crate) fn columns() -> String {
+    format!(
+        "trx.trx_id AS transaction_id, trx.trx_state AS transaction_state, {} DIV 1000 AS transaction_ms,
+        {} DIV 1000 AS row_wait_ms",
+        server_clock::age("MICROSECOND", "trx.trx_started"),
+        server_clock::age("MICROSECOND", "trx.trx_wait_started")
+    )
+}
+
+pub(crate) fn waits_for_a_row(transaction_state: Option<&str>) -> bool {
+    transaction_state.is_some_and(|state| state.eq_ignore_ascii_case(LOCK_WAIT))
+}
+
+/// The open transaction of one session.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct OpenTransaction {
+    /// MariaDB gives a transaction that has only read the number 0, as many others.
+    pub id: Option<String>,
+    pub age_ms: Option<Counter>,
+    pub waits_for_a_row: bool,
+    pub row_wait_ms: Option<Counter>,
+}
+
+impl OpenTransaction {
+    /// `None` if InnoDB lists no transaction of the session, or if the read didn't ask for it. Neither proves that there
+    /// is none: a transaction that hasn't touched an InnoDB table yet isn't listed.
+    pub fn from_native(row: &impl NativeEvidenceRow) -> Result<Option<Self>> {
+        if !row.has_column("transaction_id") {
+            return Ok(None);
+        }
+        let Some(id) = row.unsigned("transaction_id")? else { return Ok(None) };
+        Ok(Some(Self {
+            id: (id != 0).then(|| id.to_string()),
+            age_ms: row.unsigned("transaction_ms")?.map(Counter::new),
+            waits_for_a_row: waits_for_a_row(row.native_text("transaction_state")?.as_deref()),
+            row_wait_ms: row.unsigned("row_wait_ms")?.map(Counter::new),
+        }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::reads::session::{Rec, Value};
+
+    fn listed(id: Value, state: &str, age: Value, wait: Value) -> Rec {
+        Rec::from_values(vec![
+            ("transaction_id", id),
+            ("transaction_state", state.into()),
+            ("transaction_ms", age),
+            ("row_wait_ms", wait),
+        ])
+    }
+
+    #[test]
+    fn only_the_state_of_the_transaction_says_that_it_waits() {
+        for (state, waits) in [("LOCK WAIT", true), ("lock wait", true), ("RUNNING", false), ("ROLLING BACK", false)] {
+            let row = listed("421".into(), state, 90_000u64.into(), Value::Null);
+            let transaction = OpenTransaction::from_native(&row).unwrap().unwrap();
+            assert_eq!(transaction.waits_for_a_row, waits, "{state}");
+            assert_eq!((transaction.id.as_deref(), transaction.age_ms), (Some("421"), Some(Counter::new(90_000))));
+            assert!(transaction.row_wait_ms.is_none());
+        }
+        assert!(!waits_for_a_row(None));
+    }
+
+    #[test]
+    fn a_transaction_without_a_number_of_its_own_is_still_open() {
+        let row = listed("0".into(), "RUNNING", Value::Null, Value::Null);
+        let transaction = OpenTransaction::from_native(&row).unwrap().unwrap();
+        assert!(transaction.id.is_none() && transaction.age_ms.is_none());
+    }
+
+    #[test]
+    fn no_transaction_in_the_list_and_a_list_that_was_not_read_are_both_unknown() {
+        let row = listed(Value::Null, "RUNNING", Value::Null, Value::Null);
+        assert!(OpenTransaction::from_native(&row).unwrap().is_none());
+        assert!(OpenTransaction::from_native(&Rec::from_values(vec![])).unwrap().is_none());
+    }
+}

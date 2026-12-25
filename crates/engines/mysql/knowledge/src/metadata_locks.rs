@@ -93,7 +93,7 @@ impl MysqlMetadataLockTicket {
                     && Some(actor.session.id.as_str()) == self.owner_process_id.as_deref()
                     && actor.session.id.parse::<u32>().is_ok_and(|id| id > 0 && id.to_string() == actor.session.id)
                     && Some(actor.session.generation.as_str()) == self.owner_thread_id.as_deref()
-                    && actor.transaction.is_none()
+                    && actor.transaction.as_deref().is_none_or(|id| unsigned(id, true))
                     && actor
                         .request
                         .as_ref()
@@ -477,6 +477,35 @@ impl<N: RequestSession, L: ActivityLock>
 mod tests {
     use super::*;
     use culprit_model::{DatabaseIdentity, EngineId, NativeActivityIdentity};
+
+    /// An open transaction keeps the lock on the table's definition while its session sleeps.
+    #[test]
+    fn the_holder_of_a_ticket_can_be_an_idle_session_with_an_open_transaction() {
+        let ticket = |transaction: Option<&str>| MysqlMetadataLockTicket {
+            address: "49".into(),
+            resource: MysqlMetadataLockResource {
+                object_type: "TABLE".into(),
+                schema: "shop".into(),
+                name: "items".into(),
+            },
+            mode: "SHARED_READ".into(),
+            duration: "TRANSACTION".into(),
+            status: "GRANTED".into(),
+            owner_thread_id: Some("5".into()),
+            owner_process_id: Some("1".into()),
+            owner_event_id: Some("7".into()),
+            actor: Some(ActivityKey {
+                session: NativeActivityIdentity { id: "1".into(), generation: "5".into() },
+                request: None,
+                transaction: transaction.map(str::to_owned),
+            }),
+            transaction: None,
+            matched: true,
+            settled: true,
+        };
+        assert!(ticket(None).is_qualified_actor() && ticket(Some("420")).is_qualified_actor());
+        assert!(!ticket(Some("0")).is_valid() && !ticket(Some("other")).is_valid());
+    }
 
     #[test]
     fn retained_metadata_tickets_match_only_their_original_request_database_and_window() {

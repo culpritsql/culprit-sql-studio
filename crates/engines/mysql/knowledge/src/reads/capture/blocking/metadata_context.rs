@@ -15,7 +15,7 @@ pub(super) async fn observe<R: QueryRead>(
     grammar: &culprit_model::GrammarProfile,
 ) -> Result<Observation> {
     let root_sql = (budget.max_sql_bytes as usize).min(budget.total_bytes as usize / 8);
-    let root = participants::root(reader, meta, focus, true, root_sql, grammar).await?;
+    let root = participants::root(reader, meta, focus, root_sql, grammar).await?;
     let state = participants::request_state(&root, focus);
     if state != BlockingRequestState::SameStatement {
         return Ok(Observation {
@@ -35,7 +35,7 @@ pub(super) async fn observe<R: QueryRead>(
     if limit == 0 {
         return Err(CollectionStop::RowLimit.error());
     }
-    let before = edges::read(reader, meta, focus, budget.max_snapshot_rows).await?;
+    let before = edges::read(reader, meta, focus, budget.max_snapshot_rows, true).await?;
     let first_tickets = tickets::read(reader, &meta.connection.database_name, native_thread(focus)?, limit).await?;
     let mut selected = before.participants(focus, budget.max_snapshot_rows)?;
     let mut ids = selected.ids.into_iter().collect::<BTreeSet<_>>();
@@ -50,12 +50,11 @@ pub(super) async fn observe<R: QueryRead>(
         ids.insert(id);
     }
     let ids = ids.into_iter().collect::<Vec<_>>();
-    // Bound combined current SQL, not only each field. Sleeping/completed previous SQL stays uncollected.
-    let context_sql = (budget.max_sql_bytes as usize).min(budget.total_bytes as usize / (8 * ids.len().max(1)));
-    let first = participants::selected_with_statements(reader, meta, &ids, context_sql, grammar).await?;
-    let after = edges::read(reader, meta, focus, budget.max_snapshot_rows).await?;
+    let context_sql = participants::statement_bytes(budget, ids.len());
+    let first = participants::selected(reader, meta, &ids, context_sql, grammar).await?;
+    let after = edges::read(reader, meta, focus, budget.max_snapshot_rows, true).await?;
     let last_tickets = tickets::read(reader, &meta.connection.database_name, native_thread(focus)?, limit).await?;
-    let end = participants::selected_with_statements(reader, meta, &ids, context_sql, grammar).await?;
+    let end = participants::selected(reader, meta, &ids, context_sql, grammar).await?;
     ordered(&root.at, &first_tickets.at)?;
     ordered(&first_tickets.at, &first.at)?;
     ordered(&first.at, &last_tickets.at)?;
@@ -71,15 +70,6 @@ pub(super) async fn observe<R: QueryRead>(
         focus,
         budget.max_snapshot_rows,
     )?;
-    for row in &mut frame.rows {
-        if row.key != *focus.actor
-            && let Some(current) = first.rows.iter().find(|current| current.key == row.key)
-            && end.rows.iter().any(|last| same_actor(current, last))
-        {
-            row.statement = current.statement.clone();
-            row.statement_maintenance = current.statement_maintenance;
-        }
-    }
     for actor in &first.rows {
         if actor.key.session == focus.actor.session && actor.key != *focus.actor {
             continue;
@@ -109,9 +99,6 @@ pub(super) async fn observe<R: QueryRead>(
         request_end,
         status,
     })
-}
-fn same_actor(first: &MysqlActivityPoint, last: &MysqlActivityPoint) -> bool {
-    first.key == last.key && first.statement_identity == last.statement_identity && first.idle == last.idle
 }
 fn lock_actor(row: &MysqlActivityPoint) -> LockActor<'_> {
     LockActor { key: &row.key, statement: row.statement_identity.as_ref(), idle: row.idle }

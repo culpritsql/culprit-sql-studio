@@ -49,25 +49,26 @@ fn instrumented_context(server: Server<'_>) -> Vec<String> {
 
 pub(super) fn activity(read: &ReadDeclaration, server: Server<'_>) -> Statements {
     let mut statements = instrumented_context(server);
-    statements.push(sessions::instrumented_query(rows_and_sentinel(read)?));
+    let rows = rows_and_sentinel(read)?;
+    // Without the right PROCESS the server refuses its list of transactions, and the poll goes on without it.
+    statements.extend(
+        [true, false]
+            .map(|transactions| sessions::instrumented_query(server.flavor, server.version, rows, transactions)),
+    );
     Ok(statements)
 }
 
 pub(super) fn blocking(read: &ReadDeclaration, server: Server<'_>) -> Statements {
-    let (mut statements, participants) = lock_statements(read, server)?;
-    statements.push(sessions::selected_participants_query("NULL AS info", participants, participants + 1)?);
-    Ok(statements)
+    lock_statements(read, server)
 }
 
 pub(super) fn metadata_locks(read: &ReadDeclaration, server: Server<'_>) -> Statements {
-    let (mut statements, participants) = lock_statements(read, server)?;
+    let mut statements = lock_statements(read, server)?;
     statements.push(tickets::ticket_query(locks::ticket_limit(&read.budget())));
-    let columns = native::activity::payload::current_participant_columns();
-    statements.push(sessions::selected_participants_query(&columns, participants, participants + 1)?);
     Ok(statements)
 }
 
-fn lock_statements(read: &ReadDeclaration, server: Server<'_>) -> Result<(Vec<String>, usize)> {
+fn lock_statements(read: &ReadDeclaration, server: Server<'_>) -> Statements {
     let participants = read.budget().max_snapshot_rows;
     let edges = locks::edge_limit(participants) + 1;
     let mut statements = instrumented_context(server);
@@ -76,7 +77,9 @@ fn lock_statements(read: &ReadDeclaration, server: Server<'_>) -> Result<(Vec<St
     for family in [SelectedLockFamily::Data, SelectedLockFamily::Metadata] {
         statements.push(lock_capture::selected_lock_query(server.flavor, server.version, family, edges)?);
     }
-    Ok((statements, participants as usize))
+    let (columns, participants) = (native::activity::payload::participant_columns(), participants as usize);
+    statements.push(sessions::selected_participants_query(&columns, participants, participants + 1)?);
+    Ok(statements)
 }
 
 pub(super) fn deadlocks(_: &ReadDeclaration, _: Server<'_>) -> Statements {

@@ -324,12 +324,6 @@ async fn a_poll_that_the_server_can_not_answer_says_why_and_reads_no_session() {
     // The reply of the server that says it, and what it says there.
     for (index, field, value, reason) in [
         (0, "performance_schema", 0u64, SourceRefusal::switched_off("performance_schema")),
-        (
-            2,
-            "process_wide",
-            0,
-            SourceRefusal::missing_right(&[culprit_model::error::DeclaredRight::everywhere("PROCESS")]),
-        ),
         (0, "read_only", 1, SourceRefusal::ReadOnly),
     ] {
         let mut reader = reader(context("2020-01-01T06:00:00.200000Z", 1));
@@ -346,6 +340,25 @@ async fn a_poll_that_the_server_can_not_answer_says_why_and_reads_no_session() {
         assert!(reader.io.queries.iter().all(|(sql, _, _)| !sql.contains("FROM performance_schema.threads")));
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn a_login_without_process_keeps_its_poll_and_is_told_that_row_locks_are_unknown() {
+    let mut reader = reader(context("2020-01-01T06:00:00.200000Z", 1));
+    for index in [2, 7] {
+        reader.io.replies[index] =
+            Ok(vec![visibility().unwrap().remove(0).with_fields(&[("process_wide", 0u64.into())])]);
+    }
+    admitted(&mut reader);
+    let frame = observe_frame(&mut reader).await;
+    assert_eq!(frame.rows.len(), 2);
+    assert!(frame.rows.iter().all(|row| row.waiting_on_lock.is_none() && row.open_transactions.is_none()));
+    let coverage = &frame.snapshot.coverage;
+    assert_eq!(coverage.error_code, Some(culprit_model::ErrorCode::PermissionDenied));
+    assert!(!coverage.complete_scope);
+    assert!(reader.io.queries.iter().all(|(sql, _, _)| !sql.contains("INNODB_TRX")), "the server refuses it");
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }
 
 #[test]

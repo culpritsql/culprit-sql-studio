@@ -43,7 +43,7 @@ pub async fn capture<R: QueryRead>(
     if let Some(profile) = host.profile() {
         profile.verify_metadata(&before)?;
         before.connection.require_performance_schema()?;
-        before.require_every_session()?;
+        // Without the right PROCESS the poll says in its coverage what it couldn't see. It still sees who waits.
         profile.bind_native(&before.activity_context(&before)?, reader.connection_generation())?;
     }
     let frame = native::activity::observe(reader, &before, budget).await?;
@@ -74,7 +74,7 @@ pub async fn capture<R: QueryRead>(
         scope: MeasurementScope::Database,
         population: ActivityPopulation::DefaultDatabaseConnections,
         native_rows: frame.native_rows,
-        waiting_rows: None,
+        waiting_rows: frame.waiting_rows,
         observations: frame.observations.len() as u32,
         coverage,
     };

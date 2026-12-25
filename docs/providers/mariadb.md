@@ -46,6 +46,23 @@ SET GLOBAL userstat = ON;
 
 Culprit presents these commands as guidance in `server.missing[]` and Studio—scans never execute `SET GLOBAL` themselves.
 
+### What the collector needs to name a blocker
+
+The collector's poll and its blocking investigation read `performance_schema`. MariaDB starts with it off, and with it on it doesn't record the current statements or the metadata locks. Set all three in the server's configuration:
+
+```ini
+[mariadb]
+performance_schema = ON
+performance_schema_consumer_events_statements_current = ON
+performance_schema_instrument = 'wait/lock/metadata/sql/mdl=ON'
+```
+
+- Without `performance_schema` the poll and the blocking investigation are refused, and the reason names the setting.
+- Without the current statements a request can't be told apart from the next one of the same session. The poll then starts no case, and the investigation names the switch.
+- Without the metadata locks the investigation still names who holds a row. It can't name who holds a table's definition.
+
+MySQL has all three on by default.
+
 ## Workload and plans
 
 | Capability | MariaDB source and behavior |
@@ -59,9 +76,13 @@ Culprit presents these commands as guidance in `server.missing[]` and Studio—s
 
 `mysql.slow_log` has each run by the clock of the session that ran it. Culprit converts it by the server's `time_zone`, so a run of a session that chose another zone is off by the difference.
 
+In the hour that repeats when clocks go back, a local time of the server doesn't name one moment. The age of a transaction that began in that hour is unknown, and a run in the slow log can be off by an hour.
+
 ## Live activity and waits
 
 Live combines `information_schema.PROCESSLIST` (including MariaDB's sub-second `TIME_MS` precision and `STAGE` / `MAX_STAGE` progress for `ALTER TABLE` and `LOAD DATA`), `INNODB_TRX`, `INNODB_LOCK_WAITS` and `INNODB_LOCKS`.
+
+The collector's poll reads `INNODB_TRX` as well, because the process list calls a session that waits for a row "updating". Without `PROCESS` the server refuses that list: the poll goes on, but it can't tell who waits for a row or who has a transaction open, and says so.
 
 - **Read-only transaction ID guard**: MariaDB 10.x assigns `trx_id = 0` to transactions that have not yet modified rows; Culprit matches waiting sessions through their requested lock descriptors rather than falsely linking unrelated `trx_id = 0` sessions.
 - **Running query plans (`SHOW ANALYZE`)**: On MariaDB **10.9+**, Live can inspect an executing statement's live plan via `SHOW ANALYZE FORMAT=JSON <id>`. Outside `prod` connections, `KILL QUERY` and `KILL` are available.

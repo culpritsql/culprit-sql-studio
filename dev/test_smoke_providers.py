@@ -1718,6 +1718,7 @@ class MySqlNativeAcceptance(unittest.TestCase):
                                                 test_features=policy.test_features, environment={"receipt": "owned"})
         self.assertEqual(set(smoke.MYSQL_ACCEPTANCE_CASES), {
             "mysql-automatic-blocking", "mariadb-automatic-blocking", "mysql-metadata-context", "mariadb-metadata-context",
+            "mysql-automatic-row-lock", "mariadb-automatic-row-lock",
             "mysql-automatic-recovery", "mariadb-automatic-recovery",
             "mysql-settings", "mariadb-settings", "mysql-settings-healthy", "mariadb-settings-healthy",
         })
@@ -1725,7 +1726,7 @@ class MySqlNativeAcceptance(unittest.TestCase):
         self.assertEqual(smoke.MYSQL_METADATA_CONTEXT.test_features, ("mysql-native-tests",))
 
     def test_both_policies_reach_the_real_command_builder_with_the_engine_library_and_exact_features(self):
-        for policy in (smoke.MYSQL_AUTOMATIC_BLOCKING, smoke.MYSQL_AUTOMATIC_RECOVERY, smoke.MYSQL_METADATA_CONTEXT, smoke.MYSQL_SETTINGS, smoke.MYSQL_SETTINGS_HEALTHY):
+        for policy in (smoke.MYSQL_AUTOMATIC_BLOCKING, smoke.MYSQL_AUTOMATIC_ROW_LOCK, smoke.MYSQL_AUTOMATIC_RECOVERY, smoke.MYSQL_METADATA_CONTEXT, smoke.MYSQL_SETTINGS, smoke.MYSQL_SETTINGS_HEALTHY):
             database = self.database("mysql", policy)
             database.commands = Mock()
             database.commands.run.return_value = (0, "test result: ok. 1 passed; 0 failed")
@@ -1745,7 +1746,7 @@ class MySqlNativeAcceptance(unittest.TestCase):
             self.assertEqual(call.kwargs["env"], {"original": "environment", "receipt": "owned"})
 
     def test_other_versions_and_cross_policy_or_unrelated_selectors_refuse_before_receipts_or_test(self):
-        for policy in (smoke.MYSQL_AUTOMATIC_BLOCKING, smoke.MYSQL_AUTOMATIC_RECOVERY, smoke.MYSQL_METADATA_CONTEXT, smoke.MYSQL_SETTINGS, smoke.MYSQL_SETTINGS_HEALTHY):
+        for policy in (smoke.MYSQL_AUTOMATIC_BLOCKING, smoke.MYSQL_AUTOMATIC_ROW_LOCK, smoke.MYSQL_AUTOMATIC_RECOVERY, smoke.MYSQL_METADATA_CONTEXT, smoke.MYSQL_SETTINGS, smoke.MYSQL_SETTINGS_HEALTHY):
             old = self.database("mysql-5.7", policy)
             with patch.object(old, "receipt_environment") as receipts, patch.object(old, "test") as execute:
                 with self.assertRaisesRegex(RuntimeError, "exactly MySQL8.4"):
@@ -1777,7 +1778,7 @@ class MySqlNativeAcceptance(unittest.TestCase):
 
     def test_deep_seed_never_changes_instrumentation_and_automatic_seed_keeps_its_original_setup(self):
         for source in ("mysql", "mariadb-11.8"):
-            for policy in (smoke.MYSQL_AUTOMATIC_BLOCKING, smoke.MYSQL_AUTOMATIC_RECOVERY, smoke.MYSQL_METADATA_CONTEXT, smoke.MYSQL_SETTINGS, smoke.MYSQL_SETTINGS_HEALTHY):
+            for policy in (smoke.MYSQL_AUTOMATIC_BLOCKING, smoke.MYSQL_AUTOMATIC_ROW_LOCK, smoke.MYSQL_AUTOMATIC_RECOVERY, smoke.MYSQL_METADATA_CONTEXT, smoke.MYSQL_SETTINGS, smoke.MYSQL_SETTINGS_HEALTHY):
                 database = self.database(source, policy)
                 database.sql = Mock(return_value=(0, ""))
                 database.seed()

@@ -64,9 +64,9 @@ macro_rules! reads {
 
 // Recipe ID and version, purpose, read, whether the built-in safety policy covers it, budget, rights, statements.
 reads! {
-    "mysql.activity", 3, Baseline, [ReadKind::Activity], true, activity::bounded_budget, rights::EVERY_SESSION, statements::activity;
-    "mysql.blocking", 1, Investigation, [ReadKind::Blocking], true, blocking::bounded_budget, rights::EVERY_SESSION, statements::blocking;
-    "mysql.metadata-lock-context", 1, Investigation, [ReadKind::MetadataLocks], true, blocking::metadata_budget, rights::EVERY_SESSION, statements::metadata_locks;
+    "mysql.activity", 4, Baseline, [ReadKind::Activity], true, activity::bounded_budget, rights::EVERY_SESSION, statements::activity;
+    "mysql.blocking", 2, Investigation, [ReadKind::Blocking], true, blocking::bounded_budget, rights::EVERY_SESSION, statements::blocking;
+    "mysql.metadata-lock-context", 2, Investigation, [ReadKind::MetadataLocks], true, blocking::metadata_budget, rights::EVERY_SESSION, statements::metadata_locks;
     "mysql.deadlock-history", 3, Baseline, [ReadKind::DeadlockHistory], true, DeadlockHistory::budget, rights::PROCESS, statements::deadlocks;
     "mysql.statement-counters", 2, Baseline, [Snapshot(StatementCounters)], false, CollectionBudget::clone, rights::INSTRUMENTS, paged::statements::declared;
     "mysql.operational", 6, Baseline, [Snapshot(Operational)], false, CollectionBudget::clone, rights::COUNTERS, paged::statements::declared;

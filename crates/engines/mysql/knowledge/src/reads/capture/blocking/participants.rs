@@ -12,7 +12,6 @@ pub(super) async fn root<R: QueryRead>(
     reader: &mut R,
     meta: &Metadata,
     focus: RequestOrigin<'_>,
-    instrumented: bool,
     max_sql: usize,
     grammar: &culprit_model::GrammarProfile,
 ) -> Result<Frame> {
@@ -27,39 +26,21 @@ pub(super) async fn root<R: QueryRead>(
             )
             .await?,
         meta,
-        instrumented,
-        Some((max_sql, grammar)),
+        (max_sql, grammar),
         1,
     )
 }
+/// Every selected session with its open transaction and with what it runs, or ran last if it's idle.
 pub(super) async fn selected<R: QueryRead>(
-    reader: &mut R,
-    meta: &Metadata,
-    ids: &[u64],
-    instrumented: bool,
-    limit: usize,
-) -> Result<Frame> {
-    let sql = native::activity::selected_participants_query("NULL AS info", ids.len(), limit + 1)?;
-    let parameters = ids.iter().copied().map(Value::UInt).collect();
-    let rows = reader.read(&sql, parameters, limit + 1).await?;
-    for row in &rows {
-        let id = native::integer(row, "id")?;
-        if !ids.contains(&id) || row.native_text("thread_type")?.as_deref() != Some("FOREGROUND") {
-            return Err(CollectionStop::SourceChanged.error());
-        }
-    }
-    decode(rows, meta, instrumented, None, limit)
-}
-pub(super) async fn selected_with_statements<R: QueryRead>(
     reader: &mut R,
     meta: &Metadata,
     ids: &[u64],
     max_sql: usize,
     grammar: &culprit_model::GrammarProfile,
 ) -> Result<Frame> {
-    let columns = native::activity::payload::current_participant_columns();
+    let columns = native::activity::payload::participant_columns();
     let sql = native::activity::selected_participants_query(&columns, ids.len(), ids.len() + 1)?;
-    let mut parameters = vec![Value::UInt(max_sql as u64)];
+    let mut parameters = vec![Value::UInt(max_sql as u64); 2];
     parameters.extend(ids.iter().copied().map(Value::UInt));
     let raw = reader.read(&sql, parameters, ids.len() + 1).await?;
     for row in &raw {
@@ -69,14 +50,18 @@ pub(super) async fn selected_with_statements<R: QueryRead>(
             return Err(CollectionStop::SourceChanged.error());
         }
     }
-    decode(raw, meta, true, Some((max_sql, grammar)), ids.len())
+    decode(raw, meta, (max_sql, grammar), ids.len())
+}
+
+/// Together the texts of all participants stay within the answer, not only each of them.
+pub(super) fn statement_bytes(budget: &CollectionBudget, participants: usize) -> usize {
+    (budget.max_sql_bytes as usize).min(budget.total_bytes as usize / (8 * participants.max(1)))
 }
 
 fn decode(
     raw: Vec<Rec>,
     meta: &Metadata,
-    instrumented: bool,
-    sql: Option<(usize, &culprit_model::GrammarProfile)>,
+    (max_sql, grammar): (usize, &culprit_model::GrammarProfile),
     limit: usize,
 ) -> Result<Frame> {
     if raw.len() > limit + 1 {
@@ -91,13 +76,15 @@ fn decode(
             return Err(native::invalid());
         }
         at = Some(stamp);
-        let mut actor = native::activity::decode(row, &meta.connection.database_name, instrumented)?
+        let mut actor = native::activity::decode(row, &meta.connection.database_name, true)?
             .ok_or_else(|| CollectionStop::SourceUnavailable.error())?;
-        if let Some((max_sql, grammar)) = sql.filter(|_| actor.key.request.is_some()) {
+        if actor.key.request.is_some() {
             let (payload, raw_sql) = native::activity::payload::decode(row, max_sql, grammar)?;
             actor.statement = payload;
             actor.statement_maintenance =
                 raw_sql.as_deref().map(|raw| culprit_model::StatementMaintenance::classify_for_grammar(raw, grammar));
+        } else if actor.idle {
+            actor.previous = Some(native::activity::payload::decode_previous(row, max_sql, grammar)?);
         }
         if !actor.is_valid() {
             return Err(native::invalid());

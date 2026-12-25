@@ -38,38 +38,7 @@ async fn scenario(case: Case, sequence: u64) -> (EvidenceCapture, EvidenceCaptur
     result.focus = *focus;
     drop(original);
     let captured = retained(source, fixture.records, sequence + 1).await;
-    let output = captured.verified_original().unwrap();
-    let references =
-        (0..output.records().len()).map(|position| output.reference(position).unwrap()).collect::<Vec<_>>();
-    let rows = references
-        .iter()
-        .zip(output.records())
-        .map(|(reference, row)| {
-            let TelemetryRecord::Activity(observation) = &row.row().record else { panic!() };
-            DiagnosticActivityRow { reference, observation }
-        })
-        .collect::<Vec<_>>();
-    let checkpoint = DiagnosticCheckpoint {
-        controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
-        target: basis.source().target.clone(),
-        input: basis.verified_original().unwrap().original().clone(),
-        watch: None,
-        episodes: vec![episode],
-    };
-    let answered = analyze_diagnostic_blocking(
-        output.source(),
-        output.original(),
-        &rows,
-        &checkpoint,
-        "2020-01-01T12:00:10Z",
-        None,
-    )
-    .unwrap()
-    .revisions
-    .into_iter()
-    .find(|revision| matches!(revision.episode.signal, DiagnosticSignal::LockWait { .. }))
-    .unwrap();
-    drop(output);
+    let answered = blocking_answer(&basis, &captured, episode, "2020-01-01T12:00:10Z");
     (basis, captured, answered)
 }
 #[tokio::test]

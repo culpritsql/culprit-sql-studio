@@ -393,7 +393,7 @@ async fn healthy_activity_skips_lock_detail_and_sql_and_process_epoch_survives_s
     for metric in metrics.templates {
         if let DefinitionPayload::Available { text, .. } = metric.statement {
             let text = text.to_lowercase();
-            assert!(!text.contains("data_lock_waits") && !text.contains("innodb_trx") && !text.contains("sql_text"));
+            assert!(!text.contains("data_lock") && !text.contains("innodb_lock") && !text.contains("sql_text"));
         }
     }
     tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
@@ -403,7 +403,7 @@ async fn healthy_activity_skips_lock_detail_and_sql_and_process_epoch_survives_s
 
 #[tokio::test]
 #[ignore = "requires the owned MySQL/MariaDB fixture"]
-async fn metadata_baseline_retains_waiter_generation_and_idle_context_without_a_lock_walk() {
+async fn the_poll_sees_who_waits_for_a_row_and_who_has_a_transaction_open_without_a_lock_walk() {
     use mysql_async::prelude::Queryable;
     let provider = fixture();
     let mut owner = provider.connector.connect_unconfigured().await.unwrap();
@@ -427,13 +427,21 @@ async fn metadata_baseline_retains_waiter_generation_and_idle_context_without_a_
     let _ = owner.disconnect().await;
     blocked.await.unwrap().unwrap();
     assert!(frame.snapshot.coverage.complete_scope);
+    let waiting = frame.rows.iter().filter(|row| row.waiting_on_lock == Some(true)).count();
+    assert_eq!(frame.snapshot.waiting_rows, Some(waiting as u32), "the server counts the same waits");
     let waiter =
         frame.rows.iter().find(|row| row.key.session.id == waiter_id).expect("the blocked request was not selected");
     assert!(waiter.key.request.is_some());
     assert!(waiter.statement_identity.is_some());
     assert_eq!(waiter.blocking_status, ActivityBlockingStatus::Unknown);
-    assert!(waiter.wait.as_ref().is_none_or(|wait| wait.owners.is_empty() && wait.identified_resources.is_empty()));
+    assert_eq!(waiter.waiting_on_lock, Some(true));
+    let wait = waiter.wait.as_ref().unwrap();
+    assert_eq!(wait.native_type.as_deref(), Some("LOCK WAIT"));
+    assert!(wait.elapsed_ms.is_some_and(|elapsed| elapsed.get() < 8_000), "{:?}", wait.elapsed_ms);
+    assert!(wait.owners.is_empty() && wait.identified_resources.is_empty(), "who holds the row is another question");
     let live_waiter = live.sessions.iter().find(|row| row.id == waiter_id).unwrap();
+    assert_eq!(live_waiter.waiting_on_lock, Some(true));
+    assert!(live_waiter.wait_ms.is_some_and(|elapsed| elapsed < 8_000.0), "{:?}", live_waiter.wait_ms);
     assert_eq!(live_waiter.blocked_by.as_deref(), Some(owner_id.as_str()));
     assert!(
         live_waiter.wait_resources.as_ref().is_some_and(|resources| !resources.is_empty()),
@@ -443,8 +451,15 @@ async fn metadata_baseline_retains_waiter_generation_and_idle_context_without_a_
         .rows
         .iter()
         .find(|row| row.idle && row.key.session.id == owner_id)
-        .expect("retain the idle connection without pretending its transaction count was queried");
-    assert!(owner.open_transactions.is_none());
+        .expect("the idle session that holds the row");
+    assert_eq!(owner.open_transactions, Some(1));
+    assert!(owner.key.transaction.is_some());
+    assert!(
+        owner.transaction_age_ms.is_some_and(|age| (1..60_000).contains(&age.get())),
+        "{:?}",
+        owner.transaction_age_ms
+    );
+    assert!(owner.previous.is_none(), "a poll doesn't read any statement");
     for original in [owner, waiter] {
         let native = &original.session_context;
         assert_eq!(native.default_database.as_deref(), Some("culprit_smoke"));

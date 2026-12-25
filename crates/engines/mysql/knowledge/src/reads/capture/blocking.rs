@@ -103,8 +103,9 @@ pub async fn capture<R: QueryRead>(
     if !native::activity::instrumentation_enabled(&mut held).await? {
         return Err(SourceRefusal::switched_off(crate::activity::STATEMENT_CONSUMERS).into_error());
     }
-    if !native::locks::selected::instrumented(&mut held).await? {
-        return Err(SourceRefusal::switched_off(crate::lock_capture::METADATA_INSTRUMENT).into_error());
+    let metadata_locks = native::locks::selected::instrumented(&mut held).await?;
+    if !metadata_locks && matches!(detail, Detail::MetadataLocks) {
+        return Err(without_metadata_locks());
     }
     if selection.execution.as_ref().is_some_and(|execution| !execution.matches_context(&initial)) {
         return Err(CollectionStop::SourceChanged.error());
@@ -112,7 +113,7 @@ pub async fn capture<R: QueryRead>(
     let owner = host.owner();
     let grammar = owner.grammar();
     let observed = match detail {
-        Detail::Blocking => Box::pin(observe(&mut held, &before, focus, budget, grammar)).await?,
+        Detail::Blocking => Box::pin(observe(&mut held, &before, focus, budget, grammar, metadata_locks)).await?,
         Detail::MetadataLocks => {
             Box::pin(metadata_context::observe(&mut held, &before, focus, budget, grammar)).await?
         }
@@ -197,15 +198,22 @@ impl Observation {
     }
 }
 
+fn without_metadata_locks() -> culprit_model::Error {
+    SourceRefusal::switched_off(crate::lock_capture::METADATA_INSTRUMENT).into_error()
+}
+
+/// InnoDB says who holds a row without the server's record of `metadata_locks`, which MariaDB doesn't keep by default.
+/// Only a request that waits for one of those locks can't be answered without it.
 async fn observe<R: QueryRead>(
     reader: &mut R,
     meta: &Metadata,
     focus: RequestOrigin<'_>,
     budget: &CollectionBudget,
     grammar: &culprit_model::dialect::GrammarProfile,
+    metadata_locks: bool,
 ) -> Result<Observation> {
     let sql_bytes = (budget.max_sql_bytes as usize).min(budget.total_bytes as usize / 8);
-    let root = participants::root(reader, meta, focus, true, sql_bytes, grammar).await?;
+    let root = participants::root(reader, meta, focus, sql_bytes, grammar).await?;
     let state = participants::request_state(&root, focus);
     if state != BlockingRequestState::SameStatement {
         return Ok(Observation {
@@ -220,11 +228,17 @@ async fn observe<R: QueryRead>(
             status: BlockingClosureStatus::NotRead,
         });
     }
-    let before = edges::read(reader, meta, focus, budget.max_snapshot_rows).await?;
+    let waits_for_metadata =
+        |row: &MysqlActivityPoint| crate::activity::waiting_on_lock(Some(&row.state), false) == Some(true);
+    if !metadata_locks && root.rows.iter().any(waits_for_metadata) {
+        return Err(without_metadata_locks());
+    }
+    let before = edges::read(reader, meta, focus, budget.max_snapshot_rows, metadata_locks).await?;
     let selection = before.participants(focus, budget.max_snapshot_rows)?;
-    let first = participants::selected(reader, meta, &selection.ids, true, selection.ids.len()).await?;
-    let after = edges::read(reader, meta, focus, budget.max_snapshot_rows).await?;
-    let end = participants::selected(reader, meta, &selection.ids, true, selection.ids.len()).await?;
+    let context_sql = participants::statement_bytes(budget, selection.ids.len());
+    let first = participants::selected(reader, meta, &selection.ids, context_sql, grammar).await?;
+    let after = edges::read(reader, meta, focus, budget.max_snapshot_rows, metadata_locks).await?;
+    let end = participants::selected(reader, meta, &selection.ids, context_sql, grammar).await?;
     ordered(&root.at, &first.at)?;
     ordered(&first.at, &end.at)?;
     let request_end = participants::request_state(&end, focus);

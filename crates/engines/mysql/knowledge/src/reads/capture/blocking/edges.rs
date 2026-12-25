@@ -1,4 +1,5 @@
-//! Pair exact native edges with both selected native session points; current SQL is not acquiring SQL.
+//! Pair exact native edges with both selected native session points. What an owner runs or ran last is context: any
+//! statement of its transaction can have taken the lock.
 use super::*;
 use crate::reads::native::locks::selected::{self, Edge, Family};
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
@@ -38,12 +39,13 @@ pub(super) async fn read<R: QueryRead>(
     meta: &Metadata,
     focus: RequestOrigin<'_>,
     cap: u32,
+    metadata_locks: bool,
 ) -> Result<Roster> {
     let root = session_id(&focus.actor.session.id)?;
     let thread = native_thread(focus)?;
     let limit = super::edge_limit(cap);
     let mut roster = Roster { edges: Vec::new(), limited: false };
-    for family in [Family::Data, Family::Metadata] {
+    for family in std::iter::once(Family::Data).chain(metadata_locks.then_some(Family::Metadata)) {
         let point = selected::read(reader, meta, family, root, thread, limit).await?;
         roster.limited |= point.limited;
         for edge in point.edges {
@@ -56,6 +58,9 @@ pub(super) async fn read<R: QueryRead>(
         }
     }
     Ok(roster)
+}
+fn same_actor(first: &MysqlActivityPoint, last: &MysqlActivityPoint) -> bool {
+    first.key == last.key && first.statement_identity == last.statement_identity && first.idle == last.idle
 }
 pub(super) fn correlate(
     root: participants::Frame,
@@ -116,10 +121,12 @@ pub(super) fn correlate(
             row.key.session.id == edge.pair.blocking.to_string()
                 && row.key.session.generation == edge.owner_thread.to_string()
         };
-        if let (Some(row), Some(_)) = (first.rows.iter().find(matches), end.rows.iter().find(matches)) {
+        if let (Some(row), Some(last)) = (first.rows.iter().find(matches), end.rows.iter().find(matches)) {
             let mut row = row.clone();
-            row.statement = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
-            row.statement_maintenance = None;
+            if !same_actor(&row, last) {
+                row.statement = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
+                row.statement_maintenance = None;
+            }
             if row.waiting_on_lock == Some(true) && status == BlockingClosureStatus::Observed {
                 status = BlockingClosureStatus::DepthLimit;
             }

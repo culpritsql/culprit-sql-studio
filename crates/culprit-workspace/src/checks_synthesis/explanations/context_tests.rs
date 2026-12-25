@@ -121,6 +121,38 @@ async fn retained(source: CollectionDescription, records: Vec<TelemetryRecord>, 
         .read_families_with_recovery(&[family], RecoveryPayloadBudget::default())
         .await
 }
+/// What the shared rule for blocking answers to the wait in `basis`, from the originals that the question brought back.
+fn blocking_answer(
+    basis: &EvidenceCapture,
+    captured: &EvidenceCapture,
+    episode: DiagnosticEpisode,
+    at: &str,
+) -> DiagnosticRevision {
+    let output = captured.verified_original().unwrap();
+    let references =
+        (0..output.records().len()).map(|position| output.reference(position).unwrap()).collect::<Vec<_>>();
+    let rows = references
+        .iter()
+        .zip(output.records())
+        .map(|(reference, row)| {
+            let TelemetryRecord::Activity(observation) = &row.row().record else { panic!() };
+            DiagnosticActivityRow { reference, observation }
+        })
+        .collect::<Vec<_>>();
+    let checkpoint = DiagnosticCheckpoint {
+        controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
+        target: basis.source().target.clone(),
+        input: basis.verified_original().unwrap().original().clone(),
+        watch: None,
+        episodes: vec![episode],
+    };
+    analyze_diagnostic_blocking(output.source(), output.original(), &rows, &checkpoint, at, None)
+        .unwrap()
+        .revisions
+        .into_iter()
+        .find(|revision| matches!(revision.episode.signal, DiagnosticSignal::LockWait { .. }))
+        .unwrap()
+}
 async fn history(episode: DiagnosticEpisode, sequence: u64) -> EvidenceCapture {
     let revision = DiagnosticRevision::between(None, episode, "2020-01-01T12:00:20Z").unwrap().unwrap();
     history_revision(revision, sequence).await
@@ -784,6 +816,8 @@ mod execution_profiles;
 mod profile_reuse;
 mod workers;
 
+#[cfg(feature = "mysql-native-tests")]
+mod mysql_row_lock;
 mod output_blocking;
 mod output_grant;
 

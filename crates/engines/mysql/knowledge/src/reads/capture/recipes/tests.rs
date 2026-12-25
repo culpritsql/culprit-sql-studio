@@ -43,11 +43,12 @@ struct Host {
     profiled: bool,
     uptime_denied: bool,
     few_queries: bool,
+    without_process: bool,
 }
 
 impl Host {
     /// Each case takes a branch that sends another statement.
-    fn cases(version: &'static str) -> [Self; 5] {
+    fn cases(version: &'static str) -> [Self; 6] {
         let usual = Self { version, instrumented: true, ..Default::default() };
         [
             usual,
@@ -55,6 +56,7 @@ impl Host {
             Self { instrumented: false, ..usual },
             Self { uptime_denied: true, ..usual },
             Self { few_queries: true, ..usual },
+            Self { without_process: true, ..usual },
         ]
     }
 
@@ -220,7 +222,7 @@ impl Session {
             ("observed_second", 1_577_858_400u64.into()),
             ("uptime", 100u64.into()),
             ("database_wide", 1u64.into()),
-            ("process_wide", 1u64.into()),
+            ("process_wide", u64::from(!self.host.without_process).into()),
             ("native_member", member),
             ("server_uuid", self.host.member().into()),
             ("server_uid", self.host.member().into()),
@@ -423,13 +425,9 @@ fn guarded_lock_templates_budget_the_root_separately_and_use_the_correct_project
         let expected =
             lock_capture::selected_lock_query(Flavor::Mysql, "8.4.0", SelectedLockFamily::Data, cap).unwrap();
         assert!(templates.contains(&expected));
-        let ordinary = crate::activity::selected_participants_query("NULL AS info", cap, cap + 1).unwrap();
-        let metadata =
-            crate::activity::selected_participants_query(&payload::current_participant_columns(), cap, cap + 1)
-                .unwrap();
-        let tickets = matches!(read.kind, ReadKind::MetadataLocks);
-        assert_eq!(templates.contains(&ordinary), !tickets);
-        assert_eq!(templates.contains(&metadata), tickets);
+        let participants =
+            crate::activity::selected_participants_query(&payload::participant_columns(), cap, cap + 1).unwrap();
+        assert!(templates.contains(&participants));
     }
 }
 

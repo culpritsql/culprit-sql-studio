@@ -2,7 +2,7 @@
 mod activity;
 mod blocking;
 #[cfg(feature = "native-test-support")]
-pub use blocking::acquire_blocking_fixture;
+pub use blocking::{acquire_blocking_fixture, acquire_row_lock_fixture};
 mod database;
 use culprit_mysql_knowledge::reads::capture::{
     database::ScheduledEvents, events::DeadlockHistory, runtime_distributions::RuntimeDistributions,

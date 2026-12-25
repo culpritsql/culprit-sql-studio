@@ -26,6 +26,7 @@ pub mod galera;
 pub mod group_replication;
 pub mod histograms;
 pub mod index_advice;
+mod innodb_transactions;
 pub mod instance;
 pub mod jobs;
 pub mod lost_read;

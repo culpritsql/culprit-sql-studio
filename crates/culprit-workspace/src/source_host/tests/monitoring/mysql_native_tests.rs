@@ -5,8 +5,8 @@ use super::*;
 use crate::{NewConnection, secrets::Memory};
 use culprit_model::{AuthKind, Environment};
 use culprit_model::{
-    NativeActivityIdentity,
     identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership},
+    plan::DefinitionPayload,
 };
 use culprit_mysql_provider::native_test_support::{self as owned, BlockingFixture};
 use culprit_native_collector::collector::{
@@ -15,7 +15,8 @@ use culprit_native_collector::collector::{
 };
 use culprit_protocol::{
     ActivityWaitOwner, CollectionBudget, CollectionStatus, CollectionSubject, DiagnosticEvidenceRef,
-    DiagnosticLifecycle, FleetCollectionEvent, OutboxLimits, collector_fleet::MonitoringPolicy,
+    DiagnosticLifecycle, FleetCollectionEvent, OutboxLimits, activity::PreviousRequest,
+    collector_fleet::MonitoringPolicy,
 };
 use std::{path::Path, sync::Arc, time::Duration};
 
@@ -24,6 +25,8 @@ mod settings;
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Completion {
     Focused,
+    /// The victim waits for a row that an idle session changed, and not for the definition of a table.
+    RowLock,
     DefaultCadenceRecovery,
 }
 /// Activity, deadlock history, settings and the question about the lock.
@@ -32,7 +35,7 @@ impl Completion {
     /// Activity and deadlock history are both due again after a minute, in either order.
     fn most_captures(self) -> usize {
         match self {
-            Self::Focused => FIRST_CAPTURES,
+            Self::Focused | Self::RowLock => FIRST_CAPTURES,
             Self::DefaultCadenceRecovery => FIRST_CAPTURES + 2,
         }
     }
@@ -58,6 +61,11 @@ fn assert_queries(schedule: &str, manifest: &culprit_core::telemetry::Collection
 #[ignore = "requires explicit nonce-owned MySQL8.4 or MariaDB11.8 supervisor and private safety receipt directory"]
 async fn normal_builtin_mysql_enrollment_automatically_explains_one_native_metadata_owner_without_a_cost_receipt() {
     BlockingFixture::run(|fixture| Box::pin(prove(fixture, Completion::Focused))).await;
+}
+#[tokio::test]
+#[ignore = "requires explicit nonce-owned MySQL8.4 or MariaDB11.8 supervisor and private safety receipt directory"]
+async fn normal_builtin_mysql_row_lock_names_the_idle_session_with_its_transaction_and_its_last_statement() {
+    BlockingFixture::run(|fixture| Box::pin(prove(fixture, Completion::RowLock))).await;
 }
 #[tokio::test]
 #[ignore = "requires nonce-owned MySQL8.4/MariaDB11.8 supervisor and private safety receipts; waits for the next activity poll"]
@@ -158,7 +166,10 @@ async fn prove(fixture: &mut BlockingFixture, completion: Completion) {
     // Actual timeout and caller-retirement owners settle before the fixture's application lock is established.
     let cancellation =
         crate::registry::mysql::fixture::cancellation_receipt(Box::pin(fixture.source_cancellation()).await);
-    Box::pin(fixture.prepare()).await;
+    match completion {
+        Completion::RowLock => Box::pin(fixture.prepare_row_lock()).await,
+        Completion::Focused | Completion::DefaultCadenceRecovery => Box::pin(fixture.prepare()).await,
+    }
     Box::pin(fixture.wait_for_default_attention()).await;
     assert!(fixture.native_relation_observed);
     let directory = owned::automatic_directory().unwrap();
@@ -193,7 +204,11 @@ async fn prove(fixture: &mut BlockingFixture, completion: Completion) {
             .await
             .unwrap(),
     );
-    let (first, victim, owner, request) = verify_original(fixture, &baseline, &focused);
+    let (first, victim, holder, request) = verify_original(fixture, &baseline, &focused);
+    if completion == Completion::RowLock {
+        verify_row_lock(&victim, &holder);
+    }
+    let owner = holder.key.session.clone();
     let manifest = Box::new(outbox.verify(&focused_capture.observation_id).await.unwrap());
     let intent = manifest.investigation.as_ref().unwrap().intent_for_source(&focused.source).unwrap();
     let strict =
@@ -247,7 +262,7 @@ async fn prove(fixture: &mut BlockingFixture, completion: Completion) {
     let active =
         active.checkpoints.iter().flat_map(|point| &point.episodes).any(|episode| episode.id == history.first.id);
     match completion {
-        Completion::Focused => {
+        Completion::Focused | Completion::RowLock => {
             assert!(active);
             assert!(history.latest.recovery.is_none(), "fixture cleanup is not an observed controller recovery");
         }
@@ -295,7 +310,7 @@ fn verify_original(
     fixture: &BlockingFixture,
     baseline: &DiagnosticInput,
     focused: &DiagnosticInput,
-) -> (DiagnosticEvidenceRef, Box<ActivityObservation>, NativeActivityIdentity, CollectionRequest) {
+) -> (DiagnosticEvidenceRef, Box<ActivityObservation>, Box<ActivityObservation>, CollectionRequest) {
     let SourceObservation::Activity {
         snapshot, header: Some(ActivityCaptureHeader::FocusedBlocking { result }), ..
     } = &focused.source.observation
@@ -336,7 +351,7 @@ fn verify_original(
     (
         original.reference.clone(),
         victim.clone(),
-        owner.key.session.clone(),
+        Box::new(owner.clone()),
         CollectionRequest {
             subject: CollectionSubject::Database,
             selection: CollectionSelection::focused_blocking(Box::new(result.focus.clone())),
@@ -350,6 +365,19 @@ fn verify_original(
                 .clone(),
         },
     )
+}
+/// The poll saw the wait itself. The question about it then found who holds the row.
+fn verify_row_lock(victim: &ActivityObservation, holder: &ActivityObservation) {
+    assert_eq!(victim.waiting_on_lock, Some(true));
+    let wait = victim.wait.as_ref().unwrap();
+    assert_eq!(wait.native_type.as_deref(), Some("LOCK WAIT"));
+    assert!(wait.elapsed_ms.is_some_and(|elapsed| elapsed.get() >= 20_000), "{:?}", wait.elapsed_ms);
+    assert!(holder.key.transaction.is_some() && holder.open_transactions == Some(1));
+    assert!(holder.transaction_age_ms.is_some_and(|age| age.get() >= 20_000), "{:?}", holder.transaction_age_ms);
+    let Some(PreviousRequest::Statement { text: DefinitionPayload::Available { text, .. } }) = &holder.previous else {
+        panic!("the last statement of the holder: {:?}", holder.previous)
+    };
+    assert!(text.contains("UPDATE") && text.contains("value"), "{text}");
 }
 struct ReceiptContext<'a> {
     plan: &'a Enrollment,

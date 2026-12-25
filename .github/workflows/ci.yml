@@ -184,13 +184,13 @@ jobs:
             more: "postgres-subscription-errors postgres-short-blocker postgres-output-consumer postgres-vacuum-horizon postgres-structured-logs postgres-readable-secondary postgres-14 postgres-15 postgres-16 postgres-17 postgres-18"
           - fixture: mysql
             os: ubuntu-latest
-            more: "mysql-metadata-context mysql-group-replication mysql-settings mysql-settings-healthy mysql-automatic-blocking mysql-automatic-recovery"
+            more: "mysql-metadata-context mysql-group-replication mysql-settings mysql-settings-healthy mysql-automatic-blocking mysql-automatic-row-lock mysql-automatic-recovery"
           - { fixture: mysql-5.7, os: ubuntu-latest }
           - { fixture: mariadb-10.6, os: ubuntu-latest }
           - { fixture: mariadb-10.11, os: ubuntu-latest }
           - fixture: mariadb-11.8
             os: ubuntu-latest
-            more: "mariadb-metadata-context mariadb-galera mariadb-settings mariadb-settings-healthy mariadb-automatic-blocking"
+            more: "mariadb-metadata-context mariadb-galera mariadb-settings mariadb-settings-healthy mariadb-automatic-blocking mariadb-automatic-row-lock"
           - { fixture: mssql, os: ubuntu-latest }
           # These fixture digests pin the native arm64 images used for provider verification.
           - { fixture: timescale, os: ubuntu-24.04-arm }

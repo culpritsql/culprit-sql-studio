@@ -189,6 +189,12 @@ MYSQL_AUTOMATIC_BLOCKING = MySqlAcceptancePolicy(
     ("mysql-native-tests", "store-adx", "recovery-azure", "auth-azure"),
     seed_current_statements=True,
 )
+MYSQL_AUTOMATIC_ROW_LOCK = MySqlAcceptancePolicy(
+    "automatic-row-lock",
+    "source_host::tests::monitoring::mysql_native_tests::normal_builtin_mysql_row_lock_",
+    MYSQL_AUTOMATIC_BLOCKING.test_features,
+    seed_current_statements=True,
+)
 MYSQL_AUTOMATIC_RECOVERY = MySqlAcceptancePolicy(
     "automatic-recovery",
     "source_host::tests::monitoring::mysql_native_tests::normal_builtin_mysql_incident_resolves_",
@@ -228,6 +234,8 @@ MYSQL_SETTINGS_HEALTHY = MySqlAcceptancePolicy(
 MYSQL_ACCEPTANCE_CASES = {
     "mysql-automatic-blocking": ("mysql", MYSQL_AUTOMATIC_BLOCKING),
     "mariadb-automatic-blocking": ("mariadb-11.8", MYSQL_AUTOMATIC_BLOCKING),
+    "mysql-automatic-row-lock": ("mysql", MYSQL_AUTOMATIC_ROW_LOCK),
+    "mariadb-automatic-row-lock": ("mariadb-11.8", MYSQL_AUTOMATIC_ROW_LOCK),
     "mysql-automatic-recovery": ("mysql", MYSQL_AUTOMATIC_RECOVERY),
     "mariadb-automatic-recovery": ("mariadb-11.8", MYSQL_AUTOMATIC_RECOVERY),
     "mysql-metadata-context": ("mysql", MYSQL_METADATA_CONTEXT),

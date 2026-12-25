@@ -50,7 +50,7 @@ pub struct Metadata {
     pub member: Option<SharedResourceIdentity>,
 }
 impl Metadata {
-    /// Without this right the server shows a login only its own sessions.
+    /// Without this right the server refuses the list of InnoDB's transactions, and with it who holds a lock.
     pub fn require_every_session(&self) -> Result<()> {
         if self.process_wide {
             return Ok(());

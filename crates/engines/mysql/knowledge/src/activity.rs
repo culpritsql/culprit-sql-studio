@@ -1,10 +1,11 @@
-//! Foreground requests, process list and InnoDB lock observations. A native wait is not a query attribution.
+//! Foreground requests, process list, open transactions and InnoDB lock observations. A native wait is not a query attribution.
 
 use culprit_model::{ClientName, Counter, EngineOwners, UtcInstant};
+use culprit_mysql_portable::LOCK_WAIT_STATES;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::label;
+use crate::{innodb_transactions, label};
 
 pub type MysqlActivityPoint = culprit_protocol::activity::ActivityPoint<
     crate::session_context::MysqlSessionContext,
@@ -13,19 +14,9 @@ pub type MysqlActivityPoint = culprit_protocol::activity::ActivityPoint<
 
 pub const SOURCE: &str = "mysql-current-activity";
 
-const LOCK_WAIT_STATES: &[&str] = &[
-    "Waiting for commit lock",
-    "Waiting for table level lock",
-    "Waiting for event metadata lock",
-    "Waiting for global read lock",
-    "Waiting for schema metadata lock",
-    "Waiting for stored function metadata lock",
-    "Waiting for stored procedure metadata lock",
-    "Waiting for table metadata lock",
-    "Waiting for trigger metadata lock",
-];
-pub fn waiting_on_lock(state: Option<&str>, native_owner: bool) -> Option<bool> {
-    (native_owner || state.is_some_and(|state| LOCK_WAIT_STATES.iter().any(|known| state.eq_ignore_ascii_case(known))))
+/// `known_wait` if another source than the process list says so: InnoDB, or an owner that was read already.
+pub fn waiting_on_lock(state: Option<&str>, known_wait: bool) -> Option<bool> {
+    (known_wait || state.is_some_and(|state| LOCK_WAIT_STATES.iter().any(|known| state.eq_ignore_ascii_case(known))))
         .then_some(true)
 }
 pub const GENERATION_COLUMNS: &str = "t.THREAD_ID AS thread_id, t.TYPE AS thread_type,t.NAME AS thread_name,t.INSTRUMENTED AS instrumented,
@@ -35,13 +26,44 @@ pub const GENERATION_COLUMNS: &str = "t.THREAD_ID AS thread_id, t.TYPE AS thread
 
 /// Bind the database after establishing instrumentation on this session. The inclusion of a row
 /// does not make the census complete unless the host also proves process-wide visibility.
-pub fn instrumented_query(limit: u32) -> String {
-    format!("/* culprit */ SELECT t.PROCESSLIST_ID AS id, t.PROCESSLIST_DB AS db,
+///
+/// With `transactions` the answer also says who waits for a row and who has a transaction open. That needs PROCESS. The
+/// sessions that explain a block come first, so that a limit cuts off the others.
+///
+/// Both joined lists are read once, so don't join the tables themselves. MariaDB has no index on them, and reads each
+/// again for every session. With 3,000 open transactions a plain join took 1.4 to 2.7 s on average there and up to 3.9 s,
+/// where a poll has 1 s. This one took 22 to 24 ms. On MySQL 8.4 it's 41 ms instead of 164 to 288 ms.
+pub fn instrumented_query(flavor: crate::reads::Flavor, version: &str, limit: u32, transactions: bool) -> String {
+    let states = LOCK_WAIT_STATES.iter().map(|state| format!("'{state}'")).collect::<Vec<_>>().join(",");
+    let mut waits = format!("t.PROCESSLIST_STATE IN ({states})");
+    let (mut columns, mut join, mut holds) = (String::new(), "", String::new());
+    if transactions {
+        columns = format!(", {}", innodb_transactions::columns());
+        join = innodb_transactions::JOIN;
+        waits = format!("trx.trx_state='{}' OR {waits}", innodb_transactions::LOCK_WAIT);
+        holds = "WHEN trx.trx_id IS NOT NULL THEN 1 ".into();
+    }
+    let oldest = if transactions { "trx.trx_started, " } else { "" };
+    let mut count = String::new();
+    if flavor.has_window_functions(version) {
+        count = ", COUNT(*) OVER() AS sessions".into();
+        if transactions {
+            count += &format!(", COUNT(CASE WHEN {waits} THEN 1 END) OVER() AS waiting_sessions");
+        }
+    }
+    format!(
+        "/* culprit */ SELECT t.PROCESSLIST_ID AS id, t.PROCESSLIST_DB AS db,
         t.PROCESSLIST_USER AS user_name, t.PROCESSLIST_HOST AS host, t.PROCESSLIST_COMMAND AS command,
-        t.PROCESSLIST_STATE AS state, t.PROCESSLIST_TIME AS seconds, {GENERATION_COLUMNS}
-        FROM performance_schema.threads t LEFT JOIN performance_schema.events_statements_current e ON e.THREAD_ID=t.THREAD_ID
+        t.PROCESSLIST_STATE AS state, t.PROCESSLIST_TIME AS seconds, {GENERATION_COLUMNS}{columns}{count}
+        FROM performance_schema.threads t
+        LEFT JOIN (SELECT THREAD_ID,EVENT_ID,TIMER_START,TIMER_WAIT,END_EVENT_ID,CURRENT_SCHEMA,DIGEST
+          FROM performance_schema.events_statements_current LIMIT 100000) e ON e.THREAD_ID=t.THREAD_ID
+        {join}
         WHERE t.TYPE='FOREGROUND' AND t.PROCESSLIST_ID<>CONNECTION_ID() AND t.PROCESSLIST_DB=?
-          AND t.PROCESSLIST_COMMAND NOT IN ('Daemon','Binlog Dump','Binlog Dump GTID') LIMIT {limit}")
+          AND t.PROCESSLIST_COMMAND NOT IN ('Daemon','Binlog Dump','Binlog Dump GTID')
+        ORDER BY CASE WHEN {waits} THEN 0 {holds}WHEN t.PROCESSLIST_COMMAND<>'Sleep' THEN 2 ELSE 3 END,
+          {oldest}t.PROCESSLIST_ID LIMIT {limit}"
+    )
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS, EngineOwners)]
@@ -111,6 +133,12 @@ fn only_declared_native_lock_states_receive_a_positive() {
     for state in LOCK_WAIT_STATES {
         assert_eq!(waiting_on_lock(Some(state), false), Some(true), "{state}");
     }
+    for state in ["Waiting for backup lock", "waiting for foreign key metadata lock"] {
+        assert_eq!(waiting_on_lock(Some(state), false), Some(true), "{state}");
+    }
+    for state in ["updating", "User lock", "System lock", ""] {
+        assert!(waiting_on_lock(Some(state), false).is_none(), "{state}");
+    }
 }
 
 pub(crate) fn positive_id(value: &str) -> Option<u64> {
@@ -165,6 +193,12 @@ fn selected_query(projection: &str, rows: SelectedRows, limit: usize) -> String 
             (format!("t.PROCESSLIST_ID IN ({})", vec!["?"; count].join(",")), "", true)
         }
     };
+    // Who holds a lock has a transaction open. An idle owner is recognized by it.
+    let (transaction, join) = if include_idle_holders {
+        (format!(", {}", innodb_transactions::columns()), innodb_transactions::JOIN)
+    } else {
+        (String::new(), "")
+    };
     let live_statement =
         "(e.SQL_TEXT IS NULL OR (e.SQL_TEXT NOT LIKE '%/* culprit */%' AND e.SQL_TEXT NOT LIKE '%/* culprit:%'))";
     // A completed/idle statement is never acquiring SQL. Its session may nevertheless hold the exact native
@@ -176,8 +210,9 @@ fn selected_query(projection: &str, rows: SelectedRows, limit: usize) -> String 
     };
     format!("SELECT t.PROCESSLIST_ID AS id, t.PROCESSLIST_DB AS db,
         t.PROCESSLIST_USER AS user_name, t.PROCESSLIST_HOST AS host, t.PROCESSLIST_COMMAND AS command,
-        t.PROCESSLIST_STATE AS state, t.PROCESSLIST_TIME AS seconds, {GENERATION_COLUMNS}, {projection}
+        t.PROCESSLIST_STATE AS state, t.PROCESSLIST_TIME AS seconds, {GENERATION_COLUMNS}, {projection}{transaction}
         FROM performance_schema.threads t LEFT JOIN performance_schema.events_statements_current e ON e.THREAD_ID=t.THREAD_ID
+        {join}
         WHERE t.TYPE='FOREGROUND' AND {selection} AND t.PROCESSLIST_ID<>CONNECTION_ID()
           AND {database}t.PROCESSLIST_COMMAND NOT IN ('Daemon','Binlog Dump','Binlog Dump GTID')
           AND t.PROCESSLIST_USER<>'system user'
@@ -273,13 +308,14 @@ pub fn live_query(flavor: crate::reads::Flavor, actions: bool) -> String {
     format!(
         "SELECT p.ID AS id, p.USER AS user_name, p.HOST AS host, p.DB AS db, p.COMMAND AS command, p.TIME AS seconds,
              p.STATE AS state, p.INFO AS info, {extra},
-             {age}/1000 AS trx_ms{generations}
+             tx.trx_state AS trx_state, {age}/1000 AS trx_ms, {row_wait}/1000 AS row_wait_ms{generations}
              FROM information_schema.PROCESSLIST p
              LEFT JOIN information_schema.INNODB_TRX tx ON tx.trx_mysql_thread_id=p.ID
              {joins}
              WHERE p.ID<>CONNECTION_ID() AND p.COMMAND NOT IN ('Daemon','Binlog Dump','Binlog Dump GTID')
                AND p.USER<>'system user'",
-        age = crate::server_clock::age("MICROSECOND", "tx.trx_started")
+        age = crate::server_clock::age("MICROSECOND", "tx.trx_started"),
+        row_wait = crate::server_clock::age("MICROSECOND", "tx.trx_wait_started")
     )
 }
 

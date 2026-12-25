@@ -10,7 +10,7 @@ use crate::connect::Connector;
 pub use crate::connect::{parsed_tls_mode, parsed_tls_uses_configured_ca, parsed_tls_verification};
 pub use crate::progress::test_support::acquire_current_request_fixture;
 pub use crate::read::native_acceptance::CancellationWitness;
-pub use crate::telemetry::acquire_blocking_fixture;
+pub use crate::telemetry::{acquire_blocking_fixture, acquire_row_lock_fixture};
 use actor::Actor;
 use culprit_model::Result;
 use culprit_protocol::{CollectionStop, connection::ConnectionSpec};
@@ -40,6 +40,8 @@ pub struct BlockingFixture {
     holder: Actor,
     waiter: Actor,
     affected: Option<Actor>,
+    /// Finds the waiter behind the holder, and says for how many seconds it has waited.
+    oracle: String,
     table_created: bool,
     pub oracle_observations: u32,
     pub native_relation_observed: bool,
@@ -128,6 +130,7 @@ impl BlockingFixture {
             holder,
             waiter,
             affected: None,
+            oracle: String::new(),
             table_created: false,
             oracle_observations: 0,
             native_relation_observed: false,
@@ -136,13 +139,36 @@ impl BlockingFixture {
     fn active(&self) -> Result<()> {
         if self.cancellation.is_cancelled() { Err(CollectionStop::Cancelled.error()) } else { Ok(()) }
     }
+    /// An idle session holds the metadata lock that a schema change waits for.
     pub async fn prepare(&mut self) {
+        self.prepare_instruments().await;
+        self.prepare_table().await.unwrap();
+        self.oracle = format!(
+            "SELECT COUNT(*),COALESCE(MAX(wt.PROCESSLIST_TIME),0) FROM performance_schema.metadata_locks p JOIN performance_schema.metadata_locks g ON g.OBJECT_TYPE=p.OBJECT_TYPE AND g.OBJECT_SCHEMA=p.OBJECT_SCHEMA AND g.OBJECT_NAME=p.OBJECT_NAME JOIN performance_schema.threads wt ON wt.THREAD_ID=p.OWNER_THREAD_ID JOIN performance_schema.threads bt ON bt.THREAD_ID=g.OWNER_THREAD_ID WHERE p.OBJECT_TYPE='TABLE' AND p.OBJECT_SCHEMA='culprit_smoke' AND p.OBJECT_NAME='{}' AND p.LOCK_STATUS='PENDING' AND p.LOCK_TYPE='EXCLUSIVE' AND g.LOCK_STATUS='GRANTED' AND wt.PROCESSLIST_ID={} AND bt.PROCESSLIST_ID={}",
+            self.table, self.waiter_id, self.holder_id
+        );
+        self.start_schema_statement().unwrap();
+    }
+    /// An idle session changed the row that another update waits for.
+    pub async fn prepare_row_lock(&mut self) {
+        self.prepare_instruments().await;
+        self.prepare_table().await.unwrap();
+        self.holder.execute(&self.row_update()).await.unwrap();
+        self.waiter.execute("SET SESSION innodb_lock_wait_timeout=170").await.unwrap();
+        self.oracle = format!(
+            "SELECT COUNT(*),COALESCE(MAX(t.PROCESSLIST_TIME),0) FROM information_schema.INNODB_TRX w JOIN information_schema.INNODB_TRX h JOIN performance_schema.threads t ON t.PROCESSLIST_ID=w.trx_mysql_thread_id WHERE w.trx_state='LOCK WAIT' AND w.trx_mysql_thread_id={} AND h.trx_mysql_thread_id={}",
+            self.waiter_id, self.holder_id
+        );
+        self.waiter.start_workload(self.row_update()).unwrap();
+    }
+    fn row_update(&self) -> String {
+        format!("UPDATE `{}` SET value=value+1 WHERE id=1", self.table)
+    }
+    async fn prepare_instruments(&mut self) {
         self.active().unwrap();
         self.admin.guard(&self.owner).await.unwrap();
         self.admin.execute("UPDATE performance_schema.setup_consumers SET ENABLED='YES' WHERE NAME IN ('global_instrumentation','thread_instrumentation','events_statements_current')").await.unwrap();
         self.admin.execute("UPDATE performance_schema.setup_instruments SET ENABLED='YES',TIMED='YES' WHERE NAME='wait/lock/metadata/sql/mdl'").await.unwrap();
-        self.prepare_table().await.unwrap();
-        self.start_schema_statement().unwrap();
     }
     async fn prepare_table(&mut self) -> Result<()> {
         self.active()?;
@@ -169,17 +195,13 @@ impl BlockingFixture {
             + self.waiter.dispatches()
             + self.affected.as_ref().map_or(0, Actor::dispatches)
     }
-    /// A bounded, independent P_S oracle proves the real pending/granted metadata relation and native wait age.
+    /// A bounded, independent P_S oracle proves the real relation and the native wait age.
     /// It is fixture work, not a source query or an engine permission receipt.
     pub async fn wait_for_default_attention(&mut self) {
         for _ in 0..ORACLE_OBSERVATIONS {
             self.active().unwrap();
             self.oracle_observations += 1;
-            let sql = format!(
-                "SELECT COUNT(*),COALESCE(MAX(wt.PROCESSLIST_TIME),0) FROM performance_schema.metadata_locks p JOIN performance_schema.metadata_locks g ON g.OBJECT_TYPE=p.OBJECT_TYPE AND g.OBJECT_SCHEMA=p.OBJECT_SCHEMA AND g.OBJECT_NAME=p.OBJECT_NAME JOIN performance_schema.threads wt ON wt.THREAD_ID=p.OWNER_THREAD_ID JOIN performance_schema.threads bt ON bt.THREAD_ID=g.OWNER_THREAD_ID WHERE p.OBJECT_TYPE='TABLE' AND p.OBJECT_SCHEMA='culprit_smoke' AND p.OBJECT_NAME='{}' AND p.LOCK_STATUS='PENDING' AND p.LOCK_TYPE='EXCLUSIVE' AND g.LOCK_STATUS='GRANTED' AND wt.PROCESSLIST_ID={} AND bt.PROCESSLIST_ID={}",
-                self.table, self.waiter_id, self.holder_id
-            );
-            let observed: Option<(u64, u64)> = self.admin.one(&sql).await.unwrap();
+            let observed: Option<(u64, u64)> = self.admin.one(&self.oracle).await.unwrap();
             if observed.is_some_and(|(count, seconds)| count > 0 && seconds >= 30) {
                 self.native_relation_observed = true;
                 return;
@@ -189,7 +211,7 @@ impl BlockingFixture {
                 _=tokio::time::sleep(ORACLE_INTERVAL)=>{}
             }
         }
-        panic!("bounded native metadata-lock oracle did not observe default attention");
+        panic!("bounded native lock oracle did not observe default attention");
     }
     pub async fn release_and_complete(&mut self) {
         self.active().unwrap();

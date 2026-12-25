@@ -64,6 +64,8 @@ Digest quantiles, native latency histograms and `slow_log` samples keep their ow
 
 `mysql.slow_log` has each run by the clock of the session that ran it. Culprit converts it by the server's `time_zone`, so a run of a session that chose another zone is off by the difference.
 
+In the hour that repeats when clocks go back, a local time of the server doesn't name one moment. The age of a transaction that began in that hour is unknown, and a run in the slow log can be off by an hour.
+
 For a long-running request, the automatic follow-up checks the current stage's thread and parent statement event.
 A native disk temporary-table copy or conversion stage reports its elapsed time when the instrument is timed.
 The timer covers that stage, including CPU and waits. The digest counters alone provide counts. [MySQL stage timing](https://dev.mysql.com/doc/refman/8.4/en/performance-schema-events-stages-current-table.html) · [MariaDB native stages](https://mariadb.com/docs/server/ha-and-performance/optimization-and-tuning/buffers-caches-and-threads/thread-states/general-thread-states)
@@ -72,6 +74,8 @@ The timer covers that stage, including CPU and waits. The digest counters alone 
 ## Live activity and waits
 
 Live combines `PROCESSLIST`, `information_schema.INNODB_TRX` and lock-wait views (`performance_schema.data_lock_waits` on MySQL 8.0+, `sys.innodb_lock_waits` / `INNODB_LOCK_WAITS` on 5.7) alongside `sys.schema_table_lock_waits` metadata-lock blocking.
+
+The collector's poll reads `INNODB_TRX` as well, because the process list calls a session that waits for a row "updating". Without `PROCESS` the server refuses that list: the poll goes on, but it can't tell who waits for a row or who has a transaction open, and says so.
 
 - **Blocker SQL recovery**: When an idle-in-transaction blocker has an empty `PROCESSLIST` query, Culprit inspects `events_statements_history` to surface the earlier statement holding the lock.
 - **Live plan & stage progress**: Uses `EXPLAIN FOR CONNECTION <id>` and `performance_schema` stage instruments where enabled. Outside `prod`, Studio exposes both `KILL QUERY` (cancel) and `KILL` (terminate).

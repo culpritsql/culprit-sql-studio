@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use crate::{
     activity::wait_category,
+    innodb_transactions::waits_for_a_row,
     instance::PROCESS_WIDE,
     reads::{Flavor, ScanRow},
     server_clock,
@@ -150,12 +151,12 @@ pub fn state_category(state: &str, lock_wait: bool) -> &'static str {
     }
 }
 
-/// One busy session's sample: its category and what it was doing, from its process-list state and whether InnoDB has
-/// it waiting for a row lock.
+/// What a busy session is doing, with its category: from its process-list state, and whether InnoDB has it waiting for a
+/// row lock.
 pub fn observation(state: Option<String>, trx_state: Option<String>) -> (&'static str, String) {
     // Decided on the server's own words; a session without a state is executing.
     let state = state.filter(|s| !s.is_empty());
-    let lock_wait = trx_state.is_some_and(|t| t.eq_ignore_ascii_case("LOCK WAIT"));
+    let lock_wait = waits_for_a_row(trx_state.as_deref());
     let category = state_category(state.as_deref().unwrap_or_default(), lock_wait);
     let names_a_lock = state.as_deref().is_some_and(|s| s.to_ascii_lowercase().contains("lock"));
     let doing = state.unwrap_or_else(|| t!("provider.mysql.wait.executing"));
