@@ -268,6 +268,10 @@ mod tests {
     use super::*;
     use culprit_model::{EngineId, EngineOwners, EngineRefusal, OwnerVisitor, OwnerWalkResult};
 
+    use crate::analytical::{
+        catalog::PhysicalCatalog,
+        test_support::{FixtureRecovery, FixtureRow, JsonProjection},
+    };
     use culprit_model::{CaptureIdentity, CaptureRevision};
 
     pub(super) fn receipt(observation: &str, owner: &str, epoch: &str, sequence: &str) -> DiagnosticCaptureRef {
@@ -283,6 +287,28 @@ mod tests {
             source_scope_id: "a".repeat(64),
             manifest_sha256: "b".repeat(64),
         }
+    }
+
+    /// The row of a fixture as it was captured, at this place in its stream.
+    pub(super) fn captured(fixture: &FixtureRecovery, ordinal: u32) -> OriginalProjection<'_, FixtureRow> {
+        let FixtureRecovery { manifest, row, .. } = fixture;
+        let digest = &manifest.capture_manifest_sha256;
+        let reference = DiagnosticEvidenceRef::from_export(&manifest.source, digest, row, ordinal).unwrap();
+        OriginalProjection {
+            source: &manifest.source,
+            receipt: reference.capture_ref(),
+            rows: vec![OriginalProjectionRecord::new(row, ordinal, reference.payload_sha256)],
+            coverage: &manifest.reference_coverage,
+            streams: vec![(TelemetryStream::ResourceSamples, 1)],
+            collected_from: &manifest.collected_from,
+            collected_until: &manifest.collected_until,
+            gaps: &[],
+        }
+    }
+
+    pub(super) fn fixture(sequence: u32) -> FixtureRecovery {
+        let catalog = PhysicalCatalog::<JsonProjection>::new().unwrap();
+        FixtureRecovery::with_sequence("file:warehouse", &catalog, sequence).unwrap()
     }
 
     #[test]

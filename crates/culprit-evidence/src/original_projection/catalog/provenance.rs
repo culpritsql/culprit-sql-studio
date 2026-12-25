@@ -112,7 +112,7 @@ impl CatalogProvenance {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::original_projection::tests::receipt;
+    use crate::original_projection::tests::{captured, fixture, receipt};
     use culprit_model::catalog::{ConstraintIssue, ConstraintKind, IndexStat, TableStat};
     use culprit_model::error_detail::DeliveryProblem;
     use culprit_protocol::ProjectedCatalogRow as Row;
@@ -185,6 +185,21 @@ mod tests {
     fn admitted(ordinals: Vec<u32>) -> CatalogProvenance {
         let capture = receipt("catalog", "owner", "epoch", "1");
         CatalogProvenance { inputs: BTreeMap::from([(0, Input { capture, ordinals })]), ..Default::default() }
+    }
+
+    #[test]
+    fn an_object_links_only_to_the_row_of_the_capture_that_named_it() {
+        let (first, second) = (fixture(1), fixture(2));
+        let table = CatalogObjectRef::Table { schema: "sales".into(), table: "orders".into() };
+        let mut provenance = CatalogProvenance::default();
+        provenance.bind(0, &captured(&first, 4)).unwrap();
+        provenance.record(table.clone(), 0, [0]);
+        let links = |original| provenance.references(&[&original], std::slice::from_ref(&table));
+        let (named, unlinked) = links(captured(&first, 4)).unwrap().finish();
+        assert_eq!(named.iter().map(|row| row.row_ordinal).collect::<Vec<_>>(), [4]);
+        assert_eq!(unlinked, None);
+        assert!(links(captured(&second, 4)).is_err(), "another capture");
+        assert!(links(captured(&first, 5)).is_err(), "another row of the same capture");
     }
 
     #[test]

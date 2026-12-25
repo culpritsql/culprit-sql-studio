@@ -1,7 +1,8 @@
 use super::{
-    QueryWaitSemantics, RecordedWaits, WaitCaptureCoverage, WaitCaptureState, WaitClass, WaitDisposition,
-    WaitMeasurement, WaitProjection,
+    OriginalProjection, QueryWaitSemantics, RecordedWaits, TelemetryStream, WaitCaptureCoverage, WaitCaptureState,
+    WaitClass, WaitDisposition, WaitMeasurement, WaitProjection,
 };
+use crate::original_projection::tests::{captured, fixture};
 use culprit_model::{
     NativeIdentity,
     runtime_measurement::{
@@ -89,4 +90,19 @@ fn a_wait_that_is_missing_or_cannot_be_counted_leaves_the_whole_unknown() {
     let mut unresolved = wait("lock", 1);
     unresolved.key.references.query = None;
     assert_eq!(with(unresolved), None);
+}
+
+#[test]
+fn the_waits_of_a_statement_are_complete_only_if_nothing_is_missing() {
+    let fixture = fixture(1);
+    let complete = |coverage, stream, joins_complete| {
+        let semantics = QueryWaitSemantics { coverage, ..semantics(WaitCaptureState::Enabled) };
+        let capture = OriginalProjection { streams: vec![(stream, 0)], rows: vec![], ..captured(&fixture, 0) };
+        WaitProjection::new(&capture, Some(&semantics), joins_complete, &mut Vec::new()).complete
+    };
+    let (all_the_time, waits) = (WaitCaptureCoverage::Qualified, TelemetryStream::QueryWaits);
+    assert!(complete(all_the_time, waits, true));
+    assert!(!complete(WaitCaptureCoverage::Unverified, waits, true), "waits may have gone unrecorded");
+    assert!(!complete(all_the_time, TelemetryStream::ResourceSamples, true), "nobody read the waits");
+    assert!(!complete(all_the_time, waits, false), "a wait belongs to no statement");
 }
