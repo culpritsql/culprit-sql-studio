@@ -153,7 +153,7 @@ fn seen_at<'w>(times: impl IntoIterator<Item = &'w DerivedWhen>) -> Message {
             told.push(when);
         }
     }
-    told.sort_by_key(|when| when.until());
+    told.sort_by(|one, other| one.in_order(other));
     message!("view.case.when.seen", when = Message::list(told.into_iter().map(when).collect()))
 }
 

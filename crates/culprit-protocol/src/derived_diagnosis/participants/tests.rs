@@ -481,13 +481,28 @@ fn an_edge_needs_two_participants_or_an_owner_that_the_server_does_not_know() {
     for (waiter, blocker) in [("75", "99"), ("99", "61"), ("75", "75")] {
         assert!(case.connect(edge(waiter, blocker, 5)).is_err(), "{waiter} {blocker}");
     }
-    assert!(case.connect(DerivedWaitEdge { evidence: vec![], ..edge("75", "61", 5) }).is_err());
     case.connect(edge("75", "61", 5)).unwrap();
     let unknown = DerivedWaitBlocker::Unknown { native_id: "-5".into(), reason: UnknownWaitOwner::UntrackedLatch };
     case.connect(DerivedWaitEdge { blocker: unknown, ..edge("75", "61", 5) }).unwrap();
     assert_eq!(case.edges.iter().map(DerivedWaitEdge::blocker_id).collect::<Vec<_>>(), [Some("61"), None]);
     assert!(case.is_valid());
     case.entries.remove(0);
+    assert!(!case.is_valid());
+}
+
+#[test]
+fn a_wait_has_a_row_of_its_own_or_the_one_that_shows_its_waiter_at_that_moment() {
+    let mut case = case([head("61"), affected("75")]);
+    let without_row = |observed_at: &str| DerivedWaitEdge {
+        evidence: vec![],
+        observed_at: observed_at.into(),
+        ..edge("75", "61", 5)
+    };
+    assert!(case.connect(without_row(LATER)).is_err(), "nobody saw it then");
+    case.connect(without_row(FIRST)).unwrap();
+    assert_eq!(case.waiter_rows(&case.edges[0]).collect::<Vec<_>>(), [&case.entries[1].sightings[0].evidence]);
+    assert!(case.is_valid());
+    case.edges[0].observed_at = LATER.into();
     assert!(!case.is_valid());
 }
 

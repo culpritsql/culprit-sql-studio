@@ -47,7 +47,7 @@ pub use resources::DerivedWaitResource;
 pub use statements::{
     DerivedEarlierText, DerivedHistoryMatch, DerivedHistoryPlan, DerivedNarrowing, DerivedParticipantStatement,
     DerivedReason, DerivedStatement, DerivedStatementIdentity, DerivedStatementProof, DerivedStatementSupport,
-    DerivedUnproven, DerivedUnprovenAt, ResponsibleStatement,
+    DerivedUnproven, DerivedUnprovenAt, ResponsibleStatement, forget_rows,
 };
 
 /// The description of a resource can have thousands of characters.
@@ -71,6 +71,9 @@ pub struct DerivedParticipants {
     pub omitted_entries: u32,
     pub omitted_edges: u32,
     pub omitted_shared_waits: u32,
+    /// Those who are listed were seen more often than it says here. The first and the last look at whatever was seen of them
+    /// stay.
+    pub omits_looks: bool,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
@@ -97,7 +100,8 @@ pub struct DerivedParticipant {
     pub client: Option<ActivityClient>,
     pub client_library: Option<ClientName>,
     pub client_process_id: Option<String>,
-    /// The rows of others that name it, such as the row of a session that waited for it.
+    /// The rows of others that name it, such as the row of a session that waited for it. In a judged case they stand only
+    /// with that session or its wait, if it is listed.
     pub evidence: Vec<DiagnosticEvidenceRef>,
 }
 
@@ -189,6 +193,7 @@ pub struct DerivedWaitEdge {
     pub being_changed: Option<bool>,
     pub elapsed_ms: Option<Counter>,
     pub basis: DerivedWaitBasis,
+    /// The rows that show it, without the one that shows its waiter at this moment.
     pub evidence: Vec<DiagnosticEvidenceRef>,
 }
 
@@ -580,7 +585,7 @@ impl DerivedWaitEdge {
                 .flatten()
                 .all(|value| bounded(value))
             && self.resource.as_ref().is_none_or(DerivedWaitResource::is_valid)
-            && statements::cited(&self.evidence)
+            && valid_receipts(&self.evidence)
     }
 
     /// `None` if the server doesn't know who it is.
@@ -642,7 +647,7 @@ impl DerivedParticipants {
 
     /// Both ends have to be participants, unless the server says that it doesn't know the blocker.
     pub fn connect(&mut self, edge: DerivedWaitEdge) -> Result<()> {
-        if !edge.is_valid() || !self.has_ends_of(&edge) {
+        if !edge.is_valid() || !self.has_ends_of(&edge) || !self.shows(&edge) {
             return Err(invalid());
         }
         self.edges.push(edge);
@@ -710,7 +715,7 @@ impl DerivedParticipants {
         self.within_limits()
             && self.entries.iter().map(|entry| entry.id.as_str()).collect::<HashSet<_>>().len() == self.entries.len()
             && self.entries.iter().all(|entry| bounded(&entry.id) && entry.is_valid())
-            && self.edges.iter().all(|edge| edge.is_valid() && self.has_ends_of(edge))
+            && self.edges.iter().all(|edge| edge.is_valid() && self.has_ends_of(edge) && self.shows(edge))
             && self.shared_waits.iter().all(DerivedSharedWait::is_valid)
             && self.parts.iter().all(|part| self.has_worker_of(part))
     }
@@ -721,6 +726,16 @@ impl DerivedParticipants {
                 DerivedWaitBlocker::Participant { id } => *id != edge.waiter && self.get(id).is_some(),
                 DerivedWaitBlocker::Unknown { native_id, .. } => bounded(native_id),
             }
+    }
+
+    fn shows(&self, edge: &DerivedWaitEdge) -> bool {
+        !edge.evidence.is_empty() || self.waiter_rows(edge).next().is_some()
+    }
+
+    /// The rows that show the waiter at the moment of this wait.
+    pub fn waiter_rows(&self, edge: &DerivedWaitEdge) -> impl Iterator<Item = &DiagnosticEvidenceRef> {
+        let seen = self.get(&edge.waiter).into_iter().flat_map(|waiter| &waiter.sightings);
+        seen.filter(move |seen| seen.observed_at == edge.observed_at).map(|seen| &seen.evidence)
     }
 
     fn has_worker_of(&self, part: &ResponsiblePart) -> bool {

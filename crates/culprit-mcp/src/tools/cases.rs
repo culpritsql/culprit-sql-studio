@@ -64,6 +64,7 @@ impl<'a> Case<'a> {
                 participants: case.omitted_entries,
                 edges: case.omitted_edges,
                 shared_waits: case.omitted_shared_waits,
+                more_looks: case.omits_looks,
             },
         }
     }
@@ -108,6 +109,8 @@ struct NotSaved {
     participants: u32,
     edges: u32,
     shared_waits: u32,
+    /// The first and the last look at whatever was seen of somebody are here.
+    more_looks: bool,
 }
 /// The start of a list, and how much of it is left out.
 #[derive(Serialize)]

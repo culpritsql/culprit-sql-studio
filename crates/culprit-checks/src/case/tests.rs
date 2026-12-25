@@ -929,13 +929,14 @@ fn crowd(waiters: usize) -> Case {
 #[test]
 fn a_crowd_is_cut_to_32_and_keeps_the_way_from_the_head_to_who_waited_longest() {
     let mut exact = crowd(30);
-    assert_eq!(exact.limit(), None);
+    assert!(exact.limit().is_empty());
     assert_eq!((exact.participants.entries.len(), exact.participants.omitted_entries), (32, 0));
     assert!(exact.participants.is_valid());
 
     let mut large = crowd(100);
     assert!(!large.participants.is_valid());
-    let said = large.limit().unwrap().render();
+    let [said] = &large.limit()[..] else { panic!("only that the case is larger") };
+    let said = said.render();
     assert!(said.contains("70") && large.participants.is_valid(), "{said}");
     assert_eq!((large.participants.entries.len(), large.participants.edges.len()), (32, 31));
     let first =
@@ -966,10 +967,10 @@ fn edges_are_cut_to_64_and_the_way_to_the_head_stays() {
         case
     };
     let mut full = waits(64);
-    assert_eq!(full.limit(), None);
+    assert!(full.limit().is_empty());
     let mut more = waits(65);
     assert!(!more.participants.is_valid());
-    assert!(more.limit().is_some());
+    assert!(!more.limit().is_empty());
     assert_eq!((more.participants.edges.len(), more.participants.omitted_edges), (64, 1));
     assert!(more.participants.edges.iter().any(|edge| edge.waiter == "70"));
 }
@@ -993,7 +994,7 @@ fn shared_waits_are_cut_to_16_and_the_largest_stay() {
         .unwrap();
     }
     assert!(!case.participants.is_valid());
-    assert!(case.limit().is_some());
+    assert!(!case.limit().is_empty());
     assert!(case.participants.is_valid());
     assert_eq!(case.participants.shared_waits.len(), 16);
     assert_eq!(case.participants.shared_waits[0].resource, page("17"));
@@ -1013,7 +1014,7 @@ fn long_statements_go_back_to_their_rows_before_anyone_is_left_out() {
     proven.statements = vec![Statement::Responsible { statement }];
     let mut case = case([long("80", Role::Context, false), long("75", Role::Affected, true), proven]);
     assert!(!case.participants.is_valid());
-    assert_eq!(case.limit(), None);
+    assert!(case.limit().is_empty());
     assert!(case.participants.is_valid());
     let sql = |id: &str| case.participants.get(id).unwrap().statements[0].statement().sql.clone();
     assert_eq!(sql("80"), DefinitionPayload::Unavailable { reason: PayloadUnavailable::KeptInOriginal });
@@ -1031,7 +1032,7 @@ fn what_a_blocker_runs_now_goes_before_the_few_statements_that_can_have_the_lock
     }
     let mut case = case([entry]);
     assert!(!case.participants.is_valid());
-    assert_eq!(case.limit(), None);
+    assert!(case.limit().is_empty());
     assert!(case.participants.is_valid());
     let entry = &case.participants.entries[0];
     assert!(!entry.statements[0].statement().sql.is_available());
@@ -1059,7 +1060,7 @@ fn a_judged_case_says_whom_its_readings_disagree_about_and_can_carry_its_status(
     let mut first = case([head("61"), affected("75")]);
     let agreed = first.clone().judge();
     assert_eq!((agreed.verdict.status, agreed.limitations.len()), (Status::ActorOnly, 0));
-    first.merge(case([seen("61", Role::IntermediateBlocker, LATER, Some(true))]).participants).unwrap();
+    first.merge(case([seen("61", Role::IntermediateBlocker, FIRST, Some(true))]).participants).unwrap();
     let judged = first.judge();
     let [said] = &judged.limitations[..] else { panic!("{:?}", judged.limitations) };
     assert!(said.render().contains("about 61."), "{}", said.render());

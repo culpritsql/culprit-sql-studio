@@ -74,6 +74,11 @@ impl ResponsiblePart {
         Self { kind, name: name.into(), identity: None, object: None, value: None, proof, evidence }.checked()
     }
 
+    /// The same part, with what else its proof says by now.
+    pub fn proven_by(self, proof: DerivedPartProof) -> Result<Self> {
+        Self { proof, ..self }.checked()
+    }
+
     pub fn identified(self, identity: NativeIdentity) -> Result<Self> {
         Self { identity: Some(identity), ..self }.checked()
     }

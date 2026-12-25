@@ -74,7 +74,8 @@ fn reasons(case: &Case, status: Status) -> Vec<culprit_model::LocalizedText> {
 }
 
 impl Waits {
-    pub(super) fn of(case: &DerivedParticipants) -> Self {
+    /// `earlier` is what an answer about the same case said before. What was seen then still happened.
+    pub(super) fn of(case: &DerivedParticipants, earlier: Option<&DerivedImpact>) -> Self {
         let mut moments: BTreeMap<String, Moment> = BTreeMap::new();
         let waits = |entry: &&DerivedParticipant| entry.is(Role::Affected) || entry.is(Role::IntermediateBlocker);
         for entry in case.entries.iter().filter(waits) {
@@ -110,15 +111,21 @@ impl Waits {
         moments.retain(|_, moment| moment.requests > 0);
         let longest = moments.values().filter_map(|moment| moment.longest_ms).max();
         let most = moments.iter().max_by_key(|(_, moment)| moment.requests);
-        let waiting = most.map(|(at, moment)| DerivedWaiting {
+        let mut waiting = most.map(|(at, moment)| DerivedWaiting {
             observed_at: at.clone(),
             requests: moment.requests,
             at_least: case.omitted_entries > 0,
             longest_ms: longest,
         });
         let waited = moments.values().map(|moment| moment.waited_ms).max().unwrap_or_default();
-        let impact = DerivedImpact { score: score(longest.map(|_| waited)), waiting, shares: Vec::new() };
-        Self { moments, impact }
+        let mut score = score(longest.map(|_| waited));
+        if let Some(DerivedImpact { score: before, waiting: seen, shares: _ }) = earlier {
+            score = score.max(*before);
+            let longest = seen.iter().chain(&waiting).filter_map(|waiting| waiting.longest_ms).max();
+            waiting = seen.iter().chain(&waiting).rev().max_by_key(|waiting| waiting.requests).cloned();
+            waiting.iter_mut().for_each(|waiting| waiting.longest_ms = longest);
+        }
+        Self { moments, impact: DerivedImpact { score, waiting, shares: Vec::new() } }
     }
 
     /// How many waited at that time, and for how long at most. `None` if nobody was seen waiting then.
@@ -158,10 +165,11 @@ fn headline(judged: &Case, status: Status, waits: &Waits) -> Option<Message> {
         Role::IntermediateBlocker | Role::Contributor | Role::Affected | Role::Context => 0,
     };
     let waited = |end: &End| waits.at(end.when).map_or(0, |(requests, _)| requests);
+    let rank = |end: &End| (end.status(), place(end.role), waited(end));
     let first = ends
         .iter()
         .filter(|end| end.role != Role::Contributor)
-        .max_by_key(|end| (end.status(), place(end.role), waited(end), end.when.until()))?;
+        .max_by(|one, other| rank(one).cmp(&rank(other)).then_with(|| one.when.in_order(other.when)))?;
     let mut named: Vec<_> = ends.iter().filter(|end| end.role == first.role && end.when == first.when).collect();
     named.sort_by_key(|end| Reverse(end.status()));
     let named: Vec<_> = named.iter().map(|end| end.entry).collect();

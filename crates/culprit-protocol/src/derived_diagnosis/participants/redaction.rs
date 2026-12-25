@@ -11,8 +11,17 @@ use culprit_model::{
 
 impl DerivedParticipants {
     pub fn redact_for_grammar(&mut self, grammar: &GrammarProfile) {
-        let Self { entries, edges, shared_waits, parts, omitted_entries, omitted_edges, omitted_shared_waits } = self;
-        public((omitted_entries, omitted_edges, omitted_shared_waits));
+        let Self {
+            entries,
+            edges,
+            shared_waits,
+            parts,
+            omitted_entries,
+            omitted_edges,
+            omitted_shared_waits,
+            omits_looks,
+        } = self;
+        public((omitted_entries, omitted_edges, omitted_shared_waits, omits_looks));
         entries.iter_mut().for_each(|entry| entry.redact(grammar));
         edges.iter_mut().for_each(|edge| edge.redact(grammar));
         shared_waits.iter_mut().for_each(|wait| wait.redact(grammar));

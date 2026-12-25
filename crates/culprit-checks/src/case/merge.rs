@@ -50,7 +50,7 @@ impl Case {
                 DerivedPartProof::RanAsParticipant { participant, when } => {
                     let proof =
                         DerivedPartProof::RanAsParticipant { participant: renamed(participant)?, when: when.clone() };
-                    with_proof(&part, proof)?
+                    part.proven_by(proof)?
                 }
                 _ => part,
             };
@@ -63,6 +63,7 @@ impl Case {
         case.omitted_entries = case.omitted_entries.max(later.omitted_entries);
         case.omitted_edges = case.omitted_edges.max(later.omitted_edges);
         case.omitted_shared_waits = case.omitted_shared_waits.max(later.omitted_shared_waits);
+        case.omits_looks |= later.omits_looks;
         Ok(())
     }
 
@@ -169,7 +170,7 @@ fn fill<T>(known: &mut Option<T>, later: Option<T>) {
     }
 }
 
-fn add_new<T: Clone + PartialEq>(known: &mut Vec<T>, later: &[T]) {
+pub(super) fn add_new<T: Clone + PartialEq>(known: &mut Vec<T>, later: &[T]) {
     for one in later {
         if !known.contains(one) {
             known.push(one.clone());
@@ -222,16 +223,23 @@ fn absorb(known: &mut DerivedParticipant, later: DerivedParticipant) -> Result<b
     }
     let mut clashes = false;
     for at in later.roles {
+        // An unknown time is the same as no other, but what was said of it needn't be said twice.
+        if known.roles.contains(&at) {
+            continue;
+        }
         match known.roles.iter_mut().find(|known| known.when.is_same(&at.when)) {
             Some(known) => clashes |= add_roles(&mut known.roles, at.roles),
-            None if known.roles.contains(&at) => {}
             None => known.roles.push(at),
         }
     }
     for sighting in later.sightings {
-        add_new(&mut known.evidence, std::slice::from_ref(&sighting.evidence));
         match known.sightings.iter_mut().find(|known| fits(known, &sighting)) {
-            Some(known) => absorb_sighting(known, sighting),
+            Some(same) => {
+                if same.evidence != sighting.evidence {
+                    add_new(&mut known.evidence, std::slice::from_ref(&sighting.evidence));
+                }
+                absorb_sighting(same, sighting);
+            }
             None => {
                 clashes |= known.sightings.iter().any(|known| known.observed_at == sighting.observed_at);
                 known.sightings.push(sighting);
@@ -503,11 +511,14 @@ fn with_details(mut known: DerivedStatement, later: DerivedStatement) -> Derived
     fill(&mut known.query_hash, later.query_hash);
     fill(&mut known.history_name, later.history_name);
     fill(&mut known.object, later.object);
-    fill(&mut known.observed_at, later.observed_at);
-    // A text that was read for this case is worth more than the same one from an earlier read.
+    // A text that was read for this case is worth more than the same one from an earlier read. It is in the row of the look
+    // that read it.
     let is_better = !known.sql.is_available() || (known.text_from.is_some() && later.text_from.is_none());
     if is_better && later.sql.is_available() {
         (known.sql, known.text_from) = (later.sql, later.text_from);
+        known.observed_at = later.observed_at.or(known.observed_at);
+    } else {
+        fill(&mut known.observed_at, later.observed_at);
     }
     match (&mut known.history, later.history) {
         (Some(known), Some(later)) => strengthen(known, later),
@@ -548,7 +559,10 @@ fn strengthen(known: &mut History, later: History) {
                 None => plans.push(plan.clone()),
             }
         }
-        add_new(evidence, receipts);
+        // The same row, read again with the next capture, shows nothing new.
+        let is_new = |row: &DiagnosticEvidenceRef| !evidence.iter().any(|known| known.native_key == row.native_key);
+        let new: Vec<_> = receipts.iter().filter(|row| is_new(row)).cloned().collect();
+        evidence.extend(new);
     } else if strength(&later) > strength(known) {
         *known = later;
     }
@@ -618,9 +632,4 @@ fn joined_part(known: &ResponsiblePart, later: &ResponsiblePart) -> Result<Respo
         Some(value) => part.at(value),
         None => Ok(part),
     }
-}
-
-fn with_proof(part: &ResponsiblePart, proof: DerivedPartProof) -> Result<ResponsiblePart> {
-    let renamed = ResponsiblePart::new(part.kind(), part.name(), proof, part.evidence().to_vec())?;
-    joined_part(&renamed, part)
 }

@@ -65,7 +65,7 @@ export function warehouseIncidentCase(marker = "", database = "b".repeat(64)): W
   const participants: Participants = {
     entries: [waiter, blocker, candidate],
     edges: [{ waiter: waiter.id, blocker: { kind: "participant", id: blocker.id }, observed_at: "2026-11-22T10:00:00Z", wait_type: "LCK_M_U", mode: "U", held_mode: null, resource: null, object: "shop.orders", index: null, elapsed_ms: "4200", basis: "engine-reported", evidence: [activityReference] }],
-    shared_waits: [], parts: [], omitted_entries: 0, omitted_edges: 0, omitted_shared_waits: 0,
+    shared_waits: [], parts: [], omitted_entries: 0, omitted_edges: 0, omitted_shared_waits: 0, omits_looks: false,
   };
   const said = (text: string) => ({ text, source: displayOnly(text) });
   const known: Case = {

@@ -32,7 +32,7 @@ export function foundByCheck(reference: DiagnosticEvidenceRef, sql: DefinitionPa
           code: null, query_hash: null, object: null, sql, observed_at: null, history: null,
         } }],
       }],
-      edges: [], shared_waits: [], parts: [], omitted_entries: 0, omitted_edges: 0, omitted_shared_waits: 0,
+      edges: [], shared_waits: [], parts: [], omitted_entries: 0, omitted_edges: 0, omitted_shared_waits: 0, omits_looks: false,
     },
   };
 }

@@ -1539,6 +1539,7 @@
   "view.synthesis.limit.evidence_other_captures": "The selected capture adds details to other captures. No check looks for findings in it alone.",
   "view.synthesis.limit.evidence_report": "The selected capture has a report of its own. No check looks for findings in it.",
   "view.synthesis.limit.evidence_shared_resource": "The selected capture describes a whole server or pool. The checks look for findings in one database.",
+  "view.synthesis.limit.looks": "These sessions were seen more often than it says here. For everything that was seen of them, the first and the last look are listed.",
   "view.synthesis.limit.no_incident_revisions": "No incident evidence was available in the selected captures. Incidents were not evaluated.",
   "view.synthesis.limit.participants": "This case is larger than what is listed here. Left out: at least {participants} participants, {waits} waits between two of them and {resources} shared resources. The rows it was made from still have them.",
   "view.synthesis.limit.proofs_disagree": "Two proofs name different statements of {who} for the same wait: {one} and {other}. At most one of them can be right, so neither is confirmed.",

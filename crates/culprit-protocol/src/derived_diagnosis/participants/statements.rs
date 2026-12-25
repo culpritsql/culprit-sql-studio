@@ -677,6 +677,11 @@ impl ResponsibleStatement {
         (!relations.is_empty()).then(|| Self { relations, ..self.clone() })
     }
 
+    /// Leaves out the rows that show nothing that it still names.
+    pub fn forget_rows(&mut self, is_gone: impl Fn(&DiagnosticEvidenceRef) -> bool) {
+        forget_rows(&mut self.evidence, is_gone);
+    }
+
     fn redact(&mut self, grammar: &GrammarProfile) {
         let Self { statement, relations, proof, evidence } = self;
         relations.iter_mut().for_each(DerivedRelation::redact);
@@ -701,6 +706,15 @@ impl ResponsibleStatement {
 fn are_named(relations: &[DerivedRelation]) -> bool {
     !relations.is_empty()
         && relations.iter().all(|relation| relation.is_valid() && relation.when != DerivedWhen::Unknown)
+}
+
+/// One row always stays, because nothing is said without one.
+pub fn forget_rows(evidence: &mut Vec<DiagnosticEvidenceRef>, is_gone: impl Fn(&DiagnosticEvidenceRef) -> bool) {
+    let last = evidence.last().cloned();
+    evidence.retain(|row| !is_gone(row));
+    if evidence.is_empty() {
+        evidence.extend(last);
+    }
 }
 
 pub(super) fn cited(evidence: &[DiagnosticEvidenceRef]) -> bool {

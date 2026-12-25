@@ -7,9 +7,11 @@ use super::{
     bounded, utc,
 };
 use crate::NativeRecordIdentity;
-use culprit_model::{identity::NativeActivityIdentity, time::ObservationBounds, wait_resources::ObservedWaitResource};
+use culprit_model::{
+    identity::NativeActivityIdentity, parse_utc_instant, time::ObservationBounds, wait_resources::ObservedWaitResource,
+};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::{cmp::Ordering, collections::BTreeSet};
 use ts_rs::TS;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -105,6 +107,12 @@ impl DerivedWhen {
             Self::Look { at: until } | Self::Measured { until, .. } => Some(until),
             Self::Unknown => None,
         }
+    }
+
+    /// By the time itself: the server writes one moment with more digits than another. An unknown time comes first.
+    pub fn in_order(&self, other: &Self) -> Ordering {
+        let end = |when: &Self| when.until().and_then(|until| parse_utc_instant(until).ok());
+        end(self).cmp(&end(other)).then_with(|| self.cmp(other))
     }
 
     pub(super) fn is_valid(&self) -> bool {

@@ -13,7 +13,7 @@ use culprit_model::{
 use culprit_protocol::{
     ActivityWaitOwner, TransactionWaitOwner,
     derived_diagnosis::{
-        CaseVerdict,
+        CaseVerdict, DerivedImpact,
         participants::{
             DerivedActor, DerivedPartProof, DerivedParticipant, DerivedParticipantStatement as Statement,
             DerivedParticipants, DerivedRelation, DerivedRolesAt, DerivedSharedWait, DerivedStatementProof,
@@ -28,6 +28,7 @@ mod earlier;
 mod explanation;
 mod finding;
 mod limits;
+mod looks;
 mod merge;
 mod ring;
 #[cfg(test)]
@@ -43,6 +44,16 @@ pub struct Case {
     participants: DerivedParticipants,
     /// The participants about whom two readings disagree.
     disagreements: Vec<String>,
+    before: Option<Before>,
+}
+
+/// What an earlier answer counted. It no longer has everybody whom it counted.
+#[derive(Clone, Debug, PartialEq)]
+struct Before {
+    omitted_entries: u32,
+    omitted_edges: u32,
+    omitted_shared_waits: u32,
+    impact: DerivedImpact,
 }
 
 /// The answer as it is saved, with what a reader has to know about its gaps.
@@ -106,7 +117,7 @@ impl Case {
         // A wait that has to go can't settle what is in dispute.
         self.dispute_proofs();
         // What it cost doesn't depend on how much of it can be saved.
-        let waits = verdict::Waits::of(&self.participants);
+        let waits = verdict::Waits::of(&self.participants, self.before.as_ref().map(|before| &before.impact));
         limitations.extend(self.limit());
         // The wait that connected a proof with another look can be one of those that had to go.
         self.drop_what_counts_for_nothing();

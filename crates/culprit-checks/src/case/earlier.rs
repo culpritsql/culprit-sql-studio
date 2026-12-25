@@ -1,13 +1,21 @@
 //! What an incident's answer takes over from the one before it. An original that the earlier one read can be gone by now.
-use super::CaseExplanation;
+use super::{Before, CaseExplanation};
 use culprit_model::{Result, message};
-use culprit_protocol::derived_diagnosis::explanation::IncidentExplanation;
+use culprit_protocol::derived_diagnosis::{DerivedImpact, explanation::IncidentExplanation};
 
 impl CaseExplanation {
-    /// Starts with everybody and everything that the earlier answer named. Whatever is read now adds to it.
-    pub fn after(mut earlier: IncidentExplanation) -> Result<Self> {
+    /// Starts with everybody and everything that the earlier answer named, and with what it said the case cost. Whatever is
+    /// read now adds to it.
+    pub fn after(mut earlier: IncidentExplanation, impact: DerivedImpact) -> Result<Self> {
         let mut next = Self::default();
-        next.case.merge(std::mem::take(&mut earlier.participants))?;
+        let mut participants = std::mem::take(&mut earlier.participants);
+        next.case.before = Some(Before {
+            omitted_entries: std::mem::take(&mut participants.omitted_entries),
+            omitted_edges: std::mem::take(&mut participants.omitted_edges),
+            omitted_shared_waits: std::mem::take(&mut participants.omitted_shared_waits),
+            impact,
+        });
+        next.case.merge(participants)?;
         next.earlier = Some(earlier);
         Ok(next)
     }

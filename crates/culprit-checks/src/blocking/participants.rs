@@ -323,7 +323,9 @@ mod tests {
         );
         assert_eq!(edge.object.as_deref(), Some("orders"));
         assert_eq!(edge.wait_type.as_deref(), Some("ROW_LOCK"), "the server's own row says how it waited");
-        assert!([gate, holder].iter().all(|row| edge.evidence.contains(&receipt(row))));
+        // The row of the one who waits stands with its session, and the wait keeps the row that shows the holder.
+        assert_eq!(taken.waiter_rows(edge).collect::<Vec<_>>(), [&receipt(gate)]);
+        assert_eq!(edge.evidence, [receipt(holder)]);
     }
 
     #[test]

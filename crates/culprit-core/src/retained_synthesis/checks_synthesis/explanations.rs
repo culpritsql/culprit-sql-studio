@@ -171,7 +171,7 @@ impl<'a> IncidentExplanations<'a> {
         self.explanation_started.get_or_init(|| ());
         let unexplained = report.is_none();
         let mut case = match self.earlier_answer(episode)? {
-            Some(earlier) => CaseExplanation::after(Explanation::said_in(earlier))?,
+            Some(earlier) => CaseExplanation::after(Explanation::said_in(earlier), earlier.case.impact.clone())?,
             None => CaseExplanation::default(),
         };
         // Whoever was there when it opened keeps its place. Every later answer adds to it.

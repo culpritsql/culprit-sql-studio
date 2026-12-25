@@ -40,8 +40,12 @@ fn first_answer() -> JudgedExplanation {
     answer.judge()
 }
 
+fn after(earlier: JudgedExplanation) -> CaseExplanation {
+    CaseExplanation::after(earlier.explanation, earlier.verdict.impact).unwrap()
+}
+
 fn next_answer(add: impl FnOnce(&mut CaseExplanation)) -> JudgedExplanation {
-    let mut next = CaseExplanation::after(first_answer().explanation).unwrap();
+    let mut next = after(first_answer());
     add(&mut next);
     next.judge()
 }
@@ -72,8 +76,10 @@ fn a_proof_for_another_moment_confirms_nothing_whichever_of_the_two_the_earlier_
     for (first, later) in [(as_head(), in_the_middle()), (in_the_middle(), as_head())] {
         let mut before = CaseExplanation::default();
         before.add(answer(first)).unwrap();
-        let saved = serde_json::to_string(&before.judge().explanation.participants).unwrap();
-        let mut next = CaseExplanation::after(answer(serde_json::from_str(&saved).unwrap())).unwrap();
+        let before = before.judge();
+        let saved = serde_json::to_string(&before.explanation.participants).unwrap();
+        let saved = answer(serde_json::from_str(&saved).unwrap());
+        let mut next = CaseExplanation::after(saved, before.verdict.impact).unwrap();
         next.add(answer(later)).unwrap();
         let next = next.judge();
         assert_eq!(next.verdict.status, Status::ActorOnly);
@@ -86,7 +92,7 @@ fn a_proof_for_another_moment_confirms_nothing_whichever_of_the_two_the_earlier_
 fn nothing_grows_if_the_same_is_said_again_and_again() {
     let mut answer = first_answer();
     for minutes in 1..5 {
-        let mut next = CaseExplanation::after(answer.explanation.clone()).unwrap();
+        let mut next = after(answer.clone());
         let again = IncidentExplanation { participants: blocked(), ..IncidentExplanation::default() };
         next.add(again).unwrap();
         next.claim(Claim::Observed, waited("75", 60_000.0 * f64::from(minutes)));
@@ -127,7 +133,7 @@ fn a_new_answer_adds_who_came_later_and_says_its_own_words() {
 
 #[test]
 fn an_earlier_answer_that_gave_the_cause_counts_as_one() {
-    assert!(CaseExplanation::after(first_answer().explanation).unwrap().has_claims());
+    assert!(after(first_answer()).has_claims());
     let silent = IncidentExplanation { participants: blocked(), ..IncidentExplanation::default() };
-    assert!(!CaseExplanation::after(silent).unwrap().has_claims());
+    assert!(!CaseExplanation::after(silent, first_answer().verdict.impact).unwrap().has_claims());
 }
