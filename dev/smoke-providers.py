@@ -170,7 +170,7 @@ MSSQL_CDC_TESTS = MSSQL_NATIVE_CAPTURES + "cdc::"
 # Needs the settings of dev/measure_investigations.py, which runs it on a server of its own.
 MSSQL_INVESTIGATION_COST_TEST = (MSSQL_NATIVE_CAPTURES + "investigation_cost::"
                                  "every_declared_read_is_sent_through_its_installed_source")
-MYSQL_OPERATIONAL_TESTS = "registry::mysql::fixture::operational::"
+MYSQL_OPERATIONAL_TESTS = "real_server::operational::"
 
 
 @dataclass(frozen=True)
@@ -690,8 +690,6 @@ SELECT 1;"""
             for crate, selection in selected_tests:
                 if crate == "culprit-workspace" and selection.startswith("registry::postgres::"):
                     self.test(crate, selection, test_features=("postgres-native-tests",))
-                elif crate == "culprit-workspace" and selection.startswith("registry::mysql::fixture::"):
-                    self.test(crate, selection, test_features=("mysql-native-tests",))
                 elif crate == "culprit-workspace" and self.fixture.engine == "mssql" and (
                         selection.startswith(("registry::mssql::", "checks_synthesis::", "unsettled::"))
                         or selection == MSSQL_STRICT_WRITER):
@@ -729,12 +727,12 @@ SELECT 1;"""
                                       test_features=POSTGRES_COLLECTOR_FEATURES if selection in POSTGRES_MONITORING_TESTS else features)
         elif fixture.engine == "mysql":
             self.test("culprit-workspace", "live_providers::native_telemetry_", library=False)
-            self.test("culprit-workspace", MYSQL_OPERATIONAL_TESTS, test_features=("mysql-native-tests",))
-            self.test("culprit-workspace", "registry::mysql::fixture::scheduled_events::", test_features=("mysql-native-tests",))
+            self.test("culprit-mysql-host", MYSQL_OPERATIONAL_TESTS)
+            self.test("culprit-mysql-host", "real_server::scheduled_events::")
             if fixture.name in ("mysql", "mariadb-11.8"):
-                self.test("culprit-workspace", "registry::mysql::fixture::settings::", test_features=("mysql-native-tests",))
+                self.test("culprit-mysql-host", "real_server::settings::")
             if fixture.name == "mysql":
-                self.test("culprit-workspace", NO_GROUP_REPLICATION_TEST, test_features=("mysql-native-tests",))
+                self.test("culprit-mysql-host", NO_GROUP_REPLICATION_TEST)
             self.test("culprit-mysql-provider", "telemetry::native_tests::")
             self.test("culprit-mysql-provider", "read::native_tests::")
             self.test("culprit-mysql-provider", "preview::tests::live_")

@@ -144,6 +144,7 @@ presentation_rank = 3
 comparison_rank = 4
 sql_syntax = "mysql"
 products = ["mysql", "mariadb"]
+host = true
 
 [engines.knowledge]
 package = "culprit-mysql-knowledge"

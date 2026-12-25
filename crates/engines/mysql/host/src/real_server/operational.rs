@@ -60,7 +60,7 @@ impl OwnedServer {
         label: &str,
         request: CollectionRequest,
     ) -> Box<Captured> {
-        let provider: Arc<dyn Provider> = Arc::from(crate::registry::provider(&self.specification).unwrap());
+        let provider: Arc<dyn Provider> = Arc::from(crate::real_server::provider(&self.specification).unwrap());
         let captured = Box::new(
             Box::pin(captures.capture(label, request, &CancellationToken::new(), |_| OperationalSource(provider)))
                 .await
@@ -78,7 +78,7 @@ impl SourceFactory<BuiltinCaptureFiles> for OperationalSource {
     fn capture_admission(
         &self,
     ) -> Arc<dyn culprit_native_collector::collector::capture::CaptureAdmission<BuiltinCaptureFiles>> {
-        crate::capture_fixture_roster()
+        crate::real_server::capture_roster()
     }
 
     async fn open(&self, request: &CollectionRequest) -> Result<Box<TelemetrySource>> {

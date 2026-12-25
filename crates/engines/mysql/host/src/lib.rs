@@ -1,13 +1,9 @@
 //! Bind the MySQL driver's settled replies at the installed provider boundary.
-
-#[cfg(all(test, feature = "mysql-native-tests"))]
-pub(crate) mod fixture;
+#[cfg(test)]
+mod real_server;
 
 use std::sync::Arc;
 
-use crate::{
-    Provider, ProviderReadContext, ProviderReads, SourceProfileAdmission, TelemetryProvider, TelemetryRequest,
-};
 use culprit_core::{ChangeEvent, LiveState, LockWait, QueryProgress, SnapshotAcquisition, WaitSample, WaitStat};
 use culprit_model::{ComponentVersion, NativeIdentity};
 use culprit_model::{
@@ -20,32 +16,46 @@ use culprit_model::{
     snapshot_options::SnapshotOptions,
 };
 use culprit_mysql_provider::{
-    LiveLockWait, LiveReply, MysqlNativeSource, MysqlPlan, MysqlProvider, compiled_read_signature, component_version,
+    DECLARED_READS, LiveLockWait, LiveReply, MysqlNativeSource, MysqlPlan, MysqlProvider, compiled_read_signature,
+    component_version,
 };
 use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_protocol::SourceShutdown;
 use culprit_protocol::provider_observation::ProviderReadGap;
 use culprit_protocol::{RecordedStatement, SessionActionOutcome, SessionActionTarget, connection::ConnectionSpec};
+use culprit_provider_contract::{
+    BuiltinSafety, Provider, ProviderConstructionPolicy, ProviderDeclaration, ProviderReadContext, ProviderReads,
+    SourceProfileAdmission, TelemetryProvider, TelemetryRequest,
+};
 use culprit_read::{ReaderObservation, ReaderObserver};
 
-pub(super) struct MysqlBinding(pub(super) MysqlProvider);
+pub fn declaration() -> ProviderDeclaration {
+    ProviderDeclaration {
+        engine: culprit_portable_roster::engine_ids::MYSQL,
+        reads: DECLARED_READS,
+        construction: ProviderConstructionPolicy::DeferredNativeWork,
+        open: |spec, owner, context| Ok(Box::new(MysqlBinding::open(spec, owner, context)?)),
+        recipes: recipe_catalog(),
+        builtin_safety: Some(BuiltinSafety {
+            component: component_version(),
+            verifier: Arc::new(verify_builtin_safety),
+        }),
+        profile_selectors: culprit_core::read_adapter::mysql_profile_selectors(),
+    }
+}
 
-pub(super) fn recipe_catalog() -> Vec<culprit_core::telemetry::RecipeDescriptor> {
+struct MysqlBinding(MysqlProvider);
+
+fn recipe_catalog() -> Vec<culprit_core::telemetry::RecipeDescriptor> {
     culprit_core::read_adapter::mysql_read_catalog(component_version(), compiled_read_signature)
 }
 
-pub(super) fn verify_builtin_safety(policy: &culprit_core::telemetry::BuiltinRecipeSafety) -> Result<bool> {
+fn verify_builtin_safety(policy: &culprit_core::telemetry::BuiltinRecipeSafety) -> Result<bool> {
     Ok(policy.is_registered_in(&recipe_catalog()))
 }
 
-#[cfg(feature = "collector")]
-pub(super) fn profile_selectors() -> Vec<culprit_core::telemetry::RecipeSelector> {
-    culprit_core::read_adapter::mysql_profile_selectors()
-}
-
 impl MysqlBinding {
-    pub(super) fn new(spec: &ConnectionSpec, context: ProviderReadContext) -> Result<Self> {
-        let owner = super::driver_owner(spec, &context, culprit_portable_roster::engine_ids::MYSQL)?;
+    fn open(spec: &ConnectionSpec, owner: Engine, context: ProviderReadContext) -> Result<Self> {
         let observer =
             context.is_observed().then(|| -> Arc<dyn ReaderObserver> { Arc::new(ReadObservation(context.clone())) });
         let driver = MysqlProvider::new_in(spec, owner, observer)?;
@@ -274,12 +284,12 @@ fn bind_live(owner: Engine, reply: LiveReply) -> LiveState {
 #[cfg(test)]
 mod tests {
     use super::{LiveLockWait, LiveReply, ReadObservation, ReaderObserver, SourceShutdown, bind_live};
-    use crate::ProviderReadObservation;
     use culprit_core::telemetry::NativeDataset;
     use culprit_protocol::provider_observation::{
         ProviderReadCoverage, ProviderReadDisposition, ProviderSetupAccounting,
     };
     use culprit_protocol::provider_observation::{ProviderReadKind, ProviderReaderDisposition};
+    use culprit_provider_contract::ProviderReadObservation;
 
     #[test]
     fn retained_catalog_binding_keeps_qualified_identity_and_exact_non_null_gauges() {

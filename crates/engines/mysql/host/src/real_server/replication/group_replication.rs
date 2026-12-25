@@ -79,11 +79,7 @@ async fn owned_group_replication_factory_outbox_preserves_real_member_roles_and_
     assert_eq!(snapshot.records, capture.records.len() as u32);
     assert!(capture.manifest.source_queries <= 23);
     assert_eq!(
-        crate::registry::mysql::recipe_catalog()
-            .into_iter()
-            .find(|recipe| recipe.id == "mysql.group-replication")
-            .unwrap()
-            .admission,
+        crate::recipe_catalog().into_iter().find(|recipe| recipe.id == "mysql.group-replication").unwrap().admission,
         RecipeAdmission::Unqualified
     );
     eprintln!(

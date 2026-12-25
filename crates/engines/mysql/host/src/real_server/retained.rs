@@ -1,6 +1,6 @@
 //! Existing provider factory and sealed snapshot receipt reader shared by owned native controls.
 
-use crate::registry::mysql::fixture::channel_replication::required;
+use crate::real_server::channel_replication::required;
 use crate::{Provider, TelemetryRequest};
 use culprit_core::telemetry::*;
 use culprit_model::error::Result;
@@ -18,7 +18,7 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory {
     ) -> std::sync::Arc<
         dyn culprit_native_collector::collector::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>,
     > {
-        crate::capture_fixture_roster()
+        crate::real_server::capture_roster()
     }
 
     async fn open(&self, request: &CollectionRequest) -> Result<Box<TelemetrySource>> {

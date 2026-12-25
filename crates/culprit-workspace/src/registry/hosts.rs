@@ -2,6 +2,8 @@
 use super::Declare;
 
 pub(super) const HOSTS: &[Declare] = &[
+    #[cfg(feature = "mysql")]
+    culprit_mysql_host::declaration,
     #[cfg(feature = "sqlite")]
     culprit_sqlite_host::declaration,
     #[cfg(feature = "clickhouse")]

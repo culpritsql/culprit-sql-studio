@@ -34,7 +34,7 @@ impl Topology {
     }
 
     pub fn replica(&self) -> Box<dyn Provider> {
-        required(crate::registry::provider(&self.replica), "moving replica provider")
+        required(crate::real_server::provider(&self.replica), "moving replica provider")
     }
 
     pub async fn guard(&self) -> (Conn, String) {

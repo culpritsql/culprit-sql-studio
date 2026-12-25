@@ -368,7 +368,7 @@ jobs:
       - name: Test the parts of the live fixtures that need no server
         run: |
           cargo test --locked -p culprit-workspace -p culprit-mysql-provider --lib --features culprit-workspace/store-adx,culprit-workspace/recovery-azure,culprit-workspace/postgres-native-tests,culprit-workspace/mysql-native-tests,culprit-workspace/mssql-native-tests -- \
-            native_captures:: registry::mssql::re registry::mysql::fixture:: context_tests:: tests::monitoring:: transaction_metadata:: native_test_support::
+            native_captures:: registry::mssql::re context_tests:: tests::monitoring:: transaction_metadata:: native_test_support::
       - name: Blob conditional writes and recovery in an owned Azurite fixture
         run: python3 -B dev/smoke-delivery.py
       # Functional mappings, completion gates, duplicate handling and complete observation sets only.

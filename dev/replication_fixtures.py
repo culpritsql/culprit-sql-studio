@@ -258,8 +258,5 @@ class MySqlReplication:
             "CULPRIT_MYSQL_REPLICATION_PERFORMANCE_SCHEMA":
                 "off" if "--performance-schema=OFF" in self.database.options else "on",
         }
-        for crate, selection in selected_tests or [("culprit-workspace", "registry::mysql::fixture::channel_replication::")]:
-            if crate == "culprit-workspace" and selection.startswith("registry::mysql::fixture::"):
-                self.database.test(crate, selection, test_features=("mysql-native-tests",), environment=environment)
-            else:
-                self.database.test(crate, selection, library=crate != "culprit-workspace", environment=environment)
+        for crate, selection in selected_tests or [("culprit-mysql-host", "real_server::channel_replication::")]:
+            self.database.test(crate, selection, library=crate != "culprit-workspace", environment=environment)

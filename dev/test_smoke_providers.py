@@ -1182,13 +1182,13 @@ class NativeSelection(unittest.TestCase):
         with patch.object(database, "test") as run:
             database.verify([
                 ("culprit-workspace", "registry::postgres::scan::memory::live_"),
-                ("culprit-workspace", "registry::mysql::fixture::operational::"),
+                ("culprit-mysql-host", "real_server::operational::"),
                 ("culprit-workspace", "live_providers::live_registered_provider"),
             ])
             self.assertEqual(run.call_args_list[0].args, ("culprit-workspace", "registry::postgres::scan::memory::live_"))
             self.assertEqual(run.call_args_list[0].kwargs, {"test_features": ("postgres-native-tests",)})
-            self.assertEqual(run.call_args_list[1].args, ("culprit-workspace", "registry::mysql::fixture::operational::"))
-            self.assertEqual(run.call_args_list[1].kwargs, {"test_features": ("mysql-native-tests",)})
+            self.assertEqual(run.call_args_list[1].args, ("culprit-mysql-host", "real_server::operational::"))
+            self.assertEqual(run.call_args_list[1].kwargs, {"library": True, "skip": None})
             self.assertEqual(run.call_args_list[2].args, ("culprit-workspace", "live_providers::live_registered_provider"))
             self.assertEqual(run.call_args_list[2].kwargs, {"library": False, "skip": None})
         database.test_environment = Mock(return_value={})
@@ -1213,18 +1213,18 @@ class NativeSelection(unittest.TestCase):
             run.assert_called_once_with("culprit-workspace", smoke.MSSQL_WORKER_STARVATION_TEST,
                                         test_features=("mssql-native-tests",))
 
-    def test_moved_mysql_counter_incidents_use_the_workspace_library(self):
+    def test_mysql_counter_incidents_use_the_library_of_its_adapter(self):
         database = smoke.Database(next(fixture for fixture in smoke.FIXTURES if fixture.name == "mysql"))
         with patch.object(database, "test") as run:
             database.verify()
         self.assertIn(
-            (("culprit-workspace", smoke.MYSQL_OPERATIONAL_TESTS), {"test_features": ("mysql-native-tests",)}),
+            (("culprit-mysql-host", smoke.MYSQL_OPERATIONAL_TESTS), {}),
             [(call.args, call.kwargs) for call in run.call_args_list],
         )
         selected = smoke.MYSQL_OPERATIONAL_TESTS + "innodb_waits::two_scheduled_metric_reads"
         with patch.object(database, "test") as run:
-            database.verify([("culprit-workspace", selected)])
-        run.assert_called_once_with("culprit-workspace", selected, test_features=("mysql-native-tests",))
+            database.verify([("culprit-mysql-host", selected)])
+        run.assert_called_once_with("culprit-mysql-host", selected, library=True, skip=None)
 
     def test_broad_mysql_provider_selection_stays_on_native_driver_tests(self):
         database = smoke.Database(next(fixture for fixture in smoke.FIXTURES if fixture.name == "mysql"))
@@ -1234,20 +1234,20 @@ class NativeSelection(unittest.TestCase):
                 database.test("culprit-mysql-provider", selection)
             self.assertEqual(run_tests.call_args.kwargs["skip"], [smoke.RESTART_TEST])
 
-    def test_explicit_replication_movement_selection_enables_the_host_fixture(self):
+    def test_explicit_replication_movement_selection_uses_the_library_of_the_adapter(self):
         database = smoke.Database(next(fixture for fixture in smoke.FIXTURES if fixture.name == "mysql"))
-        selection = "registry::mysql::fixture::replication_movement::"
+        selection = "real_server::replication_movement::"
         with patch.object(database, "test") as run:
-            database.verify([("culprit-workspace", selection)])
-        run.assert_called_once_with("culprit-workspace", selection, test_features=("mysql-native-tests",))
+            database.verify([("culprit-mysql-host", selection)])
+        run.assert_called_once_with("culprit-mysql-host", selection, library=True, skip=None)
 
-    def test_explicit_group_replication_selection_enables_the_host_fixture(self):
+    def test_explicit_group_replication_selection_uses_the_library_of_the_adapter(self):
         from mysql_group_replication_fixture import NEGATIVE_SELECTION, POSITIVE_SELECTION
         database = smoke.Database(next(fixture for fixture in smoke.FIXTURES if fixture.name == "mysql"))
         for selection in (POSITIVE_SELECTION, NEGATIVE_SELECTION):
             with self.subTest(selection=selection), patch.object(database, "test") as run:
-                database.verify([("culprit-workspace", selection)])
-            run.assert_called_once_with("culprit-workspace", selection, test_features=("mysql-native-tests",))
+                database.verify([("culprit-mysql-host", selection)])
+            run.assert_called_once_with("culprit-mysql-host", selection, library=True, skip=None)
 
     def test_postgres_selections_admit_only_requested_optional_modules(self):
         prefix = "registry::postgres::telemetry::"
@@ -1669,7 +1669,7 @@ class GaleraSupervisor(unittest.TestCase):
         self.assertEqual(database.sql.call_count, 2)
         self.assertTrue(all(call.kwargs["timeout"] == 5 for call in database.sql.call_args_list))
         self.assertTrue(all(call.args[0].startswith("/* culprit */ SELECT VERSION(),@@hostname,") for call in database.sql.call_args_list))
-        self.assertEqual(database.test.call_args.args, ("culprit-workspace", NATIVE_SELECTION))
+        self.assertEqual(database.test.call_args.args, ("culprit-mysql-host", NATIVE_SELECTION))
         self.assertEqual(database.test.call_args.kwargs["environment"]["CULPRIT_MARIADB_GALERA_SINGLE_NODE"], "1")
 
     def test_foreign_container_fails_before_metadata_sql_and_closes_the_same_owner(self):
@@ -1695,11 +1695,11 @@ class GaleraSupervisor(unittest.TestCase):
                 self.assertEqual(database.sql.call_count, 2)
                 database.test.assert_called_once()
 
-    def test_exact_native_galera_selection_enables_the_host_fixture(self):
+    def test_exact_native_galera_selection_uses_the_library_of_the_adapter(self):
         from mariadb_galera_fixture import NATIVE_SELECTION
         database = self.database()
-        database.verify([("culprit-workspace", NATIVE_SELECTION)])
-        database.test.assert_called_once_with("culprit-workspace", NATIVE_SELECTION, test_features=("mysql-native-tests",))
+        database.verify([("culprit-mysql-host", NATIVE_SELECTION)])
+        database.test.assert_called_once_with("culprit-mysql-host", NATIVE_SELECTION, library=True, skip=None)
 
 
 class MySqlNativeAcceptance(unittest.TestCase):

@@ -1476,6 +1476,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "culprit-mysql-host"
+version = "0.7.3"
+dependencies = [
+ "async-trait",
+ "culprit-admission",
+ "culprit-core",
+ "culprit-model",
+ "culprit-mysql-knowledge",
+ "culprit-mysql-provider",
+ "culprit-native-collector",
+ "culprit-portable-roster",
+ "culprit-protocol",
+ "culprit-provider-contract",
+ "culprit-read",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+]
+
+[[package]]
 name = "culprit-mysql-knowledge"
 version = "0.7.3"
 dependencies = [
@@ -2024,6 +2045,7 @@ dependencies = [
  "culprit-mssql",
  "culprit-mssql-portable",
  "culprit-mssql-provider",
+ "culprit-mysql-host",
  "culprit-mysql-knowledge",
  "culprit-mysql-portable",
  "culprit-mysql-provider",

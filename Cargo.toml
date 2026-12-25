@@ -94,6 +94,7 @@ culprit-postgres-provider = { path = "crates/engines/postgres/provider" }
 culprit-clickhouse-host = { path = "crates/engines/clickhouse/host" }
 culprit-clickhouse-provider = { path = "crates/engines/clickhouse/provider" }
 culprit-yugabyte-provider = { path = "crates/engines/yugabyte/provider" }
+culprit-mysql-host = { path = "crates/engines/mysql/host" }
 culprit-mysql-provider = { path = "crates/engines/mysql/provider" }
 culprit-sqlite-host = { path = "crates/engines/sqlite/host" }
 culprit-sqlite-provider = { path = "crates/engines/sqlite/provider" }

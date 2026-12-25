@@ -1,8 +1,7 @@
 //! Eventual production admission and existing collector/manifest owner; no fake verifier or native workload.
 
 use super::operational::OwnedServer;
-use crate::registry::mysql::{recipe_catalog, verify_builtin_safety};
-use crate::{Provider, SourceProfileAdmission, TelemetryRequest};
+use crate::{Provider, SourceProfileAdmission, TelemetryRequest, recipe_catalog, verify_builtin_safety};
 use culprit_admission::SourceGate;
 use culprit_core::telemetry::*;
 use culprit_model::error::Result;
@@ -30,7 +29,7 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory {
     ) -> std::sync::Arc<
         dyn culprit_native_collector::collector::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>,
     > {
-        crate::capture_fixture_roster()
+        crate::real_server::capture_roster()
     }
 
     async fn open(&self, request: &CollectionRequest) -> Result<Box<TelemetrySource>> {
@@ -72,7 +71,7 @@ async fn owned() -> Arc<dyn Provider> {
     let port = owned.specification.port.unwrap();
     assert!(port >= 1024 && port != 3306);
     require_owned_settings(&owned.specification, &owned.owner).await.expect("original owned Settings context");
-    Arc::from(crate::registry::provider(&owned.specification).unwrap())
+    Arc::from(crate::real_server::provider(&owned.specification).unwrap())
 }
 #[tokio::test]
 #[ignore = "requires nonce-owned MySQL8.4/MariaDB11.8 and deliberate actual production Settings policy"]

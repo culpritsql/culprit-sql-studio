@@ -25,7 +25,7 @@ fn declarations() -> Vec<RecipeDescriptor> {
 }
 
 fn provider() -> MysqlBinding {
-    MysqlBinding::new(
+    MysqlBinding::open(
         &ConnectionSpec {
             engine: Some(engine_ids::MYSQL),
             host: "127.0.0.1".into(),
@@ -35,6 +35,7 @@ fn provider() -> MysqlBinding {
             password: Some("unused".into()),
             ..Default::default()
         },
+        culprit_portable_roster::builtin_roster().require(&engine_ids::MYSQL).unwrap(),
         ProviderReadContext::unobserved(),
     )
     .unwrap()
@@ -424,7 +425,7 @@ fn exact_source_policies_preserve_unknown_cost_and_refuse_foreign_or_wider_autho
             .all(|recipe| matches!(recipe.admission, RecipeAdmission::Unqualified))
     );
 }
-#[cfg(feature = "collector")]
+
 #[test]
 fn guarded_settings_is_a_baseline_without_enabling_statement_definitions() {
     let recipes = declarations();
@@ -433,7 +434,7 @@ fn guarded_settings_is_a_baseline_without_enabling_statement_definitions() {
         RecipeAdmission::BuiltinSafety(policy) if verify_builtin_safety(policy).unwrap()
     ));
     assert_eq!(
-        profile_selectors(),
+        declaration().profile_selectors,
         vec![
             RecipeSelector::Collection(TelemetryCollection::Activity),
             RecipeSelector::Collection(TelemetryCollection::DeadlockHistory),

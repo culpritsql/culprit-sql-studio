@@ -4,8 +4,6 @@
 mod hosts;
 #[cfg(feature = "mssql")]
 pub(crate) mod mssql;
-#[cfg(feature = "mysql")]
-pub(crate) mod mysql;
 #[cfg(all(test, feature = "mysql-native-tests"))]
 pub(crate) mod mysql_server_tests;
 #[cfg(any(feature = "postgres", feature = "yugabyte"))]
@@ -22,11 +20,11 @@ use culprit_model::{
     error::{Error, Result},
     t,
 };
-#[cfg(any(feature = "mssql", feature = "postgres", feature = "yugabyte", feature = "mysql"))]
+#[cfg(any(feature = "mssql", feature = "postgres", feature = "yugabyte"))]
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::{connection::ConnectionSpec, recipes::DeclaredReads};
 use culprit_provider_contract::ProviderDeclaration;
-#[cfg(any(feature = "mssql", feature = "postgres", feature = "yugabyte", feature = "mysql"))]
+#[cfg(any(feature = "mssql", feature = "postgres", feature = "yugabyte"))]
 use std::sync::Arc;
 
 /// What the package of an engine's adapter says about itself.
@@ -43,8 +41,6 @@ const INSTALLED: &[Installed] = &[
     (engine_ids::POSTGRES, culprit_postgres_provider::recipes::DECLARED_READS, postgres_registration),
     #[cfg(feature = "yugabyte")]
     (engine_ids::YUGABYTE, culprit_yugabyte_provider::recipes::DECLARED_READS, yugabyte_registration),
-    #[cfg(feature = "mysql")]
-    (engine_ids::MYSQL, culprit_mysql_provider::DECLARED_READS, mysql_registration),
 ];
 
 fn installed(engine: &EngineId) -> Option<&'static Installed> {
@@ -167,20 +163,6 @@ fn yugabyte_registration() -> Result<ProviderRegistration> {
         crate::ProviderConstructionPolicy::DeferredNativeWork,
         yugabyte::declarations(),
     )
-}
-
-#[cfg(feature = "mysql")]
-fn mysql_registration() -> Result<ProviderRegistration> {
-    let registration = ProviderRegistration::new(
-        engine_ids::MYSQL,
-        Arc::new(|spec, context| Ok(Box::new(mysql::MysqlBinding::new(spec, context)?))),
-        crate::ProviderConstructionPolicy::DeferredNativeWork,
-        mysql::recipe_catalog(),
-    )?
-    .with_builtin_safety(culprit_mysql_provider::component_version(), Arc::new(mysql::verify_builtin_safety))?;
-    #[cfg(feature = "collector")]
-    let registration = registration.with_profile_selectors(mysql::profile_selectors())?;
-    Ok(registration)
 }
 
 #[cfg(feature = "postgres")]
@@ -370,8 +352,6 @@ mod tests {
             (engine_ids::POSTGRES, postgres::declarations),
             #[cfg(feature = "yugabyte")]
             (engine_ids::YUGABYTE, yugabyte::declarations),
-            #[cfg(feature = "mysql")]
-            (engine_ids::MYSQL, mysql::recipe_catalog),
         ];
         for (engine, catalog) in catalogs {
             assert_eq!(registration(engine.clone()).unwrap().telemetry_recipes(), catalog(), "{engine:?}");
@@ -632,13 +612,14 @@ mod mysql_safety_tests {
     use culprit_model::plan::digest;
     use culprit_portable_roster::engine_ids;
     use culprit_protocol::{CollectionSubject, connection::ConnectionSpec};
+    use std::sync::Arc;
 
     use super::*;
     use crate::SourceProfileAdmission;
     use culprit_core::telemetry::*;
     #[test]
     fn trusted_mysql_registration_admits_baseline_safety_without_factory_work_or_measured_cost() {
-        let registration = mysql_registration().unwrap();
+        let registration = registration(engine_ids::MYSQL).unwrap();
         let recipes = registration.telemetry_recipes();
         let activity = recipes.iter().find(|recipe| recipe.id == "mysql.activity").unwrap();
         let RecipeAdmission::BuiltinSafety(policy) = &activity.admission else { panic!() };
@@ -657,15 +638,16 @@ mod mysql_safety_tests {
         .unwrap();
         assert!(profile.qualification().is_none());
         registration.validate_profile(&request, &profile).unwrap();
-        let provider = culprit_mysql_provider::MysqlProvider::new(&ConnectionSpec {
-            engine: Some(engine_ids::MYSQL),
-            host: "fixture.invalid".into(),
-            database: Some("shop".into()),
-            user: Some("reader".into()),
-            ..Default::default()
-        })
-        .unwrap();
-        let source = registration.profile_source(&mysql::MysqlBinding(provider), &request, &profile).unwrap();
+        let provider = registration
+            .open(&ConnectionSpec {
+                engine: Some(engine_ids::MYSQL),
+                host: "fixture.invalid".into(),
+                database: Some("shop".into()),
+                user: Some("reader".into()),
+                ..Default::default()
+            })
+            .unwrap();
+        let source = registration.profile_source(provider.as_ref(), &request, &profile).unwrap();
         assert_eq!(source.query_count(), 0, "profile construction must not open native work");
         for recipe in recipes.iter().filter(|recipe| matches!(recipe.admission, RecipeAdmission::BuiltinSafety(_))) {
             let RecipeAdmission::BuiltinSafety(policy) = &recipe.admission else { panic!() };

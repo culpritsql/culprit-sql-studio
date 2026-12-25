@@ -31,11 +31,12 @@ const SOURCE_QUERIES: u32 = 25;
 #[ignore = "requires the nonce-owned MySQL/MariaDB smoke fixture; metadata acceptance only, never event execution or cost qualification"]
 async fn owned_scheduled_events_preserve_native_catalog_visibility_privacy_and_originals_after_drop() {
     let (specification, owner) = fixture::specification();
-    let factory = Factory(required(crate::registry::provider(&specification), "owned provider"));
-    let limited = Factory(required(crate::registry::provider(&fixture::limited(&specification)), "limited provider"));
+    let factory = Factory(required(crate::real_server::provider(&specification), "owned provider"));
+    let limited =
+        Factory(required(crate::real_server::provider(&fixture::limited(&specification)), "limited provider"));
     let directory = tempfile::tempdir().expect("private native original receipts");
     let mut outbox = required(
-        Outbox::create(crate::capture_fixture_roster(), &directory.path().join("outbox"), OutboxLimits::default()),
+        Outbox::create(crate::real_server::capture_roster(), &directory.path().join("outbox"), OutboxLimits::default()),
         "outbox",
     );
     let gate = SourceGate::default();
@@ -124,10 +125,7 @@ async fn owned_scheduled_events_preserve_native_catalog_visibility_privacy_and_o
     };
     result.disabled_native.assert_event(scanned, MysqlEventStatus::Disabled);
     assert_limited(&result.limited);
-    let recipe = crate::registry::mysql::recipe_catalog()
-        .into_iter()
-        .find(|recipe| recipe.selector.matches(&request()))
-        .unwrap();
+    let recipe = crate::recipe_catalog().into_iter().find(|recipe| recipe.selector.matches(&request())).unwrap();
     assert_eq!(recipe.id, "mysql.jobs");
     assert_eq!(recipe.admission, RecipeAdmission::Unqualified);
     assert_eq!(recipe.purpose, RecipePurpose::Investigation);

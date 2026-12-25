@@ -12,7 +12,7 @@ use culprit_protocol::{CollectionBudget, CollectionStatus, CollectionSubject, Re
 use std::path::Path;
 use tokio_util::sync::CancellationToken;
 
-pub(in crate::registry::mysql::fixture) fn request(budget: CollectionBudget) -> CollectionRequest {
+pub(in crate::real_server) fn request(budget: CollectionBudget) -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::Replication),
@@ -91,7 +91,7 @@ async fn attempt(
     result
 }
 
-pub(in crate::registry::mysql::fixture) fn show_work<'a>(
+pub(in crate::real_server) fn show_work<'a>(
     metrics: &'a ReadWorkMetrics,
     flavor: Flavor,
     version: &str,
@@ -107,7 +107,7 @@ pub(in crate::registry::mysql::fixture) fn show_work<'a>(
     metric
 }
 
-pub(in crate::registry::mysql::fixture) fn samples(rows: &[ExportedRecord]) -> Vec<&NativeReplicationSample> {
+pub(in crate::real_server) fn samples(rows: &[ExportedRecord]) -> Vec<&NativeReplicationSample> {
     rows.iter()
         .map(|row| {
             let TelemetryRecord::Replication(point) = &row.record else { panic!("native replication stream") };
