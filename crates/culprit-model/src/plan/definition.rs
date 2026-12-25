@@ -39,6 +39,8 @@ pub enum PayloadUnavailable {
     KeptInOriginal,
     /// The server was asked for it alone and didn't deliver it in time. It's asked again later.
     NotInTime,
+    /// The server holds it back while a session changes an object that it uses, such as its procedure or a table.
+    BeingChanged,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]

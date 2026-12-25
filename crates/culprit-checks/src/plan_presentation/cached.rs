@@ -199,6 +199,7 @@ fn payload_reason(reason: PayloadUnavailable) -> Message {
         PayloadUnavailable::SourceUnavailable => message!("engine.cached_plans.reason.source"),
         PayloadUnavailable::KeptInOriginal => message!("engine.cached_plans.reason.in_original"),
         PayloadUnavailable::NotInTime => message!("engine.cached_plans.reason.not_in_time"),
+        PayloadUnavailable::BeingChanged => message!("engine.cached_plans.reason.being_changed"),
     }
 }
 

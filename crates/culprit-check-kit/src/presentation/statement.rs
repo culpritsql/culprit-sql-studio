@@ -27,6 +27,7 @@ pub fn sql(payload: Option<&DefinitionPayload>) -> String {
             PayloadUnavailable::SourceUnavailable => t!("evidence.cli.page_holders.sql_source_unavailable"),
             PayloadUnavailable::KeptInOriginal => t!("evidence.cli.page_holders.sql_in_original"),
             PayloadUnavailable::NotInTime => t!("evidence.cli.page_holders.sql_not_in_time"),
+            PayloadUnavailable::BeingChanged => t!("evidence.cli.page_holders.sql_being_changed"),
         },
         None => t!("evidence.cli.page_holders.sql_not_retained"),
     }
@@ -131,6 +132,10 @@ mod tests {
     fn sql_that_exists_but_is_not_here_is_never_called_missing() {
         let why = |reason| sql(Some(&DefinitionPayload::Unavailable { reason }));
         assert_eq!(why(PayloadUnavailable::NotInTime), "The server didn't deliver the SQL in time.");
+        assert_eq!(
+            why(PayloadUnavailable::BeingChanged),
+            "The procedure, function or trigger with this SQL is being changed right now, so the server didn't return its text."
+        );
         assert_eq!(
             why(PayloadUnavailable::KeptInOriginal),
             "The SQL is too long to be saved here. Its full text is in the original row."

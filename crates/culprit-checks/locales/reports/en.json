@@ -154,6 +154,7 @@
   "engine.cached_plans.payload.estimated": "The estimated plan",
   "engine.cached_plans.payload.retained": "The retained plan",
   "engine.cached_plans.payload.statement": "Original statement text",
+  "engine.cached_plans.reason.being_changed": "held back by the server while an object that it uses is being changed",
   "engine.cached_plans.reason.encrypted": "encrypted",
   "engine.cached_plans.reason.in_original": "too long to be saved here, with the full text in the original row",
   "engine.cached_plans.reason.missing": "missing in the native source",
