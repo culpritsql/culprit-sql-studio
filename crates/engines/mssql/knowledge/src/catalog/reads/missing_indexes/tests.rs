@@ -75,7 +75,7 @@ async fn raw_advice_keeps_native_identity_exact_counters_and_unknown_association
     let row = replace(&row(), &[("user_seeks", Val::Int(9_007_199_254_740_993))]);
     let mut reader = FakeRead::new(vec![Ok(vec![row.clone()]), Ok(Vec::new())]);
     let read = read(&mut reader, 10).await.unwrap();
-    let sample = &read.indexes[0].sample;
+    let sample = &read.indexes[0];
     assert_eq!(sample.seeks, Counter::new(9_007_199_254_740_993));
     assert_eq!(sample.index_handle, 8);
     assert_eq!(sample.query_hashes, Some(Vec::new()));
@@ -84,7 +84,7 @@ async fn raw_advice_keeps_native_identity_exact_counters_and_unknown_association
     let denied = Error::new(ErrorCode::PermissionDenied, "fixture");
     let mut reader = FakeRead::new(vec![Ok(vec![row]), Err(ReadError::Source(denied))]);
     let read = super::read(&mut reader, 10).await.unwrap();
-    assert!(read.indexes[0].sample.query_hashes.is_none());
+    assert!(read.indexes[0].query_hashes.is_none());
     assert!(read.query_link_failure.is_some());
 }
 

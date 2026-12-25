@@ -9,8 +9,8 @@ use crate::{
     wait_semantics::{WaitCounterObservation, counters::WaitCounterRead},
 };
 use culprit_model::{
-    CheckId, Result, SourceOutcome,
-    catalog::Setting,
+    Capability, CheckId, Result, SourceOutcome,
+    catalog::{MissingIndex, Setting},
     derived_diagnosis::EvidenceUse,
     finding::FindingCause,
     native_counters::NativeCounterSet,
@@ -138,11 +138,14 @@ pub enum ScanSources {
 /// What one capture adds to a scan. Each field is one place there.
 pub struct ScanParts<Own, Recorded> {
     pub sources: ScanSources,
+    /// What the capture supplies even if it has no rows. A check that needs one of these doesn't run without it.
+    pub delivers: &'static [Capability],
     pub pressure: Option<Pressure>,
     /// The rows count the connections of the database. The host keeps them with their clock and their last reset.
     pub counts_connections: bool,
     /// `None` means that the capture didn't read them. An empty list means that it found none.
     pub spaces: Option<Vec<SpaceUsage>>,
+    pub suggested_indexes: Option<Vec<MissingIndex>>,
     pub upkeep: Option<UpkeepReading>,
     pub facts: Vec<Own>,
     /// What the engine records once for a whole scan.
@@ -157,9 +160,11 @@ impl<Own, Recorded> ScanParts<Own, Recorded> {
     pub fn new(sources: ScanSources) -> Self {
         Self {
             sources,
+            delivers: &[],
             pressure: None,
             counts_connections: false,
             spaces: None,
+            suggested_indexes: None,
             upkeep: None,
             facts: Vec::new(),
             recorded: None,

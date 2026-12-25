@@ -58,7 +58,6 @@ fn every_recipe_of_every_engine_reaches_a_check_or_says_why_not() {
         ("mssql.cached-runtime", &[]),
         ("mssql.index-operations", &["heap-table", "hot-rows", "last-page-insert", "lock-escalations"]),
         ("mssql.managed-instance-resource-history", &["tier-limit"]),
-        ("mssql.missing-indexes", &["missing-index"]),
         ("mssql.pool-resource-history", &["tier-limit"]),
         ("mssql.query-compilation", &["compilation-policy", "compile-queue"]),
         ("mssql.replication", &["replica-lag"]),

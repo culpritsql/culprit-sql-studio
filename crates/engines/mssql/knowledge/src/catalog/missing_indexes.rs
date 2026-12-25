@@ -1,5 +1,5 @@
 //! Native optimizer advice is a point observation with unknown counter continuity and optional query associations.
-use culprit_model::{Counter, Result, plan::digest, time::valid_reset};
+use culprit_model::{Counter, Result, catalog::MissingIndex, plan::digest, time::valid_reset};
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
 use culprit_protocol::CollectionStop;
 use serde::{Deserialize, Serialize};
@@ -40,6 +40,8 @@ pub struct MssqlMissingIndexSnapshot {
     pub estimated_impact_percent: f64,
     pub last_seek_without_offset: Option<String>,
     pub last_scan_without_offset: Option<String>,
+    /// The later of the two, in UTC as the server worked it out.
+    pub last_used: Option<String>,
     pub reset: culprit_model::ResetMarker,
     /// None means associations were unavailable. An empty list is a completed native association read.
     pub query_hashes: Option<Vec<String>>,
@@ -65,6 +67,7 @@ impl MssqlMissingIndexSnapshot {
                 .into_iter()
                 .flatten()
                 .all(|at| culprit_model::time::valid_local_time(at))
+            && self.last_used.as_deref().is_none_or(|at| culprit_model::parse_utc_instant(at).is_ok())
             && valid_reset(&self.reset)
             && self.query_hashes.as_ref().is_none_or(|hashes| {
                 hashes.len() <= 10_000
@@ -73,6 +76,25 @@ impl MssqlMissingIndexSnapshot {
                             .is_some_and(|hex| hex.len() == 16 && hex.bytes().all(|byte| byte.is_ascii_hexdigit()))
                     })
             })
+    }
+}
+
+/// The request as a scan judges it.
+impl From<MssqlMissingIndexSnapshot> for MissingIndex {
+    fn from(request: MssqlMissingIndexSnapshot) -> Self {
+        Self {
+            seeks: request.seeks.get() as f64,
+            scans: request.scans.get() as f64,
+            schema: request.schema,
+            table: request.table_name,
+            equality: request.equality,
+            inequality: request.inequality,
+            include: request.include,
+            avg_query_cost: request.average_query_cost,
+            avg_impact_pct: request.estimated_impact_percent,
+            last_used: request.last_used,
+            query_hashes: request.query_hashes.unwrap_or_default(),
+        }
     }
 }
 

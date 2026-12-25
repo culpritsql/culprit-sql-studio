@@ -115,7 +115,7 @@ pub(super) fn row(dataset: MssqlDataset) -> Row {
             scan: ScanUse::EvidenceOnly(EvidenceUse::Incidents),
         },
         MssqlDataset::MissingIndexes => {
-            Row { scan: ScanUse::awaits([MssqlCheck::MissingIndex.id()]), ..row(MssqlDataset::IndexOperations) }
+            Row { scan: ScanUse::Read(DatabaseAnalysis::SuggestedIndexes), ..row(MssqlDataset::IndexOperations) }
         }
         MssqlDataset::IndexOperations => Row {
             streams: SAMPLES,

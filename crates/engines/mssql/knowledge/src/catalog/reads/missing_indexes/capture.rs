@@ -57,7 +57,7 @@ impl DatabasePoint for Recommendations {
                 let mut coverage = StateSourceCoverage::observed(source, read.indexes.len() as u32, code.is_none())
                     .with_unread_counts(read.unread_counts);
                 coverage.error_code = code;
-                Ok((coverage, read.indexes.into_iter().map(|native| native.sample).collect()))
+                Ok((coverage, read.indexes))
             }
             Err(error) => Ok((source_failure(source, error)?, vec![])),
         }

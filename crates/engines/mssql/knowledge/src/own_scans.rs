@@ -17,8 +17,8 @@ use crate::{
 };
 use culprit_check_kit::{ListedCheck, SharedCheck};
 use culprit_model::{
-    Error, Result, derived_diagnosis::EvidenceUse, error_detail::DeliveryProblem, finding::FindingCause, locate_error,
-    resources::Pressure,
+    Error, Result, catalog::MissingIndex, derived_diagnosis::EvidenceUse, error_detail::DeliveryProblem,
+    finding::FindingCause, locate_error, resources::Pressure,
 };
 use culprit_protocol::{
     DatasetFields, StateSnapshotDescription,
@@ -81,6 +81,7 @@ where
                     DatabaseAnalysis::PlanCache => ScanRead::Rows(plan_cache),
                     DatabaseAnalysis::Waits => ScanRead::Waits(waits),
                     DatabaseAnalysis::LastFullBackup => ScanRead::Rows(last_full_backup),
+                    DatabaseAnalysis::SuggestedIndexes => ScanRead::Rows(suggested_indexes),
                 }),
             },
         }
@@ -185,6 +186,26 @@ where
         parts.measured.push((FindingCause::FullBackupAge, position));
     }
     parts.upkeep = Some(backup.reading());
+    Ok(parts)
+}
+
+/// What the optimizer asked for. The check needs the tables and indexes of the same database beside it.
+fn suggested_indexes<Session, Lock, Source, Row>(
+    capture: &SavedCapture<'_, Fact<Session, Lock, Source, Row>, Source, Row>,
+) -> Parts<Session, Lock, Source, Row>
+where
+    Session: RequestSession + 'static,
+    Lock: ActivityLock + 'static,
+    Source: ScanSource<Row> + 'static,
+    Row: ScanRow<Fact<Session, Lock, Source, Row>> + 'static,
+{
+    let requests = capture.rows().map(|row| match row.native_fact() {
+        Some(MssqlFact::MssqlMissingIndex(request)) => Ok(MissingIndex::from(request.as_ref().clone())),
+        _ => Err(locate_error!(invalid())),
+    });
+    let mut parts = ScanParts::new(ScanSources::AsRead);
+    parts.delivers = crate::sources::MISSING_INDEXES.delivers;
+    parts.suggested_indexes = Some(requests.collect::<Result<_>>()?);
     Ok(parts)
 }
 

@@ -300,10 +300,7 @@ impl Coverage {
             merge_outcome(sources, outcome);
         }
         for capability in have {
-            if !server.has(capability) {
-                server.capabilities.push(capability);
-            }
-            server.missing.retain(|m| m.capability != capability);
+            server.deliver(capability);
         }
         for missing in missing {
             server.capabilities.retain(|c| *c != missing.capability);

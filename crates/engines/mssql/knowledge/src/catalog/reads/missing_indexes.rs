@@ -45,11 +45,7 @@ pub(crate) fn templates() -> Vec<String> {
 }
 
 const APPLICATION_RECOMMENDATIONS: usize = 10_000;
-pub struct NativeRecommendation {
-    pub sample: MssqlMissingIndexSnapshot,
-    display_last_used: Option<String>,
-}
-fn decode(row: &NativeRow) -> Result<NativeRecommendation, RowError> {
+fn decode(row: &NativeRow) -> Result<MssqlMissingIndexSnapshot, RowError> {
     let narrow = |field| crate::row::narrow(integer(row, field)?);
     let sample = MssqlMissingIndexSnapshot {
         table: MssqlObjectIdentity {
@@ -70,16 +66,17 @@ fn decode(row: &NativeRow) -> Result<NativeRecommendation, RowError> {
         estimated_impact_percent: required_nonnegative_number(row, "avg_user_impact")?,
         last_seek_without_offset: optional_text(row, "last_seek")?,
         last_scan_without_offset: optional_text(row, "last_scan")?,
+        last_used: optional_text(row, "last_used")?,
         reset: culprit_model::ResetMarker::Unknown,
         query_hashes: None,
     };
     if !sample.is_valid() {
         return Err(invalid_data().into());
     }
-    Ok(NativeRecommendation { sample, display_last_used: optional_text(row, "last_used")? })
+    Ok(sample)
 }
 pub struct NativeRecommendations {
-    pub indexes: Vec<NativeRecommendation>,
+    pub indexes: Vec<MssqlMissingIndexSnapshot>,
     pub unread_counts: Vec<UnreadCount>,
     pub query_link_failure: Option<Error>,
 }
@@ -104,14 +101,14 @@ pub async fn read_for_database(
     let mut unread_counts = Vec::new();
     let mut indexes = decode_rows(&rows, &mut unread_counts, |row| {
         let index = decode(row)?;
-        if database_id.is_some_and(|expected| index.sample.table.database_id != expected) {
+        if database_id.is_some_and(|expected| index.table.database_id != expected) {
             return Err(CollectionStop::SourceChanged.error().into());
         }
         Ok(index)
     })?;
     let mut groups = std::collections::BTreeMap::new();
     for (position, index) in indexes.iter().enumerate() {
-        if groups.insert(index.sample.group_handle, position).is_some() {
+        if groups.insert(index.group_handle, position).is_some() {
             return Err(invalid_data());
         }
     }
@@ -141,7 +138,7 @@ pub async fn read_for_database(
     for (index, mut hashes) in indexes.iter_mut().zip(hashes) {
         hashes.sort();
         hashes.dedup();
-        index.sample.query_hashes = Some(hashes);
+        index.query_hashes = Some(hashes);
     }
     Ok(NativeRecommendations { indexes, unread_counts, query_link_failure: None })
 }
@@ -152,26 +149,7 @@ pub struct Recommendations {
 }
 pub async fn application(reader: &mut impl SqlServerSession) -> Result<Recommendations> {
     let read = read(reader, APPLICATION_RECOMMENDATIONS).await?;
-    let indexes = read
-        .indexes
-        .into_iter()
-        .map(|native| {
-            let sample = native.sample;
-            MissingIndex {
-                seeks: sample.seeks.get() as f64,
-                scans: sample.scans.get() as f64,
-                schema: sample.schema,
-                table: sample.table_name,
-                equality: sample.equality,
-                inequality: sample.inequality,
-                include: sample.include,
-                avg_query_cost: sample.average_query_cost,
-                avg_impact_pct: sample.estimated_impact_percent,
-                last_used: native.display_last_used,
-                query_hashes: sample.query_hashes.unwrap_or_default(),
-            }
-        })
-        .collect();
+    let indexes = read.indexes.into_iter().map(MissingIndex::from).collect();
     Ok(Recommendations { indexes, unread_counts: read.unread_counts, query_link_failure: read.query_link_failure })
 }
 

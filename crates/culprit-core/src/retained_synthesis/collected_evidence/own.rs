@@ -193,7 +193,18 @@ where
     EngineFact: From<Own>,
     Recorded<Own>: RecordInScan,
 {
-    let ScanParts { sources, pressure, counts_connections, spaces, upkeep, facts, recorded, measured: rows } = parts;
+    let ScanParts {
+        sources,
+        delivers,
+        pressure,
+        counts_connections,
+        spaces,
+        suggested_indexes,
+        upkeep,
+        facts,
+        recorded,
+        measured: rows,
+    } = parts;
     match sources {
         ScanSources::Explained(outcomes) => {
             for outcome in outcomes {
@@ -206,6 +217,9 @@ where
             record_sources(&mut snapshot.sources, &header.sources, names, capture.complete)?;
         }
     }
+    for &capability in delivers {
+        snapshot.server.deliver(capability);
+    }
     if let Some(base) = pressure {
         snapshot.pressure.get_or_insert_with(Pressure::default).base = base;
     }
@@ -215,6 +229,9 @@ where
     }
     if let Some(spaces) = spaces {
         snapshot.set_spaces(spaces);
+    }
+    if let Some(requests) = suggested_indexes {
+        snapshot.missing_indexes = requests;
     }
     for fact in facts {
         snapshot.set_own_fact(fact.into())?;
