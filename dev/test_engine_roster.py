@@ -182,6 +182,7 @@ class EngineRosterTests(unittest.TestCase):
         union = roster.render_knowledge_union(self.manifest)
         _, declared = union.split("macro_rules! engine_facts")
         declared, asked = declared.split("macro_rules! ask_engines")
+        asked = asked.split("macro_rules! each_engine")[0]
         every = asked.split("    (")[1]
         for owner in self.manifest.owners:
             self.assertEqual(declared.count(f"            {owner.variant}($crate::"), 1)
@@ -189,6 +190,17 @@ class EngineRosterTests(unittest.TestCase):
             self.assertEqual(asked.count(f"::{owner.variant}($fact)"), 1 + len(owner.knowledge.answers))
         self.assertNotIn("_ =>", every)
         self.assertNotIn("$none", every)
+
+    def test_a_group_hands_on_only_the_engines_that_answer_it(self):
+        union = roster.render_knowledge_union(self.manifest)
+        _, handed_on = union.split("macro_rules! each_engine")
+        handed_on = handed_on.split("#[macro_export]")[0]
+        for group in roster.LISTED:
+            _, arm = handed_on.split(f"    ({group}, ")
+            arm = arm.split("    };")[0]
+            for owner in self.manifest.owners:
+                given = f"$each($crate::{owner.tag}::ID, $($union)+::{owner.variant})," in arm
+                self.assertEqual(given, group in owner.knowledge.answers, (group, owner.tag))
 
     def test_only_an_engine_with_reports_of_its_own_has_a_place_among_them(self):
         union = roster.render_knowledge_union(self.manifest)

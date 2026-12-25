@@ -95,55 +95,32 @@ impl ExtendedEventsFrame {
 pub type MssqlExtendedEventsSnapshot =
     culprit_model::native_failures::NativeFailureBatch<MssqlExtendedEventObservation>;
 
-/// Offline Extended Events decoding output (XML or binary `.xel`), including timeline placement and deadlock digests.
+/// Read a supplied file of Extended Events. The file claims no feed and no server.
 #[cfg(feature = "plan-codecs")]
-pub struct DecodedImportedEvents<Job> {
-    pub observations: Vec<MssqlExtendedEventObservation>,
-    pub issues: Vec<culprit_model::plan::NativeLogIssue>,
-    pub stopped: Option<culprit_model::plan::NativeLogProblem>,
-    pub records_examined: u32,
-    pub timeline: Vec<culprit_model::events::ChangeEvent<Job>>,
-    pub unplaced_positions: Vec<u32>,
-    pub deadlocks: Vec<culprit_model::plan::ImportedEventDeadlock>,
-    pub locations: Vec<culprit_model::plan::ImportedEventLocation>,
-    pub has_events_payload: bool,
-}
-
-/// Decode an explicitly selected offline Extended Events XML or binary `.xel` buffer without claiming a native feed.
-#[cfg(feature = "plan-codecs")]
-pub fn decode_imported_events<Job>(
-    input: &[u8],
-    limits: culprit_model::plan::NativeLogLimits,
-    artifact: &str,
-    binary_xel: bool,
-) -> DecodedImportedEvents<Job> {
+pub fn decode_supplied<Job>(
+    log: &culprit_protocol::own_logs::SuppliedLog<'_>,
+    format: culprit_mssql_portable::plan::ExtendedEventsFormat,
+) -> culprit_protocol::own_logs::LogRecords<Vec<MssqlExtendedEventObservation>, Job> {
     use culprit_model::{
         events::{ChangeEvent, EventKind, EventSource},
         i18n::MessageValue,
         message,
         plan::{ImportedEventDeadlock, digest},
     };
+    use culprit_mssql_portable::plan::{
+        ExtendedEventsFormat,
+        events::{parse_xel, parse_xml},
+    };
+    use culprit_protocol::own_logs::{LogEvents, LogRecords};
 
-    let parsed = if binary_xel {
-        culprit_mssql_portable::plan::events::parse_xel(input, limits)
-    } else {
-        culprit_mssql_portable::plan::events::parse_xml(input, limits)
+    let artifact = log.artifact;
+    let parsed = match format {
+        ExtendedEventsFormat::Xel => parse_xel(log.bytes, log.limits),
+        ExtendedEventsFormat::Xml => parse_xml(log.bytes, log.limits),
     };
     let batch = match parsed {
         Ok(batch) => batch,
-        Err(problem) => {
-            return DecodedImportedEvents {
-                observations: Vec::new(),
-                issues: Vec::new(),
-                stopped: Some(problem),
-                records_examined: 0,
-                timeline: Vec::new(),
-                unplaced_positions: Vec::new(),
-                deadlocks: Vec::new(),
-                locations: Vec::new(),
-                has_events_payload: false,
-            };
-        }
+        Err(problem) => return LogRecords::unread(problem),
     };
 
     let mut timeline = Vec::new();
@@ -167,10 +144,9 @@ pub fn decode_imported_events<Job>(
                         MssqlExtendedEventKind::DeadlockReport { .. } => message!("native_logs.mssql.deadlock.title"),
                     },
                 )
-                .detail(if binary_xel {
-                    message!("native_logs.mssql.xel_timeline.detail")
-                } else {
-                    message!("native_logs.mssql.timeline.detail")
+                .detail(match format {
+                    ExtendedEventsFormat::Xel => message!("native_logs.mssql.xel_timeline.detail"),
+                    ExtendedEventsFormat::Xml => message!("native_logs.mssql.timeline.detail"),
                 }),
             );
         } else {
@@ -187,16 +163,13 @@ pub fn decode_imported_events<Job>(
             ImportedEventDeadlock { position, graph }
         })
         .collect();
-    DecodedImportedEvents {
-        observations: batch.records,
+    LogRecords {
+        rows: batch.records,
         issues: batch.issues,
         stopped: batch.stopped,
         records_examined: batch.records_examined,
-        timeline,
-        unplaced_positions,
-        deadlocks,
-        locations: batch.locations,
-        has_events_payload: true,
+        non_failure_records: 0,
+        events: Some(LogEvents { timeline, unplaced_positions, deadlocks, locations: batch.locations }),
     }
 }
 

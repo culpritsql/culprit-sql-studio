@@ -229,6 +229,17 @@ macro_rules! ask_engines {
     };
 }
 
+/// Hand each engine that answers a group to the host's own `$each`: its ID, and its variant of the host's union.
+#[macro_export]
+macro_rules! each_engine {
+    (failure_files, [$($union:tt)+], $each:ident) => {
+        [
+            $each($crate::mssql::ID, $($union)+::Mssql),
+            $each($crate::postgres::ID, $($union)+::Postgres),
+        ]
+    };
+}
+
 /// Declare the closed union of the reports that only their own engine has, and what they answer.
 #[macro_export]
 macro_rules! engine_reports {

@@ -16,6 +16,7 @@ pub use culprit_model::plan::{NativeLogIssue, NativeLogLimits, NativeLogProblem}
 pub use record::{PostgresFailureKind, PostgresLogRecord};
 
 pub use super::log::{PostgresLogFailureObservation, PostgresLogFormat};
+use culprit_protocol::own_logs::{LogRecords, SuppliedLog};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ParsedLogBatch {
@@ -125,55 +126,38 @@ fn parse_page(
     Ok(page)
 }
 
-/// Offline decoding summary for a supplied PostgreSQL structured log buffer or file.
-pub struct DecodedOfflineLogBatch {
-    pub observations: Vec<PostgresLogFailureObservation>,
-    pub issues: Vec<NativeLogIssue>,
-    pub stopped: Option<NativeLogProblem>,
-    pub records_examined: u32,
-    pub non_failure_records: u32,
-}
-
-/// Decode an offline PostgreSQL structured log buffer (`complete = true` for whole buffer, `false` for bounded prefix),
-/// converting each parsed record into a validated [`PostgresLogFailureObservation`] and sorting all issues by position.
-pub fn decode_offline_batch(
-    input: &[u8],
+/// Read a supplied structured log. Only a whole file may end without a line break after its last record.
+pub fn decode_supplied<Job>(
+    log: &SuppliedLog<'_>,
     format: PostgresLogFormat,
-    limits: NativeLogLimits,
-    complete: bool,
-) -> DecodedOfflineLogBatch {
-    let parsed = if complete {
-        parse(input, format, limits)
+) -> LogRecords<Vec<PostgresLogFailureObservation>, Job> {
+    let parsed = if log.complete {
+        parse(log.bytes, format, log.limits)
     } else {
-        parse_prefix(input, format, limits).map(|page| page.batch)
+        parse_prefix(log.bytes, format, log.limits).map(|page| page.batch)
     };
     match parsed {
         Ok(batch) => {
             let mut issues = batch.issues;
-            let mut observations = Vec::new();
+            let mut rows = Vec::new();
             for row in batch.records {
                 let position = row.position;
                 match row.into_observation() {
-                    Ok(row) => observations.push(row),
+                    Ok(row) => rows.push(row),
                     Err(_) => issues.push(NativeLogIssue { position, problem: NativeLogProblem::NativeShape }),
                 }
             }
             issues.sort_by_key(|issue| issue.position);
-            DecodedOfflineLogBatch {
-                observations,
+            LogRecords {
+                rows,
                 issues,
                 stopped: batch.stopped,
                 records_examined: batch.records_examined,
                 non_failure_records: batch.non_failure_records,
+                events: None,
             }
         }
-        Err(problem) => DecodedOfflineLogBatch {
-            observations: Vec::new(),
-            issues: Vec::new(),
-            stopped: Some(problem),
-            records_examined: 0,
-            non_failure_records: 0,
-        },
+        Err(problem) => LogRecords::unread(problem),
     }
 }
 

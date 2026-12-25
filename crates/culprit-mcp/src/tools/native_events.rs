@@ -1,10 +1,9 @@
 //! Supplied XML and base64 XEL payloads are data: no file path, saved database, source read or warehouse authority is acquired.
 
 use super::*;
-use culprit_model::error::{Error, Result};
+use culprit_model::error::{Error, ErrorCode, Result};
 use culprit_model::{error_detail::DeliveryProblem, limits::OperationHandle, plan::NativeLogLimits};
 use culprit_workspace::NativeLogFormat;
-use culprit_workspace::native_logs::formats::{EVENT_XEL, EVENT_XML};
 
 pub(crate) const NATIVE_EVENTS_TOOL: &str = "analyze_event_xml";
 pub(crate) const NATIVE_EVENTS_XEL_TOOL: &str = "analyze_event_xel";
@@ -54,12 +53,12 @@ impl CulpritMcp {
         operation: Option<OperationHandle>,
     ) -> ToolResult<Disclosed<Value>> {
         let input: EventXmlArgs = args(value)?;
-        self.roster().require(EVENT_XML.engine)?;
+        let format = self.event_format("xml")?;
         let limits = NativeLogLimits::default();
         if input.xml.len() > limits.input_bytes {
             return Err(too_long("xml", limits));
         }
-        self.run_event_analysis(input.xml.into_bytes(), EVENT_XML.format, limits, operation).await.map_err(Into::into)
+        self.run_event_analysis(input.xml.into_bytes(), format, limits, operation).await.map_err(Into::into)
     }
 
     pub(super) async fn analyze_event_xel(
@@ -68,7 +67,7 @@ impl CulpritMcp {
         operation: Option<OperationHandle>,
     ) -> ToolResult<Disclosed<Value>> {
         let input: EventXelArgs = args(value)?;
-        self.roster().require(EVENT_XEL.engine)?;
+        let format = self.event_format("xel")?;
         let limits = NativeLogLimits::default();
         let max_encoded = (limits.input_bytes / 3 + 2) * 4;
         if input.xel_base64.len() > max_encoded {
@@ -78,7 +77,15 @@ impl CulpritMcp {
         if decoded.len() > limits.input_bytes {
             return Err(too_long("xel_base64", limits));
         }
-        self.run_event_analysis(decoded, EVENT_XEL.format, limits, operation).await.map_err(Into::into)
+        self.run_event_analysis(decoded, format, limits, operation).await.map_err(Into::into)
+    }
+
+    /// The format of files with this extension, if the engine that reads it is installed.
+    fn event_format(&self, extension: &str) -> Result<NativeLogFormat> {
+        let format = NativeLogFormat::for_extension(extension)
+            .ok_or_else(|| Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")))?;
+        self.roster().require(format.engine())?;
+        Ok(format)
     }
 
     async fn run_event_analysis(

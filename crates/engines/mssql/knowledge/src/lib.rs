@@ -48,6 +48,8 @@ mod native_time;
 pub mod operational_sections;
 pub mod operations;
 pub mod own_checks;
+#[cfg(feature = "plan-codecs")]
+mod own_logs;
 pub mod own_reports;
 pub mod own_rows;
 pub mod own_scans;

@@ -22,7 +22,7 @@ async fn cancellation_waits_for_the_same_admitted_cpu_owner_before_reusing_its_p
                 released.recv_timeout(Duration::from_secs(2)).unwrap();
                 culprit_workspace::native_logs::analyze_bytes_with(
                     b"<events/>",
-                    NativeLogFormat::MssqlExtendedEventsXml,
+                    NativeLogFormat::named("mssql-extended-events-xml").unwrap(),
                     Default::default(),
                     operation,
                 )
@@ -57,7 +57,7 @@ async fn caller_drop_cannot_release_a_slot_while_the_actual_blocking_worker_is_s
                 released.recv_timeout(Duration::from_secs(2)).unwrap();
                 culprit_workspace::native_logs::analyze_bytes_with(
                     b"<events/>",
-                    NativeLogFormat::MssqlExtendedEventsXml,
+                    NativeLogFormat::named("mssql-extended-events-xml").unwrap(),
                     Default::default(),
                     operation,
                 )
@@ -94,7 +94,7 @@ async fn selected_path_uses_the_canonical_engine_reader_and_bounds_without_retur
         move |operation| {
             culprit_workspace::native_logs::analyze_file_with(
                 &selected,
-                NativeLogFormat::MssqlExtendedEventsXml,
+                NativeLogFormat::named("mssql-extended-events-xml").unwrap(),
                 Default::default(),
                 operation,
             )
@@ -103,9 +103,12 @@ async fn selected_path_uses_the_canonical_engine_reader_and_bounds_without_retur
     .await;
     std::fs::remove_file(&path).unwrap();
     let result = result.unwrap();
-    let expected =
-        culprit_workspace::native_logs::analyze_bytes(xml, NativeLogFormat::MssqlExtendedEventsXml, Default::default())
-            .unwrap();
+    let expected = culprit_workspace::native_logs::analyze_bytes(
+        xml,
+        NativeLogFormat::named("mssql-extended-events-xml").unwrap(),
+        Default::default(),
+    )
+    .unwrap();
     assert_eq!(result.input, expected.input);
     assert_eq!(result.report, expected.report);
     assert_eq!(result.native_events, expected.native_events);
@@ -125,7 +128,7 @@ async fn selected_path_uses_the_canonical_engine_reader_and_bounds_without_retur
         move |operation| {
             culprit_workspace::native_logs::analyze_file_with(
                 &path,
-                NativeLogFormat::MssqlExtendedEventsXml,
+                NativeLogFormat::named("mssql-extended-events-xml").unwrap(),
                 Default::default(),
                 operation,
             )
@@ -140,8 +143,8 @@ async fn selected_path_uses_the_canonical_engine_reader_and_bounds_without_retur
 async fn selected_xel_path_dispatches_binary_decoder_without_cross_fallback_or_returning_the_path() {
     use std::path::Path;
     use std::sync::atomic::{AtomicU64, Ordering};
-    assert_eq!(format_for_path(Path::new("/tmp/capture.XEL")).unwrap(), NativeLogFormat::MssqlExtendedEventsXel);
-    assert_eq!(format_for_path(Path::new("/tmp/capture.xml")).unwrap(), NativeLogFormat::MssqlExtendedEventsXml);
+    assert_eq!(format_for_path(Path::new("/tmp/capture.XEL")).unwrap().name(), "mssql-extended-events-xel");
+    assert_eq!(format_for_path(Path::new("/tmp/capture.xml")).unwrap().name(), "mssql-extended-events-xml");
     assert!(format_for_path(Path::new("/tmp/capture.sqlplan")).is_err());
 
     const SAMPLE_XEL: &[u8] =
@@ -167,7 +170,7 @@ async fn selected_xel_path_dispatches_binary_decoder_without_cross_fallback_or_r
     .await;
     std::fs::remove_file(&path).unwrap();
     let result = result.unwrap();
-    assert_eq!(result.input.format, NativeLogFormat::MssqlExtendedEventsXel);
+    assert_eq!(result.input.format, NativeLogFormat::named("mssql-extended-events-xel").unwrap());
     let culprit_core::EngineFact::Mssql(culprit_core::facts::MssqlFact::ExtendedEvents(evidence)) = &result.evidence
     else {
         panic!("expected mssql extended events")

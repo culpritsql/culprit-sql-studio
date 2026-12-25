@@ -11,53 +11,9 @@ use culprit_model::{
     plan::{ImportedEventDeadlock, ImportedEventLocation, NativeLogIssue, NativeLogLimits, NativeLogProblem, digest},
     t,
 };
-use culprit_mssql_portable::plan::MssqlExtendedEventObservation;
+use culprit_protocol::own_logs::{LogEvents, SuppliedLog};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
-
-/// Decoded rows from one explicitly selected input. No supplied file claims a shared resource.
-pub enum ImportedLogRows {
-    Mssql(Vec<MssqlExtendedEventObservation>),
-    Postgres(Vec<culprit_core::facts::postgres::OfflinePostgresLogObservation>),
-}
-
-impl ImportedLogRows {
-    pub fn is_empty(&self) -> bool {
-        match self {
-            Self::Mssql(rows) => rows.is_empty(),
-            Self::Postgres(rows) => rows.is_empty(),
-        }
-    }
-
-    pub fn into_evidence(self, source: String, observed_from: String, observed_until: String) -> Option<EngineFact> {
-        match self {
-            Self::Mssql(observations) => culprit_core::facts::mssql::unowned_extended_events_fact(
-                observations,
-                source,
-                observed_from,
-                observed_until,
-            ),
-            Self::Postgres(observations) => culprit_core::facts::postgres::unowned_log_failures_fact(
-                observations,
-                source,
-                observed_from,
-                observed_until,
-            ),
-        }
-    }
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-pub enum NativeLogFormat {
-    PostgresJson,
-    PostgresCsv13,
-    PostgresCsv,
-    /// Explicit XML exported from Extended Events; binary .xel files are refused on this route.
-    MssqlExtendedEventsXml,
-    /// Explicit binary SQL Server Extended Events (.xel) artifact; XML text is refused on this route.
-    MssqlExtendedEventsXel,
-}
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 pub struct NativeLogArtifact {
@@ -105,9 +61,15 @@ pub struct ImportedNativeEvents {
     pub locations: Vec<ImportedEventLocation>,
 }
 
-pub mod formats;
-mod mssql;
-mod postgres;
+impl From<LogEvents<culprit_core::JobExecutionIdentity>> for ImportedNativeEvents {
+    fn from(events: LogEvents<culprit_core::JobExecutionIdentity>) -> Self {
+        let LogEvents { timeline, unplaced_positions, deadlocks, locations } = events;
+        Self { timeline, unplaced_positions, deadlocks, locations }
+    }
+}
+
+mod formats;
+pub use formats::NativeLogFormat;
 use std::{io::Read, path::Path};
 
 pub const LOG_IMPORT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
@@ -124,14 +86,13 @@ pub fn prepare_presentation(
     roster: &culprit_model::Roster,
     disclosure: culprit_model::AdviceDisclosure,
 ) -> Result<(NativeLogAnalysis, culprit_model::AdvicePresentation)> {
-    let input =
-        formats::INPUTS.iter().find(|entry| entry.format == analysis.input.format).ok_or_else(invalid_capture)?;
-    let owner = roster.require(input.engine)?;
-    if &analysis.evidence.engine() != input.engine
+    let engine = analysis.input.format.engine();
+    let owner = roster.require(engine)?;
+    if &analysis.evidence.engine() != engine
         || analysis.native_events.as_ref().is_some_and(|events| {
-            events.deadlocks.iter().any(|entry| entry.graph.advice_engine().is_some_and(|id| id != input.engine))
+            events.deadlocks.iter().any(|entry| entry.graph.advice_engine().is_some_and(|id| id != engine))
         })
-        || !analysis.evidence.project_unowned_native_failures(input.engine, disclosure)
+        || !analysis.evidence.project_unowned_native_failures(engine, disclosure)
     {
         return Err(invalid_capture());
     }
@@ -224,7 +185,7 @@ fn validate_limits(limits: NativeLogLimits) -> Result<()> {
 }
 
 fn analyze(
-    input: &[u8],
+    bytes: &[u8],
     format: NativeLogFormat,
     limits: NativeLogLimits,
     started: String,
@@ -233,68 +194,42 @@ fn analyze(
 ) -> Result<NativeLogAnalysis> {
     let artifact = NativeLogArtifact {
         format,
-        sha256: digest(input),
-        bytes: input.len() as u64,
+        sha256: digest(bytes),
+        bytes: bytes.len() as u64,
         complete: complete_input,
         limitation: if complete_input { None } else { Some(input_problem.unwrap_or(NativeLogProblem::InputLimit)) },
     };
-    let decoded = decode(input, format, limits, complete_input, &artifact.sha256)?;
-    let source_name = match format {
-        NativeLogFormat::MssqlExtendedEventsXml => "supplied-mssql-event-xml",
-        NativeLogFormat::MssqlExtendedEventsXel => "supplied-mssql-event-xel",
-        _ => "supplied-postgres-log",
-    };
-    let partial = !complete_input || decoded.stopped.is_some() || !decoded.issues.is_empty();
+    let input = format.input();
+    let supplied = SuppliedLog { bytes, limits, complete: complete_input, artifact: &artifact.sha256 };
+    let records = input.read(&supplied, started, utc_now);
+    let evidence = records.rows.ok_or_else(invalid_capture)?;
+    let partial = !complete_input || records.stopped.is_some() || !records.issues.is_empty();
     let reason = partial.then(|| message!("native_logs.partial"));
     let source = SourceOutcome {
-        source: culprit_model::SourceId::parse(source_name)?,
+        source: culprit_model::SourceId::parse(input.names.source)?,
         state: if partial {
             SourceState::Partial
-        } else if decoded.observations.is_empty() {
+        } else if evidence.native_failures_count() == Some(0) {
             SourceState::Empty
         } else {
             SourceState::Collected
         },
         reason: reason.map(culprit_model::LocalizedText::new),
     };
-    let evidence =
-        decoded.observations.into_evidence(source_name.into(), started, utc_now()).ok_or_else(invalid_capture)?;
     let report = culprit_core::analysis::native_failures::explain(&evidence, Some(&source))?;
     Ok(NativeLogAnalysis {
         input: artifact,
         evidence,
         source,
-        records_examined: decoded.records_examined,
-        non_failure_records: decoded.non_failure_records,
-        issues: decoded.issues,
-        stopped: decoded.stopped,
+        records_examined: records.records_examined,
+        non_failure_records: records.non_failure_records,
+        issues: records.issues,
+        stopped: records.stopped,
         report,
-        native_events: decoded.native_events,
+        native_events: records.events.map(ImportedNativeEvents::from),
     })
 }
 
-struct DecodedLog {
-    observations: ImportedLogRows,
-    issues: Vec<NativeLogIssue>,
-    stopped: Option<NativeLogProblem>,
-    records_examined: u32,
-    non_failure_records: u32,
-    native_events: Option<ImportedNativeEvents>,
-}
-
-fn decode(
-    input: &[u8],
-    format: NativeLogFormat,
-    limits: NativeLogLimits,
-    complete: bool,
-    artifact: &str,
-) -> Result<DecodedLog> {
-    Ok(match format {
-        NativeLogFormat::MssqlExtendedEventsXml => mssql::decode(input, limits, artifact),
-        NativeLogFormat::MssqlExtendedEventsXel => mssql::decode_xel(input, limits, artifact),
-        _ => postgres::decode(input, format, limits, complete),
-    })
-}
 fn read_bounded(reader: &mut impl Read, limit: usize, operation: &OperationHandle) -> Result<Vec<u8>> {
     let mut bytes = Vec::new();
     let mut chunk = [0u8; 8192];
@@ -335,6 +270,11 @@ fn read_failed(error: std::io::Error) -> Error {
 }
 
 #[cfg(test)]
+fn named(name: &str) -> NativeLogFormat {
+    NativeLogFormat::named(name).unwrap()
+}
+
+#[cfg(test)]
 mod event_tests;
 #[cfg(test)]
 mod recorded_tests;
@@ -345,13 +285,8 @@ mod tests;
 mod boundary_tests {
     #[test]
     fn native_logs_submodules_contain_zero_provider_imports_or_engine_fact_matches() {
-        for (name, source) in [
-            ("formats.rs", include_str!("native_logs/formats.rs")),
-            ("postgres.rs", include_str!("native_logs/postgres.rs")),
-            ("mssql.rs", include_str!("native_logs/mssql.rs")),
-        ] {
-            assert!(!source.contains("EngineFact"), "{name} must not match or construct EngineFact");
-            assert!(!source.contains("_provider"), "{name} must not import any provider crate");
-        }
+        let formats = include_str!("native_logs/formats.rs");
+        assert!(!formats.contains("EngineFact"), "formats.rs must not match or construct EngineFact");
+        assert!(!formats.contains("_provider"), "formats.rs must not import any provider crate");
     }
 }

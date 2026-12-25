@@ -29,7 +29,7 @@ fn input(records: &[Value]) -> Vec<u8> {
     records.iter().map(Value::to_string).collect::<Vec<_>>().join("\n").into_bytes()
 }
 fn analyze(input: &[u8]) -> NativeLogAnalysis {
-    analyze_bytes(input, NativeLogFormat::PostgresJson, NativeLogLimits::default()).unwrap()
+    analyze_bytes(input, named("postgres-json"), NativeLogLimits::default()).unwrap()
 }
 
 #[test]
@@ -165,7 +165,7 @@ fn byte_prefix_and_record_stops_keep_independent_provenance_and_positive_rows() 
     let bytes = format!("{line}\n{line}\n").into_bytes();
     let limits =
         NativeLogLimits { input_bytes: line.len() + 2, record_bytes: line.len() + 1, field_bytes: 128, records: 1 };
-    let analysis = analyze_bytes(&bytes, NativeLogFormat::PostgresJson, limits).unwrap();
+    let analysis = analyze_bytes(&bytes, named("postgres-json"), limits).unwrap();
     assert_eq!(pg(&analysis).observations.len(), 1);
     assert!(!analysis.input.complete);
     assert_eq!(analysis.input.limitation, Some(NativeLogProblem::InputLimit));
@@ -187,7 +187,7 @@ fn clipped_csv_does_not_publish_a_shortened_native_query_id() {
     let input = format!("{line}\n{line}\n");
     let limits =
         NativeLogLimits { input_bytes: input.len() - 3, record_bytes: line.len() + 1, field_bytes: 32, records: 4 };
-    let analysis = analyze_bytes(input.as_bytes(), NativeLogFormat::PostgresCsv, limits).unwrap();
+    let analysis = analyze_bytes(input.as_bytes(), named("postgres-csv"), limits).unwrap();
     assert_eq!(analysis.source.state, SourceState::Partial);
     assert!(analysis.issues.is_empty());
     let [row] = pg(&analysis).observations.as_slice() else {
@@ -209,10 +209,7 @@ fn invalid_bytes_and_native_shape_are_partial_instead_of_empty_healthy_evidence(
     assert_eq!(partial.issues[0].problem, NativeLogProblem::NativeShape);
     assert_eq!(pg(&partial).observations[0].position, 1);
     assert_eq!(partial.source.state, SourceState::Partial);
-    assert!(
-        analyze_bytes(&[], NativeLogFormat::PostgresJson, NativeLogLimits { records: 0, ..Default::default() })
-            .is_err()
-    );
+    assert!(analyze_bytes(&[], named("postgres-json"), NativeLogLimits { records: 0, ..Default::default() }).is_err());
     let empty = analyze(&[]);
     assert_eq!(empty.source.state, SourceState::Empty);
     assert!(empty.is_read_complete());
@@ -228,17 +225,15 @@ fn selected_regular_file_and_supplied_bytes_follow_the_same_safe_parser_and_repo
     let mut file = tempfile::NamedTempFile::new().unwrap();
     file.write_all(&bytes).unwrap();
     file.flush().unwrap();
-    let local = analyze_file(file.path(), NativeLogFormat::PostgresJson, NativeLogLimits::default()).unwrap();
+    let local = analyze_file(file.path(), named("postgres-json"), NativeLogLimits::default()).unwrap();
     let supplied = analyze(&bytes);
     assert_eq!(local.input, supplied.input);
     assert_eq!(pg(&local).observations, pg(&supplied).observations);
     assert_eq!(local.report, supplied.report);
     assert!(local.is_read_complete());
-    assert!(
-        analyze_file(file.path().parent().unwrap(), NativeLogFormat::PostgresJson, NativeLogLimits::default()).is_err()
-    );
+    assert!(analyze_file(file.path().parent().unwrap(), named("postgres-json"), NativeLogLimits::default()).is_err());
     #[cfg(unix)]
-    assert!(analyze_file(Path::new("/dev/null"), NativeLogFormat::PostgresJson, NativeLogLimits::default()).is_err());
+    assert!(analyze_file(Path::new("/dev/null"), named("postgres-json"), NativeLogLimits::default()).is_err());
     assert!(!serde_json::to_string(&local).unwrap().contains(&file.path().display().to_string()));
 }
 
@@ -249,7 +244,7 @@ fn selected_large_file_retains_a_bounded_prefix_without_claiming_native_feed_com
     write!(file, "{row}\n{row}\n").unwrap();
     let limits =
         NativeLogLimits { input_bytes: row.len() + 1, record_bytes: row.len() + 1, field_bytes: 128, records: 1024 };
-    let analysis = analyze_file(file.path(), NativeLogFormat::PostgresJson, limits).unwrap();
+    let analysis = analyze_file(file.path(), named("postgres-json"), limits).unwrap();
     assert_eq!(analysis.input.bytes, limits.input_bytes as u64);
     assert_eq!(pg(&analysis).observations.len(), 1);
     assert_eq!(analysis.input.limitation, Some(NativeLogProblem::InputLimit));
@@ -277,7 +272,7 @@ fn declared_csv_native_versions_follow_the_public_analysis_route_without_inferre
     ] {
         columns[column] = value.into();
     }
-    for (format, length) in [(NativeLogFormat::PostgresCsv13, 24), (NativeLogFormat::PostgresCsv, 26)] {
+    for (format, length) in [(named("postgres-csv13"), 24), (named("postgres-csv"), 26)] {
         let encoded = columns[..length].join(",");
         let analysis = analyze_bytes(encoded.as_bytes(), format, NativeLogLimits::default()).unwrap();
         assert!(analysis.is_read_complete());
@@ -287,23 +282,8 @@ fn declared_csv_native_versions_follow_the_public_analysis_route_without_inferre
         assert_eq!(row.query_id.as_deref(), if length == 26 { Some("-9007199254740993") } else { None });
     }
     let truncated = columns[..24].join(",");
-    let analysis =
-        analyze_bytes(truncated.as_bytes(), NativeLogFormat::PostgresCsv, NativeLogLimits::default()).unwrap();
+    let analysis = analyze_bytes(truncated.as_bytes(), named("postgres-csv"), NativeLogLimits::default()).unwrap();
     assert_eq!(analysis.source.state, SourceState::Partial);
     assert!(pg(&analysis).observations.is_empty());
     assert_eq!(analysis.issues[0].problem, NativeLogProblem::CsvColumnCount);
-}
-
-#[test]
-fn supplied_rows_require_ordered_utc_capture_bounds_for_each_owner() {
-    use super::ImportedLogRows;
-    let start = "2026-01-10T01:00:00Z";
-    let end = "2026-01-10T01:00:01Z";
-    for (from, until, allowed) in [(start, end, true), (end, start, false), (start, "2026-01-10T02:00:01+01:00", false)]
-    {
-        for rows in [ImportedLogRows::Mssql(vec![]), ImportedLogRows::Postgres(vec![])] {
-            assert!(rows.is_empty());
-            assert_eq!(rows.into_evidence("supplied".into(), from.into(), until.into()).is_some(), allowed);
-        }
-    }
 }

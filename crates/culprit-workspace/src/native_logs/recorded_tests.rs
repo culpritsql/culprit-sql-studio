@@ -105,22 +105,22 @@ fn every_format_returns_what_it_returned_before() {
     let small = |input_bytes| NativeLogLimits { input_bytes, record_bytes: 2048, field_bytes: 1024, records: 2 };
     let (json, xml, csv13, csv) = (json_lines(), events(), csv(24), csv(26));
     let cases: [(&str, &[u8], NativeLogFormat, NativeLogLimits); 16] = [
-        ("json", json.as_bytes(), NativeLogFormat::PostgresJson, usual),
-        ("json cut off", json.as_bytes(), NativeLogFormat::PostgresJson, small(2048)),
-        ("json empty", b"", NativeLogFormat::PostgresJson, usual),
-        ("json not utf-8", &[0xff], NativeLogFormat::PostgresJson, usual),
-        ("csv13", csv13.as_bytes(), NativeLogFormat::PostgresCsv13, usual),
-        ("csv", csv.as_bytes(), NativeLogFormat::PostgresCsv, usual),
-        ("csv of version 13", csv13.as_bytes(), NativeLogFormat::PostgresCsv, usual),
-        ("csv13 of version 14", csv.as_bytes(), NativeLogFormat::PostgresCsv13, usual),
-        ("xml", xml.as_bytes(), NativeLogFormat::MssqlExtendedEventsXml, usual),
-        ("xml with few records", xml.as_bytes(), NativeLogFormat::MssqlExtendedEventsXml, small(8192)),
-        ("xml without events", b"<events/>", NativeLogFormat::MssqlExtendedEventsXml, usual),
-        ("xml not complete", b"<events><event", NativeLogFormat::MssqlExtendedEventsXml, usual),
-        ("xel read as xml", XEL, NativeLogFormat::MssqlExtendedEventsXml, usual),
-        ("xel", XEL, NativeLogFormat::MssqlExtendedEventsXel, usual),
-        ("xel cut off", XEL, NativeLogFormat::MssqlExtendedEventsXel, small(40_000)),
-        ("xml read as xel", xml.as_bytes(), NativeLogFormat::MssqlExtendedEventsXel, usual),
+        ("json", json.as_bytes(), named("postgres-json"), usual),
+        ("json cut off", json.as_bytes(), named("postgres-json"), small(2048)),
+        ("json empty", b"", named("postgres-json"), usual),
+        ("json not utf-8", &[0xff], named("postgres-json"), usual),
+        ("csv13", csv13.as_bytes(), named("postgres-csv13"), usual),
+        ("csv", csv.as_bytes(), named("postgres-csv"), usual),
+        ("csv of version 13", csv13.as_bytes(), named("postgres-csv"), usual),
+        ("csv13 of version 14", csv.as_bytes(), named("postgres-csv13"), usual),
+        ("xml", xml.as_bytes(), named("mssql-extended-events-xml"), usual),
+        ("xml with few records", xml.as_bytes(), named("mssql-extended-events-xml"), small(8192)),
+        ("xml without events", b"<events/>", named("mssql-extended-events-xml"), usual),
+        ("xml not complete", b"<events><event", named("mssql-extended-events-xml"), usual),
+        ("xel read as xml", XEL, named("mssql-extended-events-xml"), usual),
+        ("xel", XEL, named("mssql-extended-events-xel"), usual),
+        ("xel cut off", XEL, named("mssql-extended-events-xel"), small(40_000)),
+        ("xml read as xel", xml.as_bytes(), named("mssql-extended-events-xel"), usual),
     ];
     let mut found: Map<String, Value> = Map::new();
     culprit_model::i18n::scope("en", || {
@@ -128,9 +128,10 @@ fn every_format_returns_what_it_returned_before() {
             found.insert(name.into(), answers(input, format, limits));
         }
     });
-    let options = formats::INPUTS.iter().map(|input| json!([input.name, input.format, input.engine]));
+    let options = NativeLogFormat::all().map(|format| json!([format.option(), format, format.engine()]));
     found.insert("options".into(), options.collect());
-    let extensions = formats::event_extensions().map(|extension| json!([extension, formats::event_format(extension)]));
+    let extensions =
+        NativeLogFormat::extensions().map(|extension| json!([extension, NativeLogFormat::for_extension(extension)]));
     found.insert("extensions".into(), extensions.collect());
 
     let found = Value::Object(found);

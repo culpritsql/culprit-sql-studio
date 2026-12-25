@@ -15,6 +15,8 @@ use culprit_protocol::{DefinitionFields, ObservedSourceId, redact::FactShareDisp
 
 use culprit_postgres_knowledge::native_failures::log::{PostgresLogFailureObservation, PostgresLogFailuresSnapshot};
 
+use culprit_postgres_portable::capture::PostgresLogFormat;
+
 use culprit_model::{native_counters::NativeCounterSet, replication::NativeReplicationSample};
 use culprit_protocol::ActivitySnapshotDescription;
 
@@ -471,29 +473,6 @@ impl From<crate::telemetry::PostgresReadableSecondaryRecoveryPoint> for EngineFa
     fn from(point: crate::telemetry::PostgresReadableSecondaryRecoveryPoint) -> Self {
         PostgresFact::ReadableSecondaryRecovery(Box::new(point)).into()
     }
-}
-
-pub use culprit_postgres_knowledge::native_failures::structured_logs::{
-    DecodedOfflineLogBatch, PostgresLogFailureObservation as OfflinePostgresLogObservation, PostgresLogFormat,
-    decode_offline_batch as decode_offline_postgres_logs,
-};
-
-/// Build and validate an unowned PostgreSQL offline log-failures fact without exposing `EngineFact` variant assembly.
-pub fn unowned_log_failures_fact(
-    observations: Vec<PostgresLogFailureObservation>,
-    source: String,
-    observed_from: String,
-    observed_until: String,
-) -> Option<EngineFact> {
-    let fact =
-        EngineFact::Postgres(PostgresFact::LogFailures(Box::new(culprit_model::native_failures::NativeFailureBatch {
-            source,
-            observed_from,
-            observed_until,
-            resource: None,
-            observations,
-        })));
-    fact.is_valid_native_failures_read().then_some(fact)
 }
 
 /// Decode one file-feed page of PostgreSQL structured logs into operational telemetry records (`Issue 5`).

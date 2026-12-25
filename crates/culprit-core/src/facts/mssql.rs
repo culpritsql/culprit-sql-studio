@@ -312,34 +312,3 @@ impl From<crate::telemetry::MssqlReadableSecondaryRecoveryPoint> for EngineFact 
         MssqlFact::ReadableSecondaryRecovery(Box::new(point)).into()
     }
 }
-
-pub type DecodedImportedMssqlEvents =
-    culprit_mssql::native_failures::extended_events::DecodedImportedEvents<crate::JobExecutionIdentity>;
-
-/// Decode an offline SQL Server Extended Events XML or binary `.xel` buffer without claiming a native feed (`Issue 6`).
-pub fn decode_imported_extended_events(
-    input: &[u8],
-    limits: culprit_model::plan::NativeLogLimits,
-    artifact: &str,
-    binary_xel: bool,
-) -> DecodedImportedMssqlEvents {
-    culprit_mssql::native_failures::extended_events::decode_imported_events(input, limits, artifact, binary_xel)
-}
-
-/// Build and validate an unowned SQL Server offline Extended Events fact without exposing `EngineFact` variant assembly.
-pub fn unowned_extended_events_fact(
-    observations: Vec<culprit_mssql_portable::plan::MssqlExtendedEventObservation>,
-    source: String,
-    observed_from: String,
-    observed_until: String,
-) -> Option<EngineFact> {
-    let fact =
-        EngineFact::Mssql(MssqlFact::ExtendedEvents(Box::new(culprit_model::native_failures::NativeFailureBatch {
-            source,
-            observed_from,
-            observed_until,
-            resource: None,
-            observations,
-        })));
-    fact.is_valid_native_failures_read().then_some(fact)
-}

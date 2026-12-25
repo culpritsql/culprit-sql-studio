@@ -500,6 +500,10 @@ def render_knowledge_cargo(manifest: Manifest) -> str:
     return "\n".join([*lines, ""])
 
 
+# The groups whose engines the host lists, instead of only asking a fact that it already has.
+LISTED = ("failure_files",)
+
+
 def render_knowledge_union(manifest: Manifest) -> str:
     """Macros, because a union that names Core's rows has to be declared in Core: no lower package can hold them."""
     owners = manifest.in_presentation_order()
@@ -750,6 +754,19 @@ def render_knowledge_union(manifest: Manifest) -> str:
     for group, doc in manifest.answer_groups.items():
         lines.append(f"    // {doc}")
         arm(group, [owner for owner in owners if group in owner.knowledge.answers], True)
+    lines.append("}")
+    lines.extend([
+        "",
+        "/// Hand each engine that answers a group to the host's own `$each`: its ID, and its variant of the host's union.",
+        "#[macro_export]",
+        "macro_rules! each_engine {",
+    ])
+    for group in LISTED:
+        lines.append(f"    ({group}, [$($union:tt)+], $each:ident) => {{")
+        lines.append("        [")
+        lines.extend(f"            $each($crate::{owner.tag.replace('-', '_')}::ID, $($union)+::{owner.variant}),"
+                     for owner in owners if group in owner.knowledge.answers)
+        lines.extend(["        ]", "    };"])
     lines.append("}")
     if any(owner.knowledge.reports for owner in owners):
         lines.extend(own_reports())

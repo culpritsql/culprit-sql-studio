@@ -30,6 +30,7 @@ pub mod redact;
 #[doc(hidden)]
 pub mod retained_synthesis;
 pub mod signals;
+pub mod supplied_logs;
 pub mod synthesis_report;
 pub mod telemetry;
 pub mod warehouse_projection;

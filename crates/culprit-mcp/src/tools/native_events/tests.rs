@@ -31,7 +31,7 @@ async fn evidence_only_intake_uses_the_engine_report_artifact_clocks_and_single_
     let text = format!("<events>{}{}</events>", xml("2020-01-01T12:00:00Z"), xml("2020-01-01T13:00:00"));
     let expected = culprit_workspace::native_logs::analyze_bytes(
         text.as_bytes(),
-        NativeLogFormat::MssqlExtendedEventsXml,
+        NativeLogFormat::named("mssql-extended-events-xml").unwrap(),
         Default::default(),
     )
     .unwrap();
@@ -133,7 +133,7 @@ async fn binary_xel_mcp_tool_decodes_base64_payload_in_evidence_only_mode_withou
 
     let expected = culprit_workspace::native_logs::analyze_bytes(
         SAMPLE_XEL,
-        NativeLogFormat::MssqlExtendedEventsXel,
+        NativeLogFormat::named("mssql-extended-events-xel").unwrap(),
         Default::default(),
     )
     .unwrap();
