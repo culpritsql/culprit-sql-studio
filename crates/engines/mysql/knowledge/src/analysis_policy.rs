@@ -44,7 +44,7 @@ pub static ANALYSIS_POLICY: EngineAnalysisPolicy = EngineAnalysisPolicy {
     ],
     connection_churn: Some(&crate::connection_churn::RULE),
     statements: crate::failure_advice::STATEMENT_POLICY,
-    recorded_statements: None,
+    recorded_statements: Some(&crate::recorded_statements::DigestStatements),
     large_value_advice: None,
     assess_statistics: |_| Default::default(),
     foreign_key_words: ForeignKeyWords::NONE,
