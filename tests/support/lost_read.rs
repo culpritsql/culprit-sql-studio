@@ -141,11 +141,12 @@ async fn restart() -> u16 {
     port.parse().expect("the owner says what went wrong")
 }
 
+/// The answer is the port of the restarted server.
 pub(crate) async fn a_restart_ends_a_read(
     server: u16,
     read: impl AsyncFnOnce(u16, Arc<dyn SessionJournal>) -> SourceShutdown,
     ask: impl AsyncFn(u16, &RecordedSessions) -> ReadCheck,
-) {
+) -> u16 {
     let (sessions, _) = cut(server, read).await;
     assert_eq!(ask(server, &sessions).await.end, ReadEnd::Running);
     let server = restart().await;
@@ -159,6 +160,7 @@ pub(crate) async fn a_restart_ends_a_read(
     };
     let end = tokio::time::timeout(Duration::from_secs(180), answered).await.expect("the server starts again");
     assert_eq!(end, ReadEnd::Ended);
+    server
 }
 
 /// The next test uses the same server and may count what runs there, so this one waits until its statement has ended.

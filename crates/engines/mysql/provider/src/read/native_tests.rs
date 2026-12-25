@@ -477,5 +477,7 @@ async fn restarted_server_has_ended_a_cut_read() {
     use lost_read::Login::Limited;
     let read = async |port, journal| sleep(login(Limited, port), journal).await;
     let ask = async |port, sessions: &RecordedSessions| crate::lost_read::check(&login(Limited, port), sessions).await;
-    lost_read::a_restart_ends_a_read(connection_spec(None).port.unwrap(), read, ask).await;
+    let since = recorded_changes::set_for_the_next_start().await;
+    let port = lost_read::a_restart_ends_a_read(connection_spec(None).port.unwrap(), read, ask).await;
+    recorded_changes::what_a_restart_and_full_statistics_hide(port, &since).await;
 }

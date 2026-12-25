@@ -52,7 +52,7 @@ async fn changes_after_the_given_time_come_back_and_no_others_with_the_newest_fi
     let until: String = admin.query_first(format!("/* culprit */ {NOW}")).await.unwrap().unwrap();
     let provider = crate::MysqlProvider::new(&connection_spec(Some(DATABASE.into()))).unwrap();
     let changes = provider.recorded_changes(&since).await;
-    let dates_settings: u64 = admin
+    let dated_by_the_server: u64 = admin
         .query_first(
             "/* culprit */ SELECT COUNT(*) FROM information_schema.TABLES
               WHERE TABLE_SCHEMA='performance_schema' AND TABLE_NAME='variables_info'",
@@ -66,9 +66,8 @@ async fn changes_after_the_given_time_come_back_and_no_others_with_the_newest_fi
     run(&mut admin, &format!("DROP DATABASE {DATABASE}")).await;
     admin.disconnect().await.unwrap();
 
-    let mysql_8 =
-        connector.flavor() == Flavor::Mysql && culprit_model::version_at_least(connector.version().unwrap(), [8, 0, 0]);
-    assert_eq!(dates_settings, u64::from(mysql_8), "MariaDB and MySQL 5.7 don't say when a setting was changed");
+    let mysql_8 = dates_settings(&connector);
+    assert_eq!(dated_by_the_server, u64::from(mysql_8), "MariaDB and MySQL 5.7 don't say when a setting was changed");
     let own = |name: &str| format!("{DATABASE}.{name}");
     let mut expected = vec![
         (CatalogEventKind::Table, own("second_table")),
@@ -89,6 +88,73 @@ async fn changes_after_the_given_time_come_back_and_no_others_with_the_newest_fi
     }
 }
 
+fn dates_settings(connector: &Connector) -> bool {
+    connector.flavor() == Flavor::Mysql && culprit_model::version_at_least(connector.version().unwrap(), [8, 0, 0])
+}
+
+type Told = (Vec<String>, Option<(String, String)>);
+
+/// What a login is told about the settings since then: the dated ones, and those without a date with the reason.
+async fn told(spec: &ConnectionSpec, since: &str) -> Told {
+    let changes = crate::MysqlProvider::new(spec).unwrap().recorded_changes(since).await.unwrap();
+    let dated = changes.iter().filter(|change| change.kind == CatalogEventKind::Setting);
+    let gap = changes.iter().find(|change| change.kind == CatalogEventKind::NotCompared);
+    let gap = gap.map(|gap| (gap.title.render(), gap.detail.as_ref().unwrap().render()));
+    (dated.map(|change| change.subject.clone()).collect(), gap)
+}
+
+/// These have no date, for this reason. The answer is what has one.
+fn unknown((dated, gap): Told, names: &[&str], end: &str) -> Vec<String> {
+    let (title, reason) = gap.unwrap();
+    for name in names {
+        assert!(title.contains(name) && !dated.iter().any(|dated| dated == name), "{name}: {title}");
+    }
+    assert!(reason.contains(end), "{reason}");
+    dated
+}
+
+/// The next start takes this value over. The answer is a time before that.
+pub(super) async fn set_for_the_next_start() -> String {
+    let connector = connector();
+    let mut admin = connector.connect(Scope::Server).await.unwrap();
+    let since: String = admin.query_first(format!("/* culprit */ {NOW}")).await.unwrap().unwrap();
+    run(&mut admin, NEXT_SECOND).await;
+    if dates_settings(&connector) {
+        run(&mut admin, "SET PERSIST_ONLY interactive_timeout=28700").await;
+    }
+    admin.disconnect().await.unwrap();
+    since
+}
+
+/// Only for the last test of a server: it leaves no room for the statistics of new statements.
+pub(super) async fn what_a_restart_and_full_statistics_hide(port: u16, before_the_start: &str) {
+    let spec = ConnectionSpec { port: Some(port), ..connection_spec(None) };
+    let connector = Connector::new(&spec).unwrap();
+    let mut admin = connector.connect(Scope::Server).await.unwrap();
+    if !dates_settings(&connector) {
+        assert_eq!(told(&spec, before_the_start).await, (vec![], None), "it dates no setting");
+        return admin.disconnect().await.unwrap();
+    }
+    let value: u64 = admin.query_first("/* culprit */ SELECT @@GLOBAL.interactive_timeout").await.unwrap().unwrap();
+    assert_eq!(value, 28_700, "the start took it over");
+    unknown(told(&spec, before_the_start).await, &["interactive_timeout"], "the server restarted");
+
+    let room: u64 =
+        admin.query_first("/* culprit */ SELECT @@GLOBAL.performance_schema_digests_size").await.unwrap().unwrap();
+    for column in 0..room {
+        run(&mut admin, &format!("SELECT 1 AS c{column}")).await;
+    }
+    let since: String = admin.query_first(format!("/* culprit */ {NOW}")).await.unwrap().unwrap();
+    run(&mut admin, NEXT_SECOND).await;
+    run(&mut admin, "SET GLOBAL net_read_timeout=34").await;
+    let full = told(&spec, &since).await;
+    for sql in ["SET GLOBAL net_read_timeout=DEFAULT", "RESET PERSIST interactive_timeout"] {
+        run(&mut admin, sql).await;
+    }
+    admin.disconnect().await.unwrap();
+    assert!(unknown(full, &["net_read_timeout"], "they are full").is_empty());
+}
+
 /// MySQL keeps one date for a setting, and every session moves it for its own value, Culprit's included.
 #[tokio::test]
 #[ignore = "requires the owned MySQL/MariaDB fixture"]
@@ -97,8 +163,7 @@ async fn a_session_that_sets_its_own_value_changes_nothing_for_the_server() {
     let connector = connector();
     let mut admin = connector.connect(Scope::Server).await.unwrap();
     let mut application = connector.connect(Scope::Server).await.unwrap();
-    let mysql_8 =
-        connector.flavor() == Flavor::Mysql && culprit_model::version_at_least(connector.version().unwrap(), [8, 0, 0]);
+    let mysql_8 = dates_settings(&connector);
     let original: u64 = admin.query_first("/* culprit */ SELECT @@GLOBAL.net_read_timeout").await.unwrap().unwrap();
     for sql in [
         "SET SESSION TRANSACTION READ WRITE".into(),
@@ -119,15 +184,6 @@ async fn a_session_that_sets_its_own_value_changes_nothing_for_the_server() {
     let database = || connection_spec(Some(format!("{DATABASE}_own")));
     let own = database();
     let limited = ConnectionSpec { user: Some(READER.into()), password: Some(READER.into()), ..database() };
-    // What a login is told about the settings since then: the dated ones, and those without a date with the reason.
-    let told = async |spec: &ConnectionSpec, since: &str| {
-        let provider = crate::MysqlProvider::new(spec).unwrap();
-        let changes = provider.recorded_changes(since).await.unwrap();
-        let dated = changes.iter().filter(|change| change.kind == CatalogEventKind::Setting);
-        let gap = changes.iter().find(|change| change.kind == CatalogEventKind::NotCompared);
-        let gap = gap.map(|gap| (gap.title.render(), gap.detail.as_ref().unwrap().render()));
-        (dated.map(|change| change.subject.clone()).collect::<Vec<_>>(), gap)
-    };
     let now = format!("/* culprit */ {NOW}");
     let since: String = admin.query_first(&now).await.unwrap().unwrap();
     run(&mut admin, NEXT_SECOND).await;
@@ -161,14 +217,6 @@ async fn a_session_that_sets_its_own_value_changes_nothing_for_the_server() {
         return;
     }
     assert_eq!(recent, (vec!["net_read_timeout".into()], None));
-    let unknown = |(dated, gap): (Vec<String>, Option<(String, String)>), names: &[&str], end: &str| {
-        let (title, reason) = gap.unwrap();
-        for name in names {
-            assert!(title.contains(name) && !dated.iter().any(|dated| dated == name), "{name}: {title}");
-        }
-        assert!(reason.contains(end), "{reason}");
-        dated
-    };
     // Culprit sets the last one in each of its own sessions. No other test may set one of these for the server, because its
     // statement would date the setting.
     let moved = ["sort_buffer_size", "read_rnd_buffer_size", "lock_wait_timeout"];
