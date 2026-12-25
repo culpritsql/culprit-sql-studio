@@ -339,7 +339,7 @@ async fn delivery_makes_the_room_for_the_rest_and_a_fleet_takes_over_from_there(
         }
         assert!(restoration.is_finished());
         before.deliver(&delivery).await;
-        assert_eq!(before.undiagnosed().await, 0);
+        assert_eq!(before.undiagnosed().await, usize::from(has_fleet), "a fleet makes the last one between its polls");
         ended.cancel();
         let stopped = finish(&before, &mut outbox, &mut restoration, (false, None), &ended);
         timeout(Duration::from_secs(1), stopped).await.expect("it stops with the service").unwrap();
@@ -363,5 +363,10 @@ async fn a_service_waits_for_an_archive_that_went_away_and_finite_work_reports_i
         before.blobs.silent.store(false, Ordering::SeqCst);
     };
     tokio::join!(service, returns).0.unwrap();
-    assert_eq!(states(&outbox, &[&sample]).await, [DiagnosticInputState::Consumed]);
+    assert!(restoration.is_finished());
+    assert_eq!(
+        states(&outbox, &[&sample]).await,
+        [DiagnosticInputState::Pending],
+        "the first poll doesn't wait for it"
+    );
 }

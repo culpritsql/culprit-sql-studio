@@ -9,6 +9,7 @@ use std::time::Duration;
 
 mod archive_outage;
 mod collection;
+mod due_polls;
 #[cfg(all(feature = "mssql", debug_assertions))]
 mod first_compile;
 #[cfg(all(feature = "mssql", debug_assertions))]

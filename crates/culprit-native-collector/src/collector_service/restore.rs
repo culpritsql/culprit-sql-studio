@@ -135,7 +135,7 @@ pub async fn recover(
     }
     outbox.begin_diagnostic_epoch(&fence, restoration.high_sequence).await?;
     let policies = DiagnosticPolicies::from_inventory(&config.inventory, &config.shard)?;
-    restoration.settle(&mut outbox, &policies, store, cancellation).await?;
+    restoration.settle(&mut outbox, &policies, store, true, cancellation).await?;
     let writer = RecoveredOutbox { outbox, fence, restoration };
     Ok((!cancellation.is_cancelled()).then_some((writer, journals)))
 }
@@ -143,7 +143,7 @@ pub async fn recover(
 const ANALYZE_AGAIN_AFTER: Duration = Duration::from_secs(60);
 
 /// What a full queue or a silent archive left at startup, while delivery runs. No database is read before everything is
-/// restored. From then on a fleet returns to the diagnoses itself, and without one nothing else does.
+/// restored. From then on a fleet makes the diagnoses between its polls, and without one nothing else does.
 pub(super) async fn finish_pending(
     outbox: &mut Outbox,
     restoration: &mut Restoration,
@@ -155,7 +155,7 @@ pub(super) async fn finish_pending(
 ) -> Result<()> {
     let mut freed = outbox.room_freed();
     loop {
-        match restoration.settle(outbox, policies, store, cancellation).await {
+        match restoration.settle(outbox, policies, store, has_fleet, cancellation).await {
             // As at the start, a service waits for the archive and finite work reports the error.
             Err(error) if max_work.is_none() && unreachable(&error) => {}
             result => result?,
@@ -265,11 +265,14 @@ impl Restoration {
     }
 
     /// Restores what the queue has room for and diagnoses what it holds. Whatever doesn't fit yet stays for the next call.
+    /// `polls_follow`: once everything is restored, the diagnoses can wait for the gaps between the polls. A long
+    /// backlog would keep the first poll waiting.
     async fn settle(
         &mut self,
         outbox: &mut Outbox,
         policies: &DiagnosticPolicies,
         store: &dyn RecoveryStore<NativeRange>,
+        polls_follow: bool,
         cancellation: &CancellationToken,
     ) -> Result<()> {
         match self.advance(outbox, store, cancellation).await {
@@ -277,7 +280,7 @@ impl Restoration {
             result => result?,
         }
         // Without the last diagnosis of its database, a sample would begin a new history.
-        if self.heads.is_empty() {
+        if self.heads.is_empty() && !(polls_follow && self.is_finished()) {
             match drain_pending(outbox, policies, cancellation, Some(store)).await {
                 Err(error) if outbox.refused_for_room(&error) => {}
                 result => result?,

@@ -1,9 +1,11 @@
 //! Three pools of two, two and one databases. First one read of one database always fails, then the server of a whole
 //! pool is busy. Another database refuses the same read all the time. Whoever isn't concerned is read on time, and the
-//! health output tells the three apart.
+//! health output tells the three apart. The collector's own disk is slow all the time, so the analysis has to fit
+//! between the polls.
 
 use super::shard::{Accepted, Reads, Shard, free_address, get, metrics, schedule};
 use super::*;
+use culprit_admission::disk::slow::{self, Disk};
 use culprit_core::telemetry::{
     BuiltinCaptureFiles, CollectionDescription, ReadWorkMetrics, SourceCompletion, TelemetryCollection, TelemetrySource,
 };
@@ -207,7 +209,9 @@ async fn a_broken_read_and_a_busy_server_delay_no_poll_that_they_do_not_concern(
         until(END).await;
         (failing, busy, metrics(health).await.unwrap())
     };
+    slow::becomes(Disk { piece: Duration::from_millis(100), ..Disk::default() });
     let (failing, busy, recovered) = shard.during(script).await;
+    slow::becomes(Disk::default());
     println!("the test took {:?}", clock.elapsed());
 
     // One read fails, with bounded tries. Nobody else in its pool waits for it.
@@ -288,7 +292,10 @@ async fn a_broken_read_and_a_busy_server_delay_no_poll_that_they_do_not_concern(
         }
         let windows = &all[&(database.to_owned(), "resources")];
         let caught_up = culprit_model::parse_utc_instant(&windows.last().unwrap().1).unwrap();
-        assert!(culprit_collector::clock::now() - caught_up < chrono::TimeDelta::seconds(480), "{caught_up}");
+        let behind = (culprit_collector::clock::now() - caught_up).num_seconds();
+        let ends = shard.log.of(database, "resources").into_iter().map(|(at, _)| (at - start).as_secs());
+        let ends = ends.collect::<Vec<_>>();
+        assert!(behind < 480, "{database} is {behind} s behind, read at {ends:?}");
         for schedule in schedules.iter().filter(|schedule| (database, &*schedule.id) != ("refusing", "columns")) {
             assert_eq!(shown(&recovered, "failed", database, &schedule.id).unwrap().0, 0, "{}", schedule.id);
             assert_eq!(shown(&recovered, "stopped", database, &schedule.id), None, "{}", schedule.id);
