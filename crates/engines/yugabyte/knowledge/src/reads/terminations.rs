@@ -4,7 +4,10 @@ use crate::{
     DocdbRead, YugabyteRow,
     docdb::{NodeId, Population, Visibility, Window, termination_bounds_sql, terminations_sql},
 };
-use culprit_model::{Coverage, Error, Result, snapshot_options::SnapshotOptions, workload::CounterScope};
+use culprit_model::{
+    Coverage, Error, Result, i18n::Message, snapshot_options::SnapshotOptions, time::canonical_time,
+    workload::CounterScope,
+};
 use culprit_protocol::text_query::{ArrayParameter, NoticeRead};
 use culprit_yugabyte_portable::reports::{QueryTermination, TerminationHistory};
 use std::collections::BTreeSet;
@@ -106,28 +109,10 @@ pub async fn read_from(
         ));
     }
     partial |= session.notices() != before;
-    let mut notes = vec![
-        culprit_model::message!("provider.yugabyte.terminations.scope"),
-        culprit_model::message!("provider.yugabyte.terminations.dates"),
-        culprit_model::message!("provider.yugabyte.terminations.sigkill"),
-    ];
+    let mut notes = notes();
     if probe.global && !cluster {
         notes.push(culprit_model::message!("provider.yugabyte.terminations.local"));
     }
-    let source_message = culprit_model::message!(
-        "model.observation.source.ysql",
-        relation = culprit_model::i18n::MessageValue::keyword("yb_terminated_queries"),
-        scope = culprit_model::i18n::MessageValue::keyword(if cluster {
-            "cluster"
-        } else if probe.node.is_some() {
-            "node"
-        } else {
-            "unknown"
-        }),
-        node = probe.node.as_deref().unwrap_or_default(),
-        limited = culprit_model::i18n::MessageValue::keyword("no"),
-        role = ""
-    );
     let visibility_message = match probe.statement_role {
         None => culprit_model::message!("provider.yugabyte.terminations.complete_visibility"),
         Some(role) => {
@@ -135,7 +120,7 @@ pub async fn read_from(
         }
     };
     Ok(TerminationHistory {
-        source: culprit_model::LocalizedText::new(source_message),
+        source: culprit_model::LocalizedText::new(source_message(cluster, probe.node.as_deref())),
         requested_start: window.string("start"),
         requested_end: window.string("end"),
         scope: if cluster { CounterScope::Cluster } else { CounterScope::Node },
@@ -145,6 +130,59 @@ pub async fn read_from(
         notes: notes.into_iter().map(culprit_model::LocalizedText::new).collect(),
         events,
     })
+}
+
+/// The records that one capture of a node saved, as a scan has them. `until` is when the capture started.
+pub(crate) fn saved(
+    node: &str,
+    until: &str,
+    login_sees_all: bool,
+    partial: bool,
+    events: Vec<QueryTermination>,
+) -> Result<TerminationHistory> {
+    let end = culprit_model::parse_utc_instant(until)?;
+    let start = end - chrono::TimeDelta::minutes(super::native::operational::WINDOW_MINUTES.into());
+    let visibility = if login_sees_all {
+        culprit_model::message!("provider.yugabyte.terminations.complete_visibility")
+    } else {
+        culprit_model::message!("provider.yugabyte.terminations.own_role")
+    };
+    Ok(TerminationHistory {
+        source: culprit_model::LocalizedText::new(source_message(false, Some(node))),
+        requested_start: canonical_time(&start.to_rfc3339())?,
+        requested_end: canonical_time(until)?,
+        scope: CounterScope::Node,
+        nodes: vec![node.into()],
+        visibility: culprit_model::LocalizedText::new(visibility),
+        partial,
+        notes: notes().into_iter().map(culprit_model::LocalizedText::new).collect(),
+        events,
+    })
+}
+
+fn notes() -> Vec<Message> {
+    vec![
+        culprit_model::message!("provider.yugabyte.terminations.scope"),
+        culprit_model::message!("provider.yugabyte.terminations.dates"),
+        culprit_model::message!("provider.yugabyte.terminations.sigkill"),
+    ]
+}
+
+fn source_message(cluster: bool, node: Option<&str>) -> Message {
+    culprit_model::message!(
+        "model.observation.source.ysql",
+        relation = culprit_model::i18n::MessageValue::keyword("yb_terminated_queries"),
+        scope = culprit_model::i18n::MessageValue::keyword(if cluster {
+            "cluster"
+        } else if node.is_some() {
+            "node"
+        } else {
+            "unknown"
+        }),
+        node = node.unwrap_or_default(),
+        limited = culprit_model::i18n::MessageValue::keyword("no"),
+        role = ""
+    )
 }
 
 #[cfg(test)]

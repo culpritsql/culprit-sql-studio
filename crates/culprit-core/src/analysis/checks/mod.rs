@@ -165,6 +165,7 @@ check_table! {
         Shared::RepeatedRequest => queries::repeated_request::RepeatedRequestCheck,
         Shared::HeavyQuery => queries::HeavyQueryCheck,
         Yugabyte::InternalRetries => yugabyte::internal_retries::InternalRetriesCheck,
+        Yugabyte::TerminatedQueries => yugabyte::terminated_queries::TerminatedQueriesCheck,
         Shared::ChattyQuery => queries::ChattyQueryCheck,
         Shared::PlanWarnings => queries::PlanWarningsCheck,
         Shared::PlanInsights => queries::PlanInsightsCheck,

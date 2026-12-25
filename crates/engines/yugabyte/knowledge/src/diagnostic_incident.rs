@@ -83,6 +83,15 @@ impl LimitedIncident for YugabyteDiagnosticIncident {
     }
 }
 
+/// What to look at after the server ended a query for this reason.
+pub(crate) fn next_step(reason: TerminationReason) -> Message {
+    match reason {
+        TerminationReason::TempFileLimit => message!("incident.native.ysql.temp.next"),
+        TerminationReason::Sigsegv => message!("incident.native.ysql.crash.next"),
+        TerminationReason::Sigkill | TerminationReason::Other => message!("incident.native.ysql.kill.next"),
+    }
+}
+
 impl NativeIncident for YugabyteDiagnosticIncident {
     fn is_valid(&self) -> bool {
         match self {
@@ -149,11 +158,8 @@ impl NativeIncident for YugabyteDiagnosticIncident {
         match self {
             Self::YsqlStorageWait { .. } => message!("incident.ysql.storage.action"),
             Self::TserverMemoryLimit { .. } => message!("incident.native.tserver.next"),
-            Self::TempFileLimit { .. } => message!("incident.native.ysql.temp.next"),
-            Self::YsqlTermination { reason: TerminationReason::Sigsegv, .. } => {
-                message!("incident.native.ysql.crash.next")
-            }
-            Self::YsqlTermination { .. } => message!("incident.native.ysql.kill.next"),
+            Self::TempFileLimit { .. } => next_step(TerminationReason::TempFileLimit),
+            Self::YsqlTermination { reason, .. } => next_step(*reason),
         }
     }
 

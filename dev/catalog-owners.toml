@@ -1143,6 +1143,7 @@ keys = [
 fragment = "crates/engines/yugabyte/locales/knowledge"
 prefixes = [
   "check.internal_retries.",
+  "check.terminated_queries.",
   "incident.native.ysql.",
   "incident.ysql.",
 ]

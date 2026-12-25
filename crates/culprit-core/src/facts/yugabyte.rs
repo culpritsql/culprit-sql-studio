@@ -8,7 +8,7 @@ use culprit_model::MeasurementScope;
 use culprit_model::Result;
 use culprit_model::{DatabaseIdentity, GrammarProfile, redact::HiddenValues};
 use culprit_protocol::{DefinitionFields, ObservedSourceId, redact::FactShareDisposition};
-use culprit_yugabyte_knowledge::evidence::YsqlTerminationObservation;
+use culprit_yugabyte_knowledge::evidence::{TerminationSample, YsqlTerminationObservation};
 
 use culprit_model::identity::NativeIdentity;
 
@@ -24,6 +24,12 @@ impl ObservationBody {
     pub(crate) fn terminated_query(&self) -> Option<&YsqlTerminationObservation> {
         let Self::Engine(EngineFact::Yugabyte(YugabyteFact::Termination(point))) = self else { return None };
         Some(point)
+    }
+}
+
+impl TerminationSample for crate::Observation {
+    fn terminated_query(&self) -> Option<&YsqlTerminationObservation> {
+        self.body.terminated_query()
     }
 }
 

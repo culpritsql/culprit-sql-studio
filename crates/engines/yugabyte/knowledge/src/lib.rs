@@ -28,6 +28,7 @@ pub mod sql_lint;
 pub mod statement_metrics;
 pub mod statement_report;
 pub mod statements;
+pub mod terminated_queries;
 pub mod wait_policy;
 
 use culprit_model::{Source, catalog_key};

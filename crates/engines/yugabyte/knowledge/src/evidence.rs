@@ -48,7 +48,23 @@ pub struct YsqlTerminationObservation {
     pub history_complete: bool,
 }
 
+/// A host's row, for the captures that keep ended queries among their rows.
+pub trait TerminationSample {
+    fn terminated_query(&self) -> Option<&YsqlTerminationObservation>;
+}
+
 impl YsqlTerminationObservation {
+    /// The record as a scan's history has it.
+    pub fn event(&self) -> QueryTermination {
+        QueryTermination {
+            query_id: self.query_id.clone(),
+            node: self.emitter_node.clone(),
+            started_at: self.started_at.clone(),
+            ended_at: self.ended_at.clone(),
+            reason: self.reason,
+        }
+    }
+
     /// Retain the selected local record without treating an evictable history as a complete log.
     pub fn from_local_event(node: &str, database_oid: u32, event: QueryTermination) -> Result<Self> {
         let observation = Self {

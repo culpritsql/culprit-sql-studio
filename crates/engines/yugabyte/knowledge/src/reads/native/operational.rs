@@ -8,6 +8,9 @@ use culprit_model::{native_counters::NativeCounterSet, snapshot_options::Snapsho
 use culprit_protocol::CollectionBudget;
 use culprit_protocol::text_query::NoticeRead;
 
+/// How far back one capture looks. The regular schedule reads as often as that.
+pub(crate) const WINDOW_MINUTES: u32 = 5;
+
 pub async fn read(
     kind: Kind,
     io: &mut impl NoticeRead,
@@ -20,7 +23,7 @@ pub async fn read(
     // Historical buffers are read locally. Global FDW views can materialize unbounded remote buffers before
     // applying LIMIT. Node identity remains explicit; no local poll claims all cluster history.
     probe.global = false;
-    let options = SnapshotOptions { plans: 0, ..Default::default() }.with_window_minutes(5)?;
+    let options = SnapshotOptions { plans: 0, ..Default::default() }.with_window_minutes(WINDOW_MINUTES)?;
     match kind {
         Kind::Database => {
             let rows = io.query(&database_counters_sql(probe.oid), 2).await?;

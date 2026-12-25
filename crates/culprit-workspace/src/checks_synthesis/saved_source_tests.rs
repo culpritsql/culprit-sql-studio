@@ -25,6 +25,10 @@ use culprit_protocol::{
     recipes::RecipeSubject,
     saved_scan::{CaptureSubject, SavedSource, ScanUse},
 };
+use culprit_yugabyte_knowledge::evidence::{
+    YB_TERMINATED_QUERIES_SOURCE, YsqlTerminationObservation, YugabyteFact, ysql_operational_source,
+};
+use culprit_yugabyte_portable::reports::{QueryTermination, TerminationReason};
 
 use super::operational_tests::{
     RECORDED_AT, after, display, mssql_database_base, policy, seal_between, seal_operational,
@@ -89,9 +93,9 @@ fn answers(engine: Engine) -> Vec<Answer> {
 
 #[test]
 fn every_recipe_of_every_engine_reaches_a_check_or_says_why_not() {
-    // These captures could give findings, but the checks beside them don't read them yet. Connect one and remove it
-    // here in the same change. No name can be added: a new capture comes with its check.
-    const AWAITS_CHECK: &[(&str, &[&str])] = &[("yugabyte.operational", &[])];
+    // Captures that could give findings and that the checks beside them don't read yet. There are none, and no name can
+    // be added: a new capture comes with its check, or with the reason why it needs none.
+    const AWAITS_CHECK: &[(&str, &[&str])] = &[];
     // The engine has a read of its own for these.
     const REGISTERED: &[&str] = &["clickhouse.operational", "sqlite.operational"];
 
@@ -228,6 +232,60 @@ async fn a_saved_mysql_transaction_is_reported_when_it_is_old_and_surely_keeps_a
         assert_eq!(coverage, DerivedOutputCoverage::Evaluated, "{isolation}, {seconds} s");
         assert_eq!(found.iter().any(|check| check == "held-cleanup"), expected, "{isolation}, {seconds} s");
         assert!(expected || found.is_empty(), "{found:?}");
+    }
+}
+
+const YUGABYTE_NODE: &str = "0123456789abcdef0123456789abcdef";
+
+/// The queries that one node of YugabyteDB ended, each as often as it says.
+fn yugabyte_ended(ended: &[(TerminationReason, usize)]) -> Capture {
+    let (mut source, _) = cleanup_evidence(CleanupCase::QualifiedEmptyRetention);
+    source.target = DatabaseIdentity::server(engine_ids::YUGABYTE, "app", "yb.example.invalid", 5433, None).into();
+    source.source = ysql_operational_source(YUGABYTE_NODE);
+    source.partition = SourcePartition::Target;
+    let rows: Vec<_> = ended
+        .iter()
+        .flat_map(|&(reason, times)| (0..times).map(move |nth| (reason, nth)))
+        .map(|(reason, nth)| {
+            let event = QueryTermination {
+                query_id: Some("-42".into()),
+                node: Some(YUGABYTE_NODE.into()),
+                started_at: None,
+                ended_at: format!("2020-01-01T11:59:0{nth}Z"),
+                reason,
+            };
+            let ended = YsqlTerminationObservation::from_local_event(YUGABYTE_NODE, 16384, event).unwrap();
+            let key = ended.key().unwrap();
+            let body = ObservationBody::Engine(EngineFact::Yugabyte(YugabyteFact::Termination(Box::new(ended))));
+            TelemetryRecord::Operational(Observation::sample(YB_TERMINATED_QUERIES_SOURCE, key, body))
+        })
+        .collect();
+    let count = u32::try_from(rows.len()).unwrap();
+    let snapshot = source.observation.snapshot().unwrap().clone();
+    source.observation = SourceObservation::plain_snapshot(StateSnapshotDescription {
+        dataset: SnapshotDataset::Operational,
+        records: count,
+        sources: vec![StateSourceCoverage::collected(YB_TERMINATED_QUERIES_SOURCE.into(), count)],
+        ..snapshot
+    });
+    (source, rows)
+}
+
+#[tokio::test]
+async fn a_query_that_yugabyte_ended_is_reported_with_the_rows_that_say_so() {
+    use TerminationReason::{Other, Sigkill, TempFileLimit};
+    let (source, rows) = yugabyte_ended(&[(TempFileLimit, 5), (Sigkill, 1)]);
+    let capture = seal_operational(source, rows).await;
+    let output = policy().synthesize_captures(&capture, &[], RECORDED_AT, &display()).unwrap();
+    let said: Vec<_> = output.findings.iter().map(|row| (row.finding.id.to_string(), row.inputs.len())).collect();
+    let expected = [("terminated-queries:sigkill:-42", 1), ("terminated-queries:temp-file-limit:-42", 5)];
+    assert_eq!(said, expected.map(|(id, rows)| (id.to_owned(), rows)));
+    assert!(output.findings.iter().all(|row| row.finding.title.contains("-42")));
+
+    for harmless in [vec![], vec![(TempFileLimit, 4), (Other, 9)]] {
+        let (coverage, found) = published(yugabyte_ended(&harmless)).await;
+        assert_eq!(coverage, DerivedOutputCoverage::Evaluated);
+        assert!(found.is_empty(), "{found:?}");
     }
 }
 

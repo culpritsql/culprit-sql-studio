@@ -140,6 +140,7 @@
   "provider.yugabyte.terminations.complete_visibility": "Complete monitoring privilege for this database",
   "provider.yugabyte.terminations.dates": "Records have their own dates and retention, independent of statement-statistics resets. They do not establish a failure rate, failed business requests, or an ongoing incident.",
   "provider.yugabyte.terminations.local": "Global termination reads require effective pg_read_all_stats. This read retains connected-node records under native login visibility, without changing global-view configuration.",
+  "provider.yugabyte.terminations.own_role": "Only what the login's own role ran",
   "provider.yugabyte.terminations.role_visibility": "Native visibility for login role {role}; inherited privileges may expose other roles' records",
   "provider.yugabyte.terminations.scope": "This evictable buffer records unexpected backend terminations and temporary-file-limit failures, not all SQL errors, timeouts, cancellations or deadlocks. Empty history does not prove that no queries failed.",
   "provider.yugabyte.terminations.sigkill": "SIGKILL alone does not prove an out-of-memory kill; inspect the node's logs. Raw SQL and free-form termination messages were not collected.",

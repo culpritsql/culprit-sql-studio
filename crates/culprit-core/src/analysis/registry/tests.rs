@@ -344,6 +344,7 @@ const ENGINES_OF_EACH_CHECK: &str = "
     repeated-request           mssql postgres yugabyte mysql sqlite
     heavy-query                mssql postgres yugabyte mysql sqlite clickhouse
     internal-retries           yugabyte
+    terminated-queries         yugabyte
     chatty-query               mssql postgres yugabyte mysql clickhouse
     plan-warnings              mssql postgres yugabyte mysql
     plan-insights              mssql postgres yugabyte mysql sqlite

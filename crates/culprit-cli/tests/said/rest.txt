@@ -27,6 +27,8 @@ heavy-query       Queries that dominate database time
                   SQL Server, PostgreSQL, YugabyteDB, MySQL/MariaDB, SQLite, ClickHouse · Single queries that take a large share of database time, with what their plan spends it on.
 internal-retries  Internal statement retries
                   YugabyteDB · Finds statement populations with frequent database-internal retry attempts across recorded calls.
+terminated-queries  Queries that the server ended
+                  YugabyteDB · Queries that YugabyteDB ended itself: their process crashed or was killed, or they wrote more temporary files than allowed. A crash or a kill counts from the first time, the limit for temporary files from five times.
 chatty-query      Chatty queries
                   SQL Server, PostgreSQL, YugabyteDB, MySQL/MariaDB, ClickHouse · Tiny queries executed so often that the round trips cost more than the work, typically a loop in application code.
 plan-warnings     Plan warnings
