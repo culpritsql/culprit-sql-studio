@@ -270,3 +270,6 @@ struct Followups {
     extended_events: Option<crate::native_failures::extended_events::MssqlExtendedEventsSnapshot>,
     coverage: Vec<Coverage>,
 }
+
+#[cfg(test)]
+mod tests;
