@@ -204,9 +204,6 @@ impl Provider for MssqlBinding {
 
 #[async_trait::async_trait]
 impl TelemetryProvider for MssqlBinding {
-    fn telemetry_rights(&self, recipe: &str) -> &'static [culprit_model::error::DeclaredRight] {
-        culprit_mssql_provider::capture_recipes::rights_of(recipe)
-    }
     fn idle_sessions(&self) -> Vec<culprit_protocol::lost_read::RecordedSession> {
         self.0.idle_sessions()
     }

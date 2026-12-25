@@ -1,4 +1,5 @@
 use culprit_model::{Error, ErrorCode, StateSourceCoverage, error::DeclaredRight};
+use culprit_protocol::recipes::DeclaredReads;
 use culprit_protocol::scan_sources::{ArchiveSources, OptionalSources, ScanSources};
 use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
 
@@ -169,7 +170,9 @@ pub const SCAN_SOURCES: ScanSources = ScanSources {
     optional: OptionalSources::NONE,
 };
 
-/// What the login needs for the read with this ID.
-pub fn rights_of(recipe: &str) -> &'static [DeclaredRight] {
+/// What a host registers for ClickHouse.
+pub const DECLARED_READS: DeclaredReads = DeclaredReads { sources: super::SOURCES, rights: rights_of };
+
+fn rights_of(recipe: &str) -> &'static [DeclaredRight] {
     recipes().find(|read| read.id == recipe).map_or(&[], |read| read.rights)
 }

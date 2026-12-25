@@ -328,6 +328,7 @@ fn installed(servers: &Servers) -> ProviderRegistration {
     let construction = ProviderConstructionPolicy::DeferredNativeWork;
     ProviderRegistration::new(engine_ids::MSSQL, Arc::new(factory), construction, declared)
         .unwrap()
+        .with_rights(culprit_mssql_provider::capture_recipes::DECLARED_READS.rights)
         .with_builtin_safety(culprit_mssql_provider::component_version(), Arc::new(builtin_safety::verify))
         .unwrap()
         .with_profile_selectors(recipes::profile_selectors().into_iter().filter(polled).collect())

@@ -13,7 +13,10 @@ use culprit_model::{
 };
 use culprit_protocol::{
     CatalogDefinitionKind as Kind, CollectionBudget, RecipePurpose,
-    recipes::RecipeSubject::{self, Database, Shared},
+    recipes::{
+        DeclaredReads,
+        RecipeSubject::{self, Database, Shared},
+    },
 };
 
 pub(super) mod statements;
@@ -183,7 +186,9 @@ recipes! {
     "postgres.statistics", 1, Investigation, Database, [Route::Snapshot(Catalog(Kind::Statistics))], measured::NONE, PAGES, TABLES, paged::statements;
 }
 
-/// What the login needs for the read with this ID.
-pub fn rights_of(recipe: &str) -> &'static [DeclaredRight] {
+/// What a host registers for PostgreSQL.
+pub const DECLARED_READS: DeclaredReads = DeclaredReads { sources: crate::scan_sources::ALL, rights: rights_of };
+
+fn rights_of(recipe: &str) -> &'static [DeclaredRight] {
     REGISTRATIONS.iter().find(|read| read.id == recipe).map_or(&[], |read| read.rights)
 }

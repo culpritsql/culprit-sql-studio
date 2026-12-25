@@ -1054,11 +1054,12 @@ enabled or its state is unknown.
 `pg_stat_statements` on PostgreSQL, and `performance_schema` digests or the slow log on MySQL and
 MariaDB. Catalog, index and table usage, waits, settings and pressure counters vary by engine.
 
-Knowledge declares the engine's reads. The provider projects those declarations into its `src/sources.rs`
-inventory. `culprit sources` prints the installed inventories. Each [`Source`](../crates/culprit-model/src/coverage.rs)
-has a stable name, a catalog description and the capabilities it delivers. `Coverage::read` records
-a source failure as a note and explains which capabilities are unavailable. A failed detail read
-limits the claims a check can make.
+Knowledge declares the engine's reads. Its `DECLARED_READS` holds the scan's sources and what the login needs for each
+capture recipe. The [Workspace registry](../crates/culprit-workspace/src/registry.rs) takes it for every engine that it
+installs, so an engine that hasn't decided on its rights doesn't compile. `culprit sources` prints the installed
+sources. Each [`Source`](../crates/culprit-model/src/coverage.rs) has a stable name, a catalog description and the
+capabilities it delivers. `Coverage::read` records a source failure as a note and explains which capabilities are
+unavailable. A failed detail read limits the claims a check can make.
 
 Source names are stored in snapshots and archive references. Core's
 [catalog of names](../crates/culprit-core/src/coverage.rs) is the union of what the engines declare in their `SCAN_SOURCES`,
@@ -1792,7 +1793,7 @@ recorded observations and real source behavior.
 | Register portable formats | Add the owner to [engines.toml](../crates/culprit-portable-roster/engines.toml), then run `python3 -B dev/engine-roster.py --write`. Review presentation order, comparison order and codec priorities. | The generator validates identities and priorities. `--check` detects stale generated Rust and Cargo files. Reviewers verify precedence on ambiguous input. |
 | Declare native evidence | Add `knowledge/` for declared reads with the right that each one needs on each platform, typed facts, coverage, interpretations, checks, sections, messages and replay. Use Model, Protocol and Check Kit contracts. Keep public formats in `portable/`. | The compiler checks types. Source-catalog and owner tests check registration, missing data, resets, scope and replay. |
 | Assemble native reports | Add one entry to [Core’s native registry](../crates/culprit-core/src/engines/native/registry.rs) with the native spec and its analysis policy, or classify a portable-only engine in the [registry test](../crates/culprit-core/src/engines/native/registry/tests.rs). The request roster controls admission independently. | Exhaustive matches catch missing variants. Test both live and retained inputs in the Workspace suite. |
-| Install a driver | Add `provider/` for credentials supplied by the host, read-only sessions, budgets and settlement. Implement `ProviderReads` and `Provider` in the Workspace adapter and add its row, with its feature, source list and factory, to the [Workspace registry](../crates/culprit-workspace/src/registry.rs). | The compiler and boundary checks cover the dependency direction. The [interruption suite](../tests/support/interruptions.rs) covers cancellation, lost replies, time limits and native settlement. Exercise the featureless host and incomplete reads. |
+| Install a driver | Add `provider/` for credentials supplied by the host, read-only sessions, budgets and settlement. Implement `ProviderReads` and `Provider` in the Workspace adapter and add its row, with its feature, its `DECLARED_READS` and its factory, to the [Workspace registry](../crates/culprit-workspace/src/registry.rs). | The compiler and boundary checks cover the dependency direction. The [interruption suite](../tests/support/interruptions.rs) covers cancellation, lost replies, time limits and native settlement. Exercise the featureless host and incomplete reads. |
 | Publish contracts | Refresh the owner catalogs, [TypeScript bindings](#2-the-snapshot) and [dependency page](DEPENDENCIES.md#refresh-this-page). Verify CLI, MCP, desktop and browser behavior for the supported operations. | Catalog, binding, dependency and UI checks catch drift. Review the rendered wording and qualify native reads with live fixtures. |
 
 ### Extension proof

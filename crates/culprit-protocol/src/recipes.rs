@@ -1,7 +1,7 @@
 //! Structural admission for declared reads, independent of drivers and native owners.
 //! A valid descriptor is a prerequisite. Only the selected provider can authenticate its proof.
 use crate::{CollectionBudget, CollectionSubject, RecipePurpose, valid_key};
-use culprit_model::identity::SharedResourceKind;
+use culprit_model::{coverage::Source, error::DeclaredRight, identity::SharedResourceKind};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -13,6 +13,16 @@ pub use approval::BuiltinRecipeSafety;
 pub use cost::RecipeCostReceipt;
 pub use execution::RecipeExecutionAdmission;
 pub use scope::{RecipeCostScope, RecipeDiagnostic};
+
+/// What an engine declares about its reads. A host registers it with the provider.
+#[derive(Clone, Copy)]
+pub struct DeclaredReads {
+    /// Every source that a scan reads.
+    pub sources: &'static [Source],
+    /// What the login needs for the read with this recipe ID. A refusal names it. A read that any login may make needs
+    /// nothing.
+    pub rights: fn(recipe: &str) -> &'static [DeclaredRight],
+}
 
 /// The host binds a declared question to a requested target, its native execution scope and accounting.
 /// A selector cannot supply a different kind of receipt from the one its registration validates.

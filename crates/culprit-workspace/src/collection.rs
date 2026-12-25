@@ -174,14 +174,8 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Authenticat
         } else {
             provider.telemetry()?.telemetry_source(TelemetryRequest::Ordinary(request))
         }?;
-        // Only a registered read has declared what its login needs, and only an engine that it can answer to knows it.
         let registration = connections.connection_registration_at(&route.name, &route.stored)?;
-        let recipe = registration.telemetry_recipes().iter().find(|recipe| recipe.accepts(request));
-        let rights = match (recipe, provider.telemetry()) {
-            (Some(recipe), Ok(telemetry)) => telemetry.telemetry_rights(&recipe.id),
-            _ => &[],
-        };
-        Ok(culprit_read::with_declared_rights(source, rights))
+        Ok(culprit_read::with_declared_rights(source, registration.rights_for(request)))
     }
 }
 

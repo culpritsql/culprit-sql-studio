@@ -202,3 +202,35 @@ async fn a_registration_cannot_open_another_owner_in_its_slot() {
     assert_eq!(error.message, culprit_model::t!("collection.invalid_source"));
     assert!(!workspace.collection_admission_status().await.unwrap().source_quiescence_required);
 }
+
+#[test]
+fn a_request_gets_the_rights_of_the_read_that_answers_it() {
+    const RIGHTS: &[DeclaredRight] = &[DeclaredRight::everywhere("pg_read_all_stats")];
+    let operational = TelemetryCollection::Snapshot(SnapshotDataset::Operational);
+    let recipes = vec![
+        recipe("open"),
+        RecipeDescriptor { selector: RecipeSelector::Collection(operational), ..recipe("closed") },
+    ];
+    let silent = registration(engine_ids::POSTGRES, Arc::default(), recipes).unwrap();
+    let declared = silent.clone().with_rights(|recipe| if recipe == "closed" { RIGHTS } else { &[] });
+    let asked = |dataset| CollectionRequest {
+        subject: culprit_protocol::CollectionSubject::Database,
+        selection: CollectionSelection::plain_snapshot(dataset),
+        budget: CollectionBudget::default(),
+    };
+    assert_eq!(declared.rights_for(&asked(SnapshotDataset::Operational)), RIGHTS);
+    assert!(declared.rights_for(&asked(SnapshotDataset::Settings)).is_empty(), "no registered read answers it");
+    assert!(silent.rights_for(&asked(SnapshotDataset::Operational)).is_empty(), "nobody declared a right");
+}
+
+/// A lost list would show only when a server refuses a read, and then the person isn't told what to grant.
+#[cfg(feature = "default")]
+#[test]
+fn every_installed_engine_with_a_login_hands_on_the_rights_that_it_declares() {
+    for owner in culprit_portable_roster::builtin_roster().engines() {
+        let registration = crate::registry::registration(owner.id()).unwrap();
+        let named = registration.recipes.iter().filter(|recipe| !(registration.rights)(&recipe.id).is_empty()).count();
+        let is_file = owner.spec().connection.connect.file.is_some();
+        assert_eq!(named == 0, is_file, "{:?} names a right for {named} reads", owner.id());
+    }
+}

@@ -29,9 +29,6 @@ pub(super) struct CursorProvider;
 
 #[async_trait::async_trait]
 impl TelemetryProvider for CursorProvider {
-    fn telemetry_rights(&self, _: &str) -> &'static [culprit_model::error::DeclaredRight] {
-        &[]
-    }
     async fn check_lost_read(
         &self,
         _: &culprit_protocol::lost_read::RecordedSessions,

@@ -5,7 +5,7 @@ use culprit_core::telemetry::{
 };
 use culprit_model::{
     ComponentVersion, EngineId,
-    error::{Error, Result},
+    error::{DeclaredRight, Error, Result},
 };
 use culprit_protocol::connection::ConnectionSpec;
 use culprit_protocol::recipes::recipe_catalog_is_valid;
@@ -54,6 +54,7 @@ pub struct ProviderRegistration {
     factory: ProviderFactory,
     construction: ProviderConstructionPolicy,
     recipes: Vec<RecipeDescriptor>,
+    rights: fn(&str) -> &'static [DeclaredRight],
     builtin_safety: Option<(ComponentVersion, BuiltinSafetyVerifier)>,
     #[cfg(feature = "collector")]
     profile_selectors: Vec<RecipeSelector>,
@@ -79,6 +80,7 @@ impl ProviderRegistration {
             factory,
             construction,
             recipes,
+            rights: |_| &[],
             builtin_safety: None,
             #[cfg(feature = "collector")]
             profile_selectors: Vec::new(),
@@ -95,6 +97,20 @@ impl ProviderRegistration {
 
     pub fn telemetry_recipes(&self) -> &[RecipeDescriptor] {
         &self.recipes
+    }
+
+    /// What the login needs for each read. An installed engine always says so, in the table of the registry. Without it, a
+    /// refusal shows only what the server said.
+    pub fn with_rights(mut self, rights: fn(&str) -> &'static [DeclaredRight]) -> Self {
+        self.rights = rights;
+        self
+    }
+
+    /// What the login needs for the read that answers this request. A request that no registered read answers has no
+    /// declaration.
+    pub fn rights_for(&self, request: &culprit_core::telemetry::CollectionRequest) -> &'static [DeclaredRight] {
+        let recipe = self.recipes.iter().find(|recipe| recipe.accepts(request));
+        recipe.map_or(&[], |recipe| (self.rights)(&recipe.id))
     }
 
     /// Trusted source code supplies this verifier. Structural/deserialized policy data cannot install it.

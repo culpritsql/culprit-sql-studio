@@ -10,7 +10,7 @@ use crate::{
     probe::{BACKEND_PID_SQL, LOCAL_NODE_SQL, Probe, probe_sql},
 };
 use culprit_model::{Result, error::DeclaredRight};
-use culprit_protocol::{CatalogDefinitionKind as Kind, CollectionBudget, RecipePurpose};
+use culprit_protocol::{CatalogDefinitionKind as Kind, CollectionBudget, RecipePurpose, recipes::DeclaredReads};
 
 #[cfg(test)]
 mod tests;
@@ -93,7 +93,9 @@ reads! {
     "yugabyte.statistics", 1, Investigation, [Route::Snapshot(Schema(Catalog(Kind::Statistics)))], PAGES, TABLES, paged::statements;
 }
 
-/// What the login needs for the read with this ID.
-pub fn rights_of(recipe: &str) -> &'static [DeclaredRight] {
+/// What a host registers for YugabyteDB.
+pub const DECLARED_READS: DeclaredReads = DeclaredReads { sources: crate::scan_sources::ALL, rights: rights_of };
+
+fn rights_of(recipe: &str) -> &'static [DeclaredRight] {
     REGISTRATIONS.iter().find(|read| read.id == recipe).map_or(&[], |read| read.rights)
 }

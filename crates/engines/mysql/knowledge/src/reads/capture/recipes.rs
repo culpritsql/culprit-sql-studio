@@ -22,7 +22,7 @@ use crate::read_request::{
 use crate::reads::{Flavor, native, native::catalog::Kind};
 use crate::resource_discovery::InstanceRead;
 use culprit_model::{Result, error::DeclaredRight};
-use culprit_protocol::{CollectionBudget, RecipePurpose};
+use culprit_protocol::{CollectionBudget, RecipePurpose, recipes::DeclaredReads};
 
 pub mod rights;
 mod statements;
@@ -143,7 +143,9 @@ pub fn instance_reads(platform: &native::instance::Platform) -> Vec<InstanceRead
     shared.filter(|read| answers(*read, platform)).collect()
 }
 
-/// What the login needs for the read with this ID.
-pub fn rights_of(recipe: &str) -> &'static [DeclaredRight] {
+/// What a host registers for MySQL and MariaDB.
+pub const DECLARED_READS: DeclaredReads = DeclaredReads { sources: crate::reads::sources::ALL, rights: rights_of };
+
+fn rights_of(recipe: &str) -> &'static [DeclaredRight] {
     DECLARED.iter().find(|read| read.id == recipe).map_or(&[], |read| read.rights)
 }

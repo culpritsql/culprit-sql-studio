@@ -165,10 +165,6 @@ const PROBE_RIGHTS: &[culprit_model::error::DeclaredRight] =
 struct ProviderProbe(Arc<Boundaries>);
 #[async_trait::async_trait]
 impl TelemetryProvider for ProviderProbe {
-    fn telemetry_rights(&self, recipe: &str) -> &'static [culprit_model::error::DeclaredRight] {
-        assert_eq!(recipe, PROBE_RECIPE);
-        PROBE_RIGHTS
-    }
     async fn check_lost_read(
         &self,
         _: &culprit_protocol::lost_read::RecordedSessions,
@@ -282,7 +278,11 @@ fn configured(path: &Path, state: &Arc<Boundaries>) -> Workspace {
                 crate::ProviderConstructionPolicy::DeferredNativeWork,
                 vec![probe_recipe()],
             )
-            .unwrap(),
+            .unwrap()
+            .with_rights(|recipe| {
+                assert_eq!(recipe, PROBE_RECIPE);
+                PROBE_RIGHTS
+            }),
         )
         .unwrap();
     workspace

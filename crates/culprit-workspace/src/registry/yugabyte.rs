@@ -82,9 +82,6 @@ mod recipes;
 pub(super) use recipes::declarations;
 #[async_trait::async_trait]
 impl TelemetryProvider for YugabyteBinding {
-    fn telemetry_rights(&self, recipe: &str) -> &'static [culprit_model::error::DeclaredRight] {
-        culprit_yugabyte_provider::recipes::rights_of(recipe)
-    }
     fn journal_sessions(&self, journal: std::sync::Arc<dyn culprit_protocol::lost_read::SessionJournal>) {
         self.0.journal_sessions(journal);
     }

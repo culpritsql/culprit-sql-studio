@@ -36,7 +36,7 @@ pub use execution::EstimatedPlan;
 use std::sync::Arc;
 pub type CaptureReader = reads::CaptureReader<client::Client>;
 pub use culprit_clickhouse_knowledge::reads::{
-    ActivityFocus, Capture, CaptureSelection, LiveProcessesRead, OperationalCapture, rights_of,
+    ActivityFocus, Capture, CaptureSelection, DECLARED_READS, LiveProcessesRead, OperationalCapture,
 };
 
 pub fn component_version() -> ComponentVersion {

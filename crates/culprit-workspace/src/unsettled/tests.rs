@@ -73,9 +73,6 @@ impl Loses {
 
 #[async_trait]
 impl TelemetryProvider for Loses {
-    fn telemetry_rights(&self, _: &str) -> &'static [culprit_model::error::DeclaredRight] {
-        &[]
-    }
     fn telemetry_source(&self, _: TelemetryRequest<'_>) -> Result<Box<TelemetrySource>> {
         Ok(Box::new(LostSource { journal: self.journal(), lost: self.lost.clone() }))
     }

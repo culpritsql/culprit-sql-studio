@@ -11,7 +11,7 @@ use culprit_mysql_knowledge::reads::acquire::deadlocks;
 pub use culprit_mysql_knowledge::reads::acquire::fingerprint;
 #[cfg(test)]
 use culprit_mysql_knowledge::reads::acquire::native_failures;
-pub use culprit_mysql_knowledge::reads::capture::recipes::rights_of;
+pub use culprit_mysql_knowledge::reads::capture::recipes::DECLARED_READS;
 use culprit_mysql_knowledge::reads::native;
 #[cfg(feature = "native-test-support")]
 pub mod native_test_support;

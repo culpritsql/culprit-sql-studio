@@ -31,7 +31,7 @@ use culprit_model::{
     feature = "clickhouse"
 ))]
 use culprit_portable_roster::engine_ids;
-use culprit_protocol::connection::ConnectionSpec;
+use culprit_protocol::{connection::ConnectionSpec, recipes::DeclaredReads};
 #[cfg(any(
     feature = "mssql",
     feature = "postgres",
@@ -42,33 +42,33 @@ use culprit_protocol::connection::ConnectionSpec;
 ))]
 use std::sync::Arc;
 
-/// An engine this build can connect to: its ID, every source a scan of it reads, and how to build its provider.
-type Installed = (EngineId, &'static [Source], fn() -> Result<ProviderRegistration>);
+/// An engine this build can connect to: its ID, what it declares about its reads, and how to build its provider.
+type Installed = (EngineId, DeclaredReads, fn() -> Result<ProviderRegistration>);
 
 /// A new engine is one row here and a file of its own beside this one.
 const INSTALLED: &[Installed] = &[
     #[cfg(feature = "mssql")]
-    (engine_ids::MSSQL, culprit_mssql_provider::sources::ALL, mssql_registration),
+    (engine_ids::MSSQL, culprit_mssql_provider::capture_recipes::DECLARED_READS, mssql_registration),
     #[cfg(feature = "postgres")]
-    (engine_ids::POSTGRES, culprit_postgres_provider::sources::ALL, postgres_registration),
+    (engine_ids::POSTGRES, culprit_postgres_provider::recipes::DECLARED_READS, postgres_registration),
     #[cfg(feature = "clickhouse")]
-    (engine_ids::CLICKHOUSE, culprit_clickhouse_provider::sources::ALL, clickhouse_registration),
+    (engine_ids::CLICKHOUSE, culprit_clickhouse_provider::DECLARED_READS, clickhouse_registration),
     #[cfg(feature = "yugabyte")]
-    (engine_ids::YUGABYTE, culprit_yugabyte_provider::sources::ALL, yugabyte_registration),
+    (engine_ids::YUGABYTE, culprit_yugabyte_provider::recipes::DECLARED_READS, yugabyte_registration),
     #[cfg(feature = "mysql")]
-    (engine_ids::MYSQL, culprit_mysql_provider::sources::ALL, mysql_registration),
+    (engine_ids::MYSQL, culprit_mysql_provider::DECLARED_READS, mysql_registration),
     #[cfg(feature = "sqlite")]
-    (engine_ids::SQLITE, culprit_sqlite_provider::sources::ALL, sqlite_registration),
+    (engine_ids::SQLITE, culprit_sqlite_provider::sources::DECLARED_READS, sqlite_registration),
 ];
 
 fn installed(engine: &EngineId) -> Option<&'static Installed> {
     INSTALLED.iter().find(|(id, ..)| id == engine)
 }
 
-/// Every source a scan reads on `engine`, as its provider declares them (`<provider>/src/sources.rs`); empty for an
-/// engine this build has no provider for.
+/// Every source a scan reads on `engine`, as the engine declares them in its `DECLARED_READS`. Empty for an engine that
+/// this build has no provider for.
 pub fn sources(engine: EngineId) -> &'static [Source] {
-    installed(&engine).map_or(&[], |(_, sources, _)| sources)
+    installed(&engine).map_or(&[], |(_, reads, _)| reads.sources)
 }
 
 pub fn provider(spec: &ConnectionSpec) -> Result<Box<dyn Provider>> {
@@ -160,8 +160,8 @@ fn driver_owner(
 pub(crate) fn driver_registration(
     engine: &EngineId,
 ) -> std::result::Result<ProviderRegistration, DriverSelectionError> {
-    let (_, _, register) = installed(engine).ok_or_else(|| DriverSelectionError::NotInstalled(engine.clone()))?;
-    register().map_err(DriverSelectionError::Registration)
+    let (_, reads, register) = installed(engine).ok_or_else(|| DriverSelectionError::NotInstalled(engine.clone()))?;
+    Ok(register().map_err(DriverSelectionError::Registration)?.with_rights(reads.rights))
 }
 
 #[cfg(feature = "sqlite")]

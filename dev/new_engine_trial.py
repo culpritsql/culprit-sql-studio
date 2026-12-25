@@ -44,9 +44,9 @@ EDITS = (
          "    Registration { spec: &clickhouse::ClickHouse, policy: &clickhouse::ANALYSIS_POLICY },\n",
          "    Registration { spec: &crate::engines::seventh::Seventh, policy: &crate::engines::seventh::ANALYSIS_POLICY },\n"),
     Edit("Workspace registration", "crates/culprit-workspace/src/registry.rs",
-         "    (engine_ids::SQLITE, culprit_sqlite_provider::sources::ALL, sqlite_registration),\n",
+         "    (engine_ids::SQLITE, culprit_sqlite_provider::sources::DECLARED_READS, sqlite_registration),\n",
          '    #[cfg(feature = "seventh")]\n'
-         "    (culprit_seventh_provider::ID, culprit_seventh_provider::SOURCES, seventh::registration),\n"),
+         "    (culprit_seventh_provider::ID, culprit_seventh_provider::DECLARED_READS, seventh::registration),\n"),
     Edit("roster row", "crates/culprit-portable-roster/engines.toml", '\nanswers = ["samples", "request_work"]\n', """
 [[engines]]
 package = "culprit-seventh-portable"
