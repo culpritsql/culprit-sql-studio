@@ -256,7 +256,7 @@ pub fn current_execution_profile_relational_result(
         }
     }
     row.key = point.key().unwrap();
-    assert!(culprit_core::telemetry::execution_profile_fits_source(point, &source));
+    crate::capture_fixtures::assert_saves(&source, &rows[0]);
     (source, rows)
 }
 
@@ -284,7 +284,6 @@ mod tests {
             else {
                 panic!()
             };
-            assert!(culprit_core::telemetry::execution_profile_fits_source(point, &fixture.source));
             assert_eq!(CurrentExecutionProfileEvidence::from_point(point).unwrap(), fixture.answer.evidence);
             let read: ExportedRecord = serde_json::from_slice(&serde_json::to_vec(&fixture.row).unwrap()).unwrap();
             assert_eq!(read, fixture.row);

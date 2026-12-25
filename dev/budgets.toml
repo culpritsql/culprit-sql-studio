@@ -76,7 +76,7 @@ one-engine-settings = 157
 # it names an engine or sits in a file named after one. The goal is 0. A package that isn't listed has none.
 [limits.engine-lines]
 "crates/culprit-cloud" = 10
-"crates/culprit-core" = 18786
+"crates/culprit-core" = 18487
 "crates/culprit-native-collector" = 41
 "crates/culprit-workspace" = 4020
 
@@ -89,7 +89,7 @@ one-engine-settings = 157
 # Uses of names that only one engine needs, though the name doesn't say so. Whoever finds another one adds it to NEUTRAL
 # in dev/budgets.py.
 [limits.neutral-names]
-"OperationalSpace" = 29
+"OperationalSpace" = 26
 "SuspectPages" = 14
 "TuningFact" = 26
 "TuningObservation" = 16

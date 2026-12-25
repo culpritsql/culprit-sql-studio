@@ -1,7 +1,6 @@
 //! Bind the closed original snapshot to SQL Server's selected database counter population.
 use crate::telemetry::{CollectionDescription, SourceObservation};
 use culprit_model::Result;
-use culprit_model::native_counters::NativeCounterSet;
 use culprit_mssql::resources::performance::DatabaseCounterRead;
 use culprit_protocol::{CollectionStop, NativeReadContext};
 
@@ -18,10 +17,6 @@ impl CollectionDescription {
 
 pub fn database_performance_context(source: &CollectionDescription) -> Result<NativeReadContext> {
     source.database_counter_read().map(DatabaseCounterRead::into_context)
-}
-
-pub fn database_performance_sample_fits_source(sample: &NativeCounterSet, source: &CollectionDescription) -> bool {
-    source.database_counter_read().is_ok_and(|read| read.accepts(sample))
 }
 
 #[cfg(test)]

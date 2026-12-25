@@ -233,11 +233,7 @@ async fn process_cpu_header_and_observation_fit_verify_through_installed_binding
     let rows = drain_stream(source.as_mut(), TelemetryStream::OperationalSamples).await;
     assert_eq!(rows.len(), 7);
     for row in &rows {
-        let TelemetryRecord::Operational(point) = row else { panic!("CPU profile operational rows") };
-        assert!(
-            description
-                .accepts_processor_row(culprit_mssql::resources::processor_capture::ProcessorRead::ProcessCpu, point)
-        );
+        export_roundtrip(&description, "process-cpu", row.clone());
     }
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
     assert_eq!(source.query_count(), 9);

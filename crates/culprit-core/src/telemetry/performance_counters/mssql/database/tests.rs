@@ -1,4 +1,4 @@
-use super::{CollectionDescription, NativeCounterSet, Result, SourceObservation};
+use super::{CollectionDescription, Result, SourceObservation};
 use crate::telemetry::{CollectionRequest, CollectionSelection, ExportedRecord, TelemetryRecord};
 use crate::telemetry::{NativeDataset, SnapshotDataset, StateSnapshotDescription};
 use culprit_model::{
@@ -6,7 +6,9 @@ use culprit_model::{
 };
 use culprit_model::{MeasurementScope, identity::DatabaseIdentity, time::ResetMarker};
 use culprit_model::{
-    native_counters::{CounterNature, CounterRatioKind, CounterRatioSupport, NativeCounterRatio, NativeCounterSample},
+    native_counters::{
+        CounterNature, CounterRatioKind, CounterRatioSupport, NativeCounterRatio, NativeCounterSample, NativeCounterSet,
+    },
     plan::digest,
     runtime_measurement::MeasurementValue,
 };

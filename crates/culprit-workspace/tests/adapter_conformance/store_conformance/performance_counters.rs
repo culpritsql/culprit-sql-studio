@@ -246,7 +246,6 @@ pub async fn original_governor_sets_roundtrip_native_ids_nullable_context_and_ex
             .collect::<Vec<_>>();
         assert_eq!(sets.len(), if matches!(case, Case::Denied | Case::NoRows) { 0 } else { 2 });
         for set in sets {
-            assert!(resource_governor_fits_source(set, &source));
             let metadata = MssqlResourceGovernorCounterSet::from_sample(set).unwrap().context();
             assert_eq!(metadata.native_pool_id.as_deref(), if case == Case::Unmapped { None } else { Some("2") });
             assert!(set.counters.iter().all(|counter| counter.reset == culprit_model::ResetMarker::Unknown));

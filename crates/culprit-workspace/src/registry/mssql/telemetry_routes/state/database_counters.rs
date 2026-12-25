@@ -49,7 +49,6 @@ async fn original_database_counter_state_composes_header_fits_source_and_exports
         panic!("database counter set")
     };
     assert_eq!(sample.counters.len(), 3);
-    assert!(database_performance_sample_fits_source(sample, &description));
     let SourcePartition::InstanceLocal { epoch: Some(epoch), .. } = &context.partition else { panic!() };
     assert_eq!(&sample.key().unwrap(), epoch);
     export_roundtrip(&description, "original", rows[0].clone());

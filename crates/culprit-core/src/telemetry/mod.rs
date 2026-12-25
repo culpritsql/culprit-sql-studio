@@ -87,11 +87,10 @@ pub use mssql::{
     WaitCounterSnapshot, backup_history_context, cdc_from_capture, cdc_from_original, change_feed_from_capture,
     change_feed_from_original, columnstore_point_fits_source, columnstore_rowgroup_context,
     compilation_baseline_from_observations, compilation_baseline_from_snapshot, compilation_counter_point,
-    execution_profile_fits_source, full_text_population_context, full_text_populations_from_capture,
-    full_text_populations_from_original, mssql_pool_current_authority, page_wait_fits_source,
-    request_memory_acquisition_context, retained_suspect_pages, suspect_page_context, suspect_page_observation,
-    suspect_page_sample, table_memory_context, table_memory_from_capture, table_memory_from_original,
-    validate_change_capture, worker_point_fits_source,
+    full_text_population_context, full_text_populations_from_capture, full_text_populations_from_original,
+    mssql_pool_current_authority, page_wait_fits_source, request_memory_acquisition_context, retained_suspect_pages,
+    suspect_page_context, suspect_page_observation, suspect_page_sample, table_memory_context,
+    table_memory_from_capture, table_memory_from_original, validate_change_capture,
 };
 pub use mssql::{full_text_point_fits_source, instance_resource_read, table_memory_point_fits_source};
 pub(crate) use mssql::{
@@ -113,13 +112,11 @@ mod observation;
 mod own_rows;
 pub(crate) use own_rows::RowRules;
 #[cfg(test)]
-pub(crate) use own_rows::capture_holds;
+pub(crate) use own_rows::{archive_admits, capture_holds, capture_holds_body};
 mod parallel_workers;
 mod payloads;
 mod performance_counters;
-pub use performance_counters::{
-    database_performance_context, database_performance_sample_fits_source, resource_governor_fits_source,
-};
+pub use performance_counters::database_performance_context;
 mod postgres;
 #[cfg(test)]
 pub(in crate::telemetry) use postgres::transaction_metadata;
@@ -238,8 +235,7 @@ pub use jobs::{
     check_mysql_event_wire_size,
 };
 pub(crate) use jobs::{
-    agent_metadata_matches_source, timescale_metadata_matches_snapshot,
-    timescale_metadata_matches_source,
+    agent_metadata_matches_source, timescale_metadata_matches_snapshot, timescale_metadata_matches_source,
 };
 pub use maintenance_progress::{MaintenanceProgressSnapshot, bind_postgres_maintenance, bind_yugabyte_maintenance};
 pub use observation::{

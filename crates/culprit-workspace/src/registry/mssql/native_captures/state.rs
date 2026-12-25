@@ -144,7 +144,6 @@ async fn owned_selected_database_performance_counters_use_the_real_factory_and_s
             else {
                 panic!("original native counters")
             };
-            assert!(database_performance_sample_fits_source(set, source));
             assert_eq!(&set.identity, native_database.as_ref());
             assert_eq!(set.counters.len(), 3);
             assert_eq!(set.scope, MeasurementScope::Database);

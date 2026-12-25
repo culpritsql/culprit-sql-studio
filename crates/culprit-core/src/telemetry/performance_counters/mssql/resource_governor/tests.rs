@@ -1,6 +1,7 @@
-use super::resource_governor_fits_source;
 use crate::telemetry::NativeDataset;
-use crate::telemetry::{CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription};
+use crate::telemetry::{
+    CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription, archive_admits,
+};
 use culprit_model::{
     NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity, StateSourceCoverage,
 };
@@ -74,12 +75,17 @@ fn original() -> (CollectionDescription, NativeCounterSet) {
     (source, sample)
 }
 
+fn fits(sample: &NativeCounterSet, source: &CollectionDescription) -> bool {
+    let row = crate::Observation::from_counters(crate::source_id::PERFORMANCE_COUNTERS, sample.clone()).unwrap();
+    archive_admits(&row, source)
+}
+
 #[test]
 fn native_ids_and_offset_unknown_stat_clock_are_separate_from_raw_cumulative_counter_reset() {
     let (source, sample) = original();
     let profile = &culprit_mssql::resources::performance::PROFILE;
     profile.validate(&sample).unwrap();
-    assert!(resource_governor_fits_source(&sample, &source));
+    assert!(fits(&sample, &source));
     let metadata = MssqlResourceGovernorCounterSet::from_sample(&sample).unwrap().context();
     assert_eq!((metadata.native_group_id.as_deref(), metadata.native_pool_id.as_deref()), (Some("3"), Some("2")));
     assert!(metadata.statistics_started_without_offset.as_deref().unwrap().ends_with(".0000000"));
@@ -97,7 +103,7 @@ fn name_only_counter_is_not_promoted_to_a_native_group_or_pool_identity_or_zero(
         sample.properties.remove(field);
     }
     culprit_mssql::resources::performance::PROFILE.validate(&sample).unwrap();
-    assert!(resource_governor_fits_source(&sample, &source));
+    assert!(fits(&sample, &source));
     let metadata = MssqlResourceGovernorCounterSet::from_sample(&sample).unwrap();
     assert!(!metadata.has_native_ids());
     assert_eq!(metadata.context().native_group_id, None);
@@ -149,7 +155,7 @@ fn wrong_instance_epoch_clock_dataset_or_database_route_refuses_original_source_
     )
     .into();
     for invalid in [wrong, outside, dataset, database] {
-        assert!(!resource_governor_fits_source(&sample, &invalid));
+        assert!(!fits(&sample, &invalid));
     }
 }
 

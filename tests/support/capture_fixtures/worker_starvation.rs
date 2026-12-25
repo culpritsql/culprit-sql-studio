@@ -334,7 +334,6 @@ pub fn assert_worker_starvation_capture(
     else {
         panic!()
     };
-    assert!(culprit_core::telemetry::worker_point_fits_source(point, source));
     let facts = WorkerStarvationEvidence::from_point(point).unwrap();
     assert_eq!((facts.assigned_workers, facts.unassigned_threadpool_waits), (4, 1));
     assert_eq!(point.threadpool_waits[0].elapsed_ms, Some(Counter::new(9_007_199_254_740_993)));

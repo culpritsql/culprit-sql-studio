@@ -336,7 +336,6 @@ pub fn current_execution_profile_result(
             Box::new(context),
         ),
     };
-    assert!(culprit_core::telemetry::execution_profile_fits_source(&point, &source));
     let records = vec![TelemetryRecord::Operational(culprit_core::Observation::sample(
         source.source.clone(),
         key,
@@ -344,6 +343,7 @@ pub fn current_execution_profile_result(
             culprit_core::facts::MssqlFact::MssqlCurrentExecutionProfile(Box::new(point)),
         )),
     ))];
+    crate::capture_fixtures::assert_saves(&source, &records[0]);
     (source, records)
 }
 fn capture(id: &str, sequence: &str) -> CaptureIdentity {
@@ -532,7 +532,6 @@ pub fn assert_current_execution_profile_capture(
     else {
         panic!()
     };
-    assert!(culprit_core::telemetry::execution_profile_fits_source(point, source));
     assert!(CurrentExecutionProfileEvidence::from_point(point).unwrap().is_valid());
 }
 

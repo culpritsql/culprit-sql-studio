@@ -1,17 +1,9 @@
-//! Bind the native worker point to its original read and the admitted generation authority.
-use crate::telemetry::{ActivityObservation, CollectionDescription, SourceReadQuestion};
-use culprit_mssql_portable::capture::MssqlQuestion;
+//! The worker point over the host's own request rows.
+use crate::telemetry::ActivityObservation;
 
 pub type MssqlWorkerRequest = culprit_mssql::request_work::workers::MssqlWorkerRequest<ActivityObservation>;
 pub type MssqlWorkerStarvationPoint =
     culprit_mssql::request_work::workers::MssqlWorkerStarvationPoint<ActivityObservation>;
-pub fn worker_point_fits_source(point: &MssqlWorkerStarvationPoint, source: &CollectionDescription) -> bool {
-    crate::telemetry::SourceObservation::bound_read_point(
-        source,
-        SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation),
-    )
-    .is_some_and(|(execution, _)| execution == &point.context && point.is_valid())
-}
 
 impl crate::Observation {
     /// Closed native descriptor validation precedes the positive condition. Counter names, totals on another

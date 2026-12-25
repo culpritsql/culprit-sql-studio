@@ -155,7 +155,6 @@ async fn shared_instance_capture_and_scan_use_the_same_native_memory_and_schedul
                         assert!(set.is_valid());
                         if source == source_id::PERFORMANCE_COUNTERS && resource_governor_counter_set(&set) {
                             let metadata = MssqlResourceGovernorCounterSet::from_sample(&set).unwrap().context();
-                            assert!(resource_governor_fits_source(&set, &description));
                             assert!(
                                 metadata.native_pool_id.is_some(),
                                 "the owned native pool identity must be measured"

@@ -1,6 +1,6 @@
 use super::{CollectionDescription, EngineFact, SnapshotDataset, TelemetryRecord};
 use culprit_clickhouse_knowledge::evidence::ClickHouseObservation;
-use culprit_clickhouse_knowledge::reads::{self, NativeRow, Operational, QualifiedOperationalPoint, ReadScope};
+use culprit_clickhouse_knowledge::reads::{self, Operational, QualifiedOperationalPoint, ReadScope};
 use culprit_model::SourceId;
 use culprit_model::error::Result;
 use culprit_model::error_detail::CollectionStop;
@@ -47,11 +47,6 @@ impl CollectionDescription {
     ) -> Result<QualifiedOperationalPoint<'a>> {
         QualifiedOperationalPoint::bind(&description(self)?, observation(row).ok(), &row.source, &row.key)
     }
-}
-
-pub(crate) fn point_fits(point: &ClickHouseObservation, source: &CollectionDescription) -> bool {
-    description(source)
-        .is_ok_and(|description| reads::check_operational_header(&description).is_ok() && point.fits(&description))
 }
 
 pub fn check_capture(

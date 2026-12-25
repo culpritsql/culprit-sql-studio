@@ -1,15 +1,10 @@
 //! Bind the selected processor population to the exact database engine, instance and source.
 mod process_cpu;
 use crate::telemetry::{CollectionDescription, SourceObservation};
-use culprit_mssql::resources::{processor_capture::ProcessorRead, sample::ResourceSample};
+use culprit_mssql::resources::processor_capture::ProcessorRead;
 pub use process_cpu::cpu_profile_header_is_valid;
 
 impl CollectionDescription {
-    pub fn accepts_processor_row(&self, read: ProcessorRead, row: &crate::Observation) -> bool {
-        self.matches_processor_read(read)
-            && row.cpu_profile_row().is_ok_and(|sample| read.accepts_row(&sample, || self.snapshot_read_context()))
-    }
-
     pub(in crate::telemetry) fn matches_processor_read(&self, read: ProcessorRead) -> bool {
         let SourceObservation::Snapshot { snapshot, header, scope } = &self.observation else {
             return false;

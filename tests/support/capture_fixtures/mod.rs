@@ -213,6 +213,13 @@ pub fn assert_statement_work_capture(
     assert!(SourceObservation::statement_counter_snapshot(source, rows).unwrap().is_valid());
 }
 
+/// A capture may hold this row: it passes every check that a saved row goes through.
+pub fn assert_saves(source: &CollectionDescription, record: &TelemetryRecord) {
+    let roster = culprit_portable_roster::builtin_roster();
+    let owner = roster.require(&source.target.engine()).unwrap();
+    let capture = CaptureIdentity { observation_id: "fixture".into(), revision: None };
+    ExportedRecord::new_in(source, &capture, record.clone(), owner).unwrap();
+}
 pub fn assert_operational_capture(
     capture: &culprit_core::evidence::EvidenceCapture,
     source: &CollectionDescription,

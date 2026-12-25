@@ -154,10 +154,7 @@ fn point(case: ProcessCpuIntervalCase, later: bool) -> (CollectionDescription, V
     ];
     assert!(source.partition_is_consistent());
     for row in &rows {
-        let TelemetryRecord::Operational(row) = row else { panic!() };
-        assert!(
-            source.accepts_processor_row(culprit_mssql::resources::processor_capture::ProcessorRead::ProcessCpu, row)
-        );
+        crate::capture_fixtures::assert_saves(&source, row);
     }
     (source, rows)
 }

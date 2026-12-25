@@ -1,7 +1,7 @@
-use super::{CollectionDescription, MssqlWorkerStarvationPoint, worker_point_fits_source};
+use super::MssqlWorkerStarvationPoint;
 use crate::telemetry::{
-    ActivityObservation, ExportedRecord, SnapshotCaptureHeader, SourceObservation, SourceReadExecutionScope,
-    SourceReadQuestion, StateSnapshotDescription, TelemetryRecord,
+    ActivityObservation, CollectionDescription, ExportedRecord, SnapshotCaptureHeader, SourceObservation,
+    SourceReadExecutionScope, SourceReadQuestion, StateSnapshotDescription, TelemetryRecord,
 };
 use crate::telemetry::{NativeDataset, SnapshotDataset};
 use culprit_model::Counter;
@@ -156,42 +156,29 @@ fn source_binding_requires_this_question_dataset_clock_and_native_member_without
         )),
     ));
     let capture = CaptureIdentity { observation_id: "controlled-worker-point".into(), revision: None };
-    assert!(
-        ExportedRecord::new_in(
-            &source,
-            &capture,
-            record.clone(),
-            crate::test_support::engine(&roster, &source.target.engine())
-        )
-        .is_ok()
-    );
-    assert!(worker_point_fits_source(&point, &source));
+    let admits = |source: &CollectionDescription| {
+        let engine = crate::test_support::engine(&roster, &source.target.engine());
+        ExportedRecord::new_in(source, &capture, record.clone(), engine).is_ok()
+    };
+    assert!(admits(&source));
     // The local queue's shared member is valid in its own right. It cannot replace this database read's target.
     let mut wrong = source.clone();
     wrong.target = CollectionTarget::Shared(point.worker_scope.clone());
     assert!(wrong.target.is_valid());
-    assert!(!worker_point_fits_source(&point, &wrong));
+    assert!(!admits(&wrong));
     let mut wrong = source.clone();
     wrong.partition = point.context.partition.clone();
-    assert!(!worker_point_fits_source(&point, &wrong));
+    assert!(!admits(&wrong));
     let mut wrong = source.clone();
     let SourceObservation::Snapshot { snapshot, .. } = &mut wrong.observation else { panic!() };
     snapshot.observed_until = "2020-01-01T12:00:02Z".into();
     assert!(snapshot.is_valid());
-    assert!(!worker_point_fits_source(&point, &wrong));
+    assert!(!admits(&wrong));
 
     let mut wrong = source.clone();
     let SourceObservation::Snapshot { snapshot, .. } = &mut wrong.observation else { panic!() };
     snapshot.dataset = SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::QueryCompilation));
-    assert!(
-        ExportedRecord::new_in(
-            &wrong,
-            &capture,
-            record.clone(),
-            crate::test_support::engine(&roster, &wrong.target.engine())
-        )
-        .is_err()
-    );
+    assert!(!admits(&wrong));
     let mut wrong = source.clone();
     let SourceObservation::Snapshot {
         header: Some(SnapshotCaptureHeader::SourceRead(SourceReadHeader { execution, .. })),
@@ -201,17 +188,9 @@ fn source_binding_requires_this_question_dataset_clock_and_native_member_without
         panic!()
     };
     execution.observed_until = "2020-01-01T12:00:02Z".into();
-    assert!(
-        ExportedRecord::new_in(
-            &wrong,
-            &capture,
-            record.clone(),
-            crate::test_support::engine(&roster, &wrong.target.engine())
-        )
-        .is_err()
-    );
+    assert!(!admits(&wrong));
     let mut wrong = source;
     let snapshot = wrong.observation.snapshot().unwrap().clone();
     wrong.observation = SourceObservation::plain_snapshot(snapshot);
-    assert!(!worker_point_fits_source(&point, &wrong));
+    assert!(!admits(&wrong));
 }

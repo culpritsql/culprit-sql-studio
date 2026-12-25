@@ -41,12 +41,10 @@ async fn capture_original_profile() {
     let rows = capture
         .records
         .iter()
-        .map(|row| {
+        .enumerate()
+        .map(|(index, row)| {
+            capture.reference(index).unwrap().validate_canonical_record(source, &row.record).unwrap();
             let TelemetryRecord::Operational(row) = &row.record else { panic!() };
-            assert!(
-                source
-                    .accepts_processor_row(culprit_mssql::resources::processor_capture::ProcessorRead::ProcessCpu, row)
-            );
             row.clone()
         })
         .collect::<Vec<_>>();

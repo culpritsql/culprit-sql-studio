@@ -353,7 +353,7 @@ async fn shared_question_retains_the_native_member_and_readonly_database_executi
         };
         assert_eq!(matches!(description.target, CollectionTarget::Shared(_)), shared);
         assert_eq!(point.context.database_writable, if shared { None } else { Some(false) });
-        assert!(worker_point_fits_source(point, &description));
+        export_roundtrip(&description, "worker-context", rows[0].clone());
         assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
