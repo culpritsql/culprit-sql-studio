@@ -1350,7 +1350,7 @@ fn an_empty_backup_history_never_becomes_the_age_of_a_backup() {
     assert!(posture.days_without_full_backup.is_some_and(|days| days > 360.0));
     let found = report.findings.iter().find(|finding| finding.check == "backup-retention-short").unwrap();
     assert_eq!(found.severity, culprit_model::Severity::Medium);
-    assert!(found.title.contains("has no full backup"), "{}", found.title);
+    assert!(found.title.contains("has no usable full backup"), "{}", found.title);
 }
 
 #[test]
