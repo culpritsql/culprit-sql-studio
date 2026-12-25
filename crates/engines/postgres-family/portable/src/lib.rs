@@ -245,6 +245,12 @@ pub fn is_postgres_lock_wait(wait_type: &str) -> bool {
     wait_type.starts_with("Lock")
 }
 
+/// An advisory lock can last until the session ends. The activity view names the kind after "Lock: ".
+pub fn lock_can_belong_to_session(wait_type: Option<&str>, resource: Option<&str>) -> bool {
+    let kind = wait_type.and_then(|wait| wait.strip_prefix("Lock: "));
+    [kind, resource].into_iter().flatten().any(|kind| matches!(kind, "advisory" | "userlock"))
+}
+
 pub fn classify_postgres_lock(
     _wait_type: Option<&str>,
     mode: Option<&str>,
@@ -624,6 +630,17 @@ pub fn is_public_maintenance_phase(phase: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_an_advisory_lock_can_belong_to_the_session() {
+        assert!(lock_can_belong_to_session(Some("Lock: advisory"), None));
+        assert!(lock_can_belong_to_session(None, Some("advisory")));
+        for (wait, resource) in
+            [(Some("Lock: transactionid"), Some("transactionid")), (Some("Lock"), None), (None, None)]
+        {
+            assert!(!lock_can_belong_to_session(wait, resource), "{wait:?}");
+        }
+    }
 
     #[test]
     fn tls_keeps_raw_allow_alias_and_verified_remote_default() {

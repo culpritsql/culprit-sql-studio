@@ -3,7 +3,7 @@ use culprit_model::{GrammarProfile, plan::DefinitionPayload};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use super::RequestCode;
+use super::{CodeContent, RequestCode};
 use crate::SessionStatementContext;
 
 /// The last request of a session that runs nothing. It's context, never the proven cause: a lock that the session
@@ -24,6 +24,14 @@ impl PreviousRequest {
         match self {
             Self::Statement { text } => Some(text),
             Self::Code { code } => code.batch(),
+        }
+    }
+
+    /// The procedure or other module that ran last, if its name was read.
+    pub fn module(&self) -> Option<&str> {
+        match self {
+            Self::Code { code: RequestCode { content: CodeContent::Module { name, .. }, .. } } => name.as_deref(),
+            Self::Code { .. } | Self::Statement { .. } => None,
         }
     }
 

@@ -281,6 +281,8 @@ static REPORTING: ReportingProfile = ReportingProfile {
     blocking_lock_kind: |_, _, _| None,
     is_lock_wait_type: |_| false,
     is_reader_lock_wait: |_| false,
+    start_times_round_to_ms: 0,
+    lock_can_belong_to_session: |_, _| false,
     wait_log_category_meaning: TextSpec { key: FIXTURE_KEY, args: &[] },
     wait_log_category_gist: TextSpec { key: FIXTURE_KEY, args: &[] },
     explain_aggregate_run_variation: false,

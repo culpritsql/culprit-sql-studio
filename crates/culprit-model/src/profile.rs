@@ -666,6 +666,10 @@ pub struct ReportingProfile {
     pub blocking_lock_kind: BlockingLockKind,
     pub is_lock_wait_type: fn(&str) -> bool,
     pub is_reader_lock_wait: fn(&str) -> bool,
+    /// How far apart two start times can lie and still be the same moment, because the server rounds them.
+    pub start_times_round_to_ms: u64,
+    /// Whether a session can hold this lock without a transaction. The arguments are the wait type and the resource.
+    pub lock_can_belong_to_session: fn(Option<&str>, Option<&str>) -> bool,
     pub wait_log_category_meaning: TextSpec,
     pub wait_log_category_gist: TextSpec,
     pub explain_aggregate_run_variation: bool,
@@ -1615,6 +1619,14 @@ impl Profile {
         (self.reporting.is_reader_lock_wait)(wait_type)
     }
 
+    pub fn start_times_round_to_ms(&self) -> u64 {
+        self.reporting.start_times_round_to_ms
+    }
+
+    pub fn lock_can_belong_to_session(&self, wait_type: Option<&str>, resource: Option<&str>) -> bool {
+        (self.reporting.lock_can_belong_to_session)(wait_type, resource)
+    }
+
     pub fn wait_log_category_meaning(&self) -> String {
         self.reporting.wait_log_category_meaning.render()
     }
@@ -1862,5 +1874,9 @@ pub fn no_lock_kind(_: Option<&str>, _: Option<&str>, _: Option<&str>) -> Option
 }
 
 pub fn no_wait_match(_: &str) -> bool {
+    false
+}
+
+pub fn no_session_lock(_: Option<&str>, _: Option<&str>) -> bool {
     false
 }

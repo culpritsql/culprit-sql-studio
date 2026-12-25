@@ -1,7 +1,8 @@
 //! Choose the most specific wording justified by the original waiter. The owner
 //! interprets a lock only when a single direct edge connects that waiter and head.
 use super::FocusedClosure;
-use crate::blocking::{around_the_waiter, focused_root};
+use crate::blocking::{around_the_waiter, focused_root, lock_start};
+use culprit_check_kit::lock_advice::last_request_of_holder;
 use culprit_model::{
     ActivityKey, Profile, Result,
     derived_diagnosis::DerivedClaimKind,
@@ -10,8 +11,11 @@ use culprit_model::{
     reports::blocking_explanations::BlockingExplanation,
 };
 use culprit_protocol::{
-    activity::{ActivityLock, LockWait, NativeSessionDetails, RequestPoint},
-    blocking::BlockingChain,
+    activity::{
+        ActivityIndex, ActivityLock, ActivityPoint, ActivitySession, LockWait, NativeSessionDetails, PreviousRequest,
+        RequestPoint,
+    },
+    blocking::{BlockingChain, BlockingClassifier},
     derived_diagnosis::explanation::IncidentExplanation,
     reports::{
         blocking::{BlockingReport, MetadataQueueReport, OutputBlockingReport},
@@ -62,6 +66,10 @@ impl<S: NativeSessionDetails + Clone, L: ActivityLock + Clone, Source>
             }) {
                 if let Some(chain) = root.idle_transaction(self.frame.index()) {
                     explain_idle_transaction(chain, profile, &mut answer);
+                    let index = self.frame.index();
+                    if let Some(head) = root.head_row(index) {
+                        add_last_request(index, head, profile, &mut answer);
+                    }
                 }
                 if let Some((head, wait, lock)) = root.direct_lock()
                     && let Some((mechanism, action)) = native_guidance(head, wait, lock)
@@ -101,6 +109,21 @@ fn specialized<'a, Resource, Candidate, Relation>(
     }
     let case = queue.evidence.affecting(waiter).next()?;
     queue.explanations.iter().find(|words| words.key == case.key)
+}
+
+/// What the head ran last, and whether that can have taken the lock. Two start times prove nothing, so it stays a guess.
+fn add_last_request<S: ActivitySession, L: ActivityLock>(
+    index: &ActivityIndex<'_, ActivityPoint<S, L>>,
+    head: &ActivityPoint<S, L>,
+    classifier: &impl BlockingClassifier,
+    explanation: &mut IncidentExplanation,
+) {
+    let began = lock_start(index, head, classifier);
+    let words = last_request_of_holder(began, head.previous.as_ref().and_then(PreviousRequest::module));
+    match began {
+        Some(_) => explanation.claim(DerivedClaimKind::Hypothesis, words),
+        None => explanation.add_limitation(words),
+    }
 }
 
 fn explain_idle_transaction<L>(chain: &BlockingChain<L>, profile: &Profile, explanation: &mut IncidentExplanation) {

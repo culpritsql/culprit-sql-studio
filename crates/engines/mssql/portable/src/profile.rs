@@ -578,6 +578,9 @@ static REPORTING: ReportingProfile = ReportingProfile {
     blocking_lock_kind: classify_mssql_lock,
     is_lock_wait_type: |wait_type| wait_type.starts_with("LCK_M_"),
     is_reader_lock_wait: |wait_type| wait_type == "LCK_M_S" || wait_type == "LCK_M_IS",
+    // A datetime holds only every third or fourth millisecond.
+    start_times_round_to_ms: 4,
+    lock_can_belong_to_session: |_, resource| resource.is_some_and(is_application_or_database_lock),
     wait_log_category_meaning: TextSpec { key: catalog_key!("core.waits.category.log.meaning.mssql"), args: &[] },
     wait_log_category_gist: TextSpec { key: catalog_key!("core.waits.category.log.gist.mssql"), args: &[] },
     explain_aggregate_run_variation: false,
@@ -976,9 +979,29 @@ fn statistics_advice(input: culprit_model::StatisticsAdviceInput<'_>) -> (Messag
     (fix, sql)
 }
 
+/// sp_getapplock can take a lock for the session, and every session has one on its database. The text is a wait resource
+/// or only its kind.
+fn is_application_or_database_lock(resource: &str) -> bool {
+    let kind = resource.split_once(':').map_or(resource, |(kind, _)| kind);
+    matches!(kind.trim(), "APPLICATION" | "DATABASE")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_application_lock_can_belong_to_the_session_and_a_row_lock_cannot() {
+        let can = |resource| PROFILE.lock_can_belong_to_session(Some("LCK_M_X"), resource);
+        for resource in ["APPLICATION: 5:0:(8dc3a1f2)", "APPLICATION", "DATABASE: 5:0", "DATABASE"] {
+            assert!(can(Some(resource)), "{resource}");
+        }
+        for resource in ["KEY: 5:72057594043432960 (8194443284a0)", "OBJECT: 5:245575913:0", "OBJECT", "PAGE: 5:1:104"]
+        {
+            assert!(!can(Some(resource)), "{resource}");
+        }
+        assert!(!can(None), "nothing says what is locked");
+    }
 
     #[test]
     fn narrow_plan_registration_uses_the_owner_values() {

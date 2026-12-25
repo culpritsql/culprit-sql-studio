@@ -394,6 +394,8 @@ static REPORTING: ReportingProfile = ReportingProfile {
     blocking_lock_kind: culprit_model::profile::no_lock_kind,
     is_lock_wait_type: culprit_model::profile::no_wait_match,
     is_reader_lock_wait: culprit_model::profile::no_wait_match,
+    start_times_round_to_ms: 0,
+    lock_can_belong_to_session: culprit_model::profile::no_session_lock,
     wait_log_category_meaning: TextSpec { key: catalog_key!("core.waits.category.log.meaning.sqlite"), args: &[] },
     wait_log_category_gist: TextSpec { key: catalog_key!("core.waits.category.log.gist.sqlite"), args: &[] },
     explain_aggregate_run_variation: false,

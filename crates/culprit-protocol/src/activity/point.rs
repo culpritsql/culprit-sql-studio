@@ -654,7 +654,11 @@ mod tests {
         let identity = CodeIdentity::new(NativeIdentity::new("last batch"));
         let code = RequestCode { identity, content: CodeContent::Unknown, phase: CodePhase::Unknown };
         assert_eq!(PreviousRequest::Statement { text }.context(), PreviousStatement);
-        assert_eq!(PreviousRequest::Code { code }.context(), PriorSessionBatch);
+        let unnamed = PreviousRequest::Code { code: code.clone() };
+        assert_eq!((unnamed.context(), unnamed.module()), (PriorSessionBatch, None));
+        let content = CodeContent::module(NativeIdentity::new("7"), Some("shop.close_day".into()), None);
+        let named = PreviousRequest::Code { code: RequestCode { content, ..code } };
+        assert_eq!(named.module(), Some("shop.close_day"));
         assert_eq!(crate::SessionStatementContext::of_statement(true), CurrentRequest);
         assert_eq!(crate::SessionStatementContext::of_statement(false), PreviousStatement);
     }

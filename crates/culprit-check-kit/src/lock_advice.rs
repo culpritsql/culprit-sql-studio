@@ -3,7 +3,10 @@
 use culprit_model::{
     Profile, ServerInfo,
     catalog::Setting,
-    format, t,
+    derived_diagnosis::DerivedTransactionStart,
+    format,
+    i18n::{Message, MessageValue},
+    message, t,
     workload::{QueryStat, Workload},
 };
 
@@ -21,6 +24,22 @@ pub struct LockHolder {
 }
 
 pub type CaptureWords = fn(&ServerInfo, &[Setting], Option<f64>, &Profile) -> LockHolder;
+
+/// What the last request of an idle session says about the statement that took the lock others wait for. The start of the
+/// transaction is a hint. It proves nothing, so nobody may name a statement because of it.
+pub fn last_request_of_holder(began: Option<DerivedTransactionStart>, module: Option<&str>) -> Message {
+    let began = match began {
+        Some(DerivedTransactionStart::BeforeRequest) => "before",
+        Some(DerivedTransactionStart::DuringRequest) => "during",
+        None => "unknown",
+    };
+    let ran = module.map(|module| {
+        message!("view.blocking.synthesis.idle_transaction.last_module", module = MessageValue::name(module))
+    });
+    let statement =
+        message!("view.blocking.synthesis.idle_transaction.statement", began = MessageValue::keyword(began));
+    Message::paragraph(ran.into_iter().chain([statement]).collect())
+}
 
 #[allow(clippy::too_many_arguments)]
 pub fn words<P, C, V, W>(
@@ -63,4 +82,26 @@ pub fn words<P, C, V, W>(
         None => t!("support.lock_holder.few_runs", runs = runs_of(workload, query)),
     };
     LockHolder { lead: [few, logged.lead].join(" "), sql: logged.sql }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_start_of_a_transaction_says_where_its_lock_can_come_from() {
+        let said = |began, module| last_request_of_holder(began, module).render();
+        let unknown = "It isn't known which of its statements made the others wait.";
+        assert_eq!(said(None, None), unknown);
+        assert_eq!(said(None, Some("shop.close_day")), format!("It last ran shop.close_day. {unknown}"));
+        assert_eq!(
+            said(Some(DerivedTransactionStart::BeforeRequest), None),
+            "Its transaction is older than what it ran last, so an earlier statement may have taken the lock."
+        );
+        assert_eq!(
+            said(Some(DerivedTransactionStart::DuringRequest), Some("shop.close_day")),
+            "It last ran shop.close_day. Its transaction began during what it ran last. Going by the two start times, \
+             that most likely took the lock."
+        );
+    }
 }

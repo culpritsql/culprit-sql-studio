@@ -72,6 +72,14 @@ impl BlockingClassifier for MadeUpEngine {
     fn reader_lock_advice(&self) -> Option<String> {
         Some("Enable snapshot readers on the custom engine.".into())
     }
+
+    fn start_times_round_to_ms(&self) -> u64 {
+        10
+    }
+
+    fn lock_can_belong_to_session(&self, wait_type: Option<&str>, resource: Option<&str>) -> bool {
+        wait_type == Some("NAMED_LOCK") || resource.is_some_and(|resource| resource.starts_with("NAME"))
+    }
 }
 
 /// This engine names the transaction of a session next to the activity key.

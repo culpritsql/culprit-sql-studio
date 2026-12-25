@@ -2019,6 +2019,8 @@ pub(crate) mod tests {
             blocking_lock_kind: no_lock_kind,
             is_lock_wait_type: no_wait_match,
             is_reader_lock_wait: no_wait_match,
+            start_times_round_to_ms: 0,
+            lock_can_belong_to_session: crate::profile::no_session_lock,
             wait_log_category_meaning: TextSpec { key: KEY, args: &[] },
             wait_log_category_gist: TextSpec { key: KEY, args: &[] },
             explain_aggregate_run_variation: false,

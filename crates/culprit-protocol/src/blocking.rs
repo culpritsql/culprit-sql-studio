@@ -67,6 +67,10 @@ pub trait BlockingClassifier {
     fn is_reader_lock_wait(&self, wait_type: &str) -> bool;
     fn idle_in_transaction_prevention_advice(&self) -> String;
     fn reader_lock_advice(&self) -> Option<String>;
+    /// How far apart two start times can lie and still be the same moment, because the server rounds them.
+    fn start_times_round_to_ms(&self) -> u64;
+    /// Whether a session can hold the lock that somebody waits for without a transaction.
+    fn lock_can_belong_to_session(&self, wait_type: Option<&str>, resource: Option<&str>) -> bool;
 }
 
 impl BlockingClassifier for Profile {
@@ -105,6 +109,14 @@ impl BlockingClassifier for Profile {
 
     fn reader_lock_advice(&self) -> Option<String> {
         Profile::reader_lock_advice(self)
+    }
+
+    fn start_times_round_to_ms(&self) -> u64 {
+        Profile::start_times_round_to_ms(self)
+    }
+
+    fn lock_can_belong_to_session(&self, wait_type: Option<&str>, resource: Option<&str>) -> bool {
+        Profile::lock_can_belong_to_session(self, wait_type, resource)
     }
 }
 

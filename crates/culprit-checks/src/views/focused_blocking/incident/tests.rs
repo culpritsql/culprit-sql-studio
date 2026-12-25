@@ -1,11 +1,13 @@
 //! Which explanation a waiting request gets when several fit, and what is said of an idle transaction.
 use super::*;
+use crate::blocking::made_up_engine::{ENGINE, Point, idle_session, index, request, session_owner, waits_on};
 use crate::views::{
     activity_fixture::{owner, quiet, running},
     focused_blocking::output_retention,
 };
 use culprit_check_kit::test_support::profile::PROFILE;
 use culprit_model::{
+    Counter, NativeIdentity,
     blocking::{MetadataQueueAffected, MetadataQueueStatus, OutputBlockingStatus},
     format,
     i18n::ReportText,
@@ -13,7 +15,7 @@ use culprit_model::{
     t,
 };
 use culprit_protocol::{
-    activity::NativeBlockingOwnerContext,
+    activity::{CodeContent, CodeIdentity, CodePhase, NativeBlockingOwnerContext, RequestCode},
     blocking::{
         BlockNode, HeadKind,
         output::{OutputBlockingCase, OutputBlockingDependency, OutputBlockingEvidence},
@@ -139,4 +141,45 @@ fn an_idle_transaction_is_told_with_its_age() {
     for unknown in [-1.0, f64::NAN, f64::INFINITY] {
         assert_eq!(told(Some(unknown)), without, "{unknown}");
     }
+}
+
+/// Two times from the head's own row say where in its transaction the lock can come from. They prove nothing.
+#[test]
+fn an_idle_head_says_what_it_ran_last() {
+    let said = |transaction, wait: &str| {
+        let mut head = idle_session("8");
+        head.transaction_age_ms = Some(Counter::new(transaction));
+        head.last_request_age_ms = Some(Counter::new(5_000));
+        let content = CodeContent::module(NativeIdentity::new("7"), Some("shop.close_day".into()), None);
+        let identity = CodeIdentity::new(NativeIdentity::new("last"));
+        head.previous =
+            Some(PreviousRequest::Code { code: RequestCode { identity, content, phase: CodePhase::Ended } });
+        let mut waiter: Point = request("9");
+        waits_on(&mut waiter, vec![session_owner(&head)]);
+        waiter.wait.as_mut().unwrap().native_type = Some(wait.into());
+        let rows = [head, waiter];
+        let mut explanation = IncidentExplanation::default();
+        add_last_request(&index(&rows), &rows[0], &ENGINE, &mut explanation);
+        assert!(explanation.participants.entries.is_empty(), "it blames nobody");
+        let limits: Vec<_> = explanation.limitations.iter().map(Message::render).collect();
+        let claims: Vec<_> = explanation.claims.iter().map(|(kind, words)| (*kind, words.render())).collect();
+        (claims, limits)
+    };
+    let guess = |words: &str| (vec![(DerivedClaimKind::Hypothesis, words.to_owned())], vec![]);
+    assert_eq!(
+        said(9_000, "ROW_LOCK"),
+        guess(
+            "It last ran shop.close_day. Its transaction is older than what it ran last, so an earlier statement may \
+             have taken the lock."
+        )
+    );
+    assert_eq!(
+        said(4_000, "ROW_LOCK"),
+        guess(
+            "It last ran shop.close_day. Its transaction began during what it ran last. Going by the two start times, \
+             that most likely took the lock."
+        )
+    );
+    let unknown = "It last ran shop.close_day. It isn't known which of its statements made the others wait.";
+    assert_eq!(said(4_000, "NAMED_LOCK"), (vec![], vec![unknown.to_owned()]));
 }

@@ -5,6 +5,7 @@ mod cases;
 mod earlier_texts;
 mod focus;
 mod graph;
+mod last_request;
 #[cfg(test)]
 pub(crate) mod made_up_engine;
 mod missing_texts;
@@ -24,6 +25,7 @@ pub use cases::{OpenCase, WaitCase};
 pub use earlier_texts::{EarlierRead, about_earlier_texts, earlier_texts};
 pub(crate) use focus::focused_root;
 pub use graph::analyze_graph_in;
+pub(crate) use last_request::lock_start;
 pub use missing_texts::about_gaps;
 pub use output::output_blocking;
 pub(crate) use participants::around_the_waiter;

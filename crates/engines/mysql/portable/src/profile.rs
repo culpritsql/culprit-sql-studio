@@ -557,6 +557,10 @@ static REPORTING: ReportingProfile = ReportingProfile {
     blocking_lock_kind: classify_mysql_lock,
     is_lock_wait_type: culprit_model::profile::no_wait_match,
     is_reader_lock_wait: culprit_model::profile::no_wait_match,
+    // InnoDB gives the start of a transaction in whole seconds.
+    start_times_round_to_ms: 1_000,
+    // GET_LOCK takes this one.
+    lock_can_belong_to_session: |wait_type, _| wait_type == Some("User lock"),
     wait_log_category_meaning: TextSpec { key: catalog_key!("core.waits.category.log.meaning.mysql"), args: &[] },
     wait_log_category_gist: TextSpec { key: catalog_key!("core.waits.category.log.gist.mysql"), args: &[] },
     explain_aggregate_run_variation: false,
@@ -1255,6 +1259,13 @@ fn statistics_advice(input: culprit_model::StatisticsAdviceInput<'_>) -> (Messag
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_named_user_lock_can_belong_to_the_session() {
+        let can = |state| PROFILE.lock_can_belong_to_session(state, None);
+        assert!(can(Some("User lock")));
+        assert!(!can(Some("Waiting for table metadata lock")) && !can(None));
+    }
 
     #[test]
     fn saved_mariadb_version_recognition_is_independent_of_display_label() {
