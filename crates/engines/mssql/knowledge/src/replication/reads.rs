@@ -1,9 +1,9 @@
 //! One bounded native reader serves interactive replication advice and telemetry export.
 pub mod capture;
 use crate::replication::samples::{AvailabilityReplicaSample, GeoReplicationSample, OwnedSample, ReplicationPoint};
-use crate::row::{NativeRow, integer, invalid_data, optional_integer, optional_text, text};
+use crate::row::{NativeRow, RowError, boolean, integer, invalid_data, only, optional_integer, text};
 use crate::session::{ReadError, SqlServerSession};
-use culprit_model::time::canonical_time;
+use culprit_model::error::{ExpectedValue, FoundValue, RefusedAnswer};
 use culprit_model::{Coverage, Result};
 use culprit_protocol::CollectionStop;
 use std::collections::BTreeSet;
@@ -45,7 +45,7 @@ async fn read_for_scope<R: SqlServerSession>(
     local_only: bool,
 ) -> Result<(selection::Part, Option<String>)> {
     let limit = limit.min(MAX_REPLICAS);
-    let (sql, decode): (String, fn(&NativeRow) -> Result<OwnedSample>) = match selection {
+    let (sql, decode): (String, fn(&NativeRow) -> Result<OwnedSample, RowError>) = match selection {
         Selection::GeoLinks => (GEO.into(), geo_link),
         Selection::Hyperscale | Selection::AzureLocalState => return Err(invalid_data()), // Requires the independent held Context.
         Selection::AvailabilityGroup => {
@@ -55,28 +55,28 @@ async fn read_for_scope<R: SqlServerSession>(
                     return Ok((selection::Part::Unavailable { selection, error }, None));
                 }
             };
-            let [layout] = layout.as_slice() else { return Err(invalid_data()) };
+            let layout = only(&layout)?;
             // IsHadrEnabled is documented for boxed SQL Server, not Managed Instance. MI reads its
             // supported AG interface even when this property is NULL or zero.
             if crate::platform::BOXED_EDITIONS.contains(&edition) {
                 match optional_integer(layout, "hadr_enabled")? {
-                    Some(0) => return Ok((selection::Part::observed(selection, vec![]), None)),
+                    Some(0) => return Ok((selection::Part::observed(selection, vec![], vec![]), None)),
                     Some(1) => {}
                     _ => return Err(CollectionStop::SourceUnavailable.error()),
                 }
             }
             let columns = AvailabilityColumns {
-                lag: layout_flag(layout, "lag_column")?,
-                primary_role: layout_flag(layout, "primary_column")?,
-                distributed: layout_flag(layout, "distributed_column")?,
-                basic: layout_flag(layout, "basic_column")?,
-                dtc: layout_flag(layout, "dtc_column")?,
-                database_failover: layout_flag(layout, "database_failover_column")?,
-                cluster: layout_flag(layout, "cluster_column")?,
-                required_secondaries: layout_flag(layout, "required_secondaries_column")?,
-                sequence: layout_flag(layout, "sequence_column")?,
-                seeding: layout_flag(layout, "seeding_column")?,
-                read_write_routing: layout_flag(layout, "read_write_routing_column")?,
+                lag: boolean(layout, "lag_column")?,
+                primary_role: boolean(layout, "primary_column")?,
+                distributed: boolean(layout, "distributed_column")?,
+                basic: boolean(layout, "basic_column")?,
+                dtc: boolean(layout, "dtc_column")?,
+                database_failover: boolean(layout, "database_failover_column")?,
+                cluster: boolean(layout, "cluster_column")?,
+                required_secondaries: boolean(layout, "required_secondaries_column")?,
+                sequence: boolean(layout, "sequence_column")?,
+                seeding: boolean(layout, "seeding_column")?,
+                read_write_routing: boolean(layout, "read_write_routing_column")?,
             };
             (
                 if local_only { availability_sql_for_scope(columns, true) } else { availability_sql(columns) },
@@ -92,34 +92,24 @@ async fn read_for_scope<R: SqlServerSession>(
         return Err(CollectionStop::RowLimit.error());
     }
     let at = if local_only {
-        rows.first().map(|row| canonical_time(&text(row, "recovery_observed_at")?)).transpose()?
+        rows.first().map(|row| crate::row::time(row, "recovery_observed_at")).transpose()?
     } else {
         None
     };
+    let mut unread = Vec::new();
+    let facts = crate::row::decode_rows(&rows, &mut unread, decode)?;
+    admit(&facts)?;
+    Ok((selection::Part::observed(selection, facts, unread), at))
+}
+
+/// Each value can stand in its column, and no two rows are about the same member.
+fn admit(facts: &[OwnedSample]) -> Result<()> {
     let mut keys = BTreeSet::new();
-    let facts = rows
-        .iter()
-        .map(|row| {
-            let fact = decode(row)?;
-            if !fact.as_sample().is_valid() || !keys.insert(fact.as_sample().key()) {
-                return Err(invalid_data());
-            }
-            Ok(fact)
-        })
-        .collect::<Result<Vec<_>>>()?;
-    Ok((selection::Part::observed(selection, facts), at))
-}
-
-fn layout_flag(row: &NativeRow, name: &str) -> Result<bool> {
-    match integer(row, name)? {
-        0 => Ok(false),
-        1 => Ok(true),
-        _ => Err(invalid_data()),
-    }
-}
-
-fn native_code(row: &NativeRow, name: &str) -> Result<Option<u8>> {
-    optional_integer(row, name)?.map(crate::row::narrow).transpose()
+    let answer = facts.iter().map(OwnedSample::as_sample).find_map(|sample| {
+        let again = || RefusedAnswer::column(sample.key_column(), ExpectedValue::Id, FoundValue::OtherValue);
+        sample.refused().or_else(|| (!keys.insert(sample.key())).then(again))
+    });
+    answer.map_or(Ok(()), |answer| Err(invalid_data().with_refused_answer(answer)))
 }
 
 /// Same layout/projection/decoder; this selected route observes only the current local AG database row.

@@ -33,7 +33,7 @@ pub fn availability(rows: Vec<NativeRow>) -> Result<NativeRows> {
     if !rows.iter().any(|row| row.columns().any(|(name, _)| name == AVAILABILITY_ERROR)) {
         return Ok(NativeRows::Available(rows));
     }
-    let [row] = rows.as_slice() else { return Err(invalid_data()) };
+    let row = only(&rows)?;
     if row.columns().count() != 1 {
         return Err(invalid_data());
     }

@@ -1,9 +1,13 @@
 //! The fixed native projection retains each health scope and never converts log positions into byte counters.
+//! Every decoder here runs under `decode_rows`: a number out of its range is missing, and its row stays.
 use super::*;
-use crate::replication::samples::{AvailabilityGroupContext, AvailabilityReplicaContext};
-use crate::row::optional_count;
+use crate::replication::samples::{AvailabilityGroupContext, AvailabilityReplicaContext, MssqlReplicaDatabaseProgress};
+use crate::row::{
+    RowError, Val, optional_boolean, optional_code, optional_count, optional_local_time, optional_text, optional_time,
+    refused,
+};
 
-pub fn availability_replica(row: &NativeRow) -> Result<OwnedSample> {
+pub fn availability_replica(row: &NativeRow) -> Result<OwnedSample, RowError> {
     let group_id = text(row, "group_id")?;
     let replica_id = text(row, "replica_id")?;
     Ok(OwnedSample::Availability(Box::new(AvailabilityReplicaSample {
@@ -12,27 +16,27 @@ pub fn availability_replica(row: &NativeRow) -> Result<OwnedSample> {
         group_id,
         group_database_id: text(row, "group_database_id")?,
         replica_id,
-        database_id: optional_integer(row, "database_id")?.map(crate::row::narrow).transpose()?,
+        database_id: optional_code(row, "database_id")?,
         database_name: optional_text(row, "database_name")?,
         native_name: optional_text(row, "native_name")?,
-        is_local: crate::row::optional_boolean(row, "is_local")?,
+        is_local: optional_boolean(row, "is_local")?,
         progress: database_progress(row)?,
     })))
 }
 
-pub(super) fn database_progress(row: &NativeRow) -> Result<crate::replication::samples::MssqlReplicaDatabaseProgress> {
-    Ok(crate::replication::samples::MssqlReplicaDatabaseProgress {
-        is_primary: crate::row::optional_boolean(row, "is_primary")?,
-        state: native_code(row, "state")?,
+pub(super) fn database_progress(row: &NativeRow) -> Result<MssqlReplicaDatabaseProgress, RowError> {
+    Ok(MssqlReplicaDatabaseProgress {
+        is_primary: optional_boolean(row, "is_primary")?,
+        state: optional_code(row, "state")?,
         native_state: optional_text(row, "native_state")?,
-        mode: native_code(row, "mode")?,
+        mode: optional_code(row, "mode")?,
         native_mode: optional_text(row, "native_mode")?,
-        is_commit_participant: crate::row::optional_boolean(row, "is_commit_participant")?,
-        database_state: native_code(row, "database_state")?,
+        is_commit_participant: optional_boolean(row, "is_commit_participant")?,
+        database_state: optional_code(row, "database_state")?,
         native_database_state: optional_text(row, "native_database_state")?,
-        is_suspended: crate::row::optional_boolean(row, "is_suspended")?,
-        suspend_reason: native_code(row, "suspend_reason")?,
-        synchronization_health: native_code(row, "synchronization_health")?,
+        is_suspended: optional_boolean(row, "is_suspended")?,
+        suspend_reason: optional_code(row, "suspend_reason")?,
+        synchronization_health: optional_code(row, "synchronization_health")?,
         native_synchronization_health: optional_text(row, "native_synchronization_health")?,
         native_suspend_reason: optional_text(row, "native_suspend_reason")?,
         log_send_queue_kb: optional_count(row, "log_send_queue_kb")?,
@@ -50,15 +54,15 @@ pub(super) fn database_progress(row: &NativeRow) -> Result<crate::replication::s
         last_redone_lsn: optional_text(row, "last_redone_lsn")?,
         end_of_log_lsn: optional_text(row, "end_of_log_lsn")?,
         last_commit_lsn: optional_text(row, "last_commit_lsn")?,
-        last_sent_without_offset: local_time(row, "last_sent_without_offset")?,
-        last_received_without_offset: local_time(row, "last_received_without_offset")?,
-        last_hardened_without_offset: local_time(row, "last_hardened_without_offset")?,
-        last_redone_without_offset: local_time(row, "last_redone_without_offset")?,
-        last_commit_without_offset: local_time(row, "last_commit_without_offset")?,
+        last_sent_without_offset: optional_local_time(row, "last_sent_without_offset")?,
+        last_received_without_offset: optional_local_time(row, "last_received_without_offset")?,
+        last_hardened_without_offset: optional_local_time(row, "last_hardened_without_offset")?,
+        last_redone_without_offset: optional_local_time(row, "last_redone_without_offset")?,
+        last_commit_without_offset: optional_local_time(row, "last_commit_without_offset")?,
     })
 }
 
-fn group_context(row: &NativeRow, group: &str) -> Result<Option<Box<AvailabilityGroupContext>>> {
+fn group_context(row: &NativeRow, group: &str) -> Result<Option<Box<AvailabilityGroupContext>>, RowError> {
     let catalog_observed = joined(row, "group_catalog_id", group)?;
     let state_observed = joined(row, "group_state_id", group)?;
     if !catalog_observed && !state_observed {
@@ -70,28 +74,28 @@ fn group_context(row: &NativeRow, group: &str) -> Result<Option<Box<Availability
         state_observed,
         name: optional_text(row, "group_name")?,
         primary_replica: optional_text(row, "group_primary_replica")?,
-        primary_recovery_health: native_code(row, "group_primary_recovery_health")?,
+        primary_recovery_health: optional_code(row, "group_primary_recovery_health")?,
         native_primary_recovery_health: optional_text(row, "group_native_primary_recovery_health")?,
-        secondary_recovery_health: native_code(row, "group_secondary_recovery_health")?,
+        secondary_recovery_health: optional_code(row, "group_secondary_recovery_health")?,
         native_secondary_recovery_health: optional_text(row, "group_native_secondary_recovery_health")?,
-        synchronization_health: native_code(row, "group_synchronization_health")?,
+        synchronization_health: optional_code(row, "group_synchronization_health")?,
         native_synchronization_health: optional_text(row, "group_native_synchronization_health")?,
-        failure_condition_level: native_code(row, "group_failure_condition_level")?,
+        failure_condition_level: optional_code(row, "group_failure_condition_level")?,
         health_check_timeout_ms: optional_count(row, "group_health_check_timeout_ms")?,
-        automated_backup_preference: native_code(row, "group_automated_backup_preference")?,
+        automated_backup_preference: optional_code(row, "group_automated_backup_preference")?,
         native_automated_backup_preference: optional_text(row, "group_native_automated_backup_preference")?,
-        is_distributed: crate::row::optional_boolean(row, "group_is_distributed")?,
-        is_basic: crate::row::optional_boolean(row, "group_is_basic")?,
-        dtc_support: crate::row::optional_boolean(row, "group_dtc_support")?,
-        database_failover: crate::row::optional_boolean(row, "group_database_failover")?,
-        cluster_type: native_code(row, "group_cluster_type")?,
+        is_distributed: optional_boolean(row, "group_is_distributed")?,
+        is_basic: optional_boolean(row, "group_is_basic")?,
+        dtc_support: optional_boolean(row, "group_dtc_support")?,
+        database_failover: optional_boolean(row, "group_database_failover")?,
+        cluster_type: optional_code(row, "group_cluster_type")?,
         native_cluster_type: optional_text(row, "group_native_cluster_type")?,
         required_synchronized_secondaries_to_commit: optional_count(row, "group_required_secondaries")?,
         configuration_sequence: optional_count(row, "group_configuration_sequence")?,
     })))
 }
 
-fn replica_context(row: &NativeRow, replica: &str) -> Result<Option<Box<AvailabilityReplicaContext>>> {
+fn replica_context(row: &NativeRow, replica: &str) -> Result<Option<Box<AvailabilityReplicaContext>>, RowError> {
     let catalog_observed = joined(row, "replica_catalog_id", replica)?;
     let state_observed = joined(row, "replica_state_id", replica)?;
     if !catalog_observed && !state_observed {
@@ -101,35 +105,33 @@ fn replica_context(row: &NativeRow, replica: &str) -> Result<Option<Box<Availabi
     Ok(Some(Box::new(AvailabilityReplicaContext {
         catalog_observed,
         state_observed,
-        role: native_code(row, "replica_role")?,
+        role: optional_code(row, "replica_role")?,
         native_role: optional_text(row, "replica_native_role")?,
-        operational_state: native_code(row, "replica_operational_state")?,
+        operational_state: optional_code(row, "replica_operational_state")?,
         native_operational_state: optional_text(row, "replica_native_operational_state")?,
-        connected_state: native_code(row, "replica_connected_state")?,
+        connected_state: optional_code(row, "replica_connected_state")?,
         native_connected_state: optional_text(row, "replica_native_connected_state")?,
-        recovery_health: native_code(row, "replica_recovery_health")?,
+        recovery_health: optional_code(row, "replica_recovery_health")?,
         native_recovery_health: optional_text(row, "replica_native_recovery_health")?,
-        synchronization_health: native_code(row, "replica_synchronization_health")?,
+        synchronization_health: optional_code(row, "replica_synchronization_health")?,
         native_synchronization_health: optional_text(row, "replica_native_synchronization_health")?,
-        last_connect_error_number: crate::row::optional_signed_integer(row, "replica_last_connect_error_number")?
-            .map(crate::row::narrow)
-            .transpose()?,
-        last_connect_error_without_offset: local_time(row, "replica_last_connect_error_without_offset")?,
-        failover_mode: native_code(row, "replica_failover_mode")?,
+        last_connect_error_number: optional_code(row, "replica_last_connect_error_number")?,
+        last_connect_error_without_offset: optional_local_time(row, "replica_last_connect_error_without_offset")?,
+        failover_mode: optional_code(row, "replica_failover_mode")?,
         native_failover_mode: optional_text(row, "replica_native_failover_mode")?,
         session_timeout_seconds: optional_count(row, "replica_session_timeout_seconds")?,
-        primary_role_allow_connections: native_code(row, "replica_primary_role_allow_connections")?,
+        primary_role_allow_connections: optional_code(row, "replica_primary_role_allow_connections")?,
         native_primary_role_allow_connections: optional_text(row, "replica_native_primary_role_allow_connections")?,
-        secondary_role_allow_connections: native_code(row, "replica_secondary_role_allow_connections")?,
+        secondary_role_allow_connections: optional_code(row, "replica_secondary_role_allow_connections")?,
         native_secondary_role_allow_connections: optional_text(row, "replica_native_secondary_role_allow_connections")?,
-        seeding_mode: native_code(row, "replica_seeding_mode")?,
+        seeding_mode: optional_code(row, "replica_seeding_mode")?,
         native_seeding_mode: optional_text(row, "replica_native_seeding_mode")?,
         endpoint_url: optional_text(row, "replica_endpoint_url")?,
         read_only_routing_url: optional_text(row, "replica_read_only_routing_url")?,
         read_write_routing_url: optional_text(row, "replica_read_write_routing_url")?,
-        backup_priority: native_code(row, "replica_backup_priority")?,
-        created_without_offset: local_time(row, "replica_created_without_offset")?,
-        modified_without_offset: local_time(row, "replica_modified_without_offset")?,
+        backup_priority: optional_code(row, "replica_backup_priority")?,
+        created_without_offset: optional_local_time(row, "replica_created_without_offset")?,
+        modified_without_offset: optional_local_time(row, "replica_modified_without_offset")?,
     })))
 }
 
@@ -137,44 +139,35 @@ fn joined(row: &NativeRow, field: &str, expected: &str) -> Result<bool> {
     match optional_text(row, field)? {
         None => Ok(false),
         Some(value) if value.eq_ignore_ascii_case(expected) => Ok(true),
-        _ => Err(invalid_data()),
+        Some(_) => Err(refused(field, ExpectedValue::Id, FoundValue::OtherValue)),
     }
 }
 
+/// A view without a row for this member can't have values either.
 fn require_absent_context(row: &NativeRow, prefix: &str, except: &[&str]) -> Result<()> {
-    if row.columns().any(|(name, value)| {
-        name.starts_with(prefix) && !except.contains(&name) && !matches!(value, crate::row::Val::Null)
-    }) {
-        Err(invalid_data())
-    } else {
-        Ok(())
+    require_nothing(row, |name| name.starts_with(prefix) && !except.contains(&name))
+}
+
+pub(super) fn require_nothing(row: &NativeRow, of: impl Fn(&str) -> bool) -> Result<()> {
+    match row.columns().find(|(name, value)| of(name) && !matches!(value, Val::Null)) {
+        Some((name, _)) => Err(refused(name, ExpectedValue::Nothing, FoundValue::OtherValue)),
+        None => Ok(()),
     }
 }
 
-pub(super) fn local_time(row: &NativeRow, field: &str) -> Result<Option<String>> {
-    optional_text(row, field)?.map(|value| crate::sql_time::native_time(&value)).transpose()
-}
-
-pub fn geo_link(row: &NativeRow) -> Result<OwnedSample> {
-    let role = native_code(row, "role")?;
-    let lag = optional_count(row, "lag_seconds")?;
-    let last_replication_at =
-        optional_text(row, "last_replication_at")?.map(|value| canonical_time(&value)).transpose()?;
-    if role != Some(0) && (lag.is_some() || last_replication_at.is_some()) {
-        return Err(invalid_data());
-    }
+pub fn geo_link(row: &NativeRow) -> Result<OwnedSample, RowError> {
     Ok(OwnedSample::Geo(Box::new(GeoReplicationSample {
         link_id: text(row, "link_id")?,
         partner_server: optional_text(row, "partner_server")?,
         partner_database: optional_text(row, "partner_database")?,
-        role,
+        role: optional_code(row, "role")?,
         native_role: optional_text(row, "native_role")?,
-        state: native_code(row, "state")?,
+        state: optional_code(row, "state")?,
         native_state: optional_text(row, "native_state")?,
-        lag_seconds: lag,
-        last_replication_at,
-        secondary_allow_connections: native_code(row, "secondary_allow_connections")?,
+        lag_seconds: optional_count(row, "lag_seconds")?,
+        last_replication_at: optional_time(row, "last_replication_at")?,
+        secondary_allow_connections: optional_code(row, "secondary_allow_connections")?,
         native_secondary_allow_connections: optional_text(row, "native_secondary_allow_connections")?,
-        last_commit_at: optional_text(row, "last_commit_at")?.map(|value| canonical_time(&value)).transpose()?,
+        last_commit_at: optional_time(row, "last_commit_at")?,
     })))
 }

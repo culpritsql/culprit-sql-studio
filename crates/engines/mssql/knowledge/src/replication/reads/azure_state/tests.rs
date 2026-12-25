@@ -63,7 +63,7 @@ async fn foreign_native_database_replica_role_clock_and_ambiguous_local_rows_ref
     assert!(read(&mut reader, &owner, &layout, 1).await.is_err());
 }
 #[tokio::test]
-async fn native_empty_is_a_visibility_limited_read_and_null_progress_does_not_become_zero_or_absence() {
+async fn a_missing_local_row_is_unavailable_evidence_and_never_an_empty_answer() {
     let owner = owner().await;
     let layout = layout(&owner).await;
     let row = row();
@@ -84,11 +84,12 @@ async fn native_empty_is_a_visibility_limited_read_and_null_progress_does_not_be
     let empty = NativeRow::of(&values);
     let mut reader = FakeRead::new(vec![Ok(vec![empty.clone()])]);
     let (part, at) = read(&mut reader, &owner, &layout, 1).await.unwrap();
-    assert!(at.is_some());
+    assert!(at.is_none());
     let (rows, coverage) = selection::SelectedRead { parts: vec![part] }.into_records(true, None);
     assert!(rows.is_empty());
-    assert_eq!(coverage[0].state, culprit_model::SourceState::Partial);
-    assert!(!coverage[0].complete_scope);
+    assert_eq!(coverage[0].state, culprit_model::SourceState::Unavailable);
+    assert_eq!(coverage[0].error_code, Some(ErrorCode::NotFound));
+    assert_eq!((coverage[0].refused.as_ref(), coverage[0].stopped), (None, None), "nothing in the answer was wrong");
     let mut reader = FakeRead::new(vec![Ok(vec![replace(&empty, &[("redo_queue_kb", Val::Int(0))])])]);
     assert!(read(&mut reader, &owner, &layout, 1).await.is_err());
 }
