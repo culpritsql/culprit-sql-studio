@@ -15,6 +15,7 @@ mod cadence;
 mod catalog;
 mod checkpoint;
 mod deadlines;
+mod early_retry;
 mod focus;
 mod restore;
 use super::admission_state::{
@@ -71,6 +72,8 @@ struct ScheduledJob<N> {
     protected_deadline: Duration,
     attempts: u32,
     failures: u32,
+    /// How much sooner than usual this read comes back after a failure. Zero for any other wait.
+    early_by: Duration,
     turn: u64,
 }
 pub enum Outcome {
@@ -234,6 +237,8 @@ struct ResourceAdmission {
     batch_due: Duration,
     focus_due: Duration,
     poll_due: Duration,
+    /// No early retry of a failed read starts before.
+    retry_due: Duration,
     pressure_failures: u32,
     attempts: u64,
     max_reservation: Duration,
@@ -342,6 +347,7 @@ impl<N: Clone + Eq> Scheduler<N> {
                             protected_deadline,
                             attempts: 0,
                             failures: 0,
+                            early_by: Duration::ZERO,
                             turn,
                         });
                     }
@@ -510,12 +516,17 @@ impl<N: Clone + Eq> Scheduler<N> {
     fn completion(&self, index: usize, now: Duration, outcome: &Outcome, cost: ReadCost) -> Result<Completion<N>> {
         let mut pending = self.jobs[index].clone();
         let elapsed = self.elapsed(now)?;
+        let was_early = pending.is_early_at(now.saturating_sub(elapsed));
         pending.attempts = pending.attempts.checked_add(1).ok_or_else(|| locate_error!(state_failed()))?;
         let kind = outcome.kind();
         pending.awaiting_first_attempt &= matches!(kind, OutcomeKind::NoRoom);
         pending.failures = kind.failures_after(pending.failures)?;
         pending.continuation = pending.continuation_after(outcome)?;
-        let delay = pending.next_delay(outcome);
+        let usual = pending.next_delay(outcome);
+        let delay = pending.early_retry(outcome, usual).unwrap_or(usual);
+        if !matches!(kind, OutcomeKind::NoRoom) {
+            pending.early_by = usual - delay;
+        }
         pending.due = now.saturating_add(delay);
         if matches!(kind, OutcomeKind::Complete) {
             pending.due = self.renewed_deadline(&pending, now);
@@ -531,6 +542,9 @@ impl<N: Clone + Eq> Scheduler<N> {
         let mut resource = self.resource_completion(&pending.job.resource, now, kind, spacing, reservation, is_poll)?;
         if !matches!(kind, OutcomeKind::Skipped { .. } | OutcomeKind::NoRoom) {
             resource.last_reads.record(schedule, now.saturating_sub(elapsed));
+            if was_early && !matches!(kind, OutcomeKind::NotStarted) {
+                resource.retry_due = now.saturating_add(early_retry::POOL_GAP);
+            }
         }
         let family_due = (!matches!(kind, OutcomeKind::Skipped { .. })).then_some(pending.due);
         Ok(Completion { job: pending, resource, family_due })
@@ -672,6 +686,7 @@ impl<N: Clone + Eq> Scheduler<N> {
                 }
             }))
             .max(self.families.get(&pending.job.family).copied().unwrap_or_default())
+            .max(self.early_turn(pending))
     }
 }
 
@@ -720,9 +735,13 @@ impl<N> ScheduledJob<N> {
     }
 }
 fn jitter<N>(job: &Job<N>, attempt: u32) -> Duration {
+    spread(job, attempt, u64::from(job.schedule.jitter_seconds))
+}
+/// Up to so many seconds, the same in every run and another number for each job and attempt.
+fn spread<N>(job: &Job<N>, attempt: u32, most: u64) -> Duration {
     let hash = digest(format!("{}:{attempt}", job.key).as_bytes());
     let random = u64::from_str_radix(&hash[..16], 16).expect("SHA-256 is hexadecimal");
-    Duration::from_secs(random % (u64::from(job.schedule.jitter_seconds) + 1))
+    Duration::from_secs(random % (most + 1))
 }
 fn failure_delay(period_seconds: u32, failures: u32) -> Duration {
     let period = Duration::from_secs(u64::from(period_seconds));

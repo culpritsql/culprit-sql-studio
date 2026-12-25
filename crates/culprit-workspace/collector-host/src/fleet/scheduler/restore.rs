@@ -72,7 +72,9 @@ impl<N: Clone + Eq> Scheduler<N> {
         for pending in &mut jobs {
             let saved = state.jobs.get(&pending.job.key).ok_or_else(|| locate_error!(state_failed()))?;
             validate_turn(saved.turn, &state.clock, &mut turns)?;
+            let early_by = Duration::from_millis(saved.early_by_ms);
             if saved.failures > saved.attempts
+                || !pending.can_be_early_by(early_by, saved.failures)
                 || (saved.continuation.is_some() && (saved.attempts == 0 || !pending.supports_continuation()))
             {
                 return Err(locate_error!(state_failed()));
@@ -88,6 +90,7 @@ impl<N: Clone + Eq> Scheduler<N> {
             )?;
             pending.attempts = saved.attempts;
             pending.failures = saved.failures;
+            pending.early_by = early_by;
             pending.continuation = saved.continuation;
             pending.turn = saved.turn;
             resource_limits
@@ -265,6 +268,7 @@ fn restore_resources<N>(
                     focus_due: deadlines.focus,
                     batch_due: deadlines.batch,
                     poll_due: deadlines.poll,
+                    retry_due: deadlines.retry,
                     pressure_failures: saved.pressure_failures,
                     attempts: saved.attempts,
                     max_reservation,

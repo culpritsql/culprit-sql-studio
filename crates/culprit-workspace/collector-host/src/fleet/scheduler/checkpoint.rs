@@ -11,6 +11,7 @@ fn job_state<N>(job: &ScheduledJob<N>, now: Duration, wall: DateTime<Utc>) -> Re
         continuation: job.continuation,
         attempts: job.attempts,
         failures: job.failures,
+        early_by_ms: job.early_by.as_millis().try_into().map_err(|_| locate_error!(state_failed()))?,
         turn: job.turn,
     })
 }
@@ -20,6 +21,7 @@ fn resource_state(resource: &ResourceAdmission, now: Duration, wall: DateTime<Ut
         focus: resource.focus_due,
         batch: resource.batch_due,
         poll: resource.poll_due,
+        retry: resource.retry_due,
     };
     Ok(ResourceState {
         delays: deadlines.checkpoint(now, wall)?,

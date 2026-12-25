@@ -173,6 +173,7 @@ pub struct JobState {
     pub continuation: Option<NextBatch>,
     pub attempts: u32,
     pub failures: u32,
+    pub early_by_ms: u64,
     pub turn: u64,
 }
 impl JobState {
@@ -209,7 +210,7 @@ pub struct ResourceState {
     pub max_reservation_ms: u64,
 }
 
-/// One settlement establishes all four delays. They must earn the same elapsed time on restart.
+/// One settlement establishes all delays. They must earn the same elapsed time on restart.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ResourceDelays {
@@ -218,6 +219,7 @@ pub struct ResourceDelays {
     batch_ms: u64,
     focus_ms: u64,
     heavy_ms: u64,
+    retry_ms: u64,
 }
 
 pub struct ResourceDeadlines {
@@ -225,6 +227,8 @@ pub struct ResourceDeadlines {
     pub focus: Duration,
     pub batch: Duration,
     pub poll: Duration,
+    /// Before then no failed read of this pool gets an early retry.
+    pub retry: Duration,
 }
 
 impl ResourceDeadlines {
@@ -235,6 +239,7 @@ impl ResourceDeadlines {
             batch_ms: Delay::remaining_ms(self.batch, now)?,
             focus_ms: Delay::remaining_ms(self.focus, now)?,
             heavy_ms: Delay::remaining_ms(self.heavy, now)?,
+            retry_ms: Delay::remaining_ms(self.retry, now)?,
         })
     }
 }
@@ -248,7 +253,7 @@ impl ResourceState {
         pending: bool,
         maximum: Duration,
     ) -> Result<ResourceDeadlines> {
-        let ResourceDelays { observed_at, poll_ms, batch_ms, focus_ms, heavy_ms } = self.delays;
+        let ResourceDelays { observed_at, poll_ms, batch_ms, focus_ms, heavy_ms, retry_ms } = self.delays;
         if poll_ms > batch_ms
             || batch_ms > focus_ms
             || focus_ms > heavy_ms
@@ -262,6 +267,7 @@ impl ResourceState {
             focus: restore(focus_ms)?,
             batch: restore(batch_ms)?,
             poll: restore(poll_ms)?,
+            retry: restore(retry_ms)?,
         })
     }
 }

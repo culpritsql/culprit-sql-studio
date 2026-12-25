@@ -1465,6 +1465,15 @@ five minutes. A restart preserves the original grace period and what each unfini
 The existing schedule journal persists due times, retry and pressure counters, fairness and resource/family
 cooldowns, including each catalog's protected deadline. A reservation commits before a backend call can start;
 slow journal I/O cannot authorize a late start.
+A read with a period of more than 15 minutes, for example a catalog every six hours, doesn't lose its whole period to one
+failure that may pass: a timeout, a failed statement, a lost connection or a table that changed during the read. Once
+the source confirms that the read stopped, the collector tries it again after 15 minutes, then after 30, and so on until
+the wait is as long as the period. Up to a tenth is added to each wait, so that reads that failed together don't come back
+together. A pool gets one such retry at a time, with five minutes between two of them, and none while its last answer was
+that it is busy or while a read in it may still run. The waits and the pool's turn survive a restart. A complete read
+goes back to its period. A refused or unsupported read, one that reached its own limits, one that never started and one
+that a busy server put off keep their period.
+
 After an interrupted turn, its conservative reservation is restored without crediting downtime and rebased
 durably before another admission. Completed schedules can credit valid elapsed wall time; a backward clock never
 shortens their saved delays. Missing/corrupt scheduler rows and stale writers stop admission. This protects
