@@ -2,22 +2,24 @@
 //! recorded answer back as the server gave it, and the app, the command line and an agent each ask for it in their own
 //! way.
 
-use super::{DEMOS, EveryStatement, SavedWorkspace, ask, compare};
-use culprit_core::{ChangeEvent, Changes, LiveState, QueryProgress, SnapshotAcquisition};
-use culprit_mcp::{CulpritMcp, Options};
-use culprit_model::changes::{ChangeRequest, ChangeStatus, Period, PeriodData, QueryPeriods};
+use super::super::demo::{Demo, fixture};
+use super::{EveryStatement, SavedWorkspace, compare};
+use culprit_checks::history::trends::PlanHotspot;
+use culprit_core::{ChangeEvent, Changes, LiveState, QueryProgress, Report, SnapshotAcquisition};
+use culprit_model::changes::{
+    ChangeRequest, ChangeStatus, Period, PeriodData, PlanPeriods, PlanSwitch, QueryChange, QueryPeriods,
+};
 use culprit_model::disclosure::SqlDisclosure;
-use culprit_model::{Engine, EngineId, Result, catalog::IndexStat, format, t};
+use culprit_model::i18n::{Message, MessageValue};
+use culprit_model::{Engine, EngineId, Result, catalog::IndexStat, format, message, t, workload::TimelineSource};
 use culprit_portable_roster::BuiltinPlan;
 use culprit_protocol::{Session, SourceShutdown};
 use culprit_workspace::presentation::{disclosure, records};
 use culprit_workspace::{
-    AgentAccess, EventLog, EventsRequest, NewConnection, Provider, ProviderConstructionPolicy, ProviderReads,
-    ProviderRegistration,
+    AgentAccess, EventLog, EventsRequest, Provider, ProviderConstructionPolicy, ProviderReads, ProviderRegistration,
 };
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
 use std::sync::Arc;
 
 /// The tools asked here.
@@ -29,7 +31,7 @@ const MARKED: &str = "2026-10-11T11:00:00Z";
 const UNTIL: &str = "2026-10-11T13:00:00Z";
 
 /// Each recording of sessions, with the demo that has its scan, a recorded run and two recorded periods.
-const RECORDINGS: [[&str; 4]; 4] = [
+pub(super) const RECORDINGS: [[&str; 4]; 4] = [
     ["mssql-demo.report.json", "mssql", "mssql", "mssql-demo"],
     ["pg-demo.report.json", "postgres", "postgres", "pg-demo"],
     ["pg-demo.report.json", "timescale-demo", "postgres", "pg-demo"],
@@ -66,7 +68,8 @@ impl Recorded {
     }
 
     /// Two requests of one session that both wait, somebody who waits alone and far longer than the recorded sessions,
-    /// and a step whose progress nobody measured: a fraction alone would be worked out again from the rows.
+    /// a step whose progress nobody measured (a fraction alone would be worked out again from the rows), and the
+    /// recipes of the texts. An engine words those itself, so a recipe that shows every name stands for its own.
     fn add_what_the_recordings_lack(&mut self) {
         let sessions = &mut self.live.sessions;
         if let Some(waiter) = sessions.iter().find(|session| session.blocked_by.is_some()).cloned() {
@@ -83,6 +86,11 @@ impl Recorded {
         }
         if let Some(step) = self.progress.nodes.first_mut() {
             (step.rows, step.fraction) = (None, None);
+        }
+        self.progress.note = self.progress.note.as_deref().map(|note| recipe(note).into());
+        for event in &mut self.changes.events {
+            event.title = recipe(event.title.text()).into();
+            event.detail = event.detail.as_ref().map(|detail| recipe(detail.text()).into());
         }
     }
 }
@@ -118,13 +126,21 @@ impl ProviderReads for Recorded {
     ) -> Result<Option<PeriodData>> {
         let changes = self.changes.clone();
         let queries = changes.queries.into_iter().map(|query| QueryPeriods {
-            untracked: query.reason.filter(|_| query.status == ChangeStatus::NotComparable),
+            plans: query
+                .plan_switch
+                .as_ref()
+                .map(|switch| plans_of(switch, &query, changes.source))
+                .unwrap_or_default(),
+            untracked: query
+                .reason
+                .as_deref()
+                .filter(|_| query.status == ChangeStatus::NotComparable)
+                .map(|why| recipe(why).into()),
             query_id: query.query_id,
             text: query.text,
             object_name: query.object_name,
             baseline: query.baseline,
             recent: query.recent,
-            plans: Vec::new(),
         });
         Ok(Some(PeriodData {
             source: changes.source,
@@ -138,10 +154,21 @@ impl ProviderReads for Recorded {
             // A query whose recent runs weren't recorded says so itself.
             recent_coverage: Some(1.0),
             recorded_until: None,
-            notes: changes.notes,
+            // The comparison writes them anew.
+            notes: Vec::new(),
             unavailable: None,
             periods_from_scans: changes.periods_from_scans,
         }))
+    }
+    /// The two plans of a recorded switch read one table differently. Any other plan asks for an index.
+    async fn stored_plan(&self, _: &str, plan: &str) -> Result<Option<BuiltinPlan>> {
+        let mut switches = self.changes.queries.iter().filter_map(|query| query.plan_switch.as_ref());
+        let native = match switches.find_map(|switch| [&switch.from, &switch.to].iter().position(|id| *id == plan)) {
+            Some(0) => include_str!("../../../../culprit-workspace/tests/plans/mssql-seek.sqlplan"),
+            Some(_) => include_str!("../../../../culprit-workspace/tests/plans/mssql-scan.sqlplan"),
+            None => include_str!("../../../../culprit-workspace/tests/insights/mssql-missing.sqlplan"),
+        };
+        Ok(Some(culprit_workspace::plan_io::read(native, &culprit_portable_roster::builtin_roster()).unwrap()))
     }
     async fn recorded_changes_in(
         &self,
@@ -163,6 +190,36 @@ impl Provider for Recorded {
     async fn run(&self, _: &str, _: usize) -> Result<culprit_model::interactive::ResultSet> {
         unreachable!("no door runs SQL for these answers")
     }
+}
+
+/// What a recording says, as a sentence that shows every name.
+fn recipe(said: &str) -> Message {
+    message!("engine.marks.title", text = MessageValue::name(said))
+}
+
+/// The two plans of a recorded switch. A scan names the costliest step of its plan, and Query Store is asked for its
+/// plans.
+fn plans_of(switch: &PlanSwitch, query: &QueryChange, source: TimelineSource) -> Vec<PlanPeriods> {
+    let label = |said: &str| {
+        let (operator, object) = said.split_once(" on ")?;
+        Some(PlanHotspot { operator: operator.into(), object: Some(object.into()) }.label())
+    };
+    let named = |said: Option<&str>| said.filter(|_| source == TimelineSource::Scans).and_then(label);
+    vec![
+        PlanPeriods {
+            id: switch.from.clone(),
+            label: named(switch.from_label.as_deref()),
+            baseline: query.baseline.clone(),
+            ..Default::default()
+        },
+        PlanPeriods {
+            id: switch.to.clone(),
+            label: named(switch.to_label.as_deref()),
+            recent: query.recent.clone(),
+            first_recent: switch.at.clone(),
+            ..Default::default()
+        },
+    ]
 }
 
 /// What the recorded sessions add up to, worked out here from the rows and not from the chains.
@@ -235,21 +292,14 @@ fn at_the_periods_of(record: &Value, mut printed: Value) -> Value {
 
 /// The timeline as a door has to print it. These words are written out here, because the function that masks them for
 /// the doors can't vouch for itself: a mark, a name and a definition are shown to everybody, and the value in the filter
-/// of an index only to a reader who may see the statements. The recordings keep no recipe, so a masked reader gets
-/// nothing of their words.
+/// of an index only to a reader who may see the statements.
 fn timeline_as_printed(log: &EventLog, created: &IndexStat, masked: bool) -> Value {
     let table = culprit_model::events::EventTable::new(&created.schema, &created.table).qualified();
     let filtered = if masked { "(status) WHERE status = '?'" } else { "(status) WHERE status = 'paid'" };
     let mut record = json!(log);
     let mut noticed = 0;
     for event in record["events"].as_array_mut().unwrap() {
-        if event["title"]["source"].is_null() {
-            for words in ["title", "detail"].into_iter().filter(|_| masked) {
-                if !event[words].is_null() {
-                    event[words]["text"] = json!("…");
-                }
-            }
-        } else if event["kind"] == "index" {
+        if event["kind"] == "index" {
             noticed += 1;
             event["title"]["text"] = json!(format!("Index {} was created on {table}", created.name));
             event["detail"]["text"] = json!(filtered);
@@ -267,52 +317,81 @@ fn steps_as_read(progress: &QueryProgress) -> Vec<String> {
     known.map(|step| step.fraction.map_or_else(|| "—".to_owned(), format::percent)).collect()
 }
 
+/// Asks about the recorded sessions, periods and changes with access to the statements and without.
+pub(super) async fn about_right_now(recording: [&'static str; 4]) -> Vec<super::both_sides::Both> {
+    let (demo, recorded, scan) = recorded_demo(recording);
+    let mut asked = super::both_sides::Asked::new(&demo, &scan);
+    for tool in ["live", "blocking", "what_changed", "dashboard"] {
+        asked.ask(tool, json!({})).await;
+        let switched = |query: &Value| !query["plan_switch"].is_null();
+        let answer = &asked.answers.last().unwrap().original;
+        assert!(
+            tool != "what_changed" || answer["queries"].as_array().unwrap().iter().any(switched),
+            "{recording:?}: no query changed its plan in {answer}"
+        );
+    }
+    asked.ask("mark", json!({ "text": "deploy v3", "at": MARKED })).await;
+    asked.ask("events", json!({ "since": SINCE, "until": UNTIL })).await;
+    if let Some(session) = recorded.live.sessions.first() {
+        asked.ask("query_progress", json!({ "session": session.id })).await;
+    }
+    // Only Query Store is asked for a plan. The others are in the scan.
+    if recorded.changes.source == TimelineSource::IntervalHistory {
+        for tool in ["query_plan", "plan_insights"] {
+            asked.ask(tool, json!({ "query_id": scan.snapshot.queries()[0].id })).await;
+        }
+    }
+    asked.answers
+}
+
+/// The demo of a recording, whose provider gives the recorded answers back. Before the scan that is returned, it saved
+/// one that lacks the last index.
+fn recorded_demo([demo, live, progress, changes]: [&str; 4]) -> (Demo, Recorded, Report) {
+    let roster = culprit_portable_roster::builtin_roster();
+    let id: EngineId = {
+        let report: Value = serde_json::from_slice(&std::fs::read(fixture(demo)).unwrap()).unwrap();
+        serde_json::from_value(report["snapshot"]["server"]["engine"].clone()).unwrap()
+    };
+    let recorded = Recorded::read(roster.require(&id).unwrap(), [live, progress, changes]);
+    let answers = recorded.clone();
+    let workspace = SavedWorkspace::reading(move |ws| {
+        let answers = answers.clone();
+        let registration = ProviderRegistration::new(
+            id.clone(),
+            Arc::new(move |_, _| Ok(Box::new(answers.clone()) as Box<dyn Provider>)),
+            ProviderConstructionPolicy::DeferredNativeWork,
+            Vec::new(),
+        );
+        ws.with_provider(id.clone(), registration.unwrap()).unwrap()
+    });
+    let (demo, mut scan) = Demo::open(workspace, demo);
+    // So that both periods come from the recording: other sources than Query Store compare Culprit's saved scans.
+    scan.snapshot.workload.as_mut().unwrap().windowed = true;
+    scan.evidence = None;
+    let created = scan.snapshot.indexes.last_mut().unwrap();
+    (created.columns, created.include) = (vec!["status".into()], Vec::new());
+    (created.filter, created.definition, created.is_unique) = (Some("status = 'paid'".into()), None, false);
+    demo.save(&scan);
+    // So that the timeline has a change that Culprit noticed.
+    let mut before = scan.clone();
+    before.snapshot.id = "20261011T100000.000Z".into();
+    before.snapshot.taken_at = "2026-10-11T10:00:00Z".into();
+    before.snapshot.indexes.pop().unwrap();
+    demo.save(&before);
+    (demo, recorded, scan)
+}
+
 #[tokio::test]
 async fn every_door_says_a_live_answer_in_the_words_of_its_record() {
     let mut wrong = Vec::new();
     let mut unknown_steps = 0;
-    for [demo, live, progress, changes] in RECORDINGS {
-        let (_, input) = DEMOS.iter().find(|(name, _)| *name == demo).unwrap();
-        let roster = culprit_portable_roster::builtin_roster();
-        let id: EngineId = {
-            let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures").join(demo);
-            let report: Value = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
-            serde_json::from_value(report["snapshot"]["server"]["engine"].clone()).unwrap()
-        };
-        let engine = roster.require(&id).unwrap();
-        let recorded = Recorded::read(engine, [live, progress, changes]);
+    for recording in RECORDINGS {
+        let live = recording[1];
+        let (demo, recorded, scan) = recorded_demo(recording);
+        let created = scan.snapshot.indexes.last().unwrap();
+        let Demo { workspace, ws, engine, .. } = &demo;
+        let (engine, roster) = (*engine, ws.roster());
         let session = recorded.live.sessions.first().map_or("1".to_owned(), |session| session.id.clone());
-        let answers = recorded.clone();
-        let provider = id.clone();
-        let workspace = SavedWorkspace::reading(move |ws| {
-            let answers = answers.clone();
-            let registration = ProviderRegistration::new(
-                provider.clone(),
-                Arc::new(move |_, _| Ok(Box::new(answers.clone()) as Box<dyn Provider>)),
-                ProviderConstructionPolicy::DeferredNativeWork,
-                Vec::new(),
-            );
-            ws.with_provider(provider.clone(), registration.unwrap()).unwrap()
-        });
-        let ws = workspace.workspace.clone();
-        let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures").join(demo);
-        let mut saved = ws.reports().analyze_file(&file).unwrap();
-        // So that both periods come from the recording: other sources than Query Store compare Culprit's saved scans.
-        saved.snapshot.workload.as_mut().unwrap().windowed = true;
-        let created = saved.snapshot.indexes.last_mut().unwrap();
-        (created.columns, created.include) = (vec!["status".into()], Vec::new());
-        (created.filter, created.definition, created.is_unique) = (Some("status = 'paid'".into()), None, false);
-        let created = created.clone();
-        let connection =
-            NewConnection { name: "demo".into(), input: (*input).into(), engine: Some(id), ..Default::default() };
-        ws.connections().add(connection).unwrap();
-        culprit_workspace::reports::save_for_connection(&ws, "demo", &saved).unwrap();
-        // A scan before it that lacks one of its indexes, so that the timeline has a change that Culprit noticed.
-        saved.snapshot.id = "20261011T100000.000Z".into();
-        saved.snapshot.taken_at = "2026-10-11T10:00:00Z".into();
-        saved.snapshot.indexes.pop().unwrap();
-        culprit_workspace::reports::save_for_connection(&ws, "demo", &saved).unwrap();
-        let server = CulpritMcp::new(ws.clone(), Options::default());
         let redacted = SqlDisclosure::redacted(engine);
 
         // What the app's window receives.
@@ -336,11 +415,11 @@ async fn every_door_says_a_live_answer_in_the_words_of_its_record() {
         let printed = workspace.json(&["--format", "json", "blocking", "demo"]).await;
         hold("culprit blocking", &printed, &sessions_as_printed(&app, &printed));
         let mut masked = running.clone();
-        disclosure::query_progress(&mut masked, redacted, &roster).unwrap();
+        disclosure::query_progress(&mut masked, redacted, roster).unwrap();
         let printed = workspace.json(&["--format", "json", "live", "demo", "--progress", &session]).await;
         hold("culprit live --progress", &printed, &json!(masked));
         let mut masked = compared.clone();
-        disclosure::changes(&mut masked, redacted, &roster).unwrap();
+        disclosure::changes(&mut masked, redacted, roster).unwrap();
         let record = json!(masked);
         let printed = workspace.json(&["--format", "json", "changes", "demo"]).await;
         hold("culprit changes", &at_the_periods_of(&record, printed), &record);
@@ -354,7 +433,7 @@ async fn every_door_says_a_live_answer_in_the_words_of_its_record() {
         let noticed = |event: &ChangeEvent| event.table.is_some() && event.detail.is_some() && event.after.is_some();
         assert!(log.events.iter().any(noticed), "{live}: the timeline lacks the change between two scans");
         let printed = workspace.json(&["--format", "json", "events", "demo", "--since", SINCE, "--until", UNTIL]).await;
-        hold("culprit events", &printed, &timeline_as_printed(&log, &created, true));
+        hold("culprit events", &printed, &timeline_as_printed(&log, created, true));
         let text = workspace.publish(&["--format", "text", "events", "demo", "--since", SINCE, "--until", UNTIL]).await;
         for words in ["deploy v2", "(status) WHERE status = '?'"] {
             assert!(text.contains(words), "{words} is missing in {text}");
@@ -386,29 +465,28 @@ async fn every_door_says_a_live_answer_in_the_words_of_its_record() {
         hold("the text of culprit live --progress", &json!(steps.collect::<Vec<_>>()), &json!(steps_as_read(&running)));
 
         for access in [AgentAccess::Stats, AgentAccess::Query] {
-            ws.set_agent_access("demo", access).unwrap();
             let policy = match access {
                 AgentAccess::Query => SqlDisclosure::at_publication(engine, &EveryStatement),
                 _ => redacted,
             };
-            let board = ask(&server, "dashboard", &json!({})).await;
+            let board = demo.ask(access, "dashboard", &json!({})).await;
             let [said, known] = blocked.in_tile(&board, &app, access == AgentAccess::Stats);
             hold(&format!("MCP dashboard, {access:?}"), &said, &known);
             let (mut app, mut running, mut compared) = (app.clone(), running.clone(), compared.clone());
             disclosure::live(&mut app, policy);
-            disclosure::query_progress(&mut running, policy, &roster).unwrap();
-            disclosure::changes(&mut compared, policy, &roster).unwrap();
+            disclosure::query_progress(&mut running, policy, roster).unwrap();
+            disclosure::changes(&mut compared, policy, roster).unwrap();
             let mut hold = |tool: &str, printed: &Value, mut record: Value, text_chars| {
                 records::shorten(&mut record, policy, text_chars);
                 hold(&format!("MCP {tool}, {access:?}"), printed, &record);
             };
-            let printed = ask(&server, "live", &json!({})).await;
+            let printed = demo.ask(access, "live", &json!({})).await;
             hold("live", &printed, sessions_as_printed(&app, &printed), 300);
-            let printed = ask(&server, "blocking", &json!({})).await;
+            let printed = demo.ask(access, "blocking", &json!({})).await;
             hold("blocking", &printed, sessions_as_printed(&app, &printed), 300);
             // Without access to the statements an agent can only ask about a session that is there.
             if access == AgentAccess::Query || !app.sessions.is_empty() {
-                let mut printed = ask(&server, "query_progress", &json!({ "session": session })).await;
+                let mut printed = demo.ask(access, "query_progress", &json!({ "session": session })).await;
                 // It reads the plan as a text, so each step says which operator it is.
                 printed.as_object_mut().unwrap().remove("tree");
                 for step in printed["nodes"].as_array_mut().unwrap() {
@@ -416,7 +494,7 @@ async fn every_door_says_a_live_answer_in_the_words_of_its_record() {
                 }
                 hold("query_progress", &printed, json!(running), 2_000);
             }
-            let printed = ask(&server, "what_changed", &json!({})).await;
+            let printed = demo.ask(access, "what_changed", &json!({})).await;
             let record = json!(compared);
             hold("what_changed", &at_the_periods_of(&record, printed), record, 400);
             let mut log = ws.timeline().events(&connections.select("demo").unwrap(), &around).await.unwrap();
@@ -424,9 +502,9 @@ async fn every_door_says_a_live_answer_in_the_words_of_its_record() {
             // It takes the statements to remove a mark, so only that agent gets its ID.
             let masked = access == AgentAccess::Stats;
             log.events.iter_mut().filter(|_| masked).for_each(|event| event.mark_id = None);
-            let printed = ask(&server, "events", &json!({ "since": SINCE, "until": UNTIL })).await;
-            hold("events", &printed, timeline_as_printed(&log, &created, masked), 400);
-            let printed = ask(&server, "mark", &json!({ "text": "deploy v3", "at": MARKED })).await;
+            let printed = demo.ask(access, "events", &json!({ "since": SINCE, "until": UNTIL })).await;
+            hold("events", &printed, timeline_as_printed(&log, created, masked), 400);
+            let printed = demo.ask(access, "mark", &json!({ "text": "deploy v3", "at": MARKED })).await;
             hold("mark", &printed, last_mark(), 400);
         }
     }

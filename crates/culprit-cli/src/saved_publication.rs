@@ -11,6 +11,7 @@ use crate::{Cli, Out, dispatch};
 use crate::test_support::{disclosure_probe, disclosure_snapshot, foreign_plan};
 
 mod agreement;
+mod demo;
 mod plan_parity;
 
 struct SavedWorkspace {

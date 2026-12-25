@@ -4,29 +4,20 @@
 //!
 //! A door may leave a field out. Everything else it prints is looked up in the record, for every engine's demo: a new
 //! field or a new record is held to this without a new test. What a door can't yet say in the record's own words is in
-//! `OWN_WORDS` with its reason, and a line there that nothing needs any more fails the test. What the masked record hides
-//! is compared field by field in Workspace's `disclosure_both_sides`.
+//! `OWN_WORDS` with its reason, and a line there that nothing needs any more fails the test. What masking hides is compared
+//! field by field in Workspace's `fuzz`.
 
 mod live;
 
 use super::SavedWorkspace;
-use culprit_mcp::{CulpritMcp, Options};
+use super::demo::{DEMOS, Demo};
+use culprit_mcp::CulpritMcp;
 use culprit_model::disclosure::{QueryAccess, SqlDisclosure};
 use culprit_model::{EngineId, format};
 use culprit_workspace::presentation::records::{self, QueryDetail};
-use culprit_workspace::{AgentAccess, NewConnection, ReportTarget, Workspace};
+use culprit_workspace::{AgentAccess, ReportTarget, Workspace};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
-use std::path::Path;
-
-const DEMOS: [(&str, &str); 6] = [
-    ("mssql-demo.report.json", "Server=demo.invalid;Database=shop"),
-    ("pg-demo.report.json", "postgres://reader@demo.invalid/shop"),
-    ("mysql-demo.report.json", "mysql://reader@demo.invalid/shop"),
-    ("sqlite-demo.report.json", "shop.db"),
-    ("yugabyte-demo.report.json", "postgres://reader@demo.invalid:5433/shop"),
-    ("clickhouse-demo.json", "clickhouse://reader@demo.invalid/shop"),
-];
 
 /// What a door prints that the record doesn't hold under that name. This list only gets shorter.
 const OWN_WORDS: &[(&str, &str)] = &[
@@ -315,47 +306,23 @@ fn documented_query_fields() -> BTreeSet<String> {
     rows.flat_map(|names| names.split('`').skip(1).step_by(2)).map(str::to_string).collect()
 }
 
-/// What an agent gets when it asks a tool about the saved scan.
-async fn ask(server: &CulpritMcp, tool: &str, asks: &Value) -> Value {
-    let mut args = asks.as_object().unwrap().clone();
-    args.insert("connection".into(), json!("demo"));
-    let reply = server.handle("agreement", tool, args).await;
-    let body = &reply.content[0].as_text().unwrap().text;
-    assert_ne!(reply.is_error, Some(true), "{tool}: {body}");
-    serde_json::from_str(body).unwrap()
-}
-
 #[tokio::test]
 async fn every_door_says_a_saved_scan_in_the_words_of_its_record() {
     let tools = CulpritMcp::registered_tool_names();
     assert!(NOT_ASKED.iter().all(|(name, _)| tools.contains(name)), "a tool in NOT_ASKED is gone");
     let mut own = BTreeSet::new();
     let mut wrong = Vec::new();
-    for (name, input) in DEMOS {
-        let workspace = SavedWorkspace::new();
-        let ws = workspace.workspace.clone();
-        let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures").join(name);
-        let saved = ws.reports().analyze_file(&file).unwrap();
-        let engine = saved.snapshot.server.engine.clone();
-        ws.connections()
-            .add(NewConnection {
-                name: "demo".into(),
-                input: input.into(),
-                engine: Some(engine.clone()),
-                ..Default::default()
-            })
-            .unwrap();
-        culprit_workspace::reports::save_for_connection(&ws, "demo", &saved).unwrap();
+    for (name, _) in DEMOS {
+        let (demo, saved) = Demo::open(SavedWorkspace::new(), name);
+        demo.save(&saved);
+        let Demo { workspace, ws, engine, .. } = &demo;
         let query = saved.snapshot.queries()[0].id.clone();
-        let engine = ws.roster().require(&engine).unwrap();
-        let server = CulpritMcp::new(ws.clone(), Options::default());
 
-        let app = app_record(&ws);
+        let app = app_record(ws);
         let masked = workspace.json(&["--format", "json", "findings", "demo"]).await;
-        wrong.extend(texts(&workspace, &masked, &app).await.into_iter().map(|line| format!("{name}: {line}")));
+        wrong.extend(texts(workspace, &masked, &app).await.into_iter().map(|line| format!("{name}: {line}")));
 
         for access in [AgentAccess::Stats, AgentAccess::Query] {
-            ws.set_agent_access("demo", access).unwrap();
             let original = access == AgentAccess::Query;
             let report = if original { app.clone() } else { masked.clone() };
             let about_a_query = |finding: &&Value| finding["queries"][0].is_object();
@@ -363,19 +330,19 @@ async fn every_door_says_a_saved_scan_in_the_words_of_its_record() {
             let finding = finding.as_str().unwrap();
             let (policy, brief) = if original {
                 (
-                    SqlDisclosure::at_publication(engine, &EveryStatement),
+                    SqlDisclosure::at_publication(*engine, &EveryStatement),
                     ws.reports().finding_brief("demo", &saved.snapshot.id, finding).unwrap(),
                 )
             } else {
                 let text = workspace.publish(&["--format", "text", "show", "demo", finding]).await;
-                (SqlDisclosure::redacted(engine), text)
+                (SqlDisclosure::redacted(*engine), text)
             };
             let table = match &report["snapshot"]["indexes"][0] {
                 Value::Null => ["schema", "name"].map(|field| report["snapshot"]["tables"][0][field].clone()),
                 index => ["schema", "table"].map(|field| index[field].clone()),
             };
             // By the name that the list gives it, because an agent has no other.
-            let listed = ask(&server, "schema", &json!({})).await;
+            let listed = demo.ask(access, "schema", &json!({})).await;
             let mut rows = listed["tables"].as_array().unwrap().iter();
             let row = rows.find(|row| [&row["schema"], &row["name"]] == table.each_ref());
             let selector = row.expect("the list has the table")["table"].clone();
@@ -395,7 +362,7 @@ async fn every_door_says_a_saved_scan_in_the_words_of_its_record() {
                 "waits" if original => vec![],
                 _ => vec![(tool, json!({}))],
             }) {
-                let answer = ask(&server, tool, &asks).await;
+                let answer = demo.ask(access, tool, &asks).await;
                 let cut = CUTS.iter().find(|(name, _)| name == tool).map(|(_, chars)| (policy, *chars));
                 let door = format!("{name}: MCP {tool}, {access:?}");
                 if *tool == "waits" {
