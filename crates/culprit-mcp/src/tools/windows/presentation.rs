@@ -211,10 +211,11 @@ impl<'a> Analysis<'a> {
         changed
     }
 }
-fn sql(payload: &DefinitionPayload) -> Option<String> {
+/// The statement, or the reason why it isn't here.
+fn sql(payload: &DefinitionPayload) -> Value {
     match payload {
-        DefinitionPayload::Available { text, .. } => Some(preview(text)),
-        _ => None,
+        DefinitionPayload::Available { text, .. } => json!(preview(text)),
+        DefinitionPayload::Unavailable { .. } => json!(payload),
     }
 }
 pub(super) fn finding(

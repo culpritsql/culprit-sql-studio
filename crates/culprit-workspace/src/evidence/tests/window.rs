@@ -352,15 +352,21 @@ async fn actual_published_findings_and_raw_window_analysis_reuse_the_same_authen
     assert_eq!(report.workload.analysis().unwrap().sections.len(), 1);
     assert!(report.gaps.iter().all(|gap| !matches!(gap, WarehouseWindowGap::RawWithoutPublishedAnalysis { .. })));
     assert_eq!(fixture.objects.snapshot(), before);
-    // The text says how many rows have no link.
+    // The text says how many rows have no link, and where a very long statement is.
     let mut report = report;
     let text =
         |report: &_| crate::presentation::native::window(report, &culprit_portable_roster::builtin_roster()).unwrap();
     let note = "This finding rests on 44 more original rows that have no link.";
+    let in_original = "The SQL is too long to be saved here. Its full text is in the original row.";
     assert!(!text(&report).contains(note));
+    assert!(!text(&report).contains(in_original));
     let published = report.published.iter_mut().find(|analysis| !analysis.findings.is_empty()).unwrap();
-    published.findings[0].finding.unlinked_inputs = std::num::NonZeroU32::new(44);
+    let finding = &mut published.findings[0].finding;
+    finding.unlinked_inputs = std::num::NonZeroU32::new(44);
+    let reason = culprit_model::plan::PayloadUnavailable::KeptInOriginal;
+    finding.query.as_mut().unwrap().sql = culprit_model::plan::DefinitionPayload::Unavailable { reason };
     assert!(text(&report).contains(note));
+    assert!(text(&report).contains(in_original));
 }
 
 #[tokio::test]

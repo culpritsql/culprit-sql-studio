@@ -35,6 +35,8 @@ pub enum PayloadUnavailable {
     RedactionFailed,
     NotCollected,
     SourceUnavailable,
+    /// Too long to be saved again with a finding or an incident. The original row that it links has the full text.
+    KeptInOriginal,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]

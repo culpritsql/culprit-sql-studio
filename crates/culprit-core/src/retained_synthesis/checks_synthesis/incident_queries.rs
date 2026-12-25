@@ -12,7 +12,7 @@ mod tests {
     };
     use culprit_protocol::{
         ActivityWaitOwner,
-        derived_diagnosis::MAX_DERIVED_QUERIES,
+        derived_diagnosis::{MAX_DERIVED_QUERIES, MAX_DERIVED_SQL_BYTES},
         synthesis_output_budget::incident_queries::{limit_details, valid_saved_details},
     };
 
@@ -45,6 +45,22 @@ mod tests {
         assert_eq!(affected.len() + culprits.len() + candidates.len(), MAX_DERIVED_QUERIES);
         assert!(reason.render().contains("18"));
         assert!(affected.iter().chain(&candidates).all(|query| query.causal_role.is_none()));
+    }
+
+    #[test]
+    fn a_very_long_statement_stays_in_its_original_and_costs_no_other_query_of_the_incident() {
+        let sql = |bytes| DefinitionPayload::from_redacted_text("x".repeat(bytes));
+        let query = |id, cause, bytes| DerivedIncidentQuery { sql: sql(bytes), ..query(id, cause) };
+        let long = MAX_DERIVED_SQL_BYTES + 1;
+        let mut affected = vec![query(0, false, long), query(1, false, MAX_DERIVED_SQL_BYTES)];
+        let mut culprits = vec![query(2, true, long)];
+        let mut candidates = vec![query(3, false, 8), query(4, false, long)];
+        assert_eq!(limit_details(&mut affected, &mut culprits, &mut candidates).unwrap(), None);
+        assert!(valid_saved_details(&affected, &culprits, &candidates));
+        let kept = affected.iter().chain(&culprits).chain(&candidates).map(|query| query.sql.clone());
+        let in_original = DefinitionPayload::Unavailable { reason: PayloadUnavailable::KeptInOriginal };
+        let expected = [in_original.clone(), sql(MAX_DERIVED_SQL_BYTES), in_original.clone(), sql(8), in_original];
+        assert!(kept.eq(expected));
     }
 
     #[test]

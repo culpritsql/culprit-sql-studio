@@ -42,6 +42,9 @@ pub fn window(report: &WarehouseWindowReport, roster: &culprit_model::Roster) ->
             for verify in &finding.verify {
                 paragraphs.push(t!("window.cli.verify", verify = text(verify)));
             }
+            if let Some(query) = row.finding.query.as_ref().filter(|query| !query.sql.is_available()) {
+                paragraphs.push(crate::presentation::statement::sql(Some(&query.sql)));
+            }
             paragraphs.extend(row.finding.unlinked_note());
             paragraphs.push(t!("window.reader.historical_guidance"));
         }

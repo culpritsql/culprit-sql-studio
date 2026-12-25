@@ -2,7 +2,7 @@
 //! the finding can be read, independently of field order in the envelope.
 use super::{
     DerivedCause, DerivedDiagnosisDescription, DerivedQuery,
-    validation::{valid_context, valid_receipts, within_record_limit},
+    validation::{leave_long_sql_in_original, valid_context, valid_receipts, within_record_limit},
 };
 use crate::{DiagnosticEvidenceRef, IncidentDatabaseSelector};
 use culprit_model::{
@@ -133,6 +133,7 @@ impl<F: RecordedFinding> DerivedFinding<F> {
         let grammar = profile.grammar();
         if let Some(query) = &mut self.query {
             query.sql.redact_for_grammar(grammar);
+            leave_long_sql_in_original(&mut query.sql);
         }
         if let Some(cause) = &mut self.cause {
             cause.summary = redact_prose_for_grammar(&cause.summary, grammar, ProseSource::Engine);

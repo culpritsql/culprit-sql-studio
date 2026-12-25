@@ -3,7 +3,8 @@
 use super::super::incidents::tests::{Host, body, report};
 use super::*;
 use culprit_core::*;
-use culprit_model::plan::digest;
+use culprit_model::identity::NativeQueryIdentity;
+use culprit_model::plan::{DefinitionPayload, PayloadUnavailable, digest};
 use culprit_model::{error_detail::DeliveryProblem, t};
 use culprit_protocol::{
     PublishedResourceCursor, PublishedResourcePosition, PublishedResourceRequest, PublishedResourceSelector,
@@ -357,6 +358,22 @@ fn a_window_is_told_in_the_names_of_its_record() {
             answer
         };
         assert_eq!(answered(&row).get("unlinked_inputs"), None);
+        let mut row = row;
+        for (sql, said) in [
+            (DefinitionPayload::from_redacted_text("SELECT 1".into()), json!("SELECT 1")),
+            (
+                DefinitionPayload::Unavailable { reason: PayloadUnavailable::KeptInOriginal },
+                json!({ "state": "unavailable", "reason": "kept-in-original" }),
+            ),
+        ] {
+            let identity = NativeQueryIdentity { query_id: "17".into(), qualifiers: Default::default() };
+            row.query = Some(culprit_protocol::derived_diagnosis::DerivedQuery {
+                identity,
+                reference: incident.revision_reference.clone(),
+                sql,
+            });
+            assert_eq!(answered(&row)["query"]["sql"], said);
+        }
         let missing = DerivedFinding { unlinked_inputs: std::num::NonZeroU32::new(44), ..row };
         assert_eq!(answered(&missing)["unlinked_inputs"], json!(44));
     }

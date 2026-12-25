@@ -142,6 +142,7 @@
   "evidence.cli.page_holders.request_unavailable": "No qualified request generation was retained at this point.",
   "evidence.cli.page_holders.sql": "SQL excerpt: {sql}",
   "evidence.cli.page_holders.sql_encrypted": "SQL was unavailable because the native object was encrypted.",
+  "evidence.cli.page_holders.sql_in_original": "The SQL is too long to be saved here. Its full text is in the original row.",
   "evidence.cli.page_holders.sql_missing": "The native source reported SQL as missing.",
   "evidence.cli.page_holders.sql_not_collected": "SQL was not collected.",
   "evidence.cli.page_holders.sql_not_retained": "No request SQL was retained at this point.",

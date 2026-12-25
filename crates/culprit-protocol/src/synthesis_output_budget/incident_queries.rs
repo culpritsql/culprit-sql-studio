@@ -2,7 +2,10 @@
 //! A detail that will be omitted must still be valid for the role it was assigned.
 use crate::{
     DiagnosticEvidenceRef,
-    derived_diagnosis::{CachedStatementEvidence, DerivedIncidentQuery as Query, MAX_DERIVED_QUERIES},
+    derived_diagnosis::{
+        CachedStatementEvidence, DerivedIncidentQuery as Query, MAX_DERIVED_QUERIES,
+        validation::leave_long_sql_in_original,
+    },
 };
 use culprit_model::{
     Result,
@@ -64,6 +67,9 @@ pub fn limit_details<Session: Serialize, Cached: CachedStatementEvidence>(
     culprits: &mut Vec<Query<Session, Cached>>,
     candidates: &mut Vec<Query<Session, Cached>>,
 ) -> Result<Option<Message>> {
+    for query in affected.iter_mut().chain(&mut *culprits).chain(&mut *candidates) {
+        leave_long_sql_in_original(&mut query.sql);
+    }
     if !valid_roles(affected, culprits, candidates) {
         return Err(locate_error!(invalid()));
     }

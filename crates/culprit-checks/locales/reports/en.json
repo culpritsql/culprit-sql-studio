@@ -155,6 +155,7 @@
   "engine.cached_plans.payload.retained": "The retained plan",
   "engine.cached_plans.payload.statement": "Original statement text",
   "engine.cached_plans.reason.encrypted": "encrypted",
+  "engine.cached_plans.reason.in_original": "too long to be saved here, with the full text in the original row",
   "engine.cached_plans.reason.missing": "missing in the native source",
   "engine.cached_plans.reason.not_collected": "not collected",
   "engine.cached_plans.reason.oversized": "larger than the capture limit",

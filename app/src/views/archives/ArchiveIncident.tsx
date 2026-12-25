@@ -6,6 +6,7 @@ import { NativeValue, nativeTextPreview } from "../../components/NativeObservati
 import { key, t } from "../../lib/i18n";
 import { TimedText } from "../../components/ui/When";
 import { ArchiveGaps } from "./ArchiveGaps";
+import { ArchiveSql } from "./ArchiveSql";
 type DerivedIncident = WarehouseIncidentView["report"]["incidents"][number];
 type DerivedIncidentQuery = DerivedIncident["affected_queries"][number];
 type DerivedCaller = NonNullable<DerivedIncident["caller"]>;
@@ -50,7 +51,7 @@ function Queries({ title, entries, onArtifacts }: { title: string; entries: Deri
   if (entries.length === 0) return null;
   return <details><summary>{title}</summary><ObservationList source={t("ui.archives.published")} scope={t("ui.archives.original_scope")} report={{ title, summary: t("ui.archives.query_scope"), limitations: [], sources: [], entries: entries.map((query, position) => ({ query, position })) }} renderEntry={({ query, position }) => <div key={position}>
     <QueryIdentity query={query} />
-    <pre>{query.sql.state === "available" ? text(query.sql.text) : t("ui.archives.sql_unknown")}</pre>
+    <ArchiveSql sql={query.sql} />
     {query.identity?.kind === "shared-activity" && <p className="muted">{query.identity.data.database == null
       ? t("view.synthesis.shared_database_unknown")
       : t("view.synthesis.shared_database", { database: text(query.identity.data.database) })}</p>}

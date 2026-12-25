@@ -25,6 +25,7 @@ pub fn sql(payload: Option<&DefinitionPayload>) -> String {
             PayloadUnavailable::RedactionFailed => t!("evidence.cli.page_holders.sql_redaction_failed"),
             PayloadUnavailable::NotCollected => t!("evidence.cli.page_holders.sql_not_collected"),
             PayloadUnavailable::SourceUnavailable => t!("evidence.cli.page_holders.sql_source_unavailable"),
+            PayloadUnavailable::KeptInOriginal => t!("evidence.cli.page_holders.sql_in_original"),
         },
         None => t!("evidence.cli.page_holders.sql_not_retained"),
     }

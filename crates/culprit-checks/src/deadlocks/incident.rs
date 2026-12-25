@@ -8,7 +8,7 @@ use culprit_model::{
 };
 use culprit_protocol::{
     DiagnosticEvidenceRef,
-    derived_diagnosis::{DerivedIncidentQuery, MAX_DERIVED_SQL_BYTES, explanation::IncidentExplanation},
+    derived_diagnosis::{DerivedIncidentQuery, explanation::IncidentExplanation},
     synthesis_output_budget::incident_queries::deduplicate,
 };
 
@@ -26,9 +26,7 @@ pub fn retained<Session: serde::Serialize, Cached: serde::Serialize>(
         ..Default::default()
     };
     for process in &graph.processes {
-        let Some(statement) =
-            process.statement.as_deref().filter(|sql| !sql.trim().is_empty() && sql.len() <= MAX_DERIVED_SQL_BYTES)
-        else {
+        let Some(statement) = process.statement.as_deref().filter(|sql| !sql.trim().is_empty()) else {
             continue;
         };
         let sql = DefinitionPayload::sql_with_grammar(statement, owner.grammar());

@@ -36,6 +36,14 @@ pub fn valid_sql_payload(payload: &DefinitionPayload) -> bool {
         }
 }
 
+/// A longer statement stays in the original row that is linked beside it, and what is saved says so. Refusing it would
+/// cost every other finding and incident of the same analysis.
+pub(crate) fn leave_long_sql_in_original(sql: &mut DefinitionPayload) {
+    if matches!(sql, DefinitionPayload::Available { text, .. } if text.len() > MAX_DERIVED_SQL_BYTES) {
+        *sql = DefinitionPayload::Unavailable { reason: PayloadUnavailable::KeptInOriginal };
+    }
+}
+
 /// A runtime row carries identities only. The statement payload, if supplied,
 /// belongs to one query-definition row from that exact capture.
 pub fn valid_history_statement(sql: &DefinitionPayload, evidence: &[DiagnosticEvidenceRef]) -> bool {
@@ -63,5 +71,39 @@ impl DerivedQuery {
 impl DerivedCause {
     pub fn is_valid(&self) -> bool {
         valid_prose(&self.summary) && !self.evidence.is_empty() && valid_receipts(&self.evidence)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{DefinitionPayload, MAX_DERIVED_SQL_BYTES, PayloadUnavailable, leave_long_sql_in_original};
+
+    #[test]
+    fn a_statement_is_saved_up_to_64_kb_and_stays_in_its_original_above_that() {
+        assert_eq!(MAX_DERIVED_SQL_BYTES, 65_536);
+        let saved = |text: String| {
+            let mut sql = DefinitionPayload::from_redacted_text(text.clone());
+            leave_long_sql_in_original(&mut sql);
+            assert!(super::valid_sql_payload(&sql));
+            match sql {
+                DefinitionPayload::Available { text: saved, .. } => {
+                    assert_eq!(saved, text);
+                    true
+                }
+                DefinitionPayload::Unavailable { reason } => {
+                    assert_eq!(reason, PayloadUnavailable::KeptInOriginal);
+                    false
+                }
+            }
+        };
+        assert!(saved("a".repeat(65_536)));
+        assert!(!saved("a".repeat(65_537)));
+        // Bytes count, not characters.
+        assert!(saved("é".repeat(32_768)));
+        assert!(!saved("é".repeat(32_769)));
+        assert!(!saved("表".repeat(21_846)));
+        let mut missing = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Encrypted };
+        leave_long_sql_in_original(&mut missing);
+        assert_eq!(missing, DefinitionPayload::Unavailable { reason: PayloadUnavailable::Encrypted });
     }
 }
