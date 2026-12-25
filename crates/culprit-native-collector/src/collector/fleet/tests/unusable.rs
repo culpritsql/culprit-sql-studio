@@ -1,6 +1,7 @@
 use super::*;
-use culprit_collector::service::SourceNotice;
-use culprit_model::ErrorCode;
+use crate::collector::service::{ServiceReporter, SourceNotice, collect_fleet};
+use culprit_model::{ErrorCode, Result};
+use culprit_protocol::DiagnosisRefusal;
 
 /// "first" and "second" share a pool. The wrong connection of "first" says nothing about it.
 #[tokio::test(start_paused = true)]
@@ -32,6 +33,58 @@ async fn a_connection_that_cannot_be_used_is_named_once_and_holds_no_other_read(
     let mut read = backend.reads.lock().unwrap().clone();
     read.sort();
     assert_eq!(read, ["other", "second"]);
+}
+
+/// Nobody reads the health state of such a run, so its output is the only place that can say it.
+#[tokio::test(start_paused = true)]
+async fn a_run_without_a_service_tells_what_the_analysis_lost() {
+    #[derive(Default)]
+    struct Told(std::sync::Mutex<Vec<String>>);
+    impl ServiceReporter for Told {
+        fn diagnosis_refused(&self, connection: &str, refusal: &DiagnosisRefusal, samples: u64) -> Result<()> {
+            self.0.lock().unwrap().push(format!("{connection} {} {samples}", refusal.reason()));
+            Ok(())
+        }
+        fn collection(&self, _: &culprit_protocol::FleetCollectionEvent) -> Result<()> {
+            unreachable!("the run reports its reads itself")
+        }
+        fn delivery(
+            &self,
+            _: Option<&culprit_protocol::DeliveryEntry>,
+            _: Result<culprit_protocol::DeliveryEntry>,
+        ) -> Result<()> {
+            unreachable!("nothing delivers")
+        }
+        fn source_notice(&self, _: &SourceNotice) -> Result<()> {
+            unreachable!("every connection can be used")
+        }
+    }
+    let root = tempfile::tempdir().unwrap();
+    let inventory = servers(ScheduledCollection::Snapshot { dataset: SnapshotDataset::Settings });
+    let journal = FleetJournal::open(&root.path().join("state"), &inventory, "one").await.unwrap();
+    let mut outbox = outbox(&root.path().join("outbox")).await;
+    let (backend, told, delivery) = (Backend::new(), Told::default(), outbox.delivery());
+    let lose = |question: &str| {
+        let refusal = DiagnosisRefusal::Question { question: question.into(), rule: None };
+        delivery.lose_answer("orders", refusal);
+    };
+    let mut runner = FleetRunner::new(&backend, &inventory, "one", &journal, &mut outbox).unwrap();
+    let mut reads = 0;
+    let report = |_: &culprit_protocol::FleetCollectionEvent| {
+        reads += 1;
+        if reads <= 2 {
+            lose("first question");
+        }
+        Ok(())
+    };
+    collect_fleet(&mut runner, &delivery, &CancellationToken::new(), Some(2), &told, report).await.unwrap();
+    assert_eq!(reads, 2);
+    assert_eq!(*told.0.lock().unwrap(), ["orders first question 1"], "told once, behind the read that lost it");
+    lose("second question");
+    let stopped = CancellationToken::new();
+    stopped.cancel();
+    collect_fleet(&mut runner, &delivery, &stopped, None, &told, |_| panic!("nothing is read")).await.unwrap();
+    assert_eq!(told.0.lock().unwrap()[1..], ["orders first question 2", "orders second question 1"]);
 }
 
 #[tokio::test]

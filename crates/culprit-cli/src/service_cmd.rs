@@ -120,13 +120,13 @@ fn finish_service_run(result: Result<FleetSummary>) -> Result<u8> {
     let summary = result.map_err(Error::without_native_detail)?;
     Ok(if summary.incomplete > 0 { 2 } else { 0 })
 }
-struct Reporter<'a> {
+pub(crate) struct Reporter<'a> {
     out: &'a Out,
     delivery_changes: Mutex<DeliveryChanges>,
 }
 
 impl<'a> Reporter<'a> {
-    fn new(out: &'a Out) -> Self {
+    pub(crate) fn new(out: &'a Out) -> Self {
         Self { out, delivery_changes: Mutex::default() }
     }
 }
@@ -198,7 +198,7 @@ fn unconfirmed_text(captures: u32) -> String {
     culprit_model::t!("outbox.unconfirmed", count = culprit_model::format::count(f64::from(captures)))
 }
 
-pub(crate) fn print_notice(notice: &SourceNotice, out: &Out) -> Result<()> {
+fn print_notice(notice: &SourceNotice, out: &Out) -> Result<()> {
     match notice {
         SourceNotice::Wait(wait) => print_wait(wait, out),
         SourceNotice::Unreadable(record) => print_unreadable(record, out),

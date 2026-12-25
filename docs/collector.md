@@ -2789,7 +2789,8 @@ token file, stays there until somebody corrects it.
 
 A sample that can't be diagnosed doesn't hold back the next one. Its diagnosis ends without an answer, the sample stays
 in the archive, and the service reports the event `diagnosis-refused` with the connection and the reason, once a day at
-most for each of them. `culprit_collector_diagnosis_refused_total{connection,reason}` counts these samples.
+most for each of them. `culprit_collector_diagnosis_refused_total{connection,reason}` counts these samples. `collect
+fleet` has no metrics. It reports the same event, and `samples` in it is the count so far.
 
 - `clock-went-back`: the server's clock is behind the last sample, for example after a failover. The sample opens and
   extends no incident. Ongoing blocking and long-running sessions still end as soon as a complete sample no longer shows

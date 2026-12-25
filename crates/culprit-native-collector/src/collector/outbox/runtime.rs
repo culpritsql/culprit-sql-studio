@@ -467,6 +467,12 @@ impl OutboxDelivery {
     pub(crate) fn refused_diagnoses(&self) -> RefusedDiagnoses {
         self.refused_diagnoses.borrow().clone()
     }
+    /// As if the analysis had just refused this one.
+    #[cfg(test)]
+    pub(crate) fn lose_answer(&self, connection: &str, refusal: culprit_protocol::DiagnosisRefusal) {
+        self.refused_diagnoses
+            .send_modify(|refused| *refused.entry((connection.to_owned(), refusal)).or_default() += 1);
+    }
     /// The input that analysis can't get past, until a turn does.
     pub(crate) async fn stale_input(&self) -> Result<Option<culprit_protocol::StaleInput>> {
         let Some((observation, moved)) = self.stale_input.borrow().clone() else { return Ok(None) };

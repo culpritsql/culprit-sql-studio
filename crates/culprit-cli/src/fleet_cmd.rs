@@ -9,7 +9,7 @@ use culprit_model::error_detail::CollectionStop;
 use culprit_native_collector::collector::fleet::FleetJournal;
 use culprit_native_collector::collector::fleet::FleetRunner;
 use culprit_native_collector::collector::outbox::Outbox;
-use culprit_native_collector::collector::service::CLOCK_MOVED_BACK;
+use culprit_native_collector::collector::service::{CLOCK_MOVED_BACK, collect_fleet};
 use culprit_protocol::collector_fleet::MissingIdentity;
 use culprit_protocol::{CollectionStatus, FleetCollectionEvent, FleetWork};
 use culprit_workspace::Workspace;
@@ -40,10 +40,12 @@ pub(crate) async fn run(ws: &Workspace, args: FleetArgs, out: &Out) -> Result<u8
     outbox.recover().await?;
     let cancellation = CancellationToken::new();
     let summary = crate::collection_shutdown::run(&cancellation, async {
-        ws.restore_qualifications(&outbox.delivery(), Default::default(), &cancellation).await?;
+        let delivery = outbox.delivery();
+        ws.restore_qualifications(&delivery, Default::default(), &cancellation).await?;
         let mut runner = FleetRunner::new(ws, &inventory, &args.shard, &journal, &mut outbox)?;
-        let notice = |notice: &_| crate::service_cmd::print_notice(notice, out);
-        runner.run_reporting(&cancellation, args.max_work, |_| Ok(()), notice, |event| print(event, out)).await
+        let reporter = crate::service_cmd::Reporter::new(out);
+        let report = |event: &_| print(event, out);
+        collect_fleet(&mut runner, &delivery, &cancellation, args.max_work, &reporter, report).await
     })
     .await?;
     Ok(if summary.incomplete > 0 { 2 } else { 0 })
