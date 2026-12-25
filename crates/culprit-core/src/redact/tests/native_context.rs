@@ -210,8 +210,13 @@ fn new_native_lookup_references_and_private_read_contexts_cannot_escape_in_share
         }],
         omitted: None,
     };
-    let contributors =
-        RankedStatements { whole: vec![hour], statements: vec![ranked], omitted: None, compared: vec![] };
+    let contributors = RankedStatements {
+        whole: vec![hour],
+        statements: vec![ranked],
+        omitted: None,
+        compared: vec![],
+        call_patterns: vec![],
+    };
     assert!(contributors.is_valid());
     query.plans.push(PlanVariant {
         native_identity: Some(native_plan),

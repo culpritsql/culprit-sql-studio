@@ -194,7 +194,7 @@ fn finish_population(
     let hour = hour_of(capture, &population, workload.as_ref())?;
     let ranked = workload.as_mut().and_then(|workload| workload.contributors.as_mut());
     if let (Some(ranked), Some(hour), Some(earlier)) = (ranked, &hour, policy.earlier) {
-        ledger::compare(ranked, hour, earlier);
+        ledger::compare(ranked, hour, earlier)?;
     }
     let mut snapshot = snapshot(capture, database.clone(), workload, partial, policy, engine)?;
     policy.catalogs.apply(&mut snapshot);
@@ -240,7 +240,7 @@ fn hour_of(
         read_at: UtcInstant::parse(capture.collected_until()).map_err(|_| locate_error!(invalid()))?,
         input: Digest::json(capture.original()).map_err(|_| locate_error!(invalid()))?,
     };
-    Ok(ledger::page_of(read, ranked))
+    ledger::page_of(read, ranked)
 }
 
 fn snapshot(

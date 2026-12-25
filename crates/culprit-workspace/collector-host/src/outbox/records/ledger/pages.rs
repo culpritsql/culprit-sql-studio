@@ -20,7 +20,7 @@ pub struct Place {
     pub at: i64,
 }
 
-pub fn write_hour(page: &HourPage, number: impl FnMut(&CauseSubject) -> Result<u64>) -> Result<Vec<u8>> {
+pub fn write_hour(page: &HourPage, mut number: impl FnMut(&CauseSubject) -> Result<u64>) -> Result<Vec<u8>> {
     let mut out = Writer(Vec::new());
     out.text(&page.epoch);
     out.text_rules(page.text_rules);
@@ -34,7 +34,16 @@ pub fn write_hour(page: &HourPage, number: impl FnMut(&CauseSubject) -> Result<u
     out.whole(page.skipped.into());
     out.count(page.measured.len());
     page.measured.iter().for_each(|&measure| out.whole(code(measure)));
-    out.numbers(&page.entries, &page.left_out, number)?;
+    out.numbers(&page.entries, &page.left_out, &mut number)?;
+    out.count(page.matching_calls.len());
+    for (id, queries) in &page.matching_calls {
+        out.whole(number(&CauseSubject::Statement { id: id.clone() })?);
+        out.count(queries.len());
+        for (query, &calls) in queries {
+            out.text(query);
+            out.number(calls, false);
+        }
+    }
     Ok(out.0)
 }
 
@@ -51,6 +60,14 @@ pub fn read_hour(place: Place, saved: &[u8], subjects: &BTreeMap<u64, CauseSubje
     let skipped = from.whole()? == 1;
     let measured = (0..from.whole()?).map(|_| from.measure()).collect::<Result<_>>()?;
     let (entries, left_out) = from.numbers(subjects)?;
+    let mut matching_calls = BTreeMap::new();
+    for _ in 0..from.whole()? {
+        let Some(CauseSubject::Statement { id }) = subjects.get(&from.whole()?) else {
+            return Err(locate_error!(super::integrity()));
+        };
+        let queries = (0..from.whole()?).map(|_| Ok((Digest::parse(from.text()?)?, from.number()?.0)));
+        matching_calls.insert(id.clone(), queries.collect::<Result<_>>()?);
+    }
     let Place { scope, source, at } = place;
     let hour = UtcHour(at);
     let page = HourPage {
@@ -66,6 +83,7 @@ pub fn read_hour(place: Place, saved: &[u8], subjects: &BTreeMap<u64, CauseSubje
         measured,
         entries,
         left_out,
+        matching_calls,
     };
     if !from.0.is_empty() || !page.is_valid() {
         return Err(locate_error!(super::integrity()));

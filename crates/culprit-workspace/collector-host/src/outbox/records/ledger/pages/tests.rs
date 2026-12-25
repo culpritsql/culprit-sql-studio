@@ -1,4 +1,5 @@
 use super::*;
+use culprit_model::workload::family::StatementId;
 
 fn work(measure: WorkMeasure) -> LedgerMeasure {
     LedgerMeasure::Work(measure)
@@ -34,6 +35,10 @@ fn place(at: i64) -> Place {
     Place { scope: "database-1".into(), source: "history".into(), at }
 }
 
+fn statement() -> StatementId {
+    StatementId::HashOnly { hash: "0A".into(), schema: None }
+}
+
 fn hour() -> HourPage {
     let key =
         |name, by: Option<&str>, measure| LedgerKey { subject: application(name), by: by.map(application), measure };
@@ -59,6 +64,7 @@ fn hour() -> HourPage {
             (key("web", None, LedgerMeasure::WaitingAtOnce), LedgerValue::Highest { value: 0.0 }),
             (key("web", None, LedgerMeasure::Used), level(Some(1e301))),
             (key("shop", None, LedgerMeasure::Used), level(None)),
+            (LedgerKey::calls_of(statement()), sum(18_782.0, exact)),
         ]
         .into(),
         left_out: [(
@@ -66,6 +72,8 @@ fn hour() -> HourPage {
             LeftOut { subjects: 200, value: sum(300.0, WorkExtent::AtLeast), unidentified: 7.5 },
         )]
         .into(),
+        matching_calls: [(statement(), [(Digest::sha256(b"one"), 9_391.0), (Digest::sha256(b"two"), 9_389.0)].into())]
+            .into(),
     }
 }
 

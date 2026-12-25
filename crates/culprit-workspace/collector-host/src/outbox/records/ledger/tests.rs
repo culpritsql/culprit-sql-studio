@@ -40,6 +40,7 @@ fn page(scope: &str, hour: i64, entries: Vec<(LedgerKey, f64)>) -> HourPage {
         measured: entries.iter().map(|(key, _)| key.measure).collect(),
         entries: entries.into_iter().map(|(key, amount)| (key, sum(amount))).collect(),
         left_out: BTreeMap::new(),
+        matching_calls: BTreeMap::new(),
     }
 }
 

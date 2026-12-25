@@ -1,7 +1,7 @@
 //! The page of a closed hour of recorded statements.
-use crate::query_family::recorded::TEXT_RULES;
+use crate::query_family::{call_pattern, recorded::TEXT_RULES};
 use culprit_model::{
-    Digest, Result, UtcInstant, WaitClass,
+    Digest, Result, TelemetryInterval, UtcInstant, WaitClass,
     cause::CauseSubject,
     derived_diagnosis::CollectedQueryPopulation,
     ledger::{Covered, HourPage, LedgerKey, LedgerMeasure, LedgerValue, LeftOut, UtcHour},
@@ -40,13 +40,9 @@ pub struct ReadInterval {
 
 /// `None` for an interval that is longer than an hour or goes over the end of one, because nobody knows in which hour
 /// the work was done.
-pub fn page_of(read: ReadInterval, ranked: &RankedStatements) -> Option<HourPage> {
-    let [period] = ranked.whole.as_slice() else { return None };
-    let from = UtcInstant::parse(&period.interval.from).ok()?;
-    let until = UtcInstant::parse(&period.interval.until).ok()?;
-    let hour = UtcHour::containing(&from);
-    let second = |at: &UtcInstant| u16::try_from(at.datetime().timestamp() - hour.0 * 3_600).ok();
-    let covered = Covered::part(second(&from)?, second(&until)?).ok()?;
+pub fn page_of(read: ReadInterval, ranked: &RankedStatements) -> Result<Option<HourPage>> {
+    let [period] = ranked.whole.as_slice() else { return Ok(None) };
+    let Some((hour, covered)) = part_of_hour(&period.interval) else { return Ok(None) };
     // What isn't known of the whole isn't known of each statement either.
     let measured: BTreeSet<_> = measures().filter(|&measure| period.work.amount(measure).is_some()).collect();
     let mut page = HourPage {
@@ -62,6 +58,7 @@ pub fn page_of(read: ReadInterval, ranked: &RankedStatements) -> Option<HourPage
         measured: measured.iter().map(|&measure| LedgerMeasure::Work(measure)).collect(),
         entries: BTreeMap::new(),
         left_out: BTreeMap::new(),
+        matching_calls: BTreeMap::new(),
     };
     if let Some(rest) = &ranked.omitted {
         for &measure in &measured {
@@ -85,7 +82,21 @@ pub fn page_of(read: ReadInterval, ranked: &RankedStatements) -> Option<HourPage
     for statement in &ranked.statements {
         add(CauseSubject::Statement { id: statement.id.clone() }, &statement.work());
     }
-    Some(page)
+    for statement in &ranked.statements {
+        let matching = call_pattern::matching(statement)?;
+        if !matching.is_empty() {
+            page.matching_calls.insert(statement.id.clone(), matching);
+        }
+    }
+    Ok(Some(page))
+}
+
+fn part_of_hour(interval: &TelemetryInterval) -> Option<(UtcHour, Covered)> {
+    let from = UtcInstant::parse(&interval.from).ok()?;
+    let until = UtcInstant::parse(&interval.until).ok()?;
+    let hour = UtcHour::containing(&from);
+    let second = |at: &UtcInstant| u16::try_from(at.datetime().timestamp() - hour.0 * 3_600).ok();
+    Some((hour, Covered::part(second(&from)?, second(&until)?).ok()?))
 }
 
 fn measures() -> impl Iterator<Item = WorkMeasure> {

@@ -320,7 +320,8 @@ async fn a_closed_hour_hands_every_query_with_its_plans_and_waits_to_the_ranking
     assert_eq!(work.totals.waits.as_ref().unwrap().known_ms, [(culprit_model::WaitClass::Lock, 30.0)].into());
     assert_eq!((unranked, unnamed), (None, None));
 
-    let answer = RankedStatements { whole: vec![], statements: vec![], omitted: None, compared: vec![] };
+    let answer =
+        RankedStatements { whole: vec![], statements: vec![], omitted: None, compared: vec![], call_patterns: vec![] };
     let id = StatementId::HashOnly { hash: "F1".into(), schema: None };
     let (_, contributors, statement) = ranked(Some((answer.clone(), id.clone())));
     assert_eq!((contributors, statement), (Some(answer), Some(id)));

@@ -632,6 +632,8 @@ pub struct FindingStatement {
     pub statement: crate::workload::family::StatementFamily,
     /// Every kind of work of which it did most, the largest share first.
     pub shares: Vec<crate::workload::share::RecordedShare>,
+    /// `None` also when nobody compared the hours.
+    pub call_pattern: Option<crate::workload::share::CallPattern>,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]

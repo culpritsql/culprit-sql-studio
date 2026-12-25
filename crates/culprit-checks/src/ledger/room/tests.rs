@@ -61,3 +61,17 @@ fn work_without_a_text_is_still_known_as_such_when_it_is_left_out() {
     let left = page.left_out[&LOCKS];
     assert_eq!((left.subjects, left.value, left.unidentified), (2, sum(10.0), 6.0));
 }
+
+#[test]
+fn what_matched_goes_with_its_statement() {
+    let of = |hash: &str| StatementId::HashAndText { hash: hash.into(), schema: None, text_digest: "0".repeat(64) };
+    let (large, small) = (LedgerKey::calls_of(of("0A")), LedgerKey::calls_of(of("0B")));
+    let mut page = page(1, Covered::whole(), &[(large, sum(90.0)), (small, sum(6.0))]);
+    page.measured.insert(LedgerKey::calls_of(of("0A")).measure);
+    let query = culprit_model::Digest::sha256(b"query");
+    page.matching_calls = ["0A", "0B"].map(|hash| (of(hash), [(query.clone(), 3.0)].into())).into();
+    assert!(page.is_valid());
+    thin(&mut page, 1);
+    assert!(page.is_valid());
+    assert_eq!(page.matching_calls.into_keys().collect::<Vec<_>>(), [of("0A")]);
+}

@@ -4,7 +4,10 @@ use crate::{
     cause::CauseSubject,
     error::Error,
     t,
-    workload::{family::WorkExtent, share::WorkMeasure},
+    workload::{
+        family::{StatementId, WorkExtent},
+        share::WorkMeasure,
+    },
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -224,6 +227,13 @@ pub struct LedgerKey {
     pub measure: LedgerMeasure,
 }
 
+impl LedgerKey {
+    /// How often a statement ran.
+    pub fn calls_of(id: StatementId) -> Self {
+        Self { subject: CauseSubject::Statement { id }, by: None, measure: LedgerMeasure::Work(WorkMeasure::Calls) }
+    }
+}
+
 /// What there was no room for.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LeftOut {
@@ -270,6 +280,9 @@ pub struct HourPage {
     pub entries: BTreeMap<LedgerKey, LedgerValue>,
     /// Only of subjects as a whole. What's left out of those who caused a number is the rest of that number.
     pub left_out: BTreeMap<LedgerMeasure, LeftOut>,
+    /// For a statement with several queries, the ones that ran as often as all the others together, and how often. A
+    /// query is named by [`crate::NativeQueryIdentity::digest`].
+    pub matching_calls: BTreeMap<StatementId, BTreeMap<Digest, f64>>,
 }
 
 impl HourPage {
@@ -292,6 +305,10 @@ impl HourPage {
                     })
             })
             && self.left_out.iter().all(|(measure, left)| left.is_valid() && fits(measure, &left.value))
+            && self.matching_calls.iter().all(|(id, queries)| {
+                let calls = self.entries.get(&LedgerKey::calls_of(id.clone())).map(|calls| calls.size());
+                !queries.is_empty() && queries.values().all(|&own| calls.is_some_and(|all| (0.0..=all).contains(&own)))
+            })
     }
 }
 

@@ -1,7 +1,7 @@
 //! How much of all recorded work one statement has, with both amounts. The percentage alone would hide a large part of
 //! very little.
 use super::family::{MAX_FAMILY_PERIODS, RecordedPeriod, RecordedWork, StatementFamily, StatementId, WorkExtent};
-use crate::{Unit, WaitClass, time::ObservationBounds};
+use crate::{NativeQueryIdentity, Unit, WaitClass, time::ObservationBounds};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use ts_rs::TS;
@@ -126,6 +126,21 @@ pub struct ComparedStatement {
     pub is_incident: bool,
 }
 
+/// One query of a statement ran as often as all its other queries together, hour after hour. One request may then do
+/// the same work twice, but equal counts don't prove it.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = crate)]
+pub struct CallPattern {
+    pub statement: StatementId,
+    /// The one that ran as often as all the others.
+    pub query: NativeQueryIdentity,
+    /// In so many hours, one after the other as far as they were read.
+    pub hours: u16,
+    /// It ran at least this often in each of them.
+    pub calls_per_hour: f64,
+}
+
 impl RecordedShare {
     pub fn is_valid(&self) -> bool {
         self.own.is_finite()
@@ -161,6 +176,7 @@ pub struct RankedStatements {
     pub omitted: Option<OmittedStatements>,
     /// Empty when nobody compared this hour with the hours before.
     pub compared: Vec<ComparedStatement>,
+    pub call_patterns: Vec<CallPattern>,
 }
 
 /// What was found in one closed interval.
@@ -220,6 +236,18 @@ impl RankedStatements {
         share.is_valid().then_some(share)
     }
 
+    pub fn call_pattern(&self, statement: &StatementFamily) -> Option<&CallPattern> {
+        self.call_patterns.iter().find(|pattern| pattern.statement == statement.id)
+    }
+
+    fn is_of_listed(&self, pattern: &CallPattern) -> bool {
+        let same = self.statements.iter().filter(|statement| statement.id == pattern.statement);
+        pattern.hours > 0
+            && pattern.calls_per_hour.is_finite()
+            && pattern.calls_per_hour > 0.0
+            && same.flat_map(|statement| &statement.members).any(|member| member.query == pattern.query)
+    }
+
     /// How many intervals of this length there are from the first to the last one.
     fn expected_periods(&self) -> Option<u32> {
         let span = |from: &str, until: &str| ObservationBounds::new(from, until)?.duration();
@@ -243,6 +271,7 @@ impl RankedStatements {
             && self.omitted.as_ref().is_none_or(|rest| rest.is_valid())
             && compared.len() == self.compared.len()
             && self.compared.iter().all(|one| listed.contains(&one.statement) && one.earlier.is_valid())
+            && self.call_patterns.iter().all(|pattern| self.is_of_listed(pattern))
     }
 }
 

@@ -151,3 +151,37 @@ fn parts_with_different_text_rules_have_none_together() {
         assert_eq!(day.text_rules, expected);
     }
 }
+
+#[test]
+fn queries_match_in_an_hour_only_if_they_do_in_each_of_its_parts() {
+    let id = || StatementId::HashAndText { hash: "0A".into(), schema: None, text_digest: "0".repeat(64) };
+    let query = |name: &str| Digest::sha256(name.as_bytes());
+    let of = |minute, from, calls: f64, matching: &[(&str, f64)]| {
+        let mut page = page(minute, part(from, from + 600), &[]);
+        page.measured.insert(CALLS);
+        if calls > 0.0 {
+            page.entries.insert(LedgerKey::calls_of(id()), sum(calls));
+        }
+        if !matching.is_empty() {
+            page.matching_calls.insert(id(), matching.iter().map(|&(name, own)| (query(name), own)).collect());
+        }
+        assert!(page.is_valid());
+        page
+    };
+    let both = |part: HourPage| {
+        let mut hour = of(1, 0, 20.0, &[("a", 10.0), ("b", 10.0)]);
+        assert_eq!(take(&mut hour, part), Taken::Added);
+        assert!(hour.is_valid());
+        hour.matching_calls.remove(&id()).map(|queries| queries.into_iter().collect::<Vec<_>>())
+    };
+    assert_eq!(both(of(2, 600, 12.0, &[("a", 6.0)])), Some(vec![(query("a"), 16.0)]));
+    assert_eq!(both(of(2, 600, 12.0, &[("c", 6.0)])), None);
+    assert_eq!(both(of(2, 600, 12.0, &[])), None);
+    assert_eq!(both(of(2, 600, 0.0, &[])).map(|queries| queries.len()), Some(2), "it didn't run there");
+    let mut left_out = of(2, 600, 0.0, &[]);
+    left_out.left_out.insert(CALLS, LeftOut { subjects: 1, value: sum(3.0), unidentified: 0.0 });
+    assert_eq!(both(left_out), None, "it can be one of those that were left out");
+    let mut not_counted = of(2, 600, 0.0, &[]);
+    not_counted.measured.remove(&CALLS);
+    assert_eq!(both(not_counted), None);
+}

@@ -71,6 +71,7 @@ fn valid(change: impl FnOnce(&mut HourPage)) -> bool {
         measured: [LOCKS].into(),
         entries: [(key("shop", None), sum(8.0)), (key("shop", Some("web")), sum(5.0))].into(),
         left_out: [(LOCKS, LeftOut { subjects: 2, value: sum(1.0), unidentified: 1.0 })].into(),
+        matching_calls: BTreeMap::new(),
     };
     change(&mut page);
     page.is_valid()
@@ -127,4 +128,22 @@ fn a_reading_says_what_is_certain() {
     assert_eq!(says(of(5.0, 7.0, false)), (None, Some(5.0), Some(7.0), true));
     assert_eq!(says(of(5.0, 7.0, true)), (None, Some(5.0), Some(7.0), false));
     assert_eq!(says(Reading::NotRead(NotRead::NoPage)), (None, None, None, false));
+}
+
+#[test]
+fn queries_match_only_in_a_statement_whose_runs_were_counted() {
+    let of = |own: f64, change: fn(&mut HourPage)| {
+        valid(|page| {
+            let id = StatementId::HashOnly { hash: "0A".into(), schema: None };
+            let calls = LedgerKey::calls_of(id.clone());
+            page.measured.insert(calls.measure);
+            page.entries.insert(calls, sum(20.0));
+            page.matching_calls.insert(id, [(Digest::sha256(b"query"), own)].into());
+            change(page);
+        })
+    };
+    assert!(of(10.0, |_| ()) && of(20.0, |_| ()));
+    assert!(!of(21.0, |_| ()) && !of(-1.0, |_| ()) && !of(f64::NAN, |_| ()));
+    assert!(!of(10.0, |page| page.entries.retain(|key, _| key.measure == LOCKS)));
+    assert!(!of(10.0, |page| page.matching_calls.values_mut().for_each(BTreeMap::clear)));
 }

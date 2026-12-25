@@ -12,7 +12,7 @@ use culprit_model::{
     workload::{
         QueryStat, Workload,
         family::{FamilyBasis, FamilyMember, RecordedPeriod, RecordedWork, StatementFamily, StatementId},
-        share::{ComparedStatement, EarlierHours, RankedStatements, WorkMeasure},
+        share::{CallPattern, ComparedStatement, EarlierHours, RankedStatements, WorkMeasure},
     },
 };
 
@@ -193,6 +193,16 @@ impl ScanFixture {
             let ranked = ranked(workload);
             let statement = ranked.statements.last().expect("a recorded statement").id.clone();
             ranked.compared.push(ComparedStatement { statement, measure, earlier, is_incident: false });
+        })
+    }
+
+    /// The last recorded statement ran this query as often as all its others.
+    pub fn equal_calls(self, query: &str, hours: u16, calls_per_hour: f64) -> Self {
+        self.workload(|workload| {
+            let ranked = ranked(workload);
+            let statement = ranked.statements.last().expect("a recorded statement").id.clone();
+            let query = NativeQueryIdentity { query_id: query.into(), qualifiers: BTreeMap::new() };
+            ranked.call_patterns.push(CallPattern { statement, query, hours, calls_per_hour });
         })
     }
 
@@ -449,6 +459,7 @@ fn ranked(workload: &mut Workload) -> &mut RankedStatements {
         statements: Vec::new(),
         omitted: None,
         compared: Vec::new(),
+        call_patterns: Vec::new(),
     })
 }
 

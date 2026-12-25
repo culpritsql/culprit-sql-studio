@@ -1,6 +1,6 @@
 use super::{super::tests::*, *};
 use culprit_model::{
-    NativeIdentity, NativeQueryIdentity, TelemetryInterval,
+    NativeIdentity, NativeQueryIdentity,
     workload::{
         RecordedTotals, RecordedWaits,
         family::{FamilyBasis, FamilyMember, RecordedPeriod, StatementFamily, StatementId, WorkExtent},
@@ -46,7 +46,16 @@ pub(in crate::ledger) fn ranked(from: &str, until: &str, omitted: Option<Omitted
         statements: vec![statement],
         omitted,
         compared: vec![],
+        call_patterns: vec![],
     }
+}
+
+/// Its queries have the same text.
+pub(in crate::ledger) fn prove(statement: &mut StatementFamily) -> StatementId {
+    let text = "0".repeat(64);
+    statement.id = StatementId::HashAndText { hash: "0A".into(), schema: None, text_digest: text.clone() };
+    (statement.basis, statement.text_digest) = (FamilyBasis::VerifiedDefinition, Some(text));
+    statement.id.clone()
 }
 
 pub(in crate::ledger) fn page(ranked: &RankedStatements) -> Option<HourPage> {
@@ -56,7 +65,7 @@ pub(in crate::ledger) fn page(ranked: &RankedStatements) -> Option<HourPage> {
         read_at: UtcInstant::parse("2030-05-06T05:01:00Z").unwrap(),
         input: Digest::sha256(b"read"),
     };
-    page_of(read, ranked)
+    page_of(read, ranked).unwrap()
 }
 
 pub(in crate::ledger) const FROM: &str = "2030-05-06T04:00:00Z";
@@ -121,4 +130,14 @@ fn an_interval_belongs_to_one_hour_or_to_none() {
     let mut two = ranked(FROM, UNTIL, None);
     two.whole.push(two.whole[0].clone());
     assert_eq!(page(&two), None);
+}
+
+#[test]
+fn a_page_says_which_query_ran_as_often_as_the_others() {
+    let mut ranked = ranked(FROM, UNTIL, None);
+    assert!(page(&ranked).unwrap().matching_calls.is_empty(), "their texts aren't known");
+    let id = prove(&mut ranked.statements[0]);
+    let page = page(&ranked).unwrap();
+    assert!(page.is_valid());
+    assert_eq!(page.matching_calls[&id].values().collect::<Vec<_>>(), [&10.0, &10.0]);
 }

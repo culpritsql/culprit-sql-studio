@@ -1,8 +1,12 @@
 //! How the parts of an hour become one page, so that nothing counts twice.
 use culprit_model::{
+    Digest,
     cause::CauseSubject,
     ledger::{Combined, DayPage, HourPage, LedgerKey, LedgerMeasure, LedgerValue, LeftOut},
-    workload::family::WorkExtent,
+    workload::{
+        family::{StatementId, WorkExtent},
+        share::WorkMeasure,
+    },
 };
 use std::collections::BTreeMap;
 
@@ -48,17 +52,50 @@ pub fn take(page: &mut HourPage, part: HourPage) -> Taken {
 }
 
 fn add(page: &mut HourPage, part: HourPage, later: bool) {
+    page.matching_calls = matching_in_both(page, &part);
     merge((&mut page.entries, &mut page.left_out), (part.entries, part.left_out), later);
     // What only one of them measured isn't known for both.
     page.measured = page.measured.intersection(&part.measured).copied().collect();
     page.entries.retain(|key, _| page.measured.contains(&key.measure));
     page.left_out.retain(|measure, _| page.measured.contains(measure));
+    keep_counted_matches(page);
     page.covered.add(&part.covered);
     page.skipped |= part.skipped;
     page.text_rules = page.text_rules.filter(|_| page.text_rules == part.text_rules);
     if later {
         (page.read_at, page.input) = (part.read_at, part.input);
     }
+}
+
+/// A query has to match the others in each part in which the statement ran.
+fn matching_in_both(page: &HourPage, part: &HourPage) -> BTreeMap<StatementId, BTreeMap<Digest, f64>> {
+    let ran = |page: &HourPage, id: &StatementId| {
+        page.left_out.contains_key(&CALLS) || page.entries.contains_key(&LedgerKey::calls_of(id.clone()))
+    };
+    let mut both = BTreeMap::new();
+    for (one, other) in [(page, part), (part, page)] {
+        for (id, queries) in &one.matching_calls {
+            let matching = match other.matching_calls.get(id) {
+                Some(others) => {
+                    let sum = |(query, own): (&Digest, &f64)| Some((query.clone(), own + others.get(query)?));
+                    queries.iter().filter_map(sum).collect()
+                }
+                None if ran(other, id) => BTreeMap::new(),
+                None => queries.clone(),
+            };
+            both.insert(id.clone(), matching);
+        }
+    }
+    both.retain(|_, queries| !queries.is_empty());
+    both
+}
+
+const CALLS: LedgerMeasure = LedgerMeasure::Work(WorkMeasure::Calls);
+
+/// Without the number of its runs, nobody can use what matched.
+pub(super) fn keep_counted_matches(page: &mut HourPage) {
+    let entries = &page.entries;
+    page.matching_calls.retain(|id, _| entries.contains_key(&LedgerKey::calls_of(id.clone())));
 }
 
 /// The day of these hours, which are all from one source. Numbers from before something started over don't count.

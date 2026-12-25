@@ -14,6 +14,7 @@ use culprit_model::finding::{
 use culprit_model::workload::{QueryFamily, Workload};
 use culprit_model::{FindingFacts, Fix, MetricKey, QueryFamilyGrouping, Result, Severity, Unit, format, t};
 
+pub mod call_pattern;
 pub mod judged;
 pub mod recorded;
 

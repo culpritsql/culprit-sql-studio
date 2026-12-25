@@ -1,4 +1,5 @@
 //! What goes first when the pages of one scope need more space than they have.
+use super::pages::keep_counted_matches;
 use culprit_model::{
     cause::CauseSubject,
     ledger::{Combined, HourPage, LedgerKey, LedgerMeasure, LedgerValue, LeftOut, UtcHour},
@@ -63,6 +64,7 @@ pub fn thin(page: &mut HourPage, keep: usize) {
             leave_out(&mut page.left_out, &key, value);
         }
     }
+    keep_counted_matches(page);
 }
 
 fn leave_out(left_out: &mut BTreeMap<LedgerMeasure, LeftOut>, key: &LedgerKey, value: LedgerValue) {

@@ -50,7 +50,7 @@ fn hours(hours: &[(u32, f64, f64, f64)]) -> RankedStatements {
         omitted: None,
     };
     let whole = hours.iter().map(|&(hour, calls, _, all)| period(hour, calls + 1.0, all)).collect();
-    RankedStatements { whole, statements: vec![update], omitted: None, compared: vec![] }
+    RankedStatements { whole, statements: vec![update], omitted: None, compared: vec![], call_patterns: vec![] }
 }
 
 fn share(ranked: &RankedStatements, measure: WorkMeasure) -> Option<RecordedShare> {
@@ -173,4 +173,29 @@ fn a_share_brings_what_was_read_about_the_hours_before() {
     assert!(!changed(|compared| compared[0].statement = StatementId::HashOnly { hash: "0B".into(), schema: None }));
     assert!(!changed(|compared| compared[0].earlier.read = 25));
     assert!(!changed(|compared| compared[0].earlier.highest = -1.0));
+}
+
+#[test]
+fn a_call_pattern_is_about_a_listed_query() {
+    let mut one = hours(&HOURS[..1]);
+    let statement = one.statements[0].clone();
+    let pattern = CallPattern {
+        statement: statement.id.clone(),
+        query: statement.members[0].query.clone(),
+        hours: 3,
+        calls_per_hour: 100.0,
+    };
+    assert_eq!(one.call_pattern(&statement), None);
+    one.call_patterns = vec![pattern.clone()];
+    assert!(one.is_valid());
+    assert_eq!(one.call_pattern(&statement), Some(&pattern));
+    let changed = |change: fn(&mut CallPattern)| {
+        let mut one = one.clone();
+        change(&mut one.call_patterns[0]);
+        one.is_valid()
+    };
+    assert!(!changed(|pattern| pattern.hours = 0));
+    assert!(!changed(|pattern| pattern.calls_per_hour = 0.0) && !changed(|pattern| pattern.calls_per_hour = f64::NAN));
+    assert!(!changed(|pattern| pattern.query.query_id = "another".into()));
+    assert!(!changed(|pattern| pattern.statement = StatementId::HashOnly { hash: "0B".into(), schema: None }));
 }

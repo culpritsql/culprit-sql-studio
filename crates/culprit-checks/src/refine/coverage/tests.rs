@@ -448,7 +448,7 @@ fn a_statement_has_one_finding_about_how_much_of_the_recorded_work_it_did() {
         let fixture = culprit_check_kit::test_support::ScanFixture::healthy();
         let fixture = fixture.recorded_statement(hash, &[("1", work)]).admit();
         let ranked = fixture.base().fields().workload.as_ref().unwrap().contributors.as_ref().unwrap();
-        Some(Box::new(FindingStatement { statement: ranked.statements[0].clone(), shares: vec![] }))
+        Some(Box::new(FindingStatement { statement: ranked.statements[0].clone(), shares: vec![], call_pattern: None }))
     };
     let says = |check: &str, severity, hash: Option<&str>| {
         let mut finding = about(check, id, id);

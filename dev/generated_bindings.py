@@ -139,7 +139,7 @@ MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
     ConstraintKind RequestEvidence NodeProgress NodeState Timeline TimelineSource NoRemoteReads PlanVariant QueryTrend Spread
     StatementCost StatementActivity RecordedTotals RecordedWaits
     FamilyBasis FamilyDifference FamilyMember OmittedMembers RecordedPeriod RecordedWork StatementFamily StatementId
-    WorkExtent OmittedStatements RankedStatements ComparedStatement EarlierHours HourCompared RecordedShare ShareOf WorkMeasure CounterSet CounterScope PlanHistoryKind PeriodStats
+    WorkExtent OmittedStatements RankedStatements CallPattern ComparedStatement EarlierHours HourCompared RecordedShare ShareOf WorkMeasure CounterSet CounterScope PlanHistoryKind PeriodStats
     CheckInfo LockedCheck DashboardSignalSlot IndexAdviceRole PortableFinding PortableFindingFacts FindingStatement FindingMessages
     RetainedFailureExplanation
     LocalizedText ReportText GenericSection SectionHeader SectionProvenance SectionStatus SectionSource SectionReason

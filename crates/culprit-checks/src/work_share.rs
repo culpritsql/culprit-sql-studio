@@ -16,8 +16,8 @@ use culprit_model::{
     waits::WaitClass,
     workload::{
         QueryStat, Workload,
-        family::{FamilyBasis, FamilyDifference, StatementFamily, StatementId},
-        share::{HourCompared, RankedStatements, RecordedShare, WorkMeasure},
+        family::{FamilyBasis, FamilyDifference, FamilyMember, StatementFamily, StatementId},
+        share::{CallPattern, HourCompared, RankedStatements, RecordedShare, WorkMeasure},
     },
 };
 
@@ -52,8 +52,12 @@ pub(crate) fn measures() -> impl Iterator<Item = WorkMeasure> {
 
 /// What a finding says about the whole statement, whatever led to it.
 pub fn facts(workload: &Workload, statement: &StatementFamily) -> Option<Box<FindingStatement>> {
-    let shares = main_shares(workload.contributors.as_ref()?, statement);
-    Some(Box::new(FindingStatement { statement: statement.clone(), shares }))
+    let ranked = workload.contributors.as_ref()?;
+    Some(Box::new(FindingStatement {
+        statement: statement.clone(),
+        shares: main_shares(ranked, statement),
+        call_pattern: ranked.call_pattern(statement).cloned(),
+    }))
 }
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
@@ -282,7 +286,38 @@ pub fn whole_statement(recorded: &FindingStatement, said: WorkMeasure) -> Vec<St
         sentences.push(t!("check.work_share.summary.nested"));
     }
     sentences.extend(recorded.shares.iter().find(|share| share.measure == said).and_then(earlier_hours));
+    sentences.extend(recorded.call_pattern.as_ref().and_then(|pattern| equal_calls(statement, pattern)));
     sentences
+}
+
+/// The counts, what they can mean and how to find out. They alone are no proof.
+fn equal_calls(statement: &StatementFamily, pattern: &CallPattern) -> Option<String> {
+    let (one, others): (Vec<_>, Vec<_>) = statement.members.iter().partition(|member| member.query == pattern.query);
+    let hidden = statement.omitted.as_ref().map_or(0, |rest| rest.members as usize);
+    let several = others.len() + hidden;
+    let others = if several > MOST_NAMES || hidden > 0 {
+        t!("check.work_share.other_queries", count = several)
+    } else {
+        format::list(&others.into_iter().map(query_name).collect::<Vec<_>>())
+    };
+    Some(t!(
+        "check.work_share.summary.equal_calls",
+        hours = pattern.hours,
+        query = query_name(one.first()?),
+        several = if several > 1 { "yes" } else { "no" },
+        others = others,
+        runs = format::count(pattern.calls_per_hour)
+    ))
+}
+
+const MOST_NAMES: usize = 3;
+
+fn query_name(member: &FamilyMember) -> String {
+    let id = &member.query.query_id;
+    match &member.object {
+        Some(object) => t!("check.work_share.query_in", id = id, object = object),
+        None => t!("check.work_share.query", id = id),
+    }
 }
 
 /// Whether so much is normal for the statement. `None` when nobody compared it.

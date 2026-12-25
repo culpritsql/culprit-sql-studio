@@ -49,6 +49,7 @@ pub(super) fn page(minute: u32, covered: Covered, entries: &[(LedgerKey, LedgerV
         measured: [LOCKS, AT_ONCE, USED].into(),
         entries: entries.iter().cloned().collect(),
         left_out: BTreeMap::new(),
+        matching_calls: BTreeMap::new(),
     }
 }
 

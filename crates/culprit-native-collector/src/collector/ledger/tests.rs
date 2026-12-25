@@ -37,6 +37,7 @@ fn part(hour: i64, covered: Covered, failed: &[(&str, f64)]) -> HourPage {
         measured: [LedgerMeasure::Failures].into(),
         entries: failed.iter().map(|&(name, amount)| (failures(name), sum(amount))).collect(),
         left_out: BTreeMap::new(),
+        matching_calls: BTreeMap::new(),
     }
 }
 

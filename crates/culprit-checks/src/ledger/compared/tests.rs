@@ -34,7 +34,7 @@ fn verdict(ranked: &RankedStatements, measure: WorkMeasure) -> Option<(HourCompa
 fn compared(minutes: f64, saved: &[HourPage]) -> RankedStatements {
     let mut ranked = waited(minutes);
     let page = page(&ranked).unwrap();
-    compare(&mut ranked, &page, saved);
+    compare(&mut ranked, &page, saved).unwrap();
     assert!(ranked.is_valid());
     ranked
 }
@@ -57,7 +57,7 @@ fn only_a_large_part_is_compared() {
         let mut ranked = waited(6.0);
         ranked.whole[0].work.elapsed_ms = Some(500.0 / own);
         let page = page(&ranked).unwrap();
-        compare(&mut ranked, &page, &[]);
+        compare(&mut ranked, &page, &[]).unwrap();
         verdict(&ranked, WorkMeasure::Elapsed).is_some()
     };
     assert!(part(0.25) && !part(0.24));
@@ -92,12 +92,12 @@ fn a_part_of_an_hour_is_compared_once_the_rest_was_read() {
     let (first, mut second) = halves("2030-05-06T04:30:00Z", "2030-05-06T04:30:00Z");
     let three = vec![before(1), before(2), before(3)];
     let mut early = first.clone();
-    compare(&mut early, &page(&first).unwrap(), &three);
+    compare(&mut early, &page(&first).unwrap(), &three).unwrap();
     assert_eq!(early.compared, []);
     let mut saved = three;
     saved.push(HourPage { input: culprit_model::Digest::sha256(b"first half"), ..page(&first).unwrap() });
     let late = page(&second).unwrap();
-    compare(&mut second, &late, &saved);
+    compare(&mut second, &late, &saved).unwrap();
     assert_eq!(verdict(&second, WAIT), Some((HourCompared::Unusual, 3, true)), "six minutes in the whole hour");
 }
 
@@ -124,4 +124,48 @@ fn a_statement_that_none_of_the_hours_had_needs_all_of_them() {
     gap[0].covered = Covered::part(0, 1_800).unwrap();
     assert_eq!(verdict(&compared(6.0, &gap), WAIT), Some((HourCompared::TooFewHours, 23, false)));
     assert!(gap[0].measured.contains(&LedgerMeasure::Work(WAIT)));
+}
+
+/// Its two queries ran 100 times each in every hour.
+fn equal() -> RankedStatements {
+    let mut ranked = waited(1.0);
+    prove(&mut ranked.statements[0]);
+    ranked.whole[0].work.calls = 200.0;
+    ranked.statements[0].members.iter_mut().for_each(|member| member.periods[0].work.calls = 100.0);
+    ranked
+}
+
+fn hours_with_equal_calls(ranked: &RankedStatements, change: impl FnOnce(&mut Vec<HourPage>)) -> Option<u16> {
+    let whole = page(&equal()).unwrap();
+    let mut saved: Vec<_> =
+        (1..=3).map(|hours| HourPage { hour: whole.hour.earlier(hours), ..whole.clone() }).collect();
+    change(&mut saved);
+    let mut ranked = ranked.clone();
+    let page = page(&ranked).unwrap();
+    compare(&mut ranked, &page, &saved).unwrap();
+    assert!(ranked.is_valid());
+    ranked.call_patterns.first().map(|pattern| pattern.hours)
+}
+
+#[test]
+fn equal_calls_are_found_in_the_hours_whose_runs_were_all_counted() {
+    let after = |change: fn(&mut Vec<HourPage>)| hours_with_equal_calls(&equal(), change);
+    assert_eq!(after(|_| ()), Some(4));
+    assert_eq!(after(|saved| saved.truncate(1)), None, "two hours are too few");
+    assert_eq!(
+        after(|saved| saved[0].covered = Covered::part(0, 1_800).unwrap()),
+        Some(3),
+        "half an hour says nothing"
+    );
+    assert_eq!(after(|saved| saved[0].matching_calls.clear()), None, "that hour had other counts");
+    assert_eq!(after(|saved| saved[0].text_rules = None), Some(3), "its statement can have another ID now");
+}
+
+#[test]
+fn an_hour_that_is_not_over_has_no_pattern_yet() {
+    let mut ranked = equal();
+    let until = "2030-05-06T04:30:00Z";
+    ranked.whole[0].interval.until = until.into();
+    ranked.statements[0].members.iter_mut().for_each(|member| member.periods[0].interval.until = until.into());
+    assert_eq!(hours_with_equal_calls(&ranked, |_| ()), None);
 }

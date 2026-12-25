@@ -277,8 +277,12 @@ pub struct NativeQueryIdentity {
 
 impl NativeQueryIdentity {
     pub fn statement_counter_key(&self) -> crate::Result<String> {
+        self.digest().map(crate::Digest::into_string)
+    }
+
+    /// A short name for the same query in the same database.
+    pub fn digest(&self) -> crate::Result<crate::Digest> {
         crate::Digest::json(self)
-            .map(crate::Digest::into_string)
             .map_err(|_| crate::locate_error!(crate::error_detail::CollectionStop::InvalidPage.error()))
     }
 

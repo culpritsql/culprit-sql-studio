@@ -1,10 +1,16 @@
-//! Whether what the main statements of an hour did is normal for them.
+//! What the hours before say about the main statements of an hour.
 use super::{HeavyHour, HoursBefore, Ledger, take};
-use crate::work_share;
+use crate::{
+    query_family::call_pattern::{self, CountedHour},
+    work_share,
+};
 use culprit_model::{
-    TelemetryInterval, UtcInstant,
-    ledger::{HourPage, UtcHour},
-    workload::share::RankedStatements,
+    Result, TelemetryInterval, UtcInstant,
+    ledger::{HourPage, LedgerKey, UtcHour},
+    workload::{
+        family::StatementFamily,
+        share::{CallPattern, RankedStatements},
+    },
 };
 
 /// The hours that have to be known to compare an interval. The last one is its own hour, because another part of it can
@@ -14,8 +20,23 @@ pub fn hours_to_compare(interval: &TelemetryInterval) -> Option<HoursBefore> {
     Some(HeavyHour::LIMIT.window(UtcHour::containing(&from)))
 }
 
+/// Whether the queries of a statement ran equally often, hour after hour. An hour in which some runs weren't counted
+/// says nothing about that.
+fn call_pattern_of(ledger: &Ledger, statement: &StatementFamily) -> Result<Option<CallPattern>> {
+    let key = LedgerKey::calls_of(statement.id.clone());
+    let mut counted = ledger.hours(&key).rev().map(|(hour, calls)| Some((hour, calls.exact()?.size()))).peekable();
+    if counted.peek().is_none_or(Option::is_none) {
+        return Ok(None);
+    }
+    let matching = |hour| ledger.matching_calls(&statement.id, hour);
+    call_pattern::pattern(
+        statement,
+        counted.flatten().map(|(hour, calls)| CountedHour { calls, matching: matching(hour) }),
+    )
+}
+
 /// `page` has the numbers of these statements. `saved` is what was read before, also about other histories.
-pub fn compare(ranked: &mut RankedStatements, page: &HourPage, saved: &[HourPage]) {
+pub fn compare(ranked: &mut RankedStatements, page: &HourPage, saved: &[HourPage]) -> Result<()> {
     let limit = HeavyHour::LIMIT;
     let same = saved.iter().filter(|other| other.scope == page.scope && other.source == page.source);
     let mut pages: Vec<_> = same.cloned().collect();
@@ -26,14 +47,16 @@ pub fn compare(ranked: &mut RankedStatements, page: &HourPage, saved: &[HourPage
         None => pages.push(page.clone()),
     }
     let ledger = Ledger::of(pages, limit.window(page.hour));
-    let mut compared = Vec::new();
+    let (mut compared, mut call_patterns) = (Vec::new(), Vec::new());
     for statement in &ranked.statements {
         let is_large = |measure| ranked.share(statement, measure).is_some_and(|share| share.ratio() >= limit.share);
         for measure in work_share::measures().filter(|&measure| is_large(measure)) {
             compared.extend(limit.compare(&ledger, &statement.id, measure));
         }
+        call_patterns.extend(call_pattern_of(&ledger, statement)?);
     }
-    ranked.compared = compared;
+    (ranked.compared, ranked.call_patterns) = (compared, call_patterns);
+    Ok(())
 }
 
 #[cfg(test)]

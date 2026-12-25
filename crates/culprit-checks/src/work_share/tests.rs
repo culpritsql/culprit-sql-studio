@@ -144,3 +144,31 @@ fn hours_of_another_kind_of_work_say_nothing_about_this_one() {
     let [finding] = &found(locks().compared(WorkMeasure::Elapsed, earlier))[..] else { panic!("one finding") };
     assert!(finding.summary.contains("Earlier hours weren't compared"), "{}", finding.summary);
 }
+
+#[test]
+fn equal_counts_are_told_as_counts_and_not_as_a_proof() {
+    let told = |others: &[(&str, RecordedWork)], change: fn(&mut StatementFamily)| {
+        let members = [&[("41", work(9_391.0, 400_000.0, 0.0))], others].concat();
+        let scan = ScanFixture::healthy()
+            .query("41", UPDATE, |_| {})
+            .recorded_family("0A", &members, change)
+            .equal_calls("41", 7, 3_187.0)
+            .recorded_elsewhere(&work(9.0, 10.0, 0.0));
+        let [finding] = &found(scan)[..] else { panic!("one finding") };
+        assert!(finding.summary.contains("equal counts don't prove it"), "{}", finding.summary);
+        let pattern = finding.facts.recorded_statement.as_ref().unwrap().call_pattern.as_ref().unwrap();
+        assert_eq!((pattern.query.query_id.as_str(), pattern.hours), ("41", 7));
+        finding.summary.clone()
+    };
+    let run = |calls| work(calls, 1.0, 0.0);
+    let summary = told(&[("42", run(9_389.0)), ("43", run(2.0))], |statement| {
+        statement.members[0].object = Some("app.expand".into());
+    });
+    let said = "In each of the last 7 hours that can be compared, query 41 (app.expand) ran as often as \
+                query 42 and query 43 together, at least 3,187 times an hour.";
+    assert!(summary.contains(said), "{summary}");
+    let summary = told(&[("42", run(9_391.0))], |_| ());
+    assert!(summary.contains("query 41 ran as often as query 42, at least"), "{summary}");
+    let four = ["42", "43", "44", "45"].map(|id| (id, run(1.0)));
+    assert!(told(&four, |_| ()).contains("as often as its 4 other queries together"));
+}

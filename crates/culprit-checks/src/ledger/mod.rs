@@ -1,8 +1,10 @@
 //! Numbers of earlier hours, so that a rule can compare. The caller saves the pages. How the parts of an hour become one
 //! page, what a page proves, and when a number has grown is decided here.
+use crate::query_family::recorded::TEXT_RULES;
 use culprit_model::{
-    Result,
+    Digest, Result,
     ledger::{Combined, Covered, DayPage, HourPage, HoursOfDay, LedgerKey, LedgerMeasure, Reading, UtcDay, UtcHour},
+    workload::family::StatementId,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -110,6 +112,13 @@ impl Ledger {
     pub fn covered(&self, measure: LedgerMeasure, hour: UtcHour) -> impl Iterator<Item = (&str, &Covered)> {
         let pages = self.pages.iter().filter_map(move |(source, pages)| Some((source.as_str(), pages.get(&hour)?)));
         pages.filter(move |(_, page)| page.measured.contains(&measure)).map(|(source, page)| (source, &page.covered))
+    }
+
+    /// The queries of a statement that ran as often as all its others in this hour. `None` also for an hour whose
+    /// statements may have other IDs now.
+    pub fn matching_calls(&self, statement: &StatementId, hour: UtcHour) -> Option<&BTreeMap<Digest, f64>> {
+        let mut pages = self.pages.values().filter_map(|pages| pages.get(&hour));
+        pages.find_map(|page| page.matching_calls.get(statement).filter(|_| page.text_rules == Some(TEXT_RULES)))
     }
 
     /// Everything that a source recorded a number for in these hours.
