@@ -348,7 +348,7 @@ SQLite
   settings                  file settings · adds detail
   query log                 the application's query log · Application query log
   wal_file                  WAL sidecar file size (metadata only) · adds detail
-  foreign_key_check         the rows that break a declared foreign key · adds detail
+  foreign-key-check         the rows that break a declared foreign key · adds detail
 ClickHouse
   tables                    table statistics (system.tables) · Table statistics
   columns                   column definitions (system.columns) · adds detail
