@@ -20,6 +20,8 @@ mod statistics;
 
 pub use conversions::{ConversionEffect, ConversionEvidence, conversion_evidence};
 pub use indexes::original_indexed_view_input;
+#[cfg(test)]
+pub(super) use memory::disabled_feedback;
 #[cfg(not(target_arch = "wasm32"))]
 pub use parameters::retained::{RetainedParameterMechanism, retained_parameter_mechanism};
 pub use predicates::{MismatchAdvice, current_conversions, mismatch_fix};

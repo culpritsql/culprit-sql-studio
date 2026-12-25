@@ -270,7 +270,6 @@ pub struct PlanProfile {
     pub deadlock_key_lookup_uses_rcsi: bool,
     pub deadlock_write_lock_hint_sql: &'static str,
     pub has_uncosted_plan_sort_and_temp_steps: bool,
-    pub supports_memory_grant_feedback: bool,
     pub nested_loop_conditions_support_cross_join_inference: bool,
     pub preserve_subplan_references: bool,
     /// Native parameter syntax with owner-specific qualifier and size rules.
@@ -1206,10 +1205,6 @@ impl Profile {
 
     pub fn has_uncosted_plan_sort_and_temp_steps(&self) -> bool {
         self.plan.has_uncosted_plan_sort_and_temp_steps
-    }
-
-    pub fn supports_memory_grant_feedback(&self) -> bool {
-        self.plan.supports_memory_grant_feedback
     }
 
     pub fn grammar(&self) -> &'static GrammarProfile {

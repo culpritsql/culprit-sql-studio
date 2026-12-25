@@ -394,7 +394,6 @@ pub(crate) static PLAN: PlanProfile = PlanProfile {
     deadlock_key_lookup_uses_rcsi: true,
     deadlock_write_lock_hint_sql: "SELECT … FROM … WITH (UPDLOCK, ROWLOCK) WHERE …;",
     has_uncosted_plan_sort_and_temp_steps: false,
-    supports_memory_grant_feedback: true,
     nested_loop_conditions_support_cross_join_inference: false,
     preserve_subplan_references: false,
     redact_parameter_type: Some(crate::plan::redact_parameter_type),

@@ -562,7 +562,6 @@ fn fixture_policy(
         deadlock_key_lookup_uses_rcsi: base.plan.deadlock_key_lookup_uses_rcsi,
         deadlock_write_lock_hint_sql: base.plan.deadlock_write_lock_hint_sql,
         has_uncosted_plan_sort_and_temp_steps: base.plan.has_uncosted_plan_sort_and_temp_steps,
-        supports_memory_grant_feedback: base.plan.supports_memory_grant_feedback,
         nested_loop_conditions_support_cross_join_inference: base
             .plan
             .nested_loop_conditions_support_cross_join_inference,

@@ -1,5 +1,4 @@
 //! The native optimizer's feedback verdict is independent of present spill harm or execution-population ownership.
-use super::super::{PlanKind, PortablePlan};
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::BTreeSet;
 use ts_rs::TS;
@@ -59,24 +58,6 @@ impl PlanMemoryGrantFeedback {
                 || self.state == PlanMemoryGrantFeedbackState::Unrecognized
                     && self.previous_grant_kb.is_none()
                     && !self.runtime_observed)
-    }
-
-    /// One implementation of the native-mechanism boundary for insights and finding consumers. A saved display
-    /// property, a version, or runtime counters from an unselected statement cannot authorize this interpretation.
-    pub fn disabled_for(plan: &PortablePlan, supported: impl FnOnce() -> bool) -> Option<&Self> {
-        let feedback = plan.facts().memory_grant_feedback.as_ref()?;
-        (supported()
-            && plan.kind == PlanKind::Actual
-            && feedback.is_valid()
-            && feedback.runtime_observed
-            && feedback.state == PlanMemoryGrantFeedbackState::DisabledUnstable
-            && plan.nodes().iter().any(|node| {
-                node.act_rows.is_some_and(|rows| rows.is_finite() && rows >= 0.0)
-                    && node.act_executions.is_some_and(|executions| {
-                        executions.is_finite() && executions >= 1.0 && executions.fract() == 0.0
-                    })
-            }))
-        .then_some(feedback)
     }
 }
 

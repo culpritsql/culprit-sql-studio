@@ -288,7 +288,6 @@ pub(crate) static PLAN: PlanProfile = PlanProfile {
     deadlock_key_lookup_uses_rcsi: false,
     deadlock_write_lock_hint_sql: "SELECT … FROM … WHERE … FOR UPDATE;",
     has_uncosted_plan_sort_and_temp_steps: false,
-    supports_memory_grant_feedback: false,
     nested_loop_conditions_support_cross_join_inference: true,
     preserve_subplan_references: true,
     redact_parameter_type: None,

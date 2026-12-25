@@ -220,5 +220,5 @@ fn redacted_retained_xml_keeps_the_native_verdict_without_parameter_values_or_cu
 }
 
 fn feedback_disabled(plan: &crate::plan::OwnerPlan) -> Option<&PlanMemoryGrantFeedback> {
-    PlanMemoryGrantFeedback::disabled_for(plan, || crate::PLAN_POLICY.supports_memory_grant_feedback())
+    crate::plan::rules::disabled_feedback(plan)
 }
