@@ -63,9 +63,15 @@ pub struct Observation {
 }
 
 impl StatementObservation for Observation {
-    fn statement_point(&self) -> Option<culprit_protocol::StatementPoint<'_>> {
-        let ObservationBody::StatementCounters(sample) = &self.body else { return None };
-        culprit_protocol::StatementPoint::bind(self.observed_sample(), sample)
+    fn statement_points(&self) -> Option<Vec<culprit_protocol::StatementPoint<'_>>> {
+        let observed = self.observed_sample();
+        match &self.body {
+            ObservationBody::StatementCounters(sample) => {
+                culprit_protocol::StatementPoint::bind(observed, sample).map(|point| vec![point])
+            }
+            ObservationBody::StatementCounterBlock(block) => block.points(observed),
+            _ => None,
+        }
     }
 }
 
@@ -98,6 +104,10 @@ impl Observation {
     pub fn sample(source: impl Into<SourceId>, key: impl Into<String>, body: ObservationBody) -> Self {
         let scope = body.sample_scope();
         Self { source: source.into(), key: key.into(), scope, identity: None, window: None, coverage: None, body }
+    }
+
+    pub(crate) fn statements(source: &str, block: Box<culprit_protocol::StatementCounterBlock>) -> Result<Self> {
+        Ok(Self::sample(source, block.key()?, ObservationBody::StatementCounterBlock(block)))
     }
 
     pub fn engine_sample(source: impl Into<SourceId>, key: impl Into<String>, fact: EngineFact) -> Self {
@@ -209,7 +219,9 @@ impl Observation {
     pub fn is_valid_sample(&self) -> bool {
         let sample = self.observed_sample();
         match &self.body {
-            ObservationBody::StatementCounters(_) => self.statement_point().is_some(),
+            ObservationBody::StatementCounters(_) | ObservationBody::StatementCounterBlock(_) => {
+                self.statement_points().is_some()
+            }
             ObservationBody::Engine(fact) => fact.sample_payload().is_some_and(|owner| sample.matches_payload(owner)),
             ObservationBody::DeclaredSample(point) => {
                 sample.is_plain_at(MeasurementScope::Database)
@@ -261,6 +273,8 @@ pub enum ObservationBody {
     CounterSet(Box<NativeCounterSet>),
     CatalogCounters(Box<NativeCatalogCounters>),
     StatementCounters(Box<StatementCounterSample>),
+    /// Many statements of the same read.
+    StatementCounterBlock(Box<culprit_protocol::StatementCounterBlock>),
     RuntimeDistribution(Box<StatementRuntimeDistribution>),
     DiagnosticRevision(Box<DiagnosticRevision>),
     DeclaredSample(DeclaredSample),
@@ -341,6 +355,7 @@ impl ObservationBody {
             },
             Self::CounterSample(sample) => sample.scope,
             Self::StatementCounters(sample) => sample.scope,
+            Self::StatementCounterBlock(block) => block.scope(),
             Self::CounterSet(set) => set.scope,
             Self::CatalogCounters(point) => point.counters.scope,
             Self::RuntimeDistribution(point) => point.scope,
@@ -371,6 +386,7 @@ impl ObservationBody {
             Self::CounterSet(counters) => <dyn crate::NativeSamples>::portable_counter_set_is_valid(counters, sample),
             Self::CatalogCounters(point) => point.is_valid() && same_key(point.catalog.key()),
             Self::StatementCounters(_)
+            | Self::StatementCounterBlock(_)
             | Self::Engine(_)
             | Self::DeclaredSample(_)
             | Self::Space(_)
@@ -408,6 +424,7 @@ impl ObservationBody {
             | Self::CounterSample(_)
             | Self::CounterSet(_)
             | Self::StatementCounters(_)
+            | Self::StatementCounterBlock(_)
             | Self::RuntimeDistribution(_)
             | Self::DiagnosticRevision(_)
             | Self::DeclaredSample(DeclaredSample::SuspectPages(_)) => {}
@@ -446,6 +463,7 @@ impl ObservationBody {
             | Self::CounterSample(_)
             | Self::CounterSet(_)
             | Self::StatementCounters(_)
+            | Self::StatementCounterBlock(_)
             | Self::RuntimeDistribution(_)
             | Self::DiagnosticRevision(_)
             | Self::DeclaredSample(_) => Vec::new(),

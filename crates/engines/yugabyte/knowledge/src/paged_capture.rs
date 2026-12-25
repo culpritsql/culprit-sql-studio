@@ -10,7 +10,7 @@ use crate::{
 use culprit_model::{
     DatabaseIdentity, Engine, NativePlanIdentity, native_counters::NativeCounterSample, plan::PayloadUnavailable,
 };
-use culprit_protocol::{CatalogDefinitionKind, DatasetFields, SourcePartition, StatementCounterSample};
+use culprit_protocol::{CatalogDefinitionKind, DatasetFields, SourcePartition, StatementCounterBlock};
 
 mod evidence;
 #[cfg(test)]
@@ -93,7 +93,7 @@ pub enum PageRow {
     Setting(SettingRow),
     Catalog(CatalogDefinitionKind, CatalogRow),
     Relation(OriginalCatalogRow),
-    StatementCounters(StatementCounterSample),
+    StatementCounters(Box<StatementCounterBlock>),
     StatementDefinition(CapturedStatement),
     RetainedPlan(RetainedPlanRow),
 }

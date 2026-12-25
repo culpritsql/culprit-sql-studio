@@ -3,7 +3,7 @@ use crate::{
     family::catalog::CatalogRow,
     fixtures::statement_rows::{fields, metadata, row},
 };
-use culprit_protocol::CatalogDefinitionKind;
+use culprit_protocol::{CatalogDefinitionKind, StatementCounterBlock};
 
 fn header(recipe: Recipe, meta: &Metadata) -> PageHeader {
     PageRequest {
@@ -24,7 +24,11 @@ fn postgres_statement_page_requires_the_original_database_and_postmaster() {
     let meta = metadata(180_000);
     let page = header(Recipe::Statements, &meta);
     let sample = crate::statements::counters(&row(), &meta).unwrap();
-    let qualify = |sample| page.qualify(PageRow::StatementCounters(Box::new(sample)));
+    let known = sample.clone();
+    let qualify = |sample| {
+        let block = StatementCounterBlock { samples: vec![known.clone(), sample] };
+        page.qualify(PageRow::StatementCounters(Box::new(block)))
+    };
     assert!(qualify(sample.clone()).is_ok());
     for (key, value) in [("dbid", "16385"), ("postmaster_started_at", "2020-01-01T04:00:00Z")] {
         let mut other = sample.clone();

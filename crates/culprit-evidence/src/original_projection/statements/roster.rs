@@ -55,22 +55,23 @@ where
         verified_range::<D>(original)?;
         let records = original.records();
         let read = Row::statement_read(original.source(), records, original.is_read_complete())?;
-        if read.points().len() != records.len() {
-            return Err(locate_error!(invalid()));
-        }
-        let mut rows = records
+        let record = |point: usize| read.record(point).and_then(|at| records.get(at));
+        let mut rows = read
+            .points()
             .iter()
-            .zip(read.points())
             .enumerate()
-            .map(|(position, (record, point))| StatementCounterRow {
-                position,
-                record_id: record.row().record_id.as_deref(),
-                sample: point.sample(),
+            .map(|(position, point)| {
+                let record = record(position).ok_or_else(|| locate_error!(invalid()))?;
+                Ok(StatementCounterRow {
+                    position,
+                    record_id: record.row().record_id.as_deref(),
+                    sample: point.sample(),
+                })
             })
-            .collect::<Vec<_>>();
+            .collect::<Result<Vec<_>>>()?;
         // Native aggregation and coverage follow the captured sequence. Each contribution
         // still identifies its exact position in the delivered records and admitted read.
-        rows.sort_unstable_by_key(|row| records[row.position].row_ordinal());
+        rows.sort_by_key(|row| record(row.position).map(|record| record.row_ordinal()));
         Ok(Self { original, read, rows })
     }
 
@@ -104,7 +105,7 @@ where
         if &point.sample().identity != identity {
             return Err(locate_error!(invalid()));
         }
-        self.original.reference(position)
+        self.original.reference(self.read.record(position).ok_or_else(|| locate_error!(invalid()))?)
     }
 
     pub fn entry_id(&self, identity: &NativeQueryIdentity) -> Result<String> {

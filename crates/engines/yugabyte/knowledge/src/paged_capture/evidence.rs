@@ -14,7 +14,8 @@ use culprit_model::{
     runtime_measurement::MeasurementValue,
 };
 use culprit_protocol::{
-    CatalogDefinitionKind, DatasetFields, PagedSnapshotDescription, SourcePartition, StatementCounterSample,
+    CatalogDefinitionKind, DatasetFields, PagedSnapshotDescription, SourcePartition, StatementCounterBlock,
+    StatementCounterSample,
     query_definitions::{
         DefinitionSource, NativeDefinitionIdentity, NativeRetainedPlan, PlanDefinition, QueryDefinition,
     },
@@ -55,15 +56,17 @@ impl PageHeader {
             && identity.qualifiers.get("node") == Some(&self.node)
     }
 
-    pub fn counters(&self, sample: StatementCounterSample) -> Result<StatementCounterSample> {
-        if self.read != PageRead::Statements
-            || !self.owns_query(&sample.identity)
-            || sample.scope != MeasurementScope::Node
-            || sample.member.as_ref() != Some(&counter_member(&sample.identity).ok_or_else(invalid)?)
-        {
+    pub fn counters(&self, block: Box<StatementCounterBlock>) -> Result<Box<StatementCounterBlock>> {
+        let owned = |sample: &StatementCounterSample| {
+            self.owns_query(&sample.identity)
+                && sample.scope == MeasurementScope::Node
+                && sample.member.is_some()
+                && sample.member == counter_member(&sample.identity)
+        };
+        if self.read != PageRead::Statements || !block.samples.iter().all(owned) {
             return Err(invalid());
         }
-        Ok(sample)
+        Ok(block)
     }
 
     pub fn statement(&self, original: CapturedStatement, source: &impl DefinitionSource) -> Result<QueryDefinition> {

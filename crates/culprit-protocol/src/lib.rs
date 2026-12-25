@@ -2,8 +2,9 @@
 
 mod statement_counters;
 pub use statement_counters::{
-    StatementContribution, StatementCounter, StatementCounterRead, StatementCounterRow, StatementCounterSample,
-    StatementCounterSnapshot, StatementDistribution, StatementObservation, StatementPoint, StatementQueryMetrics,
+    MAX_BLOCK_STATEMENTS, StatementContribution, StatementCounter, StatementCounterBlock, StatementCounterRead,
+    StatementCounterRow, StatementCounterSample, StatementCounterSnapshot, StatementDistribution, StatementObservation,
+    StatementPoint, StatementQueryMetrics,
 };
 mod sample_history;
 pub use sample_history::{SampleHistoryDescription, SampleHistoryHeader};

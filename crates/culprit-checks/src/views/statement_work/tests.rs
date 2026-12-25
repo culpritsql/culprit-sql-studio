@@ -53,7 +53,8 @@ fn report(
     let points = samples
         .iter()
         .zip(&keys)
-        .map(|(sample, key)| StatementPoint::bind(ObservedSample::plain(&source, key, sample.scope), sample));
+        .map(|(sample, key)| StatementPoint::bind(ObservedSample::plain(&source, key, sample.scope), sample))
+        .map(|point| point.map(|point| vec![point]));
     let context = NativeReadContext {
         target: DatabaseIdentity::server(profile::ID, "orders", "db.invalid", 1000, None).into(),
         partition: SourcePartition::InstanceLocal { member: Some(node()), epoch: Some("1".into()) },

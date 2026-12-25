@@ -11,9 +11,9 @@ use culprit_model::{
 
 /// A single admitted envelope. The query key, scope and sample always refer to the same point.
 pub struct StatementPoint<'a> {
-    source: &'a crate::ObservedSourceId,
-    key: &'a str,
-    sample: &'a StatementCounterSample,
+    pub(super) source: &'a crate::ObservedSourceId,
+    pub(super) key: Cow<'a, str>,
+    pub(super) sample: &'a StatementCounterSample,
 }
 
 impl<'a> StatementPoint<'a> {
@@ -21,15 +21,15 @@ impl<'a> StatementPoint<'a> {
         if !observed.is_plain_at(sample.scope) || !sample.is_valid() || sample.key().ok()? != observed.key {
             return None;
         }
-        Some(Self { source: observed.source, key: observed.key, sample })
+        Some(Self { source: observed.source, key: Cow::Borrowed(observed.key), sample })
     }
 
     pub fn source(&self) -> &'a crate::ObservedSourceId {
         self.source
     }
 
-    pub fn key(&self) -> &'a str {
-        self.key
+    pub fn key(&self) -> &str {
+        &self.key
     }
 
     pub fn sample(&self) -> &'a StatementCounterSample {
@@ -59,6 +59,8 @@ pub struct StatementCounterRead<'a> {
     context: Option<Cow<'a, NativeReadContext>>,
     coverage: &'a StateSourceCoverage,
     points: Vec<StatementPoint<'a>>,
+    /// For each point, the position of its record among the observations. Several statements can share one.
+    records: Vec<usize>,
     read_complete: bool,
 }
 
@@ -67,7 +69,7 @@ impl<'a> StatementCounterRead<'a> {
         source: &str,
         context: Option<Cow<'a, NativeReadContext>>,
         coverage: &'a StateSourceCoverage,
-        observations: impl ExactSizeIterator<Item = Option<StatementPoint<'a>>>,
+        observations: impl ExactSizeIterator<Item = Option<Vec<StatementPoint<'a>>>>,
         read_complete: bool,
     ) -> Result<Self> {
         let records = coverage.records as usize;
@@ -80,7 +82,7 @@ impl<'a> StatementCounterRead<'a> {
         {
             return Err(invalid_page());
         }
-        let points = match context.as_deref() {
+        let (points, records) = match context.as_deref() {
             Some(native) => qualified_points(native, coverage, observations)?,
             None if observations.len() == 0
                 && !coverage.complete_scope
@@ -89,15 +91,20 @@ impl<'a> StatementCounterRead<'a> {
                     SourceState::Partial | SourceState::Unavailable | SourceState::NotApplicable
                 ) =>
             {
-                Vec::new()
+                (Vec::new(), Vec::new())
             }
             None => return Err(invalid_page()),
         };
-        Ok(Self { context, coverage, points, read_complete })
+        Ok(Self { context, coverage, points, records, read_complete })
     }
 
     pub fn points(&self) -> &[StatementPoint<'a>] {
         &self.points
+    }
+
+    /// Where the record of a point is among the observations.
+    pub fn record(&self, point: usize) -> Option<usize> {
+        self.records.get(point).copied()
     }
 
     /// Retained comparisons check every original, without materializing unused work descriptions.
@@ -121,8 +128,8 @@ impl<'a> StatementCounterRead<'a> {
 fn qualified_points<'a>(
     context: &NativeReadContext,
     coverage: &StateSourceCoverage,
-    observations: impl ExactSizeIterator<Item = Option<StatementPoint<'a>>>,
-) -> Result<Vec<StatementPoint<'a>>> {
+    observations: impl ExactSizeIterator<Item = Option<Vec<StatementPoint<'a>>>>,
+) -> Result<(Vec<StatementPoint<'a>>, Vec<usize>)> {
     if !context.is_valid()
         || context.target.database().is_none()
         || coverage.complete_scope && !context.partition.is_qualified()
@@ -133,16 +140,19 @@ fn qualified_points<'a>(
     let bounds = ObservationBounds::new(&context.observed_from, &context.observed_until).ok_or_else(invalid_page)?;
     let mut keys = HashSet::new();
     let mut points = Vec::with_capacity(observations.len());
-    for point in observations {
-        let point = point.ok_or_else(invalid_page)?;
-        if point.source.as_str() != coverage.source
-            || !keys.insert(point.key)
-            || !bounds.contains(point.sample.observed_at.as_str())
-            || !point.sample.matches_population(context)
-        {
-            return Err(invalid_page());
+    let mut records = Vec::with_capacity(observations.len());
+    for (record, observed) in observations.enumerate() {
+        for point in observed.ok_or_else(invalid_page)? {
+            if point.source.as_str() != coverage.source
+                || !keys.insert(point.key.clone())
+                || !bounds.contains(point.sample.observed_at.as_str())
+                || !point.sample.matches_population(context)
+            {
+                return Err(invalid_page());
+            }
+            points.push(point);
+            records.push(record);
         }
-        points.push(point);
     }
-    Ok(points)
+    Ok((points, records))
 }

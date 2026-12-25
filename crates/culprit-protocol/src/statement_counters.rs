@@ -9,6 +9,8 @@ use culprit_model::{
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+mod block;
+pub use block::{MAX_BLOCK_STATEMENTS, StatementCounterBlock};
 mod query_metrics;
 pub use query_metrics::StatementQueryMetrics;
 mod read;

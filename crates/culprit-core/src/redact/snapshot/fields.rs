@@ -167,6 +167,7 @@ impl SnapshotShare<'_> {
             | ObservationBody::CounterSet(_)
             | ObservationBody::CatalogCounters(_)
             | ObservationBody::StatementCounters(_)
+            | ObservationBody::StatementCounterBlock(_)
             | ObservationBody::RuntimeDistribution(_)
             | ObservationBody::DiagnosticRevision(_)
             | ObservationBody::DeclaredSample(_) => {}

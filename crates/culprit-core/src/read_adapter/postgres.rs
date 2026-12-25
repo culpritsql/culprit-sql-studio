@@ -1,7 +1,7 @@
 //! Bind admitted PostgreSQL stream headers and their original rows to the host's records.
 
 use super::{PageBinding, SnapshotRecord};
-use crate::{Observation, ObservationBody, telemetry::*};
+use crate::{Observation, telemetry::*};
 use culprit_model::error::Result;
 use culprit_model::time::SourceContinuity;
 use culprit_postgres_knowledge::{
@@ -46,11 +46,7 @@ fn bind_row(
     description: &CollectionDescription,
 ) -> Result<TelemetryRecord> {
     Ok(match row {
-        PageRow::StatementCounters(sample) => TelemetryRecord::Operational(Observation::sample(
-            source,
-            sample.key()?,
-            ObservationBody::StatementCounters(sample),
-        )),
+        PageRow::StatementCounters(block) => TelemetryRecord::Operational(Observation::statements(source, block)?),
         PageRow::StatementDefinition(original) => {
             let definition = header.statement(original, description)?;
             TelemetryRecord::ObjectDefinition(ObjectDefinitionRecord::new(

@@ -8,7 +8,8 @@ use ts_rs::TS;
 
 /// The host binds a native sample only when its typed envelope names that same measurement.
 pub trait StatementObservation {
-    fn statement_point(&self) -> Option<StatementPoint<'_>>;
+    /// The statements of one record. None if it has none or one of them doesn't belong to it.
+    fn statement_points(&self) -> Option<Vec<StatementPoint<'_>>>;
 }
 
 /// One source's original counter roster. A missing native clock/owner is never replaced by a metadata probe epoch.
@@ -41,7 +42,7 @@ impl<Row: StatementObservation> StatementCounterSnapshot<Row> {
             &self.source,
             self.context.as_deref().map(Cow::Borrowed),
             &self.coverage,
-            self.observations.iter().map(StatementObservation::statement_point),
+            self.observations.iter().map(StatementObservation::statement_points),
             read_complete,
         )
     }

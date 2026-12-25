@@ -8,7 +8,10 @@ pub(super) fn redact(
     sources: &mut super::SourceLabels,
 ) -> Result<Box<StatementCounterSnapshot>> {
     culprit_protocol::redact::redact_statement_work(read, sources, |row| match &mut row.body {
-        crate::ObservationBody::StatementCounters(sample) => Some((&mut row.key, sample.as_mut())),
+        crate::ObservationBody::StatementCounters(sample) => {
+            Some((&mut row.key, std::slice::from_mut(sample.as_mut())))
+        }
+        crate::ObservationBody::StatementCounterBlock(block) => Some((&mut row.key, &mut block.samples)),
         _ => None,
     })
 }

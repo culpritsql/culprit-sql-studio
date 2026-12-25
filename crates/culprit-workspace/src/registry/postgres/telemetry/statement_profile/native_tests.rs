@@ -115,21 +115,18 @@ async fn owned_counter_profile_seals_exact_native_points_with_six_actual_phases_
                 .unwrap()
             );
             let TelemetryRecord::Operational(observation) = row.record else { panic!("counter point only") };
-            let culprit_core::ObservationBody::StatementCounters(sample) = &observation.body else {
+            let culprit_core::ObservationBody::StatementCounterBlock(block) = &observation.body else {
                 panic!("no SQL or synthetic runtime")
             };
-            assert!(bounds.contains(sample.observed_at.as_str()));
-            assert!(matches!(sample.reset, culprit_model::time::ResetMarker::At(_)));
-            assert!(
-                sample.identity.qualifiers.contains_key("userid")
-                    && sample.identity.qualifiers.contains_key("toplevel")
-            );
-            assert!(
-                sample.identity.qualifiers.contains_key("stats_since")
-                    && sample.identity.qualifiers.contains_key("postmaster_started_at")
-            );
-            assert_eq!(sample.member, None);
-            assert_eq!(sample.scope, culprit_model::MeasurementScope::Database);
+            for sample in &block.samples {
+                assert!(bounds.contains(sample.observed_at.as_str()));
+                assert!(matches!(sample.reset, culprit_model::time::ResetMarker::At(_)));
+                for name in ["userid", "toplevel", "stats_since", "postmaster_started_at"] {
+                    assert!(sample.identity.qualifiers.contains_key(name), "{name}");
+                }
+                assert_eq!(sample.member, None);
+                assert_eq!(sample.scope, culprit_model::MeasurementScope::Database);
+            }
             observations.push(observation);
         }
     }

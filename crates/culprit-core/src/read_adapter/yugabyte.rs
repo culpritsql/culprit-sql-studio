@@ -26,13 +26,8 @@ impl PageBinding<BuiltinCaptureFiles, PageHeader, PageRow> for YugabytePageBindi
     fn record(&self, row: PageRow, header: &PageHeader, description: &CollectionDescription) -> Result<SnapshotRecord> {
         let source = header.native_source();
         let record = match row {
-            PageRow::StatementCounters(sample) => {
-                let sample = header.counters(sample)?;
-                TelemetryRecord::Operational(Observation::sample(
-                    source,
-                    sample.key()?,
-                    ObservationBody::StatementCounters(Box::new(sample)),
-                ))
+            PageRow::StatementCounters(block) => {
+                TelemetryRecord::Operational(Observation::statements(source, header.counters(block)?)?)
             }
             PageRow::StatementDefinition(row) => {
                 object(source, ObjectDefinitionFact::Statement(Box::new(header.statement(row, description)?)))?

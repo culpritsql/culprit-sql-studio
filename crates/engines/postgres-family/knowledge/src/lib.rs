@@ -26,6 +26,7 @@ pub mod row_helpers;
 pub mod session;
 pub mod sql_lint;
 pub mod statement_family;
+pub mod statement_roster;
 pub mod statements;
 
 use culprit_model::Source;

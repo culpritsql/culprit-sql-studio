@@ -311,17 +311,12 @@ async fn native_streamed_statements_definitions_and_health_pass_through_common_c
             assert!(exported.record_id.is_some());
             match exported.record {
                 TelemetryRecord::Operational(row) => match row.body {
-                    culprit_core::ObservationBody::StatementCounters(sample) => {
-                        assert!(!sample.totals.iter().any(|metric| metric.key == RuntimeMetricKey::CpuTime));
-                        assert!(sample.totals.iter().any(|metric| metric.key == RuntimeMetricKey::Executions));
-                        if sample
-                            .totals
-                            .iter()
-                            .find(|metric| metric.key == RuntimeMetricKey::Executions)
-                            .and_then(|metric| metric.total.integer())
-                            .is_some_and(|calls| calls > 0)
-                        {
-                            assert!(!sample.distributions.is_empty());
+                    culprit_core::ObservationBody::StatementCounterBlock(block) => {
+                        for sample in &block.samples {
+                            let total = |key| sample.totals.iter().find(|metric| metric.key == key);
+                            assert!(total(RuntimeMetricKey::CpuTime).is_none());
+                            let calls = total(RuntimeMetricKey::Executions).unwrap().total.integer();
+                            assert!(calls.is_none_or(|calls| calls == 0) || !sample.distributions.is_empty());
                         }
                     }
                     culprit_core::ObservationBody::CatalogCounters(set) => {
@@ -673,13 +668,13 @@ async fn native_temporary_work_matches_scan_and_capture_without_executing_applic
         for line in std::fs::read_to_string(output.join(&file.file)).unwrap().lines() {
             let row: ExportedRecord = serde_json::from_str(line).unwrap();
             let TelemetryRecord::Operational(culprit_core::Observation {
-                body: culprit_core::ObservationBody::StatementCounters(sample),
+                body: culprit_core::ObservationBody::StatementCounterBlock(block),
                 ..
             }) = row.record
             else {
                 continue;
             };
-            if &sample.identity == native_identity {
+            for sample in block.samples.into_iter().filter(|sample| &sample.identity == native_identity) {
                 assert!(captured.is_none(), "one native role/top-level entry belongs to this fixture statement");
                 captured = Some(sample);
             }

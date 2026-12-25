@@ -10,6 +10,7 @@ use super::{
     },
     recipes::{Releases, Route, TELEMETRY, check_release},
 };
+use crate::family::statement_roster::StatementRoster;
 use crate::paged_capture::{PageHeader, PageRead as Recipe, PageRow};
 use crate::settings::cohort::PostgresSettingsContext;
 use culprit_model::{Engine, Error, ErrorCode, Result, SharedResourceIdentity};
@@ -44,6 +45,7 @@ pub struct PageObservation {
     memory_access: native::memory::Access,
     acquisition: Option<native::local_context::Context>,
     rows_read: usize,
+    roster: StatementRoster,
 }
 // PG18's documented startup default. This bounds entries visited/materialized by the native SRF;
 // an outer database filter/LIMIT does not. It is not a measured CPU, latency or cost claim.
@@ -222,8 +224,15 @@ impl PageRequest {
         let execution = acquisition.as_ref().map(native::local_context::Context::read_context).transpose()?;
         let header = self.header(&meta, target, execution)?;
 
-        let observation =
-            PageObservation { request: self, metadata: meta, instance, memory_access, acquisition, rows_read: 0 };
+        let observation = PageObservation {
+            request: self,
+            metadata: meta,
+            instance,
+            memory_access,
+            acquisition,
+            rows_read: 0,
+            roster: StatementRoster::default(),
+        };
         Ok((header, statement, observation))
     }
 }
@@ -235,9 +244,12 @@ impl PageObservation {
 
     pub fn decode(&mut self, rows: &[Row]) -> Result<Vec<PageRow>> {
         let request = &self.request;
-        if matches!(request.recipe, Recipe::Catalog(_) | Recipe::Replication) {
+        if matches!(request.recipe, Recipe::Catalog(_) | Recipe::Replication | Recipe::Statements) {
             self.rows_read += rows.len();
             check_declaration_limit(self.rows_read, request.budget.max_snapshot_rows as usize)?;
+        }
+        if request.recipe == Recipe::Statements {
+            return rows::statements(&mut self.roster, rows, &self.metadata, self.acquisition.is_some());
         }
         rows.iter()
             .map(|row| {

@@ -519,8 +519,13 @@ fn unscoped_operational_row_fits(
         return Ok(crate::facts::NativeFailureRead::bind(source).is_some_and(|read| read.accepts(row)));
     }
     if dataset == Some(SnapshotDataset::StatementCounters) {
-        return Ok(matches!(&row.body, ObservationBody::StatementCounters(point)
-            if SourceObservation::accepts_statement_counter(source, point)));
+        return Ok(match &row.body {
+            ObservationBody::StatementCounters(point) => SourceObservation::accepts_statement_counter(source, point),
+            ObservationBody::StatementCounterBlock(block) => {
+                block.samples.iter().all(|point| SourceObservation::accepts_statement_counter(source, point))
+            }
+            _ => false,
+        });
     }
     if let ObservationBody::CounterSet(sample) = &row.body
         && !<dyn crate::NativeSamples>::counter_set_fits_owner(sample, row.source.as_str(), &source.target.engine())

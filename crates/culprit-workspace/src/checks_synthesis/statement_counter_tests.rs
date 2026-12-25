@@ -328,6 +328,24 @@ fn counter_row(
     ))
 }
 
+/// The same statements in one record, as a server's read delivers them.
+fn shared(rows: Vec<TelemetryRecord>) -> TelemetryRecord {
+    let sample = |row| match row {
+        TelemetryRecord::Operational(culprit_core::Observation {
+            body: culprit_core::ObservationBody::StatementCounters(sample),
+            ..
+        }) => *sample,
+        _ => panic!("a statement"),
+    };
+    let samples = rows.into_iter().map(sample).collect();
+    let [block] = <[_; 1]>::try_from(culprit_protocol::StatementCounterBlock::pack(samples)).unwrap();
+    TelemetryRecord::Operational(culprit_core::Observation::sample(
+        "pg_stat_statements",
+        block.key().unwrap(),
+        culprit_core::ObservationBody::StatementCounterBlock(Box::new(block)),
+    ))
+}
+
 fn definition_capture_from(
     counter_source: &CollectionDescription,
     from: &str,
@@ -515,6 +533,27 @@ async fn same_owner_pg_definitions_and_counters_emit_performance_findings_withou
     assert_eq!(derived_query.reference.capture_ref(), defs.verified_original().unwrap().original().clone());
     assert_eq!(heavy.inputs.len(), 2, "both counter point and statement definition row are referenced");
     assert!(heavy.finding.fix.as_ref().is_none_or(|fix| fix.sql.is_none()), "no executable DDL without schema");
+
+    let mut one_record = counter_source.clone();
+    let SourceObservation::Snapshot { snapshot, .. } = &mut one_record.observation else { panic!() };
+    snapshot.records = 1;
+    snapshot.sources = vec![StateSourceCoverage::observed("pg_stat_statements".into(), 1, true)];
+    let together = seal_stream(
+        one_record,
+        vec![shared(counter_records.clone())],
+        EvidenceFamily::OperationalSamples,
+        "2020-01-01T12:00:00Z",
+        "2020-01-01T12:00:02Z",
+    )
+    .await;
+    let from_one = project_with_context(&together, &[&defs]);
+    from_one.validate().unwrap();
+    let findings = |output: &DerivedDiagnosis| -> Vec<_> {
+        output.findings.iter().map(|one| serde_json::to_value(&one.finding).unwrap()).collect()
+    };
+    assert_eq!(findings(&from_one), findings(&output), "a shared record changes no finding");
+    let original = together.verified_original().unwrap().reference(0).unwrap();
+    assert!(from_one.findings.iter().all(|one| one.inputs.contains(&original)));
 
     // Same queryid under a different userid or stats_since never borrows another entry's definition.
     let mut wrong_user_id = heavy_id.clone();
@@ -856,7 +895,7 @@ fn measured_counter_point(
             });
         }
     }
-    (source, vec![row])
+    (source, vec![shared(vec![row])])
 }
 
 async fn definitions_for_two_users(primary: &EvidenceCapture) -> EvidenceCapture {

@@ -1141,6 +1141,7 @@ PORTABLE_OBSERVATION_BODIES = {
     "Sequence",
     "SourceAcquisition",
     "Space",
+    "StatementCounterBlock",
     "StatementCounters",
     "StatementWork",
 }

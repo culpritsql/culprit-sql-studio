@@ -148,7 +148,7 @@ pub fn redact_wait_counters<Authority: crate::wait_semantics::snapshot::WaitCoun
 pub fn redact_statement_work<Row: crate::StatementObservation>(
     mut read: Box<crate::StatementCounterSnapshot<Row>>,
     rows: &mut impl ShareRows<Row = Row>,
-    mut sample_mut: impl FnMut(&mut Row) -> Option<(&mut String, &mut StatementCounterSample)>,
+    mut samples_mut: impl FnMut(&mut Row) -> Option<(&mut String, &mut [StatementCounterSample])>,
 ) -> Result<Box<crate::StatementCounterSnapshot<Row>>> {
     if !read.is_valid_read(false) {
         return Err(CollectionStop::InvalidPage.error());
@@ -160,10 +160,13 @@ pub fn redact_statement_work<Row: crate::StatementObservation>(
     read.coverage.source.clone_from(&read.source);
     for row in &mut read.observations {
         rows.observation(row);
-        let Some((key, sample)) = sample_mut(row) else {
+        let Some((key, [first, others @ ..])) = samples_mut(row) else {
             return Err(CollectionStop::InvalidPage.error());
         };
-        *key = redact_statement_counter_sample(sample)?;
+        *key = redact_statement_counter_sample(first)?;
+        for sample in others {
+            redact_statement_counter_sample(sample)?;
+        }
     }
     read.is_valid_read(false).then_some(read).ok_or_else(|| CollectionStop::InvalidPage.error())
 }

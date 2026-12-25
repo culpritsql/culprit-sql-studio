@@ -23,7 +23,7 @@ fn counter_request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::StatementCounters),
-        budget: Route::Snapshot(PageRead::Statements).bounded(&CollectionBudget { page_rows: 1, ..Default::default() }),
+        budget: Route::Snapshot(PageRead::Statements).bounded(&CollectionBudget::default()),
     }
 }
 fn metadata_row(writable: bool, at: &str, max: Option<&str>) -> Row {
@@ -85,15 +85,15 @@ async fn counter_reader(
     .into();
     (reader, active)
 }
-fn counter(record: &TelemetryRecord) -> &StatementCounterSample {
+fn block(record: &TelemetryRecord) -> &[StatementCounterSample] {
     let TelemetryRecord::Operational(culprit_core::Observation {
-        body: culprit_core::ObservationBody::StatementCounters(sample),
+        body: culprit_core::ObservationBody::StatementCounterBlock(block),
         ..
     }) = record
     else {
-        panic!("native counter point only")
+        panic!("native counter points only")
     };
-    sample
+    &block.samples
 }
 #[tokio::test]
 async fn same_held_counter_reader_uses_six_charges_exact_native_entries_and_no_text_or_page_dispatch() {
@@ -107,7 +107,9 @@ async fn same_held_counter_reader_uses_six_charges_exact_native_entries_and_no_t
         assert!(original.target.database().unwrap().incarnation.is_none());
         let rows = read_stream(&mut source, TelemetryStream::OperationalSamples).await.unwrap();
         assert_eq!(source.query_count(), 4, "only setup/metadata/member/body before final witnesses");
-        assert_eq!(rows.len(), 2);
+        assert_eq!(rows.len(), 1, "both statements share a record");
+        let [first, second] = block(&rows[0]) else { panic!("two statements") };
+        let (first, second) = (first.clone(), second.clone());
         let completed = original.completed(source.finish().await.unwrap()).unwrap().unwrap();
         assert_eq!(source.query_count(), 6);
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
@@ -136,17 +138,13 @@ async fn same_held_counter_reader_uses_six_charges_exact_native_entries_and_no_t
         let native = completed.observation.snapshot_acquisition_context().unwrap();
         assert_eq!(native.partition, completed.partition);
         assert_eq!(native.database_writable, Some(writable));
-        assert_eq!(counter(&rows[0]).reset, culprit_model::time::ResetMarker::At(canonical_time(ENTRY).unwrap()));
+        assert_eq!(first.reset, culprit_model::time::ResetMarker::At(canonical_time(ENTRY).unwrap()));
         assert_eq!(
-            counter(&rows[0]).distributions[0].extrema_reset,
+            first.distributions[0].extrema_reset,
             culprit_model::time::ResetMarker::At(canonical_time(EXTREMA).unwrap())
         );
-        assert_ne!(
-            counter(&rows[0]).identity,
-            counter(&rows[1]).identity,
-            "users and nesting are independent populations"
-        );
-        assert!(counter(&rows[0]).totals.iter().any(|metric| metric.key == RuntimeMetricKey::Executions
+        assert_ne!(first.identity, second.identity, "users and nesting are independent populations");
+        assert!(first.totals.iter().any(|metric| metric.key == RuntimeMetricKey::Executions
             && metric.total == MeasurementValue::count(9_007_199_254_740_993)));
         let capture = CaptureIdentity { observation_id: "native-guarded-counters".into(), revision: None };
         let mut observations = Vec::new();
@@ -163,6 +161,9 @@ async fn same_held_counter_reader_uses_six_charges_exact_native_entries_and_no_t
             culprit_core::telemetry::SourceObservation::statement_counter_snapshot(&completed, observations).unwrap();
         assert!(counters.is_valid());
         assert_eq!(counters.context.as_deref(), Some(native));
+        let read = counters.read(true).unwrap();
+        let read: Vec<_> = read.points().iter().map(|point| point.sample().clone()).collect();
+        assert_eq!(read, [first, second]);
     }
 }
 #[tokio::test]
@@ -222,7 +223,7 @@ async fn caller_five_and_row_prefix_cannot_complete_the_new_counter_population_o
         let mut source = bound_source(reader, &request).unwrap();
         source.describe().await.unwrap();
         if case == "queries" {
-            assert_eq!(read_stream(&mut source, TelemetryStream::OperationalSamples).await.unwrap().len(), 2);
+            assert_eq!(read_stream(&mut source, TelemetryStream::OperationalSamples).await.unwrap().len(), 1);
             assert_eq!(CollectionStop::from_error(&source.finish().await.unwrap_err()), CollectionStop::QueryLimit);
             assert_eq!(source.query_count(), 5);
         } else {
@@ -332,20 +333,20 @@ fn counter_recipe_bounds_intersect_every_caller_limit_and_never_make_definitions
 }
 
 #[tokio::test]
-async fn expanded_counter_records_repage_through_the_shared_byte_owner_with_emitted_cursors() {
+async fn a_server_with_5000_statements_delivers_every_one_of_them_in_pages_that_fit() {
     let roster = culprit_postgres_provider::native_test_support::inspection::roster();
     let mut request = counter_request();
-    request.budget.page_rows = 20;
-    request.budget.max_snapshot_rows = 20;
-    request.budget.page_bytes = 8192;
+    request.budget.max_snapshot_rows = 5_000;
+    request.budget.page_bytes = 64 * 1024;
     let (mut reader, _) = counter_reader(&request, true).await;
-    reader.fixture_io_mut().original.replies[2] = Ok((10..30).map(|user| point(&user.to_string(), true)).collect());
+    reader.fixture_io_mut().original.replies[2] = Ok((1..=5_000).map(|user| point(&user.to_string(), true)).collect());
     let mut source = bound_source(reader, &request).unwrap();
     let original = source.describe().await.unwrap();
     let capture = CaptureIdentity { observation_id: "expanded-native-counter-page".into(), revision: None };
     let mut cursor = None;
     let mut emitted = 0usize;
     let mut pages = 0usize;
+    let (mut statements, mut total_bytes) = (0usize, 0usize);
     loop {
         let CollectionRead::Page { records, next_cursor } =
             source.read_page(TelemetryStream::OperationalSamples, cursor.as_deref()).await.unwrap()
@@ -372,6 +373,8 @@ async fn expanded_counter_records_repage_through_the_shared_byte_owner_with_emit
             .sum::<usize>();
         assert!(bytes <= request.budget.page_bytes as usize, "the real exported envelope fits the page");
         emitted += records.len();
+        statements += records.iter().map(|record| block(record).len()).sum::<usize>();
+        total_bytes += bytes;
         pages += 1;
         assert_eq!(source.query_count(), 4, "splitting records cannot dispatch or refill native work");
         if let Some(next) = &next_cursor {
@@ -382,21 +385,20 @@ async fn expanded_counter_records_repage_through_the_shared_byte_owner_with_emit
             break;
         }
     }
-    assert!(pages > 1, "one native value-sized batch expands beyond one exported-record page");
-    assert_eq!(emitted, 20);
+    assert!(pages > 10, "a batch of 500 statements takes more than one page of this size");
+    assert_eq!((statements, emitted), (5_000, 50));
+    assert!(total_bytes < 2 * 1024 * 1024, "{total_bytes} bytes for 5,000 statements");
     let completed = original.completed(source.finish().await.unwrap()).unwrap().unwrap();
-    assert_eq!(completed.observation.snapshot().unwrap().records, 20);
+    assert_eq!(completed.observation.snapshot().unwrap().records, 50);
     assert_eq!(source.query_count(), 6);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
 #[tokio::test]
 async fn retirement_between_buffered_record_pages_withholds_remaining_rows_and_final_dispatches() {
     let mut request = counter_request();
-    request.budget.page_rows = 20;
-    request.budget.max_snapshot_rows = 20;
-    request.budget.page_bytes = 8192;
+    request.budget.page_bytes = 64 * 1024;
     let (mut reader, active) = counter_reader(&request, true).await;
-    reader.fixture_io_mut().original.replies[2] = Ok((10..30).map(|user| point(&user.to_string(), true)).collect());
+    reader.fixture_io_mut().original.replies[2] = Ok((1..=500).map(|user| point(&user.to_string(), true)).collect());
     let mut source = bound_source(reader, &request).unwrap();
     source.describe().await.unwrap();
     let CollectionRead::Page { records, next_cursor: Some(cursor) } =
@@ -404,7 +406,7 @@ async fn retirement_between_buffered_record_pages_withholds_remaining_rows_and_f
     else {
         panic!()
     };
-    assert!(!records.is_empty() && records.len() < 20);
+    assert!(!records.is_empty() && records.len() < 5);
     assert_eq!(cursor, records.len().to_string());
     active.store(false, Ordering::Release);
     assert_eq!(

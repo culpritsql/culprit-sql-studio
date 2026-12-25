@@ -129,23 +129,26 @@ async fn node_snapshots_preserve_native_scope_and_export_no_postgres_heap_counte
         }
         for row in rows {
             if let TelemetryRecord::Operational(culprit_core::Observation {
-                body: culprit_core::ObservationBody::StatementCounters(sample),
+                body: culprit_core::ObservationBody::StatementCounterBlock(block),
                 ..
             }) = row
             {
-                assert_eq!(sample.scope, MeasurementScope::Node);
-                assert!(sample.identity.qualifiers.contains_key("node"));
-                assert_eq!(sample.reset, culprit_model::time::ResetMarker::Unknown);
-                assert!(
-                    sample.totals.iter().all(|metric| {
-                        !matches!(metric.unit, RuntimeMetricUnit::Pages { .. })
-                            || matches!(
-                                metric.key,
-                                RuntimeMetricKey::TemporaryBlocksRead | RuntimeMetricKey::TemporaryBlocksWritten
-                            )
-                    }),
-                    "temporary local blocks do not introduce PostgreSQL heap or shared-buffer metrics"
-                );
+                assert!(!block.samples.is_empty());
+                for sample in block.samples {
+                    assert_eq!(sample.scope, MeasurementScope::Node);
+                    assert!(sample.identity.qualifiers.contains_key("node"));
+                    assert_eq!(sample.reset, culprit_model::time::ResetMarker::Unknown);
+                    assert!(
+                        sample.totals.iter().all(|metric| {
+                            !matches!(metric.unit, RuntimeMetricUnit::Pages { .. })
+                                || matches!(
+                                    metric.key,
+                                    RuntimeMetricKey::TemporaryBlocksRead | RuntimeMetricKey::TemporaryBlocksWritten
+                                )
+                        }),
+                        "temporary local blocks do not introduce PostgreSQL heap or shared-buffer metrics"
+                    );
+                }
             }
         }
         assert_eq!(source.close().await, SourceShutdown::Quiescent);

@@ -9,7 +9,7 @@ use culprit_model::{
 };
 use culprit_protocol::{
     CatalogDefinitionKind, CollectionStop, CollectionTarget, DatasetFields, NativeReadContext,
-    PagedSnapshotDescription, SnapshotRecord, SourcePartition, StatementCounterSample, settings::SettingObservation,
+    PagedSnapshotDescription, SnapshotRecord, SourcePartition, StatementCounterBlock, settings::SettingObservation,
 };
 pub const POSTGRES_CLEANUP_SOURCE: &str = "postgres-cleanup";
 pub const POSTGRES_SEQUENCES_SOURCE: &str = "postgres-sequences";
@@ -154,11 +154,11 @@ impl PageHeader {
 
     fn belongs_to_capture(&self, row: &PageRow) -> bool {
         match row {
-            PageRow::StatementCounters(sample) => {
+            PageRow::StatementCounters(block) => block.samples.iter().all(|sample| {
                 sample.member.is_none()
                     && sample.scope == MeasurementScope::Database
                     && self.owns_statement(&sample.identity)
-            }
+            }),
             PageRow::StatementDefinition(original) => self.owns_statement(original.identity()),
             PageRow::Catalog(kind, evidence) => {
                 let catalog = evidence.catalog();
@@ -194,7 +194,7 @@ impl PageHeader {
 }
 
 pub enum PageRow {
-    StatementCounters(Box<StatementCounterSample>),
+    StatementCounters(Box<StatementCounterBlock>),
     StatementDefinition(CapturedStatement),
     Catalog(CatalogDefinitionKind, culprit_model::catalog::CatalogEvidence),
     Retention(Box<RetentionObservation>),

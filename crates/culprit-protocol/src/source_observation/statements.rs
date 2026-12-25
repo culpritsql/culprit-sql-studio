@@ -71,7 +71,7 @@ impl<D, Settings, Profile, Activity, Blocking, Scope, Fact: SnapshotProof<Datase
             Some(_) => return Err(invalid_page()),
             None => Cow::Owned(Self::snapshot_read_context(source)?),
         };
-        let points = rows.map(|row| row?.statement_point());
+        let points = rows.map(|row| row?.statement_points());
         StatementCounterRead::admit(&coverage.source, Some(context), coverage, points, read_complete)
     }
 

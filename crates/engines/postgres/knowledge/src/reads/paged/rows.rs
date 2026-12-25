@@ -1,7 +1,7 @@
 //! Queries and original rows for each registered PostgreSQL stream.
 use super::native::{self, metadata::Metadata};
 use crate::{
-    family::catalog::DefinitionIdentity as _,
+    family::{catalog::DefinitionIdentity as _, statement_roster::StatementRoster},
     paged_capture::{INDEXES, PageRead as Recipe, PageRow, STATEMENTS, TABLES},
     retention::{self, RetentionCoverage},
 };
@@ -86,6 +86,23 @@ pub(super) fn query(
     }
 }
 
+pub(super) fn statements(
+    roster: &mut StatementRoster,
+    rows: &[Row],
+    meta: &Metadata,
+    qualified: bool,
+) -> Result<Vec<PageRow>> {
+    let sample = |row| {
+        let sample = native::statements::counters(row, meta)?;
+        if qualified {
+            native::statements::validate_guarded_sample(&sample, meta)?;
+        }
+        Ok(sample)
+    };
+    let records = roster.records(rows.iter().map(sample).collect::<Result<_>>()?);
+    Ok(records.into_iter().map(Box::new).map(PageRow::StatementCounters).collect())
+}
+
 pub(super) fn decode(
     recipe: Recipe,
     row: &Row,
@@ -95,13 +112,8 @@ pub(super) fn decode(
     qualified: bool,
 ) -> Result<PageRow> {
     Ok(match recipe {
-        Recipe::Statements => {
-            let sample = native::statements::counters(row, meta)?;
-            if qualified {
-                native::statements::validate_guarded_sample(&sample, meta)?;
-            }
-            PageRow::StatementCounters(Box::new(sample))
-        }
+        // These rows share a record, see `statements`.
+        Recipe::Statements => return Err(native::invalid()),
         Recipe::Definitions => {
             let original = native::statements::definition(row, meta)?;
             if qualified {

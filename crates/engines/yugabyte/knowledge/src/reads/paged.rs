@@ -6,6 +6,7 @@ use super::native::{
 };
 use super::recipes::{Registration, Route};
 use crate::{
+    family::statement_roster::StatementRoster,
     paged_capture::{PageHeader, PageRead as Recipe, PageRow},
     probe::Probe,
     statements::{RELATION_COLUMNS_SQL, TRUSTED_EXTENSION_FUNCTION_SQL},
@@ -74,18 +75,13 @@ fn query(
     }
 }
 
-fn decode(
-    recipe: Recipe,
-    row: &Row,
-    meta: &Metadata,
-    layout: Option<&counters::Layout>,
-    budget: &CollectionBudget,
-) -> Result<PageRow> {
+fn decode(recipe: Recipe, row: &Row, meta: &Metadata, budget: &CollectionBudget) -> Result<PageRow> {
     match recipe {
         Recipe::Schema(kind) => schema::decode(kind, row, meta, budget.max_snapshot_rows as usize + 1),
         Recipe::Plans => native::plans::decode(row, meta, budget.max_plan_bytes as usize).map(PageRow::RetainedPlan),
         Recipe::Statements => {
-            counters::counters(row, layout.ok_or_else(native::invalid)?, meta).map(PageRow::StatementCounters)
+            // These rows share a record, see `PageCapture::decode`.
+            Err(native::invalid())
         }
         Recipe::Definitions => counters::definition(row, meta).map(PageRow::StatementDefinition),
     }
@@ -111,10 +107,11 @@ pub struct PageCapture {
     budget: CollectionBudget,
     baseline: Option<Baseline>,
     rows_read: usize,
+    roster: StatementRoster,
 }
 impl PageCapture {
     pub fn new(host: String, port: u16, owner: Engine, recipe: Recipe, budget: CollectionBudget) -> Self {
-        Self { host, port, owner, recipe, budget, baseline: None, rows_read: 0 }
+        Self { host, port, owner, recipe, budget, baseline: None, rows_read: 0, roster: StatementRoster::default() }
     }
 
     async fn visible(&self, reader: &mut impl NoticeRead) -> Result<bool> {
@@ -171,13 +168,23 @@ impl PageCapture {
 
     pub fn decode(&mut self, rows: &[Row]) -> Result<Vec<PageRow>> {
         let before = self.baseline.as_ref().ok_or_else(native::invalid)?;
-        if matches!(self.recipe, Recipe::Definitions | Recipe::Schema(schema::Kind::Catalog(_))) {
+        if matches!(self.recipe, Recipe::Statements | Recipe::Definitions | Recipe::Schema(schema::Kind::Catalog(_))) {
             self.rows_read = self.rows_read.checked_add(rows.len()).ok_or_else(native::invalid)?;
             check_declaration_limit(self.rows_read, self.budget.max_snapshot_rows as usize)?;
         }
-        rows.iter()
-            .map(|row| decode(self.recipe, row, &before.metadata, before.layout.as_ref(), &self.budget))
-            .collect()
+        if self.recipe == Recipe::Statements {
+            let layout = before.layout.as_ref().ok_or_else(native::invalid)?;
+            let samples =
+                rows.iter().map(|row| counters::counters(row, layout, &before.metadata)).collect::<Result<_>>()?;
+            return Ok(self
+                .roster
+                .records(samples)
+                .into_iter()
+                .map(Box::new)
+                .map(PageRow::StatementCounters)
+                .collect());
+        }
+        rows.iter().map(|row| decode(self.recipe, row, &before.metadata, &self.budget)).collect()
     }
 
     pub async fn recheck(&mut self, reader: &mut impl NoticeRead) -> Result<SnapshotRecheck<Infallible>> {
