@@ -28,6 +28,18 @@ const ORACLE_INTERVAL: Duration = Duration::from_millis(250);
 const ORACLE_OBSERVATIONS: u32 = 400;
 static CASE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
+/// One statement through the collector's own reader, which writes its session down first.
+pub async fn read(
+    provider: &crate::MysqlProvider,
+    sql: &str,
+    budget: culprit_protocol::CollectionBudget,
+) -> culprit_model::Result<()> {
+    use crate::read::QueryRead as _;
+    let mut reader = crate::read::ReadSession::new(provider.connector.clone(), budget, crate::connect::Scope::Server);
+    let result = reader.read(sql, vec![], 100_000).await.map(drop);
+    culprit_protocol::confirm_shutdown(reader.close().await, result)
+}
+
 pub struct BlockingFixture {
     pub specification: ConnectionSpec,
     pub cancellation: CancellationToken,

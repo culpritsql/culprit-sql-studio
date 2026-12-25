@@ -8,10 +8,13 @@ use crate::iso_micros;
 use culprit_model::Result;
 use culprit_protocol::{
     CollectionStop,
-    lost_read::{EndUnknown, ReadEnd, RecordedSession, RecordedSessions},
+    lost_read::{EndUnknown, EndsAtLimit, ReadEnd, RecordedSession, RecordedSessions, StatementLimit},
     text_query::{ArrayParameter, QueryRead, Row},
 };
 use serde::{Deserialize, Serialize};
+
+/// How long the server goes on sending to a client that doesn't take anything. MySQL and MariaDB have the same default.
+const SENDING_MS: u32 = 60_000;
 
 /// Who one backend is.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -45,11 +48,21 @@ fn backend(alias: &str) -> String {
 }
 
 /// One row about the session that runs it. `server` is the expression that names the server over a restart, as text. A
-/// server that refuses it is asked without one. This comes before the session's settings, so it has no operator that
-/// another schema could replace.
+/// server that refuses it is asked without one. A session that isn't set up yet may run this too, so it has no operator
+/// that another schema could replace.
+///
+/// `statement_timeout` doesn't always end a statement that sends rows to a client that no longer reads: PostgreSQL 15 and
+/// YugabyteDB 2026.1 still showed one as active long after it. `tcp_user_timeout` closes that connection, and the
+/// statement ends with it. The server's own value stays if it has one. What `set_config` answers is read from the socket,
+/// so it's zero where the system has no such limit. PostgreSQL before 12 doesn't know the setting.
+/// https://www.postgresql.org/docs/current/runtime-config-connection.html#GUC-TCP-USER-TIMEOUT
 pub fn identify(server: Option<&str>) -> String {
+    let sending = "pg_catalog.current_setting('tcp_user_timeout', true)";
     format!(
-        "SELECT CAST(pg_catalog.jsonb_build_object('backend',{},'recorded_at',{},'server',{}) AS pg_catalog.text) AS session \
+        "SELECT CAST(pg_catalog.jsonb_build_object('backend',{},'recorded_at',{},'server',{}) AS pg_catalog.text) AS session, \
+         pg_catalog.current_setting('statement_timeout') AS statement_timeout, \
+         CASE WHEN pg_catalog.texteq({sending},'0') THEN pg_catalog.set_config('tcp_user_timeout','{SENDING_MS}',false) \
+         ELSE {sending} END AS sending_timeout \
          FROM pg_catalog.pg_stat_get_activity(pg_catalog.pg_backend_pid()) AS s",
         backend("s"),
         iso_micros("pg_catalog.clock_timestamp()"),
@@ -62,7 +75,35 @@ pub fn identify(server: Option<&str>) -> String {
 pub fn session(row: &Row, login_process: Option<i32>) -> Option<RecordedSession> {
     let recorded: RecordedBackend = serde_json::from_str(&row.text("session")?).ok()?;
     let own = login_process == Some(recorded.backend.pid) && recorded.backend.started.is_some();
-    own.then(|| serde_json::to_string(&recorded).ok().and_then(RecordedSession::new)).flatten()
+    let name = own.then(|| serde_json::to_string(&recorded).ok().and_then(RecordedSession::new)).flatten()?;
+    let limit = || {
+        Some(StatementLimit {
+            session: recorded.backend.pid.try_into().ok()?,
+            // Measured on both servers: it also ends a statement that computes or waits for a lock.
+            // https://www.postgresql.org/docs/current/runtime-config-client.html
+            ends: EndsAtLimit::All,
+            statement_ms: milliseconds(&row.text("statement_timeout")?)?,
+            // Without a limit for the sending, a statement could stay for as long as its client's system answers.
+            sending_ms: row.text("sending_timeout")?.parse().ok().filter(|milliseconds| *milliseconds > 0)?,
+        })
+    };
+    Some(name.with_limit(limit()))
+}
+
+/// A time as `SHOW` writes it: in the largest unit without a remainder, and zero without a unit.
+fn milliseconds(setting: &str) -> Option<u64> {
+    let (number, unit) = setting.split_at(setting.find(|digit: char| !digit.is_ascii_digit()).unwrap_or(setting.len()));
+    let number = number.parse::<u64>().ok()?;
+    let unit = match unit {
+        "" if number == 0 => 0,
+        "ms" => 1,
+        "s" => 1_000,
+        "min" => 60_000,
+        "h" => 3_600_000,
+        "d" => 86_400_000,
+        _ => return None,
+    };
+    number.checked_mul(unit)
 }
 
 /// The lost backends and the one that asks come first, so the limit can only leave out others.
@@ -104,7 +145,7 @@ pub async fn ask(reader: &mut (impl QueryRead + ?Sized), sessions: &RecordedSess
     let another =
         lost.iter().any(|lost| lost.server.is_some() && lost.backend.server_started != me.backend.server_started);
     let server = if another { this_server(reader, server).await? } else { None };
-    Ok(answer(&lost, sessions.opening > 0, &me.backend, server.as_deref(), &seen))
+    Ok(answer(&lost, sessions.lost_a_login(), &me.backend, server.as_deref(), &seen))
 }
 
 /// `None` if the server refuses to say who it is.

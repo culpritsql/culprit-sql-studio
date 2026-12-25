@@ -1,5 +1,6 @@
 use super::*;
 use crate::read::FileReader;
+use culprit_protocol::lost_read::StatementKind;
 use culprit_read::QuestionSessions;
 use std::{
     sync::{Mutex, mpsc},
@@ -23,6 +24,12 @@ impl SessionJournal for Journal {
     async fn opened(&self, session: Option<RecordedSession>) -> Result<()> {
         self.sessions.opened(session).await
     }
+    async fn sending(&self, _: &RecordedSession, _: StatementKind) -> Result<()> {
+        unreachable!("a file has no server that would end a statement")
+    }
+    fn login_failed(&self) {
+        unreachable!("a file has no login")
+    }
     fn names(&self, session: &RecordedSession) -> bool {
         self.sessions.names(session)
     }
@@ -35,7 +42,7 @@ impl SessionJournal for Journal {
 }
 
 const ENDED: ReadCheck =
-    ReadCheck { end: ReadEnd::Ended, lost: RecordedSessions { opening: 0, known: vec![], unnamed: false } };
+    ReadCheck { end: ReadEnd::Ended, lost: RecordedSessions { opening: 0, logins: 0, known: vec![], unnamed: false } };
 
 #[tokio::test]
 async fn a_slow_disk_under_the_record_costs_the_read_none_of_its_time() {
@@ -101,6 +108,7 @@ async fn nothing_is_read_for_an_operation_that_is_over() {
 fn only_a_record_of_a_thread_with_the_lock_says_that_it_ended() {
     let sessions = |known: &[&str], unnamed| RecordedSessions {
         opening: 1,
+        logins: 0,
         known: known.iter().map(|name| RecordedSession::new(name.to_string()).unwrap()).collect(),
         unnamed,
     };

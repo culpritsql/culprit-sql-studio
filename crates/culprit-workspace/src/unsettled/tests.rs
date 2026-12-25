@@ -22,7 +22,9 @@ use culprit_portable_roster::{BuiltinPlan, engine_ids};
 use culprit_protocol::{
     CollectionStatus, CollectionSubject, OutboxLimits, SourceShutdown, TelemetryStream,
     collector_fleet::{IntervalDiscoveryPage, IntervalDiscoveryRequest},
-    lost_read::{EndUnknown, ReadCheck, ReadEnd, RecordedSession, RecordedSessions, SessionJournal},
+    lost_read::{
+        EndUnknown, EndsAtLimit, ReadCheck, ReadEnd, RecordedSession, RecordedSessions, SessionJournal, StatementLimit,
+    },
 };
 use std::{
     path::PathBuf,
@@ -252,7 +254,7 @@ async fn every_lost_read_names_its_sessions_and_only_an_end_clears_its_record() 
         let named = |names: &[&str]| RecordedSessions {
             opening: 0,
             known: names.iter().map(|name| session(name)).collect(),
-            unnamed: false,
+            ..Default::default()
         };
         assert_eq!(record(root.clone()).await, named(&["51"]));
 
@@ -273,6 +275,57 @@ async fn every_lost_read_names_its_sessions_and_only_an_end_clears_its_record() 
         // If the collector dies while it asks, the two connections of the question are part of the record.
         assert!(asked.iter().all(|(sessions, meanwhile)| (sessions.opening, meanwhile.opening) == (0, 2)));
     }
+}
+
+/// A login that was answered with this ID, by a server that ends every statement after 20 seconds.
+fn limited(id: u64) -> RecordedSession {
+    let limit = StatementLimit { session: id, ends: EndsAtLimit::All, statement_ms: 20_000, sending_ms: 0 };
+    session(&id.to_string()).with_limit(Some(limit))
+}
+
+#[tokio::test]
+async fn time_ends_only_a_read_whose_record_says_what_the_wait_was_for() {
+    let fixture = Fixture::new();
+    let root = fixture.workspace.collection_admission_path();
+    let id = fixture.lose_a_discovery().await;
+    let unlimited = record(root.clone()).await;
+    let confirmed = RecordedSessions { known: vec![limited(51)], ..Default::default() };
+    // Nobody confirmed a limit, or the record doesn't say so.
+    for sessions in [&unlimited, &confirmed] {
+        assert!(!fixture.workspace.end_lost_read(&id, sessions).await);
+    }
+    let target = SourceAdmission::lost_sessions(root.clone(), &id).await.unwrap().unwrap().0;
+    SourceAdmission::set_lost_sessions(root.clone(), &target, &id, &confirmed).await.unwrap();
+    let more = RecordedSessions { known: vec![limited(51), limited(52)], ..Default::default() };
+    for (id, sessions) in [(&*id, &unlimited), (&*id, &more), ("another", &confirmed)] {
+        assert!(!fixture.workspace.end_lost_read(id, sessions).await);
+    }
+    assert_eq!(fixture.lost_read().await, id);
+    let and_a_login = RecordedSessions { logins: 1, ..confirmed };
+    assert!(fixture.workspace.end_lost_read(&id, &and_a_login).await, "a login that never ended sent nothing");
+    assert!(fixture.workspace.collection_admission_summary().await.unwrap().is_empty());
+}
+
+/// The last three logins to a server have to show that no proxy answers them, whatever the connection is called.
+#[tokio::test]
+async fn a_question_that_is_lost_keeps_its_limit_only_on_a_way_that_is_known_to_be_direct() {
+    let fixture = Fixture::new();
+    let root = fixture.workspace.collection_admission_path();
+    let id = fixture.lose_a_discovery().await;
+    let no_answer = ReadEnd::Unknown(EndUnknown::NoAnswer);
+    for (own, limits) in [(60, 0), (61, 0), (62, 1), (63, 2)] {
+        let lost = RecordedSessions { known: vec![limited(own)], ..Default::default() };
+        assert_eq!(fixture.ask(&id, ReadCheck { end: no_answer, lost }).await, no_answer);
+        let known = record(root.clone()).await.known;
+        assert_eq!(known.iter().filter(|session| session.limit().is_some()).count(), limits);
+    }
+    let connections = fixture.workspace.connections();
+    let route = connections.saved_route("fixture").unwrap();
+    let same = connections.logins_of(&route);
+    let mut elsewhere = route.clone();
+    elsewhere.stored.port = Some(6432);
+    assert!(Arc::ptr_eq(&same, &connections.logins_of(&route)));
+    assert!(!Arc::ptr_eq(&same, &connections.logins_of(&elsewhere)), "a pooler may listen on another port");
 }
 
 #[tokio::test]

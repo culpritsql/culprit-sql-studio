@@ -2,11 +2,17 @@
 pub mod application;
 mod owned;
 pub(crate) mod response;
-use crate::connect::{CONNECT_TIMEOUT, Connector, SessionLimits};
+use crate::{
+    connect::{CONNECT_TIMEOUT, Connector, SessionLimits},
+    lost_read::Setup,
+};
 pub use application::ApplicationReadScope;
 use culprit_driver_stream::{RowOutput, next_stream_batch, session::StreamingCursor};
 use culprit_model::Result;
-use culprit_pgwire::{WireClient, rows::Row};
+use culprit_pgwire::{
+    WireClient,
+    rows::{IdleReader, Row},
+};
 use culprit_protocol::read_metrics::ClientReadMetrics;
 use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
 use culprit_read::{ReadBatch, ReadMetricsRecorder, ReaderObservation, SettledSession};
@@ -143,6 +149,8 @@ pub struct ReadSession {
     connection_work: Option<culprit_read::ReadConnectionRecorder>,
     first_query_attempt: Option<culprit_read::ReadConnectionAttemptRecorder>,
     connection_generation: u64,
+    /// The process ID that the last login was answered with.
+    login: Option<i32>,
     /// Why this session couldn't connect. Every later read gets the same answer, without another login.
     refused: Option<culprit_model::Error>,
 }
@@ -182,6 +190,7 @@ impl ReadSession {
             connection_work,
             first_query_attempt: None,
             connection_generation: 0,
+            login: None,
             refused: None,
         }
     }
@@ -243,6 +252,19 @@ impl ReadSession {
         if !self.initialized {
             let setup = self.setup_sql();
             self.execute(&setup, 0).await?;
+            // Only after its setup can the session say which time limit it has.
+            let client = self.client.as_ref().ok_or_else(|| CollectionStop::SourceChanged.error())?;
+            let session = IdleReader { client, suffix: self.connector.policy().statement_suffix };
+            let limit = self.remaining()?;
+            // A caller that gives up meanwhile leaves this statement running.
+            self.acquiring = true;
+            let written = self.time.limit(limit, self.connector.write_down(&session, self.login, Setup::Done)).await;
+            self.acquiring = false;
+            let Some(written) = written else {
+                self.fence.mark_uncertain();
+                return Err(CollectionStop::CancellationUnconfirmed.error());
+            };
+            written?;
             self.initialized = true;
         }
         Ok(())
@@ -286,10 +308,16 @@ impl ReadSession {
             attempt.connection_use(culprit_protocol::ReadConnectionUse::FreshConnection);
         }
         self.observe_work();
-        let result = self.time.limit(timeout, self.connector.connect_unconfigured()).await;
+        let dial = async {
+            let session = self.connector.dial().await?;
+            let login = session.login_process().await;
+            Ok((session, login))
+        };
+        let result = self.time.limit(timeout, dial).await;
         self.acquiring = false;
         let result = match result {
-            Some(result) => result.map(|session| {
+            Some(result) => result.map(|(session, login)| {
+                self.login = login;
                 self.connection_generation = self.connection_generation.saturating_add(1);
                 if let Some(attempt) = &attempt {
                     attempt.acquired(self.connection_generation);
@@ -300,6 +328,9 @@ impl ReadSession {
             }),
             None => {
                 self.fence.mark_uncertain();
+                if let Some(journal) = self.connector.sessions.journal() {
+                    journal.login_failed();
+                }
                 Err(CollectionStop::CancellationUnconfirmed.error())
             }
         };

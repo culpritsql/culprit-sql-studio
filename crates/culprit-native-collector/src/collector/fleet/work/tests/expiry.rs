@@ -35,6 +35,13 @@ impl FleetBackend<BuiltinCaptureFiles> for Retaining {
     async fn check_lost_read(&self, observation_id: &str) -> culprit_protocol::lost_read::ReadEnd {
         self.backend.check_lost_read(observation_id).await
     }
+    async fn end_lost_read(
+        &self,
+        observation_id: &str,
+        sessions: &culprit_protocol::lost_read::RecordedSessions,
+    ) -> bool {
+        self.backend.end_lost_read(observation_id, sessions).await
+    }
     async fn unsettled_reads(&self, captures: &[UnsettledCapture]) -> Result<UnsettledReads> {
         self.backend.unsettled_reads(captures).await
     }

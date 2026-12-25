@@ -1,6 +1,6 @@
 //! Destination-independent static fleet collection. The embedding backend retains authentication and native guards.
 
-use culprit_protocol::lost_read::ReadEnd;
+use culprit_protocol::lost_read::{ReadEnd, RecordedSessions};
 use culprit_protocol::{
     CollectionBudget, CollectionStatus, CollectionSubject, FleetCollectionEvent, FleetSummary, SourceWorkState,
     collector_fleet::{DiagnosticAttemptReceipt, IntervalDiscoveryPage, IntervalDiscoveryRequest},
@@ -160,6 +160,9 @@ pub trait FleetBackend<D: CaptureFileDomain<Request: Send>>: Send + Sync {
     /// Ask the server whether one of these reads has ended, over connections of its own. `Ended` also clears its record.
     /// There is no error: whatever goes wrong is a reason not to know, and no reason to stop the other servers.
     async fn check_lost_read(&self, observation_id: &str) -> ReadEnd;
+    /// The server has ended this read by its own time limit, so its record needn't name it any more. `false` if the
+    /// record says something else about these sessions by now, or can't be written.
+    async fn end_lost_read(&self, observation_id: &str, sessions: &RecordedSessions) -> bool;
     /// Reuse the same source admission, authentication, cancellation and outbox path as interactive collection.
     async fn capture(
         &self,
@@ -376,14 +379,20 @@ impl<'a> FleetRunner<'a> {
                 result => result?,
             };
             let finished = self.started.elapsed();
+            let settled = CollectionStatus::Incomplete(CollectionStop::CancellationUnconfirmed) != result.event.status;
+            // After contact was lost a new hold decides, and a read that was never sent says nothing about its server.
+            let decides = settled && !result.outcome.sent_nothing();
             let load = result.load_check();
             self.scheduler.settle(finished, result.outcome, result.cost, &load)?;
+            let paused = decides.then(|| {
+                let complete = result.event.status == CollectionStatus::Complete;
+                self.holds.tried(&mut self.scheduler, &result.event.connection, complete, finished)
+            });
             // A question that the source never got is still the first one.
             result.event.followup_delay_ms = waiting
                 .filter(|(key, _)| self.scheduler.first_question_since(key).is_none())
                 .map(|(_, seen)| (started - seen).num_milliseconds().max(0).unsigned_abs())
                 .map(|milliseconds| milliseconds.saturating_add(work::millis(times.until_dispatch())));
-            let settled = CollectionStatus::Incomplete(CollectionStop::CancellationUnconfirmed) != result.event.status;
             // A refused follow-up says itself how long it rests.
             let waits = settled && result.event.refused_followup.is_none() && result.changed.is_none();
             if waits && result.event.status != CollectionStatus::Complete {
@@ -416,6 +425,9 @@ impl<'a> FleetRunner<'a> {
                 summary.complete += 1;
             } else {
                 summary.incomplete += 1;
+            }
+            if let Some(paused) = paused.flatten() {
+                notice(&paused)?;
             }
             if result.event.status == CollectionStatus::Incomplete(CollectionStop::CancellationUnconfirmed) {
                 self.check_holds(max_work, Some(&result.event.connection), &mut notice).await?;
@@ -459,13 +471,14 @@ impl<'a> FleetRunner<'a> {
     ) -> Result<()> {
         let now = self.started.elapsed();
         self.holds.ask(self.backend, now).await;
+        self.holds.end_by_time(self.backend, now).await;
         for change in self.holds.check(self.backend, self.storage.outbox, &mut self.scheduler, lost, now).await? {
             notice(&change)?;
         }
         for change in self.holds.start_accepted(self.journal, &mut self.scheduler).await? {
             notice(&change)?;
         }
-        if max_work.is_some() && self.scheduler.is_all_held() && self.holds.has_waited_enough() {
+        if max_work.is_some() && self.scheduler.is_all_held() && self.holds.has_waited_enough(now) {
             return Err(locate_error!(self.holds.unsettled()));
         }
         Ok(())

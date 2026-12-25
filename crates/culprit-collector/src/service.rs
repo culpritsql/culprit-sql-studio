@@ -200,6 +200,9 @@ pub struct GroupWait {
     pub connection: String,
     pub reason: WaitReason,
     pub waited: Duration,
+    /// When the group goes on by itself, if that is known. When the wait is over, this says that it ended by time and
+    /// not by an answer.
+    pub resumes: Option<Duration>,
     /// When the reason is looked at again. Without it the wait is over.
     pub next: Option<Duration>,
 }
@@ -208,6 +211,8 @@ pub enum WaitReason {
     /// An earlier read may still run on the server. `answer` is what the server said about it, once somebody asked.
     /// Without a readable record nobody can ask, and no command can end the wait.
     MayStillRun { observation_id: String, answer: Option<ReadEnd>, unreadable: Option<PathBuf> },
+    /// Contact was lost, and since then several reads in a row didn't come back complete.
+    IncompleteReads,
 }
 
 /// By then the server has been asked seven times, and a failover or a restart is long over.
@@ -216,9 +221,9 @@ const OPERATOR_AFTER: Duration = Duration::from_secs(60 * 60);
 impl GroupWait {
     /// Whether this wait is unlikely to end before somebody looks at the server. Asking goes on in any case.
     pub fn needs_operator(&self) -> bool {
-        let WaitReason::MayStillRun { answer, unreadable, .. } = &self.reason;
+        let WaitReason::MayStillRun { answer, unreadable, .. } = &self.reason else { return false };
         match answer {
-            _ if self.next.is_none() => false,
+            _ if self.next.is_none() || self.resumes.is_some() => false,
             _ if unreadable.is_some() => true,
             // The server is about to be asked, also about a read from before the last start.
             None => false,
@@ -229,16 +234,24 @@ impl GroupWait {
 
     /// What somebody has to do about it. It names no login, host, session or file.
     pub fn operator_step(&self) -> Option<String> {
-        let WaitReason::MayStillRun { unreadable, .. } = &self.reason;
+        let WaitReason::MayStillRun { unreadable, .. } = &self.reason else { return None };
         self.needs_operator().then(|| match unreadable {
             Some(_) => t!("collector.source.operator_record"),
             None => t!("collector.source.operator"),
         })
     }
 
+    /// When the group goes on although no server has answered.
+    pub fn resumption(&self) -> Option<String> {
+        let resumes = self.resumes.filter(|_| matches!(self.reason, WaitReason::MayStillRun { .. }))?;
+        Some(t!("collector.source.resumes", resumes = format::duration(resumes.as_secs() as f64 * 1000.0)))
+    }
+
     /// Why the group waits. It names no login, host or session.
     pub fn reason(&self) -> String {
-        let WaitReason::MayStillRun { answer, .. } = &self.reason;
+        let WaitReason::MayStillRun { answer, .. } = &self.reason else {
+            return t!("collector.source.reason.incomplete");
+        };
         match answer {
             _ if self.next.is_none() => t!("collector.source.reason.ended"),
             None => t!("collector.source.reason.waiting"),

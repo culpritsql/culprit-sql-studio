@@ -36,6 +36,17 @@ pub use txmeta_interventions::{
     MULTIXACT_ROWS, TXMETA_FOCUS_APP, TXMETA_OVERFLOW_APP, TXMETA_RETAINER_APP, TransactionMetadataInterventionFixture,
 };
 
+/// One statement through the collector's own reader, which writes its session down first.
+pub async fn read(
+    provider: &crate::PostgresProvider,
+    sql: &str,
+    budget: CollectionBudget,
+) -> culprit_model::Result<()> {
+    let mut reader = ReadSession::new(provider.connector.clone(), budget);
+    let result = reader.query(sql, 100_000).await.map(drop);
+    culprit_protocol::confirm_shutdown(reader.close().await, result)
+}
+
 pub fn connection_spec() -> ConnectionSpec {
     let database = std::env::var("CULPRIT_PREVIEW_PG_DATABASE").unwrap();
     assert!(matches!(database.as_str(), "culprit_smoke" | "culprit_timescale"));

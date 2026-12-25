@@ -232,6 +232,8 @@ pub struct Workspace {
     dashboard_bindings: execution::dashboard_binding::DashboardBindings,
     source_gates: source_operation::SourceGates,
     #[cfg(feature = "collector")]
+    seen_logins: source_operation::SeenLogins,
+    #[cfg(feature = "collector")]
     qualification_bindings: Arc<qualification_bindings::QualificationBindings>,
 }
 
@@ -318,6 +320,8 @@ impl Workspace {
             dashboard_bindings: Default::default(),
             source_gates: Default::default(),
             #[cfg(feature = "collector")]
+            seen_logins: Default::default(),
+            #[cfg(feature = "collector")]
             qualification_bindings: Default::default(),
         }
     }
@@ -344,6 +348,8 @@ impl Workspace {
             provider_pool: &self.provider_pool,
             ssh: &self.ssh,
             source_gates: &self.source_gates,
+            #[cfg(feature = "collector")]
+            seen_logins: &self.seen_logins,
             pending_imports: &self.pending_imports,
             pending_discoveries: &self.pending_discoveries,
             #[cfg(feature = "collector")]

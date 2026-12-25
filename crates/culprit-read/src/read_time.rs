@@ -65,7 +65,7 @@ impl ReadTime {
 pub mod slow_record {
     use super::*;
     use culprit_model::Result;
-    use culprit_protocol::lost_read::{RecordedSession, SessionJournal};
+    use culprit_protocol::lost_read::{RecordedSession, SessionJournal, StatementKind};
     use std::{any::Any, sync::Mutex};
 
     pub struct SlowRecord {
@@ -94,6 +94,13 @@ pub mod slow_record {
             *self.waited.lock().unwrap() = (waited, None);
             self.known.lock().unwrap().extend(session);
             Ok(())
+        }
+        /// Only the names of the sessions take time here.
+        async fn sending(&self, _: &RecordedSession, _: StatementKind) -> Result<()> {
+            Ok(())
+        }
+        fn login_failed(&self) {
+            unreachable!("every login to a scripted server succeeds")
         }
         fn names(&self, session: &RecordedSession) -> bool {
             self.known.lock().unwrap().contains(session)

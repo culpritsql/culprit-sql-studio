@@ -9,6 +9,7 @@ use culprit_protocol::{
 };
 pub use gate::{SourceGate, SourcePermit};
 use serde::{Deserialize, Serialize};
+pub use sessions::EqualLogins;
 use std::{
     fs,
     io::{ErrorKind, Read},
@@ -25,7 +26,7 @@ pub fn observation_identity() -> Result<CaptureIdentity> {
     Ok(CaptureIdentity { observation_id: durable_fs::random_id()?, revision: None })
 }
 
-const FORMAT: u32 = 6;
+const FORMAT: u32 = 7;
 const MAX_STATE_BYTES: usize = 32 * 1024;
 const STATE_FILE: &str = "state.json";
 const LOCK_FILE: &str = "owner.lock";
@@ -109,6 +110,7 @@ struct Journal {
 }
 pub struct UnfinishedRecord {
     pub record: CollectionAdmissionRecord,
+    pub sessions: RecordedSessions,
     /// The read's own operation is still running, or somebody only looks at the record.
     pub owned: bool,
 }
@@ -201,8 +203,14 @@ impl SourceAdmission {
                     Err(error) if error.detail == Some(culprit_model::ErrorDetail::SourceAdmissionBusy) => Ok(true),
                     Err(error) => Err(error),
                 };
-                match owned.and_then(|owned| Ok((owned, read(&root, &scope)?.public()))) {
-                    Ok((owned, record)) => records.push(UnfinishedRecord { record, owned }),
+                match owned.and_then(|owned| Ok((owned, read(&root, &scope)?))) {
+                    Ok((owned, record)) => {
+                        let sessions = match &record.work {
+                            Work::Started { sessions, .. } => sessions.clone(),
+                            Work::Quiet {} => RecordedSessions::default(),
+                        };
+                        records.push(UnfinishedRecord { record: record.public(), sessions, owned });
+                    }
                     Err(_) => {
                         let path = scope.record_file(&root);
                         unreadable.push(UnreadableFile { scope: Some(scope), path });

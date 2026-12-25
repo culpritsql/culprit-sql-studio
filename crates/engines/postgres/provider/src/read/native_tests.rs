@@ -473,6 +473,28 @@ async fn sleep(connector: Connector, journal: std::sync::Arc<dyn SessionJournal>
     assert!(reader.query(&sql, 1).await.is_err());
     reader.close().await
 }
+async fn limited(connector: Connector, journal: std::sync::Arc<dyn SessionJournal>, sql: &str) -> SourceShutdown {
+    connector.journal_sessions(journal);
+    let limit = lost_read::LIMIT.as_millis() as u32;
+    let budget = CollectionBudget { statement_timeout_ms: limit, page_bytes: 8 << 20, ..Default::default() };
+    let mut reader = ReadSession::new(connector, budget);
+    assert!(reader.query(sql, 100_000).await.is_err());
+    reader.close().await
+}
+#[tokio::test]
+#[ignore = "requires the owned loopback PostgreSQL provider fixture"]
+async fn native_cut_reads_end_at_the_limit_that_the_server_confirmed() {
+    use lost_read::Login::Limited;
+    let port = spec().port.unwrap();
+    // The second one sends to a client that no longer reads.
+    let sending = "SELECT repeat('x', 10000), pg_sleep(0.005) FROM generate_series(1, 1000000)";
+    for sql in ["SELECT pg_sleep(600)", sending] {
+        let read = async |port, journal| limited(login(Limited, port), journal, sql).await;
+        let ask = async |sessions: &RecordedSessions| login(Limited, port).check_lost_read(sessions).await;
+        let sending = lost_read::a_cut_read_ends_at_the_limit_that_its_server_confirmed(port, read, ask).await;
+        assert_eq!(sending, std::time::Duration::from_secs(60));
+    }
+}
 #[tokio::test]
 #[ignore = "requires the owned loopback PostgreSQL provider fixture"]
 async fn native_question_about_a_cut_read_is_answered_for_a_login_without_extra_rights() {

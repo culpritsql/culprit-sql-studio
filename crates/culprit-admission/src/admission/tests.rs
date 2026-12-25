@@ -1,4 +1,5 @@
 use super::*;
+use culprit_protocol::lost_read::{EndsAtLimit, RecordedSession, StatementKind, StatementLimit};
 use culprit_protocol::{ConnectionTestKind, RecoveryLabel, RecoveryTransport, ScanRecoveryRoute, SourceAdmissionRoute};
 use std::time::Duration;
 
@@ -138,6 +139,7 @@ async fn refusing_older_journals_leaves_their_bytes_intact() {
     for (format, work) in [
         (3, serde_json::json!({"state":"quiet"})),
         (4, serde_json::json!({"state":"quiet"})),
+        (6, serde_json::json!({"state":"quiet"})),
         (
             4,
             serde_json::json!({"state":"started","observation_id":FIRST,"start":{"kind":"saved","test":null,"target":{
@@ -379,8 +381,8 @@ async fn workspace_wide_lock_or_state_refuses_before_creating_a_route_journal() 
     }
 }
 
-fn session(name: &str) -> culprit_protocol::lost_read::RecordedSession {
-    culprit_protocol::lost_read::RecordedSession::new(name.into()).unwrap()
+fn session(name: &str) -> RecordedSession {
+    RecordedSession::new(name.into()).unwrap()
 }
 
 #[tokio::test]
@@ -393,7 +395,7 @@ async fn a_killed_collector_leaves_the_sessions_that_it_may_have_read_on() {
         (sessions.opening, known, sessions.unnamed)
     };
     let owner = SourceAdmission::acquire(root.clone(), self::saved()).await.unwrap();
-    let journal = owner.started_on(FIRST.into(), saved_start("production"), vec![]).await.unwrap();
+    let journal = owner.started_on(FIRST.into(), saved_start("production"), vec![], Default::default()).await.unwrap();
     // Every state is what a kill at that moment leaves behind.
     assert_eq!(saved().await, (1, vec![], false));
     journal.opening().await.unwrap();
@@ -410,7 +412,7 @@ async fn a_killed_collector_leaves_the_sessions_that_it_may_have_read_on() {
     drop(owner);
     assert!(journal.opening().await.is_err() && journal.opened(Some(session("52"))).await.is_err());
     let target = target("production", "orders-id");
-    let asked = RecordedSessions { opening: 1, known: vec![session("60")], unnamed: false };
+    let asked = RecordedSessions { opening: 1, known: vec![session("60")], ..Default::default() };
     SourceAdmission::set_lost_sessions(root.clone(), &target, FIRST, &asked).await.unwrap();
     assert_eq!(saved().await, (1, vec!["60".into()], false));
     assert!(SourceAdmission::set_lost_sessions(root.clone(), &target, SECOND, &asked).await.is_err());
@@ -428,7 +430,7 @@ async fn a_killed_collector_leaves_the_sessions_that_it_may_have_read_on() {
 async fn a_read_knows_how_long_it_has_waited_for_its_record_also_during_a_write() {
     let directory = tempfile::tempdir().unwrap();
     let owner = SourceAdmission::acquire(directory.path().join("admission"), saved()).await.unwrap();
-    let journal = owner.started_on(FIRST.into(), saved_start("production"), vec![]).await.unwrap();
+    let journal = owner.started_on(FIRST.into(), saved_start("production"), vec![], Default::default()).await.unwrap();
     assert!(journal.waited().is_zero(), "its own start isn't part of the read");
     let write = Duration::from_millis(100);
     crate::disk::slow::becomes(crate::disk::slow::Disk { write, ..Default::default() });
@@ -453,10 +455,13 @@ async fn a_read_on_an_open_session_is_written_down_once() {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path().join("admission");
     let owner = SourceAdmission::acquire(root.clone(), self::saved()).await.unwrap();
-    let journal = owner.started_on(FIRST.into(), saved_start("production"), vec![session("51")]).await.unwrap();
+    let journal = owner
+        .started_on(FIRST.into(), saved_start("production"), vec![session("51")], Default::default())
+        .await
+        .unwrap();
     assert!(journal.names(&session("51")));
     let (_, sessions) = SourceAdmission::lost_sessions(root.clone(), FIRST).await.unwrap().unwrap();
-    assert_eq!(sessions, RecordedSessions { opening: 0, known: vec![session("51")], unnamed: false });
+    assert_eq!(sessions, RecordedSessions { known: vec![session("51")], ..Default::default() });
 
     // What an operation that writes nothing down leaves behind can't be asked about.
     owner.confirmed_quiet().await.unwrap();
@@ -470,7 +475,7 @@ async fn a_read_in_this_process_keeps_its_record_locked_after_the_operation() {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path().join("admission");
     let owner = SourceAdmission::acquire(root.clone(), saved()).await.unwrap();
-    let journal = owner.started_on(FIRST.into(), saved_start("production"), vec![]).await.unwrap();
+    let journal = owner.started_on(FIRST.into(), saved_start("production"), vec![], Default::default()).await.unwrap();
     let read = journal.lock().expect("the operation is running");
     drop(owner);
     let owned = async || SourceAdmission::unfinished_records(root.clone()).await.unwrap().records[0].owned;
@@ -483,4 +488,91 @@ async fn a_read_in_this_process_keeps_its_record_locked_after_the_operation() {
     assert!(!owned().await);
     change().await.unwrap();
     assert!(journal.lock().is_none(), "nothing starts for an operation that is over");
+}
+
+fn limited(id: u64, ends: EndsAtLimit) -> RecordedSession {
+    let limit = StatementLimit { session: id, ends, statement_ms: 20_000, sending_ms: 0 };
+    session(&id.to_string()).with_limit(Some(limit))
+}
+
+/// What the next login leaves of the limit that its session confirmed.
+fn confirmed(logins: &EqualLogins, id: u64) -> bool {
+    logins.confirm(Some(limited(id, EndsAtLimit::All))).unwrap().limit().is_some()
+}
+
+#[test]
+fn a_limit_counts_only_after_three_different_logins_in_a_row_without_a_proxy() {
+    let logins = EqualLogins::default();
+    assert_eq!([7, 8, 9, 10].map(|id| confirmed(&logins, id)), [false, false, true, true]);
+    // The login was answered with another ID, so a proxy stands in between and the others were chance.
+    assert_eq!(logins.confirm(None), None);
+    assert_eq!([11, 12, 13].map(|id| confirmed(&logins, id)), [false, false, true]);
+
+    // A proxy that always answers with the same ID says nothing new.
+    let same = EqualLogins::default();
+    assert_eq!([7, 7, 7, 8, 7, 9].map(|id| confirmed(&same, id)), [false, false, false, false, false, true]);
+}
+
+#[test]
+fn a_session_without_a_limit_neither_counts_nor_interrupts_the_count() {
+    let logins = EqualLogins::default();
+    assert_eq!([7, 8].map(|id| confirmed(&logins, id)), [false, false]);
+    assert_eq!(logins.confirm(Some(session("51"))), Some(session("51")));
+    assert!(confirmed(&logins, 9));
+}
+
+#[tokio::test]
+async fn the_limit_and_the_kind_of_statement_are_saved_before_the_read() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().join("admission");
+    let logins = Arc::new(EqualLogins::default());
+    let owner = SourceAdmission::acquire(root.clone(), saved()).await.unwrap();
+    let longest = async || {
+        let unfinished = SourceAdmission::unfinished_records(root.clone()).await.unwrap();
+        unfinished.records[0].sessions.longest_statement().map(|longest| longest.as_secs())
+    };
+    let written = || fs::metadata(saved().record_file(&root)).unwrap().modified().unwrap();
+    for (id, limit_counts) in [(1, false), (2, false), (3, true)] {
+        let journal = owner.started_on(FIRST.into(), saved_start("production"), vec![], logins.clone()).await.unwrap();
+        journal.opening().await.unwrap();
+        journal.opened(Some(limited(id, EndsAtLimit::Select))).await.unwrap();
+        assert_eq!(longest().await, None, "nobody has said yet what is sent");
+        let name = session(&id.to_string());
+        journal.sending(&name, StatementKind::Select).await.unwrap();
+        assert_eq!(longest().await, limit_counts.then_some(20), "login {id}");
+        let before = written();
+        journal.sending(&name, StatementKind::Select).await.unwrap();
+        assert_eq!(written(), before, "the record says so already");
+        journal.sending(&name, StatementKind::Other).await.unwrap();
+        assert_eq!(longest().await, None);
+        owner.confirmed_quiet().await.unwrap();
+        assert!(!limit_counts || journal.sending(&name, StatementKind::Select).await.is_err(), "the operation is over");
+    }
+}
+
+/// A login confirms no limit, so time ends neither a read whose first login failed nor one that lost a later login.
+#[tokio::test]
+async fn time_never_ends_a_read_with_a_login_that_failed() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().join("admission");
+    let logins = Arc::new(EqualLogins::default());
+    assert_eq!([1, 2].map(|id| confirmed(&logins, id)), [false, false]);
+    let owner = SourceAdmission::acquire(root.clone(), saved()).await.unwrap();
+    let record = async || SourceAdmission::unfinished_records(root.clone()).await.unwrap().remove(0).sessions;
+
+    let journal = owner.started_on(FIRST.into(), saved_start("production"), vec![], logins.clone()).await.unwrap();
+    journal.opening().await.unwrap();
+    journal.login_failed();
+    let first = record().await;
+    assert_eq!((first.opening, first.known.len(), first.longest_statement()), (1, 0, None));
+    owner.confirmed_quiet().await.unwrap();
+
+    let journal = owner.started_on(FIRST.into(), saved_start("production"), vec![], logins).await.unwrap();
+    journal.opening().await.unwrap();
+    journal.opened(Some(limited(3, EndsAtLimit::All))).await.unwrap();
+    assert!(record().await.longest_statement().is_some(), "this session would end by time");
+    journal.opening().await.unwrap();
+    journal.login_failed();
+    let later = record().await;
+    assert_eq!((later.opening, later.known.len(), later.longest_statement()), (1, 1, None));
 }

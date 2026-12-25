@@ -97,6 +97,9 @@ impl FleetBackend<BuiltinCaptureFiles> for Host {
     async fn check_lost_read(&self, _: &str) -> ReadEnd {
         ReadEnd::Unknown(EndUnknown::NoAnswer)
     }
+    async fn end_lost_read(&self, _: &str, _: &culprit_protocol::lost_read::RecordedSessions) -> bool {
+        false
+    }
     async fn capture(
         &self,
         connection: &str,

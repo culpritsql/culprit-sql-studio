@@ -5,7 +5,7 @@ use crate::{
     scripted_tds::{DONE, login, reply},
 };
 use culprit_mssql_knowledge::lost_read::SessionIdentity;
-use culprit_protocol::lost_read::{RecordedSession, SessionJournal};
+use culprit_protocol::lost_read::{RecordedSession, SessionJournal, StatementKind};
 use std::sync::{
     Mutex,
     atomic::{AtomicI64, Ordering},
@@ -238,6 +238,12 @@ impl SessionJournal for Journal {
         self.server.note("opened");
         self.named.lock().unwrap().extend(session);
         if self.refuses { Err(culprit_protocol::CollectionStop::StorageFailed.error()) } else { Ok(()) }
+    }
+    async fn sending(&self, _: &RecordedSession, _: StatementKind) -> culprit_model::Result<()> {
+        unreachable!("SQL Server confirms no limit, so nobody asks which statements one would end")
+    }
+    fn login_failed(&self) {
+        unreachable!("this provider reports no failed login")
     }
     fn names(&self, session: &RecordedSession) -> bool {
         self.named.lock().unwrap().contains(session)

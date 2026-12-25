@@ -102,6 +102,13 @@ impl FleetBackend<BuiltinCaptureFiles> for Workspace {
     async fn check_lost_read(&self, observation_id: &str) -> culprit_protocol::lost_read::ReadEnd {
         self.ask_about_lost_read(observation_id).await
     }
+    async fn end_lost_read(
+        &self,
+        observation_id: &str,
+        sessions: &culprit_protocol::lost_read::RecordedSessions,
+    ) -> bool {
+        self.lost_read_ended_by_time(observation_id, sessions).await.unwrap_or(false)
+    }
     async fn capture(
         &self,
         connection: &str,

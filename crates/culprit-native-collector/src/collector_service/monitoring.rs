@@ -581,6 +581,13 @@ impl<H: SourceHost> FleetBackend<BuiltinCaptureFiles> for EnrolledBackend<'_, H>
     async fn check_lost_read(&self, observation_id: &str) -> culprit_protocol::lost_read::ReadEnd {
         self.host.check_lost_read(observation_id).await
     }
+    async fn end_lost_read(
+        &self,
+        observation_id: &str,
+        sessions: &culprit_protocol::lost_read::RecordedSessions,
+    ) -> bool {
+        self.host.end_lost_read(observation_id, sessions).await
+    }
     async fn capture(
         &self,
         connection: &str,

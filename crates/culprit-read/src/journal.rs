@@ -2,7 +2,7 @@
 use culprit_model::{ErrorCode, Result};
 use culprit_protocol::{
     CollectionBudget, SourceShutdown,
-    lost_read::{EndUnknown, ReadCheck, ReadEnd, RecordedSession, RecordedSessions, SessionJournal},
+    lost_read::{EndUnknown, ReadCheck, ReadEnd, RecordedSession, RecordedSessions, SessionJournal, StatementKind},
 };
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
@@ -67,8 +67,20 @@ impl SessionJournal for QuestionSessions {
         sessions.add(session);
         Ok(())
     }
+    async fn sending(&self, session: &RecordedSession, kind: StatementKind) -> Result<()> {
+        lock(&self.0).send(session, kind);
+        Ok(())
+    }
+    /// The next question tries again, and none of them may keep the lost read from ending at its limit.
+    fn login_failed(&self) {
+        let mut sessions = lock(&self.0);
+        if sessions.opening > 0 {
+            sessions.opening -= 1;
+            sessions.logins += 1;
+        }
+    }
     fn names(&self, session: &RecordedSession) -> bool {
-        lock(&self.0).known.contains(session)
+        lock(&self.0).names(session)
     }
     /// It is kept in memory.
     fn waited(&self) -> Duration {
@@ -84,6 +96,7 @@ fn lock<T>(value: &Mutex<T>) -> MutexGuard<'_, T> {
 mod tests {
     use super::*;
     use culprit_model::Error;
+    use culprit_protocol::lost_read::{EndsAtLimit, StatementLimit};
 
     fn failed(code: ErrorCode) -> Result<ReadEnd> {
         Err(Error::new(code, String::new()))
@@ -108,6 +121,28 @@ mod tests {
         assert_eq!(quiet(Ok(ReadEnd::Ended)), ReadCheck { end: ReadEnd::Ended, lost: Default::default() });
         assert_eq!(quiet(failed(ErrorCode::PermissionDenied)), ReadCheck::unknown(EndUnknown::Hidden));
         assert_eq!(quiet(failed(ErrorCode::ConnectionFailed)), ReadCheck::unknown(EndUnknown::NoAnswer));
+    }
+
+    #[tokio::test]
+    async fn a_question_whose_login_never_ended_leaves_nothing_that_could_run() {
+        let limit = StatementLimit { session: 7, ends: EndsAtLimit::Select, statement_ms: 5_000, sending_ms: 0 };
+        let name = RecordedSession::new("7".into()).unwrap().with_limit(Some(limit));
+        let question = QuestionSessions::default();
+        question.opening().await.unwrap();
+        question.opened(Some(name.clone())).await.unwrap();
+        question.sending(&name, StatementKind::Select).await.unwrap();
+        assert!(question.sessions().longest_statement().is_some());
+        question.opening().await.unwrap();
+        assert_eq!(
+            question.sessions().longest_statement(),
+            None,
+            "a statement may run on the connection that is set up"
+        );
+        question.login_failed();
+        assert_eq!((question.sessions().opening, question.sessions().logins), (0, 1));
+        assert!(question.sessions().longest_statement().is_some());
+        question.login_failed();
+        assert_eq!(question.sessions().logins, 1, "no other connection was opening");
     }
 
     #[test]

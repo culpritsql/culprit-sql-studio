@@ -1,8 +1,34 @@
 //! The sessions of a running operation, saved in its record while it still owns that record.
 use super::*;
-use culprit_protocol::lost_read::{RecordedSession, SessionJournal};
+use culprit_protocol::lost_read::{RecordedSession, SessionJournal, StatementKind};
 use std::{sync::Weak, time::Duration};
 use tokio::time::Instant;
+
+/// The last logins to one server, since this process started, that were answered with the ID of the session that then
+/// read. A proxy counts its connections itself: one ID can be equal by chance, but hardly several in a row.
+#[derive(Default)]
+pub struct EqualLogins(std::sync::Mutex<Vec<u64>>);
+
+impl EqualLogins {
+    const IN_A_ROW: usize = 3;
+
+    /// Leaves the session its limit only if no proxy can stand between it and the login. Behind one, the session that
+    /// confirmed the limit may not be the one that runs the read.
+    pub fn confirm(&self, session: Option<RecordedSession>) -> Option<RecordedSession> {
+        let mut last = self.0.lock().unwrap_or_else(|poison| poison.into_inner());
+        let Some(session) = session else {
+            last.clear();
+            return None;
+        };
+        let Some(limit) = session.limit() else { return Some(session) };
+        last.retain(|id| *id != limit.session);
+        last.push(limit.session);
+        let surplus = last.len().saturating_sub(Self::IN_A_ROW);
+        last.drain(..surplus);
+        let direct = last.len() == Self::IN_A_ROW;
+        Some(session.with_limit(direct.then_some(limit)))
+    }
+}
 
 impl SourceAdmission {
     /// Like `started`, for a provider that writes each new session to the returned journal. `idle` are the sessions that
@@ -12,6 +38,7 @@ impl SourceAdmission {
         observation_id: String,
         start: SourceAdmissionStart,
         idle: Vec<RecordedSession>,
+        logins: Arc<EqualLogins>,
     ) -> Result<Arc<dyn SessionJournal>> {
         let mut sessions = RecordedSessions { opening: u32::from(idle.is_empty()), ..Default::default() };
         idle.into_iter().for_each(|session| sessions.add(Some(session)));
@@ -20,6 +47,7 @@ impl SourceAdmission {
             journal: Arc::downgrade(&self.journal),
             announced: AtomicBool::new(sessions.opening > 0),
             sessions: std::sync::Mutex::new(sessions),
+            logins,
             waited: Waited::default(),
         }))
     }
@@ -67,6 +95,7 @@ struct OperationSessions {
     sessions: std::sync::Mutex<RecordedSessions>,
     /// The record already says that one connection is opening.
     announced: AtomicBool,
+    logins: Arc<EqualLogins>,
     waited: Waited,
 }
 
@@ -134,14 +163,25 @@ impl SessionJournal for OperationSessions {
         self.save(|sessions| sessions.opening += 1).await
     }
     async fn opened(&self, session: Option<RecordedSession>) -> Result<()> {
+        let session = self.logins.confirm(session);
         self.save(|sessions| {
             sessions.opening = sessions.opening.saturating_sub(1);
             sessions.add(session);
         })
         .await
     }
+    async fn sending(&self, session: &RecordedSession, kind: StatementKind) -> Result<()> {
+        if self.sessions().clone().send(session, kind) {
+            self.save(|sessions| _ = sessions.send(session, kind)).await?;
+        }
+        Ok(())
+    }
+    /// The record goes on saying that the connection is opening, so only an answer of the server or an acknowledgement
+    /// ends the hold. A login confirms no limit, and time may end only what has one. A question about a lost read counts
+    /// its failed logins instead, because it must not take the limit from the read that it asks about.
+    fn login_failed(&self) {}
     fn names(&self, session: &RecordedSession) -> bool {
-        self.sessions().known.contains(session)
+        self.sessions().names(session)
     }
     fn lock(&self) -> Option<Arc<dyn std::any::Any + Send + Sync>> {
         Some(self.journal.upgrade()?)

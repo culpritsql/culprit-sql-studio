@@ -3,7 +3,7 @@ use culprit_model::Result;
 use culprit_pgwire::scripted_server::{Reply, Server};
 use culprit_protocol::{
     CollectionBudget, SourceShutdown,
-    lost_read::{EndUnknown, ReadCheck, ReadEnd, RecordedSession, RecordedSessions, SessionJournal},
+    lost_read::{EndUnknown, ReadCheck, ReadEnd, RecordedSession, RecordedSessions, SessionJournal, StatementKind},
 };
 use culprit_read::slow_record::SlowRecord;
 use std::{
@@ -15,9 +15,14 @@ use std::{
 struct Journal {
     server: Arc<Server>,
     written: Mutex<Vec<(String, usize)>>,
+    /// Whether the last session had a limit that its server read back.
+    limited: Mutex<Option<bool>>,
 }
 
 impl Journal {
+    fn of(server: &Arc<Server>) -> Arc<Self> {
+        Arc::new(Self { server: server.clone(), written: Mutex::default(), limited: Mutex::default() })
+    }
     fn write(&self, what: String) {
         self.written.lock().unwrap().push((what, self.server.log().len()));
     }
@@ -30,8 +35,16 @@ impl SessionJournal for Journal {
         Ok(())
     }
     async fn opened(&self, session: Option<RecordedSession>) -> Result<()> {
+        let limited = session.as_ref().is_some_and(|session| session.limit().is_some());
+        *self.limited.lock().unwrap() = Some(limited);
         self.write(session.map_or("unnamed".into(), |session| session.as_str().to_owned()));
         Ok(())
+    }
+    async fn sending(&self, _: &RecordedSession, _: StatementKind) -> Result<()> {
+        unreachable!("the limit of this family ends every statement")
+    }
+    fn login_failed(&self) {
+        self.write("login failed".into());
     }
     fn names(&self, _: &RecordedSession) -> bool {
         unreachable!("no session is used by two operations")
@@ -68,15 +81,17 @@ async fn a_session_is_written_down_before_its_first_read() {
     ] {
         let server = server_that_answers(with_server, who, Reply::Empty).await;
         let connector = loopback(server.port);
-        let journal = Arc::new(Journal { server: server.clone(), written: Mutex::default() });
+        let journal = Journal::of(&server);
         connector.journal_sessions(journal.clone());
         let mut reader = ReadSession::new(connector, CollectionBudget::default());
         reader.query("SELECT rows", 1).await.unwrap();
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
-        let expected = [("opening".to_owned(), 0), (written.to_owned(), asked)];
+        // The settings come first, so that the session can say which limit they gave it.
+        let expected = [("opening".to_owned(), 0), (written.to_owned(), asked + 1)];
         assert_eq!(*journal.written.lock().unwrap(), expected);
+        assert_eq!(*journal.limited.lock().unwrap(), Some(written != "unnamed"));
         let sent = server.log();
-        assert_eq!(sent.len(), asked + 2, "who, the settings and the read");
+        assert_eq!(sent.len(), asked + 2, "the settings, who and the read");
         assert!(sent.iter().all(|sql| sql.contains(culprit_pgwire::rows::TAG)), "{sent:?}");
     }
 }
@@ -95,6 +110,28 @@ async fn a_slow_disk_under_the_record_costs_the_read_none_of_its_time() {
 }
 
 #[tokio::test]
+async fn a_session_that_gets_its_settings_later_has_no_limit_yet() {
+    let server = server(Reply::Row("session", "1".into()), Reply::Empty).await;
+    let connector = loopback(server.port);
+    let journal = Journal::of(&server);
+    connector.journal_sessions(journal.clone());
+    connector.connect_unconfigured().await.unwrap();
+    assert_eq!(*journal.written.lock().unwrap(), [("opening".to_owned(), 0), ("1".to_owned(), 1)]);
+    assert_eq!(*journal.limited.lock().unwrap(), Some(false), "the next statement may still change it");
+}
+
+#[tokio::test]
+async fn a_caller_that_leaves_while_the_session_names_itself_leaves_an_unconfirmed_statement() {
+    let server = server(Reply::RunUntilStopped, Reply::Empty).await;
+    let connector = loopback(server.port);
+    connector.journal_sessions(Journal::of(&server));
+    let mut reader = ReadSession::new(connector, CollectionBudget::default());
+    let read = tokio::time::timeout(std::time::Duration::from_millis(200), reader.query("SELECT rows", 1)).await;
+    assert!(read.is_err() && server.log().iter().any(|sql| sql.contains("who")));
+    assert_eq!(reader.close().await, SourceShutdown::Unconfirmed);
+}
+
+#[tokio::test]
 async fn a_server_that_refuses_to_name_itself_is_asked_only_once() {
     let named = || Reply::Row("session", "1".into());
     for (with_server, who, asked) in [
@@ -107,7 +144,7 @@ async fn a_server_that_refuses_to_name_itself_is_asked_only_once() {
     ] {
         let server = server_that_answers(with_server.clone(), who.clone(), Reply::Empty).await;
         let connector = loopback(server.port);
-        connector.journal_sessions(Arc::new(Journal { server: server.clone(), written: Mutex::default() }));
+        connector.journal_sessions(Journal::of(&server));
         let mut seen = Vec::new();
         for _ in 0..2 {
             let before = server.log().len();
@@ -134,9 +171,9 @@ async fn nobody_asks_who_a_session_is_without_an_operation_to_write_it_down_for(
 
 #[tokio::test]
 async fn a_question_has_a_connection_of_its_own_and_names_it_if_it_is_lost_too() {
-    let name = RecordedSession::new("1".into());
+    let row = culprit_pgwire::rows::Row::from_fields([("session".into(), Some("1".into()))]);
     let mut own = RecordedSessions::default();
-    own.add(name);
+    own.add((loopback(1).policy().lost_read.session)(&row, Some(1)));
     let quiet = |end| ReadCheck { end, lost: RecordedSessions::default() };
     for (ended, expected) in [
         (Reply::Empty, quiet(ReadEnd::Ended)),

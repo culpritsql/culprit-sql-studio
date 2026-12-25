@@ -18,7 +18,7 @@ fn named(row: IdentityRow, statements: &str) -> RecordedSession {
 }
 
 fn sessions(known: Vec<RecordedSession>, opening: u32) -> RecordedSessions {
-    RecordedSessions { opening, known, unnamed: false }
+    RecordedSessions { opening, known, ..Default::default() }
 }
 
 fn answer_of(me: IdentityRow, sessions: &RecordedSessions, running: &[&str]) -> ReadEnd {

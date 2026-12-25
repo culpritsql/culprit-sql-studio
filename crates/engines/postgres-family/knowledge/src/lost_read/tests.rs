@@ -65,6 +65,53 @@ fn a_session_has_a_name_only_if_the_login_and_the_backend_agree() {
 }
 
 #[test]
+fn the_limit_is_the_one_that_the_server_reads_back() {
+    let who = serde_json::to_string(&lost(7)).unwrap();
+    let limit = |statement: Option<&str>, sending: Option<&str>| {
+        let fields = [
+            ("session".into(), Some(who.clone())),
+            ("statement_timeout".into(), statement.map(Into::into)),
+            ("sending_timeout".into(), sending.map(Into::into)),
+        ];
+        session(&Row::from_fields(fields), Some(7)).expect("the session has a name in any case").limit()
+    };
+    let read_back = |statement_ms, sending_ms| {
+        Some(StatementLimit { session: 7, ends: EndsAtLimit::All, statement_ms, sending_ms })
+    };
+    for (setting, milliseconds) in
+        [("0", 0), ("1500ms", 1_500), ("20s", 20_000), ("5min", 300_000), ("2h", 7_200_000), ("1d", 86_400_000)]
+    {
+        assert_eq!(limit(Some(setting), Some("60000")), read_back(milliseconds, 60_000), "{setting}");
+    }
+    for unclear in [None, Some(""), Some("20"), Some("20 s"), Some("-1s"), Some("20us"), Some("99999999999999999999s")]
+    {
+        assert_eq!(limit(unclear, Some("60000")), None, "{unclear:?}");
+    }
+    for own in [1, 1_200_000] {
+        assert_eq!(limit(Some("1s"), Some(&own.to_string())), read_back(1_000, own), "the server's own value counts");
+    }
+    for without in [None, Some("0"), Some("-1"), Some("60s")] {
+        assert_eq!(
+            limit(Some("1s"), without),
+            None,
+            "a client that no longer reads could keep the statement: {without:?}"
+        );
+    }
+}
+
+#[test]
+fn a_session_reads_its_limits_back_and_keeps_the_sending_limit_of_its_server() {
+    let sql = identify(None);
+    assert!(sql.contains("pg_catalog.current_setting('statement_timeout') AS statement_timeout"));
+    let own = "pg_catalog.current_setting('tcp_user_timeout', true)";
+    let expected = format!(
+        "CASE WHEN pg_catalog.texteq({own},'0') THEN pg_catalog.set_config('tcp_user_timeout','60000',false) \
+         ELSE {own} END AS sending_timeout"
+    );
+    assert!(sql.contains(&expected), "{sql}");
+}
+
+#[test]
 fn a_backend_that_is_idle_or_gone_has_ended() {
     let end = |rows: &[SeenBackend]| end(&[lost(7)], false, rows);
     assert_eq!(end(&[me()]), ReadEnd::Ended);

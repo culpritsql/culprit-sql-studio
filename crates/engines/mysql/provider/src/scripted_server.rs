@@ -40,6 +40,10 @@ impl Drop for Server {
 
 impl Server {
     pub async fn start(behavior: Behavior) -> Self {
+        Self::start_release(behavior, "8.4.0").await
+    }
+
+    pub async fn start_release(behavior: Behavior, version: &'static str) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let state = Arc::new(State::default());
@@ -48,7 +52,8 @@ impl Server {
             let next = AtomicU32::new(1);
             while let Ok((socket, _)) = listener.accept().await {
                 let id = next.fetch_add(1, Ordering::Relaxed);
-                let session = Session { wire: Wire { socket, sequence: 0 }, id, behavior, state: shared.clone() };
+                let session =
+                    Session { wire: Wire { socket, sequence: 0 }, id, behavior, version, state: shared.clone() };
                 tokio::spawn(async move {
                     let _ = session.serve().await;
                 });
@@ -162,6 +167,7 @@ struct Session {
     wire: Wire,
     id: u32,
     behavior: Behavior,
+    version: &'static str,
     state: Arc<State>,
 }
 
@@ -199,7 +205,7 @@ impl Session {
     async fn greet(&mut self) -> std::io::Result<()> {
         const CAPABILITIES: u32 = 0x0008_a20b;
         let [low, middle, high, top] = CAPABILITIES.to_le_bytes();
-        let mut packet = b"\x0a8.4.0-scripted\0".to_vec();
+        let mut packet = format!("\x0a{}-scripted\0", self.version).into_bytes();
         packet.extend(self.id.to_le_bytes());
         packet.extend(b"scramble\0");
         packet.extend([low, middle, 45, 2, 0, high, top, 21]);
@@ -215,13 +221,13 @@ impl Session {
             return self.answer_statement(sql, prepared).await;
         }
         if sql.contains("VERSION()") {
-            return self.wire.text_row("version", Some("8.4.0"), prepared).await;
+            return self.wire.text_row("version", Some(self.version), prepared).await;
         }
         let id = self.id.to_string();
         if sql.contains("@@hostname") {
             let server = [("host", "scripted"), ("port", "3306"), ("member", "a"), ("observed_second", "9")];
-            let row =
-                [&[("connection_id", id.as_str()), ("login", "reader@%")], &server[..], &[("uptime", "7")]].concat();
+            let limit = [("uptime", "7"), ("limit_ms", "20000"), ("sending_seconds", "60")];
+            let row = [&[("connection_id", id.as_str()), ("login", "reader@%")], &server[..], &limit].concat();
             return self.wire.fields(&row, prepared).await;
         }
         if sql.contains("AS asks") {

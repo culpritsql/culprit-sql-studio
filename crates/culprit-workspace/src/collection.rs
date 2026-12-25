@@ -94,8 +94,8 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Authenticat
         let connections = self.workspace.connections();
         connections.require_current_route(self.route)?;
         let start = crate::source_operation::OperationRoute::saved(self.route).start();
-        let idle = connections.idle_sessions(self.route);
-        let sessions = self.admission.started_on(self.observation_id.to_owned(), start, idle).await?;
+        let (idle, logins) = (connections.idle_sessions(self.route), connections.logins_of(self.route));
+        let sessions = self.admission.started_on(self.observation_id.to_owned(), start, idle, logins).await?;
         *self.sessions.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(sessions.clone());
         Ok(Some(sessions))
     }

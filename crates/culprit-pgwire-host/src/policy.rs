@@ -63,6 +63,7 @@ pub struct WirePolicy {
 pub(crate) fn fixture(id: EngineId) -> &'static WirePolicy {
     use crate::fixture as engine_ids;
     use culprit_model::{ErrorCode, t};
+    use culprit_protocol::lost_read::{EndsAtLimit, StatementLimit};
     fn host_refused() -> Error {
         Error::new(ErrorCode::PermissionDenied, t!("provider.pgwire.connect.entra_host"))
     }
@@ -86,7 +87,9 @@ pub(crate) fn fixture(id: EngineId) -> &'static WirePolicy {
         identify: || ["SELECT who, server".into(), "SELECT who".into()],
         session: |row, login| {
             let session = row.text("session")?;
-            (login?.to_string() == session).then(|| RecordedSession::new(session)).flatten()
+            let limit = StatementLimit { session: 1, ends: EndsAtLimit::All, statement_ms: 1_000, sending_ms: 0 };
+            let own = login?.to_string() == session;
+            Some(RecordedSession::new(session).filter(|_| own)?.with_limit(Some(limit)))
         },
         ask: |reader, _| {
             Box::pin(async {

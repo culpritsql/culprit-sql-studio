@@ -2465,7 +2465,10 @@ held groups are left, it waits about seven minutes. It ends with an error if a g
 `source-released` at the end. `/ready` lists each held group with the reason. It answers 503 only if every group of the
 shard is held, or if a hold needs an operator: the answer will never tell, or an hour has passed.
 `/metrics` has `culprit_collector_source_held_seconds` and `culprit_collector_source_next_check_seconds` with the group
-as their label.
+as their label. The first one also has the label `ends`: `by-itself` or `when-confirmed`.
+
+A hold ends in one of three ways: the server says that the read has ended, the server's own time limit has ended it by
+now, or somebody acknowledges it.
 
 The server is asked about the lost read: one minute later, then after twice the time, up to every 15 minutes. The
 workspace's record names every session before its first read, so this also works after the collector was killed. The
@@ -2510,10 +2513,64 @@ Everything else is no proof, and the log says why:
 - The session has no name in the record. This happens behind a connection pooler or a proxy that gives the login another
   process ID than the one that reads.
 
+#### When a hold ends by itself
+
+On PostgreSQL, YugabyteDB, MySQL and MariaDB the server ends a statement at a time limit, also if it never hears that its
+client has gone. So the group goes on by itself after a safe wait, even if nobody can ask the server. All of this has to
+be in the record that was written before the read was sent:
+
+- The server read its limit back in that session, after the session's last setting. That Culprit asked for a limit isn't
+  enough.
+- The limit covers the statement that was sent last:
+
+  | Engine | Limit | What it ends |
+  |---|---|---|
+  | PostgreSQL, YugabyteDB | `statement_timeout` | every statement |
+  | MariaDB | `max_statement_time` | every statement that runs, but not one that is still being prepared |
+  | MySQL | `max_execution_time` | only a `SELECT` that runs. `SHOW` and a statement that is still being prepared have no limit |
+
+- Every connection of the read had finished its login. A login confirms no limit, so after one that was lost only an
+  answer or an acknowledgement ends the hold.
+- No proxy or connection pooler stands between the collector and the server. Behind one, the session that confirmed the
+  limit may not be the one that ran the read. Culprit compares the ID that the login was answered with and the ID of the
+  session that answers. Both have to be equal in the last three connections to that server, with a different ID each
+  time, since the collector started. One that differs begins the count again. If the collector had just started, its
+  first holds therefore don't end by themselves.
+- The server's last answer isn't that the read still runs. If it says so after the wait is over, the limit doesn't work,
+  and only an answer or an acknowledgement ends the hold.
+- The server also said how long it goes on sending to a client that no longer reads, because the limit above doesn't
+  always end that. On MySQL and MariaDB that's `net_write_timeout`. On PostgreSQL and YugabyteDB it's `tcp_user_timeout`,
+  which the collector sets to 60 seconds in its own session if the server has none. PostgreSQL before 12, YugabyteDB
+  releases based on it and connections through a Unix socket don't have it, so their holds don't end by themselves.
+  In tests on PostgreSQL 15 to 18, YugabyteDB 2026.1, MySQL 8.0 and 8.4, and MariaDB 10.6, 10.11 and 11.8, this limit
+  ended the statement whose client no longer read. PostgreSQL 12 to 14 have it too, but weren't tested.
+
+The wait is three times the sum of both limits, as the server read them back, and at least five minutes. If a server goes
+on sending for 20 minutes, the group waits for more than an hour. The time counts only while the collector runs.
+After a restart the wait begins again. During the wait the server is still asked, and nothing else is read from the group.
+
+After the wait one read goes first, on a new connection. The others of the group follow when it has come back complete.
+If it hasn't, the next single read follows a minute later. After three such reads the group waits as long as after a new
+loss of contact. If contact is lost again before a read was complete, the next wait is twice as long, up to an hour. A
+restart forgets how often that happened, but not the hold.
+
+The log says with each `source-held` when the group goes on by itself, as `resumes_seconds` in JSON, and `/metrics` has
+`culprit_collector_source_resumes_seconds` for it. The `source-released` at the end has `ended_by_time_limit`. After three
+incomplete reads the log reports `source-paused` and, at the end of that wait, `source-tried-again`. If a group has
+several lost reads, it goes on by itself only if each of them does.
+
+SQL Server has no such limit, and ClickHouse isn't part of this rule. Their holds end with an answer or an
+acknowledgement.
+
+One proxy can't be recognized: Pgpool-II with load balancing for each statement passes the ID of one server on, and may
+send the read to another one. Then a hold ends by time although this rule isn't meant for it. The worst that can follow is
+one more read, at least five minutes later, on a server whose limit was confirmed for another session. If you use it like
+this, give the collector a connection to one of the servers.
+
 A database that was dropped during the lost read can't be asked, because the question goes to the same database. Its
-server or pool is then held until somebody acts, although the read is over. After an hour `/ready` answers 503 and names
-the command. Verify on the server that the session has ended, then acknowledge the observation with the command in the
-[guide](guide.md#collect-native-telemetry-to-files). The collector can keep running.
+server or pool is then held until the time limit ends the hold or somebody acts, although the read is over. After an hour
+`/ready` answers 503 and names the command. Verify on the server that the session has ended, then acknowledge the
+observation with the command in the [guide](guide.md#collect-native-telemetry-to-files). The collector can keep running.
 
 If the workspace's record of a connection can't be read, only that connection is refused. The log names the connection
 and the file. If the queue remembers a lost read of it as well, its group is held. Verify that no earlier read still

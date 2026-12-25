@@ -91,6 +91,13 @@ struct State {
     unusable: BTreeSet<String>,
     synthesis: Option<synthesis::SynthesisHealth>,
 }
+struct WaitingGroup {
+    /// Since its first lost read.
+    held: Duration,
+    next_check: Duration,
+    /// Only if every reason ends by itself.
+    resumes: Option<Duration>,
+}
 #[derive(Clone)]
 struct Busy {
     stopped: CollectionStop,
@@ -339,14 +346,17 @@ impl CollectorHealth {
         self.with(|state| state.initialized = true)
     }
     pub fn group_wait(&self, wait: &GroupWait) -> Result<()> {
-        let WaitReason::MayStillRun { observation_id, .. } = &wait.reason;
+        let id = match &wait.reason {
+            WaitReason::MayStillRun { observation_id, .. } => observation_id,
+            WaitReason::IncompleteReads => &wait.group,
+        };
         self.with(|state| match wait.next {
             Some(_) => {
                 let reported = ReportedWait { at: Instant::now(), wait: wait.clone() };
-                state.waits.insert(observation_id.clone(), reported);
+                state.waits.insert(id.clone(), reported);
             }
             None => {
-                state.waits.remove(observation_id);
+                state.waits.remove(id);
                 let now = Instant::now();
                 for schedule in state.schedules.values_mut().filter(|schedule| schedule.group == wait.group) {
                     schedule.resume(now);
@@ -676,10 +686,14 @@ impl CollectorHealth {
             .map_err(|_| locate_error!(metric_error()))?;
         writeln!(body, "culprit_collector_source_fenced {}", u8::from(!state.waits.is_empty()))
             .map_err(|_| locate_error!(metric_error()))?;
-        for (group, (held, next_check)) in state.waiting_groups(now) {
+        for (group, WaitingGroup { held, next_check, resumes }) in state.waiting_groups(now) {
             let group = label(&group);
-            for (name, seconds) in [("held", held), ("next_check", next_check)] {
-                writeln!(body, "culprit_collector_source_{name}_seconds{{group=\"{group}\"}} {seconds}")
+            let ends = if resumes.is_some() { "by-itself" } else { "when-confirmed" };
+            let held = Some((format!("held_seconds{{group=\"{group}\",ends=\"{ends}\"}}"), held));
+            let others = [("next_check", Some(next_check)), ("resumes", resumes)];
+            let others = others.map(|(name, at)| Some((format!("{name}_seconds{{group=\"{group}\"}}"), at?)));
+            for (name, wait) in held.into_iter().chain(others.into_iter().flatten()) {
+                writeln!(body, "culprit_collector_source_{name} {}", wait.as_secs())
                     .map_err(|_| locate_error!(metric_error()))?;
             }
         }
@@ -767,6 +781,7 @@ impl State {
             let since_report = now.saturating_duration_since(*at);
             GroupWait {
                 waited: wait.waited + since_report,
+                resumes: wait.resumes.map(|resumes| resumes.saturating_sub(since_report)),
                 next: wait.next.map(|next| next.saturating_sub(since_report)),
                 ..wait.clone()
             }
@@ -794,13 +809,15 @@ impl State {
             matches!(schedule.stopped, Some(CollectionStop::Pressure | CollectionStop::PressureUnavailable))
         })
     }
-    /// Each waiting group once: the seconds since its first lost read, and until the next check.
-    fn waiting_groups(&self, now: Instant) -> BTreeMap<String, (u64, u64)> {
+    /// Each waiting group once, whatever the number of its lost reads.
+    fn waiting_groups(&self, now: Instant) -> BTreeMap<String, WaitingGroup> {
         let mut groups = BTreeMap::new();
-        for wait in self.waits(now) {
-            let (held, next_check) = (wait.waited.as_secs(), wait.next.unwrap_or_default().as_secs());
-            let group: &mut (u64, u64) = groups.entry(wait.group).or_insert((held, next_check));
-            *group = (group.0.max(held), group.1.min(next_check));
+        for GroupWait { group, waited: held, next, resumes, .. } in self.waits(now) {
+            let next_check = next.unwrap_or_default();
+            let group = groups.entry(group).or_insert(WaitingGroup { held, next_check, resumes });
+            group.held = group.held.max(held);
+            group.next_check = group.next_check.min(next_check);
+            group.resumes = group.resumes.zip(resumes).map(|(one, other)| one.max(other));
         }
         groups
     }

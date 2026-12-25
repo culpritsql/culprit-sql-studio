@@ -265,7 +265,9 @@ fn print_unreadable(UnreadableRecord { connection, file }: &UnreadableRecord, ou
 
 /// Which group waits, why and since when, and how to end the wait by hand.
 fn print_wait(wait: &GroupWait, out: &Out) -> Result<()> {
-    let WaitReason::MayStillRun { observation_id, answer, unreadable } = &wait.reason;
+    let WaitReason::MayStillRun { observation_id, answer, unreadable } = &wait.reason else {
+        return print_incomplete(wait, out);
+    };
     let (group, connection) = (&wait.group, &wait.connection);
     if out.format() == Format::Json {
         return out.event(serde_json::json!({
@@ -274,15 +276,20 @@ fn print_wait(wait: &GroupWait, out: &Out) -> Result<()> {
             "observation_id": observation_id, "held_seconds": wait.waited.as_secs(),
             "next_check_seconds": wait.next.map(|next| next.as_secs()), "answer": answer,
             "unreadable_record": unreadable, "needs_operator": wait.needs_operator(),
+            "resumes_seconds": wait.next.and(wait.resumes).map(|resumes| resumes.as_secs()),
+            "ended_by_time_limit": wait.next.is_none() && wait.resumes.is_some(),
         }));
     }
     let Some(next) = wait.next else {
-        out.done(&culprit_model::t!("collector.source.released", group = group, connection = connection));
+        out.done(&match wait.resumes {
+            Some(_) => culprit_model::t!("collector.source.continued", group = group, connection = connection),
+            None => culprit_model::t!("collector.source.released", group = group, connection = connection),
+        });
         return Ok(());
     };
     let held = culprit_model::format::duration(wait.waited.as_millis() as f64);
     let next_check = culprit_model::format::duration(next.as_secs() as f64 * 1000.0);
-    out.warning(&match unreadable {
+    let text = match unreadable {
         Some(file) => culprit_model::t!(
             "collector.source.held_unreadable",
             group = group,
@@ -300,7 +307,30 @@ fn print_wait(wait: &GroupWait, out: &Out) -> Result<()> {
             reason = wait.reason(),
             observation = observation_id
         ),
-    });
+    };
+    out.warning(&wait.resumption().map_or_else(|| text.clone(), |end| format!("{text} {end}")));
+    Ok(())
+}
+
+/// A group whose hold ended by time, and whose server hasn't answered completely since then.
+fn print_incomplete(wait: &GroupWait, out: &Out) -> Result<()> {
+    let (group, connection) = (&wait.group, &wait.connection);
+    if out.format() == Format::Json {
+        return out.event(serde_json::json!({
+            "kind": if wait.next.is_some() { "source-paused" } else { "source-tried-again" },
+            "group": group, "connection": connection,
+            "resumes_seconds": wait.next.map(|next| next.as_secs()),
+        }));
+    }
+    match wait.next {
+        Some(next) => out.warning(&culprit_model::t!(
+            "collector.source.paused",
+            group = group,
+            wait = culprit_model::format::duration(next.as_secs() as f64 * 1000.0),
+            reason = wait.reason()
+        )),
+        None => out.done(&culprit_model::t!("collector.source.tried_again", group = group)),
+    }
     Ok(())
 }
 

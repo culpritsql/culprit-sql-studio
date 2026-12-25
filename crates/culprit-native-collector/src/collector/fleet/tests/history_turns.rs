@@ -192,6 +192,9 @@ impl FleetBackend<BuiltinCaptureFiles> for Shard {
     async fn check_lost_read(&self, _: &str) -> ReadEnd {
         unreachable!("every read of this shard ends")
     }
+    async fn end_lost_read(&self, _: &str, _: &culprit_protocol::lost_read::RecordedSessions) -> bool {
+        unreachable!("every read of this shard ends")
+    }
     async fn discover(
         &self,
         connection: &str,

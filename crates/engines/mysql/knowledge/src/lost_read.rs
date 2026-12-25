@@ -12,7 +12,9 @@ use crate::{
     reads::{Flavor, NativeEvidenceRow, member_expression, row_flag, row_integer, row_text, session::Value},
 };
 use culprit_model::Result;
-use culprit_protocol::lost_read::{EndUnknown, ReadEnd, RecordedSession, RecordedSessions};
+use culprit_protocol::lost_read::{
+    EndUnknown, EndsAtLimit, ReadEnd, RecordedSession, RecordedSessions, StatementKind, StatementLimit,
+};
 use serde::{Deserialize, Serialize};
 
 /// Who one connection is.
@@ -76,25 +78,60 @@ fn process_since(lost: &Connection, me: &Connection) -> ProcessSince {
 const MYSQL_SERVER: &str = "IF(EXISTS(SELECT 1 FROM performance_schema.global_variables \
      WHERE VARIABLE_NAME LIKE 'aurora%'),NULL,@@GLOBAL.server_uuid)";
 
-/// One row about the connection that runs it.
+/// One row about the connection that runs it. It comes after the session's settings, so the limit is the one that they
+/// left behind.
 pub fn identify(flavor: Flavor, version: &str) -> String {
-    let (status, member) = match flavor {
-        Flavor::Mysql => ("performance_schema.global_status", MYSQL_SERVER),
-        Flavor::Mariadb => ("information_schema.GLOBAL_STATUS", member_expression(flavor, version)),
+    let (status, member, limit) = match flavor {
+        Flavor::Mysql => ("performance_schema.global_status", MYSQL_SERVER, "@@SESSION.max_execution_time"),
+        Flavor::Mariadb => (
+            "information_schema.GLOBAL_STATUS",
+            member_expression(flavor, version),
+            "CAST(@@SESSION.max_statement_time*1000 AS UNSIGNED)",
+        ),
     };
     format!(
         "SELECT CONNECTION_ID() AS connection_id,CURRENT_USER() AS login,@@hostname AS host,@@GLOBAL.port AS port,
- {member} AS member,UNIX_TIMESTAMP() AS observed_second,CAST(VARIABLE_VALUE AS UNSIGNED) AS uptime
+ {member} AS member,UNIX_TIMESTAMP() AS observed_second,CAST(VARIABLE_VALUE AS UNSIGNED) AS uptime,
+ {limit} AS limit_ms,@@SESSION.net_write_timeout AS sending_seconds
 FROM {status} WHERE VARIABLE_NAME='Uptime'"
     )
 }
 
+/// What the server ends at its limit, measured on MySQL 8.4 and MariaDB 11.8. MySQL has one for `SELECT` only
+/// (https://dev.mysql.com/doc/refman/8.4/en/server-system-variables.html#sysvar_max_execution_time). On neither does it
+/// end a statement that is still being prepared, or one that sends rows to a client that no longer reads.
+/// `net_write_timeout` does the latter.
+fn limit(row: &impl NativeEvidenceRow, flavor: Flavor, id: u64) -> Result<StatementLimit> {
+    Ok(StatementLimit {
+        session: id,
+        ends: match flavor {
+            Flavor::Mysql => EndsAtLimit::Select,
+            Flavor::Mariadb => EndsAtLimit::Running,
+        },
+        statement_ms: row_integer(row, "limit_ms")?,
+        sending_ms: row_integer(row, "sending_seconds")?.saturating_mul(1_000),
+    })
+}
+
+/// What kind of statement runs when this is sent as text, or when it's executed after it was prepared.
+pub fn kind(sql: &str) -> StatementKind {
+    const SELECT: &str = "SELECT";
+    let sql = sql.trim_start();
+    let starts = sql.get(..SELECT.len()).is_some_and(|word| word.eq_ignore_ascii_case(SELECT));
+    if starts && sql[SELECT.len()..].starts_with(char::is_whitespace) {
+        StatementKind::Select
+    } else {
+        StatementKind::Other
+    }
+}
+
 /// `login_id` is the connection ID that the login answered with, 32 bits of it. A proxy answers with one of its own and
 /// may run each statement on another connection, so a connection behind it has no name.
-pub fn session(rows: &[impl NativeEvidenceRow], login_id: u32) -> Option<RecordedSession> {
+pub fn session(rows: &[impl NativeEvidenceRow], login_id: u32, flavor: Flavor) -> Option<RecordedSession> {
     let [row] = rows else { return None };
     let connection = connection(row).ok().filter(|connection| connection.id as u32 == login_id)?;
-    serde_json::to_string(&connection).ok().and_then(RecordedSession::new)
+    let name = serde_json::to_string(&connection).ok().and_then(RecordedSession::new)?;
+    Some(name.with_limit(limit(row, flavor, connection.id).ok()))
 }
 
 fn connection(row: &impl NativeEvidenceRow) -> Result<Connection> {
@@ -135,7 +172,7 @@ impl Question {
     pub fn new(sessions: &RecordedSessions) -> std::result::Result<Self, EndUnknown> {
         let lost = sessions.known.iter().map(recorded).collect::<Option<Vec<_>>>();
         let lost = lost.filter(|_| !sessions.unnamed).ok_or(EndUnknown::Unnamed)?;
-        Ok(Self { opening: sessions.opening > 0, lost })
+        Ok(Self { opening: sessions.lost_a_login(), lost })
     }
 
     /// The statement, its parameters and its row limit. All rows but the lost ones are statements of Culprit that this

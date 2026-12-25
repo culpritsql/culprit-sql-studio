@@ -48,6 +48,21 @@ impl SourceGates {
     }
 }
 
+/// What this process has learned about the way to each server: whether a proxy may answer the logins.
+#[cfg(feature = "collector")]
+#[derive(Default)]
+pub(crate) struct SeenLogins(Mutex<BTreeMap<String, Arc<culprit_admission::EqualLogins>>>);
+
+#[cfg(feature = "collector")]
+impl Connections<'_> {
+    /// Every connection that leads to one address in the same way shares what its logins show.
+    pub(crate) fn logins_of(&self, route: &SavedRoute) -> Arc<culprit_admission::EqualLogins> {
+        let crate::store::StoredConnection { engine, host, port, ssh, .. } = &route.stored;
+        let way = format!("{engine:?} {host:?} {port:?} {ssh:?}");
+        self.seen_logins.0.lock().unwrap_or_else(|poison| poison.into_inner()).entry(way).or_default().clone()
+    }
+}
+
 pub(crate) struct RouteAdmission<'a> {
     pub(crate) journal: SourceAdmission,
     pub(crate) gate: Arc<SourceGate>,
@@ -372,7 +387,7 @@ impl<'a> Connections<'a> {
         #[cfg(feature = "collector")]
         let sessions = match (&admitted, route) {
             (Some(_), OperationRoute::Saved { route, .. }) => {
-                Some(admission.journal.started_on(id, start, self.idle_sessions(route)).await?)
+                Some(admission.journal.started_on(id, start, self.idle_sessions(route), self.logins_of(route)).await?)
             }
             _ => admission.journal.started(id, start).await.map(|()| None)?,
         };

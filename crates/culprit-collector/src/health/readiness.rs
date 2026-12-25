@@ -203,7 +203,8 @@ impl State {
             let (waited, next) = (wait.waited.as_secs(), wait.next.unwrap_or_default().as_secs());
             let group = crate::service::name_text(&wait.group);
             let text = format!("group {group}: held {waited}s, next check in {next}s. {}", wait.reason());
-            Reason::new(code, wait.operator_step().map_or_else(|| text.clone(), |step| format!("{text} {step}")))
+            let end = wait.resumption().or_else(|| wait.operator_step());
+            Reason::new(code, end.map_or_else(|| text.clone(), |end| format!("{text} {end}")))
         };
         waits.iter().map(reason).collect()
     }

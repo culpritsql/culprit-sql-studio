@@ -16,6 +16,8 @@ fn who(id: u64) -> Rec {
         ("member", text("a")),
         ("observed_second", Value::UInt(1_000)),
         ("uptime", Value::UInt(400)),
+        ("limit_ms", Value::UInt(20_000)),
+        ("sending_seconds", Value::UInt(60)),
     ])
 }
 
@@ -26,7 +28,7 @@ fn at(second: u64, started: u64) -> Rec {
 
 fn name(row: Rec) -> RecordedSession {
     let id = row.unsigned("connection_id").unwrap().unwrap();
-    session(&[row], id as u32).unwrap()
+    session(&[row], id as u32, Flavor::Mysql).unwrap()
 }
 
 fn seen(id: u64, idle: bool, asks: bool, lost: bool) -> Rec {
@@ -40,7 +42,7 @@ fn me() -> Rec {
 }
 
 fn sessions(known: Vec<RecordedSession>, opening: u32) -> RecordedSessions {
-    RecordedSessions { opening, known, unnamed: false }
+    RecordedSessions { opening, known, ..Default::default() }
 }
 
 /// What connection 1 is told about connection 7.
@@ -50,7 +52,7 @@ fn end(lost: Rec, rows: &[Rec]) -> ReadEnd {
 
 #[test]
 fn a_connection_has_a_name_only_if_the_login_and_the_server_agree() {
-    let named = |rows: &[Rec], id| session(rows, id).map(|name| recorded(&name).unwrap());
+    let named = |rows: &[Rec], id| session(rows, id, Flavor::Mysql).map(|name| recorded(&name).unwrap());
     let connection = named(&[who(7)], 7).unwrap();
     assert_eq!((connection.id, connection.server.started_second, connection.recorded_second), (7, 600, 1_000));
     assert_eq!(named(&[who((1 << 32) + 7)], 7).unwrap().id, (1 << 32) + 7, "the login only has 32 bits of it");
@@ -61,6 +63,32 @@ fn a_connection_has_a_name_only_if_the_login_and_the_server_agree() {
     assert_eq!(named(&[clock_was_ahead], 7), None, "its start would look like a restart later");
     let without_member = named(&[who(7).with_fields(&[("member", Value::Null)])], 7);
     assert_eq!(without_member.unwrap().server.member, None);
+}
+
+#[test]
+fn the_limit_is_the_one_that_the_server_reads_back() {
+    let limit = |row: Rec, flavor| session(&[row], 7, flavor).expect("the connection has a name in any case").limit();
+    for (flavor, ends) in [(Flavor::Mysql, EndsAtLimit::Select), (Flavor::Mariadb, EndsAtLimit::Running)] {
+        let expected = StatementLimit { session: 7, ends, statement_ms: 20_000, sending_ms: 60_000 };
+        assert_eq!(limit(who(7), flavor), Some(expected));
+        for missing in ["limit_ms", "sending_seconds"] {
+            assert_eq!(limit(who(7).with_fields(&[(missing, Value::Null)]), flavor), None, "{missing}");
+        }
+    }
+    assert!(identify(Flavor::Mysql, "8.4.0").contains("@@SESSION.max_execution_time AS limit_ms"));
+    let seconds = identify(Flavor::Mariadb, "11.8.0-MariaDB");
+    assert!(seconds.contains("CAST(@@SESSION.max_statement_time*1000 AS UNSIGNED) AS limit_ms"));
+}
+
+#[test]
+fn only_a_statement_that_begins_with_select_is_one() {
+    for select in ["SELECT 1", " \n select 1", "SELECT\n1"] {
+        assert_eq!(kind(select), StatementKind::Select, "{select}");
+    }
+    let others = ["", "SELEC", "SELECT", "SELECTED x", "SHOW ENGINE INNODB STATUS", "WITH a AS (SELECT 1) SELECT 1"];
+    for other in others.into_iter().chain(["EXPLAIN SELECT 1", "/* note */ SELECT 1", "SÉLECT 1"]) {
+        assert_eq!(kind(other), StatementKind::Other, "{other}");
+    }
 }
 
 #[test]

@@ -14,7 +14,7 @@ use culprit_model::{
     identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
     time::{SourceContinuity, TelemetryInterval},
 };
-use culprit_protocol::lost_read::{EndUnknown, ReadEnd};
+use culprit_protocol::lost_read::{EndUnknown, ReadEnd, RecordedSessions};
 use culprit_protocol::{
     CollectionBudget, CollectionStatus, CollectionSubject, CollectionTarget, EXPORT_FORMAT_VERSION,
     FleetCollectionEvent, OutboxLimits, QueryHistoryDescription, ReferenceCoverage, SampleHistoryDescription,
@@ -49,6 +49,10 @@ pub(super) struct Backend {
     /// What the server says about the lost read, one answer for each question. Nothing more to say means no answer.
     pub(super) answers: Mutex<std::collections::VecDeque<ReadEnd>>,
     pub(super) questions: Mutex<Vec<tokio::time::Instant>>,
+    /// What the record of the next lost read says about its sessions.
+    pub(super) sessions: Mutex<RecordedSessions>,
+    /// The sessions with which a hold ended by time.
+    pub(super) ended: Mutex<Vec<RecordedSessions>>,
 }
 impl Backend {
     fn database_of(&self, connection: &str) -> DatabaseIdentity {
@@ -67,6 +71,7 @@ impl Backend {
             // The lost read may still have its owner when the runner looks for the first time.
             owned: true,
             unreadable: None,
+            sessions: self.sessions.lock().unwrap().clone(),
         });
         Err(CollectionStop::CancellationUnconfirmed.error())
     }
@@ -99,6 +104,8 @@ impl Backend {
             refused: Mutex::default(),
             answers: Mutex::default(),
             questions: Mutex::default(),
+            sessions: Mutex::default(),
+            ended: Mutex::default(),
         }
     }
 }
@@ -120,6 +127,11 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
             self.unsettled.lock().unwrap().retain(|read| read.observation_id != observation_id);
         }
         next.unwrap_or(ReadEnd::Unknown(EndUnknown::NoAnswer))
+    }
+    async fn end_lost_read(&self, observation_id: &str, sessions: &RecordedSessions) -> bool {
+        self.ended.lock().unwrap().push(sessions.clone());
+        self.unsettled.lock().unwrap().retain(|read| read.observation_id != observation_id);
+        true
     }
     async fn discover(
         &self,

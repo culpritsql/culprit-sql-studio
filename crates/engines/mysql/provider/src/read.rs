@@ -103,6 +103,7 @@ pub(super) struct Peer {
     client: Conn,
     control: Conn,
     initialized: bool,
+    recorded: Option<culprit_protocol::lost_read::RecordedSession>,
 }
 pub(super) struct Reply<T = Vec<Rec>> {
     peer: Option<Peer>,
@@ -419,7 +420,7 @@ pub(crate) async fn preview_with_clients(
 ) -> Result<culprit_model::interactive::ResultSet> {
     let kind = owned::StatementKind::Preview;
     let preview = owned::Statement { sql: sql.into(), limit, kind, setting: Some(setting.into()) };
-    let peer = Peer { client, control, initialized: true };
+    let peer = Peer { client, control, initialized: true, recorded: None };
     settled_work(connector, Some(peer), preview, cancellation).await.result.map_err(preview_error)
 }
 

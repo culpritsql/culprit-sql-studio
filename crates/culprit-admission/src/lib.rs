@@ -6,7 +6,7 @@ pub mod durable_fs;
 pub mod recovery_config;
 
 pub use admission::{
-    SourceAdmission, SourceAdmissionScope, SourceGate, SourcePermit, Unfinished, UnfinishedRecord, UnreadableFile,
-    observation_identity,
+    EqualLogins, SourceAdmission, SourceAdmissionScope, SourceGate, SourcePermit, Unfinished, UnfinishedRecord,
+    UnreadableFile, observation_identity,
 };
 pub use culprit_protocol::{RecoveryLabel, RecoveryTransport, SavedAdmissionTarget, SourceAdmissionStart};

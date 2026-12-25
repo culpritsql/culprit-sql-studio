@@ -75,6 +75,13 @@ impl FleetBackend<BuiltinCaptureFiles> for Busy<'_> {
     async fn check_lost_read(&self, observation_id: &str) -> ReadEnd {
         self.source.check_lost_read(observation_id).await
     }
+    async fn end_lost_read(
+        &self,
+        observation_id: &str,
+        sessions: &culprit_protocol::lost_read::RecordedSessions,
+    ) -> bool {
+        self.source.end_lost_read(observation_id, sessions).await
+    }
     async fn discover(
         &self,
         connection: &str,

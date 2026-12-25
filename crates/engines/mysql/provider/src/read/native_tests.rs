@@ -423,6 +423,36 @@ async fn sleep(connector: Connector, journal: Arc<dyn SessionJournal>) -> Source
     assert!(reader.read(&sql, vec![], 1).await.is_err());
     reader.close().await
 }
+/// The second one sends to a client that no longer reads. The limit doesn't end that, and `net_write_timeout` does.
+#[tokio::test]
+#[ignore = "requires the owned MySQL/MariaDB fixture"]
+async fn native_cut_reads_end_at_the_limit_that_the_server_confirmed() {
+    use lost_read::Login::Limited;
+    let port = connection_spec(None).port.unwrap();
+    // Not the usual minute, so the value has to come from the server.
+    set_sending_limit(20).await;
+    let sending = "SELECT REPEAT('x',10000) AS filler,SLEEP(0.005) AS pause FROM information_schema.COLUMNS a,information_schema.COLUMNS b";
+    for sql in ["SELECT SLEEP(600)", sending] {
+        let read = async |port, journal| {
+            let connector = login(Limited, port);
+            connector.sessions.keep_in(journal);
+            let limit = lost_read::LIMIT.as_millis() as u32;
+            let budget = CollectionBudget { statement_timeout_ms: limit, page_bytes: 8 << 20, ..Default::default() };
+            let mut reader = ReadSession::new(Arc::new(connector), budget, Scope::Server);
+            assert!(reader.read(sql, vec![], 100_000).await.is_err());
+            reader.close().await
+        };
+        let ask = async |sessions: &RecordedSessions| crate::lost_read::check(&login(Limited, port), sessions).await;
+        let sending = lost_read::a_cut_read_ends_at_the_limit_that_its_server_confirmed(port, read, ask).await;
+        assert_eq!(sending, Duration::from_secs(20));
+    }
+    set_sending_limit(60).await;
+}
+async fn set_sending_limit(seconds: u32) {
+    let admin = connector();
+    let mut admin = admin.connect(Scope::Server).await.unwrap();
+    admin.query_drop(format!("SET GLOBAL net_write_timeout={seconds}")).await.unwrap();
+}
 #[tokio::test]
 #[ignore = "requires the owned MySQL/MariaDB fixture"]
 async fn native_question_about_a_cut_read_is_answered_for_a_login_without_extra_rights() {

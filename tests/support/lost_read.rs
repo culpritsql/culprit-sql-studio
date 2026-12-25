@@ -16,6 +16,9 @@ use tokio::{
 /// How long the lost statement runs on the server.
 pub(crate) const STATEMENT: Duration = Duration::from_secs(8);
 
+/// The time limit of a read that never ends by itself, for the server to end.
+pub(crate) const LIMIT: Duration = Duration::from_secs(10);
+
 /// Which login sends the statement or the question.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Login {
@@ -104,6 +107,29 @@ async fn until_ended(ask: impl AsyncFn() -> ReadCheck) {
     };
     let end = tokio::time::timeout(STATEMENT * 3, answered).await.expect("the statement ends");
     assert_eq!(end, ReadEnd::Ended);
+}
+
+/// The server ends the statement at the limit that it confirmed, although it never hears that its client has gone. So
+/// nothing of it is left when the hold of its group ends by time. Returns how much longer the server may go on sending.
+pub(crate) async fn a_cut_read_ends_at_the_limit_that_its_server_confirmed(
+    server: u16,
+    read: impl AsyncFnOnce(u16, Arc<dyn SessionJournal>) -> SourceShutdown,
+    ask: impl AsyncFn(&RecordedSessions) -> ReadCheck,
+) -> Duration {
+    let (sessions, started) = cut(server, read).await;
+    let limit = sessions.known.iter().find_map(|session| session.limit()).expect("the server reads its limit back");
+    assert_eq!(Duration::from_millis(limit.statement_ms), LIMIT);
+    let sending = Duration::from_millis(limit.sending_ms);
+    let longest = LIMIT + sending;
+    assert_eq!(sessions.longest_statement(), Some(longest));
+    assert_eq!(ask(&sessions).await.end, ReadEnd::Running);
+    while ask(&sessions).await.end != ReadEnd::Ended {
+        assert!(started.elapsed() < longest + Duration::from_secs(10), "it runs longer than its limit allows");
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    println!("ended {:?} after it started, with a limit of {LIMIT:?}", started.elapsed());
+    assert!(started.elapsed() >= LIMIT, "something else ended it");
+    sending
 }
 
 /// Ask whoever owns the server's container to restart it. The answer is the port that Docker publishes it on from then on.

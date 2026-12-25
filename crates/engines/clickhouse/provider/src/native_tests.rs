@@ -13,6 +13,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[expect(dead_code, reason = "no time limit ends a hold of this engine")]
 #[path = "../../../../../tests/support/lost_read.rs"]
 mod lost_read;
 

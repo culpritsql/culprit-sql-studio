@@ -30,7 +30,7 @@ use tokio_postgres::Client;
 use tokio_postgres::config::SslMode;
 use tokio_postgres_rustls::MakeRustlsConnect;
 
-use crate::WirePolicy;
+use crate::{WirePolicy, lost_read::Setup};
 
 pub(crate) const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const SERVER_LIMIT_GRACE: Duration = Duration::from_secs(1);
@@ -294,16 +294,22 @@ impl Connector {
     /// Only the owned native reader may defer setup; it runs these commands under the same cancellation owner
     /// as every subsequent statistics query before returning any caller-requested data.
     pub async fn connect_unconfigured(&self) -> Result<ObservedSession> {
+        let session = self.dial().await?;
+        self.write_down(session.client(), session.login_process().await, Setup::Follows).await?;
+        Ok(session)
+    }
+
+    /// A session that isn't written down yet, so nothing may be read on it.
+    pub(crate) async fn dial(&self) -> Result<ObservedSession> {
         let (config, endpoint) = self.dial_config().await?;
         self.check_profile()?;
-        let journal = self.sessions.journal();
-        if let Some(journal) = &journal {
+        if let Some(journal) = self.sessions.journal() {
             journal.opening().await?;
         }
         let lease = endpoint.as_ref().and_then(|endpoint| endpoint.attempt.clone());
         let dial =
             culprit_pgwire::connect(&config, self.tls.clone(), self.fence.clone(), self.policy.statement_suffix, lease);
-        let session = tokio::time::timeout(CONNECT_TIMEOUT, dial)
+        tokio::time::timeout(CONNECT_TIMEOUT, dial)
             .await
             .map_err(|_| {
                 Error::new(
@@ -311,11 +317,7 @@ impl Connector {
                     t!("provider.pgwire.connect.timed_out", host = &self.host, port = self.port.to_string()),
                 )
             })?
-            .map_err(|error| transport_error(endpoint.as_ref(), map_connect_error(error, self)))?;
-        if let Some(journal) = &journal {
-            journal.opened(self.name_of(&session).await?).await?;
-        }
-        Ok(session)
+            .map_err(|error| transport_error(endpoint.as_ref(), map_connect_error(error, self)))
     }
 }
 

@@ -657,6 +657,7 @@ pub(super) fn wait(group: &str, minutes: u64, answer: Option<ReadEnd>) -> GroupW
         connection: "private-connection-canary".into(),
         reason: WaitReason::MayStillRun { observation_id: group.into(), answer, unreadable: None },
         waited: Duration::from_secs(60 * minutes),
+        resumes: None,
         next: Some(Duration::from_secs(60)),
     }
 }
@@ -672,7 +673,8 @@ fn a_group_that_waits_is_shown_with_its_age_and_next_check_until_it_goes_on() {
     let metrics = String::from_utf8(health.reply().unwrap().metrics).unwrap();
     let (ready, lines) = health.readiness().unwrap();
     assert!(!ready && metrics.contains("culprit_collector_source_fenced 1\n"));
-    assert!(metrics.contains("culprit_collector_source_held_seconds{group=\"private-group-canary\"} 12"));
+    let held = "culprit_collector_source_held_seconds{group=\"private-group-canary\",ends=\"when-confirmed\"} 12";
+    assert!(metrics.contains(held) && !metrics.contains("culprit_collector_source_resumes_seconds"));
     assert!(metrics.contains("culprit_collector_source_next_check_seconds{group=\"private-group-canary\"} "));
     let [line] = &lines[..] else { panic!("one line for the group: {lines:?}") };
     assert!(
@@ -688,6 +690,65 @@ fn a_group_that_waits_is_shown_with_its_age_and_next_check_until_it_goes_on() {
     health.group_wait(&GroupWait { next: None, ..second }).unwrap();
     assert!(!health.ready().unwrap());
     health.group_wait(&GroupWait { next: None, ..first }).unwrap();
+    assert_eq!(health.readiness().unwrap(), (true, vec![]));
+}
+
+#[test]
+fn a_wait_that_ends_by_itself_says_when_and_needs_nobody() {
+    let inventory = Inventory(&[("first", "pool"), ("second", "server")]);
+    let health = CollectorHealth::new(&inventory, "alpha").unwrap();
+    health.initialized().unwrap();
+    health.outbox(&status(0)).unwrap();
+    let seen = || {
+        let (ready, lines) = health.readiness().unwrap();
+        let metrics = String::from_utf8(health.reply().unwrap().metrics).unwrap();
+        let metric = |name: &str| {
+            let line = metrics.lines().find_map(|line| line.strip_prefix(&format!("culprit_collector_source_{name}")));
+            line.map(str::to_owned)
+        };
+        (ready, lines, metric("held_seconds"), metric("resumes_seconds"))
+    };
+    // Nobody could ever ask about this one, and it has waited for longer than an hour.
+    let timed = GroupWait {
+        resumes: Some(Duration::from_secs(300)),
+        ..wait("pool", 90, Some(ReadEnd::Unknown(EndUnknown::Unnamed)))
+    };
+    health.group_wait(&timed).unwrap();
+    let (ready, lines, held, resumes) = seen();
+    assert!(ready && lines.len() == 1 && lines[0].starts_with("group-held: "), "{lines:?}");
+    assert!(
+        lines[0].trim_end().ends_with(&timed.resumption().unwrap()) && !lines[0].contains("acknowledge"),
+        "{lines:?}"
+    );
+    assert!(timed.resumption().unwrap().contains("5 min"), "{:?}", timed.resumption());
+    assert!(held.unwrap().starts_with("{group=\"pool\",ends=\"by-itself\"} 540"));
+    assert!(["{group=\"pool\"} 300", "{group=\"pool\"} 299"].contains(&&*resumes.unwrap()));
+
+    // A second lost read of the same group has no such limit, so somebody has to confirm its end.
+    let reason = WaitReason::MayStillRun { observation_id: "second".into(), answer: None, unreadable: None };
+    let untimed = GroupWait { reason, resumes: None, ..timed.clone() };
+    health.group_wait(&untimed).unwrap();
+    let (_, _, held, resumes) = seen();
+    assert!(held.unwrap().starts_with("{group=\"pool\",ends=\"when-confirmed\"} ") && resumes.is_none());
+    health.group_wait(&GroupWait { next: None, ..untimed }).unwrap();
+    health.group_wait(&GroupWait { next: None, resumes: Some(Duration::ZERO), ..timed }).unwrap();
+    assert_eq!(health.readiness().unwrap(), (true, vec![]));
+
+    // Since then no read came back complete.
+    let paused = GroupWait {
+        reason: WaitReason::IncompleteReads,
+        resumes: Some(Duration::from_secs(600)),
+        next: Some(Duration::from_secs(600)),
+        ..wait("pool", 0, None)
+    };
+    health.group_wait(&paused).unwrap();
+    let (ready, lines, held, _) = seen();
+    assert!(
+        ready && lines[0].starts_with("group-held: ") && lines[0].trim_end().ends_with(&paused.reason()),
+        "{lines:?}"
+    );
+    assert!(held.unwrap().contains("by-itself"));
+    health.group_wait(&GroupWait { next: None, ..paused }).unwrap();
     assert_eq!(health.readiness().unwrap(), (true, vec![]));
 }
 
@@ -725,7 +786,7 @@ fn only_a_wait_that_needs_somebody_or_leaves_nothing_to_read_makes_the_collector
 
         // Without a readable record no command helps, so the line sends to the log, which names the file.
         let mut unreadable = wait("pool", 1, unknown(EndUnknown::Unrecorded));
-        let WaitReason::MayStillRun { unreadable: file, .. } = &mut unreadable.reason;
+        let WaitReason::MayStillRun { unreadable: file, .. } = &mut unreadable.reason else { unreachable!() };
         *file = Some("private-file-canary".into());
         health.group_wait(&unreadable).unwrap();
         let (is_ready, lines) = health.readiness().unwrap();

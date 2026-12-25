@@ -184,6 +184,10 @@ impl OutcomeKind {
     }
 }
 impl Outcome {
+    /// Nothing was sent, so this says nothing about the server.
+    pub fn sent_nothing(&self) -> bool {
+        self.kind().sent_nothing()
+    }
     /// Whether an unfinished read concerns only itself, or the server that its whole pool shares. A new kind of stop
     /// doesn't compile until it is decided here. A read that may still run always concerns the server.
     pub fn after_stop(stopped: CollectionStop, code: Option<ErrorCode>, source_work: Option<SourceWorkState>) -> Self {
