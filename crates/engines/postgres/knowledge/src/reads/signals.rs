@@ -124,10 +124,11 @@ async fn storage(
         .collect()
 }
 
-/// The estimated bloat of every table. A list that was cut would leave out columns, and so estimate too much.
+/// The estimated bloat of every table. A list that was cut would leave out columns, and so estimate too much. It asks for
+/// no more rows than the session takes: one more would stop the statement, and end its connection.
 async fn bloat(client: &mut impl QueryRead) -> culprit_model::Result<HashMap<(String, String), f64>> {
     let limit = culprit_model::limits::MAX_RESULT_ROWS;
-    let sql = maintenance::bloat_sql(u32::try_from(limit + 1).unwrap_or(u32::MAX));
+    let sql = maintenance::bloat_sql(u32::try_from(limit).unwrap_or(u32::MAX));
     let rows = query(client, &sql).await?;
     if rows.len() >= limit {
         return Err(culprit_protocol::CollectionStop::RowLimit.error());
@@ -206,10 +207,14 @@ mod tests {
 
     #[tokio::test]
     async fn a_bloat_estimate_from_a_cut_list_is_refused() {
-        let rows = vec![Row::from_fields([]); culprit_model::limits::MAX_RESULT_ROWS];
-        let mut reader = Reader { replies: [Ok(rows)].into(), ..Reader::default() };
+        let limit = culprit_model::limits::MAX_RESULT_ROWS;
+        let rows = |count| Ok(vec![Row::from_fields([]); count]);
+        let mut reader = Reader { replies: [rows(limit), rows(limit - 1)].into(), ..Reader::default() };
         let error = super::bloat(&mut reader).await.unwrap_err();
         assert_eq!(CollectionStop::from_error(&error), CollectionStop::RowLimit);
+        assert!(super::bloat(&mut reader).await.is_ok());
+        // The session stops a statement that returns more.
+        assert!(reader.calls[0].ends_with(&format!(" LIMIT {limit}")), "{}", reader.calls[0]);
     }
 
     // Without stats_reset (PostgreSQL 15+ until the first reset) how long the counts ran is unknown: no rate, but the
