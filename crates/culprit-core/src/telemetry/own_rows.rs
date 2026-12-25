@@ -75,7 +75,10 @@ where
         source: &CollectionDescription,
         row: &Observation,
     ) -> Result<RowFits> {
-        let Some(dataset) = dataset.try_map_native(self.dataset) else { return Ok(RowFits::No) };
+        // This engine has no such dataset, so none of its rules can answer.
+        let dataset = dataset.try_map_native(self.dataset).ok_or_else(|| {
+            locate_error!(CollectionStop::InvalidPage.error(), "telemetry.export.operational_dataset_engine_matches")
+        })?;
         Own::row_fits(source, RowsOf::Dataset(dataset), self.view(row))
     }
 

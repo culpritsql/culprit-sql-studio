@@ -159,7 +159,7 @@ fn raw_original_admission_requires_the_same_known_mssql_instance_scope_and_nativ
         )
         .is_ok()
     );
-    for invalid in ["node", "member", "epoch", "engine", "database", "clock", "dataset"] {
+    for invalid in ["node", "member", "epoch", "engine", "member-engine", "database", "clock", "dataset"] {
         let mut context = original.clone();
         match invalid {
             "node" => {
@@ -185,6 +185,12 @@ fn raw_original_admission_requires_the_same_known_mssql_instance_scope_and_nativ
                     None,
                 )
                 .into();
+                let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut context.partition else {
+                    unreachable!()
+                };
+                member.engine = culprit_portable_roster::engine_ids::POSTGRES;
+            }
+            "member-engine" => {
                 let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut context.partition else {
                     unreachable!()
                 };
@@ -224,13 +230,16 @@ fn raw_original_admission_requires_the_same_known_mssql_instance_scope_and_nativ
         } else {
             culprit_portable_roster::engine_ids::MSSQL
         };
-        if invalid == "engine" {
+        let refused_by = match invalid {
+            // PostgreSQL has no such dataset, so SQL Server's rule isn't asked.
+            "engine" => Some("telemetry.export.operational_dataset_engine_matches"),
+            "member-engine" => Some("telemetry.export.mssql_operational_row_matches_dataset"),
+            _ => None,
+        };
+        if refused_by.is_some() {
             let owner = roster.require(&source.target.engine()).unwrap();
             let native = row.clone().into_export(&source, owner.spec()).expect_err(invalid);
-            assert_eq!(
-                native.diagnostic().unwrap().locator(),
-                Some("telemetry.export.mssql_operational_row_matches_dataset")
-            );
+            assert_eq!(native.diagnostic().unwrap().locator(), refused_by, "{invalid}");
         }
         let error =
             ExportedRecord::new_in(&source, &capture, row.clone(), crate::test_support::engine(&roster, &owner_id))

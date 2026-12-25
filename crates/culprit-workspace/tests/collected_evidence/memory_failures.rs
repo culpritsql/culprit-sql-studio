@@ -251,10 +251,13 @@ async fn a_custom_collection_name_cannot_relabel_the_native_memory_failure_sourc
 #[test]
 fn a_foreign_pool_cannot_own_a_sql_server_memory_failure_record() {
     let (mut source, records) = memory_failure_evidence();
+    for record in &records {
+        record.validate_retained_native_row(&source).unwrap();
+    }
     let CollectionTarget::Shared(resource) = &mut source.target else { panic!() };
     resource.engine = engine_ids::POSTGRES;
     for record in &records {
-        OriginalRefusal::MssqlDataset.check(&record.validate_retained_native_row(&source).unwrap_err());
+        OriginalRefusal::ForeignDataset.check_row(&record.validate_retained_native_row(&source).unwrap_err());
     }
     let refusal = crate::capture_fixtures::Recovery::try_capture(
         "fixture:offline-analysis",

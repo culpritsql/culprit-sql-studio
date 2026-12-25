@@ -351,7 +351,13 @@ async fn compilation_admission_rejects_foreign_subjects_formats_datasets_and_ope
         let capture = match shape {
             "family" => Fixture::new(source, rows).await.read_families(&[EvidenceFamily::ResourceSamples]).await,
             "foreign-native-format" => {
-                Fixture::read_for_foreign_owner_refusal(source, rows, EvidenceFamily::OperationalSamples).await
+                Fixture::read_after_refusal(
+                    source,
+                    rows,
+                    EvidenceFamily::OperationalSamples,
+                    OriginalRefusal::ForeignDataset,
+                )
+                .await
             }
             "dataset" => {
                 Fixture::read_after_refusal(

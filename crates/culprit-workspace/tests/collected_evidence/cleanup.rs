@@ -4,6 +4,7 @@ use crate::capture_fixtures::cleanup::assert_cleanup_capture;
 use crate::capture_fixtures::cleanup::cleanup_evidence;
 use crate::capture_fixtures::cleanup::cleanup_evidence_cases;
 use culprit_core::{collected_resource_analysis::CollectedResourceAnalysis, source_id};
+use culprit_evidence::analytical::test_support::retained::OriginalRefusal;
 use culprit_model::Counter;
 use culprit_model::{
     cleanup_report::{CleanupMechanism, CleanupReport},
@@ -236,12 +237,9 @@ async fn local_cleanup_intake_refuses_unqualified_members_target_scope_and_unrel
             source.snapshot_read_context().unwrap().has_qualified_local_owner(),
             "qualified local ownership is vendor-neutral"
         );
-        let capture = Fixture::read_for_foreign_owner_refusal(
-            source,
-            records.clone(),
-            culprit_evidence::analytical::evidence::EvidenceFamily::OperationalSamples,
-        )
-        .await;
+        // The rows stand in a dataset that every engine has. So the capture's engine refuses SQL Server's rows itself.
+        let refusal = OriginalRefusal::ForeignUnscopedSample;
+        let capture = Fixture::read_after_refusal(source, records.clone(), family, refusal).await;
         assert_eq!(
             collected_resources::cleanup(&capture).unwrap_err().detail,
             Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)),

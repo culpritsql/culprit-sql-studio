@@ -268,17 +268,19 @@ fn operational_rows_require_the_exact_current_header_with_canonical_utc_bounds()
         .to_rfc3339();
     assert!(different.is_valid(), "a valid header can still belong to a different acquisition");
     assert!(authority.operational_population(&different).is_none());
-    let foreign_scope = crate::facts::EngineFact::Postgres(crate::facts::PostgresFact::ReadableSecondaryRecoveryScope);
-    let mut generic = original.clone();
-    generic.observation = SourceObservation::engine_snapshot(snapshot.clone(), foreign_scope);
-    let error = TelemetryRecord::Operational(row)
-        .into_export(&generic, crate::test_support::engine(&roster, &generic.target.engine()).spec())
-        .err()
-        .unwrap();
-    assert_eq!(
-        error.diagnostic().unwrap().locator(),
-        Some("telemetry.export.scoped_operational_fallback_excludes_pool")
-    );
+    let profile = crate::test_support::engine(&roster, &original.target.engine()).spec();
+    let record = TelemetryRecord::Operational(row);
+    record.clone().into_export(&original, profile).unwrap();
+    // The same row and the same read. Only the scope is another one, of PostgreSQL and then of SQL Server.
+    for scope in [
+        crate::facts::EngineFact::Postgres(crate::facts::PostgresFact::ReadableSecondaryRecoveryScope),
+        crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::ReadableSecondaryRecoveryScope),
+    ] {
+        let mut other = original.clone();
+        other.observation = SourceObservation::engine_snapshot(snapshot.clone(), scope);
+        let error = record.clone().into_export(&other, profile).unwrap_err();
+        assert_eq!(error.diagnostic().unwrap().locator(), Some("telemetry.export.scoped_operational_row_matches"));
+    }
 }
 #[test]
 fn pool_tempdb_preserves_shared_population_and_exact_native_authority_through_original_and_storage_contracts() {
