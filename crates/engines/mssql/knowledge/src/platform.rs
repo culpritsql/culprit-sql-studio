@@ -197,6 +197,11 @@ impl SqlServerVersion {
         self.is_azure_database() && self.major.get() >= 11 || self.is_boxed_since(16)
     }
 
+    /// The census shows who waits for whom. This read adds the text and the output of those sessions.
+    pub const fn supports_blocking(self) -> bool {
+        self.supports_builtin_census() || self.is_boxed_since(16)
+    }
+
     /// The product and its release, as a person knows them.
     pub fn product(self) -> String {
         let major = self.major.get();
@@ -218,17 +223,6 @@ impl SqlServerVersion {
         format!("SQL Server {release}")
     }
 
-    /// Standard and Enterprise are one product with different limits, so a read approved on one of them names both.
-    pub fn product_and_edition(self) -> String {
-        let edition = match self.engine_edition().code() {
-            ENGINE_EDITION_STANDARD => " Standard",
-            ENGINE_EDITION_ENTERPRISE => " Enterprise",
-            ENGINE_EDITION_EXPRESS => " Express",
-            _ => "",
-        };
-        self.product() + edition
-    }
-
     /// The built-in profile reflects versions qualified against a live server.
     pub const fn supports_builtin_census(self) -> bool {
         self.engine_edition().is_boxed() && self.major.get() == 16
@@ -239,7 +233,11 @@ impl SqlServerVersion {
 /// What [`SqlServerVersion::supports_builtin_census`] accepts, for whoever reads why another release was refused.
 pub const APPROVED_RELEASES: &[&str] = &["SQL Server 2022", "Azure SQL Database", "Azure SQL Managed Instance"];
 
-/// Blocking authority and local recovery share this qualification, while their database roles differ.
+/// What [`SqlServerVersion::supports_blocking`] accepts, for whoever reads why another release was refused.
+pub const BLOCKING_RELEASES: &[&str] =
+    &["SQL Server 2022", "SQL Server 2025", "Azure SQL Database", "Azure SQL Managed Instance"];
+
+/// The list of schema locks and local recovery were read on this server only.
 pub const fn qualified_enterprise_2022(edition: i64, major: u32) -> bool {
     edition == ENGINE_EDITION_ENTERPRISE && major == 16
 }
@@ -524,21 +522,21 @@ mod tests {
     #[test]
     fn a_release_is_named_as_a_person_knows_it() {
         for (edition, major, name) in [
-            (2, 11, "SQL Server 2012 Standard"),
-            (2, 12, "SQL Server 2014 Standard"),
-            (3, 13, "SQL Server 2016 Enterprise"),
-            (3, 14, "SQL Server 2017 Enterprise"),
-            (4, 15, "SQL Server 2019 Express"),
-            (3, 16, "SQL Server 2022 Enterprise"),
-            (3, 17, "SQL Server 2025 Enterprise"),
-            (3, 18, "SQL Server 18 Enterprise"),
+            (2, 11, "SQL Server 2012"),
+            (2, 12, "SQL Server 2014"),
+            (3, 13, "SQL Server 2016"),
+            (3, 14, "SQL Server 2017"),
+            (4, 15, "SQL Server 2019"),
+            (3, 16, "SQL Server 2022"),
+            (3, 17, "SQL Server 2025"),
+            (3, 18, "SQL Server 18"),
             (5, 12, "Azure SQL Database"),
             (5, 18, "Azure SQL Database 18"),
             (8, 16, "Azure SQL Managed Instance"),
             (8, 18, "Azure SQL Managed Instance 18"),
             (73, 16, "SQL Server edition 73"),
         ] {
-            assert_eq!(SqlServerVersion::from_native(edition, major).unwrap().product_and_edition(), name);
+            assert_eq!(SqlServerVersion::from_native(edition, major).unwrap().product(), name);
         }
     }
 

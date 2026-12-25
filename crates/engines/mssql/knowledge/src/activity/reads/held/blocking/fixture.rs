@@ -50,6 +50,22 @@ pub fn replies(rows: Vec<NativeRow>, observed: bool, enrich: bool) -> Vec<ReadRe
     result
 }
 
+/// The same rows from a server of another edition and version. Every row names both.
+pub fn from_server(
+    (edition, major, replica): (i64, i64, Option<&str>),
+    replies: Vec<ReadResult<Vec<NativeRow>>>,
+) -> Vec<ReadResult<Vec<NativeRow>>> {
+    let replica = replica.map_or(Val::Null, |id| Val::Text(id.into()));
+    let named = |row: &NativeRow| {
+        let has = |name| row.columns().any(|(column, _)| column == name);
+        let major = if has("server_name") { Val::Text(major.to_string()) } else { Val::Int(major) };
+        let named = [("edition", Val::Int(edition)), ("major", major), ("replica_id", replica.clone())];
+        let named = named.into_iter().filter(|(name, _)| has(name)).collect::<Vec<_>>();
+        replace(row, &named)
+    };
+    replies.into_iter().map(|reply| reply.map(|rows| rows.iter().map(named).collect())).collect()
+}
+
 pub fn reader(replies: Vec<ReadResult<Vec<NativeRow>>>, budget: CollectionBudget) -> ActivityReader<FakeRead> {
     ActivityReader::new(
         FakeRead::new(replies),

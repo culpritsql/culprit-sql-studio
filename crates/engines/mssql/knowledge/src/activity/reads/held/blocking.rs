@@ -2,6 +2,8 @@
 use super::capture::{CompletedActivityFrame, PendingActivityFrame};
 use super::participants::RequestState;
 use super::{ActivityFrame, ActivityReader, ActivityRecord, RequestLocator, SqlServerSession, participants};
+use crate::activity::reads::ActivityContext;
+use crate::platform::BLOCKING_RELEASES;
 use culprit_model::error::SourceRefusal;
 use culprit_model::identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership};
 use culprit_model::{ActivityKey, NativeActivityIdentity, ObservationBounds, Result, StateSourceCoverage};
@@ -38,12 +40,12 @@ impl<R: SqlServerSession> ActivityReader<R> {
         pending.require_complete()?;
         let authority = pending.native_authority()?;
         let connection_generation = authority.connection_generation();
-        let standalone = authority.activity.edition != crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE;
+        let shows_schema_locks = BlockingScope::shows_schema_locks(&authority.activity);
         self.require_blocking_connection(connection_generation)?;
         let selected = BlockingSelection::from_frame(&pending.baseline.frame, focus, &self.options.budget)?;
         selected.restrict(&mut pending);
         let origin = focus.origin.as_origin();
-        let lock_snapshot = if standalone
+        let lock_snapshot = if shows_schema_locks
             && origin.work() != RequestWork::Unnamed
             && selected.observed()
             && selected.context.closure.status == BlockingClosureStatus::Observed
@@ -171,26 +173,22 @@ fn finish_observation(
         detail: (),
     })
 }
-/// A held Azure SQL database exposes the local request census. The server-wide
-/// output roster and paired schema-lock snapshots require the standalone profile.
+/// What the read can add to the census of requests.
 pub(super) enum BlockingScope {
-    Standalone,
+    /// The output of the other sessions.
+    Instance,
+    /// A database of Azure SQL Database shows its own requests only.
     AzureDatabase,
 }
 
 impl BlockingScope {
     pub(super) fn resolve(authority: &crate::local_source::Context, focus: &BlockingLookup) -> Result<Self> {
         let activity = &authority.activity;
-        let standalone = crate::platform::qualified_enterprise_2022(activity.edition, activity.major)
-            && activity.replica_id.is_none();
-        let azure = activity.edition == crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE
-            && crate::activity::profile::supports_builtin_census(activity.edition, activity.major);
         let release = crate::SqlServerVersion::from_native(activity.edition, activity.major)?;
-        if !azure && !crate::platform::qualified_enterprise_2022(activity.edition, activity.major) {
-            let approved = &["SQL Server 2022 Enterprise", "Azure SQL Database"];
-            return Err(SourceRefusal::unapproved_release(&release.product_and_edition(), approved).into_error());
+        if !release.supports_blocking() {
+            return Err(SourceRefusal::unapproved_release(&release.product(), BLOCKING_RELEASES).into_error());
         }
-        if (!standalone && !azure) || activity.writable != Some(true) {
+        if activity.writable != Some(true) {
             return Err(culprit_model::Error::new(
                 culprit_model::ErrorCode::Unsupported,
                 culprit_model::t!("collection.unsupported"),
@@ -201,7 +199,13 @@ impl BlockingScope {
             return Err(CollectionStop::SourceUnavailable.error());
         }
         participants::matches_owner(focus.origin.as_origin(), &focus.epoch, authority)?;
-        Ok(if azure { Self::AzureDatabase } else { Self::Standalone })
+        let azure = activity.edition == crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE;
+        Ok(if azure { Self::AzureDatabase } else { Self::Instance })
+    }
+
+    /// The columns of this list were checked on one edition and version only.
+    fn shows_schema_locks(activity: &ActivityContext) -> bool {
+        crate::platform::qualified_enterprise_2022(activity.edition, activity.major) && activity.replica_id.is_none()
     }
 }
 fn binding(focus: &BlockingLookup, rows: &[ActivityRecord]) -> Result<FocusedRequestBinding> {

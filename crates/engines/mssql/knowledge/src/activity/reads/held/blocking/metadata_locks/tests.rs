@@ -5,7 +5,7 @@ use crate::activity::locks::{
     MssqlActivityLock, MssqlObjectLockAvailability, MssqlObjectLockMode, MssqlObjectLockPoint,
 };
 use crate::activity::reads::held::ActivityReader;
-use crate::activity::reads::held::blocking::fixture::{lookup_of, reader};
+use crate::activity::reads::held::blocking::fixture::{from_server, lookup_of, native_lookup, reader};
 use crate::activity::reads::held::blocking::metadata_locks::data::NativeEntry;
 use crate::activity::reads::held::fixture::without_statement;
 use crate::activity::reads::held::page_targets::fixture::participant;
@@ -82,6 +82,23 @@ async fn selected_schema_wait_pays_two_same_reader_snapshots_and_proves_the_full
     assert!(observed.frame.context.target.database().unwrap().incarnation.is_none());
     assert_eq!(current.close().await, SourceShutdown::Quiescent);
     assert_eq!(current.session().closed, 1);
+}
+
+/// The columns of the list were checked on Enterprise 2022 only. Another edition names the blocker without it.
+#[tokio::test]
+async fn another_edition_names_the_blocker_and_isnt_asked_for_its_schema_locks() {
+    let mut values = replies(endpoint(entries()), endpoint(entries()));
+    for snapshot in [6, 4] {
+        drop(values.remove(snapshot));
+    }
+    let values = from_server((2, 16, None), values);
+    let mut current = reader(values, CollectionBudget::default());
+    let lookup = native_lookup().await;
+    let observed = current.capture_focused_blocking_with_profile(&lookup, None).await.unwrap();
+    assert_eq!(current.query_count(), 9);
+    assert!(object_points(&observed.frame.rows, "55").is_empty());
+    assert!(observed.frame.rows.iter().any(|row| row.key.session.id == "55"));
+    assert_eq!(current.close().await, SourceShutdown::Quiescent);
 }
 
 /// The schema change also keeps a batch from being compiled, and until then SQL Server names no statement of it.
