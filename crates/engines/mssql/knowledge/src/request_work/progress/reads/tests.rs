@@ -125,9 +125,9 @@ async fn one_selected_request_uses_native_generations_handles_offsets_and_the_gu
             && sql.contains("r.session_id<>@@SPID")
     );
     assert!(
-        sql.contains("sx.request_id=r.request_id")
-            && sql.contains("sx.sql_handle=r.sql_handle")
-            && sql.contains("sx.plan_handle=r.plan_handle")
+        sql.contains("x.request_id=r.request_id")
+            && sql.contains("x.sql_handle=r.sql_handle")
+            && sql.contains("x.plan_handle=r.plan_handle")
     );
     let sql = &io.calls[2].sql;
     for required in [
@@ -226,6 +226,17 @@ async fn missing_duplicate_or_foreign_native_xml_statement_never_uses_the_pasted
         assert_eq!(progress.running, Some(true));
         assert!(progress.plan.is_none() && progress.nodes.is_empty());
     }
+}
+
+#[tokio::test]
+async fn an_object_that_is_being_changed_leaves_the_counters_and_says_why_the_plan_is_missing() {
+    let held_back = ["statement_text", "live_plan", "cached_plan"].map(|column| (column, Val::Null));
+    let row = replace(&replace(&request(), &held_back), &[("being_changed", Val::Bool(true))]);
+    let mut io = FakeRead::new(vec![Ok(vec![layout(true, true)]), Ok(vec![row]), Ok(vec![profile(0), guard(&[])])]);
+    let progress = observe(&mut io).await.unwrap();
+    assert_eq!((progress.running, progress.elapsed_ms, progress.cpu_ms), (Some(true), Some(500.0), Some(20.0)));
+    assert!(progress.statement.is_none() && progress.plan.is_none());
+    assert_eq!(progress.note, Some(message!("provider.mssql.progress.being_changed").into()));
 }
 
 #[tokio::test]

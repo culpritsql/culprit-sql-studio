@@ -122,6 +122,7 @@
   "provider.mssql.plan_cache.partial_statistics": "Some cached statements have counters the database cannot measure; they are excluded from workload totals.",
   "provider.mssql.product.version": "SQL Server (version {version})",
   "provider.mssql.progress.ambiguous_request": "More than one request is active for this session in the selected database. Progress is unavailable while the request is ambiguous.",
+  "provider.mssql.progress.being_changed": "Somebody is changing an object that this statement uses, so the server held back its text or its plan. Read it again when the change has ended.",
   "provider.mssql.progress.changed_request": "The native request or its read context changed during collection. This reading cannot establish its current progress.",
   "provider.mssql.progress.no_profiling": "Per-operator progress needs lightweight query profiling: on by default since SQL Server 2019 (LIGHTWEIGHT_QUERY_PROFILING), trace flag 7412 on 2016 SP1 and 2017. Culprit shows the estimated plan and how long the statement has been running.",
   "provider.mssql.progress.own_estimate": "SQL Server's own estimate for {command}",

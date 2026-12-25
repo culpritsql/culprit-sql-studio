@@ -236,7 +236,9 @@ pub fn present(session: &str, reading: Reading) -> Result<MssqlProgress> {
         }
     }
     progress.command_completion = CommandCompletion::from_row(row);
-    if progress.nodes.is_empty() {
+    if boolean(row, "being_changed")? {
+        progress.note = Some(message!("provider.mssql.progress.being_changed").into());
+    } else if progress.nodes.is_empty() {
         progress.note = Some(if progress.plan.is_none() || !profiles.is_empty() {
             message!("provider.mssql.progress.unverified_request").into()
         } else {

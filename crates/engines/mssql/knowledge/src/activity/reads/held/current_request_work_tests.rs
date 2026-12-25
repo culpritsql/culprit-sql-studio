@@ -185,6 +185,34 @@ async fn independent_cache_change_or_successful_unavailability_preserves_request
         );
     }
 }
+/// An ALTER TABLE holds back the plans that use the table, also while it still waits. An ALTER PROCEDURE holds back the
+/// text as well.
+#[tokio::test]
+async fn an_open_change_costs_only_the_text_or_the_plan_that_it_holds_back() {
+    let origin = native_origin().await;
+    for (flag, text_stays) in [("plan_changing", true), ("statement_changing", false)] {
+        let mut native = replies();
+        for index in [4, 5] {
+            let Ok(rows) = &mut native[index] else { panic!() };
+            rows[0] = replace(&rows[0], &[(flag, Val::Bool(true)), ("plan_bytes", Val::Null), ("plan", Val::Null)]);
+            if !text_stays {
+                let gone = ["statement_bytes", "statement", "encrypted"].map(|column| (column, Val::Null));
+                rows[0] = replace(&rows[0], &gone);
+            }
+        }
+        let (result, _) = read_native(native, &origin).await;
+        let read = result.unwrap();
+        let held_back = DefinitionPayload::Unavailable { reason: PayloadUnavailable::BeingChanged };
+        assert_eq!(work(&read).reads, Some(Counter::new(9_007_199_254_740_993)), "{flag}");
+        assert_eq!(work_point(&read).statement.is_available(), text_stays, "{flag}");
+        assert!(text_stays || work_point(&read).statement == held_back, "{flag}");
+        assert!(
+            matches!(&work(&read).current_plan, MssqlCurrentRequestPlan::Observed { plan, .. } if *plan == held_back),
+            "{flag}"
+        );
+    }
+}
+
 /// The plan cache can be hidden from a login that sees the request itself.
 #[tokio::test]
 async fn a_refused_plan_cache_keeps_the_counters_of_the_request() {

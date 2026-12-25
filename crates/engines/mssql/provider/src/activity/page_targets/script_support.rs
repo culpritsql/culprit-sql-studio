@@ -300,6 +300,8 @@ pub fn writer_replies() -> Vec<Reply> {
         ("statement", Val::Text(STATEMENT.into())),
         ("plan_bytes", Val::Int((plan.encode_utf16().count() * 2) as i64)),
         ("plan", Val::Text(plan)),
+        ("statement_changing", Val::Bool(false)),
+        ("plan_changing", Val::Bool(false)),
         ("encrypted", Val::Bool(false)),
     ]);
     core.extend([

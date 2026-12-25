@@ -80,7 +80,7 @@ async fn original_module_and_same_request_plan_use_the_shared_parser_and_one_ind
     let MssqlExecutionProfiles::Observed { operators, .. } = &point.profiles else { panic!() };
     assert_eq!(operators.node(0).unwrap().relational_input, Some(proof.bindings[0].input));
     let calls = &reader.session().inner.calls;
-    assert!(calls[6].sql.contains("st.objectid AS module_object_id"));
+    assert!(calls[6].sql.contains("body.objectid AS module_object_id"));
     assert_eq!(calls[6].sql, calls[9].sql);
     let (Parameter::Text(selected), Parameter::Text(rechecked)) = (&calls[6].parameters[0], &calls[9].parameters[0])
     else {

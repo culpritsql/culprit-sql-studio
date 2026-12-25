@@ -90,11 +90,7 @@ async fn writer_investigation_reads_only_original_handles_and_keeps_waiters_sepa
     assert_eq!(writer.request.as_ref().unwrap().key.session.id, "43");
     assert_eq!(captured.observation.page.as_ref().unwrap().request.key.session.id, "42");
     let selected = &owner.session().calls[12];
-    assert!(
-        selected
-            .sql
-            .contains("sys.dm_exec_text_query_plan(r.plan_handle,r.statement_start_offset,r.statement_end_offset)")
-    );
+    assert!(selected.sql.contains("sys.dm_exec_text_query_plan(b.plan_handle,b.begins,b.ends)"));
     assert!(!selected.sql.contains("sys.dm_exec_query_stats"));
     assert!(!selected.sql.contains("sys.dm_exec_plan_attributes"));
     assert!(selected.sql.contains("AS [statement_bytes]") && selected.sql.contains("END AS [statement]"));

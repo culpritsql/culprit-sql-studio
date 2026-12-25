@@ -52,30 +52,70 @@ pub fn named(database: &str, object: &str) -> String {
     format!("CONCAT(':',{database},':',{object})")
 }
 
-/// The error of a lock that isn't free at once is caught here. Every other error leaves the batch as it does without
-/// this part. Both ways set the wait for a lock back to what it is in every read.
-///
 /// Nothing here may sort. SQL Server gives memory for a sort before the statement begins, and this also has to answer
 /// while sessions wait for memory.
 fn each(objects: &str, ask: &str) -> String {
     format!(
         r#"DECLARE @modules varchar(max)=ISNULL(({objects} FOR XML PATH('')),''),@changing varchar(max)='',
  @module varchar(131),@probes int={MOST_OBJECTS},@object int;
-SET LOCK_TIMEOUT 0;
 WHILE @modules<>'' AND @probes>0
 BEGIN
  SET @module=LEFT(@modules,CHARINDEX('.',@modules));
  SET @modules=REPLACE(@modules,@module,'');
  SET @probes-=1;
- BEGIN TRY
-  {ask};
- END TRY
- BEGIN CATCH
-  IF ERROR_NUMBER()<>1222 BEGIN SET LOCK_TIMEOUT {LOCK_WAIT_MS}; THROW; END;
-  SET @changing+=@module;
- END CATCH;
-END;
+{ask}END;
+"#,
+        ask = alone(ask, "SET @changing+=@module"),
+    )
+}
+
+/// One statement that doesn't wait for a lock. While somebody changes an object that it needs, `otherwise` runs instead.
+///
+/// Every other error leaves the batch, as it does without this part. Every way sets the wait for a lock back to what it
+/// is in every read.
+pub fn alone(statement: &str, otherwise: &str) -> String {
+    format!(
+        r#"SET LOCK_TIMEOUT 0;
+BEGIN TRY
+ {statement};
+END TRY
+BEGIN CATCH
+ IF ERROR_NUMBER()<>1222 BEGIN SET LOCK_TIMEOUT {LOCK_WAIT_MS}; THROW; END;
+ {otherwise};
+END CATCH;
 SET LOCK_TIMEOUT {LOCK_WAIT_MS};
+"#
+    )
+}
+
+/// Statements that read the texts and the plans of a few statements into `@bodies`. `statements` is a SELECT with the
+/// ordinal, sql_handle, plan_handle, begin and end of each.
+///
+/// Each text and each plan is read alone. A plan also waits while somebody changes a table that it uses, or waits to
+/// change it. The text is there then, and only the plan is missing.
+pub fn bodies(statements: &str) -> String {
+    let text = alone(
+        "UPDATE b SET text=t.text,dbid=t.dbid,objectid=t.objectid,number=t.number,encrypted=t.encrypted FROM @bodies b \
+         CROSS APPLY(SELECT TOP (1) * FROM sys.dm_exec_sql_text(b.sql_handle)) t WHERE b.ordinal=@next \
+         OPTION(MAXDOP 1,LOOP JOIN)",
+        "UPDATE @bodies SET text_changing=1 WHERE ordinal=@next",
+    );
+    let plan = alone(
+        "UPDATE b SET query_plan=p.query_plan,plan_dbid=p.dbid FROM @bodies b CROSS APPLY(SELECT TOP (1) * \
+         FROM sys.dm_exec_text_query_plan(b.plan_handle,b.begins,b.ends)) p WHERE b.ordinal=@next \
+         OPTION(MAXDOP 1,LOOP JOIN)",
+        "UPDATE @bodies SET plan_changing=1 WHERE ordinal=@next",
+    );
+    format!(
+        r#"DECLARE @bodies TABLE(ordinal int PRIMARY KEY,sql_handle varbinary(64),plan_handle varbinary(64),begins int,ends int,
+ text nvarchar(max),dbid smallint,objectid int,number smallint,encrypted bit,text_changing bit NOT NULL DEFAULT 0,
+ query_plan nvarchar(max),plan_dbid smallint,plan_changing bit NOT NULL DEFAULT 0);
+INSERT @bodies(ordinal,sql_handle,plan_handle,begins,ends) {statements};
+DECLARE @next int=(SELECT MIN(ordinal) FROM @bodies);
+WHILE @next IS NOT NULL
+BEGIN
+{text}{plan} SET @next=(SELECT MIN(ordinal) FROM @bodies WHERE ordinal>@next);
+END;
 "#
     )
 }
