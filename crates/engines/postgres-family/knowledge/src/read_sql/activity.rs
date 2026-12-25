@@ -192,13 +192,19 @@ where
     if counted.is_some_and(|all| all < came) {
         return Err(invalid());
     }
-    let maximum = CollectionBudget::upper_limits().max_snapshot_rows as usize;
     let limited = match counted {
         Some(all) => all as usize > decoded.len(),
-        None => native_rows > limit || (limit >= maximum && native_rows >= maximum),
+        None => is_cut_off(limit, native_rows),
     };
     let native_rows = counted.unwrap_or(came);
     Ok(ActivityBatch { observed_at, rows: decoded, native_rows, waiting_rows, unread_lock_waits, limited })
+}
+
+/// Whether an answer without a count can lack sessions. One more than the limit says so. No answer has more rows than the
+/// highest limit, so at that limit a full answer counts as cut off too.
+fn is_cut_off(limit: usize, came: usize) -> bool {
+    let highest = CollectionBudget::upper_limits().max_snapshot_rows as usize;
+    came > limit || (limit >= highest && came >= highest)
 }
 
 /// A count that the query took before its limit. A query for selected sessions has none.
@@ -564,18 +570,14 @@ mod tests {
         }
     }
 
-    /// No poll may take more than 10,000 rows. So one row more, the usual sign that there are others, can't arrive.
     #[test]
-    fn a_full_poll_at_the_highest_limit_counts_as_cut_off() {
-        let limited = |limit: usize, rows: usize| {
-            let sessions = (0..rows).map(|_| actor(NOW, Some("7"), "active")).collect();
-            let grammar = culprit_yugabyte_portable::PROFILE.grammar();
-            ready(acquire("42", grammar, limit, |_| std::future::ready(Ok(sessions)))).unwrap().limited
-        };
-        assert!(limited(10_000, 10_000));
-        assert!(!limited(10_000, 9_999));
-        assert!(!limited(9_999, 9_999), "one row more would have told");
-        assert!(limited(9_999, 10_000));
+    fn a_full_answer_at_the_highest_limit_counts_as_cut_off() {
+        let highest = CollectionBudget::upper_limits().max_snapshot_rows as usize;
+        assert!(is_cut_off(highest, highest));
+        assert!(!is_cut_off(highest, highest - 1));
+        assert!(!is_cut_off(highest - 1, highest - 1), "one row more would have told");
+        assert!(is_cut_off(highest - 1, highest));
+        assert!(is_cut_off(highest + 1, highest), "the query asks for no more than the highest limit");
     }
 
     #[test]

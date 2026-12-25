@@ -1,6 +1,5 @@
 use super::*;
-use crate::fixtures::scripted::{BACKEND, REQUEST, Reader, actor, member, metadata_with_visibility};
-use culprit_protocol::text_query::Row;
+use crate::fixtures::scripted::{BACKEND, REQUEST, Reader, actor, actor_with_pid, member, metadata_with_visibility};
 
 /// What is wrong with a poll of two sessions.
 #[derive(Clone, Copy, PartialEq)]
@@ -20,7 +19,7 @@ async fn poll(fault: Fault) -> StateSourceCoverage {
         Fault::UnknownMember => Err(Error::new(ErrorCode::PermissionDenied, String::new())),
         _ => Ok(vec![member("192.0.2.8")]),
     };
-    let sessions: Vec<Row> = vec![actor(BACKEND, REQUEST), actor(BACKEND, REQUEST)];
+    let sessions = vec![actor(BACKEND, REQUEST), actor_with_pid("43", BACKEND, REQUEST)];
     let mut reader = Reader {
         replies: [Ok(vec![metadata()]), own_member(), Ok(sessions), Ok(vec![metadata()]), own_member()].into(),
         ..Default::default()
