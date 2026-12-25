@@ -1,6 +1,7 @@
 //! Durable source admission, native shutdown fencing and recovery configuration.
 
 mod admission;
+pub mod disk;
 pub mod durable_fs;
 pub mod recovery_config;
 

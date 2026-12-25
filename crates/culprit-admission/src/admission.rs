@@ -137,8 +137,7 @@ impl SourceAdmission {
         Ok(guard)
     }
     async fn open(root: PathBuf, scope: SourceAdmissionScope) -> Result<Self> {
-        let journal =
-            tokio::task::spawn_blocking(move || Journal::open(&root, scope)).await.map_err(|_| storage())??;
+        let journal = crate::disk::run(move || Journal::open(&root, scope)).await.map_err(|_| storage())??;
         Ok(Self { journal: Arc::new(Mutex::new(journal)) })
     }
     /// For an operation that doesn't write its sessions down, so nobody can ask the server about them later.
@@ -156,7 +155,7 @@ impl SourceAdmission {
             return Err(storage());
         }
         let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
-        tokio::task::spawn_blocking(move || {
+        crate::disk::run(move || {
             if matches!(journal.work, Work::Started { .. }) {
                 return Err(unconfirmed());
             }
@@ -172,7 +171,7 @@ impl SourceAdmission {
     async fn write(&self, work: Work) -> Result<()> {
         // Hold the mutation lock before dispatch, so a cancelled write cannot race a later quiet acknowledgement.
         let mut journal = self.journal.clone().lock_owned().await;
-        tokio::task::spawn_blocking(move || journal.write(work)).await.map_err(|_| storage())?
+        crate::disk::run(move || journal.write(work)).await.map_err(|_| storage())?
     }
     pub async fn status(&self) -> CollectionAdmissionStatus {
         status(&self.journal.lock().await.work)
@@ -182,7 +181,7 @@ impl SourceAdmission {
     }
     /// The workspace summary includes pending observations on removed routes.
     pub async fn pending_records(root: PathBuf) -> Result<Vec<CollectionAdmissionRecord>> {
-        tokio::task::spawn_blocking(move || {
+        crate::disk::run(move || {
             let mut records = pending(&root)?;
             records.sort_by_key(|(_, record)| record.work.since());
             Ok(records.into_iter().map(|(_, record)| record.public()).collect())
@@ -193,7 +192,7 @@ impl SourceAdmission {
 
     /// Every pending record, and whether somebody owns it right now. One bad file doesn't hide the others.
     pub async fn unfinished_records(root: PathBuf) -> Result<Unfinished> {
-        tokio::task::spawn_blocking(move || {
+        crate::disk::run(move || {
             let (started, mut unreadable) = scan(&root)?;
             let mut records = Vec::new();
             for (scope, _) in started {
@@ -220,7 +219,7 @@ impl SourceAdmission {
 
     /// Whether a connection ever had a record. One that is missing proves nothing about an earlier read.
     pub async fn is_recorded(root: PathBuf, scope: SourceAdmissionScope) -> Result<bool> {
-        tokio::task::spawn_blocking(move || {
+        crate::disk::run(move || {
             check_root(&root)?;
             scope.record_file(&root).try_exists().map_err(|_| storage())
         })
@@ -229,7 +228,7 @@ impl SourceAdmission {
     }
 
     pub async fn inspect_scope(root: PathBuf, scope: SourceAdmissionScope) -> Result<CollectionAdmissionRecord> {
-        tokio::task::spawn_blocking(move || {
+        crate::disk::run(move || {
             check_root(&root)?;
             match fs::symlink_metadata(scope.directory(&root)) {
                 Err(error) if error.kind() == ErrorKind::NotFound => Ok(Record::quiet().public()),
@@ -252,7 +251,7 @@ impl SourceAdmission {
         }
         let id = observation_id.to_owned();
         let root_for_search = root.clone();
-        let (scope, start) = tokio::task::spawn_blocking(move || {
+        let (scope, start) = crate::disk::run(move || {
             let (started, unreadable) = scan(&root_for_search)?;
             let mut matching = started.into_iter().filter_map(|(scope, record)| match record.work {
                 Work::Started { observation_id, start, .. } if observation_id == id => Some((scope, start)),
@@ -308,7 +307,7 @@ impl SourceAdmission {
         }
         let gate = gate_for_scope(&journal.scope);
         // One worker owns both transitions even if the command is dropped during publication.
-        tokio::task::spawn_blocking(move || {
+        crate::disk::run(move || {
             journal.write(Work::Quiet {})?;
             if let Some(gate) = gate {
                 gate.resume();
@@ -417,6 +416,7 @@ impl Journal {
             }
             _ => storage(),
         })?;
+        crate::disk::written();
         check_root(root)?;
         let work = read(root, &scope)?.work;
         Ok(Self { root: directory, scope, work, _owner: owner })
@@ -438,6 +438,7 @@ impl Journal {
         )
         .map_err(|_| storage())?;
         durable_fs::publish(&path, &bytes).map_err(|_| storage())?;
+        crate::disk::written();
         self.work = work;
         Ok(())
     }

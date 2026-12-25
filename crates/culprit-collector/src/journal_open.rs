@@ -39,11 +39,17 @@ impl WalJournalConfig {
 }
 
 pub fn open_writer(path: &Path, storage: fn() -> Error) -> Result<Connection> {
-    Connection::open_with_flags(
-        path,
-        rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    )
-    .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
+    let flags = rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    let connection = Connection::open_with_flags(path, flags);
+    #[cfg(any(test, feature = "test-support"))]
+    let connection = connection.and_then(|mut connection| {
+        let hook = || {
+            culprit_admission::disk::written();
+            false
+        };
+        connection.commit_hook(Some(hook)).map(|()| connection)
+    });
+    connection.map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
 }
 
 pub fn check_connection(
