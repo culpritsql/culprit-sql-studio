@@ -26,6 +26,7 @@ pub use culprit_model::{Result, finding::Finding};
 
 pub mod acquisition;
 pub mod connection_churn;
+pub mod counter_growth;
 pub mod counter_period;
 pub mod engine_policy;
 pub mod evidence;
