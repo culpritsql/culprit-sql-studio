@@ -502,8 +502,9 @@ async fn saved_waits_rechecks_grant_and_route_after_projection() {
     }
 }
 
+/// Culprit wrote this statement itself, and it has no value of a customer in it.
 #[tokio::test]
-async fn dashboard_capability_action_sql_is_query_only() {
+async fn a_dashboard_tile_shows_the_sql_that_culprit_wrote_with_every_access() {
     let host = Host::new();
     let server = CulpritMcp::new(host.server.ws.clone(), Default::default());
     add_shop(&server);
@@ -512,10 +513,8 @@ async fn dashboard_capability_action_sql_is_query_only() {
     culprit_workspace::reports::save_for_connection(&server.ws, "shop", &saved).unwrap();
     let args = json!({"connection": "shop", "live": false}).as_object().unwrap().clone();
 
-    for (access, expected) in [
-        (AgentAccess::Query, json!("ALTER DATABASE CURRENT SET QUERY_STORE = ON (OPERATION_MODE = READ_WRITE);")),
-        (AgentAccess::Stats, Value::Null),
-    ] {
+    let expected = json!("ALTER DATABASE CURRENT SET QUERY_STORE = ON (OPERATION_MODE = READ_WRITE);");
+    for access in [AgentAccess::Query, AgentAccess::Stats] {
         server.ws.set_agent_access("shop", access).unwrap();
         let reply = server.handle("contract", "dashboard", args.clone()).await;
         assert_ne!(reply.is_error, Some(true), "{}", body(&reply));
