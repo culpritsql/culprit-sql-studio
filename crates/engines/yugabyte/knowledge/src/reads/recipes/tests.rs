@@ -220,6 +220,7 @@ async fn a_history_that_shows_only_the_login_s_own_work_says_so() {
 /// What opens the server's own views and functions, beside those of PostgreSQL.
 const OWN: &[(&str, &str)] = &[
     ("yb_active_session_history", "pg_read_all_stats"),
+    ("yb_pg_stat_plans", "pg_read_all_stats"),
     ("yb_servers_metrics", "yb_db_admin"),
     ("yb_terminated_queries", "pg_read_all_stats"),
 ];
