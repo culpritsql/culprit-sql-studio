@@ -1613,6 +1613,7 @@ keys = [
   "check.replica_lag.summary.slot_uncapped",
   "check.replica_lag.summary.stopped",
   "check.replica_lag.summary.threads_stopped",
+  "check.replica_lag.unconfirmed",
   "check.slow_storage.coverage",
   "check.slow_storage.fix.managed_instance",
   "check.slow_storage.fix.volume",

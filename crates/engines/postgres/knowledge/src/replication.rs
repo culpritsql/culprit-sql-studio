@@ -1,6 +1,6 @@
 //! Versioned sender, slot and recovery projections; the provider supplies qualified endpoint and pause access.
 
-use culprit_model::{Result, measurement::CounterUnit};
+use culprit_model::{Result, measurement::CounterUnit, replication::NativeReplicationSample};
 
 pub const SOURCE: &str = "postgres-replication";
 pub const MIN_REPLICATION_VERSION: u32 = 100_000;
@@ -162,11 +162,14 @@ pub fn validate_scan_context(row: &ReplicationPoint, context: &ReplicationScanCo
     Ok(())
 }
 
-pub fn belongs_to_legacy_projection(row: &ReplicationPoint, database_oid: &str) -> bool {
-    let properties = &row.sample.measurements.properties;
+/// A logical sender of another database isn't a copy of this one.
+pub fn concerns_database(sample: &NativeReplicationSample) -> bool {
+    let properties = &sample.measurements.properties;
     !(properties.get("kind").map(String::as_str) == Some("sender")
         && properties.get("logical").map(String::as_str) == Some("true")
-        && properties.get("database_oid").is_some_and(|observed| observed != database_oid))
+        && properties
+            .get("database_oid")
+            .is_some_and(|sent| properties.get("read_database_oid").is_some_and(|read| read != sent)))
 }
 
 fn iso(expression: &str) -> String {

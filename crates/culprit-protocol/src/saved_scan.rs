@@ -15,7 +15,8 @@ use culprit_model::{
     finding::FindingCause,
     native_counters::NativeCounterSet,
     posture::UpkeepReading,
-    resources::{Pressure, SequenceCapacity, SpaceUsage},
+    replication::NativeReplicationSample,
+    resources::{Pressure, Replica, SequenceCapacity, SpaceUsage},
     waits::NamedWait,
 };
 use std::convert::Infallible;
@@ -209,6 +210,12 @@ impl<Own, Recorded: OwnParts> ScanParts<Own, Recorded> {
     }
 }
 
+/// What a saved row holds about one copy of the data.
+pub enum CopyFact<'a, Own> {
+    Counted(&'a NativeReplicationSample),
+    Own(&'a Own),
+}
+
 /// What the wait counters of a capture say about the database.
 pub struct DatabaseWaits {
     pub waits: Vec<NamedWait>,
@@ -223,6 +230,9 @@ pub enum ScanRead<Own, Source, Row, Recorded: OwnParts> {
     Facts(ReadRows<Own, Source, Own, Recorded>),
     /// The host keeps the checked counters. The rows are in the order of the capture.
     Waits(fn(&WaitCounterRead<'_>, &[&WaitCounterObservation]) -> Result<DatabaseWaits>),
+    /// Each row is about one copy of the data, or about none that can be late. The host compares the capture with the
+    /// one before it.
+    Copies(fn(CopyFact<'_, Own>) -> Option<Replica>),
 }
 
 /// An engine's answer for each kind of capture. It names every kind, so a new dataset doesn't compile without one.

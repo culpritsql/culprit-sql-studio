@@ -184,16 +184,26 @@ impl<'a, F: RecordedFinding + Clone> FindingRows<'a, F> {
 pub struct OperationalEvidence {
     capture: DiagnosticCaptureRef,
     measured: Vec<(FindingCause, usize)>,
+    named: Vec<(String, usize)>,
     groups: BTreeMap<DeadlockGroup, Vec<usize>>,
 }
 
 impl OperationalEvidence {
     pub fn bind<D: RetainedRecord>(original: &OriginalProjection<'_, D>) -> Self {
-        Self { capture: original.original().clone(), measured: Vec::new(), groups: BTreeMap::new() }
+        Self { capture: original.original().clone(), measured: Vec::new(), named: Vec::new(), groups: BTreeMap::new() }
     }
 
     pub fn record(&mut self, cause: FindingCause, position: usize) {
         self.measured.push((cause, position));
+    }
+
+    /// The row says something about a subject that findings name.
+    pub fn record_subject(&mut self, name: String, position: usize) {
+        self.named.push((name, position));
+    }
+
+    pub fn rows_about<'a>(&'a self, name: &'a str) -> impl Iterator<Item = usize> + 'a {
+        self.named.iter().filter(move |(subject, _)| subject == name).map(|&(_, position)| position)
     }
 
     pub(super) fn record_graph(&mut self, group: DeadlockGroup, position: usize) {

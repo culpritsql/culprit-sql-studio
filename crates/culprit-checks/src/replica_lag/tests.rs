@@ -223,3 +223,27 @@ fn a_slot_needs_its_owners_statement() {
     assert_eq!(lost(Some(inspect)), 1);
     assert_eq!(lost(None), 0);
 }
+
+#[test]
+fn a_copy_counts_only_when_the_capture_before_was_in_trouble_too() {
+    let copy = |name: &str, database: &str, lag: f64| {
+        let mut copy = Replica::new(name, ReplicaRole::Replica);
+        (copy.database, copy.lag_seconds) = (Some(database.into()), Some(lag));
+        copy
+    };
+    let server = ScanFixture::of(&PROFILE).admit().scan().server().clone();
+    let judged = |before: &[Replica], now: Replica| {
+        let lasting = Lasting::between(before, vec![((), now)], &server, NativeAdvice::default());
+        (lasting.copies.len(), lasting.unconfirmed)
+    };
+    let (kept, held_back) = ((1, false), (0, true));
+
+    assert_eq!(judged(&[], copy("east", "shop", 60.0)), held_back);
+    assert_eq!(judged(&[copy("east", "shop", 60.0)], copy("east", "shop", 60.0)), kept);
+    // In time before, another copy, the same name in another database: none of them says that this one was late.
+    for before in [copy("east", "shop", 1.0), copy("west", "shop", 60.0), copy("east", "crm", 60.0)] {
+        assert_eq!(judged(&[before], copy("east", "shop", 60.0)), held_back);
+    }
+    // A copy that is in time is shown at once.
+    assert_eq!(judged(&[], copy("east", "shop", 1.0)), kept);
+}

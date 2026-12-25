@@ -5,14 +5,22 @@ use crate::{
     check_list::MysqlCheck,
     facts::MysqlFact,
     operations::{GLOBAL_STATUS, INNODB_METRICS, TRANSACTIONS},
-    scan::pressure::{oldest_saved_transaction, readings::PressureReadings},
+    scan::{
+        pressure::{oldest_saved_transaction, readings::PressureReadings},
+        project_channel,
+    },
 };
-use culprit_check_kit::{ListedCheck, SharedCheck};
-use culprit_model::{Result, derived_diagnosis::EvidenceUse, resources::Pressure};
+use culprit_check_kit::ListedCheck;
+use culprit_model::{
+    Result,
+    derived_diagnosis::EvidenceUse,
+    resources::{Pressure, Replica},
+};
 use culprit_protocol::{
     DatasetFields::*,
     saved_scan::{
-        SavedCapture, SavedRow, SavedScans, SavedSource, ScanAnswer, ScanParts, ScanRead, ScanSources, ScanUse,
+        CopyFact, SavedCapture, SavedRow, SavedScans, SavedSource, ScanAnswer, ScanParts, ScanRead, ScanSources,
+        ScanUse,
     },
 };
 use std::convert::Infallible;
@@ -37,7 +45,7 @@ where
                 Jobs => ScanUse::EvidenceOnly(EvidenceUse::Report),
                 Operational => ScanUse::Read(ScanRead::Rows(operational)),
                 Cleanup => ScanUse::Read(ScanRead::Rows(cleanup)),
-                Replication => ScanUse::awaits([SharedCheck::ReplicaLag.id()]),
+                Replication => ScanUse::Read(ScanRead::Copies(copy)),
                 ReadableSecondaryRecovery | MaintenanceProgress | RetainedPlans => ScanUse::NotCollected,
                 Native(dataset) => match dataset {
                     MysqlCaptureDataset::Galera | MysqlCaptureDataset::GroupReplication => {
@@ -49,6 +57,11 @@ where
             },
         }
     }
+}
+
+fn copy<Own>(fact: CopyFact<'_, Own>) -> Option<Replica> {
+    let CopyFact::Counted(row) = fact else { return None };
+    project_channel(&row.measurements)
 }
 
 /// The row locks since the start, and the undo logs that wait for purge.

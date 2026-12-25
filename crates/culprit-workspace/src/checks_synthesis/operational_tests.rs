@@ -79,18 +79,20 @@ fn next_operational_capture() -> u64 {
     NEXT.fetch_add(1, Ordering::SeqCst)
 }
 
-/// The capture after its whole way through the archive, read with its own kind of rows.
 pub(super) async fn seal_operational(source: CollectionDescription, records: Vec<TelemetryRecord>) -> EvidenceCapture {
+    seal_between(source, records, "2020-01-01T12:00:00Z", "2020-01-01T12:00:01Z").await
+}
+
+/// The capture after its whole way through the archive, read with its own kind of rows.
+pub(super) async fn seal_between(
+    source: CollectionDescription,
+    records: Vec<TelemetryRecord>,
+    from: &str,
+    until: &str,
+) -> EvidenceCapture {
     let streams = source.observation.collection().streams();
     let families: Vec<_> = streams.iter().filter_map(|stream| EvidenceFamily::from_stream(*stream)).collect();
-    let fixture = ReadOnlyFixture::capture_at(
-        source,
-        records,
-        next_operational_capture(),
-        "2020-01-01T12:00:00Z",
-        "2020-01-01T12:00:01Z",
-    )
-    .await;
+    let fixture = ReadOnlyFixture::capture_at(source, records, next_operational_capture(), from, until).await;
     let transport = fixture.transport();
     let recovery = ObjectRecoveryReader::open(transport.clone(), fixture.contract).await.unwrap();
     let range = reopen(&recovery, &fixture.manifest.range_id).await.unwrap();

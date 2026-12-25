@@ -65,7 +65,7 @@ pub async fn acquire<R: QueryRead>(reader: &mut R, platform: Option<Platform>) -
     let replicas = snapshot
         .observations
         .iter()
-        .filter(|row| knowledge::belongs_to_legacy_projection(row, &before.database_oid))
+        .filter(|row| knowledge::concerns_database(&row.sample))
         .filter_map(|row| project(&row.sample))
         .collect();
     Ok(Acquired { replicas, snapshot, complete_visibility, profile_unavailable })

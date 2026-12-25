@@ -7,34 +7,35 @@ use crate::{
     evidence::NativeProjection,
     facts::EngineFact,
     telemetry::{
-        CollectionDescription, NativeDataset, RowRules, SnapshotDataset, SourceObservation, SourceReadQuestion,
-        TelemetryRecord, checked_wait_counters,
+        CollectionDescription, NativeDataset, ReplicationFact, RowRules, SnapshotDataset, SourceObservation,
+        SourceReadQuestion, TelemetryRecord, checked_wait_counters,
     },
     waits::PressureNative,
 };
+use culprit_checks::replica_lag::{Lasting, missing_confirmation};
 use culprit_evidence::original_projection::{
     coverage::RetainedCoverage,
     finding::OperationalEvidence,
     state::{CapturedRows, record_sources},
 };
 use culprit_model::{
-    EngineId,
+    EngineId, SourceId, SourceOutcome, SourceState,
     catalog::{IndexStat, TableStat},
+    coverage::{source_gap, sources},
     derived_diagnosis::{DerivedOutputGap, EvidenceUse},
     locate_error,
     native_counters::NativeCounterSet,
-    resources::SequenceCapacity,
+    resources::{Replica, SequenceCapacity},
 };
 use culprit_protocol::{
     ObservedSample, ProjectedFindings,
     saved_scan::{
-        DatabaseWaits, MeasuredRow, OwnParts, SavedCapture, SavedRow, SavedScans, SavedSource, ScanAnswer, ScanCatalog,
-        ScanParts, ScanRead, ScanSources, ScanUse,
+        CopyFact, DatabaseWaits, MeasuredRow, OwnParts, SavedCapture, SavedRow, SavedScans, SavedSource, ScanAnswer,
+        ScanCatalog, ScanParts, ScanRead, ScanSources, ScanUse,
     },
     wait_semantics::{WaitCounterObservation, counters::WaitCounterRead},
 };
-use std::convert::Infallible;
-use std::sync::LazyLock;
+use std::{convert::Infallible, sync::LazyLock};
 
 /// An engine without such a part never makes one.
 macro_rules! none_of_its_own {
@@ -90,11 +91,13 @@ impl SavedRow for Observation {
 pub trait SavedCaptures: RowRules {
     /// What the checks do with this kind of capture.
     fn use_in_scan(&self, source: SavedSource<NativeDataset>) -> ScanUse<()>;
-    /// Only for a dataset that the engine reads for a scan.
+    /// Only for a dataset that the engine reads for a scan. `before` is the same capture one round earlier, for what
+    /// counts only when it lasts.
     fn write(
         &self,
         dataset: SnapshotDataset,
         original: &NativeProjection<'_>,
+        before: Option<&NativeProjection<'_>>,
         snapshot: &mut SnapshotDraft,
         measured: &mut OperationalEvidence,
     ) -> Result<()>;
@@ -138,6 +141,7 @@ impl SavedCaptures for SharedCaptures {
         &self,
         _dataset: SnapshotDataset,
         _original: &NativeProjection<'_>,
+        _before: Option<&NativeProjection<'_>>,
         _snapshot: &mut SnapshotDraft,
         _measured: &mut OperationalEvidence,
     ) -> Result<()> {
@@ -191,6 +195,7 @@ where
         &self,
         dataset: SnapshotDataset,
         original: &NativeProjection<'_>,
+        before: Option<&NativeProjection<'_>>,
         snapshot: &mut SnapshotDraft,
         measured: &mut OperationalEvidence,
     ) -> Result<()> {
@@ -228,6 +233,10 @@ where
                 write_parts(parts, source, &[], complete, snapshot, measured)
             }
             ScanRead::Waits(explain) => write_waits(explain, original, snapshot, measured),
+            ScanRead::Copies(explain) => {
+                let copies = |original| copies(original, self.fact, explain);
+                write_copies(copies(original)?, before.map(copies).transpose()?, original, snapshot, measured)
+            }
         }
     }
 }
@@ -340,6 +349,59 @@ fn write_waits(
     snapshot.waits = explained.waits;
     snapshot.pressure.get_or_insert_with(Pressure::default).native.wait_counters = Some(Box::new(read));
     record_rows(explained.measured, measured);
+    Ok(())
+}
+
+type SeenCopies = Vec<(usize, Replica)>;
+
+/// The copies that a capture is about, each with the position of its row.
+fn copies<Own>(
+    original: &NativeProjection<'_>,
+    own: fn(&EngineFact) -> Option<&Own>,
+    explain: fn(CopyFact<'_, Own>) -> Option<Replica>,
+) -> Result<SeenCopies> {
+    let mut seen = Vec::new();
+    for (position, row) in original.records().iter().enumerate() {
+        let TelemetryRecord::Replication(row) = &row.row().record else { return Err(locate_error!(invalid())) };
+        let fact = match &row.fact {
+            ReplicationFact::Native(sample) => CopyFact::Counted(sample),
+            ReplicationFact::Engine(fact) => CopyFact::Own(own(fact).ok_or_else(|| locate_error!(invalid()))?),
+        };
+        seen.extend(explain(fact).map(|copy| (position, copy)));
+    }
+    Ok(seen)
+}
+
+fn write_copies(
+    now: SeenCopies,
+    before: Option<SeenCopies>,
+    original: &NativeProjection<'_>,
+    snapshot: &mut SnapshotDraft,
+    measured: &mut OperationalEvidence,
+) -> Result<()> {
+    let header = original.source().observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
+    let names = original.records().iter().filter_map(|row| match &row.row().record {
+        TelemetryRecord::Replication(row) => Some(row.source.as_str()),
+        _ => None,
+    });
+    record_sources(&mut snapshot.sources, &header.sources, names, original.is_read_complete())?;
+    let before: Vec<_> = before.unwrap_or_default().into_iter().map(|(_, copy)| copy).collect();
+    let advice = <dyn crate::NativeReplication>::for_engine(&snapshot.server.engine).lag_advice();
+    let lasting = Lasting::between(&before, now, &snapshot.server, advice);
+    let reads: Vec<_> = header.sources.iter().map(|read| read.source.as_str()).collect();
+    let gap = if lasting.unconfirmed { Some(missing_confirmation()) } else { source_gap(&snapshot.sources, &reads) };
+    // The check asks about all copies, whatever the engine calls its reads of them.
+    let copies = SourceOutcome {
+        source: SourceId::from_static(sources::REPLICATION),
+        state: if gap.is_some() { SourceState::Partial } else { SourceState::Collected },
+        reason: gap,
+    };
+    RetainedCoverage::record(&mut snapshot.sources, copies);
+    let pressure = snapshot.pressure.get_or_insert_with(Pressure::default);
+    for (position, copy) in lasting.copies {
+        measured.record_subject(copy.name.clone(), position);
+        pressure.replicas.push(copy);
+    }
     Ok(())
 }
 

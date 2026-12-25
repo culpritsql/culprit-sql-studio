@@ -14,6 +14,7 @@ use culprit_protocol::{
     derived_diagnosis::DerivedChangeEvaluation,
     replication_pressure::{
         ReplicationMeasurement, ReplicationReadings, ReplicationSource, qualified_context, replication_history,
+        replication_series,
     },
 };
 
@@ -25,6 +26,19 @@ pub(super) struct ReplicationComparison<'a, Row: RetainedRecord> {
     previous_index: u16,
     observed_after: String,
     observed_until: String,
+}
+
+/// The replication capture right before the primary one.
+pub fn preceding_replication<'a, Row: RetainedRecord>(
+    selection: &SelectedOriginals<'a, Row>,
+) -> Result<Option<Original<'a, Row>>>
+where
+    Row::Source: ReplicationSource<Record = Row>,
+{
+    let originals = selection.all();
+    let candidates = originals.iter().enumerate().skip(1).map(|(index, original)| (index, original.source()));
+    let series = replication_series(selection.primary().source(), candidates)?;
+    Ok(series.preceding.first().map(|&index| originals[index]))
 }
 
 impl<'a, Row: RetainedRecord> ReplicationComparison<'a, Row>

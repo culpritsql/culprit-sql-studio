@@ -3,7 +3,10 @@ use super::{Finding, FindingContext, Result};
 use crate::evidence::NativeProjection;
 use crate::retained_synthesis::collected_evidence::catalogs::CatalogContext;
 use crate::telemetry::TelemetryRecord;
-use culprit_evidence::original_projection::finding::{FindingEvidence, FindingLinks, OperationalEvidence};
+use culprit_evidence::original_projection::{
+    changes::preceding_replication,
+    finding::{FindingEvidence, FindingLinks, OperationalEvidence},
+};
 use culprit_model::resources::OpenTransaction;
 use culprit_protocol::derived_diagnosis::DerivedFindingScope;
 
@@ -18,8 +21,10 @@ pub(super) fn findings(
     context: &mut FindingContext<'_>,
 ) -> Result<()> {
     let primary = selection.primary();
+    let before = preceding_replication(selection)?;
     let analysis = crate::retained_synthesis::collected_evidence::analyze_operational_original_registered(
         primary,
+        before,
         catalogs,
         context.pipeline,
         context.engine.roster(),
@@ -64,5 +69,6 @@ fn references(
         }) || native.is_some_and(|projection| projection.includes(record, finding));
         matches.then_some(position)
     });
-    measured.references(original, &finding.facts.base, positions)
+    let named = measured.rows_about(&finding.subject.name);
+    measured.references(original, &finding.facts.base, positions.chain(named))
 }

@@ -3,22 +3,23 @@
 use crate::{
     facts::PostgresFact,
     maintenance::FreezeAge,
+    reads::native::replication::project,
+    replication::concerns_database,
     retention::{RetentionSnapshot, cleanup::RetentionRow},
     scan::pressure::{ScanPressure, project_cleanup},
     scan_sources::MULTIXACTS,
 };
-use culprit_check_kit::{ListedCheck, SharedCheck};
 use culprit_model::{
     Error, Result, SourceOutcome, StateSourceCoverage, coverage::read_outcome, derived_diagnosis::EvidenceUse,
-    error_detail::DeliveryProblem, locate_error, native_counters::counter_number,
+    error_detail::DeliveryProblem, locate_error, native_counters::counter_number, resources::Replica,
 };
 use culprit_postgres_portable::capture::PostgresDataset;
 use culprit_protocol::{
     DatasetFields::*,
     captured_snapshot::OperationalSource,
     saved_scan::{
-        OwnParts, SavedCapture, SavedRow, SavedScans, SavedSource, ScanAnswer, ScanParts, ScanRead, ScanSources,
-        ScanUse,
+        CopyFact, OwnParts, SavedCapture, SavedRow, SavedScans, SavedSource, ScanAnswer, ScanParts, ScanRead,
+        ScanSources, ScanUse,
     },
 };
 use std::convert::Infallible;
@@ -61,7 +62,7 @@ where
                     ScanUse::EvidenceOnly(EvidenceUse::Incidents)
                 }
                 Jobs | MaintenanceProgress => ScanUse::EvidenceOnly(EvidenceUse::Report),
-                Replication => ScanUse::awaits([SharedCheck::ReplicaLag.id()]),
+                Replication => ScanUse::Read(ScanRead::Copies(copy)),
                 RetainedPlans => ScanUse::NotCollected,
                 Native(dataset) => match dataset {
                     PostgresDataset::TransactionMetadata => ScanUse::EvidenceOnly(EvidenceUse::Incidents),
@@ -69,6 +70,11 @@ where
             },
         }
     }
+}
+
+fn copy<Own>(fact: CopyFact<'_, Own>) -> Option<Replica> {
+    let CopyFact::Counted(row) = fact else { return None };
+    project(row).filter(|_| concerns_database(row))
 }
 
 /// The age of the oldest MultiXact, and the connections since the last reset.

@@ -16,6 +16,7 @@ use culprit_protocol::{
 use std::collections::BTreeMap;
 mod replication;
 use replication::ReplicationComparison;
+pub use replication::preceding_replication;
 
 /// A settings projection keeps its authenticated pair even if the interpreter observed no changes.
 pub struct SettingChanges<'a, Row: RetainedRecord, Identity> {

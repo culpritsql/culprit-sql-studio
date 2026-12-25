@@ -2256,6 +2256,7 @@ async fn an_operational_meaning_runs_after_owner_and_catalog_admission() {
     assert!(
         operational::analyze_operational_original_registered(
             &original,
+            None,
             &catalogs::CatalogContext::default(),
             &pipeline,
             &excluded,
@@ -2274,6 +2275,7 @@ async fn an_operational_meaning_runs_after_owner_and_catalog_admission() {
     assert!(
         operational::analyze_operational_original_registered(
             &original,
+            None,
             &other_catalog,
             &pipeline,
             &full,
@@ -2286,6 +2288,7 @@ async fn an_operational_meaning_runs_after_owner_and_catalog_admission() {
 
     let report = operational::analyze_operational_original_registered(
         &original,
+        None,
         &catalogs::CatalogContext::default(),
         &pipeline,
         &full,

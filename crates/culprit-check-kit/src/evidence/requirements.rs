@@ -178,6 +178,9 @@ pub enum Requirement<'a> {
         timed_files: bool,
         complete: bool,
     },
+    /// The copies of this database. Their rows never prove that every copy was seen, so a scan without a finding doesn't
+    /// say that all of them are fine.
+    Replicas,
     Settings,
     /// Native configuration cases may need a separately qualified same-read server role.
     ConfigurationApplicability,
@@ -865,6 +868,11 @@ impl Requirement<'_> {
                     }
                 }
                 if *complete { Available } else { insufficient(message!("evidence.incomplete_coverage")) }
+            }
+            Self::Replicas if s.pressure().is_none() => Unavailable(message!("evidence.pressure_missing").into()),
+            Self::Replicas => {
+                let gap = source_gap(s.sources(), &[sources::REPLICATION]);
+                Insufficient(gap.unwrap_or_else(|| message!("evidence.incomplete_coverage").into()))
             }
             Self::Settings if !s.has_settings() => insufficient(message!("evidence.no_settings")),
             Self::Deadlocks if s.deadlocks().is_none() => insufficient(message!("evidence.no_deadlocks")),

@@ -34,6 +34,7 @@ pub fn is_blanked(requires: &[Requirement<'_>]) -> bool {
         }
         Requirement::Pressure { .. }
         | Requirement::CurrentDatabaseQueue(_)
+        | Requirement::Replicas
         | Requirement::Tables(_)
         | Requirement::IndexCatalog
         | Requirement::IndexHistory

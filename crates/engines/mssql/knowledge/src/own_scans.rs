@@ -22,7 +22,7 @@ use crate::{
     snapshot_facts::MssqlSnapshotFacts,
     workload_advice::TuningAdvice,
 };
-use culprit_check_kit::{ListedCheck, SharedCheck};
+use culprit_check_kit::ListedCheck;
 use culprit_model::{
     Error, Result, SourceState, StateSourceCoverage,
     catalog::{MissingIndex, Setting},
@@ -31,15 +31,15 @@ use culprit_model::{
     error_detail::DeliveryProblem,
     finding::FindingCause,
     locate_error,
-    resources::Pressure,
+    resources::{Pressure, Replica},
 };
 use culprit_protocol::{
     DatasetFields, StateSnapshotDescription,
     activity::{ActivityLock, RequestPoint, RequestSession},
     captured_snapshot::OperationalSource,
     saved_scan::{
-        DatabaseWaits, OwnParts, SavedCapture, SavedRow, SavedScans, SavedSource, ScanAnswer, ScanParts, ScanRead,
-        ScanSources, ScanUse,
+        CopyFact, DatabaseWaits, OwnParts, SavedCapture, SavedRow, SavedScans, SavedSource, ScanAnswer, ScanParts,
+        ScanRead, ScanSources, ScanUse,
     },
     source_observation::CollectionSource,
     wait_semantics::{WaitCounterObservation, counters::WaitCounterRead},
@@ -105,7 +105,7 @@ where
                     ScanUse::EvidenceOnly(EvidenceUse::Incidents)
                 }
                 Jobs => ScanUse::EvidenceOnly(EvidenceUse::Report),
-                Replication => ScanUse::awaits([SharedCheck::ReplicaLag.id()]),
+                Replication => ScanUse::Read(ScanRead::Copies(copy)),
                 StatementCounters | StatementDefinitions | Sequences | MaintenanceProgress => ScanUse::NotCollected,
                 Native(dataset) => dataset.scan_use().map(|analysis| match analysis {
                     DatabaseAnalysis::PlanCache => ScanRead::Rows(plan_cache),
@@ -229,6 +229,15 @@ where
     }
     parts.upkeep = Some(backup.reading());
     Ok(parts)
+}
+
+/// An availability replica or a geo link. Hyperscale's own copies share the storage, and their rows say no lag.
+fn copy<Session, Lock, Source, Row>(fact: CopyFact<'_, Fact<Session, Lock, Source, Row>>) -> Option<Replica> {
+    match fact {
+        CopyFact::Own(MssqlFact::AvailabilityGroup(row)) => row.scan_summary(),
+        CopyFact::Own(MssqlFact::GeoLink(row)) => row.scan_summary(),
+        _ => None,
+    }
 }
 
 /// What the optimizer asked for. The check needs the tables and indexes of the same database beside it.

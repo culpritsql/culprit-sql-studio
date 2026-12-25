@@ -10,7 +10,10 @@ use culprit_model::finding::{
     Actionability, Category, Confidence, DashboardSignalSlot, FindingRole, Subject, SubjectKind,
 };
 use culprit_model::resources::{Replica, ReplicaCondition, ReplicaRole};
-use culprit_model::{Engine, EngineRefusal, Fix, ReplicaLagKind, Result, ServerInfo, Severity, Unit, format, key, t};
+use culprit_model::{
+    Engine, EngineRefusal, Fix, LocalizedText, ReplicaLagKind, Result, ServerInfo, Severity, Unit, format, key,
+    message, t,
+};
 
 const GB: f64 = 1024.0 * 1024.0 * 1024.0;
 
@@ -23,19 +26,16 @@ pub struct NativeAdvice {
 }
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    let mut declaration = CheckDecl::new(
-        SharedCheck::ReplicaLag,
-        Category::Configuration,
-        &[Requirement::Pressure { signal: None, timed_files: false, complete: false }],
-        || culprit_check_kit::CheckText {
-            title: culprit_model::t!("check.replica_lag.info.title"),
-            description: culprit_model::t!("check.replica_lag.info.description"),
-        },
-    );
+    let mut declaration =
+        CheckDecl::new(SharedCheck::ReplicaLag, Category::Configuration, &[Requirement::Replicas], || {
+            culprit_check_kit::CheckText {
+                title: culprit_model::t!("check.replica_lag.info.title"),
+                description: culprit_model::t!("check.replica_lag.info.description"),
+            }
+        });
     declaration.applicability = Applicability::OptIn;
     declaration.refine_role = Some(FindingRole::ReplicaLag);
     declaration.dashboard_slot = Some(DashboardSignalSlot::ReplicaLag);
-    // Normalized rows alone cannot qualify complete native replication coverage.
     declaration
 });
 
@@ -156,20 +156,57 @@ pub struct InactiveSlot<'s> {
     actionability: Actionability,
 }
 
+enum Trouble<'s> {
+    LostSlot,
+    Slot(InactiveSlot<'s>),
+    Copy(ReplicaStatus),
+}
+
+fn trouble<'s>(r: &'s Replica, server: &ServerInfo, advice: NativeAdvice) -> Option<Trouble<'s>> {
+    match r.role {
+        ReplicaRole::Slot if advice.inspect_slot.is_none() => None,
+        ReplicaRole::Slot if r.wal_status.as_deref() == Some("lost") => Some(Trouble::LostSlot),
+        ReplicaRole::Slot => inactive_slot(server, r).map(Trouble::Slot),
+        _ => stopped_or_behind(server, r).map(Trouble::Copy),
+    }
+}
+
 fn cases<'s>(replicas: &'s [Replica], server: &ServerInfo, engine: Engine, advice: NativeAdvice) -> Vec<Lagging<'s>> {
-    replicas
-        .iter()
-        .filter_map(|r| match r.role {
-            ReplicaRole::Slot if advice.inspect_slot.is_some() && r.wal_status.as_deref() == Some("lost") => {
-                Some(Lagging::LostSlot(r))
-            }
-            ReplicaRole::Slot => advice.inspect_slot.and_then(|_| inactive_slot(server, r)).map(Lagging::Slot),
-            _ => stopped_or_behind(server, r).map(|status| {
-                let kind = engine.spec().replica_lag_kind();
+    let kind = engine.spec().replica_lag_kind();
+    let case = |r: &'s Replica| {
+        Some(match trouble(r, server, advice)? {
+            Trouble::LostSlot => Lagging::LostSlot(r),
+            Trouble::Slot(slot) => Lagging::Slot(slot),
+            Trouble::Copy(status) => {
                 Lagging::Replica { replica: r, status, kind, unread: is_unread(server, r, kind, advice) }
-            }),
+            }
         })
-        .collect()
+    };
+    replicas.iter().filter_map(case).collect()
+}
+
+/// The copies that a saved capture may judge.
+pub struct Lasting<Row> {
+    pub copies: Vec<(Row, Replica)>,
+    /// A copy is in trouble in this capture and wasn't in the one before.
+    pub unconfirmed: bool,
+}
+
+impl<Row> Lasting<Row> {
+    /// A copy is often late for a moment. Saved captures come every few minutes, so there it becomes a finding only
+    /// when the capture before shows it too.
+    pub fn between(before: &[Replica], now: Vec<(Row, Replica)>, server: &ServerInfo, advice: NativeAdvice) -> Self {
+        let in_trouble = |copy: &Replica| trouble(copy, server, advice).is_some();
+        let same = |a: &Replica, b: &Replica| (a.role, &a.name, &a.database) == (b.role, &b.name, &b.database);
+        let known = |copy: &Replica| before.iter().any(|earlier| same(earlier, copy) && in_trouble(earlier));
+        let seen = now.len();
+        let copies: Vec<_> = now.into_iter().filter(|(_, copy)| !in_trouble(copy) || known(copy)).collect();
+        Self { unconfirmed: copies.len() < seen, copies }
+    }
+}
+
+pub fn missing_confirmation() -> LocalizedText {
+    message!("check.replica_lag.unconfirmed").into()
 }
 
 /// How a replica, a logical consumer or this server stands, when it is stopped or behind.

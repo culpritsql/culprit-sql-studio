@@ -405,3 +405,23 @@ fn malformed_native_clock_position_counter_actor_or_source_kind_is_rejected() {
         assert!(decode(&native_row("pg_replication_slots", "consumer", values)).is_err(), "{key}={value}");
     }
 }
+
+#[test]
+fn a_logical_sender_of_another_database_is_not_a_copy_of_this_one() {
+    let sender = |logical: &str, database: Option<&str>| {
+        let mut sample = decode(&native_row("pg_replication_slots", "consumer", slot())).unwrap().sample;
+        let properties = &mut sample.measurements.properties;
+        properties.extend(
+            [("kind", "sender"), ("logical", logical), ("read_database_oid", "16384")]
+                .map(|(key, value)| (key.into(), value.into())),
+        );
+        properties.remove("database_oid");
+        properties.extend(database.map(|oid| ("database_oid".into(), oid.into())));
+        crate::replication::concerns_database(&sample)
+    };
+    assert!(!sender("true", Some("16385")));
+    assert!(sender("true", Some("16384")));
+    assert!(sender("true", None));
+    // A physical sender feeds a copy of the whole server.
+    assert!(sender("false", Some("16385")));
+}

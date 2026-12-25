@@ -421,6 +421,27 @@ fn workload_completeness_and_its_explanation_agree_for_partial_missing_and_empty
 }
 
 #[test]
+fn copies_are_never_called_fine_and_the_reason_is_the_gap_of_their_read_when_it_has_one() {
+    let judged = |pressure: Option<Pressure>, read: Option<SourceOutcome>| {
+        let mut scan = fields();
+        scan.pressure = pressure;
+        scan.sources.extend(read);
+        assess_in(&[Requirement::Replicas], &assemble(scan), EngineAccess::admitted(profile::engine()))
+    };
+    let generic = t!("evidence.incomplete_coverage");
+    for (read, expected) in [
+        (None, generic.as_str()),
+        (Some(outcome(sources::REPLICATION, SourceState::Collected, None)), generic.as_str()),
+        (Some(outcome(sources::REPLICATION, SourceState::Partial, Some("late once"))), "late once"),
+        (Some(outcome(sources::REPLICATION, SourceState::Unavailable, Some("refused"))), "refused"),
+    ] {
+        let CheckEvidence::Insufficient(reason) = judged(Some(Pressure::default()), read) else { panic!("{expected}") };
+        assert_eq!(reason.text(), expected);
+    }
+    assert!(matches!(judged(None, None), CheckEvidence::Unavailable(_)));
+}
+
+#[test]
 fn a_window_without_statements_keeps_the_empty_window_reason_before_coverage() {
     let mut empty = fields();
     empty.workload = Some(workload(Vec::new()));

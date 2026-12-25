@@ -1,14 +1,17 @@
 //! What Culprit collects either reaches a check, or the engine says why not.
 use culprit_core::{
     Observation, ObservationBody,
+    facts::{EngineFact, MssqlFact},
     retained_synthesis::collected_evidence::{captures_of, is_shared},
     telemetry::*,
 };
 use culprit_model::{
-    DatabaseIdentity, Engine, MeasurementScope, NativeIdentity, StateSourceCoverage,
+    Counter, DatabaseIdentity, Engine, MeasurementScope, NativeIdentity, StateSourceCoverage,
+    check_evidence::CheckStatus,
     derived_diagnosis::{DerivedOutputCoverage, EvidenceUse},
     native_counters::{CounterUnit, NativeCounterSample, NativeCounterSet},
     resources::SequenceCapacity,
+    t,
 };
 use culprit_mssql::focused_recipe;
 use culprit_mssql_portable::capture::MssqlDataset;
@@ -18,8 +21,11 @@ use culprit_protocol::{
     saved_scan::{SavedSource, ScanUse},
 };
 
-use super::operational_tests::{RECORDED_AT, display, mssql_database_base, policy, seal_operational};
-use crate::capture_fixtures::cleanup::{CleanupCase, cleanup_evidence};
+use super::operational_tests::{RECORDED_AT, display, mssql_database_base, policy, seal_between, seal_operational};
+use crate::capture_fixtures::{
+    cleanup::{CleanupCase, cleanup_evidence},
+    replication::{ReplicationCase, read_at, replication_evidence},
+};
 
 fn collection(selector: &RecipeSelector) -> TelemetryCollection {
     match selector {
@@ -61,12 +67,9 @@ fn every_recipe_of_every_engine_reaches_a_check_or_says_why_not() {
         ("mssql.managed-instance-resource-history", &["tier-limit"]),
         ("mssql.pool-resource-history", &["tier-limit"]),
         ("mssql.query-compilation", &["compilation-policy"]),
-        ("mssql.replication", &["replica-lag"]),
         ("mssql.resource-history", &["tier-limit"]),
         ("mssql.statement-grants", &["memory-grant"]),
         ("mysql.group-replication", &["cluster-health"]),
-        ("mysql.replication", &["replica-lag"]),
-        ("postgres.replication", &["replica-lag"]),
         ("yugabyte.operational", &[]),
     ];
     // The engine has a read of its own for these.
@@ -131,9 +134,9 @@ async fn a_capture_that_no_check_reads_publishes_the_reason_or_the_awaited_check
     };
     let native = |dataset| SnapshotDataset::Native(NativeDataset::Mssql(dataset));
 
-    let (replication, found) = published(capture(SnapshotDataset::Replication)).await;
-    let DerivedOutputCoverage::AwaitsCheck { checks } = replication else { panic!("{replication:?}") };
-    assert_eq!(checks, ["replica-lag"]);
+    let (grants, found) = published(capture(native(MssqlDataset::StatementGrants))).await;
+    let DerivedOutputCoverage::AwaitsCheck { checks } = grants else { panic!("{grants:?}") };
+    assert_eq!(checks, ["memory-grant"]);
     assert!(found.is_empty());
 
     let (memory, found) = published(capture(native(MssqlDataset::MemoryFailures))).await;
@@ -222,4 +225,57 @@ async fn a_saved_sequence_is_reported_near_its_end_without_the_tables_and_indexe
     let (coverage, found) = published(mssql_sequence("5000")).await;
     assert_eq!(coverage, DerivedOutputCoverage::Evaluated);
     assert!(found.is_empty(), "{found:?}");
+}
+
+/// A link to a copy in another region that is this many seconds late.
+fn geo_link(lag: u64) -> Capture {
+    let (source, mut rows) = replication_evidence(ReplicationCase::MssqlGeoLink);
+    let [TelemetryRecord::Replication(row)] = rows.as_mut_slice() else { panic!("one link") };
+    let ReplicationFact::Engine(EngineFact::Mssql(MssqlFact::GeoLink(link))) = &mut row.fact else { panic!("a link") };
+    link.lag_seconds = Some(Counter::new(lag));
+    (source, rows)
+}
+
+#[tokio::test]
+async fn a_saved_late_copy_is_reported_only_when_the_capture_before_shows_it_too() {
+    // The findings about copies, and the state of the check with a reason if it couldn't answer.
+    let judged = async |before: Option<Capture>, (source, rows): Capture| {
+        let before = match before {
+            Some(before) => {
+                let (source, rows) = read_at(before, "11:50");
+                Some(seal_between(source, rows, "2020-01-01T11:50:00Z", "2020-01-01T11:50:01Z").await)
+            }
+            None => None,
+        };
+        let now = seal_operational(source, rows).await;
+        let output =
+            policy().synthesize_captures(&now, &before.iter().collect::<Vec<_>>(), RECORDED_AT, &display()).unwrap();
+        output.validate().unwrap();
+        let checks = &output.description.finding_evaluations.checks;
+        let state = checks.iter().find(|state| state.check == "replica-lag").unwrap();
+        let found: Vec<_> = output.findings.iter().filter(|row| row.finding.check == "replica-lag").collect();
+        // A finding leads to the saved row of its copy.
+        assert!(found.iter().all(|row| !row.inputs.is_empty()));
+        (found.len(), state.status, state.reason.clone().unwrap_or_default())
+    };
+    let without_a_finding = |reason: String| (0, CheckStatus::InsufficientEvidence, reason);
+    let unconfirmed = without_a_finding(t!("check.replica_lag.unconfirmed"));
+    // The rows of the copies that were seen never prove that all are fine.
+    let nothing_to_say = without_a_finding(t!("evidence.incomplete_coverage"));
+
+    let cases: [fn() -> Capture; 3] = [
+        || replication_evidence(ReplicationCase::PostgresSlots),
+        || replication_evidence(ReplicationCase::MySqlChannel),
+        || geo_link(7200),
+    ];
+    for (case, late) in cases.into_iter().enumerate() {
+        assert_eq!(judged(None, late()).await, unconfirmed, "case {case}");
+        let (found, status, _) = judged(Some(late()), late()).await;
+        assert_eq!((found > 0, status), (true, CheckStatus::Findings), "case {case}");
+    }
+
+    assert_eq!(judged(Some(geo_link(0)), geo_link(7200)).await, unconfirmed);
+    // Late before and in time now: there is nothing to confirm.
+    assert_eq!(judged(Some(geo_link(7200)), geo_link(0)).await, nothing_to_say);
+    assert_eq!(judged(None, geo_link(0)).await, nothing_to_say);
 }

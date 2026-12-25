@@ -37,6 +37,7 @@ pub fn analyze_operational_original_in(
 ) -> Result<RetainedOperationalAnalysis> {
     analyze_operational_original_registered(
         original,
+        None,
         catalogs,
         pipeline,
         roster,
@@ -47,6 +48,7 @@ pub fn analyze_operational_original_in(
 
 pub(crate) fn analyze_operational_original_registered(
     original: &NativeProjection<'_>,
+    before: Option<&NativeProjection<'_>>,
     catalogs: &catalogs::CatalogContext,
     pipeline: &dyn crate::retained_synthesis::report_parts::ReportPartsBuilder,
     roster: &Roster,
@@ -112,7 +114,7 @@ pub(crate) fn analyze_operational_original_registered(
         contributions = projection.contributions(read)?;
     } else if let Some(header) = source.observation.snapshot() {
         let captures = super::own::captures_of(&engine.owner().id());
-        captures.write(header.dataset, original, &mut snapshot, &mut measured)?;
+        captures.write(header.dataset, original, before, &mut snapshot, &mut measured)?;
     } else if source.observation.events().is_some() {
         populate_deadlocks(original, &mut snapshot, engine, &mut measured)?;
     } else {

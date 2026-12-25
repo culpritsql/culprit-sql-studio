@@ -6,7 +6,7 @@ use culprit_model::{
     t,
 };
 
-pub(super) fn project_channel(row: &NativeCounterSet) -> Option<Replica> {
+pub(crate) fn project_channel(row: &NativeCounterSet) -> Option<Replica> {
     replica(ChannelRow::from(row))
 }
 
