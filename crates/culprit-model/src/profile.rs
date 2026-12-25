@@ -66,16 +66,8 @@ pub struct ConnectionDisplay {
     pub external_history_hint: Option<&'static str>,
     /// Standard `scheme://authority/db?query` prefixes recognized for this engine (lowercase, ending in `:`).
     pub url_schemes: &'static [&'static str],
-    /// Semicolon-delimited JDBC URL prefixes (`jdbc:sqlserver:` followed by `//host:port;k=v;...`).
-    pub semicolon_jdbc_schemes: &'static [&'static str],
-    /// jTDS JDBC URL prefixes (`jdbc:jtds:sqlserver://`).
-    pub jtds_jdbc_schemes: &'static [&'static str],
-    /// Whether this engine owns libpq key/value connection property syntax (`host=... dbname=...`).
-    pub supports_libpq_properties: bool,
-    /// Whether this engine owns ADO.NET / ODBC semicolon property syntax (`Server=...;Database=...`).
-    pub supports_ado_server_properties: bool,
-    /// Whether an ADO `Host=...` property reclassifies a semicolon property string to this engine.
-    pub ado_host_keyword_selects_engine: bool,
+    /// The other ways in which this engine's drivers write an address. Two engines never read the same text.
+    pub address_formats: &'static [crate::server_address::AddressFormat],
     /// Wire-compatible engine tags whose URLs or driver hints this engine upgrades when selected (e.g. Yugabyte over `"postgres"`).
     pub compatible_wire_engines: &'static [&'static str],
     /// Cloud hostname suffixes that identify this engine when no URL scheme or port was given.
@@ -103,11 +95,7 @@ impl ConnectionDisplay {
         saved_product: None,
         external_history_hint: None,
         url_schemes: &[],
-        semicolon_jdbc_schemes: &[],
-        jtds_jdbc_schemes: &[],
-        supports_libpq_properties: false,
-        supports_ado_server_properties: false,
-        ado_host_keyword_selects_engine: false,
+        address_formats: &[],
         compatible_wire_engines: &[],
         inferred_host_suffixes: &[],
         inferred_host_tokens: &[],

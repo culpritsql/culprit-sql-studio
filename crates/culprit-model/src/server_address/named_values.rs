@@ -1,53 +1,51 @@
-//! Complete property values retain their native separator, quoting and escaping grammar.
-use culprit_model::{
-    error::{Error, Result},
-    t,
-};
+//! Named values such as `host=db`, each with the separators, quotes and escapes of its own notation.
+use super::Unreadable;
 
+type Result<T> = std::result::Result<T, Unreadable>;
+
+/// What stands between two named values. It also decides how a value is quoted.
 #[derive(Clone, Copy)]
-pub(super) enum Grammar {
-    Ado,
-    Libpq,
+pub enum Separator {
+    /// A doubled quote stands for one, and a name may contain spaces.
+    Semicolon,
+    /// A backslash takes the next character as it is.
+    Space,
 }
 
-pub(super) fn invalid() -> Error {
-    Error::invalid(t!("engine.connstr.invalid_properties"))
-}
-
-pub(super) fn parse(mut input: &str, grammar: Grammar) -> Result<Vec<(&str, String)>> {
+pub fn named_values(mut input: &str, separator: Separator) -> Result<Vec<(&str, String)>> {
     let mut properties = Vec::new();
     loop {
         input = input.trim_start();
         if input.is_empty() {
             return Ok(properties);
         }
-        if matches!(grammar, Grammar::Ado)
+        if matches!(separator, Separator::Semicolon)
             && let Some(rest) = input.strip_prefix(';')
         {
             input = rest;
             continue;
         }
-        let (key, rest) = input.split_once('=').ok_or_else(invalid)?;
+        let (key, rest) = input.split_once('=').ok_or(Unreadable)?;
         let key = key.trim();
-        if !valid_key(key, grammar) {
-            return Err(invalid());
+        if !valid_key(key, separator) {
+            return Err(Unreadable);
         }
         let input_value = rest.trim_start();
-        let (value, rest) = value(input_value, grammar)?;
+        let (value, rest) = value(input_value, separator)?;
         if !matches!(key.to_ascii_lowercase().as_str(), "password" | "pwd") && value.contains_following_assignment() {
-            return Err(invalid());
+            return Err(Unreadable);
         }
         properties.push((key, value.text));
-        input = separator(rest, grammar)?;
+        input = after_separator(rest, separator)?;
     }
 }
 
-fn valid_key(key: &str, grammar: Grammar) -> bool {
+fn valid_key(key: &str, separator: Separator) -> bool {
     !key.is_empty()
         && key.bytes().all(|byte| {
             byte.is_ascii_alphanumeric()
                 || matches!(byte, b'_' | b'-')
-                || matches!(grammar, Grammar::Ado) && byte == b' '
+                || matches!(separator, Separator::Semicolon) && byte == b' '
         })
 }
 
@@ -85,33 +83,33 @@ impl DecodedValue {
                 .iter()
                 .rfind(|&&(offset, character)| offset < end && (character.is_whitespace() || character == ';'))
                 .is_some_and(|&(offset, character)| {
-                    valid_key(&self.text[offset + character.len_utf8()..end], Grammar::Libpq)
+                    valid_key(&self.text[offset + character.len_utf8()..end], Separator::Space)
                 })
         })
     }
 }
 
-fn separator(input: &str, grammar: Grammar) -> Result<&str> {
+fn after_separator(input: &str, separator: Separator) -> Result<&str> {
     if input.is_empty() {
         return Ok(input);
     }
-    match grammar {
-        Grammar::Ado => {
+    match separator {
+        Separator::Semicolon => {
             let rest = input.trim_start();
-            if rest.is_empty() { Ok(rest) } else { rest.strip_prefix(';').ok_or_else(invalid) }
+            if rest.is_empty() { Ok(rest) } else { rest.strip_prefix(';').ok_or(Unreadable) }
         }
-        Grammar::Libpq if input.chars().next().is_some_and(char::is_whitespace) => Ok(input),
-        Grammar::Libpq => Err(invalid()),
+        Separator::Space if input.chars().next().is_some_and(char::is_whitespace) => Ok(input),
+        Separator::Space => Err(Unreadable),
     }
 }
 
-fn value(input: &str, grammar: Grammar) -> Result<(DecodedValue, &str)> {
+fn value(input: &str, separator: Separator) -> Result<(DecodedValue, &str)> {
     if let Some(quote) = input.chars().next()
-        && (quote == '\'' || quote == '"' && matches!(grammar, Grammar::Ado))
+        && (quote == '\'' || quote == '"' && matches!(separator, Separator::Semicolon))
     {
-        return quoted(&input[quote.len_utf8()..], quote, grammar);
+        return quoted(&input[quote.len_utf8()..], quote, separator);
     }
-    if matches!(grammar, Grammar::Ado) {
+    if matches!(separator, Separator::Semicolon) {
         let end = input.find(';').unwrap_or(input.len());
         let mut value = DecodedValue::default();
         for character in input[..end].trim_end().chars() {
@@ -122,9 +120,9 @@ fn value(input: &str, grammar: Grammar) -> Result<(DecodedValue, &str)> {
     let mut rest = input;
     let mut value = DecodedValue::default();
     while rest.chars().next().is_some_and(|character| !character.is_whitespace()) {
-        let character = take(&mut rest).ok_or_else(invalid)?;
+        let character = take(&mut rest).ok_or(Unreadable)?;
         if character == '\\' {
-            value.push_literal(take(&mut rest).ok_or_else(invalid)?);
+            value.push_literal(take(&mut rest).ok_or(Unreadable)?);
         } else {
             value.push_unescaped(character);
         }
@@ -132,24 +130,24 @@ fn value(input: &str, grammar: Grammar) -> Result<(DecodedValue, &str)> {
     Ok((value, rest))
 }
 
-fn quoted(mut input: &str, quote: char, grammar: Grammar) -> Result<(DecodedValue, &str)> {
+fn quoted(mut input: &str, quote: char, separator: Separator) -> Result<(DecodedValue, &str)> {
     let mut value = DecodedValue::default();
     while let Some(character) = take(&mut input) {
         if character == quote {
-            if matches!(grammar, Grammar::Ado) && input.starts_with(quote) {
+            if matches!(separator, Separator::Semicolon) && input.starts_with(quote) {
                 let _ = take(&mut input);
                 value.push_literal(quote);
                 continue;
             }
             return Ok((value, input));
         }
-        value.push_literal(if character == '\\' && matches!(grammar, Grammar::Libpq) {
-            take(&mut input).ok_or_else(invalid)?
+        value.push_literal(if character == '\\' && matches!(separator, Separator::Space) {
+            take(&mut input).ok_or(Unreadable)?
         } else {
             character
         });
     }
-    Err(invalid())
+    Err(Unreadable)
 }
 
 fn take(input: &mut &str) -> Option<char> {

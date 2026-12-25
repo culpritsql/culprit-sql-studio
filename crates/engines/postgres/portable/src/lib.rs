@@ -8,6 +8,7 @@ use culprit_model::EngineId;
 
 mod dialect;
 mod profile;
+mod server_address;
 #[cfg(feature = "native-profile")]
 mod signal_rules;
 mod timescale;

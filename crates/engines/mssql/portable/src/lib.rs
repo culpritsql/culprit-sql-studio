@@ -11,6 +11,7 @@ pub mod plan;
 mod profile;
 pub mod query_store_advice;
 pub mod redirect;
+mod server_address;
 #[cfg(feature = "native-profile")]
 mod signal_rules;
 #[cfg(not(target_arch = "wasm32"))]

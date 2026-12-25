@@ -4934,7 +4934,6 @@ def verify_ownership_ratchets(root=ROOT, rust=None):
     check_forbidden(
         (
             "crates/culprit-workspace/src/connstr.rs",
-            "crates/culprit-workspace/src/connstr",
             "crates/culprit-workspace/src/import.rs",
             "crates/culprit-workspace/src/import",
         ),

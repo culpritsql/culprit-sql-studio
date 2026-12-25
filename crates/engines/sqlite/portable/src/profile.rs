@@ -63,11 +63,7 @@ static CONNECTION: ConnectionProfile = ConnectionProfile {
         #[cfg(not(feature = "native-profile"))]
         external_history_hint: None,
         url_schemes: &[],
-        semicolon_jdbc_schemes: &[],
-        jtds_jdbc_schemes: &[],
-        supports_libpq_properties: false,
-        supports_ado_server_properties: false,
-        ado_host_keyword_selects_engine: false,
+        address_formats: &[],
         compatible_wire_engines: &[],
         inferred_host_suffixes: &[],
         inferred_host_tokens: &[],

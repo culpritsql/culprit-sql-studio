@@ -8,6 +8,9 @@ use culprit_model::{
 use culprit_protocol::connection::ConnectionSpec;
 
 use culprit_model::profile::FileConnection;
+use culprit_model::server_address::{
+    AddressFormat, AddressKind, HostProblem, ServerAddress, split_host_port, split_url_host_port,
+};
 use culprit_portable_roster::profile_for_id;
 
 pub(crate) fn candidate_profiles(
@@ -31,12 +34,15 @@ fn candidate_file_connections(
     candidate_profiles(roster).filter_map(|profile| profile.connection.connect.file.map(|file| (profile.id, file)))
 }
 
-fn candidate_libpq_owner(roster: Option<&Roster>) -> Option<EngineId> {
-    candidate_profiles(roster).find(|p| p.connection_display().supports_libpq_properties).map(|p| p.id.clone())
-}
-
-fn candidate_ado_server_owner(roster: Option<&Roster>) -> Option<EngineId> {
-    candidate_profiles(roster).find(|p| p.connection_display().supports_ado_server_properties).map(|p| p.id.clone())
+/// Every engine's formats of this kind, in the order of the engines.
+fn address_formats(
+    roster: Option<&Roster>,
+    kind: AddressKind,
+) -> impl Iterator<Item = (&'static EngineId, &'static AddressFormat)> + '_ {
+    candidate_profiles(roster).flat_map(move |profile| {
+        let formats = profile.connection_display().address_formats.iter();
+        formats.filter(move |format| format.kind == kind).map(move |format| (profile.id, format))
+    })
 }
 
 fn resolve_wire_compatible_engine(
@@ -52,8 +58,6 @@ fn resolve_wire_compatible_engine(
         None
     }
 }
-
-mod properties;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ConnectionSyntax {
@@ -256,6 +260,13 @@ fn is_url_credential_key(key: &str) -> bool {
 }
 
 impl ConnectionDraft {
+    fn new(engine: &EngineId, address: ServerAddress) -> Self {
+        let ServerAddress { host, port, database, user, password, options, unread_options } = address;
+        let spec =
+            ConnectionSpec { engine: Some(engine.clone()), host, port, database, user, password, ..Default::default() };
+        Self { spec, options, ignored_options: Vec::new(), bare_query_flags: unread_options }
+    }
+
     /// Syntax and any explicit choice have precedence. Infer a missing owner only once the
     /// active roster is known, before classifying options for either a paste or an import.
     fn resolve_engine(&mut self, roster: &Roster) -> Result<Option<Engine>> {
@@ -353,78 +364,24 @@ pub(crate) fn parse_for_import_as(input: &str, picked: Option<EngineId>, roster:
     Ok(ImportUrlParse::Parsed(Box::new(draft.complete_for_import(engine.map(|owner| owner.spec())))))
 }
 
-/// Parse a jTDS SQL Server JDBC URL (`jdbc:jtds:sqlserver://host:port/db;k=v;...`) for bulk import,
-/// refusing `#fragment` anywhere in the URL, flagging conflicting picked engines, and classifying all `;props`
-/// against the target engine profile.
-pub(crate) fn parse_jtds_for_import_as(
-    input: &str,
-    picked: Option<EngineId>,
-    roster: &Roster,
-) -> Result<ImportUrlParse> {
+/// Whether another tool's driver wrote this URL. A person can't paste one, because Culprit doesn't use that driver.
+pub(crate) fn is_imported_url(input: &str, roster: &Roster) -> bool {
+    address_formats(Some(roster), AddressKind::ImportedUrl).any(|(_, format)| (format.read)(input).is_some())
+}
+
+/// Read such a URL for an import. Its options are judged by the profile of the engine that the connection gets.
+pub(crate) fn parse_imported_url_as(input: &str, picked: Option<EngineId>, roster: &Roster) -> Result<ImportUrlParse> {
     let input = input.trim();
-    let Some((prefix, jtds_profile)) = candidate_profiles(Some(roster)).find_map(|p| {
-        p.connection_display()
-            .jtds_jdbc_schemes
-            .iter()
-            .copied()
-            .find(|scheme| input.get(..scheme.len()).is_some_and(|head| head.eq_ignore_ascii_case(scheme)))
-            .map(|scheme| (scheme, p))
-    }) else {
-        return Err(invalid_url());
-    };
-    let rest = &input[prefix.len()..];
-    if rest.contains('#') {
-        return Err(invalid_url());
+    let (url_engine, address) = address_formats(Some(roster), AddressKind::ImportedUrl)
+        .find_map(|(engine, format)| (format.read)(input).map(|address| (engine, address)))
+        .ok_or_else(invalid_url)?;
+    let address = address.map_err(|_| invalid_url())?;
+    if picked.is_some_and(|picked| picked != *url_engine) {
+        return Ok(ImportUrlParse::ConflictingEngine { host: address.host, url_engine: url_engine.clone() });
     }
-    let (authority_and_db, props) = rest.split_once(';').unwrap_or((rest, ""));
-    let (hostport, db) = authority_and_db.split_once('/').unwrap_or((authority_and_db, ""));
-    let (host, port) = split_url_host_port(hostport)?;
-    if host.is_empty() {
-        return Err(invalid_url());
-    }
-    let jtds_engine = jtds_profile.id.clone();
-    if let Some(picked_engine) = &picked
-        && *picked_engine != jtds_engine
-    {
-        return Ok(ImportUrlParse::ConflictingEngine { host, url_engine: jtds_engine });
-    }
-    let final_engine = picked.unwrap_or(jtds_engine);
-    let owner = roster.require(&final_engine)?;
-    let mut spec = ConnectionSpec {
-        engine: Some(final_engine),
-        host,
-        port,
-        database: Some(db.to_string()).filter(|d| !d.is_empty()),
-        ..Default::default()
-    };
-    let mut classifier = ImportOptionClassifier::new(Some(owner.spec()));
-    if !props.is_empty() {
-        match properties::parse(props, properties::Grammar::Ado) {
-            Ok(pairs) if !pairs.iter().any(|(_, value)| value.starts_with('{')) => {
-                for (key, value) in pairs {
-                    match key.to_ascii_lowercase().as_str() {
-                        "databasename" | "database" => {
-                            if spec.database.is_none() && !value.is_empty() {
-                                spec.database = Some(value);
-                            }
-                        }
-                        "user" | "username" => {
-                            if spec.user.is_none() && !value.is_empty() {
-                                spec.user = Some(value);
-                            }
-                        }
-                        "password" | "pwd" => {}
-                        _ => classifier.absorb(key, &value),
-                    }
-                }
-            }
-            _ => {
-                let count = props.split(';').filter(|segment| !segment.trim().is_empty()).count().max(1);
-                classifier.add_unnamed(u32::try_from(count).unwrap_or(u32::MAX));
-            }
-        }
-    }
-    Ok(ImportUrlParse::Parsed(Box::new(ImportedConnection { spec, classifier })))
+    let owner = roster.require(url_engine)?;
+    let draft = ConnectionDraft::new(url_engine, address);
+    Ok(ImportUrlParse::Parsed(Box::new(draft.complete_for_import(Some(owner.spec())))))
 }
 
 /// Parse credential-bearing input at the point where its connection and owner are resolved.
@@ -551,7 +508,7 @@ fn read(input: &str, roster: Option<&Roster>) -> ParsedInput {
         return explicit(Err(Error::invalid(t!("engine.connstr.invalid_url"))));
     }
     if input.contains('=') {
-        return read_properties(input, roster);
+        return read_named_values(input, roster);
     }
     if let Some((id, file)) = file_owner {
         return explicit(file_draft(id, file, input, input));
@@ -559,14 +516,20 @@ fn read(input: &str, roster: Option<&Roster>) -> ParsedInput {
     ParsedInput { syntax: ConnectionSyntax::Inferred, spec: parse_bare(input) }
 }
 
-fn read_properties(input: &str, roster: Option<&Roster>) -> ParsedInput {
-    if let Ok(spec) = parse_libpq(input, roster) {
-        return ParsedInput { syntax: ConnectionSyntax::Explicit, spec: Ok(spec) };
+fn read_named_values(input: &str, roster: Option<&Roster>) -> ParsedInput {
+    let kinds = [
+        (AddressKind::NamedValues, ConnectionSyntax::Explicit),
+        (AddressKind::SemicolonValues, ConnectionSyntax::ServerProperties),
+    ];
+    for (kind, syntax) in kinds {
+        let read = address_formats(roster, kind)
+            .find_map(|(engine, format)| Some(ConnectionDraft::new(engine, (format.read)(input)?.ok()?)));
+        if let Some(draft) = read {
+            return ParsedInput { syntax, spec: Ok(draft) };
+        }
     }
-    if let Ok(spec) = parse_ado(input, roster) {
-        return ParsedInput { syntax: ConnectionSyntax::ServerProperties, spec: Ok(spec) };
-    }
-    ParsedInput { syntax: ConnectionSyntax::Explicit, spec: Err(properties::invalid()) }
+    let invalid = Error::invalid(t!("engine.connstr.invalid_properties"));
+    ParsedInput { syntax: ConnectionSyntax::Explicit, spec: Err(invalid) }
 }
 
 fn parse_file_draft(
@@ -631,16 +594,9 @@ fn is_anchored_path(lower: &str) -> bool {
 fn read_server_url(input: &str, lower: &str, roster: Option<&Roster>) -> Option<Result<ConnectionDraft>> {
     for profile in candidate_profiles(roster) {
         let import = profile.connection_display();
-        if let Some(prefix) =
-            import.semicolon_jdbc_schemes.iter().copied().find(|scheme| lower.starts_with(&scheme.to_ascii_lowercase()))
-        {
-            let Some(rest) = input[prefix.len()..].strip_prefix("//") else {
-                return Some(Err(Error::invalid(t!("engine.connstr.invalid_url"))));
-            };
-            return Some(
-                parse_semicolon_jdbc(profile.id.clone(), rest)
-                    .map_err(|_| Error::invalid(t!("engine.connstr.invalid_url"))),
-            );
+        let mut own_urls = import.address_formats.iter().filter(|format| format.kind == AddressKind::Url);
+        if let Some(read) = own_urls.find_map(|format| (format.read)(input)) {
+            return Some(read.map(|address| ConnectionDraft::new(profile.id, address)).map_err(|_| invalid_url()));
         }
         if let Some(prefix) =
             import.url_schemes.iter().copied().find(|scheme| lower.starts_with(&scheme.to_ascii_lowercase()))
@@ -678,37 +634,23 @@ fn decode(value: &str) -> String {
 /// Import inspects the source's properties before normal connection parsing drops unknown keys.
 pub(crate) fn source_properties(input: &str) -> Result<Vec<(String, String)>> {
     let input = input.trim();
-    let lower = input.to_ascii_lowercase();
-    let is_semicolon_jdbc = culprit_portable_roster::builtin_profiles().iter().any(|p| {
-        let imp = p.connection_display();
-        imp.semicolon_jdbc_schemes
-            .iter()
-            .chain(imp.jtds_jdbc_schemes)
-            .any(|scheme| lower.starts_with(&scheme.to_ascii_lowercase()))
-    });
-    let properties = if is_semicolon_jdbc {
-        if input.contains('#') {
-            return Err(invalid_url());
-        }
-        let (_, props) = input.split_once(';').unwrap_or((input, ""));
-        let parsed = properties::parse(props, properties::Grammar::Ado)?;
-        if parsed.iter().any(|(_, value)| value.starts_with('{')) {
-            return Err(invalid_url());
-        }
-        Ok(parsed)
-    } else if let Some((_, address)) = input.split_once("://") {
+    let written = |kind| address_formats(None, kind).filter_map(|(_, format)| (format.values)(input));
+    if let Some(values) = written(AddressKind::Url).chain(written(AddressKind::ImportedUrl)).next() {
+        return values.map_err(|_| invalid_url());
+    }
+    if let Some((_, address)) = input.split_once("://") {
         if address.contains('#') {
             return Err(invalid_url());
         }
-        let query = address.split_once('?').map_or("", |(_, query)| query);
-        return url_properties(query);
-    } else if input.contains('=') {
-        properties::parse(input, properties::Grammar::Libpq)
-            .or_else(|_| properties::parse(input, properties::Grammar::Ado))
-    } else {
+        return url_properties(address.split_once('?').map_or("", |(_, query)| query));
+    }
+    if !input.contains('=') {
         return Ok(Vec::new());
-    };
-    Ok(properties?.into_iter().map(|(key, value)| (key.to_owned(), value)).collect())
+    }
+    written(AddressKind::NamedValues)
+        .chain(written(AddressKind::SemicolonValues))
+        .find_map(std::result::Result::ok)
+        .ok_or_else(|| Error::invalid(t!("engine.connstr.invalid_properties")))
 }
 
 fn url_properties(query: &str) -> Result<Vec<(String, String)>> {
@@ -758,7 +700,7 @@ fn parse_url(engine: EngineId, rest: &str) -> Result<ConnectionDraft> {
             spec.password = Some(decode(password).into());
         }
     }
-    let (host, port) = split_url_host_port(hostport)?;
+    let (host, port) = split_url_host_port(hostport).map_err(invalid_host)?;
     spec.host = host;
     spec.port = port;
     let database = decode(path.trim_matches('/'));
@@ -771,96 +713,13 @@ fn parse_url(engine: EngineId, rest: &str) -> Result<ConnectionDraft> {
     Ok(draft)
 }
 
-fn parse_ado(input: &str, roster: Option<&Roster>) -> Result<ConnectionDraft> {
-    let ado_owner = candidate_ado_server_owner(roster).ok_or_else(properties::invalid)?;
-    let mut spec = ConnectionSpec { engine: Some(ado_owner), ..Default::default() };
-    let mut looks_libpq_host = false;
-    let mut options = Vec::new();
-    for (key, value) in properties::parse(input, properties::Grammar::Ado)? {
-        match key.to_ascii_lowercase().as_str() {
-            "server" | "data source" | "address" | "addr" | "network address" => {
-                let raw = value.trim_start_matches("tcp:");
-                let (host, port) = split_host_port(raw, ',')?;
-                spec.host = host;
-                spec.port = port;
-            }
-            "host" => {
-                looks_libpq_host = true;
-                spec.host = value;
-            }
-            "port" => spec.port = Some(value.parse().map_err(|_| properties::invalid())?),
-            "database" | "initial catalog" => spec.database = Some(value),
-            "user id" | "uid" | "user" | "username" => spec.user = Some(value),
-            "password" | "pwd" => spec.password = Some(value.into()),
-            "dbname" | "hostaddr" => return Err(properties::invalid()),
-            _ => options.push((key.to_owned(), value)),
-        }
-    }
-    if looks_libpq_host
-        && let Some(libpq_owner) =
-            candidate_profiles(roster).find(|p| p.connection_display().ado_host_keyword_selects_engine)
-    {
-        spec.engine = Some(libpq_owner.id.clone());
-    }
-    finish_properties(spec, options)
-}
-
-fn parse_semicolon_jdbc(engine: EngineId, rest: &str) -> Result<ConnectionDraft> {
-    if rest.contains('#') {
-        return Err(invalid_url());
-    }
-    let (hostport, props) = rest.split_once(';').unwrap_or((rest, ""));
-    let (host, port) = split_url_host_port(hostport)?;
-    let mut spec = ConnectionSpec { engine: Some(engine), host, port, ..Default::default() };
-    let mut options = Vec::new();
-    for (key, value) in properties::parse(props, properties::Grammar::Ado)? {
-        if value.starts_with('{') {
-            return Err(invalid_url());
-        }
-        match key.to_ascii_lowercase().as_str() {
-            "databasename" | "database" => spec.database = Some(value),
-            "user" | "username" => spec.user = Some(value),
-            "password" | "pwd" => spec.password = Some(value.into()),
-            _ => options.push((key.to_owned(), value)),
-        }
-    }
-    finish(spec, options)
-}
-
-fn parse_libpq(input: &str, roster: Option<&Roster>) -> Result<ConnectionDraft> {
-    let libpq_owner = candidate_libpq_owner(roster).ok_or_else(properties::invalid)?;
-    let mut spec = ConnectionSpec { engine: Some(libpq_owner), ..Default::default() };
-    let mut options = Vec::new();
-    for (key, value) in properties::parse(input, properties::Grammar::Libpq)? {
-        if key.bytes().any(|byte| byte.is_ascii_uppercase()) {
-            return Err(properties::invalid());
-        }
-        match key {
-            "host" | "hostaddr" => spec.host = value,
-            "port" => spec.port = Some(value.parse().map_err(|_| properties::invalid())?),
-            "dbname" => spec.database = Some(value),
-            "user" => spec.user = Some(value),
-            "password" => spec.password = Some(value.into()),
-            "server" | "database" | "uid" | "pwd" | "username" => return Err(properties::invalid()),
-            _ => options.push((key.to_owned(), value)),
-        }
-    }
-    finish_properties(spec, options)
-}
-
-fn finish_properties(spec: ConnectionSpec, options: Vec<(String, String)>) -> Result<ConnectionDraft> {
-    if spec.host.chars().any(char::is_whitespace) || spec.host.contains(['=', ';', '@']) {
-        return Err(properties::invalid());
-    }
-    finish(spec, options)
-}
-
 fn parse_bare(input: &str) -> Result<ConnectionDraft> {
     if input.contains(['@', ';', '?', '#']) {
         return Err(invalid_url());
     }
     let (hostport, database) = input.split_once('/').unwrap_or((input, ""));
-    let (host, port) = split_host_port(hostport, if hostport.contains(',') { ',' } else { ':' })?;
+    let (host, port) =
+        split_host_port(hostport, if hostport.contains(',') { ',' } else { ':' }).map_err(invalid_host)?;
     if host.chars().any(char::is_whitespace) || host.contains(['(', ')']) {
         return Err(invalid_url());
     }
@@ -908,37 +767,12 @@ fn invalid_url() -> Error {
     Error::invalid(t!("engine.connstr.invalid_url"))
 }
 
-fn split_url_host_port(raw: &str) -> Result<(String, Option<u16>)> {
-    if raw.chars().any(char::is_whitespace) || raw.contains(['(', ')', '=', ';', '@', '%', '/', '\\', '#', ',']) {
-        return Err(invalid_url());
+fn invalid_host(problem: HostProblem) -> Error {
+    match problem {
+        HostProblem::Characters => invalid_url(),
+        HostProblem::OpenBracket => Error::invalid(t!("engine.connstr.unclosed_ipv6")),
+        HostProblem::Port => Error::invalid(t!("engine.connstr.bad_port")),
     }
-    split_host_port(raw, ':')
-}
-
-fn split_host_port(raw: &str, separator: char) -> Result<(String, Option<u16>)> {
-    let raw = raw.trim();
-    if let Some(stripped) = raw.strip_prefix('[') {
-        let (host, rest) =
-            stripped.split_once(']').ok_or_else(|| Error::invalid(t!("engine.connstr.unclosed_ipv6")))?;
-        let port = if rest.is_empty() {
-            None
-        } else {
-            let port = rest.strip_prefix(separator).ok_or_else(invalid_url)?;
-            Some(parse_port(port)?)
-        };
-        return Ok((host.to_string(), port));
-    }
-    match raw.rsplit_once(separator) {
-        Some((host, port)) => {
-            let port = parse_port(port)?;
-            Ok((host.trim().to_string(), Some(port)))
-        }
-        None => Ok((raw.to_string(), None)),
-    }
-}
-
-fn parse_port(port: &str) -> Result<u16> {
-    port.trim().parse().map_err(|_| Error::invalid(t!("engine.connstr.bad_port")))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -1679,6 +1513,34 @@ mod tests {
         ] {
             assert_eq!(parse_with_roster(host, &roster).unwrap().engine, Some(engine));
         }
+    }
+
+    #[test]
+    fn only_one_engine_reads_an_address_whatever_their_order() {
+        for (text, kind, owner) in [
+            ("Server=db;Database=shop", AddressKind::SemicolonValues, engine_ids::MSSQL),
+            ("Host=db;Database=shop", AddressKind::SemicolonValues, engine_ids::POSTGRES),
+            ("Server=other;Host=db", AddressKind::SemicolonValues, engine_ids::POSTGRES),
+            ("host=db dbname=shop", AddressKind::NamedValues, engine_ids::POSTGRES),
+            ("jdbc:sqlserver://db", AddressKind::Url, engine_ids::MSSQL),
+            ("jdbc:jtds:sqlserver://db", AddressKind::ImportedUrl, engine_ids::MSSQL),
+        ] {
+            let readers = address_formats(None, kind).filter(|(_, format)| (format.read)(text).is_some());
+            assert_eq!(readers.map(|(engine, _)| engine.clone()).collect::<Vec<_>>(), [owner], "{text}");
+        }
+    }
+
+    #[test]
+    fn values_of_libpq_name_the_engine_and_values_between_semicolons_leave_it_to_the_person() {
+        for (text, picked, engine) in [
+            ("host=db", engine_ids::MYSQL, engine_ids::POSTGRES),
+            ("Host=db", engine_ids::MYSQL, engine_ids::MYSQL),
+            ("Server=db", engine_ids::MYSQL, engine_ids::MYSQL),
+        ] {
+            let read = parse_as_in(text, Some(picked), fixture_roster()).unwrap().0;
+            assert_eq!((read.host.as_str(), read.engine), ("db", Some(engine)), "{text}");
+        }
+        assert!(parse_fixture("jdbc:jtds:sqlserver://db/shop").is_err(), "only an import reads another tool's driver");
     }
 
     #[test]
@@ -2939,7 +2801,7 @@ mod credential_boundaries {
             assert!(!serde_json::to_string(&jdbc_frag_err).unwrap().contains("CANARY_FRAG"), "{jdbc_frag}");
         }
         let jtds_frag_err =
-            parse_jtds_for_import_as("jdbc:jtds:sqlserver://orders.example/shop;domain=x#CANARY_FRAG", None, &roster)
+            parse_imported_url_as("jdbc:jtds:sqlserver://orders.example/shop;domain=x#CANARY_FRAG", None, &roster)
                 .err()
                 .expect("jTDS SQL Server URL with #fragment in property tail must be refused");
         assert!(!serde_json::to_string(&jtds_frag_err).unwrap().contains("CANARY_FRAG"));
