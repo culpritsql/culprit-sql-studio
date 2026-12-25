@@ -327,15 +327,18 @@ fn require_cleanup_owner(context: &Context) -> Result<()> {
         }
         return Err(CollectionStop::SourceUnavailable.error());
     }
+    context.require_server()?;
     if !matches!(context.source_instance(), Some(member) if member.kind == SharedResourceKind::Instance) {
         return Err(culprit_model::Error::new(
             culprit_model::ErrorCode::Unsupported,
             culprit_model::t!("collection.unsupported"),
         ));
     }
-    context.require_server()?;
     if !context.is_qualified() {
         return Err(CollectionStop::SourceUnavailable.error());
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;

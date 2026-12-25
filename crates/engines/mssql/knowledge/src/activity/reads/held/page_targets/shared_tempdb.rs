@@ -42,9 +42,9 @@ impl Context {
         expected: &SharedResourceIdentity,
         page_info_available: bool,
     ) -> Result<Self> {
+        authority.require_server()?;
         // No Azure tempdb/instance identity is inferred from a database route, role or database_id=2.
         let instance = authority.instance.as_ref().ok_or_else(unsupported)?;
-        authority.require_server()?;
         if !authority.is_qualified()
             || !super::context::supports_page_info(
                 authority.activity.edition,

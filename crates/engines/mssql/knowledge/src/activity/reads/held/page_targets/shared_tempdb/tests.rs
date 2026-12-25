@@ -6,7 +6,7 @@ use crate::activity::reads::held::{ActivityReader, IdentityDetail, ReadOptions};
 use crate::instance::fixture::{epoch, metadata};
 use crate::request_work::page_waits::{PageIndexOperations, PageTargetScope, PageWaitTargetKind};
 use crate::row::{NativeRow, Val, replace};
-use crate::session::scripted::FakeRead;
+use crate::session::scripted::{FakeRead, refusal};
 use crate::session::{ReadError, ReadResult};
 use culprit_protocol::{CollectionBudget, SourceShutdown};
 
@@ -60,6 +60,15 @@ async fn another_native_member_cannot_authorize_a_tempdb_read_from_the_configure
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
     assert_eq!(reader.query_count(), 3);
     assert!(!reader.session().calls.iter().any(|call| call.sql.contains("tempdb.sys")));
+}
+
+#[tokio::test]
+async fn a_server_that_refuses_its_start_time_lacks_a_right_for_its_tempdb_pages() {
+    let refused = Err(refusal(ErrorCode::PermissionDenied, 300));
+    let mut reader = native_reader(vec![Ok(vec![metadata()]), refused, Ok(vec![boxed_context()])]);
+    let error = reader.capture_shared_tempdb_page_wait_targets(&resource().await).await.err().unwrap();
+    assert_eq!(error.code, ErrorCode::PermissionDenied);
+    assert_eq!(reader.query_count(), 3);
 }
 
 #[tokio::test]

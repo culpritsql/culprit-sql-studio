@@ -220,10 +220,10 @@ impl DatabaseAuthority {
 }
 
 fn require_local_database(context: &local_source::Context) -> Result<()> {
+    context.require_server()?;
     if !matches!(context.source_instance(), Some(member) if member.kind == SharedResourceKind::Instance) {
         return Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")));
     }
-    context.require_server()?;
     if !context.is_qualified() || context.connection_generation().is_none_or(|generation| generation == 0) {
         return Err(CollectionStop::SourceUnavailable.error());
     }
@@ -278,3 +278,6 @@ pub async fn read_detail<R: SqlServerSession>(
     }
     Ok(SubjectRead { identity, configured_log_rates })
 }
+
+#[cfg(test)]
+mod tests;
