@@ -1154,12 +1154,12 @@ fn what_differs_between_two_plans_can_be_shared() {
     assert!(differs(access("Index Scan", "a"), access("Index Scan", "a")).is_none());
 
     // How a table is read says more than the step above it, also when that step costs more.
-    let join = |op, read, index| {
-        let (mut root, mut child) = (step("join", op, None, None), step("scan", read, Some("events"), Some(index)));
+    let above = |kind, op, read, index| {
+        let (mut root, mut child) = (step(kind, op, None, None), step("scan", read, Some("events"), Some(index)));
         (child["id"], child["subtree_cost"], child["self_cost"]) = (1.into(), 0.1.into(), 0.1.into());
         root["children"] = vec![child].into();
         of(root)
     };
-    let said = differs(join("Hash Join", "Scan", "ix_a"), join("Nested Loops", "Index Scan", "ix_b")).unwrap();
+    let said = differs(above("join", "Join", "Scan", "ix_a"), above("sort", "Sort", "Index Scan", "ix_b")).unwrap();
     assert_eq!(said.as_str(), "events: Scan (ix_a) → Index Scan (ix_b)");
 }
