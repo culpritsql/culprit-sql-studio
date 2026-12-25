@@ -347,3 +347,36 @@ fn without_a_hash_the_text_names_the_statement() {
     assert_eq!(found.ids, [text("sales"), text("sales"), text("stock"), None]);
     assert_eq!(shape(&found.families), [(VERIFIED, vec!["1", "2"]), (VERIFIED, vec!["3"])]);
 }
+
+#[test]
+fn a_statement_without_a_text_can_be_any_with_its_hash() {
+    let only =
+        |hash: &str, schema: Option<&str>| StatementId::HashOnly { hash: hash.into(), schema: schema.map(Into::into) };
+    let known = |schema: Option<&str>, text: &str| StatementId::HashAndText {
+        hash: "F1".into(),
+        schema: schema.map(Into::into),
+        text_digest: text_digest(text),
+    };
+    let text = |schema: &str, text: &str| StatementId::Text { schema: schema.into(), text_digest: text_digest(text) };
+    let sales = Some("sales");
+    // Whether they can be one statement with the same text rules, and with other ones.
+    let cases = [
+        (known(None, "a"), only("F1", None), (true, true)),
+        (known(None, "a"), only("F2", None), (false, false)),
+        (known(sales, "a"), only("F1", None), (true, true)),
+        (known(sales, "a"), only("F1", sales), (true, true)),
+        (known(sales, "a"), only("F1", Some("stock")), (false, false)),
+        (only("F1", sales), only("F1", None), (true, true)),
+        (known(None, "a"), known(None, "b"), (false, true)),
+        (known(sales, "a"), known(Some("stock"), "b"), (false, false)),
+        (text("sales", "a"), text("sales", "b"), (false, true)),
+        (text("sales", "a"), text("stock", "b"), (false, false)),
+        (text("sales", "a"), only("F1", sales), (false, false)),
+    ];
+    for (one, other, expected) in cases {
+        for (one, other) in [(&one, &other), (&other, &one)] {
+            let found = (can_be_one_statement(one, other, true), can_be_one_statement(one, other, false));
+            assert_eq!(found, expected, "{one:?} and {other:?}");
+        }
+    }
+}

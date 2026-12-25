@@ -24,6 +24,7 @@ mod replication;
 mod resources;
 mod showplan;
 mod standalone_samples;
+mod text_rules;
 
 #[test]
 fn recorded_messages_and_capability_actions_do_not_retain_private_collector_details() {

@@ -1,0 +1,379 @@
+//! Numbers of earlier hours, so that a rule can compare. There are no texts of statements here.
+use crate::{
+    Digest, Result, UtcInstant,
+    cause::CauseSubject,
+    error::Error,
+    t,
+    workload::{family::WorkExtent, share::WorkMeasure},
+};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// An hour of UTC, counted from 1970.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct UtcHour(pub i64);
+
+impl UtcHour {
+    pub fn containing(at: &UtcInstant) -> Self {
+        Self(at.datetime().timestamp().div_euclid(3600))
+    }
+
+    pub fn earlier(self, hours: i64) -> Self {
+        Self(self.0 - hours)
+    }
+
+    /// The day of UTC and the hour in it.
+    pub fn in_day(self) -> (UtcDay, u32) {
+        (UtcDay(self.0.div_euclid(24)), self.0.rem_euclid(24) as u32)
+    }
+}
+
+/// A day of UTC, counted from 1970.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct UtcDay(pub i64);
+
+impl UtcDay {
+    pub fn earlier(self, days: i64) -> Self {
+        Self(self.0 - days)
+    }
+
+    pub fn hours(self) -> impl DoubleEndedIterator<Item = UtcHour> {
+        (0..24).map(move |hour| UtcHour(self.0 * 24 + hour))
+    }
+}
+
+/// Hours of one day.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct HoursOfDay(u32);
+
+impl HoursOfDay {
+    pub const ALL: Self = Self(0xFF_FFFF);
+
+    /// One bit for each hour, the first hour in the lowest one.
+    pub fn from_bits(bits: u32) -> Self {
+        Self(bits & Self::ALL.0)
+    }
+
+    pub fn bits(self) -> u32 {
+        self.0
+    }
+
+    pub fn insert(&mut self, hour: u32) {
+        self.0 |= (1 << hour) & Self::ALL.0;
+    }
+
+    pub fn contains(self, hour: u32) -> bool {
+        self.0 >> hour & 1 == 1
+    }
+
+    pub fn count(self) -> u32 {
+        self.0.count_ones()
+    }
+
+    /// The hours that are in both.
+    pub fn and(self, other: Self) -> Self {
+        Self(self.0 & other.0)
+    }
+
+    /// The hours that are in one of them.
+    pub fn or(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+}
+
+/// Which seconds of an hour a source has read. The parts are in order and don't touch.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Covered(Vec<(u16, u16)>);
+
+impl Covered {
+    const HOUR: u16 = 3600;
+
+    pub fn whole() -> Self {
+        Self(vec![(0, Self::HOUR)])
+    }
+
+    /// From one second of the hour until another one, which isn't part of it.
+    pub fn part(from: u16, until: u16) -> Result<Self> {
+        if from >= until || until > Self::HOUR {
+            return Err(Error::invalid(t!("collection.invalid_source")));
+        }
+        Ok(Self(vec![(from, until)]))
+    }
+
+    pub fn parts(&self) -> &[(u16, u16)] {
+        &self.0
+    }
+
+    pub fn is_whole(&self) -> bool {
+        self.0 == [(0, Self::HOUR)]
+    }
+
+    pub fn contains(&self, other: &Self) -> bool {
+        other.0.iter().all(|&(from, until)| self.0.iter().any(|&(start, end)| start <= from && until <= end))
+    }
+
+    pub fn overlaps(&self, other: &Self) -> bool {
+        self.0.iter().any(|&(start, end)| other.0.iter().any(|&(from, until)| from < end && start < until))
+    }
+
+    pub fn add(&mut self, other: &Self) {
+        let mut all: Vec<_> = self.0.iter().chain(&other.0).copied().collect();
+        all.sort_unstable();
+        self.0.clear();
+        for (from, until) in all {
+            match self.0.last_mut() {
+                Some((_, end)) if from <= *end => *end = until.max(*end),
+                _ => self.0.push((from, until)),
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum LedgerMeasure {
+    Work(WorkMeasure),
+    /// Runs or connections that failed.
+    Failures,
+    /// The longest run that ended normally, in milliseconds.
+    LongestRun,
+    /// The sessions that waited for it at one moment.
+    WaitingAtOnce,
+    /// How much of something limited is used.
+    Used,
+    /// How long somebody measured how much of a limit is used.
+    SecondsRead,
+    /// Of those, the seconds close to the limit and the seconds that reached it. Without `SecondsRead` for the same
+    /// limit, nobody knows.
+    SecondsNearLimit,
+    SecondsAtLimit,
+}
+
+/// How the numbers of two parts of an hour become one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Combined {
+    Sum,
+    Highest,
+    Level,
+}
+
+impl LedgerMeasure {
+    pub fn combined(self) -> Combined {
+        match self {
+            Self::Work(_) | Self::Failures | Self::SecondsRead | Self::SecondsNearLimit | Self::SecondsAtLimit => {
+                Combined::Sum
+            }
+            Self::LongestRun | Self::WaitingAtOnce => Combined::Highest,
+            Self::Used => Combined::Level,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum LedgerValue {
+    Sum {
+        amount: f64,
+        extent: WorkExtent,
+    },
+    Highest {
+        value: f64,
+    },
+    /// It goes up and down, or towards its limit.
+    Level {
+        first: f64,
+        last: f64,
+        lowest: f64,
+        highest: f64,
+        limit: Option<f64>,
+    },
+}
+
+impl LedgerValue {
+    pub fn combined(self) -> Combined {
+        match self {
+            Self::Sum { .. } => Combined::Sum,
+            Self::Highest { .. } => Combined::Highest,
+            Self::Level { .. } => Combined::Level,
+        }
+    }
+
+    /// What a rule compares with a limit: the sum, or the highest value.
+    pub fn size(self) -> f64 {
+        match self {
+            Self::Sum { amount, .. } => amount,
+            Self::Highest { value } => value,
+            Self::Level { highest, .. } => highest,
+        }
+    }
+
+    fn is_valid(self) -> bool {
+        match self {
+            Self::Sum { amount: value, .. } | Self::Highest { value } => value.is_finite() && value >= 0.0,
+            Self::Level { first, last, lowest, highest, limit } => {
+                let known = [first, last, lowest, highest].into_iter().chain(limit).all(f64::is_finite);
+                known && lowest <= first.min(last) && first.max(last) <= highest
+            }
+        }
+    }
+}
+
+/// `by` names one of those who caused the number of the subject. Its number is a part of the subject's own and never
+/// comes on top of it.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct LedgerKey {
+    pub subject: CauseSubject,
+    pub by: Option<CauseSubject>,
+    pub measure: LedgerMeasure,
+}
+
+/// What there was no room for.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LeftOut {
+    pub subjects: u32,
+    pub value: LedgerValue,
+    /// The part of the value that can belong to a listed statement, because nobody knows whose it is.
+    pub unidentified: f64,
+}
+
+impl LeftOut {
+    fn is_valid(&self) -> bool {
+        self.subjects > 0 && self.value.is_valid() && (0.0..=self.value.size()).contains(&self.unidentified)
+    }
+}
+
+/// Which rules made the digests of the texts. Other rules can give the same text another digest, and its statement
+/// another ID.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TextRules {
+    /// How values are taken out of a text.
+    pub redaction: u32,
+    /// What else is no difference between two texts, such as a comment.
+    pub comparison: u32,
+}
+
+/// What one source read about one hour.
+#[derive(Clone, Debug, PartialEq)]
+pub struct HourPage {
+    /// The telemetry ID of the database or the shared resource.
+    pub scope: String,
+    pub source: String,
+    pub hour: UtcHour,
+    /// Numbers of two epochs don't add up, because something started over in between.
+    pub epoch: String,
+    /// Of the statements that it names. `None` if its parts have different ones.
+    pub text_rules: Option<TextRules>,
+    pub read_at: UtcInstant,
+    /// Of the evidence that the numbers come from. The same evidence never counts twice.
+    pub input: Digest,
+    pub covered: Covered,
+    /// A part of the hour came twice with different borders, so nobody can say what it adds. It isn't in the numbers.
+    pub skipped: bool,
+    pub measured: BTreeSet<LedgerMeasure>,
+    pub entries: BTreeMap<LedgerKey, LedgerValue>,
+    /// Only of subjects as a whole. What's left out of those who caused a number is the rest of that number.
+    pub left_out: BTreeMap<LedgerMeasure, LeftOut>,
+}
+
+impl HourPage {
+    /// Nothing about this hour is missing.
+    pub fn is_whole(&self) -> bool {
+        self.covered.is_whole() && !self.skipped
+    }
+
+    pub fn is_valid(&self) -> bool {
+        let fits = |measure: &LedgerMeasure, value: &LedgerValue| {
+            self.measured.contains(measure) && measure.combined() == value.combined() && value.is_valid()
+        };
+        [&self.scope, &self.source, &self.epoch].into_iter().all(|name| !name.is_empty())
+            && !self.covered.parts().is_empty()
+            && self.entries.iter().all(|(key, value)| {
+                fits(&key.measure, value)
+                    && key.subject.is_valid()
+                    && key.by.as_ref().is_none_or(|by| {
+                        by.is_valid() && self.entries.contains_key(&LedgerKey { by: None, ..key.clone() })
+                    })
+            })
+            && self.left_out.iter().all(|(measure, left)| left.is_valid() && fits(measure, &left.value))
+    }
+}
+
+/// What one source read about one day. It's made from the pages of its hours and stays when those are gone.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DayPage {
+    pub scope: String,
+    pub source: String,
+    pub day: UtcDay,
+    /// The last one of the day. Hours from before something started over aren't in the numbers.
+    pub epoch: String,
+    pub text_rules: Option<TextRules>,
+    /// The hours that were read as a whole. A measure without any was read in parts only.
+    pub measured: BTreeMap<LedgerMeasure, HoursOfDay>,
+    pub entries: BTreeMap<LedgerKey, LedgerValue>,
+    pub left_out: BTreeMap<LedgerMeasure, LeftOut>,
+}
+
+/// What is known about one number in one hour or day. An unknown number is never zero.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Reading {
+    Read {
+        /// It was at least this much.
+        least: LedgerValue,
+        /// Of what was read, it wasn't more than this. The two differ when nobody knows whose a part of the number is,
+        /// or when there was no room for it.
+        most: f64,
+        /// It can also have been more, because a part of the hour is missing or still to come, or because the source
+        /// can have lost something.
+        open: bool,
+    },
+    NotRead(NotRead),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NotRead {
+    /// Nobody read the hour.
+    NoPage,
+    /// The hour was read, but not this measure.
+    NotMeasured,
+    /// Something started over since then, so the number says nothing about the later ones.
+    EarlierEpoch,
+}
+
+impl Reading {
+    pub fn known(value: LedgerValue) -> Self {
+        Self::Read { least: value, most: value.size(), open: false }
+    }
+
+    pub fn at_least(value: LedgerValue) -> Self {
+        Self::Read { least: value, most: value.size(), open: true }
+    }
+
+    /// Whether the whole hour was read, so that it counts as one of the hours that a rule needs.
+    pub fn is_whole(self) -> bool {
+        matches!(self, Self::Read { open: false, .. })
+    }
+
+    /// `None` unless it's certain.
+    pub fn exact(self) -> Option<LedgerValue> {
+        match self {
+            Self::Read { least, most, open: false } if most <= least.size() => Some(least),
+            _ => None,
+        }
+    }
+
+    /// The number was at least this high.
+    pub fn proven(self) -> Option<f64> {
+        match self {
+            Self::Read { least, .. } => Some(least.size()),
+            Self::NotRead(_) => None,
+        }
+    }
+
+    /// The highest number that it can have been, as far as anybody read.
+    pub fn possible(self) -> Option<f64> {
+        match self {
+            Self::Read { most, .. } => Some(most),
+            Self::NotRead(_) => None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

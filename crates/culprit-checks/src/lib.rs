@@ -14,6 +14,7 @@ pub mod held_cleanup;
 pub mod history;
 pub mod indexes;
 pub mod large_rows;
+pub mod ledger;
 pub mod lock_time;
 pub mod log_volume;
 pub mod network_wait;

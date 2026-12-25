@@ -1,0 +1,186 @@
+use super::{super::tests::*, *};
+use crate::query_family::recorded::TEXT_RULES;
+use culprit_model::ledger::{Covered, HourPage, LeftOut};
+
+const MINUTE: f64 = 60_000.0;
+const WAIT: WorkMeasure = WorkMeasure::Wait { class: WaitClass::Lock };
+
+fn id() -> StatementId {
+    with_text("UPDATE dirty_days")
+}
+
+fn work(hour: i64, own: f64, whole: f64) -> HourPage {
+    let entries = [(own_key(&id(), WAIT), sum(own * MINUTE)), (whole_key(WAIT), sum(whole * MINUTE))];
+    at(hour, page(1, Covered::whole(), &entries))
+}
+
+fn judge(pages: Vec<HourPage>, hour: i64) -> HeavyHourState {
+    let limit = HeavyHour::LIMIT;
+    limit.judge(&open(pages, limit.window(UtcHour(hour))), &id(), WAIT)
+}
+
+/// Three hours with one minute each, then this one.
+fn after_quiet_hours(last: HourPage) -> HeavyHourState {
+    judge(vec![work(96, 1.0, 100.0), work(97, 1.0, 100.0), work(98, 1.0, 100.0), last], 99)
+}
+
+fn opened(state: HeavyHourState) -> bool {
+    matches!(state, HeavyHourState::Incident { .. })
+}
+
+#[test]
+fn a_quarter_of_the_hour_that_was_never_so_much_before_is_an_incident() {
+    let state = after_quiet_hours(work(99, 6.0, 24.0));
+    let expected = HourOfWork { own_ms: 6.0 * MINUTE, whole_ms: 24.0 * MINUTE };
+    assert_eq!(state, HeavyHourState::Incident { work: expected, highest_before: MINUTE });
+}
+
+#[test]
+fn each_of_the_three_conditions_is_needed() {
+    // Not a quarter, less than six minutes, and not twice as much as before.
+    assert_eq!(after_quiet_hours(work(99, 6.0, 24.1)), HeavyHourState::Below);
+    assert_eq!(after_quiet_hours(work(99, 5.9, 6.0)), HeavyHourState::Below);
+    let grown =
+        |highest| judge(vec![work(80, highest, 100.0), work(97, 1.0, 9.0), work(98, 1.0, 9.0), work(99, 9.0, 9.0)], 99);
+    assert!(opened(grown(4.5)));
+    assert_eq!(grown(4.6), HeavyHourState::Below);
+}
+
+#[test]
+fn without_three_earlier_hours_nobody_knows_what_is_normal() {
+    let pages = vec![work(97, 1.0, 100.0), work(98, 1.0, 100.0), work(99, 60.0, 60.0)];
+    let work_of_hour = HourOfWork { own_ms: 60.0 * MINUTE, whole_ms: 60.0 * MINUTE };
+    assert_eq!(judge(pages.clone(), 99), HeavyHourState::TooFewHours { work: work_of_hour, read: 2 });
+    // An hour that is 25 hours old doesn't count, and one that is 24 hours old does.
+    let with = |hour| [vec![work(hour, 1.0, 100.0)], pages.clone()].concat();
+    assert!(!opened(judge(with(74), 99)));
+    assert!(opened(judge(with(75), 99)));
+}
+
+#[test]
+fn a_part_of_an_hour_opens_nothing() {
+    let half = HourPage { covered: part(0, 1800), ..work(99, 60.0, 60.0) };
+    assert_eq!(after_quiet_hours(half), HeavyHourState::Unknown);
+    assert_eq!(judge(vec![work(98, 1.0, 1.0)], 99), HeavyHourState::Unknown);
+}
+
+fn over(pages: Vec<HourPage>, hours: std::ops::RangeInclusive<i64>) -> Option<UtcHour> {
+    let window = HoursBefore { before: UtcHour(hours.end() + 1), hours: (hours.end() - hours.start() + 1) as u16 };
+    HeavyHour::LIMIT.over_since(&open(pages, window), &id(), WAIT)
+}
+
+#[test]
+fn three_quiet_hours_end_it() {
+    let quiet = |hour| work(hour, 1.0, 100.0);
+    assert_eq!(over(vec![quiet(100), quiet(101)], 100..=101), None);
+    assert_eq!(over(vec![quiet(100), quiet(101), quiet(102)], 100..=102), Some(UtcHour(100)));
+    // Another heavy hour starts the count again.
+    let interrupted = vec![quiet(100), quiet(101), work(102, 60.0, 60.0), quiet(103), quiet(104)];
+    assert_eq!(over(interrupted.clone(), 100..=104), None);
+    assert_eq!(over([interrupted, vec![quiet(105)]].concat(), 100..=105), Some(UtcHour(103)));
+}
+
+#[test]
+fn work_that_stays_high_stays_the_same_incident() {
+    assert_eq!(over((100..110).map(|hour| work(hour, 30.0, 60.0)).collect(), 100..=109), None);
+}
+
+#[test]
+fn an_hour_that_nobody_read_neither_ends_it_nor_starts_the_count_again() {
+    let quiet = |hour| work(hour, 1.0, 100.0);
+    assert_eq!(over(vec![quiet(100), quiet(103)], 100..=104), None);
+    assert_eq!(over(vec![quiet(100), quiet(103), quiet(105)], 100..=105), Some(UtcHour(100)));
+}
+
+#[test]
+fn a_statement_that_was_too_small_to_keep_is_below_the_limit() {
+    let without = |most: f64| {
+        let mut page = at(99, page(1, Covered::whole(), &[(whole_key(WAIT), sum(60.0 * MINUTE))]));
+        page.left_out.insert(LOCKS, LeftOut { subjects: 1, value: sum(most * MINUTE), unidentified: 0.0 });
+        page
+    };
+    assert_eq!(after_quiet_hours(without(5.0)), HeavyHourState::Below);
+    // With this much left out, it isn't certain any more that it was small.
+    assert_eq!(after_quiet_hours(without(50.0)), HeavyHourState::Unknown);
+}
+
+/// The hour of a statement with some minutes under its own ID and some that only have its hash.
+fn split(hour: i64, own: f64, without_text: f64, whole: f64) -> HourPage {
+    let mut page = work(hour, own, whole);
+    page.entries.insert(own_key(&hash_only(), WAIT), sum(without_text * MINUTE));
+    page
+}
+
+/// Every one of the 24 hours before the last one.
+fn day_before(hour: impl Fn(i64) -> HourPage) -> Vec<HourPage> {
+    (75..99).map(hour).collect()
+}
+
+#[test]
+fn a_text_that_arrives_late_is_no_increase() {
+    let last = work(99, 30.0, 60.0);
+    for (own, without_text) in [(0.0, 30.0), (10.0, 20.0)] {
+        let before = day_before(|hour| split(hour, own, without_text, 60.0));
+        assert_eq!(judge([before, vec![last.clone()]].concat(), 99), HeavyHourState::Below);
+    }
+    // The part without a text was too small to explain it.
+    let before = day_before(|hour| split(hour, 5.0, 10.0, 60.0));
+    assert!(opened(judge([before, vec![last]].concat(), 99)));
+}
+
+#[test]
+fn two_texts_with_one_hash_are_compared_each_with_its_own_hours() {
+    let both = |hour, one, other| {
+        let mut page = work(hour, one, 100.0);
+        page.entries.insert(own_key(&with_text("SELECT 2"), WAIT), sum(other * MINUTE));
+        page
+    };
+    // The other one always needed that much, so it can't hide that this one is new.
+    let pages = [day_before(|hour| both(hour, 0.0, 60.0)), vec![both(99, 60.0, 1.0)]].concat();
+    assert!(opened(judge(pages, 99)));
+    // Nor does it make an increase of what this one always did.
+    let pages = [day_before(|hour| both(hour, 60.0, 1.0)), vec![both(99, 60.0, 60.0)]].concat();
+    assert_eq!(judge(pages, 99), HeavyHourState::Below);
+}
+
+#[test]
+fn the_same_work_under_other_text_rules_starts_nothing() {
+    let earlier = |hour| {
+        let mut page = at(hour, page(1, Covered::whole(), &[(whole_key(WAIT), sum(60.0 * MINUTE))]));
+        page.entries.insert(own_key(&with_text("its text as it was before"), WAIT), sum(30.0 * MINUTE));
+        page
+    };
+    let after = |text_rules| {
+        let before = day_before(|hour| HourPage { text_rules, ..earlier(hour) });
+        judge([before, vec![work(99, 30.0, 60.0)]].concat(), 99)
+    };
+    assert_eq!(after(Some(OTHER_RULES)), HeavyHourState::Below);
+    assert!(opened(after(Some(TEXT_RULES))), "with the same rules, it's another statement");
+}
+
+#[test]
+fn a_new_statement_needs_the_whole_day_before_it() {
+    let (quiet, last) = (|hour| work(hour, 0.0, 60.0), work(99, 30.0, 60.0));
+    let mut pages = [day_before(quiet), vec![last]].concat();
+    assert!(opened(judge(pages.clone(), 99)));
+    pages.remove(7);
+    let work_of_hour = HourOfWork { own_ms: 30.0 * MINUTE, whole_ms: 60.0 * MINUTE };
+    assert_eq!(judge(pages, 99), HeavyHourState::TooFewHours { work: work_of_hour, read: 23 });
+}
+
+#[test]
+fn an_hour_in_doubt_does_not_end_it() {
+    let doubtful = |hour| split(hour, 1.0, 30.0, 60.0);
+    assert_eq!(over(vec![doubtful(100), doubtful(101), doubtful(102)], 100..=102), None);
+    let small = |hour| split(hour, 1.0, 2.0, 60.0);
+    assert_eq!(over(vec![small(100), small(101), small(102)], 100..=102), Some(UtcHour(100)));
+}
+
+#[test]
+fn only_time_opens_an_incident() {
+    let measures: Vec<_> = incident_measures().collect();
+    assert!(measures.contains(&WorkMeasure::Elapsed) && measures.contains(&WAIT));
+    for never in [WorkMeasure::Calls, WorkMeasure::Rows, WorkMeasure::Cpu, WorkMeasure::LogicalReads] {
+        assert!(!measures.contains(&never), "{never:?}");
+    }
+}

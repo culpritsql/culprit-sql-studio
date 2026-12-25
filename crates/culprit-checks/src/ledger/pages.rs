@@ -1,0 +1,187 @@
+//! How the parts of an hour become one page, so that nothing counts twice.
+use culprit_model::{
+    cause::CauseSubject,
+    ledger::{Combined, DayPage, HourPage, LedgerKey, LedgerMeasure, LedgerValue, LeftOut},
+    workload::family::WorkExtent,
+};
+use std::collections::BTreeMap;
+
+/// How many of those who caused a number are kept.
+const MOST_CAUSES: usize = 3;
+
+/// What became of a new part.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Taken {
+    /// It's about another part of the hour.
+    Added,
+    /// It says everything that the page said, and it was read later.
+    Replaced,
+    /// The page has it already, or something newer.
+    Unchanged,
+    /// It's about a part that the page has and about one that it doesn't have, so nobody can say what it adds.
+    Skipped,
+}
+
+/// Both are about the same hour, source and scope.
+pub fn take(page: &mut HourPage, part: HourPage) -> Taken {
+    let later = part.read_at > page.read_at;
+    if part.input == page.input {
+        return Taken::Unchanged;
+    }
+    if part.epoch != page.epoch || part.covered.contains(&page.covered) {
+        if !later {
+            return Taken::Unchanged;
+        }
+        *page = part;
+        keep_main_causes(&mut page.entries);
+        return Taken::Replaced;
+    }
+    if page.covered.contains(&part.covered) {
+        return Taken::Unchanged;
+    }
+    if page.covered.overlaps(&part.covered) {
+        page.skipped = true;
+        return Taken::Skipped;
+    }
+    add(page, part, later);
+    Taken::Added
+}
+
+fn add(page: &mut HourPage, part: HourPage, later: bool) {
+    merge((&mut page.entries, &mut page.left_out), (part.entries, part.left_out), later);
+    // What only one of them measured isn't known for both.
+    page.measured = page.measured.intersection(&part.measured).copied().collect();
+    page.entries.retain(|key, _| page.measured.contains(&key.measure));
+    page.left_out.retain(|measure, _| page.measured.contains(measure));
+    page.covered.add(&part.covered);
+    page.skipped |= part.skipped;
+    page.text_rules = page.text_rules.filter(|_| page.text_rules == part.text_rules);
+    if later {
+        (page.read_at, page.input) = (part.read_at, part.input);
+    }
+}
+
+/// The day of these hours, which are all from one source. Numbers from before something started over don't count.
+pub fn day(hours: impl IntoIterator<Item = HourPage>) -> Option<DayPage> {
+    let mut hours: Vec<_> = hours.into_iter().collect();
+    hours.sort_by_key(|page| page.hour);
+    let last = hours.last()?;
+    let mut day = DayPage {
+        scope: last.scope.clone(),
+        source: last.source.clone(),
+        day: last.hour.in_day().0,
+        epoch: last.epoch.clone(),
+        text_rules: last.text_rules,
+        measured: BTreeMap::new(),
+        entries: BTreeMap::new(),
+        left_out: BTreeMap::new(),
+    };
+    for page in hours {
+        let (of_day, hour) = page.hour.in_day();
+        if of_day != day.day || page.epoch != day.epoch {
+            continue;
+        }
+        day.text_rules = day.text_rules.filter(|_| day.text_rules == page.text_rules);
+        for measure in &page.measured {
+            let read = day.measured.entry(*measure).or_default();
+            if page.is_whole() {
+                read.insert(hour);
+            }
+        }
+        merge((&mut day.entries, &mut day.left_out), (page.entries, page.left_out), true);
+    }
+    Some(day)
+}
+
+type Numbers = (BTreeMap<LedgerKey, LedgerValue>, BTreeMap<LedgerMeasure, LeftOut>);
+
+fn merge(
+    (entries, left_out): (&mut BTreeMap<LedgerKey, LedgerValue>, &mut BTreeMap<LedgerMeasure, LeftOut>),
+    (new, new_left_out): Numbers,
+    later: bool,
+) {
+    // Where only one part names a subject, the other one can have left it out. Only of a part that has the number
+    // itself can those who caused it be missing.
+    let doubtful = |others: &BTreeMap<LedgerKey, LedgerValue>, left_out: &BTreeMap<_, _>, key: &LedgerKey| {
+        left_out.contains_key(&key.measure)
+            || key.by.is_some() && others.contains_key(&LedgerKey { by: None, ..key.clone() })
+    };
+    for (key, value) in entries.iter_mut() {
+        if !new.contains_key(key) && doubtful(&new, &new_left_out, key) {
+            at_least(value);
+        }
+    }
+    let known = entries.clone();
+    for (key, mut value) in new {
+        match entries.get_mut(&key) {
+            Some(known) => *known = combine(*known, value, later),
+            None => {
+                if doubtful(&known, left_out, &key) {
+                    at_least(&mut value);
+                }
+                entries.insert(key, value);
+            }
+        }
+    }
+    keep_main_causes(entries);
+    for (measure, left) in new_left_out {
+        left_out
+            .entry(measure)
+            .and_modify(|known| {
+                // Some of them can be the same ones, so this is the highest possible number.
+                known.subjects = known.subjects.saturating_add(left.subjects);
+                known.value = combine(known.value, left.value, later);
+                known.unidentified = match measure.combined() {
+                    Combined::Sum => known.unidentified + left.unidentified,
+                    Combined::Highest | Combined::Level => known.unidentified.max(left.unidentified),
+                };
+            })
+            .or_insert(left);
+    }
+}
+
+fn at_least(value: &mut LedgerValue) {
+    if let LedgerValue::Sum { extent, .. } = value {
+        *extent = WorkExtent::AtLeast;
+    }
+}
+
+fn combine(known: LedgerValue, new: LedgerValue, later: bool) -> LedgerValue {
+    match (known, new) {
+        (LedgerValue::Sum { amount, extent }, LedgerValue::Sum { amount: more, extent: other }) => {
+            LedgerValue::Sum { amount: amount + more, extent: extent.max(other) }
+        }
+        (LedgerValue::Highest { value }, LedgerValue::Highest { value: other }) => {
+            LedgerValue::Highest { value: value.max(other) }
+        }
+        (
+            LedgerValue::Level { first, last, lowest, highest, limit },
+            LedgerValue::Level { first: starts, last: ends, lowest: low, highest: high, limit: new_limit },
+        ) => LedgerValue::Level {
+            first: if later { first } else { starts },
+            last: if later { ends } else { last },
+            lowest: lowest.min(low),
+            highest: highest.max(high),
+            limit: if later { new_limit.or(limit) } else { limit.or(new_limit) },
+        },
+        // A page has one kind of number for each measure.
+        _ => known,
+    }
+}
+
+/// Of those who caused a number, the ones with the highest part of it.
+fn keep_main_causes(entries: &mut BTreeMap<LedgerKey, LedgerValue>) {
+    let mut causes = BTreeMap::<(CauseSubject, LedgerMeasure), Vec<(LedgerKey, f64)>>::new();
+    for (key, value) in entries.iter().filter(|(key, _)| key.by.is_some()) {
+        causes.entry((key.subject.clone(), key.measure)).or_default().push((key.clone(), value.size()));
+    }
+    for mut causes in causes.into_values() {
+        causes.sort_by(|(_, one), (_, other)| other.total_cmp(one));
+        for (key, _) in causes.into_iter().skip(MOST_CAUSES) {
+            entries.remove(&key);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

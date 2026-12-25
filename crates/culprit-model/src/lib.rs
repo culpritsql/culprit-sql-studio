@@ -9,6 +9,8 @@ pub mod authentication_endpoint;
 pub mod capability;
 pub mod catalog;
 #[cfg(not(culprit_browser_catalog))]
+pub mod cause;
+#[cfg(not(culprit_browser_catalog))]
 pub mod check_evidence;
 #[cfg(not(culprit_browser_catalog))]
 pub mod cleanup_report;
@@ -43,6 +45,8 @@ pub mod ids;
 pub mod index_state;
 #[cfg(not(culprit_browser_catalog))]
 pub mod interactive;
+#[cfg(not(culprit_browser_catalog))]
+pub mod ledger;
 pub mod limits;
 pub mod live_values;
 pub mod measurement;

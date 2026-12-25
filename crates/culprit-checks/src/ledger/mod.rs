@@ -1,0 +1,191 @@
+//! Numbers of earlier hours, so that a rule can compare. The caller saves the pages. How the parts of an hour become one
+//! page, what a page proves, and when a number has grown is decided here.
+use culprit_model::{
+    Result,
+    ledger::{Combined, Covered, DayPage, HourPage, HoursOfDay, LedgerKey, LedgerMeasure, Reading, UtcDay, UtcHour},
+};
+use std::collections::{BTreeMap, BTreeSet};
+
+mod growth;
+mod heavy_hour;
+mod pages;
+mod ranked;
+mod reading;
+mod room;
+
+pub use growth::{Grown, Growth};
+pub use heavy_hour::{HEAVY_HOUR_MS, HeavyHour, HeavyHourState, HourOfWork, incident_measures};
+pub use pages::{Taken, day, take};
+pub use ranked::{ReadInterval, page_of};
+pub use room::{PageSize, Saving, next_saving, subjects, thin};
+
+/// A day is closed when its hours are older than this many days. Today is one of them.
+pub const DAYS_WITH_HOURS: u16 = 11;
+/// With those that have hours.
+pub const DAYS_KEPT: u16 = 35;
+
+/// The day of an earlier hour is closed, and a closed day doesn't change any more.
+pub fn first_open_hour(newest: UtcHour) -> UtcHour {
+    UtcHour(newest.in_day().0.earlier(i64::from(DAYS_WITH_HOURS) - 1).0 * 24)
+}
+
+/// The hours before a given one, which isn't part of them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HoursBefore {
+    pub before: UtcHour,
+    pub hours: u16,
+}
+
+impl HoursBefore {
+    /// The oldest first.
+    pub fn iter(self) -> impl DoubleEndedIterator<Item = UtcHour> {
+        (1..=i64::from(self.hours)).rev().map(move |hours| self.before.earlier(hours))
+    }
+}
+
+/// Where the pages are saved. They come in any order.
+pub trait LedgerPages {
+    fn hours(&self, scope: &str, hours: HoursBefore) -> Result<Vec<HourPage>>;
+    /// The days of which the hours are gone.
+    fn days(&self, scope: &str, days: DaysBefore) -> Result<Vec<DayPage>>;
+}
+
+/// The days before a given one, which isn't part of them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DaysBefore {
+    pub before: UtcDay,
+    pub days: u16,
+}
+
+impl DaysBefore {
+    /// The oldest first.
+    pub fn iter(self) -> impl DoubleEndedIterator<Item = UtcDay> {
+        (1..=i64::from(self.days)).rev().map(move |days| self.before.earlier(days))
+    }
+
+    pub fn hours(self) -> HoursBefore {
+        HoursBefore { before: UtcHour(self.before.0 * 24), hours: self.days.saturating_mul(24) }
+    }
+}
+
+/// What is known about the hours of one scope.
+pub struct Ledger {
+    window: HoursBefore,
+    /// By source and hour.
+    pages: BTreeMap<String, BTreeMap<UtcHour, HourPage>>,
+}
+
+impl Ledger {
+    pub fn open(saved: &dyn LedgerPages, scope: &str, window: HoursBefore) -> Result<Self> {
+        let mut pages = BTreeMap::<String, BTreeMap<UtcHour, HourPage>>::new();
+        for page in saved.hours(scope, window)? {
+            pages.entry(page.source.clone()).or_default().insert(page.hour, page);
+        }
+        Ok(Self { window, pages })
+    }
+
+    /// Every hour of the window with what is known about it, the oldest first. A missing hour is never left out.
+    pub fn hours<'a>(&'a self, key: &'a LedgerKey) -> impl DoubleEndedIterator<Item = (UtcHour, Reading)> + 'a {
+        let sources: Vec<_> = self.pages.values().filter(|pages| measures(pages, key.measure)).collect();
+        self.window.iter().map(move |hour| {
+            let of_source = |pages: &&BTreeMap<UtcHour, HourPage>| {
+                // Numbers from before something started over can't be compared with those after it.
+                let current = pages.values().next_back().map(|page| page.epoch.as_str());
+                let page = pages.get(&hour).map(|page| reading::Page::of_hour(page, key.measure));
+                reading::read(page, current, key)
+            };
+            (hour, reading::together(sources.iter().map(of_source)))
+        })
+    }
+
+    /// Which part of an hour the sources of this measure have read. A sum over a part of the hour doesn't say what
+    /// the rest was like.
+    pub fn covered(&self, measure: LedgerMeasure, hour: UtcHour) -> impl Iterator<Item = (&str, &Covered)> {
+        let pages = self.pages.iter().filter_map(move |(source, pages)| Some((source.as_str(), pages.get(&hour)?)));
+        pages.filter(move |(_, page)| page.measured.contains(&measure)).map(|(source, page)| (source, &page.covered))
+    }
+
+    /// Everything that a source recorded a number for in these hours.
+    pub fn keys(&self, measure: LedgerMeasure) -> BTreeSet<&LedgerKey> {
+        let pages = self.pages.values().flat_map(BTreeMap::values);
+        pages.flat_map(|page| page.entries.keys()).filter(|key| key.measure == measure).collect()
+    }
+
+    /// The first hour with a page about this measure. Before it, nobody watched.
+    pub fn watched_since(&self, measure: LedgerMeasure) -> Option<UtcHour> {
+        let watched = |pages: &BTreeMap<UtcHour, HourPage>| {
+            pages.values().find(|page| page.measured.contains(&measure)).map(|page| page.hour)
+        };
+        self.pages.values().filter_map(watched).min()
+    }
+}
+
+/// What is known about the days of one scope. A day is calculated from its hours for as long as those are saved.
+pub struct DailyLedger {
+    window: DaysBefore,
+    pages: BTreeMap<String, BTreeMap<UtcDay, DayPage>>,
+}
+
+impl DailyLedger {
+    pub fn open(saved: &dyn LedgerPages, scope: &str, window: DaysBefore) -> Result<Self> {
+        let mut pages = BTreeMap::<String, BTreeMap<UtcDay, DayPage>>::new();
+        for page in saved.days(scope, window)? {
+            pages.entry(page.source.clone()).or_default().insert(page.day, page);
+        }
+        let mut hours = BTreeMap::<(String, UtcDay), Vec<HourPage>>::new();
+        for page in saved.hours(scope, window.hours())? {
+            hours.entry((page.source.clone(), page.hour.in_day().0)).or_default().push(page);
+        }
+        for ((source, of_day), hours) in hours {
+            if let Some(page) = day(hours) {
+                pages.entry(source).or_default().insert(of_day, page);
+            }
+        }
+        Ok(Self { window, pages })
+    }
+
+    /// Every day of the window with the hours that were read as a whole, the oldest first.
+    pub fn days<'a>(
+        &'a self,
+        key: &'a LedgerKey,
+    ) -> impl DoubleEndedIterator<Item = (UtcDay, Reading, HoursOfDay)> + 'a {
+        let measure = key.measure;
+        let sources: Vec<_> = self
+            .pages
+            .values()
+            .filter(move |pages| pages.values().any(|page| page.measured.contains_key(&measure)))
+            .collect();
+        self.window.iter().map(move |of_day| {
+            let of_source = |pages: &&BTreeMap<UtcDay, DayPage>| {
+                let current = pages.values().next_back().map(|page| page.epoch.as_str());
+                let page = pages.get(&of_day).map(|page| reading::Page::of_day(page, measure));
+                reading::read(page, current, key)
+            };
+            let read = sources.iter().map(|pages| {
+                let page = pages
+                    .get(&of_day)
+                    .filter(|page| pages.values().next_back().is_some_and(|last| last.epoch == page.epoch));
+                page.and_then(|page| page.measured.get(&measure)).copied().unwrap_or_default()
+            });
+            // One source is enough to know a level. Everything else takes all of them.
+            let read = match measure.combined() {
+                Combined::Level => read.reduce(HoursOfDay::or),
+                Combined::Sum | Combined::Highest => read.reduce(HoursOfDay::and),
+            };
+            (of_day, reading::together(sources.iter().map(of_source)), read.unwrap_or_default())
+        })
+    }
+
+    /// Everything that a source recorded a number for in these days.
+    pub fn keys(&self, measure: LedgerMeasure) -> BTreeSet<&LedgerKey> {
+        let pages = self.pages.values().flat_map(BTreeMap::values);
+        pages.flat_map(|page| page.entries.keys()).filter(|key| key.measure == measure).collect()
+    }
+}
+
+fn measures(pages: &BTreeMap<UtcHour, HourPage>, measure: LedgerMeasure) -> bool {
+    pages.values().any(|page| page.measured.contains(&measure))
+}
+
+#[cfg(test)]
+mod tests;

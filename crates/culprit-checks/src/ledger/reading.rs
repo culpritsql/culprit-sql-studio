@@ -1,0 +1,156 @@
+//! What a page proves about one number.
+use crate::query_family::recorded::{TEXT_RULES, can_be_one_statement};
+use culprit_model::{
+    cause::CauseSubject,
+    ledger::{
+        Combined, DayPage, HourPage, HoursOfDay, LedgerKey, LedgerMeasure, LedgerValue, LeftOut, NotRead, Reading,
+    },
+    workload::family::WorkExtent,
+};
+use std::collections::BTreeMap;
+
+/// What an hour and a day have in common.
+pub(super) struct Page<'a> {
+    epoch: &'a str,
+    /// Its statements have the IDs that they would have now.
+    same_ids: bool,
+    /// Everything was read. `None` when nobody measured it.
+    whole: Option<bool>,
+    entries: &'a BTreeMap<LedgerKey, LedgerValue>,
+    left_out: &'a BTreeMap<LedgerMeasure, LeftOut>,
+}
+
+impl<'a> Page<'a> {
+    pub fn of_hour(page: &'a HourPage, measure: LedgerMeasure) -> Self {
+        Self {
+            epoch: &page.epoch,
+            same_ids: page.text_rules == Some(TEXT_RULES),
+            whole: page.measured.contains(&measure).then(|| page.is_whole()),
+            entries: &page.entries,
+            left_out: &page.left_out,
+        }
+    }
+
+    pub fn of_day(page: &'a DayPage, measure: LedgerMeasure) -> Self {
+        Self {
+            epoch: &page.epoch,
+            same_ids: page.text_rules == Some(TEXT_RULES),
+            whole: page.measured.get(&measure).map(|&hours| hours == HoursOfDay::ALL),
+            entries: &page.entries,
+            left_out: &page.left_out,
+        }
+    }
+
+    /// What of the other numbers can belong to this key too.
+    fn doubtful(&self, key: &LedgerKey) -> impl Iterator<Item = f64> {
+        let listed = self.entries.iter().filter(move |(other, _)| {
+            *other != key
+                && other.measure == key.measure
+                && self.can_be(&key.subject, &other.subject)
+                && match (&key.by, &other.by) {
+                    (None, None) => true,
+                    (Some(by), Some(other)) => self.can_be(by, other),
+                    _ => false,
+                }
+        });
+        listed.map(|(_, value)| value.size())
+    }
+
+    fn can_be(&self, one: &CauseSubject, other: &CauseSubject) -> bool {
+        use CauseSubject::{Error, Statement};
+        one == other
+            || match (one, other) {
+                (Statement { id }, Statement { id: other }) => can_be_one_statement(id, other, self.same_ids),
+                (Error { code, statement: Some(id) }, Error { code: second, statement: Some(other) }) => {
+                    code == second && can_be_one_statement(id, other, self.same_ids)
+                }
+                _ => false,
+            }
+    }
+
+    /// How much of what there was no room for can belong to a key.
+    fn left_out(&self, key: &LedgerKey, is_listed: bool) -> f64 {
+        // Who else caused a number isn't kept, but it can't be more than the number itself.
+        let whole = key.by.is_some().then(|| self.entries.get(&LedgerKey { by: None, ..key.clone() })).flatten();
+        match (whole, self.left_out.get(&key.measure)) {
+            (Some(_), _) if is_listed => 0.0,
+            (Some(whole), _) => whole.size(),
+            (None, None) => 0.0,
+            (None, Some(left)) => match is_listed.then_some(key.measure.combined()) {
+                Some(Combined::Sum) if !is_statement(&key.subject) => 0.0,
+                Some(Combined::Sum) if self.same_ids => left.unidentified,
+                // It isn't listed, or another part of the hour can have left out a higher value.
+                _ => left.value.size(),
+            },
+        }
+    }
+}
+
+pub(super) fn read(page: Option<Page<'_>>, epoch: Option<&str>, key: &LedgerKey) -> Reading {
+    let Some(page) = page else { return Reading::NotRead(NotRead::NoPage) };
+    if epoch != Some(page.epoch) {
+        return Reading::NotRead(NotRead::EarlierEpoch);
+    }
+    let Some(whole) = page.whole else { return Reading::NotRead(NotRead::NotMeasured) };
+    if matches!(key.measure, LedgerMeasure::SecondsNearLimit | LedgerMeasure::SecondsAtLimit)
+        && !page.entries.contains_key(&LedgerKey { measure: LedgerMeasure::SecondsRead, ..key.clone() })
+    {
+        return Reading::NotRead(NotRead::NotMeasured);
+    }
+    let own = page.entries.get(key).copied();
+    let combined = key.measure.combined();
+    let Some(least) = own.or_else(|| nothing(combined)) else { return Reading::NotRead(NotRead::NotMeasured) };
+    let others = page.doubtful(key).chain([page.left_out(key, own.is_some())]);
+    let most = match combined {
+        Combined::Sum => least.size() + others.sum::<f64>(),
+        Combined::Highest => others.fold(least.size(), f64::max),
+        Combined::Level => least.size(),
+    };
+    let lost = matches!(least, LedgerValue::Sum { extent: WorkExtent::AtLeast, .. });
+    Reading::Read { least, most, open: !whole || lost }
+}
+
+fn is_statement(subject: &CauseSubject) -> bool {
+    matches!(subject, CauseSubject::Statement { .. } | CauseSubject::Error { statement: Some(_), .. })
+}
+
+/// What a source says when nothing happened. A level always has a value.
+fn nothing(combined: Combined) -> Option<LedgerValue> {
+    match combined {
+        Combined::Sum => Some(LedgerValue::Sum { amount: 0.0, extent: WorkExtent::Exact }),
+        Combined::Highest => Some(LedgerValue::Highest { value: 0.0 }),
+        Combined::Level => None,
+    }
+}
+
+/// Several sources read one shared thing, such as the databases of one pool.
+pub(super) fn together(readings: impl Iterator<Item = Reading>) -> Reading {
+    readings.reduce(both).unwrap_or(Reading::NotRead(NotRead::NoPage))
+}
+
+fn both(one: Reading, other: Reading) -> Reading {
+    match (one, other) {
+        (Reading::NotRead(why), Reading::NotRead(_)) => Reading::NotRead(why),
+        // One source of a level is enough. Of everything else, the missing one can have seen more.
+        (Reading::Read { least, most, open }, Reading::NotRead(_))
+        | (Reading::NotRead(_), Reading::Read { least, most, open }) => {
+            Reading::Read { least, most, open: open || least.combined() != Combined::Level }
+        }
+        (
+            Reading::Read { least, most, open },
+            Reading::Read { least: other_least, most: other_most, open: other_open },
+        ) => {
+            let (least, most) = match (least, other_least) {
+                (LedgerValue::Sum { amount, extent }, LedgerValue::Sum { amount: more, extent: other }) => {
+                    (LedgerValue::Sum { amount: amount + more, extent: extent.max(other) }, most + other_most)
+                }
+                // All sources see the same level, and what is highest for one of them is highest for all.
+                (one, other) => (if other.size() > one.size() { other } else { one }, most.max(other_most)),
+            };
+            Reading::Read { least, most, open: open || other_open }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

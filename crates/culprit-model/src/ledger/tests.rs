@@ -1,0 +1,130 @@
+use super::*;
+
+fn part(from: u16, until: u16) -> Covered {
+    Covered::part(from, until).unwrap()
+}
+
+#[test]
+fn an_hour_belongs_to_one_day_of_utc() {
+    let hour = |at: &str| UtcHour::containing(&UtcInstant::parse(at).unwrap());
+    assert_eq!(hour("1970-01-02T01:59:59Z"), UtcHour(25));
+    assert_eq!(hour("1970-01-02T02:00:00Z"), UtcHour(26));
+    assert_eq!(hour("2030-05-07T00:30:00+02:00"), hour("2030-05-06T22:00:00Z"));
+    assert_eq!(
+        (UtcHour(25).in_day(), UtcHour(23).in_day(), UtcHour(-1).in_day()),
+        ((UtcDay(1), 1), (UtcDay(0), 23), (UtcDay(-1), 23))
+    );
+    assert_eq!(UtcHour(25).earlier(2), UtcHour(23));
+}
+
+#[test]
+fn the_hours_of_a_day_are_counted_once() {
+    assert_eq!(UtcDay(-1).hours().map(UtcHour::in_day).last(), Some((UtcDay(-1), 23)));
+    assert_eq!((UtcDay(3).hours().count(), UtcDay(3).earlier(2)), (24, UtcDay(1)));
+    let of = |hours: &[u32]| {
+        let mut read = HoursOfDay::default();
+        hours.iter().for_each(|&hour| read.insert(hour));
+        read
+    };
+    let read = of(&[0, 23, 23]);
+    assert_eq!((read.count(), read.contains(23), read.contains(22)), (2, true, false));
+    assert_eq!((read.and(of(&[23, 5])), read.or(of(&[5]))), (of(&[23]), of(&[0, 5, 23])));
+    assert_eq!((of(&[24]), of(&(0..24).collect::<Vec<_>>())), (HoursOfDay::default(), HoursOfDay::ALL));
+}
+
+#[test]
+fn the_parts_of_an_hour_become_a_whole_one() {
+    assert!(Covered::part(5, 5).is_err() && Covered::part(0, 3601).is_err());
+    let mut covered = part(0, 60);
+    covered.add(&part(120, 180));
+    assert_eq!(covered.parts(), [(0, 60), (120, 180)]);
+    assert!(covered.contains(&part(130, 180)) && !covered.contains(&part(50, 130)));
+    assert!(!covered.overlaps(&part(60, 120)) && covered.overlaps(&part(59, 61)));
+    covered.add(&part(60, 120));
+    assert_eq!((covered.parts(), covered.is_whole()), (&[(0, 180)][..], false));
+    covered.add(&part(180, 3600));
+    assert!(covered.is_whole() && covered == Covered::whole());
+}
+
+const LOCKS: LedgerMeasure = LedgerMeasure::Work(WorkMeasure::Wait { class: crate::WaitClass::Lock });
+
+fn key(name: &str, by: Option<&str>) -> LedgerKey {
+    let application = |name: &str| CauseSubject::Application { name: name.into() };
+    LedgerKey { subject: application(name), by: by.map(application), measure: LOCKS }
+}
+
+fn sum(amount: f64) -> LedgerValue {
+    LedgerValue::Sum { amount, extent: WorkExtent::Exact }
+}
+
+fn valid(change: impl FnOnce(&mut HourPage)) -> bool {
+    let mut page = HourPage {
+        scope: "database-1".into(),
+        source: "history".into(),
+        hour: UtcHour(500_000),
+        epoch: "first".into(),
+        text_rules: None,
+        read_at: UtcInstant::parse("2030-05-06T05:01:00Z").unwrap(),
+        input: Digest::sha256(b"read"),
+        covered: Covered::whole(),
+        skipped: false,
+        measured: [LOCKS].into(),
+        entries: [(key("shop", None), sum(8.0)), (key("shop", Some("web")), sum(5.0))].into(),
+        left_out: [(LOCKS, LeftOut { subjects: 2, value: sum(1.0), unidentified: 1.0 })].into(),
+    };
+    change(&mut page);
+    page.is_valid()
+}
+
+#[test]
+fn a_page_has_only_numbers_that_it_can_explain() {
+    assert!(valid(|_| ()));
+    assert!(!valid(|page| page.scope.clear()));
+    assert!(!valid(|page| page.source.clear()));
+    assert!(!valid(|page| page.epoch.clear()));
+    assert!(!valid(|page| page.covered = Covered::default()));
+    assert!(!valid(|page| page.measured.clear()));
+    assert!(!valid(|page| page.left_out.get_mut(&LOCKS).unwrap().subjects = 0));
+    let unidentified = |part| valid(|page| page.left_out.get_mut(&LOCKS).unwrap().unidentified = part);
+    assert!(unidentified(0.0) && !unidentified(1.5) && !unidentified(-1.0) && !unidentified(f64::NAN));
+    // The part that somebody caused needs the number that it's a part of.
+    assert!(!valid(|page| _ = page.entries.remove(&key("shop", None))));
+    assert!(!valid(|page| _ = page.entries.insert(key("", None), sum(1.0))));
+    let with = |value| valid(|page| _ = page.entries.insert(key("shop", None), value));
+    assert!(with(sum(0.0)));
+    assert!(!with(sum(-1.0)) && !with(sum(f64::NAN)) && !with(LedgerValue::Highest { value: 1.0 }));
+}
+
+#[test]
+fn a_level_stays_between_its_lowest_and_highest_value() {
+    let used = |first, last, lowest, highest, limit| {
+        valid(|page| {
+            page.measured.insert(LedgerMeasure::Used);
+            let key = LedgerKey { subject: CauseSubject::Database, by: None, measure: LedgerMeasure::Used };
+            page.entries.insert(key, LedgerValue::Level { first, last, lowest, highest, limit });
+        })
+    };
+    assert!(used(2.0, 3.0, 1.0, 4.0, Some(9.0)) && used(2.0, 2.0, 2.0, 2.0, None));
+    assert!(!used(2.0, 3.0, 2.5, 4.0, None) && !used(2.0, 3.0, 1.0, 2.5, None));
+    assert!(!used(2.0, 3.0, 1.0, 4.0, Some(f64::INFINITY)));
+}
+
+#[test]
+fn each_measure_combines_its_parts_in_one_way() {
+    let sums = [LOCKS, LedgerMeasure::Failures, LedgerMeasure::SecondsRead, LedgerMeasure::SecondsNearLimit];
+    assert!(sums.iter().all(|measure| measure.combined() == Combined::Sum));
+    let highest = [LedgerMeasure::LongestRun, LedgerMeasure::WaitingAtOnce];
+    assert!(highest.iter().all(|measure| measure.combined() == Combined::Highest));
+    assert_eq!(LedgerMeasure::Used.combined(), Combined::Level);
+}
+
+#[test]
+fn a_reading_says_what_is_certain() {
+    let of = |least, most, open| Reading::Read { least: sum(least), most, open };
+    let says = |reading: Reading| (reading.exact(), reading.proven(), reading.possible(), reading.is_whole());
+    assert_eq!(says(Reading::known(sum(5.0))), (Some(sum(5.0)), Some(5.0), Some(5.0), true));
+    assert_eq!(says(Reading::at_least(sum(5.0))), (None, Some(5.0), Some(5.0), false));
+    assert_eq!(says(of(5.0, 7.0, false)), (None, Some(5.0), Some(7.0), true));
+    assert_eq!(says(of(5.0, 7.0, true)), (None, Some(5.0), Some(7.0), false));
+    assert_eq!(says(Reading::NotRead(NotRead::NoPage)), (None, None, None, false));
+}

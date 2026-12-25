@@ -6,7 +6,8 @@ use super::normalized;
 use culprit_check_kit::recorded_statement::{CallLevel, RecordedStatements, StatementHash, StatementIdentity, TextKey};
 use culprit_model::{
     TelemetryInterval,
-    plan::digest,
+    ledger::TextRules,
+    plan::{REDACTION_VERSION, digest},
     workload::family::{
         FamilyBasis, FamilyDifference, FamilyMember, MAX_FAMILY_MEMBERS, OmittedMembers, RecordedPeriod, RecordedQuery,
         RecordedWork, StatementFamily, StatementId,
@@ -22,6 +23,29 @@ pub struct Recognized {
     pub ids: Vec<Option<StatementId>>,
 }
 
+/// Raise `comparison` when [`normalized`] gives a text another digest, and `REDACTION_VERSION` when taking out its values
+/// does. The hours before that are then compared by the hash alone, and nothing looks new.
+pub const TEXT_RULES: TextRules = TextRules { redaction: REDACTION_VERSION, comparison: 1 };
+
+pub fn text_digest(text: &str) -> String {
+    digest(normalized(text).as_bytes())
+}
+
+/// Whether two IDs that aren't the same can still belong to one statement. With `same_rules`, two known texts are two
+/// statements.
+pub fn can_be_one_statement(one: &StatementId, other: &StatementId, same_rules: bool) -> bool {
+    use StatementId::{HashAndText, HashOnly, Text};
+    match (one, other) {
+        (HashAndText { .. }, HashAndText { .. }) | (Text { .. }, Text { .. }) if same_rules => false,
+        (Text { schema, .. }, Text { schema: other, .. }) => schema == other,
+        (
+            HashAndText { hash, schema, .. } | HashOnly { hash, schema },
+            HashAndText { hash: second, schema: other, .. } | HashOnly { hash: second, schema: other },
+        ) => hash == second && (schema.is_none() || other.is_none() || schema == other),
+        (Text { .. }, _) | (_, Text { .. }) => false,
+    }
+}
+
 /// The caller passes every query of one interval, population and database incarnation once: hashes and keys say nothing
 /// about queries of another one.
 pub fn families(
@@ -32,7 +56,7 @@ pub fn families(
     let mut by_hash = BTreeMap::<StatementHash<'_>, Vec<Record<'_, '_>>>::new();
     for (at, query) in queries.iter().enumerate() {
         let Some(identity) = engine.identify(query) else { continue };
-        let text = identity.text.map(|text| digest(normalized(text).as_bytes()));
+        let text = identity.text.map(text_digest);
         by_hash.entry(identity.hash).or_default().push(Record { at, query, identity, text });
     }
     let mut recognized = Recognized { families: Vec::new(), ids: vec![None; queries.len()] };

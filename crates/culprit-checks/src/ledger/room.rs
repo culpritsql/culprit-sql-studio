@@ -1,0 +1,108 @@
+//! What goes first when the pages of one scope need more space than they have.
+use culprit_model::{
+    cause::CauseSubject,
+    ledger::{Combined, HourPage, LedgerKey, LedgerMeasure, LedgerValue, LeftOut, UtcHour},
+    workload::family::{StatementId, WorkExtent},
+};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// An old hour with fewer subjects still says what the largest ones did. With fewer than these, it's gone.
+const LEAST_SUBJECTS: usize = 8;
+
+/// What to do next to save space.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Saving<'a> {
+    /// Keep only this many subjects of the page.
+    Thin { page: &'a PageSize, keep: usize },
+    /// Remove the page. A reader says that nobody read the hour.
+    Drop { page: &'a PageSize },
+}
+
+/// A saved page of an hour, in the order in which they go.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct PageSize {
+    pub hour: UtcHour,
+    pub source: String,
+    pub subjects: usize,
+}
+
+/// `pages` are all hours of one scope. `None` when there is nothing left to save: the newest hour always stays.
+pub fn next_saving(pages: &[PageSize]) -> Option<Saving<'_>> {
+    let newest = pages.iter().map(|page| page.hour).max()?;
+    if let Some(page) = pages.iter().filter(|page| page.subjects > LEAST_SUBJECTS).min() {
+        return Some(Saving::Thin { page, keep: (page.subjects / 2).max(LEAST_SUBJECTS) });
+    }
+    pages.iter().filter(|page| page.hour != newest).min().map(|page| Saving::Drop { page })
+}
+
+pub fn subjects(page: &HourPage) -> usize {
+    page.entries.keys().map(|key| &key.subject).collect::<BTreeSet<_>>().len()
+}
+
+/// Keeps the subjects with the largest part of any measure and says how much the others had.
+pub fn thin(page: &mut HourPage, keep: usize) {
+    let mut whole = BTreeMap::<LedgerMeasure, f64>::new();
+    let alone = || page.entries.iter().filter(|(key, _)| key.by.is_none());
+    for (key, value) in alone() {
+        *whole.entry(key.measure).or_default() += value.size();
+    }
+    let mut parts = BTreeMap::<&CauseSubject, f64>::new();
+    for (key, value) in alone() {
+        let part = if whole[&key.measure] > 0.0 { value.size() / whole[&key.measure] } else { 0.0 };
+        let largest = parts.entry(&key.subject).or_default();
+        *largest = largest.max(part);
+    }
+    let mut ranked: Vec<_> = parts.into_iter().collect();
+    ranked.sort_by(|(one, first), (other, second)| second.total_cmp(first).then_with(|| one.cmp(other)));
+    let gone: BTreeSet<_> = ranked.into_iter().skip(keep).map(|(subject, _)| subject.clone()).collect();
+    let entries = std::mem::take(&mut page.entries);
+    for (key, value) in entries {
+        if !gone.contains(&key.subject) {
+            page.entries.insert(key, value);
+        } else if key.by.is_none() {
+            leave_out(&mut page.left_out, &key, value);
+        }
+    }
+}
+
+fn leave_out(left_out: &mut BTreeMap<LedgerMeasure, LeftOut>, key: &LedgerKey, value: LedgerValue) {
+    let left = left_out.entry(key.measure).or_insert_with(|| LeftOut {
+        subjects: 0,
+        value: nothing(value),
+        unidentified: 0.0,
+    });
+    left.subjects = left.subjects.saturating_add(1);
+    left.value = match (left.value, value) {
+        (LedgerValue::Sum { amount, extent }, LedgerValue::Sum { amount: more, extent: other }) => {
+            LedgerValue::Sum { amount: amount + more, extent: extent.max(other) }
+        }
+        (known, new) if new.size() > known.size() => new,
+        (known, _) => known,
+    };
+    if is_unidentified(&key.subject) {
+        left.unidentified = match value.combined() {
+            Combined::Sum => left.unidentified + value.size(),
+            Combined::Highest | Combined::Level => left.unidentified.max(value.size()),
+        };
+    }
+}
+
+/// Such work can belong to another statement of the page.
+fn is_unidentified(subject: &CauseSubject) -> bool {
+    use CauseSubject::{Error, Statement};
+    matches!(
+        subject,
+        Statement { id: StatementId::HashOnly { .. } } | Error { statement: Some(StatementId::HashOnly { .. }), .. }
+    )
+}
+
+fn nothing(like: LedgerValue) -> LedgerValue {
+    match like.combined() {
+        Combined::Sum => LedgerValue::Sum { amount: 0.0, extent: WorkExtent::Exact },
+        Combined::Highest => LedgerValue::Highest { value: 0.0 },
+        Combined::Level => like,
+    }
+}
+
+#[cfg(test)]
+mod tests;
