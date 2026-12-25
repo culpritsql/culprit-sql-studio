@@ -195,7 +195,11 @@ pub(crate) fn decision(case: Case) -> Decision<Case> {
             queries: case.query.iter().cloned().collect(),
             ..Default::default()
         },
-        facts: FindingFacts { catalog_refs: case.relations(), ..Default::default() },
+        facts: FindingFacts {
+            catalog_refs: case.relations(),
+            query_had_the_trouble: case.query.is_some() && !case.incident.is_the_work_of_the_query(),
+            ..Default::default()
+        },
         rate_basis: Default::default(),
         tense: Default::default(),
         case,
@@ -243,7 +247,33 @@ pub(crate) fn words(case: &Case) -> Words {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::evidence::{ClickHousePostponement, ClickHouseReplica};
+    use crate::evidence::{
+        ClickHouseExecutionPressure, ClickHousePostponement, ClickHousePressureEvent, ClickHouseReplica,
+        ClickHouseRequestIdentity,
+    };
+
+    #[test]
+    fn a_query_that_waited_had_the_trouble_and_one_that_wrote_to_disk_made_it() {
+        let had_it = |event, value, query| {
+            let request = ClickHouseRequestIdentity {
+                node: "node-a".into(),
+                database: "shop".into(),
+                query_id: "one".into(),
+                started_us: 1_000_000,
+                ended_us: 2_000_000,
+            };
+            let row =
+                ClickHouseExecutionPressure { request, family: "42".into(), query_duration_ms: 1000, event, value };
+            let mut cases = select_cases(None::<&Workload>, &[&ClickHouseObservation::ExecutionPressure(row)]);
+            let mut case = cases.remove(0);
+            case.query = query;
+            decision(case).facts.query_had_the_trouble
+        };
+        let query = || Some(QueryRef { id: "42".into(), plan_node: None, note: None });
+        assert!(had_it(ClickHousePressureEvent::RWLockReadersWaitMilliseconds, 1000, query()));
+        assert!(!had_it(ClickHousePressureEvent::ExternalSortCompressedBytes, 64 << 20, query()));
+        assert!(!had_it(ClickHousePressureEvent::RWLockReadersWaitMilliseconds, 1000, None), "nobody knows the query");
+    }
 
     #[test]
     fn only_the_oldest_matching_postponement_supplements_the_replica_summary() {

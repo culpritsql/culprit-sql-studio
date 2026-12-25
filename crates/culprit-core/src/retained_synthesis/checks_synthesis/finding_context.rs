@@ -77,6 +77,7 @@ pub(super) fn with_its_case(
     make_room(&mut finding, &case::has_room_for);
     let case = case::of_finding(&finding, &finding.facts.base, text, measured, looked_at)?;
     finding.facts.base.recorded_statement = None;
+    finding.facts.base.query_had_the_trouble = false;
     Ok((finding, case))
 }
 

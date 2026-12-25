@@ -98,7 +98,10 @@ async fn retained_failed_insert_yields_an_actionable_finding_from_its_native_row
     assert!(
         matches!(&known.statement().sql, DefinitionPayload::Available{text,..} if text == "INSERT INTO sales.orders VALUES (?)")
     );
-    let [definition] = &failed.evidence[..] else { panic!("associated family from the same capture") };
+    let [failure, definition] = &failed.evidence[..] else {
+        panic!("the failure and its family: {:?}", failed.evidence)
+    };
+    assert!(retained.inputs.contains(failure) && !retained.inputs.contains(definition));
 
     let original = capture.verified_original().unwrap();
     let position = original

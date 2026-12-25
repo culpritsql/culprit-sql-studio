@@ -64,7 +64,8 @@ pub fn of_finding<Facts>(
             }
         }
         (None, Some(text)) if subject == SubjectKind::Query => {
-            case.add(found_by_check(text, measured.clone(), facts.lock_wait.is_some(), looked_at))?;
+            let had_it = facts.query_had_the_trouble || facts.lock_wait.is_some();
+            case.add(found_by_check(text, measured.clone(), had_it, looked_at))?;
         }
         // The trouble is with something else, and this statement had it.
         (None, Some(text)) => {

@@ -274,6 +274,17 @@ fn a_finding_about_lock_waits_never_blames_the_statement_that_waited() {
     assert_eq!(only(&judged(&alone, Some(counted("41")))).0, [Role::Affected]);
 }
 
+#[test]
+fn a_query_that_failed_or_had_to_wait_is_not_blamed_for_it() {
+    let mut finding = about(SubjectKind::Query, "41");
+    finding.facts.query_had_the_trouble = true;
+    let case = judged(&finding, Some(counted("41")));
+    assert_eq!(case.status, Status::Unestablished);
+    let (roles, known) = only(&case);
+    assert_eq!(roles, [Role::Affected]);
+    assert!(matches!(known, Statement::Suffered { .. }), "{known:?}");
+}
+
 fn about(kind: SubjectKind, name: &str) -> Finding {
     Finding { subject: Subject { kind, name: name.into() }, ..unworded_finding() }
 }

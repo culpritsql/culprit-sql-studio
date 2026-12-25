@@ -51,6 +51,11 @@ pub struct FindingFacts {
     pub bloat: Option<FindingBloat>,
     pub log_write: Option<FindingLogWrite>,
     pub large_rows: Option<FindingLargeRows>,
+    /// Its query failed, or it waited for something that others had. Nothing says that the query is the reason. Used only
+    /// while the finding gets its case.
+    #[serde(skip)]
+    #[ts(skip)]
+    pub query_had_the_trouble: bool,
     /// Private source identity used only to issue the original allocation receipt during synthesis.
     #[serde(skip)]
     #[ts(skip)]

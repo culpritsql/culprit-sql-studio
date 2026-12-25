@@ -55,6 +55,7 @@ fn typed_native_error_families_and_user_cancellation_have_distinct_outcomes() {
         let mut point =
             ClickHouseObservation::Failure(ClickHouseFailure { exception_name: error.into(), ..original.clone() });
         assert_eq!(point.incident(), expected, "{error}");
+        assert!(!expected.is_some_and(ClickHouseIncident::is_the_work_of_the_query), "{error}: it only met this");
         point.redact_for_sharing(&mut Default::default()).unwrap();
         assert_eq!(point.incident(), expected, "{error}");
         let ClickHouseObservation::Failure(row) = point else { unreachable!() };
@@ -182,6 +183,11 @@ fn pressure_requires_material_native_work_and_preserves_the_exact_execution_and_
         };
         let point = ClickHouseObservation::ExecutionPressure(row.clone());
         assert_eq!(point.incident(), Some(incident));
+        assert_eq!(
+            incident.is_the_work_of_the_query(),
+            value == 64 << 20,
+            "{event:?}: what it wrote, or how it waited"
+        );
         assert!(incident.has_execution_lookup());
         let lookup = point.execution_lookup(&target).unwrap();
         assert_eq!(lookup.request, request);

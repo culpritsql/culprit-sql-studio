@@ -49,6 +49,54 @@ pub enum ClickHouseIncident {
     ThreadPoolLockWait,
     ReadWriteLockWait,
 }
+
+impl ClickHouseIncident {
+    /// The query itself did what is reported here. In all other cases it failed, got slower or had to wait, and
+    /// something else can be the reason.
+    pub fn is_the_work_of_the_query(self) -> bool {
+        match self {
+            Self::ExternalSort
+            | Self::ExternalAggregation
+            | Self::ExternalJoin
+            | Self::ExternalDistinct
+            | Self::ExternalSet
+            | Self::PackedPartWriterSpill => true,
+            Self::SustainedCpu
+            | Self::LowMemoryHeadroom
+            | Self::GrowingMergeQueue
+            | Self::GlobalWorkerQueueDelay
+            | Self::MemoryLimit
+            | Self::PartsLimit
+            | Self::ConcurrencyLimit
+            | Self::TaskSchedulingFailure
+            | Self::DeadlockAvoided
+            | Self::Timeout
+            | Self::DiskSpace
+            | Self::Keeper
+            | Self::RejectedQuery
+            | Self::QueryLimit
+            | Self::ReplicaUnavailable
+            | Self::NetworkFailure
+            | Self::ReadOnlyWrite
+            | Self::MutationFailure
+            | Self::ReplicaReadOnly
+            | Self::ReplicaSessionExpired
+            | Self::ReplicationRetry
+            | Self::DistributedSendBlocked
+            | Self::ReplicaDelay
+            | Self::AsyncInsertFailure
+            | Self::MaterializedViewFailure
+            | Self::SlowMaterializedView
+            | Self::DistributedQueryRegression
+            | Self::MemoryOvercommitWait
+            | Self::WorkerQueueWait
+            | Self::CpuSlotWait
+            | Self::ThreadPoolLockWait
+            | Self::ReadWriteLockWait => false,
+        }
+    }
+}
+
 pub const CLICKHOUSE_INCIDENT_SOURCES: &[&str] = &[
     source_id::CLICKHOUSE_FAILURES,
     source_id::CLICKHOUSE_MUTATIONS,
