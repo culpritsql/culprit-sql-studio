@@ -409,9 +409,13 @@ impl ServiceReporter for Reporter<'_> {
     }
     fn diagnosis_refused(&self, connection: &str, refusal: &DiagnosisRefusal, samples: u64) -> Result<()> {
         if self.out.format() == Format::Json {
-            return self.out.event(serde_json::json!({
+            let mut event = serde_json::json!({
                 "kind":"diagnosis-refused","connection":connection,"reason":refusal.reason(),"samples":samples
-            }));
+            });
+            if let (DiagnosisRefusal::Question { .. }, Some(rule)) = (refusal, refusal.rule()) {
+                event["rule"] = rule.into();
+            }
+            return self.out.event(event);
         }
         // The name of the database itself, when only the archive knows this sample.
         let connection = name_text(connection);
@@ -425,6 +429,12 @@ impl ServiceReporter for Reporter<'_> {
             DiagnosisRefusal::HistoryMissing => {
                 culprit_model::t!("outbox.diagnosis_refused_history", connection = connection)
             }
+            DiagnosisRefusal::Question { question, .. } => culprit_model::t!(
+                "outbox.diagnosis_refused_question",
+                connection = connection,
+                question = question,
+                rule = refusal.rule().unwrap_or("unknown")
+            ),
         });
         Ok(())
     }
@@ -972,6 +982,25 @@ mod tests {
         let expected = reasons.map(|(_, reason)| {
             serde_json::json!({"kind":"diagnosis-refused","connection":"orders","reason":reason,"samples":1})
         });
+        assert_eq!(read_events(output), expected);
+    }
+
+    #[test]
+    fn a_question_that_failed_is_named_with_the_rule_that_it_broke() {
+        use super::*;
+        let refusal = |rule: Option<&str>| DiagnosisRefusal::Question {
+            question: "mssql.relational-input-context".into(),
+            rule: rule.map(str::to_owned),
+        };
+        let output = tempfile::tempfile().unwrap();
+        let out = Out::plain(Format::Json, Some(output.try_clone().unwrap()));
+        Reporter::new(&out).diagnosis_refused("orders", &refusal(Some("source.rs:7")), 2).unwrap();
+        Reporter::new(&out).diagnosis_refused("orders", &refusal(None), 1).unwrap();
+        let mut expected = [2, 1].map(|samples| {
+            let reason = "mssql.relational-input-context";
+            serde_json::json!({"kind":"diagnosis-refused","connection":"orders","reason":reason,"samples":samples})
+        });
+        expected[0]["rule"] = "source.rs:7".into();
         assert_eq!(read_events(output), expected);
     }
 

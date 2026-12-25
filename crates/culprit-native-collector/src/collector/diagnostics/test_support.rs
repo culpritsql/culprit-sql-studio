@@ -21,12 +21,15 @@ pub fn analyze(input: &DiagnosticInput, policy: &ActivityPolicy, at: &str) -> Re
     Ok(super::analyze(input, policy, at, None)?.update)
 }
 
+/// A question that fails doesn't cost the diagnosis, so a test would miss it without this.
 pub fn qualify_questions(
     input: &DiagnosticInput,
     policies: &DiagnosticPolicies,
     update: &mut DiagnosticUpdate,
 ) -> Result<()> {
-    planning::qualify_questions(input, policies.assignment(input)?, update)
+    let refused = planning::qualify_questions(input, policies.assignment(input)?, update)?;
+    assert_eq!(refused, None, "a follow-up question failed instead of saying that it doesn't fit");
+    Ok(())
 }
 
 pub fn settle_original_observations(input: &DiagnosticInput, update: &mut DiagnosticUpdate) -> Result<()> {

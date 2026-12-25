@@ -219,6 +219,8 @@ pub enum DiagnosisRefusal {
     HistoryMissing,
     /// The content broke a rule of the analysis.
     Content { rule: Option<String> },
+    /// One follow-up question couldn't be planned. The incidents keep their answers, and the other questions are asked.
+    Question { question: String, rule: Option<String> },
 }
 
 impl DiagnosisRefusal {
@@ -228,6 +230,15 @@ impl DiagnosisRefusal {
             Self::ClockWentBack => "clock-went-back",
             Self::HistoryMissing => "history-missing",
             Self::Content { rule } => rule.as_deref().unwrap_or("unknown"),
+            Self::Question { question, .. } => question,
+        }
+    }
+
+    /// The rule that the content or the question broke.
+    pub fn rule(&self) -> Option<&str> {
+        match self {
+            Self::Content { rule } | Self::Question { rule, .. } => rule.as_deref(),
+            Self::ClockWentBack | Self::HistoryMissing => None,
         }
     }
 }

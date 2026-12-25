@@ -4,7 +4,9 @@
 //! always runs beside two other incidents that nobody may hold up: another long-running request in the same database,
 //! and a page wait in another pool.
 
-use super::scripted_server::{Collector, Delivered, Owner, Reply, Right, Row, Script, Server, Wait, parsed, string};
+use super::scripted_server::{
+    AZURE, Collector, Delivered, Owner, Reply, Right, Row, Script, Server, Wait, parsed, string,
+};
 use chrono::{DateTime, Utc};
 use culprit_mssql::activity::reads::held::current_request_work_fixture as current_work;
 use culprit_mssql::row::{NativeRow, Val};
@@ -20,10 +22,14 @@ pub(super) const GENERAL: &str = "mssql.current-request-work";
 pub(super) const GENERAL_ANSWER: &str = "SQL Server reported these counters for the request so far.";
 /// The page wait is asked about at the first poll, and is a long-running request by the second one.
 pub(super) const POLLS: usize = 3;
-/// Two for the source, one for the requests and one more for the source.
-const STATEMENTS_OF_A_POLL: usize = 4;
+/// Two for the source, one for the requests and one more for the source. Outside Azure SQL Database both ends of a read
+/// ask three times: which server it is, when it started, and which database.
+fn statements_of_a_poll(edition: i64) -> usize {
+    if edition == AZURE { 4 } else { 7 }
+}
 
 pub(super) struct Case {
+    pub(super) edition: i64,
     /// What each poll shows beside the neighbors.
     pub(super) trigger: Wait,
     /// The first poll that doesn't find it any more. None if it goes on.
@@ -135,7 +141,7 @@ impl Case {
         let session = self.trigger.session;
         let mut shop = Server::new(SHOP, vec![vec![self.trigger, neighbor.clone()]; lasts]);
         shop.waits.resize(POLLS, vec![neighbor]);
-        (shop.scripts, shop.lacks) = (self.scripts, self.lacks);
+        (shop.edition, shop.scripts, shop.lacks) = (self.edition, self.scripts, self.lacks);
         shop.plans.extend(self.plan.map(|plan| (session, plan)));
         let mut store = Server::new(STORE, vec![vec![page_wait]; POLLS]);
         for server in [&mut shop, &mut store] {
@@ -154,6 +160,8 @@ impl Case {
         let named = collector.log.missing_rights.lock().unwrap().clone().unwrap_or_default();
         assert_eq!(named.len(), usize::from(self.names_right.is_some()), "{named:?}");
         assert!(named.iter().zip(self.names_right).all(|(named, right)| named.contains(right)), "{named:?}");
+        let refused = collector.log.refused.lock().unwrap().clone();
+        assert!(refused.is_empty(), "a diagnosis or one of its questions failed: {refused:?}");
         let delivered = collector.delivered().await;
         let servers = collector.servers.lock().unwrap();
         let shop = &servers[SHOP];
@@ -184,7 +192,7 @@ impl Case {
         };
         let asked = shop.investigated.iter().map(|(recipe, _)| *recipe).collect();
         assert_eq!(sorted(asked), sorted(self.asked));
-        let polled = shop.censuses * STATEMENTS_OF_A_POLL;
+        let polled = shop.censuses * statements_of_a_poll(self.edition);
         assert_eq!(shop.statements.len() - polled, self.statements, "in {} polls", shop.censuses);
         shop.investigated.clone()
     }

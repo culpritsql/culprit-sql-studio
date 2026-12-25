@@ -35,9 +35,9 @@ pub(super) fn qualify_questions(
     input: &DiagnosticInput,
     assignment: Option<&DiagnosticAssignment>,
     update: &mut DiagnosticUpdate,
-) -> Result<()> {
+) -> Result<Option<DiagnosisRefusal>> {
     let Some(assignment) = assignment else {
-        return Ok(());
+        return Ok(None);
     };
     if diagnostic_original_source_kind(&input.source).is_some() {
         if let Some(recipes) = &assignment.recipes {
@@ -74,11 +74,11 @@ pub(super) fn qualify_questions(
         return if input.source.observation.activity().is_some() {
             source_read::qualify(input, assignment, update)
         } else {
-            Ok(())
+            Ok(None)
         };
     };
     if !matches!(input.source.observation, SourceObservation::Activity { header: None, scope: None, .. }) {
-        return Ok(());
+        return Ok(None);
     }
     let mut rows = BTreeMap::new();
     for row in &input.rows {

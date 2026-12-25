@@ -1,7 +1,7 @@
 //! A parallel request whose worker waits for a page that another request holds.
 
 use super::investigation_case::{Case, GENERAL, GENERAL_ANSWER, NEIGHBOR, Told, columns};
-use super::scripted_server::{Owner, Reply, Right, Script, Server, Wait, native, text, with};
+use super::scripted_server::{AZURE, Owner, Reply, Right, Script, Server, Wait, native, text, with};
 use chrono::{DateTime, TimeDelta, Utc};
 use culprit_mssql::row::{NativeRow, Val};
 use culprit_mssql::sql_parameter::SqlParameter;
@@ -84,6 +84,7 @@ fn case() -> Case {
         "app_user",
     ];
     Case {
+        edition: AZURE,
         trigger,
         ends_after: None,
         scripts: SCRIPTS.to_vec(),

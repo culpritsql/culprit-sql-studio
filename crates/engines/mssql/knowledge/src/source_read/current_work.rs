@@ -63,8 +63,9 @@ impl<'a> CurrentWorkSelection<'a> {
             {
                 Ok(Some(Self::RelationalInput { cache, cache_from, cache_until }))
             }
-            // Only a finished run gives the plan a generation, and the parameter question compares it.
-            (_, None) => Ok(None),
+            // The parameter question compares the generation that a plan gets with a finished run, and it needs a proven
+            // origin. Azure SQL Database proves none. A question that doesn't fit leaves the answer and the others alone.
+            (MssqlQuestion::CurrentExecutionProfile | MssqlQuestion::RelationalInputContext, _) => Ok(None),
             _ => Err(locate_error!(CollectionStop::InvalidPage.error())),
         }
     }
@@ -120,9 +121,17 @@ mod tests {
         }))
     }
 
-    /// The incident is usually a new query that hasn't finished once, so its live numbers can't wait for that.
+    fn finished(origin: StatementOrigin) -> MssqlCurrentRequestPlan {
+        let mut context = context(&cache(FROM, 4)).unwrap();
+        context.origin = origin;
+        let (observed_from, observed_until) = (FROM.into(), UNTIL.into());
+        MssqlCurrentRequestPlan::Observed { observed_from, observed_until, context: Box::new(context), plan: no_text() }
+    }
+
+    /// The incident is usually a new query that hasn't finished once, so its live numbers can't wait for that. Whose
+    /// statement it is decides what is asked, and never whether the answer about the request itself can be used.
     #[test]
-    fn a_plan_without_a_finished_run_gets_its_profile_and_not_the_parameter_question() {
+    fn a_plan_without_a_finished_run_or_a_proven_origin_gets_its_profile_and_not_the_parameter_question() {
         for (origin, profile) in [
             (StatementOrigin::Application, Some("profile")),
             (StatementOrigin::Unknown, Some("profile")),
@@ -130,18 +139,13 @@ mod tests {
             (StatementOrigin::CulpritMonitoring, None),
             (StatementOrigin::EngineInternal, None),
         ] {
-            let plan = no_finished_run(origin);
-            assert_eq!(asked(CurrentExecutionProfile, &plan).unwrap(), profile, "{origin:?}");
-            assert_eq!(asked(RelationalInputContext, &plan).unwrap(), None, "{origin:?}");
+            let inputs = (origin == StatementOrigin::Application).then_some("inputs");
+            for (plan, inputs) in [(no_finished_run(origin), None), (finished(origin), inputs)] {
+                assert_eq!(asked(CurrentExecutionProfile, &plan).unwrap(), profile, "{origin:?}");
+                assert_eq!(asked(RelationalInputContext, &plan).unwrap(), inputs, "{origin:?}");
+            }
         }
-        let finished = MssqlCurrentRequestPlan::Observed {
-            observed_from: FROM.into(),
-            observed_until: UNTIL.into(),
-            context: Box::new(context(&cache(FROM, 4)).unwrap()),
-            plan: no_text(),
-        };
-        assert_eq!(asked(CurrentExecutionProfile, &finished).unwrap(), Some("profile"));
-        assert_eq!(asked(RelationalInputContext, &finished).unwrap(), Some("inputs"));
+        assert!(asked(MssqlQuestion::WorkerStarvation, &finished(StatementOrigin::Application)).is_err());
         let unknown = MssqlCurrentRequestPlan::Unavailable { reason: MssqlCurrentPlanUnavailable::NotObserved };
         for question in [CurrentExecutionProfile, RelationalInputContext] {
             assert_eq!(asked(question, &unknown).unwrap(), None);

@@ -14,54 +14,78 @@ pub(in crate::collector::diagnostics) fn qualify(
     input: &DiagnosticInput,
     assignment: &DiagnosticAssignment,
     update: &mut DiagnosticUpdate,
-) -> Result<()> {
+) -> Result<Option<DiagnosisRefusal>> {
     let rows = InputRows::index(&input.parent, &input.rows)?;
-    for episode in &mut update.checkpoint.episodes {
-        for question in SourceReadQuestion::all() {
-            qualify_question(input, &rows, assignment, episode, question)?;
-        }
-    }
+    let refused = ask_each(&mut update.checkpoint.episodes, |episode, question| {
+        with_question(input, &rows, assignment, episode, question)
+    });
     update.step_id = digest(
         &serde_json::to_vec(&("diagnostic-source-read-policy-v2", &update.step_id, &assignment.recipes))
             .map_err(|_| locate_error!(CollectionStop::InvalidPage.error()))?,
     );
-    rebuild_revisions(input, update)
+    rebuild_revisions(input, update)?;
+    Ok(refused.map(|(question, error)| DiagnosisRefusal::Question {
+        question: match (recipe_of(assignment, question), question.policy().source.selector()) {
+            (Some(recipe), _) => recipe.id.clone(),
+            (None, source) => source.unwrap_or("unknown").into(),
+        },
+        rule: rule_of(&error),
+    }))
 }
 
-fn qualify_question(
+/// Every question about every incident, and the first one that failed. A question can only add itself to an incident, so
+/// whatever is wrong with it costs neither the answers that are there nor the questions behind it.
+fn ask_each(
+    episodes: &mut [DiagnosticEpisode],
+    with: impl Fn(&DiagnosticEpisode, SourceReadQuestion) -> Result<Option<DiagnosticEpisode>>,
+) -> Option<(SourceReadQuestion, Error)> {
+    let mut failed = None;
+    for episode in episodes {
+        for question in SourceReadQuestion::all() {
+            match with(episode, question) {
+                Ok(Some(asked)) => *episode = asked,
+                Ok(None) => (),
+                Err(error) => _ = failed.get_or_insert((question, error)),
+            }
+        }
+    }
+    failed
+}
+
+fn recipe_of(assignment: &DiagnosticAssignment, question: SourceReadQuestion) -> Option<&RecipeDescriptor> {
+    assignment.recipes.as_deref()?.iter().find(|recipe| {
+        recipe.purpose == RecipePurpose::Investigation
+            && recipe.selector == question.selector()
+            && recipe.subjects.iter().any(|subject| subject.accepts(&assignment.subject))
+    })
+}
+
+/// The incident with this question. None if it doesn't fit, or if it's already there.
+fn with_question(
     input: &DiagnosticInput,
     rows: &InputRows<'_>,
     assignment: &DiagnosticAssignment,
-    episode: &mut DiagnosticEpisode,
+    episode: &DiagnosticEpisode,
     question: SourceReadQuestion,
-) -> Result<()> {
+) -> Result<Option<DiagnosticEpisode>> {
     if !question.can_start_during(episode.lifecycle) || !question.accepts_engine(&episode.scope.target.engine()) {
-        return Ok(());
+        return Ok(None);
     }
-    let Some(focus) = nominated_focus(input, rows, episode, question)? else { return Ok(()) };
+    let Some(focus) = nominated_focus(input, rows, episode, question)? else { return Ok(None) };
     let existing = episode.source_reads.get_focus(&focus);
     if !episode.source_read_needs_admission(&focus)? || !continuation_due(episode, &focus) {
-        return Ok(());
+        return Ok(None);
     }
     if existing.is_none() && !input_justifies_enrollment(input, rows, episode, &focus) {
-        return Ok(());
+        return Ok(None);
     }
-    let recipe = assignment.recipes.as_deref().and_then(|recipes| {
-        recipes.iter().find(|recipe| {
-            recipe.purpose == RecipePurpose::Investigation
-                && recipe.selector == question.selector()
-                && recipe.subjects.iter().any(|subject| subject.accepts(&assignment.subject))
-        })
-    });
     let issue = if assignment.recipes.is_some() {
-        declared_issue(recipe)
+        declared_issue(recipe_of(assignment, question))
     } else {
         DiagnosticAnalysisIssue::SourceUnavailable { code: None, stopped: None }
     };
-    *episode = episode
-        .enroll_source_read(focus.clone())?
-        .transition_source_read(&focus, SourceReadStageState::Deferred { issue })?;
-    Ok(())
+    let asked = episode.enroll_source_read(focus.clone())?;
+    asked.transition_source_read(&focus, SourceReadStageState::Deferred { issue }).map(Some)
 }
 
 /// Outbox inputs can be sparse. Keep the original stream ordinal, never a buffer
@@ -130,6 +154,27 @@ pub(crate) fn continuation_due(episode: &DiagnosticEpisode, focus: &SourceReadFo
 mod tests {
     use super::*;
     use crate::capture_fixtures::current_execution_profile::{ExecutionProfileCase, current_execution_profile_fixture};
+
+    /// Each question reads a different part of the answer, so one of them can meet something that it doesn't expect.
+    #[test]
+    fn a_question_that_fails_costs_neither_the_answer_nor_the_questions_behind_it() {
+        let fixture = current_execution_profile_fixture(ExecutionProfileCase::Observed);
+        let (first, fits) = (SourceReadQuestion::all().next().unwrap(), fixture.focus.question);
+        assert_ne!(first, fits);
+        let mut episodes = [fixture.episode.clone(), fixture.episode.clone()];
+        let failed = ask_each(&mut episodes, |episode, question| match question {
+            _ if question == first => Err(locate_error!(CollectionStop::InvalidPage.error(), "fixture.question")),
+            _ if question == fits => episode.enroll_source_read(fixture.focus.clone()).map(Some),
+            _ => Ok(None),
+        });
+        for episode in &episodes {
+            assert!(episode.report.is_some() && episode.report == fixture.episode.report);
+            assert_eq!(episode.source_reads.iter().map(|stage| stage.focus.question).collect::<Vec<_>>(), [fits]);
+        }
+        let (question, error) = failed.unwrap();
+        assert_eq!((question, rule_of(&error).as_deref()), (first, Some("fixture.question")));
+        assert!(ask_each(&mut episodes, |_, _| Ok(None)).is_none());
+    }
 
     #[test]
     fn followups_select_the_report_receipt_and_refuse_conflicting_or_foreign_positions() {

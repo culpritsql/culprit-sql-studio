@@ -2765,6 +2765,9 @@ most for each of them. `culprit_collector_diagnosis_refused_total{connection,rea
   digest. Incidents that need it become uncertain, or are left out when nothing else is known about them, and a question
   about it ends without an answer. Everything else in the sample is diagnosed. An archive that had checked the lost
   object before still accepts later diagnoses that carry it on unchanged. It accepts nothing new that refers to it.
+- The name of a question, for example `mssql.current-execution-profile`: the collector couldn't plan this follow-up for
+  an incident of the sample. Everything else in the sample is diagnosed, the incident keeps the answers that it has, and
+  its other questions are asked. The event names the broken rule in `rule`.
 - Any other reason is the rule that the sample broke.
 
 A question or a diagnosis can need a sample that has left the outbox. The collector then reads it from the archive. Of a

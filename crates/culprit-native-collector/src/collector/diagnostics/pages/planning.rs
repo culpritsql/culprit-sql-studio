@@ -13,14 +13,14 @@ pub(in crate::collector::diagnostics) fn qualify(
     input: &DiagnosticInput,
     assignment: &DiagnosticAssignment,
     update: &mut DiagnosticUpdate,
-) -> Option<Result<()>> {
+) -> Option<Result<Option<DiagnosisRefusal>>> {
     match route {
         RetainedRoute::QualifyQuestions => Some(source_read::qualify(input, assignment, update)),
         RetainedRoute::AttachContext(_) => {
-            Some(qualify_writer_question(input, assignment, assignment.recipes.as_deref()?, update))
+            Some(qualify_writer_question(input, assignment, assignment.recipes.as_deref()?, update).map(|()| None))
         }
         RetainedRoute::PairedActivity(_) => {
-            Some(qualify_task_questions(input, assignment, assignment.recipes.as_deref()?, update))
+            Some(qualify_task_questions(input, assignment, assignment.recipes.as_deref()?, update).map(|()| None))
         }
         RetainedRoute::VerifyParents => None,
     }

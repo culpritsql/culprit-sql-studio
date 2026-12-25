@@ -326,7 +326,8 @@ async fn analyze_known(
     };
     let assignment = policies.assignment(input)?;
     Ok(Some(analyzed.and_then(|mut diagnosis| {
-        planning::qualify_questions(input, assignment, &mut diagnosis.update)?;
+        let refused = planning::qualify_questions(input, assignment, &mut diagnosis.update)?;
+        diagnosis.refusal = diagnosis.refusal.or(refused);
         planning::settle_original_observations(input, &mut diagnosis.update)?;
         Ok(diagnosis)
     })))
@@ -346,8 +347,11 @@ async fn save(outbox: &mut Outbox, input: Box<DiagnosticInput>, analyzed: Result
 }
 
 fn broken_rule(error: &Error) -> DiagnosisRefusal {
-    let rule = error.diagnostic().and_then(|diagnostic| diagnostic.locator()).map(str::to_owned);
-    DiagnosisRefusal::Content { rule }
+    DiagnosisRefusal::Content { rule: rule_of(error) }
+}
+
+fn rule_of(error: &Error) -> Option<String> {
+    error.diagnostic().and_then(|diagnostic| diagnostic.locator()).map(str::to_owned)
 }
 
 /// Finish an input that can't be analyzed. No incident is added or ends, and a question that this input was to answer

@@ -74,6 +74,10 @@ pub(super) enum Right {
     SeePages,
 }
 
+/// The engine edition that a server reports. Azure SQL Database hides more about a statement than the others.
+pub(super) const AZURE: i64 = 5;
+pub(super) const ENTERPRISE: i64 = 3;
+
 /// One answer of the server, or its refusal.
 pub(super) type Reply = std::result::Result<Vec<NativeRow>, ScriptError>;
 
@@ -91,6 +95,7 @@ pub(super) struct Script {
 /// What the scripted server answers, and what it was asked.
 pub(super) struct Server {
     database: String,
+    pub(super) edition: i64,
     since: DateTime<Utc>,
     /// One census each. Later ones find nobody waiting.
     pub(super) waits: Vec<Vec<Wait>>,
@@ -115,6 +120,7 @@ impl Server {
         let (followup, statements) = (VecDeque::new(), vec![]);
         Self {
             database: database.into(),
+            edition: AZURE,
             since,
             waits,
             first_census: None,
@@ -158,6 +164,12 @@ impl Server {
             Right::SeePages => ("page_permission", Val::Int(0)),
         });
         changed.extend(hidden.filter(|(name, _)| has(name)));
+        let server = scripted::database_context(self.edition);
+        if self.edition != AZURE && has("server_version") {
+            // Every row that names the server says the same about it.
+            let named = server.columns().filter(|(name, _)| ["edition", "major", "server_version"].contains(name));
+            changed.extend(named.map(|(name, value)| (name, value.clone())));
+        }
         with(row, &changed)
     }
 
@@ -225,9 +237,10 @@ impl Server {
         if let Some(rows) = self.hour.as_ref().and_then(|hour| hour.answer(sql, parameters, now)) {
             return rows;
         }
-        let context = self.row(&scripted::database_context(5), now);
+        let context = self.row(&scripted::database_context(self.edition), now);
         match parameters.len() {
-            0 => vec![self.row(&scripted::azure_metadata(), now)],
+            0 if sql.contains("AS started_at_ticks") => vec![scripted::instance_epoch(100)],
+            0 => vec![self.row(&scripted::metadata_of(self.edition), now)],
             1 => {
                 let rights = [
                     ("page_info_available", Val::Int(1)),

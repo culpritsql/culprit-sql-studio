@@ -3,7 +3,7 @@
 use super::investigation_case::{
     Case, GENERAL, GENERAL_ANSWER, NEIGHBOR, Told, after_the_counters_of_requests, columns, running,
 };
-use super::scripted_server::{Owner, Reply, Script, Server, Wait, text, with};
+use super::scripted_server::{AZURE, ENTERPRISE, Owner, Reply, Script, Server, Wait, text, with};
 use chrono::{DateTime, Utc};
 use culprit_mssql::activity::reads::held::{
     current_execution_profile_fixture as profile, current_request_work_fixture::without_finished_run,
@@ -17,9 +17,11 @@ const PROFILE: &str = "mssql.current-execution-profile";
 const LONG_RUNNING: &str = "Long-running request";
 const NO_AVERAGE: &str = "SQL Server hasn’t recorded a finished run of this plan yet.";
 
-/// The plan that the request names, after some finished runs. Azure SQL Database never says whether a statement is one
-/// of its own.
-fn plan() -> NativeRow {
+/// Azure SQL Database never says whether a statement is one of its own.
+const ON_AZURE: [(&str, Val); 1] = [("cloud_internal", Val::Null)];
+
+/// The plan that the request names, after some finished runs, with what the server says about its text.
+fn plan(origin: &[(&str, Val)]) -> NativeRow {
     let hash = format!("{SLOW:016X}");
     let xml = profile::XML.replace("0123456789ABCDEF", &hash);
     let request = census_row(SLOW, Some(0), "Running");
@@ -30,9 +32,8 @@ fn plan() -> NativeRow {
         ("plan", text(xml)),
         ("query_hash", text(format!("0x{hash}"))),
         ("sql_handle", text(format!("0x{handle}"))),
-        ("cloud_internal", Val::Null),
     ];
-    with(&profile::cache("", 4), &own)
+    with(&with(&profile::cache("", 4), &own), origin)
 }
 
 fn progress(server: &Server, parameters: &[SqlParameter], now: DateTime<Utc>) -> Vec<Reply> {
@@ -54,7 +55,7 @@ fn progress(server: &Server, parameters: &[SqlParameter], now: DateTime<Utc>) ->
 }
 
 /// The request gets its live numbers while it runs, and they stay with the incident when it has ended.
-fn case(plan: NativeRow, says: Vec<&'static str>, said: Vec<&'static str>) -> Case {
+fn case(edition: i64, plan: NativeRow, says: Vec<&'static str>) -> Case {
     let trigger = Wait {
         session: SLOW,
         kind: "SOS_SCHEDULER_YIELD",
@@ -66,6 +67,7 @@ fn case(plan: NativeRow, says: Vec<&'static str>, said: Vec<&'static str>) -> Ca
     let asks = |before: &str, sql: &str| sql.contains("work_elapsed_ms") && after_the_counters_of_requests(before);
     let numbers = ["2 operator-thread rows across 1 native operator", "Table Scan operator on dbo.items", "4200000"];
     Case {
+        edition,
         trigger,
         ends_after: Some(2),
         scripts: vec![Script { recipe: PROFILE, asks, answers: progress }],
@@ -74,13 +76,13 @@ fn case(plan: NativeRow, says: Vec<&'static str>, said: Vec<&'static str>) -> Ca
         names_right: None,
         stops_after: None,
         asked: vec![GENERAL, GENERAL, PROFILE],
-        statements: 24,
+        statements: if edition == AZURE { 24 } else { 33 },
         told: vec![
             Told {
                 title: LONG_RUNNING,
                 session: SLOW,
-                says: numbers.into_iter().chain(says).collect(),
-                said: [GENERAL_ANSWER].into_iter().chain(said).collect(),
+                says: numbers.into_iter().chain(says.clone()).collect(),
+                said: [GENERAL_ANSWER].into_iter().chain(says).collect(),
             },
             Told { title: LONG_RUNNING, session: NEIGHBOR, says: vec![GENERAL_ANSWER], said: vec![] },
         ],
@@ -90,5 +92,24 @@ fn case(plan: NativeRow, says: Vec<&'static str>, said: Vec<&'static str>) -> Ca
 /// The usual incident is a new query whose bad plan has never got to its end.
 #[tokio::test(start_paused = true)]
 async fn a_query_that_never_finished_shows_which_operator_of_its_plan_is_running() {
-    case(without_finished_run(&plan()), vec![NO_AVERAGE], vec![NO_AVERAGE]).holds().await;
+    case(AZURE, without_finished_run(&plan(&ON_AZURE)), vec![NO_AVERAGE]).holds().await;
+}
+
+/// A question that doesn't fit a statement of unknown origin costs neither the general answer nor the live numbers.
+#[tokio::test(start_paused = true)]
+async fn a_plan_that_azure_does_not_place_still_shows_which_operator_is_running() {
+    case(AZURE, plan(&ON_AZURE), vec![]).holds().await;
+}
+
+/// SQL Server names a database only for the text of a module, so nobody can say whose statement this is either.
+#[tokio::test(start_paused = true)]
+async fn a_statement_outside_a_procedure_still_shows_which_operator_is_running() {
+    case(ENTERPRISE, plan(&[("engine_internal", Val::Null)]), vec![]).holds().await;
+}
+
+/// Of a longer text only the beginning is read, and Culprit's own mark could be behind it.
+#[tokio::test(start_paused = true)]
+async fn a_procedure_of_more_than_2048_characters_still_shows_which_operator_is_running() {
+    let long = [("text_complete", Val::Bool(false)), ("source_text_bytes", Val::Int(9_000))];
+    case(ENTERPRISE, plan(&long), vec![]).holds().await;
 }

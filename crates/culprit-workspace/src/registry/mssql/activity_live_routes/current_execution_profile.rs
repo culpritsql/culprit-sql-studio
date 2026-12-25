@@ -994,8 +994,7 @@ async fn real_current_work_decoder_nominates_ad_hoc_requests_without_classifying
         ));
     }
     for origin in [StatementOrigin::EngineInternal, StatementOrigin::Culprit, StatementOrigin::CulpritMonitoring] {
-        let result = source_focus_result(origin, None).await;
-        assert_eq!(CollectionStop::from_error(&result.unwrap_err()), CollectionStop::InvalidPage, "{origin:?}");
+        assert!(source_focus_result(origin, None).await.unwrap().is_none(), "{origin:?}");
     }
 }
 
