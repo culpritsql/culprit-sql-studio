@@ -1,0 +1,89 @@
+//! What the analysis of a capture said about its hour. It waits here until the incidents of the statements are up to date,
+//! and so does the capture, because an incident needs its rows.
+use super::*;
+use culprit_model::workload::heavy::RecordedHour;
+
+pub struct WaitingHour {
+    number: i64,
+    pub observation_id: String,
+    pub recorded: RecordedHour,
+}
+
+/// Only a capture that the controller diagnoses can open an incident. A later analysis of the same one replaces the
+/// earlier. The caller's transaction also saves the hour's numbers.
+pub fn save_hour(tx: &CaptureTx<'_>, observation_id: &str, recorded: &RecordedHour) -> Result<()> {
+    let is_diagnosed: bool = tx
+        .db()
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM diagnostic_inputs WHERE observation_id=?1 AND evidence_only=0)",
+            [observation_id],
+            |row| row.get(0),
+        )
+        .map_err(failed_here!())?;
+    if !is_diagnosed {
+        return Ok(());
+    }
+    let number: i64 = tx
+        .db()
+        .query_row(
+            "INSERT INTO diagnostic_hours(observation_id,history,recorded) VALUES(?1,?2,?3)
+             ON CONFLICT(observation_id,history) DO UPDATE SET recorded=excluded.recorded RETURNING number",
+            params![observation_id, encode(&recorded.history)?, encode(recorded)?],
+            |row| row.get(0),
+        )
+        .map_err(failed_here!())?;
+    capture_journal::pin(tx, &hour_owner(number), observation_id)
+}
+
+/// The oldest one whose own diagnosis is done.
+pub fn next_hour(conn: &JournalRead<'_>, controller_version: u32) -> Result<Option<WaitingHour>> {
+    let found: Option<(i64, String, String)> = conn
+        .db()
+        .query_row(
+            "SELECT h.number,h.observation_id,h.recorded FROM diagnostic_hours h
+             JOIN diagnostic_inputs i ON i.observation_id=h.observation_id
+             WHERE i.acknowledged=1 AND i.controller_version=?1 ORDER BY h.number LIMIT 1",
+            [controller_version],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .optional()
+        .map_err(failed_here!())?;
+    let Some((number, observation_id, recorded)) = found else { return Ok(None) };
+    let recorded = serde_json::from_str(&recorded).map_err(|_| locate_error!(integrity()))?;
+    Ok(Some(WaitingHour { number, observation_id, recorded }))
+}
+
+/// What waits for this capture, for each history that it has.
+pub fn hours_of(conn: &JournalRead<'_>, observation_id: &str) -> Result<Vec<RecordedHour>> {
+    let mut query = conn
+        .db()
+        .prepare("SELECT recorded FROM diagnostic_hours WHERE observation_id=?1 ORDER BY number")
+        .map_err(failed_here!())?;
+    let rows = query.query_map([observation_id], |row| row.get::<_, String>(0)).map_err(failed_here!())?;
+    rows.map(|row| serde_json::from_str(&row.map_err(failed_here!())?).map_err(|_| locate_error!(integrity())))
+        .collect()
+}
+
+/// Its incidents are up to date, so its capture may leave.
+pub fn remove_hour(tx: &CaptureTx<'_>, hour: &WaitingHour) -> Result<()> {
+    tx.db().execute("DELETE FROM diagnostic_hours WHERE number=?1", [hour.number]).map_err(failed_here!())?;
+    capture_journal::unpin_owner(tx, &hour_owner(hour.number))
+}
+
+/// Its rows can't be read any more, so its hour opens no incident.
+pub(super) fn discard_hours(tx: &CaptureTx<'_>, observation_id: &str) -> Result<()> {
+    let mut query = tx
+        .db()
+        .prepare("DELETE FROM diagnostic_hours WHERE observation_id=?1 RETURNING number")
+        .map_err(failed_here!())?;
+    let numbers: Vec<i64> =
+        query.query_map([observation_id], |row| row.get(0)).and_then(Iterator::collect).map_err(failed_here!())?;
+    numbers.into_iter().try_for_each(|number| capture_journal::unpin_owner(tx, &hour_owner(number)))
+}
+
+fn hour_owner(number: i64) -> String {
+    format!("analyzed-hour:{number}")
+}
+
+#[cfg(test)]
+mod tests;

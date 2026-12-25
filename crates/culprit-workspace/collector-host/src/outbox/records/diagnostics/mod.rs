@@ -7,8 +7,10 @@ use culprit_protocol::DiagnosticCaptureRef;
 mod checkpoint;
 pub use checkpoint::{CheckpointPage, checkpoint_page, replace_checkpoint, saved_checkpoint};
 mod history;
+mod hours;
 mod retirement;
 pub use history::*;
+pub use hours::*;
 pub use retirement::*;
 mod inputs;
 mod steps;
@@ -31,7 +33,8 @@ pub fn charged_bytes(conn: &JournalRead<'_>) -> Result<u64> {
             "SELECT
            (SELECT coalesce(sum(octet_length(checkpoint_json)+octet_length(capture_json)+octet_length(checksum)),0) FROM diagnostic_heads)
           +(SELECT coalesce(sum(coalesce(octet_length(update_json),0)+coalesce(octet_length(result_json),0)),0)
-            FROM diagnostic_steps)",
+            FROM diagnostic_steps)
+          +(SELECT coalesce(sum(octet_length(history)+octet_length(recorded)),0) FROM diagnostic_hours)",
             [],
             |row| row.get(0),
         )
@@ -71,4 +74,5 @@ CREATE INDEX diagnostic_input_waiting ON diagnostic_inputs(controller_version,co
 CREATE TABLE diagnostic_heads(controller_key TEXT PRIMARY KEY,controller_version INTEGER NOT NULL,observation_id TEXT NOT NULL,checkpoint_json TEXT NOT NULL,capture_json TEXT NOT NULL,checksum TEXT NOT NULL);
 CREATE TABLE diagnostic_original_groups(group_key TEXT PRIMARY KEY,observation_id TEXT NOT NULL,row_ordinal INTEGER NOT NULL CHECK(row_ordinal>=0),charged_bytes INTEGER NOT NULL CHECK(charged_bytes>=0));
 CREATE TABLE diagnostic_steps(observation_id TEXT PRIMARY KEY,input_id TEXT NOT NULL,controller_key TEXT NOT NULL,expected_head TEXT,step_id TEXT NOT NULL,update_json TEXT,update_digest TEXT NOT NULL,result_json TEXT,archived INTEGER NOT NULL DEFAULT 0 CHECK(archived IN(0,1)),UNIQUE(input_id,step_id));
+CREATE TABLE diagnostic_hours(number INTEGER PRIMARY KEY AUTOINCREMENT,observation_id TEXT NOT NULL,history TEXT NOT NULL,recorded TEXT NOT NULL,UNIQUE(observation_id,history));
 ";
