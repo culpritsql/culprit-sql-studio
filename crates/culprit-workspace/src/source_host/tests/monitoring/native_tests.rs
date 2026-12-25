@@ -21,6 +21,16 @@ use std::{future::Future, pin::Pin, sync::Arc, time::Duration};
 const NATIVE_CONNECTION: &str = "owned-builtin-pg";
 const BASELINES: [&str; 3] = ["postgres.activity", "postgres.settings", "postgres.statement-counters"];
 const SOURCE_CAPTURE_CAP: usize = BASELINES.len() + 2; // One blocking investigation and one recovery sample.
+
+/// The statement counters can ask one question more: which statements to list on a crowded server.
+fn most_queries(schedule: &str) -> u32 {
+    match schedule {
+        "postgres.blocking" => 25,
+        "postgres.statement-counters" => 7,
+        _ => 6,
+    }
+}
+
 use super::native_support::{archive, default_period, history, synthesis};
 mod readable_secondary;
 mod settings;
@@ -58,7 +68,7 @@ fn configured_spec(
     assert_eq!(inventory.targets[0].schedules.len(), BASELINES.len());
     for schedule in &inventory.targets[0].schedules {
         assert_eq!(schedule.every_seconds, default_period(&schedule.id), "{}", schedule.id);
-        assert_eq!(schedule.budget.max_queries, 6);
+        assert_eq!(schedule.budget.max_queries, most_queries(&schedule.id));
     }
     let schedule = inventory.targets[0].schedules.iter().find(|schedule| schedule.id == "postgres.activity").unwrap();
     let ScheduledCollection::Activity { policy } = &schedule.collection else { panic!() };
@@ -224,14 +234,14 @@ async fn prove(fixture: &mut MaintenanceFixture, recover_at_default_cadence: boo
             metrics.templates.iter().map(|template| template.completed_tasks).sum::<u32>(),
             manifest.source_queries
         );
-        assert_eq!(manifest.request.budget.max_queries, if event.schedule == "postgres.blocking" { 25 } else { 6 });
+        assert_eq!(manifest.request.budget.max_queries, most_queries(&event.schedule));
         assert!(manifest.source_queries <= manifest.request.budget.max_queries);
         source_queries += manifest.source_queries;
         originals
             .push(serde_json::json!({ "capture": capture, "source_queries_including_setup": manifest.source_queries,
             "source": manifest.description, "read_metrics": metrics }));
     }
-    let source_query_cap = 25 + 6 * (events.len() as u32 - 1);
+    let source_query_cap = events.iter().map(|event| most_queries(&event.schedule)).sum::<u32>();
     assert!(source_queries <= source_query_cap);
     // Working checkpoints retire resolved episodes. Their canonical revision files remain the authority.
     let mut archive = archive::NativeArchive::create(&directory, &fixture.cancellation).await.unwrap();

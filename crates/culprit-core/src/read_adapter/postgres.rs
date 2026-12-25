@@ -46,6 +46,7 @@ fn bind_row(
     description: &CollectionDescription,
 ) -> Result<TelemetryRecord> {
     Ok(match row {
+        PageRow::StatementPopulation(all) => TelemetryRecord::Operational(Observation::all_statements(source, all)),
         PageRow::StatementCounters(block) => TelemetryRecord::Operational(Observation::statements(source, block)?),
         PageRow::StatementDefinition(original) => {
             let definition = header.statement(original, description)?;

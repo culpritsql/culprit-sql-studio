@@ -2,18 +2,19 @@
 pub mod recorded;
 pub mod workload;
 
-use crate::family::{CULPRIT_TAG, QuotedRelation, iso_micros, statements as family};
+use crate::family::{CULPRIT_TAG, QuotedRelation, iso_micros, statement_selection::Work, statements as family};
 use crate::instance::{Metadata, StatementCatalog};
 use crate::row_helpers::{integer, invalid, number as opt_number, opt_text, text};
 use crate::scan::pressure::statements_io_column;
 use culprit_model::{
     Counter, Error, ErrorCode, MeasurementScope, NativeQueryIdentity, ObservationBounds, Profile, ResetMarker, Result,
+    UtcInstant,
     native_counters::{MeasurementValue, exact_count},
     runtime_measurement::{RuntimeMetric, RuntimeMetricKey, RuntimeMetricUnit, StatementCounter},
     time::canonical_time,
     workload::{ParallelWorkerCounts, QueryCosts, StatementTemporaryWork},
 };
-use culprit_protocol::{CollectionStop, NativeRow, StatementCounterSample, StatementDistribution};
+use culprit_protocol::{CollectionStop, NativeRow, StatementCounterSample, StatementDistribution, StatementPopulation};
 
 pub const PG_WORKERS_REQUESTED: &str = "postgres.parallel-workers-requested";
 pub const PG_WORKERS_LAUNCHED: &str = "postgres.parallel-workers-launched";
@@ -373,6 +374,7 @@ pub(crate) fn is_top_level(identity: &NativeQueryIdentity) -> bool {
 pub fn query(
     meta: &Metadata,
     definitions: bool,
+    listed: Option<&str>,
     limit: usize,
     max_sql_bytes: usize,
     profile: &Profile,
@@ -380,10 +382,69 @@ pub fn query(
     let catalog = catalog(meta)?;
     PointRead { catalog, version: meta.version, database_oid: meta.database_oid, block_bytes: meta.block_bytes }.sql(
         definitions,
+        listed,
         limit,
         max_sql_bytes,
         profile,
     )
+}
+
+/// The statements that a read of this many lists on a server with more of them, and what all of them did.
+pub struct Selection {
+    pub condition: String,
+    pub population: StatementPopulation,
+}
+
+/// The work by which a statement gets into a read, and the counters whose sums the read gives for all statements.
+fn selected_work(catalog: &StatementCatalog, layout: &Layout) -> (Work, Vec<&'static str>) {
+    let present = |names: &[&'static str]| -> Vec<&'static str> {
+        names.iter().copied().filter(|name| catalog.columns.contains(*name)).collect()
+    };
+    let sum = |names: &[&'static str]| {
+        let columns: Vec<_> = present(names).iter().map(|name| format!("s.{name}")).collect();
+        if columns.is_empty() { "0".into() } else { columns.join("+") }
+    };
+    let blocks = ["shared_blks_read", "shared_blks_written", "local_blks_read", "local_blks_written"];
+    let temporary = [TEMP_READ_BLOCKS.0, TEMP_WRITTEN_BLOCKS.0];
+    let work = Work {
+        time: sum(&[layout.total, "total_plan_time"]),
+        others: [sum(&["calls"]), sum(&blocks), sum(&["wal_bytes"]), sum(&temporary)],
+    };
+    let sums =
+        [&["calls", "rows", layout.total, "total_plan_time", "wal_bytes"][..], &blocks[..2], &temporary].concat();
+    (work, present(&sums))
+}
+
+/// Whether a server can have more statements than a read may list. Without the setting nobody knows.
+pub fn may_exceed(meta: &Metadata, listed: u32) -> Result<bool> {
+    Ok(catalog(meta)?.max_entries.is_none_or(|entries| entries > listed))
+}
+
+pub fn survey_sql(meta: &Metadata, listed: u32, profile: &Profile) -> Result<String> {
+    let catalog = catalog(meta)?;
+    let (work, sums) = selected_work(catalog, &Layout::detect(catalog, meta.version)?);
+    let function = QuotedRelation::qualified(profile, &catalog.schema, "pg_stat_statements")?;
+    Ok(work.survey_sql(&function, meta.database_oid, listed, &sums))
+}
+
+/// None if the server has no more statements than the read may list.
+pub fn selection(survey: &impl NativeRow, meta: &Metadata, listed: u32) -> Result<Option<Selection>> {
+    let statements = u32::try_from(integer(survey, "statements")?).map_err(|_| invalid())?;
+    if statements <= listed {
+        return Ok(None);
+    }
+    let catalog = catalog(meta)?;
+    let layout = Layout::detect(catalog, meta.version)?;
+    let population = StatementPopulation {
+        scope: MeasurementScope::Database,
+        observed_at: observed_at(survey)?,
+        statements,
+        totals: totals(survey, meta.block_bytes, &layout)?,
+    };
+    if !population.is_valid() {
+        return Err(invalid());
+    }
+    Ok(Some(Selection { condition: selected_work(catalog, &layout).0.condition(survey)?, population }))
 }
 
 struct PointRead<'a> {
@@ -393,7 +454,14 @@ struct PointRead<'a> {
     block_bytes: u32,
 }
 impl PointRead<'_> {
-    fn sql(self, definitions: bool, limit: usize, max_sql_bytes: usize, profile: &Profile) -> Result<String> {
+    fn sql(
+        self,
+        definitions: bool,
+        listed: Option<&str>,
+        limit: usize,
+        max_sql_bytes: usize,
+        profile: &Profile,
+    ) -> Result<String> {
         let Self { catalog, version, database_oid, block_bytes } = self;
         let layout = Layout::detect(catalog, version)?;
         let mut columns = family::entry_columns(true, layout.toplevel);
@@ -426,7 +494,7 @@ impl PointRead<'_> {
             }
         }
         let function = QuotedRelation::qualified(profile, &catalog.schema, "pg_stat_statements")?;
-        Ok(family::point_sql(&function, database_oid, None, definitions, &columns, limit))
+        Ok(family::point_sql(&function, database_oid, None, definitions, &columns, listed, limit))
     }
 }
 
@@ -467,17 +535,13 @@ pub fn scan_identity(row: &impl NativeRow) -> Result<NativeQueryIdentity> {
     entry_identity(native, &database_oid, &started_at, row.value("stats_since").flatten())
 }
 
-fn reset_marker(row: &impl NativeRow, name: &str) -> Result<ResetMarker> {
-    opt_text(row, name)
-        .map(|value| canonical_time(&value).map(ResetMarker::At))
-        .transpose()
-        .map(|value| value.unwrap_or(ResetMarker::Unknown))
+fn observed_at(row: &impl NativeRow) -> Result<UtcInstant> {
+    UtcInstant::try_from(text(row, "observed_at")?).map_err(|_| invalid())
 }
 
-pub fn counters(row: &impl NativeRow, meta: &Metadata) -> Result<StatementCounterSample> {
-    let layout = Layout::detect(catalog(meta)?, meta.version)?;
+fn totals(row: &impl NativeRow, block_bytes: u32, layout: &Layout) -> Result<Vec<StatementCounter>> {
     let mut totals = vec![];
-    for spec in metrics(meta.block_bytes, &layout) {
+    for spec in metrics(block_bytes, layout) {
         if row.value(spec.column).flatten().is_none() {
             continue;
         }
@@ -488,6 +552,19 @@ pub fn counters(row: &impl NativeRow, meta: &Metadata) -> Result<StatementCounte
         };
         totals.push(StatementCounter { key: spec.key, unit: spec.unit, total });
     }
+    Ok(totals)
+}
+
+fn reset_marker(row: &impl NativeRow, name: &str) -> Result<ResetMarker> {
+    opt_text(row, name)
+        .map(|value| canonical_time(&value).map(ResetMarker::At))
+        .transpose()
+        .map(|value| value.unwrap_or(ResetMarker::Unknown))
+}
+
+pub fn counters(row: &impl NativeRow, meta: &Metadata) -> Result<StatementCounterSample> {
+    let layout = Layout::detect(catalog(meta)?, meta.version)?;
+    let totals = totals(row, meta.block_bytes, &layout)?;
     let reset = reset_marker(row, "stats_since")?;
     let extrema_reset = reset_marker(row, "minmax_stats_since")?;
     let mut distributions = vec![];
@@ -525,7 +602,7 @@ pub fn counters(row: &impl NativeRow, meta: &Metadata) -> Result<StatementCounte
         member: None,
         scope: MeasurementScope::Database,
         identity,
-        observed_at: culprit_model::UtcInstant::try_from(text(row, "observed_at")?).map_err(|_| invalid())?,
+        observed_at: observed_at(row)?,
         reset,
         totals,
         distributions,

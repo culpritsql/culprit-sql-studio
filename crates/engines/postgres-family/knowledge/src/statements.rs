@@ -47,18 +47,20 @@ impl DefinitionColumn {
 }
 
 /// The owner has already admitted the native function, database and reader generation.
-/// Counter projections never ask the extension to return statement text.
+/// Counter projections never ask the extension to return statement text. `listed` is the condition of a selection.
 pub fn point_sql(
     qualified_function: &crate::QuotedRelation,
     database_oid: u32,
     user_oid: Option<u32>,
     definitions: bool,
     columns: &[String],
+    listed: Option<&str>,
     limit: usize,
 ) -> String {
     let restricted_user = user_oid.map(|id| format!(" AND s.userid={id}")).unwrap_or_default();
+    let listed = listed.map(|condition| format!(" AND {condition}")).unwrap_or_default();
     format!(
-        "SELECT {} FROM {qualified_function}({definitions}) s WHERE s.dbid={database_oid}{restricted_user} LIMIT {limit}",
+        "SELECT {} FROM {qualified_function}({definitions}) s WHERE s.dbid={database_oid}{restricted_user}{listed} LIMIT {limit}",
         columns.join(",")
     )
 }
@@ -72,19 +74,21 @@ mod tests {
         let function =
             crate::QuotedRelation::qualified(&culprit_yugabyte_portable::PROFILE, "catalog", "pg_stat_statements")
                 .unwrap();
-        type PointQuery = fn(&crate::QuotedRelation, u32, Option<u32>, bool, &[String], usize) -> String;
+        type PointQuery = fn(&crate::QuotedRelation, u32, Option<u32>, bool, &[String], Option<&str>, usize) -> String;
         let point: PointQuery = point_sql;
         let mut counters = entry_columns(true, true);
         counters.push("s.calls::text AS calls".into());
-        let counters = point(&function, 23, None, false, &counters, 21);
+        let counters = point(&function, 23, None, false, &counters, Some("(s.calls>4)"), 21);
         assert!(counters.contains("AS observed_at"));
         assert!(counters.contains("s.toplevel::text AS toplevel"));
         assert!(!counters.contains("s.query ") && !counters.contains("octet_length"));
-        assert!(counters.ends_with("\"catalog\".\"pg_stat_statements\"(false) s WHERE s.dbid=23 LIMIT 21"));
+        assert!(
+            counters.ends_with("\"catalog\".\"pg_stat_statements\"(false) s WHERE s.dbid=23 AND (s.calls>4) LIMIT 21")
+        );
 
         let mut definitions = entry_columns(false, false);
         definitions.extend(DefinitionColumn::Sql.columns(40));
-        let definitions = point(&function, 23, Some(7), true, &definitions, 21);
+        let definitions = point(&function, 23, Some(7), true, &definitions, None, 21);
         assert!(definitions.contains("octet_length(s.query)<=40 THEN s.query ELSE NULL END AS sql"));
         assert!(
             definitions.ends_with("\"catalog\".\"pg_stat_statements\"(true) s WHERE s.dbid=23 AND s.userid=7 LIMIT 21")

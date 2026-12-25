@@ -2,7 +2,7 @@
 
 use std::{borrow::Cow, collections::HashSet};
 
-use super::{StatementCounterSample, temporary_work::RecordedTotals};
+use super::{StatementCounterSample, StatementPopulation, temporary_work::RecordedTotals};
 use crate::{CollectionBudget, NativeReadContext, ObservedSample, invalid_page, valid_key};
 use culprit_model::{
     Result, SourceState, StateSourceCoverage, reports::statement_outcomes::StatementOutcomeCounts,
@@ -54,6 +54,12 @@ impl<'a> StatementPoint<'a> {
     }
 }
 
+/// What one record of a read holds.
+pub enum CountedStatements<'a> {
+    Listed(Vec<StatementPoint<'a>>),
+    All(&'a StatementPopulation),
+}
+
 /// Native coverage describes the original population even if part of the archive could not be decoded.
 pub struct StatementCounterRead<'a> {
     context: Option<Cow<'a, NativeReadContext>>,
@@ -61,6 +67,7 @@ pub struct StatementCounterRead<'a> {
     points: Vec<StatementPoint<'a>>,
     /// For each point, the position of its record among the observations. Several statements can share one.
     records: Vec<usize>,
+    population: Option<&'a StatementPopulation>,
     read_complete: bool,
 }
 
@@ -69,7 +76,7 @@ impl<'a> StatementCounterRead<'a> {
         source: &str,
         context: Option<Cow<'a, NativeReadContext>>,
         coverage: &'a StateSourceCoverage,
-        observations: impl ExactSizeIterator<Item = Option<Vec<StatementPoint<'a>>>>,
+        observations: impl ExactSizeIterator<Item = Option<CountedStatements<'a>>>,
         read_complete: bool,
     ) -> Result<Self> {
         let records = coverage.records as usize;
@@ -82,7 +89,7 @@ impl<'a> StatementCounterRead<'a> {
         {
             return Err(invalid_page());
         }
-        let (points, records) = match context.as_deref() {
+        let Roster { points, records, population } = match context.as_deref() {
             Some(native) => qualified_points(native, coverage, observations)?,
             None if observations.len() == 0
                 && !coverage.complete_scope
@@ -91,15 +98,25 @@ impl<'a> StatementCounterRead<'a> {
                     SourceState::Partial | SourceState::Unavailable | SourceState::NotApplicable
                 ) =>
             {
-                (Vec::new(), Vec::new())
+                Roster::default()
             }
             None => return Err(invalid_page()),
         };
-        Ok(Self { context, coverage, points, records, read_complete })
+        Ok(Self { context, coverage, points, records, population, read_complete })
     }
 
     pub fn points(&self) -> &[StatementPoint<'a>] {
         &self.points
+    }
+
+    /// All statements of the server, if this read lists only some of them.
+    pub fn population(&self) -> Option<&'a StatementPopulation> {
+        self.population
+    }
+
+    /// Whether a statement that isn't here wasn't on the server either.
+    pub fn lists_all(&self) -> bool {
+        self.read_complete && self.coverage.complete_scope && self.population.is_none()
     }
 
     /// Where the record of a point is among the observations.
@@ -125,11 +142,18 @@ impl<'a> StatementCounterRead<'a> {
     }
 }
 
+#[derive(Default)]
+struct Roster<'a> {
+    points: Vec<StatementPoint<'a>>,
+    records: Vec<usize>,
+    population: Option<&'a StatementPopulation>,
+}
+
 fn qualified_points<'a>(
     context: &NativeReadContext,
     coverage: &StateSourceCoverage,
-    observations: impl ExactSizeIterator<Item = Option<Vec<StatementPoint<'a>>>>,
-) -> Result<(Vec<StatementPoint<'a>>, Vec<usize>)> {
+    observations: impl ExactSizeIterator<Item = Option<CountedStatements<'a>>>,
+) -> Result<Roster<'a>> {
     if !context.is_valid()
         || context.target.database().is_none()
         || coverage.complete_scope && !context.partition.is_qualified()
@@ -139,10 +163,21 @@ fn qualified_points<'a>(
     }
     let bounds = ObservationBounds::new(&context.observed_from, &context.observed_until).ok_or_else(invalid_page)?;
     let mut keys = HashSet::new();
-    let mut points = Vec::with_capacity(observations.len());
-    let mut records = Vec::with_capacity(observations.len());
+    let mut roster = Roster::default();
     for (record, observed) in observations.enumerate() {
-        for point in observed.ok_or_else(invalid_page)? {
+        let points = match observed.ok_or_else(invalid_page)? {
+            CountedStatements::Listed(points) => points,
+            CountedStatements::All(all) => {
+                if roster.population.replace(all).is_some()
+                    || !bounds.contains(all.observed_at.as_str())
+                    || !all.matches_partition(&context.partition, context.has_qualified_local_owner())
+                {
+                    return Err(invalid_page());
+                }
+                continue;
+            }
+        };
+        for point in points {
             if point.source.as_str() != coverage.source
                 || !keys.insert(point.key.clone())
                 || !bounds.contains(point.sample.observed_at.as_str())
@@ -150,9 +185,9 @@ fn qualified_points<'a>(
             {
                 return Err(invalid_page());
             }
-            points.push(point);
-            records.push(record);
+            roster.points.push(point);
+            roster.records.push(record);
         }
     }
-    Ok((points, records))
+    Ok(roster)
 }

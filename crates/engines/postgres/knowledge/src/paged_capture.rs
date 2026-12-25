@@ -9,7 +9,8 @@ use culprit_model::{
 };
 use culprit_protocol::{
     CatalogDefinitionKind, CollectionStop, CollectionTarget, DatasetFields, NativeReadContext,
-    PagedSnapshotDescription, SnapshotRecord, SourcePartition, StatementCounterBlock, settings::SettingObservation,
+    PagedSnapshotDescription, SnapshotRecord, SourcePartition, StatementCounterBlock, StatementPopulation,
+    settings::SettingObservation,
 };
 pub const POSTGRES_CLEANUP_SOURCE: &str = "postgres-cleanup";
 pub const POSTGRES_SEQUENCES_SOURCE: &str = "postgres-sequences";
@@ -57,7 +58,7 @@ impl PageRead {
 
     fn source_for(self, row: &PageRow) -> culprit_model::Result<&str> {
         Ok(match (self, row) {
-            (Self::Statements, PageRow::StatementCounters(_))
+            (Self::Statements, PageRow::StatementCounters(_) | PageRow::StatementPopulation(_))
             | (Self::Definitions, PageRow::StatementDefinition(_)) => STATEMENTS,
             (Self::Catalog(kind), PageRow::Catalog(actual, _)) if kind == *actual => kind.source(),
             (Self::Settings, PageRow::Setting(_)) => crate::family::settings::SOURCE,
@@ -154,6 +155,7 @@ impl PageHeader {
 
     fn belongs_to_capture(&self, row: &PageRow) -> bool {
         match row {
+            PageRow::StatementPopulation(all) => all.scope == MeasurementScope::Database,
             PageRow::StatementCounters(block) => block.samples.iter().all(|sample| {
                 sample.member.is_none()
                     && sample.scope == MeasurementScope::Database
@@ -195,6 +197,8 @@ impl PageHeader {
 
 pub enum PageRow {
     StatementCounters(Box<StatementCounterBlock>),
+    /// All statements of a server, if the read lists only some of them.
+    StatementPopulation(Box<StatementPopulation>),
     StatementDefinition(CapturedStatement),
     Catalog(CatalogDefinitionKind, culprit_model::catalog::CatalogEvidence),
     Retention(Box<RetentionObservation>),

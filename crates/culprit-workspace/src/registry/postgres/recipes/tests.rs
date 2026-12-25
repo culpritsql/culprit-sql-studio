@@ -162,7 +162,7 @@ fn focused_sources_preserve_native_profiles_while_generic_recipes_keep_larger_va
             assert_eq!(bounded.budget.statement_timeout_ms, 1_000);
             assert_eq!(bounded.budget.total_timeout_ms, 5_000);
         } else if matches!(registration.route, Route::Snapshot(Recipe::Statements)) {
-            assert_eq!(bounded.budget.max_queries, 6);
+            assert_eq!(bounded.budget.max_queries, 7);
             assert_eq!(bounded.budget.max_snapshot_rows, 5000);
             assert_eq!(bounded.budget.page_rows, 500);
             assert_eq!(bounded.budget.page_bytes, 512 * 1024);

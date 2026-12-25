@@ -23,7 +23,7 @@ fn counter_request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::StatementCounters),
-        budget: Route::Snapshot(PageRead::Statements).bounded(&CollectionBudget::default()),
+        budget: Route::Snapshot(PageRead::Statements).bounded(&CollectionBudget::for_monitoring()),
     }
 }
 fn metadata_row(writable: bool, at: &str, max: Option<&str>) -> Row {
@@ -168,7 +168,7 @@ async fn same_held_counter_reader_uses_six_charges_exact_native_entries_and_no_t
 }
 #[tokio::test]
 async fn native_entry_bound_not_a_small_database_limit_controls_admission_before_the_srf() {
-    for maximum in [None, Some("0"), Some("5001"), Some("2147483647")] {
+    for maximum in [None, Some("0"), Some("100001"), Some("2147483647")] {
         let mut request = counter_request();
         request.budget.max_snapshot_rows = 1;
         let (mut reader, _) = counter_reader(&request, true).await;
@@ -211,34 +211,70 @@ async fn missing_visibility_or_extension_catalog_never_admits_native_counter_wor
     }
 }
 #[tokio::test]
-async fn caller_five_and_row_prefix_cannot_complete_the_new_counter_population_or_refill() {
-    for case in ["queries", "rows"] {
-        let mut request = counter_request();
-        if case == "queries" {
-            request.budget.max_queries = 5;
-        } else {
-            request.budget.max_snapshot_rows = 1;
+async fn caller_five_cannot_complete_the_new_counter_population_or_refill() {
+    let mut request = counter_request();
+    request.budget.max_queries = 5;
+    let (reader, _) = counter_reader(&request, true).await;
+    let mut source = bound_source(reader, &request).unwrap();
+    source.describe().await.unwrap();
+    assert_eq!(read_stream(&mut source, TelemetryStream::OperationalSamples).await.unwrap().len(), 1);
+    assert_eq!(CollectionStop::from_error(&source.finish().await.unwrap_err()), CollectionStop::QueryLimit);
+    assert_eq!(source.query_count(), 5);
+    assert!(source.finish().await.is_err());
+    assert_eq!(source.close().await, SourceShutdown::Quiescent);
+}
+
+/// A server can keep more statements than a read lists. Then the most expensive ones arrive, with the sums of all.
+#[tokio::test]
+async fn a_server_with_more_statements_than_a_read_lists_gives_the_most_expensive_ones_and_the_sums_of_all() {
+    for (statements, chosen) in [("20048", true), ("5001", true), ("5000", false)] {
+        let request = counter_request();
+        let (mut reader, _) = counter_reader(&request, true).await;
+        let replies = &mut reader.fixture_io_mut().original.replies;
+        for (at, time) in [(0, FROM), (3, FINAL_METADATA)] {
+            replies[at] = Ok(vec![metadata_row(true, time, Some("50000"))]);
         }
-        let (reader, _) = counter_reader(&request, true).await;
+        replies.insert(
+            2,
+            Ok(vec![test_support::row(&[
+                ("statements", Some(statements)),
+                ("w0", Some("0.25")),
+                ("w1", Some("40")),
+                ("w2", Some("0")),
+                ("w3", Some("8192")),
+                ("w4", None),
+                ("calls", Some("18014398509481986")),
+                ("total_exec_time", Some("14")),
+                ("observed_at", Some(POINT)),
+            ])]),
+        );
         let mut source = bound_source(reader, &request).unwrap();
-        source.describe().await.unwrap();
-        if case == "queries" {
-            assert_eq!(read_stream(&mut source, TelemetryStream::OperationalSamples).await.unwrap().len(), 1);
-            assert_eq!(CollectionStop::from_error(&source.finish().await.unwrap_err()), CollectionStop::QueryLimit);
-            assert_eq!(source.query_count(), 5);
-        } else {
-            assert_eq!(
-                CollectionStop::from_error(
-                    &read_stream(&mut source, TelemetryStream::OperationalSamples).await.unwrap_err()
-                ),
-                CollectionStop::RowLimit
-            );
-            assert_eq!(source.query_count(), 4);
-        }
-        assert!(source.finish().await.is_err());
+        let original = source.describe().await.unwrap();
+        let rows = read_stream(&mut source, TelemetryStream::OperationalSamples).await.unwrap();
+        assert_eq!(rows.len(), if chosen { 2 } else { 1 });
+        let completed = original.completed(source.finish().await.unwrap()).unwrap().unwrap();
+        assert!(completed.observation.covers_request());
+        assert_eq!(source.query_count(), 7, "the survey is one more query");
+        let calls = &source.reader().fixture_io().original.calls;
+        assert_eq!(calls[3].contains("s.total_exec_time+s.total_plan_time)::float8>0.25::float8"), chosen);
+        assert_eq!(calls[3].ends_with("LIMIT 5000"), chosen, "{}", calls[3]);
+        let rows = rows.into_iter().map(|row| match row {
+            TelemetryRecord::Operational(row) => row,
+            other => panic!("{other:?}"),
+        });
+        let read = culprit_core::telemetry::SourceObservation::statement_counter_snapshot(&completed, rows.collect());
+        let read = read.unwrap();
+        let read = read.read(true).unwrap();
+        assert_eq!((read.points().len(), read.lists_all()), (2, !chosen));
+        let all = read.population().map(|all| (all.statements, all.totals.len(), all.totals[0].total.clone()));
+        assert_eq!(
+            all,
+            chosen.then(|| (statements.parse().unwrap(), 2, MeasurementValue::count(18_014_398_509_481_986)))
+        );
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
 }
+
 #[tokio::test]
 async fn counter_context_changes_and_retirement_withdraw_the_same_held_population_without_replacement() {
     for case in ["max", "member", "role", "transport", "retire", "late"] {
@@ -298,7 +334,7 @@ fn counter_recipe_bounds_intersect_every_caller_limit_and_never_make_definitions
     let upper = CollectionBudget::upper_limits();
     let bounded = Route::Snapshot(PageRead::Statements).bounded(&upper);
     bounded.validate().unwrap();
-    assert_eq!((bounded.max_queries, bounded.max_snapshot_rows), (6, 5000));
+    assert_eq!((bounded.max_queries, bounded.max_snapshot_rows), (7, 5000));
     for mut budget in [
         upper.clone(),
         CollectionBudget { max_queries: 5, ..upper.clone() },
@@ -318,7 +354,7 @@ fn counter_recipe_bounds_intersect_every_caller_limit_and_never_make_definitions
     }
     let recipes = crate::registry::postgres::recipes::declarations();
     let counters = recipes.iter().find(|recipe| recipe.id == "postgres.statement-counters").unwrap();
-    assert_eq!(counters.version, 3);
+    assert_eq!(counters.version, 4);
     assert!(matches!(counters.admission, RecipeAdmission::BuiltinSafety(_)));
     assert!(!matches!(counters.admission, RecipeAdmission::Measured(_)));
     assert!(
@@ -336,7 +372,6 @@ fn counter_recipe_bounds_intersect_every_caller_limit_and_never_make_definitions
 async fn a_server_with_5000_statements_delivers_every_one_of_them_in_pages_that_fit() {
     let roster = culprit_postgres_provider::native_test_support::inspection::roster();
     let mut request = counter_request();
-    request.budget.max_snapshot_rows = 5_000;
     request.budget.page_bytes = 64 * 1024;
     let (mut reader, _) = counter_reader(&request, true).await;
     reader.fixture_io_mut().original.replies[2] = Ok((1..=5_000).map(|user| point(&user.to_string(), true)).collect());

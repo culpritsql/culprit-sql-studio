@@ -12,6 +12,7 @@ pub(super) fn redact(
             Some((&mut row.key, std::slice::from_mut(sample.as_mut())))
         }
         crate::ObservationBody::StatementCounterBlock(block) => Some((&mut row.key, &mut block.samples)),
+        crate::ObservationBody::StatementPopulation(_) => Some((&mut row.key, &mut [])),
         _ => None,
     })
 }

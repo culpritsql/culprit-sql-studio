@@ -1143,6 +1143,7 @@ PORTABLE_OBSERVATION_BODIES = {
     "Space",
     "StatementCounterBlock",
     "StatementCounters",
+    "StatementPopulation",
     "StatementWork",
 }
 STRUCTURAL_SOURCE_OBSERVATIONS = {

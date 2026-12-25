@@ -1354,6 +1354,8 @@
   "view.sql_lint.workload_break.verify": "Verify no active queries in `culprit top` reference `{target}` before applying `{action}`.",
   "view.statement_work.invalid": "The native statement counter capture has invalid or conflicting observations or source coverage.",
   "view.statement_work.limit.identity": "Native statement identities and context are retained as reported. No SQL text, plan, allocating operator or causal owner is inferred.",
+  "view.statement_work.limit.left_out": "Not listed here: {missing} of the {all} statements that the server counted. Together they took {share} of the time of all statements.",
+  "view.statement_work.limit.left_out_unmeasured": "Not listed here: {missing} of the {all} statements that the server counted.",
   "view.statement_work.limit.node": "Node-scoped counters cover only the observed node and its native statement context. They are not cluster totals or measurements of a currently running request.",
   "view.statement_work.limit.outcomes": "Error and warning totals are native cumulative counts, not error messages or failure reasons. One statement can contribute several warnings; warning totals do not count statements with warnings. No rate, current request or incident cause is inferred.",
   "view.statement_work.limit.point": "These are cumulative native counters at their recorded times. They do not establish a measurement interval, rate or elapsed-time contribution.",

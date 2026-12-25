@@ -524,6 +524,7 @@ fn unscoped_operational_row_fits(
             ObservationBody::StatementCounterBlock(block) => {
                 block.samples.iter().all(|point| SourceObservation::accepts_statement_counter(source, point))
             }
+            ObservationBody::StatementPopulation(all) => SourceObservation::accepts_statement_population(source, all),
             _ => false,
         });
     }

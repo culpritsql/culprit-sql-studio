@@ -42,6 +42,7 @@ pub(super) fn query(
         Recipe::Statements | Recipe::Definitions => native::statements::query(
             meta,
             matches!(recipe, Recipe::Definitions),
+            None,
             limit,
             budget.max_sql_bytes as usize,
             profile,

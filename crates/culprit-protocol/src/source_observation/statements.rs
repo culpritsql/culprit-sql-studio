@@ -2,10 +2,10 @@
 //! native clock and population before a point can participate in comparisons.
 use super::{CollectionSource, SnapshotProof, SourceObservation};
 use crate::{
-    DatasetFields, PagedCaptureHeader, StatementCounterRead, StatementCounterSample, StatementCounterSnapshot,
-    StatementObservation, invalid_page,
+    DatasetFields, PagedCaptureHeader, SourcePartition, StatementCounterRead, StatementCounterSample,
+    StatementCounterSnapshot, StatementObservation, StatementPopulation, invalid_page,
 };
-use culprit_model::{Result, time::ObservationBounds};
+use culprit_model::{Result, UtcInstant, time::ObservationBounds};
 use std::borrow::Cow;
 
 impl<D, Settings, Profile, Activity, Blocking, Scope, Fact: SnapshotProof<DatasetFields<D>>>
@@ -23,8 +23,29 @@ impl<D, Settings, Profile, Activity, Blocking, Scope, Fact: SnapshotProof<Datase
         source: &impl CollectionSource<Observation = Self>,
         sample: &StatementCounterSample,
     ) -> bool {
+        sample.is_valid()
+            && Self::accepts_statements(source, &sample.observed_at, |partition, owner_qualified| {
+                sample.matches_partition(partition, owner_qualified)
+            })
+    }
+
+    pub fn accepts_statement_population(
+        source: &impl CollectionSource<Observation = Self>,
+        all: &StatementPopulation,
+    ) -> bool {
+        all.is_valid()
+            && Self::accepts_statements(source, &all.observed_at, |partition, owner_qualified| {
+                all.matches_partition(partition, owner_qualified)
+            })
+    }
+
+    fn accepts_statements(
+        source: &impl CollectionSource<Observation = Self>,
+        observed_at: &UtcInstant,
+        matches_partition: impl Fn(&SourcePartition, bool) -> bool,
+    ) -> bool {
         let (target, partition) = source.target_partition();
-        if !sample.is_valid() || target.database().is_none() {
+        if target.database().is_none() {
             return false;
         }
         let observation = source.observation();
@@ -37,13 +58,13 @@ impl<D, Settings, Profile, Activity, Blocking, Scope, Fact: SnapshotProof<Datase
                 matches!(snapshot.dataset, DatasetFields::StatementCounters)
                     && snapshot.is_valid()
                     && source.partition_is_consistent()
-                    && ObservationBounds::new(&snapshot.observed_from, sample.observed_at.as_str()).is_some()
-                    && sample.matches_partition(partition, partition.is_qualified())
+                    && ObservationBounds::new(&snapshot.observed_from, observed_at.as_str()).is_some()
+                    && matches_partition(partition, partition.is_qualified())
             }
             Self::Snapshot { snapshot, .. } if matches!(snapshot.dataset, DatasetFields::StatementCounters) => {
                 Self::snapshot_read_context(source).is_ok_and(|context| {
-                    snapshot.observation_bounds().is_some_and(|bounds| bounds.contains(sample.observed_at.as_str()))
-                        && sample.matches_population(&context)
+                    snapshot.observation_bounds().is_some_and(|bounds| bounds.contains(observed_at.as_str()))
+                        && matches_partition(&context.partition, context.has_qualified_local_owner())
                 })
             }
             _ => false,
@@ -71,8 +92,8 @@ impl<D, Settings, Profile, Activity, Blocking, Scope, Fact: SnapshotProof<Datase
             Some(_) => return Err(invalid_page()),
             None => Cow::Owned(Self::snapshot_read_context(source)?),
         };
-        let points = rows.map(|row| row?.statement_points());
-        StatementCounterRead::admit(&coverage.source, Some(context), coverage, points, read_complete)
+        let statements = rows.map(|row| row?.counted_statements());
+        StatementCounterRead::admit(&coverage.source, Some(context), coverage, statements, read_complete)
     }
 
     pub fn statement_counter_snapshot<Row: StatementObservation>(

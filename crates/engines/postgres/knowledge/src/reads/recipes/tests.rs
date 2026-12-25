@@ -409,7 +409,8 @@ fn each_capture_keeps_its_queries_and_its_deadline() {
         assert_eq!(read.guarded_templates().is_ok(), read.is_guarded(), "{}", read.id);
         read.limit.validate().unwrap();
         let queries = match read.route {
-            Route::Activity | Route::Snapshot(Settings | Statements | Definitions) => 6,
+            Route::Activity | Route::Snapshot(Settings | Definitions) => 6,
+            Route::Snapshot(Statements) => 7,
             Route::CurrentRequestWork => 8,
             Route::ReadableSecondaryRecovery | Route::Jobs => 9,
             Route::MaintenanceProgress => 11,

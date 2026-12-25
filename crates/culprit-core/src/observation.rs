@@ -63,13 +63,18 @@ pub struct Observation {
 }
 
 impl StatementObservation for Observation {
-    fn statement_points(&self) -> Option<Vec<culprit_protocol::StatementPoint<'_>>> {
+    fn counted_statements(&self) -> Option<culprit_protocol::CountedStatements<'_>> {
+        use culprit_protocol::{CountedStatements, StatementPoint, StatementPopulation};
         let observed = self.observed_sample();
         match &self.body {
             ObservationBody::StatementCounters(sample) => {
-                culprit_protocol::StatementPoint::bind(observed, sample).map(|point| vec![point])
+                StatementPoint::bind(observed, sample).map(|point| CountedStatements::Listed(vec![point]))
             }
-            ObservationBody::StatementCounterBlock(block) => block.points(observed),
+            ObservationBody::StatementCounterBlock(block) => block.points(observed).map(CountedStatements::Listed),
+            ObservationBody::StatementPopulation(all) => {
+                let own = observed.is_plain_at(all.scope) && self.key == StatementPopulation::KEY;
+                (own && all.is_valid()).then_some(CountedStatements::All(all))
+            }
             _ => None,
         }
     }
@@ -108,6 +113,10 @@ impl Observation {
 
     pub(crate) fn statements(source: &str, block: Box<culprit_protocol::StatementCounterBlock>) -> Result<Self> {
         Ok(Self::sample(source, block.key()?, ObservationBody::StatementCounterBlock(block)))
+    }
+
+    pub(crate) fn all_statements(source: &str, all: Box<culprit_protocol::StatementPopulation>) -> Self {
+        Self::sample(source, culprit_protocol::StatementPopulation::KEY, ObservationBody::StatementPopulation(all))
     }
 
     pub fn engine_sample(source: impl Into<SourceId>, key: impl Into<String>, fact: EngineFact) -> Self {
@@ -219,9 +228,9 @@ impl Observation {
     pub fn is_valid_sample(&self) -> bool {
         let sample = self.observed_sample();
         match &self.body {
-            ObservationBody::StatementCounters(_) | ObservationBody::StatementCounterBlock(_) => {
-                self.statement_points().is_some()
-            }
+            ObservationBody::StatementCounters(_)
+            | ObservationBody::StatementCounterBlock(_)
+            | ObservationBody::StatementPopulation(_) => self.counted_statements().is_some(),
             ObservationBody::Engine(fact) => fact.sample_payload().is_some_and(|owner| sample.matches_payload(owner)),
             ObservationBody::DeclaredSample(point) => {
                 sample.is_plain_at(MeasurementScope::Database)
@@ -275,6 +284,8 @@ pub enum ObservationBody {
     StatementCounters(Box<StatementCounterSample>),
     /// Many statements of the same read.
     StatementCounterBlock(Box<culprit_protocol::StatementCounterBlock>),
+    /// How many statements the server had, if the read lists only some of them.
+    StatementPopulation(Box<culprit_protocol::StatementPopulation>),
     RuntimeDistribution(Box<StatementRuntimeDistribution>),
     DiagnosticRevision(Box<DiagnosticRevision>),
     DeclaredSample(DeclaredSample),
@@ -356,6 +367,7 @@ impl ObservationBody {
             Self::CounterSample(sample) => sample.scope,
             Self::StatementCounters(sample) => sample.scope,
             Self::StatementCounterBlock(block) => block.scope(),
+            Self::StatementPopulation(all) => all.scope,
             Self::CounterSet(set) => set.scope,
             Self::CatalogCounters(point) => point.counters.scope,
             Self::RuntimeDistribution(point) => point.scope,
@@ -387,6 +399,7 @@ impl ObservationBody {
             Self::CatalogCounters(point) => point.is_valid() && same_key(point.catalog.key()),
             Self::StatementCounters(_)
             | Self::StatementCounterBlock(_)
+            | Self::StatementPopulation(_)
             | Self::Engine(_)
             | Self::DeclaredSample(_)
             | Self::Space(_)
@@ -425,6 +438,7 @@ impl ObservationBody {
             | Self::CounterSet(_)
             | Self::StatementCounters(_)
             | Self::StatementCounterBlock(_)
+            | Self::StatementPopulation(_)
             | Self::RuntimeDistribution(_)
             | Self::DiagnosticRevision(_)
             | Self::DeclaredSample(DeclaredSample::SuspectPages(_)) => {}
@@ -464,6 +478,7 @@ impl ObservationBody {
             | Self::CounterSet(_)
             | Self::StatementCounters(_)
             | Self::StatementCounterBlock(_)
+            | Self::StatementPopulation(_)
             | Self::RuntimeDistribution(_)
             | Self::DiagnosticRevision(_)
             | Self::DeclaredSample(_) => Vec::new(),

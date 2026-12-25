@@ -5,7 +5,7 @@ use culprit_model::{
 };
 use culprit_protocol::text_query::Row;
 
-use crate::fixtures::statement_rows::*;
+use crate::{fixtures::statement_rows::*, statements::guarded_catalog};
 #[test]
 fn native_and_scan_projection_share_exact_temporary_counts_units_and_timers() {
     let native = counters(&row(), &metadata(170_000)).unwrap();
@@ -83,7 +83,7 @@ fn extension_columns_qualify_timers_independently_of_server_version() {
     let projection = temporary_projection(&layout);
     assert!(projection.contains("sum(temp_blk_read_time) AS temp_blk_read_time"));
     assert!(projection.contains("NULL::float8 AS temp_blk_write_time"));
-    let sql = query(&meta, false, 101, 1024, crate::reads::fixture_owner().spec()).unwrap();
+    let sql = query(&meta, false, None, 101, 1024, crate::reads::fixture_owner().spec()).unwrap();
     assert!(sql.contains("s.temp_blk_read_time::text AS temp_blk_read_time"));
     assert!(!sql.contains("s.temp_blk_write_time"));
     let old = temporary_projection(&Layout::for_version(140_000));
@@ -109,7 +109,7 @@ fn scan_adds_native_columns_to_the_existing_database_aggregate_without_extra_rea
 
 #[test]
 fn native_capture_omits_text_and_keeps_database_bound_and_limit_with_typed_temp_metrics() {
-    let sql = query(&metadata(170_000), false, 101, 1024, crate::reads::fixture_owner().spec()).unwrap();
+    let sql = query(&metadata(170_000), false, None, 101, 1024, crate::reads::fixture_owner().spec()).unwrap();
     assert!(sql.contains("\"public\".\"pg_stat_statements\"(false) s WHERE s.dbid=16384 LIMIT 101"));
     assert!(!sql.contains("s.query AS") && !sql.contains("octet_length"));
     for name in ["temp_blks_read", "temp_blks_written", "temp_blk_read_time", "temp_blk_write_time"] {
@@ -305,7 +305,65 @@ fn native_scan_identity_sql_retains_the_same_fractional_epoch_and_reset_columns_
     );
     assert!(scan.contains(&format!("{} AS stats_since", super::super::iso("stats_since"))));
     assert!(!scan.contains(&crate::family::iso_seconds("pg_postmaster_start_time()")));
-    let captured = query(&meta, false, 10, 1024, crate::reads::fixture_owner().spec()).unwrap();
+    let captured = query(&meta, false, None, 10, 1024, crate::reads::fixture_owner().spec()).unwrap();
     assert!(captured.contains(&format!("{} AS stats_since", super::super::iso("s.stats_since"))));
     assert!(captured.contains(&format!("{} AS minmax_stats_since", super::super::iso("s.minmax_stats_since"))));
+}
+
+#[test]
+fn only_a_server_that_can_have_more_statements_than_a_read_lists_is_surveyed() {
+    let exceeds = |entries, listed| {
+        let mut meta = metadata(170_000);
+        meta.statements.as_mut().unwrap().max_entries = entries;
+        may_exceed(&meta, listed).unwrap()
+    };
+    assert!(!exceeds(Some(5_000), 5_000));
+    assert!(exceeds(Some(5_001), 5_000) && exceeds(Some(5_000), 4_999));
+    assert!(exceeds(None, 5_000), "nobody knows how many it can have");
+}
+
+#[test]
+fn a_selection_uses_the_columns_that_this_server_has() {
+    let survey = |statements| {
+        fields(&[
+            ("statements", Some(statements)),
+            ("w0", Some("7.5")),
+            ("w1", Some("3")),
+            ("w2", Some("0")),
+            ("w3", Some("0")),
+            ("w4", Some("64")),
+            ("calls", Some("9007199254740993")),
+            ("total_exec_time", Some("250.5")),
+            ("observed_at", Some("2020-01-02T00:00:00Z")),
+        ])
+    };
+    let mut meta = metadata(180_000);
+    let profile = crate::reads::fixture_owner().spec();
+    let old = survey_sql(&meta, 5_000, profile).unwrap();
+    assert!(old.contains("(s.total_exec_time)::float8 AS w0") && old.contains("(0)::float8 AS w2,(0)::float8 AS w3"));
+    assert!(old.contains("(s.temp_blks_read+s.temp_blks_written)::float8 AS w4"));
+    assert!(!old.contains("wal_bytes") && !old.contains("plan_time"));
+
+    meta.statements = Some(guarded_catalog());
+    let sql = survey_sql(&meta, 5_000, profile).unwrap();
+    assert!(sql.contains("(s.total_exec_time+s.total_plan_time)::float8 AS w0"));
+    assert!(sql.contains("(s.wal_bytes)::float8 AS w3"));
+    for summed in ["calls", "rows", "total_exec_time", "wal_bytes", "shared_blks_read", "temp_blks_written"] {
+        assert!(sql.contains(&format!("sum(k.{summed})::text AS {summed}")), "{summed}");
+    }
+
+    assert!(selection(&survey("5000"), &meta, 5_000).unwrap().is_none(), "all of them have a place");
+    let Selection { condition, population } = selection(&survey("5001"), &meta, 5_000).unwrap().unwrap();
+    assert!(condition.starts_with("((s.total_exec_time+s.total_plan_time)::float8>7.5::float8 OR (s.calls)::float8>3"));
+    assert_eq!((population.statements, population.scope), (5_001, MeasurementScope::Database));
+    let totals: Vec<_> = population.totals.iter().map(|total| (total.key.clone(), total.total.clone())).collect();
+    use culprit_model::runtime_measurement::MeasurementValue;
+    assert_eq!(
+        totals,
+        [
+            (RuntimeMetricKey::Executions, MeasurementValue::count(9_007_199_254_740_993)),
+            (RuntimeMetricKey::Duration, MeasurementValue::Real(250.5)),
+        ]
+    );
+    assert!(selection(&survey("-1"), &meta, 5_000).is_err());
 }

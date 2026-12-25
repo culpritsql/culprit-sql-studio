@@ -160,12 +160,14 @@ pub fn redact_statement_work<Row: crate::StatementObservation>(
     read.coverage.source.clone_from(&read.source);
     for row in &mut read.observations {
         rows.observation(row);
-        let Some((key, [first, others @ ..])) = samples_mut(row) else {
+        let Some((key, samples)) = samples_mut(row) else {
             return Err(CollectionStop::InvalidPage.error());
         };
-        *key = redact_statement_counter_sample(first)?;
-        for sample in others {
-            redact_statement_counter_sample(sample)?;
+        for (place, sample) in samples.iter_mut().enumerate() {
+            let own = redact_statement_counter_sample(sample)?;
+            if place == 0 {
+                *key = own;
+            }
         }
     }
     read.is_valid_read(false).then_some(read).ok_or_else(|| CollectionStop::InvalidPage.error())

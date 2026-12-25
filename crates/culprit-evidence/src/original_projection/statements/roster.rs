@@ -87,12 +87,12 @@ where
     /// Coverage and first-observed limitation order come from this same original.
     pub fn counter_only_limits(&self) -> Result<Vec<CollectedAnalysisLimit>> {
         self.read.validate_measurements()?;
-        let complete = self.read.read_complete() && self.read.coverage().complete_scope;
+        let complete = self.read.lists_all();
         StatementQueryMetrics::counter_only_limits(self.rows.iter().map(|row| row.sample), complete)
     }
 
     pub fn qualified_acquisition(&self) -> Option<&'a NativeReadContext> {
-        if !self.read.read_complete() || !self.read.coverage().complete_scope {
+        if !self.read.lists_all() {
             return None;
         }
         let scope = self.original.source().catalog_scope()?;

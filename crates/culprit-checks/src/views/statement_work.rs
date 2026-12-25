@@ -1,7 +1,9 @@
 //! A statement point describes recorded work and outcomes without an inferred interval or cause.
 use crate::temporary_work_evidence;
 use culprit_model::{
-    Error, Metric, Result, SourceState, format, key, locate_error, reports::statement_outcomes::StatementOutcomeCounts,
+    Error, Metric, Result, SourceState, format, key, locate_error,
+    reports::statement_outcomes::StatementOutcomeCounts,
+    runtime_measurement::{RuntimeMetricKey, StatementCounter},
     t,
 };
 use culprit_protocol::{
@@ -46,6 +48,30 @@ pub fn explain<Retries>(
     Ok(report(read, entries))
 }
 
+/// The statements that a server counted and a read doesn't list.
+struct LeftOut {
+    statements: u32,
+    all: u32,
+    /// Their part of the time that all statements took. None if a statement has no time.
+    time: Option<f64>,
+}
+
+impl LeftOut {
+    fn of(read: &StatementCounterRead<'_>) -> Option<Self> {
+        let population = read.population()?;
+        let all = population.statements;
+        let statements = all.checked_sub(u32::try_from(read.points().len()).ok()?).filter(|missing| *missing > 0)?;
+        let time = |totals: &[StatementCounter]| {
+            totals.iter().find(|counter| counter.key == RuntimeMetricKey::Duration)?.total.exact_real()
+        };
+        let listed: Option<f64> = read.points().iter().map(|point| time(&point.sample().totals)).sum();
+        let whole = time(&population.totals).filter(|whole| *whole > 0.0);
+        // The server counts on between the two reads, so the listed ones can have a little more than all had before.
+        let time = whole.zip(listed).map(|(whole, listed)| (1.0 - listed / whole).max(0.0));
+        Some(Self { statements, all, time })
+    }
+}
+
 fn report<Retries>(
     read: &StatementCounterRead<'_>,
     entries: Vec<StatementWorkEntry<Retries>>,
@@ -80,6 +106,15 @@ fn report<Retries>(
     };
     if missing {
         limitations.push(t!("view.statement_work.limit.read"));
+    }
+    if let Some(LeftOut { statements, all, time }) = LeftOut::of(read) {
+        let (n, all) = (format::count(statements.into()), format::count(all.into()));
+        limitations.push(match time {
+            Some(share) => {
+                t!("view.statement_work.limit.left_out", missing = n, all = all, share = format::percent(share))
+            }
+            None => t!("view.statement_work.limit.left_out_unmeasured", missing = n, all = all),
+        });
     }
     match state {
         SourceState::Partial => limitations.push(t!("view.statement_work.limit.source_partial")),

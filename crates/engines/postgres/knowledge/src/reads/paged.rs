@@ -10,13 +10,13 @@ use super::{
     },
     recipes::{Releases, Route, TELEMETRY, check_release},
 };
-use crate::family::statement_roster::StatementRoster;
+use crate::family::{statement_roster::StatementRoster, statement_selection::MAX_LISTED};
 use crate::paged_capture::{PageHeader, PageRead as Recipe, PageRow};
 use crate::settings::cohort::PostgresSettingsContext;
 use culprit_model::{Engine, Error, ErrorCode, Result, SharedResourceIdentity};
 use culprit_protocol::{
     CollectionBudget, CollectionStop, CollectionSubject, CollectionTarget, NativeReadContext, SnapshotRecheck,
-    SnapshotScope, SourcePartition,
+    SnapshotScope, SourcePartition, StatementPopulation,
     text_query::{ArrayParameter, QueryRead, ReadBinding, Row, check_declaration_limit},
 };
 pub(super) use statements::statements;
@@ -46,26 +46,29 @@ pub struct PageObservation {
     acquisition: Option<native::local_context::Context>,
     rows_read: usize,
     roster: StatementRoster,
+    /// Not yet handed out.
+    population: Option<Box<StatementPopulation>>,
 }
-// PG18's documented startup default. This bounds entries visited/materialized by the native SRF;
-// an outer database filter/LIMIT does not. It is not a measured CPU, latency or cost claim.
-// https://www.postgresql.org/docs/18/pgstatstatements.html#PGSTATSTATEMENTS-CONFIG-PARAMS
-const MAX_NATIVE_ENTRIES: u32 = 5_000;
+/// A server goes through all of its statements for every read of them, whatever a read lists. The documented default is
+/// 5,000. The costs up to this limit are at `statement_selection`.
+/// https://www.postgresql.org/docs/18/pgstatstatements.html#PGSTATSTATEMENTS-CONFIG-PARAMS
+const MAX_NATIVE_ENTRIES: u32 = 100_000;
 
-/// The session's own setup, two database and member bounds, and one read of the counters without their text.
+/// The session's own setup, two database and member bounds, a survey on a server that can have more statements than the
+/// read lists, and one read of the counters without their text.
 pub(super) const STATEMENTS_LIMIT: CollectionBudget = CollectionBudget {
-    max_snapshot_rows: MAX_NATIVE_ENTRIES,
+    max_snapshot_rows: MAX_LISTED,
     page_rows: 500,
     page_bytes: 512 * 1024,
     total_bytes: 8 * 1024 * 1024,
-    max_queries: 6,
+    max_queries: 7,
     ..TELEMETRY
 };
 
 /// External query-text file materialization in `pg_stat_statements(true)` is not bounded by SQL `LIMIT`
 /// or a file-size preflight, so no safety policy covers this read. Its limit bounds the session and the output.
 pub(super) const DEFINITIONS_LIMIT: CollectionBudget =
-    CollectionBudget { total_bytes: 16 * 1024 * 1024, max_sql_bytes: 16 * 1024, ..STATEMENTS_LIMIT };
+    CollectionBudget { total_bytes: 16 * 1024 * 1024, max_sql_bytes: 16 * 1024, max_queries: 6, ..STATEMENTS_LIMIT };
 
 /// The session's own setup, two database and member bounds, and the selected settings.
 pub(super) const SETTINGS_LIMIT: CollectionBudget = CollectionBudget {
@@ -154,6 +157,20 @@ impl PageRequest {
         }
     }
 
+    async fn selection(
+        &self,
+        io: &mut impl QueryRead,
+        meta: &Metadata,
+    ) -> Result<Option<native::statements::Selection>> {
+        let listed = self.budget.max_snapshot_rows;
+        if !matches!(self.recipe, Recipe::Statements) || !native::statements::may_exceed(meta, listed)? {
+            return Ok(None);
+        }
+        let sql = native::statements::survey_sql(meta, listed, self.owner.spec())?;
+        let [survey] = <[Row; 1]>::try_from(io.query(&sql, 1).await?).map_err(|_| native::invalid())?;
+        native::statements::selection(&survey, meta, listed)
+    }
+
     async fn memory_access(&self, io: &mut impl QueryRead, version: u32) -> Result<native::memory::Access> {
         if matches!(self.recipe, Recipe::InstanceOperational) {
             native::memory::access(io, version).await
@@ -210,7 +227,19 @@ impl PageRequest {
 
         let memory_access = self.memory_access(io, meta.version).await?;
         let limit = self.budget.max_snapshot_rows as usize + 1;
-        let sql = rows::query(self.recipe, &meta, &self.budget, memory_access, self.owner.spec(), limit)?;
+        let selection = self.selection(io, &meta).await?;
+        let sql = match &selection {
+            // Between the two reads another statement can exceed the survey. It mustn't end a read that is full.
+            Some(chosen) => native::statements::query(
+                &meta,
+                false,
+                Some(&chosen.condition),
+                self.budget.max_snapshot_rows as usize,
+                self.budget.max_sql_bytes as usize,
+                self.owner.spec(),
+            )?,
+            None => rows::query(self.recipe, &meta, &self.budget, memory_access, self.owner.spec(), limit)?,
+        };
         if (matches!(self.recipe, Recipe::Replication | Recipe::Cleanup) && !meta.full_visibility)
             || !self.statistics_visible(io).await?
         {
@@ -232,6 +261,7 @@ impl PageRequest {
             acquisition,
             rows_read: 0,
             roster: StatementRoster::default(),
+            population: selection.map(|chosen| Box::new(chosen.population)),
         };
         Ok((header, statement, observation))
     }
@@ -249,7 +279,9 @@ impl PageObservation {
             check_declaration_limit(self.rows_read, request.budget.max_snapshot_rows as usize)?;
         }
         if request.recipe == Recipe::Statements {
-            return rows::statements(&mut self.roster, rows, &self.metadata, self.acquisition.is_some());
+            let mut records = rows::statements(&mut self.roster, rows, &self.metadata, self.acquisition.is_some())?;
+            records.extend(self.population.take().map(PageRow::StatementPopulation));
+            return Ok(records);
         }
         rows.iter()
             .map(|row| {

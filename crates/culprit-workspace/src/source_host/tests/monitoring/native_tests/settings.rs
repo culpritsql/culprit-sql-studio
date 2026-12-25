@@ -6,7 +6,6 @@ use culprit_protocol::{CollectionStatus, OutboxLimits, SourcePartition, derived_
 
 const CONNECTION: &str = "owned-builtin-pg-settings";
 const EXPECTED_VALUE_ENV: &str = "CULPRIT_NATIVE_PG_SETTINGS_EXPECTED_AUTOVACUUM";
-const BASELINE_QUERY_CAP: u32 = 6 * BASELINES.len() as u32;
 
 #[tokio::test]
 #[ignore = "requires nonce-owned PG18 startup autovacuum=off (or explicit healthy on), genuine policy promotion and private safety receipts"]
@@ -55,8 +54,8 @@ async fn prove(fixture: &mut MaintenanceFixture) {
     for event in &events {
         let manifest = outbox.verify(&event.capture.as_ref().unwrap().observation_id).await.unwrap();
         assert_eq!(manifest.status, CollectionStatus::Complete);
-        assert_eq!(manifest.request.budget.max_queries, 6);
-        assert!(manifest.source_queries <= 6);
+        assert_eq!(manifest.request.budget.max_queries, most_queries(&event.schedule));
+        assert!(manifest.source_queries <= manifest.request.budget.max_queries);
         let metrics = manifest.read_metrics.as_ref().unwrap();
         assert!(metrics.is_valid() && !metrics.has_unconfirmed_work());
         assert_eq!((metrics.active_tasks, metrics.untracked_tasks), (0, 0));
@@ -66,7 +65,8 @@ async fn prove(fixture: &mut MaintenanceFixture) {
         );
         native_queries = native_queries.checked_add(manifest.source_queries).unwrap();
     }
-    assert!(native_queries <= BASELINE_QUERY_CAP);
+    let native_query_cap: u32 = BASELINES.into_iter().map(most_queries).sum();
+    assert!(native_queries <= native_query_cap);
     // The existing raw archive owns its original30s allowance only after the real source cadence is paid.
     eprintln!("owned settings phase=canonical-original-and-gold");
     let mut archive = archive::NativeArchive::create(&directory, &fixture.cancellation).await.unwrap();
@@ -139,7 +139,7 @@ async fn prove(fixture: &mut MaintenanceFixture) {
         &serde_json::json!({
             "normal_enrollment":true, "server_startup_autovacuum":expected,
             "expected_positive_exercised":expected=="off", "native_source_capture_count":events.len(),
-            "native_source_queries_including_setup":native_queries, "native_source_query_cap":BASELINE_QUERY_CAP,
+            "native_source_queries_including_setup":native_queries, "native_source_query_cap":native_query_cap,
             "settings_source_cap":6, "stored_output_native_queries":0,
             "canonical_original":original.original, "published_gold_findings":findings.len(),
             "settings_assessment_retained":assessed_settings,

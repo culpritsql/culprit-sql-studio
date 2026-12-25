@@ -6,7 +6,7 @@ use crate::{
     memory::{self, Access},
     reads::recipes::{Registration, Route, statements::DATABASE_OID},
     replication::ReplayPauseAccess,
-    statements::guarded_catalog,
+    statements::{guarded_catalog, query, survey_sql},
 };
 use culprit_model::{DatabaseIdentity, Result};
 
@@ -33,6 +33,21 @@ pub(in crate::reads) fn statements(read: &Registration, version: u32) -> Result<
         }
     }
     match page {
+        Recipe::Statements => {
+            // The amounts in the condition come from the survey.
+            let (server, listed, profile) =
+                (metadata(version), read.limit.max_snapshot_rows, &culprit_postgres_portable::PROFILE);
+            statements.push(survey_sql(&server, listed, profile)?);
+            let condition = "(s.calls::float8>0::float8)";
+            statements.push(query(
+                &server,
+                false,
+                Some(condition),
+                listed as usize,
+                read.limit.max_sql_bytes as usize,
+                profile,
+            )?);
+        }
         Recipe::InstanceOperational if memory::supported(version) => statements.push(memory::access_sql()),
         Recipe::Catalog(native::catalog::Kind::Statistics) => statements.push(statistics_visibility_sql()),
         _ => {}
@@ -47,9 +62,8 @@ fn names_instance(page: Recipe, version: u32) -> bool {
             .is_some_and(|page| Route::Snapshot(page).declared().approved.contains(&(version / 10_000)))
 }
 
-/// One server for each text that the page can take.
-fn servers(page: Recipe, version: u32) -> Vec<(Metadata, Access)> {
-    let server = Metadata {
+fn metadata(version: u32) -> Metadata {
+    Metadata {
         database: DatabaseIdentity::server(crate::ID, "database", "localhost", 5432, None),
         database_oid: DATABASE_OID,
         version,
@@ -61,7 +75,12 @@ fn servers(page: Recipe, version: u32) -> Vec<(Metadata, Access)> {
         standby: false,
         replay_pause_access: ReplayPauseAccess { requested: true, state: true },
         statements: Some(guarded_catalog()),
-    };
+    }
+}
+
+/// One server for each text that the page can take.
+fn servers(page: Recipe, version: u32) -> Vec<(Metadata, Access)> {
+    let server = metadata(version);
     let standby = Metadata { standby: true, ..server.clone() };
     match page {
         Recipe::Operational => {
