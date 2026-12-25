@@ -30,7 +30,7 @@ fn a_call_shows_its_procedure_and_its_parameters_and_no_value() {
         ("EXEC dbo.PlaceOrder DEFAULT, @sum out", "EXEC dbo.PlaceOrder DEFAULT, @sum out"),
         ("EXEC dbo.PlaceOrder 1 WITH RECOMPILE", "EXEC dbo.PlaceOrder ? WITH RECOMPILE"),
         ("(@P1 int)EXEC dbo.PlaceOrder @P1", "(@P1 int)EXEC dbo.PlaceOrder @P1"),
-        ("INSERT INTO #open EXEC dbo.OpenOrders 'Ada'", "INSERT INTO #open EXEC dbo.OpenOrders '?'"),
+        ("INSERT INTO #late EXEC dbo.OpenOrders 'Ada'", "INSERT INTO #late EXEC dbo.OpenOrders '?'"),
         ("EXEC sp_getapplock @Resource = 'account 7'", "EXEC sp_getapplock @Resource = '?'"),
     ]);
 }
@@ -40,6 +40,8 @@ fn a_call_shows_its_procedure_and_its_parameters_and_no_value() {
 fn a_word_without_quotes_is_a_value_of_a_call() {
     assert_shown(&[
         ("EXEC dbo.FindCustomer Lovelace", "EXEC dbo.FindCustomer ?"),
+        ("EXEC dbo.FindCustomer @name = Lovelace", "EXEC dbo.FindCustomer @name = ?"),
+        ("EXEC dbo.FindCustomer N'Ada', @found OUTPUT", "EXEC dbo.FindCustomer '?', @found OUTPUT"),
         ("EXEC dbo.FindCustomer @name = Lovelace, @city = [London]", "EXEC dbo.FindCustomer @name = ?, @city = '?'"),
         (r#"EXEC dbo.FindCustomer "Lovelace""#, "EXEC dbo.FindCustomer '?'"),
         ("EXEC dbo.FindCustomer Ada Lovelace", "EXEC dbo.FindCustomer ? …"),
@@ -93,10 +95,86 @@ fn a_statement_that_a_call_runs_is_shown_without_its_values() {
             "EXEC (N'SELECT id FROM t WHERE who = ''' + @who + '''')",
             "EXEC (N'SELECT id FROM t WHERE who = …' + @who + '?')",
         ),
-        ("EXEC ('SELECT 1') AS USER = 'ada' AT remote", "EXEC ('SELECT ?') …"),
+        ("EXEC (@sql)", "EXEC (@sql)"),
+        ("EXEC (@sql + N' AND who = ''Ada''')", "EXEC (@sql + '?')"),
         // The same text is a value for any other procedure, and in a text that was opened.
         ("EXEC dbo.log N'SELECT id FROM dbo.orders'", "EXEC dbo.log '?'"),
         ("EXEC sp_executesql N'EXEC sp_executesql N''SELECT 1'''", "EXEC sp_executesql N'EXEC sp_executesql ''?'''"),
+    ]);
+}
+
+/// A program puts the text together from parts, and SQL Server or Culprit keeps only the beginning of a long one.
+#[test]
+fn a_value_that_is_cut_in_the_text_of_a_call_is_hidden() {
+    assert_shown(&[
+        (
+            "EXEC ('SELECT 1 FROM dbo.t WHERE who = ''Ad' + @rest + ''' AND id = 7')",
+            "EXEC ('SELECT ? FROM dbo.t WHERE who = …' + @rest + '?')",
+        ),
+        ("EXEC ('SELECT 1 FROM dbo.t WHERE who = \"Ad' + @rest)", "EXEC ('SELECT ? FROM dbo.t WHERE who = …' + @rest)"),
+        ("EXEC ('SELECT 1 FROM dbo.t WHERE id = 47' + '11')", "EXEC ('SELECT ? FROM dbo.t WHERE id = ?' + '?')"),
+        // Cut in the value, between the two quotes behind it, and behind both.
+        ("EXEC ('SELECT 1 FROM dbo.t WHERE who = ''Ad", "EXEC (…"),
+        ("EXEC ('SELECT 1 FROM dbo.t WHERE who = ''Ada'", "EXEC ('SELECT ? FROM dbo.t WHERE who = …'"),
+        ("EXEC ('SELECT 1 FROM dbo.t WHERE who = ''Ada''", "EXEC (…"),
+        ("EXEC sp_executesql N'SELECT 1 FROM dbo.t WHERE who = ''Ad", "EXEC sp_executesql …"),
+        (
+            "EXEC sp_executesql N'SELECT 1', N'@who char(9)', @who = N'Ad",
+            "EXEC sp_executesql N'SELECT ?', N'@who char(9)', @who = …",
+        ),
+    ]);
+}
+
+#[test]
+fn only_the_statement_and_its_declaration_are_opened() {
+    assert_shown(&[
+        (
+            "EXEC sp_executesql N'SELECT 1 WHERE @who = 1', N'@who nvarchar(20)', @who = N'Ada'",
+            "EXEC sp_executesql N'SELECT ? WHERE @who = ?', N'@who nvarchar(20)', @who = '?'",
+        ),
+        (
+            "EXEC sp_executesql N'SELECT 1', N'@who char(9)', N'Ada L'",
+            "EXEC sp_executesql N'SELECT ?', N'@who char(9)', '?'",
+        ),
+        ("EXEC sp_executesql N'SELECT 1', N'Ada Lovelace'", "EXEC sp_executesql N'SELECT ?', '?'"),
+        (
+            "EXEC sp_executesql @who = N'Ada Lovelace', @statement = N'SELECT 1'",
+            "EXEC sp_executesql @who = '?', @statement = '?'",
+        ),
+        ("EXEC ('EXEC (''SELECT id FROM dbo.t WHERE who = ''''Ada'''''')')", "EXEC ('EXEC (''?'')')"),
+    ]);
+}
+
+/// SQL Server takes double quotes for a name or for a text, by a setting of the session.
+#[test]
+fn double_quotes_in_the_text_of_a_call_follow_the_rule_of_every_statement() {
+    let grammar = crate::PROFILE.grammar();
+    for statement in [r#"SELECT "Total" FROM "dbo"."t" WHERE who = "Ada""#, r#"UPDATE t SET who = "Ada" WHERE id = 7"#]
+    {
+        let shown = redact_sql_for_grammar(statement, grammar);
+        assert!(!shown.contains("Ada"), "{shown}");
+        let call = redact_sql_for_grammar(&format!("EXEC ('{statement}')"), grammar);
+        assert_eq!(call, format!("EXEC ('{}')", shown.replace('\'', "''")));
+    }
+}
+
+/// Another server can have another language. PostgreSQL's text `$$Ada$$` would look like a name here.
+#[test]
+fn a_statement_for_another_server_is_hidden() {
+    assert_shown(&[
+        ("EXEC ('SELECT $$Ada$$') AT remote", "EXEC ('?') …"),
+        ("EXEC ('SELECT id FROM t WHERE who = ?', 'Ada', 7) AT [remote]", "EXEC ('?', '?', ?) …"),
+        ("EXEC ('SELECT 1') AS USER = 'ada' AT remote", "EXEC ('?') …"),
+        ("EXEC (@sql) AT remote", "EXEC (@sql) …"),
+    ]);
+}
+
+#[test]
+fn a_comment_in_a_call_is_hidden() {
+    assert_shown(&[
+        ("EXEC dbo.PlaceOrder /* Ada 4711 */ @n = 5", "EXEC dbo.PlaceOrder /* … */ @n = ?"),
+        ("EXEC dbo.PlaceOrder -- for Ada\n/* 4711 */ 5", "EXEC dbo.PlaceOrder -- …\n/* … */ ?"),
+        ("EXEC /* Ada */ sp_executesql N'SELECT 1 /* Ada */'", "EXEC /* … */ sp_executesql N'SELECT ? /* … */'"),
     ]);
 }
 

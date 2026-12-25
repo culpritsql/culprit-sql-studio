@@ -117,13 +117,17 @@ impl Writer<'_, '_, '_> {
         if call.complete {
             return Ok(TemplateOutcome::ImplicitBoundary);
         }
-        items.push(StmtItem::Trivia(" "));
+        // A text that is hidden already keeps its form, as in `RUN (…`.
+        if !matches!(scanner.peek(0)?, RawStep::Token(Token { kind: TokenKind::Punct("…") })) {
+            items.push(StmtItem::Trivia(" "));
+        }
         Ok(TemplateOutcome::CutClause(CutMode::ToTerminator))
     }
 
     /// The statement in a literal, without its values.
     fn statement(&self, raw: &str) -> Option<String> {
-        let (prefix, text) = quoted(raw).filter(|_| !self.opened)?;
+        // A `?` was a hidden text already.
+        let (prefix, text) = quoted(raw).filter(|(_, text)| !self.opened && text != "?")?;
         let shown = run_statements(&text, self.grammar, self.is_name, true).ok()?.out;
         Some(format!("{prefix}'{}'", shown.replace('\'', "''")))
     }

@@ -1343,6 +1343,8 @@ mod tests {
     fn a_call_shows_its_procedure_and_hides_the_values_in_its_brackets() {
         for (sql, shown) in [
             ("CALL close_day", "CALL close_day"),
+            ("CALL close_day(day.id, /* Ada */ 'Ada')", "CALL close_day(day.id, /* … */ '?')"),
+            ("CALL /* Ada */ close_day(5, 'Ad", "CALL /* … */ close_day(?, …"),
             ("CALL shop.close_day(@day, 5, 'Ada', NULL)", "CALL shop.close_day(@day, ?, '?', ?)"),
             (r#"CALL `shop`.`Close Day`("Ada", ?); CALL b(-1)"#, r#"CALL `shop`.`Close Day`("?", ?); CALL b(-?)"#),
         ] {
@@ -1371,6 +1373,7 @@ mod tests {
                 "CREATE ALGORITHM=… DEFINER=… SQL SECURITY DEFINER VIEW open_orders AS SELECT ?",
             ),
             ("CREATE DEFINER=ada@localhost EVENT e ON SCHEDULE EVERY 1 DAY DO TRUNCATE TABLE shop.logs", "CREATE …"),
+            ("CREATE PROCEDURE shop.close_day /* secret */ () SELECT 'secr", "CREATE PROCEDURE shop.close_day …"),
             ("ALTER PROCEDURE close_day COMMENT 'secret'", "ALTER PROCEDURE close_day …"),
             ("DROP PROCEDURE IF EXISTS shop.close_day", "DROP PROCEDURE IF EXISTS shop.close_day"),
         ] {

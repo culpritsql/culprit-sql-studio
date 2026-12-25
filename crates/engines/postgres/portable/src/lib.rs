@@ -41,6 +41,8 @@ mod tests {
     fn a_call_shows_its_procedure_and_hides_the_values_in_its_brackets() {
         for (sql, shown) in [
             ("CALL close_day()", "CALL close_day()"),
+            ("CALL close_day(day.id, /* Ada */ 'Ada')", "CALL close_day(day.id, /* … */ '?')"),
+            ("CALL /* Ada */ close_day(5, 'Ad", "CALL /* … */ close_day(?, …"),
             ("CALL app.close_day($1, 5, 'Ada')", "CALL app.close_day($1, ?, '?')"),
             (
                 "call shop.app.close_day(p_day => DATE '2030-05-06', p_force => true, p_note => NULL)",
@@ -63,6 +65,8 @@ mod tests {
                 "CREATE OR REPLACE FUNCTION app.close_day …",
             ),
             (r#"CREATE PROCEDURE "Close Day"() LANGUAGE sql AS 'SELECT 7'"#, r#"CREATE PROCEDURE "Close Day" …"#),
+            ("CREATE FUNCTION app.close_day(p text DEFAULT 'secr", "CREATE FUNCTION app.close_day …"),
+            ("CREATE FUNCTION app.close_day /* secret */ () AS $$ SELECT 'secr", "CREATE FUNCTION app.close_day …"),
             ("ALTER FUNCTION app.close_day(int) SET app.key = 'secret'", "ALTER FUNCTION app.close_day …"),
             (
                 "CREATE TRIGGER audit AFTER INSERT OR UPDATE OF total ON app.orders WHEN (new.id = 7) EXECUTE FUNCTION f('secret')",

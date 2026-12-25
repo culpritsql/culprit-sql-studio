@@ -830,6 +830,13 @@ mod tests {
                 "ALTER VIEW open_orders AS SELECT id FROM dbo.orders WHERE id = 7",
                 "ALTER VIEW open_orders AS SELECT id FROM dbo.orders WHERE id = ?",
             ),
+            // A text can be cut in the middle of a value or of a name.
+            ("CREATE PROCEDURE dbo.PlaceOrder @who varchar(9) = 'secr", "CREATE PROCEDURE dbo.PlaceOrder …"),
+            ("ALTER PROCEDURE dbo.[Place Or", "ALTER PROCEDURE …"),
+            (
+                "ALTER PROCEDURE /* secret */ dbo.PlaceOrder /* secret */ @id int = 7 AS SELECT 7",
+                "ALTER PROCEDURE /* … */ dbo.PlaceOrder …",
+            ),
             ("DROP PROCEDURE IF EXISTS dbo.a, [b c]", "DROP PROCEDURE IF EXISTS dbo.a, [b c]"),
             (
                 "DROP TRIGGER audit ON DATABASE\nDROP FUNCTION dbo.f",

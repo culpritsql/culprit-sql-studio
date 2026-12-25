@@ -33,14 +33,15 @@ impl CallSyntax for TransactSql {
             return None;
         }
         reader.read(led);
-        let complete = match reader.tokens.peek() {
-            None => true,
-            Some(CallToken::Word(word)) => begins_statement(word),
-            Some(_) => false,
-        };
+        let complete = reader.is_complete();
         (led || complete && reader.parts.len() > 1).then_some(ProcedureCall { parts: reader.parts, complete })
     }
 }
+
+/// The first argument of `sp_executesql` is the statement, and the second declares its parameters. With another name in
+/// front, it's the value of one of them.
+const TEXTS: [(CallPart, &[&str]); 2] =
+    [(CallPart::Statement, &["@stmt", "@statement"]), (CallPart::Declaration, &["@params", "@parameters"])];
 
 fn is_one_of(word: &str, words: &[&str]) -> bool {
     words.iter().any(|one| one.eq_ignore_ascii_case(word))
@@ -73,6 +74,8 @@ impl Reader<'_, '_> {
     /// Takes the name with its database and schema, and says whether this procedure runs the text that it gets.
     fn name(&mut self) -> Option<bool> {
         loop {
+            // The name of a temporary procedure, `#work` or `##work`.
+            while self.takes("#") || self.takes("##") {}
             let runs_text = match self.tokens.peek()? {
                 CallToken::Word(name) => name.eq_ignore_ascii_case("sp_executesql"),
                 CallToken::Quoted(name) => name[1..name.len() - 1].eq_ignore_ascii_case("sp_executesql"),
@@ -86,11 +89,14 @@ impl Reader<'_, '_> {
         }
     }
 
-    /// The first argument of `sp_executesql` is the statement, and the second declares its parameters.
     fn arguments(&mut self, runs_text: bool) {
-        let mut texts = [CallPart::Statement, CallPart::Declaration].into_iter().filter(|_| runs_text);
+        let mut texts = TEXTS.iter().filter(|_| runs_text);
         loop {
-            let text = texts.next().unwrap_or(CallPart::Value);
+            let text = match (texts.next(), self.tokens.peek()) {
+                (Some((_, names)), Some(CallToken::Parameter(name))) if !is_one_of(name, names) => CallPart::Value,
+                (Some((text, _)), _) => *text,
+                (None, _) => CallPart::Value,
+            };
             let done = if self.takes_parameter() { !self.takes("=") || self.value(text) } else { self.value(text) };
             if !done {
                 return;
@@ -132,6 +138,22 @@ impl Reader<'_, '_> {
             text = CallPart::Value;
         }
         self.takes(")");
+        // `AT server` goes on behind the bracket. The other server can have another language, in which a value looks like a
+        // name here.
+        if !self.is_complete() {
+            for part in self.parts.iter_mut().filter(|part| matches!(part, CallPart::Statement)) {
+                *part = CallPart::Value;
+            }
+        }
+    }
+
+    /// Whether nothing or another statement follows.
+    fn is_complete(&mut self) -> bool {
+        match self.tokens.peek() {
+            None => true,
+            Some(CallToken::Word(word)) => begins_statement(word),
+            Some(_) => false,
+        }
     }
 
     fn takes_parameter(&mut self) -> bool {
