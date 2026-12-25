@@ -26,6 +26,7 @@ pub fn sql(payload: Option<&DefinitionPayload>) -> String {
             PayloadUnavailable::NotCollected => t!("evidence.cli.page_holders.sql_not_collected"),
             PayloadUnavailable::SourceUnavailable => t!("evidence.cli.page_holders.sql_source_unavailable"),
             PayloadUnavailable::KeptInOriginal => t!("evidence.cli.page_holders.sql_in_original"),
+            PayloadUnavailable::NotInTime => t!("evidence.cli.page_holders.sql_not_in_time"),
         },
         None => t!("evidence.cli.page_holders.sql_not_retained"),
     }
@@ -137,5 +138,15 @@ mod tests {
         assert_eq!(public_json(&payload), json!({"availability": "unavailable", "reason": "redaction-failed"}));
         assert_eq!(sql(Some(&payload)), t!("evidence.cli.page_holders.sql_redaction_failed"));
         assert_ne!(sql(None), sql(Some(&payload)));
+    }
+
+    #[test]
+    fn sql_that_exists_but_is_not_here_is_never_called_missing() {
+        let why = |reason| sql(Some(&DefinitionPayload::Unavailable { reason }));
+        assert_eq!(why(PayloadUnavailable::NotInTime), "The server didn't deliver the SQL in time.");
+        assert_eq!(
+            why(PayloadUnavailable::KeptInOriginal),
+            "The SQL is too long to be saved here. Its full text is in the original row."
+        );
     }
 }

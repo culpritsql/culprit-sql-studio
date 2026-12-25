@@ -123,10 +123,12 @@ impl<'a> AdmittedBackend<'a> {
         outbox: &mut Outbox,
         cancellation: &CancellationToken,
         journal: &super::FleetJournal,
+        reasons: std::collections::BTreeMap<String, culprit_model::plan::PayloadUnavailable>,
     ) -> Result<(CaptureResult, Vec<culprit_protocol::query_definitions::hydration::MissingBody>)> {
         let mut admission = self.context(&job.connection, &request.budget, None)?;
         let index =
             admission.route_revision.as_deref().map(|route| journal.definition_index(&job.key, route)).transpose()?;
+        let index = index.map(|index| index.explained_by(reasons));
         admission.definitions = index.clone();
         let capture = self.capture_admitted(&job.connection, request, outbox, cancellation, admission).await?;
         let missing = match index {

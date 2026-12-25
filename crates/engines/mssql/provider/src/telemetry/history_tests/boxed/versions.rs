@@ -127,6 +127,14 @@ async fn metadata_only_counters_then_redacted_bodies_then_verified_reuse() {
         assert!(!serde_json::to_string(&body).unwrap().contains("private"));
         cached.0.push((request.versions[0].clone(), body));
     }
+    // Until it arrives, a capture says that the server was asked for the plan in vain.
+    let slow = cached.0.iter().find(|(version, _)| version.kind == BodyKind::Plan).unwrap().0.digest.clone();
+    let reasons = [(slow, PayloadUnavailable::NotInTime)].into();
+    let resting = HistoryDefinitions::new(Arc::new(Index::default())).explained_by(reasons);
+    let (_, rows) = counters(&resting, query(), plan(1)).await;
+    let not_in_time = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotInTime };
+    assert_eq!(payloads(&rows), (&pending, &not_in_time));
+    assert_eq!(resting.take_missing().unwrap().len(), 2, "both are still missing");
     let warm = HistoryDefinitions::new(Arc::new(cached));
     let (_, rows) = counters(&warm, query(), plan(1)).await;
     let (sql, xml) = payloads(&rows);

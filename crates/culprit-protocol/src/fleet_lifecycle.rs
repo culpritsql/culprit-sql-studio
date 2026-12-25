@@ -79,6 +79,11 @@ pub struct FleetCollectionEvent {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub untracked_sessions: Option<MissingIdentity>,
+    /// How many query texts and plans the server didn't deliver in time although each was asked for alone. They rest before
+    /// the next try. Only a query history knows it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub resting_definitions: Option<u32>,
     pub capture: Option<CaptureIdentity>,
     pub error_code: Option<ErrorCode>,
     /// Observed failure diagnostics. Invalid incoming locators become unknown and retry delays are capped.

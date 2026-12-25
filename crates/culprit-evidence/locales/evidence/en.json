@@ -145,6 +145,7 @@
   "evidence.cli.page_holders.sql_in_original": "The SQL is too long to be saved here. Its full text is in the original row.",
   "evidence.cli.page_holders.sql_missing": "The native source reported SQL as missing.",
   "evidence.cli.page_holders.sql_not_collected": "SQL was not collected.",
+  "evidence.cli.page_holders.sql_not_in_time": "The server didn't deliver the SQL in time.",
   "evidence.cli.page_holders.sql_not_retained": "No request SQL was retained at this point.",
   "evidence.cli.page_holders.sql_oversized": "SQL was unavailable because it exceeded the capture limit.",
   "evidence.cli.page_holders.sql_redaction_failed": "SQL was unavailable because masking failed.",

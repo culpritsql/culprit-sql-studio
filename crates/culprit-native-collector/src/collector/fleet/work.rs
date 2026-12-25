@@ -44,6 +44,7 @@ pub struct Checkpoint {
     pub(super) recent: history::Reconciliations,
     pub(super) reach: history::Reach,
     pub(super) failing: history::Failing,
+    pub(super) slow: history::SlowBodies,
 }
 pub(super) struct WorkResult {
     pub event: FleetCollectionEvent,
@@ -237,6 +238,7 @@ pub(super) fn completed_for(
             native_coverage,
             unavailable_sources,
             untracked_sessions,
+            resting_definitions: None,
             capture: Some(manifest.capture),
             error_code,
             diagnostic,
@@ -309,6 +311,7 @@ pub(super) fn failure_for(
             native_coverage: None,
             unavailable_sources: vec![],
             untracked_sessions: None,
+            resting_definitions: None,
             capture: None,
             error_code: Some(error.code),
             diagnostic: error.diagnostic().cloned(),

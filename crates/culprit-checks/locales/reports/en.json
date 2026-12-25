@@ -158,6 +158,7 @@
   "engine.cached_plans.reason.in_original": "too long to be saved here, with the full text in the original row",
   "engine.cached_plans.reason.missing": "missing in the native source",
   "engine.cached_plans.reason.not_collected": "not collected",
+  "engine.cached_plans.reason.not_in_time": "not delivered by the server in time",
   "engine.cached_plans.reason.oversized": "larger than the capture limit",
   "engine.cached_plans.reason.redaction": "safe redaction unavailable",
   "engine.cached_plans.reason.restricted": "access restricted",

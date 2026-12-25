@@ -80,7 +80,9 @@ mod tests {
     use crate::retained_synthesis::collected_evidence::analyze_in;
     use crate::test_support::captures::{self, ReadOnlyFixture};
     use culprit_evidence::analytical::evidence::EvidenceFamily;
-    use culprit_model::{finding::QueryRef, runtime_measurement::RuntimeMetricKey};
+    use culprit_model::{
+        derived_diagnosis::CollectedAnalysisLimit, finding::QueryRef, runtime_measurement::RuntimeMetricKey,
+    };
 
     #[tokio::test]
     async fn a_history_incident_links_its_measurement_and_only_the_definition_that_supplied_its_statement() {
@@ -134,6 +136,37 @@ mod tests {
         assert!(unlinked.is_valid());
         assert_eq!(unlinked.evidence, vec![measurement]);
         assert_eq!(unlinked.sql, DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected });
+    }
+
+    #[tokio::test]
+    async fn an_incident_says_that_its_statement_did_not_come_in_time_and_the_analysis_names_the_query_it_left_out() {
+        use super::{DefinitionPayload, PayloadUnavailable, from_record};
+        let (source, mut rows) = captures::orders_history();
+        let not_in_time = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotInTime };
+        for row in &mut rows {
+            if let TelemetryRecord::QueryDefinition(definition) = row {
+                definition.sql = not_in_time.clone();
+            }
+        }
+        let families =
+            [EvidenceFamily::QueryDefinitions, EvidenceFamily::PlanDefinitions, EvidenceFamily::QueryRuntime];
+        let capture = ReadOnlyFixture::capture_selected(source, rows, 495, "2020-01-01T12:00:00Z", &families).await;
+        let original = capture.verified_original().unwrap();
+        let is_runtime = |row: &TelemetryRecord| matches!(row, TelemetryRecord::QueryRuntime(_));
+        let runtime = original.records().iter().position(|row| is_runtime(&row.row().record)).unwrap();
+        assert_eq!(from_record(&original, runtime).unwrap().unwrap().sql, not_in_time);
+
+        // No check reads a query without its text, and nothing may take that for a healthy one.
+        let roster = culprit_portable_roster::builtin_roster();
+        let analyses = analyze_in(&capture, None, &crate::analysis::Pipeline::builtin(), &roster).unwrap();
+        let [analysis] = analyses.analyses.as_slice() else { panic!("one population") };
+        assert!(analysis.query_inputs.is_empty());
+        let id = &original.records()[runtime].row().record_id;
+        assert!(
+            analysis.limitations.iter().any(|limit| {
+                &limit.record_id == id && limit.reason == CollectedAnalysisLimit::QueryTextUnavailable
+            })
+        );
     }
 
     /// One query with a plan for each average time in milliseconds. The first plan has a second row.

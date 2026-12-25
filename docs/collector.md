@@ -1591,11 +1591,17 @@ start preserves the batch size and the next pending definition.
    runs alone. The maximums are 256 KiB for SQL and 2 MiB for a plan.
 3. Keep only redacted bodies in the local journal. A new observation must verify the database, native
    identity, permissions and exact revision before the collector reuses a body. A changed route or source
-   cannot inherit another owner's cache. A cache miss leaves the execution counts intact. A confirmed
-   timeout permits one smaller retry. If that times out too, the collector sets its bodies aside and
-   goes on with the others. They get one more try after the rest, one at a time. Until then the
-   published capture marks them `not-collected`. After 16 bodies set aside in one pass the server is
-   slow, not the bodies, and the pass ends. Unconfirmed cancellation retains the source fence.
+   cannot inherit another owner's cache. A cache miss leaves the execution counts intact. After a
+   confirmed timeout the collector asks for the same bodies again in groups of at most 16, and for the
+   bodies of a group that times out one by one. So a slow body holds back no other one. A body that
+   doesn't arrive although it was asked for alone rests for an hour, then for twice as long each time, at
+   most for a day. A changed text or plan is asked for at once. The rests survive a restart. Meanwhile the
+   captures of its hours mark the body `not-in-time` and stay incomplete, and their counters aren't read
+   again for it before the rest is over. When more than four bodies in a row don't arrive, the server is
+   slow, not they, and the pass ends. The server isn't asked for any body for an hour. The first capture
+   afterwards that is due anyway tries again. The other hours wait until a body arrives, and their
+   counters aren't read again before that. If no new hour closes, they try by themselves an hour later.
+   Unconfirmed cancellation retains the source fence.
    The definition reader asks SQL Server for a SHA-256 digest of eligible plan XML. Each
    statement can hash at most 32 MiB. For plans above their share of that budget, the
    reader checks pressure and requests the headers again in smaller groups. It verifies
@@ -2847,6 +2853,10 @@ their follow-ups, by the same reasons. A rising `admission-expired` means that t
 credentials of a read, for example for a token: nothing was sent, and the database has no part in it.
 
 `culprit_collector_schedule_lost_history_seconds_total` adds up the history that expired before a schedule read it.
+`culprit_collector_schedule_resting_definitions` counts the query texts and plans that SQL Server didn't deliver in time
+although each was asked for alone, and that it doesn't ask for right now. Each of them comes back after its rest. Until
+then the hours that need it stay incomplete, and their queries say that the text or plan didn't arrive in time. Only
+query histories have this line.
 Unknown completion age is absent. Each line of a schedule has the names from the configuration as its labels:
 `connection`, `target` and `schedule`. A password inside a name is hidden, and no metric contains SQL. An operation
 completing a historical backfill is not proof that current database telemetry is fresh: use the archived native

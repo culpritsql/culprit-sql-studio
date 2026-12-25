@@ -730,6 +730,7 @@ fn sibling_read(
             native_coverage: None,
             unavailable_sources: vec![],
             untracked_sessions: None,
+            resting_definitions: None,
             capture: None,
             error_code: None,
             diagnostic: None,

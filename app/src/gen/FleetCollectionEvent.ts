@@ -23,7 +23,12 @@ unavailable_sources?: Array<StateSourceCoverage>,
  * What this activity poll couldn't read about the server. Without it no session can be followed to the next
  * poll, so the poll keeps its rows but opens no session incident.
  */
-untracked_sessions?: MissingIdentity, capture: CaptureIdentity | null, error_code: ErrorCode | null, 
+untracked_sessions?: MissingIdentity, 
+/**
+ * How many query texts and plans the server didn't deliver in time although each was asked for alone. They rest before
+ * the next try. Only a query history knows it.
+ */
+resting_definitions?: number, capture: CaptureIdentity | null, error_code: ErrorCode | null, 
 /**
  * Observed failure diagnostics. Invalid incoming locators become unknown and retry delays are capped.
  */

@@ -108,6 +108,7 @@ struct Schedule {
     failed_at: Option<Instant>,
     native_coverage: Option<SourceState>,
     untracked_sessions: Option<MissingIdentity>,
+    resting_definitions: Option<u32>,
     last_native_observation: Option<Instant>,
     attempts: u64,
     complete: u64,
@@ -125,6 +126,7 @@ impl Schedule {
         self.last_attempt = Some(now);
         self.attempts = self.attempts.saturating_add(1);
         self.rests_until = self.rests_until.max(rest_after(event, now));
+        self.resting_definitions = event.resting_definitions.or(self.resting_definitions);
         if event.work == FleetWork::Capture {
             self.native_coverage = event.native_coverage;
             // A poll that didn't finish doesn't show that sessions can be followed again.
@@ -241,6 +243,7 @@ impl CollectorHealth {
                     failed_at: None,
                     native_coverage: None,
                     untracked_sessions: None,
+                    resting_definitions: None,
                     last_native_observation: None,
                     attempts: 0,
                     complete: 0,
@@ -514,6 +517,10 @@ impl CollectorHealth {
                     .map_err(|_| locate_error!(metric_error()))?;
             }
             // An absent timestamp remains unknown, rather than an invented successful age of zero.
+            if let Some(count) = schedule.resting_definitions {
+                writeln!(body, "culprit_collector_schedule_resting_definitions{{{}}} {count}", schedule.labels)
+                    .map_err(|_| locate_error!(metric_error()))?;
+            }
             for (name, at) in [
                 ("last_attempt_age_seconds", schedule.last_attempt),
                 ("last_completed_operation_age_seconds", schedule.last_complete),

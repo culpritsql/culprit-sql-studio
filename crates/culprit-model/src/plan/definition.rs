@@ -37,6 +37,8 @@ pub enum PayloadUnavailable {
     SourceUnavailable,
     /// Too long to be saved again with a finding or an incident. The original row that it links has the full text.
     KeptInOriginal,
+    /// The server was asked for it alone and didn't deliver it in time. It's asked again later.
+    NotInTime,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]

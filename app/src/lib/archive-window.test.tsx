@@ -39,6 +39,8 @@ test("a published page renders findings changes retained resolved incidents and 
   expect(html).not.toContain(inOriginal);
   value.published[0]!.findings[0]!.finding.query = { identity: { query_id: "17", qualifiers: {} }, reference: value.incidents.incidents[0]!.revision_reference, sql: { state: "unavailable", reason: "kept-in-original" } };
   expect(renderToStaticMarkup(<ArchiveWindow value={value} />)).toContain(inOriginal);
+  value.published[0]!.findings[0]!.finding.query!.sql = { state: "unavailable", reason: "not-in-time" };
+  expect(renderToStaticMarkup(<ArchiveWindow value={value} />)).toContain(t("evidence.cli.page_holders.sql_not_in_time").replace("'", "&#x27;"));
   const missing = t("window.reader.unlinked_inputs", { n: 44, count: "44" });
   expect(html).not.toContain(missing);
   value.published[0]!.findings[0]!.finding.unlinked_inputs = 44;

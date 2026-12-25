@@ -57,6 +57,8 @@ struct Captured {
 struct Shard {
     now: Mutex<DateTime<Utc>>,
     plans: usize,
+    /// How large each plan is.
+    plan_bytes: u32,
     /// The first hour with any query history.
     first_hour: i64,
     slow: BTreeSet<String>,
@@ -89,6 +91,7 @@ impl Shard {
         Self {
             now: Mutex::new(at("00:00:00")),
             plans,
+            plan_bytes: PLAN_BYTES,
             first_hour: 0,
             slow: BTreeSet::new(),
             broken: BTreeMap::new(),
@@ -116,7 +119,7 @@ impl Shard {
                     native_id,
                     digest: identity.clone(),
                     identity,
-                    source_bytes: PLAN_BYTES,
+                    source_bytes: self.plan_bytes,
                 };
                 MissingBody { version, priority: index < TOP_PLANS }
             })
@@ -476,12 +479,106 @@ async fn one_slow_plan_holds_back_neither_the_other_top_queries_nor_the_rest() {
     run(&shard, &["pool"], at("10:01:00"), at("10:30:00")).await;
     let captures = &shard.by_hour()[&("db0".to_owned(), "09".to_owned())];
     let missing = captures.iter().map(|capture| (capture.missing_top, capture.missing.len())).collect::<Vec<_>>();
-    // The counters alone, then the top queries, then everything but the slow plan.
-    assert_eq!(missing[..3], [(TOP_PLANS, TOP_PLANS + 12), (1, 13), (1, 1)]);
+    // The counters alone, then the top queries, then everything but the slow plan. Once more for late counters.
+    assert_eq!(missing, [(TOP_PLANS, TOP_PLANS + 12), (1, 13), (1, 1), (1, 1)]);
     assert_eq!(captures[2].missing, shard.slow);
     let reads = shard.reads.lock().unwrap();
     let slow = reads.iter().filter(|(_, read)| !read).map(|(ids, _)| ids.len()).collect::<Vec<_>>();
-    assert_eq!(slow[..3], [6, 1, 1], "a batch, the first of its plans, and once more after everything else");
+    assert_eq!(slow, [6, 1], "with others, and then alone");
+}
+
+#[tokio::test]
+async fn plans_that_never_come_rest_across_a_restart_and_stay_named() {
+    let slow = ["09-13", "09-14", "09-15", "09-30"].map(str::to_owned);
+    let shard = Shard { slow: slow.clone().into(), first_hour: 9, ..Shard::new(TOP_PLANS + 12) };
+    let root = tempfile::tempdir().unwrap();
+    run_in(root.path(), &shard, &["pool"], at("10:01:00"), at("10:30:00")).await;
+    run_in(root.path(), &shard, &["pool"], at("10:30:00"), at("11:00:00")).await;
+    let captures = || shard.by_hour().remove(&("db0".to_owned(), "09".to_owned())).unwrap();
+    let asked_for = |id: &String| {
+        let reads = shard.reads.lock().unwrap();
+        reads.iter().filter(|(ids, _)| ids.contains(id)).map(|(ids, _)| ids.len()).collect::<Vec<_>>()
+    };
+    // One read with others, and one alone.
+    for id in &slow {
+        assert_eq!(asked_for(id), [6, 1], "{id}");
+    }
+    let first_hour = captures();
+    let last = first_hour.last().unwrap();
+    assert_eq!(last.missing, shard.slow, "all the others are there, and these four are named");
+    // The counters aren't read again only for them.
+    assert_eq!(first_hour.iter().filter(|capture| capture.missing == shard.slow).count(), 1, "{first_hour:?}");
+
+    // After its rest each one gets another try, alone. Then it rests for two hours.
+    run_in(root.path(), &shard, &["pool"], at("11:00:00"), at("12:00:00")).await;
+    for id in &slow {
+        assert_eq!(asked_for(id), [6, 1, 1], "{id}");
+    }
+    assert_eq!(captures().last().unwrap().missing, shard.slow);
+}
+
+#[tokio::test]
+async fn a_plan_that_comes_after_its_rest_completes_its_hour() {
+    let slow = "09-13".to_owned();
+    let mut shard = Shard { slow: [slow.clone()].into(), first_hour: 9, ..Shard::new(TOP_PLANS + 12) };
+    let root = tempfile::tempdir().unwrap();
+    run_in(root.path(), &shard, &["pool"], at("10:01:00"), at("10:40:00")).await;
+    shard.slow.clear();
+    run_in(root.path(), &shard, &["pool"], at("10:40:00"), at("12:00:00")).await;
+    let captures = &shard.by_hour()[&("db0".to_owned(), "09".to_owned())];
+    let complete = captures.iter().find(|capture| capture.missing.is_empty()).unwrap();
+    assert!((at("11:00:00")..at("11:30:00")).contains(&complete.at), "{}", complete.at);
+}
+
+/// Many texts fit into one read, and a smaller second read still has several of them.
+#[tokio::test]
+async fn two_slow_texts_in_one_large_read_hold_back_none_of_the_others() {
+    for slow in [["09-3", "09-20"], ["09-3", "09-4"]] {
+        let shard = Shard {
+            slow: slow.map(str::to_owned).into(),
+            first_hour: 9,
+            plan_bytes: 4_096,
+            ..Shard::new(TOP_PLANS + 12)
+        };
+        run(&shard, &["pool"], at("10:01:00"), at("10:30:00")).await;
+        let captures = &shard.by_hour()[&("db0".to_owned(), "09".to_owned())];
+        assert_eq!(captures.last().unwrap().missing, shard.slow);
+        let reads = shard.reads.lock().unwrap();
+        assert!(reads.iter().filter(|(_, read)| !read).count() <= 5, "{reads:?}");
+    }
+}
+
+/// Before slow plans rested, the same six hours took 39 reads and 12 captures.
+#[tokio::test]
+async fn a_server_that_delivers_no_plan_is_asked_less_often() {
+    let plans = TOP_PLANS + 12;
+    let slow = (9..16).flat_map(|hour| (0..plans).map(move |index| format!("{hour:02}-{index}"))).collect();
+    let shard = Shard { slow, first_hour: 9, ..Shard::new(plans) };
+    run(&shard, &["pool"], at("10:01:00"), at("16:00:00")).await;
+    let reads = shard.reads.lock().unwrap().len();
+    let captures = shard.captures.lock().unwrap().len();
+    assert!(reads <= 20 && captures <= 12, "{reads} reads and {captures} captures");
+    // Every hour has its counters nevertheless, and the plans are still asked for.
+    let hours = shard.by_hour().into_keys().map(|(_, hour)| hour).collect::<Vec<_>>();
+    assert_eq!(hours, ["09", "10", "11", "12", "13", "14"]);
+    assert!(reads >= 6, "{reads} reads");
+}
+
+#[tokio::test]
+async fn hours_that_waited_for_a_slow_server_become_complete_once_it_answers() {
+    let plans = TOP_PLANS + 12;
+    let slow = (9..12).flat_map(|hour| (0..plans).map(move |index| format!("{hour:02}-{index}"))).collect();
+    let mut shard = Shard { slow, first_hour: 9, ..Shard::new(plans) };
+    let root = tempfile::tempdir().unwrap();
+    run_in(root.path(), &shard, &["pool"], at("10:01:00"), at("11:30:00")).await;
+    shard.slow.clear();
+    run_in(root.path(), &shard, &["pool"], at("11:30:00"), at("13:00:00")).await;
+    let hours = shard.by_hour();
+    // The hour from 10 to 11 was never asked for before.
+    for hour in ["10", "11"] {
+        let last = hours[&("db0".to_owned(), hour.to_owned())].last().unwrap();
+        assert!(last.missing.is_empty(), "{hour}: {last:?}");
+    }
 }
 
 #[tokio::test]

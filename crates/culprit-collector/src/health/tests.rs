@@ -176,6 +176,7 @@ pub(super) fn event(status: CollectionStatus) -> FleetCollectionEvent {
         native_coverage: None,
         unavailable_sources: vec![],
         untracked_sessions: None,
+        resting_definitions: None,
         capture: None,
         error_code: None,
         diagnostic: None,
@@ -718,6 +719,26 @@ fn metadata_operations_cannot_refresh_or_replace_native_population_qualification
         metrics.lines().any(|line| line.starts_with("culprit_collector_schedule_last_native_observation_age_seconds{")
             && line.ends_with(" 3600"))
     );
+}
+
+#[test]
+fn a_query_history_says_how_many_definitions_rest_until_none_does() {
+    let health = health();
+    let resting = || {
+        let metrics = String::from_utf8(health.reply().unwrap().metrics).unwrap();
+        let line = metrics.lines().find(|line| line.starts_with("culprit_collector_schedule_resting_definitions{"));
+        line.map(str::to_owned)
+    };
+    let mut history = event(CollectionStatus::Complete);
+    health.collection(&history).unwrap();
+    assert_eq!(resting(), None, "other schedules have no such number");
+    for (count, said) in [(Some(4), 4), (None, 4), (Some(0), 0)] {
+        history.resting_definitions = count;
+        health.collection(&history).unwrap();
+        let line = resting().unwrap();
+        assert!(line.ends_with(&format!("}} {said}")), "{line}");
+        assert!(line.contains("connection=\"private-connection-canary\""), "{line}");
+    }
 }
 
 #[test]

@@ -5,6 +5,7 @@ mod definitions;
 mod failing;
 mod missed;
 mod reconciliations;
+mod slow;
 mod turn;
 
 use super::{
@@ -29,6 +30,7 @@ pub(super) use failing::Failing;
 pub(super) use missed::Reach;
 pub(super) use reconciliations::Reconciliations;
 use serde::{Deserialize, Serialize};
+pub(super) use slow::SlowBodies;
 use tokio_util::sync::CancellationToken;
 
 const DISCOVERY_PAGE_ROWS: u32 = 8;
@@ -230,6 +232,22 @@ impl Scan {
 }
 
 pub(super) async fn step(
+    backend: &AdmittedBackend<'_>,
+    journal: &FleetJournal,
+    storage: &mut CaptureStorage<'_, NativeRange>,
+    job: &Job,
+    cancellation: &CancellationToken,
+    checkpoint: &mut Checkpoint,
+    policy: Policy,
+) -> Result<WorkResult> {
+    let now = policy.now;
+    let mut result = take_step(backend, journal, storage, job, cancellation, checkpoint, policy).await?;
+    // A schedule with a second lane has two memories and one metric. Its current hours are what people wait for.
+    result.event.resting_definitions = (job.lane == HistoryLane::Current).then(|| checkpoint.slow.resting(now));
+    Ok(result)
+}
+
+async fn take_step(
     backend: &AdmittedBackend<'_>,
     journal: &FleetJournal,
     storage: &mut CaptureStorage<'_, NativeRange>,
@@ -525,6 +543,7 @@ fn metadata_result(job: &Job, work: FleetWork, more: bool) -> WorkResult {
             native_coverage: None,
             unavailable_sources: vec![],
             untracked_sessions: None,
+            resting_definitions: None,
             capture: None,
             error_code: None,
             diagnostic: None,
