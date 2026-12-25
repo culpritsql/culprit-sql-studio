@@ -42,6 +42,11 @@ impl OperationalRead {
             Self::Terminations => "yb_terminated_queries",
         }
     }
+
+    /// Without `pg_read_all_stats` a login finds only what its own role ran.
+    pub fn needs_all_stats(self) -> bool {
+        matches!(self, Self::Activity | Self::Terminations)
+    }
 }
 
 fn node_identity(node: &str, database_oid: u32, id: &str) -> NativeIdentity {

@@ -14,9 +14,9 @@ use crate::{
     },
     statements::{RELATION_COLUMNS_SQL, TRUSTED_EXTENSION_FUNCTION_SQL, known_columns},
 };
-use culprit_model::DatabaseIdentity;
+use culprit_model::{DatabaseIdentity, ErrorCode};
 use culprit_protocol::{
-    SourcePartition,
+    SnapshotScope, SourcePartition,
     request_work::RequestOrigin,
     text_query::{ArrayParameter, NoticeRead, QueryRead, Row},
 };
@@ -192,15 +192,51 @@ fn only_activity_and_progress_use_short_telemetry_deadlines() {
     }
 }
 
+#[tokio::test]
+async fn a_history_that_shows_only_the_login_s_own_work_says_so() {
+    for (server, sees_all) in servers().into_iter().zip([true, true, false]) {
+        let mut session = Session { probe: server, sent: vec![] };
+        let mut capture = OperationalCapture::new(HOST.into(), PORT, CollectionBudget::default());
+        capture.describe(&mut session).await.unwrap();
+        capture.begin(&mut session).await.unwrap();
+        capture.take_rows().unwrap();
+        let scopes = capture.recheck(&mut session).await.unwrap().scopes;
+        let state = |name: &str| {
+            scopes.iter().find_map(|scope| match scope {
+                SnapshotScope::Available { source, complete, error_code, .. } if source == name => {
+                    Some((*complete, *error_code))
+                }
+                _ => None,
+            })
+        };
+        let whole = Some((true, None));
+        let expected = if sees_all { whole } else { Some((false, Some(ErrorCode::PermissionDenied))) };
+        assert_eq!(state("yb_active_session_history"), expected);
+        assert_eq!(state("yb_terminated_queries"), expected);
+        assert_eq!(state("pg_stat_database"), whole);
+    }
+}
+
+/// What opens the server's own views and functions, beside those of PostgreSQL.
+const OWN: &[(&str, &str)] = &[
+    ("yb_active_session_history", "pg_read_all_stats"),
+    ("yb_servers_metrics", "yb_db_admin"),
+    ("yb_terminated_queries", "pg_read_all_stats"),
+];
+
 #[test]
 fn a_row_names_the_right_that_opens_what_its_statements_read() {
     let mut wrong = vec![];
     for read in REGISTRATIONS {
-        let own: BTreeSet<_> = read.rights.iter().map(|right| right.right).collect();
+        let own: BTreeSet<_> = read.rights.iter().flat_map(|right| right.right.split(" + ")).collect();
         let probes = servers().map(|server| decode_probe(&server, Some(NODE.into())).unwrap());
-        let sent: Vec<_> = probes.iter().filter_map(|probe| read.statements(probe).ok()).flatten().collect();
+        let mut sent: Vec<_> = probes.iter().filter_map(|probe| read.statements(probe).ok()).flatten().collect();
+        // It asks which views the server has and reads none of them.
+        sent.retain(|sql| *sql != probe_sql());
+        let of_family = sent.iter().flat_map(|sql| rights::of_statement(sql).unwrap()).flatten();
+        let of_server = OWN.iter().filter(|(name, _)| sent.iter().any(|sql| sql.contains(name)));
         let needed: BTreeSet<_> =
-            sent.iter().flat_map(|sql| rights::of_statement(sql).unwrap()).flatten().map(|right| right.right).collect();
+            of_family.map(|right| right.right).chain(of_server.map(|(_, right)| *right)).collect();
         if own != needed {
             wrong.push((read.id, own, needed));
         }

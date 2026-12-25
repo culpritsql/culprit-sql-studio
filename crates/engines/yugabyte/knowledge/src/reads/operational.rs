@@ -68,9 +68,10 @@ impl OperationalCapture {
         for &kind in Kind::ALL {
             let source = kind.source();
             let notices = reader.notices();
+            let own_only = kind.needs_all_stats() && meta.probe.statement_role.is_some();
             match operational::read(kind, reader, meta, &self.budget).await {
                 Ok((records, complete)) => {
-                    let complete = complete && reader.notices() == notices;
+                    let complete = complete && !own_only && reader.notices() == notices;
                     rows.extend(records.into_iter().map(|record| SnapshotRecord {
                         source: source.into(),
                         record,
@@ -82,7 +83,7 @@ impl OperationalCapture {
                     self.scopes.push(SnapshotScope::Available {
                         source: source.into(),
                         complete,
-                        error_code: None,
+                        error_code: own_only.then_some(ErrorCode::PermissionDenied),
                         unread_counts: Vec::new(),
                         part: None,
                     });
