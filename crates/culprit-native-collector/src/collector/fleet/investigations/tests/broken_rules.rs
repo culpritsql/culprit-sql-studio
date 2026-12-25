@@ -1,5 +1,5 @@
-//! What the collector writes about one incident can break a rule at ten places. Each of them costs this incident a step,
-//! and its server and the other servers are read as if nothing had happened.
+//! What the collector writes about one incident can break a rule at twelve places. Each of them costs this incident a
+//! step, and its server and the other servers are read as if nothing had happened.
 
 use super::{
     support::Harness,
@@ -34,11 +34,13 @@ enum Place {
     ReceiptOfAFailure,
     ReceiptOfAnAnswer,
     Diagnosis,
+    AnswerToSomethingElse,
+    AnswerAboutAnotherRecord,
 }
 use Place::*;
 
 const PLANTED: &str = "diagnostic.commit.planted";
-const PLACES: [(Place, &str); 10] = [
+const PLACES: [(Place, &str); 12] = [
     (WhyNobodyAsks, PLANTED),
     (ThatItIsAsked, PLANTED),
     (SavedQuestion, "investigation.question.other_record"),
@@ -49,6 +51,8 @@ const PLACES: [(Place, &str); 10] = [
     (ReceiptOfAFailure, PLANTED),
     (ReceiptOfAnAnswer, PLANTED),
     (Diagnosis, PLANTED),
+    (AnswerToSomethingElse, "investigation.answer.other_request"),
+    (AnswerAboutAnotherRecord, "diagnostic.answer.planted"),
 ];
 
 /// Whether this change is what the incident can't take at this place.
@@ -124,6 +128,8 @@ async fn whatever_breaks_a_rule_about_one_incident_costs_only_this_step() {
                 };
                 harness.outbox.files.run(plant).await.unwrap();
             }
+            AnswerToSomethingElse => backend.mixes_up = Some(|answer| answer.request.budget.max_queries += 1),
+            AnswerAboutAnotherRecord => harness.refuse_answers().await,
             _ => {}
         }
         let journal = three_servers::open(&mut harness).await;
@@ -147,14 +153,20 @@ async fn whatever_breaks_a_rule_about_one_incident_costs_only_this_step() {
         let refusals = harness.outbox.delivery().newest_refusals();
         assert!(refusals.keys().all(|(connection, _)| connection == "saved-source"), "{place:?}: {refusals:?}");
         let named = refusals.iter().filter(|((_, refusal), _)| refusal.rule() == Some(rule)).collect::<Vec<_>>();
-        let [((_, refusal), _)] = named[..] else { panic!("{place:?}: {refusals:?}") };
-        assert_eq!(matches!(refusal, DiagnosisRefusal::Content { .. }), place == Diagnosis, "{place:?}");
-        let samples = named[0].1;
-        let is_planned = !matches!(rule, PLANTED);
+        let [((_, refusal), samples)] = named[..] else { panic!("{place:?}: {refusals:?}") };
+        assert_eq!(refusal.loses_sample(), matches!(place, Diagnosis | AnswerAboutAnotherRecord), "{place:?}");
+        let is_planned = rule != PLANTED;
         assert!(!is_planned || *samples <= own.len() as u64, "{place:?} isn't tried again in each round: {refusals:?}");
 
         let questions = reads.iter().filter(|read| read.is_question).map(|read| read.at).collect::<Vec<_>>();
         let rest = Duration::from_secs(u64::from(FOCUSED_COOLDOWN_SECONDS));
         assert!(questions.windows(2).all(|pair| pair[1] - pair[0] >= rest), "{place:?}: {questions:?}");
+        if matches!(place, AnswerToSomethingElse | AnswerAboutAnotherRecord) {
+            assert_eq!(questions.len(), 1, "{place:?}: the question is over");
+            let page = harness.outbox.diagnostic_checkpoints(DIAGNOSTIC_CONTROLLER_VERSION, None, 10).await.unwrap();
+            let incidents = page.checkpoints.iter().flat_map(|checkpoint| &checkpoint.episodes).collect::<Vec<_>>();
+            let said = incidents.iter().map(|incident| incident.issue.clone()).collect::<Vec<_>>();
+            assert_eq!(said, [Some(DiagnosticAnalysisIssue::EvidenceUnavailable)], "{place:?}");
+        }
     }
 }
