@@ -23,6 +23,7 @@ use culprit_protocol::{
 };
 
 mod attribution;
+mod earlier;
 mod explanation;
 mod finding;
 mod limits;

@@ -422,12 +422,10 @@ impl ServiceReporter for Reporter<'_> {
     fn synthesis(&self, turn: &culprit_native_collector::collector::synthesis::SynthesisTurn) -> Result<()> {
         use culprit_native_collector::collector::synthesis::SynthesisTurn;
         match turn {
-            SynthesisTurn::Committed { primary, output, queue_retired, hours_saved }
-                if self.out.format() == Format::Json =>
-            {
+            SynthesisTurn::Committed { primary, output, queue_retired, lost } if self.out.format() == Format::Json => {
                 self.out.event(serde_json::json!({
                     "kind": "synthesis", "primary": primary, "output": output, "queue_retired": queue_retired,
-                    "hours_saved": hours_saved,
+                    "lost": lost,
                 }))
             }
             SynthesisTurn::Failed { primary, code } => {

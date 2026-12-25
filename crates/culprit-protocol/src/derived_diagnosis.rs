@@ -1,19 +1,20 @@
 //! Neutral derived-diagnosis input authority, change evaluation, and evidence-referenced query/cause shapes.
 
+use culprit_model::ObservationBounds;
 use culprit_model::derived_diagnosis::{DerivedCatalogProvenance, DerivedCatalogTime, DerivedInputRole};
-use culprit_model::plan::DefinitionPayload;
 use culprit_model::reports::jobs::JobExecutionAssessment;
-use culprit_model::{NativeQueryIdentity, ObservationBounds};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::{DiagnosticCaptureRef, DiagnosticEvidenceRef};
+use crate::DiagnosticCaptureRef;
 
 mod case;
 mod changes;
 mod description;
 mod diagnosis;
 pub use diagnosis::DerivedDiagnosis;
+mod earlier;
+pub use earlier::DerivedEarlierAnswer;
 mod evaluation;
 pub mod explanation;
 mod findings;

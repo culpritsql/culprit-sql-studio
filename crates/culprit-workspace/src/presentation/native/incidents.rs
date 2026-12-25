@@ -136,6 +136,7 @@ mod tests {
             original_interval: None,
             revision_reference: evidence("55"),
             victim_summary: messages.victim_summary.render(),
+            earlier: None,
             case: DerivedCase::new(case.verdict, Vec::new(), case.participants),
             developer_action: messages.developer_action.render(),
             verification: messages.verification.render(),

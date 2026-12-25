@@ -149,7 +149,7 @@ impl Synthesizer for JobChangeAnalysis {
                     analyzer: self.analyzer(),
                     rules_version: self.rules_version(),
                 };
-                analyze_originals_in(request, |selection, roster| checks.prepare(selection, roster, None))
+                analyze_originals_in(request, |selection, roster| checks.prepare(selection, roster, Default::default()))
                     .map(|replayed| replayed.diagnosis)
             })?;
         let [row] = output.changes.as_mut_slice() else { panic!("one Timescale job event") };
@@ -201,7 +201,7 @@ async fn scoped_worker_rejects_a_foreign_analyzer_reply_before_reserving_output(
                 assert_eq!(counts(&outbox).await, (0, 1, 0, 0));
                 assert_eq!(outbox.status(20, None).await.unwrap().entries.len(), 1);
             }
-            SynthesisTurn::Committed { primary, output, queue_retired: true, hours_saved: true } if !foreign => {
+            SynthesisTurn::Committed { primary, output, queue_retired: true, lost: None } if !foreign => {
                 assert_eq!(primary, expected);
                 assert_eq!(counts(&outbox).await, (0, 1, 1, 0));
                 assert_eq!(
@@ -269,6 +269,7 @@ impl Synthesizer for AffectedSession {
             original_interval: None,
             revision_reference: reference,
             victim_summary: messages.victim_summary.render(),
+            earlier: None,
             case,
             developer_action: messages.developer_action.render(),
             verification: messages.verification.render(),
@@ -1077,6 +1078,7 @@ async fn malformed_terminal_health_cannot_be_reported_as_an_empty_healthy_queue(
     assert!(outbox.delivery().synthesis_backlog(operation.handle(), ()).await.is_err());
 }
 
+mod answers;
 mod failures;
 mod hours;
 mod informational;

@@ -21,8 +21,9 @@ impl<'a> Batch<'a> {
     pub(super) fn prepare(
         revisions: ReferencedRows<'a, DiagnosticRevision>,
         originals: &'a [&'a NativeProjection<'a>],
+        earlier: &'a [DerivedIncident],
     ) -> Result<Self> {
-        let explanations = explanations::IncidentExplanations::new(originals);
+        let explanations = explanations::IncidentExplanations::new(originals).with_earlier(earlier);
         validate_contributing_originals(&revisions, &explanations)?;
         Ok(Self { revisions, explanations })
     }
@@ -153,6 +154,9 @@ pub(super) fn project(
         let engine = replay.engine.id();
         let mut incident =
             explanation.finish(verdict, engine, entry, description, database.clone(), original_interval)?;
+        if let Some(earlier) = explanations.earlier_answer(episode)? {
+            incident.take_over_from(earlier, description);
+        }
         incident.redact_for_grammar(replay.engine.owner().grammar())?;
         budget.admit(&incident)?;
         output.push(incident);

@@ -33,10 +33,12 @@ use culprit_protocol::{
 use culprit_protocol::{
     IncidentDatabaseSelector,
     derived_diagnosis::{
-        DerivedCause, DerivedDiagnosisDescription, DerivedInputReference,
-        participants::{DerivedParticipant, DerivedParticipants, DerivedStatement},
+        CaseVerdict, DerivedCase, DerivedConfidence, DerivedDiagnosisDescription, DerivedImpact, DerivedInputReference,
+        participants::{DerivedParticipant, DerivedParticipants, DerivedStatement, DerivedWhen},
     },
 };
+
+const AT: &str = "2020-01-01T12:00:00Z";
 
 pub fn derived_diagnosis_output(shared: bool, partial: bool) -> (CollectionDescription, DerivedDiagnosis) {
     let (source, records) = diagnostic_evidence_cases().remove(if shared { 2 } else { 0 });
@@ -176,7 +178,7 @@ fn from_history(
         language: "en".into(),
         display: display.clone(),
         recorded_at: "2020-01-01T12:01:00Z".into(),
-        observed_from: "2020-01-01T12:00:00Z".into(),
+        observed_from: AT.into(),
         observed_until: "2020-01-01T12:00:01Z".into(),
         inputs,
         origin: AnalysisOrigin::Collected,
@@ -205,7 +207,6 @@ fn from_history(
         &entry,
         None,
         None,
-        None,
         culprit_model::message!("view.synthesis.verify"),
     );
     let engine = source.target.engine();
@@ -214,7 +215,9 @@ fn from_history(
         roster.require(&engine).unwrap().grammar(),
     ));
     let mut participants = DerivedParticipants::default();
-    participants.add(DerivedParticipant::without_session(suffered, None, revision.episode.first.clone())).unwrap();
+    participants
+        .add(DerivedParticipant::without_session(suffered, DerivedWhen::look(AT), None, revision.episode.first.clone()))
+        .unwrap();
     let incident = DerivedIncident {
         analysis_id: description.analysis_id.clone(),
         engine,
@@ -224,9 +227,8 @@ fn from_history(
         original_interval: None,
         revision_reference,
         victim_summary: messages.victim_summary.render(),
-        participants,
-        attribution_status: DerivedAttributionStatus::Unestablished,
-        mechanism: None,
+        case: DerivedCase::new(unestablished(Confidence::Low), vec![], participants),
+        earlier: None,
         developer_action: messages.developer_action.render(),
         verification: messages.verification.render(),
         messages,
@@ -263,8 +265,7 @@ fn from_history(
         finding,
         inputs: vec![revision.episode.first.clone()],
         unlinked_inputs: None,
-        query: None,
-        cause: None::<DerivedCause>,
+        case: DerivedCase::new(unestablished(Confidence::High), vec![], DerivedParticipants::default()),
         guidance: DerivedGuidance::HistoricalRequiresFreshVerification,
     };
     let change = DerivedChange {
@@ -275,7 +276,7 @@ fn from_history(
             EventKind::Mark,
             EventSource::Mark,
             "controlled-mark",
-            "2020-01-01T12:00:00Z",
+            AT,
             "Deployment marked",
         ),
         inputs: vec![revision.episode.first.clone()],
@@ -291,6 +292,16 @@ fn from_history(
         continuity: SourceContinuity::Unverified,
     };
     (source, output)
+}
+
+/// Nobody knows who or what is responsible.
+fn unestablished(level: Confidence) -> CaseVerdict {
+    CaseVerdict {
+        status: DerivedAttributionStatus::Unestablished,
+        headline: None,
+        confidence: DerivedConfidence { level, reasons: vec![] },
+        impact: DerivedImpact { score: 0.0, waiting: None, shares: vec![] },
+    }
 }
 
 pub fn derived_diagnosis_evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryRecord>)> {
@@ -318,7 +329,7 @@ pub fn assert_derived_projection(values: &serde_json::Map<String, serde_json::Va
             assert_eq!(values["EpisodeId"], row.entry.episode_id);
             assert_eq!(values["VictimSummary"], row.victim_summary);
             assert_eq!(values["AttributionStatus"], "unestablished");
-            assert_eq!(values["Participants"], json!(row.participants.entries));
+            assert_eq!(values["Participants"], json!(row.case.participants.entries));
             assert_eq!(values["WaitEdges"], json!([]));
             assert_eq!(values["SharedWaits"], json!([]));
             assert_eq!(values["ResponsibleParts"], json!([]));
@@ -332,7 +343,8 @@ pub fn assert_derived_projection(values: &serde_json::Map<String, serde_json::Va
         TelemetryRecord::DerivedFinding(row) => {
             assert_eq!(values["FindingId"], row.finding.id.as_str());
             assert_eq!(values["Guidance"], "historical-requires-fresh-verification");
-            assert_eq!(values["EstablishedCause"], Value::Null);
+            assert_eq!(values["AttributionStatus"], json!(row.case.status));
+            assert_eq!(values["Claims"], json!([]));
             assert_eq!(values["OriginalReferences"], json!(row.inputs));
         }
         TelemetryRecord::DerivedChange(row) => {

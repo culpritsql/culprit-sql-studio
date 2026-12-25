@@ -1,7 +1,6 @@
 //! Automatic work remains local and serialized by the existing Files owner. Native authority is unchanged.
 
 use super::capture::SynthesisCapture;
-use crate::collector::ledger;
 use crate::collector::outbox::{
     CAPTURE_ALLOWANCE, CompletedCaptureBudget, Files, MAX_REQUEST_BYTES, Outbox, OutboxDelivery,
     artifacts::VerificationObserver,
@@ -11,6 +10,7 @@ use crate::collector::outbox::{
     repository as capture_journal, storage,
 };
 use crate::collector::synthesis::*;
+use crate::collector::{answers, ledger};
 use culprit_model::error_detail::{CollectionStop, DeliveryProblem, OutboxProblem};
 use culprit_model::locate_error;
 use culprit_model::{Result, limits::OperationHandle};
@@ -121,23 +121,25 @@ impl OutboxDelivery {
                 files.synthesize_input(&mut read, input, analyzer.as_ref(), Some(&registration), roster.as_deref())
             })();
             match attempted {
-                Ok((output, hours)) => {
+                Ok((output, kept)) => {
                     // Once output commit is known, cancellation or an acknowledgement failure cannot erase it.
                     let limits = files.journal.limits().clone();
+                    let lost = kept.lost();
                     let retired = files.journal.with_accounted_tx(|tx| {
                         journal::complete(tx, &job, &output)?;
-                        for hour in &hours {
+                        for hour in &kept.hours {
                             waiting::save_hour(tx, &job.primary.capture.observation_id, &hour.recorded)?;
                         }
-                        ledger::save(tx, hours.into_iter().map(|hour| hour.page).collect(), &limits)
+                        ledger::save(tx, kept.hours.into_iter().map(|hour| hour.page).collect(), &limits)?;
+                        answers::save(tx, &kept.answers, &kept.recorded_at, &limits)
                     });
-                    // Hours that can't be saved are missing in the ledger, which says so. They don't stop the queue.
-                    let hours_saved = retired.is_ok();
-                    let queue_retired = hours_saved
-                        || files.journal.with_accounted_tx(|tx| journal::complete(tx, &job, &output)).is_ok();
-                    let hours_saved = hours_saved || !queue_retired;
+                    // Later analyses say what they miss. It doesn't stop the queue.
+                    let is_kept = retired.is_ok();
+                    let queue_retired =
+                        is_kept || files.journal.with_accounted_tx(|tx| journal::complete(tx, &job, &output)).is_ok();
+                    let lost = lost.filter(|_| !is_kept && queue_retired);
                     let primary = job.primary;
-                    let turn = SynthesisTurn::Committed { primary, output, queue_retired, hours_saved };
+                    let turn = SynthesisTurn::Committed { primary, output, queue_retired, lost };
                     Ok(CaptureWork::Committed(turn))
                 }
                 Err(error) => {

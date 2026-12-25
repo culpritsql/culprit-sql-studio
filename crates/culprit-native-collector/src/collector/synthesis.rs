@@ -48,7 +48,26 @@ pub struct SynthesisInput {
     recorded_at: String,
     display: DerivedDisplayContext,
     context_issues: Vec<SynthesisContextIssue>,
-    earlier: EarlierPages,
+    earlier_hours: EarlierPages,
+    earlier_answers: Vec<DerivedIncident>,
+}
+
+/// What later analyses can need of this one after its originals are gone.
+pub(crate) struct Kept {
+    pub hours: Vec<AnalyzedHour>,
+    pub answers: Vec<DerivedIncident>,
+    pub recorded_at: String,
+}
+
+impl Kept {
+    /// What would be missing if it couldn't be saved.
+    pub(crate) fn lost(&self) -> Option<LostMemory> {
+        match (self.answers.is_empty(), self.hours.is_empty()) {
+            (false, _) => Some(LostMemory::IncidentAnswers),
+            (true, false) => Some(LostMemory::Hours),
+            (true, true) => None,
+        }
+    }
 }
 
 impl SynthesisInput {
@@ -75,17 +94,25 @@ impl SynthesisInput {
             recorded_at: canonical_time(&recorded_at)?,
             display,
             context_issues,
-            earlier: EarlierPages::default(),
+            earlier_hours: EarlierPages::default(),
+            earlier_answers: Vec::new(),
         };
         validate_capture_references(&input.captures().map(SynthesisCapture::original).collect::<Vec<_>>())?;
         Ok(input)
     }
-    pub(crate) fn with_earlier(self, earlier: EarlierPages) -> Self {
-        Self { earlier, ..self }
+    pub(crate) fn with_earlier_hours(self, earlier_hours: EarlierPages) -> Self {
+        Self { earlier_hours, ..self }
     }
     /// What the collector read of the hours before the primary, and of its own hour.
-    pub fn earlier(&self) -> &EarlierPages {
-        &self.earlier
+    pub fn earlier_hours(&self) -> &EarlierPages {
+        &self.earlier_hours
+    }
+    pub(crate) fn with_earlier_answers(self, earlier_answers: Vec<DerivedIncident>) -> Self {
+        Self { earlier_answers, ..self }
+    }
+    /// The last answers that the collector saved about the incidents of the primary.
+    pub fn earlier_answers(&self) -> &[DerivedIncident] {
+        &self.earlier_answers
     }
     pub fn context_issues(&self) -> &[SynthesisContextIssue] {
         &self.context_issues

@@ -1875,6 +1875,7 @@ mod tests {
                 original_interval: None,
                 revision_reference: original,
                 victim_summary: messages.victim_summary.render(),
+                earlier: None,
                 case: DerivedCase::new(
                     CaseVerdict {
                         status: DerivedAttributionStatus::Unestablished,

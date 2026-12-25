@@ -76,9 +76,34 @@ impl SynthesisInput {
             }
         }
         let rows = AuthenticatedRows(authenticated_rows);
-        for reference in diagnosis.referenced_evidence() {
+        for incident in &diagnosis.incidents {
+            let earlier = self.earlier_answer(incident)?;
+            for reference in incident.referenced_evidence() {
+                let is_known =
+                    || earlier.is_some_and(|answer| answer.referenced_evidence().any(|row| row == reference));
+                if !is_known() {
+                    rows.owner(reference)?;
+                }
+            }
+        }
+        let findings = diagnosis.findings.iter().flat_map(DerivedFinding::referenced_evidence);
+        for reference in findings.chain(diagnosis.changes.iter().flat_map(DerivedChange::referenced_evidence)) {
             rows.owner(reference)?;
         }
         Ok(rows)
+    }
+
+    /// The answer that this one took something over from. Its rows were authenticated before it was saved, so it has to be
+    /// the saved one, of the same incident and the same engine.
+    fn earlier_answer(&self, incident: &DerivedIncident) -> Result<Option<&DerivedIncident>> {
+        let Some(named) = &incident.earlier else { return Ok(None) };
+        let is_named = |answer: &&DerivedIncident| {
+            answer.analysis_id == named.analysis_id
+                && answer.entry.revision_id == named.revision_id
+                && answer.entry.episode_id == incident.entry.episode_id
+                && answer.engine == incident.engine
+        };
+        let found = self.earlier_answers.iter().find(is_named);
+        found.map(Some).ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))
     }
 }

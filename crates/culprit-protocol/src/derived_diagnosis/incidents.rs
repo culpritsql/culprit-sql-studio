@@ -1,7 +1,7 @@
 //! An incident carries the exact controller revision and the native action receipts.
 //! A reader can rerender its language only after matching the complete saved rendering.
 use super::{
-    DerivedCase, DerivedDiagnosisDescription,
+    DerivedCase, DerivedDiagnosisDescription, DerivedEarlierAnswer,
     messages::DerivedIncidentMessages,
     valid_derived_utc as utc,
     validation::{valid_context, valid_prose, within_record_limit},
@@ -35,6 +35,8 @@ pub struct DerivedIncident {
     pub revision_reference: DiagnosticEvidenceRef,
     pub victim_summary: String,
     pub case: DerivedCase,
+    /// Named if a part of the case was seen in originals that this analysis couldn't read any more.
+    pub earlier: Option<DerivedEarlierAnswer>,
     pub developer_action: String,
     pub verification: String,
     /// Every saved sentence is the rendering of a typed recipe, checked before replay.
@@ -53,6 +55,7 @@ struct DerivedIncidentWire {
     revision_reference: DiagnosticEvidenceRef,
     victim_summary: String,
     case: DerivedCase,
+    earlier: Option<DerivedEarlierAnswer>,
     developer_action: String,
     verification: String,
     messages: DerivedIncidentMessages,
@@ -71,6 +74,7 @@ impl TryFrom<DerivedIncidentWire> for DerivedIncident {
             revision_reference: wire.revision_reference,
             victim_summary: wire.victim_summary,
             case: wire.case,
+            earlier: wire.earlier,
             developer_action: wire.developer_action,
             verification: wire.verification,
             messages: wire.messages,
@@ -109,13 +113,7 @@ impl DerivedIncident {
         self.is_valid()
             && self.analysis_id == description.analysis_id
             && self.display == description.display
-            && self.referenced_evidence().all(|reference| description.contains_capture_for(reference))
-            && self
-                .case
-                .participants
-                .searched()
-                .chain(self.case.participants.earlier_reads())
-                .all(|capture| description.contains_capture(capture))
+            && self.names_its_evidence(description)
     }
 
     fn has_recorded_wording(&self) -> bool {

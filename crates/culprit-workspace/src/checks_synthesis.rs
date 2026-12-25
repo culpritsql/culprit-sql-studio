@@ -2,14 +2,13 @@
 use culprit_core::DerivedDiagnosis;
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::NativeProjection;
-use culprit_core::retained_synthesis::checks_synthesis::NativeReplay;
+use culprit_core::retained_synthesis::{EarlierAnalyses, checks_synthesis::NativeReplay};
 #[cfg(test)]
 use culprit_core::{telemetry::*, *};
 use culprit_model::{
     ComponentVersion, Roster,
     derived_diagnosis::{DerivedContextIssue, DerivedDisplayContext},
     error::Result,
-    ledger::EarlierPages,
 };
 #[cfg(feature = "collector")]
 use culprit_native_collector::collector::synthesis::{Synthesis, SynthesisCapture, SynthesisInput, Synthesizer};
@@ -53,7 +52,8 @@ impl ChecksSynthesizer {
         display: &DerivedDisplayContext,
         context_issues: Vec<DerivedContextIssue>,
     ) -> Result<DerivedDiagnosis> {
-        self.replay(originals, recorded_at, display, context_issues, None).map(|replayed| replayed.diagnosis)
+        self.replay(originals, recorded_at, display, context_issues, EarlierAnalyses::default())
+            .map(|replayed| replayed.diagnosis)
     }
 
     fn replay<'a>(
@@ -62,7 +62,7 @@ impl ChecksSynthesizer {
         recorded_at: &'a str,
         display: &'a DerivedDisplayContext,
         context_issues: Vec<DerivedContextIssue>,
-        earlier: Option<&'a EarlierPages>,
+        earlier: EarlierAnalyses<'a>,
     ) -> Result<synthesis::Replayed<NativeReplay<'a>>> {
         synthesis::analyze_originals_in(
             synthesis::SynthesisRequest {
@@ -104,8 +104,9 @@ impl Synthesizer for ChecksSynthesizer {
         let context = input.context().iter().collect::<Vec<_>>();
         synthesis::replay_captures_in(input.primary(), &context, SynthesisCapture::verified_original, |originals| {
             let issues = input.derived_context_issues();
+            let earlier = EarlierAnalyses { hours: Some(input.earlier_hours()), answers: input.earlier_answers() };
             let synthesis::Replayed { diagnosis, hours } =
-                self.replay(originals, input.recorded_at(), input.display(), issues, Some(input.earlier()))?;
+                self.replay(originals, input.recorded_at(), input.display(), issues, earlier)?;
             Ok(Synthesis { diagnosis, hours })
         })
     }

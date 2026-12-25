@@ -754,6 +754,7 @@ fn export_protocol_declarations() {
     derived_diagnosis::DerivedConfidence::export(&config).unwrap();
     derived_diagnosis::DerivedImpact::export(&config).unwrap();
     derived_diagnosis::DerivedWaiting::export(&config).unwrap();
+    derived_diagnosis::DerivedEarlierAnswer::export(&config).unwrap();
     derived_diagnosis::participants::DerivedParticipants::export(&config).unwrap();
     derived_diagnosis::participants::DerivedParticipant::export(&config).unwrap();
     derived_diagnosis::participants::DerivedActor::export(&config).unwrap();

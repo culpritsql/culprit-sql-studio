@@ -13,13 +13,21 @@ pub enum SynthesisTurn {
         primary: DiagnosticCaptureRef,
         output: DiagnosticCaptureRef,
         queue_retired: bool,
-        /// False if its numbers are lost for later comparisons. An analysis that stays queued tries it again.
-        hours_saved: bool,
+        /// What later analyses will miss of it. An analysis that stays queued tries to save it again.
+        lost: Option<LostMemory>,
     },
     Failed {
         primary: DiagnosticCaptureRef,
         code: culprit_model::ErrorCode,
     },
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum LostMemory {
+    /// The numbers of its hour, which later hours are compared with.
+    Hours,
+    /// Its answers, which are all that is left of an incident when its originals are gone.
+    IncidentAnswers,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SynthesisDeferral {

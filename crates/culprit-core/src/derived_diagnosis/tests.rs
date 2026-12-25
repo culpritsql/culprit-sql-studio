@@ -167,6 +167,7 @@ pub(crate) fn incident() -> DerivedIncident {
         original_interval: None,
         revision_reference: reference,
         victim_summary: messages.victim_summary.render(),
+        earlier: None,
         case: DerivedCase::new(unknown.verdict, Vec::new(), unknown.participants),
         developer_action: messages.developer_action.render(),
         verification: messages.verification.render(),

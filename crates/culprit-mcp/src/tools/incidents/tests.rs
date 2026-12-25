@@ -279,6 +279,7 @@ pub(in crate::tools) fn report(database: &culprit_model::identity::DatabaseIdent
             original_interval: None,
             revision_reference: original,
             victim_summary: messages.victim_summary.render(),
+            earlier: None,
             case: DerivedCase::new(case.verdict, Vec::new(), case.participants),
             developer_action: messages.developer_action.render(),
             verification: messages.verification.render(),

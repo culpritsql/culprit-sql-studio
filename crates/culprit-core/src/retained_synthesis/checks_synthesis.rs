@@ -48,6 +48,15 @@ pub mod queries;
 // Revision 35 puts everybody who took part into one case and decides once what is known about the responsible statement.
 pub const BUILTIN_RULES_VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), "/retained-diagnosis-35");
 
+/// What is still known of earlier analyses. Only a collector keeps it.
+#[derive(Clone, Copy, Default)]
+pub struct EarlierAnalyses<'a> {
+    /// What was read of the hours before the primary, or `None` where nobody keeps it.
+    pub hours: Option<&'a EarlierPages>,
+    /// The last answers about the incidents of the primary.
+    pub answers: &'a [DerivedIncident],
+}
+
 pub struct ChecksSynthesizer {
     pipeline: Arc<culprit_core::analysis::Pipeline>,
     rules_version: String,
@@ -79,18 +88,17 @@ impl ChecksSynthesizer {
     }
     /// The replay service selects the ordered original proofs. Complete the cross-record authority
     /// checks before consulting the roster, running any check or returning a native projection.
-    /// `earlier` has what was read of the hours before the primary, or `None` where nobody keeps it.
     pub fn prepare<'a>(
         &'a self,
         selection: SelectedOriginals<'a, TelemetryRecord>,
         roster: &'a Roster,
-        earlier: Option<&'a EarlierPages>,
+        earlier: EarlierAnalyses<'a>,
     ) -> Result<NativeReplay<'a>> {
         let primary = selection.primary();
         let originals = selection.all();
         let revisions = if matches!(primary.source().observation, SourceObservation::Diagnostics(_)) {
             let revisions = super::incident_history::retained(primary)?;
-            Some(incidents::Batch::prepare(revisions, originals)?)
+            Some(incidents::Batch::prepare(revisions, originals, earlier.answers)?)
         } else {
             None
         };
@@ -125,7 +133,7 @@ impl ChecksSynthesizer {
             catalogs,
             changes,
             change_issues: settings.issues,
-            earlier,
+            earlier_hours: earlier.hours,
         })
     }
 }
@@ -154,7 +162,7 @@ pub struct NativeReplay<'a> {
     catalogs: CatalogContext,
     changes: ChangePlan<'a, TelemetryRecord, crate::JobExecutionIdentity>,
     change_issues: Vec<DerivedContextIssue>,
-    earlier: Option<&'a EarlierPages>,
+    earlier_hours: Option<&'a EarlierPages>,
 }
 
 impl SynthesisProjection for NativeReplay<'_> {
@@ -194,7 +202,7 @@ impl SynthesisProjection for NativeReplay<'_> {
             catalogs,
             changes,
             change_issues: _,
-            earlier,
+            earlier_hours,
         } = self;
         let primary = selection.primary();
         let originals = selection.all();
@@ -206,7 +214,7 @@ impl SynthesisProjection for NativeReplay<'_> {
             rows,
             evaluations,
             evaluated: false,
-            earlier,
+            earlier: earlier_hours,
             hours: Vec::new(),
         };
         let meaning = declared_meaning(primary.source())?;

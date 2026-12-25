@@ -42,6 +42,21 @@ impl IncidentExplanation {
         Self { victim_summary: Some(summary.message()), ..self }
     }
 
+    /// What a saved incident says. A sentence that stands there only because nobody had a better one is left out.
+    pub fn said_in(incident: &DerivedIncident) -> Self {
+        let messages = &incident.messages;
+        let said = |message: &Message, otherwise: &Message| (message != otherwise).then(|| message.clone());
+        let claims = incident.case.claims.iter().filter_map(|claim| Some((claim.kind, claim.text.source()?.clone())));
+        Self {
+            victim_summary: said(&messages.victim_summary, &messages.title),
+            claims: claims.collect(),
+            action: said(&messages.developer_action, &messages.next_step),
+            verify: said(&messages.verification, &any_verification()),
+            participants: incident.case.participants.clone(),
+            ..Self::default()
+        }
+    }
+
     /// Keep a contextual row and its capture inseparable on the published explanation.
     pub fn cite(&mut self, reference: crate::DiagnosticEvidenceRef, label: Message, availability: Message) {
         self.context_evidence.push(IncidentHistoryEvidence {
@@ -94,6 +109,10 @@ impl IncidentExplanation {
     }
 }
 
+fn any_verification() -> Message {
+    message!("view.synthesis.verify")
+}
+
 fn append_paragraph(existing: &mut Option<Message>, additional: Message) {
     *existing = Some(match existing.take() {
         Some(current) => Message::append_section(current, additional),
@@ -128,7 +147,7 @@ impl IncidentExplanation {
             &entry,
             self.victim_summary,
             self.action,
-            self.verify.unwrap_or_else(|| message!("view.synthesis.verify")),
+            self.verify.unwrap_or_else(any_verification),
         );
         Ok(DerivedIncident {
             analysis_id: description.analysis_id.clone(),
@@ -139,6 +158,7 @@ impl IncidentExplanation {
             victim_summary: messages.victim_summary.render(),
             original_interval,
             case: DerivedCase::new(verdict, claims, self.participants),
+            earlier: None,
             developer_action: messages.developer_action.render(),
             verification: messages.verification.render(),
             entry,

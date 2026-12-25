@@ -1,4 +1,5 @@
 //! Durable records belonging to the workflows that participate in the capture journal.
+pub mod answers;
 pub mod connection_control;
 pub mod diagnostics;
 pub mod file_feeds;
@@ -37,6 +38,7 @@ pub(super) const SCHEMAS: &[&str] = &[
     queue::SCHEMA,
     heads::SCHEMA,
     ledger::SCHEMA,
+    answers::SCHEMA,
 ];
 
 pub(super) fn charged_bytes(conn: &JournalRead<'_>) -> Result<u64> {
@@ -49,6 +51,7 @@ pub(super) fn charged_bytes(conn: &JournalRead<'_>) -> Result<u64> {
         queue::charged_bytes(conn)?,
         heads::charged_bytes(conn)?,
         ledger::charged_bytes(conn)?,
+        answers::charged_bytes(conn)?,
     ]
     .into_iter()
     .try_fold(0_u64, |total, charge| total.checked_add(charge).ok_or_else(|| locate_error!(capacity())))

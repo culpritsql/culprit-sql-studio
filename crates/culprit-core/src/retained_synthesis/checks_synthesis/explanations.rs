@@ -16,14 +16,15 @@ pub mod mssql;
 use super::IncidentReferences;
 use super::queries;
 use super::{
-    DiagnosticEpisode, DiagnosticOriginalCondition, DiagnosticReport, DiagnosticSignal, Engine, Result, RetainedAccess,
-    Roster, SnapshotDataset, TelemetryRecord, invalid,
+    DerivedIncident, DiagnosticEpisode, DiagnosticOriginalCondition, DiagnosticReport, DiagnosticSignal, Engine,
+    Result, RetainedAccess, Roster, SnapshotDataset, TelemetryRecord, invalid,
 };
 use crate::retained_synthesis::collected_evidence::native_operations::{OperationalProjection, declared_meaning};
 use culprit_model::{derived_diagnosis::DerivedClaimKind, locate_error, workload::heavy::HeavyStatement};
 pub use culprit_protocol::derived_diagnosis::explanation::IncidentExplanation as Explanation;
 use culprit_protocol::{
     DiagnosticCaptureRef, DiagnosticLifecycle, derived_diagnosis::participants::DerivedParticipants,
+    diagnostic_revision::RevisionEvidence,
 };
 
 /// What a server said about the sessions of a chain.
@@ -36,6 +37,7 @@ mod tests;
 pub struct IncidentExplanations<'a> {
     pub(super) originals: IncidentReferences<'a>,
     jobs: job_history::JobHistory<'a>,
+    earlier: &'a [DerivedIncident],
     #[cfg(test)]
     explanation_started: std::sync::OnceLock<()>,
 }
@@ -75,9 +77,32 @@ impl<'a> IncidentExplanations<'a> {
         Self {
             originals: IncidentReferences::new(originals),
             jobs: job_history::JobHistory::new(originals),
+            earlier: &[],
             #[cfg(test)]
             explanation_started: std::sync::OnceLock::new(),
         }
+    }
+
+    /// The answers that were saved before about these incidents.
+    pub fn with_earlier(self, earlier: &'a [DerivedIncident]) -> Self {
+        Self { earlier, ..self }
+    }
+
+    /// The answer before this one, if an original of the incident is gone. As long as all of them are here, today's
+    /// answer sees everything itself, and it is the same wherever it is made.
+    pub(super) fn earlier_answer(&self, episode: &DiagnosticEpisode) -> Result<Option<&'a DerivedIncident>> {
+        let is_before = |answer: &&DerivedIncident| {
+            answer.entry.episode_id == episode.id && answer.entry.revision < episode.revision
+        };
+        let Some(earlier) = self.earlier.iter().filter(is_before).max_by_key(|answer| answer.entry.revision) else {
+            return Ok(None);
+        };
+        for link in RevisionEvidence::episode_links(episode)? {
+            if self.originals.capture(&link.target.capture_ref())?.is_none() {
+                return Ok(Some(earlier));
+            }
+        }
+        Ok(None)
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -85,7 +110,7 @@ impl<'a> IncidentExplanations<'a> {
         for (focus, answer) in episode.source_reads.answers() {
             source_answers::verify_answer(&self.originals, focus, answer)?;
         }
-        let links = culprit_protocol::diagnostic_revision::RevisionEvidence::episode_links(episode)?;
+        let links = RevisionEvidence::episode_links(episode)?;
         self.validate_ancestry(episode, links)?;
         let report = self.select_report(episode)?;
         // Job history and commit context may read beyond the report and the first basis.
@@ -145,7 +170,10 @@ impl<'a> IncidentExplanations<'a> {
         #[cfg(test)]
         self.explanation_started.get_or_init(|| ());
         let unexplained = report.is_none();
-        let mut case = CaseExplanation::default();
+        let mut case = match self.earlier_answer(episode)? {
+            Some(earlier) => CaseExplanation::after(Explanation::said_in(earlier))?,
+            None => CaseExplanation::default(),
+        };
         // Whoever was there when it opened keeps its place. Every later answer adds to it.
         case.add(self.opening(episode)?)?;
         if let Some(selected) = report {

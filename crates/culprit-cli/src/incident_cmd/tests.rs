@@ -101,6 +101,7 @@ pub(crate) fn incident_report() -> culprit_core::IncidentReadReport {
         original_interval: None,
         revision_reference: original,
         victim_summary: messages.victim_summary.render(),
+        earlier: None,
         case: DerivedCase::new(case.verdict, Vec::new(), case.participants),
         developer_action: messages.developer_action.render(),
         verification: messages.verification.render(),

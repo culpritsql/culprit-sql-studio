@@ -125,8 +125,8 @@ async fn analyzed(temp: &tempfile::TempDir, query: NativeQueryIdentity) -> Outbo
     let mut lease = outbox.reserve("fixture", &request()).await.unwrap();
     seal_source_records(&mut lease, owned_source(), records).await;
     lease.finish().await.unwrap();
-    let SynthesisTurn::Committed { hours_saved, .. } = turn(&outbox, &automatic).await else { panic!("analyzed") };
-    assert!(hours_saved);
+    let SynthesisTurn::Committed { lost, .. } = turn(&outbox, &automatic).await else { panic!("analyzed") };
+    assert!(lost.is_none());
     outbox
 }
 

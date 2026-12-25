@@ -151,6 +151,7 @@ pub(super) async fn scenario() -> Scenario {
             original_interval: None,
             revision_reference: entry.original.clone().unwrap(),
             victim_summary: entry.title.to_string(),
+            earlier: None,
             case: unestablished.clone(),
             developer_action: entry.next_step.to_string(),
             verification: entry.next_step.to_string(),

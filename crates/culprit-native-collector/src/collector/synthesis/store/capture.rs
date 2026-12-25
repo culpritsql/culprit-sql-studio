@@ -1,17 +1,16 @@
 //! Synthesis selects authenticated originals through the existing cumulative canonical worker.
 
 use crate::collector::{
-    ledger,
+    answers, ledger,
     outbox::{
         Files, OutboxDelivery,
         artifacts::VerificationObserver,
         completed_capture::{CaptureWork, CompletedCapture, CompletedCaptureRead},
     },
-    synthesis::{Synthesis, SynthesisInput, SynthesisRequest, Synthesizer},
+    synthesis::{Kept, Synthesis, SynthesisInput, SynthesisRequest, Synthesizer},
 };
 use culprit_core::telemetry::*;
 use culprit_model::error_detail::DeliveryProblem;
-use culprit_model::ledger::AnalyzedHour;
 use culprit_model::locate_error;
 use culprit_model::{Result, limits::OperationHandle};
 use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef, ReferenceCoverage, TelemetryStream};
@@ -96,7 +95,7 @@ impl OutboxDelivery {
         synthesizer: Arc<dyn Synthesizer>,
     ) -> Result<DiagnosticCaptureRef> {
         self.with_synthesis_worker(request, operation, worker_guard, move |files, read, input| {
-            // Only the queue keeps numbers of hours, because it sees each original once and in order.
+            // Only the queue keeps hours and answers, because it sees each original once and in order.
             let (output, _) = files.synthesize_input(read, input, synthesizer.as_ref(), None, None)?;
             Ok(CaptureWork::Committed(output))
         })
@@ -139,15 +138,18 @@ impl Files {
         synthesizer: &dyn Synthesizer,
         registration: Option<&crate::collector::synthesis::SynthesisRegistration>,
         roster: Option<&culprit_model::Roster>,
-    ) -> Result<(DiagnosticCaptureRef, Vec<AnalyzedHour>)> {
+    ) -> Result<(DiagnosticCaptureRef, Kept)> {
         if registration.is_some_and(|identity| !identity.matches(&synthesizer.analyzer(), synthesizer.rules_version()))
         {
             return Err(locate_error!(DeliveryProblem::Conflict.error()));
         }
-        // The queue analyzes the originals in their order, and their hours are saved only with their results. So a second
-        // attempt compares with the same hours and gives the same result.
-        let earlier = self.journal.with_conn(|conn| ledger::to_compare(conn, input.primary().source()))?;
-        let input = input.with_earlier(earlier);
+        // The queue analyzes the originals in their order, and what it keeps of them is saved only with their results. So a
+        // second attempt starts from the same hours and answers and gives the same result.
+        let (hours, answers) = self.journal.with_conn(|conn| {
+            let primary = input.primary();
+            Ok((ledger::to_compare(conn, primary.source())?, answers::about(conn, primary.records())?))
+        })?;
+        let input = input.with_earlier_hours(hours).with_earlier_answers(answers);
         let analyzer = synthesizer.analyzer();
         let rules_version = synthesizer.rules_version().to_owned();
         let Synthesis { diagnosis, hours } = culprit_model::i18n::scope("en", || synthesizer.synthesize(&input))?;
@@ -160,8 +162,9 @@ impl Files {
             return Err(locate_error!(DeliveryProblem::Conflict.error()));
         }
         read.check()?;
+        let kept = Kept { hours, answers: diagnosis.incidents.clone(), recorded_at: input.recorded_at().into() };
         let output = self.commit_synthesized_output(&input, diagnosis, &analyzer, roster, &|| read.check())?;
-        Ok((output, hours))
+        Ok((output, kept))
     }
 }
 

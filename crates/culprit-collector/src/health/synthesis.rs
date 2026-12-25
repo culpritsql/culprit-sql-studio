@@ -1,6 +1,8 @@
 //! Analysis health stays distinct from source, archive and analytical transport health.
 use super::*;
-use crate::synthesis_health::{SynthesisBacklog, SynthesisDeferral, SynthesisFailureWatermark, SynthesisTurn};
+use crate::synthesis_health::{
+    LostMemory, SynthesisBacklog, SynthesisDeferral, SynthesisFailureWatermark, SynthesisTurn,
+};
 use culprit_model::locate_error;
 use std::io::Write;
 
@@ -15,6 +17,7 @@ pub(super) struct SynthesisHealth {
     pub(super) failures: u64,
     retirement_pending: u64,
     lost_hours: u64,
+    lost_answers: u64,
     pub(super) deferred: Option<SynthesisDeferral>,
 }
 impl CollectorHealth {
@@ -26,10 +29,14 @@ impl CollectorHealth {
             let synthesis = state.synthesis.get_or_insert_default();
             synthesis.deferred = None;
             match turn {
-                SynthesisTurn::Committed { queue_retired, hours_saved, .. } => {
+                SynthesisTurn::Committed { queue_retired, lost, .. } => {
                     synthesis.completed = synthesis.completed.saturating_add(1);
-                    if !hours_saved {
-                        synthesis.lost_hours = synthesis.lost_hours.saturating_add(1);
+                    match lost {
+                        Some(LostMemory::Hours) => synthesis.lost_hours = synthesis.lost_hours.saturating_add(1),
+                        Some(LostMemory::IncidentAnswers) => {
+                            synthesis.lost_answers = synthesis.lost_answers.saturating_add(1);
+                        }
+                        None => {}
                     }
                     if !queue_retired {
                         synthesis.retirement_pending = synthesis.retirement_pending.saturating_add(1);
@@ -82,6 +89,7 @@ impl SynthesisHealth {
             ("durable_failed_analyses_total", self.failure_watermark.total),
             ("pending_retirement_total", self.retirement_pending),
             ("lost_comparison_hours_total", self.lost_hours),
+            ("lost_incident_answers_total", self.lost_answers),
         ] {
             writeln!(body, "culprit_collector_synthesis_{name} {value}").map_err(|_| locate_error!(metric_error()))?;
         }
@@ -179,21 +187,22 @@ mod tests {
     }
 
     #[test]
-    fn an_analysis_whose_hour_could_not_be_saved_is_counted() {
+    fn an_analysis_whose_hour_or_answer_could_not_be_saved_is_counted() {
         let health = initialized();
         health.synthesis_registered().unwrap();
-        let committed = |hours_saved| SynthesisTurn::Committed {
+        let committed = |lost| SynthesisTurn::Committed {
             primary: fixture_reference(),
             output: fixture_reference(),
             queue_retired: true,
-            hours_saved,
+            lost,
         };
-        for hours_saved in [true, false, true] {
-            health.synthesis(&committed(hours_saved)).unwrap();
+        for lost in [None, Some(LostMemory::Hours), Some(LostMemory::IncidentAnswers), Some(LostMemory::Hours)] {
+            health.synthesis(&committed(lost)).unwrap();
         }
         let body = String::from_utf8(health.reply().unwrap().metrics).unwrap();
-        assert!(body.contains("culprit_collector_synthesis_completed_analyses_total 3"));
-        assert!(body.contains("culprit_collector_synthesis_lost_comparison_hours_total 1"));
+        assert!(body.contains("culprit_collector_synthesis_completed_analyses_total 4"));
+        assert!(body.contains("culprit_collector_synthesis_lost_comparison_hours_total 2"));
+        assert!(body.contains("culprit_collector_synthesis_lost_incident_answers_total 1"));
     }
 
     #[test]

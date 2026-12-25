@@ -1,6 +1,6 @@
 //! One incident while its answers are put together. Every answer adds its words, its limits, and who it saw. What all of it
 //! amounts to is decided once, after the last one.
-use super::{Case, JudgedCase};
+use super::{Case, JudgedCase, earlier};
 use culprit_model::{Result, derived_diagnosis::DerivedClaimKind, i18n::Message};
 use culprit_protocol::derived_diagnosis::{
     CaseVerdict, explanation::IncidentExplanation, participants::DerivedParticipants,
@@ -10,7 +10,9 @@ use culprit_protocol::derived_diagnosis::{
 pub struct CaseExplanation {
     /// Its participants stay empty: they are in the case.
     words: IncidentExplanation,
-    case: Case,
+    pub(super) case: Case,
+    /// The words of the answer before this one, if a part of what it had can't be read any more.
+    pub(super) earlier: Option<IncidentExplanation>,
 }
 
 /// The finished answer. An engine can't make one, so none can claim how much is known.
@@ -58,11 +60,14 @@ impl CaseExplanation {
 
     /// An answer said what happened, or why.
     pub fn has_claims(&self) -> bool {
-        !self.words.claims.is_empty()
+        !self.words.claims.is_empty() || self.earlier.as_ref().is_some_and(|earlier| !earlier.claims.is_empty())
     }
 
     pub fn judge(self) -> JudgedExplanation {
-        let Self { words: mut explanation, case } = self;
+        let Self { words: mut explanation, case, earlier } = self;
+        if let Some(earlier) = earlier {
+            earlier::add_unsaid(&mut explanation, earlier);
+        }
         let JudgedCase { participants, verdict, limitations } = case.judge();
         limitations.into_iter().for_each(|limitation| explanation.add_limitation(limitation));
         explanation.participants = participants;

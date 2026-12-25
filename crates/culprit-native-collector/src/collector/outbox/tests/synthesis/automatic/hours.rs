@@ -1,6 +1,6 @@
 //! An analyzed hour leaves its numbers behind for later comparisons.
 use super::*;
-use crate::collector::ledger::SavedPages;
+use crate::collector::{ledger::SavedPages, synthesis::LostMemory};
 use culprit_checks::ledger::{HoursBefore, Ledger};
 use culprit_model::{
     Digest, UtcInstant,
@@ -38,7 +38,7 @@ impl Synthesizer for HourAnalysis {
         self.queue.rules_version()
     }
     fn synthesize(&self, input: &SynthesisInput) -> Result<Synthesis> {
-        self.earlier.lock().unwrap().push(input.earlier().clone());
+        self.earlier.lock().unwrap().push(input.earlier_hours().clone());
         let original = input.primary();
         let page = HourPage {
             scope: original.source().target.telemetry_id()?,
@@ -106,12 +106,12 @@ async fn an_analyzed_hour_is_saved_once() {
     install(&mut outbox, &automatic).await;
     complete(&mut outbox).await;
     assert_eq!(saved(&outbox).await, Reading::NotRead(NotRead::NoPage));
-    let SynthesisTurn::Committed { hours_saved, .. } = turn(&outbox, &automatic).await else { panic!() };
-    assert!(hours_saved);
+    let SynthesisTurn::Committed { lost, .. } = turn(&outbox, &automatic).await else { panic!() };
+    assert_eq!(lost, None);
     assert_eq!(saved(&outbox).await, all_of_it());
 
     complete(&mut outbox).await;
-    assert!(matches!(turn(&outbox, &automatic).await, SynthesisTurn::Committed { hours_saved: true, .. }));
+    assert!(matches!(turn(&outbox, &automatic).await, SynthesisTurn::Committed { lost: None, .. }));
     assert_eq!(saved(&outbox).await, all_of_it(), "the same hour from a second capture isn't more work");
 }
 
@@ -127,8 +127,8 @@ async fn an_hour_that_cannot_be_saved_is_reported_and_does_not_stop_the_queue() 
         "CREATE TRIGGER fail_hour BEFORE INSERT ON ledger_hours BEGIN SELECT RAISE(ABORT,'controlled'); END",
     )
     .await;
-    let SynthesisTurn::Committed { queue_retired, hours_saved, .. } = turn(&outbox, &automatic).await else { panic!() };
-    assert_eq!((queue_retired, hours_saved), (true, false));
+    let SynthesisTurn::Committed { queue_retired, lost, .. } = turn(&outbox, &automatic).await else { panic!() };
+    assert_eq!((queue_retired, lost), (true, Some(LostMemory::Hours)));
     assert_eq!(counts(&outbox).await, (0, 1, 1, 0));
     assert_eq!(saved(&outbox).await, Reading::NotRead(NotRead::NoPage));
 }
@@ -145,12 +145,12 @@ async fn an_analysis_that_stays_queued_saves_its_hour_the_next_time() {
         "CREATE TRIGGER fail_synthesis_ack BEFORE DELETE ON synthesis_jobs BEGIN SELECT RAISE(ABORT,'controlled'); END",
     )
     .await;
-    let SynthesisTurn::Committed { queue_retired, hours_saved, .. } = turn(&outbox, &automatic).await else { panic!() };
-    assert_eq!((queue_retired, hours_saved), (false, true), "nothing is lost yet");
+    let SynthesisTurn::Committed { queue_retired, lost, .. } = turn(&outbox, &automatic).await else { panic!() };
+    assert_eq!((queue_retired, lost), (false, None), "nothing is lost yet");
     assert_eq!(saved(&outbox).await, Reading::NotRead(NotRead::NoPage));
     journal_fault(&outbox, "DROP TRIGGER fail_synthesis_ack").await;
-    let SynthesisTurn::Committed { queue_retired, hours_saved, .. } = turn(&outbox, &automatic).await else { panic!() };
-    assert_eq!((queue_retired, hours_saved), (true, true));
+    let SynthesisTurn::Committed { queue_retired, lost, .. } = turn(&outbox, &automatic).await else { panic!() };
+    assert_eq!((queue_retired, lost), (true, None));
     assert_eq!(saved(&outbox).await, all_of_it());
 }
 
@@ -163,7 +163,7 @@ async fn an_analysis_gets_what_was_read_before_it() {
     install(&mut outbox, &automatic).await;
     for _ in 0..2 {
         complete(&mut outbox).await;
-        assert!(matches!(turn(&outbox, &automatic).await, SynthesisTurn::Committed { hours_saved: true, .. }));
+        assert!(matches!(turn(&outbox, &automatic).await, SynthesisTurn::Committed { lost: None, .. }));
     }
     let earlier = earlier.lock().unwrap();
     let [nothing, first] = &earlier[..] else { panic!("two analyses") };

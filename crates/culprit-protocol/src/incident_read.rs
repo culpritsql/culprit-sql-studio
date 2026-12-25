@@ -102,6 +102,16 @@ pub enum DiagnosticAncestryTarget<'a> {
     Record(&'a DiagnosticEvidenceRef),
     Capture(&'a DiagnosticCaptureRef),
 }
+
+impl DiagnosticAncestryTarget<'_> {
+    pub fn capture_ref(self) -> DiagnosticCaptureRef {
+        match self {
+            Self::Record(row) => row.capture_ref(),
+            Self::Capture(capture) => capture.clone(),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct DiagnosticAncestryReference<'a> {
     pub role: DiagnosticAncestryRole,
