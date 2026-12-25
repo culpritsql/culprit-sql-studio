@@ -395,7 +395,8 @@ impl<N: Clone + Eq> Scheduler<N> {
             native_reservation(&pending.job.budget),
             false,
         )?;
-        if reached {
+        // A refused question has had its turn as well, or it would go before every poll that waited for the same load.
+        if !kind.sent_nothing() {
             resource.last_reads.asked(now.saturating_sub(self.elapsed(now)?));
         }
         if reached || matches!(kind, OutcomeKind::Pressure) {

@@ -186,6 +186,25 @@ fn a_question_goes_before_a_due_poll_only_after_two_minutes_and_if_it_is_short()
     }
 }
 
+/// A refused question stays due since it was new. That doesn't bring it before the poll a second time.
+#[test]
+fn a_question_that_went_before_a_due_poll_lets_it_pass_also_after_a_refusal() {
+    let (reason, source_work) = (FocusRetry::Pressure, SourceWorkState::Quiescent);
+    let refused = Outcome::FocusedRetry { reason, attempt: None, source_work };
+    let failed = Outcome::FocusedRetry { reason: FocusRetry::LocalFailure, attempt: None, source_work };
+    for outcome in [refused, failed] {
+        let fleet = one_poll();
+        let (mut scheduler, mut state) = initialize(&fleet);
+        baseline(&mut scheduler, &mut state, 0);
+        // The poll is due all the time.
+        enqueue(&mut scheduler, &mut state, job(&fleet, "new", "page-target"), 60);
+        assert!(matches!(reserve(&mut scheduler, &mut state, 180), Work::Focused(_)));
+        finish(&mut scheduler, &mut state, 181, outcome);
+        // By now its pool has rested, and the question has looked for an opening for two minutes again.
+        assert!(matches!(reserve(&mut scheduler, &mut state, 500), Work::Scheduled(_)));
+    }
+}
+
 #[test]
 fn other_work_waits_for_a_due_poll_and_leaves_the_next_ones_in_time() {
     let mut scheduler = Scheduler::new(&one_poll(), "one").unwrap();
