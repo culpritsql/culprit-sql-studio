@@ -244,8 +244,8 @@ fn admitted_replay_of_retained_input_matches_saved_serialization_with_all_engine
     assert_eq!(
         digests,
         [
-            "5ffb3386f4d6a7f64dc5459b2590fe6a11293f283dcd2deb11761a4bfcbfb764",
-            "ec0d2c87379972e16a1987b9865d38068d0a3a508eacc1137271f1ae164e5e87",
+            "29361637781881a22939f1fb045708cec3398a40b31254d7e93f29b9e30d49b6",
+            "b6deb92011cb5a827ffa06c33e7c7af664186b83a4bd3fbb90cf36ea514fa9f9",
         ]
     );
 }
