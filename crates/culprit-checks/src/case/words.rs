@@ -18,7 +18,7 @@ use culprit_model::{
 use culprit_protocol::{
     ActivityWaitOwner,
     derived_diagnosis::{
-        DerivedClaim, DerivedConfidence, DerivedImpact, DerivedWaiting,
+        DerivedCase, DerivedClaim, DerivedConfidence, DerivedImpact, DerivedWaiting,
         participants::{
             DerivedActor, DerivedHistoryMatch, DerivedNarrowing, DerivedPartProof, DerivedParticipant,
             DerivedParticipantStatement as Statement, DerivedParticipants, DerivedRelation, DerivedSharedWait,
@@ -52,6 +52,19 @@ pub fn confidence(confidence: &DerivedConfidence) -> Vec<Message> {
     });
     let reasons = confidence.reasons.iter().map(LocalizedText::message);
     std::iter::once(message!("view.case.confidence", level = level)).chain(reasons).collect()
+}
+
+/// For a view that shows the sessions or the statement itself: who is responsible, why nobody can say more, and what may
+/// explain it. Nothing if the case names nobody.
+pub fn in_short(case: &DerivedCase) -> Vec<Message> {
+    let named = &case.participants;
+    if named.entries.is_empty() && named.parts.is_empty() {
+        return Vec::new();
+    }
+    let headline = case.headline.iter().map(LocalizedText::message);
+    let parts = named.parts.iter().flat_map(|part| responsible_part(part, named));
+    let reasons = case.confidence.reasons.iter().map(LocalizedText::message);
+    headline.chain(parts).chain(reasons).chain(case.claims.iter().map(claim)).collect()
 }
 
 /// How many waited at once and for how long, and of which recorded work it did most. Nothing if neither is known.

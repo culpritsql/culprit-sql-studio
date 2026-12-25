@@ -271,7 +271,8 @@ pub(crate) fn snapshot() -> ActivitySnapshotDescription {
 pub(crate) fn receipt(point: &Point) -> DiagnosticEvidenceRef {
     let stream = TelemetryStream::ActivityObservations;
     let revision = CaptureRevision { outbox_id: digest(b"outbox"), owner_epoch: "1".into(), sequence: "1".into() };
-    DiagnosticEvidenceRef { origin: Default::default(),
+    DiagnosticEvidenceRef {
+        origin: Default::default(),
         capture: CaptureIdentity { observation_id: "made-up".into(), revision: Some(revision) },
         manifest_sha256: digest(b"manifest"),
         source_scope_id: digest(b"scope"),
@@ -288,7 +289,8 @@ pub(crate) fn receipt(point: &Point) -> DiagnosticEvidenceRef {
 /// The row of an event, such as a deadlock. It names no session of its own.
 pub(crate) fn event_receipt() -> DiagnosticEvidenceRef {
     let stream = TelemetryStream::OperationalSamples;
-    DiagnosticEvidenceRef { origin: Default::default(),
+    DiagnosticEvidenceRef {
+        origin: Default::default(),
         native_key: NativeRecordIdentity::Operational { source: "events".into(), key: "1".into() },
         batch_id: batch_id("made-up", stream).unwrap(),
         stream,

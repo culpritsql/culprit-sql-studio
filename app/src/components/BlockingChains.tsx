@@ -13,6 +13,7 @@ import { whySqlIsMissing } from "../lib/missing-sql";
 import { requestCodeNote, requestCodeText } from "../lib/request-code";
 import { statementLabel } from "../lib/statement-label";
 import { SessionActionControls } from "./SessionActionControls";
+import { WhoIsResponsible } from "./WhoIsResponsible";
 
 type Blocking = NonNullable<LiveState["blocking"]>;
 type BlockingChain = Blocking["chains"][number];
@@ -113,6 +114,7 @@ function ChainCard({ chain, connection, route, actions, actionsNote, onInterrupt
           {t("ui.blocking_chains.more")}
         </button>
       )}
+      <WhoIsResponsible answer={chain.case} />
       <div className="block-tree-head">
         <button type="button" className="link-button" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
           {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />} {open ? t("ui.blocking_chains.hide_tree") : t("ui.blocking_chains.show_tree")}

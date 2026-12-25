@@ -39,7 +39,8 @@ pub(super) fn writer_lookup(captured: &PagePopulationRead) -> WriterLookup {
             sequence: "1".into(),
         }),
     };
-    let parent = DiagnosticEvidenceRef { origin: Default::default(),
+    let parent = DiagnosticEvidenceRef {
+        origin: Default::default(),
         capture,
         manifest_sha256: digest(b"original-activity-manifest"),
         source_scope_id: digest(b"original-activity-scope"),

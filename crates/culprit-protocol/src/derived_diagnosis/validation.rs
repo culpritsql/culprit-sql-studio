@@ -45,11 +45,11 @@ pub fn leave_long_sql_in_original(sql: &mut DefinitionPayload) {
 }
 
 /// A measurement of the query history names a query and has no text of its own. A text belongs to it only with the row
-/// that defines the query, out of the same capture.
+/// that defines the query, out of the same read.
 pub fn has_its_definition(sql: &DefinitionPayload, evidence: &[DiagnosticEvidenceRef]) -> bool {
     let is_definition = |receipt: &&DiagnosticEvidenceRef| matches!(&receipt.native_key, NativeRecordIdentity::QueryDefinition(id) if id == &receipt.record_id);
     let defines = |measured: &DiagnosticEvidenceRef| {
-        evidence.iter().filter(is_definition).any(|definition| definition.belongs_to(&measured.capture_ref()))
+        evidence.iter().filter(is_definition).any(|definition| definition.is_of_the_read_of(measured))
     };
     let mut measured = evidence.iter().filter(|receipt| matches!(receipt.native_key, NativeRecordIdentity::Runtime(_)));
     if matches!(sql, DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected }) {

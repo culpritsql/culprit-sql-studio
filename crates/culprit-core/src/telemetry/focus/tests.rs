@@ -55,7 +55,8 @@ fn focus() -> ActivityWaitFocus {
         participant: ActivityRequestFocus {
             database_writable: None,
             partition: culprit_protocol::SourcePartition::Target,
-            parent: DiagnosticEvidenceRef { origin: Default::default(),
+            parent: DiagnosticEvidenceRef {
+                origin: Default::default(),
                 batch_id: batch_id(&capture.observation_id, TelemetryStream::ActivityObservations).unwrap(),
                 capture,
                 manifest_sha256: digest(b"manifest"),

@@ -134,7 +134,8 @@ impl<Row: RetainedRecord> CanonicalRecord<Row> {
             return Err(culprit_model::locate_error!(invalid()));
         }
         let row = self.row;
-        let reference = DiagnosticEvidenceRef { origin: Default::default(),
+        let reference = DiagnosticEvidenceRef {
+            origin: Default::default(),
             capture: row.capture,
             manifest_sha256: manifest_sha256.into(),
             source_scope_id: scope_id.into(),

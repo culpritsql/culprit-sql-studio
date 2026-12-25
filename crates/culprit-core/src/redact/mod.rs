@@ -174,10 +174,13 @@ fn redact_finding_with_grammars(
     profile: &culprit_model::Profile,
 ) -> culprit_model::error::Result<Finding> {
     let mut f = finding.clone();
-    let FindingFacts { base, statement_grant } = &mut f.facts;
+    let FindingFacts { base, statement_grant, case } = &mut f.facts;
     public(base); // Checks decides below for each of these facts.
     if let Some(reference) = statement_grant {
         reference.hide_secrets();
+    }
+    if let Some(case) = case {
+        case.redact_for_sharing(profile.grammar());
     }
     let known_error = |error: &str| public_error_label(profile, error);
     culprit_checks::finding_names::redact_finding_fields(

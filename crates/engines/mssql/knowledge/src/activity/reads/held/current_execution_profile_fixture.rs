@@ -57,7 +57,8 @@ fn native_parent(origin: &NativeRequestOrigin) -> DiagnosticEvidenceRef {
             sequence: "1".into(),
         }),
     };
-    let reference = DiagnosticEvidenceRef { origin: Default::default(),
+    let reference = DiagnosticEvidenceRef {
+        origin: Default::default(),
         batch_id: batch_id(&capture.observation_id, TelemetryStream::ActivityObservations).unwrap(),
         capture,
         manifest_sha256: culprit_model::plan::digest(b"controlled-native-execution-manifest"),

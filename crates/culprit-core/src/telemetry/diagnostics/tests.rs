@@ -25,7 +25,8 @@ fn reference(id: &str) -> DiagnosticEvidenceRef {
         observation_id: id.into(),
         revision: Some(CaptureRevision { outbox_id: "owner".into(), owner_epoch: "1".into(), sequence: "1".into() }),
     };
-    DiagnosticEvidenceRef { origin: Default::default(),
+    DiagnosticEvidenceRef {
+        origin: Default::default(),
         batch_id: batch_id(id, TelemetryStream::ActivityObservations).unwrap(),
         capture,
         manifest_sha256: digest(b"original manifest"),

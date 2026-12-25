@@ -65,6 +65,7 @@ mod tests {
         Contributions, DeliveryProblem, Report, ReportInput, ReportPartsBuilder, Result, RetainedAccess, Roster,
         Snapshot,
     };
+    use crate::Finding;
 
     #[test]
     fn retained_report_builder_consumes_bound_injected_query_store_cases() {
@@ -122,7 +123,15 @@ mod tests {
 
         let live = config(crate::analysis::analyze_admitted(snapshot.clone(), &[], &roster, owner).unwrap());
         let retained = config(replay.run(&pipeline, snapshot.clone()).unwrap());
-        assert_eq!(serde_json::to_value(&retained).unwrap(), serde_json::to_value(&live).unwrap());
+        let without_case = |findings: &[Finding]| {
+            let mut findings = findings.to_vec();
+            findings.iter_mut().for_each(|finding| finding.facts.case = None);
+            serde_json::to_value(findings).unwrap()
+        };
+        assert_eq!(without_case(&retained), without_case(&live));
+        assert!(live.iter().all(|finding| finding.facts.case.is_some()));
+        // Whoever replays it has the rows for the case.
+        assert!(retained.iter().all(|finding| finding.facts.case.is_none()));
         let disabled = live.iter().find(|finding| finding.id == "config:performance_schema").unwrap();
         assert_eq!(disabled.severity, culprit_model::Severity::High);
         assert_eq!(disabled.facts.cause, Some(culprit_model::finding::FindingCause::StatisticsCapture));

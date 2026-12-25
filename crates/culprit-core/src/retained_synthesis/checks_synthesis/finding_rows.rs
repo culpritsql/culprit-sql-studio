@@ -1,6 +1,7 @@
 //! Exercise the portable admission budget with a real stored finding.
 mod tests {
-    use super::super::{OutputBudget, finding_context::with_its_case};
+    use super::super::OutputBudget;
+    use crate::analysis::cases::with_its_case;
     use crate::test_support::captures;
     use culprit_evidence::original_projection::finding::{FindingLinks, FindingRows};
     use culprit_model::{

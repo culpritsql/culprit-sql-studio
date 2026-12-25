@@ -80,9 +80,7 @@ pub struct RankedAnswers {
 }
 
 /// The statement to look at first: its text without values, and the IDs under which the query history has it.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
-#[serde(deny_unknown_fields)]
-#[engine_owners(api = culprit_model)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct AnsweredStatement {
     pub kind: AnsweredStatementKind,
     /// `None` if nobody could read it. The case says why.
@@ -92,9 +90,7 @@ pub struct AnsweredStatement {
     pub plans: Vec<NativePlanIdentity>,
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
-#[serde(deny_unknown_fields)]
-#[engine_owners(api = culprit_model)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct DerivedAnswer {
     pub kind: DerivedAnswerKind,
     /// The same for as long as it is the same case.
@@ -150,7 +146,7 @@ impl DerivedCase {
 
     fn in_one_sentence(&self) -> Option<String> {
         // The first reason says how far the cause is known.
-        self.headline.as_ref().or(self.confidence.reasons.first()).map(|said| said.as_str().to_owned())
+        self.headline.as_ref().or(self.confidence.reasons.first()).map(|said| said.text().to_string())
     }
 
     fn answered_statement(&self) -> Option<AnsweredStatement> {

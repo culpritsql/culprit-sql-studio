@@ -1,3 +1,4 @@
+import type { DerivedCase } from "../gen/DerivedCase";
 import type { DerivedClaim } from "../gen/DerivedClaim";
 import type { DerivedClaimKind } from "../gen/DerivedClaimKind";
 import type { DerivedConfidence } from "../gen/DerivedConfidence";
@@ -179,9 +180,23 @@ export function claimWords({ kind, text }: DerivedClaim): string {
   return t("view.case.said", { kind: t(CLAIM[kind]), text: nativeTextPreview(text.text, 2000) });
 }
 
+const said = ({ text }: { text: string }) => nativeTextPreview(text, 2000);
+
 /** How sure the answer is, and why. */
 export function confidenceWords({ level, reasons }: DerivedConfidence): string[] {
-  return [t("view.case.confidence", { level }), ...reasons.map(({ text }) => nativeTextPreview(text, 2000))];
+  return [t("view.case.confidence", { level }), ...reasons.map(said)];
+}
+
+/** For a view that shows the sessions or the statement itself: who is responsible, why nobody can say more, and what may
+ * explain it. Nothing if the case names nobody. */
+export function caseInShort({ headline, participants, confidence, claims }: DerivedCase): string[] {
+  if (participants.entries.length === 0 && participants.parts.length === 0) return [];
+  return [
+    ...(headline ? [said(headline)] : []),
+    ...participants.parts.map((part) => partWords(part, participants)),
+    ...confidence.reasons.map(said),
+    ...claims.map(claimWords),
+  ];
 }
 
 /** How many waited at once and for how long, and of which recorded work it did most. */

@@ -119,6 +119,7 @@ fn an_idle_transaction_is_told_with_its_age() {
             lock: None,
             headline: ReportText::display_only(""),
             advice: ReportText::display_only(""),
+            case: None,
             tree: BlockNode {
                 key: quiet("8").key.session.id,
                 session: "8".into(),

@@ -21,7 +21,8 @@ fn incident(sql: DefinitionPayload) -> PageWaitRecordedIncident {
         transaction: None,
     };
     PageWaitRecordedIncident {
-        original: DiagnosticEvidenceRef { origin: Default::default(),
+        original: DiagnosticEvidenceRef {
+            origin: Default::default(),
             capture: CaptureIdentity { observation_id: "private-original-capture-canary".into(), revision: None },
             manifest_sha256: digest(b"private manifest"),
             source_scope_id: digest(b"private scope"),

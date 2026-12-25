@@ -88,8 +88,11 @@ fn limits_of_the_look(case: &DerivedParticipants) -> Vec<Message> {
     let seen_at_a_moment = case.entries.iter().any(|entry| !entry.sightings.is_empty())
         || !case.edges.is_empty()
         || !case.shared_waits.is_empty();
-    let mut limits =
-        vec![if seen_at_a_moment { message!("view.case.limit.one_look") } else { message!("view.case.limit.one_scan") }];
+    let mut limits = vec![if seen_at_a_moment {
+        message!("view.case.limit.one_look")
+    } else {
+        message!("view.case.limit.one_scan")
+    }];
     if origins().any(|origin| origin == EvidenceOrigin::LiveView) {
         limits.push(message!("view.case.limit.only_in_this_view"));
     }

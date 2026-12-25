@@ -73,7 +73,8 @@ fn of_chain<Native, C: BlockingClassifier + ?Sized>(
     let nodes = nodes(&chain.tree);
     let shown = nodes.values().filter_map(|node| node.row(&nodes, classifier, read.grammar));
     let (rows, sessions): (Vec<_>, Vec<_>) = shown.unzip();
-    let direct: BTreeSet<_> = chain.tree.children.iter().filter_map(|child| Some(&child.context.as_ref()?.id)).collect();
+    let direct: BTreeSet<_> =
+        chain.tree.children.iter().filter_map(|child| Some(&child.context.as_ref()?.id)).collect();
     let mut case = Case::default();
     if let Some(waiter) = longest_waiting(&rows, &direct) {
         let receipts = receipts(&rows, &sessions, read, look)?;

@@ -2972,6 +2972,7 @@ prefixes = [
   "ui.rates.",
   "ui.relations.",
   "ui.replication.",
+  "ui.responsible.",
   "ui.result_export_menu.",
   "ui.result_grid.",
   "ui.result_inspector.",

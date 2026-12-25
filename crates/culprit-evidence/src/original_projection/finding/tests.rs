@@ -10,7 +10,8 @@ const MAX: u32 = MAX_DERIVED_REFERENCES as u32;
 
 fn link(ordinal: u32) -> DiagnosticEvidenceRef {
     let capture = receipt("orders", "owner", "1", "1");
-    DiagnosticEvidenceRef { origin: Default::default(),
+    DiagnosticEvidenceRef {
+        origin: Default::default(),
         batch_id: batch_id("orders", TelemetryStream::QueryRuntime).unwrap(),
         capture: capture.capture,
         manifest_sha256: capture.manifest_sha256,

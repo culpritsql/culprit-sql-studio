@@ -302,7 +302,8 @@ pub(super) fn reference(
     stream: TelemetryStream,
     native_key: NativeRecordIdentity,
 ) -> DiagnosticEvidenceRef {
-    DiagnosticEvidenceRef { origin: Default::default(),
+    DiagnosticEvidenceRef {
+        origin: Default::default(),
         capture: crate::views::activity_fixture::capture(capture),
         manifest_sha256: digest(capture.as_bytes()),
         source_scope_id: digest(b"scope"),

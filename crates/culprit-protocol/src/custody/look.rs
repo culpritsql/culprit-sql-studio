@@ -1,7 +1,8 @@
 //! References to the rows of a look at the server that the collector didn't take: those of a scan, and what is on the
 //! screen.
 use super::{
-    DiagnosticEvidenceRef, EvidenceOrigin, NativeRecordIdentity, REPRESENTATION_VERSION, batch_id, capture_digest, invalid,
+    DiagnosticEvidenceRef, EvidenceOrigin, NativeRecordIdentity, REPRESENTATION_VERSION, batch_id, capture_digest,
+    invalid,
 };
 use culprit_model::{CaptureIdentity, Result, locate_error};
 use serde::Serialize;

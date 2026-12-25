@@ -34,6 +34,7 @@ pub mod live;
 mod looks;
 mod merge;
 mod ring;
+pub mod scan;
 #[cfg(test)]
 mod tests;
 mod verdict;

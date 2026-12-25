@@ -301,10 +301,13 @@ impl Pipeline {
         roster: &culprit_model::Roster,
         engine: culprit_model::Engine,
     ) -> culprit_model::error::Result<Report> {
-        self.run_with_contributions(snapshot, roster, engine, &Contributions::default())
+        let mut report = self.run_with_contributions(snapshot, roster, engine, &Contributions::default())?;
+        super::cases::answer(&mut report, engine.grammar());
+        Ok(report)
     }
 
-    /// Run checks over the admitted snapshot and contributions from its original acquisition.
+    /// Run checks over the admitted snapshot and contributions from its original acquisition. Its caller has the rows that
+    /// answer who is responsible.
     pub fn run_with_contributions(
         &self,
         snapshot: Snapshot,
@@ -331,12 +334,10 @@ impl Pipeline {
         let engines = culprit_model::CheckEngines::Admitted(roster);
         let pipeline =
             extra.iter().fold(Self::builtin(), |pipeline, check| pipeline.with_check_in(check.clone(), engines));
-        pipeline.run_in(
-            snapshot,
-            culprit_model::engine_access::EngineAccess::admitted(engine),
-            engines,
-            &Contributions::default(),
-        )
+        let access = culprit_model::engine_access::EngineAccess::admitted(engine);
+        let mut report = pipeline.run_in(snapshot, access, engines, &Contributions::default())?;
+        super::cases::answer(&mut report, engine.grammar());
+        Ok(report)
     }
 
     fn detect(

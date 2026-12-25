@@ -48,7 +48,8 @@ fn report() -> CommitPipelineReport<()> {
     };
     let words: ReportText = culprit_model::message!("view.commit_pipeline.verify").into();
     CommitPipelineReport {
-        original: DiagnosticEvidenceRef { origin: Default::default(),
+        original: DiagnosticEvidenceRef {
+            origin: Default::default(),
             capture,
             manifest_sha256,
             source_scope_id,

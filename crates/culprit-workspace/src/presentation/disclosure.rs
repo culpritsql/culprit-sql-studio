@@ -566,8 +566,10 @@ pub fn live(live: &mut culprit_core::LiveState, policy: SqlDisclosure) {
             headline,
             advice,
             tree,
+            case,
         } = chain;
-        public((head_kind, head_ms, transaction_ms, waiters, longest_wait_ms, status, wait_type));
+        // It has the statements without their values, and nothing else of a table.
+        public((case, head_kind, head_ms, transaction_ms, waiters, longest_wait_ms, status, wait_type));
         hide_secrets([head]);
         *lock = None;
         *headline = policy.report_text(headline);

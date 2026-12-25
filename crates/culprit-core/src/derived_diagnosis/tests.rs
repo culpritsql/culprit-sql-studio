@@ -51,7 +51,8 @@ fn capture(id: &str) -> DiagnosticCaptureRef {
 }
 fn reference(id: &str) -> DiagnosticEvidenceRef {
     let capture = capture(id);
-    DiagnosticEvidenceRef { origin: Default::default(),
+    DiagnosticEvidenceRef {
+        origin: Default::default(),
         capture: capture.capture.clone(),
         manifest_sha256: capture.manifest_sha256,
         source_scope_id: capture.source_scope_id,

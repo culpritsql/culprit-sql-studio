@@ -295,7 +295,8 @@ mod tests {
         request: Option<MssqlActivityPoint>,
     ) -> PageWaitWriterCandidate<MssqlActivityPoint> {
         let capture = CaptureIdentity { observation_id: "writer-test".into(), revision: None };
-        let parent = DiagnosticEvidenceRef { origin: Default::default(),
+        let parent = DiagnosticEvidenceRef {
+            origin: Default::default(),
             batch_id: batch_id(&capture.observation_id, TelemetryStream::ActivityObservations).unwrap(),
             capture,
             manifest_sha256: "a".repeat(64),

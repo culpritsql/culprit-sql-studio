@@ -6,6 +6,7 @@
 //! - The other modules are the checks, grouped by what they look at, and the views built from a report (dashboard,
 //!   digest, index advice, drift, agent brief).
 
+pub(crate) mod cases;
 pub(crate) mod checks;
 pub mod evidence;
 pub mod history;
@@ -167,6 +168,22 @@ mod tests {
     }
 
     #[test]
+    fn a_scan_keeps_its_findings_and_says_so_if_nobody_can_say_who_is_responsible() {
+        let (engine, fixture) = engine_fixtures().into_iter().next().unwrap();
+        let mut snapshot: Snapshot = serde_json::from_str(fixture).unwrap();
+        // Its rows can't be named.
+        snapshot.id.clear();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine)).unwrap();
+        let report = analyze_admitted(snapshot, &[], &roster, roster.require(&engine).unwrap()).unwrap();
+        assert!(!report.findings.is_empty());
+        for finding in &report.findings {
+            assert!(finding.facts.case.is_none());
+            let said = finding.caveats.last().unwrap();
+            assert!(said.starts_with("Culprit couldn't work out who is responsible for this: "), "{said}");
+        }
+    }
+
+    #[test]
     fn pipeline_and_views_execute_across_all_engines() {
         let fixtures = engine_fixtures();
         let builtins = culprit_portable_roster::builtin_roster();
@@ -182,6 +199,10 @@ mod tests {
             let plans = CheckEngines::Admitted(&roster).plans();
             let report = analyze_admitted(snapshot, &[], &roster, owner).unwrap();
             assert_eq!(report.snapshot.server.engine, engine);
+            for finding in &report.findings {
+                let case = finding.facts.case.as_ref();
+                assert!(case.is_some_and(|case| case.is_valid()), "{engine} {}: {:?}", finding.id, finding.caveats);
+            }
             let admitted = ResolvedReport::resolve(&report, &roster).unwrap();
             let _ = dashboard_in(&admitted);
             let _ = index_advice_in(&admitted);

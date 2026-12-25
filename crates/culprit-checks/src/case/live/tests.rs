@@ -1,18 +1,21 @@
 use super::{LiveRead, answer};
 use crate::{
     blocking::{
-        analyze_graph_in,
-        made_up_engine::{ENGINE, Point, idle_session, in_transaction, index, receipt, request, session_owner, waits_on},
-        taking_part::{SeenAt, taking_part},
+        SeenAt, analyze_graph_in,
+        made_up_engine::{
+            ENGINE, Point, idle_session, in_transaction, index, receipt, request, session_owner, waits_on,
+        },
+        taking_part,
     },
     case::{Case, JudgedCase, Role, Status},
+    test_grammar::STATEMENT_GRAMMAR,
 };
 use culprit_model::{
-    ActivityScopeBasis, ClientName, EngineId, GrammarProfile,
-    plan::{ActivityClient, DefinitionPayload},
+    ActivityScopeBasis, ClientName, EngineId,
+    plan::{ActivityClient, DefinitionPayload, PayloadUnavailable},
 };
 use culprit_protocol::{
-    EvidenceOrigin, Session,
+    ActivityWaitOwner, EvidenceOrigin, Session,
     blocking::Blocking,
     derived_diagnosis::{
         DerivedCase,
@@ -24,23 +27,24 @@ use std::collections::BTreeMap;
 const AT: &str = "2026-11-13T11:00:00.1Z";
 
 fn client(name: &str) -> Option<ActivityClient> {
-    Some(ActivityClient { application: None, user: Some(ClientName::new(name)), host: None })
+    Some(ActivityClient { application: None, user: Some(ClientName::from(name)), host: None })
 }
 
-fn text(sql: &DefinitionPayload) -> Option<String> {
+fn text(sql: &DefinitionPayload) -> Result<String, PayloadUnavailable> {
     match sql {
-        DefinitionPayload::Available { text, .. } => Some(text.to_string()),
-        DefinitionPayload::Unavailable { .. } => None,
+        DefinitionPayload::Available { text, .. } => Ok(text.to_string()),
+        DefinitionPayload::Unavailable { reason } => Err(*reason),
     }
 }
 
 /// What the live view shows of the same row.
 fn on_screen(row: &Point) -> Session {
     let blocker = row.wait.as_ref().and_then(|wait| wait.owners.first()).map(|owner| match owner {
-        culprit_protocol::ActivityWaitOwner::Session { id, .. } => id.clone(),
+        ActivityWaitOwner::Session { id, .. } => id.clone(),
         other => panic!("not a session: {other:?}"),
     });
     let ms = |counter: Option<culprit_model::Counter>| counter.map(|ms| ms.get() as f64);
+    let (sql, sql_unavailable) = Session::sql_or_reason(text(&row.statement), None);
     Session {
         resource_usage: None,
         progress_eligible: None,
@@ -64,16 +68,18 @@ fn on_screen(row: &Point) -> Session {
         transaction_ms: row.open_transactions.map(|_| 15_000.0),
         cpu_ms: None,
         reads: None,
-        sql: text(&row.statement),
+        sql,
+        sql_unavailable,
         maintenance: None,
     }
 }
 
-/// 75 waits for 62, and that for 61, which has a transaction open and runs nothing.
+/// 75 waits for 62, whose SQL this login may not see, and that for 61, which has a transaction open and runs nothing.
 fn rows() -> Vec<Point> {
     let mut head = in_transaction(idle_session("61"), "7001");
     head.client = client("billing");
     let mut middle = request("62");
+    middle.statement = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Restricted };
     waits_on(&mut middle, vec![session_owner(&head)]);
     let mut waiter = request("75");
     waiter.client = client("shop");
@@ -89,7 +95,7 @@ fn judged(sessions: &[Session], is_complete: bool) -> DerivedCase {
     let mut blocking = chains(sessions);
     let read = LiveRead {
         engine: &EngineId::from_static("made-up"),
-        grammar: &GrammarProfile::GENERIC,
+        grammar: &STATEMENT_GRAMMAR,
         taken_at: AT,
         sessions,
         is_complete,
@@ -98,8 +104,10 @@ fn judged(sessions: &[Session], is_complete: bool) -> DerivedCase {
     *blocking.chains.remove(0).case.unwrap()
 }
 
-/// Who took part, in which roles, and what is known of the statement.
-fn parts(case: &DerivedParticipants) -> Vec<(String, Vec<Role>, Vec<Option<String>>)> {
+type Part = (String, Vec<Role>, Vec<Result<String, PayloadUnavailable>>);
+
+/// Who took part, in which roles, and what is known of the statement or why nothing is.
+fn parts(case: &DerivedParticipants) -> Vec<Part> {
     let mut parts: Vec<_> = case
         .entries
         .iter()
@@ -113,7 +121,7 @@ fn parts(case: &DerivedParticipants) -> Vec<(String, Vec<Role>, Vec<Option<Strin
             (session, roles, entry.statements.iter().map(|known| text(&known.statement().sql)).collect())
         })
         .collect();
-    parts.sort();
+    parts.sort_by(|one, other| one.0.cmp(&other.0));
     parts
 }
 
@@ -124,7 +132,7 @@ fn the_screen_and_the_collector_give_the_same_answer_for_the_same_rows() {
     let receipts = captured.iter().map(|(key, receipt)| (key.clone(), receipt)).collect();
     let index = index(&rows);
     let mut case = Case::default();
-    case.merge(taking_part(&SeenAt::new(&index, &receipts, AT, true), &rows[1].key, None).unwrap()).unwrap();
+    case.merge(taking_part(&SeenAt::new(&index, &receipts, AT, true), &rows[1].key, None, &ENGINE).unwrap()).unwrap();
     let JudgedCase { verdict, participants, .. } = case.judge();
 
     let live = judged(&rows.iter().map(on_screen).collect::<Vec<_>>(), true);
@@ -133,6 +141,8 @@ fn the_screen_and_the_collector_give_the_same_answer_for_the_same_rows() {
     assert_eq!(live.headline.as_ref().unwrap().text(), verdict.headline.unwrap().render());
     assert_eq!(parts(&live.participants), parts(&participants));
     assert_eq!(live.participants.edges.len(), participants.edges.len());
+    let hidden = &parts(&live.participants)[1].2;
+    assert_eq!(*hidden, [Err(PayloadUnavailable::Restricted)], "the answer says why it has no SQL");
     let roles: Vec<_> = parts(&live.participants).into_iter().map(|(session, roles, _)| (session, roles)).collect();
     assert_eq!(roles[0], ("61".into(), vec![Role::HeadBlocker]));
     assert!(roles[1].1.contains(&Role::IntermediateBlocker) && roles[2].1.contains(&Role::Affected), "{roles:?}");
@@ -171,8 +181,9 @@ fn who_leads_a_chain_is_known_only_if_the_view_is_complete() {
     let mut sessions: Vec<_> = rows().iter().map(on_screen).collect();
     let head = |case: &DerivedCase, role| case.participants.entries.iter().any(|entry| entry.is(role));
     assert!(head(&judged(&sessions, true), Role::HeadBlocker));
-    // The head itself is on the screen and waits for nobody, whoever else is missing.
-    assert!(head(&judged(&sessions, false), Role::HeadBlocker));
+    // Whoever is missing may stand before the one that is on the screen.
+    let shortened = judged(&sessions, false);
+    assert!(!head(&shortened, Role::HeadBlocker) && head(&shortened, Role::LastKnownBlocker));
     // Only its number is known: it may wait for somebody as well.
     sessions.remove(0);
     let unseen = judged(&sessions, false);
@@ -224,8 +235,10 @@ fn a_session_of_the_database_that_runs_nothing_is_no_request() {
     let sessions: Vec<_> = rows().iter().map(on_screen).collect();
     let blocking = chains(&sessions);
     let nodes = super::nodes(&blocking.chains[0].tree);
-    let row = |id: &str| nodes[id].row(&nodes, &ENGINE, &GrammarProfile::GENERIC).unwrap().0;
+    let row = |id: &str| nodes[id].row(&nodes, &ENGINE, &STATEMENT_GRAMMAR).unwrap().0;
     assert_eq!((row("61").idle, row("61").scope), (true, ActivityScopeBasis::SessionDatabase));
     assert_eq!((row("62").idle, row("62").scope), (false, ActivityScopeBasis::RequestDatabase));
-    assert_eq!(row("62").wait.unwrap().owners, [session_owner(&row("61"))]);
+    let session = row("61").key.session;
+    let owner = ActivityWaitOwner::Session { id: session.id, generation: Some(session.generation) };
+    assert_eq!(row("62").wait.unwrap().owners, [owner]);
 }

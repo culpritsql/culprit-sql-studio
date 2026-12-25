@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 
 use clap::Args;
+use culprit_checks::case::words;
 use culprit_core::BlockNode;
 use culprit_model::disclosure::SqlDisclosure;
 use culprit_model::{
@@ -72,6 +73,9 @@ pub async fn blocking(ws: &Workspace, connection: &str, out: &Out) -> Result<u8>
     for chain in &blocking.chains {
         out.line(out.bold(&chain.headline));
         print_node(&chain.tree, out, policy, 0);
+        for sentence in chain.case.iter().flat_map(|case| words::confidence(&case.confidence)) {
+            out.line(format_args!("  {}", sentence.render()));
+        }
         out.line(format_args!("  {}", out.dim(&chain.advice)));
         out.line("");
     }

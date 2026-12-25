@@ -2466,6 +2466,7 @@
   "ui.replication.source.unavailable": "Source unavailable",
   "ui.replication.state_rows": "Records with native states",
   "ui.replication.unresolved_session": "Native session ID without generation proof",
+  "ui.responsible.title": "Who is responsible",
   "ui.result_export.row_mismatch": "Cannot export: a result row does not match its column headers",
   "ui.result_export_menu.complete": "Includes every loaded row, across all pages.",
   "ui.result_export_menu.csv": "CSV file",

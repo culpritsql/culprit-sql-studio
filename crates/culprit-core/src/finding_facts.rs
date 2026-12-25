@@ -15,6 +15,10 @@ pub struct FindingFacts {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub statement_grant: Option<StatementGrantReference>,
+    /// Who or what is responsible, in a scan. A finding of the collector has it beside itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub case: Option<Box<culprit_protocol::derived_diagnosis::DerivedCase>>,
 }
 
 impl FindingFacts {

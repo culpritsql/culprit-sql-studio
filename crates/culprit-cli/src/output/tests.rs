@@ -899,7 +899,8 @@ fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_opera
         observed_until: "2026-10-01T10:01:00Z".into(),
         database_writable: Some(true),
     };
-    let evidence_ref = |scope: &str| DiagnosticEvidenceRef { origin: Default::default(),
+    let evidence_ref = |scope: &str| DiagnosticEvidenceRef {
+        origin: Default::default(),
         capture: CaptureIdentity { observation_id: format!("obs-{scope}"), revision: None },
         manifest_sha256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".into(),
         source_scope_id: scope.into(),
@@ -1715,7 +1716,8 @@ fn redacted_report_masks_summary_identities_nested_operational_fields_and_snapsh
     use culprit_workspace::export::{ExportOptions, report_html_in, report_markdown_in};
     use std::collections::BTreeMap;
 
-    let evidence_ref = |scope: &str| DiagnosticEvidenceRef { origin: Default::default(),
+    let evidence_ref = |scope: &str| DiagnosticEvidenceRef {
+        origin: Default::default(),
         capture: CaptureIdentity { observation_id: format!("obs-{scope}"), revision: None },
         manifest_sha256: "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd".into(),
         source_scope_id: scope.into(),

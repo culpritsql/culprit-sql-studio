@@ -1,0 +1,150 @@
+use super::{ScanEvidence, ScanRows};
+use crate::{
+    case::{Status, of_finding},
+    test_grammar::DOUBLE_GRAMMAR,
+    work_share::WorkShareDiagnosis,
+};
+use culprit_check_kit::test_support::{FixtureScan, ScanFixture, findings, unworded_finding};
+use culprit_model::{
+    PlanVariant, PortablePlan, QueryCosts, WaitStat,
+    finding::{Finding, QueryRef, Subject, SubjectKind},
+    workload::{RecordedTotals, family::RecordedWork},
+};
+use culprit_protocol::{
+    EvidenceOrigin, Look, NativeRecordIdentity,
+    derived_diagnosis::{
+        DerivedCase,
+        participants::{DerivedParticipantStatement as Statement, DerivedStatementIdentity, DerivedWhen},
+    },
+};
+
+const INSERT: &str = "INSERT INTO app.parts SELECT part_id FROM app.part_tree WHERE kind = 41";
+
+fn about(kind: SubjectKind, name: &str, queries: &[&str]) -> Finding {
+    let queries = queries.iter().map(|id| QueryRef { id: (*id).into(), plan_node: None, note: None }).collect();
+    Finding { subject: Subject { kind, name: name.into() }, queries, ..unworded_finding() }
+}
+
+fn look(scan: &FixtureScan) -> Look {
+    Look::scan(&scan.base().id, &"orders", scan.base()).unwrap()
+}
+
+type Rows<'a> = ScanRows<'a, PortablePlan, QueryCosts, PlanVariant, WaitStat>;
+
+fn with_rows<T>(scan: &FixtureScan, read: impl FnOnce(&Rows<'_>) -> T) -> T {
+    let base = scan.base();
+    read(&ScanRows {
+        look: &look(scan),
+        taken_at: ScanFixture::TAKEN_AT,
+        workload: base.workload.as_ref(),
+        settings: &base.settings,
+        grammar: &DOUBLE_GRAMMAR,
+    })
+}
+
+fn evidence(scan: &FixtureScan, finding: &Finding) -> ScanEvidence {
+    with_rows(scan, |rows| rows.evidence(finding, &finding.facts).unwrap())
+}
+
+fn judged(scan: &FixtureScan, finding: &Finding) -> DerivedCase {
+    let ScanEvidence { text, measured } = evidence(scan, finding);
+    let looked_at = with_rows(scan, |rows| rows.looked_at());
+    of_finding(finding, &finding.facts, text, measured, &looked_at).unwrap()
+}
+
+#[test]
+fn a_finding_of_a_scan_names_its_statement_and_the_row_of_the_scan_that_shows_it() {
+    let scan = ScanFixture::healthy().query("40", "SELECT 1", |_| {}).query("41", INSERT, |_| {}).admit();
+    let case = judged(&scan, &about(SubjectKind::Query, "41", &["41"]));
+    assert!(case.is_valid(), "{case:#?}");
+    let shown = case.first_sql().unwrap();
+    assert!(shown.starts_with("INSERT INTO app.parts") && !shown.contains("41"), "{shown}");
+    let mut rows = 0;
+    for receipt in case.participants.evidence() {
+        assert_eq!((receipt.origin, receipt.row_ordinal), (EvidenceOrigin::Scan, 1));
+        assert_eq!(receipt.capture.observation_id, scan.base().id);
+        rows += 1;
+    }
+    assert!(rows > 0);
+    let reasons: Vec<_> = case.confidence.reasons.iter().map(|reason| reason.text()).collect();
+    assert_eq!(
+        reasons.last().unwrap(),
+        &"One scan has only the totals of the whole time that it covers. It can't say when most of it happened."
+    );
+}
+
+#[test]
+fn a_statement_with_most_of_the_work_is_confirmed_from_a_scan_as_from_the_collector() {
+    let work = RecordedWork {
+        calls: 1_000.0,
+        elapsed_ms: Some(2_000_000.0),
+        totals: RecordedTotals::nothing(),
+        ..RecordedWork::nothing()
+    };
+    let half = |id| (id, work.clone());
+    let scan = ScanFixture::healthy()
+        .query("41", INSERT, |_| {})
+        .query("42", INSERT, |query| query.total_time_ms *= 2.0)
+        .recorded_statement("0A", &[half("41"), half("42")])
+        .recorded_elsewhere(&RecordedWork { elapsed_ms: Some(1_000_000.0), ..work })
+        .admit();
+    let mut found = findings(&scan, &WorkShareDiagnosis);
+    let finding = found.remove(0);
+    let ScanEvidence { text, measured } = evidence(&scan, &finding);
+    assert_eq!(text.unwrap().identity.query_id, "42", "the one with most of the work");
+    assert_eq!(measured.unwrap().row_ordinal, 1);
+    let case = judged(&scan, &finding);
+    assert_eq!(case.status, Status::StatementConfirmed);
+    assert!(!case.impact.shares.is_empty());
+}
+
+#[test]
+fn queries_that_are_only_examples_are_not_called_one_statement() {
+    let scan = ScanFixture::healthy().query("41", INSERT, |_| {}).query("42", "SELECT 2", |_| {}).admit();
+    for queries in [&["41", "42"][..], &["43"], &[]] {
+        assert_eq!(evidence(&scan, &about(SubjectKind::Query, "41", queries)), ScanEvidence::default());
+    }
+    let without = ScanFixture::healthy().with(|fields| fields.workload = None).admit();
+    assert_eq!(evidence(&without, &about(SubjectKind::Query, "41", &["41"])), ScanEvidence::default());
+}
+
+#[test]
+fn a_history_defines_a_query_and_running_totals_only_count_it() {
+    let identity = |windowed: bool| {
+        let scan = ScanFixture::healthy().query("41", INSERT, |_| {}).workload(|work| work.windowed = windowed).admit();
+        let case = judged(&scan, &about(SubjectKind::Query, "41", &["41"]));
+        let known: Vec<&Statement> = case.participants.entries.iter().flat_map(|entry| &entry.statements).collect();
+        known[0].statement().identity.clone().unwrap()
+    };
+    assert!(matches!(identity(true), DerivedStatementIdentity::QueryHistory(query) if query.query_id == "41"));
+    assert!(matches!(identity(false), DerivedStatementIdentity::StatementCounters(query) if query.query_id == "41"));
+}
+
+#[test]
+fn the_value_of_a_setting_is_shown_by_its_own_row() {
+    let scan = ScanFixture::healthy().setting("fsync", "off").setting("limit", "8").admit();
+    let ScanEvidence { text, measured } = evidence(&scan, &about(SubjectKind::Setting, "limit", &["41"]));
+    let measured = measured.unwrap();
+    assert_eq!((text, measured.row_ordinal), (None, 1));
+    assert!(matches!(&measured.native_key, NativeRecordIdentity::Setting { name, .. } if name == "limit"));
+    let twice = ScanFixture::healthy().setting("limit", "8").setting("limit", "9").admit();
+    assert_eq!(evidence(&twice, &about(SubjectKind::Setting, "limit", &[])), ScanEvidence::default());
+}
+
+#[test]
+fn running_totals_go_on_until_the_scan() {
+    let window = |start: Option<&str>, end: Option<&str>| {
+        let scan = ScanFixture::healthy()
+            .workload(|workload| {
+                workload.window_start = start.map(Into::into);
+                workload.window_end = end.map(Into::into);
+            })
+            .admit();
+        with_rows(&scan, |rows| rows.looked_at())
+    };
+    let (start, end) = (ScanFixture::WINDOW_START, "2026-10-11T11:00:00Z");
+    let measured = |until| DerivedWhen::measured(start, until).unwrap();
+    assert_eq!(window(Some(start), Some(end)), measured(end));
+    assert_eq!(window(Some(start), None), measured(ScanFixture::TAKEN_AT));
+    assert_eq!(window(None, Some(end)), DerivedWhen::Unknown);
+}

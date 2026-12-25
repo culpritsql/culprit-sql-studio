@@ -91,7 +91,8 @@ pub fn reference(key: NativeRecordIdentity, ordinal: u32) -> DiagnosticEvidenceR
         TelemetryStream::OperationalSamples => ("measured-page", "2"),
         _ => panic!("a page investigation only joins a page with its original activity roster"),
     };
-    DiagnosticEvidenceRef { origin: Default::default(),
+    DiagnosticEvidenceRef {
+        origin: Default::default(),
         capture: CaptureIdentity {
             observation_id: frame.into(),
             revision: Some(CaptureRevision {

@@ -168,7 +168,8 @@ mod tests {
             }),
         };
         PostgresErrorReading {
-            reference: DiagnosticEvidenceRef { origin: Default::default(),
+            reference: DiagnosticEvidenceRef {
+                origin: Default::default(),
                 capture,
                 manifest_sha256: digest(observation_id.as_bytes()),
                 source_scope_id: digest(b"scope"),

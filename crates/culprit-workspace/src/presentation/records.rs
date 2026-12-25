@@ -62,6 +62,10 @@ const CHAIN: &[&str] = &[
     "wait_type",
     "headline",
     "advice",
+    // The tree has the sessions already.
+    "case.status",
+    "case.headline",
+    "case.confidence",
 ];
 
 /// The sessions running now, the blocked ones first and then the longest running, of which `limit` are listed. How many
@@ -532,7 +536,7 @@ pub enum FindingDetail {
 pub fn finding(report: &Published<'_>, finding: &Finding, detail: FindingDetail) -> Result<Value> {
     const LISTED: &[&str] =
         &["id", "severity", "confidence", "category", "title", "impact.label", "impact.db_time_share", "inactive"];
-    const WHOLE: &[&str] = &["actionability", "queries", "fix"];
+    const WHOLE: &[&str] = &["actionability", "queries", "fix", "facts.case"];
     let record = culprit_model::present_json_value(finding, report.policy.advice_presentation())?;
     let fields = match detail {
         FindingDetail::Listed => LISTED.to_vec(),

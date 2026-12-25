@@ -4,8 +4,11 @@ use super::{finding_with_current_plan, redact_finding_in, titled};
 use crate::FindingFacts;
 use crate::redact::redact_finding_for_profile;
 use culprit_model::finding::{self as portable, *};
-use culprit_model::{message, reports::digest::PlanBaseline, resources::*};
+use culprit_model::{
+    derived_diagnosis::DerivedAttributionStatus, message, reports::digest::PlanBaseline, resources::*,
+};
 use culprit_mssql_portable::reports::statements::{CachedStatementIdentity, StatementGrantReference};
+use culprit_protocol::derived_diagnosis::{CaseVerdict, DerivedCase, DerivedConfidence, DerivedImpact};
 use serde_json::{Map, Value, json};
 
 /// What no shared copy has, and why.
@@ -120,7 +123,16 @@ fn every_fact() -> FindingFacts {
             plan_generation: "1".into(),
         },
     });
-    FindingFacts { base, statement_grant }
+    let known = DerivedAttributionStatus::CandidatesOnly;
+    let reasons = vec![culprit_checks::case::words::status(known).into()];
+    let verdict = CaseVerdict {
+        status: known,
+        headline: None,
+        confidence: DerivedConfidence { level: Confidence::Medium, reasons },
+        impact: DerivedImpact { score: 40.0, waiting: None, shares: vec![] },
+    };
+    let case = Some(Box::new(DerivedCase::new(verdict, vec![], Default::default())));
+    FindingFacts { base, statement_grant, case }
 }
 
 fn fields(facts: &FindingFacts) -> Map<String, Value> {

@@ -50,7 +50,8 @@ async fn writer_lookup() -> WriterLookup {
             sequence: "1".into(),
         }),
     };
-    let parent = DiagnosticEvidenceRef { origin: Default::default(),
+    let parent = DiagnosticEvidenceRef {
+        origin: Default::default(),
         batch_id: batch_id(&capture.observation_id, TelemetryStream::ActivityObservations).unwrap(),
         capture,
         manifest_sha256: digest(b"original manifest"),

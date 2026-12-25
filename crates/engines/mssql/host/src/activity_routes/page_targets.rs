@@ -123,7 +123,8 @@ pub(super) fn wait_focus_from(description: &CollectionDescription, page: &PageWa
         participant: ActivityRequestFocus {
             partition: description.partition.clone(),
             database_writable,
-            parent: DiagnosticEvidenceRef { origin: Default::default(),
+            parent: DiagnosticEvidenceRef {
+                origin: Default::default(),
                 batch_id: batch_id(&capture.observation_id, TelemetryStream::ActivityObservations).unwrap(),
                 capture,
                 manifest_sha256: digest(b"original manifest"),

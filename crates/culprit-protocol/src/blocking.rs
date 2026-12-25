@@ -9,8 +9,8 @@ use culprit_model::{
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::{Session, derived_diagnosis::DerivedCase};
 use crate::activity::{ActivityWaitOwner, LockWait};
+use crate::{Session, derived_diagnosis::DerivedCase};
 
 mod earlier_texts;
 mod long_runs;

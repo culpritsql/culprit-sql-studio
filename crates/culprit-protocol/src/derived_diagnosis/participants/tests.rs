@@ -59,7 +59,8 @@ fn key(session: &str) -> ActivityKey {
 
 fn receipt(name: &str) -> DiagnosticEvidenceRef {
     let observation_id = format!("reading-{name}");
-    let receipt = DiagnosticEvidenceRef { origin: Default::default(),
+    let receipt = DiagnosticEvidenceRef {
+        origin: Default::default(),
         batch_id: batch_id(&observation_id, TelemetryStream::ActivityObservations).unwrap(),
         capture: CaptureIdentity {
             observation_id,
