@@ -9,7 +9,7 @@ mod frame;
 mod history;
 mod readings;
 pub use frame::{ReplicationHistoryFrame, ReplicationMemberSource};
-pub use history::{REPLICATION_PRESSURE_CAPTURE_COUNT, replication_history};
+pub use history::{REPLICATION_PRESSURE_CAPTURE_COUNT, replication_history, replication_series};
 pub use readings::{
     ReplicationGaugeKey, ReplicationGaugeReading, ReplicationGaugeSample, ReplicationPressureConfirmation,
     ReplicationReadings,

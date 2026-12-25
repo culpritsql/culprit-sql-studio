@@ -7,7 +7,9 @@ use culprit_model::events::EventKind;
 use culprit_mysql_knowledge::incidents::MysqlPurgedGtids;
 use culprit_protocol::{
     counter_history::HistoryBoundary,
-    replication_pressure::{ReplicationReadings, ReplicationSource, replication_history, replication_scope_complete},
+    replication_pressure::{
+        ReplicationReadings, ReplicationSource, replication_history, replication_scope_complete, replication_series,
+    },
 };
 
 fn galera_sample(
@@ -170,6 +172,27 @@ fn replication_history_requires_consecutive_unambiguous_captures() {
     let interrupted = history(&[&increase, &crossing]);
     assert!(interrupted.preceding.is_empty());
     assert_eq!(interrupted.boundary, Some(HistoryBoundary::AmbiguousClock));
+}
+
+#[test]
+fn a_series_goes_on_where_measures_cannot_be_subtracted_but_not_past_the_hour() {
+    use crate::capture_fixtures::galera::GaleraCase::{Partial, Queued};
+    let (anchor, _) = galera_sample(Queued, 59, 240);
+    let (partial, _) = galera_sample(Partial, 30, 200);
+    let (earlier, _) = galera_sample(Queued, 10, 7);
+    let candidates = || [&earlier, &partial].into_iter().enumerate();
+    assert!(replication_history(&anchor, candidates()).unwrap().preceding.is_empty());
+    let series = replication_series(&anchor, candidates()).unwrap();
+    assert_eq!((series.preceding.as_slice(), series.boundary), ([1, 0].as_slice(), None));
+
+    let mut elsewhere = partial.clone();
+    elsewhere.source = "another-read".into();
+    assert_eq!(replication_series(&anchor, [(0, &elsewhere)]).unwrap().preceding, [0; 0]);
+
+    let (late, _) = crate::capture_fixtures::replication::read_at(galera_sample(Queued, 0, 7), "02:30");
+    let stale = replication_series(&late, [(0, &anchor)]).unwrap();
+    assert!(stale.preceding.is_empty());
+    assert_eq!(stale.boundary, Some(HistoryBoundary::OutsideWindow));
 }
 
 #[test]

@@ -4,7 +4,7 @@ use super::*;
 use crate::collector::outbox::repository::{CaptureTx, JournalRead};
 use culprit_model::locate_error;
 use culprit_model::{ActivityScopeBasis, time::ObservationBounds};
-use culprit_protocol::replication_pressure::{ReplicationSource, replication_history};
+use culprit_protocol::replication_pressure::{ReplicationSource, replication_series};
 use culprit_protocol::source_read::ReadQuestion;
 use culprit_protocol::{
     ActivityWaitClass, CollectionTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext,
@@ -12,7 +12,7 @@ use culprit_protocol::{
 };
 use std::collections::BTreeMap;
 mod counter_history;
-mod replication;
+pub(super) mod replication;
 mod selection;
 
 // This bounds retained enrichment freshness, not native sampling/causal duration or source cost.
@@ -81,6 +81,12 @@ fn scope(context: &NativeReadContext) -> Result<Option<String>> {
     ))
     .map(Some)
 }
+fn retained_scope(source: &CollectionDescription) -> Result<Option<String>> {
+    match native(source) {
+        Some(context) => scope(&context),
+        None => replication::series(source),
+    }
+}
 pub(super) fn retain(
     tx: &CaptureTx<'_>,
     original: &DiagnosticCaptureRef,
@@ -91,12 +97,7 @@ pub(super) fn retain(
     if dataset(source).is_none() {
         return Ok(());
     }
-    let Some(context) = native(source) else {
-        return Ok(());
-    };
-    let Some(scope) = scope(&context)? else {
-        return Ok(());
-    };
+    let Some(scope) = retained_scope(source)? else { return Ok(()) };
     heads::retain(tx, original, source, &scope, &family(source)?, from, until)
 }
 
@@ -189,8 +190,8 @@ impl FrozenPoint {
                 capture_anchor(original, Purpose::StatementWorkload)?
             }
             PointWitness::ReplicationHistory => {
-                let history = replication_history(original.source(), [(0, point.source())])?;
-                return Ok(history.preceding.contains(&0));
+                let series = replication_series(original.source(), [(0, point.source())])?;
+                return Ok(series.preceding.contains(&0));
             }
         };
         Ok(matches_bound_anchor(point, Ok(binding)))
@@ -321,8 +322,8 @@ pub(crate) fn pin_diagnostic_history(
     if counter_history_source(source) || counter_history_barrier(source) {
         return counter_history::pin_and_retain(tx, capture, source, from, until);
     }
-    let Some(context) = source.replication_trend_context() else { return Ok(()) };
-    let selection = replication::select(tx, source, capture, &context)?;
+    let Some(scope) = replication::series(source)? else { return Ok(()) };
+    let selection = replication::select(tx, source, capture, &scope, replication::Before::Measures)?;
     for hint in selection.hints {
         capture_journal::pin(
             tx,
@@ -347,9 +348,9 @@ pub(super) fn select(
     capture: &SynthesisCapture,
     owner: culprit_model::Engine,
 ) -> Result<FrozenPointSelection> {
-    let replication = capture.source().replication_trend_context();
-    let chosen = if let Some(context) = &replication {
-        replication::select(conn, capture.source(), capture.original(), context)?
+    let replication = replication::series(capture.source())?;
+    let chosen = if let Some(scope) = &replication {
+        replication::select(conn, capture.source(), capture.original(), scope, replication::Before::Trouble)?
     } else {
         match anchor(capture, owner)? {
             AnchorSelection::NotRequired => Ok(PointSelection { hints: vec![], issues: vec![] }),

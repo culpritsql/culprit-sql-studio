@@ -612,8 +612,11 @@ async fn captured_fixture(
         TelemetryCollection::Activity => CollectionSelection::plain_activity(),
         _ => panic!("this fixture uses existing catalog/history/activity readers only"),
     };
-    let request =
-        CollectionRequest { subject: CollectionSubject::Database, selection, budget: CollectionBudget::default() };
+    let subject = match &source.target {
+        CollectionTarget::Shared(resource) => CollectionSubject::Shared { resource: resource.clone() },
+        _ => CollectionSubject::Database,
+    };
+    let request = CollectionRequest { subject, selection, budget: CollectionBudget::default() };
     let mut lease = outbox.reserve("fixture", &request).await.unwrap();
     let mut files =
         crate::collector::record_verification::create(lease.directory(), request, lease.identity().clone(), None)
@@ -1097,6 +1100,7 @@ mod hours;
 mod informational;
 
 mod points;
+mod replication_series;
 mod rules_versions;
 mod statement_incidents;
 

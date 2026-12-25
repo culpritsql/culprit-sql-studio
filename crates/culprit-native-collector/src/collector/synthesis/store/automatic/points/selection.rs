@@ -70,8 +70,7 @@ fn add_issue(issues: &mut Vec<SynthesisContextIssue>, issue: SynthesisContextIss
 }
 pub(super) fn validate_scope(hints: &[heads::Hint], expected: &str) -> Result<()> {
     for hint in hints {
-        let context = native(&hint.source).ok_or_else(|| locate_error!(integrity()))?;
-        if scope(&context)?.as_deref() != Some(expected) || family(&hint.source)? != hint.family {
+        if retained_scope(&hint.source)?.as_deref() != Some(expected) || family(&hint.source)? != hint.family {
             return Err(locate_error!(integrity()));
         }
     }
