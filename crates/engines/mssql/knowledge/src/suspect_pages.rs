@@ -80,7 +80,7 @@ pub const READ: DeclaredRead<SuspectPages, SuspectPagesSection> = DeclaredRead {
         delivers: &[],
     },
     query: QUERY,
-    rights: crate::capture_recipes::rights::SUSPECT_PAGES,
+    rights: crate::rights::SUSPECT_PAGES,
     scan: ScanPolicy::Always,
     available,
     recipe: CaptureRecipe {

@@ -321,7 +321,7 @@ async fn pressure_between_statements_blocks_the_next_dispatch_and_withholds_part
 
 #[tokio::test]
 async fn a_background_read_of_query_store_names_the_right_that_the_server_refused_it_for() {
-    use culprit_mssql_knowledge::{capture_recipes::rights::QUERY_STORE, query_store::reads::history::fixture};
+    use culprit_mssql_knowledge::{query_store::reads::history::fixture, rights::QUERY_STORE};
     let refused = || {
         let mut replies = description(3, true);
         replies.truncate(2);

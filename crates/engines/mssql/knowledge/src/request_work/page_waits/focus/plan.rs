@@ -1,8 +1,8 @@
 //! A mapped page can nominate an explicit parallel task or a possible writer roster.
 //! The caller authenticates the page receipt and the original frame independently.
 use super::{PageCapture, holders::PageTaskHolderFocus, writers::PageWaitWriterFocus};
-use crate::capture_recipes::rights;
 use crate::request_work::page_waits::{PageWaitObservation, invalid, writers::PageWaitWriterRequest};
+use crate::rights;
 use culprit_model::{ActivityScopeBasis, ObservationBounds, Result, error::SourceRefusal};
 use culprit_protocol::{
     DiagnosticEvidenceRef, SourcePartition,

@@ -4,7 +4,6 @@ use culprit_protocol::CollectionBudget;
 
 mod declared;
 pub mod limits;
-pub mod rights;
 pub use declared::{CaptureRead, DECLARED, DECLARED_READS, Reader, Selects};
 
 /// Source limits count the native queries before session setup. Inclusive limits

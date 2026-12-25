@@ -10,7 +10,8 @@
 //! Database and in elastic pools nothing has been tried.
 use culprit_model::error::DeclaredRight;
 
-#[cfg(test)]
+// Its tests go through the capture recipes.
+#[cfg(all(test, feature = "native-reads"))]
 mod tests;
 
 pub(crate) const SINCE_2022: &str = "SQL Server 2022+";

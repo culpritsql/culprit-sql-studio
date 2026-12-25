@@ -6,8 +6,7 @@ use culprit_model::{
     AuthKind, Engine, Error, ErrorCode, Result, authentication_endpoint::entra_host_allowed_for_suffixes, t,
 };
 use culprit_mssql_knowledge::{
-    activity::reads::visibility::is_missing_right, capture_recipes::rights, lost_read::SessionIdentity,
-    session::LOCK_WAIT_MS,
+    activity::reads::visibility::is_missing_right, lost_read::SessionIdentity, rights, session::LOCK_WAIT_MS,
 };
 use culprit_protocol::connection::{
     ConnectionEndpoint, ConnectionSpec, ConnectionTransport, requires_verified_tls, resolve_ca_option,

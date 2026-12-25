@@ -68,6 +68,7 @@ pub mod replication;
 pub mod report_sections;
 pub mod request_work;
 pub mod resources;
+pub mod rights;
 pub mod row;
 #[cfg(feature = "native-reads")]
 pub mod safety;

@@ -384,7 +384,7 @@ impl MssqlProvider {
 
 /// Neither of the two is a recipe, so nobody else names what they lack.
 fn query_store_right(error: culprit_model::Error) -> culprit_model::Error {
-    culprit_read::name_missing_right(error, capture_recipes::rights::QUERY_STORE)
+    culprit_read::name_missing_right(error, culprit_mssql_knowledge::rights::QUERY_STORE)
 }
 
 impl MssqlProvider {

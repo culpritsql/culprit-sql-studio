@@ -4,7 +4,6 @@
 //! recipe. The rows have no names of their own, so none can be written and left out.
 use super::CaptureLimit;
 use super::limits;
-use super::rights;
 use crate::activity::blocking;
 use crate::activity::reads::held::telemetry::{participants, recovery, statements};
 use crate::activity::reads::held::{page_targets::holders, telemetry::resources};
@@ -39,6 +38,7 @@ use crate::resources::pool;
 use crate::resources::processor::{MSSQL_CPU_HISTORY_SOURCE, MSSQL_CPU_POOLS_SOURCE, PROCESSOR_TOPOLOGY_SOURCE};
 use crate::resources::readable_history::MSSQL_READABLE_RESOURCE_HISTORY_SOURCE;
 use crate::resources::reads::numa_nodes;
+use crate::rights;
 use crate::safety::streams;
 use crate::safety::{Admission, DeclaredSql, Owner, activity, history, snapshot};
 use crate::scan::areas::{request_memory, task_space};

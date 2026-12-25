@@ -1,9 +1,9 @@
 //! A page wait that only the activity poll has seen.
 use crate::{
     activity::MssqlActivityPoint,
-    capture_recipes::rights,
     diagnostic_signal::MssqlDiagnosticSignal,
     request_work::page_waits::report::incident::unexplained,
+    rights,
     test_support::{
         activity::{ActivitySource, frame, receipts},
         page_waits::{holder, waiting},
