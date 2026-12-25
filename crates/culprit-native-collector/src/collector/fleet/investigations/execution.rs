@@ -9,7 +9,7 @@ use super::*;
 use crate::collector::diagnostics::record_investigation;
 use crate::collector::fleet::FleetBackend;
 use crate::collector::fleet::FleetJournal;
-use crate::collector::fleet::admission::AdmittedBackend;
+use crate::collector::fleet::admission::{AdmittedBackend, PlannedQuestion};
 use crate::collector::fleet::admission_state::FocusedJob;
 use crate::collector::fleet::scheduler::FocusRetry;
 use crate::collector::fleet::scheduler::Outcome;
@@ -146,9 +146,7 @@ impl Investigations {
                 request.clone(),
                 storage.outbox,
                 cancellation,
-                &ready.binding.revision,
-                &intent,
-                &is_permitted,
+                PlannedQuestion { route: &ready.binding.revision, intent: &intent, is_permitted: &is_permitted },
             )
             .await
         {

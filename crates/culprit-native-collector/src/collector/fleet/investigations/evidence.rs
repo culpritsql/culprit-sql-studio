@@ -51,6 +51,7 @@ pub(super) fn evidence_unavailable(error: &Error) -> bool {
 
 /// What a question may run on: the provider's own rule, or a cost that a read has shown.
 #[derive(Debug, PartialEq)]
+#[expect(clippy::large_enum_variant, reason = "it is only kept in a box")]
 pub(super) enum Authority<'a> {
     Builtin(&'a BuiltinRecipeSafety),
     Measured { receipt: &'a RecipeCostReceipt, source: CollectionDescription, row: ExportedRecord },

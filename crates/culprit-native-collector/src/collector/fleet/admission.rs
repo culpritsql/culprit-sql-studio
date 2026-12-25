@@ -24,6 +24,15 @@ use std::sync::{
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
+/// A question that was planned for one source.
+pub(super) struct PlannedQuestion<'a> {
+    /// The source has to be the same one still.
+    pub route: &'a str,
+    pub intent: &'a DiagnosticInvestigationIntent,
+    /// Asked again right before the first statement.
+    pub is_permitted: &'a (dyn Fn() -> Result<bool> + Send + Sync),
+}
+
 pub(super) struct AdmittedBackend<'a> {
     backend: &'a dyn FleetBackend<BuiltinCaptureFiles>,
     turn: Turn<'a>,
@@ -279,11 +288,10 @@ impl<'a> AdmittedBackend<'a> {
         request: CollectionRequest,
         outbox: &mut Outbox,
         cancellation: &CancellationToken,
-        expected_route: &str,
-        intent: &DiagnosticInvestigationIntent,
-        is_permitted: &(dyn Fn() -> Result<bool> + Send + Sync),
+        planned: PlannedQuestion<'_>,
     ) -> Result<CaptureResult> {
-        let mut admission = self.prepare(connection, &request.budget, Some(expected_route))?;
+        let PlannedQuestion { route, intent, is_permitted } = planned;
+        let mut admission = self.prepare(connection, &request.budget, Some(route))?;
         if !intent.is_valid()
             || &request.budget != intent.qualification.budget()
             || request.selection != intent.selection()?
