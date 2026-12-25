@@ -26,7 +26,7 @@ impl<D: ScheduleDomain> ScheduleJournal<D> {
     }
 }
 impl<D: ScheduleDomain> Files<D> {
-    fn scheduler(&self) -> Result<Option<ScheduleState>> {
+    pub(super) fn scheduler(&self) -> Result<Option<ScheduleState>> {
         let clock = read_clock(&self.connection)?;
         let mut bytes = 0;
         let jobs: BTreeMap<String, JobState> = read_states(
@@ -116,6 +116,51 @@ impl<D: ScheduleDomain> Files<D> {
         transaction.commit().map_err(|journal_error| journal_failure(locate_error!(state_failed()), &journal_error))?;
         Ok(state.clock)
     }
+}
+
+/// Add the jobs, pools and timers that aren't saved yet. A turn tells how long its job has waited, so the new ones come
+/// before every saved one, and those keep their order.
+pub(super) fn add_first_rows(
+    connection: &Connection,
+    mut saved: ScheduleState,
+    mut first: ScheduleState,
+) -> Result<()> {
+    first.jobs.retain(|key, _| !saved.jobs.contains_key(key));
+    first.resources.retain(|key, _| !saved.resources.contains_key(key));
+    first.families.retain(|key, _| !saved.families.contains_key(key));
+    let added = first.jobs.len() as u64;
+    if saved.jobs.len() + first.jobs.len() > MAX_SCHEDULED_JOBS
+        || saved.resources.len() + first.resources.len() > MAX_FLEET_TARGETS
+        || saved.families.len() + first.families.len() > MAX_SCHEDULE_FAMILIES
+    {
+        return Err(locate_error!(state_failed()));
+    }
+    for (turn, job) in (0..).zip(first.jobs.values_mut()) {
+        job.turn = turn;
+    }
+    let later = |turn: u64| turn.checked_add(added).ok_or_else(|| locate_error!(state_failed()));
+    for (key, job) in &mut saved.jobs {
+        job.turn = later(job.turn)?;
+        update_state(connection, "UPDATE admission_jobs SET state_json=?1 WHERE id=?2", key, job)?;
+    }
+    for (key, focus) in &mut saved.focused {
+        focus.turn = later(focus.turn)?;
+        update_state(connection, "UPDATE admission_focused SET state_json=?1 WHERE id=?2", key, focus)?;
+    }
+    let mut bytes = 0;
+    insert_states(connection, "INSERT INTO admission_jobs VALUES(?1,?2)", first.jobs, &mut bytes)?;
+    insert_states(connection, "INSERT INTO admission_resources VALUES(?1,?2)", first.resources, &mut bytes)?;
+    insert_states(connection, "INSERT INTO admission_families VALUES(?1,?2)", first.families, &mut bytes)?;
+    let clock = ScheduleClock {
+        revision: saved.clock.revision.checked_add(1).ok_or_else(|| locate_error!(state_failed()))?,
+        sequence: later(saved.clock.sequence)?,
+        wall: first.clock.wall,
+        pending_job: saved.clock.pending_job,
+    };
+    connection
+        .execute("UPDATE admission_clock SET state_json=?1 WHERE id=1", [encode(&clock)?])
+        .map(drop)
+        .map_err(|journal_error| journal_failure(locate_error!(state_failed()), &journal_error))
 }
 
 pub(super) fn apply_update<D: ScheduleDomain>(connection: &Connection, state: &ScheduleUpdate) -> Result<()> {

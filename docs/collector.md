@@ -1119,8 +1119,10 @@ resource assignment stays unscheduled. The service emits a typed `monitoring-enr
 text details and the metric `culprit_collector_monitoring_gaps`. Missing standard coverage doesn't make the collector
 unready. When nothing is admitted, archive delivery and retained analysis can continue. Interval-discovery work for Query
 Store history requires separate qualification; an approval for its capture alone does not authorize that work.
-A changed effective inventory retains the existing schedule-journal assignment refusal rather than erasing
-checkpoints or silently resetting pending work.
+
+An inventory may add targets and schedules to a saved state. The new ones start like those of a new collector, and the
+others keep their progress. Automatic periods can grow, because more targets share the same time. An inventory that
+leaves out or changes a saved target or schedule is refused, so no checkpoint and no pending work is lost.
 
 Credential profiles are independent from source and destination selection. The example names four Azure profiles:
 `source`, `recovery`, `analytics` and `ingestion`. `source_credentials` maps saved connection names to their own

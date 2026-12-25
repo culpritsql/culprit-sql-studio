@@ -4,7 +4,11 @@ use culprit_protocol::{TelemetryCollection, collector_fleet::ActivityPolicy};
 pub(super) mod pools;
 
 /// These rules must hold without knowing any engine, so an engine's own dataset is only a name here.
-type Native = &'static str;
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(super) enum Native {
+    WaitCounters,
+    MissingIndexes,
+}
 pub(super) type SnapshotDataset = DatasetFields<Native>;
 pub(super) type FleetInventory = super::FleetInventory<Native>;
 pub(super) type FleetTarget = collector_fleet::FleetTarget<SnapshotDataset>;

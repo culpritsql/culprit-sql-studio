@@ -29,7 +29,8 @@ use deadlines::{LastReads, PeriodicDeadlines, Rank};
 pub use focus::{FocusEnrollment, FocusedRuntimeState, Work, focused_job};
 use focus::{FocusFamilyAdmission, FocusedAdmission};
 
-type FleetInventory<N> = collector_fleet::FleetInventory<DatasetFields<N>>;
+pub(super) type FleetInventory<N> = collector_fleet::FleetInventory<DatasetFields<N>>;
+pub(super) type FleetTarget<N> = collector_fleet::FleetTarget<DatasetFields<N>>;
 pub(super) type FleetSchedule<N> = collector_fleet::FleetSchedule<DatasetFields<N>>;
 pub(super) type ScheduledCollection<N> = collector_fleet::ScheduledCollection<DatasetFields<N>>;
 

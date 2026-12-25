@@ -5134,7 +5134,7 @@
   "evidence.undeclared": "This check does not declare the evidence needed to establish a negative result.",
   "evidence.unmeasured": "This scan did not record the measurements this check needs.",
   "evidence.warehouse.other_columns": "The warehouse answered without these columns, or with other types: {columns}.",
-  "fleet.assignment_changed": "The saved background assignment differs from this inventory; drain and replace its state before changing ownership.",
+  "fleet.assignment_changed": "The saved state was written by another release, or it has reads that this inventory leaves out or changes. An inventory may only add targets and reads. Put the old inventory back, or let the pending work finish and start with an empty state directory.",
   "fleet.cli.about": "Collect a static database fleet into a durable outbox.",
   "fleet.cli.clock_moved_back": "The clock of this machine was set back, so {connection} ({schedule}) waits. It goes on when the clock has passed the end of its last read again.",
   "fleet.cli.complete": "Background collection completed for {connection} ({schedule}).",

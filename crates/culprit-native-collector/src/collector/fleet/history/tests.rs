@@ -81,3 +81,24 @@ fn missed_hours_make_way_for_a_new_one_and_for_short_intervals_every_half_hour()
     assert!(!short.is_outdated(at("20:39:00")).unwrap());
     assert!(short.is_outdated(at("20:40:00")).unwrap());
 }
+
+#[test]
+fn a_scan_that_was_saved_before_the_window_grew_goes_on() {
+    let inventory = crate::collector::fleet::test_support::inventory(ScheduledCollection::QueryHistory {
+        lookback_seconds: 7_200,
+        reconcile_seconds: 7_200,
+    });
+    let job = crate::collector::fleet::test_support::job(&inventory);
+    // The saved scan looks at four hours.
+    let saved = Scan { page: None, next: 0, ..scan("10:00:00", "09:00:00", TimeDelta::hours(1)) };
+    let policy = |hours: u32| Policy {
+        now: at("10:05:00"),
+        lookback_seconds: hours * 3_600,
+        until_age_seconds: 0,
+        reconcile_seconds: 7_200,
+    };
+    for hours in [4, 6] {
+        saved.validate(&job, None, &policy(hours)).unwrap();
+    }
+    assert!(saved.validate(&job, None, &policy(3)).is_err());
+}

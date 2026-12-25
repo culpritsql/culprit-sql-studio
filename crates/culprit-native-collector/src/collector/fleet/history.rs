@@ -118,7 +118,8 @@ impl Scan {
         self.request.validate()?;
         let (from, until) = self.request.bounds()?;
         let window = TimeDelta::seconds(i64::from(policy.lookback_seconds - policy.until_age_seconds));
-        let fits = if self.is_late() { until - from <= missed::LONGEST_CATCH_UP } else { until - from == window };
+        // A scan that began before the window grew ends with the window it has.
+        let fits = until - from <= if self.is_late() { missed::LONGEST_CATCH_UP } else { window };
         if self.request.budget != job.schedule.budget
             || self.request.limit != DISCOVERY_PAGE_ROWS.min(job.schedule.budget.page_rows)
             || !fits
