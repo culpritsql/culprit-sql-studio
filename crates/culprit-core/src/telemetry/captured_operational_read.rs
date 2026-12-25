@@ -1,5 +1,6 @@
 //! Admit the operational sample stream and delegate original membership to Protocol.
 use super::{CollectionDescription, Result, TelemetryRecord, valid_key};
+use crate::retained_synthesis::collected_evidence::captures_of;
 use culprit_model::error_detail::CollectionStop;
 use culprit_protocol::{
     CollectionBudget, NativeReadContext, TelemetryStream,
@@ -42,8 +43,8 @@ impl CapturedPopulation<crate::Observation> for CollectionDescription {
             return Err(culprit_model::locate_error!(invalid()));
         }
         let engine = self.target.engine();
-        let spec = crate::engines::native_spec_for_id(&engine);
-        let (samples, rules) = (spec.samples(), spec.saved_captures());
+        let samples = crate::engines::native_spec_for_id(&engine).samples();
+        let rules = captures_of(&engine);
         let rows = observations.into_iter().map(|row| {
             if !row.is_valid_sample_for(&engine, samples) {
                 return Err(culprit_model::locate_error!(invalid()));

@@ -47,11 +47,6 @@ impl NativeEngineSpec for Yugabyte {
         Some(&culprit_yugabyte_portable::PROFILE)
     }
 
-    saved_captures!(
-        Yugabyte,
-        culprit_yugabyte_knowledge::evidence::YugabyteFact<crate::telemetry::MaintenanceProgressSnapshot>
-    );
-
     fn retained_catalog(&self) -> Box<dyn catalogs::CatalogProjection> {
         Box::new(culprit_yugabyte_knowledge::catalog_scan::archive::Archive::default())
     }

@@ -59,8 +59,6 @@ impl NativeEngineSpec for ClickHouse {
         Some(&culprit_clickhouse_portable::PROFILE)
     }
 
-    saved_captures!(Clickhouse, culprit_clickhouse_knowledge::evidence::ClickhouseFact);
-
     fn retained_catalog(&self) -> Box<dyn crate::retained_synthesis::collected_evidence::catalogs::CatalogProjection> {
         Box::new(crate::retained_synthesis::collected_evidence::catalogs::SettingsOnly)
     }

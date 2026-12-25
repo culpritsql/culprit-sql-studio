@@ -7,6 +7,7 @@ use culprit_protocol::scan_sources::{ArchiveSources, OptionalSources, ScanSource
 
 pub mod facts;
 mod own_rows;
+mod own_scans;
 
 pub use culprit_seventh_portable::ID;
 

@@ -135,7 +135,7 @@ pub(super) fn require_own_dataset(fact: &EngineFact, observed: Option<SnapshotDa
 /// What the archive says about a complete row.
 #[cfg(test)]
 pub(crate) fn archive_admits(row: &Observation, source: &CollectionDescription) -> bool {
-    let rules = crate::engines::native_spec_for_id(&source.target.engine()).saved_captures();
+    let rules = crate::retained_synthesis::collected_evidence::captures_of(&source.target.engine());
     super::export::validate_operational(row, source, rules).is_ok()
 }
 
@@ -149,7 +149,7 @@ pub(crate) fn capture_holds(fact: EngineFact, source: &CollectionDescription) ->
 #[cfg(test)]
 pub(crate) fn capture_holds_body(body: ObservationBody, source: &CollectionDescription) -> bool {
     let row = Observation::new(source.source.clone(), culprit_model::MeasurementScope::Database, body);
-    let rules = crate::engines::native_spec_for_id(&source.target.engine()).saved_captures();
+    let rules = crate::retained_synthesis::collected_evidence::captures_of(&source.target.engine());
     match &source.observation {
         SourceObservation::Snapshot { header: None, scope: Some(scope), .. } => rules.scope_holds(scope, source, &row),
         _ => super::unscoped_operational_row_fits(&row, source, rules),

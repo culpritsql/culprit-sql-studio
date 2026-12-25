@@ -50,8 +50,6 @@ impl NativeEngineSpec for Postgres {
         Some(&culprit_postgres_portable::PROFILE)
     }
 
-    saved_captures!(Postgres, crate::facts::PostgresFact, datasets);
-
     fn retained_catalog(&self) -> Box<dyn catalogs::CatalogProjection> {
         Box::new(culprit_postgres_knowledge::catalog_scan::archive::Archive::default())
     }

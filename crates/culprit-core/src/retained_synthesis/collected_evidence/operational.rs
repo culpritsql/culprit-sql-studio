@@ -111,7 +111,7 @@ pub(crate) fn analyze_operational_original_registered(
         }
         contributions = projection.contributions(read)?;
     } else if let Some(header) = source.observation.snapshot() {
-        let captures = crate::native_spec(engine.owner()).saved_captures();
+        let captures = super::own::captures_of(&engine.owner().id());
         captures.write(header.dataset, original, &mut snapshot, &mut measured)?;
     } else if source.observation.events().is_some() {
         populate_deadlocks(original, &mut snapshot, engine, &mut measured)?;

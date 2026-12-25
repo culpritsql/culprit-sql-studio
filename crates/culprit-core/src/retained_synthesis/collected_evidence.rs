@@ -32,7 +32,7 @@ pub use catalog_findings::analyze_catalog_originals_in;
 pub use operational::analyze_operational_original_in;
 pub(crate) use operational::analyze_operational_original_registered;
 pub use operational::{RetainedOperationalAnalysis, supports_operational};
-pub use own::is_shared;
+pub use own::{captures_of, is_shared};
 pub use settings::RetainedSettingsAnalysis;
 #[cfg(test)]
 mod tests;

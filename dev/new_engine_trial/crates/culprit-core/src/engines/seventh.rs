@@ -52,10 +52,6 @@ impl super::NativeEngineSpec for Seventh {
         Box::new(crate::retained_synthesis::collected_evidence::catalogs::SettingsOnly)
     }
 
-    fn saved_captures(&self) -> &'static dyn crate::retained_synthesis::collected_evidence::own::SavedCaptures {
-        &crate::retained_synthesis::collected_evidence::own::SharedCaptures
-    }
-
     fn settings(&self) -> Option<&dyn super::NativeSettings> {
         None
     }

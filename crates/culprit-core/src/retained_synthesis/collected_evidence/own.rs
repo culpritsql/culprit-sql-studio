@@ -16,6 +16,7 @@ use culprit_evidence::original_projection::{
     state::{CapturedRows, record_sources},
 };
 use culprit_model::{
+    EngineId,
     derived_diagnosis::{DerivedOutputGap, EvidenceUse},
     locate_error,
 };
@@ -27,6 +28,7 @@ use culprit_protocol::{
     },
     wait_semantics::{WaitCounterObservation, counters::WaitCounterRead},
 };
+use std::sync::LazyLock;
 
 /// An engine's saved captures, without the type of its facts.
 pub trait SavedCaptures: RowRules {
@@ -47,6 +49,16 @@ pub(crate) struct Host<Own: SavedScans<CollectionDescription, Observation>> {
     pub fact: fn(&EngineFact) -> Option<&Own>,
     pub dataset: fn(NativeDataset) -> Option<Own::Dataset>,
     pub question: fn(SourceReadQuestion) -> Option<Own::Question>,
+}
+
+culprit_knowledge_roster::engine_captures! {
+    fn engine_captures of EngineFact on NativeDataset asking SourceReadQuestion, placed by Host as SavedCaptures
+}
+
+/// The answers of one engine about its saved captures. An engine that Culprit has no code for has shared captures only.
+pub fn captures_of(engine: &EngineId) -> &'static dyn SavedCaptures {
+    static ENGINES: LazyLock<Vec<(EngineId, Box<dyn SavedCaptures>)>> = LazyLock::new(engine_captures);
+    ENGINES.iter().find(|(id, _)| id == engine).map_or(&SharedCaptures, |(_, captures)| &**captures)
 }
 
 type Recorded<Own> = <Own as SavedScans<CollectionDescription, Observation>>::Recorded;
@@ -92,7 +104,7 @@ pub fn is_shared(source: SavedSource<NativeDataset>) -> bool {
 /// What the checks do with this capture. `None` for what Culprit writes about itself.
 pub(crate) fn use_in_scan(source: &CollectionDescription) -> Option<ScanUse<()>> {
     let saved = SavedSource::of(source.observation.collection())?;
-    Some(crate::engines::native_spec_for_id(&source.target.engine()).saved_captures().use_in_scan(saved))
+    Some(captures_of(&source.target.engine()).use_in_scan(saved))
 }
 
 /// Why no check looked for findings in this capture.

@@ -349,3 +349,46 @@ macro_rules! engine_places {
         }
     };
 }
+
+/// Hand each engine's place in the host's unions to the host's own `$place`, for the captures that it saved. An
+/// engine that has datasets or questions of its own and doesn't say so in engines.toml doesn't compile.
+#[macro_export]
+macro_rules! engine_captures {
+    ($vis:vis fn $captures:ident of $facts:ident on $datasets:ident asking $questions:ident, placed by $place:ident as $answers:ident) => {
+        #[allow(unreachable_patterns, reason = "One engine alone may have such facts")]
+        $vis fn $captures() -> Vec<(::culprit_model::EngineId, Box<dyn $answers>)> {
+            vec![
+                ($crate::mssql::ID, Box::new($place {
+                    fact: |fact: &$facts| match fact { $facts::Mssql(own) => Some(own), _ => None },
+                    dataset: |asked: $datasets| match asked { $datasets::Mssql(own) => Some(own), _ => None },
+                    question: |asked: $questions| match asked { $questions::Mssql(own) => Some(own), _ => None },
+                })),
+                ($crate::postgres::ID, Box::new($place {
+                    fact: |fact: &$facts| match fact { $facts::Postgres(own) => Some(own), _ => None },
+                    dataset: |asked: $datasets| match asked { $datasets::Postgres(own) => Some(own), _ => None },
+                    question: |asked: $questions| match asked { $questions::Postgres(own) => Some(own), _ => None },
+                })),
+                ($crate::yugabyte::ID, Box::new($place {
+                    fact: |fact: &$facts| match fact { $facts::Yugabyte(own) => Some(own), _ => None },
+                    dataset: |_| None::<::std::convert::Infallible>,
+                    question: |_| None::<::std::convert::Infallible>,
+                })),
+                ($crate::mysql::ID, Box::new($place {
+                    fact: |fact: &$facts| match fact { $facts::Mysql(own) => Some(own), _ => None },
+                    dataset: |asked: $datasets| match asked { $datasets::Mysql(own) => Some(own), _ => None },
+                    question: |asked: $questions| match asked { $questions::Mysql(own) => Some(own), _ => None },
+                })),
+                ($crate::sqlite::ID, Box::new($place {
+                    fact: |fact: &$facts| match fact { $facts::Sqlite(own) => Some(own), _ => None },
+                    dataset: |_| None::<::std::convert::Infallible>,
+                    question: |_| None::<::std::convert::Infallible>,
+                })),
+                ($crate::clickhouse::ID, Box::new($place {
+                    fact: |fact: &$facts| match fact { $facts::Clickhouse(own) => Some(own), _ => None },
+                    dataset: |_| None::<::std::convert::Infallible>,
+                    question: |_| None::<::std::convert::Infallible>,
+                })),
+            ]
+        }
+    };
+}

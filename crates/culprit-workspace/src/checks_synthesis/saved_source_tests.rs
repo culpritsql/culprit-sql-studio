@@ -1,5 +1,8 @@
 //! What Culprit collects either reaches a check, or the engine says why not.
-use culprit_core::{native_spec, retained_synthesis::collected_evidence::is_shared, telemetry::*};
+use culprit_core::{
+    retained_synthesis::collected_evidence::{captures_of, is_shared},
+    telemetry::*,
+};
 use culprit_model::{
     Engine, StateSourceCoverage,
     derived_diagnosis::{DerivedOutputCoverage, EvidenceUse},
@@ -32,7 +35,7 @@ fn collection(selector: &RecipeSelector) -> TelemetryCollection {
 fn answers(engine: Engine) -> Vec<(String, SavedSource<NativeDataset>, ScanUse<()>)> {
     let recipes = crate::registry::registration(engine.id()).unwrap().telemetry_recipes().to_vec();
     assert!(!recipes.is_empty(), "{} has no recipes", engine.id());
-    let captures = native_spec(engine).saved_captures();
+    let captures = captures_of(&engine.id());
     let answer = |recipe: RecipeDescriptor| {
         let source = SavedSource::of(collection(&recipe.selector))?;
         Some((recipe.id, source, captures.use_in_scan(source)))

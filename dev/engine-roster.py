@@ -40,6 +40,7 @@ class Knowledge:
     features: tuple[str, ...]
     reports: str | None
     prepared: str | None
+    datasets: bool
 
 
 @dataclass(frozen=True)
@@ -117,7 +118,7 @@ def parse_codecs(field: str, rows: object) -> tuple[Codec, ...]:
 
 def parse_knowledge(tag: str, row: object) -> Knowledge:
     fields = {"package", "fact", "over", "answers"}
-    if not isinstance(row, dict) or not fields <= row.keys() <= fields | {"features", "reports", "prepared"}:
+    if not isinstance(row, dict) or not fields <= row.keys() <= fields | {"features", "reports", "prepared", "datasets"}:
         raise ValueError(f"{tag}: knowledge must declare {', '.join(sorted(fields))}")
     package, fact, reports = row["package"], row["fact"], row.get("reports")
     prepared = row.get("prepared")
@@ -133,7 +134,10 @@ def parse_knowledge(tag: str, row: object) -> Knowledge:
         require_unique(f"{tag} {field}", values)
     if any(not re.fullmatch(r"[A-Z][A-Za-z0-9]*", name) for name in row["over"]):
         raise ValueError(f"{tag}: over must name types of the host")
-    return Knowledge(package, fact, tuple(row["over"]), tuple(row["answers"]), tuple(row.get("features", ())), reports, prepared)
+    if type(row.get("datasets", False)) is not bool:
+        raise ValueError(f"{tag}: datasets must say whether the engine has datasets and questions of its own")
+    return Knowledge(package, fact, tuple(row["over"]), tuple(row["answers"]), tuple(row.get("features", ())), reports, prepared,
+                     row.get("datasets", False))
 
 
 def parse_owner(row: object) -> Owner:
@@ -717,6 +721,31 @@ def render_knowledge_union(manifest: Manifest) -> str:
             ])
         return [*rows, "                ]", "            }", "        }", "    };", "}"]
 
+    def captures() -> list[str]:
+        """Where each engine's facts, datasets and questions stand in the unions of the host that reads its captures."""
+        rows = [
+            "",
+            "/// Hand each engine's place in the host's unions to the host's own `$place`, for the captures that it saved. An",
+            "/// engine that has datasets or questions of its own and doesn't say so in engines.toml doesn't compile.",
+            "#[macro_export]",
+            "macro_rules! engine_captures {",
+            "    ($vis:vis fn $captures:ident of $facts:ident on $datasets:ident asking $questions:ident, placed by $place:ident as $answers:ident) => {",
+            "        #[allow(unreachable_patterns, reason = \"One engine alone may have such facts\")]",
+            "        $vis fn $captures() -> Vec<(::culprit_model::EngineId, Box<dyn $answers>)> {",
+            "            vec![",
+        ]
+        for owner in owners:
+            def own(union: str) -> str:
+                return f"|asked: {union}| match asked {{ {union}::{owner.variant}(own) => Some(own), _ => None }}" if owner.knowledge.datasets else "|_| None::<::std::convert::Infallible>"
+            rows.extend([
+                f"                ($crate::{owner.tag.replace('-', '_')}::ID, Box::new($place {{",
+                f"                    fact: |fact: &$facts| match fact {{ $facts::{owner.variant}(own) => Some(own), _ => None }},",
+                f"                    dataset: {own('$datasets')},",
+                f"                    question: {own('$questions')},",
+                "                })),",
+            ])
+        return [*rows, "            ]", "        }", "    };", "}"]
+
     arm(EVERY, owners, False)
     for group, doc in manifest.answer_groups.items():
         lines.append(f"    // {doc}")
@@ -726,6 +755,7 @@ def render_knowledge_union(manifest: Manifest) -> str:
         lines.extend(own_reports())
     if any(owner.knowledge.prepared for owner in owners):
         lines.extend(places())
+    lines.extend(captures())
     return "\n".join([*lines, ""])
 
 

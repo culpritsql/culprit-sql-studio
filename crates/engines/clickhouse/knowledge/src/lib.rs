@@ -4,6 +4,7 @@
 mod bindings;
 
 pub use check_list::ClickhouseCheck;
+pub use culprit_clickhouse_portable::ID;
 
 pub mod analysis_policy;
 mod check_list;

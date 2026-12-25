@@ -52,8 +52,6 @@ impl NativeEngineSpec for Mysql {
         Some(&culprit_mysql_portable::PROFILE)
     }
 
-    saved_captures!(Mysql, crate::facts::MysqlFact, datasets);
-
     fn retained_catalog(&self) -> Box<dyn catalogs::CatalogProjection> {
         Box::new(culprit_mysql_knowledge::catalog::TableEngines::default())
     }

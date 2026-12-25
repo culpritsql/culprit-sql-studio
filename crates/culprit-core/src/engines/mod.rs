@@ -27,31 +27,6 @@ macro_rules! decline_policies {
 }
 use decline_policies;
 
-/// The answer of an engine for its saved captures. Its name is the one in Core's unions of facts and datasets.
-macro_rules! saved_captures {
-    ($engine:ident, $facts:ty) => {
-        saved_captures!(@answer $engine, $facts, |_| None, |_| None);
-    };
-    ($engine:ident, $facts:ty, datasets) => {
-        saved_captures!(@answer $engine, $facts, |dataset| {
-            if let crate::telemetry::NativeDataset::$engine(own) = dataset { Some(own) } else { None }
-        }, |question| {
-            if let crate::telemetry::SourceReadQuestion::$engine(own) = question { Some(own) } else { None }
-        });
-    };
-    (@answer $engine:ident, $facts:ty, $dataset:expr, $question:expr) => {
-        fn saved_captures(&self) -> &'static dyn crate::retained_synthesis::collected_evidence::own::SavedCaptures {
-            const CAPTURES: &crate::retained_synthesis::collected_evidence::own::Host<$facts> =
-                &crate::retained_synthesis::collected_evidence::own::Host {
-                    fact: |fact| if let crate::facts::EngineFact::$engine(own) = fact { Some(own) } else { None },
-                    dataset: $dataset,
-                    question: $question,
-                };
-            CAPTURES
-        }
-    };
-}
-
 pub(crate) mod clickhouse;
 pub(crate) use clickhouse::CLICKHOUSE_OPERATIONAL_READ;
 mod inputs;

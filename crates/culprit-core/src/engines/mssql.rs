@@ -57,8 +57,6 @@ impl NativeEngineSpec for Mssql {
         Some(&culprit_mssql_portable::PROFILE)
     }
 
-    saved_captures!(Mssql, crate::facts::MssqlFact, datasets);
-
     fn retained_catalog(&self) -> Box<dyn catalogs::CatalogProjection> {
         Box::new(culprit_mssql::synthesis::catalog_projection::RetainedCatalog::default())
     }

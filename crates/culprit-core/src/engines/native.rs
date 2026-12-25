@@ -1,4 +1,3 @@
-use crate::retained_synthesis::collected_evidence::own::{SavedCaptures, SharedCaptures};
 use culprit_model::Engine;
 use culprit_protocol::editor::EditorCatalogQueries;
 
@@ -38,8 +37,6 @@ pub trait NativeEngineSpec: Send + Sync {
     fn retained_settings(&self) -> &dyn NativeRetainedSettings;
     fn samples(&self) -> &dyn NativeSamples;
 
-    /// What a scan without a server does with each kind of capture.
-    fn saved_captures(&self) -> &'static dyn SavedCaptures;
     fn scan(&self) -> &dyn NativeScan;
     fn sections(&self) -> &dyn NativeSections;
 
@@ -182,10 +179,6 @@ impl NativeEngineSpec for Portable {
 
     fn retained_catalog(&self) -> Box<dyn crate::retained_synthesis::collected_evidence::catalogs::CatalogProjection> {
         Box::new(crate::retained_synthesis::collected_evidence::catalogs::SettingsOnly)
-    }
-
-    fn saved_captures(&self) -> &'static dyn SavedCaptures {
-        &SharedCaptures
     }
 
     fn settings(&self) -> Option<&dyn NativeSettings> {

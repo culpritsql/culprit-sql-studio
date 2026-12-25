@@ -69,8 +69,6 @@ impl NativeEngineSpec for Sqlite {
         Some(&culprit_sqlite_portable::PROFILE)
     }
 
-    saved_captures!(Sqlite, culprit_sqlite_knowledge::evidence::SqliteFact);
-
     fn retained_catalog(&self) -> Box<dyn crate::retained_synthesis::collected_evidence::catalogs::CatalogProjection> {
         Box::new(crate::retained_synthesis::collected_evidence::catalogs::SettingsOnly)
     }

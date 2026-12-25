@@ -5,7 +5,7 @@ use super::{
     StateSnapshotDescription, TelemetryRecord, invalid_page, own_rows::require_own_dataset, require_rule,
     unscoped_operational_row_fits,
 };
-use crate::telemetry::WaitCounterBinding;
+use crate::{retained_synthesis::collected_evidence::captures_of, telemetry::WaitCounterBinding};
 use culprit_model::locate_error;
 use culprit_model::{plan::DefinitionPayload, time::canonical_time};
 use culprit_protocol::source_read::ReadQuestion;
@@ -99,7 +99,7 @@ impl TelemetryRecord {
                 })?
             }
             Self::Operational(row) => {
-                let rules = crate::engines::native_spec_for_id(&source.target.engine()).saved_captures();
+                let rules = captures_of(&source.target.engine());
                 validate_operational(row, source, rules)?;
             }
             Self::ObjectDefinition(row) => {
