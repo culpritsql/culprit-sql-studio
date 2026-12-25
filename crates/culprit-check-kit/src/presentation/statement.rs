@@ -6,6 +6,7 @@ use culprit_model::{
 };
 
 use culprit_model::disclosure::SqlDisclosure;
+use culprit_model::request_code::{CodeContent, RequestCode};
 pub use culprit_model::sql::scanner::bounded_template;
 use culprit_model::sql::scanner::template_prefix;
 use serde_json::{Value, json};
@@ -90,6 +91,18 @@ pub fn statement_json(payload: &DefinitionPayload, policy: Option<SqlDisclosure>
             json!({"availability":"available", "preview":preview.text, "preview_truncated":preview.truncated})
         }
         DefinitionPayload::Unavailable { reason } => json!({"availability":"unavailable", "reason":reason}),
+    }
+}
+
+/// The batch or module of a request without a current statement. Its text never appears under `statement`.
+pub fn code_json(code: &RequestCode, policy: Option<SqlDisclosure>) -> Value {
+    let phase = code.phase;
+    match &code.content {
+        CodeContent::Unknown => json!({"phase":phase, "kind":"unknown"}),
+        CodeContent::Batch { text } => json!({"phase":phase, "kind":"batch", "text":statement_json(text, policy)}),
+        CodeContent::Module { object, name, lookup } => {
+            json!({"phase":phase, "kind":"module", "object":object, "name":name, "lookup":lookup})
+        }
     }
 }
 

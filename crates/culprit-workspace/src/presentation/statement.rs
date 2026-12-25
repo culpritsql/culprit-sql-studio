@@ -1,20 +1,5 @@
 //! One bounded SQL excerpt and native-unavailability wording for observation output.
 pub use culprit_check_kit::presentation::statement::*;
-use culprit_model::disclosure::SqlDisclosure;
-use culprit_protocol::activity::{CodeContent, RequestCode};
-use serde_json::{Value, json};
-
-/// The batch or module of a request without a current statement. Its text never appears under `statement`.
-pub(super) fn code_json(code: &RequestCode, policy: Option<SqlDisclosure>) -> Value {
-    let phase = code.phase;
-    match &code.content {
-        CodeContent::Unknown => json!({"phase":phase, "kind":"unknown"}),
-        CodeContent::Batch { text } => json!({"phase":phase, "kind":"batch", "text":statement_json(text, policy)}),
-        CodeContent::Module { object, name, lookup } => {
-            json!({"phase":phase, "kind":"module", "object":object, "name":name, "lookup":lookup})
-        }
-    }
-}
 
 #[cfg(test)]
 mod tests {

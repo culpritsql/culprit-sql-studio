@@ -1,5 +1,5 @@
 //! What a request ran when the server named its text but no statement in it.
-use culprit_model::{GrammarProfile, NativeIdentity, plan::DefinitionPayload};
+use crate::{GrammarProfile, NativeIdentity, plan::DefinitionPayload};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -8,8 +8,8 @@ const MAX_MODULE_NAME_BYTES: usize = 1024;
 
 /// The server's handle of a batch or a procedure. It is no statement: counters, plans and Query Store are kept for each
 /// statement, so this has a type of its own, and nothing there can be looked up with it.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 #[serde(transparent)]
 pub struct CodeIdentity(NativeIdentity);
 
@@ -38,8 +38,8 @@ impl CodeIdentity {
 }
 
 /// Why the server named no current statement of a request. Only the reader of an engine can tell.
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model)]
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 #[serde(rename_all = "kebab-case")]
 pub enum CodePhase {
     /// The server was still compiling the code.
@@ -50,8 +50,8 @@ pub enum CodePhase {
 }
 
 /// The code of a request without a current statement.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 #[serde(deny_unknown_fields)]
 pub struct RequestCode {
     pub identity: CodeIdentity,
@@ -59,8 +59,8 @@ pub struct RequestCode {
     pub phase: CodePhase,
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum CodeContent {
     /// The handle doesn't say what it is, and no text was read for it.
@@ -81,8 +81,8 @@ pub enum CodeContent {
 }
 
 /// The command that shows a name, and the right that it needs. The reader of the engine gives both.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 #[serde(deny_unknown_fields)]
 pub struct NameLookup {
     pub command: String,
@@ -132,78 +132,13 @@ impl RequestCode {
     }
 }
 
-/// What a request was doing when a row recorded it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum RequestWork<'a> {
-    Statement(&'a NativeIdentity),
-    Code(&'a CodeIdentity),
-    /// The server named neither.
-    Unnamed,
-}
-
-impl<'a> RequestWork<'a> {
-    pub fn new(statement: Option<&'a NativeIdentity>, code: Option<&'a CodeIdentity>) -> Self {
-        match (statement, code) {
-            (Some(statement), _) => Self::Statement(statement),
-            (None, Some(code)) => Self::Code(code),
-            (None, None) => Self::Unnamed,
-        }
-    }
-
-    /// Whether the same request, seen later, still does this work. From its code it goes on to a statement of that code.
-    /// A statement that appears in any other request is new work, and so is other code.
-    pub fn goes_on_as(self, now: RequestWork<'_>) -> bool {
-        match (self, now) {
-            (Self::Statement(before), RequestWork::Statement(now)) => before == now,
-            (Self::Code(before), RequestWork::Code(now)) => before == now,
-            (Self::Code(before), RequestWork::Statement(now)) => before.contains(now),
-            (Self::Unnamed, RequestWork::Unnamed) => true,
-            _ => false,
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_model::plan::PayloadUnavailable;
+    use crate::plan::PayloadUnavailable;
 
     fn code(handle: &str) -> CodeIdentity {
         CodeIdentity::new(NativeIdentity::new(handle).qualified("database", "7"))
-    }
-
-    fn statement(handle: &str, database: &str) -> NativeIdentity {
-        NativeIdentity::new(handle).qualified("database", database).qualified("start", "0")
-    }
-
-    #[test]
-    fn a_request_goes_on_from_its_code_to_a_statement_of_it_and_never_back() {
-        let (batch, other) = (code("AB"), code("CD"));
-        let (first, foreign, elsewhere) = (statement("AB", "7"), statement("CD", "7"), statement("AB", "8"));
-        let work = |statement| RequestWork::new(Some(statement), None);
-        let before = RequestWork::new(None, Some(&batch));
-        assert!(before.goes_on_as(work(&first)));
-        assert!(before.goes_on_as(RequestWork::Code(&batch)));
-        assert!(work(&first).goes_on_as(work(&first)));
-        assert!(RequestWork::Unnamed.goes_on_as(RequestWork::new(None, None)));
-        for (earlier, now) in [
-            (before, work(&foreign)),
-            (before, work(&elsewhere)),
-            (before, RequestWork::Code(&other)),
-            (before, RequestWork::Unnamed),
-            (work(&first), before),
-            (work(&first), work(&foreign)),
-            (RequestWork::Unnamed, before),
-            (RequestWork::Unnamed, work(&first)),
-        ] {
-            assert!(!earlier.goes_on_as(now), "{earlier:?} -> {now:?}");
-        }
-    }
-
-    #[test]
-    fn a_statement_is_named_before_the_code_around_it() {
-        let (batch, first) = (code("AB"), statement("AB", "7"));
-        assert_eq!(RequestWork::new(Some(&first), Some(&batch)), RequestWork::Statement(&first));
     }
 
     #[test]

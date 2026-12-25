@@ -76,6 +76,8 @@ pub mod refinement;
 #[cfg(not(culprit_browser_catalog))]
 pub mod replication;
 #[cfg(not(culprit_browser_catalog))]
+pub mod request_code;
+#[cfg(not(culprit_browser_catalog))]
 pub mod resources;
 pub mod roster;
 #[cfg(not(culprit_browser_catalog))]
