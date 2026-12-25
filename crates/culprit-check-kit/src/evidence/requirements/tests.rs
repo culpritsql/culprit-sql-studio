@@ -23,12 +23,15 @@ use culprit_model::{
 };
 
 use super::{
-    EvidenceContribution, EvidencePolicy, NeededBy, NoEvidenceContribution, Observation, PostureMeasure, QueryMeasure,
-    Requirement, ScanEvidenceSource, TableMeasure, assess_in, assess_with, comparable_plans,
+    Beside, EvidenceContribution, EvidencePolicy, NeededBy, NoEvidenceContribution, Observation, PostureMeasure,
+    QueryMeasure, Requirement, ScanEvidenceSource, TableMeasure, assess_in, assess_with, comparable_plans,
     index_catalog_for_table_with, index_catalog_with, parameter_spread_is_measured, timeline_problem,
     variance_is_measured,
 };
-use crate::test_support::{ScanFixture, profile};
+use crate::{
+    PlansOfDay,
+    test_support::{ScanFixture, profile},
+};
 
 fn fields() -> SnapshotBaseFields {
     SnapshotBaseFields {
@@ -369,7 +372,7 @@ fn snapshot_base_assesses_all_portable_query_measures_from_actual_fields() {
         }
     }
     assert!(matches!(
-        assess_with(&[Requirement::Query(QueryMeasure::InternalRetries)], &base, access, &RetryContribution, None),
+        assess_with(&[Requirement::Query(QueryMeasure::InternalRetries)], &base, access, &RetryContribution, Beside::default()),
         CheckEvidence::Queries { ref assessed, reason: None } if assessed == &["q1"]
     ));
 
@@ -396,6 +399,44 @@ fn snapshot_base_assesses_all_portable_query_measures_from_actual_fields() {
             "expected unmeasured query for {measure:?}"
         );
     }
+}
+
+#[test]
+fn a_query_with_one_plan_in_its_hour_is_judged_by_the_plans_of_the_day() {
+    let requirement = [Requirement::Query(QueryMeasure::PlanVariants)];
+    let access = EngineAccess::admitted(profile::engine());
+    let mut f = fields();
+    f.workload = Some(workload(vec![query("q1")]));
+    let base = assemble(f);
+    let plan = |id: &str, is_forced| PlanVariant {
+        native_identity: None,
+        id: id.into(),
+        executions: 20.0,
+        total_time_ms: 200.0,
+        mean_time_ms: 10.0,
+        first_seen: Some("2026-10-11T08:00:00Z".into()),
+        last_seen: Some("2026-10-11T09:00:00Z".into()),
+        is_forced,
+        min_time_ms: None,
+        max_time_ms: None,
+        stddev_time_ms: None,
+        compiled: None,
+        cpu_time_ms: None,
+        logical_reads: None,
+        page_server_reads: None,
+    };
+    let assess = |plans| {
+        let day = PlansOfDay::from([("q1".to_owned(), plans)]);
+        let beside = Beside { plans_of_day: Some(&day), ..Beside::default() };
+        assess_with(&requirement, &base, access, &NoEvidenceContribution, beside)
+    };
+    let two = |is_forced| vec![plan("fast", Some(false)), plan("slow", is_forced)];
+    assert!(
+        matches!(assess(two(Some(false))), CheckEvidence::Queries { assessed, reason: None } if assessed == ["q1"])
+    );
+    assert!(matches!(assess(two(None)), CheckEvidence::Insufficient(_)));
+    assert!(matches!(assess(vec![plan("slow", Some(false))]), CheckEvidence::Insufficient(_)));
+    assert!(matches!(assess_in(&requirement, &base, access), CheckEvidence::Insufficient(_)));
 }
 
 #[test]
@@ -647,11 +688,23 @@ fn snapshot_base_assesses_tables_statistics_foreign_keys_pressure_settings_deadl
     ));
     let observation = [Requirement::Additional(&[])];
     assert!(matches!(
-        assess_with(&observation, &base, access, &NoEvidenceContribution, Some(base.has_settings())),
+        assess_with(
+            &observation,
+            &base,
+            access,
+            &NoEvidenceContribution,
+            Beside { observed: Some(base.has_settings()), ..Beside::default() }
+        ),
         CheckEvidence::Available
     ));
     assert!(matches!(
-        assess_with(&observation, &base, access, &NoEvidenceContribution, Some(false)),
+        assess_with(
+            &observation,
+            &base,
+            access,
+            &NoEvidenceContribution,
+            Beside { observed: Some(false), ..Beside::default() }
+        ),
         CheckEvidence::Insufficient(_)
     ));
     assert!(matches!(assess_in(&observation, &base, access), CheckEvidence::Unavailable(_)));
@@ -820,7 +873,7 @@ fn the_plan_cache_is_judged_only_when_its_totals_were_read() {
         f.sources.extend(state.map(|state| outcome("cache totals", state, None)));
         let requirement = [Requirement::Query(QueryMeasure::FamiliesOrPlanCache)];
         let access = EngineAccess::admitted(profile::engine());
-        match assess_with(&requirement, &assemble(f), access, &Engine(source), None) {
+        match assess_with(&requirement, &assemble(f), access, &Engine(source), Beside::default()) {
             CheckEvidence::Queries { reason: None, .. } => true,
             CheckEvidence::AllBut { findings, .. } => {
                 assert_eq!(findings, ["query-family:plan-cache"]);
@@ -960,7 +1013,7 @@ fn a_run_that_failed_and_one_that_was_cancelled_are_known_apart() {
         let requirement = [Requirement::Query(QueryMeasure::Failures)];
         let access = EngineAccess::admitted(profile::engine());
         matches!(
-            assess_with(&requirement, &assemble(f), access, &Engine { counts_cancelled_runs }, None),
+            assess_with(&requirement, &assemble(f), access, &Engine { counts_cancelled_runs }, Beside::default()),
             CheckEvidence::Queries { reason: None, .. }
         )
     };
@@ -1166,7 +1219,7 @@ fn engine_contributions_drive_sharding_settings_applicability_and_per_node_reset
     let every = SettingsContribution { sources: &[("engine-extra-settings", NeededBy::Every)], applicable: false };
     assert!(matches!(assess_in(&[Requirement::Settings], &settings_base, access), CheckEvidence::Available));
     assert!(matches!(
-        assess_with(&[Requirement::Settings], &settings_base, access, &every, None),
+        assess_with(&[Requirement::Settings], &settings_base, access, &every, Beside::default()),
         CheckEvidence::Insufficient(reason) if reason.text() == "extra settings denied"
     ));
     assert!(matches!(
@@ -1174,7 +1227,7 @@ fn engine_contributions_drive_sharding_settings_applicability_and_per_node_reset
         CheckEvidence::Available
     ));
     assert!(matches!(
-        assess_with(&[Requirement::ConfigurationApplicability], &settings_base, access, &every, None),
+        assess_with(&[Requirement::ConfigurationApplicability], &settings_base, access, &every, Beside::default()),
         CheckEvidence::Insufficient(reason) if reason.text() == "role qualification missing"
     ));
 
@@ -1182,7 +1235,7 @@ fn engine_contributions_drive_sharding_settings_applicability_and_per_node_reset
     let configuration = [Requirement::Settings, Requirement::ConfigurationApplicability];
     let judged = |sources| {
         let contribution = SettingsContribution { sources, applicable: true };
-        assess_with(&configuration, &settings_base, access, &contribution, None)
+        assess_with(&configuration, &settings_base, access, &contribution, Beside::default())
     };
     let CheckEvidence::AllBut { findings, reason } =
         judged(&[("engine-extra-settings", NeededBy::Only(&["x"])), ("others", NeededBy::Only(&["y"]))])
@@ -1210,7 +1263,7 @@ fn engine_contributions_drive_sharding_settings_applicability_and_per_node_reset
         if recorded {
             f.sources.push(outcome(sources::TABLES, SourceState::Empty, None));
         }
-        assess_with(&[Requirement::Settings], &assemble(f), access, &Declared(declared), None)
+        assess_with(&[Requirement::Settings], &assemble(f), access, &Declared(declared), Beside::default())
     };
     assert!(matches!(
         silent(&[OTHER, TABLES], false),
@@ -1224,7 +1277,7 @@ fn engine_contributions_drive_sharding_settings_applicability_and_per_node_reset
         f.sources = state.into_iter().map(|state| outcome(sources::TABLES, state, Some("denied"))).collect();
         let base = assemble(f);
         let claim = index_catalog_with(&base, access, &Declared(&[TABLES])).is_none();
-        (assess_with(&[Requirement::IndexCatalog], &base, access, &Declared(&[TABLES]), None), claim)
+        (assess_with(&[Requirement::IndexCatalog], &base, access, &Declared(&[TABLES]), Beside::default()), claim)
     };
     assert!(matches!(catalog(None), (CheckEvidence::Insufficient(_), false)));
     assert!(matches!(catalog(Some(SourceState::Unavailable)), (CheckEvidence::Unavailable(_), false)));
@@ -1284,7 +1337,7 @@ fn engine_contributions_drive_sharding_settings_applicability_and_per_node_reset
         }
     }
     assert!(matches!(
-        assess_with(&[Requirement::IndexHistory], &scoped, per_node_access, &PerNodeContribution, None),
+        assess_with(&[Requirement::IndexHistory], &scoped, per_node_access, &PerNodeContribution, Beside::default()),
         CheckEvidence::Available
     ));
 }

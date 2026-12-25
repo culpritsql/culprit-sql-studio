@@ -21,7 +21,7 @@ use culprit_model::{
 };
 
 use crate::{
-    ListedCheck, SharedCheck,
+    ListedCheck, PlansOfDay, SharedCheck,
     storage::{StorageCoverage, storage_subject, timing_coverage},
     workload_family::PLAN_CACHE_SUBJECT,
 };
@@ -583,7 +583,7 @@ pub fn assess_in<S: ScanEvidenceSource + ?Sized>(
     s: &S,
     engine: EngineAccess,
 ) -> CheckEvidence {
-    assess_with(requirements, s, engine, &NoEvidenceContribution, None)
+    assess_with(requirements, s, engine, &NoEvidenceContribution, Beside::default())
 }
 
 /// The check runs as soon as one question has evidence. The first gap says what it couldn't answer.
@@ -614,6 +614,14 @@ fn separate(questions: impl Iterator<Item = CheckEvidence>) -> CheckEvidence {
     }
 }
 
+/// What is known beside the scan itself.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Beside<'a> {
+    /// Whether the check's additional observation was made. `None` if the check declares none.
+    pub observed: Option<bool>,
+    pub plans_of_day: Option<&'a PlansOfDay>,
+}
+
 /// The registered owner supplies stable evidence rules. Each check independently reports
 /// whether its additional observation was made for this scan. Absence of a verdict stays unknown.
 pub fn assess_with<S: ScanEvidenceSource + ?Sized>(
@@ -621,14 +629,14 @@ pub fn assess_with<S: ScanEvidenceSource + ?Sized>(
     s: &S,
     engine: EngineAccess,
     contribution: &dyn EvidenceContribution<S>,
-    additional_observation: Option<bool>,
+    beside: Beside<'_>,
 ) -> CheckEvidence {
     if requirements.is_empty() {
         return CheckEvidence::Insufficient(message!("evidence.undeclared").into());
     }
     let mut result = CheckEvidence::Available;
     for requirement in requirements {
-        match requirement.assess(s, engine, contribution, additional_observation) {
+        match requirement.assess(s, engine, contribution, beside) {
             evidence @ CheckEvidence::Unavailable(_) => return evidence,
             evidence @ CheckEvidence::NotApplicable(_) => result = evidence,
             evidence @ CheckEvidence::Insufficient(_)
@@ -754,6 +762,7 @@ fn assessed_query_ids<S: ScanEvidenceSource + ?Sized>(
     measure: QueryMeasure,
     engine: EngineAccess,
     contribution: &dyn EvidenceContribution<S>,
+    plans_of_day: Option<&PlansOfDay>,
 ) -> Vec<String> {
     let Some(w) = s.workload() else { return Vec::new() };
     w.queries
@@ -763,7 +772,10 @@ fn assessed_query_ids<S: ScanEvidenceSource + ?Sized>(
             let costs: Option<&QueryCosts> = q.costs.as_ref().map(AsRef::as_ref);
             match measure {
                 QueryMeasure::Timeline => timeline_is_measured(w.timeline.as_ref(), q.trend.as_ref()),
-                QueryMeasure::PlanVariants => measured_plan_variants(q.workload_plans()),
+                QueryMeasure::PlanVariants => match plans_of_day.and_then(|day| day.get(&q.id)) {
+                    Some(plans) => measured_plan_variants(plans),
+                    None => measured_plan_variants(q.workload_plans()),
+                },
                 QueryMeasure::Variance => variance_is_measured(q.stddev_time_ms, q.max_time_ms, q.executions),
                 QueryMeasure::ParameterSpread => {
                     comparable_plans(q).len() >= 2 || parameter_spread_is_measured(q.spread.as_ref())
@@ -813,7 +825,7 @@ impl Requirement<'_> {
         s: &S,
         engine: EngineAccess,
         contribution: &dyn EvidenceContribution<S>,
-        additional_observation: Option<bool>,
+        beside: Beside<'_>,
     ) -> CheckEvidence {
         use CheckEvidence::*;
         let insufficient = |why: Message| Insufficient(why.into());
@@ -827,9 +839,9 @@ impl Requirement<'_> {
                 assess_observed(s, policy, has_observation(s, *observation), sources)
             }
             Self::Separate(questions) => {
-                separate(questions.iter().map(|one| one.assess(s, engine, contribution, additional_observation)))
+                separate(questions.iter().map(|one| one.assess(s, engine, contribution, beside)))
             }
-            Self::Additional(sources) => match additional_observation {
+            Self::Additional(sources) => match beside.observed {
                 Some(observed) => assess_observed(s, policy, observed, sources),
                 None => Unavailable(message!("evidence.source_not_recorded").into()),
             },
@@ -862,7 +874,7 @@ impl Requirement<'_> {
                 insufficient(message!("evidence.index_usage_scope"))
             }
             Self::IndexHistory => index_history(s, engine.profile(), contribution),
-            Self::Query(measure) => query(*measure, s, engine, contribution),
+            Self::Query(measure) => query(*measure, s, engine, contribution, beside.plans_of_day),
             Self::Tables(measure) => tables(*measure, s, policy),
             Self::Posture(measure) => posture_evidence(*measure, s, policy),
             Self::Statistics => {
@@ -1027,6 +1039,7 @@ fn query<S: ScanEvidenceSource + ?Sized>(
     s: &S,
     engine: EngineAccess,
     contribution: &dyn EvidenceContribution<S>,
+    plans_of_day: Option<&PlansOfDay>,
 ) -> CheckEvidence {
     use CheckEvidence::*;
     let insufficient = |why: Message| Insufficient(why.into());
@@ -1105,7 +1118,7 @@ fn query<S: ScanEvidenceSource + ?Sized>(
     if let Some(reason) = gap(s, contribution.policy(), detail_sources) {
         return Insufficient(reason);
     }
-    let assessed = assessed_query_ids(s, measure, engine, contribution);
+    let assessed = assessed_query_ids(s, measure, engine, contribution, plans_of_day);
     if matches!(
         measure,
         QueryMeasure::Work | QueryMeasure::Shares(_) | QueryMeasure::RoundTrips | QueryMeasure::Histograms

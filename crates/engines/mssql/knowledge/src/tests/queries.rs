@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use culprit_check_kit::{
     counter_period::CounterWindow,
     engine_policy::AnalysisPolicies,
@@ -10,8 +12,8 @@ use culprit_check_kit::{
 };
 use culprit_model::Counter;
 use culprit_model::{
-    DatabaseIdentity, Fix, MeasurementScope, NativeQueryIdentity, ResetMarker, ResolvedServer, Severity, SnapshotBase,
-    SqlIdent, WorkloadKind,
+    DatabaseIdentity, Fix, MeasurementScope, NativePlanIdentity, NativeQueryIdentity, ResetMarker, ResolvedServer,
+    Severity, SnapshotBase, SqlIdent, WorkloadKind,
     catalog::{IndexStat, MissingIndex},
     finding::{Finding, FixActionKind},
     format,
@@ -351,6 +353,29 @@ fn replaced_plan(slower: f64, total_ms: f64) -> Vec<Finding> {
     findings_prepared(&fixture, |fixture| run(fixture, &PlanRegression::bind(fixture.base())))
 }
 
+/// For most of the day, the same statement ran with a faster plan. The scan is about an hour in which it ran this often
+/// with the plan that replaced it, for ten seconds each, and that took this part of the time.
+fn replaced_before(runs: f64, share: f64) -> Vec<Finding> {
+    let numbered = |plan: PlanVariant, number: &str| {
+        let query = NativeQueryIdentity { query_id: "42".into(), qualifiers: BTreeMap::new() };
+        let identity = NativePlanIdentity { plan_id: number.into(), query, qualifiers: BTreeMap::new() };
+        PlanVariant { native_identity: Some(identity), ..plan }
+    };
+    let fast = PlanVariant { last_seen: Some("2026-10-11T09:00:00Z".into()), ..variant("fast", 1_000.0, 1_000.0) };
+    let slow =
+        |runs| PlanVariant { first_seen: Some("2026-10-11T09:30:00Z".into()), ..variant("slow", runs, 10_000.0) };
+    let fixture = healthy()
+        .query("orders", "SELECT total FROM app.orders WHERE customer_id = @p0", |query| {
+            query.executions = runs;
+            query.total_time_ms = runs * 10_000.0;
+            query.plans = if runs > 0.0 { vec![numbered(slow(runs), "47")] } else { vec![] };
+        })
+        .workload(|workload| workload.total_time_ms = runs.max(100.0) * 10_000.0 / share)
+        .admit()
+        .with_plans_of_day("orders", vec![numbered(fast, "8"), numbered(slow(runs + 100.0), "47")]);
+    findings_prepared(&fixture, |fixture| run(fixture, &PlanRegression::bind(fixture.base())))
+}
+
 fn setting_off(queries: bool) -> Vec<Finding> {
     let fixture = healthy().setting("LAST_QUERY_PLAN_STATS", "0");
     let fixture = if queries { fixture.query("orders", "SELECT 1", |_| {}) } else { fixture };
@@ -415,6 +440,21 @@ fn query_checks_change_their_mind_at_the_stated_values() {
     assert_eq!(severity(replaced_plan(3.0, 200_000_000.0)), Some(High), "15% of the time");
 
     assert_eq!(severity(setting_off(false)), None, "without statements there is nothing to show");
+}
+
+#[test]
+fn the_plans_of_a_day_are_compared_and_a_share_is_one_of_the_hour() {
+    let found = replaced_before(100.0, 0.5);
+    let [finding] = found.as_slice() else { panic!("{found:?}") };
+    assert_eq!(finding.id, "plan-regression:orders");
+    let said = "run with plan 8 at 1.0 s on average until";
+    assert!(finding.summary.contains(said) && finding.summary.contains("(200 runs)"), "{}", finding.summary);
+    let change = finding.facts.plan_change.as_ref().unwrap();
+    assert_eq!((change.from.as_str(), change.to.as_str()), ("fast", "slow"));
+    // It cost under 1% of this hour.
+    assert_eq!(severity(replaced_before(100.0, 0.011)), None);
+    assert!(severity(replaced_before(100.0, 0.012)).is_some());
+    assert_eq!(severity(replaced_before(0.0, 0.5)), None, "the slower plan didn't run in this hour");
 }
 
 #[test]

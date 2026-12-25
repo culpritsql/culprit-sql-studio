@@ -1067,7 +1067,9 @@ are retained separately from the app's UTC estimate. Configured forcing and hint
 Store is OFF; the app uses them only with a readable workload. Hint IDs and replica scopes remain distinct, and
 replica-specific fixes target the observed group. SQL is redacted at the export boundary, while native application
 display retains it. Native query/plan IDs in this profile are observation-scoped references, with no resolved
-definition or continuity claim. Per-replica plan-forcing locations require their separate native source.
+definition or continuity claim. Per-replica plan-forcing locations require their separate native source. Without
+them, `is_forced_plan` still proves that a plan is forced for no replica group. If it's set in a partitioned history,
+nobody knows for which group, so the forcing stays unknown.
 
 [The version store reader](../crates/engines/mssql/knowledge/src/operations/reads/version_store.rs) reads database-attributable tempdb version-store space from aggregated metadata,
 preserving exact native kibibytes. Only a successful, fully known empty aggregate becomes zero. Native failures enter
@@ -1535,6 +1537,10 @@ workload's hashes are read separately (at most 200), including zero grants; abse
 SQL shape and a disabled READ_COMMITTED_SNAPSHOT setting identify a row-versioning candidate, not the lock owner or
 resource. Aggregate read-lock waits cannot establish data-lock causality or exclude schema locks. Advice derived
 elsewhere is not native evidence for an isolation change.
+A plan regression compares the plans of one query. A scan reads a window of Query Store that is long enough for both
+plans. A saved hour mostly has only the slower one, so the ledger keeps the plans of each query with at least a
+thousandth of an hour's time for 24 hours, and the check gets them joined with those of its own hour. The slower plan
+has to have run in the hour itself, and every share is one of that hour.
 A plan regression retains a typed fast-plan baseline in the finding and digest. Recovery may use one later plan,
 forced or naturally selected, only with fresh, sufficiently sampled runs inside the new window that no longer meet
 the regression threshold. Losing an earlier variant alone never verifies recovery. Source failures, incompatible

@@ -609,6 +609,7 @@ pub const SCAN_SOURCES: ScanSources = ScanSources {
         crate::source_read::statement_definitions::STATEMENT_DEFINITIONS_SOURCE,
     ],
     retained_plans: Some(RETAINED_PLANS),
+    query_history: Some(crate::query_store::QUERY_STORE),
     optional: OptionalSources {
         request_memory: &[CURRENT_REQUEST_MEMORY.name],
         session_memory: &[],

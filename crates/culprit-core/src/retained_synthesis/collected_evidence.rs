@@ -225,6 +225,9 @@ fn finish_population(
     let runtime_totals = totals.as_ref().map(CapturedTotals::report);
     let ranked = ranked_of(workload.as_mut(), ranked.as_mut());
     let hour = hour_of(capture, &population, ranked, policy.earlier)?;
+    let plans_of_day = hour.as_ref().zip(policy.earlier).zip(workload.as_ref());
+    let plans_of_day =
+        plans_of_day.map(|((hour, earlier), work)| ledger::plans_of_day(&hour.page, earlier, &work.queries));
     let mut snapshot = snapshot(capture, &capture.source().target, workload, partial, policy, engine)?;
     policy.catalogs.apply(&mut snapshot);
     let mut limitations = report_limitations(
@@ -235,7 +238,7 @@ fn finish_population(
     // Somebody who asks about a window of time gets every check. What's published for a capture is about that capture.
     let captured = (policy.origin == AnalysisOrigin::RetainedInput)
         .then(|| captured(capture.source(), &snapshot, policy.catalogs));
-    let contributions = Contributions { captured, ..Contributions::default() };
+    let contributions = Contributions { captured, plans_of_day, ..Contributions::default() };
     let report = engine.run_with_contributions(policy.pipeline, snapshot, &contributions)?;
     let report = finish_retained_report(report, policy.origin, &mut limitations);
     inspect(CheckedPopulation {
@@ -321,7 +324,7 @@ fn snapshot(
         workload.as_ref(),
         partial,
         policy.pipeline.archive_placeholder_sources(engine.owner()),
-        crate::native_spec(engine.owner()).scan().sources().retained_plans,
+        crate::native_spec(engine.owner()).scan().sources(),
         policy.pipeline.required_capabilities(engine.roster()),
     )?;
     Ok(Snapshot {

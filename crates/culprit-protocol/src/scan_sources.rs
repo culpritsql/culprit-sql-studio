@@ -13,6 +13,8 @@ pub struct ScanSources {
     /// Sources that a read outside the scan records, and that have no description.
     pub others: &'static [&'static str],
     pub retained_plans: Option<Source>,
+    /// The server's own history of statements, if hours of it are saved as captures.
+    pub query_history: Option<Source>,
     pub optional: OptionalSources,
 }
 

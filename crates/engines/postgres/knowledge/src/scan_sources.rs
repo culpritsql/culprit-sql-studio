@@ -212,6 +212,7 @@ pub const SCAN_SOURCES: ScanSources = ScanSources {
         Kind::Prepared.source(),
     ],
     retained_plans: None,
+    query_history: None,
     optional: OptionalSources {
         request_memory: &[Source::CURRENT_REQUEST_MEMORY.name],
         session_memory: &[],

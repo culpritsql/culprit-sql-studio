@@ -1,6 +1,7 @@
 //! How the plans of each query ran. The plan that a slower one replaced has mostly run in an earlier hour, so the hours of
 //! a day are looked at together.
 use super::{HeavyHour, heavy_hour::whole_key};
+use culprit_check_kit::PlansOfDay;
 use culprit_model::{
     Digest, NativePlanIdentity, UtcInstant,
     ledger::{EarlierPages, HourPage, PlanInHour, PlansOfQueries, UtcHour},
@@ -72,12 +73,12 @@ pub(super) fn join(known: &mut PlansOfQueries, others: PlansOfQueries) {
     }
 }
 
-/// The plans of each query on the page, with their runs in the day before it, by the ID of the query.
+/// The plans of each query on the page, with their runs in the day before it.
 pub fn plans_of_day<P, C, V, W>(
     page: &HourPage,
     earlier: &EarlierPages,
     queries: &[QueryStat<P, C, V, W>],
-) -> BTreeMap<String, Vec<PlanVariant>> {
+) -> PlansOfDay {
     let window = HeavyHour::LIMIT.window(page.hour);
     let is_before = |hour: &&HourPage| {
         // Another part of the same hour counts too.

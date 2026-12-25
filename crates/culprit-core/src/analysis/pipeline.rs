@@ -368,7 +368,7 @@ impl Pipeline {
             &snapshot.server,
             roster,
             |check| check.admitted_info_in(engines, source.policies()),
-            |check| check.evidence_in(snapshot, source.access()),
+            |check| check.evidence_in(snapshot, source.access(), contributions.plans_of_day.as_ref()),
             |check| Ok(checks.with_the_rest(check.run_prepared(&checks)?)),
         )?;
         let refinement =

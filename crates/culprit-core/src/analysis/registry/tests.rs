@@ -167,7 +167,7 @@ fn the_configuration_declaration_cannot_certify_absence_without_settings() {
     let registration =
         crate::analysis::checks::builtins().find(|check| check.declaration().id == CONFIGURATION.id).unwrap();
     let access = EngineAccess::admitted(engine);
-    let silent = registration.evidence_in(&snapshot, access);
+    let silent = registration.evidence_in(&snapshot, access, None);
     assert!(matches!(silent, CheckEvidence::AllBut { .. }), "nothing says that the processors were read: {silent:?}");
     snapshot.sources.push(culprit_model::SourceOutcome {
         source: culprit_model::SourceId::parse(culprit_mssql::sources::PROCESSOR_TOPOLOGY.name).unwrap(),
@@ -177,7 +177,7 @@ fn the_configuration_declaration_cannot_certify_absence_without_settings() {
     let original = snapshot.checked_base().unwrap();
     let contributions = Contributions::default();
     let measured = Scan::open(&original, engine, &contributions, crate::engines::builtin_analysis_policies()).unwrap();
-    assert!(matches!(registration.evidence_in(&snapshot, access), CheckEvidence::Available));
+    assert!(matches!(registration.evidence_in(&snapshot, access, None), CheckEvidence::Available));
     assert!(CONFIGURATION.can_assess_absence(&measured));
 
     snapshot.settings.clear();
@@ -185,7 +185,7 @@ fn the_configuration_declaration_cannot_certify_absence_without_settings() {
     fields.settings.clear();
     let base = SnapshotBase::assemble(fields, Coverage::default()).unwrap();
     let empty = Scan::open(&base, engine, &contributions, crate::engines::builtin_analysis_policies()).unwrap();
-    assert!(matches!(registration.evidence_in(&snapshot, access), CheckEvidence::Insufficient(_)));
+    assert!(matches!(registration.evidence_in(&snapshot, access, None), CheckEvidence::Insufficient(_)));
     assert!(!CONFIGURATION.can_assess_absence(&empty));
 }
 
@@ -217,19 +217,19 @@ fn verify_native_observation(mut snapshot: crate::SnapshotDraft, declaration: &'
         state: SourceState::Collected,
         reason: None,
     }));
-    assert!(matches!(check.evidence_in(&snapshot, access), CheckEvidence::Available), "{}", declaration.id);
+    assert!(matches!(check.evidence_in(&snapshot, access, None), CheckEvidence::Available), "{}", declaration.id);
     assert!(matches!(
         crate::analysis::evidence::assess_in(declaration.requires, &snapshot, access),
         CheckEvidence::Unavailable(_)
     ));
     let mut empty = snapshot.clone();
     empty.observations.clear();
-    assert!(matches!(check.evidence_in(&empty, access), CheckEvidence::Insufficient(_)), "{}", declaration.id);
+    assert!(matches!(check.evidence_in(&empty, access, None), CheckEvidence::Insufficient(_)), "{}", declaration.id);
     if !sources.is_empty() {
         snapshot.sources.last_mut().unwrap().state = SourceState::Partial;
         empty.sources.last_mut().unwrap().state = SourceState::Partial;
-        assert!(matches!(check.evidence_in(&snapshot, access), CheckEvidence::Insufficient(_)));
-        assert!(matches!(check.evidence_in(&empty, access), CheckEvidence::Unavailable(_)));
+        assert!(matches!(check.evidence_in(&snapshot, access, None), CheckEvidence::Insufficient(_)));
+        assert!(matches!(check.evidence_in(&empty, access, None), CheckEvidence::Unavailable(_)));
     }
 }
 

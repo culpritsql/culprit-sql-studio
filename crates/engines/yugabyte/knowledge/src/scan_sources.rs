@@ -83,6 +83,7 @@ pub const SCAN_SOURCES: ScanSources = ScanSources {
     archive: &ARCHIVE.names::<{ ARCHIVE.count() }>(),
     others: &[],
     retained_plans: None,
+    query_history: None,
     optional: OptionalSources {
         request_memory: &[Source::CURRENT_REQUEST_MEMORY.name],
         session_memory: &[],

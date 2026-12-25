@@ -167,6 +167,7 @@ pub const SCAN_SOURCES: ScanSources = ScanSources {
     archive: &ARCHIVE.names::<{ ARCHIVE.count() }>(),
     others: &[],
     retained_plans: None,
+    query_history: None,
     optional: OptionalSources::NONE,
 };
 

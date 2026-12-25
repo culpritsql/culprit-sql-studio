@@ -79,7 +79,7 @@ pub use check::{
     first_few, run_diagnosis, run_diagnosis_with, severity_score, share_score, word_decision,
 };
 pub use check_list::{ListedCheck, SharedCheck};
-pub use scan::{CaptureModeRemedy, ConfigCase, Contributed, Contributions, DashboardSignal, Scan};
+pub use scan::{CaptureModeRemedy, ConfigCase, Contributed, Contributions, DashboardSignal, PlansOfDay, Scan};
 pub use wording::{IndexTarget, Wording};
 
 #[cfg(any(test, feature = "test-support"))]

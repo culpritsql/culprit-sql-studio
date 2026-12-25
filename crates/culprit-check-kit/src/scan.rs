@@ -7,7 +7,7 @@ use crate::{
 use culprit_model::finding::DashboardSignalSlot;
 use culprit_model::outlook::LimitReading;
 use culprit_model::wait_resources::RepeatedWait;
-use culprit_model::workload::{QueryStat, sampled::SampledHour, share::ContendedTime};
+use culprit_model::workload::{PlanVariant, QueryStat, sampled::SampledHour, share::ContendedTime};
 use culprit_model::{
     CheckPlans, Engine, EngineOwners, EngineRefusal, Environment, GenericSection, JobEntryRow, JobsSection, Metric,
     OwnerVisitor, Profile, Result, SectionProvenance, ServerInfo, SharedResourceIdentity, SnapshotBase, UtcInstant,
@@ -15,6 +15,9 @@ use culprit_model::{
 };
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
+
+/// How the plans of each query ran on the day up to a saved hour, by the ID of the query.
+pub type PlansOfDay = BTreeMap<String, Vec<PlanVariant>>;
 
 /// Positive configuration cases selected by the owner from a qualified settings read.
 #[derive(Clone, Debug, PartialEq, EngineOwners)]
@@ -133,6 +136,8 @@ pub struct Contributions {
     /// The statements that were active for much longer than before, in an hour that has just ended. `None` where nobody
     /// keeps the hours.
     pub sampled_hours: Option<Vec<SampledHour>>,
+    /// `None` for a scan, whose own window is long enough, and where nobody keeps the hours.
+    pub plans_of_day: Option<PlansOfDay>,
 }
 
 impl Contributions {
@@ -224,6 +229,15 @@ impl<'s> Scan<'s> {
     /// The statements that were active for much longer than before, as far as samples say.
     pub fn sampled_hours(&self) -> &'s [SampledHour] {
         self.contributions.sampled_hours.as_deref().unwrap_or_default()
+    }
+
+    /// The plans to compare for this query: those of the day for a saved hour, and otherwise its own.
+    pub fn plans_to_compare(&self, query: &'s QueryStat) -> &'s [PlanVariant] {
+        self.contributions
+            .plans_of_day
+            .as_ref()
+            .and_then(|day| day.get(&query.id))
+            .map_or(query.workload_plans(), Vec::as_slice)
     }
 
     /// Whether this limit is reached soon. `None` also where nobody keeps the hours.

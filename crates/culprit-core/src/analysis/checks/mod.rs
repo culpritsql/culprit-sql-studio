@@ -61,7 +61,7 @@ pub mod tuning;
 mod unknown_values;
 pub(crate) mod yugabyte;
 
-use culprit_check_kit::SharedCheck as Shared;
+use culprit_check_kit::{SharedCheck as Shared, evidence::requirements::Beside};
 use culprit_clickhouse_knowledge::ClickhouseCheck as Clickhouse;
 use culprit_mssql::MssqlCheck as Mssql;
 use culprit_mysql_knowledge::MysqlCheck as Mysql;
@@ -87,13 +87,10 @@ pub(crate) trait KitCheck: Send + Sync {
         &self,
         snapshot: &crate::SnapshotDraft,
         engine: culprit_model::engine_access::EngineAccess,
+        plans_of_day: Option<&culprit_check_kit::PlansOfDay>,
     ) -> culprit_model::check_evidence::CheckEvidence {
-        crate::analysis::evidence::assess_registered(
-            self.declaration().requires,
-            snapshot,
-            engine,
-            self.observed(snapshot),
-        )
+        let beside = Beside { observed: self.observed(snapshot), plans_of_day };
+        crate::analysis::evidence::assess_registered(self.declaration().requires, snapshot, engine, beside)
     }
 
     fn diagnose(&self, context: &context::CheckContext<'_>) -> culprit_model::error::Result<Vec<crate::Finding>>;

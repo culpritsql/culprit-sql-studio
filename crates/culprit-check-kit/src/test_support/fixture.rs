@@ -11,7 +11,7 @@ use culprit_model::{
     resources::{Pressure, Signal, SignalUnit},
     wait_resources::RepeatedWait,
     workload::{
-        QueryStat, Workload,
+        PlanVariant, QueryStat, Workload,
         family::{FamilyBasis, FamilyMember, FollowedAs, RecordedPeriod, RecordedWork, StatementFamily, StatementId},
         sampled::SampledHour,
         share::{
@@ -359,6 +359,11 @@ impl FixtureScan {
 
     pub fn with_sampled_hours(mut self, hours: impl IntoIterator<Item = SampledHour>) -> Self {
         self.contributions.sampled_hours = Some(hours.into_iter().collect());
+        self
+    }
+
+    pub fn with_plans_of_day(mut self, query: &str, plans: Vec<PlanVariant>) -> Self {
+        self.contributions.plans_of_day.get_or_insert_default().insert(query.into(), plans);
         self
     }
 

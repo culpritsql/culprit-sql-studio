@@ -30,6 +30,7 @@ mod ownership;
 mod page_latches;
 pub(super) use page_latches::seal_diagnostics;
 mod parameter_sensitivity;
+mod plan_regression;
 mod references;
 mod relational_inputs;
 mod replication_growth;

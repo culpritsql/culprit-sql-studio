@@ -1784,17 +1784,17 @@ fn unavailable_checksum_evidence_keeps_observed_failures_without_certifying_abse
     let mut previous_version = coverage.clone();
     previous_version.recorded(&sources::CHECKSUM_FAILURES, SourceState::NotApplicable, None);
     snapshot.sources = previous_version.outcomes();
-    assert!(matches!(check.evidence_in(&snapshot, access), CheckEvidence::Available));
+    assert!(matches!(check.evidence_in(&snapshot, access, None), CheckEvidence::Available));
 
     coverage.source_failed(&sources::CHECKSUM_FAILURES, &culprit_protocol::CollectionStop::TimedOut.error());
     snapshot.sources = coverage.outcomes();
-    assert!(matches!(check.evidence_in(&snapshot, access), CheckEvidence::Insufficient(_)));
+    assert!(matches!(check.evidence_in(&snapshot, access, None), CheckEvidence::Insufficient(_)));
     let findings = crate::analysis::checks::test_kit_run(&check, &snapshot);
     assert_eq!(findings.len(), 1);
     assert!(findings[0].id.starts_with("operational-errors:standby-conflicts:"));
 
     snapshot.clear_counters();
-    assert!(matches!(check.evidence_in(&snapshot, access), CheckEvidence::Unavailable(_)));
+    assert!(matches!(check.evidence_in(&snapshot, access, None), CheckEvidence::Unavailable(_)));
 }
 
 #[test]

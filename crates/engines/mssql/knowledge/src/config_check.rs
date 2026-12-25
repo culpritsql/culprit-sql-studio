@@ -683,7 +683,7 @@ mod tests {
             });
             let fixture = fixture.admit();
             let access = EngineAccess::admitted(fixture.scan().engine());
-            assess_with(CONFIGURATION.requires, fixture.base(), access, &Declared, None)
+            assess_with(CONFIGURATION.requires, fixture.base(), access, &Declared, Beside::default())
         };
         let CheckEvidence::AllBut { findings, .. } = without(&PROCESSOR_TOPOLOGY) else {
             panic!("the limit can't be judged")

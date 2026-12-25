@@ -33,7 +33,7 @@ These are examples; `culprit checks` lists the current checks. [Engine parity](p
 | `contention-share` | A day in which statements spent at least a quarter of their run time, and at least five minutes, waiting for each other. Only the collector keeps the hours for this, so a single scan doesn't judge it |
 | `repeated-wait` | A page in memory that at least five SQL Server sessions waited for at the same moment, in at least three hours of a day. Only the collector keeps the hours for this |
 | `sampled-share` | A statement whose sessions were active for at least a quarter of an hour's sampled time on a YugabyteDB node, at least six minutes, and twice as long as in any hour of the day before. The time is an estimate from samples. Only the collector keeps the hours for this |
-| `plan-regression` | Query Store saw a query get much slower after its plan changed |
+| `plan-regression` | Query Store saw a query get much slower after its plan changed. The collector compares the plans of each saved hour with those of the 24 hours before it |
 | `regression` | A query got much slower at a point in the window: when it started, by how much, and whether a plan change coincides |
 | `unstable-query` | The same statement has widely varying durations; source evidence guides the possible causes |
 | `temp-spill` | Sorts and hashes exceeding `work_mem` |

@@ -1,12 +1,12 @@
 //! A historical analysis can report the workload it actually recovered. Its source list
 //! and missing capabilities never claim a current server read or current server metadata.
 use culprit_model::{
-    Capability, CollectorNote, EngineId, MissingCapability, Result, ServerInfo, Source, SourceId, SourceOutcome,
-    SourceState,
+    Capability, CollectorNote, EngineId, MissingCapability, Result, ServerInfo, SourceId, SourceOutcome, SourceState,
     coverage::sources::{QUERY_WAITS, WORKLOAD},
     message,
     workload::Workload,
 };
+use culprit_protocol::scan_sources::ScanSources;
 
 pub struct RetainedCoverage {
     pub server: ServerInfo,
@@ -71,7 +71,7 @@ impl RetainedCoverage {
         workload: Option<&Workload<P, C, V, W>>,
         partial: bool,
         placeholders: &[&str],
-        retained_plans: Option<Source>,
+        declared: &ScanSources,
         required: impl IntoIterator<Item = Capability>,
     ) -> Result<Self> {
         let missing = not_captured();
@@ -87,6 +87,8 @@ impl RetainedCoverage {
             .collect::<Result<Vec<_>>>()?;
         let mut capabilities = Vec::new();
         if let Some(workload) = workload {
+            // The rows of the history came with the capture, whatever else it lacks.
+            capabilities.extend(declared.query_history.iter().flat_map(|source| source.delivers));
             record_measurement(&mut sources, WORKLOAD, partial)?;
             if workload.queries.iter().any(|query| query.waits_coverage.is_some()) {
                 let complete = workload.queries.iter().all(|query| {
@@ -96,7 +98,7 @@ impl RetainedCoverage {
             }
             if workload.queries.iter().any(|query| query.plan.is_some()) {
                 capabilities.push(Capability::QueryPlans);
-                if let Some(source) = retained_plans {
+                if let Some(source) = &declared.retained_plans {
                     record_measurement(&mut sources, source.name, true)?;
                 }
             }
