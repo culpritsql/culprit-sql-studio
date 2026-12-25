@@ -4,6 +4,7 @@ use crate::{conn::SessionKind, test_support::config};
 use culprit_mssql_knowledge::session::SqlServerSession;
 use culprit_protocol::SourceShutdown;
 mod protocol;
+mod stops;
 
 pub(super) struct ObservedSession {
     id: i64,
