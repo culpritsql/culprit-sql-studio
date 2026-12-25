@@ -350,6 +350,7 @@ pub(super) fn parsed(row: &Row, column: &str) -> Value {
 pub(super) struct Collector {
     pub(super) config: CollectorConfig,
     pub(super) runtime: CollectorRuntime,
+    pub(super) archive: Archive,
     pub(super) local: OpenAdapters<Workspace>,
     pub(super) servers: Servers,
     pub(super) warehouse: Warehouse,
@@ -382,7 +383,7 @@ impl Collector {
             warehouse = warehouse.with_windows(window, ingestion);
         }
         let runtime = CollectorRuntime::empty(Arc::new(culprit_portable_roster::builtin_roster()))
-            .with_recovery_provider(Arc::new(ExternalRecovery::new(archive)))
+            .with_recovery_provider(Arc::new(ExternalRecovery::new(archive.clone())))
             .unwrap()
             .with_provider(engine_ids::MSSQL, installed(&servers))
             .unwrap()
@@ -394,7 +395,7 @@ impl Collector {
             .open(RecoveryStart::Initialize)
             .await
             .unwrap();
-        Self { config, runtime, local, servers, warehouse, log: Samples::default(), _root: root }
+        Self { config, runtime, archive, local, servers, warehouse, log: Samples::default(), _root: root }
     }
 
     /// Stops as soon as the collector has this many polls of every database.

@@ -23,12 +23,12 @@ async fn a_mapping_receipt_and_original_frame_are_authenticated_before_the_write
     let original = mapped_episode(&harness).await;
     let before = native_calls(&harness);
     let costs = harness.backend.verified.load(Ordering::SeqCst);
-    let cancellation = CancellationToken::new();
+    let round = harness.bindings.search_time.begin(Duration::MAX);
     let mut evidence = EvidencePlanner {
         backend: &harness.backend,
         journal: &harness.journal,
         recovery: None,
-        cancellation: &cancellation,
+        round: &round,
         population_frames: BTreeMap::new(),
         execution_owners: BTreeMap::new(),
     };
@@ -66,12 +66,12 @@ async fn unavailable_archived_page_evidence_withholds_the_optional_stage_without
     observation.capture.observation_id = "unavailable-original-page-capture".into();
     observation.batch_id = batch_id(&observation.capture.observation_id, observation.stream).unwrap();
     assert!(episode.is_valid());
-    let cancellation = CancellationToken::new();
+    let round = harness.bindings.search_time.begin(Duration::MAX);
     let mut evidence = EvidencePlanner {
         backend: &harness.backend,
         journal: &harness.journal,
         recovery: None,
-        cancellation: &cancellation,
+        round: &round,
         population_frames: BTreeMap::new(),
         execution_owners: BTreeMap::new(),
     };

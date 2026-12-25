@@ -68,7 +68,7 @@ struct EvidencePlanner<'a> {
     backend: &'a dyn FleetBackend<BuiltinCaptureFiles>,
     journal: &'a FleetJournal,
     recovery: Option<&'a dyn RecoveryStore<NativeRange>>,
-    cancellation: &'a CancellationToken,
+    round: &'a Round,
     population_frames: BTreeMap<String, DiagnosticInput>,
     execution_owners: BTreeMap<String, SourceReadExecutionScope>,
 }
@@ -112,23 +112,19 @@ impl EpisodeQuestion<'_> {
 
 /// The idle round over every saved incident. It goes on where the last one stopped.
 pub(super) async fn prepare(
-    backend: &dyn FleetBackend<BuiltinCaptureFiles>,
-    journal: &FleetJournal,
+    questions: Questions<'_>,
     outbox: &mut Outbox,
-    recovery: Option<&dyn RecoveryStore<NativeRange>>,
-    targets: &[FleetTarget],
-    bindings: &RouteBindings,
     cancellation: &CancellationToken,
 ) -> Result<Vec<PreparedInvestigation>> {
     if cancellation.is_cancelled() {
         return Ok(Vec::new());
     }
-    if targets.len() > MAX_FLEET_TARGETS {
+    if questions.targets.len() > MAX_FLEET_TARGETS {
         return Err(locate_error!(DeliveryProblem::Capacity.error()));
     }
-    let (time, round) = (&bindings.search_time, bindings.search_time.begin());
-    let work = Box::pin(bounded(Questions::new(backend, journal, recovery, targets, bindings, &round), outbox));
-    match time.run(&round, cancellation, work).await {
+    let (time, round) = (&questions.bindings.search_time, questions.evidence.round);
+    let work = Box::pin(bounded(questions, outbox));
+    match time.run(round, cancellation, work).await {
         Ok(_) if cancellation.is_cancelled() => Ok(Vec::new()),
         result => result,
     }
@@ -197,7 +193,6 @@ async fn bounded(mut round: Questions<'_>, outbox: &mut Outbox) -> Result<Vec<Pr
 
 /// The questions of one round, within its limit.
 pub(super) struct Questions<'a> {
-    round: &'a Round,
     evidence: EvidencePlanner<'a>,
     targets: &'a [FleetTarget],
     bindings: &'a RouteBindings,
@@ -218,12 +213,11 @@ impl<'a> Questions<'a> {
         round: &'a Round,
     ) -> Self {
         Self {
-            round,
             evidence: EvidencePlanner {
                 backend,
                 journal,
                 recovery,
-                cancellation: &round.stopped,
+                round,
                 population_frames: BTreeMap::new(),
                 execution_owners: BTreeMap::new(),
             },
@@ -238,7 +232,7 @@ impl<'a> Questions<'a> {
     }
 
     fn is_stopped(&self) -> bool {
-        self.evidence.cancellation.is_cancelled()
+        self.evidence.round.stopped.is_cancelled()
     }
 
     fn is_over(&self) -> bool {
@@ -247,7 +241,8 @@ impl<'a> Questions<'a> {
 
     /// Prepares the first question that can be asked about this incident. False when the round ended before that was
     /// known. A round that goes on later keeps its place. The question that the time wasn't enough for comes first then,
-    /// with twice the time. Otherwise a quick one after it would cut the time again, and it would never be known.
+    /// with twice the time. Otherwise a quick one after it would cut the time again, and it would never be known. One that
+    /// waited for the archive gets no more time, so the others don't wait behind it.
     async fn ask(
         &mut self,
         outbox: &mut Outbox,
@@ -316,7 +311,7 @@ impl<'a> Questions<'a> {
                             self.explain(outbox, sample, episode, question, DiagnosticAnalysisIssue::Queued).await?;
                         }
                         self.prepared.push(candidate);
-                        self.round.finished_one();
+                        self.evidence.round.finished_one();
                         return Ok(true);
                     }
                     Err(Unasked::NotNow) => {}
@@ -324,6 +319,7 @@ impl<'a> Questions<'a> {
                     Err(Unasked::Failed(error)) => return Err(error),
                 }
                 if self.is_stopped() {
+                    let before = before.filter(|_| !self.evidence.round.gave_the_archive_up());
                     if let (Some(place), Some(before)) = (place.as_deref_mut(), before) {
                         bindings.set_planning_position(before.clone());
                         *place = before;
@@ -341,7 +337,7 @@ impl<'a> Questions<'a> {
         }
         if let Some(candidate) = refused_before {
             self.prepared.push(candidate);
-            self.round.finished_one();
+            self.evidence.round.finished_one();
         }
         Ok(true)
     }
@@ -533,7 +529,7 @@ impl EvidencePlanner<'_> {
         target: &FleetTarget,
         reference: &DiagnosticEvidenceRef,
     ) -> Planned<(CollectionDescription, ExportedRecord)> {
-        match resolve_evidence(outbox, &target.connection, reference, self.recovery, self.cancellation).await {
+        match resolve_evidence(outbox, &target.connection, reference, self.recovery, self.round).await {
             Ok(original) => original.ok_or(Unasked::NotNow),
             Err(error) if unreachable(&error) => Err(Unasked::NotNow),
             Err(error) if evidence_unavailable(&error) => {
@@ -598,7 +594,7 @@ impl EvidencePlanner<'_> {
             }
             _ => (),
         }
-        if self.cancellation.is_cancelled() {
+        if self.round.stopped.is_cancelled() {
             return Err(Unasked::NotNow);
         }
         let verified = verify_execution_admission(
@@ -607,10 +603,10 @@ impl EvidencePlanner<'_> {
             &target.connection,
             &intent.qualification,
             self.recovery,
-            self.cancellation,
+            self.round,
         );
         let verified = metadata(verified.await)?.ok_or(Unasked::Never(Unsupported))?;
-        if self.cancellation.is_cancelled()
+        if self.round.stopped.is_cancelled()
             || metadata(self.backend.route_revision(&target.connection))?.flatten().as_deref()
                 != Some(route.revision.as_str())
         {

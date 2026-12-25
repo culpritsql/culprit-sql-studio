@@ -476,9 +476,9 @@ pub(crate) async fn resolve_evidence(
     connection: &str,
     reference: &DiagnosticEvidenceRef,
     recovery: Option<&dyn RecoveryStore<culprit_core::evidence::NativeRange>>,
-    cancellation: &CancellationToken,
+    wait: &dyn ArchiveWait,
 ) -> Result<Option<(CollectionDescription, ExportedRecord)>> {
-    if cancellation.is_cancelled() {
+    if wait.cancellation().is_cancelled() {
         return Ok(None);
     }
     match outbox.hold_evidence(reference).await {
@@ -490,7 +490,7 @@ pub(crate) async fn resolve_evidence(
                 row: Some(reference),
             };
             let recovered = match recovery {
-                Some(recovery) => archived_evidence(outbox, read, reference, recovery, cancellation).await,
+                Some(recovery) => archived_evidence(outbox, read, reference, recovery, wait).await,
                 None => Err(error),
             };
             recovered.inspect_err(|error| outbox.unusable(read, error))
@@ -505,7 +505,7 @@ async fn archived_evidence(
     read: EvidenceRead<'_>,
     reference: &DiagnosticEvidenceRef,
     recovery: &dyn RecoveryStore<culprit_core::evidence::NativeRange>,
-    cancellation: &CancellationToken,
+    wait: &dyn ArchiveWait,
 ) -> Result<Option<(CollectionDescription, ExportedRecord)>> {
     if outbox.recovery_store_id() != Some(recovery.id()) {
         return Err(locate_error!(DeliveryProblem::DestinationChanged.error()));
@@ -513,10 +513,10 @@ async fn archived_evidence(
     outbox.known_unusable(read)?;
     check_archive_answers(recovery)?;
     let cached = if reference.stream == TelemetryStream::ActivityObservations {
-        read_recovery(recover_activity_evidence(recovery, reference), cancellation).await?
+        read_recovery(recover_activity_evidence(recovery, reference), wait).await?
     } else {
         let archived = diagnostic_recovery::load_diagnostic_evidence(recovery, reference);
-        let Some(recovered) = read_recovery(archived, cancellation).await? else { return Ok(None) };
+        let Some(recovered) = read_recovery(archived, wait).await? else { return Ok(None) };
         if !recovered.can_cache() {
             return Ok(Some(recovered.into_parts()));
         }
@@ -555,15 +555,41 @@ pub(crate) fn check_archive_answers<D: culprit_protocol::RangeDomain>(store: &dy
     }
 }
 
+/// Who waits for an answer of the archive. No database is read meanwhile.
+pub(crate) trait ArchiveWait: Sync {
+    fn cancellation(&self) -> &CancellationToken;
+    /// The wait begins, and it may last this long. It doesn't begin if that is no time at all. No read lasts longer than
+    /// `RECOVERY_READ_TIMEOUT`.
+    fn begins(&self) -> Duration {
+        Duration::MAX
+    }
+    /// Whether the archive has answered.
+    fn ends(&self, _answered: bool) {}
+}
+
+impl ArchiveWait for CancellationToken {
+    fn cancellation(&self) -> &CancellationToken {
+        self
+    }
+}
+
+/// None if the caller waits no longer.
 pub(crate) async fn read_recovery<T>(
     read: impl std::future::Future<Output = Result<T>>,
-    cancellation: &CancellationToken,
+    wait: &dyn ArchiveWait,
 ) -> Result<Option<T>> {
-    // No source or cache mutation has started. Dropping this read on shutdown leaves every obligation untouched.
-    tokio::select! { biased;
-        _ = cancellation.cancelled() => Ok(None),
-        result = read_in_time(read) => result.map(Some),
+    let longest = wait.begins();
+    if longest.is_zero() {
+        return Ok(None);
     }
+    // No source or cache mutation has started. Dropping this read on shutdown leaves every obligation untouched.
+    let result = tokio::select! { biased;
+        _ = wait.cancellation().cancelled() => Ok(None),
+        result = read_in_time(read) => result.map(Some),
+        _ = tokio::time::sleep(longest) => Ok(None),
+    };
+    wait.ends(!matches!(result, Ok(None)));
+    result
 }
 
 pub(crate) async fn read_in_time<T>(read: impl std::future::Future<Output = Result<T>>) -> Result<T> {

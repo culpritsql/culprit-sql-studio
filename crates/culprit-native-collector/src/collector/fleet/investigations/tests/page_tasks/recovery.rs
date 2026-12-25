@@ -4,6 +4,7 @@ use super::*;
 use crate::collector::delivery::object_store::{ObjectRecoveryStore, files::FileObjects};
 use crate::collector::delivery::recovery::*;
 use crate::collector::delivery::sink::PublishedRange;
+use crate::collector::fleet::investigations::planning::{Questions, prepare};
 use culprit_core::evidence::NativeRange;
 use culprit_core::evidence::RangeManifest;
 use culprit_core::evidence::RecoveryPage;
@@ -13,7 +14,7 @@ use culprit_evidence::delivery::{mutations::*, recovery::*};
 use culprit_model::{CaptureIdentity, error_detail::OutboxProblem, plan::digest};
 use culprit_model::{ErrorDetail, Result};
 use culprit_protocol::{CapturedRange, DiagnosticCaptureRef, OutboxCaptureState};
-use std::{path::Path, sync::atomic::AtomicUsize};
+use std::{path::Path, sync::atomic::AtomicUsize, time::Duration};
 use tokio_util::sync::CancellationToken;
 
 struct ReadProbe<'a> {
@@ -158,17 +159,12 @@ async fn completed_population_skips_evicted_original_before_any_archive_cost_or_
     let costs = runtime.fixture.backend.verified.load(Ordering::SeqCst);
     let calls = runtime.native_calls();
     for _ in 0..2 {
-        let prepared = crate::collector::fleet::investigations::planning::prepare(
-            &runtime.fixture.backend,
-            &runtime.fixture.journal,
-            &mut runtime.fixture.outbox,
-            Some(&probe),
-            &runtime.fixture.inventory.targets,
-            &runtime.fixture.bindings,
-            &CancellationToken::new(),
-        )
-        .await
-        .unwrap();
+        let fixture = &mut runtime.fixture;
+        let round = fixture.bindings.search_time.begin(Duration::MAX);
+        let targets = &fixture.inventory.targets;
+        let questions =
+            Questions::new(&fixture.backend, &fixture.journal, Some(&probe), targets, &fixture.bindings, &round);
+        let prepared = prepare(questions, &mut fixture.outbox, &CancellationToken::new()).await.unwrap();
         assert!(prepared.is_empty());
     }
     assert_eq!(probe.counts(), [0, 0], "completed first-frame stages require no manifest or object GET");

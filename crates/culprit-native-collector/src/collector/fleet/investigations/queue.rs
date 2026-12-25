@@ -49,16 +49,10 @@ impl Investigations {
         cancellation: &CancellationToken,
     ) -> Result<bool> {
         self.bindings.refusals.end_rests(started.elapsed());
-        let prepared = planning::prepare(
-            backend,
-            journal,
-            storage.outbox,
-            storage.recovery,
-            &self.targets,
-            &self.bindings,
-            cancellation,
-        )
-        .await;
+        let round = self.bindings.search_time.begin(scheduler.leaves(started.elapsed()));
+        let questions =
+            planning::Questions::new(backend, journal, storage.recovery, &self.targets, &self.bindings, &round);
+        let prepared = planning::prepare(questions, storage.outbox, cancellation).await;
         let enqueued = match prepared {
             Ok(prepared) => self.enqueue(prepared, journal, storage, scheduler, started, cancellation).await,
             Err(error) => Err(error),
@@ -80,7 +74,7 @@ impl Investigations {
         }
         self.bindings.refusals.end_rests(started.elapsed());
         let time = &self.bindings.planning_time;
-        let round = time.begin();
+        let round = time.begin(owners.scheduler.leaves(started.elapsed()));
         let work = Box::pin(self.plan_database(&mut owners, started, target, &round));
         let prepared = time.run(&round, cancellation, work).await;
         let QueueOwners { journal, storage, scheduler, .. } = owners;
@@ -120,7 +114,7 @@ impl Investigations {
                     || intent.focus.activity_participant().is_some()
                         && !checkpoint.episodes.iter().any(|episode| episode.id == intent.episode_id));
             if over && is_idle(&state) && !round.stopped.is_cancelled() {
-                self.cancel_stale(owners, started, &round.stopped, &intent, &state.job).await?;
+                self.cancel_stale(owners, started, round, &intent, &state.job).await?;
                 round.finished_one();
             } else {
                 queued.insert(intent.episode_id);
@@ -231,7 +225,7 @@ impl Investigations {
             return Ok(());
         }
         let time = self.maintenance.time.clone();
-        let round = time.begin();
+        let round = time.begin(scheduler.leaves(started.elapsed()));
         let mut owners = QueueOwners { backend, journal, storage, scheduler };
         let work = Box::pin(self.maintain(&mut owners, started, &round, intents));
         let maintained = time.run(&round, cancellation, work).await;
@@ -262,7 +256,7 @@ impl Investigations {
                 return Err(locate_error!(state_failed()));
             }
             if let FocusStatus::Completed { result } = &state.status {
-                if self.result_consumed(owners.storage, &intent, result, cancellation).await? {
+                if self.result_consumed(owners.storage, &intent, result, round).await? {
                     let update =
                         owners.scheduler.retire_focused(&key, started.elapsed(), culprit_collector::clock::now())?;
                     owners.scheduler.persisted(owners.journal.retire_focused(update).await?)?;
@@ -272,14 +266,17 @@ impl Investigations {
                 let has_result = state.status == FocusStatus::Pending
                     && matches!(intent.focus, DiagnosticFocus::SourceRead { .. })
                     && matches!(state.source_work, SourceWorkState::Quiescent | SourceWorkState::Unconfirmed)
-                    && self.reconcile_source_read(owners, started, cancellation, &intent).await?;
+                    && self.reconcile_source_read(owners, started, round, &intent).await?;
                 if !has_result && is_idle(&state) && self.bindings.get(&state.job.target).is_some() {
-                    self.cancel_stale(owners, started, cancellation, &intent, &state.job).await?;
+                    self.cancel_stale(owners, started, round, &intent, &state.job).await?;
                 }
             }
             if cancellation.is_cancelled() {
-                // The next round begins with it and has more time. Behind a quick one it would never have enough.
-                self.maintenance.after = before;
+                // The next round begins with it and has more time. Behind a quick one it would never have enough. For the
+                // archive no round waits longer, so there the others go first.
+                if !round.gave_the_archive_up() {
+                    self.maintenance.after = before;
+                }
                 return Ok(());
             }
             round.finished_one();
@@ -302,13 +299,13 @@ impl Investigations {
         &self,
         owners: &mut QueueOwners<'_, '_>,
         started: tokio::time::Instant,
-        cancellation: &CancellationToken,
+        round: &Round,
         intent: &DiagnosticInvestigationIntent,
     ) -> Result<bool> {
         let Some(result) = owners.storage.outbox.consumed_source_read_result(intent).await? else {
             return Ok(false);
         };
-        if !self.result_consumed(owners.storage, intent, &result, cancellation).await? {
+        if !self.result_consumed(owners.storage, intent, &result, round).await? {
             return Ok(false);
         }
         let key = intent.key()?;
@@ -326,13 +323,13 @@ impl Investigations {
         &self,
         owners: &mut QueueOwners<'_, '_>,
         started: tokio::time::Instant,
-        cancellation: &CancellationToken,
+        round: &Round,
         intent: &DiagnosticInvestigationIntent,
         job: &crate::collector::fleet::admission_state::FocusedJob,
     ) -> Result<()> {
         let storage = &mut *owners.storage;
         let Some((source, row)) =
-            resolve_question(storage.outbox, &job.connection, &intent.focus, storage.recovery, cancellation).await?
+            resolve_question(storage.outbox, &job.connection, &intent.focus, storage.recovery, round).await?
         else {
             return Ok(());
         };
@@ -369,7 +366,7 @@ impl Investigations {
                 None => return Ok(()),
             },
         };
-        if cancellation.is_cancelled() {
+        if round.stopped.is_cancelled() {
             return Ok(());
         }
         if owed.is_some() {
@@ -476,9 +473,9 @@ impl Investigations {
         storage: &mut CaptureStorage<'_, NativeRange>,
         intent: &DiagnosticInvestigationIntent,
         result: &DiagnosticCaptureRef,
-        cancellation: &CancellationToken,
+        round: &Round,
     ) -> Result<bool> {
-        if cancellation.is_cancelled() {
+        if round.stopped.is_cancelled() {
             return Ok(false);
         }
         let locally_consumed =
@@ -545,7 +542,7 @@ impl Investigations {
             }
             recovery.diagnostic_input_pending(result, DIAGNOSTIC_CONTROLLER_VERSION).await.map(|pending| !pending)
         };
-        match read_recovery(read, cancellation).await {
+        match read_recovery(read, round).await {
             // Without the archived result nothing can tell whether it was used, and nobody can use it any more.
             Err(error) if is_unusable(&error) && error.detail != DeliveryProblem::NotReady.error().detail => Ok(true),
             Err(error) if super::evidence::evidence_unavailable(&error) => Ok(false),

@@ -1,5 +1,6 @@
 //! Before the collector asks about an incident it reads its evidence again and records what it is about to do. On a slow
-//! disk that takes longer than a read may wait for its start. The question is asked all the same, and only once.
+//! disk that takes longer than a read may wait for its start. The question is asked all the same, and only once. The same
+//! is true if only the archive has the evidence, and the archive is away.
 
 use super::scripted_server::{Collector, Owner, Server, Wait};
 use super::shard::Accepted;
@@ -137,4 +138,65 @@ async fn one_incident_after_the_other_gets_its_answer_on_a_slow_disk() {
     assert!(seen.questions.iter().map(|(status, _)| status).all(complete), "{seen:#?}");
     assert_eq!((seen.asked, seen.questions.len()), (PAGES.len(), PAGES.len()), "{seen:#?}");
     assert!(seen.polls.iter().all(complete) && seen.gap <= ON_TIME, "{seen:#?}");
+}
+
+/// How long the archive is away.
+const AWAY: Duration = Duration::from_secs(3_600);
+/// Nobody asks a silent archive again before six minutes are over.
+const ASKED_AGAIN: Duration = Duration::from_secs(420);
+
+/// The first process ends before it asks, and its disk is lost. So only the archive has what the question is about.
+#[tokio::test(start_paused = true)]
+async fn a_question_waits_for_a_silent_archive_and_no_poll_waits_with_it() {
+    let shop = Server::new(SHOP, vec![wait(101, "7:1:4144"); 100]);
+    let collector = Collector::with(vec![(shop, "west"), (Server::new(STORE, vec![]), "east")], None).await;
+    let log = Log::default();
+    let count = |database: &str, of: fn(&Server) -> usize| of(&collector.servers.lock().unwrap()[database]);
+    let asked = || count(SHOP, |server| server.asked(3));
+    let polled = |database: &str| count(database, |server| server.censuses);
+    let diagnosed = async {
+        while collector.delivered().await.incidents(SHOP).is_empty() || polled(STORE) == 0 {
+            tokio::time::sleep(MS(50)).await;
+        }
+    };
+    super::shard::during(&collector.runtime, &collector.config, &log, diagnosed).await;
+    assert_eq!(asked(), 0, "the first process has asked already");
+    std::fs::remove_dir_all(&collector.config.state).unwrap();
+
+    let polls = [polled(SHOP), polled(STORE)];
+    let script = async {
+        while [polled(SHOP), polled(STORE)] == polls {
+            tokio::time::sleep(MS(20)).await;
+        }
+        collector.archive.answers(false);
+        let gone = Instant::now();
+        let mut seen = [SHOP, STORE].map(|database| (database, polled(database), Instant::now(), Duration::ZERO));
+        let (mut back, mut answered, mut until) = (None, None, usize::MAX);
+        while polled(SHOP) < until && gone.elapsed() < AWAY * 2 {
+            tokio::time::sleep(MS(20)).await;
+            for (database, known, last, gap) in &mut seen {
+                if polled(database) > *known {
+                    *gap = last.elapsed().max(*gap);
+                    (*known, *last) = (polled(database), Instant::now());
+                }
+            }
+            if back.is_none() && gone.elapsed() >= AWAY {
+                assert_eq!(asked(), 0, "it doesn't need the archive, so this proves nothing");
+                collector.archive.answers(true);
+                back = Some(Instant::now());
+            }
+            if answered.is_none() && asked() > 0 {
+                answered = back.map(|back| back.elapsed());
+                until = polled(SHOP) + LATER_POLLS;
+            }
+        }
+        (answered, seen.map(|(database, _, last, gap)| (database, gap.max(last.elapsed()))))
+    };
+    let (answered, gaps) = super::shard::during(&collector.runtime, &collector.config, &log, script).await;
+    println!("asked {answered:?} after the archive was back, longest gaps {gaps:?}");
+    assert!(gaps.iter().all(|(_, gap)| *gap <= ON_TIME), "{gaps:?}");
+    assert!(answered.is_some_and(|after| after <= ASKED_AGAIN), "asked after {answered:?}");
+    assert_eq!(asked(), 1);
+    let questions = log.questions.lock().unwrap();
+    assert!(questions.iter().all(|(status, _)| *status == CollectionStatus::Complete), "{questions:?}");
 }

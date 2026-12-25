@@ -113,6 +113,20 @@ impl<N: Clone + Eq> Scheduler<N> {
             && self.latest_poll().is_none_or(|latest| now.saturating_add(takes) <= latest)
     }
 
+    fn polls(&self) -> impl Iterator<Item = &ScheduledJob<N>> {
+        let is_poll =
+            |pending: &&ScheduledJob<N>| ScheduleClass::for_schedule(&pending.job.schedule) == ScheduleClass::Incident;
+        self.jobs.iter().filter(is_poll).filter(|pending| !self.is_held(&pending.job))
+    }
+
+    /// How long other work may hold the slot from now on, so that every poll still starts in time. Where the polls leave no
+    /// time at all, it may take as long as the longest of them. It uses the same disk, and otherwise it would never be
+    /// done on a slow one.
+    pub fn leaves(&self, now: Duration) -> Duration {
+        let longest = self.polls().filter_map(ScheduledJob::longest).max().unwrap_or_default();
+        self.latest_poll().map_or(Duration::MAX, |latest| latest.saturating_sub(now).max(longest))
+    }
+
     /// When the slot has to be free again after a read. Its pool rests before its next poll.
     pub(super) fn free_by(&self) -> Option<Duration> {
         self.latest_poll().map(|latest| latest.saturating_sub(ScheduleClass::poll_gap()))
@@ -121,13 +135,7 @@ impl<N: Clone + Eq> Scheduler<N> {
     /// When the next poll has to start, so that none of them starts too late. They run one after the other, so each one
     /// also has to leave the time that the next ones need.
     fn latest_poll(&self) -> Option<Duration> {
-        let mut polls = self
-            .jobs
-            .iter()
-            .filter(|pending| ScheduleClass::for_schedule(&pending.job.schedule) == ScheduleClass::Incident)
-            .filter(|pending| !self.is_held(&pending.job))
-            .map(|pending| (self.periodic_ready_at(pending), pending))
-            .collect::<Vec<_>>();
+        let mut polls = self.polls().map(|pending| (self.periodic_ready_at(pending), pending)).collect::<Vec<_>>();
         polls.sort_by_key(|(ready, pending)| (*ready, pending.turn));
         let mut following: Option<(Duration, &str)> = None;
         for (ready, pending) in polls.into_iter().rev() {

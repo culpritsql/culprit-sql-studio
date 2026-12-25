@@ -59,12 +59,12 @@ async fn missing_original_task_page_never_chooses_a_current_actor_or_opens_a_sou
     episode.latest = original_page;
     episode.id = episode.expected_id().unwrap();
     assert!(episode.is_valid());
-    let cancellation = CancellationToken::new();
+    let round = harness.bindings.search_time.begin(Duration::MAX);
     let mut evidence = EvidencePlanner {
         backend: &harness.backend,
         journal: &harness.journal,
         recovery: None,
-        cancellation: &cancellation,
+        round: &round,
         population_frames: BTreeMap::new(),
         execution_owners: BTreeMap::new(),
     };

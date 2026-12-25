@@ -12,7 +12,7 @@ use culprit_protocol::recipes::RecipeSubject;
 
 use super::super::{
     RouteBindings,
-    planning::{PreparedInvestigation, prepare},
+    planning::{PreparedInvestigation, Questions, prepare},
 };
 use crate::capture_fixtures::investigations::{investigation_cost_record, investigation_fixture};
 use crate::collector::capture::{ReadAdmission, SourceFactory, collect, collect_diagnosed};
@@ -809,16 +809,10 @@ impl Harness {
         &mut self,
         cancellation: &CancellationToken,
     ) -> Result<Vec<PreparedInvestigation>> {
-        prepare(
-            &self.backend,
-            &self.journal,
-            &mut self.outbox,
-            None,
-            &self.inventory.targets,
-            &self.bindings,
-            cancellation,
-        )
-        .await
+        let round = self.bindings.search_time.begin(Duration::MAX);
+        let targets = &self.inventory.targets;
+        let questions = Questions::new(&self.backend, &self.journal, None, targets, &self.bindings, &round);
+        prepare(questions, &mut self.outbox, cancellation).await
     }
 }
 

@@ -587,7 +587,7 @@ async fn remote_retirement_waits_for_exact_result_and_analysis_archive_then_acce
                 &mut CaptureStorage { outbox: &mut cold, recovery: Some(&recovery) },
                 &intent,
                 &capture,
-                &CancellationToken::new()
+                &RoundTime::default().begin(Duration::MAX)
             )
             .await
             .unwrap()

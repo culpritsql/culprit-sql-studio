@@ -215,10 +215,15 @@ fn other_work_waits_for_a_due_poll_and_leaves_the_next_ones_in_time() {
     for (now, takes, has_time) in [(1, 74, true), (1, 75, false), (59, 16, true), (59, 17, false), (61, 0, false)] {
         assert_eq!(scheduler.has_time_for(seconds(now), seconds(takes)), has_time, "{takes} s from {now} s on");
     }
+    // A poll takes one second, and so may other work that finds no opening.
+    for (now, leaves) in [(1, 74), (61, 14), (74, 1), (75, 1), (90, 1)] {
+        assert_eq!(scheduler.leaves(seconds(now)), seconds(leaves), "from {now} s on");
+    }
     let mut fleet = single_target(HOUR);
     fleet.targets[0].schedules = vec![shard().targets.remove(0).schedules.pop().unwrap()];
     let scheduler = Scheduler::new(&fleet, "one").unwrap();
     assert!(scheduler.has_time_for(Duration::ZERO, seconds(3_000)), "without polls nothing has to wait");
+    assert_eq!(scheduler.leaves(Duration::ZERO), Duration::MAX);
 }
 
 #[test]

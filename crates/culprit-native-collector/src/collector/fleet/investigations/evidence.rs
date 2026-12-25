@@ -2,22 +2,21 @@
 //! acknowledge it, and a damaged local file still stops the run.
 
 use crate::collector::delivery::recovery::{RecoveryStore, is_unusable, unreachable};
-use crate::collector::diagnostics::resolve_evidence;
+use crate::collector::diagnostics::{ArchiveWait, resolve_evidence};
 use crate::collector::outbox::Outbox;
 use culprit_core::telemetry::*;
 use culprit_model::error_detail::OutboxProblem;
 use culprit_model::{Error, ErrorDetail, Result};
 use culprit_protocol::{DiagnosticEvidenceRef, collector_fleet::DiagnosticAnalysisIssue};
-use tokio_util::sync::CancellationToken;
 
 pub(super) async fn resolve_optional_evidence(
     outbox: &mut Outbox,
     connection: &str,
     reference: &DiagnosticEvidenceRef,
     recovery: Option<&dyn RecoveryStore<NativeRange>>,
-    cancellation: &CancellationToken,
+    wait: &dyn ArchiveWait,
 ) -> Result<Option<(CollectionDescription, ExportedRecord)>> {
-    match resolve_evidence(outbox, connection, reference, recovery, cancellation).await {
+    match resolve_evidence(outbox, connection, reference, recovery, wait).await {
         Err(error) if evidence_unavailable(&error) => Ok(None),
         evidence => evidence,
     }
@@ -30,11 +29,11 @@ pub(super) async fn resolve_question(
     connection: &str,
     question: &DiagnosticFocus,
     recovery: Option<&dyn RecoveryStore<NativeRange>>,
-    cancellation: &CancellationToken,
+    wait: &dyn ArchiveWait,
 ) -> Result<Option<(CollectionDescription, ExportedRecord)>> {
     let mut asked_about = None;
     for reference in question.references() {
-        let evidence = resolve_optional_evidence(outbox, connection, reference, recovery, cancellation).await?;
+        let evidence = resolve_optional_evidence(outbox, connection, reference, recovery, wait).await?;
         if evidence.is_none() {
             return Ok(None);
         }
@@ -91,17 +90,19 @@ pub(super) async fn verify_execution_admission<'a>(
     connection: &str,
     admission: &'a RecipeExecutionAdmission,
     recovery: Option<&dyn RecoveryStore<NativeRange>>,
-    cancellation: &CancellationToken,
+    wait: &dyn ArchiveWait,
 ) -> Result<ExecutionAdmissionStatus<'a>> {
-    if cancellation.is_cancelled() || !admission.is_valid() {
+    if wait.cancellation().is_cancelled() || !admission.is_valid() {
         return Ok(ExecutionAdmissionStatus::EvidenceUnavailable);
     }
     let authority = match admission {
         RecipeExecutionAdmission::BuiltinSafety { policy, .. } => Authority::Builtin(policy),
         RecipeExecutionAdmission::Measured { receipt } => {
-            let evidence = resolve_optional_evidence(outbox, connection, &receipt.evidence, recovery, cancellation);
+            let evidence = resolve_optional_evidence(outbox, connection, &receipt.evidence, recovery, wait);
             match evidence.await? {
-                Some((source, row)) if !cancellation.is_cancelled() => Authority::Measured { receipt, source, row },
+                Some((source, row)) if !wait.cancellation().is_cancelled() => {
+                    Authority::Measured { receipt, source, row }
+                }
                 _ => return Ok(ExecutionAdmissionStatus::EvidenceUnavailable),
             }
         }
@@ -120,6 +121,7 @@ mod tests {
     use super::*;
     use crate::collector::fleet::investigations::tests::support::Harness;
     use std::sync::atomic::Ordering;
+    use tokio_util::sync::CancellationToken;
     #[tokio::test]
     async fn a_false_builtin_verifier_is_a_policy_refusal_while_measured_cost_refusal_keeps_its_real_meaning() {
         for builtin in [false, true] {
