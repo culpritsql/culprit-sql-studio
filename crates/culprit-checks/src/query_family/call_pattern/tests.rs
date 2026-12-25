@@ -21,6 +21,7 @@ fn query(at: usize) -> NativeQueryIdentity {
 
 fn period(calls: f64) -> RecordedPeriod {
     RecordedPeriod {
+        intervals: 1,
         interval: TelemetryInterval {
             native_id: "71".into(),
             from: "2030-05-06T04:00:00Z".into(),

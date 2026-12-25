@@ -3,6 +3,7 @@ use crate::{WaitClass, plan::digest, workload::RecordedWaits};
 
 fn period(native_id: &str) -> RecordedPeriod {
     RecordedPeriod {
+        intervals: 1,
         interval: TelemetryInterval {
             native_id: native_id.into(),
             from: "2030-05-06T04:00:00Z".into(),

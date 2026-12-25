@@ -81,7 +81,7 @@ fn whole() -> RecordedPeriod {
         from: "2030-05-06T04:00:00Z".into(),
         until: "2030-05-06T05:00:00Z".into(),
     };
-    RecordedPeriod { interval, work: RecordedWork::nothing() }
+    RecordedPeriod::one(interval, RecordedWork::nothing())
 }
 
 struct Hour {

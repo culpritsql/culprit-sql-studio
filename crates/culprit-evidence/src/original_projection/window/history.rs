@@ -227,7 +227,7 @@ impl<'a, Row, Pages: RuntimePageStatistics> NativeRows<'a, Row, Pages> {
         if let Some(workload) = &mut prepared.workload
             && let Some(work) = prepared.totals.as_ref().and_then(CapturedTotals::work)
             && let Some(recorded) = recorded(
-                RecordedPeriod { interval: history.interval.clone(), work },
+                RecordedPeriod::one(history.interval.clone(), work),
                 self.runtime
                     .iter()
                     .map(|(_, row)| Measurement::Runtime(*row))

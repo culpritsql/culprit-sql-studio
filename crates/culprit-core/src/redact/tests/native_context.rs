@@ -189,6 +189,7 @@ fn new_native_lookup_references_and_private_read_contexts_cannot_escape_in_share
     query.native_identity = Some(native_query);
     query.native_plan_identity = Some(native_plan.clone());
     let hour = RecordedPeriod {
+        intervals: 1,
         interval: culprit_model::TelemetryInterval {
             native_id: "71".into(),
             from: "2026-11-01T04:00:00Z".into(),

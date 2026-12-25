@@ -250,24 +250,16 @@ async fn authenticated_query_original_uses_same_gold_rules_english_and_display_w
 
 /// Five runs of one statement took five seconds between 06:00 and 07:00.
 fn recorded_hour() -> (CollectionDescription, Vec<TelemetryRecord>) {
-    use crate::capture_fixtures::{queries::query_runtime_fragments_for, window::rebind};
+    use crate::capture_fixtures::{queries::query_runtime_fragments_for, window::hash_queries};
     use culprit_model::runtime_measurement::RuntimeMetricKey;
     let (source, mut rows) = query_runtime_fragments_for(culprit_portable_roster::engine_ids::MSSQL, false);
     for row in &mut rows {
-        let key = match row {
-            TelemetryRecord::QueryDefinition(query) => &mut query.identity.qualifiers,
-            TelemetryRecord::PlanDefinition(plan) => &mut plan.identity.query.qualifiers,
-            TelemetryRecord::QueryRuntime(runtime) => {
-                let duration = runtime.metrics.iter_mut().find(|metric| metric.key == RuntimeMetricKey::Duration);
-                duration.unwrap().average = Some(1_000_000.0);
-                &mut runtime.key.references.query.as_mut().unwrap().native.qualifiers
-            }
-            TelemetryRecord::QueryWaits(wait) => &mut wait.key.references.query.as_mut().unwrap().native.qualifiers,
-            _ => panic!("a recorded hour has only these rows"),
-        };
-        key.insert("query_hash".into(), "0A".into());
+        if let TelemetryRecord::QueryRuntime(runtime) = row {
+            let duration = runtime.metrics.iter_mut().find(|metric| metric.key == RuntimeMetricKey::Duration);
+            duration.unwrap().average = Some(1_000_000.0);
+        }
     }
-    rebind(&source, &mut rows);
+    hash_queries(&source, &mut rows, "0A");
     (source, rows)
 }
 

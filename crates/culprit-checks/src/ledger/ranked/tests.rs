@@ -16,6 +16,7 @@ fn work(elapsed_ms: f64, lock_ms: f64) -> RecordedWork {
 
 fn period(from: &str, until: &str, work: RecordedWork) -> RecordedPeriod {
     RecordedPeriod {
+        intervals: 1,
         interval: TelemetryInterval { native_id: "71".into(), from: from.into(), until: until.into() },
         work,
     }

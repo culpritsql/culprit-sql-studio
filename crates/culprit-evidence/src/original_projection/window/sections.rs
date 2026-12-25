@@ -7,7 +7,15 @@ use super::{
     invalid, time,
 };
 use chrono::{DateTime, Utc};
-use culprit_model::{Engine, Result, derived_diagnosis::CollectedQueryPopulation, locate_error};
+use culprit_model::{
+    Engine, Result,
+    derived_diagnosis::{CollectedQueryPopulation, runtime::CapturedTotals},
+    locate_error,
+    workload::{
+        family::RecordedInterval,
+        share::{RankedStatements, RecognizedStatements},
+    },
+};
 use culprit_protocol::{
     CollectedWindowGap, CollectedWindowInput, CollectedWindowSupersession, PublishedResourceWindow, TelemetryStream,
     derived_diagnosis::DerivedInputReference,
@@ -37,6 +45,14 @@ struct WindowPart<'a, D: HistoryDomain, C> {
     prepared: HistoryPopulation<D>,
 }
 
+/// Which statements did most of the work. The checks decide that, and ask the engine what its hashes and keys mean.
+pub trait StatementRanking {
+    /// Every statement of one interval. `None` if the engine can't tell its statements apart.
+    fn recognize(&self, owner: Engine, interval: RecordedInterval<'_>) -> Option<RecognizedStatements>;
+    /// The main ones of intervals that follow each other, the oldest first.
+    fn rank(&self, intervals: Vec<RankedStatements>) -> Result<Option<RankedStatements>>;
+}
+
 /// Only the selected, admitted intervals may form a series. A caller supplies the
 /// concrete plan and catalog owners but cannot replace individual measurements.
 pub struct SelectedWindow<'a, D: HistoryDomain> {
@@ -52,6 +68,7 @@ impl<'a, D: HistoryDomain, Context> WindowPart<'a, D, Context> {
         query: QueryHistory<'a, D>,
         catalog: WindowCatalog<Context>,
         parse: impl Fn(&str) -> Result<Option<HistoryPlan<D>>>,
+        ranking: &impl StatementRanking,
         gaps: &mut Vec<CollectedWindowGap>,
     ) -> Result<()> {
         let receipt = query.original().original();
@@ -63,7 +80,8 @@ impl<'a, D: HistoryDomain, Context> WindowPart<'a, D, Context> {
             return Err(locate_error!(invalid()));
         }
         let capture = Rc::new(WindowSource { history: query, catalog, from, until });
-        for prepared in capture.history.prepare(capture.catalog.engine, parse, |_| None)? {
+        let owner = capture.catalog.engine;
+        for prepared in capture.history.prepare(owner, parse, |interval| ranking.recognize(owner, interval))? {
             let prepared = prepared?;
             if prepared.population == CollectedQueryPopulation::Unknown {
                 gaps.push(CollectedWindowGap::UnknownPopulation { original: receipt.clone() });
@@ -83,6 +101,20 @@ impl<'a, D: HistoryDomain, Context> WindowPart<'a, D, Context> {
             groups.entry(key).or_default().push(WindowPart { source: capture.clone(), prepared });
         }
         Ok(())
+    }
+
+    /// Every statement of each interval. `None` if those of one interval aren't known, because then nobody can say which
+    /// ones did most of the work of them all.
+    fn take_statements(parts: &mut [Self]) -> Option<Vec<RankedStatements>> {
+        let statements = |part: &mut Self| match &mut part.prepared.workload {
+            Some(workload) => workload.contributors.take(),
+            None => {
+                let empty = part.prepared.totals.as_ref().is_some_and(CapturedTotals::is_empty);
+                let interval = &part.source.history.source().history.interval;
+                empty.then(|| RankedStatements::without_work(interval.clone()))
+            }
+        };
+        parts.iter_mut().map(statements).collect()
     }
 
     fn input(&self) -> CollectedWindowInput {

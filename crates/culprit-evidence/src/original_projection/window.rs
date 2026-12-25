@@ -24,7 +24,7 @@ pub mod scope;
 mod sections;
 use revisions::WindowSelection;
 pub use revisions::history_supersessions;
-pub use sections::{SelectedWindow, WindowCatalog};
+pub use sections::{SelectedWindow, StatementRanking, WindowCatalog};
 
 #[cfg(test)]
 mod tests;

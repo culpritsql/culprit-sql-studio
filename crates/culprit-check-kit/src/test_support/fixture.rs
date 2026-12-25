@@ -469,7 +469,7 @@ fn recorded_hour(work: RecordedWork) -> RecordedPeriod {
         from: "2026-10-11T10:00:00Z".into(),
         until: "2026-10-11T11:00:00Z".into(),
     };
-    RecordedPeriod { interval, work }
+    RecordedPeriod::one(interval, work)
 }
 
 fn query(id: &str, text: &str) -> QueryStat {

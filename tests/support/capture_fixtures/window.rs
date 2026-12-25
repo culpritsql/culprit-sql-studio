@@ -56,6 +56,23 @@ pub fn move_interval(source: &mut CollectionDescription, rows: &mut [TelemetryRe
     }
 }
 
+/// The hash of its text is what makes a recorded query a statement that can be ranked.
+pub fn hash_queries(source: &CollectionDescription, rows: &mut [TelemetryRecord], hash: &str) {
+    for row in &mut *rows {
+        let qualifiers = match row {
+            TelemetryRecord::QueryDefinition(query) => &mut query.identity.qualifiers,
+            TelemetryRecord::PlanDefinition(plan) => &mut plan.identity.query.qualifiers,
+            TelemetryRecord::QueryRuntime(runtime) => {
+                &mut runtime.key.references.query.as_mut().unwrap().native.qualifiers
+            }
+            TelemetryRecord::QueryWaits(wait) => &mut wait.key.references.query.as_mut().unwrap().native.qualifiers,
+            _ => panic!("a recorded hour has only these rows"),
+        };
+        qualifiers.insert("query_hash".into(), hash.into());
+    }
+    rebind(source, rows);
+}
+
 pub fn rebind(source: &CollectionDescription, rows: &mut [TelemetryRecord]) {
     for row in rows {
         match row {

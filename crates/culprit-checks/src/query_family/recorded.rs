@@ -10,10 +10,10 @@ use culprit_model::{
     plan::{REDACTION_VERSION, digest},
     workload::family::{
         FamilyBasis, FamilyDifference, FamilyMember, MAX_FAMILY_MEMBERS, OmittedMembers, RecordedPeriod, RecordedQuery,
-        RecordedWork, StatementFamily, StatementId,
+        StatementFamily, StatementId,
     },
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, hash_map::Entry};
 
 /// The statements of one interval. A statement with one query is a family of one, and each query is in one family at
 /// most, so the work of all families adds up without counting anything twice.
@@ -47,7 +47,7 @@ pub fn can_be_one_statement(one: &StatementId, other: &StatementId, same_rules: 
 }
 
 /// The caller passes every query of one interval, population and database incarnation once: hashes and keys say nothing
-/// about queries of another one.
+/// about queries of another one. Every query is listed, see [`list_main_members`].
 pub fn families(
     engine: &dyn RecordedStatements,
     interval: &TelemetryInterval,
@@ -120,16 +120,9 @@ fn lend_texts(records: &mut [Record<'_, '_>]) {
 fn family(
     id: StatementId,
     text: Option<&str>,
-    mut records: Vec<&Record<'_, '_>>,
+    records: Vec<&Record<'_, '_>>,
     interval: &TelemetryInterval,
 ) -> StatementFamily {
-    let time = |record: &Record<'_, '_>| record.query.work.elapsed_ms.unwrap_or(f64::NEG_INFINITY);
-    records.sort_by(|first, second| {
-        let (one, other) = (first.query.query, second.query.query);
-        time(second)
-            .total_cmp(&time(first))
-            .then_with(|| (&one.query_id, &one.qualifiers).cmp(&(&other.query_id, &other.qualifiers)))
-    });
     let mut recorded = BTreeMap::<_, BTreeSet<&str>>::new();
     for (difference, value) in records.iter().flat_map(|record| &record.identity.told_apart_by) {
         recorded.entry(*difference).or_default().insert(value);
@@ -141,13 +134,6 @@ fn family(
     if also_in_callers && level(CallLevel::TopLevel) {
         differs_in.insert(FamilyDifference::Nesting);
     }
-    let period = |work| RecordedPeriod { interval: interval.clone(), work };
-    let rest = records.split_off(records.len().min(MAX_FAMILY_MEMBERS));
-    let omitted = (!rest.is_empty()).then(|| {
-        let mut sum = RecordedWork::nothing();
-        rest.iter().for_each(|record| sum.add(&record.query.work));
-        OmittedMembers { members: u32::try_from(rest.len()).unwrap_or(u32::MAX), periods: vec![period(sum)] }
-    });
     StatementFamily {
         id,
         basis: if text.is_some() { FamilyBasis::VerifiedDefinition } else { FamilyBasis::QueryHashOnly },
@@ -160,11 +146,50 @@ fn family(
                 query: record.query.query.clone(),
                 object: record.identity.object.map(str::to_owned),
                 plans: record.query.plans.iter().map(|plan| (*plan).clone()).collect(),
-                periods: vec![period(record.query.work.clone())],
+                periods: vec![RecordedPeriod::one(interval.clone(), record.query.work.clone())],
             })
             .collect(),
-        omitted,
+        omitted: None,
     }
+}
+
+/// The queries with the most time stay in the list. The others stay in the sums of their hours.
+pub fn list_main_members(family: &mut StatementFamily) {
+    family.members.sort_by(|first, second| {
+        let (one, other) = (&first.query, &second.query);
+        time_of(second)
+            .total_cmp(&time_of(first))
+            .then_with(|| (&one.query_id, &one.qualifiers).cmp(&(&other.query_id, &other.qualifiers)))
+    });
+    let rest = family.members.split_off(family.members.len().min(MAX_FAMILY_MEMBERS));
+    if rest.is_empty() {
+        return;
+    }
+    let members = u32::try_from(rest.len()).unwrap_or(u32::MAX);
+    let periods = add_up(rest.into_iter().flat_map(|member| member.periods));
+    family.omitted = Some(OmittedMembers { members, periods });
+}
+
+/// An unknown time comes after every known one.
+fn time_of(member: &FamilyMember) -> f64 {
+    let sum = member.periods.iter().map(|period| period.work.elapsed_ms).sum::<Option<f64>>();
+    sum.unwrap_or(f64::NEG_INFINITY)
+}
+
+/// One period for each interval, in the order in which they come.
+pub fn add_up(periods: impl IntoIterator<Item = RecordedPeriod>) -> Vec<RecordedPeriod> {
+    let mut sums = Vec::<RecordedPeriod>::new();
+    let mut places = HashMap::<String, usize>::new();
+    for period in periods {
+        match places.entry(period.interval.native_id.clone()) {
+            Entry::Occupied(place) => sums[*place.get()].work.add(&period.work),
+            Entry::Vacant(place) => {
+                place.insert(sums.len());
+                sums.push(period);
+            }
+        }
+    }
+    sums
 }
 
 #[cfg(test)]

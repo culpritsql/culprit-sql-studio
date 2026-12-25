@@ -4,13 +4,13 @@ use culprit_model::{
     NativeQueryIdentity, TelemetryInterval, WaitClass,
     workload::{
         RecordedTotals, RecordedWaits,
-        family::{RecordedQuery, WorkExtent},
+        family::{RecordedPeriod, RecordedQuery, WorkExtent},
     },
 };
 use std::collections::BTreeMap;
 
 /// Every query that has a hash is a statement of its own.
-struct OneQueryPerStatement;
+pub(super) struct OneQueryPerStatement;
 
 impl RecordedStatements for OneQueryPerStatement {
     fn identify<'q>(&self, query: &RecordedQuery<'q>) -> Option<StatementIdentity<'q>> {
@@ -72,7 +72,7 @@ fn ranked_with(queries: &[Query], undescribed: Vec<RecordedWork>) -> RankedState
             work: query.work.clone(),
         })
         .collect();
-    let whole = RecordedPeriod { interval, work: whole };
+    let whole = RecordedPeriod::one(interval, whole);
     let recorded = RecordedInterval { whole, queries, undescribed };
     let RecognizedStatements { ranked, .. } = rank_statements(&OneQueryPerStatement, recorded);
     assert!(ranked.is_valid());

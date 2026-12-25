@@ -25,6 +25,7 @@ fn period(hour: u32, calls: f64, lock_ms: f64) -> RecordedPeriod {
     let at = |hour: u32| format!("2030-05-06T{hour:02}:00:00Z");
     let waits = RecordedWaits { known_ms: [(WaitClass::Lock, lock_ms)].into(), unassigned_ms: 0.0 };
     RecordedPeriod {
+        intervals: 1,
         interval: TelemetryInterval { native_id: hour.to_string(), from: at(hour), until: at(hour + 1) },
         work: RecordedWork {
             calls,
@@ -198,4 +199,18 @@ fn a_call_pattern_is_about_a_listed_query() {
     assert!(!changed(|pattern| pattern.calls_per_hour = 0.0) && !changed(|pattern| pattern.calls_per_hour = f64::NAN));
     assert!(!changed(|pattern| pattern.query.query_id = "another".into()));
     assert!(!changed(|pattern| pattern.statement = StatementId::HashOnly { hash: "0B".into(), schema: None }));
+}
+
+#[test]
+fn hours_that_were_joined_to_one_period_all_count_and_a_shorter_one_leaves_no_gap() {
+    let mut joined = hours(&[HOURS[0], HOURS[2], HOURS[3]]);
+    joined.whole[0].interval.until = joined.whole[1].interval.from.clone();
+    joined.whole[0].intervals = 2;
+    let of_joined = share(&joined, LOCKS).unwrap();
+    assert_eq!((of_joined.periods, of_joined.expected_periods), (4, 4));
+
+    let mut shorter = hours(&HOURS[..2]);
+    shorter.whole[1].interval.until = "2030-05-06T05:15:00Z".into();
+    let of_shorter = share(&shorter, LOCKS).unwrap();
+    assert_eq!((of_shorter.periods, of_shorter.expected_periods), (2, 2));
 }

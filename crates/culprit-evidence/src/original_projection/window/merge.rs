@@ -130,7 +130,6 @@ impl<'a, Pages: RuntimePageStatistics> WindowRuntime<'a, Pages> {
         let mut totals_complete = true;
         let mut workload = None;
         let mut workload_complete = true;
-        let mut rankings = Vec::new();
         let mut partial = false;
         let mut limitations = Vec::new();
         let mut prepared = prepared.into_iter().peekable();
@@ -156,7 +155,6 @@ impl<'a, Pages: RuntimePageStatistics> WindowRuntime<'a, Pages> {
             }
             if let Some(mut next) = part.workload {
                 self.group(&mut queries, std::mem::take(&mut next.queries), part.query_inputs)?;
-                rankings.push(next.contributors.take());
                 workload.get_or_insert(next);
             }
         }
@@ -181,7 +179,6 @@ impl<'a, Pages: RuntimePageStatistics> WindowRuntime<'a, Pages> {
             (&mut workload, totals.as_ref().and_then(CapturedTotals::denominator))
         {
             active.queries = projected;
-            active.contributors = unanimous(rankings);
             active.total_executions = denominator.executions;
             active.total_time_ms = denominator.time_ms;
             active.total_cpu_ms = denominator.cpu_ms;

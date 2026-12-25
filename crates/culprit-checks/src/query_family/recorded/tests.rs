@@ -1,5 +1,5 @@
 use super::*;
-use culprit_model::{NativeQueryIdentity, plan::DefinitionPayload};
+use culprit_model::{NativeQueryIdentity, plan::DefinitionPayload, workload::family::RecordedWork};
 
 /// An engine that doesn't exist, so the rule is tested without the names of a real one.
 struct MadeUpEngine {
@@ -89,7 +89,8 @@ fn recognized_by(engine: &dyn RecordedStatements, definitions: &[Definition]) ->
             work: work(definition.calls, definition.elapsed_ms),
         })
         .collect();
-    let found = families(engine, &hour(), &queries);
+    let mut found = families(engine, &hour(), &queries);
+    found.families.iter_mut().for_each(list_main_members);
     assert!(found.families.iter().all(StatementFamily::is_valid));
     // No two statements of an hour have the same ID, and every ID that a query has is one of them.
     let named: BTreeSet<_> = found.families.iter().map(|family| &family.id).collect();
@@ -275,7 +276,9 @@ fn queries_with_the_same_time_or_an_unknown_one_keep_a_fixed_order() {
         work: RecordedWork { elapsed_ms, ..work(1.0, 0.0) },
     };
     let queries = [recorded(&third, Some(0.0)), recorded(&first, None), recorded(&second, Some(0.0))];
-    let family = &families(&ENGINE, &hour(), &queries).families[0];
+    let mut family = families(&ENGINE, &hour(), &queries).families.remove(0);
+    list_main_members(&mut family);
+    let family = &family;
     assert_eq!(ids(family), ["2", "3", "1"]);
     // One unknown time makes the sum unknown, never smaller.
     assert_eq!((family.work().elapsed_ms, family.work().calls), (None, 3.0));

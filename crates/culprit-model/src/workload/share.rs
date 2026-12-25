@@ -1,7 +1,7 @@
 //! How much of all recorded work one statement has, with both amounts. The percentage alone would hide a large part of
 //! very little.
 use super::family::{MAX_FAMILY_PERIODS, RecordedPeriod, RecordedWork, StatementFamily, StatementId, WorkExtent};
-use crate::{NativeQueryIdentity, Unit, WaitClass, time::ObservationBounds};
+use crate::{NativeQueryIdentity, TelemetryInterval, Unit, WaitClass, time::ObservationBounds};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use ts_rs::TS;
@@ -208,6 +208,17 @@ impl OmittedStatements {
 }
 
 impl RankedStatements {
+    /// An interval in which no statement of the application ran.
+    pub fn without_work(interval: TelemetryInterval) -> Self {
+        Self {
+            whole: vec![RecordedPeriod::one(interval, RecordedWork::nothing())],
+            statements: Vec::new(),
+            omitted: None,
+            compared: Vec::new(),
+            call_patterns: Vec::new(),
+        }
+    }
+
     /// `None` when one of the two amounts isn't known, or when nobody did such work.
     pub fn share(&self, statement: &StatementFamily, measure: WorkMeasure) -> Option<RecordedShare> {
         let (first, last) = (self.whole.first()?, self.whole.last()?);
@@ -223,7 +234,7 @@ impl RankedStatements {
             whole_extent: whole.extent,
             from: first.interval.from.clone(),
             until: last.interval.until.clone(),
-            periods: u32::try_from(self.whole.len()).ok()?,
+            periods: self.whole.iter().map(|period| period.intervals).sum(),
             expected_periods: self.expected_periods()?,
             calls: Some(own.calls),
             also_in_callers: statement.also_in_callers,
@@ -248,13 +259,19 @@ impl RankedStatements {
             && same.flat_map(|statement| &statement.members).any(|member| member.query == pattern.query)
     }
 
-    /// How many intervals of this length there are from the first to the last one.
+    /// How many of the source's intervals there are from the first to the last one, with those that are missing between
+    /// two periods.
     fn expected_periods(&self) -> Option<u32> {
-        let span = |from: &str, until: &str| ObservationBounds::new(from, until)?.duration();
-        let (first, last) = (&self.whole.first()?.interval, &self.whole.last()?.interval);
-        let one = span(&first.from, &first.until)?.as_secs_f64();
-        let all = span(&first.from, &last.until)?.as_secs_f64();
-        (one > 0.0).then(|| (all / one).round() as u32)
+        let seconds = |from: &str, until: &str| Some(ObservationBounds::new(from, until)?.duration()?.as_secs_f64());
+        let mut expected: f64 = self.whole.iter().map(|period| f64::from(period.intervals)).sum();
+        for (one, next) in self.whole.iter().zip(self.whole.iter().skip(1)) {
+            let length = seconds(&one.interval.from, &one.interval.until)? / f64::from(one.intervals);
+            let gap = seconds(&one.interval.until, &next.interval.from)?;
+            if gap > 0.0 {
+                expected += (gap / length).round();
+            }
+        }
+        expected.is_finite().then_some(expected as u32)
     }
 
     pub fn is_valid(&self) -> bool {

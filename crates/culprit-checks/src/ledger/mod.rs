@@ -16,6 +16,7 @@ mod ranked;
 mod reading;
 mod room;
 
+pub(crate) use compared::{call_pattern_of, of_window};
 pub use compared::{compare, hours_to_compare};
 pub use growth::Growth;
 pub use heavy_hour::{HEAVY_HOUR_MS, HeavyHour, HeavyHourState, HourOfWork, incident_measures};

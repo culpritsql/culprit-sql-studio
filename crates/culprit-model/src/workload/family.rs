@@ -203,8 +203,11 @@ pub struct OmittedMembers {
 #[serde(deny_unknown_fields)]
 #[engine_owners(api = crate)]
 pub struct RecordedPeriod {
-    /// The source's own interval, so the same hour never counts twice.
+    /// The source's own interval, so the same hour never counts twice. In a long window, several of them that follow
+    /// each other are one period.
     pub interval: TelemetryInterval,
+    /// The work is from so many of the source's intervals.
+    pub intervals: u32,
     pub work: RecordedWork,
 }
 
@@ -239,8 +242,12 @@ impl StatementFamily {
 }
 
 impl RecordedPeriod {
+    pub fn one(interval: TelemetryInterval, work: RecordedWork) -> Self {
+        Self { interval, intervals: 1, work }
+    }
+
     pub fn is_valid(&self) -> bool {
-        !self.interval.native_id.is_empty() && self.work.is_valid()
+        !self.interval.native_id.is_empty() && self.intervals > 0 && self.work.is_valid()
     }
 }
 

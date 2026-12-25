@@ -5,7 +5,7 @@ use super::super::{
     identity::{RULES_VERSION, SectionIdentity},
     invalid,
 };
-use super::{HistoryDomain, QueryHistory, SelectedWindow, WindowCatalog, WindowPart};
+use super::{HistoryDomain, QueryHistory, SelectedWindow, StatementRanking, WindowCatalog, WindowPart};
 use crate::original_projection::analysis::fit_output;
 use culprit_model::{
     Engine, Result, derived_diagnosis::DerivedContextIssue, engine_access::EngineAccess, locate_error,
@@ -28,6 +28,7 @@ impl<'a, D: HistoryDomain> SelectedWindow<'a, D> {
         check: &dyn Fn() -> Result<()>,
         bind: impl Fn(HistoryOriginal<'a, D>) -> Result<WindowCatalog<Context>>,
         parse: impl Fn(Engine, &str) -> Result<Option<HistoryPlan<D>>>,
+        ranking: &impl StatementRanking,
         analyze: impl Fn(
             &QueryHistory<'a, D>,
             &Context,
@@ -56,6 +57,7 @@ impl<'a, D: HistoryDomain> SelectedWindow<'a, D> {
                 input.index(None)?,
                 catalog,
                 |text| parse(engine, text),
+                ranking,
                 &mut output.gaps,
             )?;
         }
@@ -68,6 +70,7 @@ impl<'a, D: HistoryDomain> SelectedWindow<'a, D> {
                     &mut output.gaps,
                     check,
                     &parse,
+                    ranking,
                     &analyze,
                 )?);
             }
@@ -97,11 +100,12 @@ impl<'a, D: HistoryDomain, Context> WindowPart<'a, D, Context> {
     }
 
     fn section<Finding, Identity>(
-        parts: Vec<Self>,
+        mut parts: Vec<Self>,
         requested: &PublishedResourceWindow,
         gaps: &mut Vec<CollectedWindowGap>,
         check: &dyn Fn() -> Result<()>,
         parse: &impl Fn(Engine, &str) -> Result<Option<HistoryPlan<D>>>,
+        ranking: &impl StatementRanking,
         analyze: &impl Fn(
             &QueryHistory<'a, D>,
             &Context,
@@ -123,8 +127,12 @@ impl<'a, D: HistoryDomain, Context> WindowPart<'a, D, Context> {
         let identity =
             SectionIdentity::from_inputs(first.prepared.population.clone(), &inputs, &source.catalog.inputs)?;
         let native_scope_qualified = source.history.source().qualifies_population(&identity.population);
-        let (prepared, comparison) =
+        let statements = Self::take_statements(&mut parts);
+        let (mut prepared, comparison) =
             Self::compare(parts, &identity.observed, &inputs, |text| parse(source.catalog.engine, text), check)?;
+        if let (Some(workload), Some(statements)) = (&mut prepared.workload, statements) {
+            workload.contributors = ranking.rank(statements)?;
+        }
         let (analysis, context_issues) =
             analyze(&source.history, &source.catalog.context, &identity.analysis_key, prepared)?;
         check()?;
