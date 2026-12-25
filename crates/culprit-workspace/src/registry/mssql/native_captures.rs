@@ -27,6 +27,7 @@ mod current_work;
 mod full_text;
 mod history;
 mod holders;
+mod investigation_cost;
 mod jobs;
 mod mars_census;
 mod native_failures;
