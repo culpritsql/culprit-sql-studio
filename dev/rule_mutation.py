@@ -11,7 +11,8 @@ edited.
 
 The first two fail when no test notices a change, unless `rule_mutation.toml` lists it with a reason. Rules that changed
 before that file was added aren't asked for. What there was no time for is named. `--state` keeps it in the file, so the
-next run tries it, and only a run that has nothing left moves the starting point. The random sample only reports.
+next run tries it, and only a run that has nothing left moves the starting point. With `--since` as well, the starting
+point stays, and the file only keeps what is done. The random sample only reports.
 
 `--answers` fails when a test is missing. An engine that stops answering one of Core's questions looks the same as an
 engine that never could, so nothing breaks. This silences each answer in turn, and one of Core's tests has to notice.
@@ -397,7 +398,7 @@ def starting_point(since):
 def check_changed(since, packages, state, minutes):
     """Whether a changed rule has no test and no reason. The state file keeps what is left for the next run."""
     earlier = json.loads(state.read_text(encoding="utf-8")) if state and state.is_file() else {}
-    done = set(earlier.get("done", ()))
+    done, stays = set(earlier.get("done", ())), since is not None
     since = starting_point(since or earlier.get("since"))
     listed = {entry["rule"]: entry["reason"]
               for entry in tomllib.loads((ROOT / SURVIVORS).read_text(encoding="utf-8")).get("survivor", ())}
@@ -443,7 +444,8 @@ def check_changed(since, packages, state, minutes):
     if needless:
         publish(bullets(f"A test notices these now. Take them out of {SURVIVORS}:", needless))
     if not missed and not needless and not waiting:
-        keep(since=git("rev-parse", "HEAD").strip(), done=[])
+        if not stays:
+            keep(since=git("rev-parse", "HEAD").strip(), done=[])
         publish([f"Every rule that changed since {since[:10]} has a test that notices, or a reason."])
     return bool(missed or needless)
 

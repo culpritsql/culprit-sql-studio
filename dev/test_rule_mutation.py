@@ -166,6 +166,22 @@ class ChangedRules(unittest.TestCase):
         self.assertNotIn("Not tried yet", output)
         self.assertEqual(json.loads(self.state.read_text()), {"since": head, "done": []})
 
+    def test_a_branch_keeps_its_starting_point_and_goes_on_with_what_is_left(self):
+        base = self.commit("const TESTED_A: u32 = 1;\n")
+        self.commit("const TESTED_A: u32 = 1;\nconst TESTED_B: u32 = 2;\nconst TESTED_C: u32 = 3;\n")
+        tried = []
+        for _ in range(3):
+            failed, output = self.check(since=base, state=self.state, minutes=0)
+            self.assertFalse(failed)
+            tried.append("noticed 1 of 1 rule changes" in output)
+        self.assertEqual(tried, [True, True, False])
+        kept = json.loads(self.state.read_text())
+        self.assertEqual((kept["since"], len(kept["done"])), (base, 2))
+        self.commit(self.rules.read_text() + "const FREE: u32 = 5;\n")
+        failed, output = self.check(since=base, state=self.state)
+        self.assertTrue(failed)
+        self.assertIn("noticed 0 of 1 rule changes", output)
+
     def test_a_rule_without_a_test_is_no_new_starting_point(self):
         self.commit("const TESTED: u32 = 1;\nconst FREE: u32 = 5;\n")
         self.commit(self.rules.read_text() + "const TESTED_LATER: u32 = 1;\n")
