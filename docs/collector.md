@@ -2828,6 +2828,8 @@ Its `unconfirmed` field counts the captures that the archive can't free: their d
 have stopped. The event `outbox-unconfirmed` gives the same count as soon as there is one, also when the outbox is
 not full. If the collector can't confirm the end itself, check the server and acknowledge each of them with the command
 in the [guide](guide.md#collect-native-telemetry-to-files).
+`collect fleet` says when it starts what earlier runs left. It reports the event `captures-held` once for each
+connection that has such captures, with the number of `quarantined` and `unconfirmed` ones, and then collects as usual.
 
 An archive that doesn't answer does not stop the collector either. Reads go on for as long as the outbox has room, and a
 database waits with its diagnoses only when the next one needs evidence from the archive. In a test with five databases

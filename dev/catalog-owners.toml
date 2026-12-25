@@ -1833,6 +1833,7 @@ keys = [
   "outbox.diagnosis_refused_incident",
   "outbox.diagnosis_refused_question",
   "outbox.evidence_unusable",
+  "outbox.held",
   "outbox.unconfirmed",
   "outbox.integrity",
   "outbox.invalid_limits",

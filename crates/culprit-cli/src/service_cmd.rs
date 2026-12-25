@@ -194,6 +194,16 @@ impl DeliveryChanges {
     }
 }
 
+fn held_text(connection: &str, held: HeldCaptures) -> String {
+    let count = |captures| culprit_model::format::count(f64::from(captures));
+    culprit_model::t!(
+        "outbox.held",
+        connection = connection,
+        quarantined = count(held.quarantined),
+        unconfirmed = count(held.unconfirmed)
+    )
+}
+
 fn unconfirmed_text(captures: u32) -> String {
     culprit_model::t!("outbox.unconfirmed", count = culprit_model::format::count(f64::from(captures)))
 }
@@ -510,6 +520,17 @@ impl ServiceReporter for Reporter<'_> {
             self.out.event(serde_json::json!({"kind":"outbox-unconfirmed","captures":captures}))
         } else {
             self.out.warning(&unconfirmed_text(captures));
+            Ok(())
+        }
+    }
+    fn captures_held(&self, connection: &str, held: HeldCaptures) -> Result<()> {
+        if self.out.format() == Format::Json {
+            let HeldCaptures { unconfirmed, quarantined } = held;
+            self.out.event(serde_json::json!({
+                "kind":"captures-held","connection":connection,"quarantined":quarantined,"unconfirmed":unconfirmed
+            }))
+        } else {
+            self.out.warning(&held_text(connection, held));
             Ok(())
         }
     }
@@ -870,6 +891,20 @@ mod tests {
         assert_eq!(records[1], serde_json::json!({"kind":"outbox-unconfirmed","captures":2}));
         let text = unconfirmed_text(2);
         assert!(text.contains(": 2.") && text.contains("`culprit collect admission acknowledge OBSERVATION"), "{text}");
+    }
+
+    #[test]
+    fn what_earlier_runs_left_names_the_database_both_counts_and_the_command() {
+        use super::*;
+        let output = tempfile::tempfile().unwrap();
+        let out = Out::plain(Format::Json, Some(output.try_clone().unwrap()));
+        let held = HeldCaptures { unconfirmed: 2, quarantined: 3 };
+        Reporter::new(&out).captures_held("orders", held).unwrap();
+        let event = serde_json::json!({"kind":"captures-held","connection":"orders","quarantined":3,"unconfirmed":2});
+        assert_eq!(read_events(output), [event]);
+        let text = held_text("orders", held);
+        assert!(text.contains(" of orders ") && text.contains(": 3.") && text.contains(": 2."), "{text}");
+        assert!(text.contains("`culprit collect outbox status`"), "{text}");
     }
 
     #[test]

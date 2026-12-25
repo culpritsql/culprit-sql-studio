@@ -89,6 +89,10 @@ pub trait ServiceReporter: Sync {
     fn outbox_unconfirmed(&self, _captures: u32) -> Result<()> {
         Ok(())
     }
+    /// What earlier runs left of this connection waits for an operator. Told once, when a run starts.
+    fn captures_held(&self, _connection: &str, _held: HeldCaptures) -> Result<()> {
+        Ok(())
+    }
     /// An operator gave these up while no collector was running. Each is reported once.
     fn discarded_quarantines(&self, _discarded: &[DiscardedQuarantine]) -> Result<()> {
         Ok(())

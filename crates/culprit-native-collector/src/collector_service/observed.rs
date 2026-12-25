@@ -68,6 +68,9 @@ impl ServiceReporter for ObservedReporter<'_> {
     fn outbox_unconfirmed(&self, captures: u32) -> Result<()> {
         self.delegate.outbox_unconfirmed(captures)
     }
+    fn captures_held(&self, connection: &str, held: HeldCaptures) -> Result<()> {
+        self.delegate.captures_held(connection, held)
+    }
     fn collection(&self, event: &FleetCollectionEvent) -> Result<()> {
         let gap = self.health.collection(event)?;
         self.delegate.collection(event)?;

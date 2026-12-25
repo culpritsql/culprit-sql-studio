@@ -17,10 +17,10 @@ use culprit_protocol::connection_control::AttemptPurpose;
 use culprit_protocol::connection_control::CollectorCaptureOutcome;
 use culprit_protocol::{ArchiveOutbox, ArchivedCapture, SourceShutdown};
 use culprit_protocol::{
-    CapturedRange, DiagnosisRefusal, DiscardedQuarantine, OutboxLimits, OutboxRecovery, OutboxReplay, RefusalCause,
-    SourceWorkState, collector_fleet::DiagnosticAttemptReceipt,
+    CapturedRange, DiagnosisRefusal, DiscardedQuarantine, HeldCaptures, OutboxLimits, OutboxRecovery, OutboxReplay,
+    RefusalCause, SourceWorkState, collector_fleet::DiagnosticAttemptReceipt,
 };
-use std::{path::Path, sync::Arc};
+use std::{collections::BTreeMap, path::Path, sync::Arc};
 
 /// The observation that analysis can't get past and what moved under it. Health reads it beside the writer.
 type StaleSlot = tokio::sync::watch::Sender<Option<(String, Option<culprit_model::error::NamedRule>)>>;
@@ -491,6 +491,10 @@ impl OutboxDelivery {
             self.room.refused(&error);
         }
         Ok(next)
+    }
+    /// The captures that wait for an operator, for each connection that has one.
+    pub(crate) async fn held_captures(&self) -> Result<BTreeMap<String, HeldCaptures>> {
+        self.files.run(|| |files| files.journal.held()).await
     }
     /// The limit that refused the last write, until something frees room.
     #[cfg(any(test, feature = "analytical-delivery"))]

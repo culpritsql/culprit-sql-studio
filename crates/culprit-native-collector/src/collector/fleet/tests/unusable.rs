@@ -1,7 +1,40 @@
 use super::*;
 use crate::collector::service::{ServiceReporter, SourceNotice, collect_fleet};
 use culprit_model::{ErrorCode, Result};
-use culprit_protocol::DiagnosisRefusal;
+use culprit_protocol::{DiagnosisRefusal, HeldCaptures};
+
+/// What a run without a service said beside its reads.
+#[derive(Default)]
+struct Told(std::sync::Mutex<Vec<String>>);
+impl Told {
+    fn take(&self) -> Vec<String> {
+        std::mem::take(&mut self.0.lock().unwrap())
+    }
+}
+impl ServiceReporter for Told {
+    fn diagnosis_refused(&self, connection: &str, refusal: &DiagnosisRefusal, samples: u64) -> Result<()> {
+        self.0.lock().unwrap().push(format!("{connection} {} {samples}", refusal.reason()));
+        Ok(())
+    }
+    fn captures_held(&self, connection: &str, held: HeldCaptures) -> Result<()> {
+        let HeldCaptures { unconfirmed, quarantined } = held;
+        self.0.lock().unwrap().push(format!("{connection} {quarantined} quarantined, {unconfirmed} unconfirmed"));
+        Ok(())
+    }
+    fn collection(&self, _: &culprit_protocol::FleetCollectionEvent) -> Result<()> {
+        unreachable!("the run reports its reads itself")
+    }
+    fn delivery(
+        &self,
+        _: Option<&culprit_protocol::DeliveryEntry>,
+        _: Result<culprit_protocol::DeliveryEntry>,
+    ) -> Result<()> {
+        unreachable!("nothing delivers")
+    }
+    fn source_notice(&self, _: &SourceNotice) -> Result<()> {
+        unreachable!("every connection can be used")
+    }
+}
 
 /// "first" and "second" share a pool. The wrong connection of "first" says nothing about it.
 #[tokio::test(start_paused = true)]
@@ -38,27 +71,6 @@ async fn a_connection_that_cannot_be_used_is_named_once_and_holds_no_other_read(
 /// Nobody reads the health state of such a run, so its output is the only place that can say it.
 #[tokio::test(start_paused = true)]
 async fn a_run_without_a_service_tells_what_the_analysis_lost() {
-    #[derive(Default)]
-    struct Told(std::sync::Mutex<Vec<String>>);
-    impl ServiceReporter for Told {
-        fn diagnosis_refused(&self, connection: &str, refusal: &DiagnosisRefusal, samples: u64) -> Result<()> {
-            self.0.lock().unwrap().push(format!("{connection} {} {samples}", refusal.reason()));
-            Ok(())
-        }
-        fn collection(&self, _: &culprit_protocol::FleetCollectionEvent) -> Result<()> {
-            unreachable!("the run reports its reads itself")
-        }
-        fn delivery(
-            &self,
-            _: Option<&culprit_protocol::DeliveryEntry>,
-            _: Result<culprit_protocol::DeliveryEntry>,
-        ) -> Result<()> {
-            unreachable!("nothing delivers")
-        }
-        fn source_notice(&self, _: &SourceNotice) -> Result<()> {
-            unreachable!("every connection can be used")
-        }
-    }
     let root = tempfile::tempdir().unwrap();
     let inventory = servers(ScheduledCollection::Snapshot { dataset: SnapshotDataset::Settings });
     let journal = FleetJournal::open(&root.path().join("state"), &inventory, "one").await.unwrap();
@@ -79,12 +91,40 @@ async fn a_run_without_a_service_tells_what_the_analysis_lost() {
     };
     collect_fleet(&mut runner, &delivery, &CancellationToken::new(), Some(2), &told, report).await.unwrap();
     assert_eq!(reads, 2);
-    assert_eq!(*told.0.lock().unwrap(), ["orders first question 1"], "told once, behind the read that lost it");
+    assert_eq!(told.take(), ["orders first question 1"], "told once, behind the read that lost it");
     lose("second question");
     let stopped = CancellationToken::new();
     stopped.cancel();
     collect_fleet(&mut runner, &delivery, &stopped, None, &told, |_| panic!("nothing is read")).await.unwrap();
-    assert_eq!(told.0.lock().unwrap()[1..], ["orders first question 2", "orders second question 1"]);
+    assert_eq!(told.take(), ["orders first question 2", "orders second question 1"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_run_says_once_for_each_database_what_earlier_runs_left() {
+    let root = tempfile::tempdir().unwrap();
+    let inventory = servers(ScheduledCollection::Snapshot { dataset: SnapshotDataset::Settings });
+    let journal = FleetJournal::open(&root.path().join("state"), &inventory, "one").await.unwrap();
+    let mut outbox = outbox(&root.path().join("outbox")).await;
+    let (backend, told, delivery) = (Backend::new(), Told::default(), outbox.delivery());
+    let mut runner = FleetRunner::new(&backend, &inventory, "one", &journal, &mut outbox).unwrap();
+    collect_fleet(&mut runner, &delivery, &CancellationToken::new(), Some(3), &told, |_| Ok(())).await.unwrap();
+    assert_eq!(told.take(), [""; 0], "every capture is complete");
+
+    let left = "UPDATE captures SET state='\"quarantined\"' WHERE connection='first';
+                UPDATE captures SET source_work='\"unconfirmed\"' WHERE connection='second'";
+    let change = |files: &mut Files| {
+        files.journal.test_conn().execute_batch(left).unwrap();
+        Ok(())
+    };
+    delivery.files.run(|| change).await.unwrap();
+    let mut reads = 0;
+    let report = |_: &culprit_protocol::FleetCollectionEvent| {
+        reads += 1;
+        Ok(())
+    };
+    collect_fleet(&mut runner, &delivery, &CancellationToken::new(), Some(1), &told, report).await.unwrap();
+    assert_eq!(told.take(), ["first 1 quarantined, 0 unconfirmed", "second 0 quarantined, 1 unconfirmed"]);
+    assert_eq!(reads, 1, "the run goes on");
 }
 
 #[tokio::test]

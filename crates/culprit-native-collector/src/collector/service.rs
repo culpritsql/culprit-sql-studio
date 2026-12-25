@@ -30,8 +30,8 @@ pub async fn recover_outbox(outbox: &mut Outbox, reporter: &dyn ServiceReporter)
     Ok(recovery)
 }
 
-/// Reads a fleet and leaves the delivery to others. What the analysis lost is told behind each read and at the end, also
-/// if the run ends with an error.
+/// Reads a fleet and leaves the delivery to others. What earlier runs left is told at the start. What the analysis lost
+/// is told behind each read and at the end, also if the run ends with an error.
 pub async fn collect_fleet(
     source: &mut FleetRunner<'_>,
     outbox: &OutboxDelivery,
@@ -40,6 +40,9 @@ pub async fn collect_fleet(
     reporter: &dyn ServiceReporter,
     mut report: impl FnMut(&FleetCollectionEvent) -> Result<()>,
 ) -> Result<FleetSummary> {
+    for (connection, held) in outbox.held_captures().await? {
+        reporter.captures_held(&connection, held)?;
+    }
     let mut lost = LostAnswers::default();
     let behind_a_read = |event: &FleetCollectionEvent| {
         report(event)?;

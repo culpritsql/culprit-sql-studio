@@ -17,12 +17,15 @@ use culprit_model::{
     valid_digest,
 };
 use culprit_protocol::{
-    CapturedRange, DiagnosticCaptureRef, DiscardedQuarantine, OutboxCaptureState, OutboxLimits, RecoveredQuarantine,
-    SourceWorkState, TelemetryCollection,
+    CapturedRange, DiagnosticCaptureRef, DiscardedQuarantine, HeldCaptures, OutboxCaptureState, OutboxLimits,
+    RecoveredQuarantine, SourceWorkState, TelemetryCollection,
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use std::marker::PhantomData;
-use std::{collections::BTreeSet, path::Path};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+};
 
 pub mod pins;
 pub mod retention;
@@ -754,6 +757,25 @@ impl<D: CaptureDomain> CaptureJournal<D> {
             )
             .map_err(failed_here!())
     }
+    /// The captures that wait for an operator, for each connection that has one.
+    pub fn held(&self) -> Result<BTreeMap<String, HeldCaptures>> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT connection,sum(source_work=?1),sum(state=?2) FROM captures
+                 WHERE source_work=?1 OR state=?2 GROUP BY connection",
+            )
+            .map_err(failed_here!())?;
+        let held = stmt
+            .query_map(
+                params![encode(&SourceWorkState::Unconfirmed)?, encode(&OutboxCaptureState::Quarantined)?],
+                |row| Ok((row.get(0)?, HeldCaptures { unconfirmed: row.get(1)?, quarantined: row.get(2)? })),
+            )
+            .map_err(failed_here!())?
+            .collect::<rusqlite::Result<_>>()
+            .map_err(failed_here!())?;
+        Ok(held)
+    }
     pub fn head(&self, key: &CapturedRange) -> Result<Option<CaptureIdentity>> {
         let id: Option<String> = self
             .conn
@@ -825,13 +847,7 @@ impl<D: CaptureDomain> CaptureJournal<D> {
             oldest_unarchived_ms,
             quarantine_rules: read_quarantines(&tx, 0)?.quarantine_rules,
             source_debts: self.debts()?,
-            unconfirmed_sources: tx
-                .query_row(
-                    "SELECT count(*) FROM captures WHERE source_work=?1",
-                    [encode(&SourceWorkState::Unconfirmed)?],
-                    |row| row.get(0),
-                )
-                .map_err(failed_here!())?,
+            unconfirmed_sources: self.held()?.values().map(|held| held.unconfirmed).sum(),
             unfinished,
             connection_controls_pending: connection_control::pending_count(&JournalRead(&tx))?,
             charged_bytes,

@@ -219,6 +219,31 @@ fn the_oldest_capture_the_archive_lacks_is_counted_from_its_end_and_read_from_th
 }
 
 #[test]
+fn what_waits_for_an_operator_is_counted_for_each_connection() {
+    let root = tempfile::tempdir().unwrap();
+    let mut journal = journal(root.path(), 1 << 30);
+    journal.set_limits(&OutboxLimits { max_bytes: 1 << 30, max_captures: 5 }).unwrap();
+    assert!(journal.held().unwrap().is_empty());
+    let (failed, stopped) = (OutboxCaptureState::Quarantined, OutboxCaptureState::Interrupted);
+    for (connection, state, work) in [
+        ("orders", failed, SourceWorkState::Quiescent),
+        ("orders", failed, SourceWorkState::Unconfirmed),
+        ("stock", stopped, SourceWorkState::Unconfirmed),
+        ("done", stopped, SourceWorkState::Quiescent),
+        ("busy", OutboxCaptureState::Capturing, SourceWorkState::Active),
+    ] {
+        let reserved = journal.commit_reservation(connection, &REQUEST, None, None, |_, _, _| Ok(()), |_, _| Ok(()));
+        let id = reserved.unwrap().0.identity.observation_id;
+        let change = "UPDATE captures SET state=?2,source_work=?3 WHERE observation_id=?1";
+        journal.conn.execute(change, params![id, encode(&state).unwrap(), encode(&work).unwrap()]).unwrap();
+    }
+    let held = |unconfirmed, quarantined| HeldCaptures { unconfirmed, quarantined };
+    let expected = [("orders".to_owned(), held(1, 2)), ("stock".to_owned(), held(1, 0))];
+    assert_eq!(journal.held().unwrap(), expected.into());
+    assert_eq!(journal.status(1, None).unwrap().unconfirmed_sources, 2);
+}
+
+#[test]
 fn an_existing_queue_takes_new_limits_as_long_as_they_hold_what_is_in_it() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("journal.sqlite3");

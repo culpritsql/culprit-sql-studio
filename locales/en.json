@@ -6285,6 +6285,7 @@
   "outbox.diagnosis_refused_incident": "The next step for an incident of {connection} could not be planned (rule {rule}). The newest such incident is {incident}. Samples with this problem so far: {samples}. The incident keeps what was found, the other incidents go on, and the next poll plans the step again.",
   "outbox.diagnosis_refused_question": "The follow-up question {question} about an incident of {connection} could not be planned (rule {rule}). The incident keeps the answers it has, and its other questions are asked.",
   "outbox.evidence_unusable": "A sample of {connection} can't be used (capture {observation}). Questions about it aren't asked, and diagnoses are made without it. {reason}",
+  "outbox.held": "Captures of {connection} from earlier runs stay in the telemetry outbox until somebody decides about them. Failed an integrity check: {quarantined}. Database work not confirmed to have stopped: {unconfirmed}. `culprit collect outbox status` lists them.",
   "outbox.integrity": "The telemetry outbox failed integrity checks. Inspect its retained files before collecting again.",
   "outbox.invalid_limits": "Outbox limits must allow 1 MiB to 1 TiB and between 1 and 10,000 captures.",
   "outbox.journal.unsupported_format": "This Outbox journal uses an unsupported format.",
