@@ -66,7 +66,7 @@ reads! {
     "mysql.activity", 3, Baseline, [ReadKind::Activity], true, activity::bounded_budget, statements::activity;
     "mysql.blocking", 1, Investigation, [ReadKind::Blocking], true, blocking::bounded_budget, statements::blocking;
     "mysql.metadata-lock-context", 1, Investigation, [ReadKind::MetadataLocks], true, blocking::metadata_budget, statements::metadata_locks;
-    "mysql.deadlock-history", 2, Baseline, [ReadKind::DeadlockHistory], true, DeadlockHistory::budget, statements::deadlocks;
+    "mysql.deadlock-history", 3, Baseline, [ReadKind::DeadlockHistory], true, DeadlockHistory::budget, statements::deadlocks;
     "mysql.statement-counters", 2, Baseline, [Snapshot(StatementCounters)], false, CollectionBudget::clone, paged::statements::declared;
     "mysql.operational", 6, Baseline, [Snapshot(Operational)], false, CollectionBudget::clone, paged::statements::declared;
     "mysql.replication", 2, Baseline, [Snapshot(Replication)], false, CollectionBudget::clone, paged::statements::declared;

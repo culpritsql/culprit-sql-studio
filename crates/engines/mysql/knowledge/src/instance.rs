@@ -13,7 +13,6 @@ pub const PLATFORM_SQL: &str = "SELECT VERSION() AS version, @@performance_schem
             DATE_FORMAT(UTC_TIMESTAMP(6), '%Y-%m-%dT%H:%i:%s.%fZ') AS observed_at";
 
 pub const UPTIME_SHOW_SQL: &str = "SHOW GLOBAL STATUS LIKE 'Uptime'";
-pub const SYSTEM_TIME_ZONE_SQL: &str = "SELECT @@system_time_zone AS system_zone";
 
 /// The existing native identifier availability policy, shared by discovery and local ownership.
 pub fn configuration_query(flavor: Flavor, version: &str) -> Option<&'static str> {
@@ -93,10 +92,6 @@ pub fn grantee(login: &str) -> Result<String> {
         culprit_mysql_portable::quote_string_literal(user)?,
         culprit_mysql_portable::quote_string_literal(host)?,
     ))
-}
-
-pub fn is_utc_system_zone(row: &impl NativeEvidenceRow) -> Result<bool> {
-    Ok(matches!(row_text(row, "system_zone")?.as_str(), "UTC" | "GMT"))
 }
 
 pub struct DecodedPlatform {

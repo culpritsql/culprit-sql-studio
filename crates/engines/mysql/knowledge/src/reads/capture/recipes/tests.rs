@@ -234,7 +234,7 @@ impl Session {
             ("event_scheduler", "OFF".into()),
             ("session_time_zone", "+00:00".into()),
             ("event_visibility", 1u64.into()),
-            ("system_zone", "UTC".into()),
+            ("at", "2026-03-04T12:00:00Z".into()),
             ("status", STATUS.into()),
             ("enabled", "YES".into()),
             ("variable_name", "Uptime".into()),

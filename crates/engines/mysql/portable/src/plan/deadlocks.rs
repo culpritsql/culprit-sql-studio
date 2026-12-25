@@ -57,17 +57,6 @@ struct Txn {
     statement: Vec<String>,
 }
 
-/// The LATEST DETECTED DEADLOCK section of `SHOW ENGINE INNODB STATUS` (or the whole output). `utc` says whether the
-/// server prints times in UTC; otherwise the time is left out rather than guessed.
-///
-/// MySQL lists, per transaction, the locks it HOLDS and the one it is WAITING FOR. MariaDB lists the lock each one is
-/// WAITING FOR and the locks it is CONFLICTING WITH, which belong to the other transaction: every lock line names its
-/// owner (`trx id 76`), so holders are attributed by that, whichever format it is.
-pub fn parse_innodb_status(text: &str, utc: bool) -> Vec<Deadlock> {
-    let at = local_time(text).filter(|_| utc).map(|t| format!("{}Z", t.replace(' ', "T")));
-    parse_at(text, at)
-}
-
 pub fn latest_section(text: &str) -> Option<&str> {
     let start = text.find("LATEST DETECTED DEADLOCK")?;
     let section = &text[start..];
@@ -103,7 +92,12 @@ pub fn native_databases(section: &str) -> culprit_model::Result<std::collections
     Ok(databases)
 }
 
-/// [`parse_innodb_status`] with the deadlock's time (RFC 3339 UTC) already known.
+/// The LATEST DETECTED DEADLOCK section of `SHOW ENGINE INNODB STATUS` (or the whole output). `at` is its time in UTC, if
+/// that is known. The printed one is in the server's own zone.
+///
+/// MySQL lists, per transaction, the locks it HOLDS and the one it is WAITING FOR. MariaDB lists the lock each one is
+/// WAITING FOR and the locks it is CONFLICTING WITH, which belong to the other transaction: every lock line names its
+/// owner (`trx id 76`), so holders are attributed by that, whichever format it is.
 pub fn parse_at(text: &str, at: Option<String>) -> Vec<Deadlock> {
     let Some(section) = latest_section(text) else { return Vec::new() };
     let lines: Vec<&str> = section.lines().skip(1).collect();
@@ -427,7 +421,7 @@ TRANSACTIONS
 
     #[test]
     fn mariadb_deadlocks_attribute_held_locks_by_transaction_id() {
-        let found = parse_innodb_status(MARIADB_STATUS, true);
+        let found = parse_at(MARIADB_STATUS, None);
         assert_eq!(found.len(), 1);
         let d = &found[0];
         assert_eq!(d.pattern, DeadlockPattern::OppositeOrder);
@@ -458,10 +452,9 @@ TRANSACTIONS
 
     #[test]
     fn innodb_status_becomes_an_explained_deadlock_without_row_contents() {
-        let found = parse_innodb_status(STATUS, true);
+        let found = parse_at(STATUS, None);
         assert_eq!(found.len(), 1);
         let d = &found[0];
-        assert_eq!(d.at.as_deref(), Some("2026-10-11T13:48:08Z"));
         assert_eq!(d.pattern, DeadlockPattern::OppositeOrder);
         assert_eq!(d.objects, vec!["shop.customers".to_string(), "shop.orders".to_string()]);
         assert_eq!(d.resources.len(), 2);
@@ -474,8 +467,7 @@ TRANSACTIONS
         assert_eq!((victim.host.as_deref(), victim.login.as_deref()), (Some("web-2"), Some("app")));
         let json = serde_json::to_string(d).unwrap();
         assert!(!json.contains("customer0@example.com"), "row contents must not be kept");
-        assert!(parse_innodb_status(STATUS, false)[0].at.is_none());
-        assert!(parse_innodb_status("no deadlock here", true).is_empty());
+        assert!(parse_at("no deadlock here", None).is_empty());
     }
 
     #[test]

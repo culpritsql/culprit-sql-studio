@@ -84,7 +84,7 @@ pub(super) fn deadlocks(_: &ReadDeclaration, _: Server<'_>) -> Statements {
         instance::connection_context_sql(),
         instance::visibility_sql("NULL", false),
         history::LATEST_SQL.into(),
-        instance::SYSTEM_TIME_ZONE_SQL.into(),
+        lock_capture::printed_time_sql(),
     ])
 }
 

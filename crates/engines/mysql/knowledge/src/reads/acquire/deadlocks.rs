@@ -15,7 +15,7 @@ use culprit_model::{
 };
 
 use crate::reads::acquire::native_plan::deadlocks::{local_time, parse_at};
-use crate::reads::session::{query, query_one, query_with};
+use crate::reads::session::{query, query_one};
 use crate::{reads::Flavor, reads::native::locks};
 
 pub struct BlockingEvidence {
@@ -124,6 +124,14 @@ pub async fn last_statements(
     out
 }
 
+/// When the latest deadlock happened, in UTC. InnoDB prints the time in the server's own zone, and the server converts it,
+/// daylight saving included. `None` if that doesn't tell one moment.
+pub async fn printed_at(reader: &mut impl crate::reads::session::QueryRead, status: &str) -> Result<Option<String>> {
+    let Some(local) = local_time(status) else { return Ok(None) };
+    let rows = reader.read(&printed_time_sql(), vec![Value::from(local)], 1).await?;
+    Ok(rows.first().map(|row| row.native_text("at")).transpose()?.flatten())
+}
+
 pub async fn recent(conn: &mut impl crate::reads::session::QueryRead, since_hours: f64) -> Result<DeadlockReport> {
     let seconds = cutoff_seconds(since_hours)?;
     let mut report = DeadlockReport { source: "InnoDB status".into(), since_hours, ..Default::default() };
@@ -139,15 +147,8 @@ pub async fn recent(conn: &mut impl crate::reads::session::QueryRead, since_hour
         return Ok(report);
     };
     report.scope = Some(MeasurementScope::Server);
-    // InnoDB prints the time in the server's own (system) time zone; the server converts it to UTC, daylight saving
-    // included. When it can't, the deadlock stays undated: never guessed, and never counted in a window.
-    let at = match local_time(&status) {
-        Some(local) => match query_with(conn, &printed_time_sql(), vec![Value::from(local)]).await {
-            Ok(rows) => rows.first().and_then(|r| r.text("at")),
-            Err(_) => None,
-        },
-        None => None,
-    };
+    // Without a time the deadlock stays undated: never guessed, and never counted in a window.
+    let at = printed_at(conn, &status).await.unwrap_or_default();
     let cutoff = match conn.read(CUTOFF_SQL, vec![Value::Int(seconds)], 1).await {
         Ok(rows) => rows.first().and_then(|r| UtcInstant::parse(&r.text("cutoff")?).ok()),
         Err(_) => None,
