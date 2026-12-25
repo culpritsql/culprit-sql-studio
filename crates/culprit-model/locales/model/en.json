@@ -13,6 +13,7 @@
   "collection.catalog_part.middle": "{source} was read only from object ID {from} to {to}. The catalog didn't fit into one read, so it's read in parts.",
   "collection.catalog_part.start": "{source} was read only up to object ID {to}. The catalog didn't fit into one read, so the next one goes on from there.",
   "collection.invalid_source": "The telemetry source returned missing, invalid or unsupported fields.",
+  "collection.more_rows": "Only the first {rows} rows of {source} were read. There are more.",
   "collection.rows_left_out": "{rows, plural, one {# row of {source} had a number in {column} that can't be a count, so it was left out and the source is incomplete.} other {# rows of {source} had a number in {column} that can't be a count, so they were left out and the source is incomplete.}}",
   "collection.source_not_ready": "The requested history window has not closed at the native source yet. Retry the same window.",
   "collection.source_stopped": "The telemetry source stopped before the read completed.",

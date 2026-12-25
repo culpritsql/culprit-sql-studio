@@ -4,7 +4,8 @@
 mod tests {
     use crate::error::{DatabaseCode, DatabaseFailure, local_operation_error_detail};
     use crate::{
-        Capability, Coverage, Error, ErrorCode, LocalizedText, MissingCapability, Source, SourceOutcome, SourceState,
+        Bounded, Capability, Coverage, Error, ErrorCode, LocalizedText, MissingCapability, Source, SourceOutcome,
+        SourceState,
     };
 
     const INDEXES: Source = Source {
@@ -213,6 +214,26 @@ mod tests {
         assert_eq!(missing[0].reason.text(), "This login lacks the permission to read index usage.");
         assert_eq!(missing[0].fix.as_ref().map(LocalizedText::text), Some("GRANT VIEW DATABASE STATE TO app;"));
         assert_eq!(notes.len(), 2);
+    }
+
+    /// A row that a full read doesn't have is gone. One that a cut read doesn't have may still be there.
+    #[test]
+    fn a_read_that_left_rows_out_is_partial_and_says_how_many_it_kept() {
+        let read = |rows: Vec<u8>| {
+            let mut coverage = Coverage::default();
+            let (kept, more) = Bounded::of(rows.clone(), 2).into_parts();
+            assert_eq!(coverage.read_bounded(&INDEXES, Ok(Bounded::of(rows, 2))), Some(kept.clone()));
+            let outcome = coverage.outcomes().remove(0);
+            (kept, more, outcome.state, outcome.reason_text().map(str::to_owned))
+        };
+        assert_eq!(read(vec![]), (vec![], false, SourceState::Empty, None));
+        assert_eq!(read(vec![1, 2]), (vec![1, 2], false, SourceState::Collected, None));
+        let said = "Only the first 2 rows of indexes were read. There are more.".to_owned();
+        assert_eq!(read(vec![1, 2, 3]), (vec![1, 2], true, SourceState::Partial, Some(said)));
+
+        let mut coverage = Coverage::default();
+        assert!(coverage.read_bounded::<u8>(&INDEXES, Err(Error::internal("refused"))).is_none());
+        assert_eq!(coverage.outcomes()[0].state, SourceState::Unavailable);
     }
 
     #[test]

@@ -3333,6 +3333,7 @@
   "collection.invalid_source": "The telemetry source returned missing, invalid or unsupported fields.",
   "collection.invalid_subject": "The requested collection subject has an invalid native identity.",
   "collection.manifest_failed": "The collection manifest could not be written.",
+  "collection.more_rows": "Only the first {rows} rows of {source} were read. There are more.",
   "collection.mssql_managed_instance.window": "Choose a resource-history window of at most two hours.",
   "collection.query_store_unavailable": "Query Store is not in a readable state.",
   "collection.random_failed": "An observation identifier could not be created.",

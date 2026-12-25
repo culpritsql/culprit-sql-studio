@@ -178,6 +178,26 @@ impl Serialize for Source {
     }
 }
 
+/// The rows of a read that has a limit. The read asks for one row more than it keeps, so it knows whether there are more.
+#[derive(Debug)]
+pub struct Bounded<T> {
+    rows: Vec<T>,
+    more: bool,
+}
+
+impl<T> Bounded<T> {
+    pub fn of(mut rows: Vec<T>, limit: usize) -> Self {
+        let more = rows.len() > limit;
+        rows.truncate(limit);
+        Self { rows, more }
+    }
+
+    /// The rows, and whether there are more.
+    pub fn into_parts(self) -> (Vec<T>, bool) {
+        (self.rows, self.more)
+    }
+}
+
 /// The capabilities a scan's sources delivered, the ones they couldn't (with why and how to fix it), and notes.
 #[derive(Default, Debug, Clone)]
 pub struct Coverage {
@@ -395,8 +415,17 @@ impl Coverage {
 
     /// A successful empty catalog is evidence too; a failed catalog is never an empty one.
     pub fn read_rows<T>(&mut self, source: &Source, result: Result<Vec<T>, Error>) -> Option<Vec<T>> {
+        self.read_bounded(source, result.map(|rows| Bounded { rows, more: false }))
+    }
+
+    /// The rows of a read with a limit. If there are more, the source is partial: a row that is missing isn't gone.
+    pub fn read_bounded<T>(&mut self, source: &Source, result: Result<Bounded<T>, Error>) -> Option<Vec<T>> {
         match result {
-            Ok(rows) => {
+            Ok(Bounded { rows, more: true }) => {
+                self.partial(source, crate::message!("collection.more_rows", rows = rows.len(), source = source.name));
+                Some(rows)
+            }
+            Ok(Bounded { rows, more: false }) => {
                 self.recorded(source, if rows.is_empty() { SourceState::Empty } else { SourceState::Collected }, None);
                 Some(rows)
             }
