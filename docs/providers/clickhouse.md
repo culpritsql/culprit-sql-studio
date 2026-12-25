@@ -22,7 +22,7 @@ culprit conn add ch-local --env dev --url 'clickhouse://culprit_reader@127.0.0.1
 | Transport & TLS | Speaks ClickHouse's HTTP(S) interface (`8443` default, `sslmode=verify-full` with optional `sslrootcert`); native TCP ports `9000` / `9440` use a different wire protocol and are not used |
 | Node & database scope | Each connection inspects **one node and one database**; for predictable replica coverage behind a load balancer, save a connection per node or use a session-affine endpoint |
 | Authentication | Dedicated password (stored in OS keychain or `--password-env`) or explicitly configured passwordless reader; cloud IAM/Entra tokens and SSH jump-host forwarding (`--ssh`) are refused |
-| Session safety | Sends read-only execution settings and per-query resource ceilings on every HTTP request and maintains a dedicated HTTP session ID through final identity verification |
+| Session safety | Sends read-only execution settings with every HTTP request, resource ceilings with its own reads and a time limit with yours, and maintains a dedicated HTTP session ID through final identity verification |
 
 ## Permissions and setup
 
@@ -53,7 +53,7 @@ GRANT SELECT ON system.query_views_log TO culprit_reader;
 GRANT SELECT ON system.query_metric_log TO culprit_reader;
 ```
 
-- **Settings profile constraints**: Because Culprit attaches a read-only flag and per-query resource bounds (`max_rows_to_read`, `max_bytes_to_read`, `max_memory_usage`, timeouts) to every HTTP query, a restrictive ClickHouse settings profile that marks those settings `CONST` / `READONLY` can reject requests before touching `system.*`. Configure bounded exceptions in the reader's profile where needed; see [ClickHouse settings constraints](https://clickhouse.com/docs/operations/settings/constraints-on-settings).
+- **Settings profile constraints**: Because Culprit attaches a read-only flag and a time limit to every HTTP query, and resource bounds (`max_rows_to_read`, `max_bytes_to_read`, `max_memory_usage`, `max_threads`) to its own reads, a restrictive ClickHouse settings profile that marks those settings `CONST` / `READONLY` can reject requests before touching `system.*`. So can one that allows less than 30 seconds for `max_execution_time`. Configure bounded exceptions in the reader's profile where needed; see [ClickHouse settings constraints](https://clickhouse.com/docs/operations/settings/constraints-on-settings).
 - **Non-intrusive log reads**: Running `EXPLAIN PLAN` or read-only editor queries additionally requires `SELECT` on the referenced tables. Culprit reads whatever `system.query_log` and `system.part_log` rows have already flushed—it never enables logging or issues `SYSTEM FLUSH LOGS`.
 
 ## Workload and plans
@@ -96,7 +96,9 @@ Schema inspection reads `system.databases`, `system.tables` and `system.columns`
 | `system.query_metric_log` | Recorded memory, peak memory, and sort and aggregation spill counts for the selected execution, where the server retained samples |
 | `system.query_log` & `system.part_log` | Targeted follow-up of one recorded `query_id` plus concurrent part events on a named table during the 5 minutes preceding the execution’s end |
 
-- **Per-request guardrails**: Native HTTP reads enforce an **8-second** statement timeout, **`2,000,000`** max rows read, **`128 MiB`** max bytes read / memory usage, and an **`8 MiB`** HTTP response ceiling. Unreadable tables and row caps appear explicitly in source coverage, single-node scans never claim cluster-wide health, and unconfirmed HTTP session shutdowns fence subsequent background collection.
+- **Your own statements**: A query from the editor or an agent can only read. It gets **30 seconds**, a table preview 5 and an estimated plan 10, and a result of more than 7 MiB is refused. How many rows and bytes it reads, its memory and its threads are up to the settings profile of the login.
+- **Stopping a statement**: When you leave a statement or its time is over, Culprit sends `KILL QUERY` for the random ID of that one request. A login may stop its own statements if it can read `system.processes`. If ClickHouse doesn't confirm within 5 seconds that the statement ended, Culprit says that it may still run and keeps the connection closed until you have checked.
+- **Per-request guardrails**: Culprit's own HTTP reads enforce an **8-second** statement timeout, **`2,000,000`** max rows read, **`128 MiB`** max bytes read / memory usage, and an **`8 MiB`** HTTP response ceiling. Unreadable tables and row caps appear explicitly in source coverage, single-node scans never claim cluster-wide health, and unconfirmed HTTP session shutdowns fence subsequent background collection.
 
 ### Investigating query cost and node health
 
@@ -169,7 +171,7 @@ Sealed ClickHouse captures publish to either **Azure Data Explorer (ADX)** or a 
 
 To measure SQL collection overhead, run `python3 dev/benchmark-clickhouse-source.py --baseline REVISION` with the Git revision you want to compare. It alternates both query sets on the same disposable node and synthetic query log, enforces the provider's query limits, and checks independent ranking winners. The reported latency sums serial server execution times. Network, outbox and warehouse delivery have separate costs.
 
-`dev/smoke-clickhouse-source.py` boots a disposable ClickHouse container and verifies query-family aggregation, `TOO_MANY_PARTS` insert refusals, failed mutations, malformed asynchronous inserts, memory/group-by limit exceptions and spills from deliberately disk-backed queries, two concurrent queries sharing one CPU slot and a write waiting for a table lock. It then exercises the HTTP provider, archive recipe, focused lookup, read-only editor and plan parser through the library tests, which it builds first (`--provider-test` names a compiled test program instead; pass `--image` to test specific ClickHouse versions).
+`dev/smoke-clickhouse-source.py` boots a disposable ClickHouse container and verifies query-family aggregation, `TOO_MANY_PARTS` insert refusals, failed mutations, malformed asynchronous inserts, memory/group-by limit exceptions and spills from deliberately disk-backed queries, two concurrent queries sharing one CPU slot and a write waiting for a table lock. It then exercises the HTTP provider, archive recipe, focused lookup, read-only editor, the stop of a statement and plan parser through the library tests, which it builds first (`--provider-test` names a compiled test program instead; pass `--image` to test specific ClickHouse versions).
 
 Two more tools are for manual runs only. `dev/benchmark-clickhouse-latency.py` measures how much scheduled catalog reads slow an application's requests on a disposable two-CPU node. `dev/smoke-clickhouse-worker-pressure.py` fills the worker pools of a CPU-limited local node and checks that the automatic queue incident is reported.
 

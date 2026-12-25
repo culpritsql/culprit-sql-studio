@@ -12,7 +12,7 @@ use culprit_model::{
 };
 use serde::Deserialize;
 use serde_json::Value;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 const LIVE_SQL_BYTES: u32 = 4096;
 
@@ -43,11 +43,11 @@ async fn result_table(client: &Client, statement: &str, output: QueryOutput) -> 
     serde_json::from_slice(&body).map_err(|_| invalid_response())
 }
 
-pub async fn run(client: &Client, statement: &str, requested: usize) -> Result<ResultSet> {
+pub async fn run(client: &Client, statement: &str, requested: usize, within: Duration) -> Result<ResultSet> {
     let started = Instant::now();
     let statement = read(statement, client.engine())?;
     let limit = requested.clamp(1, limits::MAX_RESULT_ROWS);
-    let table = result_table(client, statement, QueryOutput::Display { rows: limit + 1 }).await?;
+    let table = result_table(&client.for_person(within), statement, QueryOutput::Display { rows: limit + 1 }).await?;
     let mut budget = limits::ResultBudget::new(limit);
     let mut rows = Vec::new();
     for row in table.data {
@@ -74,15 +74,18 @@ pub async fn explain(client: &Client, statement: &str, mode: ExplainMode) -> Res
     if mode != ExplainMode::Estimated {
         return Err(Error::new(ErrorCode::Unsupported, message!("core.engines.clickhouse.plan_format")));
     }
+    let started = Instant::now();
     let statement = read(statement, client.engine())?;
     // ClickHouse applies the HTTP limit setting to the explained SELECT and can insert a synthetic Limit step.
-    // The plan fits in one JSON cell. Transport and source budgets still bound this read.
+    // The plan fits in one JSON cell. Finding the parts to read counts their rows, so the limits of Culprit's own reads
+    // would refuse the plan of a statement that reads a lot.
     let version = match client.cached_version() {
         Some(v) => v.to_owned(),
         None => server_version(client).await?,
     };
     let output = if supports_pruning_plan_output(&version) { QueryOutput::PruningPlan } else { QueryOutput::Native };
-    let result = result_table(client, &explain_statement(statement), output).await?;
+    let person = client.for_person(limits::OBSERVE_TIMEOUT.saturating_sub(started.elapsed()));
+    let result = result_table(&person, &explain_statement(statement), output).await?;
     let [row] = result.data.as_slice() else { return Err(invalid_response()) };
     let [Value::String(raw)] = row.as_slice() else { return Err(invalid_response()) };
     Ok(EstimatedPlan { parsed: plan::parse(raw)?, statement: statement.into() })

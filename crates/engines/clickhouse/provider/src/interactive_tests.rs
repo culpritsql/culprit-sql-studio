@@ -1,20 +1,22 @@
-//! A statement a person started has finished only when ClickHouse says so. Every request is read-only and carries its
-//! own time limit, so ClickHouse stops one by itself: nothing has to reach it after the caller has gone.
+//! A statement a person started has finished only when ClickHouse says so. It stops by itself at the limit sent with it,
+//! and as soon as ClickHouse is asked to stop it.
 use crate::{
     ClickHouseProvider,
+    client::{QueryOutput, READ_SETTINGS},
+    execution,
     http_fixture::request,
     interruptions::{Behavior, Engine, Event, TABLE, interruptions},
 };
-use culprit_model::{Result, interactive::ExplainMode};
-use culprit_protocol::{SourceShutdown, connection::ConnectionSpec};
+use culprit_model::{Result, interactive::ExplainMode, limits};
+use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown, connection::ConnectionSpec};
 use std::{
+    collections::BTreeMap,
     io::Write,
     net::{TcpListener, TcpStream},
-    sync::{Arc, Mutex},
+    sync::{Arc, Condvar, Mutex},
     time::Duration,
 };
 
-const LIMIT: Duration = Duration::from_millis(800);
 const PLAN: &str = r#"[{"Plan":{"Node Type":"ReadFromMergeTree","Description":"default.scripted_orders"}}]"#;
 
 #[derive(Clone, Copy, Debug)]
@@ -24,15 +26,47 @@ enum Call {
     Explain,
 }
 
-struct Scripted {
-    provider: ClickHouseProvider,
-    seen: Arc<Mutex<Vec<Event>>>,
+#[derive(Default)]
+struct Seen {
+    requests: Vec<String>,
+    test_is_over: bool,
+}
+#[derive(Default)]
+struct Server {
+    seen: Mutex<Seen>,
+    changed: Condvar,
+}
+impl Server {
+    fn wait(&self, enough: impl Fn(&Seen) -> bool) {
+        let seen = self.seen.lock().unwrap();
+        let limit = Duration::from_secs(10);
+        let (_seen, waited) = self.changed.wait_timeout_while(seen, limit, |seen| !enough(seen)).unwrap();
+        assert!(!waited.timed_out(), "the scripted server waited for something that never came");
+    }
+    fn change(&self, change: impl FnOnce(&mut Seen)) {
+        change(&mut self.seen.lock().unwrap());
+        self.changed.notify_all();
+    }
+    fn wait_for_stop(&self, id: &str) {
+        self.wait(|seen| stops(seen).any(|stopped| stopped == id));
+    }
 }
 
-/// The value of a query parameter. The fixture's parameters need no decoding.
-fn parameter<'a>(request: &'a str, name: &str) -> &'a str {
-    let (_, rest) = request.split_once(&format!("{name}=")).unwrap_or_else(|| panic!("no {name} in {request}"));
-    rest.split(['&', ' ']).next().unwrap()
+/// The IDs of the statements that ClickHouse was asked to stop.
+fn stops(seen: &Seen) -> impl Iterator<Item = &str> {
+    seen.requests.iter().filter_map(|request| {
+        request.split_once("\r\n\r\n/* culprit */ KILL QUERY WHERE query_id = '")?.1.strip_suffix('\'')
+    })
+}
+/// What a person started.
+fn statements(seen: &Seen) -> impl Iterator<Item = &str> {
+    seen.requests.iter().map(String::as_str).filter(|request| request.contains(TABLE))
+}
+
+/// The parameters of a request. The fixture's need no decoding.
+fn parameters(request: &str) -> BTreeMap<&str, &str> {
+    let (_, rest) = request.split_once('?').unwrap();
+    rest.split(' ').next().unwrap().split('&').map(|pair| pair.split_once('=').unwrap()).collect()
 }
 
 fn reply(socket: &mut TcpStream, id: &str, status: &str, extra: &str, body: &str, cut: usize) {
@@ -40,45 +74,69 @@ fn reply(socket: &mut TcpStream, id: &str, status: &str, extra: &str, body: &str
         "HTTP/1.1 {status}\r\nX-ClickHouse-Query-Id: {id}\r\n{extra}Content-Length: {}\r\nConnection: close\r\n\r\n",
         body.len()
     );
-    socket.write_all(head.as_bytes()).unwrap();
-    socket.write_all(&body.as_bytes()[..body.len() - cut]).unwrap();
+    // A stopped caller may have closed the connection.
+    let _ = socket.write_all(head.as_bytes()).and_then(|()| socket.write_all(&body.as_bytes()[..body.len() - cut]));
+}
+
+fn refuse(socket: &mut TcpStream, id: &str, code: u32) {
+    reply(socket, id, "500 Error", &format!("X-ClickHouse-Exception-Code: {code}\r\n"), "scripted refusal", 0);
 }
 
 fn table(name: &str, value: &str) -> String {
     serde_json::json!({"meta": [{"name": name, "type": "String"}], "data": [[value]], "rows": 1}).to_string()
 }
 
-fn serve(mut socket: TcpStream, behavior: Behavior, seen: &Mutex<Vec<Event>>) {
-    let Ok(bytes) = request(&mut socket) else { return };
-    let request = String::from_utf8(bytes).unwrap();
-    let id = parameter(&request, "query_id");
-    if !request.contains(TABLE) {
-        let version = r#"{"meta":[{"name":"version","type":"String"}],"data":[{"version":"26.8.1.1"}],"rows":1}"#;
-        return reply(&mut socket, id, "200 OK", "", version, 0);
-    }
-    seen.lock().unwrap().push(Event::StatementStarted);
-    let failed = |code: u32| format!("X-ClickHouse-Exception-Code: {code}\r\n");
-    match behavior {
-        Behavior::Answer if request.contains("EXPLAIN") => {
-            reply(&mut socket, id, "200 OK", "", &table("explain", PLAN), 0)
+fn answer(socket: &mut TcpStream, id: &str, request: &str) {
+    let body = if request.contains("EXPLAIN") { table("explain", PLAN) } else { table("id", "7") };
+    reply(socket, id, "200 OK", "", &body, 0);
+}
+
+/// A server that answers Culprit's own statements itself and leaves those of a person to `statement`. `stop_refused` is
+/// its answer to a request to stop one.
+fn serve(
+    stop_refused: Option<u32>,
+    statement: impl Fn(&Server, &mut TcpStream, &str, &str) + Send + Sync + 'static,
+) -> (ClickHouseProvider, Arc<Server>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let spec = ConnectionSpec {
+        engine: Some(culprit_clickhouse_portable::ID),
+        host: "127.0.0.1".into(),
+        port: Some(listener.local_addr().unwrap().port()),
+        options: [("sslmode".to_owned(), "disable".to_owned())].into(),
+        ..Default::default()
+    };
+    let server = Arc::new(Server::default());
+    let (seen, statement) = (server.clone(), Arc::new(statement));
+    std::thread::spawn(move || {
+        for socket in listener.incoming() {
+            let (server, statement) = (seen.clone(), statement.clone());
+            std::thread::spawn(move || {
+                let mut socket = socket.unwrap();
+                let Ok(bytes) = request(&mut socket) else { return };
+                let request = String::from_utf8(bytes).unwrap();
+                server.change(|seen| seen.requests.push(request.clone()));
+                let id = parameters(&request)["query_id"];
+                if request.contains("KILL QUERY") {
+                    match stop_refused {
+                        Some(code) => refuse(&mut socket, id, code),
+                        None => reply(&mut socket, id, "200 OK", "", "", 0),
+                    }
+                } else if request.contains(TABLE) {
+                    statement(&server, &mut socket, id, &request);
+                } else {
+                    let version =
+                        r#"{"meta":[{"name":"version","type":"String"}],"data":[{"version":"26.8.1.1"}],"rows":1}"#;
+                    reply(&mut socket, id, "200 OK", "", version, 0);
+                }
+            });
         }
-        Behavior::Answer | Behavior::RefuseLimits => reply(&mut socket, id, "200 OK", "", &table("id", "7"), 0),
-        Behavior::Refuse => reply(&mut socket, id, "404 Not Found", &failed(60), "scripted refusal", 0),
-        Behavior::TimeOut => reply(&mut socket, id, "500 Error", &failed(159), "scripted limit", 0),
-        Behavior::LoseConnection => {}
-        Behavior::LoseAfterRow => reply(&mut socket, id, "200 OK", "", &table("id", "7"), 5),
-        Behavior::RunUntilStopped | Behavior::NeverConfirm => {
-            let limit: f64 = parameter(&request, "max_execution_time").parse().unwrap();
-            assert!(limit > 0.0, "no limit means the statement runs for good");
-            std::thread::sleep(Duration::from_secs_f64(limit));
-            seen.lock().unwrap().push(Event::StopRequested);
-            if behavior == Behavior::RunUntilStopped {
-                reply(&mut socket, id, "500 Error", &failed(159), "scripted limit", 0);
-            } else {
-                std::thread::sleep(2 * LIMIT);
-            }
-        }
-    }
+    });
+    (ClickHouseProvider::new(&spec).unwrap(), server)
+}
+
+struct Scripted {
+    provider: ClickHouseProvider,
+    server: Arc<Server>,
 }
 
 impl Engine for Scripted {
@@ -91,25 +149,23 @@ impl Engine for Scripted {
     }
 
     async fn start(behavior: Behavior) -> Self {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
-        let seen = Arc::new(Mutex::new(Vec::new()));
-        let log = seen.clone();
-        std::thread::spawn(move || {
-            for socket in listener.incoming().take(3) {
-                serve(socket.unwrap(), behavior, &log);
+        let (provider, server) = serve(None, move |server, socket, id, request| match behavior {
+            Behavior::Answer | Behavior::RefuseLimits => answer(socket, id, request),
+            Behavior::Refuse => refuse(socket, id, 60),
+            Behavior::TimeOut => refuse(socket, id, 159),
+            Behavior::LoseConnection => {}
+            Behavior::LoseAfterRow => reply(socket, id, "200 OK", "", &table("id", "7"), 5),
+            Behavior::RunUntilStopped => {
+                server.wait_for_stop(id);
+                refuse(socket, id, 394);
+            }
+            Behavior::NeverConfirm => {
+                server.wait_for_stop(id);
+                // The caller has given up long before.
+                std::thread::sleep(Duration::from_secs(1));
             }
         });
-        let spec = ConnectionSpec {
-            engine: Some(culprit_clickhouse_portable::ID),
-            host: "127.0.0.1".into(),
-            port: Some(port),
-            options: [("sslmode".to_owned(), "disable".to_owned())].into(),
-            ..Default::default()
-        };
-        let mut provider = ClickHouseProvider::new(&spec).unwrap();
-        provider.client = provider.client.with_timeout(LIMIT);
-        Self { provider, seen }
+        Self { provider, server }
     }
 
     async fn call(&self, call: Call) -> Result<()> {
@@ -128,17 +184,112 @@ impl Engine for Scripted {
     }
 
     fn received(&self) -> bool {
-        self.seen.lock().unwrap().contains(&Event::StatementStarted)
+        statements(&self.server.seen.lock().unwrap()).next().is_some()
     }
 
     async fn reached(&self, event: Event) {
-        while !self.seen.lock().unwrap().contains(&event) {
+        let happened = |seen: &Seen| {
+            statements(seen).any(|statement| {
+                let id = parameters(statement)["query_id"];
+                event == Event::StatementStarted || stops(seen).any(|stopped| stopped == id)
+            })
+        };
+        while !happened(&self.server.seen.lock().unwrap()) {
             tokio::time::sleep(Duration::from_millis(2)).await;
         }
     }
-
-    /// Requests run on their own threads, where the test's clock doesn't apply. Their limit is short instead.
-    async fn pass_limit(&self) {}
 }
 
 interruptions!(Scripted);
+
+#[tokio::test]
+async fn a_person_s_statement_has_settings_of_its_own_and_culprit_s_reads_keep_theirs() {
+    fn seconds(settings: &BTreeMap<&str, &str>) -> f64 {
+        settings["max_execution_time"].parse().unwrap()
+    }
+    let around = |limit: Duration| limit.as_secs_f64() - 2.0..=limit.as_secs_f64();
+    for (call, limit) in [
+        (Call::Run, limits::QUERY_TIMEOUT),
+        (Call::Preview, limits::PREVIEW_TIMEOUT),
+        (Call::Explain, limits::OBSERVE_TIMEOUT),
+    ] {
+        let scripted = Scripted::start(Behavior::Answer).await;
+        scripted.call(call).await.unwrap();
+        let seen = scripted.server.seen.lock().unwrap();
+        let person = parameters(statements(&seen).next().unwrap());
+        assert!(around(limit).contains(&seconds(&person)), "{call:?}: {person:?}");
+        for name in ["max_rows_to_read", "max_bytes_to_read", "max_memory_usage", "max_threads"] {
+            assert!(!person.contains_key(name), "{call:?}: {name} is up to the login's profile");
+        }
+        for (name, value) in [
+            ("readonly", "1"),
+            ("max_result_bytes", "7340032"),
+            ("result_overflow_mode", "throw"),
+            ("read_overflow_mode", "throw"),
+            ("timeout_overflow_mode", "throw"),
+            ("cancel_http_readonly_queries_on_client_close", "1"),
+        ] {
+            assert_eq!(person.get(name), Some(&value), "{call:?}: {name}");
+        }
+        // Explaining a statement first asks for the version, which is a read of Culprit's own.
+        let own = seen.requests.iter().filter(|request| !request.contains(TABLE)).map(|own| parameters(own));
+        let own = own.collect::<Vec<_>>();
+        assert_eq!(own.len(), usize::from(matches!(call, Call::Explain)), "{call:?}");
+        for own in own {
+            assert!(around(Duration::from_secs(8)).contains(&seconds(&own)), "{own:?}");
+            for (name, value) in READ_SETTINGS {
+                assert_eq!(own.get(name), Some(value), "{name}");
+            }
+            assert_eq!(own["max_memory_usage"], "134217728");
+        }
+    }
+}
+
+/// Let the wait for a confirmation pass at once.
+async fn give_up<T>(running: &tokio::task::JoinHandle<T>) {
+    tokio::time::pause();
+    while !running.is_finished() {
+        tokio::time::advance(Duration::from_millis(500)).await;
+    }
+    tokio::time::resume();
+}
+
+#[tokio::test]
+async fn a_login_that_may_not_stop_its_statement_learns_that_it_may_still_run() {
+    let (provider, server) = serve(Some(497), |server, _, _, _| server.wait(|seen| seen.test_is_over));
+    let running = tokio::spawn(async move {
+        let sql = format!("SELECT id FROM {TABLE}");
+        let result = execution::run(&provider.client, &sql, 10, Duration::from_millis(200)).await;
+        (result.err().unwrap(), provider.source_shutdown())
+    });
+    let asked = server.clone();
+    tokio::task::spawn_blocking(move || asked.wait(|seen| stops(seen).next().is_some())).await.unwrap();
+    give_up(&running).await;
+    let (error, shutdown) = running.await.unwrap();
+    assert_eq!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed);
+    assert!(error.message.contains("may still run on the server"), "{}", error.message);
+    assert_eq!(shutdown, SourceShutdown::Unconfirmed);
+    // The first request can come before ClickHouse knows the statement, so it isn't the only one.
+    let asked = server.clone();
+    tokio::task::spawn_blocking(move || asked.wait(|seen| stops(seen).count() > 1)).await.unwrap();
+    server.change(|seen| seen.test_is_over = true);
+}
+
+#[tokio::test]
+async fn a_read_of_culprit_s_own_is_stopped_in_the_same_way() {
+    let (provider, server) = serve(None, |server, socket, id, _| {
+        server.wait_for_stop(id);
+        refuse(socket, id, 394);
+    });
+    let budget = CollectionBudget { total_timeout_ms: 200, statement_timeout_ms: 5000, ..Default::default() };
+    let client = provider.client.with_budget(&budget, None).unwrap();
+    let read = client.dispatch(format!("/* culprit */ SELECT id FROM {TABLE}"), vec![], QueryOutput::Native).await;
+    assert_eq!(CollectionStop::from_error(&read.unwrap_err()), CollectionStop::TimedOut);
+    assert_eq!(provider.source_shutdown(), SourceShutdown::Quiescent);
+    let seen = server.seen.lock().unwrap();
+    let stop = seen.requests.iter().find(|request| request.contains("KILL QUERY")).unwrap();
+    let stop = parameters(stop);
+    // It runs outside the HTTP session, which ClickHouse keeps for the statement that still runs in it.
+    assert!(!stop.contains_key("session_id") && stop["query_id"].starts_with("culprit-"), "{stop:?}");
+    assert_eq!(stop["readonly"], "1");
+}

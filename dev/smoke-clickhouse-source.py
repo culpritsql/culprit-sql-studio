@@ -291,6 +291,25 @@ def report_pressure_read_cost(db):
     print(f"Native execution-pressure reads: {json.dumps(samples)}", flush=True)
 
 
+def verify_stopped_statement(db):
+    """The provider test left one statement while another one ran. Only the first may have been stopped."""
+    db.run("SYSTEM FLUSH LOGS")
+    rows = db.run("SELECT query_id, exception_code, query FROM system.query_log WHERE type != 'QueryStart' AND is_initial_query "
+                  "AND initial_user='source_reader' AND (query LIKE '%KILL QUERY WHERE%' OR query LIKE '%system.numbers%' "
+                  "OR query LIKE '%sleep(3)%') AND query NOT LIKE '%system.processes%' FORMAT JSONEachRow")
+    ended, asked = {}, set()
+    for row in map(json.loads, rows.stdout.splitlines()):
+        if "KILL QUERY" in row["query"]:
+            assert int(row["exception_code"]) == 0, row
+            asked.add(row["query"].rsplit("'", 2)[1])
+        else:
+            ended[row["query_id"]] = int(row["exception_code"])
+    cancelled = {query_id for query_id, code in ended.items() if code == 394}
+    assert len(ended) == 2 and len(cancelled) == 1 and sum(ended.values()) == 394, rows.stdout
+    assert asked == cancelled, rows.stdout
+    print("Leaving a statement stopped it with KILL QUERY, and the one beside it finished", flush=True)
+
+
 def verify_cpu_slot_contention(db):
     if db.run("EXISTS TABLE system.server_settings").stdout.strip() != "1":
         return
@@ -546,6 +565,7 @@ def verify(image, provider_test, cli):
                 verify_cli(cli,port,password,db)
             if provider_test:
                 subprocess.run([provider_test, "--ignored", "--exact", "registry::clickhouse::tests::disposable_http_source", "--nocapture"], env=env, check=True)
+                verify_stopped_statement(db)
                 report_pressure_read_cost(db)
         verify_distributed_regression(db)
         verify_cpu_slot_contention(db)

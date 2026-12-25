@@ -125,10 +125,10 @@ impl ClickHouseProvider {
     }
 
     pub async fn run(&self, sql: &str, limit: usize) -> Result<ResultSet> {
-        execution::run(&self.client, sql, limit).await
+        execution::run(&self.client, sql, limit, limits::QUERY_TIMEOUT).await
     }
 
     pub async fn preview(&self, sql: &str, limit: usize) -> Result<ResultSet> {
-        execution::run(&self.client.with_timeout(limits::PREVIEW_TIMEOUT), sql, limit).await
+        execution::run(&self.client, sql, limit, limits::PREVIEW_TIMEOUT).await
     }
 }

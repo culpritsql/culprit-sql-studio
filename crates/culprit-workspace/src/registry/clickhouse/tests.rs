@@ -209,7 +209,7 @@ async fn disposable_http_source() {
     assert_eq!(result.rows.len(), 2);
     assert!(result.truncated);
     assert!(provider.run("DROP TABLE orders.events", 1).await.is_err());
-    verify_interrupted_read(&provider).await;
+    verify_interrupted_read(&spec).await;
     let statement = "SELECT n FROM events ORDER BY n DESC";
     let unlimited = provider.explain(statement, ExplainMode::Estimated).await.unwrap();
     assert_eq!(unlimited.engine, engine_ids::CLICKHOUSE);
@@ -458,21 +458,34 @@ async fn verify_sampled_plans(provider: &ClickHouseBinding, restricted: &ClickHo
     assert_eq!(restricted.source_shutdown(), SourceShutdown::Quiescent);
 }
 
-/// Dropping the consumer cannot authorize the next read until the native request actually returns.
-async fn verify_interrupted_read(provider: &ClickHouseBinding) {
+/// Dropping the caller stops its statement on the server long before its limit, and no other one. The smoke test then
+/// reads in the server's log how they ended.
+async fn verify_interrupted_read(spec: &ConnectionSpec) {
     use std::time::Duration;
-    let request = provider.run("SELECT sleep(0.5)", 1);
-    assert!(tokio::time::timeout(Duration::from_millis(50), request).await.is_err());
-    assert_eq!(provider.source_shutdown(), SourceShutdown::Unconfirmed);
-    assert!(provider.probe().await.is_err());
-    tokio::time::timeout(Duration::from_secs(5), async {
-        while provider.source_shutdown() != SourceShutdown::Quiescent {
-            tokio::time::sleep(Duration::from_millis(10)).await;
+    async fn until_running(watching: &ClickHouseBinding, expected: u64) {
+        let count = "SELECT count() FROM system.processes \
+                     WHERE query LIKE '%system.numbers%' AND query NOT LIKE '%system.processes%'";
+        let expected = [[serde_json::json!(expected)]];
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while watching.run(count, 1).await.unwrap().rows != expected {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("never saw {expected:?} endless statements"));
+    }
+    let open = || ClickHouseBinding::open(spec, ProviderReadContext::unobserved()).unwrap();
+    let (interrupted, kept, watching) = (open(), open(), open());
+    let leave = async {
+        let endless = interrupted.run("SELECT sum(cityHash64(number)) FROM system.numbers", 1);
+        tokio::select! {
+            result = endless => panic!("it can't end by itself: {result:?}"),
+            () = until_running(&watching, 1) => {}
         }
-    })
-    .await
-    .expect("server confirms completion of the outstanding request");
-    assert!(provider.probe().await.is_ok());
+        until_running(&watching, 0).await;
+    };
+    let ((), kept) = tokio::join!(leave, kept.run("SELECT sleep(3)", 1));
+    assert_eq!(kept.unwrap().rows, [[serde_json::json!(0)]]);
 }
 
 #[test]

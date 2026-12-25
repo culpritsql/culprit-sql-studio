@@ -275,7 +275,8 @@ Every engine stops a person's statement when its caller leaves or its limit pass
 `STOP_CONFIRMATION_TIMEOUT` for the server's confirmation. PostgreSQL and YugabyteDB send a cancel request, one at a
 time, until the reply or the original session has ended. SQL Server sends Attention. MySQL/MariaDB send KILL QUERY on a
 control session; a unique leading comment guards against server-local IDs behind proxies. SQLite interrupts its
-connection. ClickHouse stops a read-only request at the time limit sent with it. The
+connection. ClickHouse gets KILL QUERY for the random ID of that one request, again each second until the request
+answers, and stops it by itself at the time limit sent with it. The
 [interruption suite](../tests/support/interruptions.rs) holds each provider to these promises with a scripted server,
 and the roster's tests fail for an engine that doesn't run it.
 
