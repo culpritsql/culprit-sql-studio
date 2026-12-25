@@ -591,6 +591,62 @@ impl UnreadCount {
     }
 }
 
+/// An answer whose rows can't be tied to one server process, because the server gave no usable value that
+/// names it. Names only.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub struct UnplacedAnswer {
+    /// The missing value, by the server's own name for it.
+    pub missing: String,
+    /// The product or service tier that the server named. Absent if it named none, or none that can be shown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub product: Option<String>,
+    /// The right that shows the value, if that is what the login lacks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub right: Option<String>,
+}
+
+impl UnplacedAnswer {
+    pub fn new(missing: &str, product: Option<&str>) -> Self {
+        let product = product.filter(|name| crate::redact::is_state_word(name));
+        Self { missing: missing.into(), product: product.map(str::to_owned), right: None }
+    }
+
+    pub fn needs(mut self, right: &str) -> Self {
+        self.right = Some(right.into());
+        self
+    }
+
+    pub fn message(&self) -> crate::i18n::Message {
+        let missing = &self.missing;
+        match (&self.product, &self.right) {
+            (Some(product), Some(right)) => {
+                crate::message!(
+                    "collection.unplaced.product_permission",
+                    product = product,
+                    missing = missing,
+                    permission = right
+                )
+            }
+            (Some(product), None) => {
+                crate::message!("collection.unplaced.product", product = product, missing = missing)
+            }
+            (None, Some(right)) => {
+                crate::message!("collection.unplaced.permission", missing = missing, permission = right)
+            }
+            (None, None) => crate::message!("collection.unplaced.value", missing = missing),
+        }
+    }
+
+    fn is_valid(&self) -> bool {
+        !self.missing.is_empty()
+            && self.product.as_deref().is_none_or(crate::redact::is_state_word)
+            && self.right.as_deref().is_none_or(|right| !right.is_empty())
+    }
+}
+
 /// The part of a catalog that one capture read. A row is named by the ID of its object, followed by the IDs of what
 /// belongs to the object, such as an index and its partition. Both ends are in the order of these IDs.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
@@ -725,6 +781,10 @@ pub struct StateSourceCoverage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub unread_lock_waits: Option<UnreadLockWaits>,
+    /// Set when the source has its rows, but nobody can tell which server process they came from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub unplaced: Option<UnplacedAnswer>,
 }
 impl StateSourceCoverage {
     /// Every session is there, only the start of its wait isn't.
@@ -780,7 +840,8 @@ impl StateSourceCoverage {
         let log = self.unread_log.as_ref().map(|log| log.message(&self.source));
         let refused = self.refused.as_ref().map(RefusedAnswer::message);
         let waits = self.unread_lock_waits.as_ref().map(UnreadLockWaits::message);
-        let known = [part, log, self.unread_counts_message(), refused, waits];
+        let unplaced = self.unplaced.as_ref().map(UnplacedAnswer::message);
+        let known = [part, log, self.unread_counts_message(), refused, waits, unplaced];
         let messages = known.into_iter().flatten().collect::<Vec<_>>();
         (!messages.is_empty()).then(|| crate::i18n::Message::paragraph(messages))
     }
@@ -820,6 +881,7 @@ impl StateSourceCoverage {
             refused: None,
             unread_log: None,
             unread_lock_waits: None,
+            unplaced: None,
         }
     }
     pub fn unavailable(source: String, error_code: ErrorCode, stopped: Option<CollectionStop>) -> Self {
@@ -835,6 +897,7 @@ impl StateSourceCoverage {
             refused: None,
             unread_log: None,
             unread_lock_waits: None,
+            unplaced: None,
         }
     }
     pub fn not_applicable(source: String) -> Self {
@@ -850,6 +913,7 @@ impl StateSourceCoverage {
             refused: None,
             unread_log: None,
             unread_lock_waits: None,
+            unplaced: None,
         }
     }
     /// A stopped source may have produced no rows. A partial read can supply a point only
@@ -884,6 +948,7 @@ impl StateSourceCoverage {
                 .unread_lock_waits
                 .as_ref()
                 .is_none_or(|locks| self.records > 0 && locks.possible_locks > locks.limit)
+            && self.unplaced.as_ref().is_none_or(|answer| self.state == SourceState::Partial && answer.is_valid())
     }
 
     fn unread_counts_are_valid(&self) -> bool {
@@ -980,6 +1045,38 @@ mod tests {
         assert!(source.clone().with_unread_counts(vec![count(1, false), count(4, true)]).is_valid());
         let saved = serde_json::to_value(&source).unwrap();
         assert!(saved.get("unread_counts").is_none());
+    }
+
+    #[test]
+    fn an_answer_without_its_server_names_the_missing_value_the_product_and_the_right() {
+        let answer = |product| UnplacedAnswer::new("ReplicaID", product);
+        for (answer, words) in [
+            (answer(None), "The server didn't return a usable ReplicaID."),
+            (answer(Some("Shop Tier")), "On Shop Tier, the server didn't return a usable ReplicaID."),
+            (answer(Some("card 4111")), "The server didn't return a usable ReplicaID."),
+            (
+                answer(None).needs("SEE STATE"),
+                "The server didn't return a usable ReplicaID. A login with SEE STATE can see it.",
+            ),
+            (
+                answer(Some("Shop Tier")).needs("SEE STATE"),
+                "On Shop Tier, the server didn't return a usable ReplicaID. A login with SEE STATE can see it.",
+            ),
+        ] {
+            assert_eq!(answer.message().render(), words);
+            let mut coverage = StateSourceCoverage::observed("sessions".into(), 1, false);
+            coverage.unplaced = Some(answer.clone());
+            assert!(coverage.is_valid() && !coverage.fully_observed());
+            assert_eq!(coverage.missing_rows_message().unwrap().render(), words);
+            let complete =
+                StateSourceCoverage { unplaced: Some(answer), ..StateSourceCoverage::collected("sessions".into(), 1) };
+            assert!(!complete.is_valid(), "rows of an unknown server are never all that a question needs");
+        }
+        let nameless = StateSourceCoverage {
+            unplaced: Some(answer(None).needs("")),
+            ..StateSourceCoverage::observed("sessions".into(), 1, false)
+        };
+        assert!(!nameless.is_valid());
     }
 
     #[test]

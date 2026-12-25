@@ -3296,6 +3296,7 @@ prefixes = [
 fragment = "crates/culprit-model/locales/model"
 prefixes = [
   "collection.read_refused.",
+  "collection.unplaced.",
   "common.duration.",
   "common.error.",
   "common.list.",

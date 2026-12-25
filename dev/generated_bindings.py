@@ -128,7 +128,7 @@ MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
     SessionAction SessionIdFormat SessionLifecycle IndexState MaintenanceKind StatementMaintenance PartitionTail ConstraintValidation
     CleanupEvidence StatisticsFreshness EvidencePresentation Refusal Connect WaitSampling PlanningStep
     WriteLog ReadUnit WriteRows StatementMetrics Fix MeasurementScope WaitScope SignalScope FileKind
-    CollectorNote SourceOutcome SourceState StateSourceCoverage UnreadCount UnreadLog UnreadLockWaits CatalogPart ActivityKey ActivityScopeBasis BaselinePurpose BaselineReference CounterReading
+    CollectorNote SourceOutcome SourceState StateSourceCoverage UnreadCount UnreadLog UnreadLockWaits UnplacedAnswer CatalogPart ActivityKey ActivityScopeBasis BaselinePurpose BaselineReference CounterReading
     CaptureIdentity CaptureRevision ConfiguredConnectionIdentity DatabaseIdentity DatabaseLocation NativeActivityIdentity
     NativeIdentity NativePlanIdentity NativeQueryIdentity ScanReference SharedResourceIdentity SharedResourceKind
     Error ErrorCode ErrorDetail NamedRule StatementProblem LexError OutboxProblem DeliveryProblem CollectionStop
@@ -225,7 +225,7 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     DiagnosticAncestryRole WindowOriginalTime WindowRowTime WindowRowPlacement WindowPublishedRules
     IncidentAnalysisContext IncidentDatabaseSelector IncidentEvidenceAvailability IncidentEvidenceRelationship IncidentReadGap IncidentReadReport
     CollectionManifest
-    FleetCollectionEvent FleetGap FleetGapPage FleetGapReason FleetSummary FleetWork RefusedFollowup WorkTimes
+    FleetCollectionEvent FleetGap FleetGapPage FleetGapReason FleetSummary FleetWork RefusedFollowup UntrackedSessions WorkTimes
     MonitoringEnrollmentSummary MonitoringGap MonitoringGapReason MonitoringScheduleSummary
     ActivityMonitorEvent ActivityMonitorOptions ActivityMonitorSummary
     IncidentHistoryEntry IncidentHistoryEvidence IncidentHistoryProvenance IncidentHistoryReport

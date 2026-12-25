@@ -817,7 +817,8 @@ fn a_database_without_session_incidents_is_named_with_the_part_its_login_could_n
     let mut poll = event(CollectionStatus::Complete);
     health.collection(&poll).unwrap();
     assert_eq!(untracked(), None);
-    poll.untracked_sessions = Some(MissingIdentity::Epoch);
+    poll.untracked_sessions =
+        Some(culprit_protocol::UntrackedSessions { missing: MissingIdentity::Epoch, answer: None });
     health.collection(&poll).unwrap();
     let line = untracked().unwrap();
     assert!(line.ends_with(",missing=\"epoch\"} 1"), "{line}");

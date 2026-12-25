@@ -149,7 +149,9 @@ pub use client_name::{ClientName, hide_secrets, without_secrets};
 pub use cloud_provider::CloudProvider;
 pub use connection_security::{ConnectionSecurityMode, ConnectionSecuritySpec};
 #[cfg(not(culprit_browser_catalog))]
-pub use coverage::{Bounded, CollectorNote, Coverage, Source, SourceOutcome, SourceState, StateSourceCoverage};
+pub use coverage::{
+    Bounded, CollectorNote, Coverage, Source, SourceOutcome, SourceState, StateSourceCoverage, UnplacedAnswer,
+};
 pub use dialect::*;
 pub use engine::{Engine, EngineId};
 #[cfg(not(culprit_browser_catalog))]

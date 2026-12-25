@@ -144,7 +144,7 @@ impl Schedule {
             self.native_coverage = event.native_coverage;
             // A poll that didn't finish doesn't show that sessions can be followed again.
             if event.status == CollectionStatus::Complete {
-                self.untracked_sessions = event.untracked_sessions;
+                self.untracked_sessions = event.untracked_sessions.as_ref().map(|untracked| untracked.missing);
                 // Not every source says how much it covers. One that was unavailable has shown nothing.
                 if event.native_coverage != Some(SourceState::Unavailable) {
                     self.last_native_observation = Some(now);

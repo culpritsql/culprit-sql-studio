@@ -210,7 +210,7 @@ fn a_poll_opens_a_session_incident_exactly_when_its_partition_names_no_gap() {
         (Some("member-a"), Some("start"), None),
         (Some("member-a"), None, Some(MissingIdentity::Epoch)),
         (None, Some("start"), Some(MissingIdentity::Member)),
-        (None, None, Some(MissingIdentity::Epoch)),
+        (None, None, Some(MissingIdentity::Member)),
     ] {
         let partition = partition(member, epoch);
         assert_eq!(partition.continuity_gap(), gap);

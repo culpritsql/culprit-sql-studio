@@ -1,7 +1,8 @@
 //! Portable fleet and enrollment results. Native scheduling and authorization stay with the host.
 use crate::collector_fleet::MissingIdentity;
 use culprit_model::{
-    CaptureIdentity, DatabaseIdentity, ErrorCode, Result, SourceState, StateSourceCoverage, error::ErrorDiagnostic,
+    CaptureIdentity, DatabaseIdentity, ErrorCode, Result, SourceState, StateSourceCoverage, UnplacedAnswer,
+    error::ErrorDiagnostic,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -78,7 +79,7 @@ pub struct FleetCollectionEvent {
     /// poll, so the poll keeps its rows but opens no session incident.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
-    pub untracked_sessions: Option<MissingIdentity>,
+    pub untracked_sessions: Option<UntrackedSessions>,
     /// How many query texts and plans the server didn't deliver in time although each was asked for alone. They rest before
     /// the next try. Only a query history knows it.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -150,6 +151,17 @@ impl WorkTimes {
         .into_iter()
         .filter_map(|(part, milliseconds)| Some((part, milliseconds?)))
     }
+}
+
+/// Why no session of an activity poll can be followed to the next one.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[ts(export)]
+pub struct UntrackedSessions {
+    pub missing: MissingIdentity,
+    /// What the server left empty, if the engine's reader said so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub answer: Option<UnplacedAnswer>,
 }
 
 /// The source refused the scheduled follow-up, because the login lacks a right or because the server doesn't support it.

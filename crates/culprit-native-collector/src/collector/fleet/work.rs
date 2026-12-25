@@ -16,7 +16,7 @@ use culprit_model::locate_error;
 use culprit_model::{CaptureIdentity, DatabaseIdentity, Error, ErrorCode, ErrorDetail, Result, StateSourceCoverage};
 use culprit_protocol::{
     ChangedDatabase, CollectionStatus, CollectionTarget, FleetCollectionEvent, FleetWork, SourceWorkState,
-    TelemetryRange, WorkTimes,
+    TelemetryRange, UntrackedSessions, WorkTimes,
 };
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
@@ -273,8 +273,11 @@ pub(super) fn completed_for(
     let untracked_sessions = manifest
         .description
         .as_ref()
-        .filter(|description| description.observation.activity().is_some())
-        .and_then(|description| description.partition.continuity_gap());
+        .and_then(|description| Some((description, description.observation.activity()?)))
+        .and_then(|(description, poll)| {
+            let answer = poll.coverage.unplaced.clone();
+            description.partition.continuity_gap().map(|missing| UntrackedSessions { missing, answer })
+        });
     let diagnostic = diagnostic.filter(|_| manifest.status != CollectionStatus::Complete).map(|value| *value);
     Ok(WorkResult {
         source: manifest.description,

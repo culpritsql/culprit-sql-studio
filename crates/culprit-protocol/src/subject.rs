@@ -291,8 +291,8 @@ impl SourcePartition {
     /// What a question about one native process lacks here. A target namespace never names a process.
     pub fn missing_part(&self) -> Option<MissingIdentity> {
         match self {
-            Self::InstanceLocal { epoch: None, .. } => Some(MissingIdentity::Epoch),
             Self::Target | Self::InstanceLocal { member: None, .. } => Some(MissingIdentity::Member),
+            Self::InstanceLocal { epoch: None, .. } => Some(MissingIdentity::Epoch),
             Self::InstanceLocal { .. } => None,
         }
     }

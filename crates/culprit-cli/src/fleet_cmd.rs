@@ -95,10 +95,14 @@ fn event_line(event: &FleetCollectionEvent, format: Format) -> Result<String> {
             line.push_str(&answer.message().render());
         }
     }
-    if let Some(part) = event.untracked_sessions {
-        let part = if part == MissingIdentity::Epoch { "epoch" } else { "member" };
+    if let Some(untracked) = &event.untracked_sessions {
+        let part = if untracked.missing == MissingIdentity::Epoch { "epoch" } else { "member" };
         line.push('\n');
         line.push_str(&culprit_model::t!("fleet.cli.untracked_sessions", connection = &event.connection, part = part));
+        if let Some(answer) = &untracked.answer {
+            line.push(' ');
+            line.push_str(&answer.message().render());
+        }
     }
     for diagnostic in crate::output::diagnostic_lines(event.diagnostic.as_ref()) {
         line.push('\n');
@@ -157,8 +161,8 @@ fn description(event: &FleetCollectionEvent) -> String {
 #[cfg(test)]
 mod tests {
     use culprit_model::error::{ExpectedValue, FoundValue, RefusedAnswer};
-    use culprit_model::{ErrorCode, StateSourceCoverage};
-    use culprit_protocol::{CollectionStatus, FleetCollectionEvent, FleetWork, RefusedFollowup};
+    use culprit_model::{ErrorCode, StateSourceCoverage, UnplacedAnswer};
+    use culprit_protocol::{CollectionStatus, FleetCollectionEvent, FleetWork, RefusedFollowup, UntrackedSessions};
 
     use super::*;
     use clap::Parser;
@@ -438,14 +442,20 @@ mod tests {
         assert_eq!(json["unavailable_sources"][1]["refused"]["column"], "is_local");
         event.unavailable_sources.clear();
         assert!(serde_json::to_value(&event).unwrap().get("unavailable_sources").is_none());
-        for (part, reason) in [
-            (MissingIdentity::Epoch, "the server's start time couldn't be read"),
-            (MissingIdentity::Member, "the server that answered couldn't be identified"),
+        let unnamed = || UnplacedAnswer::new("ReplicaID", Some("Shop Tier"));
+        for (missing, answer, reason) in [
+            (MissingIdentity::Epoch, None, "the server's start time couldn't be read."),
+            (MissingIdentity::Member, None, "the server that answered couldn't be identified."),
+            (
+                MissingIdentity::Member,
+                Some(unnamed()),
+                "the server that answered couldn't be identified. On Shop Tier, the server didn't return a usable ReplicaID.",
+            ),
         ] {
-            event.untracked_sessions = Some(part);
+            event.untracked_sessions = Some(UntrackedSessions { missing, answer });
             assert_eq!(
                 event_line(&event, Format::Text).unwrap(),
-                format!("{complete}\nSession incidents can't be tracked for shop, because {reason}.")
+                format!("{complete}\nSession incidents can't be tracked for shop, because {reason}")
             );
         }
     }

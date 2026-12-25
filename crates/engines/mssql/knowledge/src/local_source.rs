@@ -8,7 +8,7 @@ use crate::session::{ReadError, SqlServerSession, stops_remaining_reads};
 use crate::sql_parameter::SqlParameter;
 use culprit_model::{
     Error, ErrorCode, NativeIdentity, ObservationBounds, Result, SharedResourceIdentity, SharedResourceKind,
-    error::DatabaseFailure,
+    UnplacedAnswer, error::DatabaseFailure,
 };
 use culprit_protocol::{CollectionStop, NativeReadContext, SourcePartition};
 #[cfg(any(test, feature = "native-test-support"))]
@@ -171,6 +171,19 @@ impl Context {
     fn azure_member(&self) -> Option<NativeIdentity> {
         let ActivityContext { replica_id, database_edition, writable, .. } = &self.activity;
         crate::replica::member(replica_id.as_deref(), database_edition.as_deref(), *writable)
+    }
+
+    /// What Azure SQL Database didn't say about the member or its process.
+    pub fn unplaced(&self) -> Option<UnplacedAnswer> {
+        if self.activity.edition != crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE {
+            return None;
+        }
+        let tier = self.activity.database_edition.as_deref();
+        if self.activity.writable.is_some() && self.azure_member().is_none() {
+            return Some(UnplacedAnswer::new("ReplicaID", tier));
+        }
+        let right = if self.database_wide { "##MS_ServerStateReader##" } else { "VIEW DATABASE STATE" };
+        self.process.is_none().then(|| UnplacedAnswer::new("sqlserver_start_time", tier).needs(right))
     }
 
     pub fn source_instance(&self) -> Option<SharedResourceIdentity> {

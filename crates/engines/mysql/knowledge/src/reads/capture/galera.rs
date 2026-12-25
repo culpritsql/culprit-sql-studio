@@ -76,6 +76,7 @@ impl InstanceQuery for Galera {
                     refused: None,
                     unread_log: None,
                     unread_lock_waits: None,
+                    unplaced: None,
                 },
             ),
             Some(Err(error)) if error.code == ErrorCode::PermissionDenied && error.detail.is_none() => {
@@ -121,5 +122,6 @@ fn unavailable(error: ErrorCode) -> StateSourceCoverage {
         refused: None,
         unread_log: None,
         unread_lock_waits: None,
+        unplaced: None,
     }
 }

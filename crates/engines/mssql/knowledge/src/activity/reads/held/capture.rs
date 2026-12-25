@@ -210,6 +210,9 @@ impl PendingActivityFrame {
             }
             baseline.coverage.stopped.get_or_insert(CollectionStop::SourceUnavailable);
         }
+        if !qualified {
+            baseline.coverage.unplaced = before.context.as_ref().and_then(Context::unplaced);
+        }
         let observed_from = before
             .context
             .as_ref()

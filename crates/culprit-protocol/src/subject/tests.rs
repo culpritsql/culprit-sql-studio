@@ -142,7 +142,7 @@ fn the_process_of_a_pool_serves_what_the_pool_owns_and_no_database() {
 }
 
 #[test]
-fn a_read_names_the_start_time_then_the_server_then_the_role_it_lacks() {
+fn a_read_names_the_server_then_its_start_time_then_the_role_it_lacks() {
     let owner = resource(SharedResourceKind::Instance, "instance-a");
     let local = |member: Option<&SharedResourceIdentity>, epoch: Option<&str>| SourcePartition::InstanceLocal {
         member: member.cloned(),
@@ -150,7 +150,7 @@ fn a_read_names_the_start_time_then_the_server_then_the_role_it_lacks() {
     };
     let complete = local(Some(&owner), Some("generation"));
     for (partition, part) in [
-        (local(None, None), Some(MissingIdentity::Epoch)),
+        (local(None, None), Some(MissingIdentity::Member)),
         (local(Some(&owner), None), Some(MissingIdentity::Epoch)),
         (local(None, Some("generation")), Some(MissingIdentity::Member)),
         (SourcePartition::Target, Some(MissingIdentity::Member)),

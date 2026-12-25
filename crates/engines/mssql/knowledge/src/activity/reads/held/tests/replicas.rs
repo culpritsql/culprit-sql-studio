@@ -5,7 +5,7 @@ use crate::activity::reads::held::fixture::{FakeRead, authority, metadata, reade
 use crate::row::{NativeRow, Val};
 use crate::session::{ReadError, ReadResult, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
-use culprit_model::SourceState;
+use culprit_model::{SourceState, UnplacedAnswer};
 use culprit_protocol::activity::ActivityFrame as NativeActivityFrame;
 use culprit_protocol::{CollectionStop, SourceShutdown};
 
@@ -52,6 +52,42 @@ async fn native_process_restart_changes_the_scope_epoch_without_inventing_a_new_
     assert!(before.context.partition.same_member(&after.context.partition));
     assert_ne!(before.context.partition, after.context.partition);
     assert_ne!(before.snapshot.epoch, after.snapshot.epoch);
+}
+
+/// The rows of the tiers without a replica ID follow Microsoft's documentation. None was recorded there.
+#[tokio::test]
+async fn a_poll_follows_a_database_without_replica_ids_and_says_why_it_cannot_follow_another() {
+    let tier = |name: &str| {
+        let tier = [("replica_id", Val::Null), ("database_edition", Val::Text(name.into()))];
+        replace(&metadata(42), &tier)
+    };
+    let general = captured(tier("GeneralPurpose")).await;
+    assert!(general.context.partition.is_qualified());
+    assert_eq!((general.snapshot.coverage.state, general.snapshot.coverage.unplaced), (SourceState::Collected, None));
+
+    let answer = |product| Some(UnplacedAnswer::new("ReplicaID", product));
+    for (row, expected) in [
+        (tier("Hyperscale"), answer(Some("Hyperscale"))),
+        (tier("Another Tier"), answer(Some("Another Tier"))),
+        (replace(&tier("Hyperscale"), &[("database_edition", Val::Null)]), answer(None)),
+    ] {
+        let frame = captured(row).await;
+        assert!(frame.context.partition.continuity_gap().is_some());
+        assert_eq!((frame.snapshot.coverage.state, frame.snapshot.coverage.unplaced), (SourceState::Partial, expected));
+        assert_eq!(frame.rows.len(), 1);
+    }
+
+    for (database_wide, right) in [(1, "##MS_ServerStateReader##"), (0, "VIEW DATABASE STATE")] {
+        let mut native = replies(replace(&tier("Standard"), &[("database_wide", Val::Int(database_wide))]));
+        for index in [0, 2] {
+            let rows = native[index].as_mut().unwrap();
+            rows[0] = replace(&rows[0], &crate::activity::reads::held::database_context::fixture::epoch_fields(false));
+        }
+        let mut owner = reader(native, IdentityDetail::AzureDatabase);
+        let frame = crate::activity::reads::held::census::capture(&mut owner, None).await.unwrap();
+        let expected = UnplacedAnswer::new("sqlserver_start_time", Some("Standard")).needs(right);
+        assert_eq!(frame.snapshot.coverage.unplaced, Some(expected));
+    }
 }
 
 #[tokio::test]

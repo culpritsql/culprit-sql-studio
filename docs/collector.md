@@ -2028,6 +2028,11 @@ Each source also declares its `SourcePartition`: its own target namespace or a n
 generation. A read-only routing preference is not member identity. Qualified local members keep independent heads,
 episodes and focused-work ownership; a restart cannot silently continue the previous generation. Unidentified local
 points remain partial raw evidence and do not create durable episodes that could never be safely merged or resolved.
+The poll's event then says which value the server didn't return, on which service tier, and which right shows it if the
+login lacks one. Azure SQL Database gives a replica ID only on Hyperscale. For Basic, Standard, Premium, General Purpose and Business
+Critical, the member is the database with its role (`READ_WRITE` or `READ_ONLY`), and the process start is part of the
+generation. Any other tier without a replica ID opens no session incident. This follows Microsoft's documentation and
+hasn't run on those tiers.
 Diagnostics retain private scope bindings for every referenced episode, including older generations; public
 analytical projections expose only opaque scope keys. See [SQL Server replica coverage](providers/mssql.md#read-only-replicas)
 for the current native identity gates and remaining source restrictions.

@@ -642,6 +642,7 @@ fn export_protocol_declarations() {
     FleetWork::export(&config).unwrap();
     RefusedFollowup::export(&config).unwrap();
     WorkTimes::export(&config).unwrap();
+    UntrackedSessions::export(&config).unwrap();
     MonitoringEnrollmentSummary::export(&config).unwrap();
     MonitoringGap::export(&config).unwrap();
     MonitoringGapReason::export(&config).unwrap();
