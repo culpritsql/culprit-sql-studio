@@ -4,7 +4,7 @@ mod activity;
 mod focus;
 mod graph;
 #[cfg(test)]
-mod made_up_engine;
+pub(crate) mod made_up_engine;
 mod output;
 mod participants;
 mod queue;

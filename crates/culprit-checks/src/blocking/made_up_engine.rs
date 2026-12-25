@@ -20,12 +20,12 @@ use culprit_protocol::{
     blocking::{BlockingClassifier, HeadKind},
 };
 
-pub(super) struct MadeUpEngine {
+pub(crate) struct MadeUpEngine {
     /// Whether the wait a session reports names the lock it waits for.
     pub waits_name_locks: bool,
 }
 
-pub(super) const ENGINE: MadeUpEngine = MadeUpEngine { waits_name_locks: true };
+pub(crate) const ENGINE: MadeUpEngine = MadeUpEngine { waits_name_locks: true };
 
 impl BlockingClassifier for MadeUpEngine {
     fn session_wait_reports_lock_type(&self) -> bool {
@@ -73,7 +73,7 @@ impl BlockingClassifier for MadeUpEngine {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
-pub(super) struct Details;
+pub(crate) struct Details;
 
 impl NativeSessionDetails for Details {
     fn fits_engine(&self, _: &EngineId) -> bool {
@@ -85,10 +85,10 @@ impl NativeSessionDetails for Details {
 }
 
 /// A captured session. Its lock has no native detail unless a test supplies its own kind of lock.
-pub(super) type Point<Lock = Infallible> = RequestPoint<Details, Lock>;
+pub(crate) type Point<Lock = Infallible> = RequestPoint<Details, Lock>;
 
 /// A session running one statement.
-pub(super) fn request<Lock>(id: &str) -> Point<Lock> {
+pub(crate) fn request<Lock>(id: &str) -> Point<Lock> {
     Point {
         session_context: None,
         blocking_status: ActivityBlockingStatus::Known,
@@ -120,7 +120,7 @@ pub(super) fn request<Lock>(id: &str) -> Point<Lock> {
 }
 
 /// A connected session that isn't running anything.
-pub(super) fn idle_session<Lock>(id: &str) -> Point<Lock> {
+pub(crate) fn idle_session<Lock>(id: &str) -> Point<Lock> {
     let mut point = request(id);
     point.key.request = None;
     point.idle = true;
@@ -132,12 +132,12 @@ pub(super) fn idle_session<Lock>(id: &str) -> Point<Lock> {
     point
 }
 
-pub(super) fn session_owner<Lock>(point: &Point<Lock>) -> ActivityWaitOwner {
+pub(crate) fn session_owner<Lock>(point: &Point<Lock>) -> ActivityWaitOwner {
     let session = &point.key.session;
     ActivityWaitOwner::Session { id: session.id.clone(), generation: Some(session.generation.clone()) }
 }
 
-pub(super) fn waits_on<Lock>(point: &mut Point<Lock>, owners: Vec<ActivityWaitOwner>) {
+pub(crate) fn waits_on<Lock>(point: &mut Point<Lock>, owners: Vec<ActivityWaitOwner>) {
     point.waiting_on_lock = Some(true);
     point.wait = Some(ActivityWait {
         class: None,
@@ -150,7 +150,7 @@ pub(super) fn waits_on<Lock>(point: &mut Point<Lock>, owners: Vec<ActivityWaitOw
 }
 
 /// Every session's generation is established. A test that needs a refusal builds its own index.
-pub(super) fn index<Lock: ActivityLock>(rows: &[Point<Lock>]) -> ActivityIndex<'_, Point<Lock>> {
+pub(crate) fn index<Lock: ActivityLock>(rows: &[Point<Lock>]) -> ActivityIndex<'_, Point<Lock>> {
     ActivityIndex::with_authority(rows, |_| true).unwrap()
 }
 
@@ -165,7 +165,7 @@ fn member() -> SharedResourceIdentity {
 
 const ENGINE_ID: EngineId = EngineId::from_static("made-up");
 
-pub(super) fn context() -> NativeReadContext {
+pub(crate) fn context() -> NativeReadContext {
     NativeReadContext {
         target: DatabaseIdentity::server(ENGINE_ID, "shop", "made-up.invalid", 1, None).into(),
         partition: SourcePartition::InstanceLocal { member: Some(member()), epoch: Some("started".into()) },
@@ -175,7 +175,7 @@ pub(super) fn context() -> NativeReadContext {
     }
 }
 
-pub(super) fn snapshot() -> ActivitySnapshotDescription {
+pub(crate) fn snapshot() -> ActivitySnapshotDescription {
     ActivitySnapshotDescription {
         epoch: Some("started".into()),
         database_writable: Some(true),
@@ -192,7 +192,7 @@ pub(super) fn snapshot() -> ActivitySnapshotDescription {
 }
 
 /// Every receipt belongs to one capture, as the rows of one frame do.
-pub(super) fn receipt(point: &Point) -> DiagnosticEvidenceRef {
+pub(crate) fn receipt(point: &Point) -> DiagnosticEvidenceRef {
     let stream = TelemetryStream::ActivityObservations;
     let revision = CaptureRevision { outbox_id: digest(b"outbox"), owner_epoch: "1".into(), sequence: "1".into() };
     DiagnosticEvidenceRef {
@@ -210,7 +210,7 @@ pub(super) fn receipt(point: &Point) -> DiagnosticEvidenceRef {
 }
 
 /// The settled answer to "who blocks this request?".
-pub(super) fn focus_on(waiter: &Point) -> ActivityBlockingFocusResult<Point> {
+pub(crate) fn focus_on(waiter: &Point) -> ActivityBlockingFocusResult<Point> {
     let context = context();
     ActivityBlockingFocusResult {
         focus: ActivityRequestFocus {
