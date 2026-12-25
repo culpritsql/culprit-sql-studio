@@ -12,6 +12,10 @@ fn backend(pid: &str, transaction: &str) -> Row {
 }
 
 fn backend_that(pid: &str, transaction: &str, state: &str, sql: Option<&str>) -> Row {
+    backend_with(pid, transaction, state, (sql, None))
+}
+
+fn backend_with(pid: &str, transaction: &str, state: &str, (sql, bytes): (Option<&str>, Option<&str>)) -> Row {
     row(&[
         ("observed_at", Some(NOW)),
         ("pid", Some(pid)),
@@ -23,6 +27,7 @@ fn backend_that(pid: &str, transaction: &str, state: &str, sql: Option<&str>) ->
         ("state", Some(state)),
         ("live_state", Some(state)),
         ("live_query", sql),
+        ("live_query_bytes", bytes),
         ("transaction_id", Some(transaction)),
     ])
 }
@@ -83,10 +88,23 @@ async fn the_sql_of_a_session_that_runs_nothing_is_its_last_statement() {
     );
 }
 
+#[tokio::test]
+async fn only_a_missing_right_is_told_as_one() {
+    for (sql, bytes, is_hidden) in
+        [(Some("<insufficient privilege>"), "24", true), (None, "9000000", false), (Some(""), "0", false)]
+    {
+        let live = read(vec![backend_with("42", WAITING, "active", (sql, Some(bytes)))]).await;
+        assert_eq!(live.sessions[0].sql, None);
+        let hidden = t!("provider.yugabyte.sessions.hidden");
+        assert_eq!(live.notes.iter().any(|note| note.as_str() == hidden), is_hidden, "{sql:?}, {bytes} bytes");
+    }
+}
+
 /// Each thing that a reader should know about the list is said once, however many rows it applies to.
 #[tokio::test]
 async fn a_note_about_several_rows_is_said_once() {
-    let live = read(vec![backend("0", HOLDING), backend("0", HOLDING), backend("42", WAITING)]).await;
+    let hidden = |pid, transaction| backend_that(pid, transaction, "active", Some("<insufficient privilege>"));
+    let live = read(vec![hidden("0", HOLDING), hidden("0", HOLDING), hidden("42", WAITING)]).await;
     let mut expected = [
         t!("provider.yugabyte.sessions.no_backend"),
         t!("provider.yugabyte.sessions.hidden"),

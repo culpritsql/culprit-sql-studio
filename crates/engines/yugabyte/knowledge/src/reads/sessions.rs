@@ -4,7 +4,7 @@ use super::{
     probe::{self, node_id},
 };
 use crate::{activity::LiveRow, interactive::YsqlSessions};
-use culprit_model::{Engine, Environment, Result, i18n::ReportText, message, t};
+use culprit_model::{Engine, Environment, Result, i18n::ReportText, message, plan::PayloadUnavailable, t};
 use culprit_protocol::{
     ActivityWaitOwner, NativeReadContext, Session, SessionStatementContext, TransactionWaitOwner,
     activity::LockWait,
@@ -172,21 +172,22 @@ impl SessionIndex {
         if let Some(tx) = row.transaction_id {
             self.transactions.insert(tx, id.clone());
         }
-        if row.statement.is_none() && row.state.as_deref().is_none_or(|s| s == "active") {
+        if row.statement == Err(PayloadUnavailable::Restricted) && row.state.as_deref().is_none_or(|s| s == "active") {
             notes.push(message!("provider.yugabyte.sessions.hidden").into());
         }
         let active = row.state.as_deref() == Some("active");
         let maintenance = active
             .then(|| {
-                row.statement.as_deref().and_then(|raw| {
+                row.statement.as_deref().ok().and_then(|raw| {
                     culprit_model::StatementMaintenance::classify_for_grammar(raw, owner.grammar()).maintenance_kind()
                 })
             })
             .flatten();
+        let sql = row.statement.ok();
         self.sessions.push(Session {
             resource_usage: None,
             progress_eligible: None,
-            sql_context: row.statement.as_ref().map(|_| SessionStatementContext::of_statement(active)),
+            sql_context: sql.as_ref().map(|_| SessionStatementContext::of_statement(active)),
             code: None,
             activity_key: None,
             action_target: original.as_ref().and_then(|original| actions::target(original, context, node.as_deref()?)),
@@ -207,7 +208,7 @@ impl SessionIndex {
             cpu_ms: None,
             reads: None,
             maintenance,
-            sql: row.statement,
+            sql,
         });
     }
 

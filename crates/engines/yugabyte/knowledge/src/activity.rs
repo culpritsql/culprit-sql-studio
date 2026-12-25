@@ -1,8 +1,14 @@
 //! Native YSQL activity layouts for held local reads and bounded live observations.
 
 pub mod local;
-use crate::family::activity::{self, ActivityRow, LockWaits};
-use culprit_model::{ClientName, Counter, ErrorDetail, Result, message, plan::ActivityClient};
+use crate::family::{
+    activity::{self, ActivityRow, LockWaits},
+    statements::NativeStatementText,
+};
+use culprit_model::{
+    ClientName, Counter, ErrorDetail, Result, message,
+    plan::{ActivityClient, PayloadUnavailable},
+};
 use culprit_protocol::{CollectionBudget, CollectionStop, NativeRow};
 use std::future::Future;
 
@@ -92,7 +98,8 @@ fn live_query(database_oid: u32, layout: &LiveLayout) -> String {
     let extras = format!(
         ",{node} AS node,{transaction} AS transaction_id,a.state AS live_state,
         a.client_addr::text AS live_host,
-        CASE WHEN pg_catalog.octet_length(a.query)<={max_sql_bytes} THEN a.query END AS live_query{}",
+        CASE WHEN pg_catalog.octet_length(a.query)<={max_sql_bytes} THEN a.query END AS live_query,
+        pg_catalog.octet_length(a.query)::text AS live_query_bytes{}",
         activity::counted_columns()
     );
     let sessions = format!(
@@ -115,7 +122,7 @@ pub struct LiveRow {
     pub waiting_on_lock: bool,
     pub elapsed_ms: Option<f64>,
     pub transaction_ms: Option<f64>,
-    pub statement: Option<String>,
+    pub statement: std::result::Result<String, PayloadUnavailable>,
     pub actor: Option<ActivityRow>,
 }
 
@@ -148,6 +155,7 @@ where
                 error
             }
         })?;
+    let max_sql_bytes = CollectionBudget::default().max_sql_bytes as usize;
     let rows = read
         .rows
         .into_iter()
@@ -161,7 +169,10 @@ where
             };
             let milliseconds =
                 |alias| field(alias).and_then(|value| Counter::parse(value).ok()).map(|value| value.get() as f64);
-            LiveRow {
+            let bytes = field("live_query_bytes").and_then(|bytes| Counter::parse(bytes).ok());
+            let text = NativeStatementText::definition(field("live_query").map(str::to_owned), bytes, max_sql_bytes)?;
+            let statement = text.text_or_reason().map(str::to_owned);
+            Ok(LiveRow {
                 pid: field("pid").unwrap_or_default().into(),
                 node: if layout.cluster {
                     layout.node.then(|| field("node").and_then(node_id)).flatten()
@@ -185,11 +196,11 @@ where
                     == culprit_model::waits::WaitClass::Lock,
                 elapsed_ms: (state == Some("active")).then(|| milliseconds("elapsed_ms")).flatten(),
                 transaction_ms: milliseconds("transaction_ms"),
-                statement: field("live_query").filter(|sql| *sql != "<insufficient privilege>").map(str::to_owned),
+                statement,
                 actor,
-            }
+            })
         })
-        .collect();
+        .collect::<Result<_>>()?;
     Ok(LiveActivity { at: read.observed_at, rows, limited: read.limited })
 }
 
@@ -330,7 +341,7 @@ mod tests {
             assert_eq!(&target.key.session.generation, START);
             assert!(target.session_database);
             assert_eq!(target.key.request.as_ref().unwrap().generation, AT);
-            assert!(qualified.statement.is_none());
+            assert_eq!(qualified.statement, Err(PayloadUnavailable::Missing));
             assert!(hidden.actor.is_none());
         }
         let layout = LiveLayout { cluster: false, node: false, transaction: false };

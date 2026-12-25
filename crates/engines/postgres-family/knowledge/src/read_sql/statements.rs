@@ -43,7 +43,7 @@ impl NativeStatementText {
         })
     }
 
-    pub(crate) fn definition(text: Option<String>, bytes: Option<Counter>, limit: usize) -> Result<Self> {
+    pub fn definition(text: Option<String>, bytes: Option<Counter>, limit: usize) -> Result<Self> {
         match text.as_deref() {
             Some("<insufficient privilege>") => Ok(NativeStatementText::Unavailable(PayloadUnavailable::Restricted)),
             Some("<command string not enabled>") => Ok(NativeStatementText::Unavailable(PayloadUnavailable::Missing)),
@@ -53,9 +53,13 @@ impl NativeStatementText {
     }
 
     pub fn text(&self) -> Option<&str> {
+        self.text_or_reason().ok()
+    }
+
+    pub fn text_or_reason(&self) -> std::result::Result<&str, PayloadUnavailable> {
         match self {
-            Self::Present(text) => Some(text),
-            Self::Unavailable(_) => None,
+            Self::Present(text) => Ok(text),
+            Self::Unavailable(reason) => Err(*reason),
         }
     }
 

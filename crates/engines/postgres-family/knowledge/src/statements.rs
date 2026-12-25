@@ -1,7 +1,8 @@
 //! Counter and definition rows use the same source identity and independent SQL projections.
 
 pub use crate::read_sql::statements::{
-    CapturedStatement, StatementDefinition, StatementIdentity, definition, identity, integer, nonnegative,
+    CapturedStatement, NativeStatementText, StatementDefinition, StatementIdentity, definition, identity, integer,
+    nonnegative,
 };
 
 /// Standard native identity fields for any selected statement point.
