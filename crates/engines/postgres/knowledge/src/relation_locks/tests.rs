@@ -20,8 +20,6 @@ fn point() -> PostgresLockPoint {
         resource: Some(PostgresRelationLockTag { database_oid: "42".into(), relation_oid: "12345".into() }),
         requested_mode: Some(PostgresRelationLockMode::AccessShare),
         snapshot_rows: 6,
-        snapshot_limit: 512,
-        snapshot_complete: true,
         blockers_complete: true,
         blockers: vec![PostgresLockBlocker {
             native_pid: "43".into(),
@@ -60,7 +58,7 @@ fn all_native_relation_modes_follow_the_documented_symmetric_conflict_matrix_and
     assert_eq!(AccessExclusive.conflicts_with(&AccessShare), Some(true));
 }
 #[test]
-fn pending_only_granted_only_and_mixed_edges_remain_distinct_and_parallel_or_limited_is_unknown() {
+fn pending_only_granted_only_and_mixed_edges_remain_distinct_and_parallel_or_cut_is_unknown() {
     let original = point();
     assert!(original.is_valid_for(&key("42")));
     assert_eq!(original.edge(&original.blockers[0]), NativeRelationLockEdge::PendingOnlyConflict);
@@ -71,25 +69,16 @@ fn pending_only_granted_only_and_mixed_edges_remain_distinct_and_parallel_or_lim
     let mut mixed = original.clone();
     mixed.blockers[0].granted_modes.push(PostgresRelationLockMode::AccessExclusive);
     assert_eq!(mixed.edge(&mixed.blockers[0]), NativeRelationLockEdge::GrantedAndPendingConflict);
-    for change in 0..7 {
+    for change in 0..5 {
         let mut changed = original.clone();
         match change {
             0 => changed.single_backend = false,
             1 => changed.blockers[0].single_backend = false,
-            2 => {
-                changed.actor_rows = 66;
-                changed.single_backend = false;
-                changed.blockers[0].single_backend = false;
-            }
-            3 => {
-                changed.snapshot_rows = 513;
-                changed.snapshot_complete = false;
-            }
-            4 => changed.blockers_complete = false,
-            5 => changed.blockers[0].actor = None,
+            2 => changed.blockers_complete = false,
+            3 => changed.blockers[0].actor = None,
             _ => changed.blockers[0].granted_modes.push(PostgresRelationLockMode::Unknown("future-mode".into())),
         }
-        if change == 5 {
+        if change == 3 {
             changed.blockers[0].single_backend = false;
         }
         assert!(changed.is_valid_for(&key("42")), "{change}");
@@ -97,18 +86,20 @@ fn pending_only_granted_only_and_mixed_edges_remain_distinct_and_parallel_or_lim
     }
 }
 #[test]
-fn native_provenance_rejects_reused_actor_invalid_oids_contradictory_caps_and_control_text() {
+fn native_provenance_rejects_reused_actor_invalid_oids_contradictory_counts_and_control_text() {
     let original = point();
-    for change in 0..7 {
+    for change in 0..9 {
         let mut changed = original.clone();
         match change {
             0 => changed.waiter.session.generation = "other-generation".into(),
             1 => changed.resource.as_mut().unwrap().relation_oid = "0".into(),
             2 => changed.resource.as_mut().unwrap().database_oid = "042".into(),
-            3 => changed.snapshot_complete = false,
+            3 => changed.snapshot_rows = 0,
             4 => changed.blockers.push(changed.blockers[0].clone()),
             5 => changed.requested_mode = Some(PostgresRelationLockMode::Unknown("bad\nmode".into())),
-            _ => changed.waiter_matches = false,
+            6 => changed.waiter_matches = false,
+            7 => changed.actor_rows = 0,
+            _ => changed.blockers[0].actor = Some(key("44")),
         }
         assert!(!changed.is_valid_for(&key("42")), "{change}");
     }

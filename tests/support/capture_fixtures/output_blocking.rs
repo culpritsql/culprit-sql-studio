@@ -22,7 +22,6 @@ use culprit_model::{
     time::SourceContinuity,
 };
 use culprit_postgres_knowledge::relation_locks::{PostgresLockBlocker, PostgresLockPoint};
-use culprit_protocol::MAX_FOCUSED_LOCK_SNAPSHOT_ROWS;
 use culprit_protocol::activity::NativeBlockingOwnerContext;
 use culprit_protocol::{
     ActivityBlockingStatus, ActivityPopulation, ActivitySnapshotDescription, ActivityWaitOwner, DiagnosticEvidenceRef,
@@ -45,7 +44,7 @@ pub fn output_blocking_fixture(case: OutputBlockingCaseFixture) -> OutputBlockin
         OutputBlockingCaseFixture::PgRelation
             | OutputBlockingCaseFixture::PgSessionOnly
             | OutputBlockingCaseFixture::Parallel
-            | OutputBlockingCaseFixture::LockPrefix
+            | OutputBlockingCaseFixture::OwnerPrefix
     );
     let (original_source, mut victim, mut owner) = if pg {
         let (source, records) = blocking_evidence(BlockingCase::Matched);
@@ -205,8 +204,6 @@ pub fn output_blocking_fixture(case: OutputBlockingCaseFixture) -> OutputBlockin
             resource: Some(PostgresRelationLockTag { database_oid: "42".into(), relation_oid: "12345".into() }),
             requested_mode: Some(PostgresRelationLockMode::AccessShare),
             snapshot_rows: 2,
-            snapshot_limit: MAX_FOCUSED_LOCK_SNAPSHOT_ROWS,
-            snapshot_complete: true,
             blockers_complete: true,
             blockers: vec![PostgresLockBlocker {
                 native_pid: owner.key.session.id.clone(),
@@ -222,9 +219,8 @@ pub fn output_blocking_fixture(case: OutputBlockingCaseFixture) -> OutputBlockin
             point.requested_mode = None;
             point.blockers[0].granted_modes.clear();
         }
-        if case == OutputBlockingCaseFixture::LockPrefix {
-            point.snapshot_rows = MAX_FOCUSED_LOCK_SNAPSHOT_ROWS + 1;
-            point.snapshot_complete = false;
+        if case == OutputBlockingCaseFixture::OwnerPrefix {
+            point.blockers_complete = false;
         }
         NativeLockEvidence::Postgres(Box::new(point))
     } else {

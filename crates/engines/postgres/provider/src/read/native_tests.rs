@@ -450,6 +450,54 @@ async fn native_poll_keeps_the_waiting_sessions_of_a_crowded_server_and_says_how
     run("/* culprit */ DROP TABLE public.crowded").await.unwrap();
 }
 
+/// `pg_locks` has no order. A read with a row limit could keep 512 of the holder's locks and leave out the one that
+/// another session waits for.
+#[tokio::test]
+#[ignore = "requires the owned loopback PostgreSQL provider fixture"]
+async fn native_lock_queue_names_the_table_and_the_holder_of_many_other_locks() {
+    use culprit_postgres_knowledge::reads::native::{activity, metadata};
+    use culprit_protocol::activity::{BlockingClosureStatus, NativeRelationLockEdge};
+    let holder = client().await;
+    if !dates_lock_waits(&holder).await {
+        return;
+    }
+    let run = |sql| holder.batch_execute(sql);
+    run("/* culprit */ CREATE TABLE public.queued (id int)").await.unwrap();
+    run("BEGIN").await.unwrap();
+    run("/* culprit */ LOCK TABLE public.queued IN ACCESS SHARE MODE").await.unwrap();
+    run("/* culprit */ DO $$BEGIN FOR n IN 1..600 LOOP EXECUTE 'CREATE TEMP TABLE held_'||n||' (id int)'; END LOOP; END$$")
+        .await
+        .unwrap();
+    let waiter = client().await;
+    let waiting =
+        tokio::spawn(
+            async move { waiter.batch_execute("/* culprit */ ALTER TABLE public.queued ADD note text").await },
+        );
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let budget = CollectionBudget::default();
+    let mut reader = session(budget.clone());
+    let meta = metadata::read(&mut reader, "127.0.0.1", spec().port.unwrap()).await.unwrap();
+    let mut frame = activity::observe(&mut reader, &meta, &budget).await.unwrap();
+    let options = activity::BlockingReadOptions {
+        minimum_request_age_ms: 0,
+        version: meta.version,
+        database_oid: &meta.database_oid,
+        max_snapshot_rows: budget.max_snapshot_rows as usize,
+        lock_projection: activity::LockProjection::FocusedRelations,
+    };
+    let status = activity::observe_blocking(&mut reader, &mut frame, options).await.unwrap();
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+    assert_eq!(status, BlockingClosureStatus::Observed);
+    let queued = frame.locks.iter().find(|lock| lock.object.as_deref() == Some("public.queued")).expect("the table");
+    let point = queued.native.as_deref().unwrap();
+    assert!(point.snapshot_rows < 10, "only the locks on that table count: {}", point.snapshot_rows);
+    let [owner] = point.blockers.as_slice() else { panic!("{:?}", point.blockers) };
+    assert_eq!(point.edge(owner), NativeRelationLockEdge::GrantedConflict);
+    run("ROLLBACK").await.unwrap();
+    waiting.await.unwrap().unwrap();
+    run("/* culprit */ DROP TABLE public.queued").await.unwrap();
+}
+
 #[tokio::test]
 #[ignore = "requires the owned loopback PostgreSQL provider fixture"]
 async fn native_index_counters_are_dated_by_their_last_reset() {

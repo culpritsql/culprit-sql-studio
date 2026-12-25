@@ -33,7 +33,7 @@ async fn prove(fixture: &mut MaintenanceFixture) {
     owned::write_automatic_receipt(case.name(), "native-observed-source.json", &observed_receipt).unwrap();
     let report = Box::new(captures::report(&observed));
     if case == RelationQueueCase::Medium {
-        assert!(observed.records.iter().any(|row|matches!(&row.record,TelemetryRecord::Activity(point) if point.wait.as_ref().and_then(|wait|wait.resources.as_ref()).is_some_and(|resources|resources.iter().any(|resource|matches!(resource.native.as_deref(),Some(NativeLockEvidence::Postgres(native)) if native.snapshot_rows>=32))))),"the medium source must actually encounter the owned lock population");
+        assert!(observed.records.iter().any(|row|matches!(&row.record,TelemetryRecord::Activity(point) if point.wait.as_ref().and_then(|wait|wait.resources.as_ref()).is_some_and(|resources|resources.iter().any(|resource|matches!(resource.native.as_deref(),Some(NativeLockEvidence::Postgres(native)) if native.snapshot_rows<32))))),"only the locks on the tables with a wait count, not the holder's 600");
     }
     assert_exact_native_participants(fixture, &observed);
     if case == RelationQueueCase::Parallel {

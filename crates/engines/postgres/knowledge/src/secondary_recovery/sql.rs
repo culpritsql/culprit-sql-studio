@@ -5,7 +5,7 @@ use crate::{
     replication::{self, ReplayPauseAccess},
 };
 use culprit_model::{ActivityKey, Result};
-use culprit_protocol::{CollectionStop, MAX_FOCUSED_LOCK_SNAPSHOT_ROWS};
+use culprit_protocol::CollectionStop;
 
 fn invalid() -> culprit_model::Error {
     CollectionStop::InvalidPage.error()
@@ -49,7 +49,8 @@ pub fn recovery_query(
     ))
 }
 
-// Startup is outside ProcArray. Read the actual queued and granted relation locks.
+// Startup is outside ProcArray. Read the actual queued and granted relation locks. A row limit would leave some out by
+// chance, and a long backup on a standby has a lock on every table.
 fn recovery_projection(actor: &ActivityKey) -> Result<(String, String, Vec<String>)> {
     let pid = actor
         .session
@@ -61,8 +62,6 @@ fn recovery_projection(actor: &ActivityKey) -> Result<(String, String, Vec<Strin
     let request = actor.request.as_ref().ok_or_else(invalid)?;
     let started = generation_timestamp(&actor.session.generation)?;
     let query = generation_timestamp(&request.generation)?;
-    let limit = MAX_FOCUSED_LOCK_SNAPSHOT_ROWS;
-    let lookahead = limit + 1;
     let edge_limit = MAX_RECOVERY_RELATION_EDGES;
     let edge_lookahead = edge_limit + 1;
     let ctes = format!(
@@ -70,8 +69,12 @@ fn recovery_projection(actor: &ActivityKey) -> Result<(String, String, Vec<Strin
  SELECT r.pid,r.backend_start,r.datid,(r.leader_pid IS NULL AND NOT EXISTS(SELECT 1 FROM pg_catalog.pg_stat_activity child WHERE child.leader_pid=r.pid)) AS single_backend
  FROM pg_catalog.pg_stat_activity r WHERE r.pid={pid} AND r.backend_start=(($1::text[])[1])::timestamptz AND r.query_start=(($1::text[])[2])::timestamptz
  AND r.backend_type='client backend' AND r.state IN('active','fastpath function call')),
+ actor_locks AS MATERIALIZED (
+ SELECT l.pid,l.locktype,l.database,l.relation,l.mode,l.granted FROM pg_catalog.pg_locks l
+ WHERE l.pid IN(SELECT pid FROM startup UNION ALL SELECT pid FROM recovery_reader) AND (l.locktype='relation' OR NOT l.granted)),
  recovery_locks AS MATERIALIZED (
- SELECT l.* FROM pg_catalog.pg_locks l WHERE l.pid IN(SELECT pid FROM startup UNION ALL SELECT pid FROM recovery_reader) LIMIT {lookahead}),
+ SELECT l.* FROM actor_locks l WHERE NOT l.granted
+ OR (l.database,l.relation) IN(SELECT w.database,w.relation FROM actor_locks w WHERE NOT w.granted AND w.locktype='relation')),
  recovery_edges AS MATERIALIZED (
  SELECT w.pid,w.database,w.relation,w.mode,r.pid AS reader_pid,r.backend_start AS reader_start,r.single_backend,
  array_agg(DISTINCT h.mode ORDER BY h.mode) AS granted

@@ -10,7 +10,8 @@ const PHASE_TIMEOUT: Duration = Duration::from_secs(3);
 const PHASE_INTERVAL: Duration = Duration::from_millis(25);
 const MAX_ACTORS: usize = 5;
 const MAX_FIXTURE_DISPATCHES: u32 = MAX_PHASE_OBSERVATIONS + 32;
-const MEDIUM_RELATIONS: u32 = 32;
+/// More than any limit that a read could have for the locks of one session.
+const MEDIUM_RELATIONS: u32 = 600;
 const PARALLEL_ROWS: u32 = 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

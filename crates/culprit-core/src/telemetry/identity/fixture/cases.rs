@@ -586,7 +586,6 @@ pub enum MetadataQueueCase {
     UnknownMode,
     MixedMode,
     ParallelGroup,
-    LockPrefix,
     OwnerPrefix,
     ReusedOwner,
     RequestChanged,
@@ -743,7 +742,7 @@ pub enum OutputBlockingCaseFixture {
     Ended,
     Partial,
     Parallel,
-    LockPrefix,
+    OwnerPrefix,
     MissingDetails,
     MissingSql,
 }

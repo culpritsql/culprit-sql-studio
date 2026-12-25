@@ -1,10 +1,10 @@
 //! PostgreSQL recovery endpoints and the native witnesses they can establish.
 use culprit_model::native_counters::{CounterNature, CounterUnit, NativeCounterSet};
 use culprit_model::{MeasurementScope, NativeActivityIdentity, NativeIdentity, ResetMarker, time::canonical_time};
+use culprit_protocol::MAX_NATIVE_RELATION_LOCK_MODES;
 use culprit_protocol::secondary_recovery::{
     RecoveryEndpoint, RecoveryReaderEvidence, RecoveryReaderRole, RecoveryWindow,
 };
-use culprit_protocol::{MAX_FOCUSED_LOCK_SNAPSHOT_ROWS, MAX_NATIVE_RELATION_LOCK_MODES};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use ts_rs::TS;
@@ -120,6 +120,7 @@ pub struct PostgresRecoveryProcess {
     pub wait_type: Option<String>,
     #[serde(deserialize_with = "Option::deserialize")]
     pub wait_event: Option<String>,
+    /// The locks that the two processes wait for, and those that they have on the same relations. None is left out.
     pub lock_snapshot_rows: u32,
     pub edges_limited: bool,
     pub relation_edges: Vec<PostgresRecoveryRelationEdge>,
@@ -134,7 +135,6 @@ impl PostgresRecoveryProcess {
         self.is_valid()
             && self.started_at.is_some()
             && self.wait_type.as_deref() == Some("Lock")
-            && self.lock_snapshot_rows <= MAX_FOCUSED_LOCK_SNAPSHOT_ROWS
             && !self.edges_limited
             && self.relation_edges.contains(edge)
             && edge.blocks(original, database_oid)
@@ -143,7 +143,7 @@ impl PostgresRecoveryProcess {
         self.pid.parse::<i32>().is_ok_and(|id| id > 0 && id.to_string() == self.pid)
             && self.started_at.as_deref().is_none_or(|at| canonical_time(at).is_ok())
             && self.database_oid.as_deref().is_none_or(|id| oid(id, true))
-            && self.lock_snapshot_rows <= MAX_FOCUSED_LOCK_SNAPSHOT_ROWS + 1
+            && (self.relation_edges.is_empty() || self.lock_snapshot_rows > 0)
             && self.relation_edges.len() <= MAX_RECOVERY_RELATION_EDGES
             && self.relation_edges.iter().all(PostgresRecoveryRelationEdge::is_valid)
             && self

@@ -3,7 +3,7 @@ use super::metadata::Metadata;
 use super::*;
 use culprit_model::{ActivityKey, ActivityScopeBasis, GrammarProfile, UtcInstant, time::canonical_time};
 use culprit_protocol::{
-    CollectionBudget, MAX_BLOCKING_LOOKUPS, MAX_BLOCKING_PARTICIPANTS,
+    CollectionBudget, MAX_BLOCKING_LOOKUPS,
     activity::{
         ActivityBlockingStatus, ActivityDetailStatus, ActivityWaitOwner, BlockingClosureStatus, MAX_BLOCKING_DEPTH,
         TransactionWaitOwner,

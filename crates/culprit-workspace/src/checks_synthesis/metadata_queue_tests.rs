@@ -88,7 +88,6 @@ async fn labels_modes_parallel_groups_native_prefixes_and_reused_actors_cannot_m
         UnknownMode,
         MixedMode,
         ParallelGroup,
-        LockPrefix,
         OwnerPrefix,
         ReusedOwner,
         RequestChanged,

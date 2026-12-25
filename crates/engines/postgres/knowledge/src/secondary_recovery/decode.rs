@@ -79,3 +79,28 @@ struct Edge {
     reader_single_backend: bool,
     granted_modes: Vec<String>,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{Value, json};
+
+    #[test]
+    fn recovery_waits_only_for_a_lock_that_the_read_has_seen() {
+        let edge = json!({
+            "database_oid": "16384", "relation_oid": "42000", "requested_mode": "AccessExclusiveLock",
+            "reader_pid": "42", "reader_started_at": "2026-11-15T08:00:00.000001Z", "reader_single_backend": true,
+            "granted_modes": ["AccessShareLock"]
+        });
+        let decoded = |locks: u32, edges: Vec<Value>| {
+            let process = json!({
+                "pid": "73", "started_at": "2026-11-14T00:00:01Z", "database_oid": null, "wait_type": "Lock",
+                "wait_event": "relation", "lock_snapshot_rows": locks, "edges_limited": false, "relation_edges": edges
+            });
+            decode_process(&process.to_string())
+        };
+        assert_eq!(decoded(2, vec![edge.clone()]).unwrap().relation_edges.len(), 1);
+        assert!(decoded(0, vec![edge]).is_err());
+        assert!(decoded(0, vec![]).is_ok());
+    }
+}

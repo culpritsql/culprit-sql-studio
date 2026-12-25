@@ -139,7 +139,7 @@ fn mars_unknown_rosters_unrelated_output_ended_partial_parallel_and_missing_proo
         Case::Ended,
         Case::Partial,
         Case::Parallel,
-        Case::LockPrefix,
+        Case::OwnerPrefix,
         Case::MissingDetails,
     ] {
         let fixture = output_blocking_fixture(case);
