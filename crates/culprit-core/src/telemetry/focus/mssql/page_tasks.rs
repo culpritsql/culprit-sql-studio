@@ -6,7 +6,7 @@ use crate::telemetry::{
     DiagnosticSignal,
 };
 use culprit_model::error::Result;
-use culprit_mssql::request_work::participant::MssqlRequestFocus;
+use culprit_mssql::request_work::participant::{MssqlRequestFocus, waits_for_its_workers};
 use culprit_protocol::{
     ActivityCondition,
     collector_fleet::{DiagnosticAnalysisIssue, MissingIdentity},
@@ -21,8 +21,8 @@ impl DiagnosticEpisode {
             && matches!(self.signal, DiagnosticSignal::Activity { condition: ActivityCondition::LongRunning, .. })
     }
 
-    /// Callers authenticate the original capture and use the selected source catalog to establish which next
-    /// question exists. This pure relationship cannot grant native work or infer a coordinator's wait type.
+    /// Callers authenticate the original capture and look the question up in the source's catalog. Only a request whose
+    /// first poll shows it waiting for its workers has tasks worth asking about. This grants no native work.
     pub fn plan_page_wait_tasks_focus(&self, frame: &ActivityFrameEvidence<'_>) -> Result<DiagnosticFocusPlan> {
         if !self.is_valid() {
             return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
@@ -43,6 +43,9 @@ impl DiagnosticEpisode {
         };
         if *reference != self.first {
             return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
+        }
+        if !waits_for_its_workers(original.observation) {
+            return Ok(DiagnosticFocusPlan::NotRequired);
         }
         let focus = match self.original_request_focus(frame.source(), original.observation, reference)? {
             Ok(focus) => focus,

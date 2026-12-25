@@ -534,3 +534,54 @@ fn own_holder_result_finishes_only_the_task_question_and_keeps_all_original_rece
         assert!(!wrong.is_valid(), "a holder result cannot satisfy a coordinator or writer question");
     }
 }
+
+/// The login may see the task but not what its page is. The wait stays a fact, with the reason why nobody asks further.
+#[test]
+fn a_task_whose_page_the_login_may_not_see_opens_an_incident_that_names_the_missing_right() {
+    use culprit_checks::views::incident_history::ReportedEpisode;
+    use culprit_mssql::request_work::page_waits::PageWaitResolution;
+    let hidden = |resolution| {
+        let mut scenario = Scenario::new();
+        let page = &mut scenario.page;
+        (page.resolution, page.target, page.statement_identity) = (resolution, None, None);
+        (page.plan_identity, page.index_operations) = (None, None);
+        (page.before_check, page.after_check) = (None, None);
+        scenario.rebind_page();
+        assert!(scenario.page.is_valid());
+        scenario
+    };
+    let scenario = hidden(PageWaitResolution::PermissionDenied);
+    let update = observe(&scenario, None).unwrap();
+    assert!(update.focuses.is_empty(), "there is no page to ask about");
+    let [revision] = update.revisions.as_slice() else { panic!("{:?}", update.revisions) };
+    let episode = &revision.episode;
+    assert_eq!(episode.analysis, DiagnosticAnalysisStatus::Unresolved);
+    assert!(episode.issue.as_ref().unwrap().lacks_permission());
+    let point = episode.signal.task_point().unwrap();
+    assert_eq!(Some(point.task), scenario.page.task_wait.as_ref());
+    let right = culprit_model::t!("view.page_holders.missing_right");
+    let named = |episode: &crate::telemetry::DiagnosticEpisode| {
+        episode.native_guidance().signal_reasons.iter().any(|reason| reason.render() == right)
+    };
+    assert!(named(episode));
+    let mut busy = episode.clone();
+    busy.issue = None;
+    assert!(!named(&busy));
+
+    let (frame, record) = (scenario.frame(true), scenario.page_record());
+    let admits = |episode: &crate::telemetry::DiagnosticEpisode| {
+        episode.verify_new_episode_scope(&scenario.page_source, &record, &scenario.page_ref, Some(&frame)).is_ok()
+    };
+    assert!(admits(episode));
+    let mut other = episode.clone();
+    let DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageTaskWait { task, .. }) = &mut other.signal else { panic!() };
+    task.execution_context_id += 1;
+    assert!(!admits(&other), "another task");
+    assert!(update.checkpoint.episodes.is_empty(), "nothing is left to ask, so it doesn't fill the working set");
+    let replay = observe(&scenario, Some(&update.checkpoint)).unwrap();
+    assert!(replay.revisions == update.revisions, "the same capture names the same revision");
+
+    for known in [PageWaitResolution::Unavailable, PageWaitResolution::Unsupported] {
+        assert!(observe(&hidden(known), None).unwrap().revisions.is_empty(), "{known:?}");
+    }
+}

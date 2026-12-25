@@ -50,8 +50,9 @@ impl Investigations {
         planning::PLANNING_TIME
     }
 
-    /// Only the source itself can say that a login lacks a right. A refusal before the read was sent doesn't count, and
-    /// neither does a failed login or a busy server.
+    /// An answer proves the route up to its own time, so what it raises can be asked at once. Only the source itself can
+    /// say that a login lacks a right. A refusal before the read was sent doesn't count, and neither does a failed login
+    /// or a busy server.
     pub async fn completed_focus(
         &mut self,
         journal: &FleetJournal,
@@ -59,6 +60,9 @@ impl Investigations {
         result: &mut WorkResult,
         now: std::time::Duration,
     ) -> Result<()> {
+        if let (CollectionStatus::Complete, Some(source)) = (&result.event.status, &result.source) {
+            self.bindings.answered(&job.target, source);
+        }
         let refused = result.event.error_code == Some(ErrorCode::PermissionDenied)
             && matches!(result.outcome, Outcome::FocusedRetry { source_work: SourceWorkState::Quiescent, .. });
         if !refused {

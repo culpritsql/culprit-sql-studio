@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 mod focus;
+pub use focus::BEFORE_CURRENT_WORK;
 pub mod original;
 mod tasks;
 pub use tasks::TaskPoint;

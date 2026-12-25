@@ -2,7 +2,7 @@
 use culprit_protocol::recipes::recipe_catalog_is_valid;
 mod original_history;
 mod planning;
-pub(crate) use planning::{continuation_due, long_running_question, long_running_selectors};
+pub(crate) use planning::continuation_due;
 mod pages;
 mod source_reads;
 pub(crate) mod store;
@@ -28,9 +28,9 @@ use culprit_core::telemetry::{
     DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticEpisode, DiagnosticFocus, DiagnosticFocusPlan,
     DiagnosticInvestigationEvent, DiagnosticInvestigationIntent, DiagnosticInvestigationOutcome,
     DiagnosticOriginalEvidence, DiagnosticReport, DiagnosticRevision, DiagnosticSignal, DiagnosticSourceKind,
-    ExportedRecord, FleetInventory, FocusedRecipeKind, MAX_DIAGNOSTIC_INPUTS, RecipeAdmission, RecipeDescriptor,
-    RecipeSelector, RecordedExecutionFocus, ScheduledCollection, SourceObservation, SourceReadFocus,
-    SourceReadQuestion, SourceReadStage, SourceReadStageState, TelemetryRecord, diagnostic_original_source_kind,
+    ExportedRecord, FleetInventory, MAX_DIAGNOSTIC_INPUTS, RecipeAdmission, RecipeDescriptor, RecipeSelector,
+    RecordedExecutionFocus, ScheduledCollection, SourceObservation, SourceReadFocus, SourceReadQuestion,
+    SourceReadStage, SourceReadStageState, TelemetryRecord, diagnostic_original_source_kind,
     plan_page_task_holder_focus,
 };
 use culprit_model::error_detail::{CollectionStop, DeliveryProblem, OutboxProblem};

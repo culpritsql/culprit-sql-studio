@@ -388,11 +388,17 @@ impl<'a> FleetRunner<'a> {
             if maintain_investigations {
                 self.reconcile(cancellation).await?;
             }
-            if result.event.status == CollectionStatus::Complete
-                && let Work::Scheduled(job) = &job
-                && matches!(job.schedule.collection, ScheduledCollection::Activity { .. })
-            {
-                self.follow_poll(&job.target, cancellation).await?;
+            let answered = result.event.status == CollectionStatus::Complete;
+            // The answer to one question may raise the next, and a refused one makes room for it.
+            let raises = match &job {
+                Work::Scheduled(job) if matches!(job.schedule.collection, ScheduledCollection::Activity { .. }) => {
+                    answered.then_some(&job.target)
+                }
+                Work::Scheduled(_) => None,
+                Work::Focused(job) => (answered || result.event.refused_followup.is_some()).then_some(&job.target),
+            };
+            if let Some(target) = raises {
+                self.follow_read(target, cancellation).await?;
             }
             summary.attempts =
                 summary.attempts.checked_add(1).ok_or_else(|| locate_error!(admission_state::state_failed()))?;
@@ -530,14 +536,14 @@ impl<'a> FleetRunner<'a> {
         .await;
         self.unless_full(analyzed.map(drop))
     }
-    async fn follow_poll(&mut self, target: &str, cancellation: &CancellationToken) -> Result<()> {
+    async fn follow_read(&mut self, target: &str, cancellation: &CancellationToken) -> Result<()> {
         let owners = investigations::QueueOwners {
             backend: self.backend,
             journal: self.journal,
             storage: &mut self.storage,
             scheduler: &mut self.scheduler,
         };
-        let planned = self.investigations.follow_poll(owners, self.started, target, cancellation).await;
+        let planned = self.investigations.follow_read(owners, self.started, target, cancellation).await;
         self.unless_full(planned).map(drop)
     }
     /// A full queue skips the rest of this round. Parents it already pinned are released by a later one.

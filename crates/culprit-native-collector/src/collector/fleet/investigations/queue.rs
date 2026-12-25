@@ -1,6 +1,7 @@
 //! Parent evidence is pinned before canonical enrollment; journal acknowledgement precedes pin release.
 
 use super::evidence::resolve_question;
+use super::refusals::LACKS_PERMISSION;
 use super::*;
 use crate::collector::delivery::recovery::is_unusable;
 use crate::collector::diagnostics::{check_archive_answers, read_recovery};
@@ -64,9 +65,9 @@ impl Investigations {
         storage.outbox.finish_step(enqueued).await
     }
 
-    /// A wait that a poll saw can be over in seconds, and a busy fleet may have no idle round for a long time. So the
-    /// poll's own database is planned at once, until the next poll is due.
-    pub async fn follow_poll(
+    /// A wait that a poll or a follow-up saw can be over in seconds, and a busy fleet may have no idle round for a long
+    /// time. So the read's own database is planned at once, until the next poll is due.
+    pub async fn follow_read(
         &mut self,
         mut owners: QueueOwners<'_, '_>,
         started: tokio::time::Instant,
@@ -79,7 +80,7 @@ impl Investigations {
         }
         self.bindings.refusals.forget_old(started.elapsed());
         let stopped = CancellationToken::new();
-        let work = Box::pin(self.plan_polled(&mut owners, started, target, &stopped));
+        let work = Box::pin(self.plan_database(&mut owners, started, target, &stopped));
         let prepared = planning::within(limit, cancellation, &stopped, work).await;
         let QueueOwners { journal, storage, scheduler, .. } = owners;
         let enqueued = match prepared {
@@ -89,7 +90,7 @@ impl Investigations {
         storage.outbox.finish_step(enqueued).await.map(drop)
     }
 
-    async fn plan_polled(
+    async fn plan_database(
         &self,
         owners: &mut QueueOwners<'_, '_>,
         started: tokio::time::Instant,
@@ -107,11 +108,17 @@ impl Investigations {
         let mut queued = BTreeSet::new();
         for intent in owners.journal.focused_intents().await? {
             let state = owners.scheduler.focused_state(&intent.key()?).ok_or_else(|| locate_error!(state_failed()))?;
-            // Only what still owes something stays in the checkpoint. The poll saw the others end.
-            let ended = state.job.target == target.id
-                && intent.focus.activity_participant().is_some()
-                && !checkpoint.episodes.iter().any(|episode| episode.id == intent.episode_id);
-            if ended && is_idle(&state) && !cancellation.is_cancelled() {
+            if state.status.is_completed() {
+                continue;
+            }
+            // Only what still owes something stays in the checkpoint. The poll saw the others end. A question that the
+            // login may not ask, or that had its one chance, makes room for the next one of its incident.
+            let over = state.job.target == target.id
+                && (self.bindings.refuses(&state.job)
+                    || had_its_chance(&intent, &state)
+                    || intent.focus.activity_participant().is_some()
+                        && !checkpoint.episodes.iter().any(|episode| episode.id == intent.episode_id));
+            if over && is_idle(&state) && !cancellation.is_cancelled() {
                 self.cancel_stale(owners, started, cancellation, &intent, &state.job).await?;
             } else {
                 queued.insert(intent.episode_id);
@@ -121,7 +128,7 @@ impl Investigations {
         let recovery = owners.storage.recovery;
         let round =
             planning::Round::new(owners.backend, owners.journal, recovery, targets, &self.bindings, cancellation);
-        planning::after_poll(round, owners.storage.outbox, &checkpoint, &queued).await
+        planning::after_read(round, owners.storage.outbox, &checkpoint, &queued).await
     }
 
     async fn enqueue(
@@ -335,12 +342,17 @@ impl Investigations {
                 DiagnosticAnalysisIssue::NativeContextGone
             }
             None => DiagnosticAnalysisIssue::PolicyChanged,
-            Some(episode) => {
-                let Some(issue) = self.metadata_issue(owners.backend, job, intent, episode)? else {
-                    return Ok(());
-                };
-                issue
-            }
+            Some(episode) => match self.metadata_issue(owners.backend, job, intent, episode)? {
+                Some(issue) => issue,
+                None if owners
+                    .scheduler
+                    .focused_state(&job.key)
+                    .is_some_and(|state| had_its_chance(intent, &state)) =>
+                {
+                    DiagnosticAnalysisIssue::EvidenceUnavailable
+                }
+                None => return Ok(()),
+            },
         };
         if cancellation.is_cancelled() {
             return Ok(());
@@ -372,6 +384,9 @@ impl Investigations {
         };
         if revision != binding.revision {
             return Ok(Some(DiagnosticAnalysisIssue::SourceChanged));
+        }
+        if self.bindings.refuses(job) {
+            return Ok(Some(LACKS_PERMISSION));
         }
         let Some(catalog) = planning::metadata(backend.telemetry_recipes(&target.connection))? else {
             return Ok(Some(DiagnosticAnalysisIssue::Unsupported));
@@ -522,6 +537,14 @@ impl Investigations {
             recovered => Ok(recovered?.unwrap_or(false)),
         }
     }
+}
+
+/// The tasks that waited when the request was found are gone by a second try, and the general question of the same
+/// request can't start before this one is over.
+fn had_its_chance(intent: &DiagnosticInvestigationIntent, state: &FocusedRuntimeState) -> bool {
+    intent.focus.population_participant().is_some()
+        && state.status == FocusStatus::Pending
+        && state.source_work == SourceWorkState::Quiescent
 }
 
 /// Nothing of it runs at the source, so it can be dropped.

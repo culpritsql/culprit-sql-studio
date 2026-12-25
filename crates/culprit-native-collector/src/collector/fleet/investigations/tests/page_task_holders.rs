@@ -151,3 +151,25 @@ async fn exact_task_question_uses_existing_one_outstanding_queue_and_its_own_nat
     assert!(runtime.fixture.journal.focused_intents().await.unwrap().is_empty());
     assert!(runtime.fixture.outbox.investigation_parent_keys().await.unwrap().is_empty());
 }
+
+/// The wait stays a known fact. Its incident says which right its holder needs, and isn't asked about again.
+#[tokio::test]
+async fn a_login_that_may_not_see_the_holder_leaves_a_task_whose_incident_names_the_missing_right() {
+    let mut harness = paired_harness().await;
+    harness.backend.focus_refusal = Some(culprit_model::ErrorCode::PermissionDenied);
+    let mut runtime = Runtime::from_fixture(harness).await;
+    assert!(runtime.enroll().await);
+    let job = runtime.take_focus().await;
+    let result = runtime.execute(&job).await;
+    let refused = result.event.refused_followup.as_ref().unwrap();
+    assert!(refused.missing_right.as_ref().unwrap().contains("VIEW DATABASE STATE"));
+    runtime.finish(result.outcome).await;
+    runtime.follow_read().await;
+    let episode = task_episode(&runtime.fixture).await;
+    assert!(episode.issue.as_ref().unwrap().lacks_permission(), "{:?}", episode.issue);
+    assert!(episode.report.is_none());
+    assert!(runtime.fixture.journal.focused_intents().await.unwrap().is_empty());
+    let before = runtime.native_calls();
+    assert!(!runtime.enroll().await);
+    assert_eq!(runtime.native_calls(), before);
+}

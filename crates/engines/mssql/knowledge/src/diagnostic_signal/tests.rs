@@ -26,6 +26,28 @@ fn question(signal: &Signal) -> String {
     signal.history_question().map_or_else(str::to_owned, |_| "workers".into())
 }
 
+/// Only the coordinator's own wait says that worker tasks do the work. Any other wait, or none, says nothing about them.
+#[test]
+fn a_request_shows_that_it_waits_for_its_workers_only_by_its_own_wait() {
+    use crate::request_work::participant::waits_for_its_workers;
+    let mut request = waiting(None, RequestDatabase);
+    for (native, workers) in [
+        ("CXPACKET", true),
+        ("CXCONSUMER", true),
+        ("CXSYNC_PORT", true),
+        ("PAGELATCH_EX", false),
+        ("LCK_M_X", false),
+        ("SOS_SCHEDULER_YIELD", false),
+    ] {
+        request.wait.as_mut().unwrap().native_type = Some(native.into());
+        assert_eq!(waits_for_its_workers(&request), workers, "{native}");
+    }
+    request.wait.as_mut().unwrap().native_type = None;
+    assert!(!waits_for_its_workers(&request), "a wait without a name");
+    request.wait = None;
+    assert!(!waits_for_its_workers(&request), "a request that runs");
+}
+
 /// Memory and compilation are resources of the instance. Workers and the log limit are followed for one database.
 #[test]
 fn each_wait_is_followed_where_its_resource_is_known() {

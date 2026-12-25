@@ -255,7 +255,7 @@ impl Investigations {
             return Ok(Revalidation::Withheld(DiagnosticAnalysisIssue::SourceChanged));
         }
         // Incidents of the same moment are queued together, so the first one's refusal answers the others too.
-        if self.bindings.refusals.covers(&job.family, &revision) {
+        if self.bindings.refuses(job) {
             return Ok(Revalidation::Withheld(LACKS_PERMISSION));
         }
         let Some(catalog) = planning::metadata(backend.telemetry_recipes(&target.connection))? else {

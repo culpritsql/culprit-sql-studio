@@ -10,17 +10,16 @@ use super::{
 use crate::capture_fixtures::page_task_holders::PageTaskHolderCase;
 use crate::capture_fixtures::page_task_holders::page_task_holder_fixture;
 use crate::collector::diagnostics::analyze_pending;
-use crate::collector::fleet::journal::FocusedStage;
+use crate::collector::fleet::journal::{FocusedSettlement, FocusedStage};
 use crate::collector::fleet::scheduler::Outcome;
 use crate::collector::outbox::DiagnosticInputState;
 use crate::collector::outbox::DiagnosticUpdate;
 use crate::collector::outbox::Outbox;
 use culprit_core::telemetry::*;
-use culprit_model::{error_detail::CollectionStop, plan::digest};
+use culprit_model::{ErrorCode, error_detail::CollectionStop, plan::digest};
 use culprit_protocol::{
-    ActivityCondition, CollectionStatus, DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticLifecycle,
-    NativeReadContext, batch_id,
-    collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue},
+    ActivityCondition, CollectionStatus, DiagnosticCaptureRef, DiagnosticLifecycle, NativeReadContext, batch_id,
+    collector_fleet::ActivityPolicy,
 };
 use std::sync::atomic::Ordering;
 use tokio_util::sync::CancellationToken;
@@ -33,6 +32,15 @@ fn activity(long_running: bool, siblings: bool) -> Frame {
         let TelemetryRecord::Activity(row) = row else { panic!() };
         row.elapsed_ms =
             Some(culprit_model::Counter::new(if long_running && (index == 0 || siblings) { 120_000 } else { 1 }));
+        // The coordinator waits for its workers. What one of them waits for shows only in the tasks.
+        row.wait = Some(ActivityWait {
+            class: None,
+            identified_resources: Vec::new(),
+            native_type: Some("CXCONSUMER".into()),
+            elapsed_ms: None,
+            owners: Vec::new(),
+            resources: None,
+        });
         row.key.session.generation = "2020-01-01T11:58:00.0000000".into();
         row.key.request.as_mut().unwrap().generation = format!("2020-01-01T11:58:{:02}.0000000", index + 1);
         row.statement_identity = Some(
@@ -125,6 +133,113 @@ async fn intent(runtime: &Runtime) -> DiagnosticInvestigationIntent {
     intent.clone()
 }
 
+/// Lets the login ask this question too, at the same measured cost.
+fn also_asks(fixture: &mut Harness, selector: FocusedRecipeKind) {
+    let mut recipe = fixture.backend.recipe.clone();
+    recipe.id = format!("fixture.also-{}", fixture.backend.additional_recipes.len());
+    recipe.selector = RecipeSelector::Focused(selector);
+    let RecipeAdmission::Measured(cost) = &mut recipe.admission else { panic!() };
+    (cost.recipe_id, cost.selector) = (recipe.id.clone(), recipe.selector.clone());
+    assert!(recipe.is_valid(), "mock accounting is never production qualification");
+    fixture.backend.additional_recipes.push(recipe);
+}
+
+async fn long_running(runtime: &Runtime) -> Vec<DiagnosticEpisode> {
+    let page = runtime.fixture.outbox.diagnostic_checkpoints(DIAGNOSTIC_CONTROLLER_VERSION, None, 10).await.unwrap();
+    let episodes = page.checkpoints.into_iter().flat_map(|checkpoint| checkpoint.episodes);
+    let long_running = |episode: &DiagnosticEpisode| {
+        matches!(episode.signal, DiagnosticSignal::Activity { condition: ActivityCondition::LongRunning, .. })
+    };
+    episodes.filter(long_running).collect()
+}
+
+const TASKS: FocusedRecipeKind =
+    FocusedRecipeKind::Mssql(culprit_mssql_portable::capture::MssqlFocusedRecipeKind::PageWaitTasks);
+const HOLDERS: FocusedRecipeKind =
+    FocusedRecipeKind::Mssql(culprit_mssql_portable::capture::MssqlFocusedRecipeKind::PageTaskHolders);
+
+/// A page wait is over in moments, so its holder is asked for right after the tasks and not after the next poll.
+#[tokio::test]
+async fn the_question_about_the_holder_follows_the_answer_about_the_tasks_without_another_poll() {
+    let mut fixture = fixture(true, false).await;
+    also_asks(&mut fixture, HOLDERS);
+    let mut runtime = Runtime::from_fixture(fixture).await;
+    assert!(runtime.enroll().await);
+    let job = runtime.take_focus().await;
+    let result = runtime.execute(&job).await;
+    assert_eq!(result.event.status, CollectionStatus::Complete);
+    runtime.finish(result.outcome).await;
+    let policies = runtime.policies();
+    analyze_pending(&mut runtime.fixture.outbox, &policies, &CancellationToken::new(), 10, None).await.unwrap();
+    runtime.follow_read().await;
+    let intents = runtime.fixture.journal.focused_intents().await.unwrap();
+    let asked = intents.iter().map(|intent| intent.focus.selector()).collect::<Vec<_>>();
+    assert_eq!(asked.len(), 2, "{asked:?}");
+    assert!(asked.contains(&RecipeSelector::Focused(TASKS)) && asked.contains(&RecipeSelector::Focused(HOLDERS)));
+}
+
+/// The login lacks a right, or the read failed. Either way its one chance is over and the general question comes next.
+#[tokio::test]
+async fn a_question_about_the_tasks_that_fails_makes_room_for_the_general_one() {
+    for (code, lacks_permission) in [(ErrorCode::PermissionDenied, true), (ErrorCode::Timeout, false)] {
+        let mut fixture = fixture(true, false).await;
+        also_asks(&mut fixture, FocusedRecipeKind::CurrentRequestWork);
+        fixture.backend.focus_refusal = Some(code);
+        let mut runtime = Runtime::from_fixture(fixture).await;
+        assert!(runtime.enroll().await);
+        let tasks = intent(&runtime).await;
+        assert_eq!(tasks.focus.selector(), RecipeSelector::Focused(TASKS));
+        let job = runtime.take_focus().await;
+        let result = runtime.execute(&job).await;
+        let missing = result.event.refused_followup.as_ref().and_then(|refused| refused.missing_right.clone());
+        assert_eq!(missing.is_some_and(|right| right.contains("VIEW SERVER STATE")), lacks_permission, "{code:?}");
+        runtime.finish(result.outcome).await;
+        runtime.follow_read().await;
+        let general = intent(&runtime).await;
+        assert_eq!(general.focus.selector(), RecipeSelector::Focused(FocusedRecipeKind::CurrentRequestWork));
+        assert_eq!(general.episode_id, tasks.episode_id);
+        let stage = tasks.episode_stage_key().unwrap();
+        let receipt = runtime.fixture.journal.focused_receipt(&stage).await.unwrap().unwrap();
+        let FocusedSettlement::Cancelled { reason } = &receipt.settlement else { panic!("{:?}", receipt.settlement) };
+        assert_eq!(reason.lacks_permission(), lacks_permission, "{reason:?}");
+        let [episode] = long_running(&runtime).await.try_into().unwrap();
+        assert!(episode.analysis.needs_work(), "{:?}", episode.analysis);
+    }
+}
+
+/// A remembered refusal costs no read. Each new incident still says once what is missing and gets its general question.
+#[tokio::test]
+async fn a_new_incident_says_which_right_the_question_about_its_tasks_needs() {
+    let mut fixture = fixture(true, false).await;
+    also_asks(&mut fixture, FocusedRecipeKind::CurrentRequestWork);
+    fixture.backend.focus_refusal = Some(ErrorCode::PermissionDenied);
+    let mut later = fixture.backend.activity.records.clone();
+    let mut runtime = Runtime::from_fixture(fixture).await;
+    assert!(runtime.enroll().await);
+    let job = runtime.take_focus().await;
+    let result = runtime.execute(&job).await;
+    runtime.finish(result.outcome).await;
+    runtime.follow_read().await;
+    let TelemetryRecord::Activity(request) = &mut later[0] else { panic!() };
+    request.key.request.as_mut().unwrap().generation = "2020-01-01T11:58:30.0000000".into();
+    let newer = request.key.clone();
+    let before = runtime.native_calls();
+    runtime.next_baseline(later).await;
+    runtime.follow_read().await;
+    assert_eq!(runtime.native_calls(), before.map(|count| count + 1), "only the poll");
+    let episodes = long_running(&runtime).await;
+    let episode = episodes.iter().find(|episode| episode.signal.activity_key() == Some(&newer)).unwrap();
+    let transitions = runtime.transitions(&episode.first.capture).await;
+    let own = transitions.iter().flatten().filter(|revision| revision.episode.id == episode.id);
+    let [event] = own.filter_map(|revision| revision.investigation.as_ref()).collect::<Vec<_>>().try_into().unwrap();
+    assert_eq!(event.intent.focus.selector(), RecipeSelector::Focused(TASKS));
+    let DiagnosticInvestigationOutcome::Stopped { issue } = &event.outcome else { panic!("{:?}", event.outcome) };
+    assert!(issue.lacks_permission() && episode.analysis.needs_work());
+    let intents = runtime.fixture.journal.focused_intents().await.unwrap();
+    let general = intents.iter().find(|intent| intent.episode_id == episode.id).unwrap();
+    assert_eq!(general.focus.selector(), RecipeSelector::Focused(FocusedRecipeKind::CurrentRequestWork));
+}
+
 #[tokio::test]
 async fn incident_uses_its_first_authenticated_frame_and_existing_queue_then_retains_independent_task_history() {
     let mut runtime = Runtime::from_fixture(fixture(true, false).await).await;
@@ -177,11 +292,11 @@ async fn incident_uses_its_first_authenticated_frame_and_existing_queue_then_ret
     );
     assert_eq!(runtime.native_calls(), calls, "offline interpretation performs no source work");
     let revisions = runtime.revisions(&capture.capture).await;
-    let trigger = revisions.iter().find(|revision| revision.episode.id == intent.episode_id).unwrap();
-    assert_eq!(trigger.episode.lifecycle, original.lifecycle);
-    assert_eq!(trigger.episode.recovery, original.recovery);
-    assert_eq!(trigger.episode.analysis, DiagnosticAnalysisStatus::Partial);
-    assert!(trigger.inputs.contains(&original.first));
+    let [trigger] = long_running(&runtime).await.try_into().unwrap();
+    assert_eq!(trigger.id, intent.episode_id);
+    assert_eq!((trigger.lifecycle, &trigger.recovery), (original.lifecycle, &original.recovery));
+    assert!(trigger.analysis.needs_work(), "the general question is still owed");
+    assert!(trigger.investigation_event.is_some(), "its history names the answer about the tasks");
     let task = revisions
         .iter()
         .find(|revision| {
@@ -223,7 +338,7 @@ async fn a_healthy_frame_or_unqualified_population_never_enrolls_or_opens_an_inv
 }
 
 #[tokio::test]
-async fn a_declared_but_unqualified_request_reader_is_not_bypassed_by_a_measured_population() {
+async fn the_tasks_are_asked_about_even_when_the_general_question_may_not_run() {
     let mut fixture = fixture(true, false).await;
     let mut request = fixture.backend.recipe.clone();
     request.id = "fixture.current-request-work".into();
@@ -231,10 +346,11 @@ async fn a_declared_but_unqualified_request_reader_is_not_bypassed_by_a_measured
     request.admission = RecipeAdmission::Unqualified;
     fixture.backend.additional_recipes.push(request);
     let mut runtime = Runtime::from_fixture(fixture).await;
-    let before = runtime.native_calls();
-    assert!(!runtime.enroll().await);
-    assert_eq!(runtime.native_calls(), before);
-    assert_eq!(runtime.fixture.backend.verified.load(Ordering::SeqCst), 0);
+    assert!(runtime.enroll().await);
+    assert!(matches!(
+        intent(&runtime).await.focus,
+        DiagnosticFocus::Mssql(culprit_core::telemetry::MssqlDiagnosticFocus::PageWaitTasks { .. })
+    ));
 }
 
 #[tokio::test]
@@ -282,13 +398,13 @@ async fn an_empty_partial_population_keeps_its_header_original_and_unresolved_in
     let policies = runtime.policies();
     analyze_pending(&mut runtime.fixture.outbox, &policies, &CancellationToken::new(), 10, None).await.unwrap();
     let revisions = runtime.revisions(&capture.capture).await;
-    let [revision] = revisions.as_slice() else { panic!("only the original trigger changed its analysis status") };
-    assert_eq!(revision.episode.id, intent.episode_id);
-    assert_eq!(revision.episode.analysis, DiagnosticAnalysisStatus::Unresolved);
-    assert_eq!(revision.episode.issue, Some(DiagnosticAnalysisIssue::EvidenceUnavailable));
-    assert_eq!(revision.episode.lifecycle, DiagnosticLifecycle::Active);
-    assert!(revision.episode.recovery.is_none());
-    assert!(revision.inputs.contains(&focus.parent));
+    assert!(revisions.is_empty(), "no task waited, so there is no new incident");
+    let [trigger] = long_running(&runtime).await.try_into().unwrap();
+    assert_eq!((&trigger.id, &trigger.first), (&intent.episode_id, &focus.parent));
+    assert!(trigger.analysis.needs_work(), "the general question is still owed");
+    assert!(trigger.investigation_event.is_some(), "its history names the answer about the tasks");
+    assert_eq!(trigger.lifecycle, DiagnosticLifecycle::Active);
+    assert!(trigger.recovery.is_none());
     runtime.reconcile().await;
     assert!(!runtime.enroll().await);
 }

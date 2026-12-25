@@ -54,6 +54,8 @@ impl PlanningQuestionCursor {
 
 pub(in crate::collector::fleet) struct RouteBinding {
     pub source: CollectionDescription,
+    /// When a follow-up last came back from this source.
+    answered_until: Option<String>,
     pub revision: String,
     pub shared_owner: Option<DiagnosticEvidenceRef>,
 }
@@ -104,9 +106,9 @@ impl RouteBinding {
                 .snapshot()
                 .is_some_and(|snapshot| ObservationBounds::new(at, &snapshot.observed_until).is_some());
         }
-        self.source
-            .source_read_context()
-            .is_ok_and(|context| ObservationBounds::new(at, &context.observed_until).is_some())
+        let reached = |until: &str| ObservationBounds::new(at, until).is_some();
+        self.answered_until.as_deref().is_some_and(reached)
+            || self.source.source_read_context().is_ok_and(|context| reached(&context.observed_until))
     }
 
     pub fn budget(
@@ -158,6 +160,21 @@ impl RouteBindings {
         }
     }
 
+    /// The login of this route got a refusal for the same question before.
+    pub(super) fn refuses(&self, job: &FocusedJob) -> bool {
+        self.get(&job.target).is_some_and(|binding| self.refusals.covers(&job.family, &binding.revision))
+    }
+
+    /// A follow-up that came back over the bound route says as well as a poll that the same source still answers there.
+    pub(super) fn answered(&mut self, target: &str, source: &CollectionDescription) {
+        let Some(binding) = self.routes.get_mut(target) else { return };
+        if let (Ok(bound), Ok(current)) = (binding.source.source_read_context(), source.source_read_context())
+            && current.matches_earlier_scope(&bound)
+        {
+            binding.answered_until = Some(current.observed_until);
+        }
+    }
+
     pub fn invalidate(&mut self, target: &str) {
         self.routes.remove(target);
     }
@@ -172,7 +189,12 @@ impl RouteBindings {
         }
         self.routes.insert(
             target.into(),
-            RouteBinding { source: source.clone(), revision: revision.into(), shared_owner: None },
+            RouteBinding {
+                source: source.clone(),
+                answered_until: None,
+                revision: revision.into(),
+                shared_owner: None,
+            },
         );
         Ok(())
     }
@@ -197,7 +219,12 @@ impl RouteBindings {
         }
         self.routes.insert(
             target.into(),
-            RouteBinding { source: source.clone(), revision: revision.into(), shared_owner: Some(owner) },
+            RouteBinding {
+                source: source.clone(),
+                answered_until: None,
+                revision: revision.into(),
+                shared_owner: Some(owner),
+            },
         );
         Ok(())
     }

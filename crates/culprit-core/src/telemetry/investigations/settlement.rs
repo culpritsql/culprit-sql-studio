@@ -29,6 +29,12 @@ impl DiagnosticInvestigationIntent {
 }
 
 impl DiagnosticEpisode {
+    /// Whether the incident's own state tells how this question goes. The tasks of a whole poll are asked about beside
+    /// the general question, so neither their refusal nor their answer may close it.
+    fn is_state_of(&self, question: &DiagnosticFocus) -> bool {
+        self.source_reads.is_empty() && question.population_participant().is_none()
+    }
+
     /// A new attempt keeps its own history even if it leaves the primary analysis unchanged.
     pub fn record_investigation(
         &self,
@@ -42,7 +48,7 @@ impl DiagnosticEpisode {
             }
             focus => {
                 let mut next = self.clone();
-                if self.source_reads.is_empty() && self.analysis.needs_work() {
+                if self.is_state_of(focus) && self.analysis.needs_work() {
                     (next.analysis, next.issue) = primary_investigation_progress(
                         matches!(focus, DiagnosticFocus::RecordedExecution { .. }),
                         &event.outcome,
@@ -70,7 +76,7 @@ impl DiagnosticEpisode {
             }
             self.transition_source_read(focus, SourceReadStageState::Deferred { issue })?
         } else {
-            if !self.source_reads.is_empty() || !self.analysis.needs_work() {
+            if !self.is_state_of(question) || !self.analysis.needs_work() {
                 return Ok(None);
             }
             let mut next = self.clone();
@@ -123,7 +129,7 @@ impl DiagnosticEpisode {
                 .map(|_| self.transition_source_read(focus, SourceReadStageState::Stopped { issue }))
                 .transpose();
         }
-        if !self.source_reads.is_empty() || !self.analysis.needs_work() {
+        if !self.is_state_of(&intent.focus) || !self.analysis.needs_work() {
             return Ok(None);
         }
         let mut next = self.clone();

@@ -8,6 +8,7 @@ use crate::telemetry::{ExportedRecord, TelemetryRecord};
 use culprit_model::error::Error;
 use culprit_protocol::collector_fleet::MissingIdentity;
 mod mssql;
+pub(crate) use mssql::page_task_signal;
 pub use mssql::{plan_page_task_holder_focus, plan_page_wait_writer_focus};
 
 pub type PageWaitFocusPlan = culprit_protocol::diagnostic_revision::FocusPlan<ActivityWaitFocus>;

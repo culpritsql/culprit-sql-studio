@@ -158,6 +158,13 @@ fn local_wait<N: RequestSession, L: ActivityLock>(
     focus.original.wait.as_ref()
 }
 
+/// The coordinator of a parallel plan waits here for its worker tasks. A page that one of them waits for shows only in
+/// the tasks. Any other wait, or none, doesn't say that the request is serial.
+pub fn waits_for_its_workers<N, L>(request: &RequestPoint<N, L>) -> bool {
+    let wait = request.wait.as_ref().and_then(|wait| wait.native_type.as_deref());
+    wait.and_then(crate::activity::waits::native_class) == Some(culprit_model::waits::WaitClass::Parallelism)
+}
+
 pub(super) fn is_result_output(native: &str) -> bool {
     crate::activity::waits::mechanism(native) == Some(culprit_model::waits::WaitMechanism::ClientResultOutput)
 }

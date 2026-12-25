@@ -850,6 +850,42 @@ fn enrollment_is_durable_route_bound_and_deduplicates_an_episode_across_baseline
     assert!(matches!(reserve(&mut scheduler, &mut state, 0), Work::Scheduled(_)));
 }
 
+/// The archive may take minutes to confirm a result. The next question of the incident doesn't wait for that, but it
+/// waits for the answer, and a stage is never asked twice.
+#[test]
+fn an_incident_asks_its_next_question_as_soon_as_the_last_one_has_its_result() {
+    let inventory = single_target(180);
+    let (mut scheduler, mut state) = initialize(&inventory);
+    baseline(&mut scheduler, &mut state, 0);
+    let first = job(&inventory, "tasks", "tasks");
+    let mut next = job(&inventory, "general", "general");
+    next.episode_id = first.episode_id.clone();
+    let mut again = job(&inventory, "tasks again", "tasks");
+    again.episode_stage_key = first.episode_stage_key.clone();
+    enqueue(&mut scheduler, &mut state, first.clone(), 0);
+    let blocked = |scheduler: &mut Scheduler, job: &FocusedJob, at: u64| {
+        matches!(scheduler.enqueue_focus(job.clone(), seconds(at), wall(at as i64)).unwrap(),
+            FocusEnrollment::Existing { key } if key == first.key)
+    };
+    assert!(blocked(&mut scheduler, &next, 0));
+    assert!(matches!(reserve(&mut scheduler, &mut state, 60), Work::Focused(job) if job == first));
+    finish(&mut scheduler, &mut state, 60, Outcome::FocusedComplete { result: result("tasks") });
+    assert!(blocked(&mut scheduler, &again, 60));
+    enqueue(&mut scheduler, &mut state, next.clone(), 60);
+    let mut third = job(&inventory, "third", "third");
+    third.episode_id = first.episode_id.clone();
+    assert!(!matches!(
+        scheduler.enqueue_focus(third, seconds(60), wall(60)).unwrap(),
+        FocusEnrollment::Enqueued(_) | FocusEnrollment::Capacity
+    ));
+
+    let mut resumed = Scheduler::new(&inventory, "one").unwrap();
+    resumed.restore(state.clone(), Duration::ZERO, wall(60)).unwrap();
+    assert_eq!(resumed.focused.len(), 2);
+    state.focused.get_mut(&first.key).unwrap().job.episode_stage_key = next.episode_stage_key;
+    assert!(Scheduler::new(&inventory, "one").unwrap().restore(state, Duration::ZERO, wall(60)).is_err());
+}
+
 #[test]
 fn focused_job_capacity_defers_without_dropping_or_changing_static_membership() {
     let inventory = single_target(180);

@@ -195,7 +195,7 @@ impl<N: Clone + Eq> Scheduler<N> {
             if !saved.is_valid()
                 || saved.job.key != *key
                 || !self.matches_route(&saved.job)
-                || !episodes.insert(saved.job.episode_id.clone())
+                || !saved.status.is_completed() && !episodes.insert(saved.job.episode_id.clone())
                 || !stages.insert(saved.job.episode_stage_key.clone())
             {
                 return Err(locate_error!(state_failed()));

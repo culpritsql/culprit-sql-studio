@@ -6,19 +6,20 @@ use super::{
     SourcePartition, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, actor, digest, frame, observe,
     owner_manifest, scenario,
 };
+use crate::telemetry::ActivityWait;
 use crate::telemetry::DiagnosticFocusPlan;
 use crate::telemetry::MssqlDiagnosticFocus;
 use crate::telemetry::NativeDataset;
 use crate::telemetry::SnapshotInput;
 use crate::telemetry::{
     ActivityFrameEvidence, ActivityFrameRow, ActivityObservation, DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticCheckpoint,
-    DiagnosticFocus,
+    DiagnosticFocus, DiagnosticInvestigationOutcome,
 };
+use culprit_model::{DatabaseIdentity, ErrorCode};
 use culprit_mssql::request_work::page_waits::capture::ActivityPageRoster;
 use culprit_mssql::request_work::{mssql_request_statement_identity, page_waits::capture::ActivityRequestSelector};
 use culprit_mssql_portable::capture::MssqlDataset;
-use culprit_protocol::DiagnosticCaptureRef;
-use culprit_protocol::collector_fleet::MissingIdentity;
+use culprit_protocol::{DiagnosticCaptureRef, SourceWorkState, collector_fleet::MissingIdentity};
 
 struct PopulationCase {
     source: CollectionDescription,
@@ -34,12 +35,23 @@ impl PopulationCase {
     }
 
     fn with_original_token(known: bool) -> Self {
+        Self::with_first_poll(known, Some("CXCONSUMER"))
+    }
+
+    fn with_first_poll(known: bool, wait: Option<&str>) -> Self {
         let roster = culprit_portable_roster::builtin_roster();
         let mut first = actor();
         first.key.session.generation = "2020-01-01T00:00:00".into();
         first.key.request.as_mut().unwrap().generation = "2020-01-01T00:00:01".into();
         first.statement_identity = known.then(native_statement);
-        first.wait = None;
+        first.wait = wait.map(|native_type| ActivityWait {
+            class: None,
+            identified_resources: Vec::new(),
+            native_type: Some(native_type.into()),
+            elapsed_ms: None,
+            owners: Vec::new(),
+            resources: None,
+        });
         first.elapsed_ms = Some(culprit_model::Counter::new(120_000));
         let mut second = first.clone();
         second.key.session.id = "52".into();
@@ -182,7 +194,7 @@ impl PopulationCase {
 }
 
 #[test]
-fn paired_question_retains_the_full_native_frame_context_without_fabricating_a_coordinator_wait() {
+fn paired_question_retains_the_full_native_frame_context_and_only_the_coordinators_own_wait() {
     let case = PopulationCase::new();
     let question = case.question(0);
     let DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageWaitTasks { focus, original_context, original_requests }) =
@@ -190,7 +202,7 @@ fn paired_question_retains_the_full_native_frame_context_without_fabricating_a_c
     else {
         panic!()
     };
-    assert!(focus.original.wait.is_none());
+    assert_eq!(focus.original.wait, case.rows[0].1.wait);
     assert_eq!(**original_context, case.source.activity_read_context().unwrap());
     assert!(question.matches_parent(&case.source, &case.rows[0].1, &case.rows[0].0));
     assert_eq!(question.references().collect::<Vec<_>>(), [&case.rows[0].0]);
@@ -342,6 +354,51 @@ fn only_the_first_receipt_can_authorize_the_population_even_when_a_later_point_h
             _ => panic!("later token visibility cannot repair or erase the original receipt"),
         }
     }
+}
+
+/// A long-running request gets its general question in any case. Its tasks are asked about first, and only on SQL Server.
+#[test]
+fn the_tasks_come_before_the_general_question_and_never_instead_of_it() {
+    use crate::analysis::views::incident_history::tests::first;
+    use culprit_portable_roster::engine_ids::{MSSQL, POSTGRES};
+    let general = Some(RecipeSelector::Focused(FocusedRecipeKind::CurrentRequestWork));
+    let tasks = Some(PopulationCase::new().question(0).selector());
+    for (engine, expected) in [(MSSQL, [tasks, general.clone()]), (POSTGRES, [None, general])] {
+        let mut episode = first().episode;
+        episode.scope.target = DatabaseIdentity::server(engine, "orders", "db.invalid", 1433, None).into();
+        assert_eq!(episode.native_primary_questions(), expected);
+    }
+}
+
+/// Nothing in the first poll says that such a request has worker tasks, so a read about them could only find nothing.
+#[test]
+fn a_request_that_waits_for_something_else_has_no_question_about_its_tasks() {
+    for (wait, asked) in [(Some("CXPACKET"), true), (Some("PAGEIOLATCH_SH"), false), (None, false)] {
+        let case = PopulationCase::with_first_poll(true, wait);
+        let episode = case.episodes.iter().find(|episode| episode.first == case.rows[0].0).unwrap();
+        let plan = episode.plan_page_wait_tasks_focus(&population_evidence(&case.source, &case.rows)).unwrap();
+        assert_eq!(matches!(plan, DiagnosticFocusPlan::Ready(_)), asked, "{wait:?}: {plan:?}");
+        assert!(asked || plan == DiagnosticFocusPlan::NotRequired);
+    }
+}
+
+/// Refused, failed or answered: the general question of the same request is still owed exactly as before.
+#[test]
+fn what_becomes_of_the_tasks_question_never_changes_the_state_of_its_incident() {
+    let case = PopulationCase::new();
+    let intent = case.intent(0);
+    let episode = case.episodes.iter().find(|episode| intent.matches_episode(episode)).unwrap();
+    assert!(episode.analysis.needs_work());
+    let refused = DiagnosticAnalysisIssue::SourceUnavailable { code: Some(ErrorCode::PermissionDenied), stopped: None };
+    let stopped = DiagnosticInvestigationOutcome::Stopped { issue: refused.clone() };
+    let event = intent.record_attempt(None, SourceWorkState::NotStarted, stopped).unwrap();
+    let at = "2020-01-01T00:02:00Z";
+    let next = episode.record_investigation(event, at).unwrap().unwrap().episode;
+    assert!(next.investigation_event.is_some(), "its history keeps the attempt");
+    assert_eq!((next.analysis, &next.issue), (episode.analysis, &episode.issue));
+    assert!(episode.defer_question(&intent.focus, refused, at).unwrap().is_none());
+    let lost = &case.rows[0].0.capture_ref();
+    assert!(episode.leave_unanswered(&intent, lost, at).unwrap().is_none());
 }
 
 fn native_statement() -> NativeIdentity {

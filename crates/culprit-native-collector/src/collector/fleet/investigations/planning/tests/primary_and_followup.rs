@@ -29,10 +29,10 @@ fn declared_child_refusals_never_remove_the_existing_primary_roster() {
         assert_eq!(
             possible_questions(&episode),
             vec![
-                EpisodeQuestion::Primary(RecipeSelector::Focused(FocusedRecipeKind::CurrentRequestWork)),
                 EpisodeQuestion::Primary(RecipeSelector::Focused(FocusedRecipeKind::Mssql(
                     culprit_mssql_portable::capture::MssqlFocusedRecipeKind::PageWaitTasks
                 ))),
+                EpisodeQuestion::Primary(RecipeSelector::Focused(FocusedRecipeKind::CurrentRequestWork)),
                 EpisodeQuestion::Followup(stage),
             ]
         );
@@ -53,10 +53,10 @@ fn declared_child_refusals_never_remove_the_existing_primary_roster() {
         assert_eq!(
             possible_questions(&terminal),
             vec![
-                EpisodeQuestion::Primary(RecipeSelector::Focused(FocusedRecipeKind::CurrentRequestWork)),
                 EpisodeQuestion::Primary(RecipeSelector::Focused(FocusedRecipeKind::Mssql(
                     culprit_mssql_portable::capture::MssqlFocusedRecipeKind::PageWaitTasks
                 ))),
+                EpisodeQuestion::Primary(RecipeSelector::Focused(FocusedRecipeKind::CurrentRequestWork)),
             ]
         );
         assert!(terminal.has_owed_question());

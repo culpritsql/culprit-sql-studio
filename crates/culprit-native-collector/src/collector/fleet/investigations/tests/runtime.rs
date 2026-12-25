@@ -21,7 +21,7 @@ use crate::collector::outbox::DiagnosticInputState;
 use crate::collector::outbox::Outbox;
 use culprit_core::evidence::NativeRange;
 use culprit_core::telemetry::*;
-use culprit_model::{CaptureIdentity, coverage::StateSourceCoverage, error_detail::CollectionStop, plan::digest};
+use culprit_model::{CaptureIdentity, coverage::StateSourceCoverage, error_detail::CollectionStop};
 use culprit_mssql::request_work::page_waits::{PageWaitRelation, PageWaitRequestState};
 use culprit_protocol::{
     CollectionStatus, CollectionSubject, DiagnosticAnalysisStatus, DiagnosticLifecycle, FleetCollectionEvent,
@@ -249,8 +249,8 @@ impl Runtime {
         episode.into_history().issue
     }
 
-    /// What the fleet does right after the poll of its only database.
-    pub(super) async fn follow_poll(&mut self) {
+    /// What the fleet does right after a poll or a follow-up of its only database.
+    pub(super) async fn follow_read(&mut self) {
         let owners = QueueOwners {
             backend: &self.fixture.backend,
             journal: &self.fixture.journal,
@@ -258,32 +258,41 @@ impl Runtime {
             scheduler: &mut self.scheduler,
         };
         let target = &self.fixture.inventory.targets[0].id;
-        self.investigations.follow_poll(owners, self.started, target, &CancellationToken::new()).await.unwrap();
+        self.investigations.follow_read(owners, self.started, target, &CancellationToken::new()).await.unwrap();
     }
 
     pub(super) async fn revisions(&self, parent: &CaptureIdentity) -> Vec<DiagnosticRevision> {
+        let [only] = self.transitions(parent).await.try_into().expect("one input owns one offline transition");
+        only
+    }
+
+    /// The analysis of an input, and then what became of the questions that it raised.
+    pub(super) async fn transitions(&self, parent: &CaptureIdentity) -> Vec<Vec<DiagnosticRevision>> {
         let status = self.fixture.outbox.status(100, None).await.unwrap();
-        let captures: Vec<_> = status.entries.iter().filter(|entry| {
-            matches!(&entry.request.selection, CollectionSelection::Diagnostics { parent: input, .. } if input.capture == *parent)
-        }).collect();
-        assert_eq!(captures.len(), 1, "one input owns one offline transition");
-        let directory = self
-            .fixture
-            ._directory
-            .path()
-            .join(format!("offline-revision-{}", digest(&serde_json::to_vec(parent).unwrap())));
-        replay(&self.fixture._directory.path().join("outbox"), &captures[0].capture, &directory)
-            .await
-            .into_iter()
-            .filter_map(|row| match row.record {
-                TelemetryRecord::Operational(culprit_core::Observation {
-                    body: culprit_core::ObservationBody::DiagnosticRevision(revision),
-                    ..
-                }) => Some(*revision),
-                TelemetryRecord::DiagnosticCheckpoint(_) => None,
-                _ => panic!("offline history must reference original native evidence, without duplicating its payload"),
-            })
-            .collect()
+        let mut transitions = Vec::new();
+        for entry in &status.entries {
+            if !matches!(&entry.request.selection, CollectionSelection::Diagnostics { parent: input, .. } if input.capture == *parent)
+            {
+                continue;
+            }
+            let root = self.fixture._directory.path();
+            let directory = root.join(format!("offline-revision-{}", entry.capture.observation_id));
+            let rows = replay(&root.join("outbox"), &entry.capture, &directory).await.into_iter();
+            transitions.push(
+                rows.filter_map(|row| match row.record {
+                    TelemetryRecord::Operational(culprit_core::Observation {
+                        body: culprit_core::ObservationBody::DiagnosticRevision(revision),
+                        ..
+                    }) => Some(*revision),
+                    TelemetryRecord::DiagnosticCheckpoint(_) => None,
+                    _ => panic!(
+                        "offline history must reference original native evidence, without duplicating its payload"
+                    ),
+                })
+                .collect(),
+            );
+        }
+        transitions
     }
 
     pub(super) fn native_calls(&self) -> [usize; 5] {
@@ -459,7 +468,7 @@ async fn a_wait_that_a_complete_poll_saw_end_is_not_asked_about_any_more() {
     assert!(matches!(ended.episode.recovery, Some(DiagnosticRecoveryProof::CompleteScope { .. })));
     assert_eq!(ended.episode.analysis, DiagnosticAnalysisStatus::Unresolved);
     assert_eq!(ended.episode.issue, Some(DiagnosticAnalysisIssue::NativeContextGone));
-    runtime.follow_poll().await;
+    runtime.follow_read().await;
     assert!(runtime.scheduler.focused_keys().is_empty(), "the queued question left with the wait");
     let receipt = runtime.fixture.journal.focused_receipt(&intent.episode_stage_key().unwrap()).await.unwrap().unwrap();
     assert_eq!(receipt.settlement, FocusedSettlement::Cancelled { reason: DiagnosticAnalysisIssue::NativeContextGone });

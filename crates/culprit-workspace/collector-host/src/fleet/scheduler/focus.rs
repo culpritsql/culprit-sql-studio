@@ -147,8 +147,10 @@ impl<N: Clone + Eq> Scheduler<N> {
                 Err(locate_error!(state_failed()))
             };
         }
+        // An incident has one question in work at a time. One that has its result only waits for the archive.
         if let Some(existing) = self.focused.values().find(|pending| {
-            pending.job.episode_id == job.episode_id || pending.job.episode_stage_key == job.episode_stage_key
+            pending.job.episode_stage_key == job.episode_stage_key
+                || pending.job.episode_id == job.episode_id && !pending.status.is_completed()
         }) {
             return Ok(FocusEnrollment::Existing { key: existing.job.key.clone() });
         }

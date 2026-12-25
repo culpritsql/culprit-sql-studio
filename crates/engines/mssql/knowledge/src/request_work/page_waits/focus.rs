@@ -13,7 +13,7 @@ use culprit_protocol::{
 mod followup;
 pub use followup::PageFollowup;
 pub mod holders;
-mod plan;
+pub(crate) mod plan;
 pub mod writers;
 
 /// The host binds the page row and original Activity receipt to its authenticated native capture.

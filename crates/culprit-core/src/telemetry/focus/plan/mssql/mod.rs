@@ -125,6 +125,17 @@ pub fn plan_page_task_holder_focus(
         .bind(|focus| DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageTaskHolders { focus })))
 }
 
+/// The incident of the same task, also when the login may not see its page and no question can be planned.
+pub(crate) fn page_task_signal(
+    page_source: &CollectionDescription,
+    record: &TelemetryRecord,
+    reference: &DiagnosticEvidenceRef,
+    frame: &ActivityFrameEvidence<'_>,
+) -> Result<Option<DiagnosticSignal>> {
+    let page = original_page(page_source, record, reference)?;
+    Ok(MssqlDiagnosticSignal::from_page(page_source, page, reference, frame)?.map(DiagnosticSignal::Mssql))
+}
+
 /// Reconstruct bounded candidates from a caller-authenticated original frame. The original page and every
 /// selected request retain separate receipts; this proves neither latch ownership nor all possible writers.
 pub fn plan_page_wait_writer_focus(
@@ -182,11 +193,9 @@ impl DiagnosticEpisode {
         let integrity = || culprit_model::locate_error!(DeliveryProblem::Integrity.error());
         if self.signal.task_point().is_some() {
             let frame = original_activity.ok_or_else(integrity)?;
-            let DiagnosticFocusPlan::Ready(focus) = plan_page_task_holder_focus(source, record, reference, frame)?
-            else {
-                return Err(integrity());
-            };
-            if !self.matches_focus(&focus) || self.scope != frame.source().diagnostic_scope()? {
+            let own =
+                self.is_valid() && page_task_signal(source, record, reference, frame)?.as_ref() == Some(&self.signal);
+            if !own || self.scope != frame.source().diagnostic_scope()? {
                 return Err(integrity());
             }
         } else if self.scope != source.diagnostic_scope()? {

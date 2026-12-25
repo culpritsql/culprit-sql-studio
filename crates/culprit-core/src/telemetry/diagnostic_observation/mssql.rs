@@ -1,19 +1,18 @@
 //! One authenticated page population may identify several independent task points.
 //! A reused task address never joins separate incidents.
 use crate::telemetry::diagnostic_observation::invalid;
+use crate::telemetry::focus::page_task_signal;
 use crate::telemetry::{
-    ActivityFrameEvidence, CollectionDescription, DiagnosticCheckpoint, DiagnosticEpisode, DiagnosticFocus,
-    DiagnosticFocusPlan, DiagnosticFocusUpdate, DiagnosticInvestigationIntent, DiagnosticObservationUpdate,
-    DiagnosticOriginalRow, DiagnosticRevision, DiagnosticSignal, MssqlDiagnosticFocus, MssqlDiagnosticSignal,
-    PageTaskHolderFocus, plan_page_task_holder_focus,
+    ActivityFrameEvidence, CollectionDescription, DiagnosticCheckpoint, DiagnosticEpisode, DiagnosticFocusPlan,
+    DiagnosticFocusUpdate, DiagnosticInvestigationIntent, DiagnosticObservationUpdate, DiagnosticOriginalRow,
+    DiagnosticRevision, DiagnosticSignal, plan_page_task_holder_focus,
 };
 use culprit_model::{Result, error_detail::DeliveryProblem, locate_error};
-use culprit_protocol::{
-    DiagnosticAnalysisStatus, DiagnosticCaptureRef, MAX_DIAGNOSTIC_INPUTS, collector_fleet::DiagnosticAnalysisIssue,
-};
+use culprit_protocol::{DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticEvidenceRef, MAX_DIAGNOSTIC_INPUTS};
 use std::collections::BTreeMap;
 
-/// The storage owner authenticates both original captures. Missing tasks cannot resolve the trigger.
+/// The storage owner authenticates both original captures. The trigger's own history names this capture, and its general
+/// question goes on whatever the tasks show.
 pub fn observe_diagnostic_page_tasks(
     source: &CollectionDescription,
     input: &DiagnosticCaptureRef,
@@ -29,44 +28,37 @@ pub fn observe_diagnostic_page_tasks(
     let by_id = prior.iter().map(|episode| (episode.id.as_str(), episode)).collect::<BTreeMap<_, _>>();
     let mut revisions = Vec::new();
     let mut focuses = Vec::new();
-    let mut saw_task = false;
     for (ordinal, row) in rows.iter().enumerate() {
         if row.reference.row_ordinal as usize != ordinal || !row.reference.belongs_to(input) {
             return Err(locate_error!(invalid()));
         }
         let plan = plan_page_task_holder_focus(source, row.record, row.reference, original)?;
-        saw_task |= row
-            .record
-            .operational()
-            .and_then(|row| row.body.page_wait())
-            .is_some_and(|point| point.task_wait.is_some());
-        let DiagnosticFocusPlan::Ready(question) = plan else { continue };
-        let DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageTaskHolders { focus }) = question.as_ref() else {
-            return Err(locate_error!(invalid()));
-        };
-        let point = start_task_episode(original, focus)?;
-        let existing = by_id.get(point.id.as_str()).copied();
-        let episode = existing.unwrap_or(&point);
-        if !episode.matches_page_task_holder_focus(focus) {
-            return Err(locate_error!(invalid()));
+        let Some(signal) = page_task_signal(source, row.record, row.reference, original)? else { continue };
+        let mut point = start_task_episode(original, signal, row.reference)?;
+        match plan {
+            DiagnosticFocusPlan::Ready(question) => {
+                let episode = by_id.get(point.id.as_str()).copied().unwrap_or(&point);
+                if !episode.matches_focus(&question) {
+                    return Err(locate_error!(invalid()));
+                }
+                if episode.analysis.needs_work() {
+                    focuses.push((episode.id.clone(), *question));
+                }
+            }
+            // Its incident says which right the answer needs.
+            DiagnosticFocusPlan::Unavailable(issue) => {
+                (point.analysis, point.issue) = (DiagnosticAnalysisStatus::Unresolved, Some(issue));
+            }
+            DiagnosticFocusPlan::NotRequired => continue,
         }
-        if episode.analysis.needs_work() {
-            focuses.push((episode.id.clone(), *question));
-        }
-        if existing.is_none() {
-            revisions
-                .push(DiagnosticRevision::between(None, point, analyzed_at)?.ok_or_else(|| locate_error!(invalid()))?);
+        if !by_id.contains_key(point.id.as_str()) {
+            revisions.extend(DiagnosticRevision::between(None, point, analyzed_at)?);
         }
     }
     let mut episodes = prior.to_vec();
-    episodes.extend(revisions.iter().map(|revision| revision.episode.clone()));
-    if let Some(intent) = intent
-        && let Some(trigger) = episodes.iter_mut().find(|episode| intent.matches_episode(episode))
-        && let Some(revision) = population_result(trigger, intent, saw_task, analyzed_at)?
-    {
-        *trigger = revision.episode.clone();
-        revisions.push(revision);
-    }
+    // A task without a question left belongs to the history alone.
+    let open = revisions.iter().map(|revision| &revision.episode).filter(|episode| episode.retained_in_checkpoint());
+    episodes.extend(open.cloned());
     let commit = DiagnosticFocusUpdate::publish(&source.target, input, episodes, revisions)?;
     Ok(commit.with_focuses(focuses))
 }
@@ -101,27 +93,12 @@ fn check_population(
     Ok(())
 }
 
-/// A population read cannot by itself complete the triggering request's explanation.
-fn population_result(
-    trigger: &DiagnosticEpisode,
-    intent: &DiagnosticInvestigationIntent,
-    saw_task: bool,
-    analyzed_at: &str,
-) -> Result<Option<DiagnosticRevision>> {
-    let mut next = trigger.clone();
-    next.analysis = if saw_task { DiagnosticAnalysisStatus::Partial } else { DiagnosticAnalysisStatus::Unresolved };
-    next.issue = Some(DiagnosticAnalysisIssue::EvidenceUnavailable);
-    let inputs = intent.focus.references().collect::<Vec<_>>();
-    DiagnosticRevision::with_inputs(Some(trigger), next, analyzed_at, &inputs)
-}
-
-fn start_task_episode(frame: &ActivityFrameEvidence<'_>, focus: &PageTaskHolderFocus) -> Result<DiagnosticEpisode> {
-    let signal =
-        DiagnosticSignal::Mssql(MssqlDiagnosticSignal::from_task(focus).ok_or_else(|| locate_error!(invalid()))?);
-    DiagnosticEpisode::start(
-        frame.source().diagnostic_scope()?,
-        signal,
-        culprit_model::UtcInstant::parse(&focus.task.observed_at).map_err(|_| locate_error!(invalid()))?,
-        focus.page.clone(),
-    )
+fn start_task_episode(
+    frame: &ActivityFrameEvidence<'_>,
+    signal: DiagnosticSignal,
+    page: &DiagnosticEvidenceRef,
+) -> Result<DiagnosticEpisode> {
+    let observed_at = signal.task_point().map(|point| culprit_model::UtcInstant::parse(point.observed_at()));
+    let observed_at = observed_at.and_then(|at| at.ok()).ok_or_else(|| locate_error!(invalid()))?;
+    DiagnosticEpisode::start(frame.source().diagnostic_scope()?, signal, observed_at, page.clone())
 }

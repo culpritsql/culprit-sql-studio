@@ -102,24 +102,6 @@ pub(super) fn qualify_questions(
         {
             continue;
         }
-        let population =
-            matches!(episode.signal, DiagnosticSignal::Activity { condition: ActivityCondition::LongRunning, .. })
-                && long_running_question(recipes, &assignment.subject)
-                    .is_some_and(|selector| selector.requires_original_population());
-        if population && episode.first.capture_ref() != input.parent {
-            // This input can update symptom/lifecycle facts. It cannot replace the first frame's question or
-            // erase its pending authority because a later point has different token visibility.
-            if let Some(original) = input
-                .checkpoint
-                .iter()
-                .flat_map(|checkpoint| &checkpoint.episodes)
-                .find(|original| original.id == episode.id && original.first == episode.first)
-            {
-                episode.analysis = original.analysis;
-                episode.issue = original.issue.clone();
-            }
-            continue;
-        }
         let key = episode.signal.activity_key().ok_or_else(|| locate_error!(CollectionStop::InvalidPage.error()))?;
         let row = rows.get(key).ok_or_else(|| locate_error!(CollectionStop::InvalidPage.error()))?;
         if row.reference != episode.latest {
@@ -128,12 +110,9 @@ pub(super) fn qualify_questions(
         let TelemetryRecord::Activity(original) = &row.row.record else {
             return Err(locate_error!(CollectionStop::InvalidPage.error()));
         };
-        let plan = if population {
-            episode.plan_page_wait_tasks_focus(&input.activity_frame()?)?
-        } else {
-            episode.plan_focus(&input.source, original, &row.reference)?
-        };
-        let issue = match plan {
+        // The state of the incident follows its general question. A question that an engine asks before it has its own
+        // result, and leaves this one as it is.
+        let issue = match episode.plan_focus(&input.source, original, &row.reference)? {
             DiagnosticFocusPlan::NotRequired => continue,
             DiagnosticFocusPlan::Unavailable(issue) => {
                 episode.analysis = DiagnosticAnalysisStatus::Unresolved;
@@ -158,21 +137,6 @@ pub(super) fn qualify_questions(
             .map_err(|_| locate_error!(CollectionStop::InvalidPage.error()))?,
     );
     source_read::qualify(input, assignment, update)
-}
-
-/// A declared narrower request reader is not bypassed because its cost is unqualified or its evidence is
-/// temporarily absent. Only explicit catalog absence permits the supported task-population question.
-pub(crate) fn long_running_question(
-    recipes: &[RecipeDescriptor],
-    subject: &CollectionSubject,
-) -> Option<RecipeSelector> {
-    long_running_selectors().into_iter().find(|selector| {
-        recipes.iter().any(|recipe| {
-            recipe.purpose == RecipePurpose::Investigation
-                && recipe.selector == *selector
-                && recipe.subjects.iter().any(|declared| declared.accepts(subject))
-        })
-    })
 }
 
 pub(super) fn qualification_issue(
@@ -240,8 +204,4 @@ pub(super) fn settle_original_observations(input: &DiagnosticInput, update: &mut
         *episode = episode.finish_original_observation_planning()?;
     }
     rebuild_revisions(input, update)
-}
-
-pub(crate) fn long_running_selectors() -> [RecipeSelector; 2] {
-    [RecipeSelector::Focused(FocusedRecipeKind::CurrentRequestWork), culprit_protocol::PageInvestigation::Tasks.into()]
 }

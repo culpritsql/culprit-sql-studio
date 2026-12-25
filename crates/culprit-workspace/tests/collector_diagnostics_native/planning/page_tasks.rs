@@ -47,11 +47,25 @@ fn frame(second: u32, token: bool) -> Frame {
     Frame { source, records }
 }
 
+/// The incident says how far its general question is. Whether the tasks can be asked too changes nothing about that,
+/// and a statement that only a later poll shows doesn't repair the first one.
 #[tokio::test]
-async fn later_token_visibility_neither_repairs_a_missing_first_token_nor_erases_a_valid_first_question() {
-    for first_token in [false, true] {
+async fn the_state_of_a_long_running_request_follows_its_general_question_and_never_its_tasks() {
+    let general = RecipeDescriptor {
+        id: "fixture.current-request-work".into(),
+        selector: RecipeSelector::Focused(FocusedRecipeKind::CurrentRequestWork),
+        ..recipe()
+    };
+    let unqualified = DiagnosticAnalysisIssue::CostUnqualified;
+    let nameless = DiagnosticAnalysisIssue::MissingNativeIdentity { part: MissingIdentity::Statement };
+    for (recipes, first_token, issue) in [
+        (vec![general.clone()], true, unqualified.clone()),
+        (vec![general.clone(), population_recipe()], true, unqualified),
+        (vec![population_recipe()], true, DiagnosticAnalysisIssue::Unsupported),
+        (vec![general, population_recipe()], false, nameless),
+    ] {
         let mut harness = Harness::new().await;
-        harness.policies = policies(vec![population_recipe()]);
+        harness.policies = policies(recipes);
         let original = harness.capture(frame(0, first_token)).await;
         assert_eq!(harness.work(1).await, 1);
         let first = harness
@@ -64,15 +78,8 @@ async fn later_token_visibility_neither_repairs_a_missing_first_token_nor_erases
             })
             .unwrap();
         assert_eq!(first.first.capture, original);
-        assert_eq!(
-            first.issue,
-            Some(if first_token {
-                DiagnosticAnalysisIssue::CostUnqualified
-            } else {
-                DiagnosticAnalysisIssue::MissingNativeIdentity { part: MissingIdentity::Statement }
-            })
-        );
-        harness.capture(frame(10, !first_token)).await;
+        assert_eq!(first.issue, Some(issue));
+        harness.capture(frame(10, true)).await;
         assert_eq!(harness.work(1).await, 1);
         let updated = harness.checkpoint().await.episodes.into_iter().find(|episode| episode.id == first.id).unwrap();
         assert_eq!(updated.first, first.first);

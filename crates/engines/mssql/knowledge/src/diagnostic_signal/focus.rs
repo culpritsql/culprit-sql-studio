@@ -11,6 +11,10 @@ use culprit_protocol::{
     diagnostic_revision::FocusPlan,
 };
 
+/// A task waits for a page only for moments, while the work of the whole request goes on. So the tasks come before the
+/// general question about a long-running request, and that one follows in any case.
+pub const BEFORE_CURRENT_WORK: MssqlFocusedRecipeKind = MssqlFocusedRecipeKind::PageWaitTasks;
+
 impl MssqlDiagnosticSignal {
     /// A primary report and a separately enrolled source read have independent lifecycles.
     pub fn has_primary_question(&self) -> bool {

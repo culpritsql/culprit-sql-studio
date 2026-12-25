@@ -91,6 +91,12 @@ pub enum FocusStatus {
     Admitted,
     Completed { result: DiagnosticCaptureRef },
 }
+impl FocusStatus {
+    /// It has its result, and stays only until the archive has that too.
+    pub fn is_completed(&self) -> bool {
+        matches!(self, Self::Completed { .. })
+    }
+}
 
 pub fn focus_family_key(target: &str, recipe: &str) -> Result<String> {
     serde_json::to_vec(&("diagnostic-focus-family-v1", target, recipe))

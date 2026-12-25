@@ -7,7 +7,7 @@ use super::{
     routes::{PlanningPosition, PlanningQuestionCursor, RouteBinding},
 };
 use crate::collector::delivery::recovery::RecoveryStore;
-use crate::collector::diagnostics::defer_question;
+use crate::collector::diagnostics::{defer_question, record_investigation};
 use crate::collector::fleet::FleetBackend;
 use crate::collector::fleet::FleetJournal;
 use crate::collector::fleet::admission_state::FocusedJob;
@@ -21,7 +21,7 @@ use culprit_model::locate_error;
 use culprit_model::{ErrorCode, Result};
 use culprit_protocol::RecipePurpose;
 use culprit_protocol::recipes::recipe_catalog_is_valid;
-use culprit_protocol::{ActivityCondition, DiagnosticLifecycle, collector_fleet::MAX_FLEET_TARGETS};
+use culprit_protocol::{DiagnosticLifecycle, SourceWorkState, collector_fleet::MAX_FLEET_TARGETS};
 use std::{
     collections::{BTreeMap, BTreeSet},
     pin::Pin,
@@ -102,18 +102,17 @@ pub(super) async fn prepare(
     }
 }
 
-/// The newest incidents of the database that was just polled.
-pub(super) async fn after_poll(
+/// The newest incidents of the database that was just read.
+pub(super) async fn after_read(
     mut round: Round<'_>,
     outbox: &mut Outbox,
     checkpoint: &DiagnosticCheckpoint,
     queued: &BTreeSet<String>,
 ) -> Result<Vec<PreparedInvestigation>> {
     let live = |episode: &&DiagnosticEpisode| {
-        episode.signal.activity_key().is_some()
-            && episode.lifecycle == DiagnosticLifecycle::Active
-            && episode.report.is_none()
-            && !queued.contains(&episode.id)
+        // A task that waits for a page was seen once, and nothing tells whether it still waits.
+        let current = episode.lifecycle == DiagnosticLifecycle::Active || episode.signal.task_point().is_some();
+        episode.signal.activity_key().is_some() && current && episode.report.is_none() && !queued.contains(&episode.id)
     };
     let mut episodes = checkpoint.episodes.iter().filter(live).collect::<Vec<_>>();
     episodes.sort_by_key(|episode| std::cmp::Reverse(episode.first_seen_at.datetime()));
@@ -319,12 +318,8 @@ impl<'a> Round<'a> {
         }
         let population_stage = if requested.requires_original_population() {
             let stage = requested.population_stage_key(&episode.first.capture_ref(), &binding.source.target)?;
-            if self.populations.contains(&stage)
-                || matches!(
-                    journal.focused_stage(&stage).await?,
-                    Some(FocusedStage::Outstanding | FocusedStage::Completed)
-                )
-            {
+            // It gets one chance for all incidents of its poll, whatever comes of it. Their other questions follow.
+            if self.populations.contains(&stage) || journal.focused_stage(&stage).await?.is_some() {
                 return Ok(false);
             }
             Some(stage)
@@ -348,7 +343,14 @@ impl<'a> Round<'a> {
             return Ok(false);
         }
         if self.bindings.refusals.covers(&candidate.job.family, &candidate.route_revision) {
-            defer_question(outbox, &candidate.intent, LACKS_PERMISSION).await?;
+            if candidate.intent.focus.population_participant().is_none() {
+                defer_question(outbox, &candidate.intent, LACKS_PERMISSION).await?;
+            } else if episode.investigation_event.is_none() {
+                // The incident's state belongs to its general question, so its history says once what is missing.
+                let outcome = DiagnosticInvestigationOutcome::Stopped { issue: LACKS_PERMISSION };
+                let event = candidate.intent.record_attempt(None, SourceWorkState::NotStarted, outcome)?;
+                record_investigation(outbox, event).await?;
+            }
             return Ok(false);
         }
         self.prepared.push(candidate);
@@ -393,9 +395,6 @@ fn primary_questions(episode: &DiagnosticEpisode) -> [Option<RecipeSelector>; MA
     }
     match &episode.signal {
         DiagnosticSignal::LockWait { .. } => [Some(RecipeSelector::Focused(FocusedRecipeKind::Blocking)), None],
-        DiagnosticSignal::Activity { condition: ActivityCondition::LongRunning, .. } => {
-            crate::collector::diagnostics::long_running_selectors().map(Some)
-        }
         _ => episode.native_primary_questions(),
     }
 }
@@ -421,11 +420,6 @@ fn select_route(
     };
     if !recipe_catalog_is_valid(&recipes) {
         return Err(locate_error!(CollectionStop::InvalidPage.error()));
-    }
-    if selector.requires_original_population()
-        && crate::collector::diagnostics::long_running_question(&recipes, &target.subject).as_ref() != Some(selector)
-    {
-        return Ok(None);
     }
     let Some(recipe) = recipes.into_iter().find(|recipe| {
         recipe.purpose == RecipePurpose::Investigation

@@ -17,6 +17,7 @@ mod recorded;
 pub use recorded::{RecordedExecutionFocus, RecordedExecutionLookup};
 mod question;
 pub use mssql::MssqlDiagnosticFocus;
+pub(crate) use plan::page_task_signal;
 pub use plan::{DiagnosticFocusPlan, PageWaitFocusPlan, plan_page_task_holder_focus, plan_page_wait_writer_focus};
 pub use question::DiagnosticFocus;
 

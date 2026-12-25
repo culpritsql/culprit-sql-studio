@@ -248,13 +248,14 @@ async fn two_waiting_incidents(refusal: ErrorCode, asked_again: bool) {
     fixture.backend.focus_refusal = Some(refusal);
     let mut runtime = Runtime::from_fixture(fixture).await;
     assert!(runtime.enroll().await);
-    for first in [true, false] {
+    // A refusal answers the other question too, so that one is closed and takes no turn.
+    for first in if asked_again { vec![true, false] } else { vec![true] } {
         let job = runtime.take_focus().await;
         let before = runtime.native_calls();
         let result = runtime.execute(&job).await;
-        assert_eq!(runtime.native_calls() != before, first || asked_again, "first: {first}");
+        assert_ne!(runtime.native_calls(), before, "first: {first}");
         let rest = result.event.refused_followup;
-        assert_eq!(rest.is_some(), first && !asked_again, "the log says it once: {rest:?}");
+        assert_eq!(rest.is_some(), !asked_again, "the log says it once: {rest:?}");
         if let Some(rest) = rest {
             assert_eq!(rest.rest_hours, 24);
             assert!(rest.missing_right.unwrap().contains("##MS_ServerStateReader##"));
@@ -262,6 +263,7 @@ async fn two_waiting_incidents(refusal: ErrorCode, asked_again: bool) {
         runtime.finish(result.outcome).await;
         runtime.reconcile().await;
     }
+    assert!(asked_again || runtime.fixture.journal.focused_intents().await.unwrap().is_empty());
     let reasons = reasons(&runtime).await;
     assert_eq!(reasons.len(), 2);
     assert!(reasons.iter().all(|issue| issue.lacks_permission() != asked_again), "{reasons:?}");

@@ -411,3 +411,31 @@ async fn a_closed_source_question_keeps_its_stage_and_all_sibling_receipts_acros
     assert_eq!(receipts::<NativeSchedule>(&fixture.connection()).unwrap(), before);
     assert_eq!(journal.focused_receipt(&stage).await.unwrap(), Some(completed));
 }
+
+/// The archive confirms a result only later, and a restart in between finds both questions of the incident again.
+#[tokio::test]
+async fn an_incidents_next_question_is_stored_beside_the_one_whose_result_the_archive_doesnt_have_yet() {
+    let (tasks, general) = paired_intents();
+    let fixture = fixture_with_shared(&general);
+    let (journal, mut scheduler) = fixture.initialize().await;
+    baseline(&journal, &mut scheduler).await;
+    assert!(matches!(reserve(&journal, &mut scheduler, 60).await, Work::Scheduled(_)));
+    finish(&journal, &mut scheduler, 60, Outcome::Complete).await;
+    let mut unaware = Scheduler::new(&fixture.inventory, "one").unwrap();
+    unaware.restore(journal.scheduler().await.unwrap().unwrap(), elapsed(60), wall(60)).unwrap();
+    let first = enroll_at(&fixture, &journal, &mut scheduler, &tasks, 60).await;
+    let target = fixture.inventory.targets.iter().find(|target| target.subject == general.subject()).unwrap();
+    let job = crate::collector::fleet::schedule::focused_job(&general, target, 60, None).unwrap();
+    let update = enrollment(&mut unaware, job, 60);
+    let error = journal.enqueue_focused(general.clone(), update).await.unwrap_err();
+    assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Conflict)));
+
+    complete_at(&journal, &mut scheduler, &first, 120).await;
+    let second = enroll_at(&fixture, &journal, &mut scheduler, &general, 120).await;
+    assert_eq!(journal.focused_intents().await.unwrap().len(), 2);
+    drop(journal);
+    let (journal, mut scheduler) = fixture.reopen(120).await;
+    assert_eq!(scheduler.focused_keys().into_iter().collect::<BTreeSet<_>>(), [first.key.clone(), second.key].into());
+    retire_at(&journal, &mut scheduler, &first, 120).await;
+    assert_eq!(journal.focused_intents().await.unwrap(), [general]);
+}
