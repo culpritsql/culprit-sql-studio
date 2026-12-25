@@ -310,12 +310,17 @@ impl Sampled {
 /// has it. Purge is the whole server's, so a transaction in any database counts; what holds it is a read view, which a
 /// REPEATABLE READ or SERIALIZABLE transaction keeps until it ends and a READ COMMITTED one only while a statement
 /// runs. A READ COMMITTED transaction sitting idle holds no read view, so it isn't the one.
+///
+/// Both joined lists are read once. With 3,000 open transactions it took 122 to 762 ms while it joined the tables
+/// themselves, and takes 8 to 10 ms this way.
+///
+/// InnoDB gives the start in whole seconds. Of several that began in the same one, each scan names the same session.
 pub fn oldest_sql(with_program: bool) -> String {
     let (column, join) = match with_program {
         true => (
             "a.ATTR_VALUE AS program",
-            "LEFT JOIN performance_schema.session_connect_attrs a
-                    ON a.PROCESSLIST_ID = t.trx_mysql_thread_id AND a.ATTR_NAME = 'program_name'",
+            "LEFT JOIN (SELECT PROCESSLIST_ID, ATTR_VALUE FROM performance_schema.session_connect_attrs
+                       WHERE ATTR_NAME = 'program_name' LIMIT 100000) a ON a.PROCESSLIST_ID = t.trx_mysql_thread_id",
         ),
         false => ("NULL AS program", ""),
     };
@@ -323,11 +328,12 @@ pub fn oldest_sql(with_program: bool) -> String {
         "SELECT CAST(t.trx_mysql_thread_id AS CHAR) AS session, {age} AS seconds,
                 p.COMMAND AS command, p.DB AS db, t.trx_rows_modified AS modified, {column}
            FROM information_schema.INNODB_TRX t
-           LEFT JOIN information_schema.PROCESSLIST p ON p.ID = t.trx_mysql_thread_id
+           LEFT JOIN (SELECT ID, COMMAND, DB FROM information_schema.PROCESSLIST LIMIT 100000) p
+                  ON p.ID = t.trx_mysql_thread_id
            {join}
           WHERE t.trx_mysql_thread_id <> CONNECTION_ID()
             AND (t.trx_isolation_level IN ('REPEATABLE READ', 'SERIALIZABLE') OR p.COMMAND <> 'Sleep')
-          ORDER BY t.trx_started LIMIT 1",
+          ORDER BY t.trx_started, t.trx_mysql_thread_id LIMIT 1",
         age = crate::server_clock::age("SECOND", "t.trx_started")
     )
 }
@@ -435,6 +441,14 @@ mod tests {
         let read = PressureReadings::from_saved(std::iter::empty(), [&undo].into_iter());
         assert_eq!(read.history_length, Some(7.0));
         assert!(read.status.is_none(), "no saved status is not a status without values");
+    }
+
+    /// Without it, MariaDB 11.8 named three sessions in six reads of the same transactions.
+    #[test]
+    fn of_transactions_that_began_in_the_same_second_every_scan_names_the_same_one() {
+        for sql in [true, false].map(oldest_sql) {
+            assert!(sql.ends_with("ORDER BY t.trx_started, t.trx_mysql_thread_id LIMIT 1"), "{sql}");
+        }
     }
 
     fn map(pairs: &[(&str, f64)]) -> HashMap<String, f64> {

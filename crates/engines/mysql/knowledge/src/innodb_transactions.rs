@@ -5,11 +5,16 @@ use culprit_model::{Counter, Result};
 
 use crate::{reads::NativeEvidenceRow, server_clock};
 
-/// Joins the open transaction to a row of `performance_schema.threads t`. A session has at most one.
+/// Joins the open transaction to a row whose column `session` has the number of its session. A session has at most one.
 ///
 /// The list has no index. The `LIMIT` makes the server read it once and keep it, instead of again for every session.
-pub(crate) const JOIN: &str = "LEFT JOIN (SELECT trx_mysql_thread_id,trx_id,trx_state,trx_started,trx_wait_started
-        FROM information_schema.INNODB_TRX LIMIT 100000) trx ON trx.trx_mysql_thread_id=t.PROCESSLIST_ID";
+/// Neither server lets in more than 100,000 sessions.
+pub(crate) fn join(session: &str) -> String {
+    format!(
+        "LEFT JOIN (SELECT trx_mysql_thread_id,trx_id,trx_state,trx_started,trx_wait_started
+        FROM information_schema.INNODB_TRX LIMIT 100000) trx ON trx.trx_mysql_thread_id={session}"
+    )
+}
 
 /// InnoDB's own name for the state of a transaction that waits for a lock on a row, or on a table of InnoDB.
 pub const LOCK_WAIT: &str = "LOCK WAIT";
@@ -66,6 +71,27 @@ mod tests {
             ("transaction_ms", age),
             ("row_wait_ms", wait),
         ])
+    }
+
+    /// MariaDB reads a list of the server again for every row that it's joined to. With 3,000 open transactions, the live
+    /// view took 3.5 s there.
+    #[test]
+    fn a_read_of_every_session_joins_no_list_of_the_server_itself() {
+        use crate::{activity, lock_capture, reads::Flavor, scan::pressure};
+        let sessions = [Flavor::Mysql, Flavor::Mariadb].into_iter().flat_map(|flavor| {
+            let poll = [true, false].map(|open| activity::instrumented_query(flavor, "11.8.2", 500, open));
+            [true, false].map(|actions| activity::live_query(flavor, actions)).into_iter().chain(poll)
+        });
+        let oldest = [true, false].map(pressure::oldest_sql);
+        for sql in sessions.chain(oldest).chain([lock_capture::INNODB_LOCK_WAITS_SQL.to_owned()]) {
+            let joined = sql.split("JOIN ").skip(1);
+            // InnoDB lists only the locks that somebody waits for.
+            let joined = joined.filter(|list| !list.starts_with("information_schema.INNODB_LOCKS "));
+            for list in joined {
+                assert!(list.starts_with("(SELECT "), "{list}");
+                assert!(list.split_once(") ").unwrap().0.ends_with("LIMIT 100000"), "{list}");
+            }
+        }
     }
 
     #[test]

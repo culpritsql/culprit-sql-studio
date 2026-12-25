@@ -33,14 +33,20 @@ pub const GENERATION_COLUMNS: &str = "t.THREAD_ID AS thread_id, t.TYPE AS thread
         e.CURRENT_SCHEMA AS request_db, e.DIGEST AS query_hash,
         DATE_FORMAT(UTC_TIMESTAMP(6), '%Y-%m-%dT%H:%i:%s.%fZ') AS observed_at";
 
+/// Joins what each thread runs, or ran last. The list is read once, like InnoDB's open transactions.
+///
+/// While a session is inside a procedure, a function or a trigger, the server lists the statement that called it and every
+/// statement inside that still runs. The first one is the request of the client, and the others belong to it.
+const CURRENT_STATEMENT: &str =
+    "LEFT JOIN (SELECT THREAD_ID,EVENT_ID,TIMER_START,TIMER_WAIT,END_EVENT_ID,CURRENT_SCHEMA,DIGEST
+          FROM performance_schema.events_statements_current WHERE NESTING_EVENT_LEVEL=0 LIMIT 100000) e
+          ON e.THREAD_ID=t.THREAD_ID";
+
 /// Bind the database after establishing instrumentation on this session. The inclusion of a row
 /// does not make the census complete unless the host also proves process-wide visibility.
 ///
 /// With `transactions` the answer also says who waits for a row and who has a transaction open. That needs PROCESS. The
 /// sessions that explain a block come first, so that a limit cuts off the others.
-///
-/// While a session is inside a procedure, a function or a trigger, the server lists the statement that called it and every
-/// statement inside that still runs. The first one is the request of the client, and the others belong to it.
 ///
 /// Both joined lists are read once, so don't join the tables themselves. MariaDB has no index on them, and reads each
 /// again for every session. With 3,000 open transactions a plain join took 1.4 to 2.7 s on average there and up to 3.9 s,
@@ -48,10 +54,10 @@ pub const GENERATION_COLUMNS: &str = "t.THREAD_ID AS thread_id, t.TYPE AS thread
 pub fn instrumented_query(flavor: crate::reads::Flavor, version: &str, limit: u32, transactions: bool) -> String {
     let states = LOCK_WAIT_STATES.iter().map(|state| format!("'{state}'")).collect::<Vec<_>>().join(",");
     let mut waits = format!("t.PROCESSLIST_STATE IN ({states})");
-    let (mut columns, mut join, mut holds) = (String::new(), "", String::new());
+    let (mut columns, mut join, mut holds) = (String::new(), String::new(), String::new());
     if transactions {
         columns = format!(", {}", innodb_transactions::columns());
-        join = innodb_transactions::JOIN;
+        join = innodb_transactions::join("t.PROCESSLIST_ID");
         waits = format!("trx.trx_state='{}' OR {waits}", innodb_transactions::LOCK_WAIT);
         holds = "WHEN trx.trx_id IS NOT NULL THEN 1 ".into();
     }
@@ -68,9 +74,7 @@ pub fn instrumented_query(flavor: crate::reads::Flavor, version: &str, limit: u3
         t.PROCESSLIST_USER AS user_name, t.PROCESSLIST_HOST AS host, t.PROCESSLIST_COMMAND AS command,
         t.PROCESSLIST_STATE AS state, t.PROCESSLIST_TIME AS seconds, {GENERATION_COLUMNS}{columns}{count}
         FROM performance_schema.threads t
-        LEFT JOIN (SELECT THREAD_ID,EVENT_ID,TIMER_START,TIMER_WAIT,END_EVENT_ID,CURRENT_SCHEMA,DIGEST
-          FROM performance_schema.events_statements_current WHERE NESTING_EVENT_LEVEL=0 LIMIT 100000) e
-          ON e.THREAD_ID=t.THREAD_ID
+        {CURRENT_STATEMENT}
         {join}
         WHERE t.TYPE='FOREGROUND' AND t.PROCESSLIST_ID<>CONNECTION_ID() AND t.PROCESSLIST_DB=?
           AND t.PROCESSLIST_COMMAND NOT IN ('Daemon','Binlog Dump','Binlog Dump GTID')
@@ -208,9 +212,9 @@ fn selected_query(projection: &str, rows: SelectedRows, limit: usize) -> String 
     };
     // Who holds a lock has a transaction open. An idle owner is recognized by it.
     let (transaction, join) = if include_idle_holders {
-        (format!(", {}", innodb_transactions::columns()), innodb_transactions::JOIN)
+        (format!(", {}", innodb_transactions::columns()), innodb_transactions::join("t.PROCESSLIST_ID"))
     } else {
-        (String::new(), "")
+        (String::new(), String::new())
     };
     let live_statement =
         "(e.SQL_TEXT IS NULL OR (e.SQL_TEXT NOT LIKE '%/* culprit */%' AND e.SQL_TEXT NOT LIKE '%/* culprit:%'))";
@@ -221,7 +225,8 @@ fn selected_query(projection: &str, rows: SelectedRows, limit: usize) -> String 
     } else {
         live_statement.into()
     };
-    format!("SELECT t.PROCESSLIST_ID AS id, t.PROCESSLIST_DB AS db,
+    format!(
+        "SELECT t.PROCESSLIST_ID AS id, t.PROCESSLIST_DB AS db,
         t.PROCESSLIST_USER AS user_name, t.PROCESSLIST_HOST AS host, t.PROCESSLIST_COMMAND AS command,
         t.PROCESSLIST_STATE AS state, t.PROCESSLIST_TIME AS seconds, {GENERATION_COLUMNS}, {projection}{transaction}
         FROM performance_schema.threads t
@@ -230,7 +235,8 @@ fn selected_query(projection: &str, rows: SelectedRows, limit: usize) -> String 
         WHERE t.TYPE='FOREGROUND' AND {selection} AND t.PROCESSLIST_ID<>CONNECTION_ID()
           AND {database}t.PROCESSLIST_COMMAND NOT IN ('Daemon','Binlog Dump','Binlog Dump GTID')
           AND t.PROCESSLIST_USER<>'system user'
-          AND {statement} LIMIT {limit}")
+          AND {statement} LIMIT {limit}"
+    )
 }
 
 /// Performance Schema names encode their instrument class in the path. A lock protecting a redo
@@ -305,6 +311,9 @@ pub fn decode_consumers(
 }
 
 /// Interactive process-list query with optional Performance Schema thread/statement generation joins.
+///
+/// Every joined list is read once, as in the poll. With 3,000 open transactions it took 3.3 to 3.5 s on MariaDB and
+/// 0.2 s on MySQL 8.4 while it joined the tables themselves, and takes 25 to 33 ms this way.
 pub fn live_query(flavor: crate::reads::Flavor, actions: bool) -> String {
     let extra = match flavor {
         crate::reads::Flavor::Mariadb => {
@@ -314,22 +323,26 @@ pub fn live_query(flavor: crate::reads::Flavor, actions: bool) -> String {
     };
     let generations = if actions { format!(", {GENERATION_COLUMNS}") } else { String::new() };
     let joins = if actions {
-        "LEFT JOIN performance_schema.threads t ON t.PROCESSLIST_ID=p.ID
-         LEFT JOIN performance_schema.events_statements_current e ON e.THREAD_ID=t.THREAD_ID AND e.NESTING_EVENT_LEVEL=0"
+        format!(
+            "LEFT JOIN (SELECT THREAD_ID,TYPE,NAME,INSTRUMENTED,PROCESSLIST_ID FROM performance_schema.threads
+             LIMIT 100000) t ON t.PROCESSLIST_ID=p.ID
+             {CURRENT_STATEMENT}"
+        )
     } else {
-        ""
+        String::new()
     };
     format!(
         "SELECT p.ID AS id, p.USER AS user_name, p.HOST AS host, p.DB AS db, p.COMMAND AS command, p.TIME AS seconds,
              p.STATE AS state, p.INFO AS info, {extra},
-             tx.trx_state AS trx_state, {age}/1000 AS trx_ms, {row_wait}/1000 AS row_wait_ms{generations}
+             trx.trx_state AS trx_state, {age}/1000 AS trx_ms, {row_wait}/1000 AS row_wait_ms{generations}
              FROM information_schema.PROCESSLIST p
-             LEFT JOIN information_schema.INNODB_TRX tx ON tx.trx_mysql_thread_id=p.ID
+             {transaction}
              {joins}
              WHERE p.ID<>CONNECTION_ID() AND p.COMMAND NOT IN ('Daemon','Binlog Dump','Binlog Dump GTID')
                AND p.USER<>'system user'",
-        age = crate::server_clock::age("MICROSECOND", "tx.trx_started"),
-        row_wait = crate::server_clock::age("MICROSECOND", "tx.trx_wait_started")
+        age = crate::server_clock::age("MICROSECOND", "trx.trx_started"),
+        row_wait = crate::server_clock::age("MICROSECOND", "trx.trx_wait_started"),
+        transaction = innodb_transactions::join("p.ID")
     )
 }
 
