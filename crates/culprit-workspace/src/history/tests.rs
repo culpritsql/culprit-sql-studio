@@ -74,10 +74,11 @@ fn warm_jobless_history_keeps_the_timeline_and_index_ages_without_full_decodes()
     let end = epoch(&snapshot.taken_at).unwrap();
     let start = epoch("2026-10-10T08:00:00Z").unwrap();
     HISTORY_FULL_DECODES.with(|count| count.set(0));
-    let EventHistory { events: actual, inputs } =
+    let EventHistory { events: actual, inputs, unread_until } =
         events_traced(dir.path(), start, end, Some(&snapshot), &roster).unwrap();
     assert_eq!(actual, in_range(expected, start, end));
     assert_eq!(inputs, references);
+    assert_eq!(unread_until, None);
     let ages = date_new_indexes(&reports::SavedHistory::new(dir.path(), &roster), &mut snapshot, &[], engine).unwrap();
     assert_eq!(snapshot.indexes.last().unwrap().created_at_latest.as_deref(), Some(added_at.as_str()));
     assert!(ages.iter().any(|baseline| baseline.scan.taken_at == added_at));
@@ -86,8 +87,86 @@ fn warm_jobless_history_keeps_the_timeline_and_index_ages_without_full_decodes()
     for id in reports::report_ids(dir.path()).unwrap() {
         std::fs::remove_file(path(dir.path(), &id).unwrap()).unwrap();
     }
-    let _ = events(dir.path(), start, end, crate::fixture_admission::fixture_roster());
+    let Candidates { history, missing } = read_candidates(dir.path(), start, end, None, &roster).unwrap();
     assert_eq!(HISTORY_FULL_DECODES.with(std::cell::Cell::get), MAX_BACKFILL);
+    // The five oldest scans are the ones left out, so the newest change is still told.
+    let kept: Vec<_> =
+        reports::report_ids(dir.path()).unwrap().iter().map(|id| path(dir.path(), id).unwrap().exists()).collect();
+    assert_eq!(kept.iter().position(|kept| *kept), Some(5));
+    assert!(kept[5..].iter().all(|kept| *kept));
+    assert!(history.events.iter().any(|event| event.at == added_at));
+    assert_eq!(missing.unopened, 5);
+    assert_eq!(missing.unopened_until.as_deref(), Some("2026-10-10T08:20:00Z"));
+    assert_eq!(history.unread_until, missing.unopened_until);
+    assert_eq!(
+        missing.notes().map(|note| note.to_string()).collect::<Vec<_>>(),
+        ["Changes from Sat Oct 10 08:20 UTC or earlier can be missing here, because 5 saved scans weren't opened. A \
+          timeline opens at most 30 saved scans, the newest first."]
+    );
+}
+
+#[test]
+fn the_newest_scans_of_the_period_come_first_and_the_ones_after_it_last() {
+    let ids: Vec<_> = (8..12).map(|hour| format!("20261010T{hour:02}0000.000Z")).collect();
+    let order = |end: &str| {
+        let (period, order) = newest_first(&ids, epoch(end).unwrap());
+        (period, order.collect::<Vec<_>>())
+    };
+    assert_eq!(order("2026-10-10T09:00:00Z"), (2, vec![1, 0, 2, 3]));
+    assert_eq!(order("2026-10-10T09:00:01Z"), (3, vec![2, 1, 0, 3]));
+    assert_eq!(order("2026-10-10T12:00:00Z"), (4, vec![3, 2, 1, 0]));
+}
+
+/// The middle report is damaged: its own changes are gone, and the scan after it has nothing to compare itself with.
+#[test]
+fn one_damaged_report_keeps_the_changes_of_the_healthy_scans() {
+    let dir = tempfile::tempdir().unwrap();
+    let roster = crate::fixture_admission::fixture_roster();
+    let engine = crate::fixture_admission::fixture_engine(&engine_ids::POSTGRES);
+    let access = culprit_model::engine_access::EngineAccess::admitted(engine);
+    let scan = |hour: u32| {
+        let mut scan = demo();
+        scan.id = format!("20261010T{hour:02}0000.000Z");
+        scan.taken_at = format!("2026-10-10T{hour:02}:00:00Z");
+        scan
+    };
+    let (first, mut second, damaged, last) = (scan(8), scan(9), scan(10), scan(11));
+    second.indexes.pop();
+    for scan in [&first, &second, &damaged, &last] {
+        reports::save(dir.path(), &crate::fixture_admission::analyze_fixture(scan.clone())).unwrap();
+        let _ = std::fs::remove_file(path(dir.path(), &scan.id).unwrap());
+    }
+    let file = reports::report_path(dir.path(), &damaged.id).unwrap();
+    std::fs::write(&file, "{").unwrap();
+    let read = |start: &str| {
+        read_candidates(dir.path(), epoch(start).unwrap(), epoch(&last.taken_at).unwrap(), None, roster).unwrap()
+    };
+
+    let Candidates { history, missing } = read("2026-10-10T08:30:00Z");
+    let dropped = diff_in(Some(&first), &second, Vec::new(), access);
+    assert!(!dropped.is_empty() && dropped.iter().all(|event| history.events.contains(event)));
+    let files = |missing: &Missing| missing.unreadable.iter().map(|(file, _)| file.clone()).collect::<Vec<_>>();
+    assert_eq!(files(&missing), [file.clone()], "it is named once, though the next scan needed it too");
+    assert_eq!(missing.unopened, 0);
+    let said = format!(
+        "The changes that 1 saved scan noticed are missing here, because its report can't be read: {}.",
+        file.display()
+    );
+    assert_eq!(missing.notes().map(|note| note.to_string()).collect::<Vec<_>>(), [said]);
+    // What the last scan could tell alone isn't kept as all that it noticed.
+    assert!(read_record(dir.path(), &second.id).is_some());
+    assert!(read_record(dir.path(), &last.id).is_none());
+
+    // The damaged report is before the period, and the first scan of the period needs it.
+    assert_eq!(files(&read("2026-10-10T10:30:00Z").missing), [file.clone()]);
+    // An index age needs every scan of its period.
+    let window = (epoch(&first.taken_at).unwrap(), epoch(&last.taken_at).unwrap());
+    assert!(events(dir.path(), window.0, window.1, roster).is_err());
+
+    reports::save(dir.path(), &crate::fixture_admission::analyze_fixture(damaged)).unwrap();
+    let repaired = read("2026-10-10T08:30:00Z");
+    assert!(repaired.missing.unreadable.is_empty() && repaired.missing.notes().next().is_none());
+    assert!(read_record(dir.path(), &last.id).is_some());
 }
 
 #[test]

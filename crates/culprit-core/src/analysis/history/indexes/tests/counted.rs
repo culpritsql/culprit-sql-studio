@@ -39,7 +39,13 @@ fn report(mut snapshot: Snapshot, earlier: Vec<Snapshot>) -> Report {
         id: scan.id.clone(),
         at: culprit_model::period::epoch(&scan.taken_at).unwrap(),
     });
-    let saved = Saved { scans: scans.collect(), snapshots: earlier, events: Some(events), read: RefCell::default() };
+    let saved = Saved {
+        scans: scans.collect(),
+        snapshots: earlier,
+        events: Some(events),
+        unread_until: None,
+        read: RefCell::default(),
+    };
     date_new_indexes(&saved, &mut snapshot, &changes, engine).unwrap();
     let roster = culprit_portable_roster::builtin_roster();
     analyze_admitted(snapshot, &[], &roster, engine).unwrap()

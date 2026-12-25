@@ -2777,6 +2777,8 @@ keys = [
   "engine.events.no_history",
   "engine.events.no_history_hint",
   "engine.events.saved_events_unavailable",
+  "engine.events.unopened_scans",
+  "engine.events.unreadable_scans",
   "engine.execution.actual_identity_unverified",
   "engine.execution.actual_identity_unverified_hint",
   "engine.execution.actual_population_unverified",

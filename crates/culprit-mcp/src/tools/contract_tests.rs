@@ -1793,8 +1793,8 @@ async fn saved_tools_refuse_a_same_engine_replacement_after_the_grant() {
         let result = server.handle("contract", tool, args.as_object().unwrap().clone()).await;
         replies.push((
             body(&result)["error"].clone(),
-            culprit_workspace::marks::list(&original_path).len(),
-            culprit_workspace::marks::list(&replacement_path).len(),
+            culprit_workspace::marks::list(&original_path).unwrap().len(),
+            culprit_workspace::marks::list(&replacement_path).unwrap().len(),
         ));
         host.assert_source_free();
     }
@@ -2107,7 +2107,7 @@ async fn corrupt_store_does_not_disclose_a_path_or_publish_a_mark() {
     let args = json!({"connection":"shop","text":"deploy"}).as_object().unwrap().clone();
     let mark = server.handle("contract", "mark", args).await;
     assert_eq!(body(&mark)["error"], json!(server.store_unavailable()));
-    assert!(culprit_workspace::marks::list(&report_dir).is_empty());
+    assert!(culprit_workspace::marks::list(&report_dir).unwrap().is_empty());
 }
 
 #[tokio::test]

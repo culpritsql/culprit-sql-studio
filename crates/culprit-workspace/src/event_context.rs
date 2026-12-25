@@ -222,26 +222,29 @@ impl Timeline<'_> {
         let directory = self.reports.paths.reports_dir(&route.stored.id);
         let saved_dir = directory.clone();
         let roster = self.reports.roster.clone();
-        let mut events = match self
+        let (marks, scans) = self
             .reports
             .blocking
-            .run(move || {
-                let mut events: Vec<culprit_core::ChangeEvent> =
-                    marks::list(&saved_dir).iter().map(marks::Mark::event).collect();
-                events.extend(history::read_candidates(&saved_dir, start, end, None, &roster)?.events);
-                Ok(events)
-            })
-            .await
-        {
-            Ok(events) => events,
+            .run(move || Ok((marks::list(&saved_dir), history::read_candidates(&saved_dir, start, end, None, &roster))))
+            .await?;
+        // Each of them is still worth showing when the other can't be read.
+        let mut events: Vec<culprit_core::ChangeEvent> = match marks {
+            Ok(marks) => marks.iter().map(marks::Mark::event).collect(),
             Err(error) => {
-                notes.push(
-                    culprit_model::message!("engine.events.saved_events_unavailable", error = error.summary_message())
-                        .into(),
-                );
+                notes.push(error.message_source().into());
                 Vec::new()
             }
         };
+        match scans {
+            Ok(scans) => {
+                events.extend(scans.history.events);
+                notes.extend(scans.missing.notes());
+            }
+            Err(error) => notes.push(
+                culprit_model::message!("engine.events.saved_events_unavailable", error = error.summary_message())
+                    .into(),
+            ),
+        }
         self.connections.require_current_route(route)?;
         let cloud_connection = (cloud != Some(false))
             .then(|| cloud::metadata(engine, &route.name, &route.stored.host, route.stored.database.as_deref()));
@@ -308,7 +311,7 @@ impl Timeline<'_> {
 
     pub fn marks(&self, name: &str) -> Result<Vec<marks::Mark>> {
         let route = self.connections.saved_route(name)?;
-        self.edit_marks(&route, |directory| Ok(marks::list(directory)))
+        self.edit_marks(&route, |directory| marks::list(directory))
     }
 
     pub fn unmark(&self, connection: &SelectedConnection<'_>, id: &str) -> Result<marks::Mark> {
@@ -420,6 +423,57 @@ mod tests {
         assert_eq!(log.start, next);
         assert_eq!(log.end, after);
         assert_eq!(log.events.iter().map(|event| event.at.as_str()).collect::<Vec<_>>(), [next, after]);
+    }
+
+    #[tokio::test]
+    async fn damaged_marks_and_damaged_reports_are_named_and_hide_nothing_else() {
+        let home = tempfile::tempdir().unwrap();
+        let workspace =
+            crate::Workspace::open_in(home.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
+        workspace
+            .connections()
+            .add(crate::NewConnection {
+                name: "orders".into(),
+                input: "postgres://reader@fixture.example.test/orders".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        let (timeline, connections) = (workspace.timeline(), workspace.connections());
+        let orders = connections.select("orders").unwrap();
+        timeline.mark(&orders, "deploy", Some("2026-03-04T12:00:00Z"), "ci").unwrap();
+        let request = EventsRequest {
+            start: Some("2026-03-04T11:00:00Z".into()),
+            end: Some("2026-03-04T13:00:00Z".into()),
+            cloud: Some(false),
+            ..Default::default()
+        };
+        let directory = workspace.reports().directory("orders").unwrap();
+        let report = directory.join("20260304T123000.000Z.json");
+        std::fs::write(&report, "{").unwrap();
+        let log = timeline.events(&orders, &request).await.unwrap();
+        assert_eq!(log.events.len(), 1, "the mark stays");
+        let said = |log: &EventLog| log.notes.iter().map(|note| note.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            said(&log),
+            [format!(
+                "The changes that 1 saved scan noticed are missing here, because its report can't be read: {}.",
+                report.display()
+            )]
+        );
+
+        // The scan's own events are next to the damaged report, and now it's the marks that can't be read.
+        let mut scan: culprit_core::SnapshotDraft =
+            serde_json::from_str(include_str!("../../../fixtures/postgres-demo.json")).unwrap();
+        (scan.id, scan.taken_at) = ("20260304T123000.000Z".into(), "2026-03-04T12:30:00Z".into());
+        let changed = ChangeEvent::new(EventKind::Code, EventSource::Database, "f", &scan.taken_at, "changed");
+        history::keep_scan(&directory, &scan, None, std::slice::from_ref(&changed));
+        let marks = directory.join("marks.json");
+        std::fs::write(&marks, "[{").unwrap();
+        let log = timeline.events(&orders, &request).await.unwrap();
+        assert_eq!(log.events, [changed]);
+        let error = timeline.marks("orders").unwrap_err();
+        assert_eq!(said(&log), [error.message.clone()]);
+        assert!(error.message.contains(&marks.display().to_string()), "{}", error.message);
     }
 
     #[tokio::test]
