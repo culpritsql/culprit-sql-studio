@@ -818,6 +818,7 @@
   "engine.aws.iam_sql_server": "Amazon RDS for SQL Server does not support IAM database authentication",
   "engine.aws.iam_sql_server_hint": "Use password authentication for this connection",
   "evidence.compilation_policy_historical": "Retained compilation measurements establish historical work, not current pressure, individual compilation causes or runtime harm.",
+  "evidence.compilation_policy_statement": "Some queries took long to compile, but no text of their statements was saved. Whether a statement asks for it remains unknown.",
   "evidence.statement_grants_historical": "Cached grant history cannot establish the absence or cause of current memory pressure.",
   "incident.agent.step.evidence": "Failed job step",
   "incident.agent.step.named": "Step {id} ({name}) was the last recorded step in this run and failed.",

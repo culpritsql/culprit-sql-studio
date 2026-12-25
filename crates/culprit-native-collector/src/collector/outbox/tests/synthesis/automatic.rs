@@ -591,8 +591,12 @@ async fn archival_releases_derived_pins_and_retires_completed_queue_and_output_m
     let prepared = delivery.prepare(&output.capture.observation_id, contract, vec![]).await.unwrap();
     let derived = stage_and_commit(&store, &owner, Some(&native.manifest().range_id), &prepared).await.unwrap();
     delivery.mark_archived(&derived).await.unwrap();
-    assert!(delivery.evict(&native).await.unwrap());
-    assert_eq!(counts(&outbox).await, (0, 0, 0, 0));
+    // The newest history stays for captures that name statements without their texts. The next one takes its place.
+    assert!(!delivery.evict(&native).await.unwrap());
+    complete(&mut outbox).await;
+    assert!(matches!(turn(&outbox, &observer).await, SynthesisTurn::Committed { .. }));
+    assert!(outbox.delivery().evict(&native).await.unwrap());
+    assert_eq!(counts(&outbox).await, (0, 1, 1, 0), "only the next history is left");
     assert!(matches!(turn(&outbox, &observer).await, SynthesisTurn::Idle));
     assert!(store.load(&derived.manifest().range_id).await.is_ok());
 }
@@ -803,6 +807,49 @@ async fn an_analysis_and_the_status_name_a_catalog_that_the_queue_had_no_room_fo
     let (context, issues) = analysis(&with);
     assert_eq!(context, [original(&root, &again), original(&root, &indexes)]);
     assert!(issues.is_empty(), "{issues:?}");
+}
+
+#[tokio::test]
+async fn compile_counters_are_analyzed_beside_the_newest_query_history_of_their_database_and_say_when_it_had_to_go() {
+    use crate::capture_fixtures::compilation_definitions::compilation_definition_evidence_cases;
+    let temp = tempfile::tempdir().unwrap();
+    let (root, mut outbox) = box_at(&temp);
+    let seen = Arc::new(Mutex::new(vec![]));
+    let observer = automatic(seen.clone(), None);
+    install(&mut outbox, &observer).await;
+    let case = |name| compilation_definition_evidence_cases().into_iter().find(|case| case.name == name).unwrap();
+    let (texts, text_rows) = case("matched").definitions.unwrap();
+    let (other_texts, other_rows) = case("changed_namespace").definitions.unwrap();
+    let (counters, counter_rows) = case("matched").current;
+
+    let older = captured_fixture(&mut outbox, texts.clone(), text_rows.clone()).await;
+    let newest = captured_fixture(&mut outbox, texts, text_rows).await;
+    let other = captured_fixture(&mut outbox, other_texts.clone(), other_rows.clone()).await;
+    let counted = captured_fixture(&mut outbox, counters.clone(), counter_rows.clone()).await;
+    for _ in 0..4 {
+        assert!(matches!(turn(&outbox, &observer).await, SynthesisTurn::Committed { .. }));
+    }
+    // The queue needs the room, and the history leaves for the next one of another database.
+    let grow =
+        "UPDATE synthesis_context_heads SET bytes=(SELECT json_extract(limits_json,'$.max_bytes')/3 FROM metadata)";
+    outbox.files.run(|| move |files| Ok(files.journal.test_conn().execute(grow, []).unwrap())).await.unwrap();
+    captured_fixture(&mut outbox, other_texts, other_rows).await;
+    let counted_again = captured_fixture(&mut outbox, counters, counter_rows).await;
+    for _ in 0..2 {
+        assert!(matches!(turn(&outbox, &observer).await, SynthesisTurn::Committed { .. }));
+    }
+
+    let seen = seen.lock().unwrap();
+    let analysis = |manifest: &CollectionManifest| {
+        let found = seen.iter().find(|seen| seen.primary.capture == manifest.capture).unwrap();
+        (found.context.clone(), found.issues.clone())
+    };
+    let no_catalog = vec![SynthesisContextIssue::CatalogNotRetainedAsOf];
+    assert_eq!(analysis(&counted), (vec![original(&root, &newest)], no_catalog.clone()));
+    for history in [&older, &newest, &other] {
+        assert_eq!(analysis(history), (vec![], no_catalog.clone()), "no other analysis reads these texts");
+    }
+    assert_eq!(analysis(&counted_again), (vec![], vec![SynthesisContextIssue::CatalogDropped]));
 }
 
 #[tokio::test]

@@ -266,6 +266,7 @@ impl Files {
         // Exact ancestry is already selected. Required log endpoints get the remaining finite context slots
         // before optional catalog enrichment; any omitted context still records ContextLimit.
         let mut left_out = Vec::<heads::Hint>::new();
+        let mut has_catalog = false;
         for (kind, hint) in retained {
             read.check()?;
             if !selection.register_reference(&hint.capture)? {
@@ -280,6 +281,7 @@ impl Files {
                 && (left_out.iter().any(|newer| newer.same_catalog(&hint)) || !self.has_room_for(read, &hint)?)
             {
                 selection.issue(SynthesisContextIssue::CatalogOverLimit { capture: hint.capture.clone() });
+                has_catalog |= !catalog::holds_statements(&hint.source);
                 left_out.push(hint);
                 continue;
             }
@@ -289,14 +291,17 @@ impl Files {
                 return Err(locate_error!(integrity()));
             }
             match kind {
-                RetainedContextKind::Catalog => selection.catalogs.push(capture.original().key()?),
+                RetainedContextKind::Catalog => {
+                    has_catalog |= !catalog::holds_statements(&hint.source);
+                    selection.catalogs.push(capture.original().key()?);
+                }
                 RetainedContextKind::NativePoint(binding) => selection.points.push(binding),
             }
             selection.context.push(capture);
         }
         if dropped {
             selection.issue(SynthesisContextIssue::CatalogDropped);
-        } else if selection.catalogs.is_empty() && left_out.is_empty() {
+        } else if !has_catalog {
             selection.issue(SynthesisContextIssue::CatalogNotRetainedAsOf);
         }
         let plan = ContextPlan {
@@ -375,8 +380,9 @@ impl Files {
     }
 
     fn has_room_for(&self, read: &CompletedCaptureRead, catalog: &heads::Hint) -> Result<bool> {
-        let rows = catalog.source.observation.snapshot().ok_or_else(|| locate_error!(integrity()))?.records;
-        let recorded = self.journal.capture(&catalog.capture.capture.observation_id)?;
+        let id = &catalog.capture.capture.observation_id;
+        let rows = self.journal.with_conn(|conn| capture_journal::rows_of(conn, id))?;
+        let recorded = self.journal.capture(id)?;
         Ok(read.has_room_for(rows, recorded.charged_bytes))
     }
 

@@ -14,8 +14,11 @@ use crate::{
 };
 use culprit_checks::replica_lag::{Lasting, missing_confirmation};
 use culprit_evidence::original_projection::{
+    SelectedOriginals,
+    changes::preceding_replication,
     coverage::RetainedCoverage,
     finding::OperationalEvidence,
+    query_history::{QueryDefinitionSelection, history_beside},
     state::{CapturedRows, record_sources},
 };
 use culprit_model::{
@@ -87,17 +90,33 @@ impl SavedRow for Observation {
     }
 }
 
+/// The other captures that belong to one, for a read that needs more than its own rows.
+#[derive(Clone, Copy, Default)]
+pub struct Beside<'a> {
+    /// The same capture one round earlier, for what counts only when it lasts.
+    before: Option<&'a NativeProjection<'a>>,
+    /// The newest query history of the same database, for the texts of its statements.
+    history: Option<&'a NativeProjection<'a>>,
+}
+
+impl<'a> Beside<'a> {
+    pub fn select(selection: &SelectedOriginals<'a, TelemetryRecord>) -> Result<Self> {
+        Ok(Self { before: preceding_replication(selection)?, history: history_beside(selection)? })
+    }
+}
+
 /// An engine's saved captures, without the type of its facts.
 pub trait SavedCaptures: RowRules {
     /// What the checks do with this kind of capture.
     fn use_in_scan(&self, source: SavedSource<NativeDataset>, subject: CaptureSubject) -> ScanUse<()>;
-    /// Only for a dataset that the engine reads for a scan. `before` is the same capture one round earlier, for what
-    /// counts only when it lasts.
+    /// Whether this kind of capture names statements whose texts are in another one.
+    fn needs_statements(&self, source: SavedSource<NativeDataset>, subject: CaptureSubject) -> bool;
+    /// Only for a dataset that the engine reads for a scan.
     fn write(
         &self,
         dataset: SnapshotDataset,
         original: &NativeProjection<'_>,
-        before: Option<&NativeProjection<'_>>,
+        beside: Beside<'_>,
         snapshot: &mut SnapshotDraft,
         measured: &mut OperationalEvidence,
     ) -> Result<()>;
@@ -161,11 +180,15 @@ impl SavedCaptures for SharedCaptures {
         }
     }
 
+    fn needs_statements(&self, _: SavedSource<NativeDataset>, _: CaptureSubject) -> bool {
+        false
+    }
+
     fn write(
         &self,
         _dataset: SnapshotDataset,
         _original: &NativeProjection<'_>,
-        _before: Option<&NativeProjection<'_>>,
+        _beside: Beside<'_>,
         _snapshot: &mut SnapshotDraft,
         _measured: &mut OperationalEvidence,
     ) -> Result<()> {
@@ -192,6 +215,13 @@ pub(crate) fn use_in_scan(source: &CollectionDescription) -> Option<ScanUse<()>>
     Some(captures_of(&source.target.engine()).use_in_scan(saved, subject))
 }
 
+/// Whether the checks can judge this capture only with the texts from a query history of the same database.
+pub fn needs_statements(source: &CollectionDescription) -> bool {
+    let saved = SavedSource::of(source.observation.collection()).zip(CaptureSubject::of(&source.target));
+    let captures = captures_of(&source.target.engine());
+    saved.is_some_and(|(saved, subject)| captures.needs_statements(saved, subject))
+}
+
 /// Why no check looked for findings in this capture.
 pub(crate) fn without_findings<Finding>(source: &CollectionDescription) -> ProjectedFindings<Finding> {
     match use_in_scan(source) {
@@ -215,11 +245,15 @@ where
         self.answer(source, subject).map(|_| ())
     }
 
+    fn needs_statements(&self, source: SavedSource<NativeDataset>, subject: CaptureSubject) -> bool {
+        matches!(self.answer(source, subject), ScanUse::Read(ScanRead::WithStatements(_)))
+    }
+
     fn write(
         &self,
         dataset: SnapshotDataset,
         original: &NativeProjection<'_>,
-        before: Option<&NativeProjection<'_>>,
+        beside: Beside<'_>,
         snapshot: &mut SnapshotDraft,
         measured: &mut OperationalEvidence,
     ) -> Result<()> {
@@ -228,7 +262,7 @@ where
             return Err(locate_error!(invalid()));
         };
         match read {
-            ScanRead::Rows(explain) => {
+            ScanRead::Rows(explain) | ScanRead::WithStatements(explain) => {
                 let source = original.source();
                 let scope = match &source.observation {
                     SourceObservation::Snapshot { header: None, scope: Some(fact), .. } => (self.fact)(fact),
@@ -237,7 +271,10 @@ where
                 let rows = CapturedRows::<Observation>::verified_points(original)?;
                 let settings = std::mem::take(&mut snapshot.settings);
                 let complete = original.is_read_complete();
-                let capture = SavedCapture { source, scope, settings: &settings, rows, complete };
+                let history = beside.history.filter(|_| matches!(read, ScanRead::WithStatements(_)));
+                let texts = history.map(NativeProjection::query_definitions).transpose()?.flatten();
+                let statements = texts.as_ref().map(QueryDefinitionSelection::evidence);
+                let capture = SavedCapture { source, scope, settings: &settings, statements, rows, complete };
                 let parts = explain(&capture)?;
                 write_parts(parts, source, &capture.rows, complete, snapshot, measured)?;
                 snapshot.settings = settings;
@@ -254,13 +291,14 @@ where
                 let rows = rows.collect::<Result<_>>()?;
                 let complete = original.is_read_complete();
                 let settings = &snapshot.settings;
-                let parts = explain(&SavedCapture { source, scope: None, settings, rows, complete })?;
+                let capture = SavedCapture { source, scope: None, settings, statements: None, rows, complete };
+                let parts = explain(&capture)?;
                 write_parts(parts, source, &[], complete, snapshot, measured)
             }
             ScanRead::Waits(explain) => write_waits(explain, original, snapshot, measured),
             ScanRead::Copies(explain) => {
                 let copies = |original| copies(original, self.fact, explain);
-                write_copies(copies(original)?, before.map(copies).transpose()?, original, snapshot, measured)
+                write_copies(copies(original)?, beside.before.map(copies).transpose()?, original, snapshot, measured)
             }
         }
     }
@@ -297,6 +335,7 @@ where
         own_pressure,
         catalog,
         measured: selected,
+        about,
     } = parts;
     match sources {
         ScanSources::Explained(outcomes) => {
@@ -349,6 +388,9 @@ where
         RetainedCoverage::record_posture(&mut snapshot.sources)?;
     }
     record_rows(selected, measured);
+    for (subject, position) in about {
+        measured.record_subject(subject, position);
+    }
     Ok(())
 }
 

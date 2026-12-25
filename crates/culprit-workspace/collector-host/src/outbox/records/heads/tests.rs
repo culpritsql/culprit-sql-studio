@@ -24,7 +24,10 @@ const DAILY: [(&str, u64); 9] = [
     ("partitions", 8 * KIB),
     ("statistics", 214 * KIB),
 ];
-const HOURLY: [(&str, u64); 8] = [
+/// The query history that an analysis takes statement texts from.
+const TEXTS: &str = "statement-texts";
+const HOURLY: [(&str, u64); 9] = [
+    (TEXTS, 7_500 * KIB),
     ("operational", 23 * KIB),
     ("wait-counters", 20 * KIB),
     ("plan-cache", 60 * KIB),
@@ -133,15 +136,16 @@ fn retain_one(tx: &CaptureTx<'_>, sequence: &mut i64, database: &str, kind: &str
         manifest_sha256: digest(id.as_bytes()),
         source_scope_id: digest(database.as_bytes()),
     };
-    let head =
-        ContextHead { capture, source: "{}".into(), from: at.to_string(), until: at.to_string(), family: kind.into() };
-    retain(tx, head, database, MAX_SYNTHESIS_RETAINED_VERSIONS).unwrap();
+    let (from, until) = (at.to_string(), at.to_string());
+    let goes_first = kind == TEXTS;
+    let head = ContextHead { capture, source: "{}".into(), from, until, family: kind.into(), goes_first };
+    retain(tx, head, database, if goes_first { 1 } else { MAX_SYNTHESIS_RETAINED_VERSIONS }).unwrap();
     id
 }
 
 /// Two days of a collector: a poll a minute, which nobody reads later, hourly counters and settings, and the daily
-/// catalogs, each database at an hour of its own.
-fn two_days(databases: usize) {
+/// catalogs, each database at an hour of its own. How many of them have lost their statement texts at the end.
+fn two_days(databases: usize) -> usize {
     let mut queue = Queue::new(OutboxLimits::default());
     let names = (0..databases).map(|index| format!("database-{index}")).collect::<Vec<_>>();
     let mut newest = BTreeMap::<(&str, &str), String>::new();
@@ -162,24 +166,47 @@ fn two_days(databases: usize) {
             assert!(tx.db().execute(gone, []).unwrap() >= databases * 60);
         });
     }
+    let without_texts = names.iter().filter(|name| queue.dropped(name) == [TEXTS]).count();
     for ((name, kind), id) in &newest {
+        if *kind == TEXTS && queue.dropped(name) == [TEXTS] {
+            continue;
+        }
         let kinds = queue.kinds(name);
         assert_eq!(kinds.get(*kind).and_then(|versions| versions.first()), Some(id), "{name} lost its newest {kind}");
     }
     for kind in ["tables", "indexes", "columns", "settings"] {
         assert!(names.iter().all(|name| queue.kinds(name)[kind].len() == 2), "{kind}");
     }
-    assert!(queue.journal.status(1, None).unwrap().dropped_context.is_empty());
+    let dropped = queue.journal.status(1, None).unwrap().dropped_context;
+    assert_eq!(dropped.values().sum::<u32>() as usize, without_texts, "nothing else is missing");
+    without_texts
 }
 
 #[test]
 fn five_databases_keep_their_newest_catalogs_through_two_days() {
-    two_days(5);
+    assert_eq!(two_days(5), 0);
 }
 
 #[test]
 fn fifty_databases_keep_their_newest_catalogs_through_two_days() {
-    two_days(50);
+    let without_texts = two_days(50);
+    assert!((1..50).contains(&without_texts), "only the large query histories don't all fit: {without_texts}");
+}
+
+#[test]
+fn the_query_history_makes_room_for_every_other_kind_and_the_oldest_one_goes_first() {
+    let mut queue = Queue::new(OutboxLimits { max_bytes: 40 * MIB, max_captures: 8192 });
+    for database in ["shop", "orders"] {
+        queue.retain(database, TEXTS, 3 * MIB, 0);
+        queue.retain(database, "tables", MIB, 0);
+        queue.retain(database, "tables", MIB, DAY_MS);
+    }
+    assert!(queue.dropped("shop").is_empty(), "ten megabytes fit");
+    queue.retain("shop", "indexes", MIB, DAY_MS);
+    assert_eq!((queue.dropped("shop"), queue.dropped("orders")), (vec![TEXTS.to_owned()], vec![]));
+    assert_eq!(queue.kinds("shop")["tables"].len(), 2, "not even an old version goes for it");
+    queue.retain("shop", TEXTS, 3 * MIB, DAY_MS);
+    assert_eq!((queue.dropped("shop"), queue.dropped("orders")), (vec![], vec![TEXTS.to_owned()]));
 }
 
 #[test]

@@ -13,7 +13,13 @@ use crate::{
     facts::{MssqlFact, selected::SelectedRead, snapshot::SnapshotSample},
     operations::reads::cleanup::RetainedCleanup,
     plan_cache::summary::PlanCacheSummary,
-    query_store::{self, RecordedMode},
+    query_store::{
+        self, RecordedMode,
+        compilation::{
+            capture::{CompilationPoint, CompilationSample},
+            saved,
+        },
+    },
     read_sources::catalog::SEQUENCE_CAPACITY,
     resources::{
         sample::ResourceSample,
@@ -36,7 +42,8 @@ use culprit_model::{
 use culprit_protocol::{
     DatasetFields, StateSnapshotDescription,
     activity::{ActivityLock, RequestPoint, RequestSession},
-    captured_snapshot::OperationalSource,
+    captured_snapshot::{OperationalSource, history::HistorySource},
+    query_definitions::{DefinitionSource, QueryDefinition},
     saved_scan::{
         CopyFact, DatabaseWaits, OwnParts, SavedCapture, SavedRow, SavedScans, SavedSource, ScanAnswer, ScanParts,
         ScanRead, ScanSources, ScanUse, ServerRead,
@@ -63,20 +70,41 @@ impl OwnParts for MssqlParts {
 
 /// A host's capture, as these reads take it.
 pub trait ScanSource<Row>:
-    CollectionSource + StorageSource + OperationalSource<Row, NativeDataset: From<MssqlDataset> + PartialEq>
+    CollectionSource
+    + StorageSource
+    + OperationalSource<Row, NativeDataset: From<MssqlDataset> + PartialEq>
+    + HistorySource<Record: for<'a> From<&'a QueryDefinition>>
+    + DefinitionSource
 {
 }
 
 impl<Source, Row> ScanSource<Row> for Source where
-    Source: CollectionSource + StorageSource + OperationalSource<Row, NativeDataset: From<MssqlDataset> + PartialEq>
+    Source: CollectionSource
+        + StorageSource
+        + OperationalSource<Row, NativeDataset: From<MssqlDataset> + PartialEq>
+        + HistorySource<Record: for<'a> From<&'a QueryDefinition>>
+        + DefinitionSource
 {
 }
 
 /// A host's row, as these reads take it.
-pub trait ScanRow<Fact>: SavedRow + ResourceSample + SnapshotSample<NativeFact = Fact> + StorageEvidence {}
+pub trait ScanRow<Fact>:
+    SavedRow
+    + ResourceSample
+    + SnapshotSample<NativeFact = Fact>
+    + StorageEvidence
+    + CompilationSample
+    + From<CompilationPoint>
+{
+}
 
 impl<Row, Fact> ScanRow<Fact> for Row where
-    Row: SavedRow + ResourceSample + SnapshotSample<NativeFact = Fact> + StorageEvidence
+    Row: SavedRow
+        + ResourceSample
+        + SnapshotSample<NativeFact = Fact>
+        + StorageEvidence
+        + CompilationSample
+        + From<CompilationPoint>
 {
 }
 
@@ -114,6 +142,7 @@ where
                     DatabaseAnalysis::SuggestedIndexes => ScanRead::Rows(suggested_indexes),
                     DatabaseAnalysis::IndexCounters => ScanRead::Rows(index_counters),
                     DatabaseAnalysis::Tuning => ScanRead::Facts(tuning),
+                    DatabaseAnalysis::Compilations => ScanRead::WithStatements(compilations),
                 }),
             },
         }
@@ -317,6 +346,27 @@ where
     let mut parts = ScanParts::new(ScanSources::Explained(outcomes));
     parts.delivers = crate::sources::QUERY_STORE.delivers;
     parts.recorded = tuning.map(|tuning| MssqlSnapshotFacts { tuning: Some(tuning), ..Default::default() });
+    Ok(parts)
+}
+
+/// How often queries were compiled, and whether their statements ask for it.
+fn compilations<Session, Lock, Source, Row>(
+    capture: &SavedCapture<'_, Fact<Session, Lock, Source, Row>, Source, Row>,
+) -> Parts<Session, Lock, Source, Row>
+where
+    Session: RequestSession + 'static,
+    Lock: ActivityLock + 'static,
+    Source: ScanSource<Row> + 'static,
+    Row: ScanRow<Fact<Session, Lock, Source, Row>> + 'static,
+{
+    let [read] = header(capture.source)?.sources.as_slice() else { return Err(locate_error!(invalid())) };
+    let outcome = read_outcome(read, capture.rows.len(), capture.complete)?;
+    let context = capture.source.operational_context()?;
+    let rows: Vec<_> = capture.rows().collect();
+    let (read, outcome) = saved::read(context, rows.into_iter(), outcome, capture.statements)?;
+    let mut parts = ScanParts::new(ScanSources::Explained(vec![outcome]));
+    parts.facts.push(MssqlFact::QueryCompilation(Box::new(read.into())));
+    parts.about = capture.rows.iter().map(|(position, row)| (row.sample().key.to_owned(), *position)).collect();
     Ok(parts)
 }
 

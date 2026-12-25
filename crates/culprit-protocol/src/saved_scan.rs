@@ -5,6 +5,7 @@
 
 use crate::{
     CollectionTarget, DatasetFields, ObservedSample, TelemetryCollection,
+    captured_snapshot::history::definitions::QueryDefinitionEvidence,
     own_rows::FactOwner,
     wait_semantics::{WaitCounterObservation, counters::WaitCounterRead},
 };
@@ -124,6 +125,8 @@ pub struct SavedCapture<'a, Own, Source, Row> {
     pub scope: Option<&'a Own>,
     /// The settings of the same database, as they were last read before this capture.
     pub settings: &'a [Setting],
+    /// The statement texts of the same database, for a read that asks for them. `None` if none were saved.
+    pub statements: Option<QueryDefinitionEvidence<'a, Source>>,
     /// Each row, with its position in the capture.
     pub rows: Vec<(usize, &'a Row)>,
     pub complete: bool,
@@ -203,6 +206,8 @@ pub struct ScanParts<Own, Recorded: OwnParts> {
     pub own_pressure: Option<Recorded::Pressure>,
     pub catalog: Option<EditCatalog<Recorded::Index>>,
     pub measured: Vec<MeasuredRow>,
+    /// The rows that a finding about this subject rests on, by the key of the subject.
+    pub about: Vec<(String, usize)>,
 }
 
 /// The row that a finding with this cause rests on, by its position in the capture.
@@ -225,6 +230,7 @@ impl<Own, Recorded: OwnParts> ScanParts<Own, Recorded> {
             own_pressure: None,
             catalog: None,
             measured: Vec::new(),
+            about: Vec::new(),
         }
     }
 }
@@ -245,6 +251,8 @@ type ReadRows<Own, Source, Row, Recorded> = fn(&SavedCapture<'_, Own, Source, Ro
 
 pub enum ScanRead<Own, Source, Row, Recorded: OwnParts> {
     Rows(ReadRows<Own, Source, Row, Recorded>),
+    /// Its rows name statements. The host looks for their texts in the newest query history of the same database.
+    WithStatements(ReadRows<Own, Source, Row, Recorded>),
     /// The rows are the engine's own facts, for a capture that keeps nothing else. The engine explains their sources.
     Facts(ReadRows<Own, Source, Own, Recorded>),
     /// The host keeps the checked counters. The rows are in the order of the capture.

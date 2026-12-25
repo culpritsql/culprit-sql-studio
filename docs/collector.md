@@ -3159,13 +3159,14 @@ Whatever the outbox keeps about its captures counts towards its bytes.
 
 Analyses also read captures that were saved before their own, for example yesterday's tables and indexes. For each
 database the outbox keeps the newest two of every kind, up to 64 kinds, so no database can push out what another one
-needs. Together they may hold a quarter of `limits`, in captures and in bytes. Beyond that, or when the outbox comes
-near its limits, older versions leave first, then those of databases that nobody has collected for two days, then the
-largest kind of the database that holds the most. No new capture waits for them as long as the archive answers.
-If the newest one of a kind had to leave, the analyses of that database give the reason `catalog-dropped`, the service
-reports the event `outbox-context-dropped` with the number of missing kinds for each connection, and
-`culprit_collector_outbox_dropped_context{connection}` has the same number until the next one is saved. If that goes
-on, raise `limits`.
+needs. Of the query history, which is much larger, it keeps only the newest one, because the compile counters name
+their statements without the texts. Together they may hold a quarter of `limits`, in captures and in bytes. Beyond
+that, or when the outbox comes near its limits, the query histories leave first, then older versions, then those of
+databases that nobody has collected for two days, then the largest kind of the database that holds the most. No new
+capture waits for them as long as the archive answers. If the newest one of a kind had to leave, the analyses of
+that database give the reason `catalog-dropped`, the service reports the event `outbox-context-dropped` with the
+number of missing kinds for each connection, and `culprit_collector_outbox_dropped_context{connection}` has the same
+number until the next one is saved. If that goes on, raise `limits`.
 
 At a start, the diagnoses and samples that come back from the archive need room as well. If there is too little, the
 collector archives and diagnoses what it holds, takes back the rest as room gets free, and only then reads its databases

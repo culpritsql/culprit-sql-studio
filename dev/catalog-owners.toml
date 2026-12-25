@@ -259,6 +259,7 @@ keys = [
   "engine.aws.iam_sql_server",
   "engine.aws.iam_sql_server_hint",
   "evidence.compilation_policy_historical",
+  "evidence.compilation_policy_statement",
   "evidence.statement_grants_historical",
   "incident.native.ag.reason",
   "incident.native.agent.failure",

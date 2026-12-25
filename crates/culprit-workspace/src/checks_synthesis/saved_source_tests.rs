@@ -91,7 +91,6 @@ fn every_recipe_of_every_engine_reaches_a_check_or_says_why_not() {
         ("mssql.cached-runtime", &[]),
         ("mssql.managed-instance-resource-history", &["tier-limit"]),
         ("mssql.pool-resource-history", &["tier-limit"]),
-        ("mssql.query-compilation", &["compilation-policy"]),
         ("mssql.resource-history", &["tier-limit"]),
         ("mssql.statement-grants", &["memory-grant"]),
         ("mysql.group-replication", &["cluster-health"]),

@@ -1,10 +1,12 @@
 //! Suggested indexes, index counters and tuning advice say little alone. They are judged beside the saved catalog.
 use super::*;
+use crate::capture_fixtures::compilation_definitions::compilation_definition_evidence_cases;
 use culprit_core::{
     Observation, ObservationBody,
     facts::{EngineFact, MssqlFact},
     source_id,
 };
+use culprit_evidence::analytical::evidence::RecoveryPayloadBudget;
 use culprit_model::{ResetMarker, check_evidence::CheckStatus};
 use culprit_mssql::catalog::{
     capture::CatalogRead,
@@ -240,4 +242,45 @@ async fn saved_tuning_advice_is_judged_and_a_forced_plan_only_while_query_store_
     let quiet = saved(applied, source_id::TUNING_RECOMMENDATIONS, &[]).await;
     assert_eq!(quiet.description.output_coverage.findings, DerivedOutputCoverage::Evaluated);
     assert_eq!(found(&quiet, "tuning-advice"), 0, "SQL Server already applied it");
+}
+
+/// Each case is one query whose compile counters were saved, and what a saved query history knows about its statement.
+#[tokio::test]
+async fn saved_compile_counters_are_judged_by_the_statement_in_the_saved_history_and_never_pass_without_it() {
+    for (index, case) in compilation_definition_evidence_cases().into_iter().enumerate() {
+        let sequence = 50 + index as u64 * 2;
+        let (source, rows) = case.current;
+        let counters = &[EvidenceFamily::OperationalSamples];
+        let counters = Fixture::with_sequence(source, rows, sequence).await.read_families(counters).await;
+        let texts = match case.definitions {
+            Some((source, rows)) => {
+                let texts = &[EvidenceFamily::QueryDefinitions];
+                let saved = Fixture::with_sequence(source, rows, sequence + 1).await;
+                // The collector reads its own queue, which has every text in full. A warehouse cuts the long ones.
+                Some(saved.read_families_with_recovery(texts, RecoveryPayloadBudget::default()).await)
+            }
+            None => None,
+        };
+        let beside: Vec<_> = texts.iter().collect();
+        let diagnosis = policy().synthesize_captures(&counters, &beside, RECORDED_AT, &display()).unwrap();
+        diagnosis.validate().unwrap();
+        assert_eq!(diagnosis.description.output_coverage.findings, DerivedOutputCoverage::Evaluated);
+
+        let found: Vec<_> = diagnosis.findings.iter().filter(|row| row.finding.check == "compilation-policy").collect();
+        assert_eq!(found.len(), usize::from(case.expensive_directive), "{}", case.name);
+        assert!(found.iter().all(|row| !row.inputs.is_empty()), "{}: the finding names its row", case.name);
+
+        let knows_enough = match case.name {
+            "matched" | "endpoint_alias" | "short_unicode_sql" | "ordinary_statement" | "monitoring" | "internal" => {
+                true
+            }
+            // Too cheap to be worth a warning, whatever the statement says.
+            "cheap_directive" | "native_zero" | "native_large_count" => true,
+            _ => false,
+        };
+        let checks = &diagnosis.description.finding_evaluations.checks;
+        let state = checks.iter().find(|state| state.check == "compilation-policy").unwrap();
+        let reason = state.reason.as_deref().unwrap_or_default();
+        assert_eq!(reason.contains("no text of their statements"), !knows_enough, "{}: {reason}", case.name);
+    }
 }

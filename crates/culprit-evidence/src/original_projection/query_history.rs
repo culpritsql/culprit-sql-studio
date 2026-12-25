@@ -1,32 +1,92 @@
 //! Bind each selected history family to its own original source, count and positions.
-use super::references::validate_capture;
+use super::{OriginalProjection, SelectedOriginals, references::validate_capture};
 use crate::analytical::evidence::{EvidenceCapture, EvidenceDomain};
-use culprit_model::{EngineId, Error, Result, error_detail::DeliveryProblem};
-use culprit_protocol::TelemetryStream;
+use culprit_model::{EngineId, Error, Result, error_detail::DeliveryProblem, time::UtcInstant};
 use culprit_protocol::captured_snapshot::history::definitions::{QueryDefinitionEvidence, ReferencedQueryDefinition};
 use culprit_protocol::captured_snapshot::{
     CapturedReadRef, CapturedStreamRows,
     history::{CapturedQueryHistoryRead, HistorySource, QueryHistoryFragment},
 };
 use culprit_protocol::query_definitions::QueryDefinition;
+use culprit_protocol::{RetainedRecord, TelemetryStream, database_resource_id, source_observation::CollectionSource};
 
 /// The native interpreter receives the original borrowed definitions and the
 /// complete declared selection, including any gaps in the recovered body.
-pub struct QueryDefinitionSelection<'a, D: EvidenceDomain> {
-    capture: &'a EvidenceCapture<D>,
+pub struct QueryDefinitionSelection<'a, Source> {
+    source: &'a Source,
     read: CapturedReadRef,
     rows: Vec<ReferencedQueryDefinition<'a>>,
+    selected_rows: u32,
+    read_complete: bool,
 }
 
-impl<D: EvidenceDomain> QueryDefinitionSelection<'_, D> {
-    pub fn evidence(&self) -> QueryDefinitionEvidence<'_, D::Source> {
+impl<Source> QueryDefinitionSelection<'_, Source> {
+    pub fn evidence(&self) -> QueryDefinitionEvidence<'_, Source> {
         QueryDefinitionEvidence {
-            source: self.capture.source(),
+            source: self.source,
             read: &self.read,
             rows: &self.rows,
-            selected_rows: self.capture.metrics().selected_rows,
-            read_complete: self.capture.is_read_complete(),
+            selected_rows: self.selected_rows,
+            read_complete: self.read_complete,
         }
+    }
+}
+
+/// The newest query history of the same database. A query keeps its text as long as its entry lives, so it doesn't
+/// matter whether the history was read before the primary capture or after it.
+pub fn history_beside<'a, Row>(
+    selection: &SelectedOriginals<'a, Row>,
+) -> Result<Option<&'a OriginalProjection<'a, Row>>>
+where
+    Row: RetainedRecord<Source: HistorySource<Record = Row> + CollectionSource>,
+{
+    let database = |original: &OriginalProjection<'_, Row>| {
+        let (target, _) = original.source().target_partition();
+        target.database().map(database_resource_id).transpose()
+    };
+    let Some(wanted) = database(selection.primary())? else { return Ok(None) };
+    let mut newest = None;
+    for &original in selection.all().iter().skip(1) {
+        if original.source().history_scope().is_none() || database(original)?.as_ref() != Some(&wanted) {
+            continue;
+        }
+        let ended = UtcInstant::parse(original.collected_until())?;
+        if newest.as_ref().is_none_or(|(before, _)| *before < ended) {
+            newest = Some((ended, original));
+        }
+    }
+    Ok(newest.map(|(_, original)| original))
+}
+
+impl<'a, Row> OriginalProjection<'a, Row>
+where
+    Row: RetainedRecord<Source: HistorySource<Record = Row>>,
+    &'a QueryDefinition: TryFrom<&'a Row, Error = Error>,
+{
+    /// The statement texts in this history. `None` if it wasn't asked for any.
+    pub fn query_definitions(&self) -> Result<Option<QueryDefinitionSelection<'a, Row::Source>>> {
+        let stream = TelemetryStream::QueryDefinitions;
+        let Some(selected_rows) = self.captured_rows(stream) else { return Ok(None) };
+        let read = CapturedReadRef::new(
+            self.source(),
+            self.capture().clone(),
+            self.capture_manifest_sha256().into(),
+            vec![CapturedStreamRows { stream, rows: selected_rows }],
+        )?;
+        let texts = self.records().iter().enumerate().filter(|(_, record)| record.row().record.stream() == stream);
+        let rows = texts.map(|(position, record)| {
+            let definition =
+                <&QueryDefinition>::try_from(&record.row().record).map_err(super::state::reports::invalid_receipt)?;
+            Ok(ReferencedQueryDefinition { reference: self.reference(position)?, definition })
+        });
+        let rows = rows.collect::<Result<Vec<_>>>()?;
+        Ok(Some(QueryDefinitionSelection {
+            source: self.source(),
+            read,
+            rows,
+            selected_rows,
+            read_complete: self.is_read_complete(),
+        }))
     }
 }
 
@@ -50,7 +110,7 @@ where
         )
     }
 
-    pub fn query_definitions<'a>(&'a self, engine: EngineId) -> Result<QueryDefinitionSelection<'a, D>>
+    pub fn query_definitions<'a>(&'a self, engine: EngineId) -> Result<QueryDefinitionSelection<'a, D::Source>>
     where
         &'a QueryDefinition: TryFrom<&'a D::Row, Error = Error>,
     {
@@ -67,7 +127,13 @@ where
                 Ok(ReferencedQueryDefinition { reference: super::references::from_record(self, record)?, definition })
             })
             .collect::<Result<Vec<_>>>()?;
-        Ok(QueryDefinitionSelection { capture: self, read, rows })
+        Ok(QueryDefinitionSelection {
+            source: self.source(),
+            read,
+            rows,
+            selected_rows: self.metrics().selected_rows,
+            read_complete: self.is_read_complete(),
+        })
     }
 
     pub fn query_history_fragments<Page>(

@@ -20,6 +20,7 @@ pub use history::{Compilation, CompileHistory};
 mod timings;
 pub use timings::{MssqlCompilationStage, MssqlCompilationTimings};
 pub mod report;
+pub(crate) mod saved;
 pub mod view;
 
 /// This source's durable namespace is Query Store's logical database. Neither a compute epoch, endpoint alias

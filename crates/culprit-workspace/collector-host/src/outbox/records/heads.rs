@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// `synthesis_dropped_heads` names each kind whose newest entry had to go for room, until the next one is retained.
 pub(crate) const SCHEMA: &str = "
-CREATE TABLE synthesis_context_heads(head_key TEXT PRIMARY KEY,scope_key TEXT NOT NULL,family_key TEXT NOT NULL,observation_id TEXT NOT NULL,capture_json TEXT NOT NULL,source_json TEXT NOT NULL,collected_from TEXT NOT NULL,collected_until TEXT NOT NULL,epoch INTEGER NOT NULL,sequence INTEGER NOT NULL,bytes INTEGER NOT NULL CHECK(bytes>=0));
+CREATE TABLE synthesis_context_heads(head_key TEXT PRIMARY KEY,scope_key TEXT NOT NULL,family_key TEXT NOT NULL,observation_id TEXT NOT NULL,capture_json TEXT NOT NULL,source_json TEXT NOT NULL,collected_from TEXT NOT NULL,collected_until TEXT NOT NULL,epoch INTEGER NOT NULL,sequence INTEGER NOT NULL,bytes INTEGER NOT NULL CHECK(bytes>=0),goes_first INTEGER NOT NULL CHECK(goes_first IN (0,1)));
 CREATE INDEX synthesis_head_scope ON synthesis_context_heads(scope_key,family_key,epoch DESC,sequence DESC);
 CREATE INDEX synthesis_head_bytes ON synthesis_context_heads(bytes);
 CREATE INDEX synthesis_head_capture ON synthesis_context_heads(observation_id);
@@ -28,6 +28,8 @@ pub struct ContextHead {
     pub from: String,
     pub until: String,
     pub family: String,
+    /// It is large and few analyses read it, so it makes room for all others.
+    pub goes_first: bool,
 }
 
 /// What an entry costs, and what decides whether it goes first.
@@ -38,6 +40,7 @@ struct Held {
     position: (i64, i64),
     bytes: u64,
     capture: capture_journal::HeldCapture,
+    goes_first: bool,
     is_newest: bool,
     is_abandoned: bool,
 }
@@ -55,7 +58,7 @@ fn allowance(limits: &OutboxLimits) -> Space {
 /// Keeps the newest `versions` of this kind. No database can push out what another one keeps, and no kind the only
 /// entry of a kind that is collected less often.
 pub fn retain(tx: &CaptureTx<'_>, head: ContextHead, scope: &str, versions: u32) -> Result<()> {
-    let ContextHead { capture, source, from, until, family } = head;
+    let ContextHead { capture, source, from, until, family, goes_first } = head;
     let original = &capture;
     let revision = original.capture.revision.as_ref().ok_or_else(|| locate_error!(integrity()))?;
     let epoch = revision.owner_epoch.parse::<i64>().map_err(|_| locate_error!(integrity()))?;
@@ -63,7 +66,7 @@ pub fn retain(tx: &CaptureTx<'_>, head: ContextHead, scope: &str, versions: u32)
     let key = original.key()?;
     tx.db()
         .execute(
-            "INSERT OR IGNORE INTO synthesis_context_heads VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
+            "INSERT OR IGNORE INTO synthesis_context_heads VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
             params![
                 key,
                 scope,
@@ -75,7 +78,8 @@ pub fn retain(tx: &CaptureTx<'_>, head: ContextHead, scope: &str, versions: u32)
                 until,
                 epoch,
                 sequence,
-                capture_journal::charge_of(tx, &original.capture.observation_id)?
+                capture_journal::charge_of(tx, &original.capture.observation_id)?,
+                goes_first
             ],
         )
         .map_err(failed_here!())?;
@@ -155,7 +159,7 @@ fn load(conn: &JournalRead<'_>) -> Result<(Vec<Held>, i64)> {
     let mut query = conn
         .db()
         .prepare(
-            "SELECT observation_id,head_key,scope_key,family_key,epoch,sequence,bytes FROM synthesis_context_heads
+            "SELECT observation_id,head_key,scope_key,family_key,epoch,sequence,bytes,goes_first FROM synthesis_context_heads
              ORDER BY epoch DESC,sequence DESC",
         )
         .map_err(failed_here!())?;
@@ -170,6 +174,7 @@ fn load(conn: &JournalRead<'_>) -> Result<(Vec<Held>, i64)> {
             position: (row.get(4).map_err(failed_here!())?, row.get(5).map_err(failed_here!())?),
             bytes: capture_journal::bytes_from_sql(row.get(6).map_err(failed_here!())?)?,
             capture,
+            goes_first: row.get(7).map_err(failed_here!())?,
             is_newest: false,
             is_abandoned: false,
         });
@@ -200,7 +205,7 @@ fn to_release(mut held: Vec<Held>, enough: impl Fn(Space) -> bool) -> Vec<Held> 
     released
 }
 
-/// Older versions go first, then what nobody collects any more. After that every entry is the only one of its kind, so
+/// Whatever is marked for it goes first, then older versions, then what nobody collects any more. After that every entry is the only one of its kind, so
 /// the largest one goes from the database that holds the most. That costs the fewest kinds, and no database loses one
 /// to another that holds more.
 fn next_to_release(held: &[Held]) -> Option<usize> {
@@ -208,7 +213,8 @@ fn next_to_release(held: &[Held]) -> Option<usize> {
         let going = held.iter().enumerate().filter(|(_, entry)| goes(entry));
         going.min_by_key(|(_, entry)| entry.position).map(|(index, _)| index)
     };
-    oldest(|entry| !entry.is_newest).or_else(|| oldest(|entry| entry.is_abandoned)).or_else(|| {
+    let spare = oldest(|entry| entry.goes_first).or_else(|| oldest(|entry| !entry.is_newest));
+    spare.or_else(|| oldest(|entry| entry.is_abandoned)).or_else(|| {
         let mut holds = BTreeMap::<&str, u64>::new();
         for entry in held {
             *holds.entry(&entry.scope).or_default() += entry.bytes;
@@ -276,7 +282,7 @@ pub fn remove(tx: &CaptureTx<'_>, id: &str) -> Result<()> {
     Ok(())
 }
 pub fn select(conn: &JournalRead<'_>, scope: &str) -> Result<Vec<ContextHead>> {
-    let mut query = conn.db().prepare("SELECT capture_json,source_json,collected_from,collected_until,family_key FROM synthesis_context_heads WHERE scope_key=?1 ORDER BY epoch DESC,sequence DESC").map_err(failed_here!())?;
+    let mut query = conn.db().prepare("SELECT capture_json,source_json,collected_from,collected_until,family_key,goes_first FROM synthesis_context_heads WHERE scope_key=?1 ORDER BY epoch DESC,sequence DESC").map_err(failed_here!())?;
     let rows = query
         .query_map([scope], |row| {
             Ok((
@@ -285,14 +291,15 @@ pub fn select(conn: &JournalRead<'_>, scope: &str) -> Result<Vec<ContextHead>> {
                 row.get::<_, String>(2)?,
                 row.get::<_, String>(3)?,
                 row.get::<_, String>(4)?,
+                row.get::<_, bool>(5)?,
             ))
         })
         .map_err(failed_here!())?
         .collect::<rusqlite::Result<Vec<_>>>()
         .map_err(failed_here!())?;
     rows.into_iter()
-        .map(|(capture, source, from, until, family)| {
-            Ok(ContextHead { capture: capture_journal::decode(&capture)?, source, from, until, family })
+        .map(|(capture, source, from, until, family, goes_first)| {
+            Ok(ContextHead { capture: capture_journal::decode(&capture)?, source, from, until, family, goes_first })
         })
         .collect()
 }

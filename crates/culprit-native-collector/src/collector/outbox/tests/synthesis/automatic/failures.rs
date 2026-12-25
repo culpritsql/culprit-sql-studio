@@ -255,8 +255,12 @@ async fn failed_original_archival_and_restart_retire_capture_markers_without_era
     let recorded = backlog(&outbox).await.failure_watermark;
     let prepared = outbox.delivery().prepare(&manifest.capture.observation_id, contract, vec![]).await.unwrap();
     let committed = stage_and_commit(&store, &owner, None, &prepared).await.unwrap();
+    // The newest history stays for captures that name statements without their texts. The next one takes its place.
+    assert!(!outbox.delivery().evict(&committed).await.unwrap());
+    complete(&mut outbox).await;
+    assert!(matches!(turn(&outbox, &automatic).await, SynthesisTurn::Committed { .. }));
     assert!(outbox.delivery().evict(&committed).await.unwrap());
-    assert_eq!(counts(&outbox).await, (0, 0, 0, 0));
+    assert_eq!(counts(&outbox).await, (0, 1, 1, 0), "only the next history is left");
     let state = backlog(&outbox).await;
     assert_eq!((state.pending, state.failed), (0, 0));
     assert_eq!(state.failure_watermark, recorded);

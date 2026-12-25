@@ -1,7 +1,7 @@
 use super::{
     AnalysisOrigin, AnalysisPolicy, DeliveryProblem, Result, RetainedAccess, Roster, analyze_catalog_originals_in,
     analyze_in, analyze_operational_original_in, analyze_original_for_findings, analyze_original_with_catalogs_in,
-    catalogs, operational, settings, snapshot, statement_counters,
+    catalogs, operational, own, settings, snapshot, statement_counters,
 };
 use crate::evidence::EvidenceCapture;
 use crate::evidence::NativeProjection;
@@ -2256,7 +2256,7 @@ async fn an_operational_meaning_runs_after_owner_and_catalog_admission() {
     assert!(
         operational::analyze_operational_original_registered(
             &original,
-            None,
+            own::Beside::default(),
             &catalogs::CatalogContext::default(),
             &pipeline,
             &excluded,
@@ -2275,7 +2275,7 @@ async fn an_operational_meaning_runs_after_owner_and_catalog_admission() {
     assert!(
         operational::analyze_operational_original_registered(
             &original,
-            None,
+            own::Beside::default(),
             &other_catalog,
             &pipeline,
             &full,
@@ -2288,7 +2288,7 @@ async fn an_operational_meaning_runs_after_owner_and_catalog_admission() {
 
     let report = operational::analyze_operational_original_registered(
         &original,
-        None,
+        own::Beside::default(),
         &catalogs::CatalogContext::default(),
         &pipeline,
         &full,

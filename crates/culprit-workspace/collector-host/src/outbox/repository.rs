@@ -1069,6 +1069,12 @@ pub fn charge_of(conn: &JournalRead<'_>, id: &str) -> Result<i64> {
         .map_err(failed_here!())
 }
 
+pub fn rows_of(conn: &JournalRead<'_>, id: &str) -> Result<u32> {
+    conn.db()
+        .query_row("SELECT coalesce(sum(rows),0) FROM batches WHERE observation_id=?1", [id], |row| row.get(0))
+        .map_err(failed_here!())
+}
+
 /// The limits that the journal was last opened with or set to.
 pub fn limits(conn: &JournalRead<'_>) -> Result<OutboxLimits> {
     let stored: String =
