@@ -1122,7 +1122,7 @@ pub const DECLARED: &[CaptureRead] = &[
         subjects: &[RecipeSubject::Database],
         editions: &[platform::ENGINE_EDITION_ENTERPRISE, platform::ENGINE_EDITION_AZURE_SQL_DATABASE],
         sources: &[blocking::SOURCE],
-        rights: rights::STATE,
+        rights: rights::BOXED_OR_AZURE_STATE,
         limit: CaptureLimit::Source(participants::blocking_budget),
         builtin_safety: true,
         measured_profile: false,
