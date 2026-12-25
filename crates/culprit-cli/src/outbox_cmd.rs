@@ -3,7 +3,10 @@ use clap::Subcommand;
 use culprit_model::error::Result;
 use culprit_native_collector::collector::delivery::recovery::ONLY_COPY;
 use culprit_native_collector::collector::{fleet::settle_outbox, outbox::Outbox};
-use culprit_protocol::{DiscardedQuarantine, OutboxCaptureState, OutboxLimits, OutboxRecovery, QuarantineCounts};
+use culprit_protocol::{
+    DiscardedQuarantine, OutboxCaptureState, OutboxEntry, OutboxLimits, OutboxRecovery, QuarantineCounts,
+    SourceWorkState,
+};
 use culprit_workspace::Workspace;
 use std::path::PathBuf;
 #[cfg(test)]
@@ -82,12 +85,8 @@ pub(crate) async fn run(
                 quarantined = format::count(f64::from(status.held().quarantined)),
                 debts = format::count(status.source_debts as f64)
             );
-            let lines = status
-                .entries
-                .iter()
-                .filter(|entry| entry.state == OutboxCaptureState::Quarantined)
-                .map(|entry| capture_quarantine_line(&entry.capture.observation_id, entry.quarantine_rule.as_ref()))
-                .chain(quarantine_counts_lines(&status.quarantine_rules));
+            let lines =
+                status.entries.iter().flat_map(held_lines).chain(quarantine_counts_lines(&status.quarantine_rules));
             (encode(&status)?, join_lines(message, lines))
         }
         OutboxCommand::Recover { directory } => {
@@ -150,6 +149,17 @@ pub(crate) fn rule_text(rule: Option<&culprit_model::error::NamedRule>) -> Strin
 
 pub(crate) fn capture_quarantine_line(observation: &str, rule: Option<&culprit_model::error::NamedRule>) -> String {
     culprit_model::t!("collector.quarantine.capture", observation = observation, rule = rule_text(rule))
+}
+
+/// Why this capture waits for an operator.
+fn held_lines<Request>(entry: &OutboxEntry<Request>) -> impl Iterator<Item = String> {
+    let observation = &entry.capture.observation_id;
+    let quarantined = (entry.state == OutboxCaptureState::Quarantined)
+        .then(|| capture_quarantine_line(observation, entry.quarantine_rule.as_ref()));
+    let unconfirmed = (entry.source_work == SourceWorkState::Unconfirmed).then(|| {
+        culprit_model::t!("outbox.cli.unconfirmed_capture", observation = observation, connection = &entry.connection)
+    });
+    [quarantined, unconfirmed].into_iter().flatten()
 }
 
 /// Nothing is deleted before somebody has read this.

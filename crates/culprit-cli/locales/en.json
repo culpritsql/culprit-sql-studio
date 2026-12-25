@@ -513,6 +513,7 @@
   "outbox.cli.source_quiescent": "Confirm that you checked the owned database work has stopped.",
   "outbox.cli.status": "Show bounded local capture and capacity status.",
   "outbox.cli.status_result": "Captures: {captures}. Ready: {ready}. Quarantined: {quarantined}. Unconfirmed database work: {debts}.",
+  "outbox.cli.unconfirmed_capture": "Capture {observation} of {connection}: its database work isn't confirmed to have stopped.",
   "outbox.cli.verified": "Capture {observation} passed its integrity checks.",
   "outbox.cli.verify": "Verify a committed capture and quarantine it if integrity checks fail.",
   "window.cli.about": "Read published diagnoses and compatible workload for an archive resource and UTC window",

@@ -117,3 +117,29 @@ fn discard_requires_the_local_outbox_and_capture_id() {
     assert_eq!(observation, "capture-id");
     assert!(crate::Cli::try_parse_from(&args[..5]).is_err());
 }
+
+#[test]
+fn the_status_names_every_capture_that_waits_for_an_operator_and_why() {
+    let lines = |state, source_work| {
+        let capture = culprit_model::CaptureIdentity { observation_id: "aabb".into(), revision: None };
+        let entry = OutboxEntry {
+            capture,
+            connection: "orders".into(),
+            request: (),
+            state,
+            source_work,
+            charged_bytes: 0,
+            problem: None,
+            quarantine_rule: None,
+            quarantined_at: None,
+        };
+        held_lines(&entry).collect::<Vec<_>>()
+    };
+    let quarantined = capture_quarantine_line("aabb", None);
+    let unconfirmed = "Capture aabb of orders: its database work isn't confirmed to have stopped.".to_owned();
+    let (failed, stopped) = (OutboxCaptureState::Quarantined, OutboxCaptureState::Interrupted);
+    assert_eq!(lines(failed, SourceWorkState::Quiescent), [quarantined.clone()]);
+    assert_eq!(lines(stopped, SourceWorkState::Unconfirmed), [unconfirmed.clone()]);
+    assert_eq!(lines(failed, SourceWorkState::Unconfirmed), [quarantined, unconfirmed]);
+    assert_eq!(lines(stopped, SourceWorkState::Quiescent), [""; 0]);
+}
