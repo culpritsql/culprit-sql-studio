@@ -113,6 +113,23 @@ fn replica(queue_size: u64) -> ClickHouseReplica {
     }
 }
 
+/// The collector looks for incidents each minute, and no question may delay that. It reserves the whole time limit of a
+/// read, 5 seconds for its start and 2 for its end.
+#[test]
+fn a_question_about_one_query_fits_between_two_polls() {
+    let limits = |kind| {
+        let budget = recipes().find(|recipe| recipe.kind == kind).unwrap().budget;
+        (budget.statement_timeout_ms, budget.total_timeout_ms)
+    };
+    let reserved = |kind| 5_000 + limits(kind).1 + 2_000;
+    assert_eq!(limits(RecipeKind::Activity), (1_000, 5_000));
+    assert_eq!(limits(RecipeKind::RecordedExecution), (5_000, 15_000));
+    assert_eq!(limits(RecipeKind::CurrentRequestWork), (1_000, 5_000));
+    for question in [RecipeKind::RecordedExecution, RecipeKind::CurrentRequestWork] {
+        assert!(reserved(RecipeKind::Activity) + reserved(question) < 60_000, "{question:?}");
+    }
+}
+
 #[test]
 fn inventory_and_recipes_are_derived_from_the_same_reads() {
     let all: Vec<_> = SOURCES.iter().map(|source| source.name).collect();

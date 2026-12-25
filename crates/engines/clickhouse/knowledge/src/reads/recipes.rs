@@ -84,6 +84,8 @@ pub fn recipes() -> impl ExactSizeIterator<Item = Recipe> {
                 ("clickhouse.operational", 4)
             }
             RecipeKind::RecordedExecution => {
+                // With the default of a minute, no collector would find room for this between two polls.
+                budget.total_timeout_ms = 15_000;
                 budget.max_queries = IDENTITY_READS + 4;
                 budget.max_snapshot_rows = 1 + 2 * MAX_ROWS_PER_SOURCE + super::MAX_RETENTION_PARTS;
                 ("clickhouse.recorded-execution", 5)
@@ -97,6 +99,9 @@ pub fn recipes() -> impl ExactSizeIterator<Item = Recipe> {
                 ("clickhouse.activity", 1)
             }
             RecipeKind::CurrentRequestWork => {
+                // The same read as the poll, for one request.
+                budget.statement_timeout_ms = 1_000;
+                budget.total_timeout_ms = 5_000;
                 budget.max_queries = IDENTITY_READS + 1;
                 budget.max_snapshot_rows = 1;
                 ("clickhouse.current-request-work", 1)
