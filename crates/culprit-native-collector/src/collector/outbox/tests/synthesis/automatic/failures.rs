@@ -225,7 +225,7 @@ async fn caller_cancellation_retains_the_job_and_pins_without_recording_an_analy
     empty_watermark(&backlog(&outbox).await.failure_watermark);
 }
 
-struct NewRules(QueueAnalysis);
+pub(super) struct NewRules(pub QueueAnalysis);
 impl Synthesizer for NewRules {
     fn analyzer(&self) -> ComponentVersion {
         self.0.analyzer()

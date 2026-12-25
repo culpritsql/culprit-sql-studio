@@ -1030,6 +1030,7 @@ mod failures;
 mod informational;
 
 mod points;
+mod rules_versions;
 
 #[tokio::test]
 async fn backfill_cursor_jobs_and_pins_commit_together_in_capture_order_across_epochs() {
