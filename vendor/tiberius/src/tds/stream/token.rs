@@ -213,34 +213,6 @@ where
         }
     }
 
-    /// Drain the token stream after a client Attention signal has been sent,
-    /// discarding every remaining token of the cancelled request until the
-    /// acknowledging DONE token (with the `DONE_ATTN` status bit set) is
-    /// received, per MS-TDS section 2.2.1.6. Returns that DONE token so the
-    /// connection is left clean and ready for reuse.
-    pub(crate) async fn flush_done_attention(self) -> crate::Result<TokenDone> {
-        // The acknowledgement can arrive in a later message than the cancelled response.
-        let mut stream = self.unfold(false);
-
-        loop {
-            match stream.try_next().await? {
-                Some(ReceivedToken::Done(token))
-                | Some(ReceivedToken::DoneProc(token))
-                | Some(ReceivedToken::DoneInProc(token))
-                    if token.is_attention() =>
-                {
-                    return Ok(token);
-                }
-                Some(_) => (),
-                None => {
-                    return Err(crate::Error::Protocol(
-                        "Never got a DONE token acknowledging the Attention signal.".into(),
-                    ))
-                }
-            }
-        }
-    }
-
     #[cfg(any(windows, feature = "integrated-auth-gssapi", feature = "sspi-rs"))]
     pub(crate) async fn flush_sspi(self) -> crate::Result<TokenSspi> {
         let mut stream = self.try_unfold();
@@ -457,10 +429,6 @@ where
     }
 
     pub fn try_unfold(self) -> BoxStream<'a, crate::Result<ReceivedToken>> {
-        self.unfold(true)
-    }
-
-    fn unfold(self, stop_at_end_of_message: bool) -> BoxStream<'a, crate::Result<ReceivedToken>> {
         // Read the per-response command timeout before `self` is moved into the
         // unfold closure. Every command result-read path funnels through here
         // (query/execute/simple_query result streams, the bulk-insert server
@@ -472,8 +440,8 @@ where
         // otherwise unreachable from `RoundTripTimeout`).
         let poison = self.conn.command_desync_flag();
 
-        let stream = futures_util::stream::try_unfold(self, move |mut this| async move {
-            if stop_at_end_of_message && this.conn.is_eof() {
+        let stream = futures_util::stream::try_unfold(self, |mut this| async move {
+            if this.conn.is_eof() {
                 match this.last_error {
                     None => return Ok(None),
                     Some(error) => return Err(error),
