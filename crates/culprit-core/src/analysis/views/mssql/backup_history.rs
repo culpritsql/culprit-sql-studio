@@ -1,8 +1,7 @@
 //! One original-source backup interpretation. Retained records establish neither recovery readiness nor query cause.
 
 use crate::{
-    Observation, ObservationBody,
-    facts::{EngineFact, MssqlFact},
+    Observation,
     telemetry::{CapturedOperationalRead, CollectionDescription},
 };
 use culprit_model::error_detail::CollectionStop;
@@ -31,13 +30,7 @@ pub(crate) fn explain_rows<'a>(
     let SelectedRead::BackupHistory(read) = source.selected_mssql_read()? else {
         return Err(locate_error!(invalid()));
     };
-    let points = observations.map(|row| match &row.body {
-        ObservationBody::Engine(EngineFact::Mssql(MssqlFact::MssqlBackupHistory(point))) if row.is_valid() => {
-            Ok((row.key.as_str(), point.as_ref()))
-        }
-        _ => Err(locate_error!(invalid())),
-    });
-    read.explain(points, read_complete)
+    read.explain_rows(observations, read_complete)
 }
 
 fn invalid() -> culprit_model::error::Error {

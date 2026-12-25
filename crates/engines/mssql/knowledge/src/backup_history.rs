@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 
 use culprit_model::{
     EngineId, Error, ErrorCode, ObservationBounds, OwnerVisitor, OwnerWalkResult, Result, SharedResourceKind,
-    SourceState, StateSourceCoverage, UtcInstant,
+    SourceState, StateSourceCoverage, UtcInstant, posture::UpkeepReading,
 };
 use culprit_mssql_portable::ID;
 use culprit_protocol::{CollectionStop, CollectionTarget, NativeReadContext, SourcePartition};
@@ -541,10 +541,10 @@ impl FullBackup<'_> {
         }
     }
 
-    pub fn record(&self, posture: &mut culprit_model::PostureSnapshot) {
+    pub fn reading(&self) -> UpkeepReading {
         match *self {
-            Self::Recorded { days, .. } => posture.last_full_backup_days = Some(days),
-            Self::NotRecorded { database_days } => posture.days_without_full_backup = Some(database_days),
+            Self::Recorded { days, .. } => UpkeepReading::LastFullBackup { days },
+            Self::NotRecorded { database_days } => UpkeepReading::NoFullBackup { database_days },
         }
     }
 }

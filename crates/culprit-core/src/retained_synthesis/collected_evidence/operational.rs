@@ -26,9 +26,10 @@ pub fn supports_operational(original: &NativeProjection<'_>) -> bool {
         && (source.observation.events().is_some()
             || source.observation.snapshot().is_some_and(|snapshot| match snapshot.dataset {
                 SnapshotDataset::Operational | SnapshotDataset::Cleanup => true,
-                SnapshotDataset::Native(dataset) => {
-                    crate::engines::native_spec_for_id(&source.target.engine()).operational().supports_dataset(dataset)
-                }
+                SnapshotDataset::Native(_) => crate::engines::native_spec_for_id(&source.target.engine())
+                    .operational()
+                    .saved_captures()
+                    .is_some_and(|captures| captures.reads(snapshot.dataset)),
                 _ => false,
             }))
 }
@@ -116,14 +117,12 @@ pub(crate) fn analyze_operational_original_registered(
         }
         contributions = projection.contributions(read)?;
     } else if let Some(header) = source.observation.snapshot() {
-        let operational = crate::native_spec(engine.owner()).operational();
-        match header.dataset {
-            SnapshotDataset::Operational | SnapshotDataset::Cleanup => {
+        let captures = crate::native_spec(engine.owner()).operational().saved_captures();
+        match (captures.filter(|captures| captures.reads(header.dataset)), header.dataset) {
+            (Some(captures), dataset) => captures.write(dataset, original, &mut snapshot, &mut measured)?,
+            // No check of this engine reads the rows. The capture still has to be whole.
+            (None, SnapshotDataset::Operational | SnapshotDataset::Cleanup) => {
                 CapturedRows::<crate::Observation>::verified_points(original)?;
-                operational.populate_snapshot(original, header, &mut snapshot, &mut measured)?;
-            }
-            SnapshotDataset::Native(dataset) => {
-                operational.populate_dataset(dataset, original, &mut snapshot, &mut measured)?;
             }
             _ => return Err(locate_error!(invalid())),
         }

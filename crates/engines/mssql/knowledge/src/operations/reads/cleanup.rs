@@ -2,9 +2,11 @@
 use crate::activity::profile::ActivityBinding;
 use crate::cleanup::capture::CleanupRead;
 use crate::cleanup::capture::CleanupRow;
+use crate::facts::{MssqlFact, snapshot::SnapshotSample};
 use crate::local_source::Context;
 use crate::operations::reads::{open_transactions, version_store};
 use crate::operations::transactions::{MssqlCleanupHorizon, oldest_open_transaction};
+use crate::resources::sample::{ResourcePoint, ResourceSample};
 use crate::row::invalid_data;
 use crate::session::FrozenDeclaration;
 use crate::session::FrozenRequest;
@@ -16,6 +18,7 @@ use culprit_model::{Result, Source};
 use culprit_model::{error_detail::DeliveryProblem, resources::OpenTransaction};
 use culprit_protocol::{
     CollectionStop, CollectionTarget, DatasetFields, NativeReadContext, SourcePartition, StateSnapshotDescription,
+    captured_snapshot::OperationalSource, source_observation::CollectionSource,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -105,6 +108,19 @@ impl<'a> RetainedCleanup<'a> {
         Ok(read)
     }
 
+    pub fn from_rows<Request: 'a, Source: 'a, Point: 'a, Row: 'a>(
+        source: &impl CleanupSource<Row>,
+        rows: impl IntoIterator<Item = &'a Row>,
+    ) -> Result<Self>
+    where
+        Row: ResourceSample + SnapshotSample<NativeFact = MssqlFact<Request, Source, Point>>,
+    {
+        let (target, partition) = source.target_partition();
+        let snapshot = source.operational_header().ok_or_else(|| DeliveryProblem::Integrity.error())?;
+        let points = rows.into_iter().map(|row| (row.sample_identity().source.as_str(), CleanupPoint::of(row)));
+        Self::from_snapshot(target, partition, snapshot, points)
+    }
+
     fn record(&mut self, source: &str, sample: Option<CleanupPoint<'a>>) -> Result<()> {
         match (CleanupFamily::declared(source), sample) {
             (Some(CleanupFamily::Horizon), Some(CleanupPoint::Horizon(point))) if self.horizon.is_none() => {
@@ -131,6 +147,28 @@ pub enum CleanupPoint<'a> {
     Horizon(&'a MssqlCleanupHorizon),
     Tempdb(f64),
     Persistent,
+}
+
+/// The capture that cleanup rows were read in.
+pub trait CleanupSource<Row>: CollectionSource + OperationalSource<Row> {}
+
+impl<Source: CollectionSource + OperationalSource<Row>, Row> CleanupSource<Row> for Source {}
+
+impl<'a> CleanupPoint<'a> {
+    /// `None` is a row of another read.
+    pub fn of<Request: 'a, Source: 'a, Point: 'a, Row>(row: &'a Row) -> Option<Self>
+    where
+        Row: ResourceSample + SnapshotSample<NativeFact = MssqlFact<Request, Source, Point>>,
+    {
+        match row.native_fact() {
+            Some(MssqlFact::MssqlCleanupHorizon(point)) => Some(Self::Horizon(point)),
+            Some(MssqlFact::MssqlPersistentVersionStore(_)) => Some(Self::Persistent),
+            _ => {
+                let ResourcePoint::Gauge(sample) = row.resource_point()? else { return None };
+                Self::from_gauge(&row.sample_identity(), sample)
+            }
+        }
+    }
 }
 
 impl CleanupPoint<'_> {

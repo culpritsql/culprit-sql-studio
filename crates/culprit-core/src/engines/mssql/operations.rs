@@ -2,7 +2,12 @@
 
 use super::Mssql;
 use crate::engines::{NativeIncidentReports, NativeOperationalReports, NativeRequests};
-use crate::retained_synthesis::{checks_synthesis::explanations, collected_evidence};
+use crate::facts::{EngineFact, MssqlFact};
+use crate::retained_synthesis::{
+    checks_synthesis::explanations,
+    collected_evidence::own::{Host, SavedCaptures},
+};
+use crate::telemetry::NativeDataset;
 use culprit_model::{error_detail::DeliveryProblem, locate_error};
 
 impl NativeRequests for Mssql {
@@ -36,30 +41,12 @@ impl NativeRequests for Mssql {
 }
 
 impl NativeOperationalReports for Mssql {
-    fn supports_dataset(&self, dataset: crate::telemetry::NativeDataset) -> bool {
-        collected_evidence::mssql::operational_projection(dataset).is_some()
-    }
-
-    fn populate_dataset(
-        &self,
-        dataset: crate::telemetry::NativeDataset,
-        original: &crate::evidence::NativeProjection<'_>,
-        snapshot: &mut crate::SnapshotDraft,
-        measured: &mut culprit_evidence::original_projection::finding::OperationalEvidence,
-    ) -> culprit_model::Result<()> {
-        let project = collected_evidence::mssql::operational_projection(dataset)
-            .ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?;
-        project(original, snapshot, measured)
-    }
-
-    fn populate_snapshot(
-        &self,
-        original: &crate::evidence::NativeProjection<'_>,
-        header: &crate::telemetry::StateSnapshotDescription,
-        snapshot: &mut crate::SnapshotDraft,
-        measured: &mut culprit_evidence::original_projection::finding::OperationalEvidence,
-    ) -> culprit_model::Result<()> {
-        collected_evidence::mssql::apply_operational_population(snapshot, original, header, measured)
+    fn saved_captures(&self) -> Option<&'static dyn SavedCaptures> {
+        const CAPTURES: &Host<MssqlFact> = &Host {
+            fact: |fact| if let EngineFact::Mssql(own) = fact { Some(own) } else { None },
+            dataset: NativeDataset::mssql,
+        };
+        Some(CAPTURES)
     }
 
     fn explain_local_report(

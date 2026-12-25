@@ -1,0 +1,182 @@
+//! What a saved capture of SQL Server says about a database, for a scan that runs without a server.
+
+use crate::{
+    activity::waits::{database_waits, supports_synchronous_refresh},
+    backup_history,
+    catalog::database_properties::{DATABASE_PROPERTIES_SOURCE, DatabasePropertiesRead},
+    dataset::{DatabaseAnalysis, DatasetRules, MssqlDataset},
+    facts::{MssqlFact, selected::SelectedRead, snapshot::SnapshotSample},
+    operations::reads::cleanup::RetainedCleanup,
+    plan_cache::summary::PlanCacheSummary,
+    resources::{
+        sample::ResourceSample,
+        space::read::{StorageEvidence, StorageRead, StorageSource},
+    },
+    snapshot_facts::MssqlSnapshotFacts,
+};
+use culprit_model::{Error, Result, error_detail::DeliveryProblem, finding::FindingCause, locate_error};
+use culprit_protocol::{
+    DatasetFields, StateSnapshotDescription,
+    activity::{ActivityLock, RequestPoint, RequestSession},
+    captured_snapshot::OperationalSource,
+    saved_scan::{DatabaseWaits, SavedCapture, SavedScans, ScanParts, ScanRead, ScanSources},
+    source_observation::CollectionSource,
+    wait_semantics::{WaitCounterObservation, counters::WaitCounterRead},
+};
+
+type Fact<Session, Lock, Source, Row> = MssqlFact<RequestPoint<Session, Lock>, Source, Row>;
+type Parts<Session, Lock, Source, Row> = Result<ScanParts<Fact<Session, Lock, Source, Row>, MssqlSnapshotFacts>>;
+
+/// A host's capture, as these reads take it.
+pub trait ScanSource<Row>:
+    CollectionSource + StorageSource + OperationalSource<Row, NativeDataset: From<MssqlDataset> + PartialEq>
+{
+}
+
+impl<Source, Row> ScanSource<Row> for Source where
+    Source: CollectionSource + StorageSource + OperationalSource<Row, NativeDataset: From<MssqlDataset> + PartialEq>
+{
+}
+
+/// A host's row, as these reads take it.
+pub trait ScanRow<Fact>: ResourceSample + SnapshotSample<NativeFact = Fact> + StorageEvidence {}
+
+impl<Row, Fact> ScanRow<Fact> for Row where Row: ResourceSample + SnapshotSample<NativeFact = Fact> + StorageEvidence {}
+
+impl<Session, Lock, Source, Row> SavedScans<Source, Row> for Fact<Session, Lock, Source, Row>
+where
+    Session: RequestSession + 'static,
+    Lock: ActivityLock + 'static,
+    Source: ScanSource<Row> + 'static,
+    Row: ScanRow<Self> + 'static,
+{
+    type Dataset = MssqlDataset;
+    type Recorded = MssqlSnapshotFacts;
+
+    fn read_for_scan(dataset: DatasetFields<MssqlDataset>) -> Option<ScanRead<Self, Source, Row, MssqlSnapshotFacts>> {
+        Some(match dataset {
+            DatasetFields::Operational => ScanRead::Rows(operational),
+            DatasetFields::Cleanup => ScanRead::Rows(cleanup),
+            DatasetFields::Native(dataset) => match dataset.database_analysis()? {
+                DatabaseAnalysis::PlanCache => ScanRead::Rows(plan_cache),
+                DatabaseAnalysis::Waits => ScanRead::Waits(waits),
+                DatabaseAnalysis::LastFullBackup => ScanRead::Rows(last_full_backup),
+            },
+            _ => return None,
+        })
+    }
+}
+
+fn operational<Session, Lock, Source, Row>(
+    capture: &SavedCapture<'_, Fact<Session, Lock, Source, Row>, Source, Row>,
+) -> Parts<Session, Lock, Source, Row>
+where
+    Session: RequestSession + 'static,
+    Lock: ActivityLock + 'static,
+    Source: ScanSource<Row> + 'static,
+    Row: ScanRow<Fact<Session, Lock, Source, Row>> + 'static,
+{
+    let mut parts = ScanParts::new(ScanSources::Explained(Vec::new()));
+    parts.oldest_transaction = RetainedCleanup::from_rows(capture.source, capture.rows())?.oldest();
+    if header(capture.source)?.sources.iter().any(|entry| StorageRead::recognizes(&entry.source)) {
+        let storage = StorageRead::from_source(capture.source, capture.rows(), capture.complete)?;
+        parts.sources = ScanSources::Explained(storage.source_outcomes()?);
+        parts.spaces = Some(storage.projected_spaces().collect());
+        parts.facts.push(MssqlFact::Storage(Box::new(storage)));
+    }
+    if let Some(position) = position(&capture.rows, |source, _| source == DATABASE_PROPERTIES_SOURCE) {
+        let properties = DatabasePropertiesRead::from_rows(capture.source, capture.rows(), capture.complete)?;
+        if let Some(check) = properties.retained_integrity_check() {
+            parts.measured.push((FindingCause::IntegrityCheckAge, position));
+            parts.upkeep = Some(check.reading());
+        }
+    }
+    Ok(parts)
+}
+
+fn cleanup<Session, Lock, Source, Row>(
+    capture: &SavedCapture<'_, Fact<Session, Lock, Source, Row>, Source, Row>,
+) -> Parts<Session, Lock, Source, Row>
+where
+    Session: RequestSession + 'static,
+    Lock: ActivityLock + 'static,
+    Source: ScanSource<Row> + 'static,
+    Row: ScanRow<Fact<Session, Lock, Source, Row>> + 'static,
+{
+    let mut parts = ScanParts::new(ScanSources::AsRead);
+    parts.oldest_transaction = RetainedCleanup::from_rows(capture.source, capture.rows())?.oldest();
+    Ok(parts)
+}
+
+fn plan_cache<Session, Lock, Source, Row>(
+    capture: &SavedCapture<'_, Fact<Session, Lock, Source, Row>, Source, Row>,
+) -> Parts<Session, Lock, Source, Row>
+where
+    Session: RequestSession + 'static,
+    Lock: ActivityLock + 'static,
+    Source: ScanSource<Row> + 'static,
+    Row: ScanRow<Fact<Session, Lock, Source, Row>> + 'static,
+{
+    let samples = capture
+        .rows
+        .iter()
+        .map(|&(position, row)| PlanCacheSummary::recorded_counter(row).map(|sample| (position, sample)));
+    let read = PlanCacheSummary::retained(&header(capture.source)?.sources, samples, capture.complete)?;
+    let mut parts = ScanParts::new(ScanSources::AsRead);
+    let advised = read.iter().flat_map(|read| &read.advice_positions);
+    parts.measured = advised.map(|&position| (FindingCause::PlanCache, position)).collect();
+    let plan_cache = read.map(|read| read.application);
+    parts.recorded = Some(MssqlSnapshotFacts { plan_cache, ..Default::default() });
+    Ok(parts)
+}
+
+fn last_full_backup<Session, Lock, Source, Row>(
+    capture: &SavedCapture<'_, Fact<Session, Lock, Source, Row>, Source, Row>,
+) -> Parts<Session, Lock, Source, Row>
+where
+    Session: RequestSession + 'static,
+    Lock: ActivityLock + 'static,
+    Source: ScanSource<Row> + 'static,
+    Row: ScanRow<Fact<Session, Lock, Source, Row>> + 'static,
+{
+    let scope = capture.scope.ok_or_else(|| locate_error!(invalid()))?;
+    let SelectedRead::BackupHistory(read) = scope.selected_read(header(capture.source)?, capture.source)? else {
+        return Err(locate_error!(invalid()));
+    };
+    let report = read.explain_rows(capture.rows(), capture.complete)?;
+    let mut parts = ScanParts::new(ScanSources::Explained(vec![backup_history::source_outcome(&report)?]));
+    let Some(backup) = backup_history::last_full_backup(&report) else { return Ok(parts) };
+    if let Some(entry) = backup.observation_key() {
+        let position = position(&capture.rows, |source, key| source == backup_history::SOURCE && key == entry)
+            .ok_or_else(|| locate_error!(invalid()))?;
+        parts.measured.push((FindingCause::FullBackupAge, position));
+    }
+    parts.upkeep = Some(backup.reading());
+    Ok(parts)
+}
+
+fn waits(read: &WaitCounterRead<'_>, rows: &[&WaitCounterObservation]) -> Result<DatabaseWaits> {
+    let refreshes = rows.iter().enumerate().filter(|(_, row)| supports_synchronous_refresh(row));
+    Ok(DatabaseWaits {
+        waits: database_waits(read)?,
+        measured: refreshes.map(|(position, _)| (FindingCause::SynchronousStatisticsRefresh, position)).collect(),
+    })
+}
+
+fn header<Row, Source: OperationalSource<Row>>(
+    source: &Source,
+) -> Result<&StateSnapshotDescription<DatasetFields<Source::NativeDataset>>> {
+    source.operational_header().ok_or_else(|| locate_error!(invalid()))
+}
+
+fn position<Row: SnapshotSample>(rows: &[(usize, &Row)], is: impl Fn(&str, &str) -> bool) -> Option<usize> {
+    let matches = |row: &Row| {
+        let sample = row.sample_identity();
+        is(sample.source.as_str(), sample.key)
+    };
+    rows.iter().find(|(_, row)| matches(row)).map(|&(position, _)| position)
+}
+
+fn invalid() -> Error {
+    DeliveryProblem::Integrity.error()
+}

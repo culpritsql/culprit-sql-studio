@@ -110,6 +110,7 @@ pub mod recipes;
 mod request;
 pub mod request_work;
 pub mod saved_report;
+pub mod saved_scan;
 pub mod scan_sources;
 pub mod scheduler;
 pub mod secondary_recovery;

@@ -3,7 +3,7 @@ mod mssql;
 
 use super::{
     CapturedState, DeliveryProblem, EvidenceCapture, EvidenceFamily, Result, SnapshotCaptureHeader, SnapshotDataset,
-    SourceObservation, invalid,
+    SourceObservation,
 };
 use crate::collected_resource_analysis::CollectedResourceAnalysis;
 use crate::evidence::NativeProjection;

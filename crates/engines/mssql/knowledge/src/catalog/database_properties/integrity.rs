@@ -6,7 +6,7 @@ use super::{
 };
 use crate::native_time::conservative_offset_free_age_days;
 use crate::platform::Deployment;
-use culprit_model::SharedResourceKind;
+use culprit_model::{SharedResourceKind, posture::UpkeepReading};
 
 /// What the server's own record says about integrity checks.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -22,10 +22,10 @@ pub enum IntegrityCheck {
 }
 
 impl IntegrityCheck {
-    pub fn record(self, posture: &mut culprit_model::PostureSnapshot) {
+    pub fn reading(self) -> UpkeepReading {
         match self {
-            Self::Recorded { days } => posture.last_integrity_check_days = Some(days),
-            Self::NotRecorded { database_days } => posture.days_without_integrity_check = Some(database_days),
+            Self::Recorded { days } => UpkeepReading::LastIntegrityCheck { days },
+            Self::NotRecorded { database_days } => UpkeepReading::NoIntegrityCheck { database_days },
         }
     }
 }

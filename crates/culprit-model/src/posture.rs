@@ -74,6 +74,16 @@ pub struct PostureSnapshot {
     pub coverage_notes: Vec<LocalizedText>,
 }
 
+/// What a read says about the upkeep of a database. Without a backup or a check on record, only the age of the database
+/// is known. That must never pass for the age of one.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum UpkeepReading {
+    LastFullBackup { days: f64 },
+    NoFullBackup { database_days: f64 },
+    LastIntegrityCheck { days: f64 },
+    NoIntegrityCheck { database_days: f64 },
+}
+
 impl PostureSnapshot {
     pub fn has_any_observation(&self) -> bool {
         self.public_network_access.is_some()
@@ -100,6 +110,17 @@ impl PostureSnapshot {
         });
         if !known {
             self.coverage_notes.push(note);
+        }
+    }
+
+    pub fn record(&mut self, reading: UpkeepReading) {
+        match reading {
+            UpkeepReading::LastFullBackup { days } => self.last_full_backup_days = Some(days),
+            UpkeepReading::NoFullBackup { database_days } => self.days_without_full_backup = Some(database_days),
+            UpkeepReading::LastIntegrityCheck { days } => self.last_integrity_check_days = Some(days),
+            UpkeepReading::NoIntegrityCheck { database_days } => {
+                self.days_without_integrity_check = Some(database_days)
+            }
         }
     }
 
