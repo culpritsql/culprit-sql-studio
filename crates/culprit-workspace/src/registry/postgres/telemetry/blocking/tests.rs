@@ -664,7 +664,7 @@ async fn builtin_focused_blocking_uses_the_same_native_reader_and_refuses_every_
         active: Arc::new(AtomicBool::new(true)),
         retire_after: None,
     };
-    reader.native.replies[0] = Ok(vec![fixture::metadata_on_version(170_000, "f", PROCESS)]);
+    reader.native.replies[0] = Ok(vec![fixture::metadata_on_version(190_000, "f", PROCESS)]);
     assert!(
         capture_with_profile(
             &mut reader,

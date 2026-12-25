@@ -22,6 +22,7 @@ use crate::{
         paged::PageRequest,
         progress::reader::{self as progress, Mode},
     },
+    relation_locks,
     retention::{self, RetentionCoverage},
     statements::GUARDED_COLUMNS,
 };
@@ -173,6 +174,7 @@ impl Session {
             ])],
             _ if sql.contains("timescaledb_information") && sql.contains("view_oid") => self.host.job_views(),
             _ if sql.contains("pg_recovery_process") => recovery_rows(version),
+            _ if is(relation_locks::focused_locks_sql()) => vec![snapshot_lock()],
             _ if sql.contains("pg_stat_progress") || sql.contains("query_bytes") || sql.contains("snapshot_rows") => {
                 vec![]
             }
@@ -206,6 +208,27 @@ fn session(pid: &str, version: u32) -> Row {
         ("native_cached_subxids", Some("64")),
         ("native_overflowed", Some("true")),
         ("native_slrus", Some(&if version >= 160_000 { cache_rows::slrus(version) } else { "[]".into() })),
+    ])
+}
+
+/// What session 42 waits for, and that session 43 holds it. The read asks this from 14 on.
+fn snapshot_lock() -> Row {
+    let owners = serde_json::json!([{
+        "pid":"43","actor_matches":true,"single_backend":true,"granted":[],"waiting":[],"active":true,
+        "wait_event_type":null,"wait_event":null
+    }]);
+    row(&[
+        ("pid", Some("42")),
+        ("observed_at", Some(AT)),
+        ("waiter_matches", Some("true")),
+        ("single_backend", Some("true")),
+        ("actor_rows", Some("2")),
+        ("snapshot_rows", Some("2")),
+        ("blockers_complete", Some("true")),
+        ("locktype", Some("virtualxid")),
+        ("mode", Some("ShareLock")),
+        ("elapsed_ms", Some("60000")),
+        ("owners", Some(&owners.to_string())),
     ])
 }
 
