@@ -159,16 +159,36 @@ pub(super) fn project(
     Ok(output)
 }
 
+/// The statement of the request or the recorded failure that this incident is about.
+///
+/// Query Store's hour is captured again when more of its texts have been read, and each capture that shows the same
+/// failure becomes the incident's latest one. That one can have a text the first one lacked, and it's still here when the
+/// first has left the local queue. So the newest text counts. Without any, the newest reason for that does.
 fn affected(originals: &IncidentReferences<'_>, episode: &DiagnosticEpisode) -> Result<Vec<DerivedIncidentQuery>> {
+    if let Some((original, position)) = originals.resolve(&episode.latest)?
+        && episode.latest != episode.first
+        && episode.original_observation_matches(original.source(), &original.records()[position].row().record)
+        && let Some(newest) = queries::from_record(original, position)?
+    {
+        let earlier = if newest.sql.is_available() { None } else { opening(originals, episode)? };
+        return Ok(vec![earlier.filter(|query| query.sql.is_available()).unwrap_or(newest)]);
+    }
+    Ok(opening(originals, episode)?.into_iter().collect())
+}
+
+fn opening(originals: &IncidentReferences<'_>, episode: &DiagnosticEpisode) -> Result<Option<DerivedIncidentQuery>> {
     // A task-point episode starts at the page receipt. Its explicit Activity parent owns the affected
     // historical statement; no later request or SQL-by-name join can substitute for that parent.
     let reference = episode.signal.task_point().map_or(&episode.first, |point| point.parent);
-    let Some((original, position)) = originals.resolve(reference)? else { return Ok(vec![]) };
+    let Some((original, position)) = originals.resolve(reference)? else { return Ok(None) };
     let row = &original.records()[position].row().record;
     if let TelemetryRecord::Activity(observation) = row
         && episode.signal.activity_key() != Some(&observation.key)
     {
         return Err(locate_error!(invalid()));
     }
-    Ok(queries::from_record(original, position)?.into_iter().collect())
+    queries::from_record(original, position)
 }
+
+#[cfg(test)]
+mod tests;
