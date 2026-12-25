@@ -379,12 +379,19 @@ async fn give_up<T>(running: &tokio::task::JoinHandle<T>) {
 
 #[tokio::test]
 async fn a_login_that_may_not_stop_its_statement_learns_that_it_may_still_run() {
+    const LIMIT: Duration = Duration::from_secs(60);
     let (provider, server) = serve(Some(497), |server, _, _, _| server.wait(|seen| seen.test_is_over));
     let running = tokio::spawn(async move {
         let sql = format!("SELECT id FROM {TABLE}");
-        let result = execution::run(&provider.client, &sql, 10, Duration::from_millis(200)).await;
+        let result = execution::run(&provider.client, &sql, 10, LIMIT).await;
         (result.err().unwrap(), provider.source_shutdown())
     });
+    // On a busy machine the statement needs a while to reach the server. Its limit is over only after that.
+    let asked = server.clone();
+    tokio::task::spawn_blocking(move || asked.wait(|seen| statements(seen).next().is_some())).await.unwrap();
+    tokio::time::pause();
+    tokio::time::advance(LIMIT).await;
+    tokio::time::resume();
     let asked = server.clone();
     tokio::task::spawn_blocking(move || asked.wait(|seen| stops(seen).next().is_some())).await.unwrap();
     give_up(&running).await;
