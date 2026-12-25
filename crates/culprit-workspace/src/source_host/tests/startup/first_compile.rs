@@ -94,6 +94,6 @@ async fn a_batch_that_was_never_compiled_before_gets_the_answers_of_a_compile_wa
 #[tokio::test(start_paused = true)]
 async fn a_server_of_its_own_answers_about_a_first_compile_without_its_history() {
     let mut case = case(ENTERPRISE, vec![ADMISSION, GENERAL], 21);
-    case.told[1].says.push("This follow-up was unsupported.");
+    case.told[1].says.push("This server or this version of the collector does not support the question.");
     case.holds().await;
 }

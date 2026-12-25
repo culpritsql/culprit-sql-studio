@@ -270,10 +270,34 @@ fn a_question_that_waits_for_its_turn_does_not_read_as_missing_evidence() {
         issue_message(&DiagnosticAnalysisIssue::NoGapBetweenPolls).render(),
         "The follow-up is still waiting. There is no gap between the collector's polls that is long enough for it."
     );
-    assert_eq!(
-        issue_message(&DiagnosticAnalysisIssue::EvidenceUnavailable).render(),
-        "Required original evidence was unavailable."
-    );
+}
+
+#[test]
+fn a_question_that_nobody_asked_says_why_in_plain_words() {
+    use DiagnosticAnalysisIssue as Issue;
+    let sentences = [
+        (
+            Issue::CostUnqualified,
+            "This question was not asked. Its cost is not approved for this server within the limits of the schedule.",
+        ),
+        (
+            Issue::PolicyChanged,
+            "The collection settings changed after this incident was recorded, so its question was no longer asked.",
+        ),
+        (
+            Issue::SourceChanged,
+            "The server that this incident came from no longer answered on its connection. It had restarted, its role had \
+             changed, or the connection led to another server.",
+        ),
+        (Issue::Unsupported, "This server or this version of the collector does not support the question."),
+        (
+            Issue::EvidenceUnavailable,
+            "The original sample that this question needs was no longer stored or could not be read.",
+        ),
+    ];
+    for (issue, sentence) in sentences {
+        assert_eq!(issue_message(&issue).render(), sentence);
+    }
 }
 
 #[test]

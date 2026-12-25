@@ -289,7 +289,8 @@ impl<'a> FleetRunner<'a> {
         }
         self.holds.look_again(self.journal, &self.scheduler).await?;
         self.plan_room().await?;
-        let owned = investigations::Investigations::owned_questions(self.journal, &mut self.storage, &self.scheduler).await;
+        let owned =
+            investigations::Investigations::owned_questions(self.journal, &mut self.storage, &self.scheduler).await;
         self.unless_full(owned.map(drop))?;
         self.initialized = true;
         Ok(())
