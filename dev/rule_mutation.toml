@@ -5,3 +5,19 @@
 #   [[survivor]]
 #   rule = '''crates/culprit-checks/src/example.rs `>=` to `<` in `if share >= LIMIT {`'''
 #   reason = "Why no test can notice it, or why none should"
+
+[[survivor]]
+rule = '''crates/engines/mysql/knowledge/src/catalog/changes.rs `>` to `<=` in `WHERE TABLE_SCHEMA = ? AND CREATE_TIME > ? ORDER BY CREATE_TIME DESC LIMIT 301";`'''
+reason = "Only a server can run this SQL. culprit-mysql-provider's read::native_tests::recorded_changes does, on MySQL and MariaDB"
+
+[[survivor]]
+rule = '''crates/engines/mysql/knowledge/src/catalog/changes.rs `>` to `<=` in `WHERE ROUTINE_SCHEMA = ? AND LAST_ALTERED > ? ORDER BY LAST_ALTERED DESC LIMIT 301";`'''
+reason = "Only a server can run this SQL. culprit-mysql-provider's read::native_tests::recorded_changes does, on MySQL and MariaDB"
+
+[[survivor]]
+rule = '''crates/engines/mysql/knowledge/src/catalog/changes.rs `>` to `<=` in `WHERE TRIGGER_SCHEMA = ? AND CREATED > ? ORDER BY CREATED DESC LIMIT 301";`'''
+reason = "Only a server can run this SQL. culprit-mysql-provider's read::native_tests::recorded_changes does, on MySQL and MariaDB"
+
+[[survivor]]
+rule = '''crates/engines/mysql/knowledge/src/catalog/changes.rs `>` to `<=` in `WHERE VARIABLE_SOURCE IN ('DYNAMIC', 'PERSISTED') AND SET_TIME > ?`'''
+reason = "Only a server can run this SQL. culprit-mysql-provider's read::native_tests::recorded_changes does, on MySQL 8"
