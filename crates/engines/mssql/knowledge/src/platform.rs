@@ -27,10 +27,9 @@ impl NativeDeployment {
     pub fn conventional(&self) -> bool {
         match self.engine_edition {
             Some(edition) if INSTANCE_RESOURCE_EDITIONS.contains(&edition) => true,
-            Some(ENGINE_EDITION_AZURE_SQL_DATABASE) if !self.hyperscale() => matches!(
-                self.database_edition.as_deref(),
-                Some("Basic" | "Standard" | "Premium" | "General Purpose" | "Business Critical")
-            ),
+            Some(ENGINE_EDITION_AZURE_SQL_DATABASE) if !self.hyperscale() => {
+                self.database_edition.as_deref().is_some_and(tier_without_replica_id)
+            }
             _ => false,
         }
     }
@@ -48,6 +47,21 @@ impl NativeDeployment {
     pub fn replica_id(&self) -> Option<&str> {
         self.replica_id.as_deref()
     }
+}
+
+/// The service tiers of Azure SQL Database for which Microsoft documents that ReplicaID is NULL. The documentation
+/// writes two of them with a space, and the service without.
+pub fn tier_without_replica_id(edition: &str) -> bool {
+    matches!(
+        edition,
+        "Basic"
+            | "Standard"
+            | "Premium"
+            | "General Purpose"
+            | "GeneralPurpose"
+            | "Business Critical"
+            | "BusinessCritical"
+    )
 }
 
 use crate::SqlServerVersion;

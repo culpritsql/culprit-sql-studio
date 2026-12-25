@@ -43,7 +43,7 @@ pub fn frame_select_with_context(
             ("CAST(NULL AS varchar(36)) AS incarnation,CAST(NULL AS varchar(36)) AS physical_incarnation", "")
         }
         IdentityDetail::AzureDatabase => (
-            "CONVERT(varchar(36),g.logical_database_guid) AS incarnation,CONVERT(varchar(36),g.physical_database_guid) AS physical_incarnation",
+            "CONVERT(varchar(36),g.logical_database_guid) AS incarnation,CONVERT(varchar(36),g.physical_database_guid) AS physical_incarnation,CONVERT(nvarchar(128),DATABASEPROPERTYEX(DB_NAME(),'Edition')) AS database_edition",
             "JOIN sys.dm_user_db_resource_governance g ON g.database_id=DB_ID() AND g.database_name=d.database_name",
         ),
     };

@@ -19,6 +19,7 @@ pub fn metadata(id: i64) -> NativeRow {
         ("incarnation", Val::Text("logical-guid".into())),
         ("physical_incarnation", Val::Text("physical-guid".into())),
         ("replica_id", Val::Text("91487244-730d-4b83-8e49-d482241c7288".into())),
+        ("database_edition", Val::Text("Hyperscale".into())),
         ("updateability", Val::Text("READ_WRITE".into())),
         ("observed_at", Val::Text("2020-01-01T06:00:00Z".into())),
         ("native_observed_at", Val::Text("2020-01-01T08:00:00".into())),

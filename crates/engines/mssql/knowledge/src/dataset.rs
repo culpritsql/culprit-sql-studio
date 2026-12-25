@@ -182,9 +182,7 @@ impl IncidentFamily {
             SharedResourceKind::Instance => true,
             SharedResourceKind::Pool => self == Self::MemoryFailures,
             SharedResourceKind::Node if self == Self::WorkerQueues => true,
-            SharedResourceKind::Node if self == Self::Cleanup => {
-                crate::replica::hyperscale_id(target, partition).is_some()
-            }
+            SharedResourceKind::Node if self == Self::Cleanup => crate::replica::is_database_copy(target, partition),
             _ => false,
         })?;
         Ok(measurement)

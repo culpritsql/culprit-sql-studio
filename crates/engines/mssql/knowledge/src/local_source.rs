@@ -111,7 +111,7 @@ impl Context {
             NativeIdentity::new(self.activity.database.incarnation.as_ref().ok_or_else(invalid_data)?)
                 .qualified("kind", crate::replica::LOGICAL_DATABASE)
                 .qualified("physical_database_guid", self.physical_database.as_ref().ok_or_else(invalid_data)?)
-                .qualified("replica_id", self.activity.replica_id.as_ref().ok_or_else(invalid_data)?)
+                .qualified("replica_id", self.azure_member().ok_or_else(invalid_data)?.id)
                 .qualified("process_epoch", self.process.as_ref().ok_or_else(invalid_data)?.key()?)
         } else {
             let mut identity = NativeIdentity::new(self.database_id.to_string())
@@ -132,7 +132,7 @@ impl Context {
         Ok(identity)
     }
     /// This is a CURRENT retained-history reader fence, not the member/epoch of any historical sample.
-    /// Non-Hyperscale ReplicaID remains absent; a process key does not manufacture a compute member.
+    /// It names a member only on Hyperscale, where the samples name their replica too.
     pub fn readable_resource_history_reader(&self) -> Result<NativeReadContext> {
         if self.activity.edition != crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE
             || self.activity.writable != Some(false)
@@ -145,7 +145,10 @@ impl Context {
         let process = self.process.as_ref().ok_or_else(|| CollectionStop::SourceUnavailable.error())?;
         let context = NativeReadContext {
             target: self.activity.database.clone().into(),
-            partition: SourcePartition::InstanceLocal { member: self.source_instance(), epoch: Some(process.key()?) },
+            partition: SourcePartition::InstanceLocal {
+                member: self.source_instance().filter(|_| self.activity.replica_id.is_some()),
+                epoch: Some(process.key()?),
+            },
             observed_from: self.activity.at.clone(),
             observed_until: self.activity.at.clone(),
             database_writable: Some(false),
@@ -165,6 +168,11 @@ impl Context {
         Ok(context)
     }
 
+    fn azure_member(&self) -> Option<NativeIdentity> {
+        let ActivityContext { replica_id, database_edition, writable, .. } = &self.activity;
+        crate::replica::member(replica_id.as_deref(), database_edition.as_deref(), *writable)
+    }
+
     pub fn source_instance(&self) -> Option<SharedResourceIdentity> {
         if self.activity.edition != crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE {
             return self.instance.as_ref().map(|instance| instance.identity.clone());
@@ -174,8 +182,7 @@ impl Context {
             kind: SharedResourceKind::Node,
             namespace: NativeIdentity::new(self.activity.database.incarnation.as_ref()?)
                 .qualified("kind", crate::replica::LOGICAL_DATABASE),
-            native: NativeIdentity::new(self.activity.replica_id.as_ref()?)
-                .qualified("kind", crate::replica::HYPERSCALE_REPLICA),
+            native: self.azure_member()?,
         };
         identity.is_valid().then_some(identity)
     }

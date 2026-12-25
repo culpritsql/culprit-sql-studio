@@ -47,6 +47,8 @@ pub struct ActivityContext {
     pub at: String,
     pub writable: Option<bool>,
     pub replica_id: Option<String>,
+    /// The service tier that Azure SQL Database reports. The other products don't have one.
+    pub database_edition: Option<String>,
     pub request_page_server_read_capability: page_server_reads::Availability,
 }
 impl ActivityContext {
@@ -86,7 +88,9 @@ impl ActivityContext {
         let database_wide = crate::row::boolean(row, "database_wide")?;
         let mut database = DatabaseIdentity::server(crate::ID, &text(row, "database_name")?, host, port, None);
         let replica_id = crate::replica::id(row, "replica_id")?;
+        let mut database_edition = None;
         let epoch = if identity == IdentityDetail::AzureDatabase {
+            database_edition = crate::row::optional_text(row, "database_edition")?;
             database.incarnation = Some(text(row, "incarnation")?);
             Some(digest(
                 &serde_json::to_vec(&(
@@ -110,6 +114,7 @@ impl ActivityContext {
                 at: canonical_time(&text(row, "observed_at")?)?,
                 writable: crate::row::database_writable(row)?,
                 replica_id,
+                database_edition,
                 request_page_server_read_capability: page_server_reads::capability(row)?,
             },
             database_wide,
@@ -122,6 +127,7 @@ impl ActivityContext {
             && self.epoch == other.epoch
             && self.writable == other.writable
             && self.replica_id == other.replica_id
+            && self.database_edition == other.database_edition
             && self.request_page_server_read_capability == other.request_page_server_read_capability
     }
 }
