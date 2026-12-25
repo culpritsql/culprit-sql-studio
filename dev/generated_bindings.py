@@ -175,7 +175,7 @@ MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
     StatementOutcomeCounts
     CollectedAnalysisLimit CollectedAnalysisLimitation CollectedQueryPopulation
     CollectedQueryInput CollectedQueryRuntimeTotals CollectedRuntimeTimeTotal
-    DerivedDiagnosisCounts DerivedOutputGap DerivedOutputCoverage DerivedOutputCoverageSet
+    DerivedDiagnosisCounts DerivedOutputGap EvidenceUse DerivedOutputCoverage DerivedOutputCoverageSet
     DerivedContextIssue DerivedCheckEvaluation DerivedInputRole DerivedCatalogTime DerivedCatalogProvenance
     DerivedDisplayContext DerivedGuidance DerivedAttributionStatus DerivedCausalRoleKind DerivedCausalRole
     DerivedParticipantRole DerivedPartKind DerivedSessionState DerivedTransactionStart DerivedWaitBasis DerivedLockBasis

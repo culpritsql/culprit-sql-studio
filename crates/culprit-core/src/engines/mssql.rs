@@ -2,6 +2,10 @@
 
 use super::NativeEngineSpec;
 use crate::retained_synthesis::collected_evidence::catalogs;
+use crate::{
+    facts::EngineFact,
+    retained_synthesis::collected_evidence::own::{Host, SavedCaptures},
+};
 
 mod analysis;
 mod catalog;
@@ -55,6 +59,14 @@ impl NativeEngineSpec for Mssql {
 
     fn record_profile(&self) -> Option<&'static culprit_model::Profile> {
         Some(&culprit_mssql_portable::PROFILE)
+    }
+
+    fn saved_captures(&self) -> &'static dyn SavedCaptures {
+        const CAPTURES: &Host<crate::facts::MssqlFact> = &Host {
+            fact: |fact| if let EngineFact::Mssql(own) = fact { Some(own) } else { None },
+            dataset: crate::telemetry::NativeDataset::mssql,
+        };
+        CAPTURES
     }
 
     fn retained_catalog(&self) -> Box<dyn catalogs::CatalogProjection> {

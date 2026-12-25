@@ -14,12 +14,16 @@ use crate::{
     },
     snapshot_facts::MssqlSnapshotFacts,
 };
-use culprit_model::{Error, Result, error_detail::DeliveryProblem, finding::FindingCause, locate_error};
+use culprit_model::{
+    Error, Result, derived_diagnosis::EvidenceUse, error_detail::DeliveryProblem, finding::FindingCause, locate_error,
+};
 use culprit_protocol::{
     DatasetFields, StateSnapshotDescription,
     activity::{ActivityLock, RequestPoint, RequestSession},
     captured_snapshot::OperationalSource,
-    saved_scan::{DatabaseWaits, SavedCapture, SavedScans, ScanParts, ScanRead, ScanSources},
+    saved_scan::{
+        DatabaseWaits, SavedCapture, SavedScans, SavedSource, ScanAnswer, ScanParts, ScanRead, ScanSources, ScanUse,
+    },
     source_observation::CollectionSource,
     wait_semantics::{WaitCounterObservation, counters::WaitCounterRead},
 };
@@ -53,17 +57,31 @@ where
     type Dataset = MssqlDataset;
     type Recorded = MssqlSnapshotFacts;
 
-    fn read_for_scan(dataset: DatasetFields<MssqlDataset>) -> Option<ScanRead<Self, Source, Row, MssqlSnapshotFacts>> {
-        Some(match dataset {
-            DatasetFields::Operational => ScanRead::Rows(operational),
-            DatasetFields::Cleanup => ScanRead::Rows(cleanup),
-            DatasetFields::Native(dataset) => match dataset.database_analysis()? {
-                DatabaseAnalysis::PlanCache => ScanRead::Rows(plan_cache),
-                DatabaseAnalysis::Waits => ScanRead::Waits(waits),
-                DatabaseAnalysis::LastFullBackup => ScanRead::Rows(last_full_backup),
+    fn use_in_scan(source: SavedSource<MssqlDataset>) -> ScanAnswer<Self, Source, Row> {
+        use DatasetFields::*;
+        match source {
+            SavedSource::QueryHistory | SavedSource::DeadlockHistory => ScanUse::Shared,
+            SavedSource::ResourceHistory => ScanUse::EvidenceOnly(EvidenceUse::NoCheckYet),
+            SavedSource::Activity => ScanUse::EvidenceOnly(EvidenceUse::Incidents),
+            SavedSource::Snapshot(dataset) => match dataset {
+                Operational => ScanUse::Read(ScanRead::Rows(operational)),
+                Cleanup => ScanUse::Read(ScanRead::Rows(cleanup)),
+                Settings | Tables | Indexes | Columns | Statistics | ForeignKeys | CheckConstraints | Triggers
+                | Partitions => ScanUse::Shared,
+                Objects | RetainedPlans => ScanUse::EvidenceOnly(EvidenceUse::OtherCaptures),
+                CurrentRequestWork | ReadableSecondaryRecovery | NativeFailures => {
+                    ScanUse::EvidenceOnly(EvidenceUse::Incidents)
+                }
+                Jobs => ScanUse::EvidenceOnly(EvidenceUse::Report),
+                Replication => ScanUse::EvidenceOnly(EvidenceUse::NoCheckYet),
+                StatementCounters | StatementDefinitions | Sequences | MaintenanceProgress => ScanUse::NotCollected,
+                Native(dataset) => dataset.scan_use().map(|analysis| match analysis {
+                    DatabaseAnalysis::PlanCache => ScanRead::Rows(plan_cache),
+                    DatabaseAnalysis::Waits => ScanRead::Waits(waits),
+                    DatabaseAnalysis::LastFullBackup => ScanRead::Rows(last_full_backup),
+                }),
             },
-            _ => return None,
-        })
+        }
     }
 }
 

@@ -24,6 +24,13 @@ pub enum NativeSnapshotFacts {
     Mssql(Box<MssqlSnapshotFacts>),
 }
 
+/// For an engine that records nothing once for a whole scan.
+impl From<std::convert::Infallible> for NativeSnapshotFacts {
+    fn from(nothing: std::convert::Infallible) -> Self {
+        match nothing {}
+    }
+}
+
 impl From<MssqlSnapshotFacts> for NativeSnapshotFacts {
     fn from(facts: MssqlSnapshotFacts) -> Self {
         Self::Mssql(Box::new(facts))

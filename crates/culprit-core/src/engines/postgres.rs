@@ -2,6 +2,11 @@
 
 use super::{NativeEngineSpec, OperationalDashboard, key};
 use crate::retained_synthesis::collected_evidence::catalogs;
+use crate::{
+    facts::EngineFact,
+    retained_synthesis::collected_evidence::own::{Host, SavedCaptures},
+    telemetry::NativeDataset,
+};
 
 use culprit_postgres_portable as portable;
 
@@ -48,6 +53,14 @@ impl NativeEngineSpec for Postgres {
 
     fn record_profile(&self) -> Option<&'static culprit_model::Profile> {
         Some(&culprit_postgres_portable::PROFILE)
+    }
+
+    fn saved_captures(&self) -> &'static dyn SavedCaptures {
+        const CAPTURES: &Host<crate::facts::PostgresFact> = &Host {
+            fact: |fact| if let EngineFact::Postgres(own) = fact { Some(own) } else { None },
+            dataset: |dataset| if let NativeDataset::Postgres(own) = dataset { Some(own) } else { None },
+        };
+        CAPTURES
     }
 
     fn retained_catalog(&self) -> Box<dyn catalogs::CatalogProjection> {

@@ -492,6 +492,7 @@ fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::reports::statement_outcomes::StatementOutcomeCounts::<()>::export(&config)?;
     crate::derived_diagnosis::DerivedDiagnosisCounts::export(&config)?;
     crate::derived_diagnosis::DerivedOutputGap::export(&config)?;
+    crate::derived_diagnosis::EvidenceUse::export(&config)?;
     crate::derived_diagnosis::DerivedOutputCoverage::export(&config)?;
     crate::derived_diagnosis::DerivedOutputCoverageSet::export(&config)?;
     crate::derived_diagnosis::DerivedContextIssue::export(&config)?;

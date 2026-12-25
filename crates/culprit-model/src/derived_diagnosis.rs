@@ -137,7 +137,44 @@ impl DerivedOutputGap {
 #[engine_owners(api = crate)]
 pub enum DerivedOutputCoverage {
     Evaluated,
-    ContextUnavailable { reason: DerivedOutputGap },
+    /// A check reads such captures, but this one lacks what it needs.
+    ContextUnavailable {
+        reason: DerivedOutputGap,
+    },
+    /// No check looks for findings in such a capture.
+    EvidenceOnly {
+        used_for: EvidenceUse,
+    },
+}
+
+/// What a capture is collected for, when no check looks for findings in it.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "kebab-case")]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub enum EvidenceUse {
+    /// It explains incidents.
+    Incidents,
+    /// It adds to other captures, for example the text of a statement.
+    OtherCaptures,
+    /// It has a report of its own.
+    Report,
+    /// It describes a server or a pool, and the checks look at one database.
+    SharedResource,
+    /// It could give findings, but no check reads it yet.
+    NoCheckYet,
+}
+
+impl EvidenceUse {
+    pub fn explanation(self) -> String {
+        match self {
+            Self::Incidents => crate::t!("view.synthesis.limit.evidence_incidents"),
+            Self::OtherCaptures => crate::t!("view.synthesis.limit.evidence_other_captures"),
+            Self::Report => crate::t!("view.synthesis.limit.evidence_report"),
+            Self::SharedResource => crate::t!("view.synthesis.limit.evidence_shared_resource"),
+            Self::NoCheckYet => crate::t!("view.synthesis.limit.evidence_no_check"),
+        }
+    }
 }
 
 impl DerivedOutputCoverage {
@@ -170,6 +207,7 @@ impl DerivedOutputCoverageSet {
             .filter_map(|coverage| match coverage {
                 DerivedOutputCoverage::Evaluated => None,
                 DerivedOutputCoverage::ContextUnavailable { reason } => Some(reason.explanation()),
+                DerivedOutputCoverage::EvidenceOnly { used_for } => Some(used_for.explanation()),
             })
             .collect()
     }

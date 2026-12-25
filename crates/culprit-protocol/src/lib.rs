@@ -206,8 +206,8 @@ pub use subject::{MAX_BLOCKING_LOOKUPS, MAX_BLOCKING_PARTICIPANTS, MAX_FOCUSED_R
 pub use synthesis_catalog::{CatalogCandidate, CatalogHeads, ProjectedCatalog, ProjectedCatalogRow};
 pub use synthesis_contract::{
     AssessedChecks, CollectedAnalysisRecord, CollectedEvidenceContext, EvaluationSink, MAX_SYNTHESIS_CAPTURES,
-    MeaningKey, ProjectedEvidence, ReplayOrigin, ReplaySource, ReportInput, ReportParts, RetainedRead,
-    SynthesisProjection, assemble_report,
+    MeaningKey, ProjectedEvidence, ProjectedFindings, ReplayOrigin, ReplaySource, ReportInput, ReportParts,
+    RetainedRead, SynthesisProjection, assemble_report,
 };
 pub use warehouse_artifact::*;
 pub use warehouse_connection::*;

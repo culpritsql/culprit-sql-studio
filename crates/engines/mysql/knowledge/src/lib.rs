@@ -33,6 +33,7 @@ pub mod native_failures;
 pub mod operational_history;
 pub mod operational_sections;
 pub mod operations;
+pub mod own_scans;
 pub mod paged_capture;
 mod plan_catalog;
 pub mod plan_labels;

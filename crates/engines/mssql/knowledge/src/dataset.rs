@@ -2,7 +2,7 @@
 use culprit_model::{EngineId, MeasurementScope, Result, SharedResourceKind, locate_error};
 use culprit_protocol::{
     CollectionStop, CollectionSubject, CollectionTarget, DatasetFields, DiagnosticInputIneligibility, SourcePartition,
-    TelemetryStream,
+    TelemetryStream, saved_scan::ScanUse,
 };
 
 use crate::resources::processor_capture::ProcessorRead;
@@ -29,7 +29,7 @@ pub trait DatasetRules: Sized {
     fn admits_incident_original(self) -> bool {
         self.incident_family().is_some()
     }
-    fn database_analysis(self) -> Option<DatabaseAnalysis>;
+    fn scan_use(self) -> ScanUse<DatabaseAnalysis>;
     fn streams(self) -> &'static [TelemetryStream];
     fn validate_plain_subject(self, subject: &CollectionSubject) -> Result<()>;
     fn permits_plain_capture(self) -> bool;
@@ -42,8 +42,8 @@ impl DatasetRules for MssqlDataset {
         row(self).incident
     }
 
-    fn database_analysis(self) -> Option<DatabaseAnalysis> {
-        row(self).analysis
+    fn scan_use(self) -> ScanUse<DatabaseAnalysis> {
+        row(self).scan
     }
 
     fn streams(self) -> &'static [TelemetryStream] {
@@ -120,7 +120,7 @@ impl LocalResourceRead {
     }
 }
 
-/// Native inputs that can independently populate a retained database assessment.
+/// What the checks read from a capture of a dataset that only SQL Server has.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DatabaseAnalysis {
     PlanCache,
@@ -196,13 +196,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn retained_assessment_uses_only_database_analysis_inputs() {
-        assert_eq!(MssqlDataset::PlanCacheSummary.database_analysis(), Some(DatabaseAnalysis::PlanCache));
-        assert_eq!(MssqlDataset::WaitCounters.database_analysis(), Some(DatabaseAnalysis::Waits));
-        assert_eq!(MssqlDataset::BackupHistory.database_analysis(), Some(DatabaseAnalysis::LastFullBackup));
-        assert_eq!(MssqlDataset::TaskSpace.database_analysis(), None);
-        assert_eq!(MssqlDataset::MemoryFailures.database_analysis(), None);
-        assert_eq!(MssqlDataset::CachedDefinitions.database_analysis(), None);
+    fn a_scan_reads_only_the_datasets_that_say_so() {
+        use culprit_model::derived_diagnosis::EvidenceUse;
+
+        assert_eq!(MssqlDataset::PlanCacheSummary.scan_use(), ScanUse::Read(DatabaseAnalysis::PlanCache));
+        assert_eq!(MssqlDataset::WaitCounters.scan_use(), ScanUse::Read(DatabaseAnalysis::Waits));
+        assert_eq!(MssqlDataset::BackupHistory.scan_use(), ScanUse::Read(DatabaseAnalysis::LastFullBackup));
+        assert_eq!(MssqlDataset::TaskSpace.scan_use(), ScanUse::EvidenceOnly(EvidenceUse::Incidents));
+        assert_eq!(MssqlDataset::MemoryFailures.scan_use(), ScanUse::EvidenceOnly(EvidenceUse::Incidents));
+        assert_eq!(MssqlDataset::CachedDefinitions.scan_use(), ScanUse::EvidenceOnly(EvidenceUse::OtherCaptures));
     }
 
     #[test]

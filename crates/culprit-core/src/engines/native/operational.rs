@@ -1,13 +1,6 @@
 //! Project captured operational reads and render the corresponding local reports.
 
-use crate::retained_synthesis::collected_evidence::own::SavedCaptures;
-
 pub trait NativeOperationalReports: Send + Sync {
-    /// The saved captures that a scan of this engine can use on their own.
-    fn saved_captures(&self) -> Option<&'static dyn SavedCaptures> {
-        None
-    }
-
     /// The caller already checked that the report accepts the dataset. A different
     /// owner at this point means the capture is inconsistent, even with no rows.
     fn explain_local_report(

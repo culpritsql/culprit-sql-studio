@@ -12,7 +12,7 @@ use culprit_model::{
     time::canonical_time,
 };
 use culprit_protocol::{
-    MAX_SYNTHESIS_CAPTURES, ReplayOrigin, ReplaySource, SynthesisProjection,
+    MAX_SYNTHESIS_CAPTURES, ProjectedFindings, ReplayOrigin, ReplaySource, SynthesisProjection,
     derived_diagnosis::{DerivedDiagnosis, DerivedDiagnosisDescription, DerivedInputReference},
     synthesis_output_budget::OutputBudget,
 };
@@ -79,10 +79,14 @@ fn publish<P: SynthesisProjection>(
         output.incidents = incidents;
         description.output_coverage.incidents = DerivedOutputCoverage::Evaluated;
     }
-    if let Some(findings) = projected.findings {
-        output.findings = findings;
-        description.output_coverage.findings = DerivedOutputCoverage::Evaluated;
-    }
+    description.output_coverage.findings = match projected.findings {
+        ProjectedFindings::Evaluated(findings) => {
+            output.findings = findings;
+            DerivedOutputCoverage::Evaluated
+        }
+        ProjectedFindings::Unavailable(reason) => DerivedOutputCoverage::ContextUnavailable { reason },
+        ProjectedFindings::EvidenceOnly(used_for) => DerivedOutputCoverage::EvidenceOnly { used_for },
+    };
     output.changes = projected.changes;
     description.finding_evaluations = evaluations.finish();
     description.counts = output.counts().ok_or_else(|| DeliveryProblem::Capacity.error())?;

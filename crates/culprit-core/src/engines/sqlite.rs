@@ -2,6 +2,10 @@
 //! deadlocks; EXPLAIN QUERY PLAN has the access path only; a query log is one period, with none to compare.
 
 use super::{NativeEngineSpec, OperationalDashboard};
+use crate::{
+    facts::EngineFact,
+    retained_synthesis::collected_evidence::own::{Host, SavedCaptures},
+};
 
 use crate::facts::sqlite::selected;
 use crate::retained_synthesis::collected_evidence::native_operations::{CaptureRegistration, ReadProjection};
@@ -67,6 +71,12 @@ impl NativeEngineSpec for Sqlite {
 
     fn record_profile(&self) -> Option<&'static culprit_model::Profile> {
         Some(&culprit_sqlite_portable::PROFILE)
+    }
+
+    fn saved_captures(&self) -> &'static dyn SavedCaptures {
+        const CAPTURES: &Host<culprit_sqlite_knowledge::evidence::SqliteFact> =
+            &Host { fact: |fact| if let EngineFact::Sqlite(own) = fact { Some(own) } else { None }, dataset: |_| None };
+        CAPTURES
     }
 
     fn retained_catalog(&self) -> Box<dyn crate::retained_synthesis::collected_evidence::catalogs::CatalogProjection> {

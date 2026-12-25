@@ -1,6 +1,10 @@
 //! YugabyteDB: PostgreSQL's SQL grammar over DocDB's distributed LSM storage.
 use super::{NativeEngineSpec, OperationalDashboard, key};
 use crate::retained_synthesis::collected_evidence::catalogs;
+use crate::{
+    facts::EngineFact,
+    retained_synthesis::collected_evidence::own::{Host, SavedCaptures},
+};
 
 use culprit_yugabyte_portable as portable;
 
@@ -45,6 +49,16 @@ impl NativeEngineSpec for Yugabyte {
 
     fn record_profile(&self) -> Option<&'static culprit_model::Profile> {
         Some(&culprit_yugabyte_portable::PROFILE)
+    }
+
+    fn saved_captures(&self) -> &'static dyn SavedCaptures {
+        const CAPTURES: &Host<
+            culprit_yugabyte_knowledge::evidence::YugabyteFact<crate::telemetry::MaintenanceProgressSnapshot>,
+        > = &Host {
+            fact: |fact| if let EngineFact::Yugabyte(own) = fact { Some(own) } else { None },
+            dataset: |_| None,
+        };
+        CAPTURES
     }
 
     fn retained_catalog(&self) -> Box<dyn catalogs::CatalogProjection> {

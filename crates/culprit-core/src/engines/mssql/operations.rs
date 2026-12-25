@@ -2,12 +2,7 @@
 
 use super::Mssql;
 use crate::engines::{NativeIncidentReports, NativeOperationalReports, NativeRequests};
-use crate::facts::{EngineFact, MssqlFact};
-use crate::retained_synthesis::{
-    checks_synthesis::explanations,
-    collected_evidence::own::{Host, SavedCaptures},
-};
-use crate::telemetry::NativeDataset;
+use crate::retained_synthesis::checks_synthesis::explanations;
 use culprit_model::{error_detail::DeliveryProblem, locate_error};
 
 impl NativeRequests for Mssql {
@@ -41,14 +36,6 @@ impl NativeRequests for Mssql {
 }
 
 impl NativeOperationalReports for Mssql {
-    fn saved_captures(&self) -> Option<&'static dyn SavedCaptures> {
-        const CAPTURES: &Host<MssqlFact> = &Host {
-            fact: |fact| if let EngineFact::Mssql(own) = fact { Some(own) } else { None },
-            dataset: NativeDataset::mssql,
-        };
-        Some(CAPTURES)
-    }
-
     fn explain_local_report(
         &self,
         kind: crate::LocalCaptureAnalysisKind,

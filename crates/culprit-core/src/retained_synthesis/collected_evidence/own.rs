@@ -15,16 +15,24 @@ use culprit_evidence::original_projection::{
     finding::OperationalEvidence,
     state::{CapturedRows, record_sources},
 };
-use culprit_model::locate_error;
+use culprit_model::{
+    derived_diagnosis::{DerivedOutputGap, EvidenceUse},
+    locate_error,
+};
 use culprit_protocol::{
-    saved_scan::{DatabaseWaits, MeasuredRow, SavedCapture, SavedScans, ScanParts, ScanRead, ScanSources},
+    ProjectedFindings,
+    saved_scan::{
+        DatabaseWaits, MeasuredRow, SavedCapture, SavedScans, SavedSource, ScanAnswer, ScanParts, ScanRead,
+        ScanSources, ScanUse,
+    },
     wait_semantics::{WaitCounterObservation, counters::WaitCounterRead},
 };
 
 /// An engine's saved captures, without the type of its facts.
 pub trait SavedCaptures: Send + Sync {
-    /// Whether a scan without a server can use a capture of this dataset on its own.
-    fn reads(&self, dataset: SnapshotDataset) -> bool;
+    /// What the checks do with this kind of capture.
+    fn use_in_scan(&self, source: SavedSource<NativeDataset>) -> ScanUse<()>;
+    /// Only for a dataset that the engine reads for a scan.
     fn write(
         &self,
         dataset: SnapshotDataset,
@@ -41,11 +49,57 @@ pub(crate) struct Host<Own: SavedScans<CollectionDescription, Observation>> {
 }
 
 type Recorded<Own> = <Own as SavedScans<CollectionDescription, Observation>>::Recorded;
-type Read<Own> = ScanRead<Own, CollectionDescription, Observation, Recorded<Own>>;
 
 impl<Own: SavedScans<CollectionDescription, Observation>> Host<Own> {
-    fn read(&self, dataset: SnapshotDataset) -> Option<Read<Own>> {
-        Own::read_for_scan(dataset.try_map_native(self.dataset)?)
+    /// A dataset of another engine is none that this one collects.
+    fn answer(&self, source: SavedSource<NativeDataset>) -> ScanAnswer<Own, CollectionDescription, Observation> {
+        source.try_map_native(self.dataset).map_or(ScanUse::NotCollected, Own::use_in_scan)
+    }
+}
+
+/// An engine that Culprit has no code for. Only what every engine's captures share is read.
+pub(crate) struct SharedCaptures;
+
+impl SavedCaptures for SharedCaptures {
+    fn use_in_scan(&self, source: SavedSource<NativeDataset>) -> ScanUse<()> {
+        if is_shared(source) { ScanUse::Shared } else { ScanUse::NotCollected }
+    }
+
+    fn write(
+        &self,
+        _dataset: SnapshotDataset,
+        _original: &NativeProjection<'_>,
+        _snapshot: &mut SnapshotDraft,
+        _measured: &mut OperationalEvidence,
+    ) -> Result<()> {
+        Err(locate_error!(invalid()))
+    }
+}
+
+/// The captures that the host reads the same way for every engine. The dispatch of a replay has a branch for each.
+pub fn is_shared(source: SavedSource<NativeDataset>) -> bool {
+    match source {
+        SavedSource::QueryHistory | SavedSource::DeadlockHistory => true,
+        SavedSource::ResourceHistory | SavedSource::Activity => false,
+        SavedSource::Snapshot(dataset) => {
+            matches!(dataset, SnapshotDataset::StatementCounters | SnapshotDataset::Settings)
+                || dataset.supports_standalone_catalog()
+        }
+    }
+}
+
+/// What the checks do with this capture. `None` for what Culprit writes about itself.
+pub(crate) fn use_in_scan(source: &CollectionDescription) -> Option<ScanUse<()>> {
+    let saved = SavedSource::of(source.observation.collection())?;
+    Some(crate::engines::native_spec_for_id(&source.target.engine()).saved_captures().use_in_scan(saved))
+}
+
+/// Why no check looked for findings in this capture.
+pub(crate) fn without_findings<Finding>(source: &CollectionDescription) -> ProjectedFindings<Finding> {
+    match use_in_scan(source) {
+        Some(ScanUse::EvidenceOnly(used_for)) => ProjectedFindings::EvidenceOnly(used_for),
+        Some(_) if source.target.database().is_none() => ProjectedFindings::EvidenceOnly(EvidenceUse::SharedResource),
+        _ => ProjectedFindings::Unavailable(DerivedOutputGap::AnalysisSourceUnavailable),
     }
 }
 
@@ -55,8 +109,8 @@ where
     EngineFact: From<Own>,
     NativeSnapshotFacts: From<Recorded<Own>>,
 {
-    fn reads(&self, dataset: SnapshotDataset) -> bool {
-        self.read(dataset).is_some()
+    fn use_in_scan(&self, source: SavedSource<NativeDataset>) -> ScanUse<()> {
+        self.answer(source).map(|_| ())
     }
 
     fn write(
@@ -66,7 +120,10 @@ where
         snapshot: &mut SnapshotDraft,
         measured: &mut OperationalEvidence,
     ) -> Result<()> {
-        match self.read(dataset).ok_or_else(|| locate_error!(invalid()))? {
+        let ScanUse::Read(read) = self.answer(SavedSource::Snapshot(dataset)) else {
+            return Err(locate_error!(invalid()));
+        };
+        match read {
             ScanRead::Rows(explain) => {
                 let source = original.source();
                 let scope = match &source.observation {

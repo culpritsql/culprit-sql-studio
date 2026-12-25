@@ -4,16 +4,80 @@
 //! one value for each place in the scan, and the host alone writes there.
 
 use crate::{
-    DatasetFields,
+    DatasetFields, TelemetryCollection,
     wait_semantics::{WaitCounterObservation, counters::WaitCounterRead},
 };
 use culprit_model::{
     Result, SourceOutcome,
+    derived_diagnosis::EvidenceUse,
     finding::FindingCause,
     posture::UpkeepReading,
     resources::{OpenTransaction, SpaceUsage},
     waits::NamedWait,
 };
+
+/// Every kind of capture that a source can give. What Culprit writes about itself isn't here.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SavedSource<D> {
+    QueryHistory,
+    ResourceHistory,
+    DeadlockHistory,
+    Activity,
+    Snapshot(DatasetFields<D>),
+}
+
+impl<D> SavedSource<D> {
+    pub fn of(collection: TelemetryCollection<DatasetFields<D>>) -> Option<Self> {
+        Some(match collection {
+            TelemetryCollection::QueryHistory => Self::QueryHistory,
+            TelemetryCollection::ResourceHistory => Self::ResourceHistory,
+            TelemetryCollection::DeadlockHistory => Self::DeadlockHistory,
+            TelemetryCollection::Activity => Self::Activity,
+            TelemetryCollection::Snapshot(dataset) => Self::Snapshot(dataset),
+            TelemetryCollection::Diagnostics
+            | TelemetryCollection::DerivedDiagnosis
+            | TelemetryCollection::CollectorConnections => return None,
+        })
+    }
+
+    /// `None` means that the dataset belongs to another engine.
+    pub fn try_map_native<N>(self, project: impl FnOnce(D) -> Option<N>) -> Option<SavedSource<N>> {
+        Some(match self {
+            Self::QueryHistory => SavedSource::QueryHistory,
+            Self::ResourceHistory => SavedSource::ResourceHistory,
+            Self::DeadlockHistory => SavedSource::DeadlockHistory,
+            Self::Activity => SavedSource::Activity,
+            Self::Snapshot(dataset) => SavedSource::Snapshot(dataset.try_map_native(project)?),
+        })
+    }
+}
+
+/// How the checks use one kind of capture. Every engine answers for every kind.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScanUse<Read> {
+    /// The engine reads it for a scan.
+    Read(Read),
+    /// The host reads it the same way for every engine.
+    Shared,
+    /// The engine registered a read of its own for one of its sources.
+    Registered,
+    /// No check looks for findings in it. The reason is published.
+    EvidenceOnly(EvidenceUse),
+    /// The engine never collects it.
+    NotCollected,
+}
+
+impl<Read> ScanUse<Read> {
+    pub fn map<T>(self, read: impl FnOnce(Read) -> T) -> ScanUse<T> {
+        match self {
+            Self::Read(own) => ScanUse::Read(read(own)),
+            Self::Shared => ScanUse::Shared,
+            Self::Registered => ScanUse::Registered,
+            Self::EvidenceOnly(used_for) => ScanUse::EvidenceOnly(used_for),
+            Self::NotCollected => ScanUse::NotCollected,
+        }
+    }
+}
 
 /// One saved capture whose rows were checked together.
 pub struct SavedCapture<'a, Own, Source, Row> {
@@ -83,10 +147,15 @@ pub enum ScanRead<Own, Source, Row, Recorded> {
     Waits(fn(&WaitCounterRead<'_>, &[&WaitCounterObservation]) -> Result<DatabaseWaits>),
 }
 
-/// An engine's facts, and which saved captures of them say something for a scan.
+/// An engine's answer for each kind of capture. It names every kind, so a new dataset doesn't compile without one.
+pub type ScanAnswer<Own, Source, Row> = ScanUse<ScanRead<Own, Source, Row, <Own as SavedScans<Source, Row>>::Recorded>>;
+
+/// An engine's facts, and what a scan does with each kind of capture that they come from.
 pub trait SavedScans<Source, Row>: Sized + 'static {
     type Dataset;
     type Recorded;
-    /// `None` means that no check reads such a capture on its own.
-    fn read_for_scan(dataset: DatasetFields<Self::Dataset>) -> Option<ScanRead<Self, Source, Row, Self::Recorded>>;
+    fn use_in_scan(source: SavedSource<Self::Dataset>) -> ScanAnswer<Self, Source, Row>;
 }
+
+#[cfg(test)]
+mod tests;

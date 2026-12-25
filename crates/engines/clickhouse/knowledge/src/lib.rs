@@ -11,6 +11,7 @@ pub mod evidence;
 pub mod guidance;
 pub mod health;
 pub mod lost_read;
+pub mod own_scans;
 pub mod reads;
 pub mod sql_lint;
 pub mod wait_policy;

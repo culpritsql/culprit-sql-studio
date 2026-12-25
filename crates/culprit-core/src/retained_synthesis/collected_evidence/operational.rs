@@ -11,7 +11,7 @@ use culprit_evidence::original_projection::finding::OperationalEvidence;
 use culprit_evidence::original_projection::state::CapturedRows;
 use culprit_model::derived_diagnosis::CollectedAnalysisLimitation;
 use culprit_model::locate_error;
-use culprit_protocol::derived_diagnosis::DerivedFindingScope;
+use culprit_protocol::{derived_diagnosis::DerivedFindingScope, saved_scan::ScanUse};
 
 pub struct RetainedOperationalAnalysis {
     pub report: Report,
@@ -24,14 +24,7 @@ pub fn supports_operational(original: &NativeProjection<'_>) -> bool {
     let source = original.source();
     source.target.database().is_some()
         && (source.observation.events().is_some()
-            || source.observation.snapshot().is_some_and(|snapshot| match snapshot.dataset {
-                SnapshotDataset::Operational | SnapshotDataset::Cleanup => true,
-                SnapshotDataset::Native(_) => crate::engines::native_spec_for_id(&source.target.engine())
-                    .operational()
-                    .saved_captures()
-                    .is_some_and(|captures| captures.reads(snapshot.dataset)),
-                _ => false,
-            }))
+            || (source.observation.snapshot().is_some() && super::own::use_in_scan(source) == Some(ScanUse::Read(()))))
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -117,15 +110,8 @@ pub(crate) fn analyze_operational_original_registered(
         }
         contributions = projection.contributions(read)?;
     } else if let Some(header) = source.observation.snapshot() {
-        let captures = crate::native_spec(engine.owner()).operational().saved_captures();
-        match (captures.filter(|captures| captures.reads(header.dataset)), header.dataset) {
-            (Some(captures), dataset) => captures.write(dataset, original, &mut snapshot, &mut measured)?,
-            // No check of this engine reads the rows. The capture still has to be whole.
-            (None, SnapshotDataset::Operational | SnapshotDataset::Cleanup) => {
-                CapturedRows::<crate::Observation>::verified_points(original)?;
-            }
-            _ => return Err(locate_error!(invalid())),
-        }
+        let captures = crate::native_spec(engine.owner()).saved_captures();
+        captures.write(header.dataset, original, &mut snapshot, &mut measured)?;
     } else if source.observation.events().is_some() {
         populate_deadlocks(original, &mut snapshot, engine, &mut measured)?;
     } else {

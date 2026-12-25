@@ -35,8 +35,8 @@ use crate::retained_synthesis::{
 };
 type IncidentReferences<'a> = culprit_evidence::original_projection::references::ReferenceIndex<'a, TelemetryRecord>;
 use culprit_protocol::{
-    EvaluationSink, IncidentDatabaseSelector, ProjectedEvidence, ReplayOrigin, ReplaySource, SynthesisProjection,
-    synthesis_output_budget::OutputBudget,
+    EvaluationSink, IncidentDatabaseSelector, ProjectedEvidence, ProjectedFindings, ReplayOrigin, ReplaySource,
+    SynthesisProjection, synthesis_output_budget::OutputBudget,
 };
 #[cfg(test)]
 mod incident_queries;
@@ -45,8 +45,9 @@ pub mod queries;
 
 // Advance this policy when retained interpretation changes, including builds sharing a package version.
 // Revision 31 explains a page wait from the poll that recorded it, also when no follow-up could look at it.
+// Revision 34 publishes why no check looked for findings in a capture.
 // Revision 33 takes the statement of a repeated Query Store failure from the newest capture of its hour that has it.
-pub const BUILTIN_RULES_VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), "/retained-diagnosis-33");
+pub const BUILTIN_RULES_VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), "/retained-diagnosis-34");
 
 pub struct ChecksSynthesizer {
     pipeline: Arc<culprit_core::analysis::Pipeline>,
@@ -211,7 +212,11 @@ impl SynthesisProjection for NativeReplay<'_> {
         } else if let Some(projection) = primary_settings {
             settings::findings(*projection, &mut context)?;
         }
-        let findings = context.evaluated.then(|| context.rows.finish());
+        let findings = if context.evaluated {
+            ProjectedFindings::Evaluated(context.rows.finish())
+        } else {
+            collected_evidence::own::without_findings(primary.source())
+        };
         let changes = changes.project(description, engine.owner().grammar(), budget)?;
         Ok(ProjectedEvidence { incidents, findings, changes })
     }

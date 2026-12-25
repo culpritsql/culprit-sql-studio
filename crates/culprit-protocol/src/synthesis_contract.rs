@@ -111,7 +111,7 @@ use crate::derived_diagnosis::{
     DerivedFindingScope, DerivedIncident, RecordedFinding,
 };
 use crate::synthesis_output_budget::OutputBudget;
-use culprit_model::derived_diagnosis::{CollectedAnalysisLimit, DerivedContextIssue};
+use culprit_model::derived_diagnosis::{CollectedAnalysisLimit, DerivedContextIssue, DerivedOutputGap, EvidenceUse};
 use culprit_model::reports::jobs::NativeJobIdentity;
 use culprit_model::{CheckAssessment, finding::LockedCheck};
 
@@ -132,11 +132,21 @@ pub trait EvaluationSink {
     fn record(&mut self, checks: AssessedChecks<'_>) -> Result<()>;
 }
 
+/// What became of the search for findings.
+pub enum ProjectedFindings<Finding> {
+    /// The checks ran, also when they found nothing.
+    Evaluated(Vec<Finding>),
+    /// A check reads such captures, but this one lacks what it needs.
+    Unavailable(DerivedOutputGap),
+    /// No check looks for findings in such a capture.
+    EvidenceOnly(EvidenceUse),
+}
+
 /// A family that ran and returned no rows is different from one without a usable source.
 /// Change coverage comes from the ordered change evaluations, even when no events occurred.
 pub struct ProjectedEvidence<P: SynthesisProjection> {
     pub incidents: Option<Vec<DerivedIncident<P::Session, P::Cached>>>,
-    pub findings: Option<Vec<DerivedFinding<P::Finding>>>,
+    pub findings: ProjectedFindings<DerivedFinding<P::Finding>>,
     pub changes: Vec<DerivedChange<P::JobIdentity>>,
 }
 

@@ -1,8 +1,9 @@
-//! One row per dataset, for what the collection path has to know about it.
+//! One row per dataset, for what the collection path and the checks have to know about it.
 use super::{DatabaseAnalysis, IncidentFamily, LocalResourceRead, MssqlDataset, UnscopedRead};
 use crate::resources::processor_capture::ProcessorRead;
+use culprit_model::derived_diagnosis::EvidenceUse;
 use culprit_mssql_portable::capture::MssqlChangeCaptureFamily;
-use culprit_protocol::TelemetryStream;
+use culprit_protocol::{TelemetryStream, saved_scan::ScanUse};
 
 /// Every column is required, so a new dataset answers each question before it compiles.
 pub(super) struct Row {
@@ -16,7 +17,8 @@ pub(super) struct Row {
     pub commit_point: bool,
     pub local: Option<LocalResourceRead>,
     pub incident: Option<IncidentFamily>,
-    pub analysis: Option<DatabaseAnalysis>,
+    /// What the checks do with a capture of it.
+    pub scan: ScanUse<DatabaseAnalysis>,
 }
 
 pub(super) enum PlainSubject {
@@ -47,7 +49,7 @@ pub(super) fn row(dataset: MssqlDataset) -> Row {
                 commit_point: false,
                 local: None,
                 incident: None,
-                analysis: None,
+                scan: ScanUse::EvidenceOnly(EvidenceUse::Incidents),
             }
         }
         MssqlDataset::ColumnstoreRowgroups | MssqlDataset::TableMemory | MssqlDataset::FullTextPopulations => Row {
@@ -58,7 +60,7 @@ pub(super) fn row(dataset: MssqlDataset) -> Row {
             commit_point: false,
             local: None,
             incident: None,
-            analysis: None,
+            scan: ScanUse::EvidenceOnly(EvidenceUse::Report),
         },
         MssqlDataset::CacheEntryMemory | MssqlDataset::PageWaitWriters | MssqlDataset::PageTaskHolders => Row {
             streams: SAMPLES,
@@ -68,7 +70,7 @@ pub(super) fn row(dataset: MssqlDataset) -> Row {
             commit_point: false,
             local: None,
             incident: None,
-            analysis: None,
+            scan: ScanUse::EvidenceOnly(EvidenceUse::Incidents),
         },
         MssqlDataset::PageWaitTargets => Row {
             streams: SAMPLES,
@@ -78,7 +80,7 @@ pub(super) fn row(dataset: MssqlDataset) -> Row {
             commit_point: false,
             local: None,
             incident: None,
-            analysis: None,
+            scan: ScanUse::EvidenceOnly(EvidenceUse::Incidents),
         },
         MssqlDataset::CurrentRequestMemory => Row {
             streams: SAMPLES,
@@ -88,7 +90,7 @@ pub(super) fn row(dataset: MssqlDataset) -> Row {
             commit_point: false,
             local: None,
             incident: None,
-            analysis: None,
+            scan: ScanUse::EvidenceOnly(EvidenceUse::Incidents),
         },
         MssqlDataset::TaskSpace => Row {
             streams: SAMPLES,
@@ -98,7 +100,7 @@ pub(super) fn row(dataset: MssqlDataset) -> Row {
             commit_point: false,
             local: Some(LocalResourceRead::Measurement),
             incident: Some(IncidentFamily::TaskSpace),
-            analysis: None,
+            scan: ScanUse::EvidenceOnly(EvidenceUse::Incidents),
         },
         MssqlDataset::MemoryFailures => Row {
             streams: SAMPLES,
@@ -108,7 +110,7 @@ pub(super) fn row(dataset: MssqlDataset) -> Row {
             commit_point: false,
             local: None,
             incident: Some(IncidentFamily::MemoryFailures),
-            analysis: None,
+            scan: ScanUse::EvidenceOnly(EvidenceUse::Incidents),
         },
         MssqlDataset::IndexOperations | MssqlDataset::MissingIndexes => Row {
             streams: SAMPLES,
@@ -118,7 +120,7 @@ pub(super) fn row(dataset: MssqlDataset) -> Row {
             commit_point: false,
             local: Some(LocalResourceRead::Catalog),
             incident: None,
-            analysis: None,
+            scan: ScanUse::EvidenceOnly(EvidenceUse::NoCheckYet),
         },
         MssqlDataset::QueryCompilation => Row {
             streams: SAMPLES,
@@ -128,7 +130,7 @@ pub(super) fn row(dataset: MssqlDataset) -> Row {
             commit_point: false,
             local: None,
             incident: None,
-            analysis: None,
+            scan: ScanUse::EvidenceOnly(EvidenceUse::NoCheckYet),
         },
         MssqlDataset::HyperscaleLogComponents => Row {
             streams: SAMPLES,
@@ -138,7 +140,7 @@ pub(super) fn row(dataset: MssqlDataset) -> Row {
             commit_point: true,
             local: None,
             incident: None,
-            analysis: None,
+            scan: ScanUse::EvidenceOnly(EvidenceUse::Report),
         },
         MssqlDataset::DatabasePerformanceCounters => Row {
             streams: SAMPLES,
@@ -148,7 +150,7 @@ pub(super) fn row(dataset: MssqlDataset) -> Row {
             commit_point: true,
             local: None,
             incident: None,
-            analysis: None,
+            scan: ScanUse::EvidenceOnly(EvidenceUse::Report),
         },
         MssqlDataset::SuspectPages => Row {
             streams: SAMPLES,
@@ -158,7 +160,7 @@ pub(super) fn row(dataset: MssqlDataset) -> Row {
             commit_point: false,
             local: None,
             incident: None,
-            analysis: None,
+            scan: ScanUse::EvidenceOnly(EvidenceUse::Report),
         },
         MssqlDataset::BackupHistory => Row {
             streams: SAMPLES,
@@ -168,7 +170,7 @@ pub(super) fn row(dataset: MssqlDataset) -> Row {
             commit_point: false,
             local: None,
             incident: None,
-            analysis: Some(DatabaseAnalysis::LastFullBackup),
+            scan: ScanUse::Read(DatabaseAnalysis::LastFullBackup),
         },
         MssqlDataset::ProcessCpu => Row {
             streams: SAMPLES,
@@ -178,7 +180,7 @@ pub(super) fn row(dataset: MssqlDataset) -> Row {
             commit_point: false,
             local: None,
             incident: None,
-            analysis: None,
+            scan: ScanUse::EvidenceOnly(EvidenceUse::Report),
         },
         MssqlDataset::NumaNodes => Row {
             streams: SAMPLES,
@@ -188,7 +190,7 @@ pub(super) fn row(dataset: MssqlDataset) -> Row {
             commit_point: false,
             local: None,
             incident: None,
-            analysis: None,
+            scan: ScanUse::EvidenceOnly(EvidenceUse::Report),
         },
         MssqlDataset::Cdc => Row {
             streams: SAMPLES,
@@ -198,7 +200,7 @@ pub(super) fn row(dataset: MssqlDataset) -> Row {
             commit_point: false,
             local: None,
             incident: None,
-            analysis: None,
+            scan: ScanUse::EvidenceOnly(EvidenceUse::Report),
         },
         MssqlDataset::ChangeFeed => Row {
             streams: SAMPLES,
@@ -208,7 +210,7 @@ pub(super) fn row(dataset: MssqlDataset) -> Row {
             commit_point: false,
             local: None,
             incident: None,
-            analysis: None,
+            scan: ScanUse::EvidenceOnly(EvidenceUse::Report),
         },
         MssqlDataset::WaitCounters => Row {
             streams: &[TelemetryStream::WaitCounterSamples],
@@ -218,7 +220,7 @@ pub(super) fn row(dataset: MssqlDataset) -> Row {
             commit_point: false,
             local: None,
             incident: None,
-            analysis: Some(DatabaseAnalysis::Waits),
+            scan: ScanUse::Read(DatabaseAnalysis::Waits),
         },
         MssqlDataset::PlanCacheSummary => Row {
             streams: SAMPLES,
@@ -228,7 +230,7 @@ pub(super) fn row(dataset: MssqlDataset) -> Row {
             commit_point: false,
             local: None,
             incident: None,
-            analysis: Some(DatabaseAnalysis::PlanCache),
+            scan: ScanUse::Read(DatabaseAnalysis::PlanCache),
         },
         MssqlDataset::Tuning => Row {
             streams: &[TelemetryStream::TuningObservations],
@@ -238,7 +240,7 @@ pub(super) fn row(dataset: MssqlDataset) -> Row {
             commit_point: false,
             local: None,
             incident: None,
-            analysis: None,
+            scan: ScanUse::EvidenceOnly(EvidenceUse::NoCheckYet),
         },
         MssqlDataset::CachedDefinitions => Row {
             streams: &[TelemetryStream::ObjectDefinitions],
@@ -248,7 +250,7 @@ pub(super) fn row(dataset: MssqlDataset) -> Row {
             commit_point: false,
             local: None,
             incident: None,
-            analysis: None,
+            scan: ScanUse::EvidenceOnly(EvidenceUse::OtherCaptures),
         },
         MssqlDataset::StatementGrants | MssqlDataset::CachedRuntime => Row {
             streams: SAMPLES,
@@ -258,7 +260,7 @@ pub(super) fn row(dataset: MssqlDataset) -> Row {
             commit_point: false,
             local: None,
             incident: None,
-            analysis: None,
+            scan: ScanUse::EvidenceOnly(EvidenceUse::NoCheckYet),
         },
     }
 }

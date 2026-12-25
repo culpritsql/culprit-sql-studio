@@ -18,6 +18,7 @@ pub mod file;
 pub mod foreign_key_words;
 pub mod foreign_keys;
 pub mod guidance;
+pub mod own_scans;
 pub mod plan_labels;
 pub mod reads;
 pub mod retained_catalog;
