@@ -31,6 +31,7 @@ tokio-util = { workspace = true, optional = true }
 
 [dev-dependencies]
 culprit-read = { workspace = true, features = ["test-support"] }
+culprit-process = { workspace = true, features = ["test-support"] }
 tokio-util.workspace = true
 culprit-mysql-knowledge = { path = "../knowledge", features = ["native-test-support"] }
 tokio = { workspace = true, features = ["rt-multi-thread", "test-util"] }
