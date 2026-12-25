@@ -228,3 +228,46 @@ fn a_statement_is_still_the_same_one_after_a_restart() {
         assert_eq!(ranked.followed_as(after), FollowedAs::Statement { id: after.clone() });
     }
 }
+
+/// The resource history of ten minutes that end twenty minutes after this hour.
+fn resource_history(hour: i64) -> CollectionDescription {
+    let at = |minute: i64| culprit_model::format::iso_from_epoch((hour * 3_600 + minute * 60) as f64);
+    let database = culprit_model::DatabaseIdentity::server(
+        culprit_portable_roster::engine_ids::MSSQL,
+        "shop",
+        "sql.example.invalid",
+        1433,
+        None,
+    );
+    CollectionDescription {
+        target: database.into(),
+        source: "resources".into(),
+        partition: culprit_protocol::SourcePartition::Target,
+        continuity: culprit_model::SourceContinuity::Unverified,
+        observation: culprit_core::telemetry::SourceObservation::retained_samples(
+            culprit_protocol::SampleHistoryDescription {
+                from: at(10),
+                until: at(20),
+                observed_at: at(21),
+                available_from: Some(at(0)),
+                available_until: Some(at(20)),
+                expected_samples: 0,
+                nominal_period_ms: Some(15_000),
+            },
+        ),
+    }
+}
+
+#[test]
+fn a_resource_history_goes_on_from_its_own_hour_and_the_one_before_it() {
+    let root = tempfile::tempdir().unwrap();
+    let mut journal = journal(root.path());
+    let source = resource_history(500);
+    let scope = source.target.telemetry_id().unwrap();
+    let of_the_database = |hour| HourPage { scope: scope.clone(), ..whole(hour, 1.0) };
+    write(&mut journal, vec![of_the_database(498), of_the_database(499), of_the_database(500), whole(500, 1.0)]);
+    let mut found = journal.with_conn(|conn| to_compare(conn, &source)).unwrap();
+    found.hours.sort_by_key(|page| page.hour);
+    assert!(found.older.is_empty());
+    assert_eq!(found.hours, [of_the_database(499), of_the_database(500)]);
+}

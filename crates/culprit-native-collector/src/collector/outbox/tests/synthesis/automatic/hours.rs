@@ -61,7 +61,7 @@ impl Synthesizer for HourAnalysis {
             hour: page.hour.start().unwrap(),
             heavy: vec![],
         };
-        let hour = AnalyzedHour { page, recorded };
+        let hour = AnalyzedHour { page, recorded: Some(recorded) };
         Ok(Synthesis { hours: vec![hour], ..self.queue.synthesize(input)? })
     }
 }

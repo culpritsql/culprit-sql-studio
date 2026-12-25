@@ -77,6 +77,8 @@ fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::CollectorNote::export(&config)?;
     crate::SourceOutcome::export(&config)?;
     crate::SourceState::export(&config)?;
+    crate::cause::CauseSubject::export(&config)?;
+    crate::resources::TimeAtLimit::export(&config)?;
     crate::resources::ResourceLimitBasis::export(&config)?;
     crate::resources::ResourceMetricSample::export(&config)?;
     crate::resources::ResourceMeasurement::<()>::export(&config)?;

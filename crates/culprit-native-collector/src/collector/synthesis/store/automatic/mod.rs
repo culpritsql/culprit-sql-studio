@@ -127,8 +127,8 @@ impl OutboxDelivery {
                     let lost = kept.lost();
                     let retired = files.journal.with_accounted_tx(|tx| {
                         journal::complete(tx, &job, &output)?;
-                        for hour in &kept.hours {
-                            waiting::save_hour(tx, &job.primary.capture.observation_id, &hour.recorded)?;
+                        for recorded in kept.hours.iter().filter_map(|hour| hour.recorded.as_ref()) {
+                            waiting::save_hour(tx, &job.primary.capture.observation_id, recorded)?;
                         }
                         ledger::save(tx, kept.hours.into_iter().map(|hour| hour.page).collect(), &limits)?;
                         answers::save(tx, &kept.answers, &kept.recorded_at, &limits)

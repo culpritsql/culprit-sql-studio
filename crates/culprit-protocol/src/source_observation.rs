@@ -208,6 +208,14 @@ impl<Dataset, Settings, Profile, Request, Blocking, Scope, Fact>
         }
     }
 
+    /// The header of every history of samples, also of one whose source gives only a part.
+    pub fn samples(&self) -> Option<&SampleHistoryHeader> {
+        match self.envelope() {
+            SourceObservationEnvelope::SampleHistory(header) => Some(header),
+            _ => None,
+        }
+    }
+
     /// Whether the capture of a state says nothing more about its reading, or only whether its database was writable.
     pub fn is_plain_state(&self) -> bool {
         match self {

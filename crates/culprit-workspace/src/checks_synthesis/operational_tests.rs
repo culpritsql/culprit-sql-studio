@@ -65,6 +65,11 @@ pub(super) fn display() -> DerivedDisplayContext {
     }
 }
 
+/// With what the collector kept of the hours before.
+pub(super) fn after(hours: &culprit_model::ledger::EarlierPages) -> EarlierAnalyses<'_> {
+    EarlierAnalyses { hours: Some(hours), ..EarlierAnalyses::default() }
+}
+
 pub(super) fn policy() -> ChecksSynthesizer {
     ChecksSynthesizer::new_in(
         Arc::new(culprit_core::analysis::Pipeline::builtin()),

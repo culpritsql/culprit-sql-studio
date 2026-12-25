@@ -211,6 +211,7 @@
   "evidence.index_usage_new": "As far as the scans can tell, every index may be less than a week old. That's too new to say that nothing reads them.",
   "evidence.index_usage_scope": "The scan didn't record which servers' reads the index usage counters hold, so a lack of reads can't be judged.",
   "evidence.index_usage_week": "At least a week of comparable index-usage counters is needed to assess absence of reads.",
+  "evidence.limits_too_short": "How often a limit is reached takes at least half an hour of samples without long gaps. Fewer were read so far.",
   "evidence.named_source_not_applicable": "{name} does not apply to this database.",
   "evidence.named_source_partial": "{name} was only partly collected.",
   "evidence.named_source_unavailable": "{name} was unavailable.",

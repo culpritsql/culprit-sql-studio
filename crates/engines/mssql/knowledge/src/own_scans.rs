@@ -8,11 +8,11 @@ use crate::{
         index_operations::summary,
         projection::MssqlIndexExt,
     },
-    check_list::MssqlCheck,
     dataset::{DatabaseAnalysis, DatasetRules, MssqlDataset},
     facts::{MssqlFact, selected::SelectedRead, snapshot::SnapshotSample},
     operations::reads::cleanup::RetainedCleanup,
     plan_cache::{grants::StatementGrantSnapshot, runtime::read::StatementSource, summary::PlanCacheSummary},
+    pressure_checks::utilization::limits_in_use,
     query_store::{
         self, RecordedMode,
         compilation::{
@@ -28,7 +28,6 @@ use crate::{
     snapshot_facts::MssqlSnapshotFacts,
     workload_advice::TuningAdvice,
 };
-use culprit_check_kit::ListedCheck;
 use culprit_model::{
     Error, Result, SourceState, StateSourceCoverage,
     catalog::{MissingIndex, Setting},
@@ -125,7 +124,7 @@ where
         use DatasetFields::*;
         match source {
             SavedSource::QueryHistory | SavedSource::DeadlockHistory => ScanUse::Shared,
-            SavedSource::ResourceHistory => ScanUse::awaits([MssqlCheck::TierLimit.id()]),
+            SavedSource::ResourceHistory => ScanUse::Read(ScanRead::Limits(limits_in_use)),
             SavedSource::Activity => ScanUse::EvidenceOnly(EvidenceUse::Incidents),
             SavedSource::Snapshot(dataset) => match dataset {
                 Operational => ScanUse::Read(ScanRead::Rows(operational)),
@@ -154,8 +153,14 @@ where
     }
 
     fn use_for_a_server(source: SavedSource<MssqlDataset>) -> Option<ScanAnswer<Self, Source, Row>> {
-        // The server's own event session is the only record of the deadlocks where a database can't be asked for them.
-        matches!(source, SavedSource::DeadlockHistory).then_some(ScanUse::Shared)
+        match source {
+            // The server's own event session is the only record of the deadlocks where a database can't be asked for
+            // them.
+            SavedSource::DeadlockHistory => Some(ScanUse::Shared),
+            // A pool and a managed instance have limits of their own.
+            SavedSource::ResourceHistory => Some(ScanUse::Read(ScanRead::Limits(limits_in_use))),
+            SavedSource::QueryHistory | SavedSource::Activity | SavedSource::Snapshot(_) => None,
+        }
     }
 }
 

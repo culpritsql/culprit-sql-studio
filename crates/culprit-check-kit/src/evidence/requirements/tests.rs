@@ -1315,3 +1315,32 @@ fn a_gap_in_one_question_leaves_the_others_judged() {
     let all_but = CheckEvidence::AllBut { findings: Vec::new(), reason: because("f") };
     assert_eq!(of(vec![Unavailable(because("a")), all_but]), "partly: a");
 }
+
+#[test]
+fn a_limit_is_judged_only_after_half_an_hour_with_few_gaps() {
+    use culprit_model::{cause::CauseSubject, resources::TimeAtLimit};
+    let assess = |limits: Option<&[(f64, f64)]>| {
+        let limits = limits.map(|limits| {
+            let time = |&(measured_seconds, span_seconds)| TimeAtLimit {
+                limit: CauseSubject::Limit { limit: "fixture".into(), of: None },
+                span_seconds,
+                measured_seconds,
+                near_seconds: 0.0,
+                reached_seconds: 0.0,
+                highest_percent: 10.0,
+            };
+            limits.iter().map(time).collect()
+        });
+        let mut scan = fields();
+        scan.pressure = Some(Pressure { limits, ..Pressure::default() });
+        assess_in(&[Requirement::TimeAtLimits], &assemble(scan), EngineAccess::admitted(profile::engine()))
+    };
+    for enough in [(1_800.0, 1_800.0), (1_800.0, 2_250.0)] {
+        assert!(matches!(assess(Some(&[enough])), CheckEvidence::Available), "{enough:?}");
+    }
+    for missing in [None, Some(&[][..]), Some(&[(1_799.0, 1_799.0)][..]), Some(&[(1_800.0, 2_251.0)][..])] {
+        assert!(matches!(assess(missing), CheckEvidence::Insufficient(_)), "{missing:?}");
+    }
+    let one_too_short = [(1_800.0, 1_800.0), (600.0, 600.0)];
+    assert!(matches!(assess(Some(&one_too_short)), CheckEvidence::Insufficient(_)));
+}

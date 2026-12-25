@@ -1955,6 +1955,11 @@ When part of a resource history has expired, the gap covers only what no read ha
 read to where the database says that its history begins. A first read has no earlier one, so its gap starts with its own
 window. An expiry isn't a failure and doesn't lengthen the wait. The schedule reads what survives soon after:
 
+The collector adds up, hour by hour, how many seconds each limit of a database, an elastic pool or a managed instance
+was tight (80%) or reached (95%). `tier-limit` judges the last two hours of that, with the capture that it's published
+for. It needs at least 30 measured minutes, with at least 80% of the time between the first and the last of them
+measured. Until then its state says so. When the size of the database or the pool changes, the count starts over.
+
 - A full history keeps losing its oldest samples, so that read starts later by the time that has passed, plus 30
   seconds. The gap includes them, because no read collects them.
 - A history that began anew, for example after a failover, loses nothing yet. That read starts exactly where it begins.

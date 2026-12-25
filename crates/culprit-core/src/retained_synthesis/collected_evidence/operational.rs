@@ -2,7 +2,7 @@
 
 use super::{
     AnalysisOrigin, AnalysisPolicy, Result, RetainedAccess, Roster, catalogs, finish_retained_report, invalid,
-    own::Beside,
+    own::{Beside, write_limits},
 };
 use crate::SnapshotDraft as Snapshot;
 use crate::evidence::{NativeProjection, NativeRange};
@@ -11,7 +11,7 @@ use culprit_evidence::original_projection::analysis::report_limitations;
 use culprit_evidence::original_projection::finding::OperationalEvidence;
 use culprit_evidence::original_projection::state::CapturedRows;
 use culprit_model::derived_diagnosis::CollectedAnalysisLimitation;
-use culprit_model::locate_error;
+use culprit_model::{ledger::HourPage, locate_error};
 use culprit_protocol::{derived_diagnosis::DerivedFindingScope, saved_scan::ScanUse};
 
 pub struct RetainedOperationalAnalysis {
@@ -19,12 +19,14 @@ pub struct RetainedOperationalAnalysis {
     pub limitations: Vec<CollectedAnalysisLimitation>,
     /// Original positions retain the evidence selected while deriving the measured inputs.
     pub(crate) measured: OperationalEvidence,
+    /// For later captures of the same source.
+    pub(crate) hours: Vec<HourPage>,
 }
 
 pub fn supports_operational(original: &NativeProjection<'_>) -> bool {
     let source = original.source();
     match super::own::use_in_scan(source) {
-        Some(ScanUse::Read(())) => source.observation.snapshot().is_some(),
+        Some(ScanUse::Read(())) => source.observation.snapshot().is_some() || source.observation.samples().is_some(),
         Some(ScanUse::Shared) => source.observation.events().is_some(),
         _ => false,
     }
@@ -72,6 +74,11 @@ pub(crate) fn analyze_operational_original_registered(
         header.observed_until.clone()
     } else if let Some(events) = source.observation.events() {
         events.observed_at.clone()
+    } else if let Some(samples) = source.observation.samples() {
+        if !samples.is_valid() {
+            return Err(locate_error!(invalid()));
+        }
+        samples.observed_at().to_owned()
     } else {
         return Err(locate_error!(invalid()));
     };
@@ -97,6 +104,8 @@ pub(crate) fn analyze_operational_original_registered(
     let whole_server = source.target.shared().cloned();
     let mut contributions = culprit_check_kit::Contributions { whole_server, ..Default::default() };
     let mut measured = OperationalEvidence::bind(original);
+    let mut hours = Vec::new();
+    let captures = super::own::captures_of(&engine.owner().id());
     if let Some(projection) = meaning {
         let verified = CapturedRows::<crate::Observation>::reconstruct(original)?;
         let read = verified.as_read();
@@ -116,8 +125,9 @@ pub(crate) fn analyze_operational_original_registered(
         }
         contributions = projection.contributions(read)?;
     } else if let Some(header) = source.observation.snapshot() {
-        let captures = super::own::captures_of(&engine.owner().id());
         captures.write(header.dataset, original, beside, &mut snapshot, &mut measured)?;
+    } else if source.observation.samples().is_some() {
+        hours = write_limits(original, captures, beside, &mut snapshot, &mut measured)?;
     } else if source.observation.events().is_some() {
         populate_deadlocks(original, &mut snapshot, engine, &mut measured)?;
     } else {
@@ -129,7 +139,7 @@ pub(crate) fn analyze_operational_original_registered(
         AnalysisOrigin::RetainedInput,
         &mut limitations,
     );
-    Ok(RetainedOperationalAnalysis { report, limitations, measured })
+    Ok(RetainedOperationalAnalysis { report, limitations, measured, hours })
 }
 
 fn populate_deadlocks(

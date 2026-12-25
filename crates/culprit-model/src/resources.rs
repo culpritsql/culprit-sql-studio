@@ -18,7 +18,9 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::{Counter, FileKind, MeasurementContext, format, identity::ScanReference, t, waits::SignalScope};
+use crate::{
+    Counter, FileKind, MeasurementContext, cause::CauseSubject, format, identity::ScanReference, t, waits::SignalScope,
+};
 
 pub use crate::plan::deadlock::DeadlockReport;
 
@@ -621,6 +623,25 @@ pub struct Pressure {
     pub cpus: Option<f64>,
     /// NUMA nodes those processors are split into (SQL Server), when the engine says.
     pub numa_nodes: Option<f64>,
+    /// How long each limit was reached lately, from every capture that measured it. `None` if nobody added them up.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub limits: Option<Vec<TimeAtLimit>>,
+}
+
+/// How long something was near its limit, of the seconds that somebody measured.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub struct TimeAtLimit {
+    pub limit: CauseSubject,
+    /// From the first measured second to the last one, with the gaps between them.
+    pub span_seconds: f64,
+    pub measured_seconds: f64,
+    /// Close to the limit, with the seconds that reached it.
+    pub near_seconds: f64,
+    pub reached_seconds: f64,
+    /// The highest share of the limit that one sample had, in percent.
+    pub highest_percent: f64,
 }
 
 impl Pressure {

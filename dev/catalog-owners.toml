@@ -1997,6 +1997,7 @@ keys = [
   "evidence.no_settings",
   "evidence.no_statements",
   "evidence.posture_unmeasured",
+  "evidence.limits_too_short",
   "evidence.pressure_missing",
   "evidence.pressure_scope",
   "evidence.pressure_signal_missing",

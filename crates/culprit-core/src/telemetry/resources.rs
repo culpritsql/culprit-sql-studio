@@ -6,6 +6,7 @@ use culprit_model::error_detail::CollectionStop;
 use culprit_model::identity::DatabaseIdentity;
 use culprit_model::time::canonical_time;
 use culprit_protocol::SampleHistoryHeader;
+use std::borrow::Cow;
 #[cfg(test)]
 use {
     super::{ExportedRecord, TelemetryRecord},
@@ -62,6 +63,14 @@ impl ResourceSampleRecord {
         match self {
             Self::Portable(measurement) => &measurement.at,
             Self::ManagedInstance(sample) => &sample.ended_at,
+        }
+    }
+
+    /// The sample in the form that every engine's history has.
+    pub fn measurement(&self) -> Cow<'_, ResourceMeasurement> {
+        match self {
+            Self::Portable(measurement) => Cow::Borrowed(measurement),
+            Self::ManagedInstance(sample) => Cow::Owned(sample.analytical_measurement()),
         }
     }
 

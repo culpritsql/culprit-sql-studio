@@ -14,10 +14,11 @@ use culprit_model::{
     catalog::{IndexStat, MissingIndex, Setting, TableStat},
     derived_diagnosis::EvidenceUse,
     finding::FindingCause,
+    ledger::LimitsInUse,
     native_counters::NativeCounterSet,
     posture::UpkeepReading,
     replication::NativeReplicationSample,
-    resources::{Pressure, Replica, SequenceCapacity, SpaceUsage},
+    resources::{DataIoAccounting, Pressure, Replica, ResourceMetricSample, SequenceCapacity, SpaceUsage},
     waits::NamedWait,
 };
 use std::convert::Infallible;
@@ -258,6 +259,16 @@ pub struct DatabaseWaits {
     pub measured: Vec<MeasuredRow>,
 }
 
+/// One sample of a resource history.
+#[derive(Clone, Copy)]
+pub struct SampledUse<'a> {
+    pub accounting: DataIoAccounting,
+    pub metrics: &'a [ResourceMetricSample],
+}
+
+/// `None` if the sample says nothing about a limit.
+pub type ReadLimits = fn(SampledUse<'_>) -> Option<LimitsInUse>;
+
 type ReadRows<Own, Source, Row, Recorded> = fn(&SavedCapture<'_, Own, Source, Row>) -> Result<ScanParts<Own, Recorded>>;
 
 pub enum ScanRead<Own, Source, Row, Recorded: OwnParts> {
@@ -271,6 +282,9 @@ pub enum ScanRead<Own, Source, Row, Recorded: OwnParts> {
     /// Each row is about one copy of the data, or about none that can be late. The host compares the capture with the
     /// one before it.
     Copies(fn(CopyFact<'_, Own>) -> Option<Replica>),
+    /// Each row is a sample of a resource history. The host adds up how long each limit was reached, also in the
+    /// captures before this one.
+    Limits(ReadLimits),
 }
 
 /// An engine's answer for each kind of capture. It names every kind, so a new dataset doesn't compile without one.

@@ -33,6 +33,7 @@ pub fn is_blanked(requires: &[Requirement<'_>]) -> bool {
             matches!(observation, Observation::SyncStatsWaits | Observation::RequestCounts)
         }
         Requirement::Pressure { .. }
+        | Requirement::TimeAtLimits
         | Requirement::CurrentDatabaseQueue(_)
         | Requirement::Replicas
         | Requirement::Tables(_)

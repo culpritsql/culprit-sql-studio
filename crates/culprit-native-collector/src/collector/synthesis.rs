@@ -30,7 +30,8 @@ pub trait Synthesizer: Send + Sync {
 
 pub struct Synthesis {
     pub diagnosis: DerivedDiagnosis,
-    /// Empty if the original isn't a closed interval of recorded statements.
+    /// For later captures. Empty if the original is neither a closed interval of recorded statements nor a history of
+    /// how much of a limit was used.
     pub hours: Vec<AnalyzedHour>,
 }
 

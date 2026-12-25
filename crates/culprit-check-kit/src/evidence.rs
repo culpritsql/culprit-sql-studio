@@ -14,6 +14,16 @@ const MIN_ABSENCE_DAYS: f64 = 7.0;
 pub const LIMIT_TIGHT_PERCENT: f64 = 80.0;
 /// From this share of its limit a resource is used up. A sample is an average, so work already waited inside it.
 pub const LIMIT_REACHED_PERCENT: f64 = 95.0;
+/// A shorter time doesn't say how often a limit is reached.
+pub const LIMIT_MEASURED_SECONDS: f64 = 1_800.0;
+const LIMIT_MEASURED_SHARE: f64 = 0.8;
+
+/// Whether this many measured seconds, spread over a longer span, say how often a limit is reached.
+pub fn limit_is_measured(measured_seconds: f64, span_seconds: f64) -> bool {
+    measured_seconds >= LIMIT_MEASURED_SECONDS
+        && span_seconds >= LIMIT_MEASURED_SECONDS
+        && measured_seconds / span_seconds >= LIMIT_MEASURED_SHARE
+}
 
 mod history;
 pub mod requirements;

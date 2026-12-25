@@ -89,6 +89,7 @@ impl ScanFixture {
                 replicas: Vec::new(),
                 cpus: None,
                 numa_nodes: None,
+                limits: None,
             }),
             deadlocks: None,
             evictions_before: None,

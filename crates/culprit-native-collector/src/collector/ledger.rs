@@ -28,13 +28,23 @@ impl LedgerPages for SavedPages<'_> {
     }
 }
 
-/// What is known of the hours that this original's interval is compared with, from each history of its database.
+/// What is known of the hours that this original is compared with or continues, from each history of its database.
 pub(crate) fn to_compare(conn: &JournalRead<'_>, source: &CollectionDescription) -> Result<EarlierPages> {
-    let Some(history) = source.query_history() else { return Ok(EarlierPages::default()) };
     let database = source.target.telemetry_id()?;
     let scopes = saved::scope_names(conn)?;
-    let own = scopes.iter().map(String::as_str).filter(|scope| rules::is_history_of(&database, scope));
-    rules::read_earlier(&SavedPages(conn), own, &history.interval)
+    let mut own = scopes.iter().map(String::as_str).filter(|scope| rules::is_history_of(&database, scope));
+    if let Some(history) = source.query_history() {
+        return rules::read_earlier(&SavedPages(conn), own, &history.interval);
+    }
+    let samples = source.observation.samples();
+    let Some(window) = samples.and_then(|read| rules::hours_for_limits(read.from(), read.until())) else {
+        return Ok(EarlierPages::default());
+    };
+    let hours = own.try_fold(Vec::new(), |mut hours, scope| {
+        hours.extend(SavedPages(conn).hours(scope, window)?);
+        Ok::<_, culprit_model::error::Error>(hours)
+    })?;
+    Ok(EarlierPages { hours, ..EarlierPages::default() })
 }
 
 /// The caller's transaction also saves the result that the numbers come from. The same evidence again changes nothing.

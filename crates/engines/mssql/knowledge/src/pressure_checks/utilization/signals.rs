@@ -1,6 +1,7 @@
 //! Display the same qualified native measurements used for tier findings.
 
-use super::{Dimension, LIMIT_REACHED_PERCENT, MIN_SECONDS, ResourceUsage, WATCH_SHARE};
+use super::{Dimension, LIMIT_REACHED_PERCENT, ResourceUsage, WATCH_SHARE};
+use culprit_check_kit::evidence::LIMIT_MEASURED_SECONDS;
 use culprit_model::i18n::{Message, recipe};
 use culprit_model::resources::{DataIoAccounting, LimitUse, ResourceSample, Signal, SignalStatus, SignalUnit};
 use culprit_model::{Severity, SignalScope, format, t};
@@ -35,10 +36,10 @@ impl Dimension {
     }
 
     fn status(self, data_io: Option<DataIoAccounting>, usage: &ResourceUsage) -> SignalStatus {
-        if self.resource(data_io).is_none() || !usage.measured {
+        if self.resource(data_io).is_none() || !usage.reached.measured {
             return SignalStatus::Info;
         }
-        match usage.alert() {
+        match usage.reached.alert() {
             Some(Severity::High) => SignalStatus::Bad,
             Some(_) => SignalStatus::Watch,
             None => SignalStatus::Good,
@@ -59,13 +60,13 @@ impl Dimension {
             Self::Workers => t!("health.resource.label.workers_use"),
             Self::Memory => t!("health.resource.label.memory_use"),
         };
-        let limit = LimitUse { from: LIMIT_REACHED_PERCENT, share: usage.at_limit };
+        let limit = LimitUse { from: LIMIT_REACHED_PERCENT, share: usage.reached.at_limit };
         let used = recipe(|| {
-            let span = culprit_model::span::span_words(usage.hours);
+            let span = culprit_model::span::span_words(usage.reached.hours);
             let coverage = selected
                 .map(|m| t!("health.resource.selected", window = culprit_model::window::window_label(m), span = &span));
             let said = [
-                t!("health.resource.average", span = &span, peak = format::percent_value(usage.peak)),
+                t!("health.resource.average", span = &span, peak = format::percent_value(usage.reached.peak)),
                 t!(
                     "health.resource.at_limit",
                     limit = format::percent(limit.from / 100.0),
@@ -73,10 +74,13 @@ impl Dimension {
                 ),
                 if matches!(self, Self::Memory) {
                     t!("health.resource.memory")
-                } else if usage.measured {
+                } else if usage.reached.measured {
                     t!("health.resource.warning", share = format::percent(WATCH_SHARE))
                 } else {
-                    t!("health.resource.coverage", span = culprit_model::span::span_words(MIN_SECONDS as f64 / 3600.0))
+                    t!(
+                        "health.resource.coverage",
+                        span = culprit_model::span::span_words(LIMIT_MEASURED_SECONDS / 3600.0)
+                    )
                 },
             ];
             coverage.into_iter().chain(said).collect::<Vec<_>>().join(" ")

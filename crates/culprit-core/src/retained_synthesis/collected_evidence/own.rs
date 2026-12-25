@@ -12,7 +12,11 @@ use crate::{
     },
     waits::PressureNative,
 };
-use culprit_checks::replica_lag::{Lasting, missing_confirmation};
+use culprit_check_kit::evidence::LIMIT_REACHED_PERCENT;
+use culprit_checks::{
+    ledger::{ReadInterval, SeenLimits, see_limits},
+    replica_lag::{Lasting, missing_confirmation},
+};
 use culprit_evidence::original_projection::{
     SelectedOriginals,
     changes::preceding_replication,
@@ -22,23 +26,26 @@ use culprit_evidence::original_projection::{
     state::{CapturedRows, record_sources},
 };
 use culprit_model::{
-    EngineId, SourceId, SourceOutcome, SourceState,
+    Digest, EngineId, SourceId, SourceOutcome, SourceState, UtcInstant,
     catalog::{IndexStat, TableStat},
+    cause::CauseSubject,
     coverage::{source_gap, sources},
     derived_diagnosis::{DerivedOutputGap, EvidenceUse},
+    ledger::{EarlierPages, HourPage},
     locate_error,
     native_counters::NativeCounterSet,
     resources::{Replica, SequenceCapacity},
 };
 use culprit_protocol::{
-    CollectionTarget, ObservedSample, ProjectedFindings,
+    CollectionTarget, IntervalRecording, ObservedSample, ProjectedFindings, QueryIdGeneration,
     saved_scan::{
-        CaptureSubject, CopyFact, DatabaseWaits, EarlierCapture, MeasuredRow, OwnParts, SavedCapture, SavedRow,
-        SavedScans, SavedSource, ScanAnswer, ScanCatalog, ScanParts, ScanRead, ScanSources, ScanUse,
+        CaptureSubject, CopyFact, DatabaseWaits, EarlierCapture, MeasuredRow, OwnParts, ReadLimits, SampledUse,
+        SavedCapture, SavedRow, SavedScans, SavedSource, ScanAnswer, ScanCatalog, ScanParts, ScanRead, ScanSources,
+        ScanUse,
     },
     wait_semantics::{WaitCounterObservation, counters::WaitCounterRead},
 };
-use std::{convert::Infallible, sync::LazyLock};
+use std::{collections::BTreeMap, convert::Infallible, sync::LazyLock};
 
 /// An engine without such a part never makes one.
 macro_rules! none_of_its_own {
@@ -97,11 +104,16 @@ pub struct Beside<'a> {
     before: Option<&'a NativeProjection<'a>>,
     /// The newest query history of the same database, for the texts of its statements.
     history: Option<&'a NativeProjection<'a>>,
+    /// What was read of the hours before, and of the same hour. `None` where nobody keeps it.
+    earlier: Option<&'a EarlierPages>,
 }
 
 impl<'a> Beside<'a> {
-    pub fn select(selection: &SelectedOriginals<'a, TelemetryRecord>) -> Result<Self> {
-        Ok(Self { before: preceding_replication(selection)?, history: history_beside(selection)? })
+    pub fn select(
+        selection: &SelectedOriginals<'a, TelemetryRecord>,
+        earlier: Option<&'a EarlierPages>,
+    ) -> Result<Self> {
+        Ok(Self { before: preceding_replication(selection)?, history: history_beside(selection)?, earlier })
     }
 }
 
@@ -111,6 +123,8 @@ pub trait SavedCaptures: RowRules {
     fn use_in_scan(&self, source: SavedSource<NativeDataset>, subject: CaptureSubject) -> ScanUse<()>;
     /// Whether this kind of capture names statements whose texts are in another one.
     fn needs_statements(&self, source: SavedSource<NativeDataset>, subject: CaptureSubject) -> bool;
+    /// How a resource history is read. `None` if no check judges this one.
+    fn limits(&self, subject: CaptureSubject) -> Option<ReadLimits>;
     /// Only for a dataset that the engine reads for a scan.
     fn write(
         &self,
@@ -183,6 +197,10 @@ impl SavedCaptures for SharedCaptures {
         false
     }
 
+    fn limits(&self, _: CaptureSubject) -> Option<ReadLimits> {
+        None
+    }
+
     fn write(
         &self,
         _dataset: SnapshotDataset,
@@ -246,6 +264,13 @@ where
 
     fn needs_statements(&self, source: SavedSource<NativeDataset>, subject: CaptureSubject) -> bool {
         matches!(self.answer(source, subject), ScanUse::Read(ScanRead::WithStatements(_)))
+    }
+
+    fn limits(&self, subject: CaptureSubject) -> Option<ReadLimits> {
+        match self.answer(SavedSource::ResourceHistory, subject) {
+            ScanUse::Read(ScanRead::Limits(read)) => Some(read),
+            _ => None,
+        }
     }
 
     fn write(
@@ -314,6 +339,8 @@ where
                 let copies = |original| copies(original, self.fact, explain);
                 write_copies(copies(original)?, beside.before.map(copies).transpose()?, original, snapshot, measured)
             }
+            // A resource history isn't a snapshot of something. See `write_limits`.
+            ScanRead::Limits(_) => Err(locate_error!(invalid())),
         }
     }
 }
@@ -511,6 +538,66 @@ fn write_copies(
         pressure.replicas.push(copy);
     }
     Ok(())
+}
+
+/// Adds up how long each limit was reached. The result is what later captures of the same source don't have to read.
+pub(crate) fn write_limits(
+    original: &NativeProjection<'_>,
+    captures: &dyn SavedCaptures,
+    beside: Beside<'_>,
+    snapshot: &mut SnapshotDraft,
+    measured: &mut OperationalEvidence,
+) -> Result<Vec<HourPage>> {
+    let source = original.source();
+    let header = source.observation.samples().ok_or_else(|| locate_error!(invalid()))?;
+    let subject = CaptureSubject::of(&source.target).ok_or_else(|| locate_error!(invalid()))?;
+    let explain = captures.limits(subject).ok_or_else(|| locate_error!(invalid()))?;
+    let moment = |at: &str| UtcInstant::parse(at).map_err(|_| locate_error!(invalid()));
+    let mut samples = Vec::new();
+    let mut rows = BTreeMap::<String, Vec<(usize, f64)>>::new();
+    for (position, row) in original.records().iter().enumerate() {
+        let TelemetryRecord::ResourceSample(sample) = &row.row().record else { return Err(locate_error!(invalid())) };
+        let sample = sample.measurement();
+        let Some(limits) = explain(SampledUse { accounting: sample.data_io_accounting, metrics: &sample.metrics })
+        else {
+            continue;
+        };
+        for (limit, percent) in &limits.used {
+            if let CauseSubject::Limit { limit, .. } = limit {
+                rows.entry(limit.clone()).or_default().push((position, *percent));
+            }
+        }
+        samples.push((moment(&sample.at)?, limits));
+    }
+    let read = ReadInterval {
+        scope: source.target.telemetry_id()?,
+        // Each readable copy of a database has a history of its own.
+        source: source.partition.logical_source_id(&source.target, &source.source)?,
+        query_ids: QueryIdGeneration::InTarget,
+        recording: IntervalRecording::Throughout,
+        read_at: moment(original.collected_until())?,
+        input: Digest::json(original.original()).map_err(|_| locate_error!(invalid()))?,
+    };
+    let before = beside.earlier.map_or(&[][..], |earlier| &earlier.hours);
+    let SeenLimits { pages, lately } = see_limits(&read, &moment(header.until())?, samples, before)?;
+    snapshot.pressure.get_or_insert_with(Pressure::default).base.limits = Some(lately);
+    let complete = original.is_read_complete() && header.can_advance_history_window();
+    let outcome = SourceState::Collected.recorded_outcome(SourceId::parse(&source.source)?, complete);
+    RetainedCoverage::record(&mut snapshot.sources, outcome);
+    for (limit, rows) in rows {
+        for position in rows_at_limit(&rows) {
+            measured.record_subject(limit.clone(), position);
+        }
+    }
+    Ok(pages)
+}
+
+/// The samples that reached the limit. A finding can also rest on what earlier captures measured, and then the newest
+/// sample stands for this one.
+fn rows_at_limit(rows: &[(usize, f64)]) -> Vec<usize> {
+    let reached: Vec<_> =
+        rows.iter().filter(|(_, percent)| *percent >= LIMIT_REACHED_PERCENT).map(|&(position, _)| position).collect();
+    if reached.is_empty() { rows.last().map(|&(position, _)| position).into_iter().collect() } else { reached }
 }
 
 fn record_rows(rows: Vec<MeasuredRow>, measured: &mut OperationalEvidence) {

@@ -4,7 +4,7 @@ use crate::evidence::NativeProjection;
 use crate::retained_synthesis::collected_evidence::{catalogs::CatalogContext, own::Beside};
 use crate::telemetry::TelemetryRecord;
 use culprit_evidence::original_projection::finding::{FindingEvidence, FindingLinks, OperationalEvidence};
-use culprit_model::resources::OpenTransaction;
+use culprit_model::{ledger::AnalyzedHour, resources::OpenTransaction};
 use culprit_protocol::derived_diagnosis::DerivedFindingScope;
 
 pub(super) fn supports(original: &NativeProjection<'_>) -> bool {
@@ -20,13 +20,14 @@ pub(super) fn findings(
     let primary = selection.primary();
     let analysis = crate::retained_synthesis::collected_evidence::analyze_operational_original_registered(
         primary,
-        Beside::select(selection)?,
+        Beside::select(selection, context.earlier)?,
         catalogs,
         context.pipeline,
         context.engine.roster(),
         context.engine.owner(),
         meaning,
     )?;
+    context.hours.extend(analysis.hours.iter().map(|page| AnalyzedHour { page: page.clone(), recorded: None }));
     let cleanup = analysis.report.snapshot.pressure.as_ref().and_then(|pressure| pressure.oldest_transaction.as_ref());
     context.project(
         DerivedFindingScope::Operational,

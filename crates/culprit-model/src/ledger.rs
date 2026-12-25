@@ -262,6 +262,17 @@ impl LedgerKey {
     }
 }
 
+/// What one sample of a history says about the limits of a database, a pool or a server.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LimitsInUse {
+    /// How large the limits were. What was measured with other ones says nothing about these.
+    pub size: String,
+    /// How many seconds the sample is an average of. `None` if the source doesn't say.
+    pub seconds: Option<u32>,
+    /// The share of each limit that was used, in percent. A finding about a limit has its name as the key.
+    pub used: Vec<(CauseSubject, f64)>,
+}
+
 /// What there was no room for.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LeftOut {
@@ -396,7 +407,8 @@ impl HourPage {
 #[derive(Clone, Debug, PartialEq)]
 pub struct AnalyzedHour {
     pub page: HourPage,
-    pub recorded: RecordedHour,
+    /// `None` if the original isn't a history of statements.
+    pub recorded: Option<RecordedHour>,
 }
 
 /// What one source read about one day. It's made from the pages of its hours and stays when those are gone.

@@ -187,6 +187,8 @@ pub enum Requirement<'a> {
     /// The copies of this database. Their rows never prove that every copy was seen, so a scan without a finding doesn't
     /// say that all of them are fine.
     Replicas,
+    /// How long each limit was reached. A scan that only has samples of the last hour can't prove that none was.
+    TimeAtLimits,
     Settings,
     /// Settings that all come from this group of the list, where the engine reads the list in groups.
     SettingsGroup(&'a str),
@@ -914,6 +916,19 @@ impl Requirement<'_> {
                     .or_else(|| gap(s, policy, &[sources::SETTINGS]).filter(|_| !(read && settings_are_incomplete(s))))
                     .map_or(Available, Insufficient)
             }
+            Self::TimeAtLimits => match s.pressure().map(|pressure| &pressure.limits) {
+                None => Unavailable(message!("evidence.pressure_missing").into()),
+                Some(None) => insufficient(message!("evidence.incomplete_coverage")),
+                Some(Some(limits))
+                    if !limits.is_empty()
+                        && limits
+                            .iter()
+                            .all(|limit| super::limit_is_measured(limit.measured_seconds, limit.span_seconds)) =>
+                {
+                    Available
+                }
+                Some(Some(_)) => insufficient(message!("evidence.limits_too_short")),
+            },
             Self::Deadlocks if s.deadlocks().is_none() => insufficient(message!("evidence.no_deadlocks")),
             Self::ConfigurationApplicability => match contribution.configuration_applicability_problem(s) {
                 Some(problem) => Insufficient(problem),

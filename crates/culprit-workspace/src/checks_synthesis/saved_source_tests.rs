@@ -1,4 +1,5 @@
 //! What Culprit collects either reaches a check, or the engine says why not.
+use culprit_checks::ledger::Taken;
 use culprit_core::{
     Observation, ObservationBody,
     analysis::Pipeline,
@@ -11,23 +12,27 @@ use culprit_model::{
     SharedResourceIdentity, SharedResourceKind, StateSourceCoverage,
     check_evidence::CheckStatus,
     derived_diagnosis::{DerivedOutputCoverage, EvidenceUse},
+    ledger::EarlierPages,
     native_counters::{CounterUnit, NativeCounterSample, NativeCounterSet},
-    resources::SequenceCapacity,
+    resources::{DataIoAccounting, ResourceLimitBasis, SequenceCapacity},
     t,
 };
 use culprit_mssql::focused_recipe;
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::{
-    CollectionTarget, SourcePartition,
+    CollectionTarget, SampleHistoryDescription, SourcePartition,
     recipes::RecipeSubject,
     saved_scan::{CaptureSubject, SavedSource, ScanUse},
 };
 
-use super::operational_tests::{RECORDED_AT, display, mssql_database_base, policy, seal_between, seal_operational};
+use super::operational_tests::{
+    RECORDED_AT, after, display, mssql_database_base, policy, seal_between, seal_operational,
+};
 use crate::capture_fixtures::{
     cleanup::{CleanupCase, cleanup_evidence},
     replication::{ReplicationCase, read_at, replication_evidence},
+    resource_io::resource_io_evidence,
 };
 
 fn collection(selector: &RecipeSelector) -> TelemetryCollection {
@@ -86,13 +91,7 @@ fn answers(engine: Engine) -> Vec<Answer> {
 fn every_recipe_of_every_engine_reaches_a_check_or_says_why_not() {
     // These captures could give findings, but the checks beside them don't read them yet. Connect one and remove it
     // here in the same change. No name can be added: a new capture comes with its check.
-    const AWAITS_CHECK: &[(&str, &[&str])] = &[
-        ("mssql.cached-runtime", &[]),
-        ("mssql.managed-instance-resource-history", &["tier-limit"]),
-        ("mssql.pool-resource-history", &["tier-limit"]),
-        ("mssql.resource-history", &["tier-limit"]),
-        ("yugabyte.operational", &[]),
-    ];
+    const AWAITS_CHECK: &[(&str, &[&str])] = &[("mssql.cached-runtime", &[]), ("yugabyte.operational", &[])];
     // The engine has a read of its own for these.
     const REGISTERED: &[&str] = &["clickhouse.operational", "sqlite.operational"];
 
@@ -110,6 +109,7 @@ fn every_recipe_of_every_engine_reaches_a_check_or_says_why_not() {
         ("checkpoint-pressure", &["postgres.instance-operational"]),
         ("cluster-health", &["mariadb.galera", "mysql.group-replication"]),
         ("deadlocks", &["mssql.system-health-deadlocks"]),
+        ("tier-limit", &["mssql.managed-instance-resource-history", "mssql.pool-resource-history"]),
     ];
 
     let roster = culprit_portable_roster::builtin_roster();
@@ -437,4 +437,103 @@ async fn a_cluster_is_reported_only_when_two_captures_in_a_row_show_the_same_tro
     let lasting = async |case| judged(Some(group(case)), group(case)).await.0;
     assert_eq!(lasting(GroupReplicationCase::Unreachable).await, ["One member of the replication group isn't online"]);
     assert_eq!(lasting(GroupReplicationCase::Recovering).await, ["One member is still joining the replication group"]);
+}
+
+const SAMPLES_IN_TEN_MINUTES: i64 = 40;
+
+/// The resource history of ten minutes, this many of them after six o'clock, with a processor that was this busy.
+fn resource_history(target: &CollectionTarget, minutes: i64, busy: f64) -> Capture {
+    let (mut source, mut rows) = resource_io_evidence(DataIoAccounting::Unknown);
+    let start = parse_epoch("2020-01-01T06:00:00Z") + minutes * 60;
+    let at = |second: i64| culprit_model::format::iso_from_epoch((start + second) as f64);
+    source.target = target.clone();
+    source.observation = SourceObservation::retained_samples(SampleHistoryDescription {
+        from: at(0),
+        until: at(601),
+        observed_at: at(700),
+        available_from: Some(at(-3_600)),
+        available_until: Some(at(690)),
+        expected_samples: SAMPLES_IN_TEN_MINUTES as u32,
+        nominal_period_ms: Some(15_000),
+    });
+    let Some(TelemetryRecord::ResourceSample(ResourceSampleRecord::Portable(sample))) = rows.pop() else {
+        panic!("a sample")
+    };
+    let rows = (1..=SAMPLES_IN_TEN_MINUTES).map(|position| {
+        let mut sample = sample.clone();
+        sample.at = at(position * 15);
+        let metric = &mut sample.metrics[0];
+        (metric.key, metric.value) = ("cpu".into(), Some(busy));
+        if target.shared().is_some() {
+            (metric.scope, metric.limit_basis) = (MeasurementScope::Pool, ResourceLimitBasis::PoolLimit);
+            sample.replica_id = None;
+        }
+        TelemetryRecord::from(sample)
+    });
+    (source, rows.collect())
+}
+
+fn parse_epoch(at: &str) -> i64 {
+    culprit_model::format::epoch_seconds(at).unwrap() as i64
+}
+
+/// What the limit check says about the last of these captures, each one ten minutes after the one before it. The
+/// collector keeps the hours between them.
+async fn limits_after(target: &CollectionTarget, busy: &[f64]) -> (Vec<culprit_core::Finding>, CheckStatus) {
+    let policy = policy();
+    let mut kept = EarlierPages::default();
+    let mut last = None;
+    for (minutes, &busy) in (0..).step_by(10).zip(busy) {
+        let (source, rows) = resource_history(target, minutes, busy);
+        let capture = seal_operational(source, rows).await;
+        let original = capture.verified_original().unwrap();
+        let replayed = policy.replay(&[&original], RECORDED_AT, &display(), vec![], after(&kept)).unwrap();
+        for page in replayed.hours.into_iter().map(|hour| hour.page) {
+            match kept.hours.iter_mut().find(|known| known.hour == page.hour) {
+                Some(known) => assert_eq!(culprit_checks::ledger::take(known, page), Taken::Added),
+                None => kept.hours.push(page),
+            }
+        }
+        last = Some(replayed.diagnosis);
+    }
+    let output = last.unwrap();
+    output.validate().unwrap();
+    assert_eq!(output.description.output_coverage.findings, DerivedOutputCoverage::Evaluated);
+    // A finding leads to the samples of this capture, also when only the earlier ones reached the limit.
+    assert!(output.findings.iter().all(|row| row.finding.check == "tier-limit" && !row.inputs.is_empty()));
+    let state = output.description.finding_evaluations.checks.iter().find(|state| state.check == "tier-limit");
+    (output.findings.iter().map(|row| row.finding.clone()).collect(), state.unwrap().status)
+}
+
+#[tokio::test]
+async fn a_limit_is_judged_over_the_saved_hours_and_not_by_one_capture() {
+    let database: CollectionTarget =
+        DatabaseIdentity::server(engine_ids::MSSQL, "shop", "sql.example.invalid", 1433, None).into();
+    let judged = async |busy: &[f64]| {
+        let (found, status) = limits_after(&database, busy).await;
+        (found.len(), status)
+    };
+    // Ten and twenty minutes at the limit don't say how often that happens.
+    assert_eq!(judged(&[99.0]).await, (0, CheckStatus::InsufficientEvidence));
+    assert_eq!(judged(&[99.0, 99.0]).await, (0, CheckStatus::InsufficientEvidence));
+    assert_eq!(judged(&[99.0, 99.0, 99.0]).await, (1, CheckStatus::Findings));
+    assert_eq!(judged(&[94.0, 94.0, 94.0]).await, (0, CheckStatus::Assessed));
+
+    let (found, _) = limits_after(&database, &[99.0, 40.0, 40.0, 40.0]).await;
+    let [finding] = found.as_slice() else { panic!("a quarter of the time: {}", found.len()) };
+    assert_eq!((finding.id.to_string(), finding.severity), ("tier-limit:cpu".into(), culprit_model::Severity::Medium));
+    // Less than a tenth of the time.
+    let mut calm = vec![40.0; 11];
+    calm[0] = 99.0;
+    assert_eq!(judged(&calm).await, (0, CheckStatus::Assessed));
+}
+
+#[tokio::test]
+async fn a_pool_at_its_limit_is_reported_once_and_by_name() {
+    let pool = CollectionTarget::Shared(server(engine_ids::MSSQL, SharedResourceKind::Pool));
+    let (found, status) = limits_after(&pool, &[99.0, 99.0, 99.0]).await;
+    assert_eq!(status, CheckStatus::Findings);
+    let [finding] = found.as_slice() else { panic!("{}", found.len()) };
+    assert!(finding.summary.ends_with("This concerns every database in the pool db-host-1."), "{}", finding.summary);
+    assert!(limits_after(&pool, &[50.0, 50.0, 50.0]).await.0.is_empty());
 }
