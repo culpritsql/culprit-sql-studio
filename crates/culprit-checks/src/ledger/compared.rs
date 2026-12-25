@@ -1,7 +1,10 @@
 //! What the hours before say about the main statements of an hour.
 use super::{HeavyHour, HoursBefore, Ledger, ReadInterval, page_of, take};
 use crate::{
-    query_family::call_pattern::{self, CountedHour},
+    query_family::{
+        call_pattern::{self, CountedHour},
+        recorded::TEXT_RULES,
+    },
     work_share,
 };
 use culprit_model::{
@@ -9,6 +12,7 @@ use culprit_model::{
     ledger::{HourPage, LedgerKey, Reading, UtcHour},
     workload::{
         family::StatementFamily,
+        heavy::HeavyStatement,
         share::{CallPattern, RankedStatements},
     },
 };
@@ -70,8 +74,9 @@ pub(crate) fn of_window(intervals: &[RankedStatements]) -> Result<Ledger> {
     Ok(Ledger::of(pages.into_values(), hours.unwrap_or(HoursBefore { before: UtcHour(0), hours: 0 })))
 }
 
-/// `page` has the numbers of these statements. `saved` is what was read before, also about other histories.
-pub fn compare(ranked: &mut RankedStatements, page: &HourPage, saved: &[HourPage]) -> Result<()> {
+/// `page` has the numbers of these statements. `saved` is what was read before, also about other histories. The result
+/// has the statements that needed a large part of the hour.
+pub fn compare(ranked: &mut RankedStatements, page: &HourPage, saved: &[HourPage]) -> Result<Vec<HeavyStatement>> {
     let limit = HeavyHour::LIMIT;
     let same = saved.iter().filter(|other| other.scope == page.scope && other.source == page.source);
     let mut pages: Vec<_> = same.cloned().collect();
@@ -82,16 +87,29 @@ pub fn compare(ranked: &mut RankedStatements, page: &HourPage, saved: &[HourPage
         None => pages.push(page.clone()),
     }
     let ledger = Ledger::of(pages, limit.window(page.hour));
-    let (mut compared, mut call_patterns) = (Vec::new(), Vec::new());
+    let (mut compared, mut call_patterns, mut heavy) = (Vec::new(), Vec::new(), Vec::new());
     for statement in &ranked.statements {
         let is_large = |measure| ranked.share(statement, measure).is_some_and(|share| share.ratio() >= limit.share);
         for &measure in work_share::MEASURES.iter().filter(|&&measure| is_large(measure)) {
             compared.extend(limit.compare(&ledger, &statement.id, measure));
         }
         call_patterns.extend(call_pattern_of(&ledger, statement)?);
+        heavy.extend(heavy_statement(&ledger, statement, page.hour));
     }
     (ranked.compared, ranked.call_patterns) = (compared, call_patterns);
-    Ok(())
+    Ok(heavy)
+}
+
+/// `None` if none of its work was a large part of the ledger's last hour.
+fn heavy_statement(ledger: &Ledger, statement: &StatementFamily, hour: UtcHour) -> Option<HeavyStatement> {
+    let heavy = HeavyStatement {
+        statement: statement.id.clone(),
+        text_rules: TEXT_RULES,
+        hour: hour.start()?,
+        queries: statement.members.iter().map(|member| member.query.clone()).collect(),
+        work: HeavyHour::LIMIT.heavy_work(ledger, &statement.id),
+    };
+    heavy.is_valid().then_some(heavy)
 }
 
 #[cfg(test)]

@@ -91,6 +91,11 @@ pub fn page_of(read: ReadInterval, ranked: &RankedStatements) -> Result<Option<H
     Ok(Some(page))
 }
 
+/// The hour that an interval is from. `None` if it isn't all from the same one.
+pub fn hour_of(interval: &TelemetryInterval) -> Option<UtcHour> {
+    part_of_hour(interval).map(|(hour, _)| hour)
+}
+
 fn part_of_hour(interval: &TelemetryInterval) -> Option<(UtcHour, Covered)> {
     let from = UtcInstant::parse(&interval.from).ok()?;
     let until = UtcInstant::parse(&interval.until).ok()?;

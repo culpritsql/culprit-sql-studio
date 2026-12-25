@@ -9,9 +9,11 @@ use culprit_model::{
     waits::WaitClass,
     workload::{
         family::StatementId,
-        share::{ComparedStatement, HourCompared, WorkMeasure},
+        heavy::HeavyWork,
+        share::{ComparedStatement, EarlierHours, HourCompared, WorkMeasure},
     },
 };
+use std::{collections::BTreeMap, ops::Range};
 
 /// A tenth of an hour. A statement that needs less than that of one session can't be what an application waits for.
 pub const HEAVY_HOUR_MS: f64 = 360_000.0;
@@ -28,22 +30,24 @@ pub struct HeavyHour {
     pub quiet_hours: usize,
 }
 
-/// What one hour of a statement is worth. It's a finding in every case.
+/// What one hour of a statement was like. It's a finding in every case.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum HeavyHourState {
-    Incident {
+    /// It had enough of the hour. Only if that isn't normal for it, it's worth an incident.
+    Heavy {
         work: HourOfWork,
-        highest_before: f64,
+        earlier: EarlierHours,
     },
-    Below,
-    /// Nobody can say yet what is normal for it.
-    TooFewHours {
-        work: HourOfWork,
-        read: u16,
-    },
+    Light,
     /// The hour, or a part of it, wasn't read. Or it was, but nobody knows whether enough of the work was done by this
     /// statement.
     Unknown,
+}
+
+impl HeavyHourState {
+    pub fn is_incident(&self) -> bool {
+        matches!(self, Self::Heavy { earlier, .. } if earlier.compared == HourCompared::Unusual)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -79,15 +83,11 @@ impl HeavyHour {
         let (Some(now), Some(whole)) = (own.pop(), whole) else { return HeavyHourState::Unknown };
         let work = match self.weigh(now, whole) {
             Weight::Heavy(work) => work,
-            Weight::Light => return HeavyHourState::Below,
+            Weight::Light => return HeavyHourState::Light,
             Weight::Unknown => return HeavyHourState::Unknown,
         };
-        let Some(earlier) = self.growth.compare(now, own.into_iter()) else { return HeavyHourState::Unknown };
-        match earlier.compared {
-            HourCompared::Unusual => HeavyHourState::Incident { work, highest_before: earlier.highest },
-            HourCompared::Usual => HeavyHourState::Below,
-            HourCompared::TooFewHours => HeavyHourState::TooFewHours { work, read: earlier.read },
-        }
+        let earlier = self.growth.compare(now, own.into_iter());
+        earlier.map_or(HeavyHourState::Unknown, |earlier| HeavyHourState::Heavy { work, earlier })
     }
 
     /// Whether so much is normal for the statement. That can be said of every kind of work, also of one that never
@@ -100,21 +100,48 @@ impl HeavyHour {
             statement: statement.clone(),
             measure,
             earlier: self.growth.compare(now, own.into_iter())?,
-            is_incident: can_open && matches!(self.judge(ledger, statement, measure), HeavyHourState::Incident { .. }),
+            is_incident: can_open && self.judge(ledger, statement, measure).is_incident(),
         })
     }
 
-    /// The hour that ended an incident which this one opened. The work that stays high for days is still the same
-    /// incident, although it doesn't grow any more. An hour that nobody read says neither that it goes on nor that it
-    /// is over. The ledger's window starts after the hour that opened it, or later.
-    pub fn over_since(self, ledger: &Ledger, statement: &StatementId, measure: WorkMeasure) -> Option<UtcHour> {
-        let (own, whole) = (own_key(statement, measure), whole_key(measure));
+    /// Everything that somebody waits for and that the statement needed a large part of in the ledger's last hour, the
+    /// largest part first.
+    pub(super) fn heavy_work(self, ledger: &Ledger, statement: &StatementId) -> Vec<HeavyWork> {
+        let heavy = incident_measures().filter_map(|measure| match self.judge(ledger, statement, measure) {
+            HeavyHourState::Heavy { work, earlier } => {
+                Some(HeavyWork::new(measure, work.own_ms, work.whole_ms, earlier))
+            }
+            HeavyHourState::Light | HeavyHourState::Unknown => None,
+        });
+        let mut heavy: Vec<_> = heavy.collect();
+        heavy.sort_by(|one, other| other.ratio().total_cmp(&one.ratio()));
+        heavy
+    }
+
+    /// The first of the quiet hours that ended an incident with these kinds of work. The work that stays high for days is
+    /// still the same incident, although it doesn't grow any more. An hour that nobody read says neither that it goes on
+    /// nor that it is over. `hours` starts after the hour that opened it.
+    pub(super) fn over_since(
+        self,
+        ledger: &Ledger,
+        statement: &StatementId,
+        measures: impl Iterator<Item = WorkMeasure>,
+        hours: Range<UtcHour>,
+    ) -> Option<UtcHour> {
+        let mut weights = BTreeMap::<UtcHour, Vec<Weight>>::new();
+        for measure in measures {
+            let (own, whole) = (own_key(statement, measure), whole_key(measure));
+            let read = ledger.hours(&own).zip(ledger.hours(&whole));
+            for ((hour, own), (_, whole)) in read.filter(|((hour, _), _)| hours.contains(hour)) {
+                weights.entry(hour).or_default().push(self.weigh(own, whole));
+            }
+        }
         let mut quiet = Vec::new();
-        for ((hour, own), (_, whole)) in ledger.hours(&own).zip(ledger.hours(&whole)) {
-            match self.weigh(own, whole) {
-                Weight::Unknown => {}
-                Weight::Heavy(_) => quiet.clear(),
-                Weight::Light => quiet.push(hour),
+        for (hour, weights) in weights {
+            if weights.iter().any(|weight| matches!(weight, Weight::Heavy(_))) {
+                quiet.clear();
+            } else if weights.iter().all(|weight| matches!(weight, Weight::Light)) {
+                quiet.push(hour);
             }
             if quiet.len() >= self.quiet_hours {
                 return quiet.first().copied();

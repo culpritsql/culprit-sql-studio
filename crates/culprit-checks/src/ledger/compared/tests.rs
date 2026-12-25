@@ -169,3 +169,19 @@ fn an_hour_that_is_not_over_has_no_pattern_yet() {
     ranked.statements[0].members.iter_mut().for_each(|member| member.periods[0].interval.until = until.into());
     assert_eq!(hours_with_equal_calls(&ranked, |_| ()), None);
 }
+
+#[test]
+fn a_statement_with_a_large_part_of_the_hour_is_named_with_its_queries() {
+    let three = [before(1), before(2), before(3)];
+    let heavy = |minutes| {
+        let mut ranked = waited(minutes);
+        let page = page(&ranked).unwrap();
+        compare(&mut ranked, &page, &three).unwrap()
+    };
+    let [statement] = &heavy(6.0)[..] else { panic!("one statement") };
+    let queries: Vec<_> = statement.queries.iter().map(|query| query.query_id.as_str()).collect();
+    assert_eq!((statement.hour.as_str(), queries), (FROM, vec!["1", "2"]));
+    let work: Vec<_> = statement.work.iter().map(|work| (work.measure, work.own_seconds, work.is_unusual)).collect();
+    assert_eq!(work, [(WAIT, 360, true)]);
+    assert!(heavy(5.9).is_empty());
+}

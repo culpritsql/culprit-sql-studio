@@ -81,7 +81,7 @@ pub(super) fn left_out(page: &mut HourPage, measure: LedgerMeasure, value: Ledge
     page.left_out.insert(measure, LeftOut { subjects: 1, value, unidentified: 0.0 });
 }
 
-struct Saved(Vec<HourPage>, Vec<DayPage>);
+pub(super) struct Saved(pub Vec<HourPage>, pub Vec<DayPage>);
 
 impl LedgerPages for Saved {
     fn hours(&self, scope: &str, hours: HoursBefore) -> Result<Vec<HourPage>> {

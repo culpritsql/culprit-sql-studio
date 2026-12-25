@@ -25,32 +25,40 @@ fn after_quiet_hours(last: HourPage) -> HeavyHourState {
 }
 
 fn opened(state: HeavyHourState) -> bool {
-    matches!(state, HeavyHourState::Incident { .. })
+    state.is_incident()
+}
+
+fn compared(state: HeavyHourState) -> (HourOfWork, HourCompared, u16) {
+    let HeavyHourState::Heavy { work, earlier } = state else { panic!("{state:?}") };
+    (work, earlier.compared, earlier.read)
 }
 
 #[test]
 fn a_quarter_of_the_hour_that_was_never_so_much_before_is_an_incident() {
     let state = after_quiet_hours(work(99, 6.0, 24.0));
     let expected = HourOfWork { own_ms: 6.0 * MINUTE, whole_ms: 24.0 * MINUTE };
-    assert_eq!(state, HeavyHourState::Incident { work: expected, highest_before: MINUTE });
+    assert!(matches!(state, HeavyHourState::Heavy { work, earlier } if work == expected && earlier.highest == MINUTE));
+    assert_eq!(compared(state), (expected, HourCompared::Unusual, 3));
+    assert!(opened(state));
 }
 
 #[test]
 fn each_of_the_three_conditions_is_needed() {
     // Not a quarter, less than six minutes, and not twice as much as before.
-    assert_eq!(after_quiet_hours(work(99, 6.0, 24.1)), HeavyHourState::Below);
-    assert_eq!(after_quiet_hours(work(99, 5.9, 6.0)), HeavyHourState::Below);
+    assert_eq!(after_quiet_hours(work(99, 6.0, 24.1)), HeavyHourState::Light);
+    assert_eq!(after_quiet_hours(work(99, 5.9, 6.0)), HeavyHourState::Light);
     let grown =
         |highest| judge(vec![work(80, highest, 100.0), work(97, 1.0, 9.0), work(98, 1.0, 9.0), work(99, 9.0, 9.0)], 99);
     assert!(opened(grown(4.5)));
-    assert_eq!(grown(4.6), HeavyHourState::Below);
+    assert_eq!(compared(grown(4.6)).1, HourCompared::Usual);
+    assert!(!opened(grown(4.6)));
 }
 
 #[test]
 fn without_three_earlier_hours_nobody_knows_what_is_normal() {
     let pages = vec![work(97, 1.0, 100.0), work(98, 1.0, 100.0), work(99, 60.0, 60.0)];
     let work_of_hour = HourOfWork { own_ms: 60.0 * MINUTE, whole_ms: 60.0 * MINUTE };
-    assert_eq!(judge(pages.clone(), 99), HeavyHourState::TooFewHours { work: work_of_hour, read: 2 });
+    assert_eq!(compared(judge(pages.clone(), 99)), (work_of_hour, HourCompared::TooFewHours, 2));
     // An hour that is 25 hours old doesn't count, and one that is 24 hours old does.
     let with = |hour| [vec![work(hour, 1.0, 100.0)], pages.clone()].concat();
     assert!(!opened(judge(with(74), 99)));
@@ -66,7 +74,8 @@ fn a_part_of_an_hour_opens_nothing() {
 
 fn over(pages: Vec<HourPage>, hours: std::ops::RangeInclusive<i64>) -> Option<UtcHour> {
     let window = HoursBefore { before: UtcHour(hours.end() + 1), hours: (hours.end() - hours.start() + 1) as u16 };
-    HeavyHour::LIMIT.over_since(&open(pages, window), &id(), WAIT)
+    let counted = UtcHour(*hours.start())..window.before;
+    HeavyHour::LIMIT.over_since(&open(pages, window), &id(), std::iter::once(WAIT), counted)
 }
 
 #[test]
@@ -77,7 +86,12 @@ fn three_quiet_hours_end_it() {
     // Another heavy hour starts the count again.
     let interrupted = vec![quiet(100), quiet(101), work(102, 60.0, 60.0), quiet(103), quiet(104)];
     assert_eq!(over(interrupted.clone(), 100..=104), None);
-    assert_eq!(over([interrupted, vec![quiet(105)]].concat(), 100..=105), Some(UtcHour(103)));
+    assert_eq!(over([interrupted.clone(), vec![quiet(105)]].concat(), 100..=105), Some(UtcHour(103)));
+    // Only the given hours count, whatever else the ledger has.
+    let window = HoursBefore { before: UtcHour(106), hours: 6 };
+    let ledger = open([interrupted, vec![quiet(105)]].concat(), window);
+    let over = |hours| HeavyHour::LIMIT.over_since(&ledger, &id(), std::iter::once(WAIT), hours);
+    assert_eq!(over(UtcHour(104)..UtcHour(106)), None);
 }
 
 #[test]
@@ -99,7 +113,7 @@ fn a_statement_that_was_too_small_to_keep_is_below_the_limit() {
         page.left_out.insert(LOCKS, LeftOut { subjects: 1, value: sum(most * MINUTE), unidentified: 0.0 });
         page
     };
-    assert_eq!(after_quiet_hours(without(5.0)), HeavyHourState::Below);
+    assert_eq!(after_quiet_hours(without(5.0)), HeavyHourState::Light);
     // With this much left out, it isn't certain any more that it was small.
     assert_eq!(after_quiet_hours(without(50.0)), HeavyHourState::Unknown);
 }
@@ -121,7 +135,7 @@ fn a_text_that_arrives_late_is_no_increase() {
     let last = work(99, 30.0, 60.0);
     for (own, without_text) in [(0.0, 30.0), (10.0, 20.0)] {
         let before = day_before(|hour| split(hour, own, without_text, 60.0));
-        assert_eq!(judge([before, vec![last.clone()]].concat(), 99), HeavyHourState::Below);
+        assert_eq!(compared(judge([before, vec![last.clone()]].concat(), 99)).1, HourCompared::Usual);
     }
     // The part without a text was too small to explain it.
     let before = day_before(|hour| split(hour, 5.0, 10.0, 60.0));
@@ -140,7 +154,7 @@ fn two_texts_with_one_hash_are_compared_each_with_its_own_hours() {
     assert!(opened(judge(pages, 99)));
     // Nor does it make an increase of what this one always did.
     let pages = [day_before(|hour| both(hour, 60.0, 1.0)), vec![both(99, 60.0, 60.0)]].concat();
-    assert_eq!(judge(pages, 99), HeavyHourState::Below);
+    assert_eq!(compared(judge(pages, 99)).1, HourCompared::Usual);
 }
 
 #[test]
@@ -154,7 +168,7 @@ fn the_same_work_under_other_text_rules_starts_nothing() {
         let before = day_before(|hour| HourPage { text_rules, ..earlier(hour) });
         judge([before, vec![work(99, 30.0, 60.0)]].concat(), 99)
     };
-    assert_eq!(after(Some(OTHER_RULES)), HeavyHourState::Below);
+    assert_eq!(compared(after(Some(OTHER_RULES))).1, HourCompared::Usual);
     assert!(opened(after(Some(TEXT_RULES))), "with the same rules, it's another statement");
 }
 
@@ -165,7 +179,7 @@ fn a_new_statement_needs_the_whole_day_before_it() {
     assert!(opened(judge(pages.clone(), 99)));
     pages.remove(7);
     let work_of_hour = HourOfWork { own_ms: 30.0 * MINUTE, whole_ms: 60.0 * MINUTE };
-    assert_eq!(judge(pages, 99), HeavyHourState::TooFewHours { work: work_of_hour, read: 23 });
+    assert_eq!(compared(judge(pages, 99)), (work_of_hour, HourCompared::TooFewHours, 23));
 }
 
 #[test]
@@ -174,6 +188,45 @@ fn an_hour_in_doubt_does_not_end_it() {
     assert_eq!(over(vec![doubtful(100), doubtful(101), doubtful(102)], 100..=102), None);
     let small = |hour| split(hour, 1.0, 2.0, 60.0);
     assert_eq!(over(vec![small(100), small(101), small(102)], 100..=102), Some(UtcHour(100)));
+}
+
+#[test]
+fn an_incident_with_two_kinds_of_work_ends_when_both_are_quiet() {
+    let both = |hour, locks, elapsed: f64| {
+        let mut page = work(hour, locks, 60.0);
+        for (key, minutes) in [(own_key(&id(), WorkMeasure::Elapsed), elapsed), (whole_key(WorkMeasure::Elapsed), 60.0)]
+        {
+            page.measured.insert(key.measure);
+            page.entries.insert(key, sum(minutes * MINUTE));
+        }
+        page
+    };
+    let ended = |elapsed: [f64; 3]| {
+        let pages: Vec<_> = (100..).zip(elapsed).map(|(hour, elapsed)| both(hour, 1.0, elapsed)).collect();
+        let window = HoursBefore { before: UtcHour(103), hours: 3 };
+        HeavyHour::LIMIT.over_since(
+            &open(pages, window),
+            &id(),
+            [WAIT, WorkMeasure::Elapsed].into_iter(),
+            UtcHour(100)..UtcHour(103),
+        )
+    };
+    assert_eq!(ended([1.0, 1.0, 1.0]), Some(UtcHour(100)));
+    assert_eq!(ended([1.0, 30.0, 1.0]), None);
+}
+
+#[test]
+fn the_largest_part_of_the_hour_comes_first() {
+    let mut last = work(99, 20.0, 60.0);
+    for (key, minutes) in [(own_key(&id(), WorkMeasure::Elapsed), 50.0), (whole_key(WorkMeasure::Elapsed), 60.0)] {
+        last.measured.insert(key.measure);
+        last.entries.insert(key, sum(minutes * MINUTE));
+    }
+    let ledger = open(vec![work(98, 1.0, 60.0), last], HeavyHour::LIMIT.window(UtcHour(99)));
+    let heavy = HeavyHour::LIMIT.heavy_work(&ledger, &id());
+    let measures: Vec<_> = heavy.iter().map(|work| (work.measure, work.own_seconds, work.is_unusual)).collect();
+    assert_eq!(measures, [(WorkMeasure::Elapsed, 3_000, false), (WAIT, 1_200, false)]);
+    assert!(HeavyHour::LIMIT.heavy_work(&ledger, &with_text("SELECT 2")).is_empty());
 }
 
 #[test]

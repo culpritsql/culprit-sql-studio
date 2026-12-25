@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 mod compared;
 mod growth;
 mod heavy_hour;
+mod incident;
 mod pages;
 mod ranked;
 mod reading;
@@ -20,8 +21,9 @@ pub(crate) use compared::{call_pattern_of, of_window};
 pub use compared::{compare, hours_to_compare};
 pub use growth::Growth;
 pub use heavy_hour::{HEAVY_HOUR_MS, HeavyHour, HeavyHourState, HourOfWork, incident_measures};
+pub use incident::{AfterHour, after_hour, hours_to_follow, opening};
 pub use pages::{Taken, day, take};
-pub use ranked::{ReadInterval, is_history_of, page_of, scope};
+pub use ranked::{ReadInterval, hour_of, is_history_of, page_of, scope};
 pub use room::{PageSize, Saving, next_saving, subjects, thin};
 
 /// A day is closed when its hours are older than this many days. Today is one of them.

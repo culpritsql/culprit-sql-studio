@@ -9,7 +9,9 @@ use crate::{
         share::WorkMeasure,
     },
 };
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+use ts_rs::TS;
 
 /// An hour of UTC, counted from 1970.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -18,6 +20,12 @@ pub struct UtcHour(pub i64);
 impl UtcHour {
     pub fn containing(at: &UtcInstant) -> Self {
         Self(at.datetime().timestamp().div_euclid(3600))
+    }
+
+    /// `None` outside the years that can be written as a time.
+    pub fn start(self) -> Option<UtcInstant> {
+        let seconds = self.0.checked_mul(3600)?;
+        UtcInstant::from_datetime(chrono::DateTime::from_timestamp(seconds, 0)?).ok()
     }
 
     pub fn earlier(self, hours: i64) -> Self {
@@ -251,7 +259,9 @@ impl LeftOut {
 
 /// Which rules made the digests of the texts. Other rules can give the same text another digest, and its statement
 /// another ID.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = crate)]
 pub struct TextRules {
     /// How values are taken out of a text.
     pub redaction: u32,

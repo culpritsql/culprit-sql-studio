@@ -18,6 +18,7 @@ use ts_rs::TS;
 
 mod distribution;
 pub mod family;
+pub mod heavy;
 mod map;
 mod measurement;
 pub use map::QueryEvidence;
