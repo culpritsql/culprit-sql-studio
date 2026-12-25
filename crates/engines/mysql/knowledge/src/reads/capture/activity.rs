@@ -74,6 +74,7 @@ pub async fn capture<R: QueryRead>(
         scope: MeasurementScope::Database,
         population: ActivityPopulation::DefaultDatabaseConnections,
         native_rows: frame.native_rows,
+        waiting_rows: None,
         observations: frame.observations.len() as u32,
         coverage,
     };

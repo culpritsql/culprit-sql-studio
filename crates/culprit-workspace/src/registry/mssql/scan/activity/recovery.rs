@@ -239,6 +239,7 @@ async fn recovery_request(statement: &str) -> CollectionRequest {
             scope: culprit_model::MeasurementScope::Database,
             population: ActivityPopulation::DefaultDatabaseConnections,
             native_rows: 1,
+            waiting_rows: None,
             observations: 1,
             coverage: StateSourceCoverage::collected(focus.source.clone(), 1),
         }),

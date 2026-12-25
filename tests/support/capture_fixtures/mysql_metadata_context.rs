@@ -194,6 +194,7 @@ pub fn metadata_lock_context_result(
                 scope: MeasurementScope::Database,
                 population: ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers,
                 native_rows: rows.len() as u32,
+                waiting_rows: None,
                 observations: rows.len() as u32,
                 coverage: StateSourceCoverage::observed(name.into(), rows.len() as u32, false),
             },

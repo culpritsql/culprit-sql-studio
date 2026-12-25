@@ -170,6 +170,7 @@ pub(super) fn quiet_activity(root: &Path) -> PreparedRange<NativeRange> {
             at: "2020-01-01T06:00:00Z".into(),
             scope: culprit_model::MeasurementScope::Database,
             native_rows: 0,
+            waiting_rows: None,
             observations: 0,
             coverage: StateSourceCoverage::collected("activity".into(), 0),
         }),

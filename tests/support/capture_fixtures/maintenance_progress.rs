@@ -180,6 +180,7 @@ fn original_source(engine: EngineId) -> CollectionDescription {
             scope: MeasurementScope::Database,
             population: ActivityPopulation::ClientBackends,
             native_rows: 1,
+            waiting_rows: None,
             observations: 1,
             coverage: StateSourceCoverage::collected("pg_stat_activity".into(), 1),
         }),

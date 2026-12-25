@@ -99,6 +99,7 @@ pub(super) fn baseline(
             at: format!("2026-11-14T08:00:{second:02}Z"),
             scope: culprit_model::MeasurementScope::Database,
             native_rows: rows.len() as u32,
+            waiting_rows: None,
             observations: rows.len() as u32,
             coverage: StateSourceCoverage::observed("activity".into(), rows.len() as u32, complete),
         }),

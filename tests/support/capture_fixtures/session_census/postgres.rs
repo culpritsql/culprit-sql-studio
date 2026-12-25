@@ -46,6 +46,7 @@ pub(super) fn shared_labels() -> (CollectionDescription, Vec<TelemetryRecord>) {
             scope: MeasurementScope::Database,
             population: ActivityPopulation::ClientBackends,
             native_rows: 3,
+            waiting_rows: None,
             observations: 3,
             coverage: StateSourceCoverage::collected("pg_stat_activity".into(), 3),
         }),

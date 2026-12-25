@@ -7,4 +7,8 @@ export type ActivitySnapshotDescription = { epoch: string | null,
 /**
  * Observed connected database updateability, not login/session permissions or requested routing intent.
  */
-database_writable?: boolean, observed_from: string, observed_until: string, at: string, scope: MeasurementScope, population: ActivityPopulation, native_rows: number, observations: number, coverage: StateSourceCoverage, };
+database_writable?: boolean, observed_from: string, observed_until: string, at: string, scope: MeasurementScope, population: ActivityPopulation, native_rows: number, observations: number, 
+/**
+ * How many of the server's rows waited for a lock. None when the server didn't count them.
+ */
+waiting_rows?: number, coverage: StateSourceCoverage, };

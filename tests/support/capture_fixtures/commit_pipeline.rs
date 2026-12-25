@@ -365,6 +365,7 @@ fn other_provider(case: CommitPipelineCase) -> CommitPipelineFixture {
             population: ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers,
             scope: MeasurementScope::Database,
             native_rows: 1,
+            waiting_rows: None,
             observations: 1,
             coverage: StateSourceCoverage::collected(result.focus.source.clone(), 1),
         }),

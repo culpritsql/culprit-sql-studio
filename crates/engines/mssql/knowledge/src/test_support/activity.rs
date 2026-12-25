@@ -46,6 +46,7 @@ impl ActivitySource {
                 scope: MeasurementScope::Database,
                 population: ActivityPopulation::UserSessionsCurrentRequestsAndBlockers,
                 native_rows: rows as u32,
+                waiting_rows: None,
                 observations: rows as u32,
                 coverage: StateSourceCoverage::collected(ACTIVITY_SESSIONS_SOURCE.into(), rows as u32),
             },

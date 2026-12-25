@@ -254,6 +254,7 @@ fn frame(native_rows: u32, epoch: Option<String>, coverage: StateSourceCoverage)
             scope: MeasurementScope::Database,
             population: ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers,
             native_rows,
+            waiting_rows: None,
             observations: coverage.records,
             coverage,
         }),

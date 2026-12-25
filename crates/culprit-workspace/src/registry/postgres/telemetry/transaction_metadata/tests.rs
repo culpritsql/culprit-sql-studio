@@ -135,6 +135,7 @@ async fn original_at(at: &str) -> (CollectionDescription, ActivityObservation) {
             scope: culprit_model::MeasurementScope::Database,
             population: ActivityPopulation::ClientBackends,
             native_rows: 1,
+            waiting_rows: None,
             observations: 1,
             coverage: StateSourceCoverage::collected("postgres-activity".into(), 1),
         }),

@@ -218,6 +218,7 @@ pub(in crate::telemetry) fn focus(
             scope: culprit_model::MeasurementScope::Database,
             population: ActivityPopulation::DefaultDatabaseConnections,
             native_rows: 1,
+            waiting_rows: None,
             observations: 1,
             coverage: StateSourceCoverage::observed(crate::source_id::SESSIONS.into(), 1, false),
         }),

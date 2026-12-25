@@ -32,6 +32,7 @@ fn native_point() -> MssqlCurrentExecutionProfilePoint {
             scope: culprit_model::MeasurementScope::Database,
             population: ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers,
             native_rows: 1,
+            waiting_rows: None,
             observations: 1,
             coverage: StateSourceCoverage::collected(source_name.into(), 1),
         }),

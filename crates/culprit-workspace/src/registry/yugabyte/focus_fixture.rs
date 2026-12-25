@@ -155,6 +155,7 @@ pub(crate) fn original_source() -> CollectionDescription {
             scope: culprit_model::MeasurementScope::Node,
             population: ActivityPopulation::NodeClientBackendsAndConnectionWorkers,
             native_rows: 1,
+            waiting_rows: None,
             observations: 1,
             coverage: StateSourceCoverage::collected(format!("ysql-activity-{NODE}"), 1),
         }),

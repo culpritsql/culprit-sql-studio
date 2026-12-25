@@ -102,6 +102,7 @@ impl OriginalFrame {
                 scope: culprit_model::MeasurementScope::Database,
                 population: ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers,
                 native_rows: rows.len() as u32,
+                waiting_rows: None,
                 observations: rows.len() as u32,
                 coverage: StateSourceCoverage::collected("original-activity".into(), rows.len() as u32),
             }),

@@ -34,6 +34,7 @@ fn partial<Row>(engine: EngineId, source: &str, population: ActivityPopulation) 
         scope: MeasurementScope::Database,
         population,
         native_rows: 1,
+        waiting_rows: None,
         observations: 0,
         coverage: StateSourceCoverage::observed(source.into(), 0, false),
     };

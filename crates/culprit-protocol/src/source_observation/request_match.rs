@@ -64,8 +64,7 @@ impl<D, Settings, Profile, Request, Blocking, Scope, Fact>
 }
 
 impl ActivitySnapshotDescription {
-    /// A collector may read one extra row to establish that it stopped at the limit.
-    /// The extra row is never part of the observed population.
+    /// The server can have more rows than a read may take. The read then has to say that it stopped at its limit.
     pub fn matches_census(&self, source: &impl super::CollectionSource, budget: &CollectionBudget) -> Result<()> {
         if !self.is_valid() {
             return Err(locate_error!(invalid_page(), "telemetry.request.activity_snapshot_valid"));
@@ -76,9 +75,8 @@ impl ActivitySnapshotDescription {
         if self.observations > budget.max_snapshot_rows {
             return Err(locate_error!(invalid_page(), "telemetry.request.activity_observation_limit"));
         }
-        let stopped_at_limit = self.native_rows == budget.max_snapshot_rows.saturating_add(1)
-            && self.coverage.state == SourceState::Partial
-            && self.coverage.stopped == Some(CollectionStop::RowLimit);
+        let stopped_at_limit =
+            self.coverage.state == SourceState::Partial && self.coverage.stopped == Some(CollectionStop::RowLimit);
         if self.native_rows > budget.max_snapshot_rows && !stopped_at_limit {
             return Err(locate_error!(invalid_page(), "telemetry.request.activity_native_row_limit"));
         }

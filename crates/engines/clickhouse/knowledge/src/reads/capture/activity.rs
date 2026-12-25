@@ -122,6 +122,7 @@ impl ActivityFrame {
             scope: culprit_model::MeasurementScope::Node,
             population: ActivityPopulation::InitialQueriesInCurrentDatabase,
             native_rows: self.rows.len() as u32 + u32::from(self.capped),
+            waiting_rows: None,
             observations,
             coverage,
         };

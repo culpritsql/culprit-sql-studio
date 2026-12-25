@@ -39,6 +39,7 @@ pub(crate) fn source(rows: usize) -> CollectionDescription {
             scope: MeasurementScope::Database,
             population: ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers,
             native_rows: rows as u32,
+            waiting_rows: None,
             observations: rows as u32,
             coverage: StateSourceCoverage::collected("original-activity".into(), rows as u32),
         }),

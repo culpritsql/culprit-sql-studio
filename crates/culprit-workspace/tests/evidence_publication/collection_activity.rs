@@ -15,6 +15,7 @@ fn snapshot(records: u32, complete: bool) -> ActivitySnapshotDescription {
         scope: culprit_model::MeasurementScope::Database,
         population: ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers,
         native_rows: records,
+        waiting_rows: None,
         observations: records,
         coverage: StateSourceCoverage::observed("activity".into(), records, complete),
     }

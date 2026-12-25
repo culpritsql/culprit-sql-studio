@@ -48,6 +48,7 @@ pub(super) fn evidence(case: SessionCensusCase) -> (CollectionDescription, Vec<T
             scope: MeasurementScope::Database,
             population: ActivityPopulation::DefaultDatabaseConnections,
             native_rows: 2,
+            waiting_rows: None,
             observations: 2,
             coverage: StateSourceCoverage::collected("mysql-current-activity".into(), 2),
         }),

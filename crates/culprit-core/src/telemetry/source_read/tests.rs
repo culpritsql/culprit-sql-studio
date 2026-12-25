@@ -93,6 +93,7 @@ fn original_in_epoch(epoch: Option<&str>) -> Original {
             scope: MeasurementScope::Database,
             population: ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers,
             native_rows: 1,
+            waiting_rows: None,
             observations: 1,
             coverage: StateSourceCoverage::observed("original-activity".into(), 1, true),
         }),

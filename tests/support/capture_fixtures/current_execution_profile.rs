@@ -78,6 +78,7 @@ fn basis_with_exchange_wait(native: Option<&str>) -> (CollectionDescription, Vec
             scope: MeasurementScope::Database,
             population: ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers,
             native_rows: 1,
+            waiting_rows: None,
             observations: 1,
             coverage: StateSourceCoverage::collected(request.source.clone(), 1),
         }),

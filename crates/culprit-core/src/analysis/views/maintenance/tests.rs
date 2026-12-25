@@ -108,6 +108,7 @@ pub(in crate::analysis::views) fn frame(rows: usize) -> CollectionDescription {
             scope: MeasurementScope::Database,
             population: ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers,
             native_rows: rows as u32,
+            waiting_rows: None,
             observations: rows as u32,
             coverage: StateSourceCoverage::collected("captured-activity".into(), rows as u32),
         }),

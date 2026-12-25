@@ -251,6 +251,7 @@ impl PendingActivityFrame {
             scope,
             population: ActivityPopulation::UserSessionsCurrentRequestsAndBlockers,
             native_rows: baseline.native_rows,
+            waiting_rows: None,
             observations,
             coverage: baseline.coverage,
         };

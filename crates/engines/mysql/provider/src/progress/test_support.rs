@@ -77,6 +77,7 @@ pub async fn acquire_current_request_fixture() -> Result<(
             scope: culprit_model::MeasurementScope::Database,
             population: ActivityPopulation::DefaultDatabaseConnections,
             native_rows: 1,
+            waiting_rows: None,
             observations: 1,
             coverage: StateSourceCoverage::collected(source_native::activity::SOURCE.into(), 1),
         },

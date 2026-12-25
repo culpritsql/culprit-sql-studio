@@ -1579,6 +1579,7 @@ fn activity_description(scenario: Scenario, step: usize) -> CollectionDescriptio
             scope: culprit_model::MeasurementScope::Database,
             population: ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers,
             native_rows: count,
+            waiting_rows: None,
             observations: count,
             coverage: StateSourceCoverage::observed(
                 "activity-fixture".into(),

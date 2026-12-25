@@ -127,6 +127,7 @@ fn fixture_from(
                 scope: MeasurementScope::Database,
                 population: ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers,
                 native_rows: rows.len() as u32,
+                waiting_rows: None,
                 observations: rows.len() as u32,
                 coverage: StateSourceCoverage::observed("focused-blocking".into(), rows.len() as u32, false),
             },

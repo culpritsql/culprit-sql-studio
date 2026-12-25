@@ -604,6 +604,7 @@ async fn object_lock_explanation(
             scope: MeasurementScope::Database,
             population: ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers,
             native_rows: 1,
+            waiting_rows: None,
             observations: 1,
             coverage: StateSourceCoverage::collected(source_id::SESSIONS.into(), 1),
         });

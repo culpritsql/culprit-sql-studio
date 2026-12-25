@@ -287,6 +287,7 @@ async fn evaluate_arm(
             scope: MeasurementScope::Database,
             population: ActivityPopulation::ClientBackends,
             native_rows: 1,
+            waiting_rows: None,
             observations: 1,
             coverage: StateSourceCoverage::collected(probe_source.source.clone(), 1),
         }),

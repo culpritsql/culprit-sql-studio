@@ -112,7 +112,7 @@ fn request_refusals_distinguish_source_snapshot_and_history_rules() {
 }
 
 #[test]
-fn plain_activity_reports_earliest_refusal_and_admits_the_exact_partial_limit_sentinel() {
+fn plain_activity_reports_earliest_refusal_and_admits_a_poll_that_says_it_was_cut_off() {
     let mut request = request(CollectionSelection::plain_activity());
     request.budget.max_snapshot_rows = 2;
     let snapshot = ActivitySnapshotDescription {
@@ -124,17 +124,19 @@ fn plain_activity_reports_earliest_refusal_and_admits_the_exact_partial_limit_se
         scope: culprit_model::MeasurementScope::Database,
         population: ActivityPopulation::UserSessionsCurrentRequestsAndBlockers,
         native_rows: 2,
+        waiting_rows: None,
         observations: 2,
         coverage: StateSourceCoverage::collected("fixture".into(), 2),
     };
     let describe = |snapshot| source(SourceObservation::Activity { snapshot, header: None, scope: None });
     let too_many = ActivitySnapshotDescription {
         native_rows: 3,
+        waiting_rows: None,
         observations: 3,
         coverage: StateSourceCoverage::collected("fixture".into(), 3),
         ..snapshot.clone()
     };
-    let mut overflow = ActivitySnapshotDescription {
+    let overflow = ActivitySnapshotDescription {
         native_rows: 3,
         coverage: StateSourceCoverage::observed("fixture".into(), 2, false),
         ..snapshot.clone()
@@ -160,8 +162,20 @@ fn plain_activity_reports_earliest_refusal_and_admits_the_exact_partial_limit_se
         assert_eq!(rule, expected);
         assert!(seen.insert(rule.to_owned()), "{rule}");
     }
-    overflow.coverage.stopped = Some(CollectionStop::RowLimit);
-    assert!(describe(overflow).matches_request(&request).is_ok());
+    // The server can have one more row than the poll took, or any number that it counted.
+    for native_rows in [3, 681] {
+        let cut_off = |stopped| {
+            let mut poll = ActivitySnapshotDescription { native_rows, ..overflow.clone() };
+            poll.coverage.stopped = stopped;
+            describe(poll).matches_request(&request)
+        };
+        assert!(cut_off(Some(CollectionStop::RowLimit)).is_ok(), "{native_rows}");
+        for other in [None, Some(CollectionStop::TimedOut)] {
+            let error = cut_off(other).unwrap_err();
+            let rule = error.diagnostic().unwrap().locator();
+            assert_eq!(rule, Some("telemetry.request.activity_native_row_limit"), "{native_rows}");
+        }
+    }
     assert!(describe(snapshot).matches_request(&request).is_ok());
 }
 

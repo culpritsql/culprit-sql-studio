@@ -109,6 +109,7 @@ pub(crate) fn evidence(qualified_original: bool) -> (CollectionDescription, Vec<
             scope: MeasurementScope::Database,
             population: ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers,
             native_rows: 2,
+            waiting_rows: None,
             observations: 2,
             coverage: StateSourceCoverage::observed("postgres-blocking".into(), 2, false),
         },

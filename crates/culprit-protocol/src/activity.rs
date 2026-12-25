@@ -248,6 +248,10 @@ pub struct ActivitySnapshotDescription {
     /// it has if the server didn't count them.
     pub native_rows: u32,
     pub observations: u32,
+    /// How many of the server's rows waited for a lock. None when the server didn't count them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub waiting_rows: Option<u32>,
     pub coverage: StateSourceCoverage,
 }
 impl ActivitySnapshotDescription {
@@ -288,6 +292,11 @@ impl ActivitySnapshotDescription {
         }
     }
 
+    /// How many sessions that waited for a lock a read left out, if `seen` of its own rows waited for one.
+    pub fn missing_waiters(&self, seen: u32) -> Option<u32> {
+        self.waiting_rows?.checked_sub(seen)
+    }
+
     pub fn is_valid(&self) -> bool {
         self.epoch.as_deref().is_none_or(identifier)
             && (self.epoch.is_some() || !self.coverage.complete_scope)
@@ -295,6 +304,7 @@ impl ActivitySnapshotDescription {
                 .is_some_and(|bounds| bounds.contains(&self.at))
             && self.coverage.is_valid()
             && self.coverage.records == self.observations
+            && self.waiting_rows.is_none_or(|waiting| waiting <= self.native_rows)
             && (!self.coverage.complete_scope || self.observations == self.native_rows)
             && (!self.coverage.complete_scope
                 || matches!(
@@ -366,6 +376,7 @@ mod tests {
             scope: MeasurementScope::Database,
             population: ActivityPopulation::DefaultDatabaseConnections,
             native_rows: 2,
+            waiting_rows: None,
             observations: 1,
             coverage: StateSourceCoverage::observed("activity".into(), 1, false),
         };
@@ -388,6 +399,7 @@ mod tests {
             scope: culprit_model::MeasurementScope::Database,
             population: ActivityPopulation::ClientBackends,
             native_rows: records,
+            waiting_rows: None,
             observations: records,
             coverage: StateSourceCoverage::observed("activity".into(), records, complete),
         }
@@ -414,6 +426,21 @@ mod tests {
         assert!(unqualified.is_valid(), "positive native actors can remain unowned");
         unqualified.coverage = StateSourceCoverage::collected("activity".into(), 1);
         assert!(!unqualified.is_valid(), "an unknown epoch cannot authorize absence");
+    }
+
+    #[test]
+    fn a_poll_that_was_cut_off_says_how_many_waiting_sessions_it_left_out() {
+        let mut poll = description(5, false);
+        assert_eq!(poll.missing_waiters(5), None, "a server that counted none of them says nothing");
+        poll.native_rows = 681;
+        for (waiting, seen, missing) in [(5, 5, Some(0)), (7, 5, Some(2)), (4, 5, None)] {
+            poll.waiting_rows = Some(waiting);
+            assert_eq!(poll.missing_waiters(seen), missing, "{waiting} of the server, {seen} seen");
+        }
+        for (waiting, valid) in [(681, true), (682, false)] {
+            poll.waiting_rows = Some(waiting);
+            assert_eq!(poll.is_valid(), valid, "{waiting}");
+        }
     }
 
     #[test]
