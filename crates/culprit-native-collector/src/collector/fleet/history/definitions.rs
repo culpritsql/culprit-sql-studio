@@ -1,9 +1,8 @@
 //! Queue only after the counter capture has committed. Each batch owns a separate
 //! admission. A fresh capture must still prove every version before publication.
-use super::turn::Turn;
 use super::{
     AdmittedBackend, Checkpoint, FleetJournal, FleetWork, Job, NextBatch, Outcome, WorkResult, metadata_failure,
-    metadata_result, state_failed,
+    metadata_result, parse_time, reconciliations::Again, slow::Tried, state_failed, turn::Turn,
 };
 use chrono::{DateTime, Utc};
 use culprit_model::{Result, TelemetryInterval, locate_error, plan::PayloadUnavailable};
@@ -37,6 +36,8 @@ enum BatchPolicy {
 pub(super) struct Queue {
     pub turn: Turn,
     pub alone: usize,
+    /// When the first of those may be asked for that rest and aren't in the queue.
+    pub rests_until: Option<DateTime<Utc>>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -51,6 +52,10 @@ pub(super) struct Pending {
     /// The last ones of the queue. Each is read alone, so that a slow one holds back no other.
     alone: usize,
     slow_in_a_row: usize,
+    /// Something arrived, or something is missing for a reason that the last capture doesn't have yet.
+    has_news: bool,
+    /// When the first of the interval's resting definitions may be asked for again.
+    rests_until: Option<DateTime<Utc>>,
 }
 
 impl Pending {
@@ -58,10 +63,19 @@ impl Pending {
         if !owner.has_qualified_local_owner() || !culprit_model::valid_digest(route) || count == 0 {
             return Err(locate_error!(state_failed()));
         }
-        let Queue { turn, alone } = queue;
-        let batches = BatchPolicy::Normal;
-        let (owner, route) = (owner.clone(), route.to_owned());
-        Ok(Self { owner, route, next: 0, count, turn, batches, alone, slow_in_a_row: 0 })
+        let Queue { turn, alone, rests_until } = queue;
+        Ok(Self {
+            owner: owner.clone(),
+            route: route.to_owned(),
+            next: 0,
+            count,
+            turn,
+            batches: BatchPolicy::Normal,
+            alone,
+            slow_in_a_row: 0,
+            has_news: false,
+            rests_until,
+        })
     }
 
     pub fn ready(&self, now: DateTime<Utc>) -> bool {
@@ -98,6 +112,26 @@ impl Pending {
         self.turn.following(boundary < self.count)
     }
 
+    /// When the last capture was taken and when to take the next one, if one now could only repeat what that one says:
+    /// everything was asked for or the server is slow, nothing arrived, and every reason was known.
+    pub fn without_news(&self) -> Result<Option<(DateTime<Utc>, Again)>> {
+        if self.has_news {
+            return Ok(None);
+        }
+        let captured = parse_time(&self.owner.observed_from)?;
+        let again = match self.rests_until {
+            _ if self.server_is_slow() => Some(Again::WhenTheServerAnswers),
+            Some(until) if self.complete() => Some(Again::In(until - captured)),
+            _ => None,
+        };
+        Ok(again.map(|again| (captured, again)))
+    }
+
+    fn still_missing(&mut self, tried: &Tried) {
+        self.has_news |= !tried.was_known;
+        self.rests_until = Some(self.rests_until.map_or(tried.rests_until, |until| until.min(tried.rests_until)));
+    }
+
     /// A read that timed out is repeated in smaller ones, and a smaller one definition by definition. So a slow one takes
     /// no other with it. Returns the one that didn't arrive although it was asked for alone.
     fn limited(&mut self, request: &BodyRequest, reason: PayloadUnavailable) -> Result<Option<BodyVersion>> {
@@ -126,6 +160,7 @@ impl Pending {
 
     fn arrived(&mut self, count: usize) {
         self.slow_in_a_row = 0;
+        self.has_news = true;
         self.advance(count);
     }
 
@@ -211,7 +246,7 @@ pub(super) async fn step(
                         checkpoint.slow.server_is_slow(now);
                     }
                     if let Some(requested) = alone {
-                        checkpoint.slow.failed(&requested, reason, now);
+                        pending.still_missing(&checkpoint.slow.failed(&requested, reason, now));
                         let unread = vec![BodyRead { requested, observed: None }];
                         journal.settle_definitions(&job.key, &route, offset, checkpoint, unread).await?;
                     } else {
@@ -261,7 +296,7 @@ mod tests {
     }
 
     fn whole(turn: Turn) -> Queue {
-        Queue { turn, alone: 0 }
+        Queue { turn, alone: 0, rests_until: None }
     }
 
     fn context(writable: bool) -> NativeReadContext {
@@ -432,6 +467,47 @@ mod tests {
     }
 
     #[test]
+    fn a_pass_in_vain_waits_without_another_capture_and_anything_new_is_published() {
+        let now = super::super::parse_time("2026-12-01T10:00:00Z").unwrap();
+        let captured = super::super::parse_time("2020-01-01T00:00:00Z").unwrap();
+        let known = |hours| Tried { rests_until: now + TimeDelta::hours(hours), was_known: true };
+        let of = |count, rests_until| {
+            let queue = Queue { turn: first(now), alone: count, rests_until };
+            Pending::new(&context(true), &digest(b"route"), count, queue).unwrap()
+        };
+        let vain = |pending: &mut Pending, tried: &Tried| {
+            pending.limited(&plan_request(now, "1"), NotInTime).unwrap().unwrap();
+            pending.still_missing(tried);
+            *pending = reopened(pending);
+        };
+        // The first rest that ends brings the interval back, also when that one wasn't asked for now.
+        for (left_out, hours) in [(None, 2), (Some(3), 2), (Some(1), 1)] {
+            let mut pending = of(2, left_out.map(|hours| now + TimeDelta::hours(hours)));
+            assert_eq!(pending.without_news().unwrap(), None, "nothing was asked for yet");
+            vain(&mut pending, &known(2));
+            assert_eq!(pending.without_news().unwrap(), None, "one is left");
+            vain(&mut pending, &known(4));
+            let again = Again::In(now + TimeDelta::hours(hours) - captured);
+            assert_eq!(pending.without_news().unwrap(), Some((captured, again)));
+        }
+        // A reason that no capture has yet, and one that arrived.
+        let mut first_time = of(1, None);
+        vain(&mut first_time, &Tried { was_known: false, ..known(1) });
+        assert_eq!(first_time.without_news().unwrap(), None);
+        let mut one_arrived = of(2, None);
+        one_arrived.arrived(1);
+        vain(&mut one_arrived, &known(1));
+        assert_eq!(one_arrived.without_news().unwrap(), None);
+        // A slow server ends the pass, whatever is left of it.
+        let mut slow_server = of(9, None);
+        for _ in 0..5 {
+            assert_eq!(slow_server.without_news().unwrap(), None);
+            vain(&mut slow_server, &known(1));
+        }
+        assert_eq!(slow_server.without_news().unwrap(), Some((captured, Again::WhenTheServerAnswers)));
+    }
+
+    #[test]
     fn bodies_that_are_too_large_do_not_make_the_server_slow() {
         let now = super::super::parse_time("2026-12-01T10:00:00Z").unwrap();
         let mut pending = Pending::new(&context(true), &digest(b"route"), 40, whole(first(now))).unwrap();
@@ -458,7 +534,7 @@ mod tests {
     #[test]
     fn what_was_slow_before_is_read_alone_after_the_others() {
         let now = super::super::parse_time("2026-12-01T10:00:00Z").unwrap();
-        let queue = Queue { turn: first(now), alone: 2 };
+        let queue = Queue { turn: first(now), alone: 2, rests_until: None };
         let mut pending = Pending::new(&context(true), &digest(b"route"), 10, queue).unwrap();
         assert_eq!(pending.batch_limit(), 8);
         pending.arrived(8);
@@ -472,10 +548,10 @@ mod tests {
         let mut top = missing(&plans(now, &["7", "8", "9"]));
         top.iter_mut().for_each(|entry| entry.priority = true);
         let turn = Turn::first(&plan_request(now, "7").interval, now, &top).unwrap();
-        let queue = Queue { turn, alone: 1 };
+        let queue = Queue { turn, alone: 1, rests_until: None };
         let mut pending = Pending::new(&context(true), &digest(b"route"), 5, queue).unwrap();
         assert_eq!((pending.batch_limit(), pending.next_batch()), (3, NextBatch::TopQueries));
-        let queue = Queue { turn, alone: 1 };
+        let queue = Queue { turn, alone: 1, rests_until: None };
         let mut alone = Pending::new(&context(true), &digest(b"route"), 3, queue).unwrap();
         assert_eq!(alone.batch_limit(), 2);
         alone.arrived(2);

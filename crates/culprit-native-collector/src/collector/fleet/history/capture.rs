@@ -120,6 +120,14 @@ impl Interval {
         checkpoint: &mut Checkpoint,
     ) -> Result<WorkResult> {
         let scan = checkpoint.history.as_mut().ok_or_else(|| locate_error!(state_failed()))?;
+        if let Stage::Definitions(pending) = &scan.stage
+            && let Some((captured, again)) = pending.without_news()?
+        {
+            checkpoint.recent.record(&self.range, &self.interval, captured, self.cutoff, again)?;
+            let more = advance(checkpoint, job.lane, self.now)?;
+            journal.queue_definitions(&job.key, checkpoint, Vec::new()).await?;
+            return Ok(metadata_result(job, FleetWork::SkipCommitted, more));
+        }
         // One that was set aside may have its counters in the archive already. What failed is its last capture.
         if matches!(scan.stage, Stage::Ready)
             && !checkpoint.failing.is_set_aside(&self.interval)
@@ -206,7 +214,8 @@ impl Interval {
             Some(pending) => pending.following(self.now),
             None => Some(Turn::first(&self.interval, self.now, &missing)?),
         };
-        let queue = turn.filter(|turn| turn.within_deadline(self.now)).map(|turn| Queue { turn, alone });
+        let rests_until = rest.map(|rest| self.now + rest);
+        let queue = turn.filter(|turn| turn.within_deadline(self.now)).map(|turn| Queue { turn, alone, rests_until });
         let again = match rest {
             _ if waits_for_server => Again::WhenTheServerAnswers,
             _ if !missing.is_empty() => Again::In(RETRY_DELAY),

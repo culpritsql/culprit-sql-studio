@@ -38,24 +38,34 @@ struct SlowBody {
     rests_until: DateTime<Utc>,
 }
 
+/// What a read in vain means for the body that it asked for.
+pub(super) struct Tried {
+    pub rests_until: DateTime<Utc>,
+    /// It was missing before, and for the same reason.
+    pub was_known: bool,
+}
+
 impl SlowBodies {
     /// It was asked for alone, and in vain.
-    pub(super) fn failed(&mut self, version: &BodyVersion, reason: PayloadUnavailable, now: DateTime<Utc>) {
-        let before = self.bodies.iter().find(|body| body.digest == version.digest).map_or(0, |body| body.tries);
+    pub(super) fn failed(&mut self, version: &BodyVersion, reason: PayloadUnavailable, now: DateTime<Utc>) -> Tried {
+        let known = self.bodies.iter().find(|body| body.digest == version.digest);
+        let was_known = known.is_some_and(|body| body.reason == reason);
+        let before = known.map_or(0, |body| body.tries);
         self.forget(version);
-        let rest = (SHORTEST_REST * (1 << before.min(5))).min(LONGEST_REST);
+        let rests_until = now + (SHORTEST_REST * (1 << before.min(5))).min(LONGEST_REST);
         self.bodies.push(SlowBody {
             identity: version.identity.clone(),
             digest: version.digest.clone(),
             reason,
             tries: before.saturating_add(1),
-            rests_until: now + rest,
+            rests_until,
         });
         if self.bodies.len() > MAX_BODIES
             && let Some(soonest) = (0..self.bodies.len()).min_by_key(|index| self.bodies[*index].rests_until)
         {
             self.bodies.remove(soonest);
         }
+        Tried { rests_until, was_known }
     }
 
     pub(super) fn was_read(&mut self, version: &BodyVersion) {
@@ -168,6 +178,26 @@ mod tests {
         assert!(slow.reasons().is_empty());
         slow.failed(&slow_plan, PayloadUnavailable::NotInTime, now);
         assert_eq!(slow.leave_out(&mut missing(&[&slow_plan]), now), Some(TimeDelta::hours(1)));
+    }
+
+    #[test]
+    fn only_a_new_reason_is_something_that_no_capture_says_yet() {
+        use PayloadUnavailable::{NotInTime, Oversized};
+        let (before, after) = (plan(7, "one"), plan(7, "two"));
+        let mut slow = SlowBodies::default();
+        for (version, reason, was_known, hours) in [
+            (&before, NotInTime, false, 1),
+            (&before, NotInTime, true, 2),
+            (&before, Oversized, false, 4),
+            (&before, Oversized, true, 8),
+            (&after, Oversized, false, 1),
+        ] {
+            slow = reopened(&slow);
+            let tried = slow.failed(version, reason, at(0));
+            assert_eq!((tried.was_known, tried.rests_until), (was_known, at(hours)), "{reason:?}");
+        }
+        slow.was_read(&after);
+        assert!(!slow.failed(&after, Oversized, at(0)).was_known);
     }
 
     #[test]

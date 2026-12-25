@@ -33,6 +33,8 @@ use std::{
     sync::Mutex,
 };
 
+mod retries;
+
 /// Two of them fit into one statement, and three statements into one batch.
 const PLAN_BYTES: u32 = 384 * 1024;
 const PLANS_PER_BATCH: usize = 6;
@@ -56,6 +58,15 @@ struct Captured {
     missing: BTreeSet<String>,
 }
 
+/// What the next read of a slow plan learns.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum News {
+    /// It is too large, and not only slow.
+    Reason,
+    /// The database compiled it again. The new one is fast.
+    Version,
+}
+
 /// Databases that have new plans every hour.
 struct Shard {
     now: Mutex<DateTime<Utc>>,
@@ -64,7 +75,12 @@ struct Shard {
     plan_bytes: u32,
     /// The first hour with any query history.
     first_hour: i64,
+    /// `every-13` is a plan that each hour has.
     slow: BTreeSet<String>,
+    news: Option<News>,
+    recompiled: Mutex<bool>,
+    /// When a plan was asked for alone: the database, the hour and the plan.
+    alone: Mutex<Vec<(DateTime<Utc>, [String; 3])>>,
     /// The captures of these hours fail after so many good ones.
     broken: BTreeMap<&'static str, usize>,
     /// When a capture failed.
@@ -101,6 +117,9 @@ impl Shard {
             plan_bytes: PLAN_BYTES,
             first_hour: 0,
             slow: BTreeSet::new(),
+            news: None,
+            recompiled: Mutex::default(),
+            alone: Mutex::default(),
             broken: BTreeMap::new(),
             failed: Mutex::default(),
             moves_in: Mutex::default(),
@@ -121,18 +140,26 @@ impl Shard {
     fn versions(&self, connection: &str, hour: &str) -> Vec<MissingBody> {
         (0..self.plans)
             .map(|index| {
-                let native_id = format!("{hour}-{index}");
+                let every = format!("every-{index}");
+                let native_id = if self.slow.contains(&every) { every } else { format!("{hour}-{index}") };
                 let identity = digest(format!("{connection} {native_id}").as_bytes());
+                let was_recompiled = self.slow.contains(&native_id) && *self.recompiled.lock().unwrap();
                 let version = BodyVersion {
                     kind: BodyKind::Plan,
                     native_id,
-                    digest: identity.clone(),
+                    digest: if was_recompiled { digest(identity.as_bytes()) } else { identity.clone() },
                     identity,
                     source_bytes: self.plan_bytes,
                 };
                 MissingBody { version, priority: index < TOP_PLANS }
             })
             .collect()
+    }
+
+    /// When this plan of an hour of the first database was asked for alone.
+    fn tries(&self, hour: &str, plan: &str) -> Vec<DateTime<Utc>> {
+        let alone = self.alone.lock().unwrap();
+        alone.iter().filter(|(_, of)| *of == ["db0", hour, plan]).map(|(at, _)| *at).collect()
     }
 
     /// The captures of every database and hour, in the order they were taken.
@@ -259,7 +286,7 @@ impl FleetBackend<BuiltinCaptureFiles> for Shard {
     }
     async fn definitions(
         &self,
-        _: &str,
+        connection: &str,
         request: &BodyRequest,
         _: FleetSourceAdmission<'_>,
     ) -> FleetMetadataResult<BodyBatch> {
@@ -268,10 +295,23 @@ impl FleetBackend<BuiltinCaptureFiles> for Shard {
         if self.moves_in.lock().unwrap().take_if(|moving| *moving == hour.as_str()).is_some() {
             return Err(FleetMetadataFailure::quiescent(CollectionStop::SourceChanged.error()));
         }
-        let too_slow = ids.iter().any(|id| self.slow.contains(id));
+        if let [id] = ids.as_slice() {
+            let read = (*self.now.lock().unwrap(), [connection.to_owned(), hour.clone(), id.clone()]);
+            self.alone.lock().unwrap().push(read);
+        }
+        let too_slow = !*self.recompiled.lock().unwrap() && ids.iter().any(|id| self.slow.contains(id));
         self.reads.lock().unwrap().push((ids, !too_slow));
+        if too_slow && self.news == Some(News::Version) {
+            *self.recompiled.lock().unwrap() = true;
+            // The one that was asked for is gone.
+            let gone = |version: &BodyVersion| BodyRead { requested: version.clone(), observed: None };
+            let reads = request.versions.iter().map(gone).collect();
+            return Ok(BodyBatch { reads, cost: ReadCost::default() });
+        }
         if too_slow {
-            return Err(FleetMetadataFailure::quiescent(CollectionStop::TimedOut.error()));
+            let too_large = self.news == Some(News::Reason);
+            let stop = if too_large { CollectionStop::ByteLimit } else { CollectionStop::TimedOut };
+            return Err(FleetMetadataFailure::quiescent(stop.error()));
         }
         let read = |version: &BodyVersion| BodyRead {
             requested: version.clone(),

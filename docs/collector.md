@@ -1842,10 +1842,12 @@ start preserves the batch size and the next pending definition.
    doesn't arrive although it was asked for alone rests for an hour, then for twice as long each time, at
    most for a day. A changed text or plan is asked for at once. The rests survive a restart. Meanwhile the
    captures of its hours mark the body `not-in-time` and stay incomplete, and their counters aren't read
-   again for it before the rest is over. When more than four bodies in a row don't arrive, the server is
-   slow, not they, and the pass ends. The server isn't asked for any body for an hour. The first capture
-   afterwards that is due anyway tries again. The other hours wait until a body arrives, and their
-   counters aren't read again before that. If no new hour closes, they try by themselves an hour later.
+   again for it before the rest is over. They are read before each new try, and afterwards only if it
+   brought something or the reason is a new one. When more than four bodies in a row don't arrive, the
+   server is slow, not they, and the pass ends. The server isn't asked for any body for an hour. The
+   first capture afterwards that is due anyway tries again. The other hours wait until a body arrives, and
+   their counters aren't read again before that. If no new hour closes, they try by themselves an hour
+   later.
    Unconfirmed cancellation retains the source fence.
    The definition reader asks SQL Server for a SHA-256 digest of eligible plan XML. Each
    statement can hash at most 32 MiB. For plans above their share of that budget, the
