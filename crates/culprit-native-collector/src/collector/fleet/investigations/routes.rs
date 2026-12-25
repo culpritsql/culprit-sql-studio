@@ -1,6 +1,9 @@
 //! Fresh native observations bind a saved route only for this runner activation.
 
-use super::refusals::{Refusals, ServerRun};
+use super::{
+    refusals::{Refusals, ServerRun},
+    round_time::RoundTime,
+};
 use crate::collector::fleet::{admission_state::FocusedJob, work::WorkResult};
 use culprit_core::telemetry::*;
 use culprit_model::locate_error;
@@ -17,6 +20,10 @@ pub(in crate::collector::fleet) struct RouteBindings {
     routes: BTreeMap<String, RouteBinding>,
     pub(super) refusals: Refusals,
     planning: Mutex<PlanningPosition>,
+    /// For the questions about the database that was just read.
+    pub(super) planning_time: RoundTime,
+    /// For the search through the incidents of all databases.
+    pub(super) search_time: RoundTime,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

@@ -3,6 +3,7 @@
 use super::{
     FOCUSED_COOLDOWN_SECONDS, RouteBindings,
     evidence::resolve_optional_evidence,
+    round_time::Round,
     routes::{PlanningPosition, PlanningQuestionCursor, RouteBinding},
 };
 use crate::collector::delivery::recovery::RecoveryStore;
@@ -21,11 +22,7 @@ use culprit_model::{ErrorCode, Result};
 use culprit_protocol::RecipePurpose;
 use culprit_protocol::recipes::recipe_catalog_is_valid;
 use culprit_protocol::{DiagnosticLifecycle, SourceWorkState, collector_fleet::MAX_FLEET_TARGETS};
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    pin::Pin,
-    time::Duration,
-};
+use std::collections::{BTreeMap, BTreeSet};
 use tokio_util::sync::CancellationToken;
 mod page_tasks;
 mod source_reads;
@@ -35,7 +32,6 @@ mod writers;
 const MAX_CHECKPOINTS_PER_PASS: usize = 8;
 const MAX_EPISODES_PER_PASS: usize = 128;
 const MAX_QUESTIONS_PER_PASS: usize = 8;
-pub(super) const PLANNING_TIME: Duration = Duration::from_secs(2);
 /// The closed primary roster has at most two questions for one fixed incident signal. Source questions have
 /// their own unique finite slots. This bounds settled metadata; it grants neither a route nor native work.
 pub(in crate::collector::fleet) const MAX_PRIMARY_STAGES_PER_EPISODE: usize = 2;
@@ -93,9 +89,9 @@ pub(super) async fn prepare(
     if targets.len() > MAX_FLEET_TARGETS {
         return Err(locate_error!(DeliveryProblem::Capacity.error()));
     }
-    let stopped = CancellationToken::new();
-    let work = Box::pin(bounded(Round::new(backend, journal, recovery, targets, bindings, &stopped), outbox));
-    match within(PLANNING_TIME, cancellation, &stopped, work).await {
+    let (time, round) = (&bindings.search_time, bindings.search_time.begin());
+    let work = Box::pin(bounded(Questions::new(backend, journal, recovery, targets, bindings, &round), outbox));
+    match time.run(&round, time.limit(), cancellation, work).await {
         Ok(_) if cancellation.is_cancelled() => Ok(Vec::new()),
         result => result,
     }
@@ -103,7 +99,7 @@ pub(super) async fn prepare(
 
 /// The newest incidents of the database that was just read.
 pub(super) async fn after_read(
-    mut round: Round<'_>,
+    mut round: Questions<'_>,
     outbox: &mut Outbox,
     checkpoint: &DiagnosticCheckpoint,
     queued: &BTreeSet<String>,
@@ -123,32 +119,7 @@ pub(super) async fn after_read(
     Ok(round.prepared)
 }
 
-/// Stops the work through its own token when the time is up. A cache commit that has begun is awaited, never dropped
-/// to satisfy a timer; there is no detached cancellation task or native source future here.
-/// The work is boxed, because every future around it would otherwise hold a copy of the whole round on the stack.
-pub(super) async fn within<T>(
-    limit: Duration,
-    cancellation: &CancellationToken,
-    stopped: &CancellationToken,
-    work: Pin<Box<impl Future<Output = T>>>,
-) -> T {
-    let finished = CancellationToken::new();
-    let work = async {
-        let result = work.await;
-        finished.cancel();
-        result
-    };
-    let relay = async {
-        tokio::select! { biased;
-            _ = cancellation.cancelled() => stopped.cancel(),
-            _ = tokio::time::sleep(limit) => stopped.cancel(),
-            _ = finished.cancelled() => {},
-        }
-    };
-    tokio::join!(work, relay).0
-}
-
-async fn bounded(mut round: Round<'_>, outbox: &mut Outbox) -> Result<Vec<PreparedInvestigation>> {
+async fn bounded(mut round: Questions<'_>, outbox: &mut Outbox) -> Result<Vec<PreparedInvestigation>> {
     let bindings = round.bindings;
     let mut place = bindings.planning_position();
     let mut scanned = 0;
@@ -184,7 +155,8 @@ async fn bounded(mut round: Round<'_>, outbox: &mut Outbox) -> Result<Vec<Prepar
 }
 
 /// The questions of one round, within its limit.
-pub(super) struct Round<'a> {
+pub(super) struct Questions<'a> {
+    round: &'a Round,
     evidence: EvidencePlanner<'a>,
     targets: &'a [FleetTarget],
     bindings: &'a RouteBindings,
@@ -195,21 +167,22 @@ pub(super) struct Round<'a> {
     prepared: Vec<PreparedInvestigation>,
 }
 
-impl<'a> Round<'a> {
+impl<'a> Questions<'a> {
     pub(super) fn new(
         backend: &'a dyn FleetBackend<BuiltinCaptureFiles>,
         journal: &'a FleetJournal,
         recovery: Option<&'a dyn RecoveryStore<NativeRange>>,
         targets: &'a [FleetTarget],
         bindings: &'a RouteBindings,
-        cancellation: &'a CancellationToken,
+        round: &'a Round,
     ) -> Self {
         Self {
+            round,
             evidence: EvidencePlanner {
                 backend,
                 journal,
                 recovery,
-                cancellation,
+                cancellation: &round.stopped,
                 population_frames: BTreeMap::new(),
                 execution_owners: BTreeMap::new(),
             },
@@ -232,7 +205,8 @@ impl<'a> Round<'a> {
     }
 
     /// Prepares the first question that can be asked about this incident. False when the round ended before that was
-    /// known. A round that goes on later keeps its place.
+    /// known. A round that goes on later keeps its place. The question that the time wasn't enough for comes first then,
+    /// with twice the time. Otherwise a quick one after it would cut the time again, and it would never be known.
     async fn ask(
         &mut self,
         outbox: &mut Outbox,
@@ -276,6 +250,7 @@ impl<'a> Round<'a> {
                 // Each inspected question pays before metadata or recovery work. The cursor only ensures
                 // fairness; native identity and admission are always checked again through their owners.
                 self.questions += 1;
+                let before = place.as_deref().cloned();
                 if let Some(place) = place.as_deref_mut() {
                     place.target = target_index;
                     place.question = Some(PlanningQuestionCursor::after(episode, question.selector()));
@@ -288,10 +263,19 @@ impl<'a> Round<'a> {
                     }
                     Some(candidate) => {
                         self.prepared.push(candidate);
+                        self.round.finished_one();
                         return Ok(true);
                     }
                     None => {}
                 }
+                if self.is_stopped() {
+                    if let (Some(place), Some(before)) = (place.as_deref_mut(), before) {
+                        bindings.set_planning_position(before.clone());
+                        *place = before;
+                    }
+                    return Ok(false);
+                }
+                // One that can't be asked comes up again in the next round, so it's no progress.
             }
             if let Some(place) = place.as_deref_mut() {
                 place.target = target_index + 1;
@@ -300,7 +284,10 @@ impl<'a> Round<'a> {
             }
             // One saved route owns each physical resource question. Refusal never probes its aliases.
         }
-        self.prepared.extend(refused_before);
+        if let Some(candidate) = refused_before {
+            self.prepared.push(candidate);
+            self.round.finished_one();
+        }
         Ok(true)
     }
 

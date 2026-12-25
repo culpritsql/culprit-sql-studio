@@ -460,14 +460,11 @@ impl<'a> FleetRunner<'a> {
         Ok(())
     }
 
-    async fn next_work(
-        &mut self,
-        turn: &room::Turn,
-        cancellation: &CancellationToken,
-    ) -> Result<Option<(Work, Duration)>> {
-        let mut admitted_at = self.started.elapsed();
-        let mut next = self.take_work(turn, admitted_at)?;
-        if next.is_none() && self.next_delay(turn) >= self.investigations.planning_time() {
+    async fn next_work(&mut self, turn: &room::Turn, cancellation: &CancellationToken) -> Result<Option<Work>> {
+        let now = self.started.elapsed();
+        let is_overdue = self.investigations.search_is_overdue(now);
+        let next = if is_overdue { None } else { self.take_work(turn, now)? };
+        if is_overdue || next.is_none() && self.next_delay(turn) >= self.investigations.search_time() {
             let prepared = self
                 .investigations
                 .prepare(self.backend, self.journal, &mut self.storage, &mut self.scheduler, self.started, cancellation)

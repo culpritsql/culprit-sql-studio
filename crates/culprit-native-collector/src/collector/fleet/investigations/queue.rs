@@ -1,6 +1,7 @@
 //! Parent evidence is pinned before canonical enrollment; journal acknowledgement precedes pin release.
 
 use super::evidence::resolve_question;
+use super::round_time::{Round, RoundTime};
 use super::*;
 use crate::collector::delivery::recovery::is_unusable;
 use crate::collector::diagnostics::{check_archive_answers, read_recovery};
@@ -16,7 +17,7 @@ use culprit_model::error_detail::{CollectionStop, DeliveryProblem, OutboxProblem
 use culprit_model::locate_error;
 use culprit_protocol::recipes::recipe_catalog_is_valid;
 use culprit_protocol::{DiagnosticCaptureRef, SourceWorkState, collector_fleet::DiagnosticAnalysisIssue};
-use std::{collections::BTreeSet, time::Duration};
+use std::{collections::BTreeSet, sync::Arc, time::Duration};
 use tokio_util::sync::CancellationToken;
 
 const MAX_MAINTENANCE_JOBS: usize = 8;
@@ -27,6 +28,7 @@ pub(super) struct Maintenance {
     after: Option<String>,
     receipts: Option<BTreeSet<String>>,
     next_receipt_scan: Duration,
+    time: Arc<RoundTime>,
 }
 
 pub struct QueueOwners<'a, 'storage> {
@@ -61,6 +63,7 @@ impl Investigations {
             Ok(prepared) => self.enqueue(prepared, journal, storage, scheduler, started, cancellation).await,
             Err(error) => Err(error),
         };
+        self.searched_at = started.elapsed();
         storage.outbox.finish_step(enqueued).await
     }
 
@@ -73,14 +76,15 @@ impl Investigations {
         target: &str,
         cancellation: &CancellationToken,
     ) -> Result<()> {
-        let limit = planning::PLANNING_TIME.min(owners.scheduler.until_next_poll(started.elapsed()));
+        let limit = self.bindings.planning_time.limit().min(owners.scheduler.until_next_poll(started.elapsed()));
         if limit.is_zero() || cancellation.is_cancelled() {
             return Ok(());
         }
         self.bindings.refusals.end_rests(started.elapsed());
-        let stopped = CancellationToken::new();
-        let work = Box::pin(self.plan_database(&mut owners, started, target, &stopped));
-        let prepared = planning::within(limit, cancellation, &stopped, work).await;
+        let time = &self.bindings.planning_time;
+        let round = time.begin();
+        let work = Box::pin(self.plan_database(&mut owners, started, target, &round));
+        let prepared = time.run(&round, limit, cancellation, work).await;
         let QueueOwners { journal, storage, scheduler, .. } = owners;
         let enqueued = match prepared {
             Ok(prepared) => self.enqueue(prepared, journal, storage, scheduler, started, cancellation).await,
@@ -94,7 +98,7 @@ impl Investigations {
         owners: &mut QueueOwners<'_, '_>,
         started: tokio::time::Instant,
         target: &str,
-        cancellation: &CancellationToken,
+        round: &Round,
     ) -> Result<Vec<planning::PreparedInvestigation>> {
         let (Some(target), Some(binding)) =
             (self.targets.iter().find(|configured| configured.id == target), self.bindings.get(target))
@@ -117,17 +121,18 @@ impl Investigations {
                     || had_its_chance(&intent, &state)
                     || intent.focus.activity_participant().is_some()
                         && !checkpoint.episodes.iter().any(|episode| episode.id == intent.episode_id));
-            if over && is_idle(&state) && !cancellation.is_cancelled() {
-                self.cancel_stale(owners, started, cancellation, &intent, &state.job).await?;
+            if over && is_idle(&state) && !round.stopped.is_cancelled() {
+                self.cancel_stale(owners, started, &round.stopped, &intent, &state.job).await?;
+                round.finished_one();
             } else {
                 queued.insert(intent.episode_id);
             }
         }
         let targets = std::slice::from_ref(target);
         let recovery = owners.storage.recovery;
-        let round =
-            planning::Round::new(owners.backend, owners.journal, recovery, targets, &self.bindings, cancellation);
-        planning::after_read(round, owners.storage.outbox, &checkpoint, &queued).await
+        let questions =
+            planning::Questions::new(owners.backend, owners.journal, recovery, targets, &self.bindings, round);
+        planning::after_read(questions, owners.storage.outbox, &checkpoint, &queued).await
     }
 
     async fn enqueue(
@@ -215,14 +220,16 @@ impl Investigations {
         }
         // Startup reconciles local owners only. Pending parents are authenticated/pinned by selected revalidation;
         // no cold queue may perform hundreds of recovery reads before the first fresh native baseline.
-        if cancellation.is_cancelled() || scheduler.wait_allowed(started.elapsed(), |_| false) < planning::PLANNING_TIME
+        if cancellation.is_cancelled()
+            || scheduler.wait_allowed(started.elapsed(), |_| false) < self.maintenance.time.limit()
         {
             return Ok(());
         }
-        let stopped = CancellationToken::new();
+        let time = self.maintenance.time.clone();
+        let round = time.begin();
         let mut owners = QueueOwners { backend, journal, storage, scheduler };
-        let work = Box::pin(self.maintain(&mut owners, started, &stopped, intents));
-        let maintained = planning::within(planning::PLANNING_TIME, cancellation, &stopped, work).await;
+        let work = Box::pin(self.maintain(&mut owners, started, &round, intents));
+        let maintained = time.run(&round, time.limit(), cancellation, work).await;
         owners.storage.outbox.finish_step(maintained).await
     }
 
@@ -230,9 +237,10 @@ impl Investigations {
         &mut self,
         owners: &mut QueueOwners<'_, '_>,
         started: tokio::time::Instant,
-        cancellation: &CancellationToken,
+        round: &Round,
         mut intents: Vec<DiagnosticInvestigationIntent>,
     ) -> Result<()> {
+        let cancellation = &round.stopped;
         if let Some(after) = &self.maintenance.after {
             let split = intents.partition_point(|intent| intent.key().is_ok_and(|key| key <= *after));
             intents.rotate_left(split);
@@ -242,8 +250,8 @@ impl Investigations {
                 return Ok(());
             }
             let key = intent.key()?;
-            // A slow/missing artifact cannot monopolize every later metadata pass.
-            self.maintenance.after = Some(key.clone());
+            // A missing artifact cannot monopolize every later metadata pass.
+            let before = self.maintenance.after.replace(key.clone());
             let state = owners.scheduler.focused_state(&key).ok_or_else(|| locate_error!(state_failed()))?;
             if !crate::collector::fleet::schedule::matches_intent(&state.job, &intent) {
                 return Err(locate_error!(state_failed()));
@@ -255,18 +263,21 @@ impl Investigations {
                     owners.scheduler.persisted(owners.journal.retire_focused(update).await?)?;
                     owners.storage.outbox.release_investigation_parent(&key).await?;
                 }
-            } else if state.status == FocusStatus::Pending
-                && matches!(intent.focus, DiagnosticFocus::SourceRead { .. })
-                && matches!(state.source_work, SourceWorkState::Quiescent | SourceWorkState::Unconfirmed)
-                && self.reconcile_source_read(owners, started, cancellation, &intent).await?
-            {
-                continue;
-            } else if is_idle(&state) && self.bindings.get(&state.job.target).is_some() {
-                self.cancel_stale(owners, started, cancellation, &intent, &state.job).await?;
+            } else {
+                let has_result = state.status == FocusStatus::Pending
+                    && matches!(intent.focus, DiagnosticFocus::SourceRead { .. })
+                    && matches!(state.source_work, SourceWorkState::Quiescent | SourceWorkState::Unconfirmed)
+                    && self.reconcile_source_read(owners, started, cancellation, &intent).await?;
+                if !has_result && is_idle(&state) && self.bindings.get(&state.job.target).is_some() {
+                    self.cancel_stale(owners, started, cancellation, &intent, &state.job).await?;
+                }
             }
-        }
-        if cancellation.is_cancelled() {
-            return Ok(());
+            if cancellation.is_cancelled() {
+                // The next round begins with it and has more time. Behind a quick one it would never have enough.
+                self.maintenance.after = before;
+                return Ok(());
+            }
+            round.finished_one();
         }
         for family in owners.scheduler.focused_family_keys() {
             if cancellation.is_cancelled() {

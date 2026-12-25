@@ -1,10 +1,11 @@
 use super::super::tests::support::*;
 use super::*;
 use crate::collector::fleet::{schedule::Scheduler, scheduler::FocusEnrollment};
+use culprit_admission::disk::slow::{self, Disk};
 use culprit_model::ErrorDetail;
 use culprit_model::{error_detail::DeliveryProblem, plan::digest};
 use culprit_protocol::{ActivityBlockingStatus, CollectionBudget};
-use std::sync::atomic::Ordering;
+use std::{sync::atomic::Ordering, time::Duration};
 use tokio_util::sync::CancellationToken;
 mod optional_evidence;
 mod primary_and_followup;
@@ -135,6 +136,52 @@ async fn bounded_scans_resume_after_a_withheld_prefix_instead_of_starving_later_
     assert!(harness.prepare(&CancellationToken::new()).await.unwrap().is_empty());
     assert_eq!(harness.bindings.planning_position(), PlanningPosition::default());
     assert_eq!(harness.backend.verified.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_question_that_needs_more_time_gets_it_also_behind_one_that_is_known_to_be_asked() {
+    let mut harness = Harness::new(2).await;
+    let mut asked = harness.prepare(&CancellationToken::new()).await.unwrap();
+    assert_eq!(asked.len(), 2);
+    let (other, first) = (asked.pop().unwrap(), asked.pop().unwrap());
+    let mut scheduler = Scheduler::new(&harness.inventory, "one").unwrap();
+    let now = chrono::Utc::now();
+    let state = scheduler.initial_state(Duration::ZERO, now).unwrap();
+    scheduler.persisted(harness.journal.initialize_scheduler(state).await.unwrap()).unwrap();
+    let FocusEnrollment::Enqueued(update) = scheduler.enqueue_focus(first.job, Duration::ZERO, now).unwrap() else {
+        panic!()
+    };
+    harness.journal.enqueue_focused(first.intent, *update).await.unwrap();
+    slow::becomes(Disk { piece: Duration::from_millis(900), write: Duration::ZERO });
+    let (mut rounds, mut prepared) = (0, vec![]);
+    while prepared.is_empty() && rounds < 6 {
+        // The next poll has seen the incidents again, so the search starts over.
+        harness.bindings.set_planning_position(PlanningPosition::default());
+        prepared = harness.prepare(&CancellationToken::new()).await.unwrap();
+        rounds += 1;
+    }
+    slow::becomes(Disk::default());
+    assert_eq!(
+        prepared.iter().map(|question| question.intent.key().unwrap()).collect::<Vec<_>>(),
+        [other.intent.key().unwrap()]
+    );
+    assert!(rounds > 1, "one round was enough, so this proves nothing");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_question_that_needs_more_time_than_one_round_has_comes_first_until_it_is_known() {
+    let mut harness = Harness::new(3).await;
+    slow::becomes(Disk { piece: Duration::from_millis(900), write: Duration::ZERO });
+    let (mut rounds, mut prepared) = (0, vec![]);
+    while prepared.is_empty() && rounds < 6 {
+        assert_eq!(harness.bindings.planning_position(), PlanningPosition::default(), "round {rounds}");
+        prepared = harness.prepare(&CancellationToken::new()).await.unwrap();
+        rounds += 1;
+    }
+    slow::becomes(Disk::default());
+    let page = harness.outbox.diagnostic_checkpoints(DIAGNOSTIC_CONTROLLER_VERSION, None, 1).await.unwrap();
+    assert_eq!(prepared[0].intent.episode_id, page.checkpoints[0].episodes[0].id);
+    assert!(rounds > 1, "one round was enough, so this proves nothing");
 }
 
 #[tokio::test]
