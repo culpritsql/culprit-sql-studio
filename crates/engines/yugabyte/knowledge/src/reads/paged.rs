@@ -6,10 +6,7 @@ use super::native::{
 };
 use super::recipes::{Registration, Route};
 use crate::{
-    family::{
-        statement_roster::StatementRoster,
-        statement_selection::MAX_LISTED,
-    },
+    family::{statement_roster::StatementRoster, statement_selection::MAX_LISTED},
     paged_capture::{PageHeader, PageRead as Recipe, PageRow},
     probe::Probe,
     statements::{RELATION_COLUMNS_SQL, TRUSTED_EXTENSION_FUNCTION_SQL},

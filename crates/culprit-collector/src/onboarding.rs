@@ -263,11 +263,8 @@ fn plan_inventory_with(
         return Err(locate_error!(Error::invalid(t!("onboarding.no_targets"))));
     }
 
-    let monitoring = if options.explicit_query_history {
-        MonitoringPolicy::Explicit
-    } else {
-        MonitoringPolicy::default()
-    };
+    let monitoring =
+        if options.explicit_query_history { MonitoringPolicy::Explicit } else { MonitoringPolicy::default() };
 
     let mut shards = Vec::with_capacity(assignments.len());
     for (shard_name, ShardAssignment { connections, targets }) in assignments {
