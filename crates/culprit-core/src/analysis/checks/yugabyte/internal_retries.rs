@@ -6,9 +6,6 @@ use crate::analysis::checks::context::CheckContext;
 check!(InternalRetriesCheck: culprit_yugabyte_knowledge::retry_check::DECLARATION, kit = run);
 
 fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>> {
-    if context.source.engine().id() != culprit_portable_roster::engine_ids::YUGABYTE {
-        return Ok(Vec::new());
-    }
     context.evaluate(&crate::engines::yugabyte::retry_diagnosis(context.source, context.scan()))
 }
 

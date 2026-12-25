@@ -1,5 +1,6 @@
 //! YugabyteDB: PostgreSQL's SQL grammar over DocDB's distributed LSM storage.
 use super::{NativeEngineSpec, OperationalDashboard, key};
+use crate::facts::yugabyte::{node_resources, termination_history};
 use crate::retained_synthesis::collected_evidence::catalogs;
 
 use culprit_yugabyte_portable as portable;
@@ -90,12 +91,12 @@ impl super::NativeSections for Yugabyte {
         let snapshot = input.source.wire();
         if input.readings.pressure.is_none_or(|pressure| pressure.signals.is_empty())
             && let Some(nodes) =
-                culprit_yugabyte_knowledge::dashboard::nodes(snapshot.node_resources(), input.readings.sources)
+                culprit_yugabyte_knowledge::dashboard::nodes(node_resources(snapshot), input.readings.sources)
         {
             tiles.health = culprit_checks::views::dashboard::health::attach_operational(&input.findings, nodes);
         }
         tiles.failures =
-            culprit_yugabyte_knowledge::dashboard::terminations(snapshot.termination_history(), input.readings.sources);
+            culprit_yugabyte_knowledge::dashboard::terminations(termination_history(snapshot), input.readings.sources);
         tiles
     }
 }
@@ -284,7 +285,6 @@ pub(crate) fn retry_diagnosis(
     source: crate::ResolvedSnapshot<'_>,
     scan: &culprit_check_kit::Scan<'_>,
 ) -> culprit_yugabyte_knowledge::retry_check::InternalRetriesDiagnosis {
-    use culprit_check_kit::Contributed;
     use culprit_yugabyte_knowledge::retry_check::{InternalRetriesDiagnosis, RetryReading};
 
     let rows = scan
@@ -294,7 +294,8 @@ pub(crate) fn retry_diagnosis(
             Some(RetryReading { query_position, identity: identity.clone(), member, counts })
         })
         .collect();
-    InternalRetriesDiagnosis::bind(Contributed::new(crate::analysis::scan_origin(source, scan.base()), rows))
+    let origin = crate::analysis::scan_origin(source, scan.base());
+    InternalRetriesDiagnosis::bind(culprit_check_kit::Contributed::new(origin, rows))
 }
 
 #[cfg(test)]

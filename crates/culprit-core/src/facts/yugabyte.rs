@@ -12,24 +12,18 @@ use culprit_yugabyte_knowledge::evidence::{TerminationSample, YsqlTerminationObs
 
 use culprit_model::identity::NativeIdentity;
 
+use crate::SnapshotDraft as Snapshot;
 use crate::facts::EngineFact;
 use crate::telemetry::*;
-use crate::{ObservationBody, SnapshotDraft as Snapshot};
 use culprit_model::waits::ActivityHistory;
 use culprit_yugabyte_portable::reports::{NodeResources, TerminationHistory};
 
 use culprit_yugabyte_knowledge::evidence::YugabyteFact;
 
-impl ObservationBody {
-    pub(crate) fn terminated_query(&self) -> Option<&YsqlTerminationObservation> {
-        let Self::Engine(EngineFact::Yugabyte(YugabyteFact::Termination(point))) = self else { return None };
-        Some(point)
-    }
-}
-
 impl TerminationSample for crate::Observation {
     fn terminated_query(&self) -> Option<&YsqlTerminationObservation> {
-        self.body.terminated_query()
+        let EngineFact::Yugabyte(YugabyteFact::Termination(point)) = self.body.engine_fact()? else { return None };
+        Some(point)
     }
 }
 
@@ -91,22 +85,10 @@ snapshot_field!(Yugabyte, YugabyteFact::ActivityHistory(ActivityHistory) => acti
     set set_activity_history(ActivityHistory)
 );
 
-impl Snapshot {
-    pub(crate) fn termination_history(&self) -> Option<&TerminationHistory> {
-        termination_history(self)
-    }
-}
-
 snapshot_field!(Yugabyte, YugabyteFact::TerminationHistory(TerminationHistory) => termination_history,
     edit termination_history_mut,
     set set_termination_history(TerminationHistory)
 );
-
-impl Snapshot {
-    pub(crate) fn node_resources(&self) -> Option<&NodeResources> {
-        node_resources(self)
-    }
-}
 
 snapshot_field!(Yugabyte, YugabyteFact::NodeResources(NodeResources) => node_resources,
     edit node_resources_mut,

@@ -17,7 +17,7 @@ use culprit_postgres_knowledge::incident_history::counter_events::{
 use culprit_protocol::diagnostic_revision::NativeIncident;
 use culprit_yugabyte_knowledge::diagnostic_incident::YugabyteDiagnosticIncident;
 use culprit_yugabyte_knowledge::{
-    evidence::{YB_SERVERS_METRICS_SOURCE, YB_TERMINATED_QUERIES_SOURCE},
+    evidence::{TerminationSample, YB_SERVERS_METRICS_SOURCE, YB_TERMINATED_QUERIES_SOURCE},
     storage_wait::{YSQL_ASH_SOURCE, YsqlStorageWaitEvidence},
 };
 
@@ -208,11 +208,8 @@ impl ProviderIncident {
                     &snapshot.observed_until,
                 )?)
             }
-            (ProviderIncidentSource::YsqlOperational, body) if row.source == YB_TERMINATED_QUERIES_SOURCE => {
-                let point = body.terminated_query()?;
-                if point.key().ok()? != row.key {
-                    return None;
-                }
+            (ProviderIncidentSource::YsqlOperational, _) if row.source == YB_TERMINATED_QUERIES_SOURCE => {
+                let point = row.terminated_query().filter(|point| point.key().is_ok_and(|key| key == row.key))?;
                 Self::Yugabyte(YugabyteDiagnosticIncident::from_termination(
                     point,
                     &header.target,
