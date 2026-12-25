@@ -2,7 +2,7 @@
 //!
 //! The rows of one read are enough for it. It blames nobody: the end of a chain is whoever others wait for and who
 //! waits for nobody itself.
-use culprit_model::{ActivityKey, ActivityScopeBasis};
+use culprit_model::{ActivityKey, ActivityScopeBasis, NativeIdentity, wait_resources::WaitResourceKind};
 use culprit_protocol::{
     ActivityBlockingStatus, ActivityWaitOwner, TransactionWaitOwner,
     activity::{ActivityFrameEntry, ActivityIndex, ActivityLock, ActivityPoint, ActivitySession},
@@ -18,8 +18,8 @@ pub struct Waits<'a, Row> {
     pub(super) complete: bool,
 }
 
-/// Everybody who is connected by waits: each waits for another one of them, or is waited for. A request that waits for
-/// somebody unknown can be a group of its own.
+/// Everybody who is connected by waits: each waits for another one of them, or is waited for, or waits for the same lock
+/// as another one. A request that waits for somebody unknown can be a group of its own.
 pub(super) struct WaitGroup<'a, Row> {
     pub(super) nodes: Vec<WaitNode<'a, Row>>,
     pub(super) edges: Vec<WaitEdge<'a, Row>>,
@@ -103,6 +103,7 @@ fn groups<'a, S: ActivitySession, L: ActivityLock>(
     let mut edges = Vec::new();
     let mut nameless = Vec::new();
     let mut named: BTreeMap<usize, usize> = BTreeMap::new();
+    let mut locks: BTreeMap<&NativeIdentity, usize> = BTreeMap::new();
     for (key, &waiter) in index.by_key() {
         if key.request.is_none() || !index.has_session_generation_authority(&key.session) || !waits(waiter) {
             continue;
@@ -110,6 +111,11 @@ fn groups<'a, S: ActivitySession, L: ActivityLock>(
         let party = session_party(&key.session);
         let at = parties.number(&party);
         waiters.push((at, waiter));
+        // A server can name the owner of a lock to only one of those who wait for it.
+        for lock in locks_waited_for(waiter) {
+            let first = *locks.entry(lock).or_insert(at);
+            parties.join(first, at);
+        }
         for owner in others(waiter) {
             // One marker that stands for any prepared transaction doesn't connect those who wait for one. Markers for
             // orphaned transactions and those in recovery do, because the way out is the same for all of them.
@@ -259,6 +265,12 @@ impl<'a, Row> WaitGroup<'a, Row> {
 pub(super) fn is_still(before: &WaitHead, now: &WaitHead) -> bool {
     before.owner == now.owner
         && before.transaction.as_ref().zip(now.transaction.as_ref()).is_none_or(|(before, now)| before == now)
+}
+
+fn locks_waited_for<S, L>(row: &ActivityPoint<S, L>) -> impl Iterator<Item = &NativeIdentity> {
+    let resources = row.wait.iter().filter(|_| waits_for_lock(row)).flat_map(|wait| &wait.identified_resources);
+    let locks = resources.filter(|resource| resource.kind == WaitResourceKind::DataLock);
+    locks.map(|lock| &lock.native)
 }
 
 pub(super) fn waited_ms<S, L>(row: &ActivityPoint<S, L>) -> Option<culprit_model::Counter> {

@@ -2,7 +2,7 @@ use super::*;
 use crate::blocking::made_up_engine::{
     Point, idle_session, in_transaction, index, request, session_owner as owner, waits_on,
 };
-use culprit_model::Counter;
+use culprit_model::{Counter, wait_resources::ObservedWaitResource};
 use culprit_protocol::UnknownWaitOwner;
 
 fn waiting(id: &str, elapsed_ms: u64, owners: Vec<ActivityWaitOwner>) -> Point {
@@ -81,6 +81,33 @@ fn chains_with_different_heads_are_different_groups_and_a_shared_waiter_joins_th
     ];
     let group = only(&joined);
     assert_eq!(group.heads(), [&head("52", None), &head("51", None)], "the one with more waiters comes first");
+}
+
+#[test]
+fn everybody_who_waits_for_one_lock_is_one_group_although_only_one_of_them_names_its_owner() {
+    let waits_for = |id: &str, kind, native: &str, owners| {
+        let mut row = waiting(id, 1, owners);
+        let resource = ObservedWaitResource { kind, native: NativeIdentity::new(native) };
+        row.wait.as_mut().unwrap().identified_resources = vec![resource];
+        row
+    };
+    let lock = |id: &str, native: &str, owners| waits_for(id, WaitResourceKind::DataLock, native, owners);
+    let rows = [
+        lock("60", "orders:7", vec![]),
+        lock("61", "orders:7", vec![session("51")]),
+        lock("62", "orders:7", vec![]),
+        idle("51", "9001"),
+    ];
+    let group = only(&rows);
+    assert_eq!((affected(&group), group.heads()), (vec!["60", "61", "62"], vec![&head("51", Some("9001"))]));
+    let behind_the_head = group.queue(&session("51"));
+    assert_eq!(behind_the_head.into_iter().collect::<Vec<_>>(), [session("61")], "nobody said it about the others");
+
+    let another = [lock("60", "orders:7", vec![]), lock("61", "orders:8", vec![session("51")])];
+    assert_eq!(all(&another, true).len(), 2);
+    let page = WaitResourceKind::MemoryPage;
+    let pages = [waits_for("60", page, "7", vec![]), waits_for("61", page, "7", vec![session("51")])];
+    assert_eq!(all(&pages, true).len(), 2, "a page is no lock");
 }
 
 #[test]
