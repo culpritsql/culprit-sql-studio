@@ -2,12 +2,13 @@ use super::*;
 use crate::resources::test_support::refusal;
 use crate::{read::ReadResult, value::Val};
 use culprit_model::wait_resources::WaitResourceKind;
+use culprit_mssql_knowledge::activity::live::LiveParticipant;
 use culprit_mssql_knowledge::activity::reads::held::fixture::details;
 pub(crate) use culprit_mssql_knowledge::activity::reads::held::fixture::metadata;
 use culprit_mssql_knowledge::activity::reads::held::fixture::{
-    Call, FakeRead, baseline_reader, healthy, idle, reader, replace,
+    Call, FakeRead, baseline_reader, healthy, idle, reader, replace, without_statement,
 };
-use culprit_protocol::activity::ActivityPopulation;
+use culprit_protocol::activity::{ActivityPopulation, CodeContent};
 mod census;
 
 impl NativeRead for FakeRead {}
@@ -181,29 +182,63 @@ async fn endpoint_projection_works_for_sql_server_without_azure_database_identit
     assert_eq!(reader.query_count(), 2);
 }
 
+/// While SQL Server compiles a batch for the first time, it names the batch and no statement of it. A live reading keeps
+/// that batch, so its one read of SQL text covers these requests too. A poll reads no text.
 #[tokio::test]
-async fn native_requests_without_a_statement_span_preserve_counters_without_fetching_sql() {
-    for start in [Val::Int(-1), Val::Null] {
-        let metadata = replace(
-            &metadata(42),
-            &[("statement_start", start), ("statement_end", Val::Int(-1)), ("command", Val::Text("EXECUTE".into()))],
-        );
-        let mut interactive = reader(vec![Ok(vec![metadata.clone()])], IdentityDetail::Endpoint);
-        let (live, _) = crate::live::collect_native_from(&mut interactive, false).await.unwrap();
-        assert_eq!(live.census.rows.len(), 1);
-        assert_eq!(
-            live.census.rows[0].point.request_counters.as_ref().unwrap().cpu_ms,
-            Some(culprit_model::Counter::new(10))
-        );
-        assert!(live.census.rows[0].sql.is_none());
-        assert_eq!(interactive.query_count(), 1);
-        let mut exporting = baseline_reader(vec![metadata]);
-        let frame = crate::activity::census::capture(&mut exporting, None).await.unwrap();
-        assert_eq!(frame.rows.len(), 1);
-        assert_eq!(frame.rows[0].request_counters.as_ref().unwrap().cpu_ms, Some(culprit_model::Counter::new(10)));
-        assert_eq!(frame.rows[0].statement, DefinitionPayload::Unavailable { reason: PayloadUnavailable::Missing });
-        assert_eq!(exporting.query_count(), 3);
+async fn requests_without_a_statement_get_their_batch_from_one_live_read_and_none_in_a_poll() {
+    let batch = "SELECT id FROM app.orders; DELETE FROM app.orders";
+    let compiling = |id| replace(&without_statement(&metadata(id)), &[("sql_handle", Val::Text("0200AB".into()))]);
+    let rows = vec![compiling(42), compiling(43)];
+    let mut interactive =
+        reader(vec![Ok(rows.clone()), Ok(vec![details(42, batch), details(43, batch)])], IdentityDetail::Endpoint);
+    let (live, _) = crate::live::collect_native_from(&mut interactive, false).await.unwrap();
+    assert_eq!(live.census.rows.len(), 2);
+    for LiveParticipant { point, sql } in &live.census.rows {
+        assert_eq!(point.request_counters.as_ref().unwrap().cpu_ms, Some(culprit_model::Counter::new(10)));
+        let CodeContent::Batch { text: DefinitionPayload::Available { text, .. } } =
+            &point.code.as_ref().unwrap().content
+        else {
+            panic!()
+        };
+        assert_eq!((sql, text.as_str()), (&None, batch));
     }
+    assert_eq!(interactive.query_count(), 2);
+    let read = &interactive.session().calls[1];
+    assert_eq!((&read.sql, read.limit), (&sql::details(false, sql::QueryPolicy::Activity), 2));
+    let most = i64::from(CollectionBudget::default().max_sql_bytes);
+    assert!(matches!(read.parameters[1], Parameter::Integer(bytes) if bytes == most));
+    let mut exporting = baseline_reader(rows);
+    let frame = crate::activity::census::capture(&mut exporting, None).await.unwrap();
+    assert_eq!(frame.rows.len(), 2);
+    let not_read = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
+    for row in &frame.rows {
+        assert_eq!(row.request_counters.as_ref().unwrap().cpu_ms, Some(culprit_model::Counter::new(10)));
+        assert_eq!(row.statement, DefinitionPayload::Unavailable { reason: PayloadUnavailable::Missing });
+        assert_eq!(row.code.as_ref().unwrap().content, CodeContent::Batch { text: not_read.clone() });
+    }
+    assert_eq!(exporting.query_count(), 3);
+    assert!(!exporting.session().calls.iter().any(|call| call.sql.contains("sys.dm_exec_sql_text")));
+}
+
+#[tokio::test]
+async fn native_requests_without_a_statement_position_preserve_counters_without_fetching_sql() {
+    let metadata = replace(
+        &metadata(42),
+        &[("statement_start", Val::Null), ("statement_end", Val::Int(-1)), ("command", Val::Text("EXECUTE".into()))],
+    );
+    let mut interactive = reader(vec![Ok(vec![metadata.clone()])], IdentityDetail::Endpoint);
+    let (live, _) = crate::live::collect_native_from(&mut interactive, false).await.unwrap();
+    assert_eq!(live.census.rows.len(), 1);
+    let LiveParticipant { point, sql } = &live.census.rows[0];
+    assert_eq!(point.request_counters.as_ref().unwrap().cpu_ms, Some(culprit_model::Counter::new(10)));
+    assert!(sql.is_none() && point.code.is_none());
+    assert_eq!(interactive.query_count(), 1);
+    let mut exporting = baseline_reader(vec![metadata]);
+    let frame = crate::activity::census::capture(&mut exporting, None).await.unwrap();
+    assert_eq!(frame.rows.len(), 1);
+    assert_eq!(frame.rows[0].request_counters.as_ref().unwrap().cpu_ms, Some(culprit_model::Counter::new(10)));
+    assert_eq!(frame.rows[0].statement, DefinitionPayload::Unavailable { reason: PayloadUnavailable::Missing });
+    assert_eq!(exporting.query_count(), 3);
 }
 
 #[tokio::test]
