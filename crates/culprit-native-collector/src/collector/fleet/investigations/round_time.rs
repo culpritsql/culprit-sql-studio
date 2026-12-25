@@ -34,7 +34,7 @@ impl Round {
 }
 
 impl RoundTime {
-    pub fn limit(&self) -> Duration {
+    fn limit(&self) -> Duration {
         USUAL.max(*self.0.lock().unwrap_or_else(PoisonError::into_inner))
     }
 
@@ -48,7 +48,6 @@ impl RoundTime {
     pub async fn run<T>(
         &self,
         round: &Round,
-        limit: Duration,
         cancellation: &CancellationToken,
         work: Pin<Box<impl Future<Output = T>>>,
     ) -> T {
@@ -61,7 +60,7 @@ impl RoundTime {
         let relay = async {
             tokio::select! { biased;
                 _ = cancellation.cancelled() => round.stopped.cancel(),
-                _ = tokio::time::sleep(limit) => round.stopped.cancel(),
+                _ = tokio::time::sleep(self.limit()) => round.stopped.cancel(),
                 _ = finished.cancelled() => {},
             }
         };
@@ -69,8 +68,7 @@ impl RoundTime {
         let needs = match round.first.get() {
             Some(first) => Some(*first * 2),
             None if round.stopped.is_cancelled() && !cancellation.is_cancelled() => {
-                // A poll can leave less time than this work may have. That says nothing about more than it had.
-                Some(self.limit().max(limit.max(round.began.elapsed()) * 2))
+                Some(self.limit().max(round.began.elapsed()) * 2)
             }
             None => None,
         };
@@ -96,7 +94,7 @@ mod tests {
                     _ = round.stopped.cancelled() => {}
                 }
             });
-            time.run(&round, limit, &CancellationToken::new(), work).await;
+            time.run(&round, &CancellationToken::new(), work).await;
             limits.push(limit.as_secs());
         }
         limits
@@ -112,17 +110,6 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn a_round_that_a_poll_cuts_short_asks_for_no_more_than_twice_what_it_had() {
-        let time = RoundTime::default();
-        for (had, next) in [(3, 6), (3, 6), (1, 6), (6, 12)] {
-            let round = time.begin();
-            let work = Box::pin(round.stopped.cancelled());
-            time.run(&round, Duration::from_secs(had), &CancellationToken::new(), work).await;
-            assert_eq!(time.limit(), Duration::from_secs(next), "after {had} s");
-        }
-    }
-
-    #[tokio::test(start_paused = true)]
     async fn a_round_that_was_cancelled_or_had_nothing_to_do_says_nothing_about_the_next_one() {
         let time = RoundTime::default();
         let (round, cancellation) = (time.begin(), CancellationToken::new());
@@ -131,10 +118,10 @@ mod tests {
             tokio::time::sleep(Duration::from_secs(1)).await;
             cancellation.cancel();
         };
-        tokio::join!(time.run(&round, time.limit(), &cancellation, wait), cancel);
+        tokio::join!(time.run(&round, &cancellation, wait), cancel);
         assert_eq!(time.limit(), USUAL);
         let round = time.begin();
-        time.run(&round, time.limit(), &CancellationToken::new(), Box::pin(async {})).await;
+        time.run(&round, &CancellationToken::new(), Box::pin(async {})).await;
         assert_eq!(time.limit(), USUAL);
     }
 }

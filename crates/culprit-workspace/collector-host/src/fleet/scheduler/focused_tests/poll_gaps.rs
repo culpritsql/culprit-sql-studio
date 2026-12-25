@@ -185,3 +185,38 @@ fn a_question_goes_before_a_due_poll_only_after_two_minutes_and_if_it_is_short()
         assert_eq!(matches!(work, Work::Focused(_)), goes_first, "after {waited} s");
     }
 }
+
+#[test]
+fn other_work_waits_for_a_due_poll_and_leaves_the_next_ones_in_time() {
+    let mut scheduler = Scheduler::new(&one_poll(), "one").unwrap();
+    assert!(!scheduler.has_time_for(Duration::ZERO, Duration::ZERO), "the poll is due");
+    scheduler.take(Duration::ZERO).unwrap().unwrap();
+    scheduler.finish(seconds(1), Outcome::Complete).unwrap();
+    // The next one is due at 61 s, and it may start 75 s after the last one.
+    for (now, takes, has_time) in [(1, 74, true), (1, 75, false), (59, 16, true), (59, 17, false), (61, 0, false)] {
+        assert_eq!(scheduler.has_time_for(seconds(now), seconds(takes)), has_time, "{takes} s from {now} s on");
+    }
+    let mut fleet = single_target(HOUR);
+    fleet.targets[0].schedules = vec![shard().targets.remove(0).schedules.pop().unwrap()];
+    let scheduler = Scheduler::new(&fleet, "one").unwrap();
+    assert!(scheduler.has_time_for(Duration::ZERO, seconds(3_000)), "without polls nothing has to wait");
+}
+
+#[test]
+fn a_question_is_there_once_it_could_start_and_has_room() {
+    let fleet = single_target(HOUR);
+    let (mut scheduler, mut state) = initialize(&fleet);
+    baseline(&mut scheduler, &mut state, 0);
+    let has = |scheduler: &Scheduler, at, is_allowed: bool, fits: bool| {
+        scheduler.has_question(seconds(at), |_| is_allowed, |due| matches!(due, Due::Focused(_)) && fits)
+    };
+    assert!(!has(&scheduler, 60, true, true));
+    let mut question = job(&fleet, "new", "page-target");
+    question.first_seen_at = Some(wall(60));
+    enqueue(&mut scheduler, &mut state, question, 60);
+    assert!(has(&scheduler, 60, true, true));
+    assert!(!has(&scheduler, 60, false, true) && !has(&scheduler, 60, true, false));
+    reserve(&mut scheduler, &mut state, 60);
+    finish(&mut scheduler, &mut state, 62, Outcome::FocusedComplete { result: result("answer") });
+    assert!(!has(&scheduler, 200, true, true), "it has its answer");
+}

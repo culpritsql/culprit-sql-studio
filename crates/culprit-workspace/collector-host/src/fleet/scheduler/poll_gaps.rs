@@ -106,9 +106,21 @@ impl<N: Clone + Eq> Scheduler<N> {
             .any(|pending| other.is_some() && pending.last_start < other)
     }
 
-    /// When the slot has to be free again, so that no poll starts too late. The polls run one after the other, so each
-    /// one also has to leave the time that the next ones need.
+    /// Whether the collector can work for so long on something else, and every poll behind it still starts in time. A poll
+    /// that is due goes first.
+    pub fn has_time_for(&self, now: Duration, takes: Duration) -> bool {
+        !self.until_next_poll(now).is_zero()
+            && self.latest_poll().is_none_or(|latest| now.saturating_add(takes) <= latest)
+    }
+
+    /// When the slot has to be free again after a read. Its pool rests before its next poll.
     pub(super) fn free_by(&self) -> Option<Duration> {
+        self.latest_poll().map(|latest| latest.saturating_sub(ScheduleClass::poll_gap()))
+    }
+
+    /// When the next poll has to start, so that none of them starts too late. They run one after the other, so each one
+    /// also has to leave the time that the next ones need.
+    fn latest_poll(&self) -> Option<Duration> {
         let mut polls = self
             .jobs
             .iter()
@@ -128,7 +140,6 @@ impl<N: Clone + Eq> Scheduler<N> {
             }
             following = Some((latest.max(ready), resource));
         }
-        // The pool of the read rests before its next poll.
-        following.map(|(latest, _)| latest.saturating_sub(ScheduleClass::poll_gap()))
+        following.map(|(latest, _)| latest)
     }
 }

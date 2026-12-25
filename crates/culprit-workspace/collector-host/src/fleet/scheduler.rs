@@ -672,6 +672,18 @@ impl<N: Clone + Eq> Scheduler<N> {
     pub fn first_question_since(&self, key: &str) -> Option<chrono::DateTime<chrono::Utc>> {
         self.focused.get(key).and_then(FocusedAdmission::first_seen_at)
     }
+    /// Whether a question about an incident could be asked now.
+    pub fn has_question(
+        &self,
+        now: Duration,
+        allowed: impl Fn(&FocusedJob) -> bool,
+        fits: impl Fn(Due<'_, N>) -> bool,
+    ) -> bool {
+        let deadlines = self.deadlines(now, &allowed);
+        self.focused.values().any(|pending| {
+            self.focus_admission_at(pending, now, &allowed, &deadlines) == Some(now) && fits(Due::Focused(&pending.job))
+        })
+    }
     /// How long until the next activity or deadlock poll is due. A held one comes later.
     pub fn until_next_poll(&self, now: Duration) -> Duration {
         let polls = self

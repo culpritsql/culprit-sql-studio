@@ -91,7 +91,7 @@ pub(super) async fn prepare(
     }
     let (time, round) = (&bindings.search_time, bindings.search_time.begin());
     let work = Box::pin(bounded(Questions::new(backend, journal, recovery, targets, bindings, &round), outbox));
-    match time.run(&round, time.limit(), cancellation, work).await {
+    match time.run(&round, cancellation, work).await {
         Ok(_) if cancellation.is_cancelled() => Ok(Vec::new()),
         result => result,
     }

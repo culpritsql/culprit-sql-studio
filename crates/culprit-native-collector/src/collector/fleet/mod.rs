@@ -6,6 +6,7 @@ use culprit_protocol::{
     collector_fleet::{DiagnosticAttemptReceipt, IntervalDiscoveryPage, IntervalDiscoveryRequest},
 };
 mod admission;
+mod between;
 use culprit_collector_host::fleet::{admission_state, scheduler};
 mod history;
 mod holds;
@@ -25,6 +26,7 @@ pub use holds::{UnsettledRead, UnsettledReads, settle_outbox};
 pub use journal::{FleetJournal, accept_database, recorded_gaps, saved_inventory};
 
 use crate::collector::capture::ReadAdmission;
+use crate::collector::diagnostics::Inputs;
 use crate::collector::outbox::{Outbox, UnsettledCapture};
 use async_trait::async_trait;
 use culprit_collector::service::SourceNotice;
@@ -180,6 +182,7 @@ pub struct FleetRunner<'a> {
     diagnostics: crate::collector::diagnostics::DiagnosticPolicies,
     investigations: investigations::Investigations,
     holds: holds::Holds,
+    between: between::Between,
     /// By connection, what is wrong with it. Each is named once.
     unusable: BTreeMap<String, String>,
 }
@@ -217,6 +220,7 @@ impl<'a> FleetRunner<'a> {
             diagnostics,
             investigations: investigations::Investigations::new(inventory, shard),
             holds: holds::Holds::default(),
+            between: between::Between::default(),
             unusable: unusable.into_iter().map(|(connection, error)| (connection, error.message)).collect(),
         })
     }
@@ -285,7 +289,8 @@ impl<'a> FleetRunner<'a> {
         }
         self.holds.look_again(self.journal, &self.scheduler).await?;
         self.plan_room().await?;
-        self.reconcile(cancellation).await?;
+        let owned = investigations::Investigations::owned_questions(self.journal, &mut self.storage, &self.scheduler).await;
+        self.unless_full(owned.map(drop))?;
         self.initialized = true;
         Ok(())
     }
@@ -312,6 +317,7 @@ impl<'a> FleetRunner<'a> {
         }
         self.initialize(cancellation, |retry| planned(PlannedWait::Retry(retry))).await?;
         self.check_holds(max_work, None, &mut notice).await?;
+        self.look_again();
         let mut freed = self.storage.outbox.room_freed();
         while !cancellation.is_cancelled() && max_work.is_none_or(|limit| summary.attempts < limit) {
             // Room freed from here on wakes whatever this turn has to leave waiting.
@@ -319,23 +325,25 @@ impl<'a> FleetRunner<'a> {
             if self.holds.is_due(self.started.elapsed()) {
                 self.check_holds(max_work, None, &mut notice).await?;
             }
-            let diagnosis_waits = self.analyze_pending(cancellation).await?;
-            if cancellation.is_cancelled() {
-                break;
-            }
             let turn = self.look_for_room().await?;
-            let next = self.next_work(&turn, cancellation).await?;
+            if let Some(piece) = self.next_piece(&turn) {
+                self.do_piece(piece, cancellation).await?;
+                continue;
+            }
+            let next = self.take_work(&turn, self.started.elapsed())?;
             // Asking for the delay may refuse a read that has only just come due.
             let delay = next.is_none().then(|| self.next_delay(&turn));
             let read_waits = turn.refusal().is_some_and(|error| self.storage.outbox.refused_for_room(error));
             let Some(job) = next else {
-                let waits = diagnosis_waits || read_waits;
+                let waits = self.between.is_full || read_waits;
                 let delay = delay.unwrap_or_default();
+                let delay = self.between.wait(self.started.elapsed()).map_or(delay, |piece| piece.min(delay));
                 // Work that is due and still isn't taken is no decision to wait.
                 if !delay.is_zero() {
                     planned(PlannedWait::Turn(delay))?;
                 }
                 wait(cancellation, delay, waits.then_some(&mut freed)).await;
+                self.look_again();
                 continue;
             };
             if cancellation.is_cancelled() {
@@ -393,7 +401,7 @@ impl<'a> FleetRunner<'a> {
                 Work::Focused(job) => (answered || result.event.refused_followup.is_some()).then_some(&job.target),
             };
             if let Some(target) = raises {
-                self.follow_read(target, cancellation).await?;
+                self.between.follow(target, now);
             }
             summary.attempts =
                 summary.attempts.checked_add(1).ok_or_else(|| locate_error!(admission_state::state_failed()))?;
@@ -402,7 +410,6 @@ impl<'a> FleetRunner<'a> {
             } else {
                 summary.incomplete += 1;
             }
-            report(&result.event)?;
             if result.event.status == CollectionStatus::Incomplete(CollectionStop::CancellationUnconfirmed) {
                 self.check_holds(max_work, Some(&result.event.connection), &mut notice).await?;
             }
@@ -418,6 +425,9 @@ impl<'a> FleetRunner<'a> {
                 let pause = if self.storage.recovery.is_some() { room::RETRY } else { room::WITHOUT_ARCHIVE };
                 wait(cancellation, pause, Some(&mut freed)).await;
             }
+        }
+        if max_work.is_some() {
+            self.do_the_rest(cancellation).await?;
         }
         if max_work.is_some() && !cancellation.is_cancelled() && !self.holds.is_empty() {
             return Err(locate_error!(self.holds.unsettled()));
@@ -514,20 +524,22 @@ impl<'a> FleetRunner<'a> {
             None => result,
         }
     }
-    /// True when the queue has no room for a diagnosis. It stays pending and comes before the next read.
-    async fn analyze_pending(&mut self, cancellation: &CancellationToken) -> Result<bool> {
+    /// Whether another input of this kind may be left, and whether the queue has no room for a diagnosis. Then the input
+    /// stays pending.
+    async fn analyze_next(&mut self, inputs: Inputs, cancellation: &CancellationToken) -> Result<(bool, bool)> {
         self.diagnostics.set_crowded(&self.investigations.crowded(self.backend, &self.scheduler)?);
-        let analyzed = crate::collector::diagnostics::analyze_pending(
+        let analyzed = crate::collector::diagnostics::analyze_next(
             self.storage.outbox,
             &self.diagnostics,
             cancellation,
-            MAX_DIAGNOSTIC_INPUTS as u32,
+            inputs,
             self.storage.recovery,
         )
         .await;
-        self.unless_full(analyzed.map(drop))
+        let more = *analyzed.as_ref().unwrap_or(&true);
+        Ok((more, self.unless_full(analyzed.map(drop))?))
     }
-    async fn follow_read(&mut self, target: &str, cancellation: &CancellationToken) -> Result<()> {
+    async fn follow_read(&mut self, target: &str, cancellation: &CancellationToken) -> Result<bool> {
         let owners = investigations::QueueOwners {
             backend: self.backend,
             journal: self.journal,
@@ -535,15 +547,22 @@ impl<'a> FleetRunner<'a> {
             scheduler: &mut self.scheduler,
         };
         let planned = self.investigations.follow_read(owners, self.started, target, cancellation).await;
-        self.unless_full(planned).map(drop)
+        self.unless_full(planned)
+    }
+    async fn search(&mut self, cancellation: &CancellationToken) -> Result<bool> {
+        let prepared = self
+            .investigations
+            .prepare(self.backend, self.journal, &mut self.storage, &mut self.scheduler, self.started, cancellation)
+            .await;
+        self.unless_full(prepared.map(drop))
     }
     /// A full queue skips the rest of this round. Parents it already pinned are released by a later one.
-    async fn reconcile(&mut self, cancellation: &CancellationToken) -> Result<()> {
+    async fn reconcile(&mut self, cancellation: &CancellationToken) -> Result<bool> {
         let reconciled = self
             .investigations
             .reconcile(self.backend, self.journal, &mut self.storage, &mut self.scheduler, self.started, cancellation)
             .await;
-        self.unless_full(reconciled).map(drop)
+        self.unless_full(reconciled)
     }
     /// Only a recovery store has an archive beside this fleet that can make room, so without one the caller is told.
     fn unless_full(&self, result: Result<()>) -> Result<bool> {

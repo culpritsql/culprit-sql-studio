@@ -27,12 +27,7 @@ pub(super) struct Investigations {
     targets: Vec<FleetTarget>,
     bindings: RouteBindings,
     maintenance: queue::Maintenance,
-    searched_at: std::time::Duration,
 }
-
-/// Polls that leave no time at all, on a slow disk or in a busy fleet, would keep every question from being planned. So
-/// a search that has waited for this long goes first.
-const LONGEST_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
 
 impl Investigations {
     pub fn new(inventory: &FleetInventory, shard: &str) -> Self {
@@ -40,7 +35,6 @@ impl Investigations {
             targets: inventory.targets.iter().filter(|target| target.shard == shard).cloned().collect(),
             bindings: RouteBindings::default(),
             maintenance: queue::Maintenance::default(),
-            searched_at: std::time::Duration::ZERO,
         }
     }
 
@@ -51,15 +45,6 @@ impl Investigations {
     /// The route of this target leads to another database, so none of its questions can be asked there.
     pub fn forget_route(&mut self, target: &str) {
         self.bindings.invalidate(target);
-    }
-
-    /// How long the next search for questions may take.
-    pub fn search_time(&self) -> std::time::Duration {
-        self.bindings.search_time.limit()
-    }
-
-    pub fn search_is_overdue(&self, now: std::time::Duration) -> bool {
-        now >= self.searched_at + LONGEST_WAIT
     }
 
     /// An answer proves the route up to its own time, so what it raises can be asked at once. A refusal that the next

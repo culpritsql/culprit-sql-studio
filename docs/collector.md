@@ -1467,6 +1467,12 @@ the one that is late by the most of its own periods. Everything else comes last.
 Polls can take all the time there is, for example when the disk of the collector is slow. So an investigation with a
 time limit of up to 30 seconds that has found no opening for 2 minutes goes before the polls once. Then each poll that
 is due gets its turn before another one does that.
+The analysis of what the reads brought, and the search for the investigations that it raises, use the same slot. They
+are done in small pieces, one capture or one database at a time. A due poll goes before the next piece, and a piece
+begins only if every poll behind it still starts in time. For this the collector uses the longest of the last eight
+pieces of the same kind, and a quarter more. Polls and answers are analyzed first, and their investigations are searched
+for at once. The analysis of any other capture also waits for an investigation that is ready. When the polls leave no
+time at all, one piece is done every minute all the same. Whatever is left at a restart is done in the same way.
 A server that is at its limit can refuse one investigation after the other for hours. So once a pool has refused one, a
 read that the pool owes a turn, as described below, goes before the next investigation of that pool. A new investigation
 then waits for one read and the rest after it, which is 75 seconds at most with reads of up to 15 seconds, and for the

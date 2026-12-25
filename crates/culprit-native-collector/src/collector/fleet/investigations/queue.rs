@@ -63,12 +63,11 @@ impl Investigations {
             Ok(prepared) => self.enqueue(prepared, journal, storage, scheduler, started, cancellation).await,
             Err(error) => Err(error),
         };
-        self.searched_at = started.elapsed();
         storage.outbox.finish_step(enqueued).await
     }
 
     /// A wait that a poll or a follow-up saw can be over in seconds, and a busy fleet may have no idle round for a long
-    /// time. So the read's own database is planned at once, until the next poll is due.
+    /// time. So the read's own database is planned before all others.
     pub async fn follow_read(
         &mut self,
         mut owners: QueueOwners<'_, '_>,
@@ -76,15 +75,14 @@ impl Investigations {
         target: &str,
         cancellation: &CancellationToken,
     ) -> Result<()> {
-        let limit = self.bindings.planning_time.limit().min(owners.scheduler.until_next_poll(started.elapsed()));
-        if limit.is_zero() || cancellation.is_cancelled() {
+        if cancellation.is_cancelled() {
             return Ok(());
         }
         self.bindings.refusals.end_rests(started.elapsed());
         let time = &self.bindings.planning_time;
         let round = time.begin();
         let work = Box::pin(self.plan_database(&mut owners, started, target, &round));
-        let prepared = time.run(&round, limit, cancellation, work).await;
+        let prepared = time.run(&round, cancellation, work).await;
         let QueueOwners { journal, storage, scheduler, .. } = owners;
         let enqueued = match prepared {
             Ok(prepared) => self.enqueue(prepared, journal, storage, scheduler, started, cancellation).await,
@@ -198,16 +196,13 @@ impl Investigations {
         Ok(crowded)
     }
 
-    /// Use the complete bounded canonical inventory; a crash between pin and enrollment leaves only a safe orphan.
-    pub async fn reconcile(
-        &mut self,
-        backend: &dyn FleetBackend<BuiltinCaptureFiles>,
+    /// The questions of the journal, if the scheduler has the same ones. A crash between pin and enrollment leaves only a
+    /// safe orphan. It reads no evidence, so a start can do it before the first poll.
+    pub async fn owned_questions(
         journal: &FleetJournal,
         storage: &mut CaptureStorage<'_, NativeRange>,
-        scheduler: &mut Scheduler,
-        started: tokio::time::Instant,
-        cancellation: &CancellationToken,
-    ) -> Result<()> {
+        scheduler: &Scheduler,
+    ) -> Result<Vec<DiagnosticInvestigationIntent>> {
         let intents = journal.focused_intents().await?;
         let keys = intents.iter().map(DiagnosticInvestigationIntent::key).collect::<Result<BTreeSet<_>>>()?;
         if scheduler.focused_keys().into_iter().collect::<BTreeSet<_>>() != keys {
@@ -218,18 +213,28 @@ impl Investigations {
                 storage.outbox.release_investigation_parent(&key).await?;
             }
         }
-        // Startup reconciles local owners only. Pending parents are authenticated/pinned by selected revalidation;
-        // no cold queue may perform hundreds of recovery reads before the first fresh native baseline.
-        if cancellation.is_cancelled()
-            || scheduler.wait_allowed(started.elapsed(), |_| false) < self.maintenance.time.limit()
-        {
+        Ok(intents)
+    }
+
+    /// Clears away what answered questions leave behind, and questions that nobody needs any more.
+    pub async fn reconcile(
+        &mut self,
+        backend: &dyn FleetBackend<BuiltinCaptureFiles>,
+        journal: &FleetJournal,
+        storage: &mut CaptureStorage<'_, NativeRange>,
+        scheduler: &mut Scheduler,
+        started: tokio::time::Instant,
+        cancellation: &CancellationToken,
+    ) -> Result<()> {
+        let intents = Self::owned_questions(journal, storage, scheduler).await?;
+        if cancellation.is_cancelled() {
             return Ok(());
         }
         let time = self.maintenance.time.clone();
         let round = time.begin();
         let mut owners = QueueOwners { backend, journal, storage, scheduler };
         let work = Box::pin(self.maintain(&mut owners, started, &round, intents));
-        let maintained = time.run(&round, time.limit(), cancellation, work).await;
+        let maintained = time.run(&round, cancellation, work).await;
         owners.storage.outbox.finish_step(maintained).await
     }
 
