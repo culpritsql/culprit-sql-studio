@@ -151,6 +151,9 @@ fn is_closed(tx: &CaptureTx<'_>, scope: &str, hour: UtcHour) -> Result<bool> {
 
 fn keep_within_room(tx: &CaptureTx<'_>, changed: BTreeSet<String>, journal: &OutboxLimits) -> Result<()> {
     for scope in changed {
+        if let Some(newest) = newest_hour(tx, &scope)? {
+            saved::forget_plans_before(tx, &scope, rules::first_hour_with_plans(newest))?;
+        }
         close_old_days(tx, &scope)?;
         make_room(tx, &scope, saved::room(saved::scopes(tx)?, journal))?;
     }

@@ -1,7 +1,7 @@
 //! How the parts of an hour become one page, so that nothing counts twice.
 use super::{
-    HeavyHour,
-    room::{leave_out, thin},
+    HeavyHour, plans,
+    room::{keep_largest, leave_out},
 };
 use culprit_model::{
     Digest,
@@ -58,13 +58,14 @@ pub fn take(page: &mut HourPage, part: HourPage) -> Taken {
     add(page, part, later);
     // While the hour goes on, each of them can still become one of the main ones.
     if page.is_over() && page.measured.iter().any(|measure| matches!(measure, LedgerMeasure::Work(_))) {
-        thin(page, MOST_WORKERS);
+        keep_largest(page, MOST_WORKERS);
     }
     Taken::Added
 }
 
 fn add(page: &mut HourPage, part: HourPage, later: bool) {
     page.matching_calls = matching_in_both(page, &part);
+    plans::join(&mut page.plans, part.plans.clone());
     let followed = followed_in_both(page, &part);
     let partly_listed = merge((&mut page.entries, &mut page.left_out), (part.entries, part.left_out), later);
     page.partly_listed.extend(partly_listed.into_iter().chain(part.partly_listed));

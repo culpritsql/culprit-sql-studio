@@ -4,7 +4,7 @@ use culprit_checks::ledger::{DailyLedger, Ledger};
 use culprit_model::{
     Digest, NativeQueryIdentity, SharedResourceIdentity, TelemetryInterval, UtcInstant,
     cause::CauseSubject,
-    ledger::{Covered, LedgerKey, LedgerMeasure, LedgerValue, NotRead, Reading},
+    ledger::{Covered, LedgerKey, LedgerMeasure, LedgerValue, NotRead, PlanInHour, Reading},
     workload::{
         family::{
             FamilyBasis, FamilyMember, FollowedAs, RecordedPeriod, RecordedWork, StatementFamily, StatementId,
@@ -46,6 +46,7 @@ fn part(hour: i64, covered: Covered, failed: &[(&str, f64)]) -> HourPage {
         partly_listed: Default::default(),
         large_so_far: Default::default(),
         matching_calls: BTreeMap::new(),
+        plans: BTreeMap::new(),
         followed: BTreeMap::new(),
     }
 }
@@ -111,6 +112,37 @@ fn a_day_keeps_its_numbers_when_its_hours_go_and_a_late_hour_does_not_replace_it
     assert_eq!(days(&journal, 2, 2), expected);
     write(&mut journal, vec![whole(35 * 24, 9.0)]);
     assert_eq!(days(&journal, 2, 2), [NO_PAGE, Reading::known(sum(24.0))]);
+}
+
+#[test]
+fn an_hour_keeps_its_plans_for_as_long_as_a_later_one_is_compared_with_them() {
+    let root = tempfile::tempdir().unwrap();
+    let mut journal = journal(root.path());
+    let ended = UtcInstant::parse("2030-05-06T04:30:00Z").unwrap();
+    let plan = PlanInHour {
+        native_id: "7".into(),
+        runs: 20.0,
+        elapsed_ms: 5.0,
+        cpu_ms: None,
+        logical_reads: None,
+        first: ended.clone(),
+        last: ended,
+        is_forced: Some(false),
+    };
+    let ran = |hour| {
+        let plans = [(Digest::sha256(b"query"), [(Digest::sha256(b"plan"), plan.clone())].into())].into();
+        HourPage { plans, ..whole(hour, 1.0) }
+    };
+    let saved = |journal: &Journal| {
+        let all = UtcHour(0)..UtcHour(99);
+        let pages = journal.with_conn(|conn| saved::hours(conn, "database-1", all)).unwrap();
+        pages.into_iter().map(|page| (page.hour.0, page.plans.len())).collect::<Vec<_>>()
+    };
+    write(&mut journal, vec![ran(50), ran(51)]);
+    write(&mut journal, vec![whole(74, 1.0)]);
+    assert_eq!(saved(&journal), [(50, 1), (51, 1), (74, 0)]);
+    write(&mut journal, vec![whole(75, 1.0)]);
+    assert_eq!(saved(&journal), [(50, 0), (51, 1), (74, 0), (75, 0)], "the numbers of the hour stay");
 }
 
 #[test]

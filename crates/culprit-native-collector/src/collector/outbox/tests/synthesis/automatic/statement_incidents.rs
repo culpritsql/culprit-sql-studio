@@ -163,6 +163,7 @@ impl Synthesizer for HeavyAnalysis {
             partly_listed: Default::default(),
             large_so_far: Default::default(),
             matching_calls: Default::default(),
+            plans: Default::default(),
             followed: Default::default(),
         };
         let hour = AnalyzedHour { page, next: None, recorded: Some(recorded) };

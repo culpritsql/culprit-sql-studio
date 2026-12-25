@@ -55,6 +55,7 @@ pub(super) fn page(minute: u32, covered: Covered, entries: &[(LedgerKey, LedgerV
         partly_listed: Default::default(),
         large_so_far: Default::default(),
         matching_calls: BTreeMap::new(),
+        plans: BTreeMap::new(),
         followed: BTreeMap::new(),
     }
 }

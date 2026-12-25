@@ -37,12 +37,12 @@ pub struct SavedHour {
 }
 
 pub fn hours(conn: &JournalRead<'_>, scope: &str, hours: Range<UtcHour>) -> Result<Vec<HourPage>> {
-    let query = "SELECT source,at,page FROM ledger_hours WHERE scope=?1 AND at>=?2 AND at<?3";
+    let query = "SELECT source,at,page,plans FROM ledger_hours WHERE scope=?1 AND at>=?2 AND at<?3";
     read(conn, query, scope, hours.start.0..hours.end.0, pages::read_hour)
 }
 
 pub fn days(conn: &JournalRead<'_>, scope: &str, days: Range<UtcDay>) -> Result<Vec<DayPage>> {
-    let query = "SELECT source,at,page FROM ledger_days WHERE scope=?1 AND at>=?2 AND at<?3";
+    let query = "SELECT source,at,page,NULL FROM ledger_days WHERE scope=?1 AND at>=?2 AND at<?3";
     read(conn, query, scope, days.start.0..days.end.0, pages::read_day)
 }
 
@@ -70,8 +70,20 @@ pub fn save_hour(tx: &CaptureTx<'_>, page: &HourPage) -> Result<()> {
     let subjects = page.entries.keys().map(|key| &key.subject).collect::<BTreeSet<_>>().len();
     tx.db()
         .execute(
-            "INSERT OR REPLACE INTO ledger_hours(scope,at,source,subjects,page) VALUES(?1,?2,?3,?4,?5)",
-            params![scope, page.hour.0, page.source, subjects as i64, bytes],
+            "INSERT OR REPLACE INTO ledger_hours(scope,at,source,subjects,page,plans) VALUES(?1,?2,?3,?4,?5,?6)",
+            params![scope, page.hour.0, page.source, subjects as i64, bytes, pages::write_plans(&page.plans)],
+        )
+        .map_err(failed_here!())?;
+    count_bytes(tx, scope)
+}
+
+/// The numbers of these hours stay.
+pub fn forget_plans_before(tx: &CaptureTx<'_>, scope: &str, hour: UtcHour) -> Result<()> {
+    let Some(scope) = scope_number(tx, scope)? else { return Ok(()) };
+    tx.db()
+        .execute(
+            "UPDATE ledger_hours SET plans=NULL WHERE scope=?1 AND at<?2 AND plans IS NOT NULL",
+            params![scope, hour.0],
         )
         .map_err(failed_here!())?;
     count_bytes(tx, scope)
@@ -169,7 +181,8 @@ fn count_bytes(tx: &CaptureTx<'_>, scope: i64) -> Result<()> {
     tx.db()
         .execute(
             "UPDATE ledger_scopes SET bytes=octet_length(scope)+?2
-                +(SELECT coalesce(sum(length(page)+octet_length(source)+?2),0) FROM ledger_hours WHERE scope=?1)
+                +(SELECT coalesce(sum(length(page)+coalesce(length(plans),0)+octet_length(source)+?2),0)
+                  FROM ledger_hours WHERE scope=?1)
                 +(SELECT coalesce(sum(length(page)+octet_length(source)+?2),0) FROM ledger_days WHERE scope=?1)
                 +(SELECT coalesce(sum(octet_length(subject)+?2),0)
                   FROM ledger_subjects WHERE scope=?1)
@@ -228,7 +241,8 @@ fn read<Page>(
         let source = row.get(0).map_err(failed_here!())?;
         let at = row.get(1).map_err(failed_here!())?;
         let saved: Vec<u8> = row.get(2).map_err(failed_here!())?;
-        pages.push(decode(Place { scope: scope.into(), source, at }, &saved, &subjects)?);
+        let plans = row.get(3).map_err(failed_here!())?;
+        pages.push(decode(Place { scope: scope.into(), source, at, plans }, &saved, &subjects)?);
     }
     Ok(pages)
 }
@@ -283,7 +297,7 @@ fn subject_number(tx: &CaptureTx<'_>, scope: i64, subject: &CauseSubject) -> Res
 pub(crate) const SCHEMA: &str = "
 CREATE TABLE ledger_scopes(number INTEGER PRIMARY KEY,scope TEXT NOT NULL UNIQUE,bytes INTEGER NOT NULL DEFAULT 0 CHECK(bytes>=0));
 CREATE TABLE ledger_subjects(scope INTEGER NOT NULL,number INTEGER NOT NULL CHECK(number>=0),subject TEXT NOT NULL,PRIMARY KEY(scope,number),UNIQUE(scope,subject)) WITHOUT ROWID;
-CREATE TABLE ledger_hours(scope INTEGER NOT NULL,at INTEGER NOT NULL,source TEXT NOT NULL,subjects INTEGER NOT NULL CHECK(subjects>=0),page BLOB NOT NULL,PRIMARY KEY(scope,at,source)) WITHOUT ROWID;
+CREATE TABLE ledger_hours(scope INTEGER NOT NULL,at INTEGER NOT NULL,source TEXT NOT NULL,subjects INTEGER NOT NULL CHECK(subjects>=0),page BLOB NOT NULL,plans BLOB,PRIMARY KEY(scope,at,source)) WITHOUT ROWID;
 CREATE TABLE ledger_days(scope INTEGER NOT NULL,at INTEGER NOT NULL,source TEXT NOT NULL,page BLOB NOT NULL,PRIMARY KEY(scope,at,source)) WITHOUT ROWID;
 ";
 

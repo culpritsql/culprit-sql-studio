@@ -5,7 +5,10 @@ use crate::outbox::{
 };
 use culprit_model::{
     Digest, UtcInstant, WaitClass,
-    ledger::{BusiestHours, Combined, Covered, HoursOfDay, LedgerKey, LedgerMeasure, LedgerValue, LeftOut},
+    ledger::{
+        BusiestHours, Combined, Covered, HoursOfDay, LedgerKey, LedgerMeasure, LedgerValue, LeftOut, PlanInHour,
+        PlansOfQueries,
+    },
     workload::{
         family::{StatementId, WorkExtent},
         share::WorkMeasure,
@@ -46,8 +49,30 @@ fn page(scope: &str, hour: i64, entries: Vec<(LedgerKey, f64)>) -> HourPage {
         partly_listed: Default::default(),
         large_so_far: Default::default(),
         matching_calls: BTreeMap::new(),
+        plans: BTreeMap::new(),
         followed: BTreeMap::new(),
     }
+}
+
+/// Of so many queries, each with one plan.
+fn plans(queries: usize) -> PlansOfQueries {
+    let at = |second| UtcInstant::parse(&format!("2030-05-06T04:30:{second}.123Z")).unwrap();
+    let of = |query: usize| {
+        let id = Digest::sha256(&query.to_le_bytes());
+        let amount = query as f64 * 611_953.0 + 0.123;
+        let plan = PlanInHour {
+            native_id: (1_000_000 + query).to_string(),
+            runs: 10_000.0,
+            elapsed_ms: amount,
+            cpu_ms: Some(amount),
+            logical_reads: Some(amount * 1_000.0),
+            first: at(10),
+            last: at(59),
+            is_forced: Some(false),
+        };
+        (id.clone(), [(id, plan)].into())
+    };
+    (0..queries).map(of).collect()
 }
 
 fn day_of(page: &HourPage) -> DayPage {
@@ -228,6 +253,10 @@ fn the_counted_size_is_that_of_everything_that_is_saved() {
     use std::cmp::Ordering::{Greater, Less};
     assert_eq!(change(&|tx| save_hour(tx, &busy(30, 1))), Greater);
     assert_eq!(change(&|tx| save_hour(tx, &busy(55, 2))), Greater);
+    let with_plans = HourPage { plans: plans(1), ..busy(55, 2) };
+    assert_eq!(change(&|tx| save_hour(tx, &with_plans)), Greater);
+    assert_eq!(change(&|tx| forget_plans_before(tx, "database-1", UtcHour(55))), std::cmp::Ordering::Equal);
+    assert_eq!(change(&|tx| forget_plans_before(tx, "database-1", UtcHour(56))), Less);
     change(&|tx| close_day(tx, &day_of(&busy(30, 1))));
     assert_eq!(change(&|tx| remove_hour(tx, "database-1", "history", UtcHour(55))), Less);
     assert_eq!(change(&|tx| forget_before(tx, "database-1", UtcDay(9))), Less);
@@ -235,7 +264,7 @@ fn the_counted_size_is_that_of_everything_that_is_saved() {
 
 /// Eleven days of hours and 24 more days, each with 32 statements that did every kind of work and also failed, and
 /// another statement in the list every hour. Others were left out in each hour, and parts of it left out the listed ones
-/// too.
+/// too. A day of them also has 120 plans in each hour.
 #[test]
 fn a_full_ledger_of_one_database_fits_its_room() {
     let root = tempfile::tempdir().unwrap();
@@ -266,6 +295,7 @@ fn a_full_ledger_of_one_database_fits_its_room() {
             (key.measure, LeftOut { subjects: 5_000, value, highest: value.size(), unidentified: value })
         });
         page.left_out = left_out.collect();
+        page.plans = if hour >= 34 * 24 - 1 { plans(120) } else { BTreeMap::new() };
         page
     };
     journal

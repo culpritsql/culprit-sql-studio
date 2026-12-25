@@ -40,9 +40,15 @@ pub fn subjects(page: &HourPage) -> usize {
     page.entries.keys().map(|key| &key.subject).collect::<BTreeSet<_>>().len()
 }
 
+/// Makes a page smaller. The plans go first, and then the subjects with the smallest parts.
+pub fn thin(page: &mut HourPage, keep: usize) {
+    page.plans.clear();
+    keep_largest(page, keep);
+}
+
 /// Keeps the subjects with the largest part of any measure and says how much the others had. One that had a large part of
 /// the hour at some time comes first.
-pub fn thin(page: &mut HourPage, keep: usize) {
+pub(super) fn keep_largest(page: &mut HourPage, keep: usize) {
     let mut whole = BTreeMap::<LedgerMeasure, f64>::new();
     let alone = || page.entries.iter().filter(|(key, _)| key.by.is_none());
     for (key, value) in alone() {

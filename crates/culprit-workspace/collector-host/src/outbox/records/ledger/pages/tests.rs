@@ -31,7 +31,26 @@ impl Dictionary {
 }
 
 fn place(at: i64) -> Place {
-    Place { scope: "database-1".into(), source: "history".into(), at }
+    Place { scope: "database-1".into(), source: "history".into(), at, plans: None }
+}
+
+fn plans() -> PlansOfQueries {
+    let at = |text| UtcInstant::parse(text).unwrap();
+    let measured = PlanInHour {
+        native_id: "4711".into(),
+        runs: 9_391.0,
+        elapsed_ms: 1.0 / 3.0,
+        cpu_ms: Some(0.123),
+        logical_reads: Some(1e300),
+        first: at("2030-05-06T04:00:00.001Z"),
+        last: at("2030-05-06T04:59:59.999Z"),
+        is_forced: Some(false),
+    };
+    let unknown = PlanInHour { cpu_ms: None, logical_reads: None, is_forced: None, ..measured.clone() };
+    let forced = PlanInHour { is_forced: Some(true), logical_reads: None, ..measured.clone() };
+    let id = |name: &str| Digest::sha256(name.as_bytes());
+    let two = [(id("fast"), measured), (id("slow"), unknown)].into();
+    [(id("one"), two), (id("two"), [(id("forced"), forced)].into())].into()
 }
 
 fn statement() -> StatementId {
@@ -90,6 +109,7 @@ fn hour() -> HourPage {
         large_so_far: [LedgerKey::calls_of(statement())].into(),
         matching_calls: [(statement(), [(Digest::sha256(b"one"), 9_391.0), (Digest::sha256(b"two"), 9_389.0)].into())]
             .into(),
+        plans: BTreeMap::new(),
         // Neither of the other two has a number here.
         followed: [(statement(), FollowedAs::Statement { id: text("one") }), (text("two"), FollowedAs::OneOfSeveral)]
             .into(),
@@ -103,6 +123,21 @@ fn an_hour_comes_back_as_it_was_saved() {
         let saved = write_hour(&page, |subject| dictionary.number(subject)).unwrap();
         assert_eq!(read_hour(place(500_000), &saved, &dictionary.subjects()).unwrap(), page);
     }
+}
+
+#[test]
+fn the_plans_of_an_hour_come_back_as_they_were_saved() {
+    let page = HourPage { plans: plans(), ..hour() };
+    let mut dictionary = Dictionary::default();
+    let saved = write_hour(&page, |subject| dictionary.number(subject)).unwrap();
+    let read = |plans| read_hour(Place { plans, ..place(500_000) }, &saved, &dictionary.subjects());
+    let written = write_plans(&page.plans).unwrap();
+    assert_eq!(read(Some(written.clone())).unwrap(), page);
+    assert_eq!((read(None).unwrap(), write_plans(&BTreeMap::new())), (hour(), None));
+    for cut in [0, 1, 40, written.len() - 1] {
+        assert!(read(Some(written[..cut].into())).is_err(), "{cut} bytes");
+    }
+    assert!(read(Some([written, vec![0]].concat())).is_err());
 }
 
 #[test]

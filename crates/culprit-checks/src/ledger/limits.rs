@@ -112,6 +112,7 @@ fn new_pages(
                 partly_listed: Default::default(),
                 large_so_far: Default::default(),
                 matching_calls: BTreeMap::new(),
+                plans: BTreeMap::new(),
                 followed: BTreeMap::new(),
             });
             page.covered.add(&Covered::part(from, until)?);

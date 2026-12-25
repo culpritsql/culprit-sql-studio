@@ -88,6 +88,7 @@ fn page(
         partly_listed: BTreeSet::new(),
         large_so_far: BTreeSet::new(),
         matching_calls: BTreeMap::new(),
+        plans: BTreeMap::new(),
         followed: BTreeMap::new(),
     })
 }

@@ -3,7 +3,8 @@
 use crate::evidence::EvidenceCapture;
 use crate::evidence::{NativeProjection, NativeRange};
 use crate::{
-    SNAPSHOT_FORMAT, SnapshotDraft as Snapshot, Workload, collected_analysis::*, telemetry::CollectionDescription,
+    QueryStat, SNAPSHOT_FORMAT, SnapshotDraft as Snapshot, Workload, collected_analysis::*,
+    telemetry::CollectionDescription,
 };
 use culprit_check_kit::{Contributions, captured::Captured};
 use culprit_checks::{ledger, query_ranking::rank_statements};
@@ -257,12 +258,18 @@ fn finish_population(
     })
 }
 
-/// The ranking of an interval, which has no workload if nothing ran.
+/// The statements of an interval and its queries.
+type Ranked<'r> = (&'r mut RankedStatements, &'r [QueryStat]);
+
+/// An interval in which nothing ran has a ranking without a workload.
 fn ranked_of<'r>(
     workload: Option<&'r mut Workload>,
     without_workload: Option<&'r mut RankedStatements>,
-) -> Option<&'r mut RankedStatements> {
-    workload.map_or(without_workload, |workload| workload.contributors.as_mut())
+) -> Option<Ranked<'r>> {
+    match workload {
+        Some(workload) => Some((workload.contributors.as_mut()?, &workload.queries)),
+        None => Some((without_workload?, &[])),
+    }
 }
 
 /// What later hours are compared with. It also says of each statement what it did in earlier hours, and which ones needed
@@ -270,10 +277,10 @@ fn ranked_of<'r>(
 fn hour_of(
     capture: &NativeProjection<'_>,
     population: &CollectedQueryPopulation,
-    ranked: Option<&mut RankedStatements>,
+    ranked: Option<Ranked<'_>>,
     earlier: Option<&EarlierPages>,
 ) -> Result<Option<AnalyzedHour>> {
-    let Some(ranked) = ranked else { return Ok(None) };
+    let Some((ranked, queries)) = ranked else { return Ok(None) };
     let source = capture.source();
     let ([period], Some(recorded)) = (ranked.whole.as_slice(), source.recorded_in(population)) else {
         return Ok(None);
@@ -287,6 +294,7 @@ fn hour_of(
         ..own::read_of(capture)?
     };
     let Some(mut page) = ledger::page_of(read, ranked)? else { return Ok(None) };
+    ledger::keep_plans(&mut page, queries);
     let Some(hour) = page.hour.start() else { return Ok(None) };
     let read = UtcInstant::parse(&period.interval.until).map_err(|_| locate_error!(invalid()))?;
     let until = page.hour.end().map_or(read.clone(), |end| read.min(end));

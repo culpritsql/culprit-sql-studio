@@ -1328,6 +1328,11 @@ impl QueryTrend {
 }
 
 impl<P, C, V, W> QueryStat<P, C, V, W> {
+    /// The query's number on the server. Its own ID is another one if it comes from a saved hour.
+    pub fn native_id(&self) -> &str {
+        self.native_identity.as_ref().map_or(&self.id, |identity| &identity.query_id)
+    }
+
     /// The measured runs of the attached plan, where the source identifies its variants. A statement's average over
     /// all its plans says nothing about whether this particular plan runs cheaply.
     pub fn captured_plan_variant(&self) -> Option<&V>
@@ -1391,7 +1396,7 @@ impl<P, C, V, W> QueryStat<P, C, V, W> {
     }
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, crate::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
 #[serde(deny_unknown_fields)]
 #[engine_owners(api = crate)]
 pub struct PlanVariant<Remote = NoRemoteReads> {
@@ -1422,8 +1427,15 @@ pub struct PlanVariant<Remote = NoRemoteReads> {
     pub page_server_reads: Option<Box<Remote>>,
 }
 
+impl<Remote> PlanVariant<Remote> {
+    /// The plan's number on the server. Its own ID is another one if it comes from a saved hour.
+    pub fn native_id(&self) -> &str {
+        self.native_identity.as_ref().map_or(&self.id, |identity| &identity.plan_id)
+    }
+}
+
 /// A portable snapshot cannot contain a native remote-page observation.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, crate::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
 #[engine_owners(api = crate)]
 pub enum NoRemoteReads {}
 

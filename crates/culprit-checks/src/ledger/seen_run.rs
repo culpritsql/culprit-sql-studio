@@ -59,6 +59,7 @@ pub fn with_run(page: Option<HourPage>, scope: &str, run: &LongRequest) -> Resul
         large_so_far: Default::default(),
         matching_calls: BTreeMap::new(),
         followed: BTreeMap::new(),
+        plans: BTreeMap::new(),
     });
     let ran = run.longest_ms.get() as f64;
     let mut has_changed = false;

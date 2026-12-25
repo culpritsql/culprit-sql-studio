@@ -79,6 +79,7 @@ pub fn page_of(read: ReadInterval, ranked: &RankedStatements) -> Result<Option<H
         partly_listed: BTreeSet::new(),
         large_so_far: BTreeSet::new(),
         matching_calls: BTreeMap::new(),
+        plans: BTreeMap::new(),
         followed: BTreeMap::new(),
     };
     if let Some(rest) = &ranked.omitted {
@@ -138,6 +139,7 @@ pub fn next_page_of(page: &HourPage, interval: &TelemetryInterval) -> Option<Hou
         large_so_far: BTreeSet::new(),
         matching_calls: BTreeMap::new(),
         followed: BTreeMap::new(),
+        plans: BTreeMap::new(),
         ..page.clone()
     })
 }

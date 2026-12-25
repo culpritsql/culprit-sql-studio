@@ -222,6 +222,7 @@ fn quiet_in(hours: Vec<i64>, last: UtcHour) -> Ledger {
         partly_listed: Default::default(),
         large_so_far: Default::default(),
         matching_calls: BTreeMap::new(),
+        plans: BTreeMap::new(),
         followed: BTreeMap::new(),
     };
     Ledger::of(hours.into_iter().map(page), hours_to_follow(last))

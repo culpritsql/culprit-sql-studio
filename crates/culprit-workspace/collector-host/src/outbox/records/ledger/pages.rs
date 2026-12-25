@@ -5,7 +5,7 @@ use culprit_model::{
     cause::CauseSubject,
     ledger::{
         BusiestHours, Combined, Covered, DayPage, HourPage, HoursOfDay, LedgerKey, LedgerMeasure, LedgerValue, LeftOut,
-        TextRules, UtcDay, UtcHour,
+        PlanInHour, PlansOfQueries, TextRules, UtcDay, UtcHour,
     },
     locate_error,
     workload::{
@@ -21,6 +21,8 @@ pub struct Place {
     pub source: String,
     /// The hour or the day.
     pub at: i64,
+    /// Written by [`write_plans`]. A day has none.
+    pub plans: Option<Vec<u8>>,
 }
 
 pub fn write_hour(page: &HourPage, mut number: impl FnMut(&CauseSubject) -> Result<u64>) -> Result<Vec<u8>> {
@@ -75,7 +77,8 @@ pub fn read_hour(place: Place, saved: &[u8], subjects: &BTreeMap<u64, CauseSubje
         matching_calls.insert(id, queries.collect::<Result<_>>()?);
     }
     let followed = from.followed(subjects)?;
-    let Place { scope, source, at } = place;
+    let Place { scope, source, at, plans } = place;
+    let plans = plans.as_deref().map(read_plans).transpose()?.unwrap_or_default();
     let hour = UtcHour(at);
     let page = HourPage {
         scope,
@@ -93,12 +96,50 @@ pub fn read_hour(place: Place, saved: &[u8], subjects: &BTreeMap<u64, CauseSubje
         partly_listed,
         large_so_far,
         matching_calls,
+        plans,
         followed,
     };
     if !from.0.is_empty() || !page.is_valid() {
         return Err(locate_error!(super::integrity()));
     }
     Ok(page)
+}
+
+/// They have a place of their own, so that they can go without the page. `None` if there are no plans.
+pub fn write_plans(queries: &PlansOfQueries) -> Option<Vec<u8>> {
+    if queries.is_empty() {
+        return None;
+    }
+    let mut out = Writer(Vec::new());
+    out.count(queries.len());
+    for (query, plans) in queries {
+        out.digest(query);
+        out.count(plans.len());
+        for (id, plan) in plans {
+            out.digest(id);
+            out.text(&plan.native_id);
+            out.number(plan.runs, plan.is_forced.is_some());
+            out.number(plan.elapsed_ms, plan.is_forced == Some(true));
+            for amount in [plan.cpu_ms, plan.logical_reads] {
+                out.whole(amount.is_some().into());
+                amount.into_iter().for_each(|amount| out.number(amount, false));
+            }
+            out.number(plan.first.millis() as f64, false);
+            out.number(plan.last.millis() as f64, false);
+        }
+    }
+    Some(out.0)
+}
+
+fn read_plans(saved: &[u8]) -> Result<PlansOfQueries> {
+    let mut from = Reader(saved);
+    let mut queries = PlansOfQueries::new();
+    for _ in 0..from.whole()? {
+        let query = from.digest()?;
+        let plans = (0..from.whole()?).map(|_| Ok((from.digest()?, from.plan()?))).collect::<Result<_>>()?;
+        queries.insert(query, plans);
+    }
+    if from.0.is_empty() { Ok(queries) } else { Err(locate_error!(super::integrity())) }
 }
 
 pub fn write_day(page: &DayPage, mut number: impl FnMut(&CauseSubject) -> Result<u64>) -> Result<Vec<u8>> {
@@ -138,7 +179,7 @@ pub fn read_day(place: Place, saved: &[u8], subjects: &BTreeMap<u64, CauseSubjec
     if !from.0.is_empty() {
         return Err(locate_error!(super::integrity()));
     }
-    let Place { scope, source, at } = place;
+    let Place { scope, source, at, plans: _ } = place;
     Ok(DayPage { scope, source, day: UtcDay(at), epoch, text_rules, measured, entries, busiest, left_out, followed })
 }
 
@@ -229,6 +270,14 @@ impl Writer {
     fn text(&mut self, text: &str) {
         self.count(text.len());
         self.0.extend_from_slice(text.as_bytes());
+    }
+
+    /// Half as long as its text.
+    fn digest(&mut self, digest: &Digest) {
+        let half = |digit: u8| char::from(digit).to_digit(16).unwrap_or_default() as u8;
+        self.0.extend(
+            digest.as_bytes().chunks(2).map(|pair| pair.iter().fold(0, |byte, &digit| byte << 4 | half(digit))),
+        );
     }
 
     /// No version is zero.
@@ -383,6 +432,24 @@ impl<'a> Reader<'a> {
     fn text(&mut self) -> Result<&'a str> {
         let count = self.small()?;
         std::str::from_utf8(self.bytes(count)?).map_err(|_| locate_error!(super::integrity()))
+    }
+
+    fn digest(&mut self) -> Result<Digest> {
+        Digest::parse(&self.bytes(32)?.iter().map(|byte| format!("{byte:02x}")).collect::<String>())
+    }
+
+    fn known(&mut self) -> Result<Option<f64>> {
+        if self.whole()? == 0 { Ok(None) } else { Ok(Some(self.number()?.0)) }
+    }
+
+    fn plan(&mut self) -> Result<PlanInHour> {
+        let native_id = self.text()?.to_owned();
+        let ((runs, is_known), (elapsed_ms, is_forced)) = (self.number()?, self.number()?);
+        let (cpu_ms, logical_reads) = (self.known()?, self.known()?);
+        let mut ended = || UtcInstant::from_millis(self.number()?.0 as i64);
+        let (first, last) = (ended()?, ended()?);
+        let is_forced = is_known.then_some(is_forced);
+        Ok(PlanInHour { native_id, runs, elapsed_ms, cpu_ms, logical_reads, first, last, is_forced })
     }
 
     fn text_rules(&mut self) -> Result<Option<TextRules>> {

@@ -94,6 +94,7 @@ fn page() -> HourPage {
         partly_listed: Default::default(),
         large_so_far: Default::default(),
         matching_calls: BTreeMap::new(),
+        plans: BTreeMap::new(),
         followed: BTreeMap::new(),
     }
 }
@@ -150,6 +151,35 @@ fn a_page_has_only_numbers_that_it_can_explain() {
     let with = |value| valid(|page| _ = page.entries.insert(key("shop", None), value));
     assert!(with(sum(0.0)));
     assert!(!with(sum(-1.0)) && !with(sum(f64::NAN)) && !with(LedgerValue::Highest { value: 1.0 }));
+}
+
+#[test]
+fn a_plan_needs_runs_that_ended_in_their_order() {
+    let at = |minute: u32| UtcInstant::parse(&format!("2030-05-06T04:{minute:02}:00Z")).unwrap();
+    let of = |change: &dyn Fn(&mut PlanInHour)| {
+        valid(|page| {
+            let (first, last) = (at(1), at(2));
+            let (runs, elapsed_ms, cpu_ms) = (20.0, 5.0, Some(0.0));
+            let mut plan = PlanInHour {
+                native_id: "7".into(),
+                runs,
+                elapsed_ms,
+                cpu_ms,
+                logical_reads: None,
+                first,
+                last,
+                is_forced: None,
+            };
+            change(&mut plan);
+            page.plans.insert(Digest::sha256(b"query"), [(Digest::sha256(b"plan"), plan)].into());
+        })
+    };
+    assert!(of(&|_| ()) && of(&|plan| plan.last = at(1)));
+    assert!(!of(&|plan| plan.last = at(0)));
+    assert!(!of(&|plan| plan.native_id.clear()));
+    assert!(!of(&|plan| plan.runs = 0.0) && !of(&|plan| plan.elapsed_ms = f64::NAN));
+    assert!(!of(&|plan| plan.cpu_ms = Some(-1.0)) && !of(&|plan| plan.logical_reads = Some(f64::INFINITY)));
+    assert!(!valid(|page| _ = page.plans.insert(Digest::sha256(b"query"), BTreeMap::new())));
 }
 
 #[test]

@@ -55,6 +55,7 @@ impl Synthesizer for HourAnalysis {
             partly_listed: Default::default(),
             large_so_far: Default::default(),
             matching_calls: BTreeMap::new(),
+            plans: BTreeMap::new(),
             followed: BTreeMap::new(),
         };
         let [start, end] = [page.hour.start(), page.hour.end()].map(Option::unwrap);

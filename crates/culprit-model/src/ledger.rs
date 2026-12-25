@@ -345,6 +345,36 @@ pub struct TextRules {
     pub comparison: u32,
 }
 
+/// How one plan of a query ran in an hour.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PlanInHour {
+    /// How the server's own commands name the plan.
+    pub native_id: String,
+    pub runs: f64,
+    pub elapsed_ms: f64,
+    pub cpu_ms: Option<f64>,
+    pub logical_reads: Option<f64>,
+    /// When its first and its last run ended, to the millisecond.
+    pub first: UtcInstant,
+    pub last: UtcInstant,
+    /// `None` if nobody knows it.
+    pub is_forced: Option<bool>,
+}
+
+impl PlanInHour {
+    fn is_valid(&self) -> bool {
+        let amounts = [Some(self.elapsed_ms), self.cpu_ms, self.logical_reads];
+        !self.native_id.is_empty()
+            && self.runs.is_finite()
+            && self.runs > 0.0
+            && amounts.into_iter().flatten().all(|amount| amount.is_finite() && amount >= 0.0)
+            && self.first <= self.last
+    }
+}
+
+/// The plans of each query. Both have the ID of their definition, which stays the same from hour to hour.
+pub type PlansOfQueries = BTreeMap<Digest, BTreeMap<Digest, PlanInHour>>;
+
 /// What one source read about one hour.
 #[derive(Clone, Debug, PartialEq)]
 pub struct HourPage {
@@ -374,6 +404,8 @@ pub struct HourPage {
     /// For a statement with several queries, the ones that ran as often as all the others together, and how often. A
     /// query is named by [`crate::NativeQueryIdentity::digest`].
     pub matching_calls: BTreeMap<StatementId, BTreeMap<Digest, f64>>,
+    /// All plans of the queries that took a part of the hour worth keeping. They are forgotten sooner than the numbers.
+    pub plans: PlansOfQueries,
     /// The statements that go on under another ID than their own, and those that have no number here.
     pub followed: BTreeMap<StatementId, FollowedAs>,
 }
@@ -458,6 +490,7 @@ impl HourPage {
                 let calls = self.entries.get(&LedgerKey::calls_of(id.clone())).map(|calls| calls.size());
                 !queries.is_empty() && queries.values().all(|&own| calls.is_some_and(|all| (0.0..=all).contains(&own)))
             })
+            && self.plans.values().all(|plans| !plans.is_empty() && plans.values().all(PlanInHour::is_valid))
             && unsaid(&self.entries, self.followed.clone()) == self.followed
     }
 }
