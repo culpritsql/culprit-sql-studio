@@ -2328,9 +2328,15 @@ never used again. This names a server over a restart, and every login may read i
 |---|---|---|
 | PostgreSQL | the system identifier and the timeline | on a standby, because its primary and the other standbys have the same ones, and on Amazon Aurora |
 | YugabyteDB | the ID of the node's tablet server | on a version without `yb_get_local_tserver_uuid()` |
-| MySQL | `server_uuid`, from the data directory | never |
+| MySQL | `server_uuid`, from the data directory | on Amazon Aurora, because its instances share one storage and nothing documents that each has a `server_uuid` of its own |
 | MariaDB | `server_uid`, from the network card and the port | on a release without it (before August 2024), and in a container that gets another network card. Docker can do that at every restart unless `--mac-address` is set |
 | ClickHouse | `serverUUID()`, from the data directory | never |
+
+Culprit recognizes Aurora MySQL by any setting whose name begins with `aurora`, and Aurora PostgreSQL by its function
+`aurora_version()`. Neither was tested on a real Aurora.
+
+Where a server refuses to name itself, Culprit remembers that and doesn't ask it again with every connection. After you
+granted the right or upgraded the server, restart the collector.
 
 A copy of the data directory has the name of its original. If it is started later under the same address, it looks like a
 restart.

@@ -1,13 +1,19 @@
 //! Write down who a session is before its first read, and ask the server about one that was lost.
 use crate::{Connector, NativeRead, ReadSession, rows::query_one};
-use culprit_model::Result;
+use culprit_model::{
+    Error, Result,
+    error::{DatabaseFailure, FailureClass},
+};
 use culprit_pgwire::ObservedSession;
 use culprit_protocol::{
     CollectionStop,
     lost_read::{ReadCheck, RecordedSession, RecordedSessions, SessionJournal},
 };
 use culprit_read::QuestionSessions;
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{Arc, atomic::Ordering},
+    time::Duration,
+};
 
 /// For a statement that reads no table. The connection has a limit of its own.
 const NAME_TIMEOUT: Duration = Duration::from_secs(5);
@@ -21,13 +27,18 @@ impl Connector {
     /// `None` if the server doesn't say who the session is. It can still be read on, but nobody can ask about it later.
     pub(crate) async fn name_of(&self, session: &ObservedSession) -> Result<Option<RecordedSession>> {
         let policy = &self.policy().lost_read;
-        for sql in (policy.identify)() {
-            match tokio::time::timeout(NAME_TIMEOUT, query_one(session.client(), &sql)).await {
+        let refused = self.refused_names.load(Ordering::Relaxed);
+        for (index, sql) in (policy.identify)().iter().enumerate().skip(refused) {
+            match tokio::time::timeout(NAME_TIMEOUT, query_one(session.client(), sql)).await {
                 Ok(Ok(row)) => {
                     let login = session.login_process().await;
                     return Ok(row.and_then(|row| (policy.session)(&row, login)));
                 }
-                Ok(Err(error)) if error.diagnostic().is_some_and(|diagnostic| diagnostic.native_code().is_some()) => {}
+                Ok(Err(error)) if error.diagnostic().is_some_and(|diagnostic| diagnostic.native_code().is_some()) => {
+                    if refused_for_good(&error) {
+                        self.refused_names.fetch_max(index + 1, Ordering::Relaxed);
+                    }
+                }
                 Ok(Err(error)) => return Err(error),
                 Err(_) => {
                     self.fence.mark_uncertain();
@@ -47,6 +58,14 @@ impl Connector {
         let asked = (self.policy().lost_read.ask)(&mut reader, lost).await;
         own.check(reader.close().await, asked)
     }
+}
+
+/// A missing right or function stays missing until somebody changes the server.
+fn refused_for_good(error: &Error) -> bool {
+    matches!(
+        error.diagnostic().and_then(|diagnostic| diagnostic.class.as_ref()),
+        Some(FailureClass::Database { kind: DatabaseFailure::Permission | DatabaseFailure::MissingObject, .. })
+    )
 }
 
 #[cfg(test)]

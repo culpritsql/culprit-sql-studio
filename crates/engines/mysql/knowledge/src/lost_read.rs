@@ -32,7 +32,8 @@ struct ServerProcess {
     host: String,
     port: u64,
     /// Names the server over a restart, and only one process at a time can be that server. On MySQL it's stored in the
-    /// data directory. MariaDB has one since its August 2024 releases, made from the network card and the port. So there a
+    /// data directory. Aurora has none: its instances share one storage, and nothing documents that each has an ID of its
+    /// own, so after a failover another instance could look like this one after a restart. MariaDB has one since its August 2024 releases, made from the network card and the port. So there a
     /// container that gets another network card is another server.
     member: Option<String>,
     started_second: u64,
@@ -71,17 +72,20 @@ fn process_since(lost: &Connection, me: &Connection) -> ProcessSince {
     }
 }
 
+/// Any setting of Aurora's own is reason enough. Its function `AURORA_VERSION()` would be an error on every other server.
+const MYSQL_SERVER: &str = "IF(EXISTS(SELECT 1 FROM performance_schema.global_variables \
+     WHERE VARIABLE_NAME LIKE 'aurora%'),NULL,@@GLOBAL.server_uuid)";
+
 /// One row about the connection that runs it.
 pub fn identify(flavor: Flavor, version: &str) -> String {
-    let status = match flavor {
-        Flavor::Mysql => "performance_schema.global_status",
-        Flavor::Mariadb => "information_schema.GLOBAL_STATUS",
+    let (status, member) = match flavor {
+        Flavor::Mysql => ("performance_schema.global_status", MYSQL_SERVER),
+        Flavor::Mariadb => ("information_schema.GLOBAL_STATUS", member_expression(flavor, version)),
     };
     format!(
         "SELECT CONNECTION_ID() AS connection_id,CURRENT_USER() AS login,@@hostname AS host,@@GLOBAL.port AS port,
  {member} AS member,UNIX_TIMESTAMP() AS observed_second,CAST(VARIABLE_VALUE AS UNSIGNED) AS uptime
-FROM {status} WHERE VARIABLE_NAME='Uptime'",
-        member = member_expression(flavor, version)
+FROM {status} WHERE VARIABLE_NAME='Uptime'"
     )
 }
 

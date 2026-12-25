@@ -108,7 +108,18 @@ fn a_restart_of_the_same_server_ends_a_read() {
 }
 
 #[test]
-fn a_mariadb_without_a_name_is_the_same_as_long_as_its_start_is() {
+fn an_aurora_instance_has_no_name() {
+    // Its instances share one storage, so an ID from there could be the one of the instance that ran the read.
+    let mysql = identify(Flavor::Mysql, "8.0.39");
+    let expected = "IF(EXISTS(SELECT 1 FROM performance_schema.global_variables WHERE VARIABLE_NAME LIKE 'aurora%'),\
+                    NULL,@@GLOBAL.server_uuid) AS member";
+    assert!(mysql.contains(expected), "{mysql}");
+    let mariadb = identify(Flavor::Mariadb, "11.8.3-MariaDB");
+    assert!(mariadb.contains("@@GLOBAL.server_uid AS member") && !mariadb.contains("aurora"), "{mariadb}");
+}
+
+#[test]
+fn a_server_without_a_name_is_the_same_as_long_as_its_start_is() {
     let nameless = |row: Rec| row.with_fields(&[("member", Value::Null)]);
     let end = |me: Rec| {
         let lost = sessions(vec![name(nameless(who(7)))], 0);

@@ -75,6 +75,36 @@ async fn a_session_is_written_down_before_its_first_read() {
 }
 
 #[tokio::test]
+async fn a_server_that_refuses_to_name_itself_is_asked_only_once() {
+    let named = || Reply::Row("session", "1".into());
+    for (with_server, who, asked) in [
+        (Reply::Refuse("42501"), named(), [2, 1, 1]),
+        (Reply::Refuse("42883"), named(), [2, 1, 1]),
+        (Reply::Refuse("42501"), Reply::Refuse("42501"), [2, 0, 0]),
+        // This one says nothing about the next time.
+        (Reply::Refuse("53200"), named(), [2, 2, 2]),
+        (named(), named(), [1, 1, 1]),
+    ] {
+        let server = server_that_answers(with_server.clone(), who.clone(), Reply::Empty).await;
+        let connector = loopback(server.port);
+        connector.journal_sessions(Arc::new(Journal { server: server.clone(), written: Mutex::default() }));
+        let mut seen = Vec::new();
+        for _ in 0..2 {
+            let before = server.log().len();
+            let mut reader = ReadSession::new(connector.clone(), CollectionBudget::default());
+            reader.query("SELECT rows", 1).await.unwrap();
+            assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+            seen.push(server.log()[before..].iter().filter(|sql| sql.contains("who")).count());
+        }
+        // The question about a lost read uses a connection of its own.
+        let before = server.log().len();
+        connector.check_lost_read(&RecordedSessions::default()).await;
+        seen.push(server.log()[before..].iter().filter(|sql| sql.contains("who")).count());
+        assert_eq!(seen, asked, "{with_server:?} {who:?}");
+    }
+}
+
+#[tokio::test]
 async fn nobody_asks_who_a_session_is_without_an_operation_to_write_it_down_for() {
     let server = server(Reply::LoseConnection, Reply::Empty).await;
     let mut reader = ReadSession::new(loopback(server.port), CollectionBudget::default());

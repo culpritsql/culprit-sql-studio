@@ -62,6 +62,9 @@ pub struct Connector {
     profile: Option<culprit_read::NativeProfileGuard>,
     pub fence: culprit_read::ReadFence,
     pub(crate) sessions: culprit_read::SessionRecord,
+    /// How many of the policy's statements that name a session, from the first one on, this server refuses for good.
+    /// Each refusal is an error in the server's log, so one is enough for all connections.
+    pub(crate) refused_names: Arc<std::sync::atomic::AtomicUsize>,
     pub(crate) observation: Option<Arc<dyn WireObserver>>,
     pub host: String,
     pub port: u16,
@@ -215,6 +218,7 @@ impl Connector {
             policy,
             fence: culprit_read::ReadFence::default(),
             sessions: culprit_read::SessionRecord::default(),
+            refused_names: Arc::default(),
             observation: None,
             config,
             tls,
