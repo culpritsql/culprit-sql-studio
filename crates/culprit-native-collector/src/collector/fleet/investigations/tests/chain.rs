@@ -17,9 +17,8 @@ fn blocker() -> ActivityWaitOwner {
 }
 
 /// One request has waited five seconds for the lock of session 51.
-async fn runtime() -> Runtime {
-    let original = investigation_fixture();
-    let mut record = original.baseline_record.record;
+pub(super) fn waits_behind_the_blocker() -> TelemetryRecord {
+    let mut record = investigation_fixture().baseline_record.record;
     let TelemetryRecord::Activity(row) = &mut record else { panic!("the fixture has a poll") };
     row.waiting_on_lock = Some(true);
     row.blocking_status = ActivityBlockingStatus::Known;
@@ -30,7 +29,12 @@ async fn runtime() -> Runtime {
     wait.elapsed_ms = Some(Counter::new(5_000));
     wait.owners = vec![blocker()];
     assert!(row.is_valid());
-    let mut fixture = Harness::with_activity(Frame { source: original.baseline_source, records: vec![record] }).await;
+    record
+}
+
+async fn runtime() -> Runtime {
+    let source = investigation_fixture().baseline_source;
+    let mut fixture = Harness::with_activity(Frame { source, records: vec![waits_behind_the_blocker()] }).await;
     let recipe = &mut fixture.backend.recipe;
     recipe.id = "fixture.blocking-chain".into();
     recipe.selector = RecipeSelector::Focused(FocusedRecipeKind::Blocking);
@@ -41,7 +45,7 @@ async fn runtime() -> Runtime {
     Runtime::from_captured_fixture(fixture).await
 }
 
-async fn incident(runtime: &Runtime) -> DiagnosticEpisode {
+pub(super) async fn incident(runtime: &Runtime) -> DiagnosticEpisode {
     let page = runtime.fixture.outbox.diagnostic_checkpoints(DIAGNOSTIC_CONTROLLER_VERSION, None, 10).await.unwrap();
     let mut episodes = page.checkpoints.into_iter().flat_map(|checkpoint| checkpoint.episodes);
     let episode = episodes.next().expect("the wait is an incident");

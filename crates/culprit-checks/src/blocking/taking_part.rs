@@ -15,7 +15,7 @@ use culprit_protocol::{
     activity::{
         ActivityFrameEvidence, ActivityIndex, ActivityLock, ActivitySession, ActivityWaitClass, AskedChain,
         ChainAnswer, ChainMember, ChainRead, ChainReads, LockTaker, NativeSessionDetails, PreviousRequest, RequestCode,
-        RequestPoint, RequestWork, WorkText,
+        RequestPoint, RequestWork, SessionKind, WorkText,
     },
     blocking::{BlockingClassifier, WaitNode, WaitPosition},
     derived_diagnosis::participants::{
@@ -33,7 +33,7 @@ pub struct SeenAt<'f, 'a, Row> {
     pub index: &'f ActivityIndex<'a, Row>,
     pub receipts: &'f BTreeMap<ActivityKey, &'a DiagnosticEvidenceRef>,
     pub at: &'f str,
-    pub sees_every_session: bool,
+    pub sees_every_waiter: bool,
     /// The follow-ups that read the texts of what these rows only name.
     pub answers: ChainReads<'f, Row>,
     /// A read before this case that has the texts of the same statements.
@@ -45,9 +45,9 @@ impl<'f, 'a, Row> SeenAt<'f, 'a, Row> {
         index: &'f ActivityIndex<'a, Row>,
         receipts: &'f BTreeMap<ActivityKey, &'a DiagnosticEvidenceRef>,
         at: &'f str,
-        sees_every_session: bool,
+        sees_every_waiter: bool,
     ) -> Self {
-        Self { index, receipts, at, sees_every_session, answers: ChainReads::default(), earlier: None }
+        Self { index, receipts, at, sees_every_waiter, answers: ChainReads::default(), earlier: None }
     }
 }
 
@@ -55,7 +55,7 @@ impl<'f, 'a, Row: culprit_protocol::activity::ActivityFrameEntry, Source>
     From<&'f ActivityFrameEvidence<'a, Row, Source>> for SeenAt<'f, 'a, Row>
 {
     fn from(frame: &'f ActivityFrameEvidence<'a, Row, Source>) -> Self {
-        Self::new(frame.index(), frame.references(), &frame.native().at, frame.sees_every_session())
+        Self::new(frame.index(), frame.references(), &frame.native().at, frame.sees_all(SessionKind::Waits))
     }
 }
 
@@ -120,7 +120,7 @@ pub fn taking_part<N: NativeSessionDetails + Clone, L: ActivityLock + Clone>(
     resource: Option<&ObservedWaitResource>,
     classifier: &(impl BlockingClassifier + ?Sized),
 ) -> Result<DerivedParticipants> {
-    let waits = Waits::for_anything(seen.index, seen.sees_every_session);
+    let waits = Waits::for_anything(seen.index, seen.sees_every_waiter);
     let (groups, candidates) = candidates(seen, &waits, key, resource);
     let holding_memory = holding_memory(seen, key, &candidates);
     let case = Case {
@@ -141,7 +141,7 @@ pub fn rest_of_the_chain<N: NativeSessionDetails + Clone, L: ActivityLock + Clon
     seen: &SeenAt<'_, '_, RequestPoint<N, L>>,
     key: &ActivityKey,
 ) -> AskedChain {
-    let waits = Waits::for_anything(seen.index, seen.sees_every_session);
+    let waits = Waits::for_anything(seen.index, seen.sees_every_waiter);
     let (_, candidates) = candidates(seen, &waits, key, None);
     let mut known: Vec<_> = seen.index.by_key().get(key).map(|row| row.work()).into_iter().collect();
     let mut others = Vec::new();

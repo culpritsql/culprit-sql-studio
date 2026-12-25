@@ -116,7 +116,7 @@ fn fixture_with_updateability(database_writable: bool) -> Fixture {
             scope: MeasurementScope::Database,
             population: ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers,
             native_rows: 1,
-            waiting_rows: None,
+            counted: Default::default(),
             observations: 1,
             coverage: StateSourceCoverage::collected(crate::source_id::SESSIONS.into(), 1),
         }),

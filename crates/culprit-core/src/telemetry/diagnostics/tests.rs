@@ -200,16 +200,29 @@ fn resolution_and_analysis_are_independent_and_missing_scope_cannot_prove_recove
     episode.scope.native_epoch = None;
     assert!(!episode.is_valid());
     use culprit_model::coverage::StateSourceCoverage;
+    let poll = |coverage: StateSourceCoverage| culprit_protocol::ActivitySnapshotDescription {
+        database_writable: None,
+        epoch: scope.native_epoch.clone(),
+        observed_from: "2020-01-01T00:00:00Z".into(),
+        observed_until: "2020-01-01T00:00:00Z".into(),
+        at: "2020-01-01T00:00:00Z".into(),
+        scope: culprit_model::MeasurementScope::Database,
+        population: culprit_protocol::ActivityPopulation::ClientBackends,
+        native_rows: coverage.records,
+        counted: Default::default(),
+        observations: coverage.records,
+        coverage,
+    };
     for coverage in [
         StateSourceCoverage::observed(scope.source.clone(), 1, false),
         StateSourceCoverage::unavailable(scope.source.clone(), culprit_model::ErrorCode::Timeout, None),
         StateSourceCoverage::not_applicable(scope.source.clone()),
         StateSourceCoverage::collected("another-source".into(), 0),
     ] {
-        assert!(!scope.can_resolve_activity(&coverage));
+        assert!(!scope.can_resolve_activity(&poll(coverage)));
     }
-    assert!(scope.can_resolve_activity(&StateSourceCoverage::collected(scope.source.clone(), 0)));
-    assert!(scope.can_resolve_activity(&StateSourceCoverage::collected(scope.source.clone(), 1)));
+    assert!(scope.can_resolve_activity(&poll(StateSourceCoverage::collected(scope.source.clone(), 0))));
+    assert!(scope.can_resolve_activity(&poll(StateSourceCoverage::collected(scope.source.clone(), 1))));
 }
 #[test]
 fn analysis_success_requires_a_durable_typed_result_and_contiguous_revision() {

@@ -103,7 +103,7 @@ fn parent(at: &str) -> (CollectionDescription, ActivityObservation) {
             scope: MeasurementScope::Database,
             population: ActivityPopulation::ClientBackends,
             native_rows: 1,
-            waiting_rows: None,
+            counted: Default::default(),
             observations: 1,
             coverage: StateSourceCoverage::collected("postgres-activity".into(), 1),
         }),

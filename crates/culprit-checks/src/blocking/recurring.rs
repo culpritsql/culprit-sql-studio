@@ -34,10 +34,10 @@ pub struct SharedWait<'a, Wait, Row> {
 }
 
 /// What the polls have covered with this one, which is at `at`.
-pub fn watched(previous: Option<&PollWatch>, scope_id: &str, at: &UtcInstant, sees_every_session: bool) -> PollWatch {
+pub fn watched(previous: Option<&PollWatch>, scope_id: &str, at: &UtcInstant, sees_every_waiter: bool) -> PollWatch {
     let previous = previous.filter(|watch| watch.scope_id == scope_id);
     let before = previous.map_or(NOTHING, |watch| watch.reached);
-    let gap = previous.filter(|_| sees_every_session).map(|watch| at.datetime() - watch.at.datetime());
+    let gap = previous.filter(|_| sees_every_waiter).map(|watch| at.datetime() - watch.at.datetime());
     let covered = gap.and_then(|gap| u64::try_from(gap.num_milliseconds()).ok()).unwrap_or_default();
     PollWatch {
         scope_id: scope_id.into(),
@@ -48,7 +48,7 @@ pub fn watched(previous: Option<&PollWatch>, scope_id: &str, at: &UtcInstant, se
         },
         ended: previous.map(|watch| watch.ended.clone()).unwrap_or_default(),
         // An incomplete poll doesn't show that a wait is gone.
-        short: previous.filter(|_| !sees_every_session).map(|watch| watch.short.clone()).unwrap_or_default(),
+        short: previous.filter(|_| !sees_every_waiter).map(|watch| watch.short.clone()).unwrap_or_default(),
         pausing: vec![],
         long: vec![],
         texts: previous.map(|watch| still_useful(&watch.texts, at)).unwrap_or_default(),
@@ -81,13 +81,13 @@ pub fn shared_waits<'a, Wait, S, L>(
 /// Whether a read shows that nobody waits for `resource` at that moment.
 pub fn nobody_waits_for<S: ActivitySession, L: ActivityLock>(
     index: &ActivityIndex<'_, ActivityPoint<S, L>>,
-    sees_every_session: bool,
+    sees_every_waiter: bool,
     resource: &ObservedWaitResource,
 ) -> bool {
     let waits = |row: &&ActivityPoint<S, L>| {
         row.request_wait().is_some_and(|wait| wait.identified_resources.contains(resource))
     };
-    sees_every_session && !index.by_key().values().any(waits)
+    sees_every_waiter && !index.by_key().values().any(waits)
 }
 
 /// Whether a wait for `resource` belongs to this case.

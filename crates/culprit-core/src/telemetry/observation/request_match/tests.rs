@@ -128,14 +128,14 @@ fn plain_activity_reports_earliest_refusal_and_admits_a_poll_that_says_it_was_cu
         scope: culprit_model::MeasurementScope::Database,
         population: ActivityPopulation::UserSessionsCurrentRequestsAndBlockers,
         native_rows: 2,
-        waiting_rows: None,
+        counted: Default::default(),
         observations: 2,
         coverage: StateSourceCoverage::collected("fixture".into(), 2),
     };
     let describe = |snapshot| source(SourceObservation::Activity { snapshot, header: None, scope: None });
     let too_many = ActivitySnapshotDescription {
         native_rows: 3,
-        waiting_rows: None,
+        counted: Default::default(),
         observations: 3,
         coverage: StateSourceCoverage::collected("fixture".into(), 3),
         ..snapshot.clone()

@@ -14,9 +14,11 @@ pub use crate::activity::FRAME_CLOCK;
 /// What a poll keeps when there are more sessions than it takes. A blocker comes before those that wait for it, so a
 /// waiter is never shown without the blocker that SQL Server named, as long as that session is visible at all.
 ///
-/// SQL Server reserves memory for this sort. On SQL Server 2022 it was between 3,376 and 4,472 KB with 670 sessions. A
-/// statement that wants more than 5,120 KB waits in the queue for large grants, behind the very queries that a poll has
-/// to see. Measure it again when the poll reads another column.
+/// SQL Server reserves memory for this sort. On SQL Server 2022 it was between 3,376 and 4,472 KB with 670 sessions, and
+/// up to 4,880 KB with 1,047 sessions. A statement that wants more than 5,120 KB waits in the queue for large grants,
+/// behind the very queries that a poll has to see. The counts of each kind of session and the reserved memory of a
+/// statement were measured one at a time, not together. So one more column can be too much. Measure it again before the
+/// poll reads another one.
 const MOST_USEFUL_FIRST: &str = "ORDER BY CASE WHEN a.reported_blocker=1 THEN 0
   WHEN NULLIF(a.blocking_session_id,a.session_id)<>0 THEN 1
   WHEN a.request_id IS NOT NULL AND a.wait_type IS NOT NULL THEN 2 WHEN a.request_id IS NOT NULL THEN 3
@@ -25,6 +27,26 @@ const MOST_USEFUL_FIRST: &str = "ORDER BY CASE WHEN a.reported_blocker=1 THEN 0
  COALESCE(a.transaction_start,'9999'),a.session_id,a.request_id";
 /// The number of rows before `TOP` takes its part of them.
 pub(super) const ROWS_IN_SCOPE: &str = "rows_in_scope";
+/// How many of these rows wait, run a request, or only have a transaction open.
+pub(super) const ROWS_WAITING: &str = "rows_waiting";
+pub(super) const ROWS_RUNNING: &str = "rows_running";
+pub(super) const ROWS_IDLE_IN_TRANSACTION: &str = "rows_idle_in_transaction";
+
+/// Every count uses the same window, so the server goes through the rows once for all of them. The three counts of a kind
+/// added up to 56 KB to the reserved memory and no processor time that could be measured.
+fn counted_rows() -> String {
+    let of = |rows: &str, name: &str| format!("SUM(CASE WHEN {rows} THEN 1 ELSE 0 END) OVER() AS {name},");
+    [
+        format!("COUNT_BIG(*) OVER() AS {ROWS_IN_SCOPE},"),
+        of("a.request_id IS NOT NULL AND (a.wait_type IS NOT NULL OR a.blocking_session_id<>0)", ROWS_WAITING),
+        of("a.request_id IS NOT NULL", ROWS_RUNNING),
+        of(
+            "a.request_id IS NULL AND (a.transaction_id IS NOT NULL OR a.open_transaction_count>0)",
+            ROWS_IDLE_IN_TRANSACTION,
+        ),
+    ]
+    .concat()
+}
 
 /// Conditional projections share one native point clock without redeclaring batch-scoped SQL variables.
 pub fn frame_select(rows: &str, identity: IdentityDetail, policy: QueryPolicy) -> String {
@@ -47,11 +69,8 @@ pub fn frame_select_with_context(
             "JOIN sys.dm_user_db_resource_governance g ON g.database_id=DB_ID() AND g.database_name=d.database_name",
         ),
     };
-    let (counted, ordering) = if matches!(policy, QueryPolicy::Activity) {
-        (format!("COUNT_BIG(*) OVER() AS {ROWS_IN_SCOPE},"), MOST_USEFUL_FIRST)
-    } else {
-        (String::new(), "")
-    };
+    let (counted, ordering) =
+        if matches!(policy, QueryPolicy::Activity) { (counted_rows(), MOST_USEFUL_FIRST) } else { (String::new(), "") };
     let hints = policy.hints();
     format!(
         r#"SELECT TOP (@P1) /* culprit */

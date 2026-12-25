@@ -390,6 +390,10 @@ impl<S: ActivitySession> ActivitySession for Option<Box<S>> {
 }
 
 impl<Session: ActivitySession, Lock: ActivityLock> ActivityFrameEntry for ActivityPoint<Session, Lock> {
+    fn is_kind(&self, kind: super::SessionKind) -> bool {
+        kind.includes(self)
+    }
+
     fn blocking_owners(&self) -> &[ActivityWaitOwner] {
         self.wait.as_ref().map_or(&[], |wait| wait.owners.as_slice())
     }

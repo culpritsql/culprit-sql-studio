@@ -40,6 +40,8 @@ pub use culprit_model::request_code::{CodeContent, CodeIdentity, CodePhase, Name
 pub use work::{RequestWork, WorkKind, WorkName};
 mod previous;
 pub use previous::PreviousRequest;
+mod counted;
+pub use counted::{CountedSessions, SessionKind};
 mod counters;
 pub use counters::{ActivityCounters, RequestResourceCounters};
 mod context;
@@ -265,10 +267,10 @@ pub struct ActivitySnapshotDescription {
     /// it has if the server didn't count them.
     pub native_rows: u32,
     pub observations: u32,
-    /// How many of the server's rows waited for a lock. None when the server didn't count them.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub waiting_rows: Option<u32>,
+    /// How many of the server's rows there were of each kind.
+    #[serde(default, skip_serializing_if = "CountedSessions::is_empty")]
+    #[ts(as = "Option<CountedSessions>", optional)]
+    pub counted: CountedSessions,
     pub coverage: StateSourceCoverage,
 }
 impl ActivitySnapshotDescription {
@@ -309,9 +311,19 @@ impl ActivitySnapshotDescription {
         }
     }
 
-    /// How many sessions that waited for a lock a read left out, if `seen` of its own rows waited for one.
-    pub fn missing_waiters(&self, seen: u32) -> Option<u32> {
-        self.waiting_rows?.checked_sub(seen)
+    /// Whether nothing but its limit kept this read from every session.
+    fn lacks_only_the_rest(&self) -> bool {
+        self.cut_off().is_some() && self.coverage.error_code.is_none()
+    }
+
+    /// Whether the read can show that somebody is gone. What it stopped before may be only sessions of another kind.
+    pub fn can_show_absence(&self) -> bool {
+        self.coverage.fully_observed() || self.lacks_only_the_rest() && !self.counted.is_empty()
+    }
+
+    /// Whether a read that stopped at its limit still has every session of `kind`. `listed` counts those that it has.
+    fn has_all_before_its_limit(&self, kind: SessionKind, listed: impl Fn(SessionKind) -> usize) -> bool {
+        self.lacks_only_the_rest() && self.counted.are_all_listed(kind, listed)
     }
 
     pub fn is_valid(&self) -> bool {
@@ -321,7 +333,7 @@ impl ActivitySnapshotDescription {
                 .is_some_and(|bounds| bounds.contains(&self.at))
             && self.coverage.is_valid()
             && self.coverage.records == self.observations
-            && self.waiting_rows.is_none_or(|waiting| waiting <= self.native_rows)
+            && self.counted.is_valid_for(self.native_rows)
             && (!self.coverage.complete_scope || self.observations == self.native_rows)
             && (!self.coverage.complete_scope
                 || matches!(
@@ -393,7 +405,7 @@ mod tests {
             scope: MeasurementScope::Database,
             population: ActivityPopulation::DefaultDatabaseConnections,
             native_rows: 2,
-            waiting_rows: None,
+            counted: Default::default(),
             observations: 1,
             coverage: StateSourceCoverage::observed("activity".into(), 1, false),
         };
@@ -416,7 +428,7 @@ mod tests {
             scope: culprit_model::MeasurementScope::Database,
             population: ActivityPopulation::ClientBackends,
             native_rows: records,
-            waiting_rows: None,
+            counted: Default::default(),
             observations: records,
             coverage: StateSourceCoverage::observed("activity".into(), records, complete),
         }
@@ -446,18 +458,25 @@ mod tests {
     }
 
     #[test]
-    fn a_poll_that_was_cut_off_says_how_many_waiting_sessions_it_left_out() {
-        let mut poll = description(5, false);
-        assert_eq!(poll.missing_waiters(5), None, "a server that counted none of them says nothing");
-        poll.native_rows = 681;
-        for (waiting, seen, missing) in [(5, 5, Some(0)), (7, 5, Some(2)), (4, 5, None)] {
-            poll.waiting_rows = Some(waiting);
-            assert_eq!(poll.missing_waiters(seen), missing, "{waiting} of the server, {seen} seen");
-        }
-        for (waiting, valid) in [(681, true), (682, false)] {
-            poll.waiting_rows = Some(waiting);
-            assert_eq!(poll.is_valid(), valid, "{waiting}");
-        }
+    fn a_poll_that_was_cut_off_has_all_of_a_kind_if_the_server_counted_no_more() {
+        let mut poll = description(500, false);
+        poll.native_rows = 700;
+        poll.coverage.stopped = Some(CollectionStop::RowLimit);
+        assert!(!poll.can_show_absence(), "a server that counted nobody says nothing");
+        poll.counted.waiting = Some(5);
+        assert!(poll.is_valid() && poll.can_show_absence());
+        let has_all = |poll: &ActivitySnapshotDescription, seen: usize| {
+            poll.has_all_before_its_limit(SessionKind::WaitsForLock, |_| seen)
+        };
+        assert!(has_all(&poll, 5) && !has_all(&poll, 4));
+        let mut refused = poll.clone();
+        refused.coverage.error_code = Some(culprit_model::error::ErrorCode::PermissionDenied);
+        assert!(!refused.can_show_absence() && !has_all(&refused, 5), "it can't see everybody that it counts");
+        let mut stopped = poll.clone();
+        stopped.coverage.stopped = Some(CollectionStop::TimedOut);
+        assert!(!stopped.can_show_absence() && !has_all(&stopped, 5));
+        poll.counted.waiting = Some(701);
+        assert!(!poll.is_valid(), "more than there are");
     }
 
     #[test]

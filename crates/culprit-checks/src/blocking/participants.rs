@@ -38,7 +38,7 @@ where
         return Ok(DerivedParticipants::default());
     }
     let read_complete = frame.read_complete();
-    let seen = SeenAt { sees_every_session: came_to_every_end(&result.closure, read_complete), ..frame.into() };
+    let seen = SeenAt { sees_every_waiter: came_to_every_end(&result.closure, read_complete), ..frame.into() };
     named(&seen, &result.focus.original.key, queue, read_complete, classifier)
 }
 
@@ -233,9 +233,9 @@ mod tests {
             result.closure.status = status;
             let receipts = rows.each_ref().map(receipt);
             let receipts = rows.iter().zip(&receipts).map(|(row, receipt)| (row.key.clone(), receipt)).collect();
-            let sees_every_session = came_to_every_end(&result.closure, read_complete);
+            let sees_every_waiter = came_to_every_end(&result.closure, read_complete);
             let rows_by_key = index(&rows);
-            let seen = SeenAt::new(&rows_by_key, &receipts, AT, sees_every_session);
+            let seen = SeenAt::new(&rows_by_key, &receipts, AT, sees_every_waiter);
             let taken = named(&seen, &rows[0].key, &no_queue(), read_complete, &ENGINE).unwrap();
             assert!(session(&taken, "43").is(role), "{status:?} {read_complete}");
         }

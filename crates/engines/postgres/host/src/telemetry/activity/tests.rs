@@ -236,7 +236,7 @@ async fn a_drained_row_witness_retains_the_prefix_with_partial_native_coverage()
     let native = capture.description.observation.activity().unwrap();
     assert!(native.is_valid());
     assert_eq!(capture.records.len(), 1);
-    assert_eq!((native.cut_off(), native.waiting_rows), (Some((1, 681)), Some(5)));
+    assert_eq!((native.cut_off(), native.counted.waiting_for_lock), (Some((1, 681)), Some(5)));
     assert_eq!(native.coverage.stopped, Some(CollectionStop::RowLimit));
     assert!(!native.coverage.complete_scope);
     assert_eq!(reader.calls[2].1, 2);

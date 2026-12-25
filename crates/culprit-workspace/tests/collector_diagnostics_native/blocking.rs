@@ -170,7 +170,7 @@ fn observed(focus: ActivityRequestFocus, end: BlockingRequestState) -> Frame {
                     scope: culprit_model::MeasurementScope::Database,
                     population: ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers,
                     native_rows: 2,
-                    waiting_rows: None,
+                    counted: Default::default(),
                     observations: 2,
                     coverage: StateSourceCoverage::observed("postgres-blocking".into(), 2, false),
                 },

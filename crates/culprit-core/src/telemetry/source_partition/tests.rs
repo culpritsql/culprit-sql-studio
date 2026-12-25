@@ -52,7 +52,7 @@ fn source(partition: SourcePartition) -> CollectionDescription {
             scope: MeasurementScope::Database,
             population: ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers,
             native_rows: 1,
-            waiting_rows: None,
+            counted: Default::default(),
             observations: 1,
             coverage: StateSourceCoverage::observed("native-activity".into(), 1, complete),
         }),

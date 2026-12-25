@@ -273,7 +273,7 @@ pub(crate) fn snapshot() -> ActivitySnapshotDescription {
         scope: MeasurementScope::Database,
         population: ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers,
         native_rows: 2,
-        waiting_rows: None,
+        counted: Default::default(),
         observations: 2,
         coverage: StateSourceCoverage::observed("blocking".into(), 2, false),
     }

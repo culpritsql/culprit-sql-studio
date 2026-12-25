@@ -9,7 +9,7 @@ use crate::row::{NativeRow, Val};
 use crate::sql_parameter::SqlParameter;
 use crate::test_support::{activity::ActivitySource, request_memory::context};
 use culprit_model::{Counter, MeasurementScope};
-use culprit_protocol::activity::{ActivityIndex as NativeActivityIndex, ActivitySession as _};
+use culprit_protocol::activity::{ActivityIndex as NativeActivityIndex, ActivitySession as _, CountedSessions};
 use culprit_protocol::{ActivityBlockingStatus, ActivityWaitOwner, CollectionStop, SourceShutdown};
 use std::collections::BTreeSet;
 
@@ -272,7 +272,9 @@ async fn a_poll_that_is_cut_off_keeps_blockers_and_their_waiters_and_counts_the_
     let of = |all: i64, take: u32| {
         let counted = |row| {
             let columns: Vec<_> = NativeRow::columns(&row).map(|(name, value)| (name, value.clone())).collect();
-            NativeRow::new(columns.into_iter().chain([("rows_in_scope", Val::Int(all))]))
+            let counts =
+                [("rows_in_scope", all), ("rows_waiting", 1), ("rows_running", 2), ("rows_idle_in_transaction", 0)];
+            NativeRow::new(columns.into_iter().chain(counts.map(|(name, rows)| (name, Val::Int(rows)))))
         };
         let blocker = census_row(55, None, "Sleeping");
         let waiter = replace(&census_row(42, Some(0), "suspended"), &[("blocking_session_id", Val::Int(55))]);
@@ -285,6 +287,9 @@ async fn a_poll_that_is_cut_off_keeps_blockers_and_their_waiters_and_counts_the_
     let frame = crate::activity::reads::held::census::capture(&mut reader, None).await.unwrap();
     assert_eq!(frame.snapshot.cut_off(), Some((2, 681)));
     assert!(!frame.snapshot.coverage.complete_scope);
+    let counted =
+        CountedSessions { waiting_for_lock: None, waiting: Some(1), running: Some(2), idle_in_transaction: Some(0) };
+    assert_eq!(frame.snapshot.counted, counted);
     assert_eq!(frame.rows.iter().map(|row| row.key.session.id.as_str()).collect::<Vec<_>>(), ["42", "55"]);
     // The collector saves such a poll, and refuses one that doesn't say that it stopped at its limit.
     let context = context();
@@ -304,6 +309,12 @@ async fn a_poll_that_is_cut_off_keeps_blockers_and_their_waiters_and_counts_the_
         "WHEN a.open_transaction_count>0 THEN 4",
     ];
     assert!(ranks.map(rank).is_sorted());
+    for counted in [
+        "SUM(CASE WHEN a.request_id IS NOT NULL AND (a.wait_type IS NOT NULL OR a.blocking_session_id<>0) THEN 1 ELSE 0 END) OVER() AS rows_waiting",
+        "SUM(CASE WHEN a.request_id IS NOT NULL THEN 1 ELSE 0 END) OVER() AS rows_running",
+    ] {
+        assert!(query.contains(counted), "{counted}");
+    }
     // A parallel request that waits for its own workers would otherwise count as a blocker.
     assert!(query.contains("(NULLIF(observed.blocking_session_id,observed.session_id),0,1,"));
 

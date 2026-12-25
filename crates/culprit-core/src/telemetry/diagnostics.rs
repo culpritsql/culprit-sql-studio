@@ -26,6 +26,7 @@ use culprit_mssql::request_work::page_waits::capture::AskedRequests;
 pub use culprit_postgres_knowledge::diagnostic_signal::PostgresDiagnosticSignal;
 use culprit_protocol::{
     ActivityCondition, CollectionTarget, NativeReadContext, NativeRecordIdentity, SourcePartition,
+    activity::SessionKind,
     blocking::{LongRuns, WaitHead},
     collector_fleet::ActivityPolicy,
 };
@@ -182,7 +183,7 @@ impl DiagnosticEpisode {
                 snapshot.is_valid()
                     && UtcInstant::parse(&snapshot.at).is_ok_and(|at| self.history().is_ended_by(proof, &at))
                     && source.diagnostic_scope().is_ok_and(|scope| scope.same_scope(&self.scope))
-                    && self.scope.can_resolve_activity(&snapshot.coverage)
+                    && self.scope.can_resolve_activity(snapshot)
             }),
         }
     }
@@ -333,15 +334,18 @@ impl DiagnosticSignal {
             _ => self.activity_key() == Some(request),
         }
     }
-    /// Only a complete poll can show that nobody waits behind the session any more, or that the request is gone. If nobody
-    /// knows the session, the request itself has to stop waiting.
+    /// Only a poll with everybody who waits can show that nobody waits behind the session any more, and only one with
+    /// everybody who runs something that the request is gone. If nobody knows the session, the request itself has to stop
+    /// waiting.
     fn has_ended(&self, frame: &super::ActivityFrameEvidence<'_>, waits: &LockWaits<'_>) -> bool {
         if let Some(resource) = self.contended_resource() {
-            return nobody_waits_for(frame.index(), frame.sees_every_session(), resource);
+            return nobody_waits_for(frame.index(), frame.sees_all(SessionKind::Waits), resource);
         }
         match self {
             Self::LockWait { head: Some(head), .. } => waits.exclude(head),
-            Self::LockWait { head: None, key } => stopped_waiting(frame.index(), frame.sees_every_session(), key),
+            Self::LockWait { head: None, key } => {
+                stopped_waiting(frame.index(), frame.sees_all(SessionKind::WaitsForLock), key)
+            }
             _ => self.activity_key().is_some_and(|key| frame.proves_absence(key)),
         }
     }

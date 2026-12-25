@@ -379,7 +379,7 @@ fn original(case: Case, sql: &str) -> (CollectionDescription, ActivityObservatio
             scope: MeasurementScope::Database,
             population: ActivityPopulation::DefaultDatabaseConnections,
             native_rows: 1,
-            waiting_rows: None,
+            counted: Default::default(),
             observations: 1,
             coverage: StateSourceCoverage::collected("mysql-current-activity".into(), 1),
         }),

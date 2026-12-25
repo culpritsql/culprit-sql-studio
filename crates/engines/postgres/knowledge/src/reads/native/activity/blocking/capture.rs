@@ -135,7 +135,7 @@ pub async fn capture<R: culprit_protocol::text_query::MeteredQuery>(
         scope: MeasurementScope::Database,
         population: ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers,
         native_rows: count,
-        waiting_rows: None,
+        counted: Default::default(),
         observations: count,
         coverage,
     };

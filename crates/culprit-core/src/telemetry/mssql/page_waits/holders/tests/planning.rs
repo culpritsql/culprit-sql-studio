@@ -51,7 +51,7 @@ impl Scenario {
                 scope: culprit_model::MeasurementScope::Database,
                 population: ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers,
                 native_rows: 1,
-                waiting_rows: None,
+                counted: Default::default(),
                 observations: 1,
                 coverage: StateSourceCoverage::collected(focus.participant.source, 1),
             }),

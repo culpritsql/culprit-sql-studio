@@ -130,7 +130,7 @@ pub(super) async fn capture_activity(
         at: at.into(),
         scope: culprit_model::MeasurementScope::Database,
         native_rows: u32::from(observation.is_some()),
-        waiting_rows: None,
+        counted: Default::default(),
         observations: u32::from(observation.is_some()),
         coverage: StateSourceCoverage::collected("live_requests".into(), u32::from(observation.is_some())),
     });

@@ -38,7 +38,9 @@ use crate::statement_texts::{StatementText, WantedText, statement_texts};
 use culprit_model::coverage::UnreadCount;
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
 use culprit_model::{ActivityKey, Error, ErrorCode, Result, SourceFailure, StateSourceCoverage};
-use culprit_protocol::activity::{ActivityDetailStatus, ActivityWaitOwner, CodeContent, MissingReason, RequestCode};
+use culprit_protocol::activity::{
+    ActivityDetailStatus, ActivityWaitOwner, CodeContent, CountedSessions, MissingReason, RequestCode,
+};
 use culprit_protocol::activity::{ActivityFrameParticipant, ActivityIndex as NativeActivityIndex};
 use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
 use std::collections::BTreeSet;
@@ -162,6 +164,7 @@ pub struct ActivityFrame {
 pub struct ActivityBaseline {
     pub frame: ActivityFrame,
     pub native_rows: u32,
+    pub counted: CountedSessions,
     pub coverage: StateSourceCoverage,
     restriction: Option<Error>,
 }
@@ -394,7 +397,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
         frame.validate()?;
         let limited = native_rows > limit;
         if limited {
-            native_rows = rows_in_scope(first)?.map_or(native_rows, |rows| rows.max(native_rows));
+            native_rows = counted_rows(first, sql::ROWS_IN_SCOPE)?.map_or(native_rows, |rows| rows.max(native_rows));
         }
         let complete = database_wide && represented && !limited;
         let mut coverage = StateSourceCoverage::observed(
@@ -411,7 +414,14 @@ impl<R: SqlServerSession> ActivityReader<R> {
         } else if !complete {
             coverage.stopped = Some(CollectionStop::SourceUnavailable);
         }
-        Ok(ActivityBaseline { frame, native_rows, coverage, restriction })
+        let counted = CountedSessions {
+            // The request can wait for another reason than a lock, so that kind has no count of its own.
+            waiting_for_lock: None,
+            waiting: counted_rows(first, sql::ROWS_WAITING)?,
+            running: counted_rows(first, sql::ROWS_RUNNING)?,
+            idle_in_transaction: counted_rows(first, sql::ROWS_IDLE_IN_TRANSACTION)?,
+        };
+        Ok(ActivityBaseline { frame, native_rows, counted, coverage, restriction })
     }
     /// Adds the texts of the selected rows of this frame: of a request its statement, or the batch that SQL Server names no
     /// statement of, and of an idle session its last batch, if the caller asks for those. One query reads all of them.
@@ -464,11 +474,11 @@ impl<R: SqlServerSession> ActivityReader<R> {
 }
 
 /// How many rows the server had for a read that took only the first of them. Not every read counts them.
-fn rows_in_scope(row: &NativeRow) -> Result<Option<u32>> {
-    if !row.columns().any(|(name, _)| name == sql::ROWS_IN_SCOPE) {
+fn counted_rows(row: &NativeRow, counted: &str) -> Result<Option<u32>> {
+    if !row.columns().any(|(name, _)| name == counted) {
         return Ok(None);
     }
-    let rows = u32::try_from(crate::row::integer(row, sql::ROWS_IN_SCOPE)?).map_err(|_| invalid_data())?;
+    let rows = u32::try_from(crate::row::integer(row, counted)?).map_err(|_| invalid_data())?;
     Ok(Some(rows.min(culprit_protocol::activity::MAX_ACTIVITY_NATIVE_ROWS)))
 }
 

@@ -3,7 +3,7 @@ use super::Blocking;
 use crate::telemetry::{ActivityFrameEvidence, ActivityObservation};
 use culprit_checks::blocking::{Waits, from_activity};
 use culprit_model::{ActivityKey, Engine, engine_access::EngineAccess, error::Result};
-use culprit_protocol::blocking::WaitPlace;
+use culprit_protocol::{activity::SessionKind, blocking::WaitPlace};
 
 pub fn analyze_activity_in(frame: &ActivityFrameEvidence<'_>, engine: Engine) -> Result<Option<Blocking>> {
     EngineAccess::admitted(engine).require_owner(frame.source().target.engine())?;
@@ -16,7 +16,7 @@ pub fn place_in<'a>(
     key: &ActivityKey,
     engine: Engine,
 ) -> WaitPlace<'a, ActivityObservation> {
-    Waits::for_anything(frame.index(), frame.sees_every_session()).place(key, engine.spec())
+    Waits::for_anything(frame.index(), frame.sees_all(SessionKind::Waits)).place(key, engine.spec())
 }
 
 #[cfg(test)]

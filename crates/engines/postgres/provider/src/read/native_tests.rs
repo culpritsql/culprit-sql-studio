@@ -417,7 +417,7 @@ async fn native_poll_keeps_the_waiting_sessions_of_a_crowded_server_and_says_how
         assert_eq!(waited.is_some_and(|ms| (1_000..60_000).contains(&ms)), dated, "{waited:?}");
     }
     assert!(owner.idle && owner.key.transaction.is_some(), "the holder comes before the idle crowd");
-    assert_eq!(poll.snapshot.waiting_rows, Some(2));
+    assert_eq!(poll.snapshot.counted.waiting_for_lock, Some(2));
     assert!(poll.snapshot.native_rows >= 15 && poll.snapshot.observations == 3);
     assert_eq!(poll.snapshot.coverage.stopped, Some(CollectionStop::RowLimit));
     run("ROLLBACK").await.unwrap();

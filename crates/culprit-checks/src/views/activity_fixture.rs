@@ -297,7 +297,7 @@ pub(super) fn source(rows: usize) -> Source {
             scope: MeasurementScope::Database,
             population: ActivityPopulation::UserSessionsCurrentRequestsAndBlockers,
             native_rows: rows as u32,
-            waiting_rows: None,
+            counted: Default::default(),
             observations: rows as u32,
             coverage: StateSourceCoverage::collected(SOURCE.into(), rows as u32),
         },

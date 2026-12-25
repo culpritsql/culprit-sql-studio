@@ -370,7 +370,7 @@ mod tests {
                     scope: culprit_model::MeasurementScope::Database,
                     population: culprit_protocol::activity::ActivityPopulation::UserSessionsCurrentRequestsAndBlockers,
                     native_rows: 4,
-                    waiting_rows: None,
+                    counted: Default::default(),
                     observations: 4,
                     coverage: culprit_model::StateSourceCoverage::collected("sessions".into(), 4),
                 },

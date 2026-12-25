@@ -1,15 +1,16 @@
 use super::{
     ActivityBlockingStatus, ActivityCondition, ActivityObservation, ActivityScopeBasis, ActivityWait,
-    DiagnosticEpisode, DiagnosticFocus, DiagnosticLifecycle, DiagnosticObservationUpdate, DiagnosticSignal, actor,
-    frame, frame_for, lock_wait_actor, observe, observe_again,
+    CollectionDescription, DiagnosticCaptureRef, DiagnosticEpisode, DiagnosticEvidenceRef, DiagnosticFocus,
+    DiagnosticLifecycle, DiagnosticObservationUpdate, DiagnosticSignal, SourceObservation, actor,
+    after_fifteen_quiet_minutes, frame, frame_for, lock_wait_actor, observe, observe_again,
 };
 use crate::telemetry::{ActivityBlockingFocusResult, activity::tests::native_session_context};
 use culprit_checks::blocking::remember_texts;
 use culprit_model::{Counter, EngineId, plan::DefinitionPayload};
 use culprit_portable_roster::engine_ids::{MYSQL, POSTGRES, YUGABYTE};
 use culprit_protocol::{
-    ActivityWaitOwner, DiagnosticAnalysisStatus, UnknownWaitOwner,
-    activity::{ChainAnswer, ChainMember, ChainRead},
+    ActivityWaitOwner, CollectionStop, DiagnosticAnalysisStatus, UnknownWaitOwner,
+    activity::{ChainAnswer, ChainMember, ChainRead, CountedSessions},
     collector_fleet::DiagnosticAnalysisIssue,
 };
 
@@ -203,6 +204,61 @@ fn engines_whose_poll_names_no_blocker_keep_a_case_for_each_waiter() {
         assert_eq!(ended.signal.activity_key().unwrap().session.id, "60");
         assert_eq!(ended.issue, Some(DiagnosticAnalysisIssue::NativeContextGone), "nothing is left to ask about");
     }
+}
+
+/// The read stopped at its limit. The server had 700 sessions and counted them before that.
+fn cut_off(
+    rows: Vec<ActivityObservation>,
+    counted: CountedSessions,
+) -> (CollectionDescription, DiagnosticCaptureRef, Vec<(DiagnosticEvidenceRef, ActivityObservation)>) {
+    let mut poll = frame(2, rows, false);
+    let SourceObservation::Activity { snapshot, .. } = &mut poll.0.observation else { panic!("a poll") };
+    (snapshot.native_rows, snapshot.counted) = (700, counted);
+    snapshot.coverage.stopped = Some(CollectionStop::RowLimit);
+    assert!(snapshot.is_valid());
+    poll
+}
+
+#[test]
+fn a_poll_that_stopped_at_its_limit_ends_a_case_if_it_has_everybody_who_could_keep_it_open() {
+    use DiagnosticLifecycle::{Active, Resolved, Uncertain};
+    let after = |opened: ActivityObservation, rows: Vec<ActivityObservation>, counted: CountedSessions| {
+        let first = observe(&frame(1, vec![opened, idle("51", "9001")], true), None);
+        let next = observe(&cut_off(rows, counted), Some(&first.checkpoint));
+        let id = &only(&first.checkpoint.episodes).id;
+        next.revisions.iter().find(|revision| revision.episode.id == *id).unwrap().episode.lifecycle
+    };
+    let nobody = CountedSessions::default();
+    let waiting = |all: u32| CountedSessions { waiting: Some(all), ..nobody };
+    let for_locks = |all: u32| CountedSessions { waiting_for_lock: Some(all), ..nobody };
+    let of_lock_wait = |rows, counted| after(behind("60", "51"), rows, counted);
+    let committed = || vec![idle("52", "9002")];
+    for all_listed in [waiting(0), for_locks(0)] {
+        assert_eq!(of_lock_wait(committed(), all_listed), Resolved, "{all_listed:?}");
+    }
+    for one_missing in [waiting(1), for_locks(1), nobody] {
+        assert_eq!(of_lock_wait(committed(), one_missing), Uncertain, "{one_missing:?}");
+    }
+    assert_eq!(of_lock_wait(vec![waiter("61", unnamed(), 10)], waiting(1)), Uncertain, "it may wait for session 51");
+    assert_eq!(of_lock_wait(vec![behind("61", "51"), idle("51", "9001")], waiting(1)), Active);
+
+    let mut long = actor();
+    long.key.session.id = "60".into();
+    long.wait = None;
+    long.elapsed_ms = Some(Counter::new(3_600_000));
+    let running = |all: u32| CountedSessions { running: Some(all), ..nobody };
+    let of_long_request = |counted| after(long.clone(), committed(), counted);
+    assert_eq!(of_long_request(running(0)), Resolved);
+    assert_eq!(of_long_request(running(1)), Uncertain);
+    assert_eq!(of_long_request(waiting(0)), Uncertain, "it can run on without a wait");
+
+    let of_page = |counted| {
+        let first = observe(&frame(1, vec![actor()], true), None);
+        let quiet = after_fifteen_quiet_minutes(&first.checkpoint);
+        only(&[observe(&cut_off(committed(), counted), Some(&quiet)).revisions[0].episode.clone()]).lifecycle
+    };
+    assert_eq!((of_page(waiting(0)), of_page(waiting(1))), (Resolved, Uncertain));
+    assert_eq!(of_page(for_locks(0)), Uncertain, "nobody waits for a page in a wait for a lock");
 }
 
 /// A login with rights in one database sees that database whole. Of a session in another one it only learns the number.

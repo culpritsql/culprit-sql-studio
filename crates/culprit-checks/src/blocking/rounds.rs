@@ -12,10 +12,10 @@ use std::cmp::Reverse;
 
 /// Keeps in `watch` which requests of this poll a poll has ever seen in a pause of their own.
 ///
-/// An incomplete poll doesn't show that a request it didn't list has ended.
+/// A poll that doesn't have every request doesn't show that one it didn't list has ended.
 pub fn watch_pauses<'a, S: 'a, L: 'a>(
     rows: impl IntoIterator<Item = &'a ActivityPoint<S, L>>,
-    sees_every_session: bool,
+    sees_every_request: bool,
     before: Option<&PollWatch>,
     watch: &mut PollWatch,
 ) {
@@ -35,7 +35,7 @@ pub fn watch_pauses<'a, S: 'a, L: 'a>(
         };
         Some(PausingRequest { request: row.key.clone(), at_work_ms: at_work_ms.map(Counter::new) })
     });
-    let unlisted = known.iter().filter(|one| !sees_every_session && rows.iter().all(|row| row.key != one.request));
+    let unlisted = known.iter().filter(|one| !sees_every_request && rows.iter().all(|row| row.key != one.request));
     watch.pausing = seen.chain(unlisted.cloned()).take(MAX_PAUSING_REQUESTS).collect();
 }
 

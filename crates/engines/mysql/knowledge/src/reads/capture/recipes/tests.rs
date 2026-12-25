@@ -196,6 +196,9 @@ impl Session {
                 .filter(|row| row.unsigned("id").is_ok_and(|id| parameters.contains(&Value::UInt(id.unwrap()))))
                 .collect(),
             _ if sql.contains("e.THREAD_ID IN (") => vec![actor::text(2, 3, "UPDATE shop.items SET price = 2")],
+            _ if sql.contains("AS waiting_sessions") => {
+                vec![waiter().with_fields(&[("sessions", 1u64.into()), ("waiting_sessions", 1u64.into())])]
+            }
             _ if sql.contains("FROM performance_schema.threads") => vec![waiter()],
             _ if sql.contains("FROM performance_schema.events_statements_histogram_by_digest")
                 || sql == crate::thread_pool::groups_query()
@@ -385,6 +388,21 @@ fn every_read_sends_exactly_the_statements_of_its_row() {
         }
         assert!(finished, "{} completed on no server, so its row is not proven", read.id);
     }
+}
+
+/// By that number, a poll that stops at its limit knows whether it still has everybody who waits for a lock.
+#[test]
+fn a_poll_hands_on_how_many_sessions_wait_if_the_release_counts_them() {
+    let mut counted = BTreeSet::new();
+    for version in VERSIONS {
+        let host = Host { version, instrumented: true, ..Default::default() };
+        let mut session = Session { host, sent: vec![] };
+        let poll = complete(activity::capture(&mut session, &host, &CollectionBudget::default())).unwrap();
+        let asks = session.sent.iter().any(|sql| sql.contains("AS waiting_sessions"));
+        assert_eq!(poll.snapshot.counted.waiting_for_lock, asks.then_some(1), "{version}");
+        counted.insert(asks);
+    }
+    assert!(counted.contains(&true));
 }
 
 #[test]

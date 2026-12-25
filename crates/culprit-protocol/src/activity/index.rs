@@ -19,6 +19,8 @@ pub trait ActivityFrameEntry {
         &[]
     }
     fn entry_is_valid(&self) -> bool;
+    /// Whether the session did this at the moment of the read.
+    fn is_kind(&self, kind: super::SessionKind) -> bool;
 }
 
 /// Single-engine native activity participant whose own type enforces its engine's
@@ -171,6 +173,10 @@ mod tests {
         fn entry_is_valid(&self) -> bool {
             self.key.is_valid()
         }
+
+        fn is_kind(&self, kind: crate::activity::SessionKind) -> bool {
+            kind == crate::activity::SessionKind::Runs && self.key.request.is_some()
+        }
     }
 
     impl ActivityFrameParticipant for Row {
@@ -296,6 +302,9 @@ mod tests {
             }
             fn entry_is_valid(&self) -> bool {
                 self.0.is_valid()
+            }
+            fn is_kind(&self, _: crate::activity::SessionKind) -> bool {
+                false
             }
         }
         let first = EntryOnly(ActivityKey {

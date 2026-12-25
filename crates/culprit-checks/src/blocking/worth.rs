@@ -129,7 +129,7 @@ pub fn worth_opening<Wait: Trouble>(seen: &[Candidate<'_, Wait>], crowds: &BTree
 pub fn worth_a_case<'a, Wait: Trouble, S, L>(
     seen: Vec<SharedWait<'a, Wait, ActivityPoint<S, L>>>,
     is_open: impl Fn(&Wait) -> bool,
-    sees_every_session: bool,
+    sees_every_waiter: bool,
     before: Option<&PollWatch>,
     watch: &mut PollWatch,
 ) -> Vec<SharedWait<'a, Wait, ActivityPoint<S, L>>> {
@@ -137,7 +137,7 @@ pub fn worth_a_case<'a, Wait: Trouble, S, L>(
     let is_recent = |crowd: &&WaitCrowd| {
         u64::try_from((watch.at.datetime() - crowd.at.datetime()).num_milliseconds()).is_ok_and(|age| age < QUIET_MS)
     };
-    let crowds = before.filter(|_| sees_every_session).map(|last| last.short.crowds.iter()).into_iter().flatten();
+    let crowds = before.filter(|_| sees_every_waiter).map(|last| last.short.crowds.iter()).into_iter().flatten();
     let crowds = crowds.filter(is_recent).map(|crowd| crowd.trouble.as_str()).collect();
     let candidates = seen.iter().map(|one| Candidate {
         wait: &one.wait,
@@ -145,7 +145,7 @@ pub fn worth_a_case<'a, Wait: Trouble, S, L>(
         is_open: is_open(&one.wait),
     });
     let worth = worth_opening(&candidates.collect::<Vec<_>>(), &crowds);
-    if sees_every_session {
+    if sees_every_waiter {
         for trouble in worth.crowds {
             watch.short.remember_crowd(WaitCrowd { trouble, at: watch.at.clone() });
         }

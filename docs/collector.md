@@ -2319,6 +2319,20 @@ A poll that sees such a request for the first time can't know whether it pauses.
 request was already running at the last poll, less than 15 minutes ago, and no poll has seen it pause. After a start of
 the collector that takes one more poll. The incident still shows how long the server says that the request has run.
 
+A poll takes at most 500 sessions by default. If the server has more, the poll takes first those who block, wait or run
+something, and stops at its limit. It can still end an incident, because the server counts in the same query how many
+sessions there are of each kind:
+
+| Engine | Counted | What a poll can then end although it stopped at its limit |
+|---|---|---|
+| SQL Server and Azure SQL | Sessions that wait, that run a request, and that run nothing but have a transaction open | Lock waits, page waits and requests that ran for long |
+| PostgreSQL | Sessions that wait for a lock | Lock waits |
+| MySQL 8.0 and MariaDB 10.2, or later | Sessions that wait for a lock, if the login has the PROCESS privilege | Lock waits |
+| YugabyteDB, ClickHouse and earlier releases of MySQL and MariaDB | None | Nothing |
+
+If the poll has as many sessions of a kind as the server counted, nobody of that kind is missing. If one is missing, the
+incident stays open.
+
 Everybody who waits behind the same session is one incident, for as long as that session's transaction goes on. Everybody
 who waits for the same page is one incident too. Such waits come and go within milliseconds, so one poll without them
 says little: the incident ends when the polls have covered 15 minutes without a wait for the page. If the wait returns

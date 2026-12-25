@@ -135,7 +135,7 @@ mod tests {
             scope: MeasurementScope::Database,
             population: ActivityPopulation::UserSessionsCurrentRequestsAndBlockers,
             native_rows: header_observations,
-            waiting_rows: None,
+            counted: Default::default(),
             observations: header_observations,
             coverage: StateSourceCoverage::collected(crate::source_id::SESSIONS.into(), header_observations),
         };

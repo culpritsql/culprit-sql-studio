@@ -13,7 +13,10 @@ use culprit_model::{
 };
 use culprit_protocol::{
     ActivityCondition, ActivityWaitOwner, DiagnosticLifecycle, TransactionWaitOwner,
-    activity::{ActivityFrameEvidence, ActivityLock, ChainReads, NativeSessionDetails, PreviousRequest, RequestPoint},
+    activity::{
+        ActivityFrameEvidence, ActivityLock, ChainReads, NativeSessionDetails, PreviousRequest, RequestPoint,
+        SessionKind,
+    },
     blocking::{WaitNode, WaitPlace, WaitPosition},
     collector_fleet::DiagnosticAnalysisIssue,
     derived_diagnosis::explanation::IncidentExplanation,
@@ -154,7 +157,7 @@ fn waiting_for<N: NativeSessionDetails, L: ActivityLock, Source>(
 ) -> Option<Message> {
     let ActivityWaitOwner::Session { id: session, .. } = &place.root.as_ref()?.party else { return None };
     let waiters = Some(place.waiters).filter(|waiters| *waiters > 0)?;
-    let whole = frame.read_complete() && frame.native().coverage.fully_observed();
+    let whole = frame.sees_all(SessionKind::Waits);
     let mut words = vec![message!(
         "view.unanswered.idle_waiters",
         session = session.as_str(),

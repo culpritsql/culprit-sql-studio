@@ -14,6 +14,7 @@ use culprit_model::{ActivityKey, ActivityScopeBasis, error_detail::CollectionSto
 use culprit_protocol::diagnostic_revision::RevisionSignal;
 use culprit_protocol::{
     ActivityBlockingStatus, ActivityCondition, DiagnosticAnalysisStatus, DiagnosticCaptureRef,
+    activity::SessionKind,
     collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue},
 };
 #[cfg(any(test, feature = "test-support"))]
@@ -89,10 +90,12 @@ pub fn observe_diagnostic_activity<'l>(
     let at = culprit_model::UtcInstant::parse(&native.at).map_err(|_| culprit_model::locate_error!(invalid()))?;
     let scope = source.diagnostic_scope()?;
     let before = previous.and_then(|checkpoint| checkpoint.watch.as_ref());
-    let mut watch = watched(before, &input.source_scope_id, &at, frame.sees_every_session());
+    let sees_all_waits = frame.sees_all(SessionKind::Waits);
+    let mut watch = watched(before, &input.source_scope_id, &at, sees_all_waits);
     let requests = || rows.iter().map(|row| row.observation);
-    watch_pauses(requests(), frame.sees_every_session(), before, &mut watch);
-    let long = long_requests(requests(), frame.sees_every_session(), before, limits, &mut watch);
+    let sees_every_request = frame.sees_all(SessionKind::Runs);
+    watch_pauses(requests(), sees_every_request, before, &mut watch);
+    let long = long_requests(requests(), sees_every_request, before, limits, &mut watch);
     let mut batch = Baseline::admit(previous, &[], &scope, input, &at, analyzed_at)?;
     let mut focuses = Vec::new();
     let classified = ActivityEvidence::select_frame(&frame, policy, |row| known_limit_ms(&row.key, &long))?;
@@ -112,7 +115,7 @@ pub fn observe_diagnostic_activity<'l>(
             let conditions = classified.conditions.get(&row.key);
             !waits_for_lock(row) && conditions.is_some_and(|found| found.contains(&ActivityCondition::Blocked))
         };
-        let longest = longest_of_each(frame.index(), frame.sees_every_session(), blocked_without_lock, |row| {
+        let longest = longest_of_each(frame.index(), sees_all_waits, blocked_without_lock, |row| {
             batch.is_ongoing(&blocked(&row.key))
         });
         for row in rows.iter().map(|row| row.observation) {
@@ -134,8 +137,7 @@ pub fn observe_diagnostic_activity<'l>(
             of_requests.extend(signals.into_iter().map(|signal| (signal, row)));
         }
         cases.extend(waits::of_requests(of_requests, &long, &batch.ongoing().collect::<Vec<_>>()));
-        let cases =
-            worth_a_case(cases, |signal| batch.is_ongoing(signal), frame.sees_every_session(), before, &mut watch);
+        let cases = worth_a_case(cases, |signal| batch.is_ongoing(signal), sees_all_waits, before, &mut watch);
         for waits::Seen { wait: signal, shown_by: row, waiting } in cases {
             let reference = frame.references().get(&row.key).copied();
             let reference = reference.ok_or_else(|| culprit_model::locate_error!(invalid()))?;

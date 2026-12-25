@@ -166,7 +166,7 @@ fn log_rate_request() -> CollectionRequest {
             population: ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers,
             scope: culprit_model::MeasurementScope::Database,
             native_rows: 1,
-            waiting_rows: None,
+            counted: Default::default(),
             observations: 1,
             coverage: StateSourceCoverage::observed(original.source, 1, true),
         }),

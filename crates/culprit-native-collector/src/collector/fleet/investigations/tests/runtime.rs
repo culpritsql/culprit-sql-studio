@@ -24,8 +24,8 @@ use culprit_core::telemetry::*;
 use culprit_model::{CaptureIdentity, ErrorCode, coverage::StateSourceCoverage, error_detail::CollectionStop};
 use culprit_mssql::request_work::page_waits::{PageWaitRelation, PageWaitRequestState};
 use culprit_protocol::{
-    CollectionStatus, CollectionSubject, DiagnosticAnalysisStatus, DiagnosticLifecycle, FleetCollectionEvent,
-    FleetWork, SourceWorkState,
+    ActivitySnapshotDescription, CollectionStatus, CollectionSubject, DiagnosticAnalysisStatus, DiagnosticLifecycle,
+    FleetCollectionEvent, FleetWork, SourceWorkState,
     collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue},
 };
 use std::{path::Path, sync::atomic::Ordering};
@@ -180,6 +180,24 @@ impl Runtime {
     }
 
     async fn baseline_after(&mut self, pause: chrono::Duration, records: Vec<TelemetryRecord>) {
+        self.poll_after(pause, records, |_| {}).await;
+    }
+
+    /// The next poll as `change` leaves it, for one that doesn't see every session.
+    pub(super) async fn next_poll(
+        &mut self,
+        records: Vec<TelemetryRecord>,
+        change: impl FnOnce(&mut ActivitySnapshotDescription),
+    ) {
+        self.poll_after(chrono::Duration::seconds(1), records, change).await;
+    }
+
+    async fn poll_after(
+        &mut self,
+        pause: chrono::Duration,
+        records: Vec<TelemetryRecord>,
+        change: impl FnOnce(&mut ActivitySnapshotDescription),
+    ) {
         let activity = &mut self.fixture.backend.activity;
         let SourceObservation::Activity { snapshot: frame, .. } = &mut activity.source.observation else { panic!() };
         let at = chrono::DateTime::parse_from_rfc3339(&frame.at).unwrap() + pause;
@@ -188,7 +206,9 @@ impl Runtime {
         frame.observed_until = (at + chrono::Duration::seconds(1)).to_rfc3339();
         frame.native_rows = records.len() as u32;
         frame.observations = records.len() as u32;
+        frame.counted = Default::default();
         frame.coverage = StateSourceCoverage::collected(activity.source.source.clone(), records.len() as u32);
+        change(frame);
         activity.records = records;
         self.started -= self.scheduler.wait_allowed(self.started.elapsed(), |_| false);
         self.baseline().await;
@@ -327,10 +347,15 @@ impl Runtime {
 
     /// What came of the newest poll.
     pub(super) async fn revisions_of_last_poll(&self) -> Vec<DiagnosticRevision> {
+        self.revisions(&self.last_poll().await).await
+    }
+
+    pub(super) async fn last_poll(&self) -> CaptureIdentity {
         let status = self.fixture.outbox.status(100, None).await.unwrap();
-        let is_poll = |entry: &&OutboxEntry| matches!(entry.request.selection, CollectionSelection::Activity { .. });
-        let number = |entry: &&OutboxEntry| entry.capture.revision.as_ref().unwrap().sequence.parse::<u64>().unwrap();
-        self.revisions(&status.entries.iter().filter(is_poll).max_by_key(number).unwrap().capture).await
+        let polls = status.entries.into_iter();
+        let polls = polls.filter(|entry| matches!(entry.request.selection, CollectionSelection::Activity { .. }));
+        let last = polls.max_by_key(|entry| entry.capture.revision.as_ref().unwrap().sequence.parse::<u64>().unwrap());
+        last.expect("a poll").capture
     }
 
     pub(super) async fn revisions(&self, parent: &CaptureIdentity) -> Vec<DiagnosticRevision> {

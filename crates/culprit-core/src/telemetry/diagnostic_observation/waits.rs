@@ -7,6 +7,7 @@ use culprit_checks::blocking::{
 };
 use culprit_protocol::{
     DiagnosticAnalysisStatus, NativeRecordIdentity,
+    activity::SessionKind,
     blocking::{LongRequest, PollWatch},
     diagnostic_revision::Recurrence,
 };
@@ -15,7 +16,7 @@ use std::collections::BTreeSet;
 pub(in crate::telemetry) type LockWaits<'a> = Waits<'a, ActivityObservation>;
 
 pub(in crate::telemetry) fn lock_waits<'a>(frame: &ActivityFrameEvidence<'a>) -> LockWaits<'a> {
-    Waits::for_locks(frame.index(), frame.sees_every_session())
+    Waits::for_locks(frame.index(), frame.sees_all(SessionKind::WaitsForLock))
 }
 
 /// What each case is about, and the request that shows it in this poll.

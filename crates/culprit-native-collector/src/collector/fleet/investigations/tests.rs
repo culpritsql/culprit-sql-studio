@@ -2,6 +2,7 @@
 mod broken_rules;
 mod chain;
 mod compiler_admission;
+mod crowded;
 mod current_request_work;
 pub(in crate::collector::fleet::investigations) mod page_tasks;
 pub(in crate::collector::fleet::investigations) mod page_writers;

@@ -51,7 +51,7 @@ fn original_wait() -> OriginalWait {
             population: ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers,
             scope: culprit_model::MeasurementScope::Database,
             native_rows: 1,
-            waiting_rows: None,
+            counted: Default::default(),
             observations: 1,
             coverage: StateSourceCoverage::observed(sessions.into(), 1, true),
         }),

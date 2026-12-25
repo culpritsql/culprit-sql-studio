@@ -36,23 +36,23 @@ pub(super) struct WaitEdge<'a, Row> {
 }
 
 impl<'a, S: ActivitySession, L: ActivityLock> Waits<'a, ActivityPoint<S, L>> {
-    /// Those who wait for a lock, as far as somebody of this database does. `sees_every_session` says that the read
+    /// Those who wait for a lock, as far as somebody of this database does. `sees_every_waiter` says that the read
     /// left nobody out.
-    pub fn for_locks(index: &ActivityIndex<'a, ActivityPoint<S, L>>, sees_every_session: bool) -> Self {
+    pub fn for_locks(index: &ActivityIndex<'a, ActivityPoint<S, L>>, sees_every_waiter: bool) -> Self {
         let known = |row: &ActivityPoint<S, L>| {
             row.key.request.is_none()
                 || row.blocking_status == ActivityBlockingStatus::Known
                     && index.has_session_generation_authority(&row.key.session)
         };
-        let mut groups = groups(index, sees_every_session, waits_for_lock);
+        let mut groups = groups(index, sees_every_waiter, waits_for_lock);
         groups.retain(|group| !group.affected.is_empty());
-        Self { groups, complete: sees_every_session && index.by_key().values().all(|row| known(row)) }
+        Self { groups, complete: sees_every_waiter && index.by_key().values().all(|row| known(row)) }
     }
 
     /// Everybody whom somebody else kept waiting, for a lock or for something else.
-    pub fn for_anything(index: &ActivityIndex<'a, ActivityPoint<S, L>>, sees_every_session: bool) -> Self {
+    pub fn for_anything(index: &ActivityIndex<'a, ActivityPoint<S, L>>, sees_every_waiter: bool) -> Self {
         let waits = |row: &ActivityPoint<S, L>| waits_for_lock(row) || others(row).next().is_some();
-        Self { groups: groups(index, sees_every_session, waits), complete: sees_every_session }
+        Self { groups: groups(index, sees_every_waiter, waits), complete: sees_every_waiter }
     }
 
     /// Where this request or session stands. A session that neither waits nor is waited for has no place.
@@ -87,11 +87,11 @@ impl<'a, S: ActivitySession, L: ActivityLock> Waits<'a, ActivityPoint<S, L>> {
 /// unless `is_known` says that another one already does.
 pub fn longest_of_each<'a, S: ActivitySession, L: ActivityLock>(
     index: &ActivityIndex<'a, ActivityPoint<S, L>>,
-    sees_every_session: bool,
+    sees_every_waiter: bool,
     blocked: impl Fn(&ActivityPoint<S, L>) -> bool,
     is_known: impl Fn(&ActivityPoint<S, L>) -> bool,
 ) -> BTreeSet<&'a ActivityKey> {
-    let groups = groups(index, sees_every_session, blocked);
+    let groups = groups(index, sees_every_waiter, blocked);
     let unknown = groups.iter().filter(|group| !group.affected.iter().any(|row| is_known(row)));
     unknown.filter_map(|group| Some(&group.affected.first()?.key)).collect()
 }
@@ -103,12 +103,12 @@ pub fn waits_for_lock<S, L>(row: &ActivityPoint<S, L>) -> bool {
 /// Whether a read shows that this request doesn't wait for a lock any more. It can run on, or be over.
 pub fn stopped_waiting<S: ActivitySession, L: ActivityLock>(
     index: &ActivityIndex<'_, ActivityPoint<S, L>>,
-    sees_every_session: bool,
+    sees_every_waiter: bool,
     key: &ActivityKey,
 ) -> bool {
     let goes_on =
         |row: &&ActivityPoint<S, L>| row.blocking_status == ActivityBlockingStatus::Known && !waits_for_lock(row);
-    sees_every_session
+    sees_every_waiter
         && !index.session_generation_is_disqualified(&key.session)
         && index.by_key().get(key).is_none_or(goes_on)
 }

@@ -485,7 +485,7 @@ async fn the_poll_sees_who_waits_for_a_row_and_who_has_a_transaction_open_withou
     blocked.await.unwrap().unwrap();
     assert!(frame.snapshot.coverage.complete_scope);
     let waiting = frame.rows.iter().filter(|row| row.waiting_on_lock == Some(true)).count();
-    assert_eq!(frame.snapshot.waiting_rows, Some(waiting as u32), "the server counts the same waits");
+    assert_eq!(frame.snapshot.counted.waiting_for_lock, Some(waiting as u32), "the server counts the same waits");
     let waiters: Vec<_> = frame.rows.iter().filter(|row| row.key.session.id == waiter_id).collect();
     let [waiter] = waiters.as_slice() else { panic!("the blocked request once, not {} times", waiters.len()) };
     assert_names_the_idle_owner(&answer, waiter, &owner_id);

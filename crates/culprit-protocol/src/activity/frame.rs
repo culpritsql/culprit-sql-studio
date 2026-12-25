@@ -2,7 +2,7 @@
 //! original capture separately before consumers can make claims about a retained read.
 use super::{
     ActivityBlockingFocusResult, ActivityFocusSource, ActivityFrameEntry, ActivityIndex, ActivityLock,
-    ActivitySnapshotDescription, MAX_ACTIVITY_FRAME_OBSERVATIONS, RequestPoint, RequestSession,
+    ActivitySnapshotDescription, MAX_ACTIVITY_FRAME_OBSERVATIONS, RequestPoint, RequestSession, SessionKind,
 };
 use crate::{
     DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext, RetainedRecord, captured_snapshot::CapturedSource,
@@ -185,13 +185,21 @@ impl<'a, Row: ActivityFrameEntry, Source> ActivityFrameEvidence<'a, Row, Source>
         self.references.values().next().map(|reference| reference.capture_ref())
     }
 
-    /// One frame can establish absence only for a qualified, uninterrupted and fully read population.
+    /// Whether nobody is missing. For somebody of a known kind, `sees_all` asks for less.
     pub fn sees_every_session(&self) -> bool {
         self.read_complete && self.is_qualified() && self.native.coverage.fully_observed()
     }
 
-    pub fn proves_absence(&self, key: &ActivityKey) -> bool {
+    /// Whether the read has every session of this kind, also if it stopped at its limit.
+    pub fn sees_all(&self, kind: SessionKind) -> bool {
+        let listed = |kind| self.index.by_key().values().filter(|row| row.is_kind(kind)).count();
         self.sees_every_session()
+            || self.read_complete && self.is_qualified() && self.native.has_all_before_its_limit(kind, listed)
+    }
+
+    /// Whether what `key` names is over. A list of everybody that it could be is enough.
+    pub fn proves_absence(&self, key: &ActivityKey) -> bool {
+        SessionKind::of(key).map_or_else(|| self.sees_every_session(), |kind| self.sees_all(kind))
             && !self.index.by_key().contains_key(key)
             && !self.index.session_generation_is_disqualified(&key.session)
     }
