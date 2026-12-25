@@ -11,8 +11,9 @@ use serde::Serialize;
 
 /// For the others of a chain that a question names.
 pub const MAX_CHAIN_BYTES: usize = 24 * 1024;
-/// For what the server said about all of them, with their texts.
-pub const MAX_ANSWER_BYTES: usize = 40 * 1024;
+/// For what the server said about all of them, with their texts. With the longest names it still has room for the text of
+/// the request itself and of the one in front of it.
+pub const MAX_ANSWER_BYTES: usize = 44 * 1024;
 /// How deep the file nests a member of a question, and an answer.
 const MEMBER_DEPTH: usize = 5;
 const ANSWER_DEPTH: usize = 8;

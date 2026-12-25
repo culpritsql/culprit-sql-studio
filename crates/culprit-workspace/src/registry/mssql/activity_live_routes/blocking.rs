@@ -620,16 +620,15 @@ async fn bound_settlement_mutations_denial_and_limits_preserve_explicit_metadata
     let mut limited_values = schema_replies(metadata_endpoint(&base), metadata_endpoint(&base));
     drop(limited_values.remove(6).unwrap());
     drop(limited_values.remove(4).unwrap());
-    limited_values.push(Ok(vec![text_of(0, "SELECT id FROM dbo.orders")]));
     let limited_request =
         blocking_request(focus.clone(), CollectionBudget { max_snapshot_rows: 3, ..Default::default() });
     let (mut source, _) = open_source(limited_values, &limited_request, Some(1));
     let description = source.describe().await.unwrap();
     let records = drain(&mut *source, TelemetryStream::ActivityObservations).await;
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
-    assert_eq!(source.query_count(), 10);
-    let (_, result) = description.observation.focused_blocking_result().unwrap();
-    assert!(about(&result.answers, "42").statement.is_available(), "the limit is about the sessions");
+    assert_eq!(source.query_count(), 9, "without the locks, and nobody asks for a text that a row shows");
+    let asked = activity_observations(&records).into_iter().find(|row| row.key.session.id == "42").unwrap();
+    assert!(asked.statement.is_available(), "the limit is about the locks");
     assert!(
         explain_blocking(&description, &records)
             .metadata_queue
