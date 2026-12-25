@@ -6567,6 +6567,7 @@
   "provider.mssql.progress.unverified_request": "Current request metadata was observed. Its plan and operator counters are not qualified for this reading.",
   "provider.mssql.query_costs.partial_population": "Some retained runtime rows have unknown outcome or log-volume measurements, or their counts exceed exact display precision. Available measurements are preserved; complete cost ratios are withheld.",
   "provider.mssql.query_store.history_only": "Query Store is read-only. Retained history is available, but this mode does not record new executions on the connected replica.",
+  "provider.mssql.query_store.periods.busiest_only": "Only the {count} queries that took the most time in these two periods were compared. Others may have changed too.",
   "provider.mssql.query_store.population_group": "Query Store group {group}: {role}",
   "provider.mssql.query_store.population_invalid": "A Query Store group must use its exact nonnegative native ID.",
   "provider.mssql.query_store.population_missing": "The selected Query Store replica group is unavailable in this native catalog.",

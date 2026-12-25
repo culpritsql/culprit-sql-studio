@@ -7,7 +7,9 @@ use std::collections::BTreeMap;
 
 use culprit_model::period::{Period, PeriodData, PeriodStats, PlanPeriods, QueryPeriods, epoch};
 use culprit_model::workload::TimelineSource;
+use culprit_model::{Bounded, message};
 
+use crate::query_store::periods::MAX_QUERIES;
 use crate::query_store::reads::definitions::{Kind, MAX_QUERY_BYTES};
 use crate::query_store::reads::workload::split_parameters;
 
@@ -125,6 +127,13 @@ pub async fn collect<R: crate::session::SqlServerSession>(
         }
     }
 
+    let mut busiest: Vec<_> = queries.into_values().collect();
+    busiest.sort_by(|a, b| time_of(b).total_cmp(&time_of(a)));
+    let (busiest, more) = Bounded::of(busiest, MAX_QUERIES).into_parts();
+    if more {
+        data.notes.push(message!("provider.mssql.query_store.periods.busiest_only", count = busiest.len()).into());
+    }
+    let mut queries: BTreeMap<_, _> = busiest.into_iter().map(|query| (query.query_id.clone(), query)).collect();
     let ids = queries.keys().cloned().collect::<Vec<_>>();
     for row in reader.definitions(&ids, Kind::Query, MAX_QUERY_BYTES).await? {
         if let Some(query) = queries.get_mut(&row.id) {
@@ -136,6 +145,11 @@ pub async fn collect<R: crate::session::SqlServerSession>(
     data.queries = queries.into_values().collect();
     reader.verify_population().await?;
     Ok(Some(data))
+}
+
+/// The time a query took in both periods.
+fn time_of(query: &QueryPeriods) -> f64 {
+    [&query.baseline, &query.recent].into_iter().flatten().filter_map(|stats| stats.total_ms).sum()
 }
 
 fn min_iso(a: &str, b: &str) -> String {
