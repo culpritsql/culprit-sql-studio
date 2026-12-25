@@ -255,11 +255,15 @@ impl Runtime {
     }
 
     pub(super) async fn only_issue(&self) -> Option<DiagnosticAnalysisIssue> {
+        let [(_, issue)] = self.issues().await.try_into().expect("one incident");
+        issue
+    }
+
+    /// The incidents in the order in which a round of planning goes through them, and what each says.
+    pub(super) async fn issues(&self) -> Vec<(String, Option<DiagnosticAnalysisIssue>)> {
         let page = self.fixture.outbox.diagnostic_checkpoints(DIAGNOSTIC_CONTROLLER_VERSION, None, 10).await.unwrap();
-        let mut episodes = page.checkpoints.into_iter().flat_map(|checkpoint| checkpoint.episodes);
-        let episode = episodes.next().unwrap();
-        assert!(episodes.next().is_none());
-        episode.into_history().issue
+        let episodes = page.checkpoints.into_iter().flat_map(|checkpoint| checkpoint.episodes);
+        episodes.map(|episode| (episode.id.clone(), episode.into_history().issue)).collect()
     }
 
     /// What the fleet does right after a poll or a follow-up of its only database.

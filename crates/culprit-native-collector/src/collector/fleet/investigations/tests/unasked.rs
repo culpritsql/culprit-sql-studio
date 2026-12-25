@@ -8,8 +8,8 @@ use crate::capture_fixtures::investigations::investigation_fixture;
 use culprit_core::telemetry::*;
 use culprit_model::identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
 use culprit_mssql_portable::capture::MssqlFocusedRecipeKind;
-use culprit_protocol::{CollectionBudget, SourcePartition, collector_fleet::DiagnosticAnalysisIssue};
-use std::sync::atomic::Ordering;
+use culprit_protocol::{CollectionBudget, DiagnosisRefusal, SourcePartition, collector_fleet::DiagnosticAnalysisIssue};
+use std::{collections::BTreeSet, sync::atomic::Ordering};
 
 #[tokio::test]
 async fn a_question_that_can_not_be_asked_tells_its_incident_why() {
@@ -113,4 +113,53 @@ async fn a_question_for_a_server_that_does_not_answer_any_more_says_so_and_asks_
         assert!(runtime.fixture.journal.focused_intents().await.unwrap().is_empty());
         assert_eq!(runtime.only_issue().await, Some(expected), "{restarted} {known_elsewhere}");
     }
+}
+
+impl Runtime {
+    /// From now on, every change of these incidents breaks a rule.
+    async fn refuse_changes(&mut self, incidents: BTreeSet<String>) {
+        let refuse = || {
+            let incidents = incidents.clone();
+            move |files: &mut crate::collector::outbox::Files| {
+                files.refused_incidents = incidents;
+                Ok(())
+            }
+        };
+        self.fixture.outbox.files.run(refuse).await.unwrap();
+    }
+
+    async fn captures(&self) -> usize {
+        self.fixture.outbox.status(50, None).await.unwrap().entries.len()
+    }
+}
+
+/// The reason is only a note. The incidents before and after this one get theirs, and the polls go on.
+#[tokio::test]
+async fn a_reason_that_breaks_a_rule_costs_only_itself() {
+    use DiagnosticAnalysisIssue::{CostUnqualified, Queued};
+    let mut runtime = Runtime::from_fixture(Harness::new(3).await).await;
+    let rows = runtime.fixture.backend.activity.records.clone();
+    runtime.fixture.backend.recipe.admission = RecipeAdmission::Unqualified;
+    let [_, (refused, _), _] = &runtime.issues().await[..] else { panic!("three incidents") };
+    let refused = refused.clone();
+    runtime.refuse_changes([refused.clone()].into()).await;
+    let says = |issues: Vec<(String, Option<DiagnosticAnalysisIssue>)>| issues.into_iter().map(|(_, issue)| issue);
+
+    assert!(!runtime.enroll().await);
+    let others_only = [Some(CostUnqualified), Some(Queued), Some(CostUnqualified)];
+    assert!(says(runtime.issues().await).eq(others_only));
+    let captures = runtime.captures().await;
+    assert!(!runtime.enroll().await);
+    assert_eq!(runtime.captures().await, captures, "nothing of a refused reason stays");
+    let rule = Some("diagnostic.commit.planted".to_owned());
+    let refusal = DiagnosisRefusal::Incident { incident: refused, rule };
+    let counted = [(("saved-source".to_owned(), refusal), 2)].into();
+    assert_eq!(runtime.fixture.outbox.delivery().newest_refusals(), counted);
+
+    runtime.refuse_changes(BTreeSet::new()).await;
+    assert!(!runtime.enroll().await);
+    let all = [Some(CostUnqualified), Some(CostUnqualified), Some(CostUnqualified)];
+    assert!(says(runtime.issues().await).eq(all.clone()), "the next round tries again");
+    runtime.next_baseline(rows).await;
+    assert!(says(runtime.issues().await).eq(all));
 }

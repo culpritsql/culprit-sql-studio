@@ -81,7 +81,7 @@ impl OutboxExtensions for CollectorExtensions {
                     Err(failure) => return Err(ValidationError::Unavailable(failure)),
                 }
             }
-            return Err(ValidationError::Unavailable(error));
+            return Err(ValidationError::Unavailable(error.into()));
         }
         Ok(())
     }

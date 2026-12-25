@@ -385,18 +385,18 @@ impl CaptureStore {
         Ok(DiagnosticReferenceRows { parent, source, investigation, rows })
     }
 
-    pub(crate) fn verify_focus_parent(&mut self, focus: &ActivityRequestFocus) -> Result<()> {
+    pub(crate) fn verify_focus_parent(&mut self, focus: &ActivityRequestFocus) -> Judged<()> {
         let (source, row) = self.diagnostic_reference_for(&focus.parent, ReferenceUse::ActivityAuthority)?;
         let TelemetryRecord::Activity(original) = &row.record else {
-            return Err(locate_error!(integrity()));
+            return Err(rule_broken!());
         };
         if !focus.matches_parent(&source, original, &focus.parent) {
-            return Err(locate_error!(integrity()));
+            return Err(rule_broken!());
         }
         Ok(())
     }
 
-    pub(super) fn verify_page_writer_focus(&mut self, focus: &PageWaitWriterFocus) -> Result<()> {
+    pub(super) fn verify_page_writer_focus(&mut self, focus: &PageWaitWriterFocus) -> Judged<()> {
         self.page_writer_contexts(focus).map(|_| ())
     }
 
@@ -404,19 +404,19 @@ impl CaptureStore {
     pub(super) fn verified_page_task_activity(
         &mut self,
         activity: &DiagnosticCaptureRef,
-    ) -> Result<(DiagnosticInput, NativeReadContext, Vec<ActivityRequestSelector>)> {
+    ) -> Judged<(DiagnosticInput, NativeReadContext, Vec<ActivityRequestSelector>)> {
         if !activity.is_valid() {
-            return Err(locate_error!(integrity()));
+            return Err(rule_broken!());
         }
         let original = self.diagnostic_input(&activity.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION)?;
         if original.parent != *activity
             || !matches!(original.source.observation, SourceObservation::Activity { header: None, scope: None, .. })
         {
-            return Err(locate_error!(integrity()));
+            return Err(rule_broken!());
         }
         let frame = original.activity_frame()?;
         if !MssqlDiagnosticFocus::supports_page_task_population(&frame) {
-            return Err(locate_error!(culprit_model::Error::new(
+            return Err(rule_broken!(culprit_model::Error::new(
                 culprit_model::ErrorCode::Unsupported,
                 culprit_model::message!("collection.unsupported"),
             )));
@@ -426,37 +426,34 @@ impl CaptureStore {
         Ok((original, context, requests))
     }
 
-    pub(super) fn verify_page_task_holder_focus(&mut self, focus: &PageTaskHolderFocus) -> Result<()> {
+    pub(super) fn verify_page_task_holder_focus(&mut self, focus: &PageTaskHolderFocus) -> Judged<()> {
         if !focus.is_valid() {
-            return Err(locate_error!(integrity()));
+            return Err(rule_broken!());
         }
         let parent =
             self.diagnostic_input(&focus.participant.parent.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION)?;
         let frame = parent.activity_frame()?;
         let (source, row) = self.diagnostic_reference(&focus.page)?;
-        source
-            .authenticates_task_holder(focus, &row.record, &frame)
-            .then_some(())
-            .ok_or_else(|| locate_error!(integrity()))
+        source.authenticates_task_holder(focus, &row.record, &frame).then_some(()).ok_or_else(|| rule_broken!())
     }
 
-    pub(super) fn page_writer_contexts(&mut self, focus: &PageWaitWriterFocus) -> Result<Vec<DiagnosticEvidenceRef>> {
+    pub(super) fn page_writer_contexts(&mut self, focus: &PageWaitWriterFocus) -> Judged<Vec<DiagnosticEvidenceRef>> {
         if !focus.is_valid() {
-            return Err(locate_error!(integrity()));
+            return Err(rule_broken!());
         }
         let original = &focus.waiter.participant;
         let parent = self.diagnostic_input(&original.parent.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION)?;
         let frame = parent.activity_frame()?;
         let (source, row) = self.diagnostic_reference(&focus.page)?;
-        source.writer_blocking_contexts(focus, &row.record, &frame)
+        Ok(source.writer_blocking_contexts(focus, &row.record, &frame)?)
     }
     pub(crate) fn verify_source_read_parent(
         &mut self,
         focus: &SourceReadFocus,
         execution: &SourceReadExecutionScope,
-    ) -> Result<()> {
+    ) -> Judged<()> {
         if !focus.is_valid() {
-            return Err(locate_error!(integrity()));
+            return Err(rule_broken!());
         }
         let purpose = if focus.basis.stream == TelemetryStream::ActivityObservations {
             ReferenceUse::ActivityAuthority
@@ -465,39 +462,39 @@ impl CaptureStore {
         };
         let (source, row) = self.diagnostic_reference_for(&focus.basis, purpose)?;
         if !focus.matches_basis(&source, &row, execution) {
-            return Err(locate_error!(integrity()));
+            return Err(rule_broken!());
         }
         let Some(prerequisite) = focus.prerequisite.observation() else {
             return Ok(());
         };
         let context = self.diagnostic_input(&prerequisite.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION)?;
         if let Some(participant) =
-            focus.prerequisite.activity_participant(&context.source).map_err(|_| locate_error!(integrity()))?
+            focus.prerequisite.activity_participant(&context.source).map_err(|_| rule_broken!())?
         {
             self.verify_focus_parent(participant)?;
         }
         if context.parent != prerequisite.capture_ref()
             || !focus.matches_prerequisite_input(&source, &row, &context.source, &context.original_rows())
         {
-            return Err(locate_error!(integrity()));
+            return Err(rule_broken!());
         }
         Ok(())
     }
-    pub(crate) fn verify_investigation_intent(&mut self, intent: &DiagnosticInvestigationIntent) -> Result<()> {
+    pub(crate) fn verify_investigation_intent(&mut self, intent: &DiagnosticInvestigationIntent) -> Judged<()> {
         if !intent.is_valid() {
-            return Err(locate_error!(integrity()));
+            return Err(rule_broken!());
         }
         match &intent.focus {
             DiagnosticFocus::SourceRead { focus } => {
                 let Some(execution) = intent.native_execution() else {
-                    return Err(locate_error!(integrity()));
+                    return Err(rule_broken!());
                 };
                 self.verify_source_read_parent(focus, execution)?;
             }
             DiagnosticFocus::RecordedExecution { focus } => {
                 let (source, row) = self.diagnostic_reference(&focus.parent)?;
                 if !intent.matches_parent_record(&source, &row) {
-                    return Err(locate_error!(integrity()));
+                    return Err(rule_broken!());
                 }
             }
             _ => self.verify_activity_focus(intent)?,
@@ -505,7 +502,7 @@ impl CaptureStore {
         if let Some(owner) = &intent.shared_owner {
             let (source, row) = self.diagnostic_reference(owner)?;
             if !intent.matches_shared_owner(&source, &row) {
-                return Err(locate_error!(integrity()));
+                return Err(rule_broken!());
             }
         }
         Ok(())

@@ -2,6 +2,18 @@
 
 use culprit_model::{error_detail::OutboxProblem, plan::digest};
 use culprit_protocol::{CollectionTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef};
+
+/// The change breaks a rule, and what is saved is whole. The place where this stands names the rule.
+macro_rules! rule_broken {
+    () => {
+        rule_broken!(integrity())
+    };
+    ($error:expr) => {
+        Rejected::Rule(locate_error!($error))
+    };
+}
+pub(super) use rule_broken;
+
 mod focus_pins;
 mod input;
 pub(crate) mod journal;
@@ -51,6 +63,30 @@ impl<T> HistoryStep<T> {
         match self {
             Self::Saved(value) => Ok(value),
             Self::Stale(moved) => Err(moved),
+        }
+    }
+}
+
+/// Why a change of the history isn't saved. Nothing is written before it is known.
+#[derive(Debug)]
+pub(crate) enum Rejected {
+    /// The change itself breaks a rule. What is saved is whole.
+    Rule(Error),
+    /// Something else failed while the change was checked, for example a saved file that doesn't fit its checksum.
+    Failed(Error),
+}
+pub(crate) type Judged<T> = std::result::Result<T, Rejected>;
+
+/// Whoever doesn't say that a rule is broken means a failure, so damage is never taken for a refused change.
+impl From<Error> for Rejected {
+    fn from(error: Error) -> Self {
+        Self::Failed(error)
+    }
+}
+impl From<Rejected> for Error {
+    fn from(rejected: Rejected) -> Self {
+        match rejected {
+            Rejected::Rule(error) | Rejected::Failed(error) => error,
         }
     }
 }

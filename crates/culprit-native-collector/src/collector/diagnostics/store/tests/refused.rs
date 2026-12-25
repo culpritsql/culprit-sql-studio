@@ -2,7 +2,7 @@
 use super::*;
 use crate::collector::{
     capture::test_capture_admission,
-    diagnostics::{DiagnosticPolicies, analyze_pending, save},
+    diagnostics::{DiagnosticPolicies, analyze, analyze_pending, save},
     outbox::Outbox,
 };
 use culprit_collector::diagnostics::DiagnosticTurn;
@@ -60,4 +60,42 @@ async fn a_sample_that_breaks_a_rule_changes_no_incident_and_the_next_one_is_dia
     let later = incidents(&outbox).await;
     assert_eq!(later.len(), open.len());
     assert!(later.iter().zip(&open).all(|(later, open)| later.id == open.id && later.last_seen_at > open.last_seen_at));
+}
+
+/// Only a change that is wrong itself may be left out. A file that isn't what was saved ends the run.
+#[test]
+fn damage_is_never_taken_for_a_change_that_breaks_a_rule() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("outbox");
+    let mut files = Files::create(test_capture_admission(), &path, OutboxLimits::default()).unwrap();
+    let sample = baseline(&mut files, vec![activity("42")], true, 0).observation_id;
+    let first = files.diagnostic_input(&sample, DIAGNOSTIC_CONTROLLER_VERSION).unwrap();
+    let analyzed = analyze(&first, &ActivityPolicy::default(), "2026-11-14T08:01:00Z", None).unwrap().update;
+    files.commit_diagnostics(first, analyzed).unwrap();
+
+    let input = files.diagnostic_input(&sample, DIAGNOSTIC_CONTROLLER_VERSION).unwrap();
+    let mut checkpoint = input.checkpoint.clone().unwrap();
+    let before = &checkpoint.episodes[0];
+    let mut next = before.clone();
+    next.analysis = DiagnosticAnalysisStatus::Unresolved;
+    next.issue = Some(DiagnosticAnalysisIssue::CostUnqualified);
+    let revision = DiagnosticRevision::between(Some(before), next, "2026-11-14T08:01:01Z").unwrap().unwrap();
+    checkpoint.episodes[0] = revision.episode.clone();
+    let change = DiagnosticUpdate {
+        historical_episodes: vec![],
+        step_id: digest(b"one reason"),
+        analyzed_at: revision.analyzed_at.clone(),
+        revisions: vec![revision],
+        checkpoint,
+    };
+    let mut wrong = change.clone();
+    wrong.historical_episodes = input.checkpoint.clone().unwrap().episodes;
+    assert!(matches!(files.commit_change(&input, wrong), Err(Rejected::Rule(_))));
+    let unchanged = files.diagnostic_input(&sample, DIAGNOSTIC_CONTROLLER_VERSION).unwrap();
+    assert_eq!((&unchanged.checkpoint, &unchanged.expected_head), (&input.checkpoint, &input.expected_head));
+
+    let saved = path.join("captures").join(&sample).join("runtime.ndjson");
+    let bytes = std::fs::read(&saved).unwrap();
+    std::fs::write(&saved, &bytes[..bytes.len() - 1]).unwrap();
+    assert!(matches!(files.commit_change(&input, change), Err(Rejected::Failed(_))));
 }

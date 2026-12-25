@@ -36,9 +36,9 @@ impl CaptureStore {
         &self,
         event: &DiagnosticInvestigationEvent,
         input: &DiagnosticInput,
-    ) -> Result<CollectionDescription> {
+    ) -> Judged<CollectionDescription> {
         let DiagnosticInvestigationOutcome::Captured { capture, .. } = &event.outcome else {
-            return Err(locate_error!(integrity()));
+            return Err(rule_broken!());
         };
         // The private input was constructed by the same canonical local verifier, or by authenticated
         // committed-range recovery. It attests a capture, not that history rows have been materialized here.
@@ -52,7 +52,7 @@ impl CaptureStore {
                 .as_ref()
                 .is_none_or(|lineage| !lineage.matches_intent(&event.intent.focus, &event.intent))
         {
-            return Err(locate_error!(integrity()));
+            return Err(rule_broken!());
         }
         Ok(input.source.clone())
     }
@@ -64,7 +64,7 @@ impl CaptureStore {
         result_source: Option<&CollectionDescription>,
         input: &DiagnosticInput,
         history_missing: bool,
-    ) -> Result<()> {
+    ) -> Judged<()> {
         for stage in revision.episode.source_reads.iter() {
             if before.and_then(|episode| episode.source_reads.get_focus(&stage.focus)) == Some(stage) {
                 continue;
@@ -82,23 +82,23 @@ impl CaptureStore {
         result_source: Option<&CollectionDescription>,
         input: &DiagnosticInput,
         history_missing: bool,
-    ) -> Result<()> {
+    ) -> Judged<()> {
         match &stage.state {
             SourceReadStageState::Pending | SourceReadStageState::Deferred { .. } => {
                 if !crate::collector::diagnostics::continuation_due(&revision.episode, &stage.focus) {
-                    return Err(locate_error!(integrity()));
+                    return Err(rule_broken!());
                 }
                 if revision
                     .investigation
                     .as_ref()
                     .is_some_and(|event| matches!(event.intent.focus, DiagnosticFocus::SourceRead { .. }))
                 {
-                    return Err(locate_error!(integrity()));
+                    return Err(rule_broken!());
                 }
             }
             SourceReadStageState::Recovered => {
                 if stage.focus.question.can_start_during(revision.episode.lifecycle) {
-                    return Err(locate_error!(integrity()));
+                    return Err(rule_broken!());
                 }
             }
             SourceReadStageState::Collecting
@@ -109,18 +109,19 @@ impl CaptureStore {
                     stage_event(revision, stage)?;
                 }
                 let expected = before
-                    .ok_or_else(|| locate_error!(integrity()))?
-                    .transition_source_read(&stage.focus, stage.state.clone())?;
+                    .ok_or_else(|| rule_broken!())?
+                    .transition_source_read(&stage.focus, stage.state.clone())
+                    .map_err(Rejected::Rule)?;
                 if expected.source_reads != revision.episode.source_reads {
-                    return Err(locate_error!(integrity()));
+                    return Err(rule_broken!());
                 }
             }
             SourceReadStageState::Answered { answer } => {
                 let event = stage_event(revision, stage)?;
-                let source = result_source.ok_or_else(|| locate_error!(integrity()))?;
+                let source = result_source.ok_or_else(|| rule_broken!())?;
                 let (basis_source, basis) = self.diagnostic_reference(&stage.focus.basis)?;
                 let rows = input.rows.iter().map(|row| (&row.reference, &row.row)).collect::<Vec<_>>();
-                let expected = before.ok_or_else(|| locate_error!(integrity()))?.complete_source_read_from_originals(
+                let expected = before.ok_or_else(|| rule_broken!())?.complete_source_read_from_originals(
                     &event.intent,
                     &basis_source,
                     &basis,
@@ -129,7 +130,7 @@ impl CaptureStore {
                     &rows,
                 )?;
                 if expected.source_reads != revision.episode.source_reads {
-                    return Err(locate_error!(integrity()));
+                    return Err(rule_broken!());
                 }
             }
         }
@@ -140,12 +141,12 @@ impl CaptureStore {
 fn stage_event<'a>(
     revision: &'a DiagnosticRevision,
     stage: &SourceReadStage,
-) -> Result<&'a DiagnosticInvestigationEvent> {
-    let event = revision.investigation.as_ref().ok_or_else(|| locate_error!(integrity()))?;
+) -> Judged<&'a DiagnosticInvestigationEvent> {
+    let event = revision.investigation.as_ref().ok_or_else(|| rule_broken!())?;
     match &event.intent.focus {
         DiagnosticFocus::SourceRead { focus } if **focus == stage.focus && stage.records_outcome(&event.outcome) => {
             Ok(event)
         }
-        _ => Err(locate_error!(integrity())),
+        _ => Err(rule_broken!()),
     }
 }

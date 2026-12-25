@@ -99,6 +99,9 @@ pub(crate) struct CaptureStore {
     recovery_quarantines: Option<OutboxQuarantines>,
     /// The largest poll of the running schedule. Every other read leaves room for one.
     poll: Option<Space>,
+    /// Incidents whose next change breaks a rule.
+    #[cfg(test)]
+    pub(crate) refused_incidents: std::collections::BTreeSet<String>,
 }
 
 pub(crate) struct Files {
@@ -265,6 +268,8 @@ impl Files {
                 authority: identity.authority,
                 recovery_quarantines: None,
                 poll: None,
+                #[cfg(test)]
+                refused_incidents: Default::default(),
             },
             extensions,
             _owner: owner,
@@ -292,6 +297,8 @@ impl Files {
                 authority: identity.authority,
                 recovery_quarantines: None,
                 poll: None,
+                #[cfg(test)]
+                refused_incidents: Default::default(),
             },
             extensions,
             _owner: owner,

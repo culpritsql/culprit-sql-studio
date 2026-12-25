@@ -3,7 +3,7 @@ use culprit_model::locate_error;
 use culprit_protocol::PagePrerequisite;
 
 impl CaptureStore {
-    pub(super) fn verify_activity_focus(&mut self, intent: &DiagnosticInvestigationIntent) -> Result<()> {
+    pub(super) fn verify_activity_focus(&mut self, intent: &DiagnosticInvestigationIntent) -> Judged<()> {
         match intent.focus.page_prerequisite() {
             Some(PagePrerequisite::Writers(focus)) => self.verify_page_writer_focus(focus)?,
             Some(PagePrerequisite::Holders(focus)) => self.verify_page_task_holder_focus(focus)?,
@@ -16,11 +16,10 @@ impl CaptureStore {
                         if intent.focus.matches_parent(&original.source, observation, &row.reference))
                     })
                 {
-                    return Err(locate_error!(integrity()));
+                    return Err(rule_broken!());
                 }
             }
-            None => self
-                .verify_focus_parent(intent.focus.activity_participant().ok_or_else(|| locate_error!(integrity()))?)?,
+            None => self.verify_focus_parent(intent.focus.activity_participant().ok_or_else(|| rule_broken!())?)?,
         }
         Ok(())
     }

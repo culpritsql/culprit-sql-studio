@@ -124,7 +124,7 @@ impl Files {
         update: DiagnosticUpdate,
     ) -> Result<HistoryStep<CaptureIdentity>> {
         match self.commit(&input, &update.into())? {
-            Commit::Refused(error) => Err(error),
+            Commit::Refused(error) | Commit::Broken(error) => Err(error),
             Commit::Step(step) => Ok(step),
         }
     }
@@ -143,7 +143,7 @@ impl Files {
         }
         let step = match tried {
             Commit::Step(step) => step,
-            Commit::Refused(error) => return Err(error),
+            Commit::Refused(error) | Commit::Broken(error) => return Err(error),
         };
         Ok(match step {
             HistoryStep::Saved(_) => HistoryStep::Saved(diagnosis.refusals),
@@ -157,10 +157,14 @@ impl Files {
         &mut self,
         input: &DiagnosticInput,
         update: DiagnosticUpdate,
-    ) -> Result<Option<DiagnosisRefusal>> {
+    ) -> Judged<Option<DiagnosisRefusal>> {
         match self.commit_with_room(input, &mut update.into())? {
-            Commit::Step(step) => step.saved().map(|_| None),
+            Commit::Step(step) => {
+                step.saved()?;
+                Ok(None)
+            }
             Commit::Refused(error) => Ok(Some(broken_rule(&error))),
+            Commit::Broken(error) => Err(Rejected::Rule(error)),
         }
     }
 
@@ -212,7 +216,11 @@ impl Files {
             Err(error) => return Ok(Commit::Refused(error)),
             Ok(sized) => sized,
         };
-        let originals = self.validate_diagnostic_update(current, input, diagnosis)?;
+        let originals = match self.validate_diagnostic_update(current, input, diagnosis) {
+            Ok(originals) => originals,
+            Err(Rejected::Rule(error)) => return Ok(Commit::Broken(error)),
+            Err(Rejected::Failed(error)) => return Err(error),
+        };
         let controller_target = input.controller_target()?.clone();
         let binding = self
             .inherited_binding(originals)?
@@ -300,8 +308,12 @@ impl Files {
         current: DiagnosticInput,
         input: &DiagnosticInput,
         diagnosis: &Diagnosis,
-    ) -> Result<BTreeSet<String>> {
+    ) -> Judged<BTreeSet<String>> {
         let update = &diagnosis.update;
+        #[cfg(test)]
+        if update.revisions.iter().any(|revision| self.refused_incidents.contains(&revision.episode.id)) {
+            return Err(Rejected::Rule(locate_error!(integrity(), "diagnostic.commit.planted")));
+        }
         let mut originals = CommitOriginals::new(current)?;
         let current = originals.current();
         let acknowledged = self.journal.with_conn(|conn| {
@@ -312,14 +324,14 @@ impl Files {
         let revised = update.revisions.iter().map(|revision| revision.episode.id.as_str()).collect::<BTreeSet<_>>();
         let expected_history = input.historical_episodes.iter().filter(|prior| revised.contains(prior.id.as_str()));
         if !update.historical_episodes.iter().eq(expected_history) {
-            return Err(locate_error!(DeliveryProblem::Conflict.error()));
+            return Err(rule_broken!(DeliveryProblem::Conflict.error()));
         }
         if acknowledged
             && (update.revisions.is_empty()
                 || update.revisions.iter().any(|revision| revision.previous_revision.is_none()))
         {
             // Retained evidence can support a later CAS transition, but cannot replay baseline admission.
-            return Err(locate_error!(DeliveryProblem::Conflict.error()));
+            return Err(rule_broken!(DeliveryProblem::Conflict.error()));
         }
         if !valid_digest(&update.step_id)
             || update.checkpoint.input != input.parent
@@ -327,9 +339,10 @@ impl Files {
             || update.checkpoint.controller_version != input.controller_version
             || json_size(update, stored::MAX_UPDATE_BYTES).is_err()
         {
-            return Err(locate_error!(integrity()));
+            return Err(rule_broken!());
         }
-        let transition = super::journal::validate_transition(current.checkpoint.as_ref(), update)?;
+        let transition =
+            super::journal::validate_transition(current.checkpoint.as_ref(), update).map_err(Rejected::Rule)?;
         // Without the evidence behind the question there is nothing to verify it against. It only ends.
         let history_missing = diagnosis.refusals.contains(&DiagnosisRefusal::HistoryMissing);
         let intent = current.investigation_intent()?.filter(|_| !history_missing);
@@ -366,7 +379,7 @@ impl Files {
                 validate_new_episode(&current, &revision.episode, original_frame.as_ref(), original_source.as_ref())?;
             }
             if intent.is_some_and(|intent| !intent.permits_result_episode(&revision.episode)) {
-                return Err(locate_error!(integrity()));
+                return Err(rule_broken!());
             }
             let prior = transition.previous(&revision.episode.id);
             self.validate_revision_inputs(&mut originals, &current_rows, prior, revision, intent)?;
@@ -380,7 +393,7 @@ impl Files {
                     let source = &report_input.source;
                     let focus = source.focus();
                     if !matches!(report, DiagnosticReport::OriginalObservation { .. }) && focus.is_none() {
-                        return Err(locate_error!(integrity()));
+                        return Err(rule_broken!());
                     }
                     if let Some(holders) = source.page_task_holder_focus() {
                         self.verify_page_task_holder_focus(holders)?;
@@ -396,7 +409,7 @@ impl Files {
                         || report_intent.is_some_and(|intent| !intent.matches_episode(&revision.episode))
                         || focus.is_some_and(|focus| !revision.inputs.contains(&focus.parent))
                     {
-                        return Err(locate_error!(integrity()));
+                        return Err(rule_broken!());
                     }
                     self.validate_report_participants(&revision.episode, &report_input, original_source.as_ref())?;
                     if let Some(intent) = report_intent {
@@ -404,7 +417,7 @@ impl Files {
                         if let Some(owner) = &intent.shared_owner
                             && !revision.inputs.contains(owner)
                         {
-                            return Err(locate_error!(integrity()));
+                            return Err(rule_broken!());
                         }
                     }
                 }
@@ -419,7 +432,7 @@ impl Files {
             if revision.episode.lifecycle == DiagnosticLifecycle::Resolved
                 && prior.is_none_or(|episode| episode.lifecycle != DiagnosticLifecycle::Resolved)
             {
-                let proof = revision.episode.recovery.as_ref().ok_or_else(|| locate_error!(integrity()))?;
+                let proof = revision.episode.recovery.as_ref().ok_or_else(|| rule_broken!())?;
                 let episode = &revision.episode;
                 let verified = if matches!(episode.signal, DiagnosticSignal::OriginalObservation { .. }) {
                     intent.is_none_or(|intent| intent.shared_owner.is_none())
@@ -436,11 +449,11 @@ impl Files {
                     episode.matches_recovery_header(proof, &current.source, &current.parent, intent)
                 };
                 if !verified {
-                    return Err(locate_error!(integrity()));
+                    return Err(rule_broken!());
                 }
             }
         }
-        diagnostic_originals(update, &transition)
+        diagnostic_originals(update, &transition).map_err(Rejected::Rule)
     }
 
     /// Reuse a receipt only for the episode whose predecessor authenticated it. A sibling
@@ -452,12 +465,12 @@ impl Files {
         prior: Option<&DiagnosticEpisode>,
         revision: &DiagnosticRevision,
         intent: Option<&DiagnosticInvestigationIntent>,
-    ) -> Result<()> {
+    ) -> Judged<()> {
         if let Some(intent) = intent
             && let Some(owner) = &intent.shared_owner
             && (!revision.inputs.contains(intent.focus.parent()) || !revision.inputs.contains(owner))
         {
-            return Err(locate_error!(integrity()));
+            return Err(rule_broken!());
         }
         let mut known = HashSet::new();
         if let Some(previous) = prior {
@@ -475,14 +488,14 @@ impl Files {
                     && intent.matches_shared_owner(source, row)
             });
             if source.target.telemetry_id()? != revision.episode.scope.target.telemetry_id()? && !shared_owner {
-                return Err(locate_error!(integrity()));
+                return Err(rule_broken!());
             }
             known.insert(reference);
         }
         let episode = &revision.episode;
         for reference in [&episode.first, &episode.latest].into_iter().chain(episode.peak.iter()) {
             if !current.contains(reference) && !known.contains(reference) {
-                return Err(locate_error!(integrity()));
+                return Err(rule_broken!());
             }
         }
         Ok(())
@@ -493,34 +506,31 @@ impl Files {
         episode: &DiagnosticEpisode,
         input: &DiagnosticInput,
         original: Option<&DiagnosticOriginalEvidence>,
-    ) -> Result<()> {
+    ) -> Judged<()> {
         let source = &input.source;
         if let Some(DiagnosticReport::OriginalObservation { observation, .. }) = &episode.report {
-            let primary = input
-                .rows
-                .iter()
-                .find(|entry| entry.reference == *observation)
-                .ok_or_else(|| locate_error!(integrity()))?;
-            if !original.ok_or_else(|| locate_error!(integrity()))?.matches_episode(episode)
+            let primary =
+                input.rows.iter().find(|entry| entry.reference == *observation).ok_or_else(|| rule_broken!())?;
+            if !original.ok_or_else(|| rule_broken!())?.matches_episode(episode)
                 || !episode.report_matches_observation(source, &primary.row)
             {
-                return Err(locate_error!(integrity()));
+                return Err(rule_broken!());
             }
             return Ok(());
         }
         if let Some(required) =
-            episode.verify_focused_rows(source, &input.original_rows()).map_err(|_| locate_error!(integrity()))?
+            episode.verify_focused_rows(source, &input.original_rows()).map_err(|_| rule_broken!())?
         {
             let parent =
                 self.diagnostic_input(&required.activity().capture.observation_id, input.controller_version)?;
             if parent.parent != required.activity().capture_ref() {
-                return Err(locate_error!(integrity()));
+                return Err(rule_broken!());
             }
             let frame = parent.activity_frame()?;
             let related = required.related_page().map(|reference| self.diagnostic_reference(reference)).transpose()?;
             required
                 .verify(&frame, related.as_ref().map(|(source, row)| (source, &row.record)))
-                .map_err(|_| locate_error!(integrity()))?;
+                .map_err(|_| rule_broken!())?;
         }
         Ok(())
     }
@@ -530,9 +540,9 @@ impl Files {
         event: &DiagnosticInvestigationEvent,
         input: &DiagnosticInput,
         history_missing: bool,
-    ) -> Result<Option<CollectionDescription>> {
+    ) -> Judged<Option<CollectionDescription>> {
         if !event.is_valid() {
-            return Err(locate_error!(integrity()));
+            return Err(rule_broken!());
         }
         if !history_missing {
             self.verify_investigation_intent(&event.intent)?;
@@ -545,14 +555,15 @@ impl Files {
         if let Some(attempt) = &event.attempt {
             let owner = DiagnosticInvestigationLineage::from_intent(&event.intent)?;
             if attempt.manifest_sha256.is_some() {
+                // The file is no longer the one that the read left, so this is damage.
                 if self.attempt_receipt(&attempt.capture, Some(&owner))? != *attempt {
-                    return Err(locate_error!(integrity()));
+                    return Err(locate_error!(integrity()).into());
                 }
             } else {
                 // An allocation-only receipt preserves storage failure history without attesting damaged bytes.
                 let capture = self.journal.capture(&attempt.capture.observation_id)?;
                 if capture.identity != attempt.capture || !owner.matches_request(&capture.request) {
-                    return Err(locate_error!(integrity()));
+                    return Err(locate_error!(integrity()).into());
                 }
             }
         }
@@ -565,7 +576,7 @@ impl Files {
                     .as_ref()
                     .is_none_or(|owner| !owner.matches_intent(&event.intent.focus, &event.intent))
             {
-                return Err(locate_error!(integrity()));
+                return Err(rule_broken!());
             }
         }
         Ok(None)
@@ -576,6 +587,8 @@ enum Commit {
     Step(HistoryStep<CaptureIdentity>),
     /// The diagnosis is over a fixed limit, and nothing was reserved for it.
     Refused(Error),
+    /// The diagnosis breaks a rule of the history, and nothing was reserved for it.
+    Broken(Error),
 }
 
 fn make_room(update: &mut DiagnosticUpdate) -> bool {
@@ -659,13 +672,13 @@ fn validate_new_episode(
     episode: &DiagnosticEpisode,
     original: Option<&ActivityFrameEvidence<'_>>,
     source_original: Option<&DiagnosticOriginalEvidence>,
-) -> Result<()> {
-    let row = input.rows.iter().find(|row| row.reference == episode.first).ok_or_else(|| locate_error!(integrity()))?;
+) -> Judged<()> {
+    let row = input.rows.iter().find(|row| row.reference == episode.first).ok_or_else(|| rule_broken!())?;
     if matches!(episode.signal, DiagnosticSignal::OriginalObservation { .. })
-        && (!source_original.ok_or_else(|| locate_error!(integrity()))?.starts_episode(episode)?
+        && (!source_original.ok_or_else(|| rule_broken!())?.starts_episode(episode)?
             || !episode.original_observation_matches(&input.source, &row.row.record))
     {
-        return Err(locate_error!(integrity()));
+        return Err(rule_broken!());
     }
     episode.verify_new_episode_scope(&input.source, &row.row.record, &row.reference, original)?;
     Ok(())
