@@ -144,10 +144,10 @@ impl DatabaseQuery for DeadlockHistory {
 }
 
 #[cfg(test)]
-pub(super) mod tests {
+pub(in crate::reads) mod tests {
     use super::*;
 
-    pub(in crate::reads::capture) const STATUS: &str = "INNODB MONITOR OUTPUT
+    pub(in crate::reads) const STATUS: &str = "INNODB MONITOR OUTPUT
 LATEST DETECTED DEADLOCK
 2026-03-04 12:00:00 42
 *** (1) TRANSACTION:

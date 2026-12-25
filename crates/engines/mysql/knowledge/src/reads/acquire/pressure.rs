@@ -36,26 +36,26 @@ async fn status(conn: &mut impl QueryRead) -> Result<HashMap<String, f64>> {
 }
 
 /// Seconds since connections peaked at Max_used_connections (MySQL 5.7.5+; MariaDB doesn't keep the time).
-async fn peak_connections_ago(conn: &mut impl QueryRead) -> Option<f64> {
-    let rows = query(conn, MAX_USED_CONNECTIONS_TIME_SQL).await.ok()?;
-    let at = rows.first().and_then(|r| r.text("Value").or_else(|| r.text("value")))?;
-    let rows = query_with(conn, TIMESTAMPDIFF_AGO_SQL, vec![Value::from(at)]).await.ok()?;
-    rows.first().and_then(|r| r.number("ago")).filter(|s| *s >= 0.0)
+async fn peak_connections_ago(conn: &mut impl QueryRead) -> Result<Option<f64>> {
+    let rows = query(conn, MAX_USED_CONNECTIONS_TIME_SQL).await?;
+    let Some(at) = rows.first().and_then(|r| r.text("Value").or_else(|| r.text("value"))) else { return Ok(None) };
+    let rows = query_with(conn, TIMESTAMPDIFF_AGO_SQL, vec![Value::from(at)]).await?;
+    Ok(rows.first().and_then(|r| r.number("ago")).filter(|s| *s >= 0.0))
 }
 
 /// Culprit's own connections: those named `program_name = culprit` where performance_schema shows connection
 /// attributes, otherwise this session and any running a tagged statement.
-async fn own_sessions(conn: &mut impl QueryRead) -> f64 {
-    if let Ok(rows) = query(conn, OWN_SESSIONS_NAMED_SQL).await
-        && let Some(n) = rows.first().and_then(|r| r.number("n")).filter(|n| *n >= 1.0)
-    {
-        return n;
+async fn own_sessions(conn: &mut impl QueryRead) -> Result<Option<f64>> {
+    let named = match query(conn, OWN_SESSIONS_NAMED_SQL).await {
+        Ok(rows) => rows.first().and_then(|r| r.number("n")).filter(|n| *n >= 1.0),
+        // The process list answers this too, and needs no privilege for a login's own sessions.
+        Err(_) => None,
+    };
+    if named.is_some() {
+        return Ok(named);
     }
-    query_with(conn, OWN_SESSIONS_TAGGED_SQL, vec![Value::from(format!("%{TAG}%"))])
-        .await
-        .ok()
-        .and_then(|rows| rows.first().and_then(|r| r.number("n")))
-        .unwrap_or(1.0)
+    let rows = query_with(conn, OWN_SESSIONS_TAGGED_SQL, vec![Value::from(format!("%{TAG}%"))]).await?;
+    Ok(rows.first().and_then(|r| r.number("n")))
 }
 
 /// Statements running right now, counted the way Live counts them: other sessions' work, never Culprit's own. The
@@ -77,7 +77,7 @@ pub async fn collect(conn: &mut impl QueryRead, login: &str) -> (Pressure, Cover
         coverage.read(&sources::RUNNING_STATEMENTS, running_statements(conn, login).await).flatten();
     let status = coverage.read(&sources::GLOBAL_STATUS, status(conn).await);
     let connections = match &status {
-        Some(counters) => coverage.read(&sources::CONNECTION_LIMIT, connection_limit(conn, counters).await).flatten(),
+        Some(counters) => connection_limit(conn, counters, &mut coverage).await,
         None => None,
     };
     let history_length = coverage.read(&sources::UNDO_HISTORY, history_length(conn).await).flatten();
@@ -89,13 +89,17 @@ pub async fn collect(conn: &mut impl QueryRead, login: &str) -> (Pressure, Cover
 async fn connection_limit(
     conn: &mut impl QueryRead,
     counters: &HashMap<String, f64>,
-) -> Result<Option<ConnectionLimit>> {
-    let limit = query_one(conn, MAX_CONNECTIONS_SQL).await?;
-    let Some(max) = limit.and_then(|row| row.number("max")).filter(|max| *max > 0.0) else { return Ok(None) };
-    let culprit_sessions = own_sessions(conn).await;
-    let peak_age_seconds =
-        if counters.contains_key("Max_used_connections") { peak_connections_ago(conn).await } else { None };
-    Ok(Some(ConnectionLimit { max, culprit_sessions, peak_age_seconds }))
+    coverage: &mut Coverage,
+) -> Option<ConnectionLimit> {
+    let limit = coverage.read(&sources::CONNECTION_LIMIT, query_one(conn, MAX_CONNECTIONS_SQL).await).flatten();
+    let max = limit?.number("max").filter(|max| *max > 0.0)?;
+    let culprit_sessions = coverage.read(&sources::OWN_SESSIONS, own_sessions(conn).await).flatten();
+    let peak_age_seconds = if counters.contains_key("Max_used_connections") {
+        coverage.read(&sources::CONNECTION_PEAK, peak_connections_ago(conn).await).flatten()
+    } else {
+        None
+    };
+    Some(ConnectionLimit { max, culprit_sessions, peak_age_seconds })
 }
 
 async fn oldest_transaction(conn: &mut impl QueryRead) -> Result<Option<OpenTransaction>> {
@@ -111,6 +115,23 @@ pub async fn observed_at(conn: &mut impl QueryRead) -> Result<String> {
     Ok(query_one(conn, NOW_SQL).await?.and_then(|row| row.text("now")).unwrap_or_default())
 }
 
+async fn instrumented(conn: &mut impl QueryRead, on: Option<bool>) -> Option<HashMap<String, (f64, f64)>> {
+    if on != Some(true) {
+        return None;
+    }
+    match wait_totals(conn).await {
+        Ok(totals) => Some(totals),
+        Err(_) => None,
+    }
+}
+
+async fn sampled_status(conn: &mut impl QueryRead) -> Option<HashMap<String, f64>> {
+    match status(conn).await {
+        Ok(counters) => Some(counters),
+        Err(_) => None,
+    }
+}
+
 /// Readings of performance_schema's wait totals `seconds` apart, with the process list sampled once a second in
 /// between.
 pub async fn sample<F: std::future::Future<Output = ()>>(
@@ -120,9 +141,13 @@ pub async fn sample<F: std::future::Future<Output = ()>>(
 ) -> Result<WaitSample<WaitReading>> {
     let started = Instant::now();
     let taken_at = observed_at(conn).await?;
-    let instruments_on = query_one(conn, PERFORMANCE_SCHEMA_SQL).await.ok().flatten().map(|r| r.flag("ps"));
-    let first = if instruments_on == Some(true) { wait_totals(conn).await.ok() } else { None };
-    let status_before = status(conn).await.unwrap_or_default();
+    // The summary says what is missing where one of these is `None`.
+    let instruments_on = match query_one(conn, PERFORMANCE_SCHEMA_SQL).await {
+        Ok(row) => row.map(|r| r.flag("ps")),
+        Err(_) => None,
+    };
+    let first = instrumented(conn, instruments_on).await;
+    let status_before = sampled_status(conn).await;
     let mut observed: BTreeMap<(&'static str, String), f64> = BTreeMap::new();
     let ticks = seconds.max(1) + 1;
     for tick in 0..ticks {
@@ -133,8 +158,8 @@ pub async fn sample<F: std::future::Future<Output = ()>>(
             sleep(Duration::from_secs(1)).await;
         }
     }
-    let second = if instruments_on == Some(true) { wait_totals(conn).await.ok() } else { None };
-    let status_after = status(conn).await.unwrap_or_default();
+    let second = instrumented(conn, instruments_on).await;
+    let status_after = sampled_status(conn).await;
     Ok(Sampled {
         taken_at,
         seconds,
@@ -158,7 +183,7 @@ mod tests {
         testing::{Read, complete},
     };
     use culprit_model::{
-        Error,
+        Error, Result,
         coverage::{SourceState, source_outcome},
         resources::signal_id,
     };
@@ -224,6 +249,78 @@ mod tests {
         assert_eq!(status.state, SourceState::Unavailable);
         let oldest = source_outcome(&outcomes, sources::OPEN_TRANSACTIONS.name).unwrap();
         assert_eq!(oldest.state, SourceState::Collected);
+    }
+
+    #[test]
+    fn what_could_not_be_read_about_connections_is_a_gap_and_never_a_count() {
+        let refused = || Err(Error::invalid("the read ran out of time"));
+        let one = |name: &'static str, value: Value| Ok(vec![Rec::from_values(vec![(name, value)])]);
+        let status = || {
+            let counter = |name: &'static str, value: &'static str| {
+                Rec::from_values(vec![("Variable_name", name.into()), ("Value", value.into())])
+            };
+            Ok(vec![counter("Threads_connected", "80"), counter("Max_used_connections", "90")])
+        };
+        for (sessions, peak_read, connections, gaps) in [
+            (vec![one("n", Value::UInt(2))], true, Some(78.0), &[][..]),
+            (vec![one("n", Value::UInt(0)), one("n", Value::UInt(3))], true, Some(77.0), &[]),
+            (vec![refused(), one("n", Value::UInt(3))], true, Some(77.0), &[]),
+            (vec![refused(), refused()], true, None, &[sources::OWN_SESSIONS.name]),
+            (vec![one("n", Value::UInt(1))], false, Some(79.0), &[sources::CONNECTION_PEAK.name]),
+        ] {
+            let mut replies = vec![Ok(vec![process_list(true, 0)]), status(), one("max", Value::UInt(100))];
+            replies.extend(sessions);
+            if peak_read {
+                replies.extend([one("Value", "2026-03-04 12:00:00".into()), one("ago", Value::UInt(60))]);
+            } else {
+                replies.push(refused());
+            }
+            replies.extend([Ok(vec![]), Ok(vec![])]);
+            let mut reader = Read::with(replies);
+            let (pressure, coverage) = complete(collect(&mut reader, LOGIN));
+            assert!(reader.replies.is_empty());
+            let used = pressure.signals.iter().find(|signal| signal.key == signal_id::CONNECTIONS);
+            assert_eq!(used.map(|signal| signal.value), connections);
+            let shown = |key| pressure.signals.iter().any(|signal| signal.key == key);
+            assert!(shown(signal_id::MAX_USED_CONNECTIONS));
+            assert_eq!(shown(signal_id::MAX_USED_CONNECTIONS_AGO), peak_read);
+            let outcomes = coverage.outcomes();
+            let unread = outcomes.iter().filter(|outcome| outcome.state == SourceState::Unavailable);
+            assert_eq!(unread.map(|outcome| outcome.source.as_str()).collect::<Vec<_>>(), gaps);
+        }
+    }
+
+    #[test]
+    fn a_sample_says_which_of_its_readings_failed() {
+        let refused = || Err(Error::invalid("the read ran out of time"));
+        let instruments = |on| Ok(vec![Rec::from_values(vec![("ps", Value::UInt(on))])]);
+        let counter = |value: &'static str| {
+            Ok(vec![Rec::from_values(vec![("Variable_name", "Questions".into()), ("Value", value.into())])])
+        };
+        // The clock, what `before` scripts, the two looks at the process list, and what `after` scripts.
+        let sampled = |before: Vec<Result<Vec<Rec>>>, after: Vec<Result<Vec<Rec>>>| {
+            let mut replies = vec![Ok(vec![])];
+            replies.extend(before);
+            replies.extend([Ok(vec![]), Ok(vec![])]);
+            replies.extend(after);
+            let mut reader = Read::with(replies);
+            let sample = complete(super::sample(&mut reader, 1, |_| std::future::ready(()))).unwrap();
+            assert!(reader.replies.is_empty(), "every scripted read was asked for");
+            let said = sample.notes.iter().map(ToString::to_string).collect::<Vec<_>>().join(" ");
+            (said.contains("wait totals couldn't be read"), said.contains("status counters couldn't be read"))
+        };
+        let totals = || Ok(vec![]);
+        for (before, after, unread) in [
+            (vec![instruments(1), totals(), counter("5")], vec![totals(), counter("9")], (false, false)),
+            (vec![instruments(1), refused(), counter("5")], vec![totals(), counter("9")], (true, false)),
+            (vec![instruments(1), totals(), counter("5")], vec![refused(), counter("9")], (true, false)),
+            (vec![instruments(0), counter("5")], vec![counter("9")], (false, false)),
+            (vec![refused(), counter("5")], vec![counter("9")], (true, false)),
+            (vec![instruments(0), refused()], vec![counter("9")], (false, true)),
+            (vec![instruments(0), counter("5")], vec![refused()], (false, true)),
+        ] {
+            assert_eq!(sampled(before, after), unread);
+        }
     }
 
     /// A login without PROCESS reads every setting, so what it can't read must not leave the settings checks unsure.

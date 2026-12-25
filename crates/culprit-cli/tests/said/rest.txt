@@ -317,6 +317,8 @@ MySQL
   global status             global status · adds detail
   running-statements        the number of running statements · adds detail
   connection-limit          the connection limit · adds detail
+  own-sessions              how many connections are Culprit's own · adds detail
+  connection-peak           when the most connections were open · adds detail
   undo-history              the length of the undo history · adds detail
   open transactions         open transactions · adds detail
   signals                   the signals' connection · adds detail

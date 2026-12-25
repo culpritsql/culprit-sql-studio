@@ -23,7 +23,8 @@ pub(crate) struct PressureReadings {
 
 pub(crate) struct ConnectionLimit {
     pub max: f64,
-    pub culprit_sessions: f64,
+    /// `None` where they couldn't be counted. The connections of the applications are then unknown.
+    pub culprit_sessions: Option<f64>,
     /// Elapsed time since the peak, on servers that record its timestamp.
     pub peak_age_seconds: Option<f64>,
 }
@@ -174,7 +175,7 @@ impl PressureReadings {
 
     fn connections_in_use(&self) -> Option<Signal> {
         let limit = self.connections.as_ref()?;
-        let used = (self.counter("Threads_connected")? - limit.culprit_sessions).max(0.0);
+        let used = (self.counter("Threads_connected")? - limit.culprit_sessions?).max(0.0);
         let current = Signal::new(
             signal_id::CONNECTIONS,
             message!("provider.mysql.signal.connections"),

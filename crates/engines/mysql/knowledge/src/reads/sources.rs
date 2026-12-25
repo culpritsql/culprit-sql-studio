@@ -107,6 +107,18 @@ pub const CONNECTION_LIMIT: Source = Source {
     reads: culprit_model::catalog_key!("provider.mysql.source.connection_limit"),
     delivers: &[],
 };
+/// This session and the others that Culprit has open, which the connections in use are counted without.
+pub const OWN_SESSIONS: Source = Source {
+    name: "own-sessions",
+    reads: culprit_model::catalog_key!("provider.mysql.source.own_sessions"),
+    delivers: &[],
+};
+/// Max_used_connections_time (MySQL 5.7.5+): when the most connections were open.
+pub const CONNECTION_PEAK: Source = Source {
+    name: "connection-peak",
+    reads: culprit_model::catalog_key!("provider.mysql.source.connection_peak"),
+    delivers: &[],
+};
 /// information_schema.INNODB_METRICS: the undo logs that wait for purge. Needs PROCESS, which many logins don't have.
 pub const UNDO_HISTORY: Source = Source {
     name: "undo-history",
@@ -198,6 +210,8 @@ pub const ALL: &[Source] = &[
     GLOBAL_STATUS,
     RUNNING_STATEMENTS,
     CONNECTION_LIMIT,
+    OWN_SESSIONS,
+    CONNECTION_PEAK,
     UNDO_HISTORY,
     OPEN_TRANSACTIONS,
     SIGNALS,

@@ -47,6 +47,8 @@ fn the_scan_reports_the_existing_coverage_names() {
             "global status",
             "running-statements",
             "connection-limit",
+            "own-sessions",
+            "connection-peak",
             "undo-history",
             "open transactions",
             "signals",

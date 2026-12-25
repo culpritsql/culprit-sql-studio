@@ -60,9 +60,9 @@ async fn live_from(reader: &mut impl OwnedRead, host: &impl SessionHost, product
     let result = async {
         let now = pressure::observed_at(reader).await?;
         let rows = live_rows(reader, host.target(), production, host.flavor()).await?;
-        let blocking = deadlocks::blocking_evidence(reader).await;
+        let mut blocking = deadlocks::blocking_evidence(reader).await;
         let owner = host.owner();
-        let latest = deadlocks::last_statements(reader, owner.grammar()).await;
+        let latest = deadlocks::last_statements(reader, owner.grammar(), &mut blocking.notes).await;
         Ok(rows.project(now, blocking, latest, owner.grammar()))
     }
     .await;

@@ -162,8 +162,9 @@ pub struct Sampled {
     pub instruments_on: Option<bool>,
     pub first: Option<HashMap<String, (f64, f64)>>,
     pub second: Option<HashMap<String, (f64, f64)>>,
-    pub status_before: HashMap<String, f64>,
-    pub status_after: HashMap<String, f64>,
+    /// Global status at both ends. `None` when it couldn't be read.
+    pub status_before: Option<HashMap<String, f64>>,
+    pub status_after: Option<HashMap<String, f64>>,
 }
 
 impl Sampled {
@@ -224,8 +225,11 @@ impl Sampled {
             (sampled, message!("provider.mysql.wait_sample.method.process_list", span = span))
         };
         let total_ms: f64 = categories.iter().filter_map(|c| c.measured_wait_ms()).sum();
+        if status_before.is_none() || status_after.is_none() {
+            notes.push(message!("provider.mysql.wait_sample.status_unread").into());
+        }
         let delta = |k: &str| {
-            let d = status_after.get(k)? - status_before.get(k)?;
+            let d = status_after.as_ref()?.get(k)? - status_before.as_ref()?.get(k)?;
             (d >= 0.0).then_some(d)
         };
         let rate = |k: &str| delta(k).map(|d| d / elapsed);
@@ -420,7 +424,11 @@ mod tests {
         let p = PressureReadings {
             status: Some(status),
             running_statements: Some(2.0),
-            connections: Some(ConnectionLimit { max: 151.0, culprit_sessions: 2.0, peak_age_seconds: Some(600.0) }),
+            connections: Some(ConnectionLimit {
+                max: 151.0,
+                culprit_sessions: Some(2.0),
+                peak_age_seconds: Some(600.0),
+            }),
             history_length: Some(1_200.0),
             oldest_transaction: Some(OpenTransaction {
                 session: "42".into(),
@@ -558,8 +566,8 @@ mod tests {
                 instruments_on,
                 first,
                 second,
-                status_before: map(&[("Questions", 100.0), ("Innodb_row_lock_waits", 1.0)]),
-                status_after: map(&[("Questions", 160.0), ("Innodb_row_lock_waits", 4.0)]),
+                status_before: Some(map(&[("Questions", 100.0), ("Innodb_row_lock_waits", 1.0)])),
+                status_after: Some(map(&[("Questions", 160.0), ("Innodb_row_lock_waits", 4.0)])),
             }
             .summary()
         };

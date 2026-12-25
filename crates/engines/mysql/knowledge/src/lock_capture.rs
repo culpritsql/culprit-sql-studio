@@ -287,12 +287,23 @@ pub fn needs_process_privilege() -> Message {
     message!("provider.mysql.deadlocks.needs_process")
 }
 
-/// InnoDB keeps one deadlock; `undated`: its time couldn't be converted from the server's time zone.
-pub fn only_the_latest(undated: bool) -> Message {
-    if undated {
-        message!("provider.mysql.deadlocks.only_the_latest_undated")
-    } else {
-        message!("provider.mysql.deadlocks.only_the_latest")
+/// What is known about the time of the one deadlock that InnoDB keeps.
+#[derive(Clone, Copy)]
+pub enum LatestDeadlock {
+    /// It belongs to the period that was asked for, or there is none in it.
+    InTheWindow,
+    /// Its time couldn't be converted from the server's time zone.
+    Undated,
+    /// The server didn't say when the period began.
+    MaybeTooOld,
+}
+
+/// InnoDB keeps one deadlock.
+pub fn only_the_latest(when: LatestDeadlock) -> Message {
+    match when {
+        LatestDeadlock::InTheWindow => message!("provider.mysql.deadlocks.only_the_latest"),
+        LatestDeadlock::Undated => message!("provider.mysql.deadlocks.only_the_latest_undated"),
+        LatestDeadlock::MaybeTooOld => message!("provider.mysql.deadlocks.only_the_latest_maybe_too_old"),
     }
 }
 
@@ -393,12 +404,18 @@ mod tests {
     #[test]
     fn deadlock_notes_and_lock_modes_say_what_they_are_in_english() {
         assert_eq!(
-            only_the_latest(false).render(),
+            only_the_latest(LatestDeadlock::InTheWindow).render(),
             "InnoDB keeps only its most recent deadlock. Turn on innodb_print_all_deadlocks to write every one to the \
              error log."
         );
         assert_eq!(
-            only_the_latest(true).render(),
+            only_the_latest(LatestDeadlock::MaybeTooOld).render(),
+            "InnoDB keeps only its most recent deadlock. Culprit couldn't read the server's clock, so this one may be \
+             older than the period you asked for. Turn on innodb_print_all_deadlocks to write every one to the error \
+             log."
+        );
+        assert_eq!(
+            only_the_latest(LatestDeadlock::Undated).render(),
             "InnoDB keeps only its most recent deadlock, and Culprit couldn't convert its time from the server's time \
              zone, so when it happened is unknown (it may be from long ago). Turn on innodb_print_all_deadlocks to \
              write every one to the error log."
