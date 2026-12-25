@@ -68,3 +68,6 @@ pub fn of_statement(sql: &str) -> Result<Vec<&'static [DeclaredRight]>, String> 
         })
         .collect()
 }
+
+#[cfg(test)]
+mod tests;

@@ -52,7 +52,7 @@ use culprit_model::error::DeclaredRight;
 use culprit_protocol::DatasetFields::{self, Native};
 use culprit_protocol::RecipePurpose;
 use culprit_protocol::activity::ACTIVITY_SESSIONS_SOURCE;
-use culprit_protocol::recipes::{DeclaredReads, RecipeSubject};
+use culprit_protocol::recipes::{DeclaredReads, RecipeSubject, rights_among};
 use culprit_protocol::scan_sources::{contains_id, same_id};
 
 /// Every column is required. A recipe that has no value for one says so in its row. The reader is private, so only this
@@ -166,11 +166,10 @@ impl CaptureRead {
 }
 
 /// What a host registers for SQL Server.
-pub const DECLARED_READS: DeclaredReads = DeclaredReads { sources: crate::sources::ALL, rights: rights_of };
-
-fn rights_of(recipe: &str) -> &'static [DeclaredRight] {
-    DECLARED.iter().find(|read| read.id == recipe).map_or(&[], |read| read.rights)
-}
+pub const DECLARED_READS: DeclaredReads = DeclaredReads {
+    sources: crate::sources::ALL,
+    rights: |recipe| rights_among(DECLARED.iter().map(|read| (read.id, read.rights)), recipe),
+};
 
 pub const DECLARED: &[CaptureRead] = &[
     CaptureRead {

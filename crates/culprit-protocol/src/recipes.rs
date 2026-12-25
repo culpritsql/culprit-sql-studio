@@ -9,6 +9,8 @@ mod approval;
 mod cost;
 mod execution;
 mod scope;
+#[cfg(test)]
+mod tests;
 pub use approval::BuiltinRecipeSafety;
 pub use cost::RecipeCostReceipt;
 pub use execution::RecipeExecutionAdmission;
@@ -22,6 +24,15 @@ pub struct DeclaredReads {
     /// What the login needs for the read with this recipe ID. A refusal names it. A read that any login may make needs
     /// nothing.
     pub rights: fn(recipe: &str) -> &'static [DeclaredRight],
+}
+
+/// What the login needs for the read with this recipe ID, from the ID and the rights of each of the engine's reads. For
+/// an unknown read nobody declared anything.
+pub fn rights_among(
+    mut reads: impl Iterator<Item = (&'static str, &'static [DeclaredRight])>,
+    recipe: &str,
+) -> &'static [DeclaredRight] {
+    reads.find(|(id, _)| *id == recipe).map_or(&[], |(_, rights)| rights)
 }
 
 /// The host binds a declared question to a requested target, its native execution scope and accounting.

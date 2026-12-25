@@ -22,7 +22,10 @@ use crate::read_request::{
 use crate::reads::{Flavor, native, native::catalog::Kind};
 use crate::resource_discovery::InstanceRead;
 use culprit_model::{Result, error::DeclaredRight};
-use culprit_protocol::{CollectionBudget, RecipePurpose, recipes::DeclaredReads};
+use culprit_protocol::{
+    CollectionBudget, RecipePurpose,
+    recipes::{DeclaredReads, rights_among},
+};
 
 pub mod rights;
 mod statements;
@@ -144,8 +147,7 @@ pub fn instance_reads(platform: &native::instance::Platform) -> Vec<InstanceRead
 }
 
 /// What a host registers for MySQL and MariaDB.
-pub const DECLARED_READS: DeclaredReads = DeclaredReads { sources: crate::reads::sources::ALL, rights: rights_of };
-
-fn rights_of(recipe: &str) -> &'static [DeclaredRight] {
-    DECLARED.iter().find(|read| read.id == recipe).map_or(&[], |read| read.rights)
-}
+pub const DECLARED_READS: DeclaredReads = DeclaredReads {
+    sources: crate::reads::sources::ALL,
+    rights: |recipe| rights_among(DECLARED.iter().map(|read| (read.id, read.rights)), recipe),
+};

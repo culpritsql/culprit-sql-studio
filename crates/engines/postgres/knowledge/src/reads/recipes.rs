@@ -16,6 +16,7 @@ use culprit_protocol::{
     recipes::{
         DeclaredReads,
         RecipeSubject::{self, Database, Shared},
+        rights_among,
     },
 };
 
@@ -186,8 +187,7 @@ recipes! {
 }
 
 /// What a host registers for PostgreSQL.
-pub const DECLARED_READS: DeclaredReads = DeclaredReads { sources: crate::scan_sources::ALL, rights: rights_of };
-
-fn rights_of(recipe: &str) -> &'static [DeclaredRight] {
-    REGISTRATIONS.iter().find(|read| read.id == recipe).map_or(&[], |read| read.rights)
-}
+pub const DECLARED_READS: DeclaredReads = DeclaredReads {
+    sources: crate::scan_sources::ALL,
+    rights: |recipe| rights_among(REGISTRATIONS.iter().map(|read| (read.id, read.rights)), recipe),
+};
