@@ -42,7 +42,7 @@ async fn stalled_storage_keeps_cancellation_timers_live_and_cannot_write_after_f
     writing.abort();
     assert!(writing.await.unwrap_err().is_cancelled());
     let stop = CaptureStop::from_error(locate_error!(CollectionStop::Cancelled.error()));
-    let finishing = writer.finish(23, None, Some(stop));
+    let finishing = writer.finish(23, None, Some(stop), None);
     tokio::pin!(finishing);
     // A blocked filesystem operation must not stall this current-thread runtime or let finish overtake it.
     assert!(tokio::time::timeout(std::time::Duration::from_millis(20), &mut finishing).await.is_err());

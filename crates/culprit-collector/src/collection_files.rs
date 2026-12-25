@@ -76,6 +76,7 @@ where
                 status: CollectionStatus::Incomplete(CollectionStop::Pending),
                 source_queries: 0,
                 read_metrics: None,
+                stopped_read: None,
                 directory_synced: cfg!(unix),
                 files: streams
                     .iter()
@@ -416,6 +417,11 @@ where
             self.manifest.status = CollectionStatus::Incomplete(reason);
             diagnostic =
                 locate_error!(reason.error(), "capture.finalize.reference_coverage_complete").diagnostic().cloned();
+        }
+        if self.manifest.status == CollectionStatus::Complete {
+            self.manifest.stopped_read = None;
+        } else if let Some(stopped) = &self.manifest.stopped_read {
+            diagnostic.get_or_insert_default().stopped_read = Some(stopped.clone());
         }
         self.persist()?;
         Ok(CaptureArtifact { manifest: self.manifest, diagnostic: diagnostic.map(Box::new) })

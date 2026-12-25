@@ -21,7 +21,10 @@ use std::{sync::Arc, time::Duration};
 use culprit_driver_stream::{RetentionControl, next_stream_batch, session::StreamingCursor};
 #[cfg(test)]
 use culprit_model::ErrorCode;
-use culprit_model::{Error, Result, error::DatabaseFailure};
+use culprit_model::{
+    Error, Result,
+    error::{DatabaseFailure, StoppedStatement, TimeLimit},
+};
 pub(crate) use culprit_mssql_knowledge::session::SqlServerSession;
 #[cfg(any(test, feature = "native-test-support"))]
 pub(crate) use culprit_mssql_knowledge::session::one;
@@ -96,11 +99,25 @@ impl ReadQuery {
     }
 }
 
+/// What a session knows about a read that ended early.
+#[derive(Default)]
+pub(crate) struct SessionEnd {
+    /// The last statement, if it failed.
+    pub(crate) statement: Option<StoppedStatement>,
+    pub(crate) limit: Option<TimeLimit>,
+    /// How long it took to get a connection, or to fail at that. None when none was needed.
+    pub(crate) connecting: Option<Duration>,
+    pub(crate) connected: bool,
+}
+
 /// The transport owner also accounts for client work and captures the final native observation.
 #[async_trait::async_trait]
 pub(crate) trait NativeRead: SqlServerSession {
     fn source_metrics(&self) -> Option<crate::SourceReadMetrics> {
         None
+    }
+    fn session_end(&self) -> SessionEnd {
+        SessionEnd::default()
     }
     /// Final independent measurement belongs to the successful cancellable finish path, never cleanup.
     async fn finish_measurement(&mut self) -> ReadResult<()> {
@@ -133,6 +150,11 @@ pub(crate) struct ReadSession {
     client: Option<MsClient>,
     budget: CollectionBudget,
     deadline: Instant,
+    /// Which limit the running statement would run into first, and the one that ended the read before another began.
+    next_limit: TimeLimit,
+    hit_limit: Option<TimeLimit>,
+    connecting: Option<Instant>,
+    connected_after: Option<Duration>,
     queries: u32,
     active: Option<OwnedRead>,
     acquiring: bool,
@@ -223,6 +245,10 @@ impl ReadSession {
             client: None,
             budget,
             deadline,
+            next_limit: TimeLimit::Statement,
+            hit_limit: None,
+            connecting: None,
+            connected_after: None,
             queries: 0,
             active: None,
             acquiring: false,
@@ -269,6 +295,17 @@ impl ReadSession {
 
     pub(crate) fn queries(&self) -> u32 {
         self.queries
+    }
+
+    fn end(&self) -> SessionEnd {
+        let (statement, asked) = self.metrics.stopped().unzip();
+        let timed_out = asked.flatten() == Some(CollectionStop::TimedOut);
+        SessionEnd {
+            statement,
+            limit: self.hit_limit.or(timed_out.then_some(self.next_limit)),
+            connecting: self.connected_after.or(self.connecting.map(|began| began.elapsed())),
+            connected: self.connected_after.is_some(),
+        }
     }
 
     fn owned_connection_generation(&self) -> Option<u64> {
@@ -459,6 +496,8 @@ impl ReadSession {
         let generation =
             self.connection_generation.checked_add(1).ok_or(ReadError::Stopped(CollectionStop::QueryLimit))?;
         self.acquiring = true;
+        self.connecting = Some(Instant::now());
+        self.connected_after = None;
         if self.admission.is_some() && self.session_setup.is_none() {
             self.acquiring = false;
             return Err(ReadError::Stopped(CollectionStop::SourceChanged));
@@ -470,6 +509,7 @@ impl ReadSession {
         self.acquiring = false;
         let result = match result {
             Ok(Ok(client)) => {
+                self.connected_after = self.connecting.map(|began| began.elapsed());
                 self.identity = client.identity().cloned();
                 self.connection_generation = generation;
                 self.native_work.generation(generation);
@@ -483,7 +523,7 @@ impl ReadSession {
             Err(_) => {
                 self.cancellation_confirmed = false;
                 self.pool.mark_uncertain();
-                Err(ReadError::Stopped(CollectionStop::TimedOut))
+                Err(self.out_of_time())
             }
         };
         if let Some(phase) = phase {
@@ -492,17 +532,22 @@ impl ReadSession {
         result
     }
 
-    fn remaining_total_time(&self) -> ReadResult<Duration> {
-        let timeout = self.deadline.saturating_duration_since(Instant::now());
-        if timeout.is_zero() { Err(ReadError::Stopped(CollectionStop::TimedOut)) } else { Ok(timeout) }
+    /// The whole read has used up its time before the next statement.
+    fn out_of_time(&mut self) -> ReadError {
+        self.hit_limit = Some(TimeLimit::Capture);
+        ReadError::Stopped(CollectionStop::TimedOut)
     }
 
-    fn remaining_statement_time(&self) -> ReadResult<Duration> {
-        let timeout = self
-            .deadline
-            .saturating_duration_since(Instant::now())
-            .min(Duration::from_millis(self.budget.statement_timeout_ms.into()));
-        if timeout.is_zero() { Err(ReadError::Stopped(CollectionStop::TimedOut)) } else { Ok(timeout) }
+    fn remaining_total_time(&mut self) -> ReadResult<Duration> {
+        let timeout = self.deadline.saturating_duration_since(Instant::now());
+        if timeout.is_zero() { Err(self.out_of_time()) } else { Ok(timeout) }
+    }
+
+    fn remaining_statement_time(&mut self) -> ReadResult<Duration> {
+        let (total, statement) =
+            (self.remaining_total_time()?, Duration::from_millis(self.budget.statement_timeout_ms.into()));
+        self.next_limit = if statement <= total { TimeLimit::Statement } else { TimeLimit::Capture };
+        Ok(total.min(statement))
     }
 
     pub(crate) fn session_identity(&self) -> Option<&culprit_mssql_knowledge::lost_read::SessionIdentity> {
@@ -604,6 +649,9 @@ impl SqlServerSession for ReadSession {
 impl NativeRead for ReadSession {
     fn source_metrics(&self) -> Option<crate::SourceReadMetrics> {
         ReadSession::source_metrics(self)
+    }
+    fn session_end(&self) -> SessionEnd {
+        self.end()
     }
 }
 
@@ -934,6 +982,9 @@ mod tests {
             started.elapsed() >= Duration::from_millis(50),
             "connection acquisition must not abort at the 15 ms statement timeout while total_timeout_ms remains"
         );
+        let end = session.session_end();
+        assert_eq!((end.limit, end.connected), (Some(TimeLimit::Capture), false));
+        assert!(end.connecting.unwrap() >= Duration::from_millis(50) && end.statement.is_none());
         assert_eq!(session.close().await, culprit_protocol::SourceShutdown::Unconfirmed);
         let _ = fixture.release.send(());
         fixture.server.await.unwrap();

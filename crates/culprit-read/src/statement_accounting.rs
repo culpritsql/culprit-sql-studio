@@ -2,6 +2,7 @@
 use crate::ReadProgress;
 use culprit_model::{
     dialect::GrammarProfile,
+    error::StoppedStatement,
     plan::{DefinitionPayload, PayloadUnavailable, digest},
 };
 use culprit_protocol::{
@@ -15,11 +16,16 @@ use std::{
 };
 // Leave room for every explicit unavailable state, including JSON escaping and enum metadata.
 const UNAVAILABLE_PREVIEW_ALLOWANCE: usize = 128;
+fn ms(time: Duration) -> f64 {
+    time.as_secs_f64() * 1000.0
+}
 #[derive(Default)]
 struct State {
     active: u32,
     untracked: u32,
     shortest: Option<Duration>,
+    /// The last statement, if it failed, and what its reader had asked for.
+    stopped: Option<(StoppedStatement, Option<CollectionStop>)>,
     templates: BTreeMap<String, Accumulator>,
 }
 struct Accumulator {
@@ -88,6 +94,12 @@ impl ReadMetricsRecorder {
         if !outcome.failed {
             state.shortest = Some(round_trip.map_or(elapsed, |shortest| shortest.min(elapsed)));
         }
+        let first_row_ms = progress.first_row().map(|first| ms(first.min(elapsed)));
+        state.stopped = id.filter(|_| outcome.failed).map(|id| {
+            let round_trip_ms = round_trip.map(ms);
+            let elapsed_ms = ms(elapsed);
+            (StoppedStatement { template_id: id.into(), elapsed_ms, first_row_ms, round_trip_ms }, outcome.stop_cause)
+        });
         let Some(metric) = id.and_then(|id| state.templates.get_mut(id)) else { return };
         metric.completed = metric.completed.saturating_add(1);
         metric.failures = metric.failures.saturating_add(u32::from(outcome.failed));
@@ -102,16 +114,19 @@ impl ReadMetricsRecorder {
         }
         metric.rows = metric.rows.saturating_add(progress.rows.load(Ordering::Relaxed));
         metric.bytes = metric.bytes.saturating_add(progress.bytes.load(Ordering::Relaxed));
-        let ms = |time: Duration| time.as_secs_f64() * 1000.0;
         metric.elapsed_ms += ms(elapsed);
         if metric.slowest.is_none_or(|(before, _)| elapsed > before) {
             let timing = StatementTiming {
-                first_row_ms: progress.first_row().map(|first| ms(first.min(elapsed))),
+                first_row_ms,
                 last_row_ms: progress.drained.load(Ordering::Relaxed).then(|| ms(elapsed)),
                 round_trip_ms: round_trip.map(ms),
             };
             metric.slowest = Some((elapsed, timing));
         }
+    }
+    /// The last statement, if it failed, and the stop that its reader asked for. Without one the server ended it.
+    pub fn stopped(&self) -> Option<(StoppedStatement, Option<CollectionStop>)> {
+        self.state.lock().ok()?.stopped.clone()
     }
     pub fn snapshot(&self) -> Option<ClientReadMetrics> {
         let state = self.state.lock().ok()?;

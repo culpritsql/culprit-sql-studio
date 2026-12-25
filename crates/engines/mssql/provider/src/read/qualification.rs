@@ -453,6 +453,9 @@ impl<R: QualificationSession> NativeRead for QualificationRead<R> {
         }));
         Some(metrics)
     }
+    fn session_end(&self) -> crate::read::SessionEnd {
+        self.owner.as_ref().map(NativeRead::session_end).unwrap_or_default()
+    }
     async fn finish_measurement(&mut self) -> ReadResult<()> {
         if self.stage != Stage::Measuring {
             self.stage = Stage::Failed;

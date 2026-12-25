@@ -6,7 +6,7 @@ use crate::{
     source_read::SharedReadAuthority,
 };
 use async_trait::async_trait;
-use culprit_model::{Error, ErrorCode, ErrorDetail, Result, t};
+use culprit_model::{Error, ErrorCode, ErrorDetail, Result, error::StoppedRead, t};
 use serde::Serialize;
 
 pub fn invalid_source() -> Error {
@@ -47,6 +47,10 @@ pub trait CaptureSource<D: SourceDomain>: Send {
     async fn close(&mut self) -> SourceShutdown;
     /// Unavailable when the provider cannot measure native read tasks.
     fn read_metrics(&self) -> Option<D::ReadMetrics> {
+        None
+    }
+    /// Where a read that ended early was, asked after `close`. None when the provider doesn't say.
+    fn stopped_read(&self) -> Option<StoppedRead> {
         None
     }
     fn query_count(&self) -> u32;

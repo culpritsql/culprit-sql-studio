@@ -1,6 +1,6 @@
 //! One paging and verification state machine for all native snapshot readers.
 use crate::{NativePagedCapture, PagedProgress, SnapshotPages, capture::validate_description, invalid_source};
-use culprit_model::Result;
+use culprit_model::{Result, error::StoppedRead};
 use culprit_protocol::{
     CaptureSource, CollectionReadFields, RetainedRecord, SnapshotStreams, SourceShutdown, TelemetryStream,
 };
@@ -69,6 +69,9 @@ where
     }
     fn read_metrics(&self) -> Option<D::ReadMetrics> {
         self.reader.read_metrics().map(Into::into)
+    }
+    fn stopped_read(&self) -> Option<StoppedRead> {
+        self.reader.stopped_read()
     }
     async fn read_page(
         &mut self,

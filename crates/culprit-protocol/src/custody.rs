@@ -56,6 +56,10 @@ pub struct CollectionManifest<Request, Investigation, Description, ReadMetrics> 
     pub status: CollectionStatus,
     pub source_queries: u32,
     pub read_metrics: Option<ReadMetrics>,
+    /// Where a read that ended early was. None in a complete capture.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub stopped_read: Option<culprit_model::error::StoppedRead>,
     pub directory_synced: bool,
     pub files: Vec<CollectedFile>,
     pub references: ReferenceCoverage,

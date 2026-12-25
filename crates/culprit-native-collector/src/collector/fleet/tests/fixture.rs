@@ -246,6 +246,7 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
                 status: self.status.lock().unwrap().clone(),
                 source_queries: 1,
                 read_metrics: None,
+                stopped_read: None,
                 directory_synced: true,
                 files: vec![],
                 references: self.reference_coverage.lock().unwrap().clone(),

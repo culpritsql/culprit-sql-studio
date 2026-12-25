@@ -1,6 +1,7 @@
 mod classification;
 mod locator;
 mod pressure;
+mod stopped_read;
 
 use crate::i18n::Message;
 pub use classification::{DatabaseCode, DatabaseFailure, FailureClass, HttpFailure, IoFailure, StorageCode};
@@ -10,6 +11,7 @@ pub use locator::RuleLocator;
 pub use pressure::PressureReading;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
+pub use stopped_read::{ReadStep, StepTime, StoppedRead, StoppedStatement, TimeLimit};
 use ts_rs::TS;
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
@@ -66,6 +68,10 @@ pub struct ErrorDiagnostic {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub pressure: Option<PressureReading>,
+    /// Where the read was, when the diagnostic is about one that ended early.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub stopped_read: Option<StoppedRead>,
 }
 
 impl ErrorDiagnostic {
@@ -270,6 +276,13 @@ impl Error {
 
     pub fn with_pressure(mut self, reading: PressureReading) -> Self {
         self.diagnostic.get_or_insert_with(Default::default).pressure = Some(reading);
+        self
+    }
+
+    pub fn with_stopped_read(mut self, read: Option<StoppedRead>) -> Self {
+        if read.is_some() {
+            self.diagnostic.get_or_insert_with(Default::default).stopped_read = read;
+        }
         self
     }
 

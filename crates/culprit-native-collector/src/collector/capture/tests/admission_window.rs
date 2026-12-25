@@ -1,5 +1,8 @@
 use super::*;
-use culprit_model::error_detail::CollectionStop;
+use culprit_model::{
+    error::{ReadStep, StepTime, StoppedRead, TimeLimit},
+    error_detail::CollectionStop,
+};
 use culprit_protocol::{
     CollectionBudget, CollectionStatus, CollectionSubject, OutboxLimits, SourceShutdown, SourceWorkState,
     TelemetryStream,
@@ -40,6 +43,17 @@ struct PendingSource {
     close: Close,
     probe: Arc<Probe>,
 }
+/// The account of a reader whose own statement was cancelled after the controller had stopped it.
+fn stopped_at_a_page() -> StoppedRead {
+    StoppedRead {
+        step: Some(ReadStep::Page),
+        page: Some(3),
+        statement: None,
+        limit: None,
+        stop_confirmed: true,
+        steps: vec![StepTime { step: ReadStep::Page, elapsed_ms: 250.0 }],
+    }
+}
 struct ActiveRead(Arc<Probe>);
 impl Drop for ActiveRead {
     fn drop(&mut self) {
@@ -79,6 +93,9 @@ impl CaptureSource<BuiltinCaptureFiles> for PendingSource {
     }
     fn query_count(&self) -> u32 {
         self.probe.native_reads.load(Ordering::SeqCst)
+    }
+    fn stopped_read(&self) -> Option<StoppedRead> {
+        Some(stopped_at_a_page())
     }
     async fn read_page(&mut self, _: TelemetryStream, _: Option<&str>) -> Result<CollectionRead> {
         panic!("the pending description cannot admit a page read")
@@ -338,8 +355,11 @@ async fn authentication_and_a_wider_later_request_never_extend_the_saved_absolut
     probe.observed.notified().await;
     assert!(probe.active_read.load(Ordering::SeqCst));
     tokio::time::advance(Duration::from_secs(3)).await;
-    let manifest = capture.await.unwrap().unwrap().manifest;
+    let CaptureResult { manifest, diagnostic } = capture.await.unwrap().unwrap();
     assert_eq!(manifest.status, CollectionStatus::Incomplete(CollectionStop::TimedOut));
+    let stopped = StoppedRead { limit: Some(TimeLimit::Capture), ..stopped_at_a_page() };
+    assert_eq!(manifest.stopped_read, Some(stopped));
+    assert_eq!(diagnostic.unwrap().stopped_read, manifest.stopped_read, "the event says what the receipt says");
     assert_eq!(*probe.close_started_at.lock().unwrap(), Some(window.finish_before()));
     assert!(probe.close_finished.load(Ordering::SeqCst));
     assert_eq!(probe.native_reads.load(Ordering::SeqCst), 1);
@@ -415,7 +435,10 @@ async fn unconfirmed_close_fences_following_native_work_after_the_bounded_shutdo
     let CaptureResult { manifest, diagnostic } = capture.await.unwrap().unwrap();
     assert_eq!(manifest.status, CollectionStatus::Incomplete(CollectionStop::CancellationUnconfirmed));
     // What ended the read stays on record, not only that nobody confirmed the stop.
-    assert_eq!(diagnostic.unwrap().locator(), Some("capture.observe.cancelled"));
+    let diagnostic = diagnostic.unwrap();
+    assert_eq!(diagnostic.locator(), Some("capture.observe.cancelled"));
+    let stopped = StoppedRead { stop_confirmed: false, ..stopped_at_a_page() };
+    assert_eq!((&diagnostic.stopped_read, &manifest.stopped_read), (&Some(stopped.clone()), &Some(stopped)));
     assert_eq!(probe.close_calls.load(Ordering::SeqCst), 1);
     assert!(!probe.close_finished.load(Ordering::SeqCst));
     assert!(!probe.active_read.load(Ordering::SeqCst));

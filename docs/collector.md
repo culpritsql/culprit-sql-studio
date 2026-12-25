@@ -2777,6 +2777,9 @@ in it.
 When the collector has a rule or failure class, the CLI reports it with the event. A storage class also carries the
 numeric OS or SQLite result code when available. An immediate local CLI error can show the system's original
 message and any known path. Running service events carry the safe diagnostic.
+When a SQL Server catalog read stops, its diagnostic also has `stopped_read`: the part and the page it had reached, the
+template ID of the statement that failed with its times, never its SQL, which limit was reached (one statement or the
+whole read), the time of each part, and whether the server confirmed the end. The manifest of the capture has the same.
 The process counter `culprit_collector_failure_diagnostics_total` groups these failures by `operation`, `locator` and
 `class`. Storage codes add a `system_code` label such as `os.28` or `sqlite.13`, so different codes for the same
 operation, locator and class can have separate series. Missing locator and class values are empty, and an unavailable

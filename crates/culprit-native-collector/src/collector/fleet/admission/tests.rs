@@ -60,6 +60,7 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
                 status,
                 source_queries,
                 read_metrics: None,
+                stopped_read: None,
                 directory_synced: true,
                 files: vec![],
                 references: ReferenceCoverage::default(),

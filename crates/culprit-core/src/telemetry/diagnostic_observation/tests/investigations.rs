@@ -506,6 +506,7 @@ fn owner_manifest(scenario: &Scenario) -> CollectionManifest {
         status: CollectionStatus::Incomplete(CollectionStop::Pending),
         source_queries: 0,
         read_metrics: None,
+        stopped_read: None,
         directory_synced: true,
         files: vec![CollectedFile {
             batch_id: batch_id(&capture.observation_id, stream).unwrap(),

@@ -5,7 +5,11 @@ mod observation;
 #[doc(hidden)]
 pub mod writer;
 use culprit_admission::SourceGate;
-use culprit_model::{CaptureIdentity, Result, error_detail::CollectionStop};
+use culprit_model::{
+    CaptureIdentity, Result,
+    error::{StoppedRead, TimeLimit},
+    error_detail::CollectionStop,
+};
 use culprit_protocol::{
     CaptureArtifact, CaptureFileAdmission, CaptureFileManifest, CaptureSource, SourceShutdown,
     collector_outbox::CaptureReadDomain,
@@ -118,13 +122,13 @@ pub async fn collect_prepared<D: CaptureReadDomain>(
     let opening_deadline = window.map_or(deadline, |window| deadline.min(window.start_before()));
     let permit = tokio::select! {
         biased;
-        _=cancellation.cancelled()=>return files.finish(0, None, Some(CaptureStop::from_error(locate_error!(CollectionStop::Cancelled.error(), "capture.admission.cancelled")))).await,
-        _=tokio::time::sleep_until(opening_deadline)=>return files.finish(0, None, Some(CaptureStop::from_error(locate_error!(CollectionStop::TimedOut.error(), "capture.admission.deadline")))).await,
+        _=cancellation.cancelled()=>return files.finish(0, None, Some(CaptureStop::from_error(locate_error!(CollectionStop::Cancelled.error(), "capture.admission.cancelled"))), None).await,
+        _=tokio::time::sleep_until(opening_deadline)=>return files.finish(0, None, Some(CaptureStop::from_error(locate_error!(CollectionStop::TimedOut.error(), "capture.admission.deadline"))), None).await,
         permit=admission.acquire()=>match permit {
             Ok(permit)=>permit,
             Err(_)=>{
                 let error = locate_error!(CollectionStop::CancellationUnconfirmed.error(), "capture.admission.gate_closed");
-                files.finish(0, None, Some(CaptureStop::from_error(error.clone()))).await?;
+                files.finish(0, None, Some(CaptureStop::from_error(error.clone())), None).await?;
                 return Err(error);
             }
         },
@@ -132,14 +136,14 @@ pub async fn collect_prepared<D: CaptureReadDomain>(
     let mut admission = permit;
     let provider = tokio::select! {
         biased;
-        _=cancellation.cancelled()=>return files.finish(0, None, Some(CaptureStop::from_error(locate_error!(CollectionStop::Cancelled.error(), "capture.open.cancelled")))).await,
-        _=tokio::time::sleep_until(opening_deadline)=>return files.finish(0, None, Some(CaptureStop::from_error(locate_error!(CollectionStop::TimedOut.error(), "capture.open.deadline")))).await,
+        _=cancellation.cancelled()=>return files.finish(0, None, Some(CaptureStop::from_error(locate_error!(CollectionStop::Cancelled.error(), "capture.open.cancelled"))), None).await,
+        _=tokio::time::sleep_until(opening_deadline)=>return files.finish(0, None, Some(CaptureStop::from_error(locate_error!(CollectionStop::TimedOut.error(), "capture.open.deadline"))), None).await,
         provider=factory.open(&request)=>provider,
     };
     let mut source = match provider {
         Ok(source) => source,
         Err(error) => {
-            files.finish(0, None, Some(CaptureStop::from_error(error.clone()))).await?;
+            files.finish(0, None, Some(CaptureStop::from_error(error.clone())), None).await?;
             return Err(error);
         }
     };
@@ -151,12 +155,16 @@ pub async fn collect_prepared<D: CaptureReadDomain>(
     let ready = started
         .and_then(|()| window.map(|window| window.check_start()).transpose())
         .and_then(|_| factory.authorize_observation());
+    let mut out_of_time = false;
     let result = match ready {
         Err(error) => Err(error),
         Ok(()) => tokio::select! {
             biased;
             _=cancellation.cancelled()=>Err(locate_error!(CollectionStop::Cancelled.error(), "capture.observe.cancelled")),
-            _=tokio::time::sleep_until(deadline)=>Err(locate_error!(CollectionStop::TimedOut.error(), "capture.observe.deadline")),
+            _=tokio::time::sleep_until(deadline)=>{
+                out_of_time = true;
+                Err(locate_error!(CollectionStop::TimedOut.error(), "capture.observe.deadline"))
+            },
             result=observation::observe(source.as_mut(),&files,&request)=>result,
         },
     };
@@ -179,6 +187,12 @@ pub async fn collect_prepared<D: CaptureReadDomain>(
         lease.source_closed(shutdown).await?;
     }
     let queries = source.query_count();
+    let mut stopped = source.stopped_read().or_else(|| out_of_time.then(|| StoppedRead::at_limit(TimeLimit::Capture)));
+    if let Some(read) = &mut stopped {
+        // The read's own end came after this one, so it can't say why.
+        read.limit = if out_of_time { Some(TimeLimit::Capture) } else { read.limit };
+        read.stop_confirmed = shutdown != SourceShutdown::Unconfirmed;
+    }
     // Native shutdown precedes waiting for any outstanding storage operation. A slow disk must not delay Attention.
     if shutdown == SourceShutdown::Unconfirmed {
         let error = CollectionStop::CancellationUnconfirmed.error();
@@ -187,21 +201,22 @@ pub async fn collect_prepared<D: CaptureReadDomain>(
             Some(first) => error.with_diagnostic_from(first),
             None => locate_error!(error, "capture.shutdown.unconfirmed"),
         };
-        return files.finish(queries, metrics, Some(CaptureStop::from_error(error))).await;
+        return files.finish(queries, metrics, Some(CaptureStop::from_error(error)), stopped).await;
     }
     match result {
         Ok(failure) => {
-            let manifest = files.finish(queries, metrics, None).await?;
-            if let Some(error) = failure { Err(error) } else { Ok(manifest) }
+            let manifest = files.finish(queries, metrics, None, stopped.clone()).await?;
+            if let Some(error) = failure { Err(error.with_stopped_read(stopped)) } else { Ok(manifest) }
         }
         Err(error) => {
-            let manifest = files.finish(queries, metrics, Some(CaptureStop::from_error(error.clone()))).await?;
+            let stop = CaptureStop::from_error(error.clone());
+            let manifest = files.finish(queries, metrics, Some(stop), stopped.clone()).await?;
             if matches!(error.code, culprit_model::ErrorCode::Timeout | culprit_model::ErrorCode::QueryFailed)
                 && matches!(error.detail, Some(culprit_model::ErrorDetail::CollectionStopped(_)))
             {
                 Ok(manifest)
             } else {
-                Err(error)
+                Err(error.with_stopped_read(stopped))
             }
         }
     }
