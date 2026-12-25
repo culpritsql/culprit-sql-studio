@@ -50,15 +50,15 @@ fn a_family_proves_its_basis_and_lists_every_query_and_interval_once() {
     assert!(!valid(|family| family.members.push(member(1))));
     assert!(!valid(|family| family.members.clear()));
     assert!(!valid(|family| family.members[0].query.query_id.clear()));
-    assert!(valid(|family| family.members = (1..=MAX_FAMILY_MEMBERS).map(member).collect()));
-    assert!(!valid(|family| family.members = (0..=MAX_FAMILY_MEMBERS).map(member).collect()));
+    assert!(valid(|family| family.members = (1..=16).map(member).collect()));
+    assert!(!valid(|family| family.members = (1..=17).map(member).collect()));
 
     let hours = |count: usize| (0..count).map(|hour| period(&hour.to_string())).collect::<Vec<_>>();
     assert!(!valid(|family| family.members[0].periods.clear()));
     assert!(!valid(|family| family.members[0].periods.push(period("71"))));
     assert!(!valid(|family| family.members[0].periods.push(period(""))));
-    assert!(valid(|family| family.members[0].periods = hours(MAX_FAMILY_PERIODS)));
-    assert!(!valid(|family| family.members[0].periods = hours(MAX_FAMILY_PERIODS + 1)));
+    assert!(valid(|family| family.members[0].periods = hours(24)), "a whole day");
+    assert!(!valid(|family| family.members[0].periods = hours(25)));
 
     let rest = |members, periods| Some(OmittedMembers { members, periods });
     assert!(valid(|family| family.omitted = rest(1, hours(1))));

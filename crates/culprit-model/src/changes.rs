@@ -907,6 +907,21 @@ mod tests {
     }
 
     #[test]
+    fn a_plan_switch_says_what_the_plans_do_only_if_that_differs() {
+        let runs = |executions| Some(PeriodStats { executions: Some(executions), ..Default::default() });
+        let what = |before: Option<&str>, after: Option<&str>| {
+            let label = |label: Option<&str>| label.map(ReportText::from);
+            let before =
+                PlanPeriods { id: "1".into(), label: label(before), baseline: runs(5.0), ..Default::default() };
+            let after = PlanPeriods { id: "2".into(), label: label(after), recent: runs(5.0), ..Default::default() };
+            plan_switch(&[before, after]).0.unwrap().what.map(|what| what.to_string())
+        };
+        assert_eq!(what(Some("Seek on orders"), Some("Scan on orders")).unwrap(), "Seek on orders → Scan on orders");
+        assert_eq!(what(Some("Seek on orders"), Some("Seek on orders")), None);
+        assert_eq!(what(Some("Seek on orders"), None), None);
+    }
+
+    #[test]
     fn explicit_ranges_override_default_hour_limits_and_keep_their_own_boundaries() {
         let history = (epoch("2020-01-01T06:00:00Z").unwrap(), epoch("2020-01-01T12:00:00Z").unwrap());
         let request = ChangeRequest {

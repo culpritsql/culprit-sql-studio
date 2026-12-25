@@ -133,9 +133,9 @@ fn a_ranking_is_complete_and_within_its_limits() {
     assert!(!valid(|ranked| ranked.statements[0].members.clear()));
     let repeat = |ranked: &mut RankedStatements, count| ranked.statements = vec![ranked.statements[0].clone(); count];
     let mut full = hours(&HOURS);
-    repeat(&mut full, MAX_RANKED_STATEMENTS);
+    repeat(&mut full, 32);
     assert!(full.is_valid());
-    repeat(&mut full, MAX_RANKED_STATEMENTS + 1);
+    repeat(&mut full, 33);
     assert!(!full.is_valid());
     let rest = |statements| Some(OmittedStatements { statements, work: RecordedWork::nothing() });
     assert!(RankedStatements { omitted: rest(1), ..hours(&HOURS) }.is_valid());
