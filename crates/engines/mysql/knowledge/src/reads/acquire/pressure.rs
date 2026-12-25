@@ -338,7 +338,7 @@ mod tests {
             assert_eq!(unread.state, SourceState::Unavailable, "{}", source.name);
             assert_eq!(unread.reason_text(), Some("PROCESS privilege needed"));
         }
-        for needed in crate::analysis_policy::EVIDENCE_POLICY.settings_sources {
+        for (needed, _) in crate::analysis_policy::EVIDENCE_POLICY.settings_sources {
             let read = source_outcome(&outcomes, needed);
             assert!(read.is_none_or(|read| read.state == SourceState::Collected), "{needed}: {read:?}");
         }

@@ -652,6 +652,33 @@ mod tests {
         assert!(uncapped("12.0.6024.0", 9.0, None), "before SQL Server 2016 there was none");
     }
 
+    /// Whether the maximum is still unset can't be told without the number of processors. Every other setting can.
+    #[test]
+    fn without_the_processors_only_the_limit_on_them_stays_open() {
+        use culprit_check_kit::{evidence::requirements::*, settings::CONFIGURATION};
+        use culprit_model::{SourceState, check_evidence::CheckEvidence, engine_access::EngineAccess};
+        struct Declared;
+        impl EvidenceContribution<SnapshotBase> for Declared {
+            fn policy(&self) -> EvidencePolicy {
+                crate::analysis_policy::EVIDENCE_POLICY
+            }
+        }
+        let without = |source: &culprit_model::Source| {
+            let fixture = crate::tests::healthy().setting("MAXDOP", "0").source(source.name, SourceState::Unavailable);
+            let fixture = fixture.admit();
+            let access = EngineAccess::admitted(fixture.scan().engine());
+            assess_with(CONFIGURATION.requires, fixture.base(), access, &Declared, None)
+        };
+        let CheckEvidence::AllBut { findings, .. } = without(&crate::sources::PROCESSOR_TOPOLOGY) else {
+            panic!("the limit can't be judged")
+        };
+        assert_eq!(findings.iter().map(|finding| finding.as_str()).collect::<Vec<_>>(), ["config:maxdop"]);
+        for source in [crate::sources::PERFORMANCE_COUNTERS, crate::sources::PLAN_CACHE_USE] {
+            assert!(matches!(without(&source), CheckEvidence::Available), "{}", source.name);
+        }
+        assert!(matches!(without(&crate::sources::SETTINGS), CheckEvidence::Insufficient(_)));
+    }
+
     #[test]
     fn latest_compat_clamps_major_and_uses_azure_service_level() {
         let mut server = ServerInfo {

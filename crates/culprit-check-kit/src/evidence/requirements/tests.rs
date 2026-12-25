@@ -23,8 +23,8 @@ use culprit_model::{
 };
 
 use super::{
-    EvidenceContribution, EvidencePolicy, NoEvidenceContribution, Observation, PostureMeasure, QueryMeasure,
-    Requirement, ScanEvidenceSource, TableMeasure, assess_in, assess_with, comparable_plans,
+    EVERY_SETTING, EvidenceContribution, EvidencePolicy, NoEvidenceContribution, Observation, PostureMeasure,
+    QueryMeasure, Requirement, ScanEvidenceSource, TableMeasure, assess_in, assess_with, comparable_plans,
     index_catalog_for_table_with, index_catalog_with, parameter_spread_is_measured, timeline_problem,
     variance_is_measured,
 };
@@ -1127,18 +1127,22 @@ fn engine_contributions_drive_sharding_settings_applicability_and_per_node_reset
     f.sources.push(outcome("engine-extra-settings", SourceState::Unavailable, Some("extra settings denied")));
     let settings_base = assemble(f);
 
-    struct SettingsContribution;
+    struct SettingsContribution {
+        sources: &'static [(&'static str, &'static [&'static str])],
+        applicable: bool,
+    }
     impl EvidenceContribution<SnapshotBase> for SettingsContribution {
         fn policy(&self) -> EvidencePolicy {
-            EvidencePolicy { settings_sources: &["engine-extra-settings"], ..Default::default() }
+            EvidencePolicy { settings_sources: self.sources, ..Default::default() }
         }
         fn configuration_applicability_problem(&self, _source: &SnapshotBase) -> Option<LocalizedText> {
-            Some(LocalizedText::engine("role qualification missing"))
+            (!self.applicable).then(|| LocalizedText::engine("role qualification missing"))
         }
     }
+    let every = SettingsContribution { sources: &[("engine-extra-settings", EVERY_SETTING)], applicable: false };
     assert!(matches!(assess_in(&[Requirement::Settings], &settings_base, access), CheckEvidence::Available));
     assert!(matches!(
-        assess_with(&[Requirement::Settings], &settings_base, access, &SettingsContribution, None),
+        assess_with(&[Requirement::Settings], &settings_base, access, &every, None),
         CheckEvidence::Insufficient(reason) if reason.text() == "extra settings denied"
     ));
     assert!(matches!(
@@ -1146,9 +1150,24 @@ fn engine_contributions_drive_sharding_settings_applicability_and_per_node_reset
         CheckEvidence::Available
     ));
     assert!(matches!(
-        assess_with(&[Requirement::ConfigurationApplicability], &settings_base, access, &SettingsContribution, None),
+        assess_with(&[Requirement::ConfigurationApplicability], &settings_base, access, &every, None),
         CheckEvidence::Insufficient(reason) if reason.text() == "role qualification missing"
     ));
+
+    // A source that one setting needs leaves the others judged.
+    let configuration = [Requirement::Settings, Requirement::ConfigurationApplicability];
+    let judged = |sources| {
+        let contribution = SettingsContribution { sources, applicable: true };
+        assess_with(&configuration, &settings_base, access, &contribution, None)
+    };
+    let CheckEvidence::AllBut { findings, reason } = judged(&[("engine-extra-settings", &["x"]), ("others", &["y"])])
+    else {
+        panic!("only x is in doubt")
+    };
+    assert_eq!(findings.iter().map(|finding| finding.as_str()).collect::<Vec<_>>(), ["config:x"]);
+    assert_eq!(reason.text(), "extra settings denied");
+    assert!(matches!(judged(&[("others", &["y"])]), CheckEvidence::Available));
+    assert!(matches!(judged(&[("engine-extra-settings", EVERY_SETTING)]), CheckEvidence::Insufficient(_)));
 
     // IndexHistory fails closed on plain SnapshotBase (nobody says whose reads were counted) and respects per-node reset source.
     assert!(matches!(

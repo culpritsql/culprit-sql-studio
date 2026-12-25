@@ -12,7 +12,7 @@ pub(super) const AUTO_UPDATE_STATISTICS: &str = "auto_update_statistics";
 pub(super) const COMPATIBILITY_LEVEL: &str = "compatibility-level";
 pub(super) const COST_THRESHOLD: &str = "cost-threshold-for-parallelism";
 pub(super) const LEGACY_CARDINALITY: &str = "legacy-cardinality-estimation";
-pub(super) const MAXDOP: &str = "maxdop";
+pub(crate) const MAXDOP: &str = "maxdop";
 
 /// Use the same keys that the producer passes to setting_decision. An ordinary
 /// field named after a composite subject cannot substitute for its evidence.

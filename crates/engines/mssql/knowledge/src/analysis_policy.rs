@@ -75,11 +75,11 @@ pub static ANALYSIS_POLICY: EngineAnalysisPolicy = EngineAnalysisPolicy {
 };
 
 pub const EVIDENCE_POLICY: EvidencePolicy = EvidencePolicy {
-    settings_sources: &[
-        crate::read_sources::resources::PERFORMANCE_COUNTERS.id,
-        crate::read_sources::query_store::PLAN_CACHE_USE.id,
-        crate::read_sources::resources::RESOURCE_USE.id,
-    ],
+    // Only this case needs more than the settings themselves: the number of processors.
+    settings_sources: &[(
+        crate::resources::processor::PROCESSOR_TOPOLOGY_SOURCE,
+        &[crate::config_check::subjects::MAXDOP],
+    )],
     operational_sources: &[],
     per_node_index_usage_source: None,
     counts_cancelled_runs: true,

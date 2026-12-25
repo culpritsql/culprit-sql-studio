@@ -25,11 +25,15 @@ use crate::{
     workload_family::PLAN_CACHE_SUBJECT,
 };
 
+/// A source without which no setting can be judged.
+pub const EVERY_SETTING: &[&str] = &[];
+
 /// What an engine declares about its own evidence for the portable rules.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct EvidencePolicy {
-    /// Engine-specific source IDs whose failure makes `Requirement::Settings` incomplete.
-    pub settings_sources: &'static [&'static str],
+    /// Engine-specific sources that settings are judged by, each with the settings that need it. Without the source only
+    /// those stay open.
+    pub settings_sources: &'static [(&'static str, &'static [&'static str])],
     /// Sources that qualify the operational counter population on this engine.
     pub operational_sources: &'static [&'static str],
     /// Engine-specific source ID that bounds per-node index-usage resets when
@@ -415,6 +419,23 @@ fn reason_of(outcome: &SourceOutcome, unexplained: impl FnOnce() -> Message) -> 
     outcome.reason.clone().unwrap_or_else(|| unexplained().into())
 }
 
+/// A source that only some settings need leaves the others judged.
+fn settings_in_doubt<S: ScanEvidenceSource + ?Sized>(s: &S, policy: EvidencePolicy) -> CheckEvidence {
+    let mut open = Vec::new();
+    let mut reason = None;
+    for (source, only) in policy.settings_sources.iter().filter(|(_, only)| !only.is_empty()) {
+        if let Some(why) = source_failed(s, &[source]) {
+            open.extend(only.iter().map(|setting| FindingId::new(&SharedCheck::Config.id(), setting)));
+            reason.get_or_insert(why);
+        }
+    }
+    match (reason, open.into_iter().collect()) {
+        (None, _) => CheckEvidence::Available,
+        (Some(reason), Ok(findings)) => CheckEvidence::AllBut { findings, reason },
+        (Some(reason), Err(_)) => CheckEvidence::Insufficient(reason),
+    }
+}
+
 fn storage_evidence<S: ScanEvidenceSource + ?Sized>(s: &S, pressure: &Pressure) -> CheckEvidence {
     let Some(outcome) = source_outcome(s.sources(), sources::FILE_LATENCY) else {
         return CheckEvidence::Insufficient(message!("evidence.source_outcome_missing").into());
@@ -775,11 +796,15 @@ impl Requirement<'_> {
             }
             Self::Settings if !s.has_settings() => insufficient(message!("evidence.no_settings")),
             Self::Deadlocks if s.deadlocks().is_none() => insufficient(message!("evidence.no_deadlocks")),
-            Self::ConfigurationApplicability => {
-                contribution.configuration_applicability_problem(s).map(Insufficient).unwrap_or(Available)
-            }
+            Self::ConfigurationApplicability => match contribution.configuration_applicability_problem(s) {
+                Some(problem) => Insufficient(problem),
+                None => settings_in_doubt(s, contribution.policy()),
+            },
             Self::Settings => source_failed(s, &[sources::SETTINGS])
-                .or_else(|| source_failed(s, contribution.policy().settings_sources))
+                .or_else(|| {
+                    let sources = contribution.policy().settings_sources.iter();
+                    sources.filter(|(_, only)| only.is_empty()).find_map(|(source, _)| source_failed(s, &[source]))
+                })
                 .or_else(|| {
                     source_failed(s, &[sources::TABLES, sources::CATALOG, sources::STATISTICS, sources::WORKLOAD])
                 })

@@ -235,7 +235,7 @@ mod tests {
             assert_eq!(unread.reason_text(), Some(CollectionStop::TimedOut.error().message.as_str()));
         }
         let needed = crate::analysis_policy::EVIDENCE_POLICY.settings_sources;
-        assert!(needed.iter().all(|source| source_outcome(&outcomes, source).is_none()));
+        assert!(needed.iter().all(|(source, _)| source_outcome(&outcomes, source).is_none()));
     }
 
     #[test]

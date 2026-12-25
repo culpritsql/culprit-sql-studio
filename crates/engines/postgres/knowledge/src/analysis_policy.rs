@@ -2,7 +2,7 @@
 
 use culprit_check_kit::SharedCheck;
 use culprit_check_kit::engine_policy::{EngineAnalysisPolicy, PlanAnalysisPolicy};
-use culprit_check_kit::evidence::requirements::EvidencePolicy;
+use culprit_check_kit::evidence::requirements::{EVERY_SETTING, EvidencePolicy};
 use culprit_postgres_portable as portable;
 
 pub static PLAN_ANALYSIS_POLICY: PlanAnalysisPolicy = PlanAnalysisPolicy {
@@ -67,7 +67,7 @@ pub static ANALYSIS_POLICY: EngineAnalysisPolicy = EngineAnalysisPolicy {
 };
 
 pub const EVIDENCE_POLICY: EvidencePolicy = EvidencePolicy {
-    settings_sources: &[crate::scan_sources::ADVICE_SETTINGS.name],
+    settings_sources: &[(crate::scan_sources::ADVICE_SETTINGS.name, EVERY_SETTING)],
     operational_sources: crate::scan_sources::OPERATIONAL_COUNTER_SOURCES,
     per_node_index_usage_source: None,
     counts_cancelled_runs: false,
