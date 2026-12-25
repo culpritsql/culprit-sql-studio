@@ -6,6 +6,8 @@
 //! CULPRIT_MSSQL_ADO='Server=127.0.0.1,14333;Database=culprit_demo;User ID=sa;Password=…;Encrypt=false;TrustServerCertificate=true' \
 //!   cargo run --release -p culprit-mssql-provider --example mssql_workload
 
+mod sessions;
+
 use std::time::Instant;
 
 use tiberius::{Client, Config, Query};
@@ -14,8 +16,7 @@ use tokio_util::compat::{Compat, TokioAsyncWriteCompatExt};
 
 type Db = Client<Compat<TcpStream>>;
 
-async fn connect(ado: &culprit_model::Secret) -> Db {
-    let config = Config::from_ado_string(ado.expose_secret()).expect("valid ADO string");
+async fn connect(config: Config) -> Db {
     let tcp = TcpStream::connect(config.get_addr()).await.expect("tcp connect");
     tcp.set_nodelay(true).expect("nodelay");
     Client::connect(config, tcp.compat_write()).await.expect("login")
@@ -43,7 +44,15 @@ async fn step(db: &mut Db, label: &str, times: usize, mut make: impl FnMut(usize
 #[tokio::main]
 async fn main() {
     let ado = std::env::var("CULPRIT_MSSQL_ADO").map(culprit_model::Secret::from).expect("set CULPRIT_MSSQL_ADO");
-    let mut db = connect(&ado).await;
+    let config = Config::from_ado_string(ado.expose_secret()).expect("valid ADO string");
+    let arguments = std::env::args().skip(1).collect::<Vec<_>>();
+    if let [command, application, count, mode, sql] = arguments.as_slice()
+        && command == "sessions"
+    {
+        let count = count.parse().expect("a number of sessions");
+        return sessions::hold(config, application, count, mode == "loop", sql).await;
+    }
+    let mut db = connect(config).await;
 
     let customers: Vec<i32> =
         column(&mut db, "SELECT /* culprit */ TOP (2000) id FROM shop.customers ORDER BY NEWID()").await;
