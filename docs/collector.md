@@ -3242,6 +3242,10 @@ that database give the reason `catalog-dropped`, the service reports the event `
 number of missing kinds for each connection, and `culprit_collector_outbox_dropped_context{connection}` has the same
 number until the next one is saved. If that goes on, raise `limits`.
 
+Each check is published with the capture that brings its evidence. The tables, indexes, constraints and settings beside
+it explain what the checks find. A check that is only about them, such as `unused-index` or `config`, waits for the
+capture that has them. So an activity poll doesn't publish the same constraint again every minute.
+
 At a start, the diagnoses and samples that come back from the archive need room as well. If there is too little, the
 collector archives and diagnoses what it holds, takes back the rest as room gets free, and only then reads its databases
 again. A sample that is too large even for an empty outbox stays in the archive, and the service reports the event

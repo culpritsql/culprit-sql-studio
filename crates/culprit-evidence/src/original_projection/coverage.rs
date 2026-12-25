@@ -28,6 +28,16 @@ impl RetainedCoverage {
         }
     }
 
+    /// What was said about a source by this capture or by one beside it. The others only have the placeholder that every
+    /// historical analysis starts with.
+    pub fn read(sources: &[SourceOutcome]) -> impl Iterator<Item = &SourceId> {
+        let waits = |outcome: &&SourceOutcome| {
+            outcome.state == SourceState::Unavailable
+                && outcome.reason.as_ref().is_some_and(|reason| reason.message() == not_captured())
+        };
+        sources.iter().filter(move |outcome| !waits(outcome)).map(|outcome| &outcome.source)
+    }
+
     /// A role limitation remains visible even when the original settings are available for display.
     pub fn record_settings(
         sources: &mut [SourceOutcome],
@@ -64,7 +74,7 @@ impl RetainedCoverage {
         retained_plans: Option<Source>,
         required: impl IntoIterator<Item = Capability>,
     ) -> Result<Self> {
-        let missing = message!("engine.collected_analysis.not_captured");
+        let missing = not_captured();
         let mut sources = placeholders
             .iter()
             .map(|id| {
@@ -111,6 +121,10 @@ impl RetainedCoverage {
         };
         Ok(Self { server, sources, note: CollectorNote::recorded("collected-evidence", missing) })
     }
+}
+
+fn not_captured() -> culprit_model::i18n::Message {
+    message!("engine.collected_analysis.not_captured")
 }
 
 fn record_measurement(sources: &mut Vec<SourceOutcome>, id: &str, partial: bool) -> Result<()> {

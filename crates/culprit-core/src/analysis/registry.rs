@@ -72,12 +72,21 @@ impl RegisteredCheck {
         }
     }
 
-    /// Whether the check may judge this server, or one database if it's `None`. A check from outside can't say that it
+    /// Whether the check may judge this server, or a database if there is none. A check from outside can't say that it
     /// judges a whole server.
     pub fn judges(&self, whole_server: Option<&SharedResourceIdentity>) -> bool {
         match &self.0 {
             Registration::Builtin(check) => check.declaration().judges.covers(whole_server),
             Registration::Extension { .. } => whole_server.is_none(),
+        }
+    }
+
+    /// Whether the check is about this scan. One from outside doesn't declare its evidence, so it runs with every
+    /// capture of a database.
+    pub(super) fn is_for(&self, scan: &culprit_check_kit::Scan<'_>) -> bool {
+        match &self.0 {
+            Registration::Builtin(check) => scan.is_for(check.declaration()),
+            Registration::Extension { .. } => self.judges(scan.whole_server()),
         }
     }
 

@@ -134,6 +134,7 @@ pub(crate) fn analyze_operational_original_registered(
         return Err(locate_error!(invalid()));
     }
 
+    contributions.captured = Some(super::captured(source, &snapshot, catalogs));
     let report = finish_retained_report(
         engine.run_with_contributions(pipeline, snapshot, &contributions)?,
         AnalysisOrigin::RetainedInput,

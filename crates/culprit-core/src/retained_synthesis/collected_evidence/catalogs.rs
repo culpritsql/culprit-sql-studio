@@ -121,6 +121,11 @@ impl CatalogContext {
         self.coverage.issues()
     }
 
+    /// The sources that these catalogs brought.
+    pub(super) fn sources(&self) -> impl Iterator<Item = &culprit_model::SourceId> {
+        self.coverage.recorded()
+    }
+
     pub fn settings_complete(&self) -> bool {
         self.coverage.datasets().contains(&SnapshotDataset::Settings)
     }

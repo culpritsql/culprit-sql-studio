@@ -6,6 +6,7 @@ use super::{
 };
 use crate::evidence::{NativeProjection, NativeRange};
 use crate::telemetry::*;
+use culprit_check_kit::Contributions;
 use culprit_evidence::original_projection::{
     OriginalProjectionRecord,
     analysis::report_limitations,
@@ -84,8 +85,10 @@ pub fn analyze_statement_counters_in<'a>(
     catalogs.apply(&mut snapshot);
     let mut limitations = report_limitations(&DerivedFindingScope::StatementCounters, catalogs.settings_complete());
     limitations.extend(projected.limitations);
-    let report =
-        finish_retained_report(engine.run(pipeline, snapshot)?, AnalysisOrigin::RetainedInput, &mut limitations);
+    let captured = Some(super::captured(primary.source(), &snapshot, catalogs));
+    let contributions = Contributions { captured, ..Contributions::default() };
+    let report = engine.run_with_contributions(pipeline, snapshot, &contributions)?;
+    let report = finish_retained_report(report, AnalysisOrigin::RetainedInput, &mut limitations);
 
     Ok(StatementCounterOutcome::Evaluated(Box::new(EvaluatedStatementCounters {
         report,

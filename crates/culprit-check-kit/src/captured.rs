@@ -1,0 +1,152 @@
+//! Which checks a saved capture is for.
+//!
+//! A capture is judged together with the tables, indexes and settings that were saved last. They explain what the checks
+//! find. A check that is only about them has nothing new to say, so it waits for the capture that brings them.
+
+use crate::evidence::requirements::Requirement;
+use culprit_model::{EngineOwners, SourceId, coverage::same_source, coverage::sources};
+
+/// What is saved beside other captures.
+const COMPANIONS: &[&str] = &[
+    sources::CATALOG,
+    sources::TABLES,
+    sources::INDEXES,
+    sources::COLUMNS,
+    sources::FOREIGN_KEYS,
+    sources::CHECK_CONSTRAINTS,
+    sources::CONSTRAINTS,
+    sources::TRIGGERS,
+    sources::PARTITIONS,
+    sources::STATISTICS,
+    sources::TABLE_STORAGE,
+    sources::SIZES,
+    sources::SETTINGS,
+];
+
+fn is_a_companion(source: &str) -> bool {
+    COMPANIONS.iter().any(|name| same_source(name, source))
+}
+
+/// The sources that a saved capture brought itself, also those that it couldn't read.
+#[derive(Clone, Debug, PartialEq, EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub struct Captured {
+    sources: Vec<SourceId>,
+}
+
+impl Captured {
+    pub fn new(sources: impl IntoIterator<Item = SourceId>) -> Self {
+        Self { sources: sources.into_iter().collect() }
+    }
+
+    /// Whether a check with these requirements is about this capture. What only a companion can bring counts for a
+    /// check that asks for nothing else.
+    pub fn is_for(&self, requirements: &[Requirement<'_>]) -> bool {
+        let (companions, own): (Vec<_>, Vec<_>) =
+            requirements.iter().filter_map(|requirement| self.brings(requirement)).partition(|one| one.a_companion);
+        let deciding = if own.is_empty() { companions } else { own };
+        deciding.iter().any(|one| one.brought)
+    }
+
+    /// `None` for a requirement that no source can meet.
+    fn brings(&self, requirement: &Requirement<'_>) -> Option<Brought> {
+        let named =
+            |names: &[&str]| self.sources.iter().any(|source| names.iter().any(|name| same_source(name, source)));
+        let companion = |names: &[&str]| Some(Brought { a_companion: true, brought: named(names) });
+        let own = |brought| Some(Brought { a_companion: false, brought });
+        // The capture's kind says more than a name here, because several sources can supply it.
+        let measured = || self.sources.iter().any(|source| !is_a_companion(source));
+        match requirement {
+            Requirement::IndexCatalog => companion(&[sources::INDEXES, sources::TABLES, sources::CATALOG]),
+            Requirement::ForeignKeys => companion(&[sources::FOREIGN_KEYS, sources::CATALOG]),
+            Requirement::IndexHistory => companion(&[sources::INDEXES, sources::CATALOG]),
+            Requirement::Tables(_) => {
+                companion(&[sources::TABLES, sources::TABLE_STORAGE, sources::PARTITIONS, sources::CATALOG])
+            }
+            Requirement::Statistics => companion(&[sources::STATISTICS, sources::TABLES]),
+            Requirement::Settings | Requirement::ConfigurationApplicability => companion(&[sources::SETTINGS]),
+            Requirement::Source(name) if is_a_companion(name) => companion(&[name]),
+            Requirement::Source(name) => own(named(&[name])),
+            Requirement::Observed(_, names) | Requirement::Additional(names) if !names.is_empty() => own(named(names)),
+            Requirement::Separate(questions) => {
+                own(questions.iter().any(|question| self.is_for(std::slice::from_ref(question))))
+            }
+            Requirement::Query(_) => own(named(&[sources::WORKLOAD])),
+            Requirement::Deadlocks => own(named(&[sources::DEADLOCKS])),
+            Requirement::Posture(_) => own(named(&[culprit_model::posture::POSTURE_SOURCE])),
+            Requirement::Observed(..)
+            | Requirement::Additional(_)
+            | Requirement::CurrentDatabaseQueue(_)
+            | Requirement::Pressure { .. }
+            | Requirement::Replicas
+            | Requirement::TimeAtLimits => own(measured()),
+            Requirement::Unknown | Requirement::Incomplete(_) => None,
+        }
+    }
+}
+
+struct Brought {
+    a_companion: bool,
+    brought: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::evidence::requirements::{Observation, QueryMeasure, TableMeasure};
+
+    fn is_for(brought: &[&'static str], requirements: &[Requirement<'_>]) -> bool {
+        Captured::new(brought.iter().map(|name| SourceId::from_static(name))).is_for(requirements)
+    }
+
+    #[test]
+    fn a_check_about_tables_waits_for_the_capture_that_brings_them() {
+        let unused = [Requirement::IndexCatalog, Requirement::IndexHistory];
+        let constraint = [Requirement::Source(sources::CONSTRAINTS)];
+        let setting = [Requirement::Settings, Requirement::ConfigurationApplicability];
+        for other in [sources::DEADLOCKS, sources::WORKLOAD, "a poll"] {
+            for requirements in [&unused[..], &constraint, &setting] {
+                assert!(!is_for(&[other], requirements), "{other} {requirements:?}");
+            }
+        }
+        assert!(is_for(&[sources::INDEXES], &unused) && is_for(&[sources::TABLES], &unused));
+        assert!(!is_for(&[sources::INDEXES], &constraint) && is_for(&[sources::CONSTRAINTS], &constraint));
+        assert!(is_for(&[sources::SETTINGS], &setting) && !is_for(&[sources::TABLES], &setting));
+        assert!(is_for(&["table_storage"], &[Requirement::Tables(TableMeasure::Bloat)]), "however the name is written");
+    }
+
+    #[test]
+    fn a_check_that_also_needs_a_table_waits_for_its_own_reading() {
+        let hot = [Requirement::IndexCatalog, Requirement::Source("index waits")];
+        assert!(is_for(&["index waits"], &hot));
+        assert!(!is_for(&[sources::INDEXES, sources::TABLES], &hot) && !is_for(&["another"], &hot));
+
+        let filtered = [Requirement::IndexCatalog, Requirement::Query(QueryMeasure::FilteredScans)];
+        assert!(is_for(&[sources::WORKLOAD], &filtered) && !is_for(&[sources::INDEXES], &filtered));
+
+        let queue = [Requirement::CurrentDatabaseQueue("waiting")];
+        assert!(is_for(&["a poll"], &queue) && !is_for(&[sources::TABLES], &queue), "a poll can bring any queue");
+
+        // A gap that is always there decides nothing.
+        let grants = [Requirement::Source("grants"), Requirement::Incomplete("evidence.incomplete_coverage")];
+        assert!(is_for(&["grants"], &grants) && !is_for(&["another"], &grants));
+    }
+
+    #[test]
+    fn a_check_with_separate_questions_goes_with_each_capture_that_answers_one() {
+        let capacity = [Requirement::Separate(&[
+            Requirement::Observed(Observation::Sequences, &[sources::SEQUENCE_CAPACITY]),
+            Requirement::IndexCatalog,
+            Requirement::Tables(TableMeasure::Capacity),
+        ])];
+        for (brought, expected) in [
+            (sources::SEQUENCE_CAPACITY, true),
+            (sources::TABLES, true),
+            (sources::PARTITIONS, true),
+            (sources::DEADLOCKS, false),
+            (sources::SETTINGS, false),
+        ] {
+            assert_eq!(is_for(&[brought], &capacity), expected, "{brought}");
+        }
+    }
+}

@@ -867,6 +867,23 @@ async fn standalone_mssql_postgres_and_mysql_catalog_captures_synthesize_schema_
     assert!(untrusted.finding.fix.as_ref().is_none_or(|fix| fix.sql.is_none()));
     assert_eq!(untrusted.guidance, DerivedGuidance::HistoricalRequiresFreshVerification);
 
+    //    Beside a query history the same catalogs only explain its statements. The history doesn't publish the constraint
+    //    again, and it doesn't say that it judged constraints or settings.
+    let judged = |output: &super::DerivedDiagnosis| {
+        output.description.finding_evaluations.checks.iter().map(|state| state.check.clone()).collect::<Vec<_>>()
+    };
+    let beside: Vec<_> = context_captures.iter().copied().chain([&primary_capture]).collect();
+    let history = policy().synthesize_captures(&query, &beside, "2020-01-01T12:02:00Z", &display()).unwrap();
+    assert!(history.description.finding_evaluations.assessments.iter().all(|entry| !entry.catalog_inputs.is_empty()));
+    let about_catalogs = ["untrusted-constraint", "unused-index", "heap-table", "stale-stats", "config"];
+    for check in about_catalogs {
+        assert!(!judged(&history).iter().any(|id| id == check), "{check}");
+        assert!(!history.findings.iter().any(|row| row.finding.check == check), "{check}");
+    }
+    assert!(judged(&history).iter().any(|id| id == "heavy-query"));
+    assert!(judged(&mssql_gold).iter().any(|id| id == "untrusted-constraint"));
+    assert!(!judged(&mssql_gold).iter().any(|id| id == "heavy-query" || id == "config"));
+
     // 2. Standalone PostgreSQL `Tables` capture with severe dead-tuple bloat synthesizes `dead-rows`
     //    without requiring pg_stat_statements.
     let pg_set = NativeCounterSet {

@@ -1,5 +1,6 @@
 use crate::{
     CheckDecl, SharedCheck,
+    captured::Captured,
     engine_policy::{AnalysisPolicies, EngineAnalysisPolicy, PlanAnalysisPolicy},
 };
 use culprit_model::finding::DashboardSignalSlot;
@@ -120,6 +121,8 @@ pub struct Contributions {
     pub sections: Vec<GenericSection>,
     /// The server, pool, cluster or node that all of the evidence is about. `None` for a scan of one database.
     pub whole_server: Option<SharedResourceIdentity>,
+    /// What a saved capture brought itself. `None` for a scan, which is about everything that it has.
+    pub captured: Option<Captured>,
 }
 
 impl Contributions {
@@ -174,7 +177,13 @@ impl<'s> Scan<'s> {
 
     /// Whether this scan's engine runs the check, and the check may judge what the scan is about.
     pub fn runs(&self, declaration: &CheckDecl) -> bool {
-        declaration.applies(self.engine, self.opt_in_checks) && declaration.judges.covers(self.whole_server())
+        declaration.applies(self.engine, self.opt_in_checks) && self.is_for(declaration)
+    }
+
+    /// Whether the check may judge what the scan is about, on any engine.
+    pub fn is_for(&self, declaration: &CheckDecl) -> bool {
+        declaration.judges.covers(self.whole_server())
+            && self.contributions.captured.as_ref().is_none_or(|captured| captured.is_for(declaration.requires))
     }
 
     /// The server, pool, cluster or node that all of the evidence is about. `None` for a scan of one database.

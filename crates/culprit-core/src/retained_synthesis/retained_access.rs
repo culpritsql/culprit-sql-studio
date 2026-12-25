@@ -41,10 +41,6 @@ impl<'a> RetainedAccess<'a> {
         move |owner, text| plans.read_retained(text, &owner.id(), |_, _| {})
     }
 
-    pub(crate) fn run(self, builder: &dyn ReportPartsBuilder, snapshot: Snapshot) -> Result<Report> {
-        self.run_with_contributions(builder, snapshot, &Contributions::default())
-    }
-
     pub(crate) fn run_with_contributions(
         self,
         builder: &dyn ReportPartsBuilder,
@@ -122,7 +118,8 @@ mod tests {
         };
 
         let live = config(crate::analysis::analyze_admitted(snapshot.clone(), &[], &roster, owner).unwrap());
-        let retained = config(replay.run(&pipeline, snapshot.clone()).unwrap());
+        let retained =
+            config(replay.run_with_contributions(&pipeline, snapshot.clone(), &Contributions::default()).unwrap());
         let without_case = |findings: &[Finding]| {
             let mut findings = findings.to_vec();
             findings.iter_mut().for_each(|finding| finding.facts.case = None);
@@ -150,7 +147,9 @@ mod tests {
         settings.state = culprit_model::coverage::SourceState::Unavailable;
         snapshot.settings.clear();
         assert!(config(crate::analysis::analyze_admitted(snapshot.clone(), &[], &roster, owner).unwrap()).is_empty());
-        assert!(config(replay.run(&pipeline, snapshot).unwrap()).is_empty());
+        assert!(
+            config(replay.run_with_contributions(&pipeline, snapshot, &Contributions::default()).unwrap()).is_empty()
+        );
     }
 
     #[test]
@@ -175,7 +174,13 @@ mod tests {
         let roster = culprit_portable_roster::builtin_roster();
         let snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/sqlite-demo.json")).unwrap();
         let access = RetainedAccess::resolve(&roster, snapshot.server.engine.clone()).unwrap();
-        let error = access.run(&ReplaceId(culprit_core::analysis::Pipeline::builtin()), snapshot).unwrap_err();
+        let error = access
+            .run_with_contributions(
+                &ReplaceId(culprit_core::analysis::Pipeline::builtin()),
+                snapshot,
+                &Contributions::default(),
+            )
+            .unwrap_err();
         assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
     }
 

@@ -25,6 +25,7 @@ extern crate self as culprit_check_kit;
 pub use culprit_model::{Result, finding::Finding};
 
 pub mod acquisition;
+pub mod captured;
 pub mod connection_churn;
 pub mod counter_growth;
 pub mod counter_period;

@@ -2,7 +2,10 @@
 
 use crate::evidence::EvidenceCapture;
 use crate::evidence::{NativeProjection, NativeRange};
-use crate::{SNAPSHOT_FORMAT, SnapshotDraft as Snapshot, Workload, collected_analysis::*};
+use crate::{
+    SNAPSHOT_FORMAT, SnapshotDraft as Snapshot, Workload, collected_analysis::*, telemetry::CollectionDescription,
+};
+use culprit_check_kit::{Contributions, captured::Captured};
 use culprit_checks::{ledger, query_ranking::rank_statements};
 use culprit_evidence::original_projection::analysis::{
     AnalysisBudget, MAX_RETAINED_ANALYSIS_BYTES, apply_executable_fix_policy, report_limitations,
@@ -11,14 +14,16 @@ use culprit_evidence::original_projection::coverage::RetainedCoverage;
 use culprit_evidence::original_projection::window::history::index::{HistoryInput, QueryHistory};
 use culprit_model::derived_diagnosis::{CollectedAnalysisLimitation, CollectedQueryInput, CollectedQueryPopulation};
 use culprit_model::{
-    Digest, Environment, UtcInstant,
+    Digest, Environment, SourceId, UtcInstant,
     analysis_provenance::AnalysisOrigin,
     ledger::{AnalyzedHour, EarlierPages},
     locate_error,
     workload::{family::RecordedInterval, heavy::RecordedHour, share::RecognizedStatements},
 };
 use culprit_model::{Result, Roster, derived_diagnosis::runtime::CapturedTotals, error_detail::DeliveryProblem};
-use culprit_protocol::{CollectionTarget, derived_diagnosis::DerivedFindingScope};
+use culprit_protocol::{
+    CollectionTarget, derived_diagnosis::DerivedFindingScope, synthesis_catalog::coverage::canonical_sources,
+};
 
 pub mod catalog_findings;
 pub mod catalogs;
@@ -220,7 +225,12 @@ fn finish_population(
         policy.catalogs.settings_complete(),
     );
     limitations.extend(observations);
-    let report = finish_retained_report(engine.run(policy.pipeline, snapshot)?, policy.origin, &mut limitations);
+    // Somebody who asks about a window of time gets every check. What's published for a capture is about that capture.
+    let captured = (policy.origin == AnalysisOrigin::RetainedInput)
+        .then(|| captured(capture.source(), &snapshot, policy.catalogs));
+    let contributions = Contributions { captured, ..Contributions::default() };
+    let report = engine.run_with_contributions(policy.pipeline, snapshot, &contributions)?;
+    let report = finish_retained_report(report, policy.origin, &mut limitations);
     inspect(CheckedPopulation {
         report: &report,
         population: &population,
@@ -317,6 +327,25 @@ fn snapshot(
         sources,
         identity: target.database().cloned(),
     })
+}
+
+/// What the capture brought itself, for the choice of its checks. `beside` are the sources of the catalogs that came with
+/// it, or `None` if the snapshot has nothing but this capture and its companions of the same kind.
+fn captured(source: &CollectionDescription, snapshot: &Snapshot, beside: &catalogs::CatalogContext) -> Captured {
+    let companions: Vec<_> = beside.sources().collect();
+    let read = RetainedCoverage::read(&snapshot.sources).filter(|source| !companions.contains(source)).cloned();
+    Captured::new(read.chain(declared_sources(source)))
+}
+
+/// The sources that the capture's own description names.
+fn declared_sources(source: &CollectionDescription) -> impl Iterator<Item = SourceId> + '_ {
+    let header = source.observation.snapshot();
+    let canonical = header.map_or(&[][..], |header| canonical_sources(&header.dataset));
+    let named = header.into_iter().flat_map(|header| &header.sources);
+    canonical
+        .iter()
+        .map(|name| SourceId::from_static(name))
+        .chain(named.filter_map(|read| SourceId::parse(&read.source).ok()))
 }
 
 fn finish_retained_report(

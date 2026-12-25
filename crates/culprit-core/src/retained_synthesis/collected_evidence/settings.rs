@@ -2,6 +2,7 @@
 use super::{AnalysisOrigin, Result, RetainedAccess, finish_retained_report, invalid, settings_snapshot_in};
 use crate::evidence::NativeProjection;
 use crate::{Report, telemetry::*};
+use culprit_check_kit::{Contributions, captured::Captured};
 use culprit_evidence::original_projection::coverage::RetainedCoverage;
 use culprit_evidence::original_projection::{analysis::report_limitations, settings::recorded::RecordedSettings};
 use culprit_model::{
@@ -79,8 +80,10 @@ impl<'a> SettingsProjection<'a> {
         snapshot.observations.extend(self.native);
         let empty = snapshot.settings.is_empty();
         RetainedCoverage::record_settings(&mut snapshot.sources, coverage, empty)?;
-        let report =
-            finish_retained_report(engine.run(pipeline, snapshot)?, AnalysisOrigin::RetainedInput, &mut limitations);
+        let captured = Some(Captured::new(super::declared_sources(self.original.source())));
+        let contributions = Contributions { captured, ..Contributions::default() };
+        let report = engine.run_with_contributions(pipeline, snapshot, &contributions)?;
+        let report = finish_retained_report(report, AnalysisOrigin::RetainedInput, &mut limitations);
         Ok(RetainedSettingsAnalysis { report, limitations })
     }
 }
