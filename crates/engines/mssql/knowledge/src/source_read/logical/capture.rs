@@ -2,7 +2,10 @@
 use super::{LogicalFocus, LogicalHeader, LogicalRead, LogicalRow};
 use crate::database_identity::profile;
 use crate::local_source::Context;
-use crate::query_store::reads::compilation::CompilationLayout;
+use crate::query_store::reads::{
+    compilation::{CompilationLayout, records_compilations},
+    costs::HEAVIEST_COMPILATIONS,
+};
 use crate::resources::hyperscale_log_components::{Layout, read_layout};
 use crate::row::{NativeRow, invalid_data};
 use crate::session::{
@@ -49,6 +52,13 @@ struct ObservedLayout {
     authority: Authority,
     layout: NativeLayout,
 }
+impl ObservedLayout {
+    /// The answer about a compile wait keeps the first rows. The others only say that there are more.
+    fn most_kept(&self, limit: usize) -> Option<usize> {
+        matches!(self.layout, NativeLayout::Compilation(CompilationLayout::Heaviest))
+            .then(|| HEAVIEST_COMPILATIONS.min(limit - 1))
+    }
+}
 pub struct LogicalCapture {
     read: LogicalRead,
     limit: usize,
@@ -57,6 +67,8 @@ pub struct LogicalCapture {
     port: u16,
     purpose: SnapshotPurpose,
     observed: Option<ObservedLayout>,
+    /// The rows that the server sent.
+    rows: usize,
 }
 impl LogicalCapture {
     pub fn new(
@@ -67,7 +79,7 @@ impl LogicalCapture {
         port: u16,
         purpose: SnapshotPurpose,
     ) -> Self {
-        Self { read, limit: budget.max_snapshot_rows as usize + 1, focus, host, port, purpose, observed: None }
+        Self { read, limit: budget.max_snapshot_rows as usize + 1, focus, host, port, purpose, observed: None, rows: 0 }
     }
     fn original(&self) -> Result<&ObservedLayout> {
         self.observed.as_ref().ok_or_else(invalid_data)
@@ -139,9 +151,7 @@ impl crate::session::StreamDeclaration for LogicalCapture {
         let (authority, header) = self.original_authority(io).await?;
         authority.admit(io).await?;
         let layout = match self.read {
-            LogicalRead::QueryCompilation => NativeLayout::Compilation(CompilationLayout::new(
-                self.focus.as_ref().and_then(|focus| focus.query_id.as_deref()),
-            )?),
+            LogicalRead::QueryCompilation => NativeLayout::Compilation(CompilationLayout::of(self.focus.as_ref())?),
             LogicalRead::HyperscaleLogComponents => NativeLayout::LogComponents(read_layout(io).await?),
         };
         self.observed = Some(ObservedLayout { authority, layout });
@@ -150,24 +160,30 @@ impl crate::session::StreamDeclaration for LogicalCapture {
     async fn begin<S: SqlServerSession>(&self, io: &mut S) -> Result<Option<StreamQuery>> {
         let original = self.original()?;
         original.authority.admit(io).await?;
-        let (sql, parameters) = match &original.layout {
+        Ok(Some(match &original.layout {
             NativeLayout::Compilation(layout) => layout.statement(self.limit)?,
-            NativeLayout::LogComponents(layout) => (layout.statement(), limit_parameter(self.limit)?),
-        };
-        Ok(Some(StreamQuery { sql, parameters, row_limit: self.limit }))
+            NativeLayout::LogComponents(layout) => {
+                StreamQuery { sql: layout.statement(), parameters: limit_parameter(self.limit)?, row_limit: self.limit }
+            }
+        }))
     }
     fn decode(&mut self, rows: &[NativeRow]) -> Result<Vec<LogicalRow>> {
         let original = self.original()?;
         let database = original.authority.database();
         let layout = &original.layout;
-        rows.iter()
+        let kept = original.most_kept(self.limit).map_or(rows.len(), |most| most.saturating_sub(self.rows));
+        let decoded = rows
+            .iter()
+            .take(kept)
             .map(|row| match layout {
                 NativeLayout::Compilation(layout) => Ok(LogicalRow::Compilation(Box::new(layout.decode(row)?))),
                 NativeLayout::LogComponents(layout) => {
                     Ok(LogicalRow::LogComponent(Box::new(layout.component(row, database)?)))
                 }
             })
-            .collect()
+            .collect();
+        self.rows += rows.len();
+        decoded
     }
     async fn recheck<S: SqlServerSession>(&self, io: &mut S) -> Result<SnapshotRecheck<Infallible>> {
         let original = self.original()?;
@@ -176,6 +192,9 @@ impl crate::session::StreamDeclaration for LogicalCapture {
         {
             return Err(CollectionStop::SourceChanged.error());
         }
+        let most_kept = original.most_kept(self.limit);
+        let recorded = most_kept.is_none() || records_compilations(io).await?;
+        let all_kept = most_kept.is_none_or(|most| self.rows <= most);
         let logical = self.needs_logical_authority();
         let (observed_until, visible, complete, execution) = match &original.authority {
             Authority::Azure { database, physical } => {
@@ -212,19 +231,19 @@ impl crate::session::StreamDeclaration for LogicalCapture {
                 (context.observed_until.clone(), visible, complete, self.focus.as_ref().map(|_| Box::new(context)))
             }
         };
-        Ok(SnapshotRecheck {
-            unchanged: true,
-            observed_until,
-            execution,
-            settings_context: None,
-            scopes: vec![SnapshotScope::Available {
-                source: self.read.source().into(),
-                complete,
+        let source = self.read.source().into();
+        let scope = if self.rows == 0 && !recorded {
+            SnapshotScope::Unavailable { source, error_code: ErrorCode::Unsupported }
+        } else {
+            SnapshotScope::Available {
+                source,
+                complete: complete && recorded && all_kept,
                 error_code: (!visible).then_some(ErrorCode::PermissionDenied),
                 unread_counts: Vec::new(),
                 part: None,
-            }],
-        })
+            }
+        };
+        Ok(SnapshotRecheck { unchanged: true, observed_until, execution, settings_context: None, scopes: vec![scope] })
     }
 }
 
@@ -241,3 +260,6 @@ impl StreamRequest for LogicalRequest {
         holder.hold(LogicalCapture::new(self.read, &budget, self.focus, host, port, SnapshotPurpose::Dataset))
     }
 }
+
+#[cfg(test)]
+mod tests;

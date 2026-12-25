@@ -1,7 +1,8 @@
 //! The words of a compile history after a compile wait: which queries to look at first, and what stays unknown.
 use super::{RecentCompilation, RecentCompilationsAnswer};
-use crate::query_store::compilation::view::CompilationCoverage;
+use crate::query_store::reads::costs::HEAVIEST_COMPILATIONS;
 use culprit_model::{
+    SourceState,
     i18n::{Message, MessageValue},
     message,
 };
@@ -28,18 +29,27 @@ impl RecentCompilation {
 }
 
 impl RecentCompilationsAnswer {
+    /// Query Store recorded nothing, so an empty answer isn't the answer that nothing was compiled.
+    fn not_recorded(&self) -> bool {
+        self.source_state == SourceState::Unavailable
+    }
+
     fn mechanism(&self) -> Vec<Message> {
-        if self.recent == 0 {
-            return vec![message!("view.compilation.recent.none", n = self.queries)];
+        if self.not_recorded() {
+            return vec![message!("view.compilation.recent.not_recorded")];
         }
-        std::iter::once(message!("view.compilation.recent.summary", n = self.recent))
+        if self.heaviest.is_empty() {
+            return vec![message!("view.compilation.recent.none")];
+        }
+        std::iter::once(message!("view.compilation.recent.summary", n = self.heaviest.len()))
             .chain(self.heaviest.iter().map(RecentCompilation::words))
             .collect()
     }
 
     fn limitations(&self) -> impl Iterator<Item = Message> {
+        let incomplete = self.source_state == SourceState::Partial;
         std::iter::once(message!("view.compilation.recent.not_the_holder"))
-            .chain(CompilationCoverage::source_limitation(Some(self.source_state)))
+            .chain(incomplete.then(|| message!("view.compilation.recent.incomplete", n = HEAVIEST_COMPILATIONS)))
     }
 
     pub fn retained_explanation<Q>(&self) -> IncidentExplanation<Q> {
@@ -47,7 +57,9 @@ impl RecentCompilationsAnswer {
             mechanism: Some(Message::paragraph(self.mechanism())),
             ..IncidentExplanation::default()
         };
-        if self.recent > 0 {
+        if self.not_recorded() {
+            incident.action = Some(message!("view.compilation.recent.start_recording"));
+        } else if !self.heaviest.is_empty() {
             incident.action = Some(message!("view.compilation.recent.action"));
             incident.verify = Some(message!("view.compilation.recent.verify"));
         }

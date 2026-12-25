@@ -1,5 +1,7 @@
 use crate::query_store::compilation::{Compilation, MssqlCompilationStage, SYNAPSE_STAGE_TIMING_SENTINELS, columns};
-use crate::query_store::reads::costs::{compilation_snapshot_sql, compilation_sql};
+use crate::query_store::reads::costs::{
+    HEAVIEST_COMPILATIONS, compilation_snapshot_sql, compilation_sql, heaviest_compilations_sql,
+};
 use crate::query_store::reads::fixture::compilation_row;
 use crate::row::{NativeRow, Val, replace};
 use culprit_model::Counter;
@@ -33,6 +35,19 @@ fn shared_projection_changes_only_columns_not_native_membership_caps_or_tagging(
         assert_eq!(sql.matches("FROM sys.query_store_query q").count(), 1);
         assert!(!sql.contains("sys.query_store_runtime_stats") && !sql.contains("CROSS JOIN"));
     }
+}
+
+#[test]
+fn the_statement_after_a_compile_wait_has_its_number_of_rows_in_the_text() {
+    let sql = heaviest_compilations_sql();
+    assert!(sql.starts_with("SELECT /* culprit */ TOP (21) "), "{sql}");
+    assert_eq!(HEAVIEST_COMPILATIONS, 20);
+    assert!(!sql.contains('@'), "a parameter makes SQL Server sort the whole hour: {sql}");
+    assert!(sql.contains(&columns()));
+    assert!(sql.ends_with(
+        "FROM sys.query_store_query q\nWHERE q.last_compile_start_time>=DATEADD(hour,-1,SYSDATETIMEOFFSET())\n\
+         ORDER BY q.last_compile_memory_kb DESC, q.query_id\nOPTION(MAXDOP 1)"
+    ));
 }
 
 #[test]

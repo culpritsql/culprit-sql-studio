@@ -123,11 +123,25 @@ fn answer(
     source: &CollectionDescription,
     records: Vec<TelemetryRecord>,
 ) -> QueryCompilationAnswer {
+    let MssqlAnswer::QueryCompilation(answer) =
+        stored_answer((&original.source, &original.row), &original.request, source, records)
+    else {
+        panic!("expected QueryCompilation")
+    };
+    *answer
+}
+/// The answer that the collector takes out of the stored rows.
+pub(super) fn stored_answer(
+    (parent, original): (&CollectionDescription, &ExportedRecord),
+    request: &CollectionRequest,
+    source: &CollectionDescription,
+    records: Vec<TelemetryRecord>,
+) -> MssqlAnswer {
     let roster = culprit_portable_roster::builtin_roster();
     let capture = DiagnosticCaptureRef {
         capture: CaptureIdentity {
             observation_id: "selected-query-result".into(),
-            revision: original.row.capture.revision.clone(),
+            revision: original.capture.revision.clone(),
         },
         manifest_sha256: digest(b"selected-query-result-manifest"),
         source_scope_id: source.captured_range().unwrap().scope_id,
@@ -146,20 +160,14 @@ fn answer(
             DiagnosticEvidenceRef::from_export(source, &capture.manifest_sha256, row, ordinal as u32).unwrap()
         })
         .collect::<Vec<_>>();
-    let CollectionSelection::SourceRead { focus, .. } = &original.request.selection else { panic!() };
-    let SourceReadAnswer::Mssql(MssqlAnswer::QueryCompilation(answer)) = focus
-        .answer_from_originals(
-            &original.source,
-            &original.row,
-            source,
-            &capture,
-            &references.iter().zip(&exports).collect::<Vec<_>>(),
-        )
+    let CollectionSelection::SourceRead { focus, .. } = &request.selection else { panic!() };
+    let SourceReadAnswer::Mssql(answer) = focus
+        .answer_from_originals(parent, original, source, &capture, &references.iter().zip(&exports).collect::<Vec<_>>())
         .unwrap()
     else {
-        panic!("expected QueryCompilation")
+        panic!("a question to SQL Server")
     };
-    *answer
+    answer
 }
 fn assert_selected_call(trace: &ReadTrace, id: &str, limit: usize) {
     let calls = trace.calls();
@@ -201,21 +209,8 @@ async fn original_query_reuses_selected_template_encoder_decoder_and_eight_read_
 }
 
 #[tokio::test]
-async fn general_snapshot_and_compiler_gateway_history_keep_all_query_statement_and_limit() {
+async fn general_snapshot_keeps_the_all_query_statement_and_limit() {
     let request = request();
-    let (mut source, trace) =
-        selected_source(&request, vec![batch(compilation::row(), true)], SourceShutdown::Quiescent);
-    source.describe().await.unwrap();
-    source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap();
-    let call = &trace.calls()[5];
-    assert_eq!(call.sql, compilation::snapshot_sql());
-    assert!(
-        matches!(call.parameters.as_slice(), [Parameter::Integer(limit)] if *limit == request.budget.max_snapshot_rows as i64 + 1)
-    );
-    assert_eq!(call.limit, request.budget.max_snapshot_rows as usize + 1);
-    source.finish().await.unwrap();
-    assert_eq!(source.query_count(), 8);
-    assert_eq!(source.close().await, SourceShutdown::Quiescent);
     let snapshot_request = CollectionRequest {
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
             MssqlDataset::QueryCompilation,

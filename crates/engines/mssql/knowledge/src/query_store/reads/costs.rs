@@ -34,6 +34,27 @@ OPTION(MAXDOP 1)"#,
     )
 }
 
+/// How many queries the answer about a compile wait keeps.
+pub const HEAVIEST_COMPILATIONS: usize = 20;
+
+/// The queries that needed the most memory to compile, among those that were compiled in the last hour. SQL Server
+/// limits compilations by their memory, so these are the ones to look at after a compile wait. The one row more than
+/// the answer keeps says that there are others.
+pub fn heaviest_compilations_sql() -> String {
+    // The number belongs in the text. With a parameter, SQL Server sorts every query of that hour before it returns
+    // the first rows: with 22,000 queries that took up to 7.7 MB and spilled to tempdb. With the number in the text it
+    // only ever holds that many rows, in 1 MB.
+    format!(
+        r#"SELECT /* culprit */ TOP ({limit}) {columns}
+FROM sys.query_store_query q
+WHERE q.last_compile_start_time>=DATEADD(hour,-1,SYSDATETIMEOFFSET())
+ORDER BY q.last_compile_memory_kb DESC, q.query_id
+OPTION(MAXDOP 1)"#,
+        limit = HEAVIEST_COMPILATIONS + 1,
+        columns = compilation_columns()
+    )
+}
+
 pub fn database_compilation_sql() -> String {
     format!(
         r#"SELECT /* culprit */ SUM(CAST(q.count_compiles AS float)) AS compiles,

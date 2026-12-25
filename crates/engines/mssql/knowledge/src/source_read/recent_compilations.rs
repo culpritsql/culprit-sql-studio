@@ -1,13 +1,13 @@
-//! What was compiled around a compile wait. Query Store records a compilation when it has ended, so it can't show who
-//! held the compile memory at that moment. It shows which queries need much of it.
+//! The queries that needed the most memory to compile in the hour before a compile wait was explained. Query Store
+//! records a compilation when it has ended, so it can't show who held the compile memory at that moment.
 use crate::{
-    query_store::compilation::{
-        MssqlQueryCompilation,
-        baseline::{CompilationCounterPoint, MAX_QUERY_COMPILATION_OBSERVATIONS},
+    query_store::{
+        compilation::{MssqlQueryCompilation, baseline::CompilationCounterPoint},
+        reads::costs::HEAVIEST_COMPILATIONS,
     },
     read_sources::query_store::QUERY_COMPILATION,
 };
-use culprit_model::{Result, SourceState, UtcInstant, locate_error, resources::CompilationMemory};
+use culprit_model::{Result, SourceState, locate_error, resources::CompilationMemory};
 use culprit_protocol::{
     CollectionStop, DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext, NativeRecordIdentity,
     NativeSourceReadScope, source_read::SnapshotReceipts,
@@ -17,8 +17,6 @@ use ts_rs::TS;
 
 mod report;
 
-/// A compilation counts as recent when it started at most this long before the read.
-const RECENT_SECONDS: f64 = 3600.0;
 /// How many queries an incident names.
 const MAX_HEAVIEST: usize = 3;
 
@@ -43,10 +41,9 @@ pub struct RecentCompilationsAnswer {
     pub result: DiagnosticCaptureRef,
     pub result_context: NativeReadContext,
     pub source_state: SourceState,
-    /// The queries in the answer, and how many of them were compiled in the hour before it.
+    /// The queries that the read returned. When the read is partial, there can be more.
     pub queries: u32,
-    pub recent: u32,
-    /// The recent ones whose last compilation took the most memory.
+    /// Those of them whose last compilation took the most memory.
     pub heaviest: Vec<RecentCompilation>,
 }
 
@@ -55,7 +52,7 @@ impl RecentCompilationsAnswer {
         read: SnapshotReceipts,
         rows: impl IntoIterator<Item = Result<(&'a DiagnosticEvidenceRef, &'a MssqlQueryCompilation)>>,
     ) -> Result<Self> {
-        let recent = Recent::among(&read.result, &read.result_context, rows)?;
+        let recent = Recent::among(&read.result, rows)?;
         let answer = Self {
             basis: read.basis,
             basis_context: read.basis_context,
@@ -63,7 +60,6 @@ impl RecentCompilationsAnswer {
             result_context: read.result_context,
             source_state: read.source_state,
             queries: recent.queries,
-            recent: recent.recent,
             heaviest: recent.heaviest,
         };
         answer.is_valid().then_some(answer).ok_or_else(invalid)
@@ -73,15 +69,13 @@ impl RecentCompilationsAnswer {
         self.result.follows_native_read(crate::ID, &self.basis, &self.basis_context, &self.result_context)
             && NativeSourceReadScope::from_context(&self.result_context)
                 .is_ok_and(|scope| scope.matches_context(&self.basis_context))
-            && self.queries as usize <= MAX_QUERY_COMPILATION_OBSERVATIONS
-            && self.recent <= self.queries
-            && self.heaviest.len() == MAX_HEAVIEST.min(self.recent as usize)
+            && self.queries as usize <= HEAVIEST_COMPILATIONS
+            && self.heaviest.len() == MAX_HEAVIEST.min(self.queries as usize)
             && (self.queries == 0 || matches!(self.source_state, SourceState::Collected | SourceState::Partial))
             && self.heaviest.windows(2).all(|pair| last_memory(&pair[0]) >= last_memory(&pair[1]))
             && self.heaviest.iter().all(|query| {
                 matches_receipt(&query.observation, &self.result, &query.counters)
                     && query.memory.as_ref().is_none_or(|memory| memory.is_valid() && memory.is_measured())
-                    && is_recent(&query.counters, &self.result_context).unwrap_or(false)
             })
     }
 
@@ -91,12 +85,11 @@ impl RecentCompilationsAnswer {
         read_complete: bool,
         rows: impl IntoIterator<Item = Result<(&'a DiagnosticEvidenceRef, &'a MssqlQueryCompilation)>>,
     ) -> Result<()> {
-        let found = Recent::among(&self.result, &self.result_context, rows)?;
+        let found = Recent::among(&self.result, rows)?;
         let agrees = if read_complete {
-            (found.queries, found.recent, &found.heaviest) == (self.queries, self.recent, &self.heaviest)
+            (found.queries, &found.heaviest) == (self.queries, &self.heaviest)
         } else {
             found.queries <= self.queries
-                && found.recent <= self.recent
                 && found
                     .heaviest
                     .iter()
@@ -118,14 +111,12 @@ impl RecentCompilationsAnswer {
 
 struct Recent {
     queries: u32,
-    recent: u32,
     heaviest: Vec<RecentCompilation>,
 }
 
 impl Recent {
     fn among<'a>(
         result: &DiagnosticCaptureRef,
-        read: &NativeReadContext,
         rows: impl IntoIterator<Item = Result<(&'a DiagnosticEvidenceRef, &'a MssqlQueryCompilation)>>,
     ) -> Result<Self> {
         let mut queries = 0;
@@ -137,32 +128,22 @@ impl Recent {
                 return Err(invalid());
             }
             queries += 1;
-            if is_recent(&counters, read)? {
-                heaviest.push(RecentCompilation {
-                    observation: observation.clone(),
-                    counters,
-                    memory: native.memory.clone(),
-                });
-            }
+            heaviest.push(RecentCompilation {
+                observation: observation.clone(),
+                counters,
+                memory: native.memory.clone(),
+            });
         }
-        let recent = heaviest.len() as u32;
         // The sort keeps the order of the read among queries that took as much.
         heaviest.sort_by(|left, right| last_memory(right).total_cmp(&last_memory(left)));
         heaviest.truncate(MAX_HEAVIEST);
-        Ok(Self { queries, recent, heaviest })
+        Ok(Self { queries, heaviest })
     }
 }
 
-/// The last compilation is the one that ran in the recent time. An unknown size sorts behind every known one.
+/// The last compilation is the one of the last hour. An unknown size sorts behind every known one.
 fn last_memory(query: &RecentCompilation) -> f64 {
     query.memory.as_ref().and_then(|memory| memory.last_kb).unwrap_or(-1.0)
-}
-
-/// Both times come from the server's clock.
-fn is_recent(counters: &CompilationCounterPoint, read: &NativeReadContext) -> Result<bool> {
-    let compiled = UtcInstant::parse(&counters.last_compile_at)?.epoch_seconds();
-    let read = UtcInstant::parse(&read.observed_until)?.epoch_seconds();
-    Ok((0.0..=RECENT_SECONDS).contains(&(read - compiled)))
 }
 
 fn matches_receipt(

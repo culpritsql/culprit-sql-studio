@@ -142,16 +142,19 @@ pub(in crate::telemetry) async fn logical(read: &CaptureRead, kind: LogicalRead)
     let server = Server::AzureDatabase(Availability::NotApplicable);
     let context = owner(server).await;
     let owner = NativeSourceReadScope::from_context(&context.completed(&context).unwrap()).unwrap();
-    let selected = match kind {
-        LogicalRead::QueryCompilation => Some(crate::read::text(&row, "query_id").unwrap()),
-        LogicalRead::HyperscaleLogComponents => None,
-    };
-    let mut captured = Vec::new();
+    let mut focuses = vec![(None, 1)];
+    if kind == LogicalRead::QueryCompilation {
+        let query_id = Some(crate::read::text(&row, "query_id").unwrap());
+        focuses.push((Some(LogicalFocus { owner: owner.clone(), query_id }), 1));
+    }
     // The log components are also read from a server whose configured rate has no readable column.
-    for (focus, configured_rate_columns) in [(None, 1), (Some(LogicalFocus { owner, query_id: selected }), 0)] {
+    focuses.push((Some(LogicalFocus { owner, query_id: None }), 0));
+    let mut captured = Vec::new();
+    for (focus, configured_rate_columns) in focuses {
         let layout = in_this_database(&culprit_mssql_knowledge::query_store::reads::history::fixture::layout_row());
         let mut answers = admitted();
-        answers.extend::<[Answer; 6]>([
+        answers.extend::<[Answer; 7]>([
+            (&["actual_state_desc"], vec![Rec::of(&[("actual_state_desc", Val::Text("READ_WRITE".into()))])]),
             (
                 &["AS supported_columns"],
                 vec![replace(&layout, &[("configured_rate_columns", Val::Int(configured_rate_columns))])],

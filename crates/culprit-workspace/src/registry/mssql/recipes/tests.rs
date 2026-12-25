@@ -88,7 +88,7 @@ fn registered_source_versions_include_native_acquisition_policy_revisions() {
             ("mssql.statistics", 3),
             ("mssql.indexes", 7),
             ("mssql.check-constraints", 4),
-            ("mssql.query-compilation", 6),
+            ("mssql.query-compilation", 7),
             ("mssql.cached-runtime", 4),
             ("mssql.objects", 4),
             ("mssql.triggers", 4),

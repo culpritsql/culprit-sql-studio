@@ -7,10 +7,10 @@ import type { SourceState } from "./SourceState";
 
 export type RecentCompilationsAnswer = { basis: DiagnosticEvidenceRef, basis_context: NativeReadContext, result: DiagnosticCaptureRef, result_context: NativeReadContext, source_state: SourceState, 
 /**
- * The queries in the answer, and how many of them were compiled in the hour before it.
+ * The queries that the read returned. When the read is partial, there can be more.
  */
-queries: number, recent: number, 
+queries: number, 
 /**
- * The recent ones whose last compilation took the most memory.
+ * Those of them whose last compilation took the most memory.
  */
 heaviest: Array<RecentCompilation>, };

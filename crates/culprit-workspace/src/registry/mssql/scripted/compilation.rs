@@ -18,9 +18,21 @@ use culprit_protocol::{
     NativeReadContext, NativeSourceReadScope, SourcePartition, SourceShutdown, TelemetryStream,
 };
 use scripted::compilation::{self, FIRST, LAST, Script, authority};
+mod after_a_wait;
 mod selected;
 
 pub(super) fn original_focus() -> ActivityRequestFocus {
+    original_wait().focus
+}
+
+/// The poll that saw a request wait to be compiled, as it was stored.
+struct OriginalWait {
+    source: CollectionDescription,
+    row: ExportedRecord,
+    focus: ActivityRequestFocus,
+}
+
+fn original_wait() -> OriginalWait {
     let (context, point) = compilation::original_waiter();
     let original = bind_activity_point(point);
     let at = &context.observed_from;
@@ -61,17 +73,18 @@ pub(super) fn original_focus() -> ActivityRequestFocus {
     .unwrap();
     let parent =
         DiagnosticEvidenceRef::from_export(&source, &digest(b"original compiler wait manifest"), &exported, 0).unwrap();
-    ActivityRequestFocus {
+    let focus = ActivityRequestFocus {
         parent,
-        target: source.target,
-        partition: source.partition,
+        target: source.target.clone(),
+        partition: source.partition.clone(),
         database_writable: context.database_writable,
-        source: source.source,
+        source: source.source.clone(),
         epoch,
         original_observed_at: at.clone(),
         statement_identity: original.statement_identity.clone(),
         original,
-    }
+    };
+    OriginalWait { source, row: exported, focus }
 }
 
 fn bind(script: Script, request: &CollectionRequest) -> (Box<TelemetrySource>, Arc<ReadTrace>) {
@@ -168,7 +181,7 @@ fn source(before: NativeRow, after: NativeRow, shutdown: SourceShutdown) -> (Box
 }
 
 #[tokio::test]
-async fn qualified_source_read_preserves_logical_namespace_and_existing_eight_query_held_lifecycle() {
+async fn qualified_source_read_preserves_logical_namespace_and_existing_nine_query_held_lifecycle() {
     let request = request();
     let (mut source, trace) = source(authority(FIRST), authority(LAST), SourceShutdown::Quiescent);
     assert_eq!(source.query_count(), 0);
@@ -202,7 +215,7 @@ async fn qualified_source_read_preserves_logical_namespace_and_existing_eight_qu
     let data = final_source.snapshot_read_context().unwrap();
     assert_eq!(data.partition, SourcePartition::Target);
     assert_eq!(data.database_writable, None);
-    assert_eq!(source.query_count(), 8);
+    assert_eq!(source.query_count(), 9);
     assert_eq!(trace.stream_count(), 1);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
@@ -240,7 +253,7 @@ async fn final_owner_change_withholds_all_provisional_rows_and_preserves_uncerta
     source.describe().await.unwrap();
     source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap();
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Changed);
-    assert_eq!(source.query_count(), 8);
+    assert_eq!(source.query_count(), 9);
     assert_eq!(source.close().await, SourceShutdown::Unconfirmed);
     assert!(source.read_page(TelemetryStream::OperationalSamples, None).await.is_err());
 }

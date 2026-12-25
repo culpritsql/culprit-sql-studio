@@ -1,10 +1,16 @@
+use crate::query_store::QueryStoreReadMode;
 use crate::query_store::compilation::MssqlQueryCompilation;
 use crate::query_store::reads::costs;
 use crate::query_store::reads::reader::ids_parameter;
-use crate::row::NativeRow;
-use crate::sql_parameter::SqlParameter;
+use crate::row::{NativeRow, text};
+use crate::session::{ReadError, SqlServerSession, StreamQuery};
+use crate::source_read::logical::LogicalFocus;
+use crate::sql_parameter::limit_parameter;
 use culprit_model::Result;
 use culprit_protocol::{CollectionBudget, CollectionStop};
+
+pub const RECORDING_SQL: &str =
+    "SELECT /* culprit */ TOP (1) o.actual_state_desc FROM sys.database_query_store_options o OPTION(MAXDOP 1)";
 
 pub fn bounded_budget(caller: &CollectionBudget) -> CollectionBudget {
     caller.intersection(&CollectionBudget {
@@ -18,33 +24,48 @@ pub fn bounded_budget(caller: &CollectionBudget) -> CollectionBudget {
         ..CollectionBudget::upper_limits()
     })
 }
-pub struct CompilationLayout {
-    query_id: Option<String>,
+/// Which queries one read asks for.
+pub enum CompilationLayout {
+    /// All that Query Store has, for an export.
+    Recorded,
+    /// The one that a failed run names.
+    Query(String),
+    /// After a compile wait. The waiting request has no query in Query Store yet.
+    Heaviest,
 }
 impl CompilationLayout {
-    pub fn new(query_id: Option<&str>) -> Result<Self> {
-        let query_id = query_id.map(str::to_owned);
-        if let Some(id) = &query_id {
-            ids_parameter(std::slice::from_ref(id))?;
-        }
-        Ok(Self { query_id })
+    pub fn of(focus: Option<&LogicalFocus>) -> Result<Self> {
+        let Some(focus) = focus else { return Ok(Self::Recorded) };
+        let Some(id) = &focus.query_id else { return Ok(Self::Heaviest) };
+        ids_parameter(std::slice::from_ref(id))?;
+        Ok(Self::Query(id.clone()))
     }
-    pub fn statement(&self, limit: usize) -> Result<(String, Vec<SqlParameter>)> {
-        match &self.query_id {
-            Some(id) => Ok((costs::compilation_sql(), vec![ids_parameter(std::slice::from_ref(id))?])),
-            None => Ok((costs::compilation_snapshot_sql(), crate::sql_parameter::limit_parameter(limit)?)),
-        }
+    pub fn statement(&self, limit: usize) -> Result<StreamQuery> {
+        let (sql, parameters, row_limit) = match self {
+            Self::Recorded => (costs::compilation_snapshot_sql(), limit_parameter(limit)?, limit),
+            Self::Query(id) => (costs::compilation_sql(), vec![ids_parameter(std::slice::from_ref(id))?], limit),
+            Self::Heaviest => (costs::heaviest_compilations_sql(), vec![], costs::HEAVIEST_COMPILATIONS + 1),
+        };
+        Ok(StreamQuery { sql, parameters, row_limit })
     }
     pub fn decode(&self, row: &NativeRow) -> Result<MssqlQueryCompilation> {
         let compilation = crate::query_store::compilation::Compilation::decode(row)?;
-        if self.query_id.as_ref().is_some_and(|id| id != &compilation.identity.query_id) {
+        if matches!(self, Self::Query(id) if id != &compilation.identity.query_id) {
             return Err(CollectionStop::SourceChanged.error());
         }
         Ok(compilation.observation())
     }
 }
 
-impl<S: crate::session::SqlServerSession> super::reader::Reader<S> {
+/// Whether Query Store records what is compiled now. Without that, an hour without a query says nothing.
+pub async fn records_compilations(io: &mut impl SqlServerSession) -> Result<bool> {
+    let rows = io.query(RECORDING_SQL, vec![], 1).await.map_err(ReadError::into_error)?;
+    let Some(row) = rows.first() else { return Ok(false) };
+    Ok(QueryStoreReadMode::from_native(&text(row, "actual_state_desc")?)
+        .is_some_and(QueryStoreReadMode::accepts_local_capture))
+}
+
+impl<S: SqlServerSession> super::reader::Reader<S> {
     /// Query Store's database-wide aggregate has its own measurement window.
     pub async fn database_compiles(&mut self) -> Result<Vec<culprit_model::resources::Signal>> {
         self.require_compilation_profile()?;

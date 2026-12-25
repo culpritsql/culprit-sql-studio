@@ -7,7 +7,7 @@ use crate::catalog::{
 use crate::plan_cache::reads::{
     actual, cached_definitions, cached_runtime, grants, relational_inputs, retained_definitions,
 };
-use crate::query_store::reads::costs;
+use crate::query_store::reads::{compilation, costs};
 use crate::resources::{hyperscale_log_components as hyperscale, instance::pressure, reads::sql as resources};
 use culprit_model::Result;
 use culprit_model::catalog::MAX_CATALOG_EXPRESSION_BYTES;
@@ -70,7 +70,12 @@ pub(crate) fn retained_plans(budget: &CollectionBudget) -> Result<Vec<String>> {
 }
 
 pub(crate) fn query_compilation() -> Vec<String> {
-    vec![costs::compilation_sql(), costs::compilation_snapshot_sql()]
+    vec![
+        costs::compilation_sql(),
+        costs::compilation_snapshot_sql(),
+        costs::heaviest_compilations_sql(),
+        compilation::RECORDING_SQL.to_owned(),
+    ]
 }
 
 pub(crate) fn log_components() -> Vec<String> {
