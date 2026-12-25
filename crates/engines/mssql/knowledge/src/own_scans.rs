@@ -48,6 +48,9 @@ use std::convert::Infallible;
 
 type Fact<Session, Lock, Source, Row> = MssqlFact<RequestPoint<Session, Lock>, Source, Row>;
 type Parts<Session, Lock, Source, Row> = Result<ScanParts<Fact<Session, Lock, Source, Row>, MssqlParts>>;
+/// A capture whose rows aren't samples of their own.
+type FactCapture<'a, Session, Lock, Source, Row> =
+    SavedCapture<'a, Fact<Session, Lock, Source, Row>, Source, Fact<Session, Lock, Source, Row>>;
 
 /// What only a scan of SQL Server has a place for.
 pub enum MssqlParts {}
@@ -283,7 +286,7 @@ where
 
 /// What Query Store and automatic tuning advise.
 fn tuning<Session, Lock, Source, Row>(
-    capture: &SavedCapture<'_, Fact<Session, Lock, Source, Row>, Source, Fact<Session, Lock, Source, Row>>,
+    capture: &FactCapture<'_, Session, Lock, Source, Row>,
 ) -> Parts<Session, Lock, Source, Row>
 where
     Session: RequestSession + 'static,

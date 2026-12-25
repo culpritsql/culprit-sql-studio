@@ -303,8 +303,9 @@ impl StatementRead {
     /// this can run after each part, and the read never holds more than one part besides its choice.
     fn leave_out(&mut self) -> Result<()> {
         let mut listed = vec![false; self.changed.len()];
-        for kind in 0..KINDS_OF_WORK {
-            let places = if kind == 0 { PLACES_BY_TIME } else { PLACES_OF_OTHER_WORK };
+        let mut places = [PLACES_OF_OTHER_WORK; KINDS_OF_WORK];
+        places[0] = PLACES_BY_TIME;
+        for (kind, places) in places.into_iter().enumerate() {
             let amount = |at: &usize| self.changed[*at].work[kind];
             let mut order: Vec<_> = (0..listed.len()).filter(|at| amount(at) > 0.0).collect();
             order.sort_by(|a, b| amount(b).total_cmp(&amount(a)));
