@@ -505,6 +505,28 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn only_a_login_that_sees_every_session_counts_the_unencrypted_ones() {
+        for privileged in [true, false] {
+            let mut probe = decode_probe(&Row::from_fields([]), "", crate::reads::fixture_owner()).probe;
+            (probe.version_num, probe.privileged) = (160_000, privileged);
+            let options = SnapshotOptions::default();
+            let scan = Scan {
+                connection: "",
+                environment: Environment::Local,
+                host: "",
+                port: 5432,
+                started: Instant::now(),
+                probe,
+                options: &options,
+            };
+            let mut reader = Reader { replies: vec![Ok(vec![]); 40].into(), ..Reader::default() };
+            scan.server(&mut reader).await;
+            let count = crate::probe::unencrypted_sessions_sql(160_000);
+            assert_eq!(reader.calls.iter().any(|sql| sql == count), privileged);
+        }
+    }
+
+    #[tokio::test]
     async fn a_count_of_unencrypted_sessions_is_one_number_or_an_error() {
         let row = |count: Option<&str>| Row::from_fields([("unencrypted_sessions".into(), count.map(Into::into))]);
         for (reply, count) in [

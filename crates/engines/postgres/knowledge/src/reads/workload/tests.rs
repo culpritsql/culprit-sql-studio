@@ -6,6 +6,22 @@ use std::sync::{Mutex, PoisonError};
 const SCAN: &str =
     r#"[{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders","Schema":"public","Plan Rows":10,"Total Cost":100}}]"#;
 
+fn statement(n: usize, query: &str) -> Row {
+    let fields = [
+        ("id", format!("{n}/10/9/true/2026-01-01T10:00:00Z/2026-01-01T00:00:00Z")),
+        ("queryid", n.to_string()),
+        ("userid", "10".into()),
+        ("dbid", "9".into()),
+        ("toplevel", "true".into()),
+        ("stats_since", "2026-01-01T10:00:00Z".into()),
+        ("postmaster_started_at", "2026-01-01T00:00:00Z".into()),
+        ("query", query.into()),
+        ("calls", "4".into()),
+        ("total_ms", "20".into()),
+    ];
+    Row::from_fields(fields.map(|(key, value)| (key.into(), Some(value))))
+}
+
 /// Plans every statement with the same answer, and keeps what it was asked to plan.
 struct Planned(Result<&'static str>, Mutex<Vec<String>>);
 
@@ -35,21 +51,7 @@ async fn scan(planner: &Planned, statements: usize, plans: u32, sizes: &Result<V
         info: Ok(None),
         parallel_workers: false,
     };
-    let statement = |n: usize| {
-        let fields = [
-            ("id", format!("{n}/10/9/true/2026-01-01T10:00:00Z/2026-01-01T00:00:00Z")),
-            ("queryid", n.to_string()),
-            ("userid", "10".into()),
-            ("dbid", "9".into()),
-            ("toplevel", "true".into()),
-            ("stats_since", "2026-01-01T10:00:00Z".into()),
-            ("postmaster_started_at", "2026-01-01T00:00:00Z".into()),
-            ("query", "SELECT count(*) FROM orders".into()),
-            ("calls", "4".into()),
-            ("total_ms", "20".into()),
-        ];
-        Row::from_fields(fields.map(|(key, value)| (key.into(), Some(value))))
-    };
+    let statement = |n| statement(n, "SELECT count(*) FROM orders");
     let mut replies = vec![Ok(vec![]), Ok(vec![]), Ok((1..=statements).map(statement).collect())];
     if planner.0.is_ok() {
         replies.extend(vec![sizes.clone(); statements.min(plans as usize)]);
@@ -101,5 +103,47 @@ async fn a_plan_says_that_its_table_sizes_could_not_be_read() {
         }
         let expected = knowledge::PlanCounts { without_table_sizes: unread, ..Default::default() };
         assert_eq!(read.plan_note.map(|note| note.render()), expected.message().map(|note| note.render()));
+    }
+}
+
+/// What a login with every right plans of these statements, none of which it ran itself.
+#[tokio::test]
+async fn an_elevated_login_counts_the_statements_of_others_that_it_could_have_planned() {
+    let mut probe = decode_probe(&Row::from_fields([]), "", crate::reads::fixture_owner()).probe;
+    (probe.version_num, probe.elevated) = (160_000, true);
+    let texts = ["SELECT 1", "UPDATE orders SET paid = true", "VACUUM orders"];
+    let mut queries: Vec<_> =
+        texts.iter().enumerate().map(|(n, text)| knowledge::query_stat(&statement(n + 1, text)).unwrap()).collect();
+    let mut reader = Reader { replies: [Ok(vec![])].into(), ..Reader::default() };
+    let planner = Planned::new(Ok(SCAN));
+    let note = attach_plans(&planner, &mut reader, &mut queries, &Default::default(), &probe, 25).await.unwrap();
+    let expected = knowledge::PlanCounts { others: 2, ..Default::default() };
+    assert_eq!(note.map(|note| note.render()), expected.message().map(|note| note.render()));
+    assert_eq!(planner.asked(), 0);
+}
+
+/// The first text can't be planned, and the second one, with its types, ends like this.
+struct Rewritten(CollectionStop);
+
+#[async_trait::async_trait]
+impl WorkloadPlanner for Rewritten {
+    async fn plan<R: QueryRead>(&self, _: &mut R, statement: &str, _: u32, _: bool) -> Result<String> {
+        if statement.contains("::interval") { Err(self.0.error()) } else { Err(ErrorCode::QueryFailed.into()) }
+    }
+}
+
+#[tokio::test]
+async fn a_rewritten_statement_that_ran_out_of_time_or_stopped_the_scan_says_so() {
+    let mut probe = decode_probe(&Row::from_fields([]), "", crate::reads::fixture_owner()).probe;
+    probe.version_num = 160_000;
+    let statement = "SELECT 1 FROM orders WHERE paid_at > now() - interval $1";
+    for (stop, told) in [
+        (CollectionStop::TimedOut, true),
+        (CollectionStop::Cancelled, true),
+        (CollectionStop::CancellationUnconfirmed, true),
+        (CollectionStop::RowLimit, false),
+    ] {
+        let read = generic_plan_json(&Rewritten(stop), &mut Reader::default(), statement, &probe).await;
+        assert_eq!(read.err().map(|error| CollectionStop::from_error(&error)), told.then_some(stop));
     }
 }

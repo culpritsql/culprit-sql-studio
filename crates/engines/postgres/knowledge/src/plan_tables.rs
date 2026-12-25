@@ -244,6 +244,21 @@ mod tests {
         assert!(!plan.root.props.contains_key(culprit_model::plan::GUESSED_SELECTIVITY));
     }
 
+    #[tokio::test]
+    async fn only_a_scan_of_a_table_says_that_its_size_is_missing() {
+        let json = r#"[{"Plan":{"Node Type":"Hash Join","Plan Rows":10,"Total Cost":300,"Plans":[
+            {"Node Type":"Seq Scan","Relation Name":"orders","Schema":"public","Plan Rows":10,"Total Cost":100},
+            {"Node Type":"Function Scan","Function Name":"days","Plan Rows":10,"Total Cost":10}]}}]"#;
+        let mut plan = plan_capture::parse(json, PlanKind::Generic, None).unwrap();
+        let late = Err(culprit_protocol::CollectionStop::TimedOut.error());
+        let mut reader =
+            culprit_protocol::text_query::scripted::Reader { replies: [late].into(), ..Default::default() };
+        assert!(!fill(&mut reader, &mut plan).await);
+        let says = |node: &PlanNode| node.props.contains_key(TABLE_SIZE);
+        assert!(!says(&plan.root));
+        assert_eq!(plan.root.children.iter().map(says).collect::<Vec<_>>(), [true, false]);
+    }
+
     fn sizes(entries: &[(&str, &str, f64, bool)]) -> HashMap<TableKey, TableSize> {
         entries
             .iter()

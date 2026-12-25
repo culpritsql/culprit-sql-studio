@@ -100,6 +100,33 @@ mod tests {
     use culprit_protocol::CollectionStop;
     use culprit_protocol::text_query::Row;
 
+    /// Two schemas can each have an index with the same name.
+    #[tokio::test]
+    async fn an_exact_size_belongs_to_the_index_with_that_schema_and_name() {
+        let probe = crate::probe::decode_probe(&Row::from_fields([]), "", crate::reads::fixture_owner()).probe;
+        let row = |fields: &[(&str, &str)]| {
+            Row::from_fields(fields.iter().map(|(name, value)| ((*name).into(), Some((*value).into()))))
+        };
+        let index = |oid: &str, schema: &str, name: &str| {
+            let names = [("schema_name", schema), ("table_name", "orders"), ("index_name", name)];
+            let facts = [("index_oid", oid), ("table_oid", "7"), ("has_predicate", "f"), ("estimated_bytes", "8192")];
+            row(&[&names[..], &facts[..]].concat())
+        };
+        let size = |schema: &str, name: &str, bytes: &str| {
+            row(&[("schema_name", schema), ("index_name", name), ("bytes", bytes)])
+        };
+        let replies = [
+            Ok(vec![index("1", "archive", "by_day"), index("2", "shop", "by_id"), index("3", "shop", "by_day")]),
+            Ok(vec![size("shop", "by_day", "40960"), size("shop", "dropped_since", "1")]),
+        ];
+        let mut reader =
+            culprit_protocol::text_query::scripted::Reader { replies: replies.into(), ..Default::default() };
+        let (indexes, estimated) = indexes(&mut reader, &probe).await.unwrap();
+        assert!(estimated.is_none());
+        let sizes = indexes.iter().map(|index| index.size_bytes).collect::<Vec<_>>();
+        assert_eq!(sizes, [Some(8_192.0), Some(8_192.0), Some(40_960.0)]);
+    }
+
     struct CatalogSession(Result<Vec<Row>>);
 
     #[async_trait::async_trait]
