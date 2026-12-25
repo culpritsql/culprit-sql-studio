@@ -490,7 +490,7 @@ async fn a_shared_only_runner_retires_consumed_completed_work_after_its_first_fr
     let journal = FleetJournal::open(&directory.path().join("fleet"), &inventory, "one").await.unwrap();
     let cancellation = CancellationToken::new();
     let mut runner = FleetRunner::new(&backend, &inventory, "one", &journal, &mut outbox).unwrap();
-    runner.initialize(&cancellation, |_| Ok(())).await.unwrap();
+    runner.initialize(|_| Ok(())).await.unwrap();
     let restored = runner.scheduler.focused_state(&job.key).unwrap();
     assert!(!runner.investigations.route_available(&restored.job), "cold queue metadata supplies no native binding");
     assert_eq!(journal.focused_intents().await.unwrap(), vec![intent.clone()]);

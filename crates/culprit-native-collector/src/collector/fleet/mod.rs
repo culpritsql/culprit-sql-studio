@@ -262,11 +262,7 @@ impl<'a> FleetRunner<'a> {
         }
         result
     }
-    async fn initialize(
-        &mut self,
-        cancellation: &CancellationToken,
-        restored_retry: impl FnMut(FleetScheduleRetry<'_>) -> Result<()>,
-    ) -> Result<()> {
+    async fn initialize(&mut self, restored_retry: impl FnMut(FleetScheduleRetry<'_>) -> Result<()>) -> Result<()> {
         if self.initialized {
             return Ok(());
         }
@@ -316,7 +312,7 @@ impl<'a> FleetRunner<'a> {
         for (connection, cause) in std::mem::take(&mut self.unusable) {
             notice(&SourceNotice::Unusable { connection, cause })?;
         }
-        self.initialize(cancellation, |retry| planned(PlannedWait::Retry(retry))).await?;
+        self.initialize(|retry| planned(PlannedWait::Retry(retry))).await?;
         self.check_holds(max_work, None, &mut notice).await?;
         self.look_again();
         let mut freed = self.storage.outbox.room_freed();

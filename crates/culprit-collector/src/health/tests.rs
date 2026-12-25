@@ -1,12 +1,12 @@
 use super::*;
 #[cfg(test)]
 use culprit_model::error::PressureReading;
+use culprit_protocol::FleetHealthSchedule;
 #[cfg(test)]
 use culprit_protocol::lost_read::{EndUnknown, ReadEnd};
-use culprit_protocol::{FleetHealthSchedule, WorkTimes};
 #[cfg(test)]
 use culprit_protocol::{
-    OutboxLimits,
+    OutboxLimits, WorkTimes,
     collector_fleet::{MAX_FLEET_TARGETS, MAX_TARGET_SCHEDULES},
 };
 
