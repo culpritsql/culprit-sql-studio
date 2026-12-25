@@ -36,7 +36,7 @@ fn period(hour: u32, calls: f64, lock_ms: f64) -> RecordedPeriod {
 
 fn hours(hours: &[(u32, f64, f64, f64)]) -> RankedStatements {
     let update = StatementFamily {
-        id: StatementId::Hash { hash: "F1".into(), schema: None },
+        id: StatementId::HashOnly { hash: "F1".into(), schema: None },
         basis: FamilyBasis::QueryHashOnly,
         text_digest: None,
         differs_in: Default::default(),
@@ -137,7 +137,12 @@ fn a_ranking_is_complete_and_within_its_limits() {
     assert!(full.is_valid());
     repeat(&mut full, 33);
     assert!(!full.is_valid());
-    let rest = |statements| Some(OmittedStatements { statements, work: RecordedWork::nothing() });
-    assert!(RankedStatements { omitted: rest(1), ..hours(&HOURS) }.is_valid());
-    assert!(!RankedStatements { omitted: rest(0), ..hours(&HOURS) }.is_valid());
+    let runs = |calls| RecordedWork { calls, ..RecordedWork::nothing() };
+    let rest = |statements, unidentified| {
+        let omitted = Some(OmittedStatements { statements, work: runs(2.0), unidentified });
+        RankedStatements { omitted, ..hours(&HOURS) }.is_valid()
+    };
+    assert!(rest(1, runs(0.0)) && rest(1, runs(2.0)));
+    // Whose work it is isn't known, but it's a part of what was left out.
+    assert!(!rest(0, runs(0.0)) && !rest(1, runs(3.0)) && !rest(1, runs(0.5)));
 }

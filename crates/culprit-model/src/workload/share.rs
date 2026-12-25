@@ -130,6 +130,17 @@ pub struct RecognizedStatements {
 pub struct OmittedStatements {
     pub statements: u32,
     pub work: RecordedWork,
+    /// The part of this work that can belong to a listed statement, because nobody knows whose it is.
+    pub unidentified: RecordedWork,
+}
+
+impl OmittedStatements {
+    fn is_valid(&self) -> bool {
+        self.statements > 0
+            && self.work.is_valid()
+            && self.unidentified.is_valid()
+            && self.unidentified.calls <= self.work.calls
+    }
 }
 
 impl RankedStatements {
@@ -174,7 +185,7 @@ impl RankedStatements {
             && self.statements.iter().all(|statement| {
                 statement.is_valid() && statement.periods().all(|period| intervals.contains(&period.interval.native_id))
             })
-            && self.omitted.as_ref().is_none_or(|rest| rest.statements > 0 && rest.work.is_valid())
+            && self.omitted.as_ref().is_none_or(|rest| rest.is_valid())
     }
 }
 

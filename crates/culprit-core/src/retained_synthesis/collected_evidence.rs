@@ -3,7 +3,7 @@
 use crate::evidence::EvidenceCapture;
 use crate::evidence::{NativeProjection, NativeRange};
 use crate::{SNAPSHOT_FORMAT, SnapshotDraft as Snapshot, Workload, collected_analysis::*};
-use culprit_checks::{query_family::recorded::KnownTexts, query_ranking::rank_statements};
+use culprit_checks::query_ranking::rank_statements;
 use culprit_evidence::original_projection::analysis::{
     AnalysisBudget, MAX_RETAINED_ANALYSIS_BYTES, apply_executable_fix_policy, report_limitations,
 };
@@ -166,9 +166,7 @@ fn analyze_populations(
     let engine = RetainedAccess::resolve(roster, capture.source().target.engine())?;
     let parse = RetainedAccess::plan_parser(roster);
     let statements = policy.pipeline.recorded_statements(engine.owner());
-    // One hour has no memory of the texts that earlier hours had.
-    let rank =
-        move |interval: RecordedInterval<'_>| Some(rank_statements(statements?, interval, &KnownTexts::default()));
+    let rank = move |interval: RecordedInterval<'_>| Some(rank_statements(statements?, interval));
     Ok(history
         .prepare(engine.owner(), move |text| parse(engine.owner(), text), rank)?
         .map(move |prepared| finish_population(capture, history.database(), prepared?, &policy, engine, &mut inspect)))

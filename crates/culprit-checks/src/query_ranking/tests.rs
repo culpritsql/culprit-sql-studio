@@ -74,7 +74,7 @@ fn ranked_with(queries: &[Query], undescribed: Vec<RecordedWork>) -> RankedState
         .collect();
     let whole = RecordedPeriod { interval, work: whole };
     let recorded = RecordedInterval { whole, queries, undescribed };
-    let RecognizedStatements { ranked, .. } = rank_statements(&OneQueryPerStatement, recorded, &KnownTexts::default());
+    let RecognizedStatements { ranked, .. } = rank_statements(&OneQueryPerStatement, recorded);
     assert!(ranked.is_valid());
     ranked
 }
@@ -155,6 +155,11 @@ fn queries_that_only_share_a_hash_do_not_take_the_place_of_a_proven_statement() 
     // With more time it's ranked like any other. All ran once, so the proven ones still bring five by their calls.
     let first = [unproven("a", 51.0)].into_iter().chain(["c", "d", "e", "f", "g"].map(proven)).collect::<Vec<_>>();
     assert_eq!(ids(&ranked(&first)), ["a", "c", "d", "e", "f", "g"]);
+    // Whose work the others did isn't known, and it can be the work of a listed one.
+    let left_out = |queries: &[Query]| ranked(queries).omitted.map(|rest| (rest.statements, rest.unidentified));
+    assert_eq!(left_out(&queries), Some((2, work(2.0, 100.0))));
+    let known = ["a", "b"].map(|id| query(id, work(1.0, 49.0))).into_iter().chain(queries.into_iter().skip(2));
+    assert_eq!(left_out(&known.collect::<Vec<_>>()), Some((2, RecordedWork::nothing())));
 }
 
 #[test]
@@ -164,14 +169,18 @@ fn a_query_that_nobody_can_identify_still_counts_as_left_out() {
     let ranked = ranked(&[query("1", work(1.0, 10.0)), unknown]);
     assert_eq!(ids(&ranked), ["1"]);
     let expected = RecordedWork { extent: WorkExtent::AtLeast, ..work(3.0, 30.0) };
-    assert_eq!(ranked.omitted, Some(OmittedStatements { statements: 1, work: expected }));
+    assert_eq!(
+        ranked.omitted,
+        Some(OmittedStatements { statements: 1, work: expected.clone(), unidentified: expected })
+    );
 }
 
 #[test]
 fn work_that_the_source_did_not_describe_counts_as_left_out() {
     let ranked = ranked_with(&[query("1", work(1.0, 10.0))], vec![work(3.0, 30.0), work(4.0, 40.0)]);
     assert_eq!(ids(&ranked), ["1"]);
-    assert_eq!(ranked.omitted, Some(OmittedStatements { statements: 2, work: work(7.0, 70.0) }));
+    let both = work(7.0, 70.0);
+    assert_eq!(ranked.omitted, Some(OmittedStatements { statements: 2, work: both.clone(), unidentified: both }));
 }
 
 #[test]

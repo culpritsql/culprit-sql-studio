@@ -108,7 +108,8 @@ impl RecordedWork {
 pub enum FamilyBasis {
     /// They have the same text, and the same hash if the source keeps one.
     VerifiedDefinition,
-    /// They have the same hash, but their texts aren't known yet. They may be different statements.
+    /// They have the same hash, but it isn't known whether they have the same text and mean the same tables. They may be
+    /// different statements.
     QueryHashOnly,
 }
 
@@ -131,22 +132,22 @@ pub enum FamilyDifference {
     Nesting,
 }
 
-/// Names one statement, whatever IDs its source gives it in its procedures, batches and hours. It stays the same when
-/// the text arrives later than the numbers.
+/// Names one statement, whatever IDs its source gives it in its procedures, batches and hours. It comes from what one
+/// interval says about the statement alone, so two IDs from any two intervals can be compared.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, crate::EngineOwners)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[engine_owners(api = crate)]
 pub enum StatementId {
-    /// The statement that this hash was first seen with. Nearly always it's the only one.
-    Hash {
+    /// Two texts can share a hash, so it takes both.
+    HashAndText {
         hash: String,
         /// Where its names are looked up, if the source's hash doesn't depend on that.
         schema: Option<String>,
+        text_digest: String,
     },
-    /// Another text with the same hash.
-    HashAndText { hash: String, schema: Option<String>, text_digest: String },
-    /// It has the hash of a known statement, but nobody knows its text. It can be that statement or another one.
-    TextUnknown { hash: String, schema: Option<String> },
+    /// All that's known is the hash. The text is missing, or nobody recorded where its names are looked up. It can be
+    /// any statement with this hash, or several.
+    HashOnly { hash: String, schema: Option<String> },
     /// Its source keeps no hash.
     Text { schema: String, text_digest: String },
 }
@@ -154,9 +155,8 @@ pub enum StatementId {
 impl StatementId {
     fn is_valid(&self, text: Option<&str>) -> bool {
         match self {
-            Self::Hash { hash, .. } => !hash.is_empty(),
             Self::HashAndText { hash, text_digest, .. } => !hash.is_empty() && text == Some(text_digest),
-            Self::TextUnknown { hash, .. } => !hash.is_empty() && text.is_none(),
+            Self::HashOnly { hash, .. } => !hash.is_empty() && text.is_none(),
             Self::Text { text_digest, .. } => text == Some(text_digest),
         }
     }

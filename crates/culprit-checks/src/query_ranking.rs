@@ -1,7 +1,7 @@
 //! Which statements did most of the work of a period. A reader can order a list by one kind of work
 //! ([`QueryOrder`]). A recorded period is ranked by every kind at once, because the statement that waits for most locks
 //! can need very little time.
-use crate::query_family::recorded::{KnownTexts, Recognized, families};
+use crate::query_family::recorded::{Recognized, families};
 use culprit_check_kit::recorded_statement::RecordedStatements;
 use culprit_model::workload::{
     family::{FamilyBasis, RecordedInterval, RecordedPeriod, RecordedWork, StatementFamily},
@@ -14,13 +14,9 @@ pub use culprit_model::workload::QueryOrder;
 /// How many statements each kind of work brings into the list, as long as there's room.
 const PER_MEASURE: usize = 5;
 
-pub fn rank_statements(
-    engine: &dyn RecordedStatements,
-    recorded: RecordedInterval<'_>,
-    known: &KnownTexts,
-) -> RecognizedStatements {
+pub fn rank_statements(engine: &dyn RecordedStatements, recorded: RecordedInterval<'_>) -> RecognizedStatements {
     let RecordedInterval { whole, queries, undescribed } = recorded;
-    let Recognized { families, ids } = families(engine, &whole.interval, &queries, known);
+    let Recognized { families, ids } = families(engine, &whole.interval, &queries);
     // Nobody can say which statement such a query is, but its work still counts.
     let unknown = queries.iter().zip(&ids).filter(|(_, id)| id.is_none()).map(|(query, _)| &query.work);
     let ranked = select(families, unknown.chain(&undescribed), vec![whole]);
@@ -36,6 +32,11 @@ impl Candidate {
     /// An unknown time comes after every known one.
     fn time(&self) -> f64 {
         self.work.elapsed_ms.unwrap_or(f64::NEG_INFINITY)
+    }
+
+    /// Queries that only share a hash may be several statements, or a part of another one.
+    fn is_proven(&self) -> bool {
+        self.statement.basis == FamilyBasis::VerifiedDefinition
     }
 }
 
@@ -59,15 +60,19 @@ fn select<'a>(
             listed.insert(*at);
         }
     }
-    let mut omitted = OmittedStatements { statements: 0, work: RecordedWork::nothing() };
-    let mut leave_out = |work: &RecordedWork| {
+    let mut omitted =
+        OmittedStatements { statements: 0, work: RecordedWork::nothing(), unidentified: RecordedWork::nothing() };
+    let mut leave_out = |work: &RecordedWork, identified: bool| {
         omitted.statements = omitted.statements.saturating_add(1);
         omitted.work.add(work);
+        if !identified {
+            omitted.unidentified.add(work);
+        }
     };
-    unknown.for_each(&mut leave_out);
+    unknown.for_each(|work| leave_out(work, false));
     let mut kept = Vec::new();
     for (at, candidate) in candidates.into_iter().enumerate() {
-        if listed.contains(&at) { kept.push(candidate) } else { leave_out(&candidate.work) }
+        if listed.contains(&at) { kept.push(candidate) } else { leave_out(&candidate.work, candidate.is_proven()) }
     }
     kept.sort_by(|first, second| second.time().total_cmp(&first.time()));
     RankedStatements {
@@ -102,9 +107,8 @@ fn descending(candidates: &[Candidate], amount: impl Fn(&RecordedWork) -> Option
         .enumerate()
         .filter_map(|(at, candidate)| Some((at, candidate, amount(&candidate.work).filter(|amount| *amount > 0.0)?)))
         .collect();
-    let unproven = |candidate: &Candidate| candidate.statement.basis != FamilyBasis::VerifiedDefinition;
     known.sort_by(|(_, one, first), (_, other, second)| {
-        let by_proof = || unproven(one).cmp(&unproven(other));
+        let by_proof = || other.is_proven().cmp(&one.is_proven());
         second.total_cmp(first).then_with(by_proof).then_with(|| other.time().total_cmp(&one.time()))
     });
     known.into_iter().map(|(at, ..)| at).collect()

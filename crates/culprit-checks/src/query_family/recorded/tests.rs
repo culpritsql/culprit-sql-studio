@@ -75,10 +75,10 @@ fn hour() -> TelemetryInterval {
 }
 
 fn found_by(engine: &dyn RecordedStatements, definitions: &[Definition]) -> Vec<StatementFamily> {
-    recognized_by(engine, definitions, &KnownTexts::default()).families
+    recognized_by(engine, definitions).families
 }
 
-fn recognized_by(engine: &dyn RecordedStatements, definitions: &[Definition], known: &KnownTexts) -> Recognized {
+fn recognized_by(engine: &dyn RecordedStatements, definitions: &[Definition]) -> Recognized {
     let queries: Vec<_> = definitions
         .iter()
         .map(|definition| RecordedQuery {
@@ -89,7 +89,7 @@ fn recognized_by(engine: &dyn RecordedStatements, definitions: &[Definition], kn
             work: work(definition.calls, definition.elapsed_ms),
         })
         .collect();
-    let found = families(engine, &hour(), &queries, known);
+    let found = families(engine, &hour(), &queries);
     assert!(found.families.iter().all(StatementFamily::is_valid));
     // No two statements of an hour have the same ID, and every ID that a query has is one of them.
     let named: BTreeSet<_> = found.families.iter().map(|family| &family.id).collect();
@@ -111,8 +111,13 @@ fn shape(families: &[StatementFamily]) -> Vec<(FamilyBasis, Vec<&str>)> {
     families.iter().map(|family| (family.basis, ids(family))).collect()
 }
 
-fn hash_alone(hash: &str) -> StatementId {
-    StatementId::Hash { hash: hash.into(), schema: None }
+fn hash_only() -> StatementId {
+    StatementId::HashOnly { hash: "F1".into(), schema: None }
+}
+
+fn with_text(text: &str) -> StatementId {
+    let text_digest = digest(normalized(text).as_bytes());
+    StatementId::HashAndText { hash: "F1".into(), schema: None, text_digest }
 }
 
 const VERIFIED: FamilyBasis = FamilyBasis::VerifiedDefinition;
@@ -128,7 +133,7 @@ fn one_statement_under_three_ids_is_one_family_with_the_work_of_all() {
     ]);
     assert_eq!(shape(&families), [(VERIFIED, vec!["301", "302", "303"]), (VERIFIED, vec!["304"])]);
     let family = &families[0];
-    assert_eq!((&family.id, &family.omitted), (&hash_alone("F1"), &None));
+    assert_eq!((&family.id, &family.omitted), (&with_text(FILL), &None));
     assert_eq!(family.work(), work(18_782.0, 710_236.0));
     assert_eq!(family.differs_in, [FamilyDifference::Batch].into());
     let [period] = &family.members[1].periods[..] else { panic!("one period") };
@@ -198,7 +203,8 @@ fn one_text_that_means_two_tables_is_two_statements() {
     let in_one_schema = [query("1", text, &[sales]), query("2", text, &[sales])];
     assert_eq!(shape(&found_by(&text_only, &in_one_schema)), [(VERIFIED, vec!["1", "2"])]);
     let unknown_schema = [query("1", text, &[key]), query("2", text, &[key])];
-    assert_eq!(shape(&found_by(&text_only, &unknown_schema)), [(HASH_ONLY, vec!["1", "2"])]);
+    let families = found_by(&text_only, &unknown_schema);
+    assert_eq!((shape(&families), &families[0].id), (vec![(HASH_ONLY, vec!["1", "2"])], &hash_only()));
 }
 
 #[test]
@@ -214,8 +220,7 @@ fn queries_without_a_text_are_never_counted_as_the_verified_statement() {
     assert_eq!(shape(&families), [(VERIFIED, vec!["1", "2"]), (HASH_ONLY, vec!["3", "4"])]);
     assert_eq!((families[0].work(), families[1].work()), (work(9.0, 90.0), work(5.0, 50.0)));
     assert_eq!((families[0].text_digest.is_some(), &families[1].text_digest), (true, &None));
-    let unknown = StatementId::TextUnknown { hash: "F1".into(), schema: None };
-    assert_eq!((&families[0].id, &families[1].id), (&hash_alone("F1"), &unknown));
+    assert_eq!((&families[0].id, &families[1].id), (&with_text(FILL), &hash_only()));
 }
 
 #[test]
@@ -270,53 +275,34 @@ fn queries_with_the_same_time_or_an_unknown_one_keep_a_fixed_order() {
         work: RecordedWork { elapsed_ms, ..work(1.0, 0.0) },
     };
     let queries = [recorded(&third, Some(0.0)), recorded(&first, None), recorded(&second, Some(0.0))];
-    let family = &families(&ENGINE, &hour(), &queries, &KnownTexts::default()).families[0];
+    let family = &families(&ENGINE, &hour(), &queries).families[0];
     assert_eq!(ids(family), ["2", "3", "1"]);
     // One unknown time makes the sum unknown, never smaller.
     assert_eq!((family.work().elapsed_ms, family.work().calls), (None, 3.0));
 }
 
-/// The ID of each query, hour by hour, when each hour remembers the texts of those before it.
-fn ids_by_hour(hours: &[&[Definition]]) -> Vec<Vec<Option<StatementId>>> {
-    let mut known = KnownTexts::default();
-    let recognize = |definitions: &&[Definition]| {
-        let found = recognized_by(&ENGINE, definitions, &known);
-        known.learn(&found.families);
-        found.ids
-    };
-    hours.iter().map(recognize).collect()
+/// The ID of each query of one hour, without anything about other hours.
+fn ids_of(definitions: &[Definition]) -> Vec<Option<StatementId>> {
+    recognized_by(&ENGINE, definitions).ids
 }
 
 #[test]
-fn a_statement_keeps_its_id_when_its_text_arrives_late_or_is_missing_again() {
-    let hours = ids_by_hour(&[&[query("1", None, &[])], &[query("1", FILL, &[])], &[query("2", None, &[])]]);
-    assert_eq!(hours, vec![vec![Some(hash_alone("F1"))]; 3]);
+fn two_texts_with_one_hash_never_swap_their_ids() {
+    let hour =
+        |fill_ms, other_ms| [query("1", FILL, &[]).ran(1.0, fill_ms), query("2", "SELECT 1", &[]).ran(1.0, other_ms)];
+    let expected = [Some(with_text(FILL)), Some(with_text("SELECT 1"))];
+    assert_eq!(ids_of(&hour(900.0, 1.0)), expected);
+    assert_eq!(ids_of(&hour(1.0, 900.0)), expected);
+    // Neither does it matter whether the other one ran.
+    assert_eq!(ids_of(&hour(900.0, 1.0)[1..]), expected[1..]);
 }
 
 #[test]
-fn a_second_text_with_the_same_hash_gets_an_id_of_its_own_and_the_first_keeps_its_id() {
-    let (first, second) = (|| query("1", FILL, &[]), || query("2", "SELECT 1", &[]).ran(1.0, 900.0));
-    let text_digest = digest(normalized("SELECT 1").as_bytes());
-    let own = Some(StatementId::HashAndText { hash: "F1".into(), schema: None, text_digest });
-    let plain = Some(hash_alone("F1"));
-    let unknown = Some(StatementId::TextUnknown { hash: "F1".into(), schema: None });
-    let hours = ids_by_hour(&[&[first()], &[second(), first()], &[second()], &[query("3", None, &[])], &[first()]]);
-    let expected =
-        [vec![plain.clone()], vec![own.clone(), plain.clone()], vec![own.clone()], vec![unknown], vec![plain.clone()]];
-    assert_eq!(hours, expected);
-    // Without an earlier hour, the one with more time counts as the first.
-    let at_once = &ids_by_hour(&[&[first(), second()]])[0];
-    assert_eq!((at_once[1].clone(), at_once[0] == plain), (plain, false));
-}
-
-#[test]
-fn two_new_texts_with_the_same_time_are_named_the_same_way_in_any_order() {
-    let named = |queries: [&'static str; 2]| {
-        let hour = queries.map(|text| query(text, text, &[]));
-        let ids = ids_by_hour(&[&hour]).remove(0);
-        queries.into_iter().zip(ids).collect::<BTreeMap<_, _>>()
-    };
-    assert_eq!(named([FILL, "SELECT 1"]), named(["SELECT 1", FILL]));
+fn a_statement_has_another_id_for_as_long_as_its_text_is_missing() {
+    assert_eq!(ids_of(&[query("1", None, &[])]), [Some(hash_only())]);
+    assert_eq!(ids_of(&[query("1", FILL, &[])]), [Some(with_text(FILL))]);
+    let both = ids_of(&[query("1", FILL, &[]), query("2", None, &[])]);
+    assert_eq!(both, [Some(with_text(FILL)), Some(hash_only())]);
 }
 
 #[test]
@@ -328,8 +314,10 @@ fn a_statement_has_one_id_whatever_values_it_was_sent_with() {
             DefinitionPayload::Unavailable { .. } => panic!("the text is available"),
         }
     };
-    let ids = &ids_by_hour(&[&[query("1", sent("41"), &[]), query("2", sent("'forty-two'"), &[])]])[0];
-    assert_eq!(ids, &[Some(hash_alone("F1")), Some(hash_alone("F1"))]);
+    let [number, name] = ["41", "'forty-two'"].map(sent);
+    assert!(!number.contains("41") && !name.contains("forty"), "{number} and {name}");
+    let ids = ids_of(&[query("1", number, &[]), query("2", name, &[])]);
+    assert_eq!(ids, [Some(with_text(number)), Some(with_text(number))]);
 }
 
 /// An engine that keeps no hash of its statements.
@@ -355,7 +343,7 @@ fn without_a_hash_the_text_names_the_statement() {
         let text_digest = digest(normalized(FILL).as_bytes());
         Some(StatementId::Text { schema: schema.into(), text_digest })
     };
-    let found = recognized_by(&WithoutHashes, &queries, &KnownTexts::default());
+    let found = recognized_by(&WithoutHashes, &queries);
     assert_eq!(found.ids, [text("sales"), text("sales"), text("stock"), None]);
     assert_eq!(shape(&found.families), [(VERIFIED, vec!["1", "2"]), (VERIFIED, vec!["3"])]);
 }

@@ -22,40 +22,12 @@ pub struct Recognized {
     pub ids: Vec<Option<StatementId>>,
 }
 
-/// The texts that earlier hours had for each hash, the first one first. A statement keeps its ID when a second text
-/// turns up with its hash, and when its own text is missing for an hour.
-#[derive(Default)]
-pub struct KnownTexts(BTreeMap<(String, Option<String>), Vec<String>>);
-
-impl KnownTexts {
-    pub fn learn(&mut self, families: &[StatementFamily]) {
-        let (first, later): (Vec<_>, Vec<_>) =
-            families.iter().partition(|family| matches!(family.id, StatementId::Hash { .. }));
-        for family in first.into_iter().chain(later) {
-            let (StatementId::Hash { hash, schema } | StatementId::HashAndText { hash, schema, .. }) = &family.id
-            else {
-                continue;
-            };
-            let Some(text) = &family.text_digest else { continue };
-            let texts = self.0.entry((hash.clone(), schema.clone())).or_default();
-            if !texts.contains(text) {
-                texts.push(text.clone());
-            }
-        }
-    }
-
-    fn of(&self, hash: &str, schema: Option<&str>) -> &[String] {
-        self.0.get(&(hash.to_owned(), schema.map(str::to_owned))).map_or(&[], Vec::as_slice)
-    }
-}
-
 /// The caller passes every query of one interval, population and database incarnation once: hashes and keys say nothing
 /// about queries of another one.
 pub fn families(
     engine: &dyn RecordedStatements,
     interval: &TelemetryInterval,
     queries: &[RecordedQuery<'_>],
-    known: &KnownTexts,
 ) -> Recognized {
     let mut by_hash = BTreeMap::<StatementHash<'_>, Vec<Record<'_, '_>>>::new();
     for (at, query) in queries.iter().enumerate() {
@@ -67,66 +39,33 @@ pub fn families(
     for (hash, mut records) in by_hash {
         lend_texts(&mut records);
         let tables_known = !matches!(hash, StatementHash::OfText { schema: None, .. });
-        let mut by_text = Texts::new();
+        let mut by_text = BTreeMap::<Option<&str>, Vec<_>>::new();
         for record in &records {
             by_text.entry(record.text.as_deref().filter(|_| tables_known)).or_default().push(record);
         }
-        for (text, id) in statement_ids(hash, &by_text, known) {
-            let records = &by_text[&text];
-            records.iter().for_each(|record| recognized.ids[record.at] = Some(id.clone()));
-            recognized.families.push(family(id, text, records.clone(), interval));
+        for (text, records) in by_text {
+            let Some(id) = statement_id(hash, text) else { continue };
+            records.iter().for_each(|record: &&Record<'_, '_>| recognized.ids[record.at] = Some(id.clone()));
+            recognized.families.push(family(id, text, records, interval));
         }
     }
     recognized
 }
 
-type Texts<'r, 'a, 'q> = BTreeMap<Option<&'r str>, Vec<&'r Record<'a, 'q>>>;
-
-/// The hash alone names the first statement that it was seen with, so an hour without the text has the same ID. No two
-/// statements of an hour have the same one.
-fn statement_ids<'r>(
-    hash: StatementHash<'_>,
-    texts: &Texts<'r, '_, '_>,
-    known: &KnownTexts,
-) -> Vec<(Option<&'r str>, StatementId)> {
+/// `text` is `None` when it isn't known which text the queries have, or which tables its names mean.
+fn statement_id(hash: StatementHash<'_>, text: Option<&str>) -> Option<StatementId> {
     let (hash, schema) = match hash {
         StatementHash::OfTables(hash) => (hash, None),
         StatementHash::OfText { hash, schema } => (hash, schema),
         StatementHash::NotKept { schema } => {
-            let named = |text: &'r str| {
-                (Some(text), StatementId::Text { schema: schema.to_owned(), text_digest: text.to_owned() })
-            };
-            return texts.keys().flatten().map(|text| named(text)).collect();
+            return Some(StatementId::Text { schema: schema.to_owned(), text_digest: text?.to_owned() });
         }
     };
-    let known = known.of(hash, schema);
-    let first = known.first().map(String::as_str).or_else(|| costliest(texts));
     let (hash, schema) = (hash.to_owned(), schema.map(str::to_owned));
-    texts
-        .keys()
-        .map(|&text| {
-            let (hash, schema) = (hash.clone(), schema.clone());
-            let id = match text {
-                Some(text) if Some(text) != first => {
-                    StatementId::HashAndText { hash, schema, text_digest: text.to_owned() }
-                }
-                None if texts.len() > 1 || known.len() > 1 => StatementId::TextUnknown { hash, schema },
-                _ => StatementId::Hash { hash, schema },
-            };
-            (text, id)
-        })
-        .collect()
-}
-
-/// Among several new texts, the one that needed most time. The digest decides between equals.
-fn costliest<'r>(texts: &Texts<'r, '_, '_>) -> Option<&'r str> {
-    let time =
-        |records: &[&Record<'_, '_>]| -> f64 { records.iter().filter_map(|record| record.query.work.elapsed_ms).sum() };
-    texts
-        .iter()
-        .filter_map(|(text, records)| Some(((*text)?, time(records))))
-        .max_by(|(one, first), (other, second)| first.total_cmp(second).then_with(|| other.cmp(one)))
-        .map(|(text, _)| text)
+    Some(match text {
+        Some(text) => StatementId::HashAndText { hash, schema, text_digest: text.to_owned() },
+        None => StatementId::HashOnly { hash, schema },
+    })
 }
 
 struct Record<'a, 'q> {
