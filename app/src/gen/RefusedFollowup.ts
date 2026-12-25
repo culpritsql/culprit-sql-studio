@@ -6,7 +6,7 @@
  */
 export type RefusedFollowup = { rest_hours: number, 
 /**
- * What the source requires, when the owner of the question knows it.
+ * What stays unknown when the login lacks a right, and what is known all the same. The diagnostic names the right.
  */
 missing_right: string | null, 
 /**

@@ -12,4 +12,8 @@ analyzed_at: UtcInstant, records: number, checkpoint_records: number,
  * Private recovery bindings for every native scope referenced by this update, including older epochs.
  * Warehouse projections expose only these keys; exact native identities remain authenticated here.
  */
-scope_bindings: { [key in string]: Scope }, refusal?: DiagnosisRefusal, };
+scope_bindings: { [key in string]: Scope }, 
+/**
+ * What this diagnosis is missing.
+ */
+refusals?: Array<DiagnosisRefusal>, };

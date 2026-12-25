@@ -3,4 +3,4 @@
 /**
  * Why the diagnosis of a sample has no findings, or not all of them. The sample itself stays in the archive.
  */
-export type DiagnosisRefusal = { "kind": "clock-went-back" } | { "kind": "history-missing" } | { "kind": "content", rule: string | null, } | { "kind": "question", question: string, rule: string | null, };
+export type DiagnosisRefusal = { "kind": "clock-went-back" } | { "kind": "history-missing" } | { "kind": "content", rule: string | null, } | { "kind": "question", question: string, rule: string | null, } | { "kind": "incident", incident: string, rule: string | null, };

@@ -9,6 +9,7 @@ import type { RefusedFollowup } from "./RefusedFollowup";
 import type { SourceState } from "./SourceState";
 import type { StateSourceCoverage } from "./StateSourceCoverage";
 import type { TelemetryRange } from "./TelemetryRange";
+import type { WorkTimes } from "./WorkTimes";
 
 export type FleetCollectionEvent = { target: string, connection: string, schedule: string, work: FleetWork, status: CollectionStatus, 
 /**
@@ -46,6 +47,6 @@ gap: TelemetryRange | null,
  */
 refused_followup?: RefusedFollowup, 
 /**
- * From the poll that first saw the live request to the start of the first read about it.
+ * From the poll that first saw the live request to the first statement of the first read about it.
  */
-followup_delay_ms?: number, };
+followup_delay_ms?: number, times: WorkTimes, };
