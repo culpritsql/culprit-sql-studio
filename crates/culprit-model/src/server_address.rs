@@ -37,11 +37,14 @@ pub enum AddressKind {
     SemicolonValues,
 }
 
+/// Each name with its value, as they were written.
+pub type WrittenValues = Vec<(String, String)>;
+
 pub struct AddressFormat {
     pub kind: AddressKind,
     pub read: fn(&str) -> Reading<ServerAddress>,
     /// Every named value as it was written, whether or not `read` knows its name.
-    pub values: fn(&str) -> Reading<Vec<(String, String)>>,
+    pub values: fn(&str) -> Reading<WrittenValues>,
 }
 
 /// Which name a text with semicolons has for its server. Drivers of different engines use different ones.
@@ -58,11 +61,11 @@ pub fn semicolon_address(text: &str, own: ServerName) -> Reading<ServerAddress> 
     (name == own).then_some(Ok(address))
 }
 
-pub fn semicolon_values(text: &str) -> Reading<Vec<(String, String)>> {
+pub fn semicolon_values(text: &str) -> Reading<WrittenValues> {
     Some(named_values(text, Separator::Semicolon).map(owned_values))
 }
 
-pub fn owned_values(values: Vec<(&str, String)>) -> Vec<(String, String)> {
+pub fn owned_values(values: Vec<(&str, String)>) -> WrittenValues {
     values.into_iter().map(|(name, value)| (name.to_owned(), value)).collect()
 }
 

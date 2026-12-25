@@ -61,7 +61,7 @@ impl SavedInvestigation<CollectionRequest> for DiagnosticInvestigationLineage {
             intent_key: intent_key.clone(),
             intent: SavedIntent {
                 episode_id: episode_id.clone(),
-                episode_revision: episode_revision.clone(),
+                episode_revision: *episode_revision,
                 focus: if is_requested { SavedFocus::AsRequested } else { SavedFocus::Stated(Box::new(focus.clone())) },
                 shared_owner: shared_owner.clone(),
                 qualification: qualification.clone(),
