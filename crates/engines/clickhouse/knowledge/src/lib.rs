@@ -10,6 +10,7 @@ mod check_list;
 pub mod evidence;
 pub mod guidance;
 pub mod health;
+pub mod lost_read;
 pub mod reads;
 pub mod sql_lint;
 pub mod wait_policy;

@@ -13,7 +13,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import urlencode
 
-from telemetry_fixture import test_binary
+from telemetry_fixture import run_test, test_binary
 from test_workspace import launcher
 
 SQL = Path(__file__).resolve().parents[1] / "crates/engines/clickhouse/knowledge/src/reads/sql"
@@ -291,6 +291,15 @@ def report_pressure_read_cost(db):
     print(f"Native execution-pressure reads: {json.dumps(samples)}", flush=True)
 
 
+def verify_lost_read_question(db, question_test, env, password):
+    db.run(f"CREATE USER other_reader IDENTIFIED BY '{password}'")
+    logins = {"CULPRIT_SMOKE_LIMITED_USER": "source_reader", "CULPRIT_SMOKE_LIMITED_PASSWORD": password,
+              "CULPRIT_SMOKE_USER": "other_reader", "CULPRIT_SMOKE_PASSWORD": password}
+    for test in ["native_tests::question_about_a_cut_read_is_answered_for_a_login_without_extra_rights",
+                 "native_tests::question_about_the_read_of_another_login_stays_open"]:
+        run_test(question_test, test, env | logins)
+
+
 def verify_stopped_statement(db):
     """The provider test left one statement while another one ran. Only the first may have been stopped."""
     db.run("SYSTEM FLUSH LOGS")
@@ -480,7 +489,7 @@ def record_investigation_inputs(db):
     return metrics
 
 
-def verify(image, provider_test, cli):
+def verify(image, provider_test, question_test, cli):
     with server(image, bool(provider_test or cli)) as db:
         db.run("CREATE DATABASE orders")
         db.run("CREATE TABLE orders.events(n UInt64) ENGINE=MergeTree ORDER BY n SETTINGS parts_to_delay_insert=2, parts_to_throw_insert=3")
@@ -565,6 +574,7 @@ def verify(image, provider_test, cli):
                 verify_cli(cli,port,password,db)
             if provider_test:
                 subprocess.run([provider_test, "--ignored", "--exact", "registry::clickhouse::tests::disposable_http_source", "--nocapture"], env=env, check=True)
+                verify_lost_read_question(db, question_test, env, password)
                 verify_stopped_statement(db)
                 report_pressure_read_cost(db)
         verify_distributed_regression(db)
@@ -580,6 +590,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--image", default="clickhouse/clickhouse-server:26.8")
     parser.add_argument("--provider-test", help="The compiled culprit-workspace library tests. Without it, they are built first")
+    parser.add_argument("--question-test", help="The compiled culprit-clickhouse-provider library tests")
     parser.add_argument("--cli", help="Verify connection, scan and sealed outbox capture with this CLI binary")
     args = parser.parse_args()
-    verify(args.image, args.provider_test or test_binary("culprit-workspace"), args.cli)
+    verify(args.image, args.provider_test or test_binary("culprit-workspace"),
+           args.question_test or test_binary("culprit-clickhouse-provider"), args.cli)

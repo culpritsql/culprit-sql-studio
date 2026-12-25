@@ -1,6 +1,9 @@
 //! Statements over HTTP. Only a statement's own answer proves that it ended, not a request to stop it. Without that
 //! proof the source starts no more. Statements may overlap, except in one HTTP session.
-use culprit_clickhouse_knowledge::reads::{Parameters, Session, invalid_response};
+use culprit_clickhouse_knowledge::{
+    lost_read,
+    reads::{Parameters, Session, invalid_response},
+};
 use culprit_model::{
     Engine, Error, ErrorCode, Result, Secret,
     error::{DatabaseCode, DatabaseFailure},
@@ -10,14 +13,15 @@ use culprit_model::{
 use culprit_protocol::{
     CollectionBudget, CollectionStop, SourceShutdown, confirm_shutdown,
     connection::{ConnectionSpec, expand_home, resolve_ca_option, resolve_raw_mode, validate_certificate_options},
+    lost_read::{ReadCheck, RecordedSessions, SessionJournal},
 };
-use culprit_read::{Ended, ReadApproval, ReadFence, StatementObserver, until_ended};
+use culprit_read::{Ended, QuestionSessions, ReadApproval, ReadFence, SessionRecord, StatementObserver, until_ended};
 use ring::rand::{SecureRandom, SystemRandom};
 use std::{
     net::{IpAddr, Ipv6Addr},
     sync::{
         Arc, OnceLock,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU32, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -66,12 +70,29 @@ pub struct Client {
     settings: Settings,
     deadline: Option<Instant>,
     session: Option<Arc<HttpSession>>,
+    sessions: SessionRecord,
     approval: Option<ReadApproval>,
 }
 /// ClickHouse refuses a statement while another one runs in the same session, so its reads come one after another.
 struct HttpSession {
     id: String,
     established: AtomicBool,
+    statements: AtomicU32,
+    /// The record of the running operation names this session.
+    named: tokio::sync::Mutex<bool>,
+}
+impl HttpSession {
+    fn new() -> Result<Self> {
+        let (id, established) = (request_id()?, AtomicBool::new(false));
+        Ok(Self { id, established, statements: AtomicU32::new(0), named: tokio::sync::Mutex::new(false) })
+    }
+    /// How the ID of each of its statements begins. The other eight digits count them.
+    fn statements(&self) -> &str {
+        &self.id[..self.id.len() - 8]
+    }
+    fn next_statement(&self) -> String {
+        format!("{}{:08x}", self.statements(), self.statements.fetch_add(1, Ordering::Relaxed))
+    }
 }
 // Parameter binding can make ClickHouse rewrite the query text and discard its leading comment.
 const OWN_QUERY_ID_PATTERN: &str = "^culprit-[0-9a-f]{32}$";
@@ -106,7 +127,7 @@ struct Statement {
     sql: String,
     parameters: Parameters,
     output: QueryOutput,
-    /// Chosen at random and never used again, so a request to stop it can't reach another statement.
+    /// Never used again, so a request to stop it can't reach another statement.
     id: String,
     until: Instant,
 }
@@ -190,6 +211,7 @@ impl Client {
             settings: READ_SETTINGS,
             deadline: None,
             session: None,
+            sessions: SessionRecord::default(),
             approval: None,
         })
     }
@@ -212,10 +234,7 @@ impl Client {
     }
 
     pub(crate) fn session(&self) -> Result<Self> {
-        Ok(Self {
-            session: Some(Arc::new(HttpSession { id: request_id()?, established: AtomicBool::new(false) })),
-            ..self.clone()
-        })
+        Ok(Self { session: Some(Arc::new(HttpSession::new()?)), ..self.clone() })
     }
     pub(crate) fn with_budget(&self, budget: &CollectionBudget, approval: Option<ReadApproval>) -> Result<Self> {
         Ok(Self {
@@ -236,12 +255,62 @@ impl Client {
         }
     }
 
+    /// Name every session in this journal before its first read.
+    pub(crate) fn journal_sessions(&self, journal: Arc<dyn SessionJournal>) {
+        self.sessions.keep_in(journal);
+    }
+
     pub(crate) async fn dispatch(&self, sql: String, parameters: Parameters, output: QueryOutput) -> Result<Vec<u8>> {
+        match self.sessions.journal() {
+            Some(journal) => self.recorded(&*journal).await?.run(sql, parameters, output).await,
+            None => self.run(sql, parameters, output).await,
+        }
+    }
+
+    /// While a record is kept, every statement runs in an HTTP session, and that ties it to one server. Ask the server
+    /// who it is, and write the session down.
+    async fn recorded(&self, journal: &dyn SessionJournal) -> Result<Self> {
+        let client = if self.session.is_some() { self.clone() } else { self.session()? };
+        let Some(session) = client.session.clone() else { return Err(CollectionStop::SourceUnavailable.error()) };
+        let mut named = session.named.lock().await;
+        if !*named {
+            journal.opening().await?;
+            let sql = format!("{}\nFORMAT JSON", lost_read::IDENTIFY);
+            let name = match client.run(sql, vec![], QueryOutput::Native).await {
+                Ok(answer) => lost_read::session(&answer, session.statements())?,
+                // It can still be read on, but nobody can ask about it later.
+                Err(error) if error.diagnostic().is_some_and(|diagnostic| diagnostic.native_code().is_some()) => None,
+                Err(error) => return Err(error),
+            };
+            journal.opened(name).await?;
+            *named = true;
+        }
+        Ok(client)
+    }
+
+    /// Ask the server about these sessions, in an HTTP session of its own.
+    pub(crate) async fn check_lost_read(&self, lost: &RecordedSessions) -> ReadCheck {
+        let question = match lost_read::Question::new(lost) {
+            Ok(question) => question,
+            Err(reason) => return ReadCheck::unknown(reason),
+        };
+        let own = Arc::new(QuestionSessions::default());
+        let asked = async {
+            let client = Self { sessions: own.record(), ..self.with_budget(&QuestionSessions::budget(), None)? };
+            let running = question.read(&client).await?;
+            Ok(question.answer(own.sessions().known.last(), &running))
+        };
+        let asked = asked.await;
+        own.check(self.shutdown(), asked)
+    }
+
+    async fn run(&self, sql: String, parameters: Parameters, output: QueryOutput) -> Result<Vec<u8>> {
         self.check_admission()?;
         let own = Instant::now() + self.timeout;
         let until = self.deadline.map_or(own, |deadline| own.min(deadline));
         let limit = remaining(until)?;
-        let statement = Statement { sql, parameters, output, id: request_id()?, until };
+        let id = self.session.as_ref().map_or_else(request_id, |session| Ok(session.next_statement()))?;
+        let statement = Statement { sql, parameters, output, id, until };
         // Nobody waits for the proof of a caller that leaves, so its own work stays unconfirmed.
         let caller = self.endpoint.fence.start_work()?;
         let worker = self.endpoint.fence.start_work()?;

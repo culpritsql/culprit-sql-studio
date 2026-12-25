@@ -11,6 +11,8 @@ mod interactive_tests;
 #[cfg(test)]
 #[path = "../../../../../tests/support/interruptions.rs"]
 mod interruptions;
+#[cfg(test)]
+mod native_tests;
 mod safety;
 pub use safety::{DeclaredRecipe, RecipeKind, SAFETY_POLICY_VERSION, declared_recipes};
 pub mod sources;
@@ -97,6 +99,17 @@ impl ClickHouseProvider {
 
     pub fn source_shutdown(&self) -> SourceShutdown {
         self.client.shutdown()
+    }
+
+    pub fn journal_sessions(&self, journal: Arc<dyn culprit_protocol::lost_read::SessionJournal>) {
+        self.client.journal_sessions(journal);
+    }
+
+    pub async fn lost_read(
+        &self,
+        sessions: &culprit_protocol::lost_read::RecordedSessions,
+    ) -> culprit_protocol::lost_read::ReadCheck {
+        self.client.check_lost_read(sessions).await
     }
 
     pub async fn probe(&self) -> Result<ServerInfo> {

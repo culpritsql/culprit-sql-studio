@@ -30,4 +30,4 @@ ureq.workspace = true
 libc = "0.2"
 
 [dev-dependencies]
-tokio = { workspace = true, features = ["test-util"] }
+tokio = { workspace = true, features = ["io-util", "net", "test-util"] }

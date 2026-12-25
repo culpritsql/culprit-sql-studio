@@ -8,7 +8,12 @@ use crate::{
     interruptions::{Behavior, Engine, Event, TABLE, interruptions},
 };
 use culprit_model::{Result, interactive::ExplainMode, limits};
-use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown, connection::ConnectionSpec};
+use culprit_protocol::{
+    CollectionBudget, CollectionStop, SourceShutdown,
+    connection::ConnectionSpec,
+    lost_read::{EndUnknown, ReadCheck, ReadEnd},
+};
+use culprit_read::QuestionSessions;
 use std::{
     collections::BTreeMap,
     io::Write,
@@ -29,6 +34,9 @@ enum Call {
 #[derive(Default)]
 struct Seen {
     requests: Vec<String>,
+    /// The statements of this login that the server still runs, next to the one that asks.
+    running: Vec<String>,
+    refuses_identity: bool,
     test_is_over: bool,
 }
 #[derive(Default)]
@@ -123,6 +131,16 @@ fn serve(
                     }
                 } else if request.contains(TABLE) {
                     statement(&server, &mut socket, id, &request);
+                } else if request.contains("AS login") && server.seen.lock().unwrap().refuses_identity {
+                    refuse(&mut socket, id, 497);
+                } else if request.contains("AS login") {
+                    let row = r#"{"server":"s","login":"l","observed_at":"2026-01-01 00:10:00.000000","uptime_s":60}"#;
+                    reply(&mut socket, id, "200 OK", "", &format!(r#"{{"data":[{row}]}}"#), 0);
+                } else if request.contains("FROM system.processes") {
+                    let running = server.seen.lock().unwrap().running.clone();
+                    let rows = running.iter().map(String::as_str).chain([id]);
+                    let rows = rows.map(|id| serde_json::json!({ "query_id": id })).collect::<Vec<_>>();
+                    reply(&mut socket, id, "200 OK", "", &serde_json::json!({ "data": rows }).to_string(), 0);
                 } else {
                     let version =
                         r#"{"meta":[{"name":"version","type":"String"}],"data":[{"version":"26.8.1.1"}],"rows":1}"#;
@@ -337,4 +355,51 @@ async fn a_read_of_culprit_s_own_is_stopped_in_the_same_way() {
     // It runs outside the HTTP session, which ClickHouse keeps for the statement that still runs in it.
     assert!(!stop.contains_key("session_id") && stop["query_id"].starts_with("culprit-"), "{stop:?}");
     assert_eq!(stop["readonly"], "1");
+}
+
+#[tokio::test]
+async fn a_session_is_written_down_before_its_first_read_and_can_be_asked_about() {
+    let (provider, server) = serve(None, |_, socket, id, request| answer(socket, id, request));
+    let journal = Arc::new(QuestionSessions::default());
+    provider.journal_sessions(journal.clone());
+    let client = provider.client.with_budget(&CollectionBudget::default(), None).unwrap();
+    for _ in 0..2 {
+        let read = format!("/* culprit */ SELECT id FROM {TABLE}");
+        client.dispatch(read, vec![], QueryOutput::Native).await.unwrap();
+    }
+    let lost = journal.sessions();
+    assert_eq!((lost.opening, lost.known.len(), lost.unnamed), (0, 1, false));
+    let ids = {
+        let seen = server.seen.lock().unwrap();
+        assert!(seen.requests[0].contains("AS login"), "it says who it is before it reads");
+        let sent = seen.requests.iter().map(|request| parameters(request)).collect::<Vec<_>>();
+        // Only the server that ran the first statement runs the others.
+        let checked = sent.iter().map(|sent| sent.contains_key("session_check")).collect::<Vec<_>>();
+        assert_eq!(checked, [false, true, true]);
+        assert!(sent.iter().all(|request| request["session_id"] == sent[0]["session_id"]));
+        sent.iter().map(|request| request["query_id"].to_owned()).collect::<Vec<_>>()
+    };
+    assert!(ids[0] != ids[1] && ids[1] != ids[2], "{ids:?}");
+
+    // The next statement of the lost session, which this test never sent, would have the same beginning.
+    let asked = |running: Vec<String>| {
+        server.change(|seen| seen.running = running);
+        provider.lost_read(&lost)
+    };
+    let ended = ReadCheck { end: ReadEnd::Ended, lost: Default::default() };
+    assert_eq!(asked(vec![ids[2].clone()]).await, ReadCheck { end: ReadEnd::Running, ..ended.clone() });
+    assert_eq!(asked(vec![]).await, ended);
+    assert_eq!(journal.sessions().known.len(), 1, "a question isn't a session of the operation");
+}
+
+#[tokio::test]
+async fn a_server_that_refuses_to_say_who_it_is_is_still_read() {
+    let (provider, server) = serve(None, |_, socket, id, request| answer(socket, id, request));
+    let journal = Arc::new(QuestionSessions::default());
+    provider.journal_sessions(journal.clone());
+    server.change(|seen| seen.refuses_identity = true);
+    let read = format!("/* culprit */ SELECT id FROM {TABLE}");
+    provider.client.dispatch(read, vec![], QueryOutput::Native).await.unwrap();
+    assert!(journal.sessions().unnamed);
+    assert_eq!(provider.lost_read(&journal.sessions()).await, ReadCheck::unknown(EndUnknown::Unnamed));
 }
