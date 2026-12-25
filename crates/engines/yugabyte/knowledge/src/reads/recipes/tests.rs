@@ -217,7 +217,7 @@ fn only_activity_and_progress_use_short_telemetry_deadlines() {
 #[tokio::test]
 async fn a_history_that_shows_only_the_login_s_own_work_says_so() {
     for (server, sees_all) in servers().into_iter().zip([true, true, false]) {
-        let mut session = Session { probe: server, sent: vec![] };
+        let mut session = Session { probe: server, crowded: false, sent: vec![] };
         let mut capture = OperationalCapture::new(HOST.into(), PORT, CollectionBudget::default());
         capture.describe(&mut session).await.unwrap();
         capture.begin(&mut session).await.unwrap();
