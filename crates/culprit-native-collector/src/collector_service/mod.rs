@@ -198,7 +198,8 @@ async fn start<H: SourceHost>(
         return Ok(None);
     };
     let roster = host.roster().clone();
-    let sources = sources::activate(run, host, credentials.as_ref(), &recovery, &mut recovered).await?;
+    let sources = sources::activate(run, host, credentials.as_ref(), &recovery, &mut recovered).await;
+    let sources = recovered.outbox.records().step(run.max_work.is_none(), sources).await?;
     Ok(sources.map(|sources| Started {
         recovery,
         destination,
@@ -258,6 +259,7 @@ async fn run_configured<H: SourceHost>(
         return Ok(FleetSummary::default());
     };
     let Started { recovery, destination, contract, roster, automatic, mut recovered, mut journals, sources } = started;
+    let (records, is_service) = (recovered.outbox.records().clone(), run.max_work.is_none());
     let store = destination.store();
     let publication = destination::open(
         destination,
@@ -265,7 +267,8 @@ async fn run_configured<H: SourceHost>(
         recovery.clone(),
         &run.config.state.join("scratch"),
         publication_domain(roster),
-    )?;
+    );
+    let publication = records.step(is_service, publication).await?;
     #[cfg(any(test, feature = "test-support"))]
     let publication = match &runtime.sink {
         Some(sink) => publication.delivering_to(sink)?,
@@ -273,8 +276,12 @@ async fn run_configured<H: SourceHost>(
     };
     let (outbox, restoration) = (&mut recovered.outbox, &mut recovered.restoration);
     let backlogs = journals.backlogs();
-    let delivery = publication.worker(outbox.delivery(), journals.writers(), recovered.fence)?;
+    let delivery = publication.worker(outbox.delivery(), journals.writers(), recovered.fence);
+    let delivery = records.step(is_service, delivery).await?;
     let readers = HealthSources::new(outbox.delivery(), recovery.clone(), backlogs, delivery.obstacles(), store);
+    if is_service {
+        records.runs().await?;
+    }
     let health = run.observed.health;
     health.initialized()?;
     let background = with_background(
@@ -284,6 +291,10 @@ async fn run_configured<H: SourceHost>(
     );
     let work = run_workers(run, &sources, outbox, restoration, &recovery, delivery);
     let ended = with_background(run.cancellation, work, background).await;
+    if is_service {
+        // If even this can't be written down, the next start says that nobody knows.
+        _ = records.ends(&ended).await;
+    }
     ended.map_err(Error::from)
 }
 

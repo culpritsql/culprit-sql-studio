@@ -109,10 +109,25 @@ pub async fn recover(
     contract: &Contract,
     automatic: &AutomaticSynthesis,
 ) -> Result<Option<(RecoveredOutbox, Journals)>> {
-    let config = run.config;
-    let observed = &run.observed;
-    let cancellation = run.cancellation;
-    let (mut outbox, journals) = open_state(config, admission, contract, store.id()).await?;
+    let (outbox, journals) = open_state(run.config, admission, contract, store.id()).await?;
+    let records = outbox.records().clone();
+    // A run with a fixed amount of work starts as often as somebody asks for it.
+    let is_service = run.max_work.is_none();
+    if is_service {
+        records.starts(run.observed.health.began_ms()?).await?;
+        run.observed.health.runs(records.known_runs())?;
+    }
+    records.step(is_service, recover_from_state(run, outbox, journals, store, automatic).await).await
+}
+
+async fn recover_from_state(
+    run: &ServiceRun<'_>,
+    mut outbox: Outbox,
+    journals: Journals,
+    store: &ObjectRecoveryStore,
+    automatic: &AutomaticSynthesis,
+) -> Result<Option<(RecoveredOutbox, Journals)>> {
+    let ServiceRun { config, observed, cancellation, .. } = run;
     recover_outbox(&mut outbox, observed.delegate).await?;
     outbox.set_limits(&config.limits).await?;
     if cancellation.is_cancelled() {

@@ -137,6 +137,7 @@ impl HealthSources {
             let failing =
                 [self.outbox.records().failing(), self.backlogs.archive.failing(), self.backlogs.analytical.failing()];
             _ = observed.health.failing(failing, culprit_collector::clock::now().timestamp_millis());
+            _ = observed.health.runs(self.outbox.records().known_runs());
             tokio::select! {
                 biased;
                 _ = cancellation.cancelled() => return Ok(()),

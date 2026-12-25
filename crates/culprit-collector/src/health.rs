@@ -8,6 +8,7 @@ mod synthesis;
 pub mod tests;
 mod undelivered;
 use crate::delivery::recovery::EvidenceProblem;
+use crate::runs::Runs;
 use crate::service::{ArchiveOutage, DatabaseChange, GroupWait, SourceNotice, WaitReason};
 use chrono::{DateTime, Utc};
 use culprit_model::error_detail::{CollectionStop, DeliveryProblem};
@@ -46,6 +47,8 @@ pub struct CollectorHealth {
 #[derive(Clone)]
 struct State {
     started: Instant,
+    began_ms: i64,
+    runs: Runs,
     initialized: bool,
     schedules: BTreeMap<(String, String), Schedule>,
     /// By target and recipe. A recipe isn't a schedule of its own.
@@ -287,6 +290,8 @@ impl CollectorHealth {
         Ok(Self {
             state: Arc::new(Mutex::new(State {
                 started: Instant::now(),
+                began_ms: crate::clock::now().timestamp_millis(),
+                runs: Runs::default(),
                 initialized: false,
                 schedules,
                 followups: BTreeMap::new(),
@@ -526,6 +531,14 @@ impl CollectorHealth {
     pub fn stale_input(&self, input: Option<StaleInput>) -> Result<()> {
         self.with(|state| state.stale_input = input)
     }
+    /// When this process began, on the clock of its machine.
+    pub fn began_ms(&self) -> Result<i64> {
+        self.state.lock().map(|state| state.began_ms).map_err(|_| locate_error!(DeliveryProblem::Storage.error()))
+    }
+    /// The last starts of the collector and the end of its last run.
+    pub fn runs(&self, runs: Runs) -> Result<()> {
+        self.with(|state| state.runs = runs)
+    }
     /// What the outbox and both delivery journals know about work that failed.
     pub fn failing(&self, lists: [crate::failing::Failing; 3], now_ms: i64) -> Result<()> {
         let failed = failing::FailedWork::new(&lists, now_ms);
@@ -726,6 +739,13 @@ impl CollectorHealth {
         writeln!(body, "culprit_collector_archive_silent_seconds {silent}")
             .map_err(|_| locate_error!(metric_error()))?;
         state.failed_work.write_metrics(&mut body)?;
+        let starts = state.runs.starts_within_an_hour(crate::clock::now().timestamp_millis());
+        writeln!(body, "culprit_collector_starts_within_an_hour {starts}")
+            .map_err(|_| locate_error!(metric_error()))?;
+        if let Some(end) = state.runs.last_end() {
+            writeln!(body, "culprit_collector_last_end{{reason=\"{}\"}} 1", end.reason.word())
+                .map_err(|_| locate_error!(metric_error()))?;
+        }
         if let Some(input) = &state.stale_input {
             let moved = input.moved.as_ref().map_or("unknown", |rule| rule.as_str());
             writeln!(body, "culprit_collector_diagnosis_stale{{moved=\"{moved}\"}} 1")

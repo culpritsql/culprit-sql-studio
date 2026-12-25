@@ -1,6 +1,13 @@
 {
   "_meta": {
     "source_hashes": {
+      "collector.end.journal_broken": "9a60fd27e7de0386939b915a78dced323ea71e59752952d45a66315437bd5208",
+      "collector.end.owner_lost": "dda2edc04add542260c27b73c63ea6d47a2703af918f96d936ac78616709bdd8",
+      "collector.end.start_failed": "1c3f84881bb37ea849091562668f4183f3254a323f997c96ade41b0e48d0f70f",
+      "collector.end.start_unfinished": "cc213c76bcd5889ed6fc0e7aed865be4acf30c21c0e66c4bedf4ea4124049a8d",
+      "collector.end.stopped": "ad60d18741bf2182abf01a8fedebf4dda8b1364479a1a4d096d41f20326bb596",
+      "collector.end.unknown": "b585b47c27c1c1fe20190a6ac76ba8dc71521f4df33db968941afe2c40962983",
+      "collector.end.work_unconfirmed": "a6975c7ac840aaa88eed86c65560a8e55eca4f4194d0ebd9f1d1b0ef56176504",
       "collector.file_feed.other_engine": "0594217eec4040999e4847334e272878bfc85db6bdda50c108fd5dce2bed737d",
       "collector.quarantine.archive": "47b87535a91103b50efa4cd130133a5aadbf4048beae22ca3ccb3d7f7c416f5f",
       "collector.quarantine.capture": "4020ede0efbd4a409c01c5614f8be8990147cb342791daa7a8eac885e1d9053a",
@@ -33,6 +40,7 @@
       "collector.ready.reads_failing": "5b06c4bbe97970d73cd9c81a94d3ae043ff769844b5d02d574035fa20bf7b33a",
       "collector.ready.reads_late": "6630bb889733ed23c5e24a53063961842aacc9995403b7f02af3e15ce8bf3ef1",
       "collector.ready.reads_stopped": "92b2f09e7c73ff565591c3a951665564687feabc809a562586188537b099a08b",
+      "collector.ready.restarts_often": "cf602fd953f60de359ee86be75bd198fe561fc6c370de1a7c7a5ee05dccf6ad6",
       "collector.ready.starting": "9684c7e8e580b2d709baa54e05278e6e118c37552eb41bf2d5b6a0ce7bbf2e5d",
       "collector.ready.warehouse_sign_in": "4e95b5d1bac3778e0a2b971387db668531783baae1c5bab932c86fddb37e7e81",
       "collector.ready.work_broken": "14458f6d7f59840f04a4523c9fd4527439b1ac9afa9c3b3a389e6eec8d51c545",
@@ -134,6 +142,13 @@
       "outbox.work_given_up": "d514084e7f64cabec6afa60f1ce44a1c7a7e03558a151e49921760cd54c63bb0"
     }
   },
+  "collector.end.journal_broken": "Der letzte Lauf endete, weil er seine Arbeit nicht mehr festhalten konnte, bei {rule}. Prüfen Sie den Datenträger des Zustandsverzeichnisses.",
+  "collector.end.owner_lost": "Der letzte Lauf endete, weil ein anderer Collector übernommen hatte, bei {rule}.",
+  "collector.end.start_failed": "Der letzte Start schlug bei {rule} fehl, bevor der Collector bereit war. Das Protokoll des Collectors nennt den Grund.",
+  "collector.end.start_unfinished": "Der letzte Lauf endete, bevor er bereit war. Das Protokoll des Collectors nennt den Grund.",
+  "collector.end.stopped": "Der letzte Lauf wurde von außen angehalten.",
+  "collector.end.unknown": "Der letzte Lauf endete ohne Angabe eines Grundes, wie wenn der Prozess beendet wird oder zu viel Speicher braucht.",
+  "collector.end.work_unconfirmed": "Der letzte Lauf endete, weil niemand mehr sagen konnte, welche Abfragen noch auf einem Server laufen, bei {rule}.",
   "collector.file_feed.other_engine": "Die Logdateien stammen von {expected}, aber diese gespeicherte Verbindung führt zu {found}.",
   "collector.quarantine.archive": "Quarantänefälle im Archivjournal",
   "collector.quarantine.capture": "Erfassung {observation} ist in Quarantäne. Regel: {rule}.",
@@ -166,6 +181,7 @@
   "collector.ready.reads_failing": "Datenbanken, deren Abfragen fehlschlagen: {count} von {total}. Eine davon hatte seit {waited} keine vollständige Abfrage. Das Protokoll des Collectors nennt jede fehlgeschlagene Abfrage und ihre Ursache.",
   "collector.ready.reads_late": "Überfällige Zeitpläne: {count}. Der Collector arbeitet weiter.",
   "collector.ready.reads_stopped": "Der Collector liest nicht mehr. Überfällige Zeitpläne: {count}.",
+  "collector.ready.restarts_often": "Der Collector ist innerhalb einer Stunde {count}-mal gestartet, und jeder Start kostet Verlauf. {end}",
   "collector.ready.starting": "Der Collector startet noch.",
   "collector.ready.warehouse_sign_in": "Der Collector kann sich nicht bei {store} anmelden, deshalb wird nichts gesendet. Das Archiv behält die Erfassungen. Grund: {reason}",
   "collector.ready.work_broken": "In der Stufe `{stage}` schlägt alles bei {rule} fehl. Nichts wird aufgegeben, und ein Versuch ab und zu zeigt, ob es wieder geht. Bitte melden Sie diese Regel.",

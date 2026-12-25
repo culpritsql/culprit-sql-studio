@@ -5,11 +5,13 @@ use crate::collector::blocking_state::BlockingState;
 use culprit_collector::{
     ending::Ended,
     failing::{Failed, Failing, Fate, Piece, SharedFailing, Stage},
+    runs::{End, Runs},
     service::FailedWork,
 };
 use culprit_model::{Error, Result};
 
 const FAILING: &str = "failing";
+const RUNS: &str = "runs";
 /// More failures than this between two reports are the same thing again.
 const MAX_UNTOLD: usize = 256;
 
@@ -17,6 +19,7 @@ const MAX_UNTOLD: usize = 256;
 pub struct ServiceRecords {
     files: BlockingState<Files>,
     failing: SharedFailing,
+    runs: std::sync::Arc<std::sync::Mutex<Runs>>,
     untold: tokio::sync::watch::Sender<Vec<FailedWork>>,
     /// How many connections the fleet reads. Until it says so, any three pieces in a row mean a broken stage.
     connections: std::sync::Arc<std::sync::atomic::AtomicUsize>,
@@ -25,16 +28,20 @@ pub struct ServiceRecords {
 /// Read before the files move to their worker.
 pub(super) struct SavedRecords {
     failing: SharedFailing,
+    runs: Runs,
 }
 impl SavedRecords {
     pub fn read(files: &Files) -> Result<Self> {
         let read = |name| files.journal.with_conn(|conn| service::read(conn, name));
         let failing = SharedFailing::from_json(read(FAILING)?.as_deref().unwrap_or_default());
-        Ok(Self { failing })
+        // A damaged value only means that nobody knows about the runs before.
+        let runs = read(RUNS)?.and_then(|saved| serde_json::from_str(&saved).ok()).unwrap_or_default();
+        Ok(Self { failing, runs })
     }
     pub fn beside(self, files: BlockingState<Files>) -> ServiceRecords {
+        let runs = std::sync::Arc::new(std::sync::Mutex::new(self.runs));
         let connections = std::sync::Arc::new(1.into());
-        ServiceRecords { files, failing: self.failing, untold: Default::default(), connections }
+        ServiceRecords { files, failing: self.failing, runs, untold: Default::default(), connections }
     }
 }
 
@@ -87,6 +94,43 @@ impl ServiceRecords {
 
     pub fn failing(&self) -> Failing {
         self.failing.lock().clone()
+    }
+
+    /// The process that began then takes over. A start can take several tries.
+    pub async fn starts(&self, began_ms: i64) -> Result<()> {
+        self.change_runs(|runs| runs.starts(began_ms)).await
+    }
+
+    /// Hands on the result of a step of the start. If it failed, the next start can name the place.
+    pub async fn step<T>(&self, is_service: bool, result: Result<T>) -> Result<T> {
+        if let Err(error) = &result
+            && is_service
+        {
+            // The caller reports the error in any case.
+            _ = self.change_runs(|runs| runs.start_failed(error)).await;
+        }
+        result
+    }
+
+    pub async fn runs(&self) -> Result<()> {
+        self.change_runs(Runs::runs).await
+    }
+
+    pub async fn ends<T>(&self, result: &std::result::Result<T, Ended>) -> Result<()> {
+        self.change_runs(|runs| runs.ends(End::of(result))).await
+    }
+
+    pub fn known_runs(&self) -> Runs {
+        self.runs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
+    }
+
+    async fn change_runs(&self, change: impl FnOnce(&mut Runs)) -> Result<()> {
+        let saved = {
+            let mut runs = self.runs.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            change(&mut runs);
+            serde_json::to_string(&*runs).unwrap_or_default()
+        };
+        self.save(RUNS, saved).await
     }
 
     /// The groups that wait for one of their pieces.

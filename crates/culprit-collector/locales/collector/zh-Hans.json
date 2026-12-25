@@ -1,6 +1,13 @@
 {
   "_meta": {
     "source_hashes": {
+      "collector.end.journal_broken": "9a60fd27e7de0386939b915a78dced323ea71e59752952d45a66315437bd5208",
+      "collector.end.owner_lost": "dda2edc04add542260c27b73c63ea6d47a2703af918f96d936ac78616709bdd8",
+      "collector.end.start_failed": "1c3f84881bb37ea849091562668f4183f3254a323f997c96ade41b0e48d0f70f",
+      "collector.end.start_unfinished": "cc213c76bcd5889ed6fc0e7aed865be4acf30c21c0e66c4bedf4ea4124049a8d",
+      "collector.end.stopped": "ad60d18741bf2182abf01a8fedebf4dda8b1364479a1a4d096d41f20326bb596",
+      "collector.end.unknown": "b585b47c27c1c1fe20190a6ac76ba8dc71521f4df33db968941afe2c40962983",
+      "collector.end.work_unconfirmed": "a6975c7ac840aaa88eed86c65560a8e55eca4f4194d0ebd9f1d1b0ef56176504",
       "collector.quarantine.archive": "47b87535a91103b50efa4cd130133a5aadbf4048beae22ca3ccb3d7f7c416f5f",
       "collector.quarantine.capture": "4020ede0efbd4a409c01c5614f8be8990147cb342791daa7a8eac885e1d9053a",
       "collector.quarantine.count": "baf1f9d211371c662c38b144e03c997ac592924c4c9554fd02cc1edd1fc74db1",
@@ -32,6 +39,7 @@
       "collector.ready.reads_failing": "5b06c4bbe97970d73cd9c81a94d3ae043ff769844b5d02d574035fa20bf7b33a",
       "collector.ready.reads_late": "6630bb889733ed23c5e24a53063961842aacc9995403b7f02af3e15ce8bf3ef1",
       "collector.ready.reads_stopped": "92b2f09e7c73ff565591c3a951665564687feabc809a562586188537b099a08b",
+      "collector.ready.restarts_often": "cf602fd953f60de359ee86be75bd198fe561fc6c370de1a7c7a5ee05dccf6ad6",
       "collector.ready.starting": "9684c7e8e580b2d709baa54e05278e6e118c37552eb41bf2d5b6a0ce7bbf2e5d",
       "collector.ready.warehouse_sign_in": "4e95b5d1bac3778e0a2b971387db668531783baae1c5bab932c86fddb37e7e81",
       "collector.ready.work_broken": "14458f6d7f59840f04a4523c9fd4527439b1ac9afa9c3b3a389e6eec8d51c545",
@@ -129,6 +137,13 @@
       "outbox.work_given_up": "d514084e7f64cabec6afa60f1ce44a1c7a7e03558a151e49921760cd54c63bb0"
     }
   },
+  "collector.end.journal_broken": "上次运行因无法再记录其工作而结束，位于 {rule}。请检查状态目录所在的磁盘。",
+  "collector.end.owner_lost": "上次运行因另一个收集器接管而结束，位于 {rule}。",
+  "collector.end.start_failed": "上次启动在收集器就绪之前失败，位于 {rule}。原因见收集器的日志。",
+  "collector.end.start_unfinished": "上次运行在就绪之前就结束了。原因见收集器的日志。",
+  "collector.end.stopped": "上次运行是从外部停止的。",
+  "collector.end.unknown": "上次运行结束时没有留下原因，例如进程被终止或内存不足时。",
+  "collector.end.work_unconfirmed": "上次运行因无法再确定服务器上仍有哪些读取在执行而结束，位于 {rule}。",
   "collector.quarantine.archive": "归档日志中的隔离记录",
   "collector.quarantine.capture": "采集 {observation} 已隔离。规则：{rule}。",
   "collector.quarantine.count": "{rule} 的隔离记录数：{count}。",
@@ -160,6 +175,7 @@
   "collector.ready.reads_failing": "读取失败的数据库：{total} 个中的 {count} 个。其中一个已有 {waited} 没有完整读取。收集器的日志会列出每次失败的读取及其原因。",
   "collector.ready.reads_late": "逾期的计划：{count}。收集器仍在运行。",
   "collector.ready.reads_stopped": "收集器已停止读取。逾期的计划：{count}。",
+  "collector.ready.restarts_often": "收集器在一小时内启动了 {count} 次，每次启动都会丢失历史记录。{end}",
   "collector.ready.starting": "收集器仍在启动。",
   "collector.ready.warehouse_sign_in": "收集器无法登录 {store}，因此不会发送任何内容。归档会保留这些捕获。原因：{reason}",
   "collector.ready.work_broken": "阶段 `{stage}` 中的所有工作都在 {rule} 处失败。不会放弃任何工作，偶尔的重试会显示它是否已恢复。请报告此规则。",

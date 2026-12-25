@@ -2,27 +2,39 @@ use crate::collector::{capture::test_capture_admission, outbox::Outbox};
 use culprit_collector::{
     ending::{Ended, Ending},
     failing::{Failed, Fate, Stage},
+    runs::EndReason,
 };
-use culprit_model::{Error, Result, error_detail::DeliveryProblem};
+use culprit_model::{Error, Result, error_detail::DeliveryProblem, locate_error};
 use culprit_protocol::OutboxLimits;
 
 #[tokio::test]
-async fn a_restart_knows_what_failed() {
+async fn a_restart_knows_what_failed_and_how_the_last_run_ended() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("outbox");
     let outbox = Outbox::create(test_capture_admission(), &path, OutboxLimits::default()).unwrap();
     let records = outbox.records().clone();
+    let now = culprit_collector::clock::now().timestamp_millis();
+    records.starts(now - 1).await.unwrap();
+    records.runs().await.unwrap();
     let fate = records.failed(Failed::new(Stage::Analysis, "sample"), &Error::invalid("odd")).await.unwrap();
     assert!(matches!(fate, Fate::Rests { failures: 1, .. }));
     drop((outbox, records));
 
+    // It was killed, so nobody wrote down why it ended.
     let outbox = Outbox::open(test_capture_admission(), &path).unwrap();
     let records = outbox.records().clone();
     assert!(records.waits(Stage::Analysis, "sample") && !records.waits(Stage::Analysis, "other"));
+    records.starts(now).await.unwrap();
+    assert_eq!(records.known_runs().starts_within_an_hour(now), 2);
+    assert_eq!(records.known_runs().last_end().unwrap().reason, EndReason::Unknown);
+    records.runs().await.unwrap();
+    let lost = Err::<(), _>(Ended::check(&Err::<(), _>(DeliveryProblem::Fenced.error())).unwrap_err());
+    records.ends(&lost).await.unwrap();
     records.went_well(Stage::Analysis, "sample").await.unwrap();
     drop((outbox, records));
 
     let outbox = Outbox::open(test_capture_admission(), &path).unwrap();
+    assert_eq!(outbox.records().known_runs().last_end().unwrap().reason, EndReason::OwnerLost);
     assert!(!outbox.records().waits(Stage::Analysis, "sample"));
 }
 
@@ -50,6 +62,28 @@ async fn a_piece_is_told_once_however_often_it_fails() {
     records.failed(last, &Error::invalid("odd")).await.unwrap();
     let told = records.take_untold().into_iter().map(|work| (work.piece, work.given_up)).collect::<Vec<_>>();
     assert_eq!(told, [("range".to_owned(), true)]);
+}
+
+#[tokio::test]
+async fn a_start_that_failed_leaves_its_place_to_the_next_one() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("outbox");
+    let outbox = Outbox::create(test_capture_admission(), &path, OutboxLimits::default()).unwrap();
+    let now = culprit_collector::clock::now().timestamp_millis();
+    let refused = Err::<(), _>(locate_error!(Error::invalid("odd"), "test.start.refused"));
+    let other = Err::<(), _>(locate_error!(Error::invalid("odd"), "test.start.other"));
+    outbox.records().starts(now - 1).await.unwrap();
+    outbox.records().step(true, refused).await.unwrap_err();
+    // Somebody ran a command with a fixed amount of work in between. It is no start of the service.
+    outbox.records().step(false, other).await.unwrap_err();
+    outbox.records().step(true, Ok(())).await.unwrap();
+    drop(outbox);
+
+    let outbox = Outbox::open(test_capture_admission(), &path).unwrap();
+    outbox.records().starts(now).await.unwrap();
+    let runs = outbox.records().known_runs();
+    let end = runs.last_end().unwrap();
+    assert_eq!((end.reason, end.rule.as_deref()), (EndReason::StartUnfinished, Some("test.start.refused")));
 }
 
 /// The same turn, once in a service and once in a run with a fixed amount of work.

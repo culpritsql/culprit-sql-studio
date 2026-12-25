@@ -1,6 +1,6 @@
 //! Why the collector isn't ready, and what waits although it is. Nothing else decides about readiness.
 use super::*;
-use crate::synthesis_health::SynthesisDeferral;
+use crate::{runs::EndReason, synthesis_health::SynthesisDeferral};
 use culprit_model::{format, t};
 use std::collections::BTreeSet;
 
@@ -64,6 +64,7 @@ reason_codes! {
     AnalysisFailed, "analysis-failed", false;
     AnalysisWaits, "analysis-waits", false;
     WorkFailing, "work-failing", false;
+    RestartsOften, "restarts-often", false;
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -139,9 +140,28 @@ impl State {
             reasons.push(Reason::new(ReasonCode::DiagnosisStale, t!("collector.ready.diagnosis_stale")));
         }
         reasons.extend(self.failed_work.reasons());
+        reasons.extend(self.restarts());
         reasons.extend(self.synthesis.iter().flat_map(|synthesis| synthesis.reasons(now)));
         reasons.sort_by_key(|reason| reason.code);
         reasons
+    }
+
+    /// Each start alone looks healthy, so only their number says that something ends the collector again and again.
+    fn restarts(&self) -> Option<Reason> {
+        let starts = self.runs.starts_too_often(crate::clock::now().timestamp_millis())?;
+        let end = self.runs.last_end()?;
+        let rule = end.rule.as_deref().unwrap_or("unknown");
+        let end = match end.reason {
+            EndReason::Stopped => t!("collector.end.stopped"),
+            EndReason::OwnerLost => t!("collector.end.owner_lost", rule = rule),
+            EndReason::JournalBroken => t!("collector.end.journal_broken", rule = rule),
+            EndReason::WorkUnconfirmed => t!("collector.end.work_unconfirmed", rule = rule),
+            EndReason::StartUnfinished if end.rule.is_some() => t!("collector.end.start_failed", rule = rule),
+            EndReason::StartUnfinished => t!("collector.end.start_unfinished"),
+            EndReason::Unknown => t!("collector.end.unknown"),
+        };
+        let text = t!("collector.ready.restarts_often", count = format::count(starts as f64), end = end);
+        Some(Reason::new(ReasonCode::RestartsOften, text))
     }
 
     fn outbox_reasons(&self, now: Instant) -> Vec<Reason> {

@@ -3067,6 +3067,7 @@ The body of `/ready` names every reason, also when it answers 200, and puts the 
 | `analysis-failed` | 200 | Analyses have failed. |
 | `analysis-waits` | 200 | Analysis waits for room in the outbox, or its last turn reached a limit. |
 | `work-failing` | 200 | Single pieces of a stage failed. The text says how many are tried again, how many were given up within a day, and names one of them with its place in the code. |
+| `restarts-often` | 200 | The collector has started four times or more within an hour. The text says how its last run ended. |
 
 ### What ends the collector, and what only fails
 
@@ -3106,6 +3107,20 @@ The log has the event `work-failed` for the first failure of a piece and once mo
 the piece and the place in the code. `culprit_collector_work_resting{stage}` counts the pieces that are tried again,
 `culprit_collector_work_given_up_total{stage}` the ones that were given up since the state directory exists, and
 `culprit_collector_work_broken{stage}` is 1 while a stage is broken.
+
+`culprit_collector_starts_within_an_hour` counts the starts of the service. `culprit_collector_last_end{reason}` says how
+the run before this one ended:
+
+| Reason | Meaning |
+|---|---|
+| `stopped` | It was stopped from outside. |
+| `owner-lost` | Another collector had taken over. |
+| `journal-broken` | It couldn't record its work any more. |
+| `work-unconfirmed` | Nobody could say any more which reads still ran on a server. |
+| `start-unfinished` | It ended before it was ready. |
+| `unknown` | It left no reason, as when the process is killed or needs too much memory. |
+
+Both come from the state directory. Without a volume for it, each start looks like the first one.
 
 ### Overdue and failing reads
 

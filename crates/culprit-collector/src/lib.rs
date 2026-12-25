@@ -24,6 +24,7 @@ pub mod ending;
 pub mod failing;
 pub mod health;
 pub mod onboarding;
+pub mod runs;
 pub mod service;
 pub mod synthesis_health;
 

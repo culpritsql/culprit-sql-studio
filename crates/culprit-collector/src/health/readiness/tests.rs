@@ -412,3 +412,48 @@ fn a_failed_piece_is_named_and_only_a_stage_in_which_all_fail_makes_the_collecto
     assert!(lines[0].contains("`delivery`") && lines[0].contains("outbox.test.damaged"), "{lines:?}");
     assert!(metrics.contains("culprit_collector_work_broken{stage=\"delivery\"} 1\n"));
 }
+
+#[test]
+fn many_starts_within_an_hour_are_named_with_the_end_of_the_last_run() {
+    use crate::{
+        ending::Ended,
+        runs::{End, EndReason},
+    };
+    let health = two_pools();
+    for database in ["poll", "catalog"] {
+        attempt(&health, database, CollectionStatus::Complete, None);
+    }
+    let now = health.began_ms().unwrap();
+    assert!(crate::clock::now().timestamp_millis().abs_diff(now) < 60_000);
+    let lost = || locate_error!(DeliveryProblem::Fenced.error(), "runs.test.lost");
+    let other = || locate_error!(OutboxProblem::Storage.error(), "runs.test.other");
+    let end = |ended| Some(End::of(&Err::<(), _>(ended)));
+    for (end, says) in [
+        (Some(End::of(&Ok::<_, Ended>(()))), "stopped from outside"),
+        (end(Ended::at_start(lost())), "another collector had taken over, at runs.test.lost"),
+        (end(Ended::unrecorded(other())), "couldn't record its work any more, at runs.test.other"),
+        (end(Ended::unconfirmed(other())), "still run on a server, at runs.test.other"),
+        (end(Ended::at_start(other())), "failed at runs.test.other, before the collector was ready"),
+        (Some(End { reason: EndReason::StartUnfinished, rule: None }), "ended before it was ready"),
+        (None, "without a reason"),
+    ] {
+        let mut runs = Runs::default();
+        for start in 0..4 {
+            health.runs(runs.clone()).unwrap();
+            is(&health, true, &[], "a few starts can be on purpose");
+            runs.starts(now - 3 + start);
+            runs.runs();
+            if let Some(end) = end.clone().filter(|_| start < 3) {
+                runs.ends(end);
+            }
+        }
+        health.runs(runs).unwrap();
+        let (ready, lines) = health.readiness().unwrap();
+        assert!(ready && lines.len() == 1 && lines[0].starts_with("restarts-often: "), "{lines:?}");
+        assert!(lines[0].contains("4 times") && lines[0].contains(says), "{lines:?}");
+        let metrics = String::from_utf8(health.reply().unwrap().metrics).unwrap();
+        assert!(metrics.contains("culprit_collector_starts_within_an_hour 4\n"));
+        let reason = end.map_or("unknown", |end| end.reason.word());
+        assert!(metrics.contains(&format!("culprit_collector_last_end{{reason=\"{reason}\"}} 1\n")));
+    }
+}
