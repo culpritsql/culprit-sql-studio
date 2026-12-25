@@ -5,7 +5,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use culprit_model::{Counter, i18n::Message, snapshot::Environment};
+use culprit_model::{Counter, snapshot::Environment};
 use culprit_model::{Result, ServerInfo, format, interactive::ResultSet, t};
 use culprit_protocol::CollectionBudget;
 use culprit_sqlite_knowledge::{
@@ -20,14 +20,6 @@ use crate::{
     native::{self, CatalogReader},
     read::{FileAccounting, STATEMENT_PREFIX},
 };
-
-pub(crate) fn reading_stopped(error: &rusqlite::Error) -> Message {
-    if error.sqlite_error_code() == Some(rusqlite::ErrorCode::OperationInterrupted) {
-        culprit_model::message!("provider.sqlite.sizes.reading_interrupted")
-    } else {
-        culprit_model::message!("provider.sqlite.sizes.reading_stopped", error = map_error(error).message_source())
-    }
-}
 
 #[cfg(test)]
 pub(super) fn snapshot(
@@ -75,7 +67,7 @@ pub(crate) fn acquire(
     let mut reader = CatalogReader::with_connection(&mut *conn, &budget, accounting);
     let progress = operation.clone();
     reader.monitor_progress(move || progress.stopped()).map_err(|error| map_error(&error))?;
-    let mut session = ScanFileSession { reader, path, operation };
+    let mut session = ScanFileSession { reader, path, operation, whole_file_left: Duration::ZERO };
     let acquisition = scan::acquire(
         &mut session,
         database_name(path),
@@ -93,6 +85,7 @@ struct ScanFileSession<'a> {
     reader: CatalogReader<'a, &'a mut Connection>,
     path: &'a Path,
     operation: culprit_model::limits::OperationHandle,
+    whole_file_left: Duration,
 }
 
 impl Session for ScanFileSession<'_> {
@@ -102,24 +95,22 @@ impl Session for ScanFileSession<'_> {
 }
 
 impl ScanSession for ScanFileSession<'_> {
-    fn read_whole_file(&mut self, sql: &str, budget_ms: u32) -> std::result::Result<Vec<NativeRow>, Message> {
+    fn allow_whole_file(&mut self, budget_ms: u32) {
+        self.whole_file_left = Duration::from_millis(budget_ms.into());
+    }
+
+    fn read_whole_file(&mut self, sql: &str, parameters: &[&str]) -> Result<Vec<NativeRow>> {
         let started = Instant::now();
-        let duration = Duration::from_millis(budget_ms.into());
+        let left = self.whole_file_left;
         let handle = self.operation.clone();
-        let stopped = || culprit_model::message!("provider.sqlite.sizes.reading_interrupted");
         self.reader
-            .monitor_progress(move || handle.stopped() || started.elapsed() >= duration)
-            .map_err(|error| reading_stopped(&error))?;
-        let read = self.reader.query(sql, []);
+            .monitor_progress(move || handle.stopped() || started.elapsed() >= left)
+            .map_err(|error| map_error(&error))?;
+        let read = self.query(sql, parameters);
+        self.whole_file_left = left.saturating_sub(started.elapsed());
         let handle = self.operation.clone();
-        self.reader.monitor_progress(move || handle.stopped()).map_err(|error| reading_stopped(&error))?;
-        read.map_err(|error| {
-            if error.code == culprit_model::ErrorCode::Timeout {
-                stopped()
-            } else {
-                culprit_model::message!("provider.sqlite.sizes.reading_stopped", error = error.message_source())
-            }
-        })
+        self.reader.monitor_progress(move || handle.stopped()).map_err(|error| map_error(&error))?;
+        read
     }
 
     fn wal_bytes(&self) -> Result<Counter> {
@@ -145,7 +136,7 @@ mod recorded_reason_tests {
             Some("MixedCaseObject".into()),
         );
         let recorded = crate::map_error(&interrupted).message_source();
-        let stopped = reading_stopped(&native);
+        let stopped = scan::whole_file_stopped(&map_error(&native));
         for language in ["en", "fr", "de", "es"] {
             culprit_model::i18n::scope(language, || {
                 assert!(recorded.render().contains("9"));
@@ -200,7 +191,9 @@ pub fn run(conn: &Connection, sql: &str, limit: usize) -> Result<ResultSet> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_model::Capability;
+    use culprit_model::{Capability, SourceState};
+    use culprit_sqlite_knowledge::evidence::SqliteFact;
+    use culprit_sqlite_knowledge::foreign_keys::{BROKEN_ROWS, BrokenForeignKey};
 
     #[test]
     fn interactive_results_share_row_and_byte_limits() {
@@ -280,6 +273,118 @@ mod tests {
         assert!(s.columns.iter().all(|c| names.contains(&c.table.as_str())));
         assert!(s.indexes.iter().all(|i| i.table == "documents"));
         assert!(s.tables.iter().filter(|t| !t.is_virtual()).all(|t| t.rows == Some(0.0)));
+    }
+
+    fn broken_keys(conn: &mut Connection) -> (culprit_model::SnapshotBase, Vec<BrokenForeignKey>) {
+        let guard = culprit_model::limits::OperationGuard::new(culprit_model::limits::OBSERVE_TIMEOUT).unwrap();
+        let started = Instant::now();
+        let read = acquire(
+            conn,
+            Path::new("demo.db"),
+            "demo".into(),
+            Environment::Local,
+            started,
+            guard.handle(),
+            scan_accounting(),
+        );
+        let (base, facts) = read.unwrap().into_parts();
+        let keys = facts.into_iter().find_map(|fact| match fact {
+            SqliteFact::BrokenForeignKeys(broken) => Some(broken.keys),
+            SqliteFact::FileHealth(_) => None,
+        });
+        (base, keys.unwrap_or_default())
+    }
+
+    #[test]
+    fn a_scan_lists_the_rows_that_break_a_declared_foreign_key() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        // The connection of the application never ran PRAGMA foreign_keys = ON.
+        conn.execute_batch(
+            "PRAGMA foreign_keys = OFF;
+             CREATE TABLE customers (id INTEGER PRIMARY KEY);
+             CREATE TABLE orders (id INTEGER PRIMARY KEY, customer_id INTEGER REFERENCES customers,
+                 \"it's\" INTEGER REFERENCES customers(id));
+             CREATE TABLE codes (code TEXT PRIMARY KEY, customer_id INTEGER REFERENCES customers) WITHOUT ROWID;
+             CREATE TABLE events (id INTEGER PRIMARY KEY, customer_id INTEGER REFERENCES customers);
+             INSERT INTO customers VALUES (1);
+             INSERT INTO orders VALUES (10, 1, 1), (11, 7, 1), (12, NULL, 1), (13, 1, 8), (14, 9, NULL);
+             INSERT INTO codes VALUES ('a', 1), ('b', 2);
+             WITH RECURSIVE c(x) AS (VALUES(1) UNION ALL SELECT x + 1 FROM c WHERE x < 1500)
+             INSERT INTO events SELECT x, x FROM c;",
+        )
+        .unwrap();
+        let (base, keys) = broken_keys(&mut conn);
+        let seen = keys
+            .iter()
+            .map(|key| {
+                let ids = key.row_ids.iter().take(3).map(String::as_str).collect::<Vec<_>>();
+                (key.table.as_str(), key.columns.join(","), key.parent.as_str(), key.rows, key.more, ids)
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            seen,
+            [
+                ("codes", "customer_id".into(), "customers", 1, false, vec![]),
+                ("events", "customer_id".into(), "customers", 1000, true, vec!["2", "3", "4"]),
+                ("orders", "it's".into(), "customers", 1, false, vec!["13"]),
+                ("orders", "customer_id".into(), "customers", 2, false, vec!["11", "14"]),
+            ]
+        );
+        assert_eq!(base.source_outcome("foreign_key_check").unwrap().state, SourceState::Collected);
+    }
+
+    #[test]
+    fn a_key_without_a_unique_parent_is_refused_for_its_own_table_only() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "PRAGMA foreign_keys = OFF;
+             CREATE TABLE shops (id INTEGER PRIMARY KEY, name TEXT);
+             CREATE TABLE deliveries (id INTEGER PRIMARY KEY, shop TEXT REFERENCES shops(name));
+             CREATE TABLE orders (id INTEGER PRIMARY KEY, shop_id INTEGER REFERENCES shops);
+             INSERT INTO deliveries VALUES (1, 'north');
+             INSERT INTO orders VALUES (1, 5);",
+        )
+        .unwrap();
+        let (base, keys) = broken_keys(&mut conn);
+        assert_eq!(keys.iter().map(|key| key.table.as_str()).collect::<Vec<_>>(), ["orders"]);
+        assert_eq!(base.source_outcome("foreign_key_check").unwrap().state, SourceState::Partial);
+        let about = |note: &&culprit_model::CollectorNote| note.table.as_deref() == Some("main.deliveries");
+        assert_eq!(base.fields().notes.iter().filter(about).count(), 1);
+    }
+
+    #[test]
+    fn all_reads_of_the_whole_file_share_one_time_limit() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE parents (id INTEGER PRIMARY KEY);
+             CREATE TABLE children (id INTEGER PRIMARY KEY, parent_id INTEGER REFERENCES parents);
+             WITH RECURSIVE c(x) AS (VALUES(1) UNION ALL SELECT x + 1 FROM c WHERE x < 5000)
+             INSERT INTO parents SELECT x FROM c;
+             INSERT INTO children SELECT id, id FROM parents;",
+        )
+        .unwrap();
+        let guard = culprit_model::limits::OperationGuard::new(culprit_model::limits::OBSERVE_TIMEOUT).unwrap();
+        let budget = CollectionBudget::upper_limits();
+        let reader = CatalogReader::with_connection(&mut conn, &budget, scan_accounting());
+        let mut session = ScanFileSession {
+            reader,
+            path: Path::new("demo.db"),
+            operation: guard.handle(),
+            whole_file_left: Duration::ZERO,
+        };
+        let check = |session: &mut ScanFileSession<'_>| session.read_whole_file(BROKEN_ROWS, &["children"]);
+        let stopped = check(&mut session).unwrap_err();
+        assert_eq!(stopped.code, culprit_model::ErrorCode::Timeout, "SQLite stops in the middle of its check");
+        session.allow_whole_file(60_000);
+        assert_eq!(check(&mut session).unwrap(), Vec::<NativeRow>::new());
+        let left = session.whole_file_left;
+        assert!(left < Duration::from_secs(60), "the first read used some of the time");
+        check(&mut session).unwrap();
+        assert!(session.whole_file_left < left, "and the second one uses what is left");
+        // The limit was for these reads only.
+        session.whole_file_left = Duration::ZERO;
+        check(&mut session).unwrap_err();
+        assert_eq!(session.query("SELECT count(*) FROM children", &[]).unwrap(), [[Some("5000".to_owned())]]);
     }
 
     #[test]

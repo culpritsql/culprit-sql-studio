@@ -1113,6 +1113,7 @@ fragment = "crates/engines/sqlite/locales/provider"
 prefixes = [
   "provider.sqlite.capability.",
   "provider.sqlite.error.",
+  "provider.sqlite.foreign_keys.",
   "provider.sqlite.open.",
   "provider.sqlite.sizes.",
   "provider.sqlite.source.",

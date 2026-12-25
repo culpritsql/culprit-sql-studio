@@ -9,7 +9,8 @@ use pragmas::FilePragmas;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use culprit_model::{
-    Capability, Counter, Coverage, DatabaseIdentity, DatabaseLocation, Error, Result, ServerInfo, UtcInstant,
+    Capability, Counter, Coverage, DatabaseIdentity, DatabaseLocation, Error, ErrorCode, Result, ServerInfo,
+    UtcInstant,
     catalog::{ColumnInfo, ForeignKey, IndexStat, TableStat},
     i18n::Message,
     snapshot::{Environment, SnapshotBase, SnapshotBaseFields},
@@ -19,14 +20,19 @@ use culprit_model::{
 use crate::{
     ID,
     catalog::{self, ColumnRow, ForeignKeyRow, IndexOrigin, IndexRow, ObjectKind, SchemaRow, optional, value},
+    evidence::SqliteFact,
     file::{self, CLOCK_SQL, DBSTAT, FilePragma},
+    foreign_keys::{self, BrokenForeignKeys},
     invalid,
     reads::{CATALOG_SOURCE, SIZES_SOURCE, STAT_SOURCE, STATISTICS_SOURCE},
     session::{NativeRow, Session},
 };
 
 pub trait ScanSession: Session {
-    fn read_whole_file(&mut self, sql: &str, budget_ms: u32) -> std::result::Result<Vec<NativeRow>, Message>;
+    /// How long all reads of the whole file may take together. A rollback journal makes writers wait for them.
+    fn allow_whole_file(&mut self, budget_ms: u32);
+    /// Read in what is left of that time. [`ErrorCode::Timeout`] says that it ran out.
+    fn read_whole_file(&mut self, sql: &str, parameters: &[&str]) -> Result<Vec<NativeRow>>;
     fn wal_bytes(&self) -> Result<Counter>;
 }
 
@@ -34,6 +40,7 @@ pub trait ScanSession: Session {
 pub struct SqliteAcquisition {
     base: SnapshotBase,
     wal: Option<file::SqliteFileHealth>,
+    broken_keys: Option<BrokenForeignKeys>,
 }
 
 impl SqliteAcquisition {
@@ -41,8 +48,10 @@ impl SqliteAcquisition {
         &self.base
     }
 
-    pub fn into_parts(self) -> (SnapshotBase, Option<file::SqliteFileHealth>) {
-        (self.base, self.wal)
+    pub fn into_parts(self) -> (SnapshotBase, Vec<SqliteFact>) {
+        let wal = self.wal.map(|health| SqliteFact::FileHealth(Box::new(health)));
+        let broken_keys = self.broken_keys.map(|keys| SqliteFact::BrokenForeignKeys(Box::new(keys)));
+        (self.base, wal.into_iter().chain(broken_keys).collect())
     }
 
     pub fn with_requested_coverage(mut self, options: &SnapshotOptions, engine_label: &str) -> Result<Self> {
@@ -114,8 +123,12 @@ pub fn acquire(
     let table_count = objects.iter().filter(|row| row.kind == ObjectKind::Table).count();
     coverage.completed(&CATALOG_SOURCE, table_count);
     let measurements = FilePragmas::read(session, FilePragma::ALL);
-    let (sizes, measured_rows, whole) = match measurements.whole_file_budget(session).and_then(|budget| {
-        let rows = session.read_whole_file(DBSTAT, budget)?;
+    let allowed = measurements.read_budget();
+    if let Ok(budget) = allowed {
+        session.allow_whole_file(budget);
+    }
+    let (sizes, measured_rows, whole) = match measurements.whole_file_budget(session).and_then(|_| {
+        let rows = session.read_whole_file(DBSTAT, &[]).map_err(|error| whole_file_stopped(&error))?;
         object_sizes(&objects, &rows).map_err(|error| {
             culprit_model::message!("provider.sqlite.sizes.reading_stopped", error = error.message_source())
         })
@@ -235,6 +248,8 @@ pub fn acquire(
 
     let server = server_info(session, database.clone(), &measurements);
     let (settings, wal) = measurements.project(session, &mut coverage);
+    // Last, so that a limit it reaches costs the scan nothing else.
+    let broken_keys = foreign_keys::read(session, allowed, &keys, &mut coverage);
     let identity = match identity {
         Some(mut selected) => {
             selected.database = database;
@@ -275,7 +290,21 @@ pub fn acquire(
         },
         coverage,
     )?;
-    Ok(SqliteAcquisition { base, wal })
+    Ok(SqliteAcquisition { base, wal, broken_keys })
+}
+
+/// Why a read of the whole file has no result.
+pub fn whole_file_stopped(error: &Error) -> Message {
+    if error.code == ErrorCode::Timeout {
+        culprit_model::message!("provider.sqlite.sizes.reading_interrupted")
+    } else {
+        culprit_model::message!("provider.sqlite.sizes.reading_stopped", error = error.message_source())
+    }
+}
+
+/// What a foreign key is called, which SQLite only gives a number in its table.
+pub(crate) fn foreign_key_name(table: &str, id: u32) -> String {
+    format!("{table}_fk_{id}")
 }
 
 type ObjectMeasurements = (HashMap<String, f64>, HashMap<String, f64>);
@@ -670,7 +699,7 @@ pub(crate) fn project_foreign_key(
         _ => None,
     };
     ForeignKey {
-        name: format!("{table}_fk_{id}"),
+        name: foreign_key_name(table, id),
         schema: "main".into(),
         table: table.into(),
         columns: rows.iter().map(|row| row.column.clone()).collect(),

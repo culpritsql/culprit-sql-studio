@@ -1,7 +1,7 @@
 {
   "_meta": {
     "source_hashes": {
-      "check.config.sqlite_foreign_keys.title": "b4d020535d18f3b70dcffd17ce400c11493414fb37f2d3baf6d2ea6252840964",
+      "check.config.sqlite_foreign_keys.title": "511f24b9372f609b4d5daee167d26aab8b09e857f3c70b0839115619887cda6a",
       "check.config.sqlite_free_pages.title": "d4c1dccc6c32528b332f30d9770f355ab4643fe7a346129253e7989ecacd47c0",
       "check.config.sqlite_index_statistics.title": "22a08504fc798eedfc5e41e74e8170978fde6e89410912662b5188525429d101",
       "check.config.sqlite_statistics.title": "4aec5aa59d16c7cad1b6d6e5e2fe3ab764fbd09af20d776670befa2615c7cfb3",
@@ -18,7 +18,7 @@
       "view.waits.source.sqlite": "cafa80b397636cf3b9b8bb5ffe5cc63840ea2a1eefcfc80a9ebc9e214a85fa41"
     }
   },
-  "check.config.sqlite_foreign_keys.title": "Ограничения внешних ключей объявлены, но PRAGMA foreign_keys = OFF",
+  "check.config.sqlite_foreign_keys.title": "Строки без родительской строки есть у {count} {n, plural, one {внешнего ключа} few {внешних ключей} many {внешних ключей} other {внешних ключей}}",
   "check.config.sqlite_free_pages.title": "{size} файла занимают свободные страницы ({share} его объёма)",
   "check.config.sqlite_index_statistics.title": "{n, plural, one {В таблице {table} есть {count} индекс без статистики планировщика} few {В таблице {table} есть {count} индекса без статистики планировщика} many {В таблице {table} есть {count} индексов без статистики планировщика} other {В таблице {table} есть {count} индекса без статистики планировщика}}",
   "check.config.sqlite_statistics.title": "У SQLite нет статистики для выбора между индексами этого файла",

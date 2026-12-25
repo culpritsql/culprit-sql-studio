@@ -16,6 +16,7 @@ pub mod checks;
 pub mod evidence;
 pub mod file;
 pub mod foreign_key_words;
+pub mod foreign_keys;
 pub mod guidance;
 pub mod plan_labels;
 pub mod reads;

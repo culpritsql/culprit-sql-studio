@@ -270,8 +270,7 @@ fn file_checks_grade_large_supported_measurements_and_dated_failures() {
         free_pages: Some(4_096.0),
         page_size: Some(4_096.0),
         auto_vacuum: Some(2),
-        foreign_keys: 1,
-        foreign_keys_enabled: None,
+        broken_foreign_keys: &[],
     };
     let cases = checks::decide_config(&input);
     assert_eq!(cases.len(), 1);
@@ -483,8 +482,7 @@ fn index_statistics_config_decisions_record_canonical_catalog_refs_and_skip_coll
         free_pages: None,
         page_size: None,
         auto_vacuum: None,
-        foreign_keys: 0,
-        foreign_keys_enabled: None,
+        broken_foreign_keys: &[],
     });
     assert_eq!(cases.len(), 1);
     match &cases[0] {
@@ -509,8 +507,7 @@ fn index_statistics_config_decisions_record_canonical_catalog_refs_and_skip_coll
             free_pages: None,
             page_size: None,
             auto_vacuum: None,
-            foreign_keys: 0,
-            foreign_keys_enabled: None,
+            broken_foreign_keys: &[],
         });
         assert!(cases.is_empty());
     }

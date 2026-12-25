@@ -26,6 +26,15 @@ Culprit needs filesystem read permission on the database file (plus its `-wal` /
 - **Zero application instrumentation required**: Culprit never installs hooks, triggers, extensions or driver wrappers, and never runs `WAL` checkpoints or `VACUUM`.
 - **Connection-local pragmas**: Settings persisted in the database header (`journal_mode`, `auto_vacuum`, `page_size`, `user_version`) are read directly; per-connection pragmas (`synchronous`, `foreign_keys`, `cache_size`, `busy_timeout`) belong to your application's own connections, so Culprit explains how to verify them in application code rather than guessing from its own connection.
 
+## Rows that break a foreign key
+
+SQLite enforces a declared foreign key only on a connection that ran `PRAGMA foreign_keys = ON`, and the file doesn't say which connections did. So a scan looks for the proof: rows whose parent row doesn't exist, as `PRAGMA foreign_key_check` lists them. The finding names each key, how many rows break it and up to 20 row IDs of each. A shared copy leaves out the row IDs.
+
+- The check stops at 1,000 rows for each table. The finding then says "at least".
+- It shares one time limit with the read of the table sizes: 3 seconds in WAL mode, and 500 milliseconds with a rollback journal, because writers wait for a reader there. The report says how many tables were checked when that time runs out.
+- A file over 4 GB isn't checked, or over 128 MB with a rollback journal. Run `PRAGMA foreign_key_check` on a copy of it.
+- SQLite can't check a key whose parent columns have no primary key or unique index. The report names that table, and checks the others.
+
 ## Workload and plans
 
 Because SQLite embeds no shared Query Store or `pg_stat_statements` memory across OS processes, Culprit reconstructs statement workload from your application's query log—fingerprinting SQL shapes, redacting literals, tallying calls/total/avg/max latency, and tracking structured `SQLITE_BUSY` / error counts separately from timed runs.

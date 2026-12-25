@@ -680,37 +680,30 @@ fn mysql_restart_settings_on_a_managed_server() {
 }
 
 #[test]
-fn sqlite_foreign_keys_off_when_declared_and_recorded() {
-    let mut s: Snapshot = serde_json::from_str(include_str!("../../../../../../fixtures/sqlite-demo.json")).unwrap();
-    let check = |draft: &Snapshot| {
-        use culprit_check_kit::Check as _;
-        let owner = crate::analysis::checks::signals::test_access(draft).resolved();
-        let snapshot = crate::Snapshot::try_from(draft.clone()).unwrap();
-        let contributions = culprit_check_kit::Contributions::default();
-        let scan = culprit_check_kit::Scan::open(
-            snapshot.base(),
-            owner,
-            &contributions,
-            crate::engines::builtin_analysis_policies(),
-        )
-        .unwrap();
-        culprit_sqlite_knowledge::checks::ConfigDiagnosis
-            .run(&scan)
-            .unwrap()
-            .listed
-            .into_iter()
-            .map(Finding::from)
-            .collect::<Vec<_>>()
+fn sqlite_rows_that_break_a_foreign_key_are_named_and_a_shared_copy_hides_their_ids() {
+    use culprit_sqlite_knowledge::foreign_keys::{BrokenForeignKey, BrokenForeignKeys};
+    let mut s = fixture("sqlite-demo.json");
+    assert!(found(&check_config(&s), "config:sqlite-foreign-keys").is_none(), "declared keys alone are no problem");
+    let key = BrokenForeignKey {
+        table: "orders".into(),
+        columns: vec!["customer_id".into()],
+        parent: "customers".into(),
+        rows: 2,
+        more: false,
+        row_ids: vec!["4711".into(), "4712".into()],
     };
-    assert!(!s.foreign_keys.is_empty());
-    assert!(found(&check(&s), "config:sqlite-foreign-keys").is_none());
-    set(&mut s, "foreign_keys", "0");
-    let out = check(&s);
-    let f = found(&out, "config:sqlite-foreign-keys").expect("foreign_keys off");
-    assert!(f.title.contains("PRAGMA foreign_keys is OFF"), "{}", f.title);
-    assert!(granted_fix(&s, f.fix.as_ref().unwrap()).unwrap().contains("PRAGMA foreign_keys = ON;"));
-    set(&mut s, "foreign_keys", "1");
-    assert!(found(&check(&s), "config:sqlite-foreign-keys").is_none());
+    crate::facts::sqlite::set_broken_foreign_keys(&mut s, Some(BrokenForeignKeys { keys: vec![key] })).unwrap();
+    let finding = found(&check_config(&s), "config:sqlite-foreign-keys").unwrap().clone();
+    assert_eq!(finding.severity, Severity::Medium);
+    assert!(serde_json::to_string(&finding).unwrap().contains("4711, 4712"), "{finding:?}");
+    let sql = granted_fix(&s, finding.fix.as_ref().unwrap()).unwrap();
+    assert!(sql.contains("PRAGMA foreign_key_check"), "{sql}");
+
+    let shared = crate::test_support::shared(&s);
+    let text = serde_json::to_string(&shared).unwrap();
+    assert!(!text.contains("4711") && text.contains("customer_id"), "a row ID can be a key's value");
+    let keys = &crate::facts::sqlite::broken_foreign_keys(&shared).unwrap().keys;
+    assert_eq!((keys[0].rows, keys[0].table.as_str()), (2, "orders"));
 }
 
 #[test]

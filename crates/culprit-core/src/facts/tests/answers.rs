@@ -1,7 +1,7 @@
 //! What each engine answers when shared code asks its facts, on rows an engine really records.
 //!
 //! `dev/rule_mutation.py --answers` silences these answers one by one and expects a test here to notice.
-use super::super::{EngineFact, MysqlFact, PostgresFact};
+use super::super::{EngineFact, MysqlFact, PostgresFact, SqliteFact};
 use crate::telemetry::SourceReadQuestion;
 use crate::{CommitPipelineFact, Observation, ObservationBody, SnapshotDraft};
 use culprit_model::{FileKind, identity::BlockingRequestState};
@@ -42,8 +42,8 @@ fn file_health() -> EngineFact {
     let mut earlier = culprit_model::ScanReference::dated("2026-03-01T10:00:00Z");
     earlier.id = Some("private-scan".into());
     let mut fact = fact("sqlite", "file-health", json!({"wal_bytes": 4096.0, "before": null}));
-    let EngineFact::Sqlite(health) = &mut fact else { unreachable!() };
-    health.file_health_mut().before = Some(culprit_model::measurement::CounterReading {
+    let EngineFact::Sqlite(SqliteFact::FileHealth(health)) = &mut fact else { unreachable!() };
+    health.before = Some(culprit_model::measurement::CounterReading {
         at: "2026-03-01T10:00:00Z".into(),
         count: 1024.0,
         reference: Some(earlier),
@@ -147,8 +147,8 @@ fn a_shared_report_leaves_out_what_only_the_collector_saves() {
 #[test]
 fn a_shared_report_cuts_a_password_from_the_scan_a_file_is_compared_with() {
     let mut health = file_health();
-    let EngineFact::Sqlite(fact) = &mut health else { unreachable!() };
-    let before = fact.file_health_mut().before.as_mut().unwrap();
+    let EngineFact::Sqlite(SqliteFact::FileHealth(fact)) = &mut health else { unreachable!() };
+    let before = fact.before.as_mut().unwrap();
     before.reference.as_mut().unwrap().id = Some("password=hunter2".into());
     let database = culprit_model::DatabaseIdentity::file(engine_ids::SQLITE, "app", "/data/app.db".into());
     health.redact_for_sharing(

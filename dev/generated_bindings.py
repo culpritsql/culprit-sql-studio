@@ -533,7 +533,8 @@ def binding_owners():
             ClusterHealth MariadbGaleraMetadata MariadbGaleraPoint InnodbPurgeBacklog InnodbPurgeReading
             InnodbWait InnodbWaitInterval InnodbWaitReading
         """.split()),
-        "sqlite-knowledge": frozenset({"SqliteFact.ts", "SqliteFileHealth.ts"}),
+        "sqlite-knowledge": frozenset({"BrokenForeignKey.ts", "BrokenForeignKeys.ts", "SqliteFact.ts",
+                                       "SqliteFileHealth.ts"}),
         "core-replies": CORE_REPLIES,
         "roster": ROSTER,
         "model": MODEL | {"format-cases.json", "serde_json/JsonValue.ts"},

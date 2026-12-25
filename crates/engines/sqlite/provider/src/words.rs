@@ -10,6 +10,7 @@ use rusqlite::{Connection, ffi};
 use crate::collect::*;
 use culprit_sqlite_knowledge::scan::{
     columns_unavailable, journal_mode_unknown, pragmas_partial, record_capabilities, sizes_unknown, wal_unreadable,
+    whole_file_stopped,
 };
 
 fn said(error: &Error) -> String {
@@ -140,10 +141,10 @@ Sessions: SQLite has no server, so no sessions to list. | -"
         "the file is 191 MB with a rollback journal, where reading it whole would make the application's writes wait"
     );
     assert_eq!(
-        reading_stopped(&rusqlite::Error::SqliteFailure(
+        whole_file_stopped(&crate::map_error(&rusqlite::Error::SqliteFailure(
             rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_INTERRUPT),
             None
-        ))
+        )))
         .render(),
         "reading every page stopped (the sqlite statement was cancelled or reached its execution deadline)"
     );

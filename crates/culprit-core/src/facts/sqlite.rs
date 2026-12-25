@@ -1,22 +1,16 @@
 //! SQLite native facts (`SqliteFact`).
 
 use crate::SnapshotDraft as Snapshot;
-use crate::facts::EngineFact;
-use crate::facts::NativeSlot;
-use crate::facts::required::RequiredAnswers;
-use crate::facts::singleton::snapshot_field;
+use crate::facts::{EngineFact, NativeSlot, required::RequiredAnswers, singleton::snapshot_field};
 use crate::redact::SourceLabels;
 use crate::telemetry::publication::PreparedNative;
-use culprit_model::MeasurementScope;
-use culprit_model::Result;
-use culprit_model::{DatabaseIdentity, GrammarProfile, NativeIdentity, redact::HiddenValues};
+use culprit_model::{DatabaseIdentity, GrammarProfile, MeasurementScope, NativeIdentity, Result, redact::HiddenValues};
 use culprit_protocol::{DefinitionFields, ObservedSourceId, redact::FactShareDisposition};
-use culprit_sqlite_knowledge::file::SqliteFileHealth;
+use culprit_sqlite_knowledge::evidence::SqliteFact;
+use culprit_sqlite_knowledge::{file::SqliteFileHealth, foreign_keys::BrokenForeignKeys};
 use std::mem::discriminant;
 
 pub mod selected;
-
-use culprit_sqlite_knowledge::evidence::SqliteFact;
 
 impl From<SqliteFact> for EngineFact {
     fn from(fact: SqliteFact) -> Self {
@@ -27,7 +21,7 @@ impl From<SqliteFact> for EngineFact {
 impl EngineFact {
     pub fn as_file_health(&self) -> Option<&SqliteFileHealth> {
         let Self::Sqlite(fact) = self else { return None };
-        Some(fact.file_health())
+        fact.file_health()
     }
 }
 
@@ -37,8 +31,7 @@ impl RequiredAnswers for SqliteFact {
     }
 
     fn redact_sample(&mut self, _: &GrammarProfile) {
-        // Counts and sizes of the file.
-        let SqliteFact::FileHealth(_) = self;
+        self.withhold_row_ids();
     }
 
     fn record_definitions<'a>(&'a self, _: &mut DefinitionFields<'a, '_>) {}
@@ -58,7 +51,9 @@ impl RequiredAnswers for SqliteFact {
         _: &mut ObservedSourceId,
         _: &mut SourceLabels,
     ) -> FactShareDisposition {
-        crate::redact::redact_counter_reference(&mut self.file_health_mut().before)
+        self.withhold_row_ids();
+        let Self::FileHealth(health) = self else { return FactShareDisposition::Keep };
+        crate::redact::redact_counter_reference(&mut health.before)
     }
 
     fn redact_maintenance_statement(&mut self, _: &dyn Fn(&mut NativeIdentity)) {}
@@ -67,4 +62,8 @@ impl RequiredAnswers for SqliteFact {
 snapshot_field!(Sqlite, SqliteFact::FileHealth(SqliteFileHealth) => file_health,
     edit file_health_mut,
     set set_file_health(SqliteFileHealth)
+);
+
+snapshot_field!(Sqlite, SqliteFact::BrokenForeignKeys(BrokenForeignKeys) => broken_foreign_keys,
+    set set_broken_foreign_keys(BrokenForeignKeys)
 );
