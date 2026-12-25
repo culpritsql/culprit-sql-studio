@@ -9,7 +9,10 @@ use culprit_core::telemetry::{
     ActivityRequestFocus, CollectionManifest, CollectionRequest, DiagnosticFocus, DiagnosticInvestigationLineage,
     MssqlDiagnosticFocus,
 };
-use culprit_model::{CaptureIdentity, CaptureRevision, ClientName, Digest, plan::ActivityClient};
+use culprit_model::{
+    CaptureIdentity, CaptureRevision, ClientName, Digest,
+    plan::{ActivityClient, DefinitionPayload, PayloadUnavailable},
+};
 use culprit_mssql::request_work::{
     compiler::MAX_FOCUSED_COMPILER_GATEWAYS, page_waits::writers::MAX_PAGE_WAIT_WRITER_CANDIDATES,
 };
@@ -31,11 +34,12 @@ fn longest() -> String {
     "字".repeat(LONGEST_NAME / 3)
 }
 
-/// The same request with every name as long as SQL Server allows. A poll of SQL Server records no text.
+/// The same request with every name as long as SQL Server allows. The made-up one comes from the read of a page, which
+/// shows its text. A question comes from a poll, and a poll of SQL Server records none.
 fn widest(mut focus: ActivityRequestFocus) -> ActivityRequestFocus {
     let name = || Some(ClientName::from(longest()));
     let row = &mut focus.original;
-    assert!(!row.statement.is_available());
+    row.statement = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
     row.database = Some(longest());
     row.client = Some(ActivityClient { application: name(), user: name(), host: name() });
     if let Some(session) = &mut row.session_context {
