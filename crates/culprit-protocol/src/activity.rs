@@ -12,6 +12,9 @@ pub const ACTIVITY_RECORD_POINTER: &str = "/record/data";
 /// The text of the current statement, or of the whole batch if the server named no statement.
 pub const ACTIVITY_TEXTS: [&str; 2] = ["statement", "code/content/text"];
 
+/// The most rows that a server can have for one read of its activity.
+pub const MAX_ACTIVITY_NATIVE_ROWS: u32 = 100_001;
+
 /// Source identifier for a native census of active database sessions.
 pub const ACTIVITY_SESSIONS_SOURCE: &str = "sessions";
 
@@ -241,11 +244,19 @@ pub struct ActivitySnapshotDescription {
     pub at: String,
     pub scope: MeasurementScope,
     pub population: ActivityPopulation,
+    /// How many rows the server had. A read that stops at its limit has fewer of them, and says at least one more than
+    /// it has if the server didn't count them.
     pub native_rows: u32,
     pub observations: u32,
     pub coverage: StateSourceCoverage,
 }
 impl ActivitySnapshotDescription {
+    /// How many of the server's rows a read has that stopped at its limit, and how many there were.
+    pub fn cut_off(&self) -> Option<(u32, u32)> {
+        let limited = self.coverage.stopped == Some(crate::CollectionStop::RowLimit);
+        (limited && self.observations < self.native_rows).then_some((self.observations, self.native_rows))
+    }
+
     /// A snapshot must carry the declared source, a consistent partition and an ordered native clock.
     /// Receipt authentication belongs to the reader of the original capture.
     pub fn read_context(source: &impl ActivityFocusSource) -> culprit_model::Result<crate::NativeReadContext> {
@@ -294,7 +305,7 @@ impl ActivitySnapshotDescription {
                         | MeasurementScope::Cluster
                 ))
             && self.observations <= self.native_rows
-            && self.native_rows <= 100_001
+            && self.native_rows <= MAX_ACTIVITY_NATIVE_ROWS
     }
 }
 
@@ -388,6 +399,8 @@ mod tests {
         prefix.native_rows = 3;
         prefix.coverage.stopped = Some(CollectionStop::RowLimit);
         assert!(prefix.is_valid());
+        assert_eq!(prefix.cut_off(), Some((2, 3)));
+        assert_eq!(description(2, true).cut_off(), None);
         assert_eq!(prefix.coverage.state, culprit_model::coverage::SourceState::Partial);
         assert!(!prefix.coverage.complete_scope);
         let encoded = serde_json::to_string(&prefix).unwrap();
