@@ -16,7 +16,7 @@ use super::{
 };
 use crate::retained_synthesis::collected_evidence::native_operations::{OperationalProjection, declared_meaning};
 use culprit_model::locate_error;
-use culprit_protocol::DiagnosticLifecycle;
+use culprit_protocol::{DiagnosticLifecycle, derived_diagnosis::participants::DerivedParticipants};
 
 /// The host supplies the query identity union used by the registered engine interpreters.
 pub type Explanation = culprit_protocol::derived_diagnosis::explanation::IncidentExplanation<DerivedIncidentQuery>;
@@ -159,11 +159,26 @@ impl<'a> IncidentExplanations<'a> {
                 }
             }
         }
+        if let Some(first) = self.first_reading(episode)? {
+            explanation.participants =
+                culprit_checks::blocking::first_that_names_a_blocker(first, explanation.participants);
+        }
         for sentence in episode.recurrence.iter().flat_map(culprit_checks::blocking::how_often) {
             explanation.append_mechanism_message(sentence);
         }
         deduplicate(&mut explanation.candidates)?;
         Ok(explanation)
+    }
+
+    /// Everybody whom the poll saw that opened the incident. It is there also if every later question found nothing.
+    fn first_reading(&self, episode: &DiagnosticEpisode) -> Result<Option<DerivedParticipants>> {
+        let opened = episode.signal.task_point().map_or(&episode.first, |point| point.parent);
+        let Some((poll, position)) = self.originals.resolve(opened)? else { return Ok(None) };
+        let TelemetryRecord::Activity(actor) = &poll.records()[position].row().record else { return Ok(None) };
+        let recorded = activity::recorded(poll)?;
+        let frame = recorded.frame()?;
+        let resource = episode.signal.contended_resource();
+        culprit_checks::blocking::taking_part(&(&frame).into(), &actor.key, resource).map(Some)
     }
 }
 

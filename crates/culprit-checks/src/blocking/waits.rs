@@ -180,7 +180,7 @@ impl<'a, Row> WaitGroup<'a, Row> {
         Self { nodes: Vec::new(), edges: Vec::new(), affected: Vec::new() }
     }
 
-    fn node(&self, party: &ActivityWaitOwner) -> Option<&WaitNode<'a, Row>> {
+    pub(super) fn node(&self, party: &ActivityWaitOwner) -> Option<&WaitNode<'a, Row>> {
         self.nodes.iter().find(|node| node.party == *party)
     }
 
@@ -261,7 +261,7 @@ pub(super) fn is_still(before: &WaitHead, now: &WaitHead) -> bool {
         && before.transaction.as_ref().zip(now.transaction.as_ref()).is_none_or(|(before, now)| before == now)
 }
 
-fn waited_ms<S, L>(row: &ActivityPoint<S, L>) -> Option<culprit_model::Counter> {
+pub(super) fn waited_ms<S, L>(row: &ActivityPoint<S, L>) -> Option<culprit_model::Counter> {
     row.wait.as_ref()?.elapsed_ms
 }
 
@@ -273,12 +273,12 @@ fn others<S: ActivitySession, L: ActivityLock>(row: &ActivityPoint<S, L>) -> imp
     row.blocking_owners().iter().filter(move |owner| !own(owner))
 }
 
-fn session_party(session: &culprit_model::NativeActivityIdentity) -> ActivityWaitOwner {
+pub(super) fn session_party(session: &culprit_model::NativeActivityIdentity) -> ActivityWaitOwner {
     ActivityWaitOwner::Session { id: session.id.clone(), generation: Some(session.generation.clone()) }
 }
 
 /// A session of another database, or one that is only here because others wait for it, isn't affected itself.
-fn is_own_request<S, L>(row: &ActivityPoint<S, L>) -> bool {
+pub(super) fn is_own_request<S, L>(row: &ActivityPoint<S, L>) -> bool {
     row.key.request.is_some()
         && !matches!(row.scope, ActivityScopeBasis::OtherDatabase | ActivityScopeBasis::BlockingReference)
 }

@@ -2998,6 +2998,7 @@
   "view.unanswered.action.worker": "Look for many requests that wait for the same blocker and for queries that run on many threads. Both keep worker threads busy.",
   "view.unanswered.blocked": "Session {session} was blocked{timed, select, yes { for {time}} other {}} ({wait}).",
   "view.unanswered.blocker": "SQL Server named session {session} as the one that blocked it.",
+  "view.unanswered.blocker_not_visible": "The collector's login found no session {session}, so it isn't known whether it was itself waiting. The session may belong to another database, or it may have ended before the poll read it. SQL Server shows the sessions of all databases only to a login with VIEW SERVER STATE (VIEW SERVER PERFORMANCE STATE on SQL Server 2022+), or on Azure SQL Database with the ##MS_ServerStateReader## role.",
   "view.unanswered.blocker_state": "{state, select, running {Session {session} was running a request at that moment.} other {Session {session} ran nothing at that moment.}}",
   "view.unanswered.blocker_transaction": "{owner, select, orphaned {An orphaned distributed transaction blocked it. No session owns that transaction.} recovery {A transaction that is waiting for the recovery of the database blocked it. No session owns that transaction.} other {A transaction without a session blocked it.}}",
   "view.unanswered.blocker_waited": "{named, select, yes {Session {session} was itself waiting for session {blocker}.} other {Session {session} was itself waiting.}}",

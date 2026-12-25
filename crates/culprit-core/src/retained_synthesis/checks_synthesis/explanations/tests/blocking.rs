@@ -8,9 +8,11 @@ use crate::{
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_model::{
     Counter, NativeActivityIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind, UtcInstant,
+    derived_diagnosis::DerivedParticipantRole,
 };
 use culprit_protocol::{
     ActivityBlockingStatus, ActivityCondition, ActivityWaitOwner, SourcePartition, collector_fleet::ActivityPolicy,
+    derived_diagnosis::participants::DerivedParticipant,
 };
 
 /// Session 61 waits for session 64, which runs nothing and has a transaction open. Session 63 can stand between them.
@@ -86,4 +88,20 @@ async fn a_blocked_blocker_leads_to_the_session_where_the_chain_begins() {
         assert!(mechanism.contains(expected), "{mechanism}");
     }
     assert!(said.action.expect("the next step").render().contains("session 64"));
+}
+
+/// No later question was answered, so all of it comes from the poll that opened the incident.
+#[tokio::test]
+async fn the_first_poll_alone_names_everybody_in_the_chain_and_who_waited_for_whom() {
+    let said = incident(&idle_transaction(true).await, 0, ActivityCondition::Blocked);
+    let taken = &said.participants;
+    let with = |role: DerivedParticipantRole| -> Vec<&str> {
+        taken.entries.iter().filter(|one| one.is(role)).map(DerivedParticipant::id).collect()
+    };
+    assert_eq!((taken.entries.len(), with(DerivedParticipantRole::HeadBlocker)), (3, vec!["64"]));
+    assert_eq!(with(DerivedParticipantRole::IntermediateBlocker), ["63"]);
+    assert_eq!(with(DerivedParticipantRole::Affected).len(), 2);
+    let edges: Vec<_> = taken.edges.iter().map(|edge| (edge.waiter.as_str(), edge.blocker_id().unwrap())).collect();
+    assert_eq!(edges, [("61", "63"), ("63", "64")]);
+    assert!(taken.is_valid() && said.culprits.is_empty(), "nobody is blamed by a chain alone");
 }

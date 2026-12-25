@@ -15,7 +15,7 @@ use culprit_model::{
     ActivityKey, ClientName, Counter, Result,
     derived_diagnosis::{
         DerivedAttributionStatus as Status, DerivedParticipantRole as Role, DerivedSessionState,
-        DerivedTransactionStart, DerivedWaitBasis,
+        DerivedTransactionStart, DerivedUnseen, DerivedWaitBasis,
     },
     dialect::grammar::GrammarProfile,
     error_detail::DeliveryProblem,
@@ -77,6 +77,8 @@ pub struct DerivedParticipant {
     pub roles: BTreeSet<Role>,
     /// What each reading saw of it. Empty if others only named it.
     pub sightings: Vec<DerivedSighting>,
+    /// Why no reading shows it. `None` once one does.
+    pub unseen: Option<DerivedUnseen>,
     pub statements: Vec<DerivedParticipantStatement>,
     /// For an object that others waited for, the few statements that can have taken its lock.
     pub narrowed: Vec<DerivedNarrowing>,
@@ -274,6 +276,7 @@ impl DerivedParticipant {
             actor,
             roles: roles.into_iter().collect(),
             sightings: Vec::new(),
+            unseen: None,
             statements: Vec::new(),
             narrowed: Vec::new(),
             unproven: None,
@@ -377,6 +380,13 @@ impl DerivedParticipant {
         self.statements.iter().map(DerivedParticipantStatement::statement).chain(narrowed)
     }
 
+    /// Others waited for it, and no reading says what it did. So nothing shows that the chain ended with it.
+    fn is_only_named(&self) -> bool {
+        self.sightings.is_empty()
+            && !self.is(Role::HeadBlocker)
+            && matches!(self.actor, Some(DerivedActor::WaitOwner(ActivityWaitOwner::Session { .. })))
+    }
+
     fn hide_secrets(&mut self) {
         if let Some(client) = &mut self.client {
             client.hide_secrets();
@@ -391,6 +401,7 @@ impl DerivedParticipant {
             && !(self.is(Role::HeadBlocker) && self.is(Role::LastKnownBlocker))
             && self.actor.as_ref().is_none_or(DerivedActor::is_valid)
             && self.sightings.iter().all(DerivedSighting::is_valid)
+            && (self.unseen.is_none() || self.is_only_named())
             && self.statements.iter().all(DerivedParticipantStatement::is_valid)
             && self.narrowed.iter().all(DerivedNarrowing::is_valid)
             && self.unproven.as_ref().is_none_or(DerivedUnproven::is_valid)

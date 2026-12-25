@@ -138,6 +138,18 @@ fn a_blocker_that_the_poll_did_not_see_is_only_named() {
     ));
 }
 
+/// The login time is missing then, and nothing says which of the two reasons it is.
+#[test]
+fn a_blocker_that_the_login_can_not_see_names_both_reasons_and_the_right_that_shows_it() {
+    let hidden = ActivityWaitOwner::Session { id: "52".into(), generation: None };
+    let waiter = waits("61", "PAGELATCH_EX", Some(27), vec![hidden.clone()]);
+    let mechanism = words(BLOCKED, &waiter, &behind(unseen(hidden))).mechanism.unwrap();
+    assert!(mechanism.contains("The collector's login found no session 52"), "{mechanism}");
+    assert!(mechanism.contains("may belong to another database, or it may have ended"), "{mechanism}");
+    assert!(mechanism.contains("##MS_ServerStateReader##"), "{mechanism}");
+    assert!(!mechanism.contains("The poll didn't show session"), "{mechanism}");
+}
+
 #[test]
 fn a_wait_without_a_blocking_session_says_what_sql_server_reported() {
     let unknown = ActivityWaitOwner::Unknown { native_id: "-5".into(), reason: UnknownWaitOwner::UntrackedLatch };

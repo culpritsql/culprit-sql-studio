@@ -424,6 +424,18 @@ pub enum DerivedSessionState {
     IdleInTransaction,
 }
 
+/// Why no reading shows a session that others waited for.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub enum DerivedUnseen {
+    /// The login of the reading finds no such session: it may not see it, or the session has ended since.
+    NotVisible,
+    /// The session was there, and the reading has no row of it.
+    NotListed,
+}
+
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[derive(crate::EngineOwners)]

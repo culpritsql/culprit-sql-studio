@@ -11,6 +11,7 @@ mod participants;
 mod queue;
 mod recurring;
 mod status;
+mod taking_part;
 mod waits;
 mod wording;
 mod worth;
@@ -25,6 +26,7 @@ pub use recurring::{
     SharedWait, asks_again, how_often, is_over, is_same_trouble, nobody_waits_for, seen_again, shared_waits, watched,
 };
 pub(crate) use status::blocking_status;
+pub use taking_part::{SeenAt, first_that_names_a_blocker, taking_part};
 pub use waits::{Waits, longest_of_each, waits_for_lock};
 pub use wording::{code_label, statement_label};
 pub use worth::{Candidate, Trouble, Waiting, Worth, worth_a_case, worth_opening};

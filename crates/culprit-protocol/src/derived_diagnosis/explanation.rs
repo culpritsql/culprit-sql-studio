@@ -27,6 +27,8 @@ pub struct IncidentExplanation<Q> {
     pub culprits: Vec<Q>,
     pub limitations: Vec<Message>,
     pub context_evidence: Vec<IncidentHistoryEvidence>,
+    /// Who took part and who waited for whom, as one read showed it.
+    pub participants: DerivedParticipants,
 }
 
 impl<Q> Default for IncidentExplanation<Q> {
@@ -41,6 +43,7 @@ impl<Q> Default for IncidentExplanation<Q> {
             culprits: Vec::new(),
             limitations: Vec::new(),
             context_evidence: Vec::new(),
+            participants: DerivedParticipants::default(),
         }
     }
 }
@@ -59,6 +62,7 @@ impl<Q> IncidentExplanation<Q> {
             culprits: self.culprits.into_iter().map(bind).collect::<Result<_>>()?,
             limitations: self.limitations,
             context_evidence: self.context_evidence,
+            participants: self.participants,
         })
     }
 
@@ -182,7 +186,7 @@ impl<Session: serde::Serialize + Clone, Cached: CachedStatementEvidence>
             culprit_queries: self.culprits,
             attribution_status,
             candidate_queries: self.candidates,
-            participants: DerivedParticipants::default(),
+            participants: self.participants,
             mechanism: messages.mechanism.as_ref().map(Message::render),
             developer_action: messages.developer_action.render(),
             verification: messages.verification.render(),

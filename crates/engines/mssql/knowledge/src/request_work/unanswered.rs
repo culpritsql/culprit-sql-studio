@@ -260,7 +260,14 @@ fn blocked_by<N, L>(blocker: &WaitNode<'_, RequestPoint<N, L>>, place: &Place<'_
 /// What a session did at the moment of the poll, and to whom it belongs.
 fn session<N, L>(id: &str, node: &WaitNode<'_, RequestPoint<N, L>>) -> Vec<Message> {
     let Some(row) = node.row() else {
-        return vec![message!("view.unanswered.blocker_unseen", session = id)];
+        // SQL Server names a blocker by its number, also if this login can't see the session. Only the login time is
+        // missing then.
+        let visible = node.party.has_causal_identity();
+        return vec![if visible {
+            message!("view.unanswered.blocker_unseen", session = id)
+        } else {
+            message!("view.unanswered.blocker_not_visible", session = id)
+        }];
     };
     std::iter::once(state(row)).chain(client(id, row.client.as_ref())).collect()
 }
