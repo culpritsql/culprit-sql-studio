@@ -3,13 +3,13 @@
 //! Two queries are one statement when they have the same hash and the same text. The hash alone isn't enough, because
 //! two texts can share one, and neither is the text, because its names can mean different tables.
 use super::normalized;
-use culprit_check_kit::recorded_statement::{RecordedStatements, StatementHash, StatementIdentity, TextKey};
+use culprit_check_kit::recorded_statement::{CallLevel, RecordedStatements, StatementHash, StatementIdentity, TextKey};
 use culprit_model::{
     TelemetryInterval,
     plan::digest,
     workload::family::{
-        FamilyBasis, FamilyMember, MAX_FAMILY_MEMBERS, OmittedMembers, RecordedPeriod, RecordedQuery, RecordedWork,
-        StatementFamily,
+        FamilyBasis, FamilyDifference, FamilyMember, MAX_FAMILY_MEMBERS, OmittedMembers, RecordedPeriod, RecordedQuery,
+        RecordedWork, StatementFamily,
     },
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -86,6 +86,13 @@ fn family(
     for (difference, value) in records.iter().flat_map(|record| &record.identity.told_apart_by) {
         recorded.entry(*difference).or_default().insert(value);
     }
+    let level = |level| records.iter().any(|record| record.identity.level == level);
+    let also_in_callers = level(CallLevel::Nested);
+    let mut differs_in: BTreeSet<_> =
+        recorded.into_iter().filter(|(_, values)| values.len() > 1).map(|(kind, _)| kind).collect();
+    if also_in_callers && level(CallLevel::TopLevel) {
+        differs_in.insert(FamilyDifference::Nesting);
+    }
     let period = |work| RecordedPeriod { interval: interval.clone(), work };
     let rest = records.split_off(records.len().min(MAX_FAMILY_MEMBERS));
     let omitted = (!rest.is_empty()).then(|| {
@@ -97,7 +104,8 @@ fn family(
         basis: if text.is_some() { FamilyBasis::VerifiedDefinition } else { FamilyBasis::QueryHashOnly },
         query_hash: hash.to_owned(),
         text_digest: text.map(str::to_owned),
-        differs_in: recorded.into_iter().filter(|(_, values)| values.len() > 1).map(|(kind, _)| kind).collect(),
+        differs_in,
+        also_in_callers,
         members: records
             .into_iter()
             .map(|record| FamilyMember {

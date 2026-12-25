@@ -24,6 +24,7 @@ pub use map::QueryEvidence;
 mod population;
 mod ranking;
 mod selection;
+pub mod share;
 mod statement_distribution;
 mod temporary_work;
 mod values;

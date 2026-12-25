@@ -1,0 +1,143 @@
+use super::*;
+use crate::{
+    TelemetryInterval,
+    identity::NativeQueryIdentity,
+    workload::{
+        RecordedTotals, RecordedWaits,
+        family::{FamilyBasis, FamilyMember},
+    },
+};
+use std::collections::BTreeMap;
+
+/// By hour of the day: calls of one update, its lock waits and those of all statements in milliseconds.
+const HOURS: [(u32, f64, f64, f64); 7] = [
+    (4, 1014.0, 4849.0, 4955.0),
+    (5, 975.0, 6693.0, 6823.0),
+    (6, 723.0, 3230.0, 3400.0),
+    (7, 999.0, 3605.0, 3621.0),
+    (8, 1210.0, 7958.0, 8588.0),
+    (9, 1713.0, 5865.0, 5896.0),
+    (10, 1050.0, 6318.0, 6367.0),
+];
+const LOCKS: WorkMeasure = WorkMeasure::Wait { class: WaitClass::Lock };
+
+fn period(hour: u32, calls: f64, lock_ms: f64) -> RecordedPeriod {
+    let at = |hour: u32| format!("2030-05-06T{hour:02}:00:00Z");
+    let waits = RecordedWaits { known_ms: [(WaitClass::Lock, lock_ms)].into(), unassigned_ms: 0.0 };
+    RecordedPeriod {
+        interval: TelemetryInterval { native_id: hour.to_string(), from: at(hour), until: at(hour + 1) },
+        work: RecordedWork {
+            calls,
+            totals: RecordedTotals { waits: Some(waits), ..RecordedTotals::nothing() },
+            ..RecordedWork::nothing()
+        },
+    }
+}
+
+fn hours(hours: &[(u32, f64, f64, f64)]) -> RankedStatements {
+    let update = StatementFamily {
+        basis: FamilyBasis::QueryHashOnly,
+        query_hash: "F1".into(),
+        text_digest: None,
+        differs_in: Default::default(),
+        also_in_callers: false,
+        members: vec![FamilyMember {
+            query: NativeQueryIdentity { query_id: "7".into(), qualifiers: BTreeMap::new() },
+            object: None,
+            plans: vec![],
+            periods: hours.iter().map(|&(hour, calls, own, _)| period(hour, calls, own)).collect(),
+        }],
+        omitted: None,
+    };
+    let whole = hours.iter().map(|&(hour, calls, _, all)| period(hour, calls + 1.0, all)).collect();
+    RankedStatements { whole, statements: vec![update], omitted: None }
+}
+
+fn share(ranked: &RankedStatements, measure: WorkMeasure) -> Option<RecordedShare> {
+    ranked.share(&ranked.statements[0], measure)
+}
+
+#[test]
+fn a_share_has_both_amounts_and_says_which_hours_it_covers() {
+    let share = share(&hours(&HOURS), LOCKS).unwrap();
+    assert_eq!((share.own, share.whole, share.calls), (38_518.0, 39_650.0, Some(7684.0)));
+    assert_eq!((share.ratio() * 1000.0).round(), 971.0);
+    assert_eq!(share.per_call().map(|ms| (ms * 100.0).round()), Some(501.0));
+    assert_eq!((share.from.as_str(), share.until.as_str()), ("2030-05-06T04:00:00Z", "2030-05-06T11:00:00Z"));
+    assert_eq!((share.periods, share.expected_periods), (7, 7));
+    assert_eq!((share.measure.unit(), WorkMeasure::Calls.unit()), (Unit::Ms, Unit::Count));
+}
+
+#[test]
+fn a_missing_hour_is_counted_as_missing() {
+    let share = share(&hours(&[HOURS[0], HOURS[1], HOURS[4]]), LOCKS).unwrap();
+    assert_eq!((share.periods, share.expected_periods), (3, 5));
+}
+
+#[test]
+fn there_is_no_share_of_nothing_or_of_something_unknown() {
+    let mut one = hours(&HOURS[..1]);
+    assert_eq!(share(&one, WorkMeasure::Wait { class: WaitClass::Io }), None);
+    assert_eq!(share(&one, WorkMeasure::Elapsed), None);
+    one.whole[0].work.totals.waits = None;
+    assert_eq!(share(&one, LOCKS), None);
+    one.whole.clear();
+    assert_eq!(share(&one, WorkMeasure::Calls), None);
+}
+
+#[test]
+fn a_share_keeps_what_limits_it() {
+    let mut one = hours(&HOURS[..1]);
+    one.statements[0].also_in_callers = true;
+    one.whole[0].work.extent = WorkExtent::AtLeast;
+    let share = share(&one, LOCKS).unwrap();
+    assert!(share.also_in_callers);
+    assert_eq!((share.own_extent, share.whole_extent), (WorkExtent::Exact, WorkExtent::AtLeast));
+}
+
+#[test]
+fn an_impossible_share_is_refused() {
+    let good = share(&hours(&HOURS[..2]), LOCKS).unwrap();
+    let valid = |change: fn(&mut RecordedShare)| {
+        let mut share = good.clone();
+        change(&mut share);
+        share.is_valid()
+    };
+    assert!(valid(|share| share.own = share.whole));
+    assert!(!valid(|share| share.own = share.whole + 1.0));
+    assert!(valid(|share| share.own = 0.0));
+    assert!(!valid(|share| share.own = -1.0));
+    assert!(!valid(|share| (share.own, share.whole) = (0.0, 0.0)));
+    assert!(!valid(|share| share.whole = f64::INFINITY));
+    assert!(!valid(|share| share.periods = 0));
+    assert!(!valid(|share| share.periods = share.expected_periods + 1));
+    assert!(valid(|share| share.calls = None));
+    assert!(!valid(|share| share.calls = Some(-1.0)));
+    assert!(!valid(|share| share.until = share.from.clone()));
+    assert_eq!(RecordedShare { calls: Some(0.0), ..good }.per_call(), None);
+}
+
+#[test]
+fn a_ranking_is_complete_and_within_its_limits() {
+    let valid = |change: fn(&mut RankedStatements)| {
+        let mut ranked = hours(&HOURS);
+        change(&mut ranked);
+        ranked.is_valid()
+    };
+    assert!(valid(|_| ()));
+    assert!(!valid(|ranked| ranked.whole.clear()));
+    assert!(!valid(|ranked| ranked.whole.push(ranked.whole[0].clone())));
+    assert!(!valid(|ranked| ranked.whole[0].work.calls = 0.5));
+    // Every hour of a statement has a whole.
+    assert!(!valid(|ranked| drop(ranked.whole.pop())));
+    assert!(!valid(|ranked| ranked.statements[0].query_hash.clear()));
+    let repeat = |ranked: &mut RankedStatements, count| ranked.statements = vec![ranked.statements[0].clone(); count];
+    let mut full = hours(&HOURS);
+    repeat(&mut full, MAX_RANKED_STATEMENTS);
+    assert!(full.is_valid());
+    repeat(&mut full, MAX_RANKED_STATEMENTS + 1);
+    assert!(!full.is_valid());
+    let rest = |statements| Some(OmittedStatements { statements, work: RecordedWork::nothing() });
+    assert!(RankedStatements { omitted: rest(1), ..hours(&HOURS) }.is_valid());
+    assert!(!RankedStatements { omitted: rest(0), ..hours(&HOURS) }.is_valid());
+}

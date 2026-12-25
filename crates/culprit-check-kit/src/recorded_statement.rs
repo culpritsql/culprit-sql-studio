@@ -12,10 +12,20 @@ pub struct StatementIdentity<'q> {
     pub text_key: TextKey<'q>,
     /// The statement itself, without a list of parameter declarations before it.
     pub text: Option<&'q str>,
-    /// What gave this query an ID of its own. A difference that isn't here is one that the engine doesn't record.
+    /// What else gave this query an ID of its own. A difference that isn't here is one that the engine doesn't record.
     pub told_apart_by: BTreeMap<FamilyDifference, &'q str>,
     /// The procedure, function or trigger that has the statement.
     pub object: Option<&'q str>,
+    pub level: CallLevel,
+}
+
+/// Whether another statement called this one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CallLevel {
+    TopLevel,
+    /// The source counts its time in the time of its caller too.
+    Nested,
+    NotRecorded,
 }
 
 /// The same text can mean different tables: a name without a schema is looked up in the default schema.

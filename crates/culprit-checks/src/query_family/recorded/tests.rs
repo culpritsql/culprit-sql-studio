@@ -1,5 +1,5 @@
 use super::*;
-use culprit_model::{NativeQueryIdentity, workload::family::FamilyDifference};
+use culprit_model::NativeQueryIdentity;
 
 /// An engine that doesn't exist, so the rule is tested without the names of a real one.
 struct MadeUpEngine {
@@ -29,6 +29,11 @@ impl RecordedStatements for MadeUpEngine {
             text: query.text,
             told_apart_by: differences.into_iter().filter_map(|(kind, name)| Some((kind, recorded(name)?))).collect(),
             object: recorded("routine"),
+            level: match recorded("called by") {
+                None => CallLevel::NotRecorded,
+                Some("nobody") => CallLevel::TopLevel,
+                Some(_) => CallLevel::Nested,
+            },
         })
     }
 }
@@ -132,6 +137,17 @@ fn each_procedure_that_has_the_statement_is_named() {
     let objects: Vec<_> = families[0].members.iter().map(|member| member.object.as_deref()).collect();
     assert_eq!(objects, [Some("app.open_folder"), Some("app.move_folder"), None]);
     assert_eq!(families[0].differs_in, [FamilyDifference::Object].into());
+}
+
+#[test]
+fn a_statement_that_others_call_is_known_to_count_twice() {
+    let called = |id, caller| query(id, FILL, &[("called by", caller)]);
+    let both = &found(&[called("1", "nobody"), called("2", "app.open_folder")])[0];
+    assert_eq!((both.also_in_callers, &both.differs_in), (true, &[FamilyDifference::Nesting].into()));
+    let nested = &found(&[called("1", "app.open_folder"), called("2", "app.move_folder")])[0];
+    assert_eq!((nested.also_in_callers, nested.differs_in.len()), (true, 0));
+    let unknown = &found(&[called("1", "nobody"), query("2", FILL, &[])])[0];
+    assert_eq!((unknown.also_in_callers, unknown.differs_in.len()), (false, 0));
 }
 
 #[test]

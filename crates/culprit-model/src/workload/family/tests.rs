@@ -27,6 +27,7 @@ fn family() -> StatementFamily {
         query_hash: "F1".into(),
         text_digest: Some(digest(b"SELECT 1")),
         differs_in: BTreeSet::new(),
+        also_in_callers: false,
         members: vec![member(1), member(2)],
         omitted: None,
     }
@@ -56,6 +57,7 @@ fn a_family_proves_its_basis_and_lists_every_query_and_interval_once() {
     let hours = |count: usize| (0..count).map(|hour| period(&hour.to_string())).collect::<Vec<_>>();
     assert!(!valid(|family| family.members[0].periods.clear()));
     assert!(!valid(|family| family.members[0].periods.push(period("71"))));
+    assert!(!valid(|family| family.members[0].periods.push(period(""))));
     assert!(valid(|family| family.members[0].periods = hours(MAX_FAMILY_PERIODS)));
     assert!(!valid(|family| family.members[0].periods = hours(MAX_FAMILY_PERIODS + 1)));
 

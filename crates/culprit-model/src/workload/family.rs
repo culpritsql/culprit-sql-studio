@@ -35,6 +35,14 @@ pub struct RecordedQuery<'a> {
     pub work: RecordedWork,
 }
 
+/// Everything that a source recorded for the application's statements in one closed interval.
+pub struct RecordedInterval<'a> {
+    pub whole: RecordedPeriod,
+    pub queries: Vec<RecordedQuery<'a>>,
+    /// The work of each query that the source counted without saying what it is.
+    pub undescribed: Vec<RecordedWork>,
+}
+
 /// What a source recorded of one or more statements in a period.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
 #[serde(deny_unknown_fields)]
@@ -83,7 +91,7 @@ impl RecordedWork {
         self.totals.add(&other.totals);
     }
 
-    fn is_valid(&self) -> bool {
+    pub fn is_valid(&self) -> bool {
         self.calls.fract() == 0.0
             && (0.0..=MAX_EXACT_COUNT as f64).contains(&self.calls)
             && [self.elapsed_ms, self.longest_ms, self.cpu_ms]
@@ -133,6 +141,8 @@ pub struct StatementFamily {
     /// Of the text without comments and line breaks.
     pub text_digest: Option<String>,
     pub differs_in: BTreeSet<FamilyDifference>,
+    /// Another statement called at least one of its queries, so a part of its work is in the work of its caller too.
+    pub also_in_callers: bool,
     /// The ones with the most time first.
     pub members: Vec<FamilyMember>,
     pub omitted: Option<OmittedMembers>,
@@ -184,21 +194,29 @@ impl StatementFamily {
             && self.omitted.as_ref().is_none_or(|rest| rest.members > 0 && valid_periods(&rest.periods))
     }
 
-    /// The work of all its queries in all its periods, also of the ones that aren't listed.
+    /// What each of its queries did in each interval, also the ones that aren't listed.
+    pub fn periods(&self) -> impl Iterator<Item = &RecordedPeriod> {
+        let listed = self.members.iter().flat_map(|member| &member.periods);
+        listed.chain(self.omitted.iter().flat_map(|rest| &rest.periods))
+    }
+
     pub fn work(&self) -> RecordedWork {
         let mut sum = RecordedWork::nothing();
-        let listed = self.members.iter().flat_map(|member| &member.periods);
-        for period in listed.chain(self.omitted.iter().flat_map(|rest| &rest.periods)) {
-            sum.add(&period.work);
-        }
+        self.periods().for_each(|period| sum.add(&period.work));
         sum
+    }
+}
+
+impl RecordedPeriod {
+    pub fn is_valid(&self) -> bool {
+        !self.interval.native_id.is_empty() && self.work.is_valid()
     }
 }
 
 fn valid_periods(periods: &[RecordedPeriod]) -> bool {
     let mut intervals = BTreeSet::new();
     (1..=MAX_FAMILY_PERIODS).contains(&periods.len())
-        && periods.iter().all(|period| intervals.insert(&period.interval.native_id) && period.work.is_valid())
+        && periods.iter().all(|period| intervals.insert(&period.interval.native_id) && period.is_valid())
 }
 
 #[cfg(test)]

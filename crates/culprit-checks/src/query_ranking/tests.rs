@@ -1,0 +1,181 @@
+use super::*;
+use culprit_check_kit::recorded_statement::{CallLevel, StatementHash, StatementIdentity, TextKey};
+use culprit_model::{
+    NativeQueryIdentity, TelemetryInterval, WaitClass,
+    workload::{
+        RecordedTotals, RecordedWaits,
+        family::{RecordedQuery, WorkExtent},
+    },
+};
+use std::collections::BTreeMap;
+
+/// Every query that has a hash is a statement of its own.
+struct OneQueryPerStatement;
+
+impl RecordedStatements for OneQueryPerStatement {
+    fn identify<'q>(&self, query: &RecordedQuery<'q>) -> Option<StatementIdentity<'q>> {
+        Some(StatementIdentity {
+            hash: StatementHash::OfTables(query.context.get("fingerprint")?),
+            text_key: TextKey::NotKept,
+            text: query.text,
+            told_apart_by: BTreeMap::new(),
+            object: None,
+            level: CallLevel::NotRecorded,
+        })
+    }
+}
+
+struct Query {
+    query: NativeQueryIdentity,
+    context: BTreeMap<String, String>,
+    text: Option<&'static str>,
+    work: RecordedWork,
+}
+
+fn query(id: &str, work: RecordedWork) -> Query {
+    Query {
+        query: NativeQueryIdentity { query_id: id.into(), qualifiers: BTreeMap::new() },
+        context: [("fingerprint".into(), id.into())].into(),
+        text: Some("SELECT 1"),
+        work,
+    }
+}
+
+fn work(calls: f64, elapsed_ms: f64) -> RecordedWork {
+    RecordedWork { calls, elapsed_ms: Some(elapsed_ms), longest_ms: None, cpu_ms: None, ..RecordedWork::nothing() }
+}
+
+fn waited(class: WaitClass, ms: f64, work: RecordedWork) -> RecordedWork {
+    let waits = RecordedWaits { known_ms: [(class, ms)].into(), unassigned_ms: 0.0 };
+    RecordedWork { totals: RecordedTotals { waits: Some(waits), ..work.totals }, ..work }
+}
+
+fn ranked(queries: &[Query]) -> RankedStatements {
+    ranked_with(queries, vec![])
+}
+
+fn ranked_with(queries: &[Query], undescribed: Vec<RecordedWork>) -> RankedStatements {
+    let mut whole = RecordedWork::nothing();
+    queries.iter().map(|query| &query.work).chain(&undescribed).for_each(|work| whole.add(work));
+    let interval = TelemetryInterval {
+        native_id: "71".into(),
+        from: "2030-05-06T04:00:00Z".into(),
+        until: "2030-05-06T05:00:00Z".into(),
+    };
+    let queries: Vec<_> = queries
+        .iter()
+        .map(|query| RecordedQuery {
+            query: &query.query,
+            context: &query.context,
+            text: query.text,
+            plans: vec![],
+            work: query.work.clone(),
+        })
+        .collect();
+    let whole = RecordedPeriod { interval, work: whole };
+    let ranked = rank_statements(&OneQueryPerStatement, RecordedInterval { whole, queries, undescribed });
+    assert!(ranked.is_valid());
+    ranked
+}
+
+fn ids(ranked: &RankedStatements) -> Vec<&str> {
+    ranked.statements.iter().map(|statement| statement.members[0].query.query_id.as_str()).collect()
+}
+
+/// Statements that need more time than the ones a test is about: "busy 1" needs the most.
+fn busy(count: usize) -> Vec<Query> {
+    (1..=count).map(|n| query(&format!("busy {n}"), work(1.0, 1_000_000.0 - n as f64))).collect()
+}
+
+#[test]
+fn the_statement_with_most_lock_waits_is_ranked_even_if_it_needs_little_time() {
+    let update = waited(WaitClass::Lock, 4849.0, work(1014.0, 6000.0));
+    let mut queries = busy(20);
+    queries.push(query("update", update));
+    queries.push(query("other", waited(WaitClass::Lock, 106.0, work(1.0, 200.0))));
+    let ranked = ranked(&queries);
+    assert_eq!(ids(&ranked), ["busy 1", "busy 2", "busy 3", "busy 4", "busy 5", "update", "other"]);
+    let locks = WorkMeasure::Wait { class: WaitClass::Lock };
+    let share = ranked.share(&ranked.statements[5], locks).unwrap();
+    assert_eq!((share.own, share.whole, share.calls), (4849.0, 4955.0, Some(1014.0)));
+    assert!(ranked.share(&ranked.statements[5], WorkMeasure::Elapsed).unwrap().ratio() < 0.001);
+    let omitted = ranked.omitted.as_ref().unwrap();
+    assert_eq!((omitted.statements, omitted.work.calls), (15, 15.0));
+}
+
+#[test]
+fn every_kind_of_work_brings_its_largest_statements() {
+    let base = || work(1.0, 1.0);
+    let cpu = RecordedWork { cpu_ms: Some(5.0), ..base() };
+    let with = |totals| RecordedWork { totals, ..base() };
+    let none = || RecordedTotals { rows: None, logical_reads: None, physical_reads: None, waits: None };
+    let mut queries = busy(5);
+    queries.extend([
+        query("cpu", cpu),
+        query("rows", with(RecordedTotals { rows: Some(5.0), ..none() })),
+        query("logical", with(RecordedTotals { logical_reads: Some(5.0), ..none() })),
+        query("physical", with(RecordedTotals { physical_reads: Some(5.0), ..none() })),
+        query("calls", work(9.0, 1.0)),
+        query("irregular", RecordedWork { longest_ms: Some(0.9), ..work(2.0, 1.0) }),
+        query("one slow run", RecordedWork { longest_ms: Some(1.0), ..base() }),
+    ]);
+    // One run says nothing about regularity, and a statement needs another reason to be listed.
+    let expected = ["busy 1", "busy 2", "busy 3", "busy 4", "busy 5", "cpu", "rows", "logical", "physical", "calls"];
+    let ranked = ranked(&queries);
+    let mut listed = ids(&ranked);
+    listed.sort_unstable();
+    let mut expected: Vec<_> = expected.into_iter().chain(["irregular"]).collect();
+    expected.sort_unstable();
+    assert_eq!(listed, expected);
+    assert_eq!(ranked.omitted.as_ref().map(|rest| rest.statements), Some(1));
+}
+
+#[test]
+fn a_full_list_keeps_the_first_statement_of_every_kind_of_work() {
+    let queries: Vec<_> = WaitClass::ALL
+        .iter()
+        .flat_map(|class| (1..=5).map(move |n| (*class, n)))
+        .map(|(class, n)| query(&format!("{class:?} {n}"), waited(class, 10.0 - f64::from(n), work(1.0, 0.0))))
+        .collect();
+    let ranked = ranked(&queries);
+    let listed = ids(&ranked);
+    assert_eq!(listed.len(), MAX_RANKED_STATEMENTS);
+    assert!(WaitClass::ALL.iter().all(|class| listed.contains(&format!("{class:?} 1").as_str())));
+    assert_eq!(ranked.omitted.as_ref().unwrap().statements as usize, queries.len() - MAX_RANKED_STATEMENTS);
+}
+
+#[test]
+fn queries_that_only_share_a_hash_do_not_take_the_place_of_a_proven_statement() {
+    let unproven = |id, elapsed_ms| Query { text: None, ..query(id, work(1.0, elapsed_ms)) };
+    let proven = |id| query(id, work(1.0, 50.0));
+    let queries: Vec<_> =
+        ["a", "b"].map(|id| unproven(id, 50.0)).into_iter().chain(["c", "d", "e", "f", "g"].map(proven)).collect();
+    assert_eq!(ids(&ranked(&queries)), ["c", "d", "e", "f", "g"]);
+    // With more time it's ranked like any other. All ran once, so the proven ones still bring five by their calls.
+    let first = [unproven("a", 51.0)].into_iter().chain(["c", "d", "e", "f", "g"].map(proven)).collect::<Vec<_>>();
+    assert_eq!(ids(&ranked(&first)), ["a", "c", "d", "e", "f", "g"]);
+}
+
+#[test]
+fn a_query_that_nobody_can_identify_still_counts_as_left_out() {
+    let mut unknown = query("2", RecordedWork { extent: WorkExtent::AtLeast, ..work(3.0, 30.0) });
+    unknown.context.clear();
+    let ranked = ranked(&[query("1", work(1.0, 10.0)), unknown]);
+    assert_eq!(ids(&ranked), ["1"]);
+    let expected = RecordedWork { extent: WorkExtent::AtLeast, ..work(3.0, 30.0) };
+    assert_eq!(ranked.omitted, Some(OmittedStatements { statements: 1, work: expected }));
+}
+
+#[test]
+fn work_that_the_source_did_not_describe_counts_as_left_out() {
+    let ranked = ranked_with(&[query("1", work(1.0, 10.0))], vec![work(3.0, 30.0), work(4.0, 40.0)]);
+    assert_eq!(ids(&ranked), ["1"]);
+    assert_eq!(ranked.omitted, Some(OmittedStatements { statements: 2, work: work(7.0, 70.0) }));
+}
+
+#[test]
+fn a_statement_that_did_nothing_or_has_no_known_time_comes_last_or_not_at_all() {
+    let unknown_time = RecordedWork { elapsed_ms: None, ..work(2.0, 0.0) };
+    let ranked = ranked(&[query("1", unknown_time), query("2", work(1.0, 5.0)), query("3", work(0.0, 0.0))]);
+    assert_eq!(ids(&ranked), ["2", "1"]);
+}

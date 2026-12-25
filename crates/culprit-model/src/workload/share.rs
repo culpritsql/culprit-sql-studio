@@ -1,0 +1,174 @@
+//! How much of all recorded work one statement has, with both amounts. The percentage alone would hide a large part of
+//! very little.
+use super::family::{MAX_FAMILY_PERIODS, RecordedPeriod, RecordedWork, StatementFamily, WorkExtent};
+use crate::{Unit, WaitClass, time::ObservationBounds};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
+use ts_rs::TS;
+
+/// A list of ranked statements never has more than this.
+pub const MAX_RANKED_STATEMENTS: usize = 32;
+
+/// One kind of work that a source adds up for each statement.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, crate::EngineOwners)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+#[engine_owners(api = crate)]
+pub enum WorkMeasure {
+    Elapsed,
+    Cpu,
+    Calls,
+    Rows,
+    LogicalReads,
+    PhysicalReads,
+    Wait { class: WaitClass },
+}
+
+impl WorkMeasure {
+    pub fn unit(self) -> Unit {
+        match self {
+            Self::Elapsed | Self::Cpu | Self::Wait { .. } => Unit::Ms,
+            Self::Calls | Self::Rows | Self::LogicalReads | Self::PhysicalReads => Unit::Count,
+        }
+    }
+}
+
+impl RecordedWork {
+    /// `None` when it isn't known. A kind of wait that nobody recorded is zero when all waits are known.
+    pub fn amount(&self, measure: WorkMeasure) -> Option<f64> {
+        match measure {
+            WorkMeasure::Elapsed => self.elapsed_ms,
+            WorkMeasure::Cpu => self.cpu_ms,
+            WorkMeasure::Calls => Some(self.calls),
+            WorkMeasure::Rows => self.totals.rows,
+            WorkMeasure::LogicalReads => self.totals.logical_reads,
+            WorkMeasure::PhysicalReads => self.totals.physical_reads,
+            WorkMeasure::Wait { class } => {
+                self.totals.waits.as_ref().map(|waits| waits.known_ms.get(&class).copied().unwrap_or(0.0))
+            }
+        }
+    }
+}
+
+/// What a share is a part of.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[serde(rename_all = "kebab-case")]
+#[engine_owners(api = crate)]
+pub enum ShareOf {
+    /// What the source recorded for all statements of the application. It isn't all that the server did.
+    RecordedStatements,
+}
+
+/// What one statement did, and what the whole did. The percentage isn't saved, because it follows from the two.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = crate)]
+pub struct RecordedShare {
+    pub measure: WorkMeasure,
+    pub own: f64,
+    pub own_extent: WorkExtent,
+    pub of: ShareOf,
+    pub whole: f64,
+    pub whole_extent: WorkExtent,
+    pub from: String,
+    pub until: String,
+    /// How many of the source's intervals are in both amounts, and how many there are between `from` and `until`.
+    pub periods: u32,
+    pub expected_periods: u32,
+    /// Of the statement itself. `None` where nobody counted them.
+    pub calls: Option<f64>,
+    /// Other statements called this one, and the source counts its time in theirs too. The shares of such statements
+    /// can add up to more than the whole.
+    pub also_in_callers: bool,
+}
+
+impl RecordedShare {
+    pub fn is_valid(&self) -> bool {
+        self.own.is_finite()
+            && self.whole.is_finite()
+            && (0.0..=self.whole).contains(&self.own)
+            && self.whole > 0.0
+            && (1..=self.expected_periods).contains(&self.periods)
+            && self.calls.is_none_or(|calls| calls.is_finite() && calls >= 0.0)
+            && ObservationBounds::new(&self.from, &self.until).is_some_and(|bounds| bounds.has_positive_duration())
+    }
+
+    /// 0 to 1.
+    pub fn ratio(&self) -> f64 {
+        self.own / self.whole
+    }
+
+    /// The amount of one run. It says what a share can't: whether each run is slow or there are many.
+    pub fn per_call(&self) -> Option<f64> {
+        self.calls.filter(|calls| *calls > 0.0).map(|calls| self.own / calls)
+    }
+}
+
+/// The statements that did most of the work of a period, by each kind of work.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = crate)]
+pub struct RankedStatements {
+    /// What the source recorded for all statements of the application, by its own intervals, the oldest first.
+    pub whole: Vec<RecordedPeriod>,
+    /// The ones with the most time first.
+    pub statements: Vec<StatementFamily>,
+    pub omitted: Option<OmittedStatements>,
+}
+
+/// The statements that aren't listed.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = crate)]
+pub struct OmittedStatements {
+    pub statements: u32,
+    pub work: RecordedWork,
+}
+
+impl RankedStatements {
+    /// `None` when one of the two amounts isn't known, or when nobody did such work.
+    pub fn share(&self, statement: &StatementFamily, measure: WorkMeasure) -> Option<RecordedShare> {
+        let (first, last) = (self.whole.first()?, self.whole.last()?);
+        let mut whole = RecordedWork::nothing();
+        self.whole.iter().for_each(|period| whole.add(&period.work));
+        let own = statement.work();
+        let share = RecordedShare {
+            measure,
+            own: own.amount(measure)?,
+            own_extent: own.extent,
+            of: ShareOf::RecordedStatements,
+            whole: whole.amount(measure)?,
+            whole_extent: whole.extent,
+            from: first.interval.from.clone(),
+            until: last.interval.until.clone(),
+            periods: u32::try_from(self.whole.len()).ok()?,
+            expected_periods: self.expected_periods()?,
+            calls: Some(own.calls),
+            also_in_callers: statement.also_in_callers,
+        };
+        share.is_valid().then_some(share)
+    }
+
+    /// How many intervals of this length there are from the first to the last one.
+    fn expected_periods(&self) -> Option<u32> {
+        let span = |from: &str, until: &str| ObservationBounds::new(from, until)?.duration();
+        let (first, last) = (&self.whole.first()?.interval, &self.whole.last()?.interval);
+        let one = span(&first.from, &first.until)?.as_secs_f64();
+        let all = span(&first.from, &last.until)?.as_secs_f64();
+        (one > 0.0).then(|| (all / one).round() as u32)
+    }
+
+    pub fn is_valid(&self) -> bool {
+        let intervals: BTreeSet<_> = self.whole.iter().map(|period| &period.interval.native_id).collect();
+        (1..=MAX_FAMILY_PERIODS).contains(&self.whole.len())
+            && intervals.len() == self.whole.len()
+            && self.whole.iter().all(RecordedPeriod::is_valid)
+            && self.statements.len() <= MAX_RANKED_STATEMENTS
+            && self.statements.iter().all(|statement| {
+                statement.is_valid() && statement.periods().all(|period| intervals.contains(&period.interval.native_id))
+            })
+            && self.omitted.as_ref().is_none_or(|rest| rest.statements > 0 && rest.work.is_valid())
+    }
+}
+
+#[cfg(test)]
+mod tests;
