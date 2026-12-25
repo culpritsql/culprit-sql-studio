@@ -107,6 +107,30 @@ fn shared_incidents_keep_the_exact_owner_and_its_native_epoch() {
     );
 }
 
+#[test]
+fn a_query_history_needs_to_know_who_served_it() {
+    let target = database("orders");
+    let member = SharedResourceIdentity {
+        engine: target.engine(),
+        kind: SharedResourceKind::Instance,
+        namespace: culprit_model::NativeIdentity::new("deployment"),
+        native: culprit_model::NativeIdentity::new("first"),
+    };
+    let reader = NativeReadContext {
+        target: target.clone(),
+        partition: SourcePartition::InstanceLocal { member: Some(member), epoch: Some("start".into()) },
+        observed_from: "2026-01-01T10:00:00Z".into(),
+        observed_until: "2026-01-01T10:00:01Z".into(),
+        database_writable: Some(true),
+    };
+    let unknown = Err(DiagnosticInputIneligibility::DatabaseReadOwnerUnavailable);
+    assert_eq!(qualify_history_reader(&target, Some(&reader)), Ok(()));
+    assert_eq!(qualify_history_reader(&target, None), unknown);
+    assert_eq!(qualify_history_reader(&database("other"), Some(&reader)), unknown);
+    let unnamed = NativeReadContext { partition: SourcePartition::Target, ..reader };
+    assert_eq!(qualify_history_reader(&target, Some(&unnamed)), unknown);
+}
+
 fn part(index: u32) -> DiagnosticCheckpointPart<Episode> {
     let target = database("orders");
     let mut part = DiagnosticCheckpointPart {

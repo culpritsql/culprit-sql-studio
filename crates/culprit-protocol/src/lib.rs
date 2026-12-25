@@ -55,7 +55,7 @@ mod diagnostic_inputs;
 pub use diagnostic_capture::{
     CheckpointEpisode, DiagnosisRefusal, DiagnosticAnalysisStatus, DiagnosticCaptureDescription, DiagnosticCheckpoint,
     DiagnosticCheckpointPart, DiagnosticInputIneligibility, DiagnosticInputQualification, DiagnosticLifecycle,
-    DiagnosticRecoveryProof, DiagnosticScopeKey, RefusalCause, diagnostic_checkpoint_key,
+    DiagnosticRecoveryProof, DiagnosticScopeKey, RefusalCause, diagnostic_checkpoint_key, qualify_history_reader,
 };
 pub use diagnostic_inputs::{DiagnosticInputs, MAX_DIAGNOSTIC_INPUTS};
 mod diagnostic_restore;

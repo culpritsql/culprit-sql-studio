@@ -1,7 +1,7 @@
 //! Original evidence and retained diagnostic scopes use the same engine registration.
 use crate::telemetry::{CollectionDescription, DiagnosticOriginalCondition, DiagnosticScope, DiagnosticSourceKind};
 use culprit_model::MeasurementScope;
-use culprit_protocol::{CollectionTarget, DiagnosticInputIneligibility, NativeReadContext, SourcePartition};
+use culprit_protocol::{CollectionTarget, DiagnosticInputIneligibility, SourcePartition};
 
 pub type QualifiedDiagnosticInput = Result<(DiagnosticSourceKind, MeasurementScope), DiagnosticInputIneligibility>;
 
@@ -19,17 +19,7 @@ pub trait NativeDiagnosticInputs: Send + Sync {
         None
     }
 
-    fn query_history_owner(
-        &self,
-        _name: &str,
-        _target: &CollectionTarget,
-        _partition: &SourcePartition,
-        _owner: Option<&NativeReadContext>,
-    ) -> Result<(), DiagnosticInputIneligibility> {
-        Err(DiagnosticInputIneligibility::UnsupportedSource)
-    }
-
-    /// Whether an incident can go on from one hour of this query history to the next.
+    /// Whether the hours of this query history belong to one database, so that an incident can go on from one to the next.
     fn query_history_namespace(
         &self,
         _name: &str,

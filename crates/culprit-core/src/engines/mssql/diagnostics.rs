@@ -33,16 +33,6 @@ impl NativeDiagnosticInputs for Mssql {
         Some(resource_scope(family, &source.target, &source.partition))
     }
 
-    fn query_history_owner(
-        &self,
-        name: &str,
-        target: &culprit_protocol::CollectionTarget,
-        partition: &culprit_protocol::SourcePartition,
-        owner: Option<&culprit_protocol::NativeReadContext>,
-    ) -> std::result::Result<(), culprit_protocol::DiagnosticInputIneligibility> {
-        culprit_mssql::query_store::identity::qualify_query_history_owner(name, target, partition, owner)
-    }
-
     fn query_history_namespace(
         &self,
         name: &str,

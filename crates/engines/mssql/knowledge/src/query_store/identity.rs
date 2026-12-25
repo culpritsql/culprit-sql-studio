@@ -2,9 +2,7 @@
 use culprit_model::{
     Counter, NativePlanIdentity, NativeQueryIdentity, Result, locate_error, plan::digest, time::canonical_time,
 };
-use culprit_protocol::{
-    CollectionStop, CollectionTarget, DiagnosticInputIneligibility, NativeReadContext, SourcePartition,
-};
+use culprit_protocol::{CollectionStop, CollectionTarget, DiagnosticInputIneligibility, SourcePartition};
 
 use crate::row::{NativeRow, integer, text};
 use culprit_protocol::query_definitions::{DefinitionSource, StatementReferencesExt};
@@ -161,48 +159,22 @@ pub fn qualify_query_history_namespace(
         .ok_or(DiagnosticInputIneligibility::HistoricalNamespaceUnavailable)
 }
 
-pub fn qualify_query_history_owner(
-    source: &str,
-    target: &CollectionTarget,
-    partition: &SourcePartition,
-    acquisition_owner: Option<&NativeReadContext>,
-) -> std::result::Result<(), DiagnosticInputIneligibility> {
-    qualify_query_history_namespace(source, target, partition)?;
-    if !acquisition_owner.is_some_and(|context| context.has_qualified_local_owner() && &context.target == target) {
-        return Err(DiagnosticInputIneligibility::DatabaseReadOwnerUnavailable);
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn query_history_distinguishes_source_namespace_and_acquisition_gaps() {
-        let (mut owner, _) = crate::authority::fixture::local();
-        let CollectionTarget::Database(database) = &mut owner.target else { panic!("native database fixture") };
+    fn a_query_history_belongs_to_one_known_database() {
+        let (owner, _) = crate::authority::fixture::local();
+        let CollectionTarget::Database(mut database) = owner.target else { panic!("native database fixture") };
         database.incarnation = Some("native-db".into());
+        let known = CollectionTarget::Database(database.clone());
         let source = crate::read_sources::query_store::QUERY_STORE.id;
-        let qualify = |source, target, acquisition| {
-            qualify_query_history_owner(source, target, &SourcePartition::Target, acquisition)
-        };
-        assert_eq!(qualify(source, &owner.target, Some(&owner)), Ok(()));
-        assert_eq!(qualify("other", &owner.target, None), Err(DiagnosticInputIneligibility::UnsupportedSource));
-        assert_eq!(
-            qualify(source, &owner.target, None),
-            Err(DiagnosticInputIneligibility::DatabaseReadOwnerUnavailable)
-        );
-        let mut missing = owner.target.clone();
-        let CollectionTarget::Database(database) = &mut missing else { panic!("native database fixture") };
+        let qualify = |source, target| qualify_query_history_namespace(source, target, &SourcePartition::Target);
+        assert_eq!(qualify(source, &known), Ok(()));
+        assert_eq!(qualify("other", &known), Err(DiagnosticInputIneligibility::UnsupportedSource));
         database.incarnation = None;
-        assert_eq!(qualify(source, &missing, None), Err(DiagnosticInputIneligibility::HistoricalNamespaceUnavailable));
-        let mut wrong = owner.clone();
-        let CollectionTarget::Database(database) = &mut wrong.target else { panic!("native database fixture") };
-        database.database = "other".into();
-        assert_eq!(
-            qualify(source, &owner.target, Some(&wrong)),
-            Err(DiagnosticInputIneligibility::DatabaseReadOwnerUnavailable)
-        );
+        let unnamed = CollectionTarget::Database(database);
+        assert_eq!(qualify(source, &unnamed), Err(DiagnosticInputIneligibility::HistoricalNamespaceUnavailable));
     }
 }

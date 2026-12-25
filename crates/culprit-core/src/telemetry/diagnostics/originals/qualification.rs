@@ -8,7 +8,7 @@ use crate::telemetry::SourceObservation;
 use crate::{NativeDiagnosticInputs, QualifiedDiagnosticInput};
 use culprit_model::{MeasurementScope, SharedResourceKind};
 use culprit_mssql::diagnostic_signal::original::MssqlOriginalCondition;
-use culprit_protocol::DiagnosticInputIneligibility;
+use culprit_protocol::{DiagnosticInputIneligibility, qualify_history_reader};
 
 pub type DiagnosticInputQualification = culprit_protocol::DiagnosticInputQualification<DiagnosticSourceKind>;
 
@@ -34,8 +34,9 @@ pub(super) fn qualify(source: &CollectionDescription) -> QualifiedDiagnosticInpu
     let input = match &source.observation {
         SourceObservation::QueryHistory(history) => {
             <dyn NativeDiagnosticInputs>::for_target(target, |owner| {
-                owner.query_history_owner(name, target, partition, history.acquisition_owner.as_deref())
+                owner.query_history_namespace(name, target, partition)
             })?;
+            qualify_history_reader(target, history.acquisition_owner.as_deref())?;
             if !history.is_valid() {
                 return Err(DiagnosticInputIneligibility::InvalidSource);
             }

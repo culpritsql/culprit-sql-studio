@@ -6,8 +6,8 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::{
-    CollectionTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef, MAX_DIAGNOSTIC_EPISODES, SourcePartition,
-    blocking::PollWatch, capture_digest, diagnostic_revision::RevisionEvidence, invalid_page,
+    CollectionTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef, MAX_DIAGNOSTIC_EPISODES, NativeReadContext,
+    SourcePartition, blocking::PollWatch, capture_digest, diagnostic_revision::RevisionEvidence, invalid_page,
     replication_pressure::ReplicationPressurePoint,
 };
 
@@ -200,6 +200,17 @@ impl SourcePartition {
         }
         epoch.as_ref().map(|_| member).ok_or(Issue::NativeEpochUnavailable)
     }
+}
+
+/// The numbers of a query history name their database, but only the header of the read says which member served them.
+pub fn qualify_history_reader(
+    target: &CollectionTarget,
+    reader: Option<&NativeReadContext>,
+) -> std::result::Result<(), DiagnosticInputIneligibility> {
+    if reader.is_some_and(|reader| reader.has_qualified_local_owner() && reader.target == *target) {
+        return Ok(());
+    }
+    Err(DiagnosticInputIneligibility::DatabaseReadOwnerUnavailable)
 }
 
 /// A diagnostic owner derives a stable identity from its authenticated native scope.
