@@ -57,6 +57,9 @@ pub enum CollectedAnalysisLimit {
     PlanUnavailable,
     UnknownStatementOrigin,
     CounterPrecision,
+    /// The source removed or restarted counters in the interval, or that can't be ruled out. The work is at least this
+    /// much.
+    CountersLost,
     RuntimeBounds,
     RuntimeDenominatorUnavailable,
     DurationUnavailable,

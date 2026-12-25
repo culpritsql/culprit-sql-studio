@@ -13,13 +13,11 @@ use crate::{
 };
 use culprit_model::{NativeQueryIdentity, Result, derived_diagnosis::CollectedAnalysisLimit, locate_error};
 use culprit_protocol::{
-    DatasetFields, DiagnosticEvidenceRef, ExportedRecord, NativeReadContext, RetainedRecord, StatementContribution,
+    DatasetFields, DiagnosticEvidenceRef, ExportedRecord, RetainedRecord, StatementCapture, StatementContribution,
     StatementCounterRead, StatementCounterRow, StatementQueryMetrics, TelemetryStream,
     derived_diagnosis::DerivedQuery,
     query_definitions::{DefinitionSource, QueryDefinition},
 };
-
-use std::sync::OnceLock;
 
 /// Only the closed record owner can decode a snapshot of counters or a statement definition.
 pub trait StatementRecord: RetainedRecord {
@@ -66,6 +64,7 @@ where
                     position,
                     record_id: record.row().record_id.as_deref(),
                     sample: point.sample(),
+                    earlier: point.earlier(),
                 })
             })
             .collect::<Result<Vec<_>>>()?;
@@ -79,25 +78,23 @@ where
         &self.read
     }
 
-    pub fn rows(&self) -> &[StatementCounterRow<'a>] {
-        &self.rows
-    }
-
     /// Keep unavailable native measurements explicit even without definition evidence.
     /// Coverage and first-observed limitation order come from this same original.
     pub fn counter_only_limits(&self) -> Result<Vec<CollectedAnalysisLimit>> {
         self.read.validate_measurements()?;
-        let complete = self.read.lists_all();
+        let complete = self.read.covers_all_work();
         StatementQueryMetrics::counter_only_limits(self.rows.iter().map(|row| row.sample), complete)
     }
 
-    pub fn qualified_acquisition(&self) -> Option<&'a NativeReadContext> {
-        if !self.read.lists_all() {
+    /// `None` if the read has a gap or no proven owner. Nobody may compare its totals then.
+    pub fn capture(&self) -> Option<StatementCapture<'_>> {
+        if !self.read.covers_all_work() {
             return None;
         }
         let scope = self.original.source().catalog_scope()?;
-        let ReadOwner::CatalogAcquisition(acquisition) = scope.owner? else { return None };
-        Some(acquisition)
+        let ReadOwner::CatalogAcquisition(context) = scope.owner? else { return None };
+        let source = &self.read.coverage().source;
+        Some(StatementCapture { source, context, rows: &self.rows, all: self.read.population() })
     }
 
     fn reference(&self, position: usize, identity: &NativeQueryIdentity) -> Result<DiagnosticEvidenceRef> {
@@ -124,7 +121,7 @@ where
 
     pub fn definitions<'read, D>(
         &'read self,
-        originals: &'read [Original<'a, Row>],
+        originals: &[Original<'a, Row>],
     ) -> Result<Option<SelectedDefinitions<'read, 'a, Row>>>
     where
         D: EvidenceDomain<Row = Row, Source = Row::Source>,
@@ -145,15 +142,8 @@ where
             }
             entries.push(definition);
         }
-        let earlier = self.preceding::<D>(originals)?;
-        Ok(Some(SelectedDefinitions {
-            counters: self,
-            original,
-            entries,
-            earlier,
-            baseline: OnceLock::new(),
-            originals,
-        }))
+        let preceding = self.preceding::<D>(originals)?;
+        Ok(Some(SelectedDefinitions { counters: self, original, entries, preceding }))
     }
 }
 
@@ -162,9 +152,7 @@ pub struct SelectedDefinitions<'read, 'a, Row: RetainedRecord> {
     counters: &'read CounterRoster<'a, Row>,
     original: Original<'a, Row>,
     entries: Vec<&'a QueryDefinition>,
-    originals: &'read [Original<'a, Row>],
-    earlier: Option<CounterRoster<'a, Row>>,
-    baseline: OnceLock<Option<CounterRoster<'a, Row>>>,
+    preceding: Option<CounterRoster<'a, Row>>,
 }
 
 impl<'a, Row: StatementRecord> SelectedDefinitions<'_, 'a, Row>
@@ -175,22 +163,9 @@ where
         self.entries.iter().copied()
     }
 
-    pub fn earlier(&self) -> Option<&CounterRoster<'a, Row>> {
-        self.earlier.as_ref()
-    }
-
-    /// The native owner decides whether the first interval permits a baseline.
-    /// Older captures need not be opened for long or invalid first intervals.
-    pub fn open_baseline<D>(&self) -> Result<Option<&CounterRoster<'a, Row>>>
-    where
-        D: EvidenceDomain<Row = Row, Source = Row::Source>,
-    {
-        if let Some(selected) = self.baseline.get() {
-            return Ok(selected.as_ref());
-        }
-        let Some(earlier) = &self.earlier else { return Ok(None) };
-        let selected = earlier.preceding::<D>(self.originals)?;
-        Ok(self.baseline.get_or_init(|| selected).as_ref())
+    /// The capture before this one. Its native owner decides whether the two intervals meet.
+    pub fn preceding(&self) -> Option<&CounterRoster<'a, Row>> {
+        self.preceding.as_ref()
     }
 
     pub fn bind(&self, contributions: Vec<StatementContribution>) -> Result<StatementEvidence> {
@@ -198,14 +173,12 @@ where
         for row in contributions {
             let definition = self.entries.get(row.definition).ok_or_else(|| locate_error!(invalid()))?;
             let identity = &definition.identity;
-            if row.id != self.counters.entry_id(identity)? || row.baseline.is_some() && row.earlier.is_none() {
+            if row.id != self.counters.entry_id(identity)? {
                 return Err(locate_error!(invalid()));
             }
-            let historical = |source: Option<&CounterRoster<'a, Row>>, position: Option<usize>| {
-                position
-                    .map(|position| source.ok_or_else(|| locate_error!(invalid()))?.reference(position, identity))
-                    .transpose()
-            };
+            let preceding = row.preceding.map(|position| {
+                self.preceding().ok_or_else(|| locate_error!(invalid()))?.reference(position, identity)
+            });
             evidence.record(
                 row.id,
                 DerivedQuery {
@@ -214,8 +187,7 @@ where
                     sql: definition.sql.clone(),
                 },
                 self.counters.reference(row.counter, identity)?,
-                historical(self.earlier(), row.earlier)?,
-                historical(self.baseline.get().and_then(Option::as_ref), row.baseline)?,
+                preceding.transpose()?,
             )?;
         }
         Ok(evidence)

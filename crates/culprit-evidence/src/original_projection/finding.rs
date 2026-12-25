@@ -238,11 +238,9 @@ impl StatementEvidence {
         id: String,
         query: DerivedQuery,
         measurement: DiagnosticEvidenceRef,
-        earlier: Option<DiagnosticEvidenceRef>,
-        baseline: Option<DiagnosticEvidenceRef>,
+        preceding: Option<DiagnosticEvidenceRef>,
     ) -> Result<()> {
-        let inputs =
-            [Some(measurement), Some(query.reference.clone()), earlier, baseline].into_iter().flatten().collect();
+        let inputs = [Some(measurement), Some(query.reference.clone()), preceding].into_iter().flatten().collect();
         if self.entries.insert(id, (query, inputs)).is_some() {
             return Err(locate_error!(invalid()));
         }

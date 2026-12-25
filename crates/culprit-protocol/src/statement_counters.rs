@@ -30,6 +30,19 @@ pub struct StatementCounterRow<'a> {
     pub position: usize,
     pub record_id: Option<&'a str>,
     pub sample: &'a StatementCounterSample,
+    /// What the read before had of it. None if this read isn't compared with another.
+    pub earlier: Option<&'a EarlierTotals>,
+}
+
+/// One read that accounts for the work of all statements, as the analysis of its engine takes it.
+#[derive(Clone, Copy)]
+pub struct StatementCapture<'a> {
+    /// The native view that the counters come from.
+    pub source: &'a str,
+    pub context: &'a NativeReadContext,
+    pub rows: &'a [StatementCounterRow<'a>],
+    /// All statements of the server together, if the read counted them.
+    pub all: Option<&'a StatementPopulation>,
 }
 
 /// The native projection names positions, not independently supplied SQL or identity payloads.
@@ -37,8 +50,8 @@ pub struct StatementContribution {
     pub id: String,
     pub counter: usize,
     pub definition: usize,
-    pub earlier: Option<usize>,
-    pub baseline: Option<usize>,
+    /// Its position in the capture of the interval before, if the two were compared.
+    pub preceding: Option<usize>,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]

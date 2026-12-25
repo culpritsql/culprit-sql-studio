@@ -2,7 +2,7 @@
 
 mod statement_counters;
 pub use statement_counters::{
-    CountedStatements, EarlierTotals, MAX_BLOCK_STATEMENTS, StatementContribution, StatementCounter,
+    CountedStatements, EarlierTotals, MAX_BLOCK_STATEMENTS, StatementCapture, StatementContribution, StatementCounter,
     StatementCounterBlock, StatementCounterRead, StatementCounterRow, StatementCounterSample, StatementCounterSnapshot,
     StatementDistribution, StatementObservation, StatementPoint, StatementPopulation, StatementQueryMetrics,
     StatementsSince, UnlistedStatements,

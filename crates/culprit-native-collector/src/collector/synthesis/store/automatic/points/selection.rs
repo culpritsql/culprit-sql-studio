@@ -113,7 +113,8 @@ fn choose(hints: Vec<heads::Hint>, anchor: &Anchor, selected: &mut Vec<heads::Hi
     }
     Ok(ambiguous)
 }
-/// Keep only the two immediately preceding complete-time ranges. Ties or overlap break the comparison.
+/// Keep only the capture right before. It answers for its own interval, so the two make a comparison. A tie or an overlap
+/// breaks it.
 fn preceding_counters(hints: Vec<heads::Hint>, anchor: &Anchor, selected: &mut Vec<heads::Hint>) -> Result<bool> {
     let mut by_time = Vec::with_capacity(hints.len());
     for hint in hints {
@@ -123,16 +124,13 @@ fn preceding_counters(hints: Vec<heads::Hint>, anchor: &Anchor, selected: &mut V
         by_time.push((until, from, hint));
     }
     by_time.sort_by_key(|(until, ..)| std::cmp::Reverse(*until));
-    let mut cutoff = instant(&anchor.context.observed_from).ok_or_else(|| locate_error!(integrity()))?;
-    let mut candidates = by_time.into_iter().peekable();
-    for _ in 1..STATEMENT_COMPARISON_CAPTURES {
-        let Some((until, from, hint)) = candidates.next() else { break };
-        if until >= cutoff || candidates.peek().is_some_and(|(other_until, ..)| *other_until >= from) {
-            return Ok(true);
-        }
-        selected.push(hint);
-        cutoff = from;
+    let cutoff = instant(&anchor.context.observed_from).ok_or_else(|| locate_error!(integrity()))?;
+    let mut candidates = by_time.into_iter();
+    let Some((until, from, hint)) = candidates.next() else { return Ok(false) };
+    if until >= cutoff || candidates.next().is_some_and(|(other_until, ..)| other_until >= from) {
+        return Ok(true);
     }
+    selected.push(hint);
     Ok(false)
 }
 

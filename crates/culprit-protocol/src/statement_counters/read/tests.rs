@@ -20,7 +20,8 @@ fn calls(value: u64) -> Vec<StatementCounter> {
 
 /// Whether a read with two of this many statements lists all. `compared` says whether the statements and the population
 /// name an earlier read. None if the read is refused.
-fn lists_all(statements: u32, compared: [bool; 2]) -> Option<bool> {
+/// Whether a read of two statements lists all, and whether it accounts for the work of all.
+fn covers(statements: u32, compared: [bool; 2]) -> Option<[bool; 2]> {
     let sample = |id: &str| StatementCounterSample {
         member: None,
         identity: NativeQueryIdentity { query_id: id.into(), qualifiers: Default::default() },
@@ -76,19 +77,19 @@ fn lists_all(statements: u32, compared: [bool; 2]) -> Option<bool> {
     let read = StatementCounterRead::admit("statements", context, &coverage, records.into_iter(), true).ok()?;
     let earlier: Vec<_> = read.points().iter().map(|point| point.earlier().cloned()).collect();
     assert_eq!(earlier, [EarlierTotals::Absent, EarlierTotals::NotListed].map(|one| compared[0].then_some(one)));
-    Some(read.lists_all())
+    Some([read.lists_all(), read.covers_all_work()])
 }
 
 #[test]
 fn a_read_lists_all_statements_only_if_the_server_had_no_others() {
-    for compared in [[false, false], [true, true]] {
-        assert_eq!(lists_all(2, compared), Some(true));
-        assert_eq!(lists_all(3, compared), Some(false));
+    for compared in [false, true] {
+        assert_eq!(covers(2, [compared; 2]), Some([true, true]));
+        assert_eq!(covers(3, [compared; 2]), Some([false, compared]), "only a compared read has the sum of the others");
     }
 }
 
 #[test]
 fn a_read_compares_all_of_its_statements_with_the_same_earlier_one_or_none() {
-    assert_eq!(lists_all(2, [true, false]), None);
-    assert_eq!(lists_all(2, [false, true]), None);
+    assert_eq!(covers(2, [true, false]), None);
+    assert_eq!(covers(2, [false, true]), None);
 }

@@ -120,6 +120,13 @@ impl<'a> StatementCounterRead<'a> {
         self.population
     }
 
+    /// Whether the read accounts for the work of all statements. It lists every one of them, or it compares itself with the
+    /// read before and has the sum of the others.
+    pub fn covers_all_work(&self) -> bool {
+        let compared = self.population.is_some_and(|all| all.since.is_some());
+        self.lists_all() || self.read_complete && self.coverage.complete_scope && compared
+    }
+
     /// Whether a statement that isn't here wasn't on the server either.
     pub fn lists_all(&self) -> bool {
         self.read_complete

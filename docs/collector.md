@@ -765,8 +765,8 @@ Large script or hint previews use the same explicit, bounded recovery option des
 `statement-work` reads database-target `statement-counters` captures. It preserves native query identities, point
 clocks and reset qualification, and shares the scan's temporary-work explanation. Typed native metrics distinguish
 block traffic and recorded I/O timing from internal-table and sort-pass counts. Exact integer counters survive
-readback; missing metrics remain unknown. A point does not establish an interval or safe delta, and matching a
-query ID does not attach SQL from a separately captured definition. No mode reconnects to the monitored database.
+readback; missing metrics remain unknown. Matching a query ID does not attach SQL from a separately captured
+definition. No mode reconnects to the monitored database.
 
 Automatic analysis of a counter-only original currently records a `statement-counters` assessment with explicit
 missing query-definition, unknown statement-origin, execution-population and workload-denominator limitations.
@@ -781,6 +781,18 @@ temporary blocks, so a statement that is expensive in only one of these ways sti
 all statements and the sums of their work. The report then says how many statements are missing and what part of the time
 they took. A missing statement is unknown and never counts as idle.
 YugabyteDB makes the same choice for each node.
+
+On PostgreSQL, only the first read and then one every two hours list all of these statements. The reads in between list
+the statements that have run since the read before, at most 600 of them, with their totals of both reads. Culprit takes
+the most expensive ones by time and the top 20 each by calls, blocks, WAL and temporary blocks. One record adds up what
+the others did, so a share of the time always refers to everything that ran. A statement that doesn't run shows up only
+every two hours. With 5,000 statements and a read every five minutes, the captures of a database add up to 83 to 87 MB a
+day before compression. The report takes the work since the read before from this one capture. That work is exact unless
+the server may have lost a part of it: it evicted statements, it started a statement again, or it doesn't record since
+when it has counted one, which is so before version 1.11 of the extension. Then the report says that the work is at
+least this much. After a reset of all counters or a restart of the server there is no earlier read to compare with, so
+the next read lists all statements again. It also does if a full list didn't get to its end. The collector remembers
+only IDs and numbers between two reads, never texts, in at most 8 MB for each database.
 
 Yugabyte points retain the observed node and native user/top-level statement context. Readback requires the same
 qualified member, process generation and observation bounds. Scan summaries attach temporary work only when one
@@ -1154,8 +1166,8 @@ with PostgreSQL 15, and it hasn't been run on 15 to 17 yet. `postgres.transactio
 
 `postgres.statement-counters` needs version 1.9, 1.10, 1.11 or 1.12 of `pg_stat_statements` with all of its columns.
 PostgreSQL 14 to 18 bring one of these, and an upgraded server that still has an older one of them is read as well.
-Versions 1.9 and 1.10 don't say since when the server has counted a statement. A statement may then have been evicted and
-come back between two captures, so Culprit doesn't compare them yet.
+Versions 1.9 and 1.10 don't say since when the server has counted a statement. It may then have been evicted and come
+back between two reads, so its work in between is at least the difference.
 
 MySQL/MariaDB Settings admission requires a writable native role; other versions or roles do not inherit it.
 A completed Settings read uses these normal-path dispatch ceilings, including session setup:
@@ -2264,7 +2276,7 @@ schedules must not be copied wholesale: PostgreSQL has cumulative counters rathe
 
 | Selection | Native observations | Suggested starting cadence |
 |---|---|---|
-| `snapshot: statement-counters` | `pg_stat_statements(false)`: calls, duration, rows, available buffers, WAL, I/O timings, planning, JIT and runtime distributions; at most 5,000 statements, with the number and work of all | 5 minutes |
+| `snapshot: statement-counters` | `pg_stat_statements(false)`: calls, duration, rows, available buffers, WAL, I/O timings, planning, JIT and runtime distributions; all statements every two hours, at most 5,000, and in between at most 600 that have run; always the number and work of all | 5 minutes |
 | `snapshot: operational` | Current-database health, conflicts, XID/MultiXact ages and subscription errors; shared counters use the explicit instance route above | 5 minutes |
 | `activity` | Current-database client-backend metadata, native generations, state, transaction context and current wait names; episode analysis follows the sealed baseline | 3 minutes |
 | `snapshot: replication` | Senders, local standby state and physical/current-database logical slots; unknown lag stays unknown | 10 minutes |

@@ -2,21 +2,20 @@
 //! The caller owns receipt validation and binding to its concrete snapshot and report.
 use super::{
     MAX_EXACT_COUNT, exact_calls, postgres_sample_metrics,
-    window::{CounterPoint, Definition, Definitions, StatementWindows, entry_key},
+    window::{CounterPoint, Definition, Definitions, Interval, Intervals, entry_key},
 };
 use crate::paged_capture::STATEMENTS;
 use crate::statements::is_top_level;
 use culprit_model::{
     NativeQueryIdentity, Result, WaitClass, WorkloadKind,
     derived_diagnosis::{CollectedAnalysisLimit, CollectedAnalysisLimitation},
-    error_detail::DeliveryProblem,
-    locate_error,
     plan::DefinitionPayload,
+    runtime_measurement::RuntimeMetricKey,
     time::canonical_time,
     waits::WaitStat,
-    workload::{QueryStat, StatementOrigin, Workload},
+    workload::{QueryStat, StatementOrigin, Workload, family::WorkExtent},
 };
-use culprit_protocol::{StatementContribution, StatementCounterSample, StatementQueryMetrics};
+use culprit_protocol::{StatementContribution, StatementCounterSample, StatementQueryMetrics, UnlistedStatements};
 
 pub struct Population {
     pub workload: Option<Workload>,
@@ -28,15 +27,20 @@ pub struct Population {
 pub(super) fn project_population(
     primary: CounterPoint<'_>,
     definitions: &Definitions<'_>,
-    windows: StatementWindows,
+    intervals: &Intervals<'_>,
     scoped_id: impl Fn(&NativeQueryIdentity) -> Result<String>,
 ) -> Result<Population> {
-    if windows.current.as_ref().is_some_and(|window| window.end_point != *primary.context) {
-        return Err(locate_error!(DeliveryProblem::Integrity.error()));
-    }
     let mut limitations = Vec::new();
     let mut partial = false;
     let mut denominator = Some(ApplicationTotals::default());
+    if let Some(interval) = &intervals.current {
+        // They count in every share. Nobody knows whose they are, so the collector's own are among them.
+        denominator = denominator.and_then(|totals| totals.add_unlisted(interval.unlisted));
+        if interval.extent == WorkExtent::AtLeast {
+            limitations.push(CollectedAnalysisLimitation::new(None, CollectedAnalysisLimit::CountersLost));
+            partial = true;
+        }
+    }
     let mut queries = Vec::new();
     let mut evidence = Vec::new();
 
@@ -46,13 +50,13 @@ pub(super) fn project_population(
         if joined.is_some_and(|def| def.origin.excludes_application_work()) {
             continue;
         }
-        let (effective_sample, earlier) = match &windows.current {
-            Some(window) => {
-                let (sample, earlier) =
-                    window.samples.get(&key).ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?;
-                (sample, *earlier)
-            }
-            None => (row.sample, None),
+        let effective_sample = match &intervals.current {
+            Some(interval) => match interval.statements.get(&key) {
+                Some(work) => &work.sample,
+                // Nobody knows which part of its totals is new. The interval says that work is missing.
+                None => continue,
+            },
+            None => row.sample,
         };
         let Some(metrics) = StatementQueryMetrics::from_sample(effective_sample)? else {
             limitations.push(CollectedAnalysisLimitation::new(
@@ -85,20 +89,19 @@ pub(super) fn project_population(
         }
         let id = scoped_id(&effective_sample.identity)?;
         let mut query = build_query_stat(id.clone(), text.to_owned(), metrics, effective_sample)?;
-        let baseline = if earlier.is_some() {
-            windows.previous.as_ref().map(|window| window.attach_baseline(&key, &mut query)).transpose()?.flatten()
-        } else {
-            None
-        };
-        evidence.push(StatementContribution { id, counter: row.position, definition: def.position, earlier, baseline });
+        let preceding = intervals.previous.as_ref().map(|interval| interval.attach_baseline(&key, &mut query));
+        let preceding = preceding.transpose()?.flatten();
+        evidence.push(StatementContribution { id, counter: row.position, definition: def.position, preceding });
         queries.push(query);
     }
 
     let workload = if queries.is_empty() {
         None
     } else if let Some(totals) = denominator.filter(|totals| totals.time_ms > 0.0) {
-        let (windowed, window_start, window_end, window_hours) = match &windows.current {
-            Some(window) => (true, Some(window.from.clone()), Some(window.until.clone()), Some(window.hours)),
+        let (windowed, window_start, window_end, window_hours) = match &intervals.current {
+            Some(Interval { from, until, hours, .. }) => {
+                (true, Some(canonical_time(from.as_str())?), Some(canonical_time(until.as_str())?), Some(*hours))
+            }
             None => (false, None, Some(canonical_time(&primary.context.observed_until)?), None),
         };
         Some(Workload {
@@ -143,6 +146,22 @@ struct ApplicationTotals {
 }
 
 impl ApplicationTotals {
+    /// None if a number of the others is missing or too large to be exact.
+    fn add_unlisted(self, unlisted: &UnlistedStatements) -> Option<Self> {
+        // The ones that nobody can compare have no totals. The extent of the interval says so.
+        if unlisted.totals.is_empty() {
+            return Some(self);
+        }
+        let total = |key| unlisted.totals.iter().find(|counter| counter.key == key);
+        let calls = total(RuntimeMetricKey::Executions)?.total.integer()?;
+        let elapsed_ms = total(RuntimeMetricKey::Duration)?;
+        let elapsed_ms = elapsed_ms.unit.milliseconds(elapsed_ms.total.exact_real()?)?;
+        let others = unlisted.statements as usize;
+        let mut sum = self.add(calls, elapsed_ms)?;
+        sum.active_entries += others - usize::from(calls > 0);
+        Some(sum)
+    }
+
     fn add(self, calls: u64, elapsed_ms: f64) -> Option<Self> {
         let executions = self.executions.checked_add(calls).filter(|sum| *sum <= MAX_EXACT_COUNT)?;
         let time_ms = self.time_ms + elapsed_ms;

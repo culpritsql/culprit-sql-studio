@@ -20,7 +20,7 @@ const MAX_POINT_DISTANCE_SECONDS: i64 = 300;
 // Same-owner statement definitions and prior counter rosters run on slower hourly/baseline cadences.
 const MAX_STATEMENT_CONTEXT_SECONDS: i64 = 86_400;
 
-// Two adjacent per-call intervals share their middle counter capture.
+// A comparison takes a counter capture and the one before. One more shows whether the time of that one is its own.
 pub(super) const STATEMENT_COMPARISON_CAPTURES: u32 = 3;
 pub(super) fn is_statement_counter(source: &CollectionDescription) -> bool {
     dataset(source) == Some(SnapshotDataset::StatementCounters)

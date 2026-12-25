@@ -21,3 +21,7 @@ reason = "Only a server can run this SQL. culprit-mysql-provider's read::native_
 [[survivor]]
 rule = '''crates/engines/mysql/knowledge/src/catalog/changes.rs `>` to `<=` in `WHERE VARIABLE_SOURCE IN ('DYNAMIC', 'PERSISTED') AND SET_TIME > ?`'''
 reason = "Only a server can run this SQL. culprit-mysql-provider's read::native_tests::recorded_changes does, on MySQL 8"
+
+[[survivor]]
+rule = '''crates/culprit-evidence/src/original_projection/statements/roster.rs `!=` to `==` in `if row.id != self.counters.entry_id(identity)? {`'''
+reason = "Core owns the only records that can hold a read of statements. culprit-workspace's checks_synthesis::statement_counter_tests puts another ID in"

@@ -1,13 +1,11 @@
-//! PostgreSQL `pg_stat_statements` retained counter guards, deltas, and page/I/O projections.
+//! PostgreSQL `pg_stat_statements` retained counter guards, intervals, and page/I/O projections.
 mod projection;
 mod window;
 pub use projection::Population;
 pub use window::CounterPoint;
 
-use std::collections::BTreeMap;
-
 use culprit_model::{
-    runtime_measurement::{MeasurementValue, RuntimeMetricKey, RuntimeMetricUnit, StatementCounter},
+    runtime_measurement::{MeasurementValue, RuntimeMetricKey, RuntimeMetricUnit},
     t,
 };
 use culprit_protocol::StatementCounterSample;
@@ -28,63 +26,6 @@ pub fn exact_calls(sample: &StatementCounterSample) -> Option<u64> {
     let counter = sample.totals.iter().find(|counter| counter.key == RuntimeMetricKey::Executions)?;
     let MeasurementValue::Integer(value) = &counter.total else { return None };
     value.exact_count()
-}
-
-/// True unless the sample proves zero integer executions.
-pub fn non_zero_executions(sample: &StatementCounterSample) -> bool {
-    sample
-        .totals
-        .iter()
-        .find(|counter| counter.key == RuntimeMetricKey::Executions)
-        .and_then(|counter| counter.total.integer())
-        .is_none_or(|calls| calls > 0)
-}
-
-/// Compute the monotone counter delta between two observations of the same entry and reset epoch.
-pub fn difference_sample(
-    before: &StatementCounterSample,
-    after: &StatementCounterSample,
-) -> Option<StatementCounterSample> {
-    if before.identity != after.identity || before.reset != after.reset {
-        return None;
-    }
-    let before_map: BTreeMap<&RuntimeMetricKey, &StatementCounter> =
-        before.totals.iter().map(|counter| (&counter.key, counter)).collect();
-    let mut totals = Vec::with_capacity(after.totals.len());
-    for current in &after.totals {
-        let Some(prev) = before_map.get(&current.key) else {
-            // Instrumentation may have appeared since the earlier capture. Its lifetime value is not a delta.
-            continue;
-        };
-        if prev.unit != current.unit {
-            return None;
-        }
-        let total = match (&prev.total, &current.total) {
-            (MeasurementValue::Integer(a), MeasurementValue::Integer(b)) => {
-                MeasurementValue::count(b.get().checked_sub(a.get())?)
-            }
-            (MeasurementValue::Real(a), MeasurementValue::Real(b)) => {
-                let diff = *b - *a;
-                if !diff.is_finite() || diff < 0.0 {
-                    return None;
-                }
-                MeasurementValue::Real(diff)
-            }
-            _ => return None,
-        };
-        totals.push(StatementCounter { key: current.key.clone(), unit: current.unit, total });
-    }
-    let distributions = if exact_calls(before) == Some(0) { after.distributions.clone() } else { vec![] };
-    let sample = StatementCounterSample {
-        member: after.member.clone(),
-        scope: after.scope,
-        identity: after.identity.clone(),
-        observed_at: after.observed_at.clone(),
-        reset: after.reset.clone(),
-        totals,
-        distributions,
-    };
-    sample.is_valid().then_some(sample)
 }
 
 /// Extract PostgreSQL shared-block hit/read counters and data-file I/O wait time from `sample`.

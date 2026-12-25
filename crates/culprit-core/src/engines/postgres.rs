@@ -136,24 +136,13 @@ impl super::NativeStatementCounters for Postgres {
         originals: &[&'a crate::evidence::NativeProjection<'a>],
     ) -> culprit_model::Result<Option<crate::RetainedStatements>> {
         use culprit_postgres_knowledge::synthesis::statement_counters::{CounterPoint, Population};
-        fn guarded<'b>(
-            roster: &'b culprit_evidence::original_projection::statements::CounterRoster<
-                '_,
-                crate::telemetry::TelemetryRecord,
-            >,
-        ) -> Option<CounterPoint<'b>> {
-            CounterPoint::guarded(&roster.read().coverage().source, roster.qualified_acquisition()?, roster.rows())
-        }
-        let Some(point) = guarded(counters) else { return Ok(None) };
+        let Some(point) = counters.capture().and_then(CounterPoint::guarded) else { return Ok(None) };
         let Some(selected) = counters.definitions::<crate::evidence::NativeRange>(originals)? else {
             return Ok(None);
         };
-        let Population { workload, limitations, partial, evidence } = point.project(
-            selected.entries(),
-            selected.earlier().and_then(guarded),
-            || Ok(selected.open_baseline::<crate::evidence::NativeRange>()?.and_then(guarded)),
-            |identity| counters.entry_id(identity),
-        )?;
+        let preceding = selected.preceding().and_then(|roster| roster.capture()).and_then(CounterPoint::guarded);
+        let Population { workload, limitations, partial, evidence } =
+            point.project(selected.entries(), preceding, |identity| counters.entry_id(identity))?;
         let query_evidence = selected.bind(evidence)?;
         let workload = crate::WorkloadNative::default().join(workload)?;
         Ok(Some(crate::RetainedStatements { workload, limitations, partial, query_evidence }))

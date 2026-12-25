@@ -3,14 +3,14 @@ use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::ObjectRecoveryReader;
 use culprit_model::derived_diagnosis::CollectedAnalysisLimit as Limit;
 use culprit_model::{
-    MeasurementScope,
+    Counter, MeasurementScope,
     coverage::StateSourceCoverage,
     derived_diagnosis::{DerivedDisplayContext, DerivedOutputCoverage, DerivedOutputGap},
     identity::NativeQueryIdentity,
     plan::{DefinitionPayload, PayloadUnavailable},
     runtime_measurement::{MeasurementValue, RuntimeMetricKey, RuntimeMetricUnit},
     time::{ResetMarker, canonical_time},
-    workload::StatementOrigin,
+    workload::{StatementOrigin, family::WorkExtent},
 };
 #[cfg(test)]
 use culprit_portable_roster::engine_ids;
@@ -19,7 +19,8 @@ use culprit_postgres_knowledge::statements::{PG_WORKERS_LAUNCHED, PG_WORKERS_REQ
 use culprit_protocol::CollectionStatus;
 use culprit_protocol::query_definitions::{NativeDefinitionIdentity, QueryDefinition};
 use culprit_protocol::{
-    StatementCounter, StatementCounterSample,
+    EarlierTotals, StatementCounter, StatementCounterBlock, StatementCounterSample, StatementPopulation,
+    StatementsSince, UnlistedStatements,
     derived_diagnosis::{DerivedFindingAssessment, DerivedFindingScope},
 };
 
@@ -328,22 +329,79 @@ fn counter_row(
     ))
 }
 
-/// The same statements in one record, as a server's read delivers them.
-fn shared(rows: Vec<TelemetryRecord>) -> TelemetryRecord {
-    let sample = |row| match row {
+fn sample(row: &TelemetryRecord) -> StatementCounterSample {
+    match row {
         TelemetryRecord::Operational(culprit_core::Observation {
             body: culprit_core::ObservationBody::StatementCounters(sample),
             ..
-        }) => *sample,
+        }) => (**sample).clone(),
+        TelemetryRecord::Operational(culprit_core::Observation {
+            body: culprit_core::ObservationBody::StatementCounterBlock(block),
+            ..
+        }) if block.samples.len() == 1 => block.samples[0].clone(),
         _ => panic!("a statement"),
-    };
-    let samples = rows.into_iter().map(sample).collect();
-    let [block] = <[_; 1]>::try_from(culprit_protocol::StatementCounterBlock::pack(samples)).unwrap();
+    }
+}
+
+/// The same statements in one record, as a server's read delivers them.
+fn shared(rows: Vec<TelemetryRecord>) -> TelemetryRecord {
+    one_record(StatementCounterBlock::pack(rows.iter().map(sample).collect()))
+}
+
+fn one_record(blocks: Vec<StatementCounterBlock>) -> TelemetryRecord {
+    let [block] = <[_; 1]>::try_from(blocks).unwrap();
     TelemetryRecord::Operational(culprit_core::Observation::sample(
         "pg_stat_statements",
         block.key().unwrap(),
         culprit_core::ObservationBody::StatementCounterBlock(Box::new(block)),
     ))
+}
+
+/// A read of a server that has only these statements, with what the read before had of them.
+fn compared(
+    (mut source, rows): (CollectionDescription, Vec<TelemetryRecord>),
+    before: &[TelemetryRecord],
+) -> (CollectionDescription, Vec<TelemetryRecord>) {
+    let before: Vec<_> = before.iter().map(sample).collect();
+    let changes: Vec<_> = rows
+        .iter()
+        .map(|row| {
+            let now = sample(row);
+            let earlier = before.iter().find(|before| before.identity == now.identity).expect("no new statement");
+            let earlier = EarlierTotals::Counted { reset: earlier.reset.clone(), totals: earlier.totals.clone() };
+            (now, earlier)
+        })
+        .collect();
+    let all = StatementPopulation {
+        scope: MeasurementScope::Database,
+        observed_at: changes[0].0.observed_at.clone(),
+        reset: ResetMarker::Unknown,
+        removals: Some(Counter::new(0)),
+        statements: changes.len() as u32,
+        totals: changes[0].0.totals.clone(),
+        since: Some(StatementsSince {
+            observed_at: before[0].observed_at.clone(),
+            removals: Some(Counter::new(0)),
+            totals: before[0].totals.clone(),
+            unchanged: 0,
+            nested: 0,
+            unlisted: UnlistedStatements {
+                statements: 0,
+                without_earlier: 0,
+                totals: vec![],
+                extent: WorkExtent::Exact,
+            },
+        }),
+    };
+    let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { panic!("a snapshot") };
+    snapshot.records = 2;
+    snapshot.sources = vec![StateSourceCoverage::observed("pg_stat_statements".into(), 2, true)];
+    let all = culprit_core::Observation::sample(
+        "pg_stat_statements",
+        StatementPopulation::KEY,
+        culprit_core::ObservationBody::StatementPopulation(Box::new(all)),
+    );
+    (source, vec![one_record(StatementCounterBlock::pack_changes(changes)), TelemetryRecord::Operational(all)])
 }
 
 fn definition_capture_from(
@@ -613,38 +671,17 @@ async fn same_owner_pg_definitions_and_counters_emit_performance_findings_withou
 }
 
 #[tokio::test]
-async fn restricted_entry_retains_its_measured_denominator_and_paired_counter_deltas_bound_the_interval() {
-    let (mut earlier_source, _) = evidence(true, 1);
-    let SourceObservation::Snapshot {
-        snapshot,
-        header: Some(SnapshotCaptureHeader::Acquisition { execution, .. }),
-        scope: None,
-    } = &mut earlier_source.observation
-    else {
-        panic!()
-    };
-    snapshot.observed_from = "2020-01-01T10:00:00Z".into();
-    snapshot.observed_until = "2020-01-01T10:00:01Z".into();
-    execution.observed_from = snapshot.observed_from.clone();
-    execution.observed_until = snapshot.observed_until.clone();
-
+async fn one_read_bounds_its_interval_and_keeps_the_cost_of_a_statement_that_nobody_may_see() {
     let app_id = identity_for("201", "41", true, "2020-01-01T08:00:00Z");
     let restricted_id = identity_for("202", "42", true, "2020-01-01T08:00:00Z");
     let mut earlier_records = vec![
         counter_row(app_id.clone(), "2020-01-01T10:00:00.500Z", 10, 1_000.0, 100, 10, 10),
         counter_row(restricted_id.clone(), "2020-01-01T10:00:00.500Z", 10, 1_000.0, 100, 10, 10),
     ];
-    let SourceObservation::Snapshot { snapshot, header: Some(SnapshotCaptureHeader::Acquisition { .. }), scope: None } =
-        &mut earlier_source.observation
-    else {
-        panic!()
-    };
-    snapshot.records = 2;
-    snapshot.sources = vec![StateSourceCoverage::observed("pg_stat_statements".into(), 2, true)];
 
     // Over 10:00..12:00 (2h), restricted_id takes 99,000ms while app_id takes only 1,000ms (1% share < 5%).
     // Retaining restricted_id's cost in the denominator prevents app_id from falsely claiming 100% share!
-    let mut later_source = earlier_source.clone();
+    let (mut later_source, _) = evidence(true, 1);
     let SourceObservation::Snapshot {
         snapshot,
         header: Some(SnapshotCaptureHeader::Acquisition { execution, .. }),
@@ -696,14 +733,7 @@ async fn restricted_entry_retains_its_measured_denominator_and_paired_counter_de
             });
         }
     }
-    let earlier = seal_stream(
-        earlier_source,
-        earlier_records,
-        EvidenceFamily::OperationalSamples,
-        "2020-01-01T10:00:00Z",
-        "2020-01-01T10:00:02Z",
-    )
-    .await;
+    let (later_source, later_records) = compared((later_source, later_records), &earlier_records);
     let later = seal_stream(
         later_source,
         later_records,
@@ -721,7 +751,7 @@ async fn restricted_entry_retains_its_measured_denominator_and_paired_counter_de
     )
     .await;
 
-    let output = project_with_context(&later, &[&defs, &earlier]);
+    let output = project_with_context(&later, &[&defs]);
     output.validate().unwrap();
     assert_eq!(output.description.output_coverage.findings, DerivedOutputCoverage::Evaluated);
     let workers = output
@@ -729,7 +759,7 @@ async fn restricted_entry_retains_its_measured_denominator_and_paired_counter_de
         .iter()
         .find(|row| row.finding.check == "parallel-worker-shortfall")
         .expect("guarded interval shortfall");
-    assert_eq!(workers.inputs.len(), 3);
+    assert_eq!(workers.inputs.len(), 2, "its counters and its text");
     assert!(
         workers.finding.summary.contains("requested 8") && workers.finding.summary.contains("launched 3"),
         "{}",
@@ -806,6 +836,7 @@ async fn automatic_synthesis_selects_retained_same_owner_definitions_and_publish
         Box::pin(LocalCaptureFixture::with_automatic_synthesis(defs_source, defs_records, &automatic)).await;
     let defs_ref = fixture.original_reference();
     let mut earlier_refs = Vec::new();
+    let mut before: Option<Vec<TelemetryRecord>> = None;
     for (clock, calls, elapsed) in [("11:30", 2, 50.0), ("11:45", 24, 750.0)] {
         let (mut source, _) = measured_counter_point(clock, calls, elapsed, None, None);
         let SourceObservation::Snapshot {
@@ -825,8 +856,14 @@ async fn automatic_synthesis_selects_retained_same_owner_definitions_and_publish
             10,
             10,
         );
-        earlier_refs.push(Box::pin(fixture.append_original(source, vec![point])).await);
+        let (source, records) = match &before {
+            Some(before) => compared((source, vec![point.clone()]), before),
+            None => (source, vec![point.clone()]),
+        };
+        before = Some(vec![point]);
+        earlier_refs.push(Box::pin(fixture.append_original(source, records)).await);
     }
+    let (counter_source, counter_records) = compared((counter_source, counter_records), &before.unwrap());
     let counters_ref = Box::pin(fixture.append_original(counter_source, counter_records)).await;
 
     let outbox = fixture.outbox.as_mut().unwrap();
@@ -849,7 +886,9 @@ async fn automatic_synthesis_selects_retained_same_owner_definitions_and_publish
     assert!(header.counts.findings >= 1, "automatic synthesis joined retained definitions to emit findings");
     assert!(header.inputs.iter().any(|input| input.capture == counters_ref));
     assert!(header.inputs.iter().any(|input| input.capture == defs_ref));
-    assert!(earlier_refs.iter().all(|earlier| header.inputs.iter().any(|input| &input.capture == earlier)));
+    let used: Vec<_> =
+        earlier_refs.iter().map(|earlier| header.inputs.iter().any(|input| &input.capture == earlier)).collect();
+    assert_eq!(used, [false, true], "the read right before is enough for two intervals that meet");
 }
 
 fn measured_counter_point(
@@ -1008,18 +1047,14 @@ async fn statement_rosters_preserve_native_order_and_exact_user_receipts_on_reve
         let counters = CounterRoster::open::<NativeRange>(&primary).unwrap();
         let originals = [&primary, &definitions];
         let selected = counters.definitions::<NativeRange>(&originals).unwrap().unwrap();
-        assert_eq!(counters.rows().len(), 2);
+        let rows = counters.capture().unwrap().rows;
+        assert_eq!(rows.len(), 2);
         for (index, user) in ["41", "42"].into_iter().enumerate() {
-            let row = &counters.rows()[index];
+            let row = &rows[index];
             assert_eq!(row.sample.identity.qualifiers["userid"], user);
             let id = counters.entry_id(&row.sample.identity).unwrap();
-            let contribution = StatementContribution {
-                id: id.clone(),
-                definition: index,
-                counter: row.position,
-                earlier: None,
-                baseline: None,
-            };
+            let contribution =
+                StatementContribution { id: id.clone(), definition: index, counter: row.position, preceding: None };
             let evidence = selected.bind(vec![contribution]).unwrap();
             let finding = evidence.finding(&[QueryRef { id, plan_node: None, note: None }]).unwrap();
             let links = vec![expected[index].clone(), definitions.reference(index).unwrap()];
@@ -1045,40 +1080,42 @@ async fn a_counter_projection_can_only_issue_receipts_for_the_selected_native_en
     let counters = CounterRoster::open::<NativeRange>(&primary).unwrap();
     let originals = [&primary, &definitions];
     let selected = counters.definitions::<NativeRange>(&originals).unwrap().unwrap();
-    assert!(selected.earlier().is_none());
-    assert!(selected.open_baseline::<NativeRange>().unwrap().is_none());
+    assert!(selected.preceding().is_none());
     let measured = || StatementContribution {
-        id: counters.entry_id(&counters.rows()[0].sample.identity).unwrap(),
+        id: counters.entry_id(&counters.read().points()[0].sample().identity).unwrap(),
         definition: 0,
         counter: 0,
-        earlier: None,
-        baseline: None,
+        preceding: None,
     };
     assert!(selected.bind(vec![measured()]).is_ok());
     for substituted in [
         StatementContribution { definition: 1, ..measured() },
         StatementContribution { counter: 1, ..measured() },
         StatementContribution { id: "another owner".into(), ..measured() },
-        StatementContribution { baseline: Some(0), ..measured() },
-        StatementContribution { earlier: Some(0), ..measured() },
-        StatementContribution { earlier: Some(0), baseline: Some(0), ..measured() },
+        StatementContribution { preceding: Some(0), ..measured() },
     ] {
         assert!(selected.bind(vec![substituted]).is_err());
     }
 }
 
 #[tokio::test]
-async fn three_guarded_statement_points_compare_latency_and_per_call_work_with_all_original_receipts() {
+async fn two_intervals_that_meet_compare_latency_and_work_per_call_and_each_stands_alone() {
     let mut captures = vec![];
+    let mut before: Option<Vec<TelemetryRecord>> = None;
     for (at, calls, elapsed, workers, blocks) in
         [("11:00", 5, 20., (5, 5), 10), ("11:15", 35, 320., (35, 35), 40), ("11:30", 55, 1920., (75, 35), 240)]
     {
         let (source, rows) = measured_counter_point(at, calls, elapsed, Some(workers), Some(blocks));
+        let (source, rows) = match before.replace(rows.clone()) {
+            Some(before) => compared((source, rows), &before),
+            None => (source, rows),
+        };
         let at = format!("2020-01-01T{at}:00Z");
         let until = source.observation.snapshot().unwrap().observed_until.clone();
         captures.push(seal_stream(source, rows, EvidenceFamily::OperationalSamples, &at, &until).await);
     }
     let [start, middle, end] = captures.as_slice() else { panic!() };
+    let checks = ["temp-spill", "parallel-worker-shortfall"];
     let id = identity_for("410", "41", true, "2020-01-01T08:00:00Z");
     let (source, rows) = definition_capture_from(
         end.source(),
@@ -1096,10 +1133,9 @@ async fn three_guarded_statement_points_compare_latency_and_per_call_work_with_a
     let defs =
         seal_stream(source, rows, EvidenceFamily::ObjectDefinitions, "2020-01-01T10:50:00Z", "2020-01-01T10:50:01Z")
             .await;
-    let receipts =
-        [end, &defs, middle, start].map(|capture| capture.verified_original().unwrap().reference(0).unwrap());
+    let receipts = [end, &defs, middle].map(|capture| capture.verified_original().unwrap().reference(0).unwrap());
     let result = project_with_context(end, &[&defs, middle, start]);
-    for check in ["temp-spill", "parallel-worker-shortfall"] {
+    for check in checks {
         let finding = result.findings.iter().find(|row| row.finding.check == check).unwrap();
         assert_eq!(finding.inputs, receipts);
         assert!(
@@ -1109,15 +1145,11 @@ async fn three_guarded_statement_points_compare_latency_and_per_call_work_with_a
             finding.finding.summary
         );
     }
-    let (source, rows) = measured_counter_point("11:15", 35, 320., None, None);
-    let middle_missing =
-        seal_stream(source, rows, EvidenceFamily::OperationalSamples, "2020-01-01T11:15:00Z", "2020-01-01T11:15:01Z")
-            .await;
-    let limited = project_with_context(end, &[&defs, &middle_missing, start]);
-    assert!(
-        !limited
-            .findings
-            .iter()
-            .any(|row| matches!(row.finding.check.as_str(), "parallel-worker-shortfall" | "temp-spill"))
-    );
+    // Without the capture in the middle, the last one still says what ran in its own interval.
+    let alone = project_with_context(end, &[&defs, start]);
+    for check in checks {
+        let finding = alone.findings.iter().find(|row| row.finding.check == check).unwrap();
+        assert_eq!(finding.inputs, receipts[..2]);
+        assert!(!finding.finding.summary.contains("30 calls"), "{}", finding.finding.summary);
+    }
 }
