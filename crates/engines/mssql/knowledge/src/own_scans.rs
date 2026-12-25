@@ -12,17 +12,24 @@ use crate::{
     facts::{MssqlFact, selected::SelectedRead, snapshot::SnapshotSample},
     operations::reads::cleanup::RetainedCleanup,
     plan_cache::summary::PlanCacheSummary,
+    query_store::{self, RecordedMode},
     read_sources::catalog::SEQUENCE_CAPACITY,
     resources::{
         sample::ResourceSample,
         space::read::{StorageEvidence, StorageRead, StorageSource},
     },
     snapshot_facts::MssqlSnapshotFacts,
+    workload_advice::TuningAdvice,
 };
 use culprit_check_kit::{ListedCheck, SharedCheck};
 use culprit_model::{
-    Error, Result, SourceState, StateSourceCoverage, catalog::MissingIndex, coverage::read_outcome,
-    derived_diagnosis::EvidenceUse, error_detail::DeliveryProblem, finding::FindingCause, locate_error,
+    Error, Result, SourceState, StateSourceCoverage,
+    catalog::{MissingIndex, Setting},
+    coverage::read_outcome,
+    derived_diagnosis::EvidenceUse,
+    error_detail::DeliveryProblem,
+    finding::FindingCause,
+    locate_error,
     resources::Pressure,
 };
 use culprit_protocol::{
@@ -99,6 +106,7 @@ where
                     DatabaseAnalysis::LastFullBackup => ScanRead::Rows(last_full_backup),
                     DatabaseAnalysis::SuggestedIndexes => ScanRead::Rows(suggested_indexes),
                     DatabaseAnalysis::IndexCounters => ScanRead::Rows(index_counters),
+                    DatabaseAnalysis::Tuning => ScanRead::Facts(tuning),
                 }),
             },
         }
@@ -267,6 +275,30 @@ where
     });
     let mut parts = ScanParts::new(ScanSources::Explained(outcomes.collect::<Result<_>>()?));
     parts.recorded = Some(SavedFacts { index_counters: Some(summary), ..Default::default() });
+    Ok(parts)
+}
+
+/// What Query Store and automatic tuning advise.
+fn tuning<Session, Lock, Source, Row>(
+    capture: &SavedCapture<'_, Fact<Session, Lock, Source, Row>, Source, Fact<Session, Lock, Source, Row>>,
+) -> Parts<Session, Lock, Source, Row>
+where
+    Session: RequestSession + 'static,
+    Lock: ActivityLock + 'static,
+    Source: ScanSource<Row> + 'static,
+    Row: ScanRow<Fact<Session, Lock, Source, Row>> + 'static,
+{
+    let rows = capture.rows().map(|fact| fact.tuning_evidence().ok_or_else(|| locate_error!(invalid())));
+    let rows = rows.collect::<Result<Vec<_>>>()?;
+    let state = Setting::named(capture.settings, query_store::settings::ACTUAL_STATE);
+    let state = state.and_then(|state| RecordedMode::from_setting(&state.value));
+    let readable = state.map(|state| matches!(state, RecordedMode::Readable(_)));
+    let sources = &header::<Row, Source>(capture.source)?.sources;
+    let (tuning, outcomes) = TuningAdvice::from_saved(sources, &rows, capture.complete, readable)?;
+    let mut parts = ScanParts::new(ScanSources::Explained(outcomes));
+    parts.delivers = crate::sources::QUERY_STORE.delivers;
+    let scan = tuning.map(|tuning| MssqlSnapshotFacts { tuning: Some(tuning), ..Default::default() });
+    parts.recorded = Some(SavedFacts { scan, ..Default::default() });
     Ok(parts)
 }
 

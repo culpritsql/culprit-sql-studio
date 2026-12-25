@@ -245,7 +245,7 @@ pub(super) fn row(dataset: MssqlDataset) -> Row {
             commit_point: false,
             local: None,
             incident: None,
-            scan: ScanUse::awaits([MssqlCheck::TuningAdvice.id()]),
+            scan: ScanUse::Read(DatabaseAnalysis::Tuning),
         },
         MssqlDataset::CachedDefinitions => Row {
             streams: &[TelemetryStream::ObjectDefinitions],

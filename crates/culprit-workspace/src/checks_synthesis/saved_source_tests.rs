@@ -62,7 +62,6 @@ fn every_recipe_of_every_engine_reaches_a_check_or_says_why_not() {
         ("mssql.replication", &["replica-lag"]),
         ("mssql.resource-history", &["tier-limit"]),
         ("mssql.statement-grants", &["memory-grant"]),
-        ("mssql.tuning", &["tuning-advice"]),
         ("mysql.group-replication", &["cluster-health"]),
         ("mysql.replication", &["replica-lag"]),
         ("postgres.replication", &["replica-lag"]),

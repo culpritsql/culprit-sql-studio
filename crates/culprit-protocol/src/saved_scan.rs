@@ -123,8 +123,7 @@ impl<'a, Own, Source, Row> SavedCapture<'a, Own, Source, Row> {
 
     /// A setting that holds a number.
     pub fn numeric_setting(&self, name: &str) -> Option<f64> {
-        let setting = self.settings.iter().find(|setting| setting.name.eq_ignore_ascii_case(name))?;
-        setting.value.trim().parse().ok().filter(|value: &f64| value.is_finite())
+        Setting::named(self.settings, name)?.value.trim().parse().ok().filter(|value: &f64| value.is_finite())
     }
 }
 
@@ -186,6 +185,8 @@ type ReadRows<Own, Source, Row, Recorded> = fn(&SavedCapture<'_, Own, Source, Ro
 
 pub enum ScanRead<Own, Source, Row, Recorded> {
     Rows(ReadRows<Own, Source, Row, Recorded>),
+    /// The rows are the engine's own facts, for a capture that keeps nothing else. The engine explains their sources.
+    Facts(ReadRows<Own, Source, Own, Recorded>),
     /// The host keeps the checked counters. The rows are in the order of the capture.
     Waits(fn(&WaitCounterRead<'_>, &[&WaitCounterObservation]) -> Result<DatabaseWaits>),
 }

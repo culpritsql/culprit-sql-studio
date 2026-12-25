@@ -6,8 +6,7 @@ use crate::{
     evidence::NativeProjection,
     facts::EngineFact,
     telemetry::{
-        CollectionDescription, NativeDataset, RowRules, SnapshotDataset, SourceObservation, SourceReadQuestion,
-        TelemetryRecord, checked_wait_counters,
+        CollectionDescription, NativeDataset, RowRules, SnapshotDataset, SourceObservation, SourceReadQuestion, TelemetryRecord, TuningFact, TuningObservation, checked_wait_counters,
     },
 };
 use culprit_evidence::original_projection::{
@@ -178,9 +177,24 @@ where
                 let settings = std::mem::take(&mut snapshot.settings);
                 let complete = original.is_read_complete();
                 let capture = SavedCapture { source, scope, settings: &settings, rows, complete };
-                write_parts(explain(&capture)?, &capture, snapshot, measured)?;
+                let parts = explain(&capture)?;
+                write_parts(parts, source, &capture.rows, complete, snapshot, measured)?;
                 snapshot.settings = settings;
                 Ok(())
+            }
+            ScanRead::Facts(explain) => {
+                let source = original.source();
+                let rows = original.records().iter().enumerate().map(|(position, row)| match &row.row().record {
+                    TelemetryRecord::Tuning(TuningObservation { fact: TuningFact::Engine(fact), .. }) => {
+                        Ok((position, (self.fact)(fact).ok_or_else(|| locate_error!(invalid()))?))
+                    }
+                    _ => Err(locate_error!(invalid())),
+                });
+                let rows = rows.collect::<Result<_>>()?;
+                let complete = original.is_read_complete();
+                let settings = &snapshot.settings;
+                let parts = explain(&SavedCapture { source, scope: None, settings, rows, complete })?;
+                write_parts(parts, source, &[], complete, snapshot, measured)
             }
             ScanRead::Waits(explain) => write_waits(explain, original, snapshot, measured),
         }
@@ -189,7 +203,9 @@ where
 
 fn write_parts<Own>(
     parts: ScanParts<Own, Recorded<Own>>,
-    capture: &SavedCapture<'_, Own, CollectionDescription, Observation>,
+    source: &CollectionDescription,
+    rows: &[(usize, &Observation)],
+    complete: bool,
     snapshot: &mut SnapshotDraft,
     measured: &mut OperationalEvidence,
 ) -> Result<()>
@@ -209,7 +225,7 @@ where
         upkeep,
         facts,
         recorded,
-        measured: rows,
+        measured: selected,
     } = parts;
     match sources {
         ScanSources::Explained(outcomes) => {
@@ -218,9 +234,9 @@ where
             }
         }
         ScanSources::AsRead => {
-            let header = capture.source.observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
-            let names = capture.rows().map(|row| row.source.as_str());
-            record_sources(&mut snapshot.sources, &header.sources, names, capture.complete)?;
+            let header = source.observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
+            let names = rows.iter().map(|(_, row)| row.source.as_str());
+            record_sources(&mut snapshot.sources, &header.sources, names, complete)?;
         }
     }
     for &capability in delivers {
@@ -230,7 +246,7 @@ where
         snapshot.pressure.get_or_insert_with(Pressure::default).base = base;
     }
     if counts_connections {
-        let read = ConnectionOutcomeSnapshot::from_source(capture.source, capture.rows())?;
+        let read = ConnectionOutcomeSnapshot::from_source(source, rows.iter().map(|&(_, row)| row))?;
         snapshot.pressure.get_or_insert_with(Pressure::default).native.connection_outcomes = Some(Box::new(read));
     }
     if let Some(spaces) = spaces {
@@ -252,7 +268,7 @@ where
         snapshot.posture_or_insert_default()?.record(reading);
         RetainedCoverage::record_posture(&mut snapshot.sources)?;
     }
-    record_rows(rows, measured);
+    record_rows(selected, measured);
     Ok(())
 }
 
