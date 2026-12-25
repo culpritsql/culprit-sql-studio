@@ -66,7 +66,7 @@ async fn recommendations_are_ordered_here_and_not_on_a_server_that_lacks_memory(
     assert_eq!(names, ["PR_1", "PR_2", "PR_3"]);
     let sent = &reader.calls[0].sql;
     // Without the hint or with an order SQL Server reserves up to 28 MB, and in a memory incident the read never gets them.
-    assert!(sent.contains("OPTION(MAXDOP 1,LOOP JOIN)") && !sent.contains("ORDER BY"), "{sent}");
+    assert!(sent.contains("OPTION(MAXDOP 1,LOOP JOIN,NO_PERFORMANCE_SPOOL)") && !sent.contains("ORDER BY"), "{sent}");
 }
 #[tokio::test]
 async fn absent_features_do_not_execute_queries_and_failed_or_oversized_sources_do_not_report_empty_success() {
