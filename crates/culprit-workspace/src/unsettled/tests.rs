@@ -287,3 +287,16 @@ async fn nobody_is_asked_without_a_record_or_through_a_connection_that_has_chang
     assert!(fixture.server.asked.lock().unwrap().is_empty());
     assert_eq!(fixture.lost_read().await, id);
 }
+
+#[tokio::test]
+async fn a_read_runs_as_long_as_its_record_is_locked() {
+    let fixture = Fixture::new();
+    let id = fixture.lose_a_discovery().await;
+    let saved = fixture.workspace.store.get("fixture").unwrap().id;
+    let record = SourceAdmissionScope::saved(&saved).record_file(&fixture.workspace.collection_admission_path());
+    let read = culprit_admission::durable_fs::own_file(&record.with_file_name("owner.lock")).ok().unwrap();
+    assert_eq!(fixture.workspace.ask_about_lost_read(&id).await, ReadEnd::Running);
+    drop(read);
+    let ended = ReadCheck { end: ReadEnd::Ended, lost: RecordedSessions::default() };
+    assert_eq!(fixture.ask(&id, ended).await, ReadEnd::Ended);
+}

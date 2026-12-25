@@ -1,12 +1,13 @@
 //! One owner retains each blocking SQLite call through statement finalization and connection close.
 mod accounting;
-use crate::{map_error, task_stopped};
+use crate::{lost_read, map_error, task_stopped};
 pub(crate) use accounting::FileAccounting;
 use culprit_model::GrammarProfile;
 use culprit_model::{Result, limits};
+use culprit_protocol::lost_read::SessionJournal;
 use culprit_protocol::read_metrics::ClientReadMetrics;
 use culprit_protocol::{CollectionStop, ReadConnectionOutcome, ReadConnectionStage, SourceShutdown};
-use culprit_read::{ReadFence, ReadWork, StatementSettlement};
+use culprit_read::{ReadFence, ReadWork, SessionRecord, StatementSettlement};
 
 use rusqlite::{Connection, OpenFlags};
 use std::{
@@ -58,6 +59,7 @@ pub(crate) struct FileReader {
     worker: Arc<tokio::sync::Semaphore>,
     grammar: &'static GrammarProfile,
     observer: Option<Arc<dyn FileReadObserver>>,
+    sessions: SessionRecord,
 }
 impl FileReader {
     #[cfg(test)]
@@ -70,11 +72,18 @@ impl FileReader {
         grammar: &'static GrammarProfile,
         observer: Option<Arc<dyn FileReadObserver>>,
     ) -> Self {
-        Self { path, fence: ReadFence::default(), worker: Arc::new(tokio::sync::Semaphore::new(1)), grammar, observer }
+        let worker = Arc::new(tokio::sync::Semaphore::new(1));
+        let (fence, sessions) = (ReadFence::default(), SessionRecord::default());
+        Self { path, fence, worker, grammar, observer, sessions }
     }
 
     pub(crate) fn path(&self) -> &std::path::Path {
         &self.path
+    }
+
+    /// From here on, no read starts that this journal doesn't know about.
+    pub(crate) fn journal_reads(&self, journal: Arc<dyn SessionJournal>) {
+        self.sessions.keep_in(journal);
     }
 
     fn partial_coverage(&self) {
@@ -141,6 +150,10 @@ impl FileReader {
             .await
             .map_err(|_| CollectionStop::TimedOut.error())?
             .map_err(|_| crate::execution_unavailable())?;
+        let recorded = match self.sessions.journal() {
+            Some(journal) => Some(lost_read::record(&*journal).await?),
+            None => None,
+        };
         let caller = self.fence.start_work()?;
         let worker = self.fence.start_work()?;
         self.partial_coverage();
@@ -150,6 +163,8 @@ impl FileReader {
         let path = self.path.clone();
         let remaining = handle.remaining();
         let mut task = tokio::task::spawn_blocking(move || {
+            // The file is closed when this thread has ended, so the record stays locked until then.
+            let _recorded = recorded;
             let _permit = permit;
             let _capacity = capacity;
             let observed = accounting.clone();

@@ -106,8 +106,13 @@ impl Workspace {
     /// Ask the server that ran it. The answer that a read has ended does what a person does with
     /// `collect admission acknowledge`.
     pub(crate) async fn ask_about_lost_read(&self, observation_id: &str) -> ReadEnd {
-        // Only the workspace's own files end up here. The other servers don't depend on them.
-        self.try_ask(observation_id).await.unwrap_or(ReadEnd::Unknown(EndUnknown::Unrecorded))
+        match self.try_ask(observation_id).await {
+            Ok(end) => end,
+            // A read in this process keeps its record locked until it has ended.
+            Err(error) if error.detail == Some(ErrorDetail::SourceAdmissionBusy) => ReadEnd::Running,
+            // Only the workspace's own files end up here. The other servers don't depend on them.
+            Err(_) => ReadEnd::Unknown(EndUnknown::Unrecorded),
+        }
     }
 
     async fn try_ask(&self, observation_id: &str) -> Result<ReadEnd> {

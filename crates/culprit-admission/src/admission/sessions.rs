@@ -104,4 +104,7 @@ impl SessionJournal for OperationSessions {
     fn names(&self, session: &RecordedSession) -> bool {
         self.sessions().known.contains(session)
     }
+    fn lock(&self) -> Option<Arc<dyn std::any::Any + Send + Sync>> {
+        Some(self.journal.upgrade()?)
+    }
 }

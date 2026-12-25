@@ -2304,23 +2304,35 @@ Other groups, archive delivery and analysis go on. A finite `--max-work` run goe
 held groups are left, it waits about seven minutes. It ends with an error if a group is still held then. The log reports
 `source-held` with the group, the connection, the observation, how long it has been held and the next check, and
 `source-released` at the end. `/ready` lists each held group with the reason. It answers 503 only if every group of the
-shard is held, or if a hold needs an operator: the engine can't be asked, its answer can't tell, or an hour has passed.
+shard is held, or if a hold needs an operator: the answer will never tell, or an hour has passed.
 `/metrics` has `culprit_collector_source_held_seconds` and `culprit_collector_source_next_check_seconds` with the group
 as their label.
 
-SQL Server is asked about the lost read: one minute later, then after twice the time, up to every 15 minutes. The
+The server is asked about the lost read: one minute later, then after twice the time, up to every 15 minutes. The
 workspace's record names every session before its first read, so this also works after the collector was killed. The
-question takes two short connections to the same database and one read of `sys.dm_exec_sessions`. The hold ends by itself
-when the lost session sleeps or is gone, when its server process was restarted, or when the read-write replica moved to
-another one. A missing session counts only if the answer shows the second connection: a login without
-`VIEW DATABASE STATE` (Azure SQL Database) or `VIEW SERVER STATE` (elsewhere) doesn't see it.
+question goes to the same database over one or two short connections of its own, with the same login:
+
+| Engine | What is read | What ends the hold |
+|---|---|---|
+| SQL Server | `sys.dm_exec_sessions` | the session sleeps or is gone, its server process was restarted, or the read-write replica moved to another one |
+| PostgreSQL, YugabyteDB | `pg_stat_activity` | the session is idle or gone |
+| MySQL, MariaDB | `information_schema.PROCESSLIST` | the connection sleeps or is gone |
+| ClickHouse | `system.processes` | no statement of the HTTP session runs any more |
+| SQLite | nothing, because a thread of the collector reads the file | the thread has closed the file, or its process is gone |
+
+Everything else is no proof, and the log says why:
+
+- The login doesn't see the session. SQL Server shows other sessions only with `VIEW DATABASE STATE` (Azure SQL
+  Database) or `VIEW SERVER STATE` (elsewhere). On the other engines every login sees its own sessions. On PostgreSQL
+  and YugabyteDB `track_activities` has to be on, and ClickHouse needs `SELECT` on `system.processes`.
+- Another server process answers: after a failover or behind a load balancer, and on the engines other than SQL Server
+  also after a restart. The next question may reach the right one.
+- The session has no name in the record. This happens behind a connection pooler or a proxy that gives the login another
+  process ID than the one that reads.
 
 A database that was dropped during the lost read can't be asked, because the question goes to the same database. Its
 server or pool is then held until somebody acts, although the read is over. After an hour `/ready` answers 503 and names
-the command. Verify on the server that the session has ended, then acknowledge the observation as below.
-
-The log names the reason when the server can't tell, and the other engines can't be asked at all. Then somebody has to
-verify that the read has stopped, and acknowledge its observation with the command in the
+the command. Verify on the server that the session has ended, then acknowledge the observation with the command in the
 [guide](guide.md#collect-native-telemetry-to-files). The collector can keep running.
 
 If the workspace's record of a connection can't be read, only that connection is refused. The log names the connection

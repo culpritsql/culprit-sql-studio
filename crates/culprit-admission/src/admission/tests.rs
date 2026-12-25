@@ -439,3 +439,23 @@ async fn a_read_on_an_open_session_is_written_down_once() {
     let (_, sessions) = SourceAdmission::lost_sessions(root, SECOND).await.unwrap().unwrap();
     assert_eq!(sessions, RecordedSessions::unnamed());
 }
+
+#[tokio::test]
+async fn a_read_in_this_process_keeps_its_record_locked_after_the_operation() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().join("admission");
+    let owner = SourceAdmission::acquire(root.clone(), saved()).await.unwrap();
+    let journal = owner.started_on(FIRST.into(), saved_start("production"), vec![]).await.unwrap();
+    let read = journal.lock().expect("the operation is running");
+    drop(owner);
+    let owned = async || SourceAdmission::unfinished_records(root.clone()).await.unwrap().records[0].owned;
+    assert!(owned().await);
+    let target = target("production", "orders-id");
+    let change = async || SourceAdmission::set_lost_sessions(root.clone(), &target, FIRST, &Default::default()).await;
+    let busy = change().await.unwrap_err();
+    assert_eq!(busy.detail, Some(culprit_model::ErrorDetail::SourceAdmissionBusy));
+    drop(read);
+    assert!(!owned().await);
+    change().await.unwrap();
+    assert!(journal.lock().is_none(), "nothing starts for an operation that is over");
+}

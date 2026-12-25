@@ -11,9 +11,11 @@ mod interactive_tests;
 #[cfg(test)]
 #[path = "../../../../../tests/support/interruptions.rs"]
 mod interruptions;
+mod lost_read;
 mod native;
 mod plan;
 mod read;
+pub use lost_read::check as lost_read;
 pub use read::{FileReadObservation, FileReadObserver};
 pub mod sources;
 pub use capture::CaptureReader;
@@ -166,6 +168,10 @@ impl SqliteProvider {
 
     pub fn source_shutdown(&self) -> SourceShutdown {
         self.reader.shutdown()
+    }
+
+    pub fn journal_reads(&self, journal: Arc<dyn culprit_protocol::lost_read::SessionJournal>) {
+        self.reader.journal_reads(journal);
     }
 
     pub async fn probe(&self) -> Result<ServerInfo> {

@@ -1,6 +1,7 @@
 //! A read whose end nobody confirmed, and what its server says about it afterwards.
 use culprit_model::Result;
 use serde::{Deserialize, Serialize};
+use std::{any::Any, sync::Arc};
 
 /// Who one native session is, in the words of its engine. Only that engine's provider reads them.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -66,6 +67,12 @@ pub trait SessionJournal: Send + Sync {
     async fn opened(&self, session: Option<RecordedSession>) -> Result<()>;
     /// An open session from an earlier operation may be used again only if this record names it.
     fn names(&self, session: &RecordedSession) -> bool;
+    /// The lock on this record, for a read that runs in Culprit's own process and not on a server. The read keeps it
+    /// until it has ended, and the lock ends with the process. So whoever gets it afterwards knows that the read has
+    /// ended. Without one, such a read may not start.
+    fn lock(&self) -> Option<Arc<dyn Any + Send + Sync>> {
+        None
+    }
 }
 
 /// What a server says about a read that was lost.
