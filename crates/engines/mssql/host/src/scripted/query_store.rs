@@ -331,6 +331,7 @@ async fn query_store_history_streams_runtime_and_wait_fragments_through_binding(
         ("stdev_page_server_io_reads".into(), Val::Null),
         ("first_execution_at".into(), Val::Text("2020-01-01T06:00:00.1533333Z".into())),
         ("last_execution_at".into(), Val::Text("2020-01-01T06:00:01.3066667Z".into())),
+        ("is_forced".into(), Val::Int(0)),
         ("query_id".into(), Val::Int(3)),
         ("context_settings_id".into(), Val::Int(5)),
         ("object_id".into(), Val::Int(0)),

@@ -113,6 +113,7 @@ fn admissible_individual_values_do_not_authorize_an_undeclared_native_tuple() {
         executions: culprit_model::Counter::new(1),
         metrics: vec![RuntimeMetric::average(RuntimeMetricKey::Duration, RuntimeMetricUnit::Milliseconds, 1.0)],
         page_server_reads: None,
+        is_forced: None,
         first_execution_at: None,
         last_execution_at: None,
     };

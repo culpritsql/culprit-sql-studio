@@ -29,6 +29,7 @@ pub(super) fn add_runtime(row: &mut RuntimeMeasurement, part: RuntimeMeasurement
     if let Some((pages, part)) = row.page_server_reads.as_mut().zip(part.page_server_reads.as_ref()) {
         join.pages(pages, part);
     }
+    row.is_forced = row.is_forced.filter(|_| row.is_forced == part.is_forced);
     if compare_instants(&part.first_execution_at, &row.first_execution_at) == Some(Ordering::Less) {
         row.first_execution_at = part.first_execution_at;
     }

@@ -41,6 +41,7 @@ fn runtime() -> RuntimeMeasurement {
         executions: culprit_model::Counter::new(9_007_199_254_740_993),
         metrics: vec![RuntimeMetric::average(RuntimeMetricKey::Duration, RuntimeMetricUnit::Milliseconds, 1.25)],
         page_server_reads: None,
+        is_forced: None,
         first_execution_at: None,
         last_execution_at: None,
     }

@@ -107,7 +107,9 @@ LEFT JOIN sys.query_store_query q ON q.query_id=p.query_id"#
     )
 }
 pub fn runtime(step: HistoryStep, layout: &super::layout::NativeLayout) -> String {
-    let population = history_population(layout).projection("r");
+    let population = history_population(layout);
+    let forcing = population.forcing("CAST(p.is_forced_plan AS int)");
+    let population = population.projection("r");
     let metrics = crate::query_store::runtime_fields::columns(layout);
     let relation = super::runtime::relation(false);
     let page_server = super::page_server::columns(layout.page_server_reads, "r");
@@ -121,6 +123,7 @@ SELECT /* culprit */ r.plan_id,{population},r.execution_type,
 {page_server},
  CONVERT(varchar(40),first_execution_time,127) AS first_execution_at,
  CONVERT(varchar(40),r.last_execution_time,127) AS last_execution_at,
+ {forcing} AS is_forced,
 {definitions}{page}
 ORDER BY r.plan_id{group_order},r.execution_type OPTION(MAXDOP 1)"#
     )

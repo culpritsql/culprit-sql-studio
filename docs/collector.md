@@ -3814,8 +3814,8 @@ Drain delivery and set up the collector again as for 0.7.2, with an unused `pers
 prefix.
 
 **Update the warehouse before the first start.** `CulpritIncidentsV1` and `CulpritFindingsV1` have new columns: who took
-part, who is responsible, how sure that is and what it cost. Without them the collector sends nothing, and `/ready` names
-them as `columns-missing`.
+part, who is responsible, how sure that is and what it cost. `CulpritQueryRuntimeV1` has a new one that says whether
+somebody forced the plan. Without them the collector sends nothing, and `/ready` names them as `columns-missing`.
 
 For ADX, turn the printed commands into an upgrade as described for 0.7.2.
 
@@ -3862,6 +3862,8 @@ ALTER TABLE CulpritFindingsV1
     ADD COLUMN IF NOT EXISTS WaitEdges String,
     ADD COLUMN IF NOT EXISTS SharedWaits String,
     ADD COLUMN IF NOT EXISTS ResponsibleParts String;
+ALTER TABLE CulpritQueryRuntimeV1
+    ADD COLUMN IF NOT EXISTS IsForced Nullable(Bool);
 SQL
 docker run --rm ghcr.io/culpritsql/culprit-collector:v0.7.4 collect schema --store clickhouse --format json |
   jq -r '.commands[] | sub("^CREATE VIEW IF NOT EXISTS"; "CREATE OR REPLACE VIEW") + ";\n"' >> clickhouse-upgrade.sql

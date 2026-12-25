@@ -73,7 +73,7 @@ Included AS (
     WHERE V.VisibleRows=R.RuntimeRows
 )
 SELECT ResourceId,SourceId,IntervalId,IntervalFrom,IntervalUntil,NativeRowId,NativeDimensions,NativeCohort,NativeReferences,QueryDefinitionId,PlanDefinitionId,
-    Executions,Metrics,PageServerReads,FirstExecutionAt,LastExecutionAt,ReferencesComplete,CollectedFrom,CollectedUntil,RangeId
+    Executions,Metrics,PageServerReads,IsForced,FirstExecutionAt,LastExecutionAt,ReferencesComplete,CollectedFrom,CollectedUntil,RangeId
 FROM (SELECT DISTINCT $RUNTIME_COLUMNS FROM CulpritQueryRuntimeV1 WHERE RangeId IN (SELECT RangeId FROM Included));
 
 CREATE OR REPLACE VIEW $NQueryStoreWaits SQL SECURITY INVOKER AS

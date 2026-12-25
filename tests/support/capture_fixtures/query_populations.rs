@@ -74,6 +74,7 @@ pub fn query_population_evidence() -> (CollectionDescription, Vec<TelemetryRecor
                 RuntimeMetric::average(RuntimeMetricKey::CpuTime, RuntimeMetricUnit::Milliseconds, duration / 2.0),
             ],
             page_server_reads: None,
+            is_forced: None,
             first_execution_at: Some("2020-01-01T06:10:00Z".into()),
             last_execution_at: Some("2020-01-01T06:50:00Z".into()),
         }));

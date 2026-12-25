@@ -391,6 +391,7 @@ fn non_mssql_targets_reject_mssql_counter_sets_operational_space_page_server_rea
             },
             executions: Counter::new(1),
             metrics: vec![],
+            is_forced: None,
             first_execution_at: None,
             last_execution_at: None,
             page_server_reads: Some(Box::new(PageServerReadStatistics {

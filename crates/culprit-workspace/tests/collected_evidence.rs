@@ -170,6 +170,7 @@ fn recorded() -> (Snapshot, CollectionDescription, Vec<TelemetryRecord>) {
             executions: culprit_model::Counter::new(query.executions.round() as u64),
             metrics,
             page_server_reads: None,
+            is_forced: None,
             first_execution_at: query.first_seen.as_deref().map(canonical_time).transpose().unwrap(),
             last_execution_at: query.last_seen.as_deref().map(canonical_time).transpose().unwrap(),
         }));

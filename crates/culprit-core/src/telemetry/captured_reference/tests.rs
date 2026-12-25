@@ -83,6 +83,7 @@ impl Original {
                 executions: culprit_model::Counter::new(9_007_199_254_740_993),
                 metrics: vec![],
                 page_server_reads: None,
+                is_forced: None,
                 first_execution_at: Some("2020-01-01T00:01:00.123456789Z".into()),
                 last_execution_at: None,
             }),

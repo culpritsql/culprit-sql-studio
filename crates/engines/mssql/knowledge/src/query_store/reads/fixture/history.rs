@@ -90,6 +90,7 @@ pub fn runtime_row(duration: i64) -> NativeRow {
         ("stdev_page_server_io_reads", Val::Null),
         ("first_execution_at", Val::Text("2020-01-01T06:00:00.1533333Z".into())),
         ("last_execution_at", Val::Text("2020-01-01T06:00:01.3066667Z".into())),
+        ("is_forced", Val::Int(0)),
     ]);
     let mut values = base.columns().map(|(name, value)| (name.to_owned(), value.clone())).collect::<Vec<_>>();
     for (field, _) in runtime_metric_fields().iter().flat_map(MetricFields::columns) {

@@ -101,6 +101,7 @@ pub(crate) fn interval_queries(destination: &str, schema: &str) -> Recovery {
             ),
         ],
         page_server_reads: None,
+        is_forced: None,
         first_execution_at: None,
         last_execution_at: None,
     });

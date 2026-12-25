@@ -23,6 +23,7 @@ fn runtime_reconstruction_keeps_exact_counts_and_requires_present_nullable_colum
         executions: culprit_model::Counter::new(9_007_199_254_740_993),
         metrics: vec![],
         page_server_reads: Some(Box::new(vec![2_u64, 5])),
+        is_forced: Some(true),
         first_execution_at: None,
         last_execution_at: None,
     };

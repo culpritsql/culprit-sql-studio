@@ -260,6 +260,10 @@ pub struct RuntimeMeasurement<PageStatistics> {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub page_server_reads: Option<Box<PageStatistics>>,
+    /// Whether the plan was forced when the source was read. `None` if nobody read it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub is_forced: Option<bool>,
     /// UTC instants, normalized at the shared export boundary without changing their nanosecond precision.
     pub first_execution_at: Option<String>,
     pub last_execution_at: Option<String>,

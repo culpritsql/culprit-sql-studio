@@ -113,6 +113,7 @@ async fn capture(sequence: u64, sql: DefinitionPayload, plan_compiled_at: &str) 
             executions: Counter::new(5),
             metrics: vec![],
             page_server_reads: None,
+            is_forced: None,
             first_execution_at: None,
             last_execution_at: None,
         }),

@@ -321,6 +321,7 @@ mod tests {
                     1.25,
                 )],
                 page_server_reads: None,
+                is_forced: None,
                 first_execution_at: first.map(str::to_owned),
                 last_execution_at: last.map(str::to_owned),
             }),

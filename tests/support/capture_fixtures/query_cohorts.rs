@@ -195,6 +195,7 @@ fn runtime(query: &QueryDefinition, plan: &PlanDefinition, id: &str, count: u64,
             RuntimeMetric::average(RuntimeMetricKey::CpuTime, RuntimeMetricUnit::Milliseconds, mean_ms / 2.0),
         ],
         page_server_reads: None,
+        is_forced: None,
         first_execution_at: Some("2020-01-01T06:01:00Z".into()),
         last_execution_at: Some("2020-01-01T06:59:00Z".into()),
     })

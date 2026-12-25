@@ -97,6 +97,7 @@ fn original_query(query_id: &str) -> OriginalQuery {
             executions: culprit_model::Counter::new(1),
             metrics: vec![],
             page_server_reads: None,
+            is_forced: None,
             first_execution_at: None,
             last_execution_at: None,
         }),

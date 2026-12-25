@@ -68,6 +68,7 @@ fn original_runtime() -> (CollectionDescription, RuntimeMeasurement) {
         executions: culprit_model::Counter::new(1),
         metrics: vec![],
         page_server_reads: Some(Box::new(statistics())),
+        is_forced: None,
         first_execution_at: None,
         last_execution_at: None,
     };

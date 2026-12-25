@@ -98,6 +98,7 @@ fn original() -> CapturedQueryHistoryRead {
                     maximum_pages: Some(i64::MAX.to_string()),
                     standard_deviation_pages: Some(0.75),
                 })),
+                is_forced: None,
                 first_execution_at: Some("2020-01-01T00:01:00Z".into()),
                 last_execution_at: Some("2020-01-01T00:59:00Z".into()),
             };

@@ -83,6 +83,7 @@ fn decode_all(
             executions: count(row, "count_executions")?,
             metrics: super::runtime_fields::decode(row)?,
             page_server_reads: Some(Box::new(super::page_server_reads::decode(row)?)),
+            is_forced: crate::row::optional_boolean(row, "is_forced")?,
             first_execution_at: Some(text(row, "first_execution_at")?),
             last_execution_at: Some(text(row, "last_execution_at")?),
         }),

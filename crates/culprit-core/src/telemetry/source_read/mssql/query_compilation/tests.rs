@@ -188,6 +188,7 @@ fn originals_for(nomination: NativeQueryIdentity) -> Originals {
             executions: Counter::new(5),
             metrics: vec![],
             page_server_reads: None,
+            is_forced: None,
             first_execution_at: None,
             last_execution_at: None,
         }),

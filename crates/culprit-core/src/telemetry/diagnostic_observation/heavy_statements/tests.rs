@@ -171,6 +171,7 @@ fn captured_part(
                 *average,
             )],
             page_server_reads: None,
+            is_forced: None,
             first_execution_at: None,
             last_execution_at: None,
         });

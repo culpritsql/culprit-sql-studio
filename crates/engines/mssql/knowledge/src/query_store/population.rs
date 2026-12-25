@@ -43,6 +43,15 @@ impl Population {
         }
     }
 
+    /// Whether a plan is forced. Query Store has one flag for all replica groups and sets it when a plan is forced for
+    /// any of them. Without it, the plan is forced for none. With it, nobody knows for which ones.
+    pub fn forcing(self, flag: &str) -> String {
+        match self {
+            Self::Unpartitioned => flag.into(),
+            Self::ReplicaGroup(_) | Self::AllGroups => format!("CASE WHEN {flag}=0 THEN 0 END"),
+        }
+    }
+
     pub fn from_row(row: &NativeRow) -> Result<Self> {
         match crate::row::optional_integer(row, "replica_group_id")? {
             Some(group) if group >= 0 => Ok(Self::ReplicaGroup(group)),

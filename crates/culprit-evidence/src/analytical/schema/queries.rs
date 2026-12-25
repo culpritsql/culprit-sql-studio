@@ -19,6 +19,7 @@ columns! {
         executions => "Executions": required ExactCounter,
         metrics => "Metrics": required JsonContainer,
         page_server_reads => "PageServerReads": optional JsonContainer,
+        is_forced => "IsForced": optional Bool,
         first_execution_at => "FirstExecutionAt": optional Timestamp,
         last_execution_at => "LastExecutionAt": optional Timestamp,
     }

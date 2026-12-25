@@ -73,7 +73,7 @@ let Included=$NQueryStoreIntervals($ARGS) | where RuntimeIncluded | project Rang
 $NQueryStoreRuntimeRows($ARGS)
 | join kind=leftsemi Included on RangeId
 | project ResourceId,SourceId,IntervalId,IntervalFrom,IntervalUntil,NativeRowId,NativeDimensions,NativeCohort,NativeReferences,QueryDefinitionId,PlanDefinitionId,
-    Executions,Metrics,PageServerReads,FirstExecutionAt,LastExecutionAt,ReferencesComplete,CollectedFrom,CollectedUntil,RangeId
+    Executions,Metrics,PageServerReads,IsForced,FirstExecutionAt,LastExecutionAt,ReferencesComplete,CollectedFrom,CollectedUntil,RangeId
 }
 
 .create-or-alter function $NQueryStoreWaits($PARAMETERS) {

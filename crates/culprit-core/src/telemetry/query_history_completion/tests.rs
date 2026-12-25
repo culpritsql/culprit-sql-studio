@@ -329,6 +329,7 @@ fn native_record_ids_payload_hashes_and_original_canonical_rows_survive_only_hea
         executions: culprit_model::Counter::new(9_007_199_254_740_993),
         metrics: vec![RuntimeMetric::average(RuntimeMetricKey::Duration, RuntimeMetricUnit::Microseconds, 1.25)],
         page_server_reads: None,
+        is_forced: None,
         first_execution_at: Some("2026-11-19T13:00:00.123456789Z".into()),
         last_execution_at: Some("2026-11-19T13:59:59.123456789Z".into()),
     });

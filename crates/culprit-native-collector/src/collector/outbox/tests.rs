@@ -142,6 +142,7 @@ pub(super) fn records(stream: TelemetryStream) -> Vec<TelemetryRecord> {
                 ),
             ],
             page_server_reads: None,
+            is_forced: None,
             first_execution_at: Some("2020-01-01T06:01:00Z".into()),
             last_execution_at: Some("2020-01-01T06:59:00Z".into()),
         })],

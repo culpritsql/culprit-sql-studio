@@ -56,8 +56,7 @@ pub(super) fn project<Row, Pages: RuntimePageStatistics, F: NativePlanFacts, C, 
             mean_time_ms,
             first_seen: part.first,
             last_seen: part.last,
-            // Definitions do not capture a typed forcing observation. Missing source evidence is not false.
-            is_forced: None,
+            is_forced: forced(&group.rows),
             min_time_ms: part.stats.min_ms,
             max_time_ms: part.stats.max_ms,
             stddev_time_ms: part.stddev,
@@ -127,6 +126,11 @@ pub(super) fn project<Row, Pages: RuntimePageStatistics, F: NativePlanFacts, C, 
         requests: None,
         resolved_write_target: None,
     }))
+}
+
+/// Whether the plan of these rows was forced while they were counted. If one of them doesn't say it, nobody knows.
+fn forced<Row, Pages>(rows: &[RuntimeRow<'_, Row, Pages>]) -> Option<bool> {
+    rows.iter().map(|(_, row)| row.is_forced).reduce(|one, other| Some(one? | other?)).flatten()
 }
 
 fn aggregate<Row, Pages>(
