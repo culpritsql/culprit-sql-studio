@@ -35,4 +35,8 @@ test("a published page renders findings changes retained resolved incidents and 
   expect(html).not.toContain("<script>"); expect(html).not.toContain("<img>");
   expect(html).not.toContain("run_query"); expect(html).not.toContain("interrupt_session"); expect(html).not.toContain("Apply fix");
   expect(html).toContain(value.incidents.incidents[0]!.entry.phase);
+  const missing = t("window.reader.unlinked_inputs", { n: 44, count: "44" });
+  expect(html).not.toContain(missing);
+  value.published[0]!.findings[0]!.finding.unlinked_inputs = 44;
+  expect(renderToStaticMarkup(<ArchiveWindow value={value} />)).toContain(missing);
 });

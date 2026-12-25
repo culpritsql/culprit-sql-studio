@@ -42,6 +42,7 @@ pub fn window(report: &WarehouseWindowReport, roster: &culprit_model::Roster) ->
             for verify in &finding.verify {
                 paragraphs.push(t!("window.cli.verify", verify = text(verify)));
             }
+            paragraphs.extend(row.finding.unlinked_note());
             paragraphs.push(t!("window.reader.historical_guidance"));
         }
         for row in &analysis.changes {

@@ -224,7 +224,7 @@ pub(super) fn finding(
     complete: bool,
 ) -> Value {
     let finding = &row.finding;
-    json!({"id":finding.id,"check":finding.check,"severity":finding.severity,"confidence":finding.confidence,
+    let mut answer = json!({"id":finding.id,"check":finding.check,"severity":finding.severity,"confidence":finding.confidence,
         "title":preview(&finding.title),"summary":preview(&finding.summary),
         "fix":finding.fix.as_ref().map(|fix| json!({"summary":preview(&fix.summary),"sql":statement.map(preview)})),
         "verify":finding.verify.iter().take(REASONS).map(|text| preview(text)).collect::<Vec<_>>(),
@@ -233,7 +233,11 @@ pub(super) fn finding(
         "cause":row.cause.as_ref().map(|cause| json!({"summary":preview(&cause.summary)})),"guidance":row.guidance,
         "placement":placement,"inputs":row.inputs.iter().take(REASONS).collect::<Vec<_>>(),
         "inputs_omitted":row.inputs.len().saturating_sub(REASONS),
-        "presentation_complete":complete})
+        "presentation_complete":complete});
+    if let Some(more) = row.unlinked_inputs {
+        answer["unlinked_inputs"] = json!(more);
+    }
+    answer
 }
 fn change(row: &DerivedChange, placement: &WindowRowPlacement) -> Value {
     let change = &row.change;

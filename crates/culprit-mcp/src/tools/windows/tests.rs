@@ -350,8 +350,14 @@ fn a_window_is_told_in_the_names_of_its_record() {
             let written = serde_json::to_string(&answer["fix"]["sql"]).unwrap();
             assert_eq!(written, r#""CREATE INDEX \"ix\"\n    ON orders (note) WHERE note <> 'a\\b';""#);
         }
-        let record = json!({ "finding": present_json_value(&row, target).unwrap(), "placement": placement });
-        let answer = presentation::finding(&row, &placement, Some("SELECT 1"), true);
-        crate::record_names::assert_from_record(&answer, &record, &["presentation_complete"]);
+        let answered = |row: &DerivedFinding| {
+            let record = json!({ "finding": present_json_value(row, target).unwrap(), "placement": placement });
+            let answer = presentation::finding(row, &placement, Some("SELECT 1"), true);
+            crate::record_names::assert_from_record(&answer, &record, &["presentation_complete"]);
+            answer
+        };
+        assert_eq!(answered(&row).get("unlinked_inputs"), None);
+        let missing = DerivedFinding { unlinked_inputs: std::num::NonZeroU32::new(44), ..row };
+        assert_eq!(answered(&missing)["unlinked_inputs"], json!(44));
     }
 }
