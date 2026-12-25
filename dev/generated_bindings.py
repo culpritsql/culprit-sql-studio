@@ -191,7 +191,7 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     ActivityCaptureHeader DiagnosisRefusal DiagnosticAnalysisStatus DiagnosticCaptureDescription DiagnosticCheckpoint DiagnosticCheckpointPart
     DiagnosticLifecycle FocusedSnapshotHeader PagedCaptureHeader PagedSnapshotDescription
     DiagnosticRecoveryProof
-    EndedCase PollWatch Recurrence ShortWaits UnmeasuredWait WaitCrowd WaitHead WatchMark
+    EarlierTexts EndedCase PollWatch Recurrence ShortWaits UnmeasuredWait WaitCrowd WaitHead WatchMark
     QueryHistoryDescription QueryHistoryPopulationBinding QueryHistoryPopulationBindingEntry
     SampleHistoryHeader SnapshotCaptureHeader SourceReadHeader StateSnapshotDescription TelemetryCollection
     NativeRuntimePopulation NativeRuntimePopulationCatalog
@@ -287,7 +287,7 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     WaitCounterSnapshot
     DerivedCaller DerivedQueryIdentity DerivedIncidentQuery
     DerivedParticipants DerivedParticipant DerivedActor DerivedSighting DerivedSightingWait DerivedTransaction
-    DerivedWaitEdge DerivedWaitResource DerivedWaitBlocker DerivedSharedWait DerivedWaitCount DerivedParticipantStatement DerivedStatement
+    DerivedWaitEdge DerivedWaitResource DerivedWaitBlocker DerivedSharedWait DerivedWaitCount DerivedParticipantStatement DerivedStatement DerivedEarlierText
     DerivedStatementIdentity DerivedHistoryMatch DerivedHistoryPlan DerivedStatementSupport DerivedStatementProof
     DerivedNarrowing DerivedUnproven ResponsibleStatement ResponsiblePart DerivedPartProof
     DerivedIncident

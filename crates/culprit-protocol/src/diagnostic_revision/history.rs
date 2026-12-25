@@ -62,6 +62,10 @@ pub struct EpisodeHistory<Source, Signal, Report, Stages> {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub statements: Option<DiagnosticCaptureRef>,
+    /// A read before this incident that has the text of the same statements. It is known when the incident opens.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub earlier_texts: Option<DiagnosticCaptureRef>,
     /// Compact reference only; the complete event belongs to immutable revision history.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -136,6 +140,7 @@ impl<Source: DiagnosticSource, Signal: RevisionSignal, Report, Stages: Default>
             recovery: None,
             recurrence: None,
             statements: None,
+            earlier_texts: None,
             investigation_event: None,
         })
     }
@@ -445,6 +450,7 @@ mod tests {
             recovery: None,
             recurrence: None,
             statements: None,
+            earlier_texts: None,
             investigation_event: None,
         };
         assert!(history.is_single_point(&evidence, "2026-10-01T10:00:00.120000000Z"));

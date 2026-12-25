@@ -1,6 +1,7 @@
 //! Who took part in a case, as one read shows it: what each session did and ran, and who waited for whom.
 //!
 //! It blames nobody. The end of a chain is a session, and the statement next to it is only what it ran at that moment.
+use super::earlier_texts::EarlierRead;
 use super::waits::{WaitGroup, Waits, is_own_request, session_party, waited_ms};
 use culprit_model::{
     ActivityKey, Counter, Result,
@@ -11,14 +12,14 @@ use culprit_model::{
 use culprit_protocol::{
     ActivityWaitOwner, DiagnosticEvidenceRef,
     activity::{
-        ActivityBlockingFocusResult, ActivityFrameEvidence, ActivityIndex, ActivityLock, ChainMember, LockTaker,
-        MAX_CHAIN_MEMBERS, NativeSessionDetails, PreviousRequest, RequestCode, RequestPoint, RequestWork,
+        ActivityBlockingFocusResult, ActivityFrameEvidence, ActivityIndex, ActivityLock, ChainAnswer, ChainMember,
+        LockTaker, MAX_CHAIN_MEMBERS, NativeSessionDetails, PreviousRequest, RequestCode, RequestPoint, RequestWork,
     },
     blocking::{WaitNode, WaitPosition},
     derived_diagnosis::participants::{
-        DerivedActor, DerivedParticipant, DerivedParticipants, DerivedSharedWait, DerivedStatementProof,
-        DerivedStatementSupport, DerivedWaitBlocker, DerivedWaitCount, DerivedWaitEdge, DerivedWaitResource,
-        MAX_PARTICIPANTS, MAX_SHARED_WAITS, MAX_WAIT_EDGES,
+        DerivedActor, DerivedEarlierText, DerivedParticipant, DerivedParticipants, DerivedSharedWait,
+        DerivedStatementProof, DerivedStatementSupport, DerivedWaitBlocker, DerivedWaitCount, DerivedWaitEdge,
+        DerivedWaitResource, MAX_PARTICIPANTS, MAX_SHARED_WAITS, MAX_WAIT_EDGES,
     },
 };
 use std::borrow::Cow;
@@ -33,19 +34,26 @@ pub struct SeenAt<'f, 'a, Row> {
     pub sees_every_session: bool,
     /// The follow-up that read the texts of what these rows only name.
     pub answers: Option<&'f ActivityBlockingFocusResult<Row>>,
+    /// A read before this case that has the texts of the same statements.
+    pub earlier: Option<EarlierRead<'f, Row>>,
+}
+
+impl<'f, 'a, Row> SeenAt<'f, 'a, Row> {
+    pub fn new(
+        index: &'f ActivityIndex<'a, Row>,
+        receipts: &'f BTreeMap<ActivityKey, &'a DiagnosticEvidenceRef>,
+        at: &'f str,
+        sees_every_session: bool,
+    ) -> Self {
+        Self { index, receipts, at, sees_every_session, answers: None, earlier: None }
+    }
 }
 
 impl<'f, 'a, Row: culprit_protocol::activity::ActivityFrameEntry, Source>
     From<&'f ActivityFrameEvidence<'a, Row, Source>> for SeenAt<'f, 'a, Row>
 {
     fn from(frame: &'f ActivityFrameEvidence<'a, Row, Source>) -> Self {
-        Self {
-            index: frame.index(),
-            receipts: frame.references(),
-            at: &frame.native().at,
-            sees_every_session: frame.sees_every_session(),
-            answers: None,
-        }
+        Self::new(frame.index(), frame.references(), &frame.native().at, frame.sees_every_session())
     }
 }
 
@@ -54,26 +62,44 @@ impl<'f, N: NativeSessionDetails + Clone, L: Clone> SeenAt<'f, '_, RequestPoint<
         Self { answers, ..self }
     }
 
-    /// A text that the row has itself stays.
-    fn with_text<'r>(&self, row: &'r RequestPoint<N, L>) -> Cow<'r, RequestPoint<N, L>> {
-        let Some(answer) = self.answers.and_then(|result| result.texts_for(row)) else {
-            return Cow::Borrowed(row);
-        };
-        let mut row = row.clone();
-        if row.idle {
-            let ended = answer.code.clone().map(|code| PreviousRequest::Code { code });
-            row.previous = row.previous.or(ended);
-            return Cow::Owned(row);
-        }
-        if !row.statement.is_available() {
-            row.statement = answer.statement.clone();
-        }
-        let has_batch = row.code.as_ref().and_then(RequestCode::batch).is_some_and(DefinitionPayload::is_available);
-        if let Some(code) = answer.code.as_ref().filter(|_| !has_batch) {
-            row.code = Some(code.clone());
-        }
-        Cow::Owned(row)
+    pub fn with_earlier(self, earlier: Option<EarlierRead<'f, RequestPoint<N, L>>>) -> Self {
+        Self { earlier, ..self }
     }
+
+    /// The row with its text. One from before this case comes with its receipt, and only if there is no other.
+    fn with_text<'r>(&self, row: &'r RequestPoint<N, L>) -> (Cow<'r, RequestPoint<N, L>>, Option<DerivedEarlierText>) {
+        let own = self.answers.and_then(|result| result.texts_for(row));
+        let shown = own.map_or(Cow::Borrowed(row), |answer| Cow::Owned(with_answer(row, answer)));
+        let earlier = self.earlier.as_ref().filter(|_| !shows_a_text(&shown));
+        match earlier.and_then(|read| Some((read.text_of(row)?, read.receipt()))) {
+            Some((answer, receipt)) => (Cow::Owned(with_answer(&shown, answer)), Some(receipt)),
+            None => (shown, None),
+        }
+    }
+}
+
+fn shows_a_text<N, L>(row: &RequestPoint<N, L>) -> bool {
+    let batch = row.code.as_ref().and_then(RequestCode::batch);
+    let ended = row.previous.as_ref().and_then(PreviousRequest::text);
+    [Some(&row.statement), batch, ended].into_iter().flatten().any(DefinitionPayload::is_available)
+}
+
+/// A text that the row has itself stays.
+fn with_answer<N: Clone, L: Clone>(row: &RequestPoint<N, L>, answer: &ChainAnswer) -> RequestPoint<N, L> {
+    let mut row = row.clone();
+    if row.idle {
+        let ended = answer.code.clone().map(|code| PreviousRequest::Code { code });
+        row.previous = row.previous.or(ended);
+        return row;
+    }
+    if !row.statement.is_available() {
+        row.statement = answer.statement.clone();
+    }
+    let has_batch = row.code.as_ref().and_then(RequestCode::batch).is_some_and(DefinitionPayload::is_available);
+    if let Some(code) = answer.code.as_ref().filter(|_| !has_batch) {
+        row.code = Some(code.clone());
+    }
+    row
 }
 
 /// Everybody whom waits connect with `key`, and everybody who waits for `resource`.
@@ -307,9 +333,12 @@ impl<N: NativeSessionDetails + Clone, L: ActivityLock + Clone> Case<'_, '_, '_, 
             return Some(Ok(named));
         };
         let receipt = (*self.seen.receipts.get(&row.key)?).clone();
-        let shown = self.seen.with_text(row);
+        let (shown, text_from) = self.seen.with_text(row);
         let mut participant =
             DerivedParticipant::from_activity(&shown, roles, self.seen.at, one.waits, receipt.clone());
+        for (statement, read) in participant.statements.iter_mut().zip(text_from) {
+            statement.text_came_from(read);
+        }
         for transaction in participant.sightings.iter_mut().filter_map(|sighting| sighting.transaction.as_mut()) {
             transaction.id = row.open_transaction().map(str::to_owned);
             transaction.began = began(row);

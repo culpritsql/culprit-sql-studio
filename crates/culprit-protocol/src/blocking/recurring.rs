@@ -1,4 +1,6 @@
 //! What the polls recorded of a wait that comes and goes. `culprit-checks` decides how long its case goes on.
+use super::earlier_texts::{self, EarlierTexts, MAX_EARLIER_READS};
+use crate::DiagnosticCaptureRef;
 use culprit_model::{
     ActivityKey, Counter, UtcInstant, identity::valid_activity_label, valid_digest,
     wait_resources::ObservedWaitResource,
@@ -25,6 +27,8 @@ pub struct PollWatch {
     /// The cases of this scope that ended last, the newest at the end.
     pub ended: Vec<EndedCase>,
     pub short: ShortWaits,
+    /// What earlier reads brought back of statements, the newest at the end.
+    pub texts: Vec<EarlierTexts>,
 }
 
 /// Waits that opened no case, because one poll can't show that they go on. The next complete poll can.
@@ -110,6 +114,17 @@ impl PollWatch {
             && self.ended.len() <= MAX_ENDED_CASES
             && self.ended.iter().all(EndedCase::is_valid)
             && self.short.is_valid()
+            && self.texts.len() <= MAX_EARLIER_READS
+            && self.texts.iter().all(EarlierTexts::is_valid)
+    }
+
+    pub fn remember_texts(&mut self, read: EarlierTexts) {
+        earlier_texts::keep(&mut self.texts, read);
+    }
+
+    /// What has to stay in the store as long as the next poll can still use it.
+    pub fn captures(&self) -> impl Iterator<Item = &DiagnosticCaptureRef> {
+        self.texts.iter().map(|read| &read.capture)
     }
 
     /// The oldest one goes when there are too many.
@@ -238,6 +253,7 @@ mod tests {
             reached: WatchMark { polls: 1, covered_ms: Counter::new(0) },
             ended: vec![],
             short: ShortWaits::default(),
+            texts: vec![],
         };
         assert!(watch.is_valid());
         for number in 0..=MAX_ENDED_CASES {

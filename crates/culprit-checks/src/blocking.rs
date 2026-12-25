@@ -2,6 +2,7 @@
 
 mod activity;
 mod cases;
+mod earlier_texts;
 mod focus;
 mod graph;
 #[cfg(test)]
@@ -18,6 +19,7 @@ mod wording;
 mod worth;
 pub use activity::from_activity;
 pub use cases::{OpenCase, WaitCase};
+pub use earlier_texts::{EarlierRead, about_earlier_texts, earlier_texts};
 pub(crate) use focus::focused_root;
 pub use graph::analyze_graph_in;
 pub use missing_texts::about_missing_texts;

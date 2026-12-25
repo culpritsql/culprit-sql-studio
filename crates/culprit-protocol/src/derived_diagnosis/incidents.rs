@@ -150,7 +150,11 @@ impl<Session: Serialize, Cached: CachedStatementEvidence> DerivedIncident<Sessio
             && self.analysis_id == description.analysis_id
             && self.display == description.display
             && self.referenced_evidence().all(|reference| description.contains_capture_for(reference))
-            && self.participants.searched().all(|capture| description.contains_capture(capture))
+            && self
+                .participants
+                .searched()
+                .chain(self.participants.earlier_reads())
+                .all(|capture| description.contains_capture(capture))
     }
 }
 

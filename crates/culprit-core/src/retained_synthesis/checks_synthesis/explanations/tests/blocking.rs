@@ -13,8 +13,9 @@ use culprit_model::{
     plan::{DefinitionPayload, PayloadUnavailable},
 };
 use culprit_protocol::{
-    ActivityBlockingStatus, ActivityCondition, ActivityWaitOwner, CollectionStop, DiagnosticAnalysisStatus,
-    SourcePartition,
+    ActivityBlockingStatus, ActivityCaptureHeader, ActivityCondition, ActivityWaitOwner, CollectionStop,
+    DiagnosticAnalysisStatus, SourcePartition,
+    activity::ChainAnswer,
     collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue},
     derived_diagnosis::participants::DerivedParticipant,
 };
@@ -25,6 +26,15 @@ async fn idle_transaction(between: bool) -> EvidenceCapture {
 }
 
 async fn poll(between: bool, texts: bool) -> EvidenceCapture {
+    poll_with(between, |row| {
+        if !texts {
+            row.statement = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
+        }
+    })
+    .await
+}
+
+async fn poll_with(between: bool, change: impl Fn(&mut ActivityObservation)) -> EvidenceCapture {
     let (mut source, mut rows) = captures::activity();
     let snapshot = source.observation.activity().unwrap().clone();
     source.partition = SourcePartition::InstanceLocal {
@@ -53,11 +63,7 @@ async fn poll(between: bool, texts: bool) -> EvidenceCapture {
     if between {
         waits_for(middle, &blocker.key.session);
     }
-    if !texts {
-        for row in [waiter, middle, blocker] {
-            row.statement = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
-        }
-    }
+    [waiter, middle, blocker].into_iter().for_each(|row| change(row));
     ReadOnlyFixture::capture_selected(source, rows, 1, &at, &[EvidenceFamily::ActivityObservations]).await
 }
 
@@ -73,6 +79,18 @@ fn explained(
     signal: impl FnOnce(ActivityKey) -> DiagnosticSignal,
     unread: Option<DiagnosticAnalysisIssue>,
 ) -> Explanation {
+    explained_after(None, poll, position, signal, unread)
+}
+
+/// The same, and an earlier read has the texts.
+fn explained_after(
+    earlier: Option<&EvidenceCapture>,
+    poll: &EvidenceCapture,
+    position: usize,
+    signal: impl FnOnce(ActivityKey) -> DiagnosticSignal,
+    unread: Option<DiagnosticAnalysisIssue>,
+) -> Explanation {
+    let earlier = earlier.map(|read| read.verified_original().unwrap());
     let poll = poll.verified_original().unwrap();
     let TelemetryRecord::Activity(row) = &poll.records()[position].row().record else { panic!("expected activity") };
     let signal = signal(row.key.clone());
@@ -83,8 +101,10 @@ fn explained(
         episode.analysis = DiagnosticAnalysisStatus::Deferred;
         episode.issue = unread;
     }
+    episode.earlier_texts = earlier.as_ref().map(|read| read.reference(0).unwrap().capture_ref());
     let roster = culprit_portable_roster::builtin_roster();
-    IncidentExplanations::new(&[&poll]).for_episode_in(&episode, &roster).unwrap()
+    let captures: Vec<_> = std::iter::once(&poll).chain(&earlier).collect();
+    IncidentExplanations::new(&captures).for_episode_in(&episode, &roster).unwrap()
 }
 
 #[tokio::test]
@@ -150,4 +170,44 @@ async fn an_incident_without_the_texts_keeps_its_chain_and_says_what_is_missing(
     }
     let said = explained(&poll(true, true).await, 0, lock_wait, Some(DiagnosticAnalysisIssue::Queued));
     assert!(!said.limitations.iter().any(|limit| limit.render().contains("SQL of these")), "nothing is missing");
+}
+
+/// The question about this incident is still on its way. An earlier incident had the same statement.
+#[tokio::test]
+async fn an_incident_shows_the_text_that_an_earlier_read_has_and_says_where_it_is_from() {
+    let (mut source, _, rows) = crate::telemetry::blocking_fixture(true);
+    let SourceObservation::Activity {
+        snapshot, header: Some(ActivityCaptureHeader::FocusedBlocking { result }), ..
+    } = &mut source.observation
+    else {
+        panic!("a read of blocked sessions")
+    };
+    let original = &mut result.focus.original;
+    original.query_hash = Some("AB12".into());
+    let (name, hash) = (original.statement_identity.clone(), original.query_hash.clone());
+    result.answers = vec![ChainAnswer {
+        key: original.key.clone(),
+        statement: DefinitionPayload::from_redacted_text("UPDATE orders SET paid = ?".into()),
+        code: None,
+        lock: None,
+    }];
+    let (at, rows) = (snapshot.at.clone(), rows.into_iter().map(TelemetryRecord::from).collect());
+    let read = ReadOnlyFixture::capture_selected(source, rows, 1, &at, &[EvidenceFamily::ActivityObservations]).await;
+    for (hash, known) in [(hash, true), (Some("CD34".to_owned()), false)] {
+        let named = poll_with(true, |row| {
+            row.statement = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
+            if !row.idle {
+                (row.statement_identity, row.query_hash) = (name.clone(), hash.clone());
+            }
+        })
+        .await;
+        let lock_wait = |key| DiagnosticSignal::LockWait { key, head: None };
+        let queued = Some(DiagnosticAnalysisIssue::Queued);
+        let said = explained_after(Some(&read), &named, 0, lock_wait, queued);
+        let statement = said.participants.get("61").unwrap().statements[0].statement();
+        assert_eq!(statement.sql.is_available(), known);
+        assert_eq!(statement.text_from.as_ref().map(|read| read.read_at.is_empty()), known.then_some(false));
+        let limits: Vec<_> = said.limitations.iter().map(|limit| limit.render()).collect();
+        assert_eq!(limits.iter().any(|limit| limit.contains("the same name and the same hash")), known, "{limits:?}");
+    }
 }

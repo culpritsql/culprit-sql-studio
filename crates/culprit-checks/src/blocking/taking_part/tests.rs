@@ -22,7 +22,7 @@ fn seen<T>(rows: &[Point], complete: bool, look: impl FnOnce(SeenAt<'_, '_, Poin
     let index = index(rows);
     let receipts: Vec<_> = rows.iter().map(receipt).collect();
     let receipts = rows.iter().zip(&receipts).map(|(row, receipt)| (row.key.clone(), receipt)).collect();
-    look(SeenAt { index: &index, receipts: &receipts, at: AT, sees_every_session: complete, answers: None })
+    look(SeenAt::new(&index, &receipts, AT, complete))
 }
 
 fn read(rows: &[Point], complete: bool, key: &ActivityKey, page: Option<&ObservedWaitResource>) -> DerivedParticipants {

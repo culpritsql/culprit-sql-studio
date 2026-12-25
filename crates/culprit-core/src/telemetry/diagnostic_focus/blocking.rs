@@ -4,6 +4,7 @@ use crate::telemetry::{
     ActivityFrameEvidence, ActivityObservation, CollectionDescription, DiagnosticActivityRow, DiagnosticEpisode,
     DiagnosticInvestigationIntent, DiagnosticReport,
 };
+use culprit_checks::blocking::EarlierRead;
 use culprit_model::error::Result;
 use culprit_model::identity::{FocusedRequestBinding, FocusedRequestMembership};
 use culprit_protocol::diagnostic_revision::FocusResult;
@@ -19,7 +20,7 @@ pub fn analyze_diagnostic_blocking(
     intent: Option<&DiagnosticInvestigationIntent>,
 ) -> Result<DiagnosticFocusUpdate> {
     let checkpoint = focused_checkpoint(source, input, previous, analyzed_at, intent)?;
-    let Some((_, result)) = source.observation.focused_blocking_result() else {
+    let Some((read, result)) = source.observation.focused_blocking_result() else {
         return Err(culprit_model::locate_error!(invalid()));
     };
     let frame =
@@ -27,7 +28,7 @@ pub fn analyze_diagnostic_blocking(
     if !frame.accepts_focused_blocking(result) {
         return Err(culprit_model::locate_error!(invalid()));
     }
-    checkpoint.apply(
+    let mut update = checkpoint.apply(
         [&result.focus.parent],
         |before| before.analysis.needs_work() && before.matches_blocking_focus(&result.focus),
         |_| {
@@ -63,7 +64,11 @@ pub fn analyze_diagnostic_blocking(
                 FocusResult::missing_detail(result.binding)
             })
         },
-    )
+    )?;
+    if let Some(watch) = update.checkpoint.watch.as_mut() {
+        EarlierRead { result, read_at: &read.observed_until, capture: input }.remember_in(watch)?;
+    }
+    Ok(update)
 }
 
 impl DiagnosticEpisode {

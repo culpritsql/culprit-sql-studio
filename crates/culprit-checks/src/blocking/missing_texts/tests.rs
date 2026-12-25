@@ -16,8 +16,8 @@ fn chain(text: DefinitionPayload) -> DerivedParticipants {
     let rows = [waiter, blocker];
     let receipts: Vec<_> = rows.iter().map(receipt).collect();
     let receipts: BTreeMap<_, _> = rows.iter().zip(&receipts).map(|(row, one)| (row.key.clone(), one)).collect();
-    let (index, at) = (index(&rows), "2026-11-13T11:00:00.1Z");
-    let seen = SeenAt { index: &index, receipts: &receipts, at, sees_every_session: true, answers: None };
+    let index = index(&rows);
+    let seen = SeenAt::new(&index, &receipts, "2026-11-13T11:00:00.1Z", true);
     taking_part(&seen, &rows[0].key, None).unwrap()
 }
 

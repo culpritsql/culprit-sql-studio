@@ -6,7 +6,7 @@ use super::{
 };
 #[cfg(test)]
 use crate::telemetry::DiagnosticRevision;
-use culprit_checks::blocking::{is_over, longest_of_each, waits_for_lock, watched, worth_a_case};
+use culprit_checks::blocking::{earlier_texts, is_over, longest_of_each, waits_for_lock, watched, worth_a_case};
 use culprit_model::{ActivityKey, ActivityScopeBasis, error_detail::CollectionStop, waits::WaitMechanism};
 use culprit_protocol::diagnostic_revision::RevisionSignal;
 use culprit_protocol::{
@@ -114,6 +114,9 @@ pub fn observe_diagnostic_activity(
             let reference = reference.ok_or_else(|| culprit_model::locate_error!(invalid()))?;
             batch.observe(&signal, reference, |episode, before| {
                 episode.count_sample(waiting.len(), &watch);
+                if before.is_none() && matches!(episode.signal, DiagnosticSignal::LockWait { .. }) {
+                    episode.earlier_texts = earlier_texts(&watch, &(&frame).into(), &row.key)?;
+                }
                 match episode.plan_focus(source, row, reference)? {
                     DiagnosticFocusPlan::Ready(focus) => focuses.push((episode.id.clone(), *focus)),
                     DiagnosticFocusPlan::Unavailable(issue) if before.is_none() => {

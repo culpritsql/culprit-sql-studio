@@ -710,10 +710,12 @@ fn a_same_session_relationship_keeps_both_requests_but_never_selects_an_owner_re
 /// Without a row, only the texts say that this read belongs to the incident.
 #[test]
 fn a_chain_that_is_gone_leaves_its_statements_if_the_server_still_knew_them() {
+    let with_hash = |id: &str| ActivityObservation { query_hash: Some("AB12".into()), ..frames::request(id) };
     for known in [true, false] {
-        let (mut source, asked, rows) = fixture(true);
+        let (mut source, asked, rows) = fixture_from(true, frames::source(1), with_hash);
         let (_, checkpoint) = original_checkpoint(&asked.focus);
         let input = current_references(&source, &rows)[0].capture_ref();
+        let at = culprit_model::UtcInstant::parse(&asked.focus.original_observed_at).unwrap();
         let SourceObservation::Activity {
             snapshot,
             header: Some(ActivityCaptureHeader::FocusedBlocking { result }),
@@ -736,8 +738,16 @@ fn a_chain_that_is_gone_leaves_its_statements_if_the_server_still_knew_them() {
                 lock: None,
             }];
         }
+        let watch = culprit_checks::blocking::watched(None, &asked.focus.parent.source_scope_id, &at, true);
+        let checkpoint = DiagnosticCheckpoint { watch: Some(watch), ..checkpoint };
         let update =
             analyze_diagnostic_blocking(&source, &input, &[], &checkpoint, "2026-11-13T11:00:01Z", None).unwrap();
+        let remembered: Vec<_> = update.checkpoint.watch.iter().flat_map(|watch| watch.captures()).collect();
+        assert_eq!(
+            remembered,
+            if known { vec![&input] } else { vec![] },
+            "the next incident can show the text at once"
+        );
         let episode = &update.checkpoint.episodes[0];
         let issue =
             if known { DiagnosticAnalysisIssue::OnlyStatements } else { DiagnosticAnalysisIssue::NativeContextGone };

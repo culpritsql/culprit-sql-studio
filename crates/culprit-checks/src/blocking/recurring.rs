@@ -10,7 +10,7 @@ use culprit_model::{
 };
 use culprit_protocol::{
     activity::{ActivityIndex, ActivityLock, ActivityPoint, ActivitySession},
-    blocking::{PollWatch, Recurrence, WatchMark},
+    blocking::{EarlierTexts, PollWatch, Recurrence, WatchMark},
     collector_fleet::DiagnosticAnalysisIssue,
 };
 use std::cmp::Reverse;
@@ -20,6 +20,9 @@ pub(super) const QUIET_MS: u64 = 15 * 60 * 1_000;
 /// A poll says this much at most about the time before it. The time between two polls that lie further apart, because
 /// others failed, isn't quiet.
 const POLL_COVERS_MS: u64 = 2 * 60 * 1_000;
+
+/// Statements of a nightly job come back the next day. The read has to stay in the collector's store until then.
+const TEXTS_LAST_HOURS: i64 = 25;
 
 /// Everybody whom one poll saw wait for the same thing.
 pub struct SharedWait<'a, Wait, Row> {
@@ -46,7 +49,13 @@ pub fn watched(previous: Option<&PollWatch>, scope_id: &str, at: &UtcInstant, se
         ended: previous.map(|watch| watch.ended.clone()).unwrap_or_default(),
         // An incomplete poll doesn't show that a wait is gone.
         short: previous.filter(|_| !sees_every_session).map(|watch| watch.short.clone()).unwrap_or_default(),
+        texts: previous.map(|watch| still_useful(&watch.texts, at)).unwrap_or_default(),
     }
+}
+
+fn still_useful(texts: &[EarlierTexts], at: &UtcInstant) -> Vec<EarlierTexts> {
+    let is_recent = |read: &&EarlierTexts| (at.datetime() - read.read_at.datetime()).num_hours() < TEXTS_LAST_HOURS;
+    texts.iter().filter(is_recent).cloned().collect()
 }
 
 /// Joins the requests that wait for the same thing.

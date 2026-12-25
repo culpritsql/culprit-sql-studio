@@ -268,6 +268,7 @@
   "view.blocking.synthesis.idle_transaction.mechanism": "Session {head} was idle with an open transaction. Its locks blocked {count} {n, plural, one {session} other {sessions}}. The SQL visible at capture time may differ from the statement that acquired the locks.",
   "view.blocking.synthesis.idle_transaction.victim": "Waiting for idle session {head}, which had an open transaction{has_age, select, yes { ({duration} old)} other {}}.",
   "view.blocking.texts.coming": "The SQL of these statements is on its way.",
+  "view.blocking.texts.earlier": "The SQL comes from an earlier read, at {at}. The server gave both statements the same name and the same hash, so it's the same statement and not only a similar one.",
   "view.blocking.texts.unread": "The SQL of these statements wasn't read. {reason}",
   "view.blocking.title": "Captured blocking",
   "view.blocking.verify": "Use another explicitly selected, generation-checked observation to verify the relationship. A later missing row or changed request alone does not establish that the original incident recovered.",

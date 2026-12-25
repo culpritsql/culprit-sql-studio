@@ -77,14 +77,22 @@ impl DerivedParticipantStatement {
 
     /// The statement and the batch around it, as far as they were read.
     pub fn texts_mut(&mut self) -> impl Iterator<Item = &mut DefinitionPayload> {
-        let statement = match self {
+        self.statement_mut().texts_mut()
+    }
+
+    /// Its text is from a read before this case.
+    pub fn text_came_from(&mut self, read: DerivedEarlierText) {
+        self.statement_mut().text_from = Some(read);
+    }
+
+    fn statement_mut(&mut self) -> &mut DerivedStatement {
+        match self {
             Self::Suffered { statement }
             | Self::Current { statement }
             | Self::Previous { statement }
             | Self::Supported { statement, .. } => statement,
             Self::Responsible { statement } => &mut statement.statement,
-        };
-        statement.texts_mut()
+        }
     }
 
     pub fn evidence(&self) -> impl Iterator<Item = &DiagnosticEvidenceRef> {
@@ -137,6 +145,20 @@ pub struct DerivedStatement {
     pub observed_at: Option<String>,
     /// `None` until somebody could look for it in the query history.
     pub history: Option<DerivedHistoryMatch>,
+    /// The read that has the text, if it was before this case. The server gave both statements the same name and the
+    /// same hash. `None` if the text was read for this case, or if there is none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub text_from: Option<DerivedEarlierText>,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub struct DerivedEarlierText {
+    pub read_at: String,
+    pub capture: DiagnosticCaptureRef,
 }
 
 impl DerivedStatement {
@@ -150,6 +172,7 @@ impl DerivedStatement {
             sql,
             observed_at: None,
             history: None,
+            text_from: None,
         }
     }
 
@@ -176,8 +199,8 @@ impl DerivedStatement {
 
     fn redact(&mut self, grammar: &GrammarProfile) {
         self.texts_mut().for_each(|text| text.redact_for_grammar(grammar));
-        let Self { identity, code, query_hash, history_name, object, sql, observed_at, history } = self;
-        public((identity, code, query_hash, history_name, sql, observed_at, history));
+        let Self { identity, code, query_hash, history_name, object, sql, observed_at, history, text_from } = self;
+        public((identity, code, query_hash, history_name, sql, observed_at, history, text_from));
         keep_name(object, grammar);
     }
 
@@ -197,6 +220,7 @@ impl DerivedStatement {
             && valid_sql_payload(&self.sql)
             && self.observed_at.as_deref().is_none_or(super::utc)
             && self.history.as_ref().is_none_or(DerivedHistoryMatch::is_valid)
+            && self.text_from.as_ref().is_none_or(|read| read.capture.is_valid() && super::utc(&read.read_at))
     }
 }
 

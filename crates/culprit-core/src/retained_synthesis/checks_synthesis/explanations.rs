@@ -2,9 +2,12 @@
 use crate::evidence::NativeProjection;
 use crate::facts::EngineFact;
 use crate::retained_synthesis::{activity, operational_reports::SingleSource};
-use crate::telemetry::{NativeDataset, NativeDiagnosticReport, ProviderIncident};
+use crate::telemetry::{ActivityObservation, NativeDataset, NativeDiagnosticReport, ProviderIncident};
 use culprit_check_kit::incident_limit::Trouble;
-use culprit_checks::{blocking::SeenAt, views::retained_failures::FailurePoint};
+use culprit_checks::{
+    blocking::{EarlierRead, SeenAt},
+    views::retained_failures::FailurePoint,
+};
 use culprit_protocol::DeadlockEvent;
 use culprit_protocol::synthesis_output_budget::incident_queries::deduplicate;
 
@@ -17,7 +20,9 @@ use super::{
 };
 use crate::retained_synthesis::collected_evidence::native_operations::{OperationalProjection, declared_meaning};
 use culprit_model::locate_error;
-use culprit_protocol::{DiagnosticLifecycle, derived_diagnosis::participants::DerivedParticipants};
+use culprit_protocol::{
+    DiagnosticCaptureRef, DiagnosticLifecycle, derived_diagnosis::participants::DerivedParticipants,
+};
 
 /// The host supplies the query identity union used by the registered engine interpreters.
 pub type Explanation = culprit_protocol::derived_diagnosis::explanation::IncidentExplanation<DerivedIncidentQuery>;
@@ -166,7 +171,8 @@ impl<'a> IncidentExplanations<'a> {
             if matches!(episode.signal, DiagnosticSignal::LockWait { .. }) {
                 let (analysis, issue) = (episode.analysis, episode.issue.as_ref());
                 let missing = culprit_checks::blocking::about_missing_texts(&explanation.participants, analysis, issue);
-                missing.into_iter().for_each(|sentence| explanation.add_limitation(sentence));
+                let earlier = culprit_checks::blocking::about_earlier_texts(&explanation.participants);
+                earlier.into_iter().chain(missing).for_each(|sentence| explanation.add_limitation(sentence));
             }
         }
         for sentence in episode.recurrence.iter().flat_map(culprit_checks::blocking::how_often) {
@@ -184,13 +190,21 @@ impl<'a> IncidentExplanations<'a> {
         let recorded = activity::recorded(poll)?;
         let frame = recorded.frame()?;
         let resource = episode.signal.contended_resource();
-        let answers = match &episode.statements {
-            Some(read) => self.originals.capture(read)?,
-            None => None,
-        };
-        let answers = answers.and_then(|read| read.projection().source().observation.focused_blocking_result());
-        let seen = SeenAt::from(&frame).with_answers(answers.map(|(_, result)| result));
+        let answers = self.texts(episode.statements.as_ref())?.map(|read| read.result);
+        let earlier = self.texts(episode.earlier_texts.as_ref())?;
+        let seen = SeenAt::from(&frame).with_answers(answers).with_earlier(earlier);
         culprit_checks::blocking::taking_part(&seen, &actor.key, resource).map(Some)
+    }
+
+    /// What this capture brought back of the statements that a poll had named.
+    fn texts<'r>(
+        &'r self,
+        capture: Option<&'r DiagnosticCaptureRef>,
+    ) -> Result<Option<EarlierRead<'r, ActivityObservation>>> {
+        let Some(capture) = capture else { return Ok(None) };
+        let Some(read) = self.originals.capture(capture)? else { return Ok(None) };
+        let found = read.projection().source().observation.focused_blocking_result();
+        Ok(found.map(|(point, result)| EarlierRead { result, read_at: &point.observed_until, capture }))
     }
 }
 

@@ -43,8 +43,9 @@ pub use limits::{MAX_NARROWED_STATEMENTS, MAX_PARTICIPANT_BYTES, MAX_PARTICIPANT
 pub use parts::{DerivedPartProof, ResponsiblePart};
 pub use resources::DerivedWaitResource;
 pub use statements::{
-    DerivedHistoryMatch, DerivedHistoryPlan, DerivedNarrowing, DerivedParticipantStatement, DerivedStatement,
-    DerivedStatementIdentity, DerivedStatementProof, DerivedStatementSupport, DerivedUnproven, ResponsibleStatement,
+    DerivedEarlierText, DerivedHistoryMatch, DerivedHistoryPlan, DerivedNarrowing, DerivedParticipantStatement,
+    DerivedStatement, DerivedStatementIdentity, DerivedStatementProof, DerivedStatementSupport, DerivedUnproven,
+    ResponsibleStatement,
 };
 
 /// The description of a resource can have thousands of characters.
@@ -618,6 +619,12 @@ impl DerivedParticipants {
             .chain(self.edges.iter().flat_map(|edge| &edge.evidence))
             .chain(self.shared_waits.iter().flat_map(|wait| &wait.evidence))
             .chain(self.parts.iter().flat_map(ResponsiblePart::evidence))
+    }
+
+    /// The reads before this case that have a text which it shows.
+    pub fn earlier_reads(&self) -> impl Iterator<Item = &DiagnosticCaptureRef> {
+        let statements = self.entries.iter().flat_map(DerivedParticipant::known_statements);
+        statements.filter_map(|statement| Some(&statement.text_from.as_ref()?.capture))
     }
 
     /// The captures in which a statement was looked for and not found.

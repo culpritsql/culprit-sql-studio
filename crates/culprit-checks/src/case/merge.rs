@@ -394,7 +394,7 @@ fn with_details(mut known: DerivedStatement, later: DerivedStatement) -> Derived
     fill(&mut known.object, later.object);
     fill(&mut known.observed_at, later.observed_at);
     if !known.sql.is_available() && later.sql.is_available() {
-        known.sql = later.sql;
+        (known.sql, known.text_from) = (later.sql, later.text_from);
     }
     match (&mut known.history, later.history) {
         (Some(known), Some(later)) => strengthen(known, later),

@@ -78,6 +78,12 @@ impl ChainAnswer {
             })
     }
 
+    /// Whether it has the SQL of a statement or of a whole batch.
+    pub fn has_text(&self) -> bool {
+        let batch = self.code.as_ref().and_then(RequestCode::batch);
+        self.statement.is_available() || batch.is_some_and(DefinitionPayload::is_available)
+    }
+
     fn is_valid<N: RequestSession, L>(&self, asked: &RequestPoint<N, L>) -> bool {
         let lock_fits = self.lock.as_ref().is_none_or(|lock| match lock {
             LockTaker::Statement { .. } | LockTaker::ProbablyStatement => asked.statement_identity.is_some(),

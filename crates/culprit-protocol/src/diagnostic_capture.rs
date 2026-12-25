@@ -362,7 +362,7 @@ pub struct DiagnosticCheckpoint<Episode> {
     pub episodes: Vec<Episode>,
 }
 impl<Episode: CheckpointEpisode> DiagnosticCheckpoint<Episode> {
-    /// Pin or retain exactly the evidence behind the current episodes. The checkpoint input
+    /// Pin or retain exactly the evidence behind the current episodes and what the polls remember. The checkpoint input
     /// and the controller output have their own lifetimes and are tracked by the caller.
     pub fn visit_episode_captures(&self, mut visit: impl FnMut(&str) -> Result<()>) -> Result<()> {
         for episode in &self.episodes {
@@ -373,6 +373,9 @@ impl<Episode: CheckpointEpisode> DiagnosticCheckpoint<Episode> {
                     visit(observation_id)?;
                 }
             }
+        }
+        for capture in self.watch.iter().flat_map(PollWatch::captures) {
+            visit(&capture.capture.observation_id)?;
         }
         Ok(())
     }

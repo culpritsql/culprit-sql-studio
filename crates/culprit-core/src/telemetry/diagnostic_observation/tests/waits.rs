@@ -2,10 +2,13 @@ use super::{
     ActivityBlockingStatus, ActivityCondition, ActivityObservation, ActivityScopeBasis, DiagnosticEpisode,
     DiagnosticFocus, DiagnosticLifecycle, DiagnosticSignal, actor, frame, frame_for, lock_wait_actor, observe,
 };
-use culprit_model::{Counter, EngineId};
+use crate::telemetry::ActivityBlockingFocusResult;
+use culprit_checks::blocking::EarlierRead;
+use culprit_model::{Counter, EngineId, plan::DefinitionPayload};
 use culprit_portable_roster::engine_ids::{MYSQL, POSTGRES, YUGABYTE};
 use culprit_protocol::{
-    ActivityWaitOwner, DiagnosticAnalysisStatus, UnknownWaitOwner, collector_fleet::DiagnosticAnalysisIssue,
+    ActivityWaitOwner, DiagnosticAnalysisStatus, UnknownWaitOwner, activity::ChainAnswer,
+    collector_fleet::DiagnosticAnalysisIssue,
 };
 
 fn session(id: &str) -> ActivityWaitOwner {
@@ -219,4 +222,42 @@ fn a_question_that_nobody_asked_yet_outlives_the_wait() {
     assert!(over.checkpoint.episodes.is_empty());
     let [ended] = over.revisions.as_slice() else { panic!("one revision") };
     assert_eq!(ended.episode.analysis, DiagnosticAnalysisStatus::Unresolved);
+}
+
+/// The read for the first incident brought back the text. The next one with the same statement has it when it opens.
+#[test]
+fn a_new_case_with_a_known_statement_says_which_read_has_its_text() {
+    let ran = |id: &str, owner: &str, hash: &str| {
+        let mut row = behind(id, owner);
+        row.query_hash = Some(hash.into());
+        row
+    };
+    let first = observe(&frame(1, vec![ran("60", "51", "AB12"), idle("51", "9001")], true), None);
+    assert_eq!(only(&first.checkpoint.episodes).earlier_texts, None);
+    let [(_, DiagnosticFocus::Blocking { focus, .. })] = first.focuses.as_slice() else { panic!("one question") };
+    let answer = ChainAnswer {
+        key: focus.original.key.clone(),
+        statement: DefinitionPayload::from_redacted_text("UPDATE orders SET paid = ?".into()),
+        code: None,
+        lock: None,
+    };
+    let (_, result, _) = crate::telemetry::blocking_fixture(true);
+    let result =
+        ActivityBlockingFocusResult { focus: focus.as_ref().clone(), chain: vec![], answers: vec![answer], ..result };
+    let (mut before, mut capture) = (first.checkpoint.clone(), first.checkpoint.input.clone());
+    capture.capture.observation_id = "texts".into();
+    let watch = before.watch.as_mut().unwrap();
+    let read_at = watch.at.as_str().to_owned();
+    EarlierRead { result: &result, read_at: &read_at, capture: &capture }.remember_in(watch).unwrap();
+    for (hash, known) in [("AB12", Some(&capture)), ("CD34", None)] {
+        let next = observe(&frame(2, vec![ran("70", "52", hash), idle("52", "9002")], true), Some(&before));
+        assert_eq!(only(&next.checkpoint.episodes).earlier_texts.as_ref(), known);
+        let mut kept = Vec::new();
+        let keep = |id: &str| {
+            kept.push(id.to_owned());
+            Ok(())
+        };
+        next.checkpoint.visit_episode_captures(keep).unwrap();
+        assert!(kept.iter().any(|id| id == "texts"), "the case after this one can need it");
+    }
 }
