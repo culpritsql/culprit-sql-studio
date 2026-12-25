@@ -72,6 +72,7 @@ pub fn configured(binding: QueryHelperBinding) -> Result<QueryHelperAssets> {
         QueryExample { name: "incidents", query: format!("SELECT * FROM {n}Incidents({args})") },
         QueryExample { name: "history", query: format!("SELECT * FROM {n}IncidentHistory({args})") },
         QueryExample { name: "findings", query: format!("SELECT * FROM {n}Findings({args})") },
+        QueryExample { name: "finding-history", query: format!("SELECT * FROM {n}FindingHistory({args})") },
         QueryExample { name: "changes", query: format!("SELECT * FROM {n}Changes({args})") },
         QueryExample {
             name: "new-recorded-incident-alert",

@@ -168,13 +168,19 @@ $NHistoryWindow(window_from,window_until,asof) | join kind=leftsemi Matches on R
 .create-or-alter function $NFindingWindow(window_from:datetime,window_until:datetime,asof:datetime) {
 $NFindingRows(asof) | where window_from >= $FROM and window_from < window_until and window_until <= asof and ($ANALYZER_MATCH) and RulesVersion == $RULES
 | where OriginalObservedFrom < window_until and OriginalObservedUntil >= window_from
-| project ResourceId,ConnectionAlias,DatabaseName,DatabaseNameKnown=HasDatabaseName,Environment,EnvironmentKnown=HasEnvironment,Title,Summary,FindingId,CheckId,Severity,Actionability,Confidence,Subject,Impact,Metrics,Headline,HeadlineKnown=HasHeadline,Sql,SqlKnown=HasSql,SqlKind,SqlKindKnown=HasSqlKind,QueryIds,PlanIds,AffectedQueries,Participants,ResponsibleParts,AttributionStatus,Claims,Score,Shares,SharesOverDay,ConfidenceReasons,DeveloperAction,Verification,Caveats,Inactive,Guidance,
+| project ResourceId,ConnectionAlias,DatabaseName,DatabaseNameKnown=HasDatabaseName,Environment,EnvironmentKnown=HasEnvironment,Title,Summary,CaseId,SubjectId,FindingId,CheckId,Severity,Actionability,Confidence,Subject,Impact,Metrics,Headline,HeadlineKnown=HasHeadline,Sql,SqlKnown=HasSql,SqlKind,SqlKindKnown=HasSqlKind,QueryIds,PlanIds,AffectedQueries,Participants,ResponsibleParts,AttributionStatus,Claims,Score,Shares,SharesOverDay,ConfidenceReasons,DeveloperAction,Verification,Caveats,Inactive,Guidance,
     OriginalObservedFrom,OriginalObservedUntil,SourceId,LogicalSourceId,Details,InterpretationRecordedAt=RecordedAt,RulesVersion,Analyzer,FindingEvaluations,InputReadComplete,OutputCoverage,OutputLimitations,ContextIssues
 }
 
-.create-or-alter function $NFindings(resource:string,window_from:datetime,window_until:datetime,asof:datetime) {
+.create-or-alter function $NFindingHistory(resource:string,window_from:datetime,window_until:datetime,asof:datetime) {
 let Matches=$NResourceSelection(resource,asof) | where MatchCount == 1 | project ResourceId;
 $NFindingWindow(window_from,window_until,asof) | join kind=leftsemi Matches on ResourceId | project-away ResourceId
+}
+
+.create-or-alter function $NFindings(resource:string,window_from:datetime,window_until:datetime,asof:datetime) {
+$NFindingHistory(resource,window_from,window_until,asof)
+| order by CaseId asc,OriginalObservedUntil desc,InterpretationRecordedAt desc,FindingId asc
+| where row_number(1,CaseId != prev(CaseId)) == 1
 }
 
 
@@ -266,8 +272,10 @@ Selected
 }
 
 .create-or-alter function $NNewHighFindings(resource:string,window_from:datetime,window_until:datetime,asof:datetime) {
-$NFindings(resource,window_from,window_until,asof)
+$NFindingHistory(resource,window_from,window_until,asof)
 | where Severity == "high" and Actionability in ("needs-attention","optional-improvement") and not(Inactive) and InputReadComplete and tostring(OutputCoverage.findings.state) == "evaluated"
+| order by CaseId asc,OriginalObservedUntil desc,InterpretationRecordedAt desc,FindingId asc
+| where row_number(1,CaseId != prev(CaseId)) == 1
 }
 
 .create-or-alter function $NNewHighFindingsDuring(resource:string,window_from:datetime,window_until:datetime) {
@@ -280,8 +288,10 @@ Selected
 let Marks=$NChanges(resource,window_from,window_until,asof)
     | where ChangeKind in ("mark","index","setting","code","version")
     | summarize ProximityMarks=make_set(strcat(ChangeKind,": ",Title),8) by ConnectionAlias;
-$NFindings(resource,window_from,window_until,asof)
+$NFindingHistory(resource,window_from,window_until,asof)
 | where CheckId in ($REGRESSION_CHECKS) and Actionability in ("needs-attention","optional-improvement") and not(Inactive) and InputReadComplete and tostring(OutputCoverage.findings.state) == "evaluated"
+| order by CaseId asc,OriginalObservedUntil desc,InterpretationRecordedAt desc,FindingId asc
+| where row_number(1,CaseId != prev(CaseId)) == 1
 | join kind=leftouter Marks on ConnectionAlias
 | extend ProximityMarks=coalesce(ProximityMarks,dynamic([])),ProximityProof=false
 }
@@ -339,7 +349,7 @@ let Incidents=$NHeads(asof)
     | summarize ActiveIncidents=countif(Lifecycle == "active"),UncertainIncidents=countif(Lifecycle == "uncertain") by ResourceId;
 let Findings=$NFindingWindow(window_from,window_until,asof)
     | where not(Inactive)
-    | summarize HighFindings=countif(Severity == "high" and Actionability in ("needs-attention","optional-improvement")),ActionableFindings=countif(Actionability in ("needs-attention","optional-improvement")) by ResourceId;
+    | summarize HighFindings=count_distinctif(CaseId,Severity == "high" and Actionability in ("needs-attention","optional-improvement")),ActionableFindings=count_distinctif(CaseId,Actionability in ("needs-attention","optional-improvement")) by ResourceId;
 let Changes=$NChangeWindow(window_from,window_until,asof)
     | summarize RecentChanges=count() by ResourceId;
 Status

@@ -144,6 +144,24 @@ fn episode_heads_precede_window_and_rules_selection_and_alerts_join_first_origin
     assert!(!text.contains("target.identity.database"));
 }
 
+/// 24 analyses of one day find the same missing index 24 times. That's one thing to do.
+#[test]
+fn a_cause_is_listed_and_counted_once_and_its_history_has_every_row() {
+    let assets = configured(binding()).unwrap();
+    for name in ["PilotFindings", "PilotNewHighFindings", "PilotNewRegressions"] {
+        let listed = definition(&assets.commands, name);
+        assert!(listed.contains("PilotFindingHistory("), "{name} starts from every row");
+        assert!(listed.matches("CaseId").count() >= 1, "{name}");
+        let (filter, newest) = (listed.rfind("InputReadComplete"), listed.find("CaseId").unwrap());
+        assert!(filter.is_none_or(|filter| filter < newest), "{name} filters before it takes the newest row");
+    }
+    assert!(!definition(&assets.commands, "PilotFindingHistory").contains("CaseId"));
+    assert!(definition(&assets.commands, "PilotFindingWindow").contains("CaseId"));
+    assert_eq!(definition(&assets.commands, "PilotFleetSummary").matches("CaseId").count(), 2);
+    let panels = assets.operator.dashboard["panels"].as_array().unwrap();
+    assert!(panels[5]["targets"][0][STORE.query].as_str().unwrap().contains("CaseId"));
+}
+
 #[test]
 fn configured_rules_are_literal_values_and_never_identifiers_or_a_lexical_latest_policy() {
     let mut b = binding();

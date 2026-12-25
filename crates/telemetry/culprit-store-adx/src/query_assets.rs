@@ -64,6 +64,10 @@ pub fn configured(binding: QueryHelperBinding) -> Result<QueryHelperAssets> {
         QueryExample { name: "incidents", query: format!("{name}Incidents(\"orders\",ago(1h),now(),now())") },
         QueryExample { name: "history", query: format!("{name}IncidentHistory(\"orders\",ago(1d),now(),now())") },
         QueryExample { name: "findings", query: format!("{name}Findings(\"orders\",ago(1h),now(),now())") },
+        QueryExample {
+            name: "finding-history",
+            query: format!("{name}FindingHistory(\"orders\",ago(1d),now(),now())"),
+        },
         QueryExample { name: "changes", query: format!("{name}Changes(\"orders\",ago(1h),now(),now())") },
         QueryExample {
             name: "new-recorded-incident-alert",

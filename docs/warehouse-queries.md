@@ -217,6 +217,7 @@ PilotResources(now())
 PilotStatus("Orders production", now(), 30m)
 PilotIncidents("Orders production", ago(1h), now(), now())
 PilotFindings("Orders production", ago(1h), now(), now())
+PilotFindingHistory("Orders production", ago(1d), now(), now())
 PilotChanges("Orders production", ago(1h), now(), now())
 PilotIncidentHistory("Orders production", ago(1d), now(), now())
 ```
@@ -230,6 +231,8 @@ SELECT * FROM PilotIncidents(resource='Orders production', from=now64(9)-INTERVA
                             until=now64(9), asof=now64(9));
 SELECT * FROM PilotFindings(resource='Orders production', from=now64(9)-INTERVAL 1 HOUR,
                            until=now64(9), asof=now64(9));
+SELECT * FROM PilotFindingHistory(resource='Orders production', from=now64(9)-INTERVAL 1 DAY,
+                                 until=now64(9), asof=now64(9));
 SELECT * FROM PilotChanges(resource='Orders production', from=now64(9)-INTERVAL 1 HOUR,
                           until=now64(9), asof=now64(9));
 SELECT * FROM PilotIncidentHistory(resource='Orders production', from=now64(9)-INTERVAL 1 DAY,
@@ -253,6 +256,12 @@ every analysis. An analysis that was stored twice with different content shows n
 incident in `UnselectedIncidentHeads` and reports `head-interpretation-unavailable`. A newer revision is never given
 up for an older one with an analysis by the configured rules. Missing incident rows in an already published capture also withhold heads rather than reviving an
 older active row. Resolved heads remain readable, and IncidentHistory retains original revisions.
+
+Findings lists each cause once, with what the newest analysis in the window says about it. A cause that an hourly
+analysis finds again is therefore one row a day and not 24. FindingHistory has every row, so filter it by `CaseId` to
+see how a cause developed. NewHighFindings and NewRegressions first apply their conditions and then take the newest
+row, so a finding that was high for an hour doesn't disappear when the next analysis grades it lower. FleetSummary
+counts causes.
 
 Window filters use explicit original UTC capture/interval/controller-recorded bounds, not native offset-free
 first/last labels or synthesis arrival. Time selects candidates; it never establishes a cause. Findings and changes
