@@ -236,6 +236,8 @@ fn the_largest_supported_schedule_population_can_report_all_native_observations(
             template.last_native_observation = Some(observed);
             template.native_coverage = Some(SourceState::NotApplicable);
             template.untracked_sessions = Some(MissingIdentity::Member);
+            // Longer than the longest list of rights that a read declares.
+            template.refused = Some(SourceRefusal::SwitchedOff { setting: "x".repeat(512) });
             template.stopped = Some(CollectionStop::CancellationUnconfirmed);
             template.attempts = u64::MAX;
             template.complete = u64::MAX;
@@ -255,7 +257,7 @@ fn the_largest_supported_schedule_population_can_report_all_native_observations(
     assert!(reply.metrics.len() < MAX_METRICS_BYTES);
     let metrics = String::from_utf8(reply.metrics).unwrap();
     assert_eq!(metrics.matches("culprit_collector_schedule_native_coverage{").count(), schedules);
-    assert_eq!(metrics.matches("culprit_collector_schedule_").count(), 13 * schedules);
+    assert_eq!(metrics.matches("culprit_collector_schedule_").count(), 14 * schedules);
 }
 
 #[tokio::test(start_paused = true)]
@@ -844,12 +846,19 @@ fn connections_of_which_nothing_is_read_have_a_count_of_their_own() {
 
 #[test]
 fn a_refused_read_is_a_monitoring_gap_that_is_told_once_until_the_server_answers() {
-    use culprit_model::error::SourceRefusal;
     let health = health();
     let gaps = || {
         let metrics = String::from_utf8(health.reply().unwrap().metrics).unwrap();
         let count = metrics.lines().find_map(|line| line.strip_prefix("culprit_collector_monitoring_gaps "));
         count.unwrap().to_owned()
+    };
+    let needs = || {
+        let metrics = String::from_utf8(health.reply().unwrap().metrics).unwrap();
+        metrics
+            .lines()
+            .filter(|line| line.starts_with("culprit_collector_schedule_refused{"))
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
     };
     let on = |release: &str| {
         let mut refused = event(CollectionStatus::Incomplete(CollectionStop::SourceUnavailable));
@@ -864,10 +873,13 @@ fn a_refused_read_is_a_monitoring_gap_that_is_told_once_until_the_server_answers
     assert!(gap.cause.unwrap().contains("MySQL 8.0"));
     for silent in [on("MySQL 8.0"), timeout] {
         assert_eq!((health.collection(&silent).unwrap(), gaps()), (None, "1".into()));
+        let [refused] = needs().try_into().unwrap();
+        assert!(refused.ends_with(",reason=\"unapproved-release\",needs=\"MySQL 8.4\"} 1"), "{refused}");
     }
     let another = health.collection(&on("MySQL 9.0")).unwrap().unwrap();
     assert!(another.cause.unwrap().contains("MySQL 9.0"));
     assert_eq!((health.collection(&event(CollectionStatus::Complete)).unwrap(), gaps()), (None, "0".into()));
+    assert!(needs().is_empty());
     assert!(health.collection(&on("MySQL 9.0")).unwrap().is_some());
 }
 

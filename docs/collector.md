@@ -650,13 +650,14 @@ a roster exceeding the existing request-size limit is refused without trimming i
 built-in safety policy, which fixes their statements and their row and time limits. Nobody has measured what they cost
 on a production server. Missing task rows leave the original incident as it was; they do not establish recovery.
 
-To see tasks, a login needs `VIEW SERVER STATE`, from SQL Server 2022 on `VIEW SERVER PERFORMANCE STATE`. On Azure SQL
-Database it needs `VIEW DATABASE STATE`, and in an elastic pool and on Basic, S0 and S1 also the
+To see tasks, a login needs `VIEW SERVER STATE`, from SQL Server 2022 on `VIEW SERVER PERFORMANCE STATE`, and on Azure
+SQL Database `VIEW DATABASE STATE`. In an elastic pool and on Basic, S0 and S1, Azure shows them only to the
 `##MS_ServerStateReader##` role. The question is asked without that right too, because only the server knows what it
 shows. The tasks that it shows count, and the answer says that there can be others. To see what a page belongs to,
-`VIEW DATABASE STATE` is enough. If the server shows no tasks, the long-running request still gets its general answer,
-and its history names the missing right. Without the second right, the wait of the task is still recorded as an incident
-that names the missing right. In both cases every other question and incident goes on.
+`VIEW DATABASE STATE` is enough, except on SQL Server 2022 and later. There the server asks for `VIEW SERVER PERFORMANCE
+STATE`, although Microsoft's page names a right on the database. If the server shows no tasks, the long-running request
+still gets its general answer, and its history names the missing right. Without the second right, the wait of the task is
+still recorded as an incident that names the missing right. In both cases every other question and incident goes on.
 
 The answer about the holder names the request that held the page, its login, application and host, its statement, and
 how long the task had waited by then. SQL Server doesn't tell since when a request holds a page. The answer is also one
@@ -1144,6 +1145,13 @@ A server can also refuse a read that is enrolled, for example because its releas
 for. That read alone rests, and it is tried again now and then. The service names it once in a `monitoring-gap` JSON
 event with the reason `refused` and the cause, and counts it in `culprit_collector_monitoring_gaps` until the server
 answers. After a restart it is named again with its first attempt.
+
+Each read declares the right that its login needs, by the name that the server has for it on each kind of platform. When
+the server refuses the read, the gap, the investigation and the incident name that right. Culprit never grants it. A
+refusal that no right of the read explains, for example a login without access to the database, keeps its own reason.
+`culprit_collector_schedule_refused{…,reason,needs}` is 1 for a schedule until the server answers it. `reason` is
+`missing-right`, `unapproved-release`, `switched-off` or `read-only`, and `needs` names the right, the approved
+releases or the setting.
 
 A saved connection that can't be used stops only its own targets. That can be a missing connection, one of an engine
 that this build lacks, or a sign-in that can't work unattended. The start names each such target in a gap

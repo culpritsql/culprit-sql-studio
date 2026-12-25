@@ -59,7 +59,8 @@ GRANT SHOWPLAN TO [culprit_reader];
 ```
 
 - **SQL Server 2017–2019**: Replace the `PERFORMANCE STATE` grants above with `GRANT VIEW SERVER STATE TO [culprit_reader];` in `master` and `GRANT VIEW DATABASE STATE TO [culprit_reader];` in the target database.
-- **Azure SQL Database**: Grant `VIEW DATABASE PERFORMANCE STATE` (or `VIEW DATABASE STATE`) and `SHOWPLAN` inside the target user database.
+- **Azure SQL Database**: Grant `VIEW DATABASE STATE` and `SHOWPLAN` inside the target user database. `VIEW DATABASE PERFORMANCE STATE` alone isn't enough for the collector's activity poll.
+- **Azure SQL elastic pools, Basic, S0 and S1**: These rights on the database are enough for the sessions, the requests, their locks, Query Store and the database's own counters. Workers, tasks, running plans and the plan cache belong to the whole server there, and Azure shows them only to the server role `##MS_ServerStateReader##`. Culprit works without that role: a read that needs it is refused, and the incident and the collector's log name the role.
 - **Query Store (recommended)**: Enable Query Store with wait capture for time-windowed intervals, plan regression tracking and wait-category attribution:
 
 ```sql

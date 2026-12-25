@@ -31,7 +31,7 @@ use std::{
 use tokio::time::Instant;
 use undelivered::Undelivered;
 
-// The maximum inventory has 32,768 schedules, and each can have thirteen lines with its names in them.
+// The maximum inventory has 32,768 schedules, and each can have fourteen lines with its names in them.
 const MAX_METRICS_BYTES: usize = 128 * 1024 * 1024;
 // Limit the labeled series even when a peer sends many valid-looking locators.
 const MAX_FAILURE_DIAGNOSTICS: usize = 2_048;
@@ -607,6 +607,12 @@ impl CollectorHealth {
             for stopped in schedule.stopped.into_iter().chain(waits.filter(|_| schedule.stopped != waits)) {
                 let reason = word(stopped)?;
                 writeln!(body, "culprit_collector_schedule_stopped{{{},reason=\"{reason}\"}} 1", schedule.labels)
+                    .map_err(|_| locate_error!(metric_error()))?;
+            }
+            if let Some(refusal) = &schedule.refused {
+                let (reason, needs) = refusal.labels();
+                let (names, needs) = (&schedule.labels, label(&needs));
+                writeln!(body, "culprit_collector_schedule_refused{{{names},reason=\"{reason}\",needs=\"{needs}\"}} 1")
                     .map_err(|_| locate_error!(metric_error()))?;
             }
             if let Some(part) = schedule.untracked_sessions {
