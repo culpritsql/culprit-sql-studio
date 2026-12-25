@@ -151,6 +151,8 @@ pub struct PlanFacts {
     pub query_hash: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub query_identifier: Option<String>,
+    /// When the last completed run started. The rows can come from a newer run that hasn't completed: SQL Server
+    /// sometimes keeps the plan of a run that is still going or was stopped.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub last_run_at: Option<crate::UtcInstant>,

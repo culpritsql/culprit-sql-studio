@@ -32,4 +32,9 @@ statement_hints?: PlanStatementHints, jit_time_ms?: number | null, trigger_timin
  * Native parameter metadata from this selected plan, with value availability and a pre-redaction comparison.
  * The plan's retained/execution provenance remains separate; this does not describe a workload population.
  */
-parameter_context?: PlanParameterContext, memory_grant_warning?: string | null, conversions: Array<PlanConversion>, changed_columns: Array<PlanChangedColumn>, query_hash?: string | null, query_identifier?: string | null, last_run_at?: UtcInstant, sample_limit_rows?: number, virtual_indexes?: Array<string>, sample_source?: PlanSampleSource, };
+parameter_context?: PlanParameterContext, memory_grant_warning?: string | null, conversions: Array<PlanConversion>, changed_columns: Array<PlanChangedColumn>, query_hash?: string | null, query_identifier?: string | null, 
+/**
+ * When the last completed run started. The rows can come from a newer run that hasn't completed: SQL Server
+ * sometimes keeps the plan of a run that is still going or was stopped.
+ */
+last_run_at?: UtcInstant, sample_limit_rows?: number, virtual_indexes?: Array<string>, sample_source?: PlanSampleSource, };

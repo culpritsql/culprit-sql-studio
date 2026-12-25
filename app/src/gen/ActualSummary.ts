@@ -17,4 +17,9 @@ slowest_node: number | null, slowest_ms: number | null,
 /**
  * The operator whose row count was furthest from the estimate (×, signed like `PlanNode::misestimate`).
  */
-worst_estimate_node: number | null, worst_estimate: number | null, timed: boolean, operator_time_ms: number | null, spill_pages: number | null, skew: WorkerSkew | null, last_run_at: string | null, workers: number | null, };
+worst_estimate_node: number | null, worst_estimate: number | null, timed: boolean, operator_time_ms: number | null, spill_pages: number | null, skew: WorkerSkew | null, 
+/**
+ * When the last completed run started. The rows can come from a newer run that hasn't completed: SQL Server
+ * sometimes keeps the plan of a run that is still going or was stopped.
+ */
+last_run_at: string | null, workers: number | null, };

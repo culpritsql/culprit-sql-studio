@@ -114,6 +114,8 @@ pub struct ActualSummary {
     pub operator_time_ms: Option<f64>,
     pub spill_pages: Option<f64>,
     pub skew: Option<WorkerSkew>,
+    /// When the last completed run started. The rows can come from a newer run that hasn't completed: SQL Server
+    /// sometimes keeps the plan of a run that is still going or was stopped.
     pub last_run_at: Option<String>,
     pub workers: Option<f64>,
 }

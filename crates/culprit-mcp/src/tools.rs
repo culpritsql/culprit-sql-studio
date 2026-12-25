@@ -584,7 +584,8 @@ fn native_definitions(roster: &culprit_model::Roster) -> Vec<Tool> {
             "Last actual plan",
             format!(
                 "Read the cached actual plan of a query's most recent run. Compare actual rows per operator with \
-                 the estimates. The query stays unexecuted. If the connection does not retain actual plans, the tool reports that limitation.{DATA_NOTE}"
+                 the estimates. `last_run_at` is when the last completed run started, and the rows can come from a \
+                 newer run that hasn't completed. The query stays unexecuted. If the connection does not retain actual plans, the tool reports that limitation.{DATA_NOTE}"
             ),
         ),
         tool(
