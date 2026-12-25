@@ -34,11 +34,15 @@ pub(super) fn findings(
                 checked.limitations,
                 catalogs.inputs(),
                 |finding| {
-                    let FindingEvidence { query, links } =
-                        history.finding(checked.population, checked.query_inputs, &finding.queries)?;
-                    let links =
-                        catalogs.provenance.complete_links(selection.all(), &finding.facts.catalog_refs, links)?;
-                    Ok(FindingEvidence { query, links })
+                    let statement = finding.facts.recorded_statement.as_deref().map(|recorded| &recorded.statement);
+                    let found =
+                        history.finding(checked.population, checked.query_inputs, &finding.queries, statement)?;
+                    let links = catalogs.provenance.complete_links(
+                        selection.all(),
+                        &finding.facts.catalog_refs,
+                        found.links,
+                    )?;
+                    Ok(FindingEvidence { links, ..found })
                 },
             )
         },
@@ -270,7 +274,7 @@ mod tests {
         reordered.rows.reverse();
         let [answer, same] = [&original, &reordered].map(|original| {
             let history = HistoryInput::<NativeRange>::require(original).unwrap().index(None).unwrap();
-            history.finding(&analysis.population, &analysis.query_inputs, &query).unwrap().links.finish()
+            history.finding(&analysis.population, &analysis.query_inputs, &query, None).unwrap().links.finish()
         });
         assert_eq!(answer, same);
         let (links, unlinked) = answer;
@@ -312,18 +316,18 @@ mod tests {
         let link = |id: &str| QueryRef { id: id.into(), plan_node: None, note: None };
         finding.queries = vec![link(&query.query_id)];
         let history = HistoryInput::<NativeRange>::require(&original).unwrap().index(None).unwrap();
-        let known = history.finding(&analysis.population, &analysis.query_inputs, &finding.queries).unwrap();
-        assert_eq!(known.query.unwrap().identity.query_id, query.references.query.as_ref().unwrap().native.id);
+        let known = history.finding(&analysis.population, &analysis.query_inputs, &finding.queries, None).unwrap();
+        assert_eq!(known.text.unwrap().identity.query_id, query.references.query.as_ref().unwrap().native.id);
         assert_ne!(known.links, Default::default());
         let mut substituted = analysis.query_inputs.clone();
         substituted[0].measurements[0].native.id = "unrecorded-fragment".into();
-        assert!(history.finding(&analysis.population, &substituted, &finding.queries).is_err());
+        assert!(history.finding(&analysis.population, &substituted, &finding.queries, None).is_err());
         let mut rekeyed = analysis.query_inputs.clone();
         rekeyed[0].query_id = "another-query".into();
-        assert!(history.finding(&analysis.population, &rekeyed, &[link("another-query")]).is_err());
+        assert!(history.finding(&analysis.population, &rekeyed, &[link("another-query")], None).is_err());
         finding.queries.push(link("absent-from-this-population"));
-        let mixed = history.finding(&analysis.population, &analysis.query_inputs, &finding.queries).unwrap();
+        let mixed = history.finding(&analysis.population, &analysis.query_inputs, &finding.queries, None).unwrap();
         assert_eq!(mixed.links, known.links);
-        assert!(mixed.query.is_none());
+        assert!(mixed.text.is_none());
     }
 }

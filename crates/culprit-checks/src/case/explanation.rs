@@ -1,8 +1,10 @@
 //! One incident while its answers are put together. Every answer adds its words, its limits, and who it saw. What all of it
 //! amounts to is decided once, after the last one.
-use super::{Case, JudgedCase, Status};
-use culprit_model::{Result, i18n::Message};
-use culprit_protocol::derived_diagnosis::{explanation::IncidentExplanation, participants::DerivedParticipants};
+use super::{Case, JudgedCase};
+use culprit_model::{Result, derived_diagnosis::DerivedClaimKind, i18n::Message};
+use culprit_protocol::derived_diagnosis::{
+    CaseVerdict, explanation::IncidentExplanation, participants::DerivedParticipants,
+};
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CaseExplanation {
@@ -15,26 +17,18 @@ pub struct CaseExplanation {
 #[derive(Clone, Debug, PartialEq)]
 pub struct JudgedExplanation {
     pub explanation: IncidentExplanation,
-    pub status: Status,
+    pub verdict: CaseVerdict,
 }
 
 impl CaseExplanation {
     pub fn add(&mut self, answer: IncidentExplanation) -> Result<()> {
         // A new part of an answer has to find its place here.
-        let IncidentExplanation {
-            victim_summary,
-            mechanism,
-            action,
-            verify,
-            limitations,
-            context_evidence,
-            participants,
-        } = answer;
+        let IncidentExplanation { victim_summary, claims, action, verify, limitations, context_evidence, participants } =
+            answer;
         self.case.merge(participants)?;
         let words = &mut self.words;
-        let append: [(_, fn(&mut IncidentExplanation, Message)); 4] = [
+        let append: [(_, fn(&mut IncidentExplanation, Message)); 3] = [
             (victim_summary, IncidentExplanation::append_victim_message),
-            (mechanism, IncidentExplanation::append_mechanism_message),
             (action, IncidentExplanation::append_action_message),
             (verify, IncidentExplanation::append_verify_message),
         ];
@@ -43,6 +37,7 @@ impl CaseExplanation {
                 append(words, message);
             }
         }
+        claims.into_iter().for_each(|(kind, claim)| words.claim(kind, claim));
         limitations.into_iter().for_each(|limitation| words.add_limitation(limitation));
         words.context_evidence.extend(context_evidence);
         Ok(())
@@ -52,8 +47,8 @@ impl CaseExplanation {
         self.words.add_limitation(limitation);
     }
 
-    pub fn append_mechanism_message(&mut self, message: Message) {
-        self.words.append_mechanism_message(message);
+    pub fn claim(&mut self, kind: DerivedClaimKind, message: Message) {
+        self.words.claim(kind, message);
     }
 
     /// Everybody whom the answers named so far.
@@ -61,15 +56,18 @@ impl CaseExplanation {
         &self.case.participants
     }
 
-    pub fn has_mechanism(&self) -> bool {
-        self.words.mechanism.is_some()
+    /// An answer said what happened, or why.
+    pub fn has_claims(&self) -> bool {
+        !self.words.claims.is_empty()
     }
 
     pub fn judge(self) -> JudgedExplanation {
         let Self { words: mut explanation, case } = self;
-        let JudgedCase { participants, status, limitations } = case.judge();
+        let JudgedCase { participants, verdict, limitations } = case.judge();
         limitations.into_iter().for_each(|limitation| explanation.add_limitation(limitation));
         explanation.participants = participants;
-        JudgedExplanation { explanation, status }
+        // What was seen comes first, and what is only possible last.
+        explanation.claims.sort_by_key(|(kind, _)| *kind);
+        JudgedExplanation { explanation, verdict }
     }
 }

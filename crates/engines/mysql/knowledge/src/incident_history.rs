@@ -4,7 +4,10 @@ use crate::source_question::MetadataLockContextAnswer;
 use culprit_model::i18n::ReportText;
 use culprit_model::reports::blocking_explanations::BlockingExplanation;
 use culprit_model::{
-    Result, derived_diagnosis::DerivedParticipantRole as Role, error_detail::DeliveryProblem, format, t,
+    Result,
+    derived_diagnosis::{DerivedClaimKind, DerivedParticipantRole as Role},
+    error_detail::DeliveryProblem,
+    format, t,
 };
 use culprit_model::{i18n::Message, message};
 use culprit_protocol::{
@@ -73,12 +76,14 @@ impl<Resource: PartialEq> MetadataLockContextAnswer<MetadataQueueEvidence<Resour
             .iter()
             .find(|words| words.key == case.key)
             .ok_or_else(|| DeliveryProblem::Integrity.error())?;
-        let mut incident = IncidentExplanation::with_victim(
-            &words.victim_summary,
+        // Who asked first isn't known, and the server doesn't say that one of them waits for another.
+        let mut incident = IncidentExplanation::words(
+            DerivedClaimKind::Supports,
             &words.mechanism,
             &words.investigation,
             &words.verify,
-        );
+        )
+        .with_victim(&words.victim_summary);
         incident.add_limits(report.limitations);
         let participants = case.participants().map(|entry| &entry.actor).collect::<std::collections::BTreeSet<_>>();
         for receipt in &self.observations {

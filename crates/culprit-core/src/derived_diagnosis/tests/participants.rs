@@ -48,8 +48,8 @@ fn narrowed(object: &str, native_kind: &str) -> DerivedParticipant {
 
 fn with(participant: DerivedParticipant) -> DerivedIncident {
     let mut row = incident();
-    row.participants.add(participant).unwrap();
-    row.attribution_status = DerivedAttributionStatus::ActorOnly;
+    row.case.participants.add(participant).unwrap();
+    row.case.status = DerivedAttributionStatus::ActorOnly;
     row
 }
 
@@ -64,10 +64,10 @@ fn a_saved_incident_keeps_its_participants_and_claims_no_more_than_they_support(
         DerivedAttributionStatus::PartConfirmed,
         DerivedAttributionStatus::StatementConfirmed,
     ] {
-        row.attribution_status = claimed;
+        row.case.status = claimed;
         assert!(!row.is_valid(), "{claimed:?}");
     }
-    row.attribution_status = DerivedAttributionStatus::Unestablished;
+    row.case.status = DerivedAttributionStatus::Unestablished;
     assert!(row.is_valid());
 }
 
@@ -77,7 +77,7 @@ fn a_saved_incident_refuses_two_receipts_that_contradict_each_other() {
     let first = reference("original");
     let citing = |second| {
         let mut row = with(holder());
-        row.participants.entries[0].evidence.push(second);
+        row.case.participants.entries[0].evidence.push(second);
         row
     };
     assert!(citing(reference("later")).is_valid(), "a record may recur across distinct captures");
@@ -106,7 +106,7 @@ fn a_participant_of_a_shared_resource_keeps_the_member_that_it_ran_on() {
     };
     let on = |member_id: String| {
         let mut row = with(holder());
-        let actor = &mut row.participants.entries[0].actor;
+        let actor = &mut row.case.participants.entries[0].actor;
         let Some(DerivedActor::Activity(key)) = actor.take() else { unreachable!() };
         *actor = Some(DerivedActor::Shared { member_id, member_kind: member.kind, key });
         row
@@ -142,7 +142,7 @@ fn a_shared_case_shows_no_value_of_the_few_statements_that_can_have_the_lock() {
         row.redact_for_grammar(grammar).unwrap();
         assert!(row.is_valid());
         assert!(!serde_json::to_string(&row).unwrap().contains("private-canary"));
-        let entry = &row.participants.entries[0];
+        let entry = &row.case.participants.entries[0];
         let statement = &entry.narrowed[0].statements[0];
         assert!(statement.sql.is_available() && statement.code.as_ref().unwrap().batch().unwrap().is_available());
         (entry.narrowed[0].object.clone(), entry.unproven.clone().unwrap())
@@ -201,13 +201,13 @@ fn a_session_without_sql_is_saved_with_its_client_and_what_it_waited_for() {
         evidence: reference("original"),
     });
     let mut row = with(waiting);
-    row.attribution_status = DerivedAttributionStatus::Unestablished;
+    row.case.status = DerivedAttributionStatus::Unestablished;
     let roster = culprit_portable_roster::builtin_roster();
     let grammar = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().grammar();
     row.redact_for_grammar(grammar).unwrap();
     row.refresh_for_reader().unwrap();
     assert!(row.is_valid());
-    let [saved] = row.participants.entries.as_slice() else { panic!("one session") };
+    let [saved] = row.case.participants.entries.as_slice() else { panic!("one session") };
     assert!(saved.statements.is_empty());
     let saved = serde_json::to_string(saved).unwrap();
     for shown in ["73", "orders-worker", "orders_app", "orders-host", "LCK_M_X", "900"] {

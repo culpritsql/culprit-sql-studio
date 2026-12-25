@@ -1,13 +1,15 @@
 //! Compact original fields only. The evidence service owns clocks, relationships and analysis.
 
-use super::super::incidents::presentation::{Presentation as Incidents, preview, truncated};
+use super::super::{
+    cases::{Case, preview, truncated},
+    incidents::presentation::Presentation as Incidents,
+};
 use super::*;
 use culprit_core::{
     CollectedWindowSection, DerivedChange, DerivedFinding, WarehouseWindowReport, WindowPublishedAnalysis,
     WindowWorkload,
 };
 use culprit_model::error::Result;
-use culprit_model::plan::DefinitionPayload;
 use culprit_protocol::WindowRowPlacement;
 use culprit_protocol::{PublishedResourceCursor, WarehouseWindowQuery};
 use serde::Serialize;
@@ -211,13 +213,6 @@ impl<'a> Analysis<'a> {
         changed
     }
 }
-/// The statement, or the reason why it isn't here.
-fn sql(payload: &DefinitionPayload) -> Value {
-    match payload {
-        DefinitionPayload::Available { text, .. } => json!(preview(text)),
-        DefinitionPayload::Unavailable { .. } => json!(payload),
-    }
-}
 pub(super) fn finding(
     row: &DerivedFinding,
     placement: &WindowRowPlacement,
@@ -230,8 +225,7 @@ pub(super) fn finding(
         "fix":finding.fix.as_ref().map(|fix| json!({"summary":preview(&fix.summary),"sql":statement.map(preview)})),
         "verify":finding.verify.iter().take(REASONS).map(|text| preview(text)).collect::<Vec<_>>(),
         "verify_omitted":finding.verify.len().saturating_sub(REASONS),
-        "query":row.query.as_ref().map(|query| json!({"identity":query.identity,"reference":query.reference,"sql":sql(&query.sql)})),
-        "cause":row.cause.as_ref().map(|cause| json!({"summary":preview(&cause.summary)})),"guidance":row.guidance,
+        "case":Case::new(&row.case),"guidance":row.guidance,
         "placement":placement,"inputs":row.inputs.iter().take(REASONS).collect::<Vec<_>>(),
         "inputs_omitted":row.inputs.len().saturating_sub(REASONS),
         "presentation_complete":complete});
@@ -256,11 +250,7 @@ fn finding_complete(row: &DerivedFinding, statement: Option<&str>) -> bool {
         && !truncated(&finding.summary)
         && !finding.verify.iter().take(REASONS).any(|text| truncated(text))
         && !finding.fix.as_ref().is_some_and(|fix| truncated(&fix.summary) || statement.is_some_and(truncated))
-        && !row.query.as_ref().is_some_and(|query| match &query.sql {
-            DefinitionPayload::Available { text, .. } => truncated(text),
-            _ => false,
-        })
-        && !row.cause.as_ref().is_some_and(|cause| truncated(&cause.summary))
+        && Case::new(&row.case).complete()
 }
 fn change_complete(row: &DerivedChange) -> bool {
     row.inputs.len() <= REASONS

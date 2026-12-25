@@ -177,7 +177,7 @@ MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
     CollectedQueryInput CollectedQueryRuntimeTotals CollectedRuntimeTimeTotal
     DerivedDiagnosisCounts DerivedOutputGap EvidenceUse DerivedOutputCoverage DerivedOutputCoverageSet
     DerivedContextIssue DerivedCheckEvaluation DerivedInputRole DerivedCatalogTime DerivedCatalogProvenance
-    DerivedDisplayContext DerivedGuidance DerivedAttributionStatus
+    DerivedDisplayContext DerivedGuidance DerivedAttributionStatus DerivedClaimKind
     DerivedParticipantRole DerivedPartKind DerivedSessionState DerivedTransactionStart DerivedObjectKind DerivedUnseen DerivedWaitBasis
     DerivedLockBasis DerivedPlanLink
     MetadataQueueIssue MetadataQueueHolder MetadataQueueAffected MetadataQueueStatus MetadataQueueCandidateActor
@@ -243,7 +243,7 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     ReplicationReport
     SessionCensusClientGroups SessionClientDatabase RecentClientPopulationCoverage SessionCensusRecentClients
     DerivedDiagnosisDescription DerivedFindingAssessment DerivedFindingEvaluations DerivedFindingScope
-    DerivedInputReference DerivedChangeEvaluation DerivedChange DerivedQuery DerivedCause
+    DerivedInputReference DerivedChangeEvaluation DerivedChange
     DerivedIncidentMessages IncidentEvidenceMessages DiagnosticInputIneligibility
     CommitPipelineContextBinding CommitPipelineCounter CommitPipelineCounterKind CommitPipelineCoverage
     CommitPipelineIncrease CommitPipelineInterval CommitPipelineIntervalGap CommitPipelineIntervalIssue
@@ -290,6 +290,7 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     DerivedWaitEdge DerivedWaitResource DerivedWaitBlocker DerivedSharedWait DerivedWaitCount DerivedParticipantStatement DerivedStatement DerivedEarlierText
     DerivedStatementIdentity DerivedHistoryMatch DerivedHistoryPlan DerivedStatementSupport DerivedStatementProof
     DerivedNarrowing DerivedUnproven ResponsibleStatement ResponsiblePart DerivedPartProof
+    DerivedCase DerivedClaim DerivedConfidence DerivedImpact DerivedWaiting
     DerivedIncident
     SourceReadExecutionScope
     DerivedFinding

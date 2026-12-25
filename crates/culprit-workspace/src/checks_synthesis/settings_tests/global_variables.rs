@@ -8,7 +8,7 @@ use culprit_core::SnapshotDraft;
 use culprit_core::evidence::EvidenceCapture;
 use culprit_model::{
     Severity,
-    derived_diagnosis::{DerivedContextIssue, DerivedGuidance, DerivedOutputCoverage},
+    derived_diagnosis::{DerivedAttributionStatus, DerivedContextIssue, DerivedGuidance, DerivedOutputCoverage},
 };
 use culprit_mysql_knowledge::reads::Flavor;
 use culprit_protocol::derived_diagnosis::DerivedFindingScope;
@@ -32,7 +32,10 @@ async fn both_native_global_formats_reach_existing_config_check_and_common_gold_
         let finding = setting(&output, "performance_schema").unwrap();
         assert_eq!(finding.finding.severity, Severity::High);
         assert!(finding.finding.fix.as_ref().unwrap().sql.is_none());
-        assert!(finding.query.is_none() && finding.cause.is_none());
+        assert_eq!(finding.case.status, DerivedAttributionStatus::PartConfirmed);
+        let [part] = finding.case.participants.parts.as_slice() else { panic!("the setting") };
+        assert_eq!(part.name(), finding.finding.subject.name);
+        assert!(finding.case.participants.entries.is_empty());
         assert_eq!(finding.guidance, DerivedGuidance::HistoricalRequiresFreshVerification);
         assert_eq!(finding.inputs, vec![original.reference(0).unwrap()]);
         assert_eq!(output.description.finding_evaluations.assessment_count, 1);
@@ -95,7 +98,7 @@ async fn actual_native_product_controls_existing_advice_without_claiming_a_curre
         assert!(finding.fix.as_ref().unwrap().sql.is_none());
         assert_eq!(finding.fix.as_ref().unwrap().cost.is_some(), flavor == Flavor::Mariadb);
         let derived = setting(&output, "slow_query_log").unwrap();
-        assert!(derived.query.is_none() && derived.cause.is_none());
+        assert!(derived.case.claims.is_empty() && derived.case.participants.entries.is_empty());
     }
 }
 #[tokio::test]

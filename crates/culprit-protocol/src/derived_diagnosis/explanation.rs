@@ -1,13 +1,16 @@
 //! What one answer says of an incident: its words, its limits, and who and what took part. An engine makes one for each
 //! read. `culprit-checks` puts the answers of one case together and decides what they amount to.
-use super::{DerivedDiagnosisDescription, DerivedIncident, DerivedParticipants, messages::DerivedIncidentMessages};
+use super::{
+    CaseVerdict, DerivedCase, DerivedClaim, DerivedDiagnosisDescription, DerivedIncident, DerivedParticipants,
+    messages::DerivedIncidentMessages,
+};
 use crate::{
     IncidentDatabaseSelector,
     reports::incident_history_report::{IncidentHistoryEntry, IncidentHistoryEvidence},
 };
 use culprit_model::{
     EngineId, Result, TelemetryInterval,
-    derived_diagnosis::DerivedAttributionStatus,
+    derived_diagnosis::DerivedClaimKind,
     error_detail::DeliveryProblem,
     i18n::{Message, ReportText},
     message,
@@ -16,7 +19,8 @@ use culprit_model::{
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct IncidentExplanation {
     pub victim_summary: Option<Message>,
-    pub mechanism: Option<Message>,
+    /// Whoever adds a sentence says what it may be used for.
+    pub claims: Vec<(DerivedClaimKind, Message)>,
     pub action: Option<Message>,
     pub verify: Option<Message>,
     pub limitations: Vec<Message>,
@@ -26,21 +30,16 @@ pub struct IncidentExplanation {
 }
 
 impl IncidentExplanation {
-    pub fn words(explanation: &ReportText, action: &ReportText, verify: &ReportText) -> Self {
-        Self::from_messages(explanation.message(), action.message(), verify.message())
+    pub fn words(kind: DerivedClaimKind, explanation: &ReportText, action: &ReportText, verify: &ReportText) -> Self {
+        Self::from_messages(kind, explanation.message(), action.message(), verify.message())
     }
 
-    pub fn with_victim(
-        summary: &ReportText,
-        explanation: &ReportText,
-        action: &ReportText,
-        verify: &ReportText,
-    ) -> Self {
-        Self { victim_summary: Some(summary.message()), ..Self::words(explanation, action, verify) }
+    pub fn from_messages(kind: DerivedClaimKind, explanation: Message, action: Message, verify: Message) -> Self {
+        Self { claims: vec![(kind, explanation)], action: Some(action), verify: Some(verify), ..Self::default() }
     }
 
-    pub fn from_messages(explanation: Message, action: Message, verify: Message) -> Self {
-        Self { mechanism: Some(explanation), action: Some(action), verify: Some(verify), ..Self::default() }
+    pub fn with_victim(self, summary: &ReportText) -> Self {
+        Self { victim_summary: Some(summary.message()), ..self }
     }
 
     /// Keep a contextual row and its capture inseparable on the published explanation.
@@ -54,8 +53,14 @@ impl IncidentExplanation {
     }
 
     /// The words of another report follow the ones that are here.
-    pub fn append_words(&mut self, explanation: &ReportText, action: &ReportText, verify: &ReportText) {
-        self.append_mechanism_message(explanation.message());
+    pub fn append_words(
+        &mut self,
+        kind: DerivedClaimKind,
+        explanation: &ReportText,
+        action: &ReportText,
+        verify: &ReportText,
+    ) {
+        self.claim(kind, explanation.message());
         self.append_action_message(action.message());
         self.append_verify_message(verify.message());
     }
@@ -64,8 +69,10 @@ impl IncidentExplanation {
         append_paragraph(&mut self.victim_summary, message);
     }
 
-    pub fn append_mechanism_message(&mut self, message: Message) {
-        append_paragraph(&mut self.mechanism, message);
+    pub fn claim(&mut self, kind: DerivedClaimKind, message: Message) {
+        if !self.claims.contains(&(kind, message.clone())) {
+            self.claims.push((kind, message));
+        }
     }
 
     pub fn append_action_message(&mut self, message: Message) {
@@ -95,10 +102,10 @@ fn append_paragraph(existing: &mut Option<Message>, additional: Message) {
 }
 
 impl IncidentExplanation {
-    /// The incident as it is saved. The status is what the whole case amounts to, so it comes from where that is judged.
+    /// The incident as it is saved. The verdict is about the whole case, so it comes from where that is judged.
     pub fn finish(
         self,
-        status: DerivedAttributionStatus,
+        verdict: CaseVerdict,
         engine: EngineId,
         mut entry: IncidentHistoryEntry,
         description: &DerivedDiagnosisDescription,
@@ -115,10 +122,11 @@ impl IncidentExplanation {
         for evidence in self.context_evidence {
             description.append_context(&mut entry, evidence)?;
         }
+        let claim = |(kind, message): (_, Message)| DerivedClaim { kind, text: message.into() };
+        let claims = self.claims.into_iter().map(claim).collect();
         let messages = DerivedIncidentMessages::for_entry(
             &entry,
             self.victim_summary,
-            self.mechanism,
             self.action,
             self.verify.unwrap_or_else(|| message!("view.synthesis.verify")),
         );
@@ -130,9 +138,7 @@ impl IncidentExplanation {
             revision_reference,
             victim_summary: messages.victim_summary.render(),
             original_interval,
-            participants: self.participants,
-            attribution_status: status,
-            mechanism: messages.mechanism.as_ref().map(Message::render),
+            case: DerivedCase::new(verdict, claims, self.participants),
             developer_action: messages.developer_action.render(),
             verification: messages.verification.render(),
             entry,

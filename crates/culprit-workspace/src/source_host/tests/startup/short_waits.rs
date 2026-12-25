@@ -218,8 +218,10 @@ async fn a_short_page_wait_keeps_its_evidence_until_its_last_revision_is_deliver
                 other => panic!("{other:?}"),
             };
 
-            let mechanism = string(last, "Mechanism");
-            assert!(mechanism.ends_with(&seen_in(samples, samples, most)), "{mechanism}");
+            let claims = parsed(last, "Claims");
+            let said = claims.as_array().unwrap().iter().map(|claim| claim["text"].as_str().unwrap());
+            let mechanism = said.collect::<Vec<_>>().join(" ");
+            assert!(mechanism.contains(&seen_in(samples, samples, most)), "{mechanism}");
             assert!(mechanism.contains(&owner_sentence(wait.owner, named)), "{mechanism}");
             assert_eq!(mechanism.contains("SQL Server showed no active statement"), !wait.has_statement, "{mechanism}");
             if wait.ms >= LASTING_MS {

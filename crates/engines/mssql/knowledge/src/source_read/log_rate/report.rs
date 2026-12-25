@@ -3,6 +3,7 @@ use super::{LogRateAnswer, LogRateLimit};
 use crate::resources::hyperscale_log_components::{HyperscaleLogComponent, role};
 use culprit_model::{
     Counter,
+    derived_diagnosis::DerivedClaimKind,
     i18n::{Message, MessageValue},
     message,
 };
@@ -86,6 +87,7 @@ impl LogRateAnswer {
 
     pub fn retained_explanation(&self) -> IncidentExplanation {
         let mut incident = IncidentExplanation::from_messages(
+            DerivedClaimKind::Observed,
             Message::paragraph(self.limit.mechanism()),
             self.limit.action(),
             message!("view.hyperscale_log_components.action.verify"),

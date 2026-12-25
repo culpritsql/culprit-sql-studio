@@ -1405,6 +1405,7 @@ pub use indexed_views::indexed_views;
 mod provider_acquisition;
 pub use provider_acquisition::{provider_acquisition, provider_acquisition_brief};
 
+mod cases;
 mod incidents;
 pub use incidents::incidents;
 #[cfg(test)]

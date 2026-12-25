@@ -9,7 +9,7 @@ use crate::request_work::execution_profile::{
 };
 use culprit_model::{
     ObservationBounds, Result,
-    derived_diagnosis::DerivedParticipantRole as Role,
+    derived_diagnosis::{DerivedClaimKind, DerivedParticipantRole as Role},
     i18n::{Message, ReportText},
     identity::{FocusedRequestBinding, FocusedRequestMembership},
     locate_error,
@@ -211,6 +211,7 @@ impl CurrentExecutionProfileAnswer {
     ) -> Result<IncidentExplanation> {
         let detail = self.observed_explanation(point)?;
         let mut incident = IncidentExplanation::from_messages(
+            DerivedClaimKind::Observed,
             Message::paragraph(std::iter::once(detail.summary).chain(detail.mechanisms).collect()),
             detail.investigation.into_message(),
             detail.verify.into_message(),

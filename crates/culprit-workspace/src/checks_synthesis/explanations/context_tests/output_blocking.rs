@@ -84,7 +84,7 @@ async fn canonical_output_blocking_names_the_session_that_blocks_and_blames_none
         if case == Case::MissingSql {
             assert!(head.statements.iter().all(|known| !known.statement().sql.is_available()));
         }
-        assert!(incident.mechanism.is_some());
+        assert!(!incident.claimed().is_empty());
         assert!(!incident.developer_action.is_empty() && !incident.verification.is_empty());
         assert!(!serde_json::to_string(&diagnosis).unwrap().contains("output-lock-private-canary"));
         assert!(incident.entry.reasons.iter().any(|text| text.as_str() == t!("view.output_blocking.limit.cause")));
@@ -233,7 +233,7 @@ async fn resolution_retires_work_but_preserves_the_exact_historical_output_depen
     let diagnosis = project(&[&history, &answered, &basis, &result, &empty], vec![]).unwrap();
     let current =
         diagnosis.incidents.iter().find(|incident| incident.entry.lifecycle == DiagnosticLifecycle::Resolved).unwrap();
-    assert!(current.mechanism.is_some());
+    assert!(!current.claimed().is_empty());
     assert!(!current.with(Role::HeadBlocker).is_empty());
     assert!(current.entry.reasons.iter().any(|text| text.as_str() == t!("view.output_blocking.limit.point")));
 }
@@ -245,13 +245,8 @@ async fn output_blocking_never_infers_http_loops_network_faults_or_sustained_dur
         let hist = history_revision(revision, 952_002 + (idx as u64) * 10).await;
         let diagnosis = project(&[&hist, &basis, &result], vec![]).unwrap();
         let [incident] = diagnosis.incidents.as_slice() else { panic!() };
-        let combined = format!(
-            "{}\n{}\n{}",
-            incident.mechanism.as_deref().unwrap_or_default(),
-            incident.developer_action,
-            incident.verification
-        )
-        .to_ascii_lowercase();
+        let combined = format!("{}\n{}\n{}", incident.claimed(), incident.developer_action, incident.verification)
+            .to_ascii_lowercase();
         for forbidden in ["http", "microservice", "packet loss", "nic ", "buffer every"] {
             assert!(
                 !combined.contains(forbidden),

@@ -3,8 +3,8 @@ use crate::blocking::made_up_engine::{self, Point, request};
 use culprit_model::{
     ActivityKey, Counter, NativeIdentity, NativePlanIdentity, NativeQueryIdentity, SharedResourceKind,
     derived_diagnosis::{
-        DerivedLockBasis, DerivedPartKind, DerivedPlanLink, DerivedSessionState, DerivedTransactionStart,
-        DerivedUnseen, DerivedWaitBasis,
+        DerivedClaimKind as Claim, DerivedLockBasis, DerivedPartKind, DerivedPlanLink, DerivedSessionState,
+        DerivedTransactionStart, DerivedUnseen, DerivedWaitBasis,
     },
     i18n::{Message, ReportText},
     plan::{DefinitionPayload, PayloadUnavailable, digest},
@@ -25,10 +25,10 @@ use culprit_protocol::{
     },
 };
 
-const OWN_TRANSACTION: DerivedStatementProof =
+pub(super) const OWN_TRANSACTION: DerivedStatementProof =
     DerivedStatementProof::StatementTransaction { basis: DerivedLockBasis::ServerListed };
-const FIRST: &str = "2026-11-13T11:00:00Z";
-const LATER: &str = "2026-11-13T11:01:00Z";
+pub(super) const FIRST: &str = "2026-11-13T11:00:00Z";
+pub(super) const LATER: &str = "2026-11-13T11:01:00Z";
 
 /// Sessions have numbers, because the made-up engine numbers its rows by them.
 fn receipt(session: &str) -> DiagnosticEvidenceRef {
@@ -39,19 +39,19 @@ fn sql(text: &str) -> DefinitionPayload {
     DefinitionPayload::from_redacted_text(text.into())
 }
 
-fn row(session: &str) -> Point {
+pub(super) fn row(session: &str) -> Point {
     Point { command: Some("CHANGE".into()), ..request(session) }
 }
 
-fn from_row(row: &Point, role: Role, at: &str, waited: Option<bool>) -> DerivedParticipant {
+pub(super) fn from_row(row: &Point, role: Role, at: &str, waited: Option<bool>) -> DerivedParticipant {
     DerivedParticipant::from_activity(row, [role], at, waited, receipt(&row.key.session.id))
 }
 
-fn seen(session: &str, role: Role, at: &str, waited: Option<bool>) -> DerivedParticipant {
+pub(super) fn seen(session: &str, role: Role, at: &str, waited: Option<bool>) -> DerivedParticipant {
     from_row(&row(session), role, at, waited)
 }
 
-fn head(session: &str) -> DerivedParticipant {
+pub(super) fn head(session: &str) -> DerivedParticipant {
     seen(session, Role::HeadBlocker, FIRST, Some(false))
 }
 
@@ -64,11 +64,11 @@ fn head_of(key: ActivityKey) -> DerivedParticipant {
     entry
 }
 
-fn affected(session: &str) -> DerivedParticipant {
+pub(super) fn affected(session: &str) -> DerivedParticipant {
     seen(session, Role::Affected, FIRST, Some(true))
 }
 
-fn edge(waiter: &str, blocker: &str, elapsed_ms: u64) -> DerivedWaitEdge {
+pub(super) fn edge(waiter: &str, blocker: &str, elapsed_ms: u64) -> DerivedWaitEdge {
     DerivedWaitEdge {
         waiter: waiter.into(),
         blocker: DerivedWaitBlocker::Participant { id: blocker.into() },
@@ -87,7 +87,7 @@ fn edge(waiter: &str, blocker: &str, elapsed_ms: u64) -> DerivedWaitEdge {
     }
 }
 
-fn case(entries: impl IntoIterator<Item = DerivedParticipant>) -> Case {
+pub(super) fn case(entries: impl IntoIterator<Item = DerivedParticipant>) -> Case {
     let mut case = Case::default();
     for entry in entries {
         case.add(entry).unwrap();
@@ -106,11 +106,11 @@ fn query(id: &str) -> NativeQueryIdentity {
     NativeQueryIdentity { query_id: id.into(), qualifiers: Default::default() }
 }
 
-fn native(id: &str) -> DerivedStatementIdentity {
+pub(super) fn native(id: &str) -> DerivedStatementIdentity {
     DerivedStatementIdentity::Native(NativeIdentity::new(id))
 }
 
-fn responsible(identity: DerivedStatementIdentity, proof: DerivedStatementProof) -> Statement {
+pub(super) fn responsible(identity: DerivedStatementIdentity, proof: DerivedStatementProof) -> Statement {
     let statement = DerivedStatement::new(sql("INSERT INTO totals SELECT ?"));
     Statement::Responsible {
         statement: ResponsibleStatement::new(identity, statement, proof, vec![receipt("7")]).unwrap(),
@@ -125,11 +125,11 @@ fn supported_by(id: &str, support: DerivedStatementSupport, history: Option<Deri
     }
 }
 
-fn supported(id: &str) -> Statement {
+pub(super) fn supported(id: &str) -> Statement {
     supported_by(id, DerivedStatementSupport::WritesBlockedObject, None)
 }
 
-fn with(mut entry: DerivedParticipant, statement: Statement) -> DerivedParticipant {
+pub(super) fn with(mut entry: DerivedParticipant, statement: Statement) -> DerivedParticipant {
     entry.statements.push(statement);
     entry
 }
@@ -146,11 +146,11 @@ fn exact(id: &str, plan: &str, link: DerivedPlanLink) -> DerivedHistoryMatch {
     }
 }
 
-fn part(kind: DerivedPartKind, proof: DerivedPartProof) -> ResponsiblePart {
+pub(super) fn part(kind: DerivedPartKind, proof: DerivedPartProof) -> ResponsiblePart {
     ResponsiblePart::new(kind, "nightly", proof, vec![receipt("8")]).unwrap()
 }
 
-fn job_of(participant: &str) -> ResponsiblePart {
+pub(super) fn job_of(participant: &str) -> ResponsiblePart {
     part(DerivedPartKind::Job, DerivedPartProof::RanAsParticipant { participant: participant.into() })
 }
 
@@ -1017,7 +1017,7 @@ fn who_waited_longest_stays_even_if_nobody_knows_for_whom() {
     let judged = case((0..40).map(waited)).judge();
     assert_eq!((judged.participants.entries.len(), judged.participants.omitted_entries), (32, 8));
     assert!(judged.participants.get("1039").is_some() && judged.participants.get("1007").is_none());
-    assert_eq!(judged.status, Status::Unestablished);
+    assert_eq!(judged.verdict.status, Status::Unestablished);
     let [said] = &judged.limitations[..] else { panic!("{:?}", judged.limitations) };
     assert!(said.render().contains('8'), "{}", said.render());
 }
@@ -1026,21 +1026,21 @@ fn who_waited_longest_stays_even_if_nobody_knows_for_whom() {
 fn a_judged_case_says_whom_its_readings_disagree_about_and_can_carry_its_status() {
     let mut first = case([head("61"), affected("75")]);
     let agreed = first.clone().judge();
-    assert_eq!((agreed.status, agreed.limitations.len()), (Status::ActorOnly, 0));
+    assert_eq!((agreed.verdict.status, agreed.limitations.len()), (Status::ActorOnly, 0));
     first.merge(case([seen("61", Role::IntermediateBlocker, LATER, Some(true))]).participants).unwrap();
     let judged = first.judge();
     let [said] = &judged.limitations[..] else { panic!("{:?}", judged.limitations) };
     assert!(said.render().contains("about 61."), "{}", said.render());
-    assert!(judged.participants.allows(judged.status) && judged.participants.is_valid());
+    assert!(judged.participants.allows(judged.verdict.status) && judged.participants.is_valid());
 }
 
-/// Every answer of a case adds what it says and whom it saw. The status comes from all of them together.
+/// Every answer of a case adds what it says and whom it saw. The verdict comes from all of them together.
 #[test]
 fn an_explanation_joins_the_words_and_the_participants_of_its_answers() {
     let say = |text: &str| ReportText::display_only(text).message();
-    let answer = |words: &str, taken: Case| IncidentExplanation {
+    let answer = |words: &str, kind, taken: Case| IncidentExplanation {
         victim_summary: Some(say(&format!("Who {words}"))),
-        mechanism: Some(say(&format!("Why {words}"))),
+        claims: vec![(kind, say(&format!("Why {words}")))],
         action: Some(say(&format!("Do {words}"))),
         verify: Some(say(&format!("Check {words}"))),
         limitations: vec![say("Shared limit"), say(&format!("Limit {words}"))],
@@ -1048,26 +1048,45 @@ fn an_explanation_joins_the_words_and_the_participants_of_its_answers() {
         participants: taken.participants,
     };
     let mut told = CaseExplanation::default();
-    assert!(!told.has_mechanism());
-    told.add(answer("first", case([affected("75")]))).unwrap();
-    assert!(told.has_mechanism());
-    assert_eq!(told.clone().judge().status, Status::Unestablished);
-    told.add(answer("second", case([head("61"), affected("75")]))).unwrap();
-    told.append_mechanism_message(say("Why at last"));
+    assert!(!told.has_claims());
+    told.add(answer("first", Claim::Hypothesis, case([affected("75")]))).unwrap();
+    assert!(told.has_claims());
+    assert_eq!(told.clone().judge().verdict.status, Status::Unestablished);
+    told.add(answer("second", Claim::Supports, case([head("61"), affected("75")]))).unwrap();
+    told.claim(Claim::Observed, say("Seen at last"));
+    told.claim(Claim::Observed, say("Seen at last"));
     told.add_limitation(say("Shared limit"));
-    let JudgedExplanation { explanation, status } = told.judge();
-    assert_eq!(status, Status::ActorOnly);
+    let JudgedExplanation { explanation, verdict } = told.judge();
+    assert_eq!(verdict.status, Status::ActorOnly);
     let ids: Vec<_> = explanation.participants.entries.iter().map(DerivedParticipant::id).collect();
     assert_eq!(ids, ["75", "61"], "one session in two answers is one participant");
-    let said = [&explanation.victim_summary, &explanation.mechanism, &explanation.action, &explanation.verify]
-        .map(|message| message.as_ref().unwrap().render());
-    for (text, words) in said.iter().zip(["Who", "Why", "Do", "Check"]) {
+    for (text, words) in
+        [(&explanation.victim_summary, "Who"), (&explanation.action, "Do"), (&explanation.verify, "Check")]
+    {
+        let text = text.as_ref().unwrap().render();
         let places = ["first", "second"].map(|answer| text.find(&format!("{words} {answer}")));
         assert!(places[0].is_some() && places[0] < places[1], "{text}");
     }
-    assert!(said[1].ends_with("Why at last"));
+    let claims: Vec<_> = explanation.claims.iter().map(|(kind, said)| (*kind, said.render())).collect();
+    let expected =
+        [(Claim::Observed, "Seen at last"), (Claim::Supports, "Why second"), (Claim::Hypothesis, "Why first")];
+    assert_eq!(claims, expected.map(|(kind, said)| (kind, said.to_owned())), "what was seen comes first");
     let limits: Vec<_> = explanation.limitations.iter().map(Message::render).collect();
     assert_eq!(limits, ["Shared limit", "Limit first", "Limit second"]);
+}
+
+/// Whatever somebody thinks could be the cause, the verdict rests on who was seen.
+#[test]
+fn a_hypothesis_changes_neither_the_status_nor_the_confidence_nor_the_score() {
+    let say = |text: &str| ReportText::display_only(text).message();
+    let taken =
+        || IncidentExplanation { participants: case([head("61"), affected("75")]).participants, ..Default::default() };
+    let mut plain = CaseExplanation::default();
+    plain.add(taken()).unwrap();
+    let mut guessed = plain.clone();
+    guessed.claim(Claim::Hypothesis, say("The lock could have grown to the whole table"));
+    guessed.claim(Claim::Supports, say("Its plan writes to the table"));
+    assert_eq!(guessed.judge().verdict, plain.judge().verdict);
 }
 
 #[test]

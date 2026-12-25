@@ -4,7 +4,7 @@ use culprit_core::telemetry::RequestFocusPolicy;
 use culprit_postgres_knowledge::secondary_recovery::{PostgresRecoveryConflictKind, RecoveryConflictChange};
 
 use super::*;
-use crate::checks_synthesis::case_reading::TakingPart;
+use crate::checks_synthesis::case_reading::{Claimed, TakingPart};
 use culprit_model::{
     derived_diagnosis::DerivedParticipantRole as Role,
     error_detail::CollectionStop,
@@ -294,7 +294,7 @@ fn verify_gold(incident: &DerivedIncident, victim: &ActivityObservation, readers
     assert_eq!(incident.with(Role::Holder).len(), usize::from(!readers.is_empty()));
     assert!(incident.blames_no_statement(), "what a reader runs now isn't the statement that took the lock");
     assert!(!incident.others().is_empty(), "the readers on the secondary are shown");
-    assert!(incident.mechanism.is_some());
+    assert!(!incident.claimed().is_empty());
     assert!(!incident.developer_action.is_empty() && !incident.verification.is_empty());
 }
 struct RecoveryReceipt<'a> {

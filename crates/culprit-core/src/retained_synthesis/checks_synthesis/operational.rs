@@ -35,9 +35,11 @@ pub(super) fn findings(
         |finding| {
             let holder = cleanup.filter(|owner| finding.facts.cleanup_holder.as_ref() == Some(&owner.session));
             let links = references(primary, finding, meaning, holder, &analysis.measured)?;
-            let query = meaning.map(|projection| projection.representative(primary, finding)).transpose()?.flatten();
-            let links = catalogs.provenance.complete_links(selection.all(), &finding.facts.catalog_refs, links)?;
-            Ok(FindingEvidence { query, links })
+            let text = meaning.map(|projection| projection.representative(primary, finding)).transpose()?.flatten();
+            let found = FindingEvidence::of_rows(links);
+            let links =
+                catalogs.provenance.complete_links(selection.all(), &finding.facts.catalog_refs, found.links)?;
+            Ok(FindingEvidence { text, links, ..found })
         },
     )
 }

@@ -38,14 +38,8 @@ async fn nearer_changed_process_or_acquisition_member_withholds_the_older_agreea
         output.validate().unwrap();
         let incident = &output.incidents[0];
         assert!(incident.others().is_empty());
-        assert_eq!(incident.attribution_status, DerivedAttributionStatus::Unestablished);
-        assert!(
-            !incident
-                .mechanism
-                .as_deref()
-                .unwrap()
-                .contains(&culprit_model::t!("view.commit_pipeline.interval.mechanism"))
-        );
+        assert_eq!(incident.case.status, DerivedAttributionStatus::Unestablished);
+        assert!(!incident.claimed().contains(&culprit_model::t!("view.commit_pipeline.interval.mechanism")));
         assert_ne!(incident.entry.lifecycle, DiagnosticLifecycle::Resolved);
     }
 }

@@ -136,7 +136,7 @@ async fn direct_cache_and_multixact_context_keeps_everybodys_client_and_exact_xm
         let overflowed = incident.with(Role::Contributor);
         assert_eq!(overflowed.is_empty(), case == Case::Standby, "{case:?}");
         assert_eq!(
-            incident.attribution_status,
+            incident.case.status,
             if case == Case::Standby {
                 DerivedAttributionStatus::Unestablished
             } else {
@@ -148,7 +148,7 @@ async fn direct_cache_and_multixact_context_keeps_everybodys_client_and_exact_xm
             assert!(backend.sql().is_some());
             assert!(!serde_json::to_string(backend).unwrap().contains("transaction-private-canary"));
         }
-        assert!(incident.mechanism.as_ref().is_some_and(|words| !words.is_empty()));
+        assert!(!incident.claimed().is_empty());
         assert!(!incident.developer_action.is_empty());
         assert!(!incident.verification.is_empty());
         assert!(
@@ -196,9 +196,9 @@ async fn native_false_null_partial_changed_and_empty_context_are_never_a_healthy
         assert!(!incident.entry.reasons.is_empty());
         if matches!(case, Case::Clear | Case::UnknownCache | Case::Empty | Case::Unavailable) {
             assert!(incident.others().is_empty());
-            assert_eq!(incident.attribution_status, DerivedAttributionStatus::Unestablished);
+            assert_eq!(incident.case.status, DerivedAttributionStatus::Unestablished);
         }
-        assert!(incident.mechanism.is_some());
+        assert!(!incident.claimed().is_empty());
         if matches!(case, Case::Empty | Case::Unavailable) {
             assert_eq!(result.records().len(), 0, "no dummy row represents an empty source capture");
         }
@@ -278,7 +278,7 @@ async fn retained_slru_endpoints_reach_gold_with_exact_refs_without_importing_ot
         let incident = &output.incidents[0];
         assert_eq!(incident.with(Role::Affected).len(), 1);
         assert!(incident.blames_no_statement());
-        assert_eq!(incident.attribution_status, DerivedAttributionStatus::ActorOnly);
+        assert_eq!(incident.case.status, DerivedAttributionStatus::ActorOnly);
         assert!(incident.entry.evidence.iter().any(|row| row.reference.as_ref() == Some(&old)));
         assert!(incident.entry.evidence.iter().any(|row| row.reference.as_ref() == Some(&current)));
         assert!(incident.entry.reasons.iter().any(|words| words.contains("1234")));
@@ -316,7 +316,7 @@ async fn missing_fields_foreign_reset_or_unordered_context_never_becomes_request
         let incident = &output.incidents[0];
         assert!(incident.blames_no_statement());
         assert!(!incident.entry.reasons.is_empty());
-        assert_eq!(incident.attribution_status, DerivedAttributionStatus::ActorOnly);
+        assert_eq!(incident.case.status, DerivedAttributionStatus::ActorOnly);
         assert!(incident.others().iter().all(|other| other.session_id().as_deref() != Some("49")));
     }
 }
@@ -335,7 +335,7 @@ async fn exact_native_xmin_sessions_reach_gold_as_sessions_without_a_statement_w
         output.validate().unwrap();
         let incident = &output.incidents[0];
         assert_eq!(incident.with(Role::Affected).len(), 1);
-        assert_eq!(incident.attribution_status, DerivedAttributionStatus::ActorOnly);
+        assert_eq!(incident.case.status, DerivedAttributionStatus::ActorOnly);
         let retainer = incident.session("77");
         assert!(retainer.is(Role::Contributor));
         let Some(DerivedActor::Activity(actor)) = &retainer.actor else { panic!("the observed session") };
@@ -371,7 +371,7 @@ async fn unresolved_future_foreign_prepared_and_unqualified_retention_sources_re
         output.validate().unwrap();
         let incident = &output.incidents[0];
         assert!(incident.others().is_empty());
-        assert_eq!(incident.attribution_status, DerivedAttributionStatus::Unestablished);
+        assert_eq!(incident.case.status, DerivedAttributionStatus::Unestablished);
         assert!(!incident.developer_action.contains(&t!("view.transaction_metadata.xmin_session.action")));
         assert!(
             incident.entry.reasons.iter().any(|reason| reason.contains("backend_xmin")),
@@ -497,7 +497,7 @@ async fn live_wait_family_discrimination_separates_subtransaction_multixact_and_
         let output = project(&[&revisions, &basis, &result], vec![]).unwrap();
         output.validate().unwrap();
         let [incident] = output.incidents.as_slice() else { panic!() };
-        assert!(incident.mechanism.as_deref().unwrap().contains(&expected_mech));
+        assert!(incident.claimed().contains(&expected_mech));
         assert!(incident.developer_action.contains(&expected_action));
         assert!(incident.blames_no_statement());
     }
@@ -684,11 +684,11 @@ async fn competing_prepared_slot_and_xmin_session_retainers_select_the_actual_ol
 
         if arm == "prepared-oldest" {
             assert!(incident.others().is_empty(), "newer session 77 must not be blamed when prepared xact is older");
-            assert_eq!(incident.attribution_status, DerivedAttributionStatus::Unestablished);
+            assert_eq!(incident.case.status, DerivedAttributionStatus::Unestablished);
             assert!(!incident.developer_action.contains(&t!("view.transaction_metadata.xmin_session.action")));
             assert!(incident.entry.reasons.iter().any(|r| r.contains("pg_prepared_xacts") && r.contains("1000")));
         } else {
-            assert_eq!(incident.attribution_status, DerivedAttributionStatus::ActorOnly);
+            assert_eq!(incident.case.status, DerivedAttributionStatus::ActorOnly);
             assert_eq!(incident.others().len(), 1);
             assert!(matches!(
                 &incident.only(Role::Contributor).actor,

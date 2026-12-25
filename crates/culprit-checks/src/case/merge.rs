@@ -432,7 +432,7 @@ fn strengthen(known: &mut History, later: History) {
         History::NoMatch { .. } => 0,
         History::Ambiguous { .. } => 1,
         History::Family { .. } => 2,
-        History::Exact { .. } => 3,
+        History::Exact { .. } | History::Recorded { .. } => 3,
     };
     if let (History::Exact { plans, evidence, .. }, History::Exact { plans: more, evidence: receipts, .. }) =
         (&mut *known, &later)

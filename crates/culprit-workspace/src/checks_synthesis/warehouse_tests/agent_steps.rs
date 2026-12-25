@@ -71,7 +71,7 @@ async fn failed_agent_summary_cites_the_recorded_step_without_reopening_the_data
         .for_episode_in(&episode, crate::fixture_admission::fixture_roster())
         .unwrap()
         .explanation;
-    assert!(result.mechanism.unwrap().render().contains("Original recorded step"));
+    assert!(result.claimed().contains("Original recorded step"));
     let [receipt] = result.context_evidence.as_slice() else { panic!("expected a single failed step") };
     assert_eq!(receipt.capture, receipt.reference.as_ref().unwrap().capture_ref());
     let (owner, p) = ReferenceIndex::new(originals).resolve(receipt.reference.as_ref().unwrap()).unwrap().unwrap();

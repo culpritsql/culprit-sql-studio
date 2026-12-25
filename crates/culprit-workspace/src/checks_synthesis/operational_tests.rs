@@ -15,7 +15,7 @@ use culprit_mssql_portable::reports::backup::{
     MssqlAzureSqlBackup, MssqlBackupHistoryProfile, MssqlBackupHistoryScope, MssqlBackupRecord, MssqlBackupType,
 };
 
-use super::case_reading::{Ran, TakingPart};
+use super::case_reading::{Claimed, Ran, TakingPart};
 use super::*;
 use crate::collected_evidence::RetainedEvidenceFixture as Fixture;
 use culprit_core::evidence::EvidenceCapture;
@@ -27,7 +27,8 @@ use culprit_model::{
     check_evidence::CheckStatus,
     coverage::{SourceState, StateSourceCoverage},
     derived_diagnosis::{
-        DerivedAttributionStatus, DerivedDisplayContext, DerivedGuidance, DerivedOutputCoverage, DerivedParticipantRole,
+        DerivedAttributionStatus, DerivedClaimKind, DerivedDisplayContext, DerivedGuidance, DerivedOutputCoverage,
+        DerivedParticipantRole,
     },
     error::ErrorCode,
     identity::{DatabaseIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind},
@@ -510,21 +511,14 @@ async fn retained_idle_transaction_uses_postgres_prevention_and_requires_verifie
         "{:?}",
         idle_exp.victim_summary
     );
-    assert!(
-        idle_exp
-            .mechanism
-            .as_ref()
-            .map(|message| message.render())
-            .as_deref()
-            .is_some_and(|text| text.contains("idle"))
-    );
+    assert!(idle_exp.claimed().contains("idle"));
     assert!(
         idle_exp.action.as_ref().map(|message| message.render()).as_deref().is_some_and(|text| text.contains("COMMIT"))
     );
 
     let pg = crate::fixture_admission::fixture_roster().require(&engine_ids::POSTGRES).unwrap();
     let action = idle_exp.action.as_ref().unwrap().render();
-    let mechanism = idle_exp.mechanism.as_ref().unwrap().render();
+    let mechanism = idle_exp.claimed();
     for text in [&action, &mechanism] {
         assert!(!text.contains("XACT_ABORT") && !text.contains("BEGIN TRAN"), "{text}");
     }
@@ -647,8 +641,8 @@ async fn retained_object_lock_requires_a_data_lock_before_suggesting_escalation(
         (Some("LCK_M_OTHER"), Some("OTHER")),
     ] {
         let explanation = object_lock_explanation(MssqlMetadataQueueCase::RunningHolder, wait, mode, None).await;
-        let action = explanation.action.unwrap().render();
-        let mechanism = explanation.mechanism.unwrap().render();
+        let action = explanation.action.as_ref().unwrap().render();
+        let mechanism = explanation.claimed();
         assert!(
             !action.contains("TOP (1000)") && !mechanism.contains("5,000"),
             "{wait:?} {mode:?} {action} {mechanism}"
@@ -656,15 +650,15 @@ async fn retained_object_lock_requires_a_data_lock_before_suggesting_escalation(
     }
     let mssql_exp =
         object_lock_explanation(MssqlMetadataQueueCase::RunningHolder, Some("LCK_M_X"), Some("X"), None).await;
+    let mechanism = mssql_exp.claimed();
     assert!(
-        mssql_exp.mechanism.as_ref().map(|message| message.render()).as_deref().is_some_and(|text| text
-            .contains("dbo.Orders")
-            && text.contains("OBJECT")
-            && text.contains("5,000")
-            && text.contains("cannot confirm escalation")),
-        "{:?}",
-        mssql_exp.mechanism
+        ["dbo.Orders", "OBJECT", "5,000", "cannot confirm escalation"].iter().all(|text| mechanism.contains(text)),
+        "{mechanism}"
     );
+    // The server named the lock and not why it was that large.
+    let escalation = |(_, said): &&(DerivedClaimKind, culprit_model::i18n::Message)| said.render().contains("5,000");
+    let (kind, _) = mssql_exp.claims.iter().find(escalation).unwrap();
+    assert_eq!(*kind, DerivedClaimKind::Hypothesis);
     assert!(
         mssql_exp
             .action
@@ -686,8 +680,8 @@ async fn retained_object_lock_respects_incomplete_native_settlement_despite_matc
             Some(availability),
         )
         .await;
-        let action = explanation.action.unwrap().render();
-        let mechanism = explanation.mechanism.unwrap().render();
+        let action = explanation.action.as_ref().unwrap().render();
+        let mechanism = explanation.claimed();
         assert_eq!(action.contains("TOP (1000)"), availability == Observed, "{availability:?} {action}");
         assert_eq!(mechanism.contains("5,000"), availability == Observed, "{availability:?} {mechanism}");
     }
@@ -1118,10 +1112,11 @@ fn shared_and_database_deadlock_captures_project_both_gold_incidents_and_databas
     assert_eq!(incident_gold.incidents.len(), 1);
     let incident = &incident_gold.incidents[0];
     assert!(incident.victim_summary.contains("dbo.Orders"), "{}", incident.victim_summary);
-    assert!(incident.mechanism.as_deref().is_some_and(|m| m.contains("IX_Orders_CustomerId")));
+    assert!(incident.claimed().contains("IX_Orders_CustomerId"));
     assert!(incident.only(DerivedParticipantRole::Affected).sql().is_some());
-    assert_eq!(incident.with(DerivedParticipantRole::IntermediateBlocker).len(), 2, "each held what the other needed");
-    assert_eq!(incident.attribution_status, DerivedAttributionStatus::Unestablished);
+    let both = incident.with(DerivedParticipantRole::IntermediateBlocker);
+    assert!(both.len() == 2 && both.iter().all(|one| one.is_supported()), "each held what the other needed");
+    assert_eq!(incident.case.status, DerivedAttributionStatus::CandidatesOnly);
 
     let (base_db, _) = crate::capture_fixtures::cleanup::cleanup_evidence(CleanupCase::LocalLoggedGenerator);
     let db_source = CollectionDescription {
@@ -1724,7 +1719,7 @@ fn retained_deadlock_synthesis_classifies_once_and_strips_database_qualifiers() 
     assert!(victim_summary.contains(&table), "an incident explanation names the table: {victim_summary}");
     let action = incident_explanation.action.as_ref().map(|message| message.render()).unwrap_or_default();
     assert!(action.contains(&expected_rcsi), "incident explanation lost RCSI SQL ({expected_rcsi}): {action}");
-    let mechanism = incident_explanation.mechanism.as_ref().map(|message| message.render()).unwrap_or_default();
+    let mechanism = incident_explanation.claimed();
     assert!(!mechanism.contains(canary_db), "incident explanation mechanism leaked db: {mechanism}");
     let verify = incident_explanation.verify.as_ref().map(|message| message.render()).unwrap_or_default();
     assert!(!verify.contains(canary_db), "incident explanation verify leaked db: {verify}");
@@ -1732,6 +1727,7 @@ fn retained_deadlock_synthesis_classifies_once_and_strips_database_qualifiers() 
         let limitation = limitation.render();
         assert!(!limitation.contains(canary_db), "incident explanation limitation leaked db: {limitation}");
     }
-    let taking_part = serde_json::to_string(&incident_explanation.participants).unwrap();
-    assert!(!taking_part.contains(canary_db), "incident explanation participants leaked db: {taking_part}");
+    for participant in [victim, other] {
+        assert_eq!(participant.sightings[0].database.as_deref(), Some(canary_db), "the server says where it ran");
+    }
 }

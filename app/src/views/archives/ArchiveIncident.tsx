@@ -28,9 +28,9 @@ export function ArchiveIncident({ value, onArtifacts }: { value: WarehouseIncide
 }
 function Incident({ incident, onArtifacts }: { incident: DerivedIncident; onArtifacts?: InspectArtifacts }) {
   return <article className="operational-card">
-    <h3>{text(incident.entry.title)}</h3><p>{text(incident.victim_summary)}</p><p className="muted">{text(incident.entry.scope_label)}</p><p>{text(incident.entry.phase)}</p>
-    <ArchiveCase incident={incident} onArtifacts={onArtifacts} />
-    <h4>{t("ui.archives.mechanism")}</h4><p>{incident.mechanism == null ? t("ui.archives.mechanism_unknown") : text(incident.mechanism)}</p>
+    <h3>{text(incident.entry.title)}</h3>{incident.case.headline && <p><strong>{text(incident.case.headline.text)}</strong></p>}<p>{text(incident.victim_summary)}</p><p className="muted">{text(incident.entry.scope_label)}</p><p>{text(incident.entry.phase)}</p>
+    <ArchiveCase answer={incident.case} onArtifacts={onArtifacts} />
+    {incident.case.claims.length === 0 && <><h4>{t("ui.archives.mechanism")}</h4><p>{t("ui.archives.mechanism_unknown")}</p></>}
     <h4>{t("ui.archives.action")}</h4><p>{text(incident.developer_action)}</p>
     <h4>{t("ui.archives.verification")}</h4><p>{text(incident.verification)}</p>
   </article>;

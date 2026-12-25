@@ -1,11 +1,16 @@
 //! A saved diagnosis is authenticated before a reader selects a language or disclosure level.
 use super::{DerivedIncident, capture, incident};
 use culprit_model::{
+    derived_diagnosis::DerivedClaimKind,
     i18n::{Message, MessageValue, scope},
     message,
 };
-use culprit_protocol::derived_diagnosis::messages::DerivedIncidentMessages;
+use culprit_protocol::derived_diagnosis::{DerivedClaim, messages::DerivedIncidentMessages};
 use culprit_protocol::reports::incident_history_report::IncidentHistoryEvidence;
+
+fn seen(said: Message) -> DerivedClaim {
+    DerivedClaim { kind: DerivedClaimKind::Observed, text: said.into() }
+}
 
 fn recorded() -> DerivedIncident {
     let mut row = incident();
@@ -16,10 +21,10 @@ fn recorded() -> DerivedIncident {
         capture: capture("original"),
         reference: None,
     });
-    let mechanism = message!("view.cleanup.limit.point");
-    row.mechanism = Some(mechanism.render());
-    row.messages =
-        DerivedIncidentMessages::for_entry(&row.entry, None, Some(mechanism), None, message!("view.synthesis.verify"));
+    row.case.claims.push(seen(message!("view.cleanup.limit.point")));
+    row.case.headline = Some(message!("view.incident_history.limit.predecessor").into());
+    row.case.confidence.reasons = vec![message!("view.cleanup.limit.point").into()];
+    row.messages = DerivedIncidentMessages::for_entry(&row.entry, None, None, message!("view.synthesis.verify"));
     assert!(row.is_valid());
     row
 }
@@ -68,7 +73,7 @@ fn added_context_requires_selected_receipts_before_deduplication_and_preserves_h
             ..Default::default()
         }
         .finish(
-            saved.attribution_status,
+            culprit_checks::case::Case::default().judge().verdict,
             saved.engine.clone(),
             original.clone(),
             &super::description(),
@@ -101,7 +106,9 @@ fn every_display_field_requires_its_own_recipe_on_read() {
     assert_eq!(serde_json::from_value::<DerivedIncident>(saved.clone()).unwrap(), row);
     for field in [
         "/victim_summary",
-        "/mechanism",
+        "/case/headline/text",
+        "/case/claims/0/text/text",
+        "/case/confidence/reasons/0/text",
         "/developer_action",
         "/verification",
         "/entry/title",
@@ -116,12 +123,12 @@ fn every_display_field_requires_its_own_recipe_on_read() {
         *stale.pointer_mut(field).unwrap() = serde_json::json!("unbound prose");
         assert!(serde_json::from_value::<DerivedIncident>(stale).is_err(), "{field}");
     }
-    for field in ["messages", "mechanism"] {
+    for field in ["messages", "case"] {
         let mut absent = saved.clone();
         absent.as_object_mut().unwrap().remove(field);
         assert!(serde_json::from_value::<DerivedIncident>(absent).is_err(), "{field}");
     }
-    for field in ["title", "mechanism", "verification", "reasons", "evidence"] {
+    for field in ["title", "verification", "reasons", "evidence"] {
         let mut absent = saved.clone();
         absent["messages"].as_object_mut().unwrap().remove(field);
         assert!(serde_json::from_value::<DerivedIncident>(absent).is_err(), "{field}");
@@ -226,10 +233,10 @@ fn disclosure_masks_nested_arguments_once_and_rebuilds_every_cached_sentence() {
     let timing = message!("incident.native.checksum", at = MessageValue::Timestamp(observed_at.into()));
     let mechanism = Message::sequence(vec![private.clone(), timing, message!("view.cleanup.limit.point")], "\n\n");
     row.victim_summary = private.render();
-    row.mechanism = Some(mechanism.render());
+    row.case.claims = vec![seen(mechanism)];
     row.developer_action = private.render();
     row.verification = private.render();
-    row.messages = DerivedIncidentMessages::for_entry(&row.entry, None, Some(mechanism), None, private);
+    row.messages = DerivedIncidentMessages::for_entry(&row.entry, None, None, private);
     assert!(row.is_valid());
     let saved = serde_json::to_string(&row).unwrap();
     assert!(saved.contains(CANARY));
@@ -240,7 +247,7 @@ fn disclosure_masks_nested_arguments_once_and_rebuilds_every_cached_sentence() {
     let output = serde_json::to_string(&projected).unwrap();
     assert!(!output.contains(CANARY));
     assert!(output.contains("9007199254740993"));
-    assert!(projected.mechanism.as_deref().unwrap().contains(observed_at));
+    assert!(projected.case.claims[0].text.contains(observed_at));
     assert!(projected.is_valid());
     assert_eq!(projected.entry.title.as_str(), projected.messages.title.render());
     assert_eq!(projected.entry.reasons[0].as_str(), projected.messages.reasons[0].render());
@@ -262,18 +269,13 @@ fn a_stored_incident_keeps_its_session_and_slot_and_hides_the_value_the_engine_q
     let slot = message!("incident.native.slot.reason", slot = "slot_2", reason = "row 'customer-804512' was removed");
     row.entry.title = victim.clone().into();
     row.victim_summary = victim.render();
-    row.mechanism = Some(slot.render());
-    row.messages = DerivedIncidentMessages {
-        title: victim.clone(),
-        victim_summary: victim.clone(),
-        mechanism: Some(slot),
-        ..row.messages
-    };
+    row.case.claims = vec![seen(slot)];
+    row.messages = DerivedIncidentMessages { title: victim.clone(), victim_summary: victim.clone(), ..row.messages };
     assert!(row.is_valid());
     let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
     row.redact_for_grammar(roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap().grammar()).unwrap();
     assert_eq!(row.entry.title.as_str(), victim.render());
     assert_eq!(row.victim_summary, victim.render());
-    let mechanism = row.mechanism.unwrap();
+    let mechanism = row.case.claims[0].text.text();
     assert!(mechanism.contains("slot_2") && !mechanism.contains("804512"), "{mechanism}");
 }

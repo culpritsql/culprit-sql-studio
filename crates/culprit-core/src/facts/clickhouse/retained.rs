@@ -18,10 +18,10 @@ use culprit_clickhouse_knowledge::health::original::WindowClickHouseCapture;
 use culprit_clickhouse_knowledge::reads::{DeclaredRead, WorkloadLog};
 use culprit_model::error_detail::CollectionStop;
 use culprit_model::message;
-use culprit_model::{Roster, error_detail::DeliveryProblem};
+use culprit_model::{Roster, derived_diagnosis::DerivedClaimKind, error_detail::DeliveryProblem};
 use culprit_model::{error::Result, locate_error};
 use culprit_protocol::DiagnosticCaptureRef;
-use culprit_protocol::{derived_diagnosis::DerivedQuery, reports::incident_history_report::IncidentHistoryEvidence};
+use culprit_protocol::{derived_diagnosis::DefinedQuery, reports::incident_history_report::IncidentHistoryEvidence};
 
 pub(crate) struct Projection;
 
@@ -43,14 +43,14 @@ impl OperationalProjection for Projection {
     }
 
     /// A representative belongs to a single recorded family and its own capture interval.
-    fn representative(&self, original: &NativeProjection<'_>, finding: &Finding) -> Result<Option<DerivedQuery>> {
+    fn representative(&self, original: &NativeProjection<'_>, finding: &Finding) -> Result<Option<DefinedQuery>> {
         let rows = original.records().iter().enumerate().filter_map(|(position, row)| {
             let point = row.row().record.clickhouse_observation()?;
             Some((position, point))
         });
         meaning::representative(&finding.queries, rows)
             .map(|witness| {
-                Ok(DerivedQuery {
+                Ok(DefinedQuery {
                     identity: witness.identity,
                     reference: original.reference(witness.position)?,
                     sql: witness.sql.clone(),
@@ -96,7 +96,7 @@ impl OperationalProjection for Projection {
             .collect::<Result<_>>()?;
         Ok(Some(Explanation {
             victim_summary: Some(incident.words.title),
-            mechanism: Some(incident.words.mechanism),
+            claims: vec![(DerivedClaimKind::Observed, incident.words.mechanism)],
             action: Some(incident.words.action),
             verify: Some(incident.words.verify),
             context_evidence,

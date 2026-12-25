@@ -141,8 +141,8 @@ async fn resolved_and_pending_revisions_keep_canonical_history_and_unknown_unope
         );
         assert_eq!(incident.entry.original.as_ref(), Some(&incident.revision_reference));
         assert!(!incident.entry.evidence.is_empty());
-        assert!(incident.participants.is_empty());
-        assert_eq!(incident.attribution_status, DerivedAttributionStatus::Unestablished);
+        assert!(incident.case.participants.is_empty());
+        assert_eq!(incident.case.status, DerivedAttributionStatus::Unestablished);
         assert!(matches!(output.description.output_coverage.changes, DerivedOutputCoverage::ContextUnavailable { .. }));
         assert_eq!(output.description.output_coverage.incidents, DerivedOutputCoverage::Evaluated);
     }
@@ -158,10 +158,10 @@ async fn original_affected_query_is_not_relabelled_as_culprit_and_native_clocks_
     let affected = incident.only(Role::Affected);
     assert!(matches!(affected.actor, Some(DerivedActor::Activity(_))) && affected.sql().is_some());
     // It named the session that it waits for. The poll didn't list that one, so nothing else is known about it.
-    let [named] = incident.others()[..] else { panic!("{:?}", incident.participants) };
+    let [named] = incident.others()[..] else { panic!("{:?}", incident.case.participants) };
     assert_eq!(named.session_id().as_deref(), Some("62"));
     assert!(named.statements.is_empty() && incident.blames_no_statement());
-    assert_eq!(incident.attribution_status, DerivedAttributionStatus::Unestablished);
+    assert_eq!(incident.case.status, DerivedAttributionStatus::Unestablished);
     assert!(incident.original_interval.is_none());
     assert_eq!(incident.entry.original.as_ref(), Some(&incident.revision_reference));
     assert!(output.description.contains_capture_for(&affected.sightings[0].evidence));
@@ -361,7 +361,7 @@ async fn missing_context_adds_plain_reasons_without_changing_native_lifecycle_or
                 assert!(
                     output.incidents[0].entry.reasons.contains(&DerivedContextIssue::MissingOriginal.message().into())
                 );
-                assert!(output.incidents[0].participants.is_empty());
+                assert!(output.incidents[0].case.participants.is_empty());
                 assert_eq!(output.description.limitations().len(), 4);
                 Ok(())
             },

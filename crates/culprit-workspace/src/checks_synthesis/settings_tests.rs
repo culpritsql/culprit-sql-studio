@@ -12,7 +12,9 @@ use culprit_model::{
     MeasurementScope,
     check_evidence::CheckStatus,
     coverage::StateSourceCoverage,
-    derived_diagnosis::{DerivedContextIssue, DerivedDisplayContext, DerivedGuidance, DerivedOutputCoverage},
+    derived_diagnosis::{
+        DerivedAttributionStatus, DerivedContextIssue, DerivedDisplayContext, DerivedGuidance, DerivedOutputCoverage,
+    },
     identity::{DatabaseIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind},
     platform::Platform,
     time::SourceContinuity,
@@ -77,7 +79,10 @@ async fn canonical_server_setting_reaches_existing_config_check_and_gold_without
     assert_eq!(finding.finding.summary, culprit_model::t!("check.config.autovacuum.summary"));
     assert!(finding.finding.fix.as_ref().unwrap().sql.is_none());
     assert_eq!(finding.guidance, DerivedGuidance::HistoricalRequiresFreshVerification);
-    assert!(finding.query.is_none() && finding.cause.is_none());
+    assert_eq!(finding.case.status, DerivedAttributionStatus::PartConfirmed);
+    let [part] = finding.case.participants.parts.as_slice() else { panic!("the setting") };
+    assert_eq!(part.name(), finding.finding.subject.name);
+    assert!(finding.case.participants.entries.is_empty());
     assert_eq!(finding.inputs, vec![capture.verified_original().unwrap().reference(0).unwrap()]);
     assert!(matches!(output.description.output_coverage.findings, DerivedOutputCoverage::Evaluated));
     let [assessment] = output.description.finding_evaluations.assessments.as_slice() else { panic!() };

@@ -153,6 +153,14 @@ pub enum StatementId {
 }
 
 impl StatementId {
+    /// What a reader can look it up by in its source: the hash, or the digest of its text where the source keeps none.
+    pub fn label(&self) -> &str {
+        match self {
+            Self::HashAndText { hash, .. } | Self::HashOnly { hash, .. } => hash,
+            Self::Text { text_digest, .. } => text_digest,
+        }
+    }
+
     fn is_valid(&self, text: Option<&str>) -> bool {
         match self {
             Self::HashAndText { hash, text_digest, .. } => !hash.is_empty() && text == Some(text_digest),

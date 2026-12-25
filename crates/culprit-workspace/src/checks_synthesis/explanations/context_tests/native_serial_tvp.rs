@@ -118,8 +118,8 @@ async fn prove(fixture: &mut SerialInputFixture<'_>, cancellation: &Cancellation
     eprintln!(
         "owned serial TVP positive Gold: {}",
         json!({
-            "attribution":positive.incidents.first().map(|incident|incident.attribution_status),
-            "participants":positive.incidents.first().map(|incident|incident.participants.entries.len()),
+            "attribution":positive.incidents.first().map(|incident|incident.case.status),
+            "participants":positive.incidents.first().map(|incident|incident.case.participants.entries.len()),
         })
     );
     verify_gold(&positive, &basis, &profiled, &participant, &answer)?;
@@ -400,9 +400,9 @@ fn verify_gold(
 ) -> Result<()> {
     result.validate()?;
     let [incident] = result.incidents.as_slice() else { return Err(invalid()) };
-    if incident.attribution_status != DerivedAttributionStatus::Unestablished
+    if incident.case.status != DerivedAttributionStatus::Unestablished
         || !incident.blames_no_statement()
-        || incident.mechanism.is_none()
+        || incident.claimed().is_empty()
         || incident.developer_action.is_empty()
         || incident.verification.is_empty()
     {
@@ -431,7 +431,7 @@ fn verify_gold(
         return Err(invalid());
     };
     let report = answer.explain(point)?;
-    if report.mechanisms.iter().any(|line| !incident.mechanism.as_ref().unwrap().contains(line))
+    if report.mechanisms.iter().any(|line| !incident.claimed().contains(line))
         || !incident.developer_action.contains(report.investigation.as_str())
         || !incident.verification.contains(report.verify.as_str())
         || !incident.entry.reasons.iter().any(|reason| reason == &t!("view.execution_profile.input.causality"))
@@ -450,7 +450,7 @@ fn verify_ended_gold(result: &DerivedDiagnosis, positive: &Captured) -> Result<(
     let [incident] = result.incidents.as_slice() else { return Err(invalid()) };
     if incident.entry.lifecycle == DiagnosticLifecycle::Resolved
         || !incident.others().is_empty()
-        || incident.attribution_status != DerivedAttributionStatus::Unestablished
+        || incident.case.status != DerivedAttributionStatus::Unestablished
         || incident
             .participants
             .entries

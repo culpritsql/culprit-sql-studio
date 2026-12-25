@@ -14,7 +14,7 @@ use crate::{
 };
 use culprit_model::{
     Engine, Result, SourceOutcome,
-    derived_diagnosis::{DerivedParticipantRole as Role, DerivedWaitBasis},
+    derived_diagnosis::{DerivedClaimKind, DerivedParticipantRole as Role, DerivedWaitBasis},
     i18n::{Message, MessageValue, ReportText},
     locate_error, message,
     wait_resources::WaitResourceKind,
@@ -40,7 +40,14 @@ pub fn waiter(report: super::PageWaitReport, key: &str) -> IncidentExplanation {
         .entries
         .iter()
         .find(|entry| entry.observation_key == key)
-        .map(|entry| IncidentExplanation::words(&entry.explanation, &entry.investigation, &entry.verify))
+        .map(|entry| {
+            IncidentExplanation::words(
+                DerivedClaimKind::Observed,
+                &entry.explanation,
+                &entry.investigation,
+                &entry.verify,
+            )
+        })
         .unwrap_or_default();
     explanation.add_limits(report.limitations);
     explanation
@@ -58,11 +65,11 @@ pub fn unexplained<N: NativeSessionDetails, L: ActivityLock, Source>(
     let blocking = participation(frame, &waiter.key, false)?;
     let mut details = vec![];
     super::render_blocking(&blocking, &mut details);
-    if waiter.work() == RequestWork::Unnamed {
-        details.push(message!("view.page_waits.no_statement"));
-    }
     details.extend(space_page_words(&resource.native.id));
-    details.push(message!("view.page_waits.unexplained.cause", end = wait_end(issue, lifecycle)));
+    let mut unknown = vec![message!("view.page_waits.unexplained.cause", end = wait_end(issue, lifecycle))];
+    if waiter.work() == RequestWork::Unnamed {
+        unknown.push(message!("view.page_waits.no_statement"));
+    }
     let wait = waiter.request_wait();
     let measured = wait.and_then(|wait| wait.native_type.as_deref().zip(wait.elapsed_ms));
     let victim_summary = measured.map(|(native, elapsed)| {
@@ -80,8 +87,9 @@ pub fn unexplained<N: NativeSessionDetails, L: ActivityLock, Source>(
     });
     Ok(IncidentExplanation {
         victim_summary,
-        mechanism: Some(Message::paragraph(details)),
+        claims: observed(details),
         action: Some(message!("view.page_waits.unexplained.action")),
+        limitations: unknown,
         ..IncidentExplanation::default()
     })
 }
@@ -110,20 +118,25 @@ pub(in crate::request_work) fn wait_end(
     })
 }
 
+/// One sentence after the other, all of them read from the server.
+pub(in crate::request_work) fn observed(details: Vec<Message>) -> Vec<(DerivedClaimKind, Message)> {
+    (!details.is_empty()).then(|| (DerivedClaimKind::Observed, Message::paragraph(details))).into_iter().collect()
+}
+
 impl TaskPoint<'_> {
     /// The tasks' own read has seen this wait, and nobody could tell who holds the page.
     pub fn unanswered(&self, issue: Option<&DiagnosticAnalysisIssue>) -> IncidentExplanation {
         let gone = matches!(issue, Some(DiagnosticAnalysisIssue::NativeContextGone));
         let end = MessageValue::keyword(if gone { "unseen" } else { "open" });
-        let mut details: Vec<_> = space_page_words(&self.task.resource.native.id).into_iter().collect();
-        details.push(message!("view.page_waits.unexplained.cause", end = end));
+        let mut unknown = vec![message!("view.page_waits.unexplained.cause", end = end)];
         if let Some(DiagnosticAnalysisIssue::Refused { refusal }) = issue {
-            details.push(refusal.message());
+            unknown.push(refusal.message());
         }
-        details.extend(self.missing_right(issue));
+        unknown.extend(self.missing_right(issue));
         IncidentExplanation {
             victim_summary: waited(self.task),
-            mechanism: Some(Message::paragraph(details)),
+            claims: observed(space_page_words(&self.task.resource.native.id).into_iter().collect()),
+            limitations: unknown,
             action: Some(message!("view.page_waits.unexplained.action")),
             ..IncidentExplanation::default()
         }
@@ -162,7 +175,7 @@ where
     let mut incident = IncidentExplanation::default();
     for (entry, native) in report.entries.into_iter().zip(&observation.candidates) {
         let writes = entry.relation == PageWriterRelation::TargetObjectWrite;
-        advice.include(writes, entry.explanation, entry.investigation, entry.verify);
+        advice.include(writes, DerivedClaimKind::Supports, entry.explanation, entry.investigation, entry.verify);
         // Without a text, the report has refused the request.
         if entry.sql.is_none() {
             continue;
@@ -217,7 +230,7 @@ where
     let waiter = incident.participants.add(waiter)?;
     for entry in report.entries {
         let named = is_named(&entry);
-        advice.include(named, entry.explanation, entry.investigation, entry.verify);
+        advice.include(named, DerivedClaimKind::Observed, entry.explanation, entry.investigation, entry.verify);
         let (point, task) = match entry.bound {
             holders::PageTaskHolderBound::Before => {
                 (&observation.before, observation.page.as_ref().and_then(|page| page.task_wait.as_ref()))
@@ -286,7 +299,7 @@ fn page_wait(
 /// Preserve all explanations. Once a target writer or qualified task is known,
 /// show only investigations and verification steps for that stronger evidence.
 struct PageAdvice {
-    mechanisms: Vec<Message>,
+    claims: Vec<(DerivedClaimKind, Message)>,
     actions: Vec<Message>,
     verifications: Vec<Message>,
     has_qualified: bool,
@@ -300,15 +313,22 @@ impl PageAdvice {
             None => kind,
         };
         Self {
-            mechanisms: vec![summary.message(), detail],
+            claims: [summary.message(), detail].map(|said| (DerivedClaimKind::Observed, said)).into(),
             actions: Vec::new(),
             verifications: Vec::new(),
             has_qualified: false,
         }
     }
 
-    fn include(&mut self, qualified: bool, explanation: ReportText, action: ReportText, verify: ReportText) {
-        Self::append(&mut self.mechanisms, explanation);
+    fn include(
+        &mut self,
+        qualified: bool,
+        kind: DerivedClaimKind,
+        explanation: ReportText,
+        action: ReportText,
+        verify: ReportText,
+    ) {
+        self.claims.push((kind, explanation.into_message()));
         if qualified && !self.has_qualified {
             self.actions.clear();
             self.verifications.clear();
@@ -328,7 +348,7 @@ impl PageAdvice {
     }
 
     fn finish(self, mut incident: IncidentExplanation, limits: Vec<ReportText>) -> IncidentExplanation {
-        incident.mechanism = Some(Message::sequence(self.mechanisms, "\n\n"));
+        self.claims.into_iter().for_each(|(kind, said)| incident.claim(kind, said));
         incident.action = (!self.actions.is_empty()).then(|| Message::sequence(self.actions, "\n\n"));
         incident.verify = (!self.verifications.is_empty()).then(|| Message::sequence(self.verifications, "\n\n"));
         incident.add_limits(limits);

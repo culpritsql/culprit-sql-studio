@@ -1,6 +1,8 @@
 //! Derived diagnosis outputs use the same canonical range, projection and receipt contract as raw streams.
 //! Details is the whole bounded, redacted typed DTO, not a destination-specific reconstruction or native fact.
 use super::*;
+use culprit_model::derived_diagnosis::DerivedClaimKind;
+use culprit_protocol::derived_diagnosis::{DerivedCase, DerivedClaim};
 
 mod details;
 
@@ -55,12 +57,17 @@ columns! {
         original_interval_until => "OriginalIntervalUntil": optional Timestamp,
         original_reference => "OriginalReference": required JsonContainer,
         victim_summary => "VictimSummary": required String,
+        headline => "Headline": optional String,
+        score => "Score": required Real,
+        waiting => "Waiting": optional JsonContainer,
+        confidence => "Confidence": required String,
+        confidence_reasons => "ConfidenceReasons": required JsonContainer,
         participants => "Participants": required JsonContainer,
         wait_edges => "WaitEdges": required JsonContainer,
         shared_waits => "SharedWaits": required JsonContainer,
         responsible_parts => "ResponsibleParts": required JsonContainer,
         attribution_status => "AttributionStatus": required String,
-        mechanism => "Mechanism": optional String,
+        claims => "Claims": required JsonContainer,
         developer_action => "DeveloperAction": required String,
         verification => "Verification": required String,
     }
@@ -80,8 +87,13 @@ columns! {
         impact => "Impact": required JsonContainer,
         metrics => "Metrics": required JsonContainer,
         affected_queries => "AffectedQueries": required JsonContainer,
-        original_query => "OriginalQuery": optional JsonContainer,
-        established_cause => "EstablishedCause": optional JsonContainer,
+        score => "Score": required Real,
+        shares => "Shares": required JsonContainer,
+        confidence_reasons => "ConfidenceReasons": required JsonContainer,
+        participants => "Participants": required JsonContainer,
+        responsible_parts => "ResponsibleParts": required JsonContainer,
+        attribution_status => "AttributionStatus": required String,
+        claims => "Claims": required JsonContainer,
         developer_action => "DeveloperAction": optional JsonContainer,
         verification => "Verification": required JsonContainer,
         caveats => "Caveats": required JsonContainer,
@@ -153,6 +165,19 @@ fn append_diagnosis(
     .append_to(output)
 }
 
+/// A sentence and what it may be used for. How it is translated stays in the details.
+#[derive(serde::Serialize)]
+struct ShownClaim<'a> {
+    kind: DerivedClaimKind,
+    text: &'a str,
+}
+
+impl<'a> ShownClaim<'a> {
+    fn new(claim: &'a DerivedClaim) -> Self {
+        Self { kind: claim.kind, text: claim.text.text() }
+    }
+}
+
 pub fn project_incident(
     description: &culprit_protocol::derived_diagnosis::DerivedDiagnosisDescription,
     row: &culprit_protocol::derived_diagnosis::DerivedIncident,
@@ -160,6 +185,7 @@ pub fn project_incident(
 ) -> Result<()> {
     let entry = &row.entry;
     let interval = row.original_interval.as_ref();
+    let DerivedCase { headline, status, confidence, impact, claims, participants } = &row.case;
     Incident {
         episode_id: cell(&entry.episode_id)?,
         controller_version: cell(&entry.controller_version)?,
@@ -183,12 +209,17 @@ pub fn project_incident(
         original_interval_until: cell(&interval.map(|window| &window.until))?,
         original_reference: cell(&row.revision_reference)?,
         victim_summary: cell(&row.victim_summary)?,
-        participants: cell(&row.participants.entries)?,
-        wait_edges: cell(&row.participants.edges)?,
-        shared_waits: cell(&row.participants.shared_waits)?,
-        responsible_parts: cell(&row.participants.parts)?,
-        attribution_status: cell(&row.attribution_status)?,
-        mechanism: cell(&row.mechanism)?,
+        headline: cell(&headline.as_deref())?,
+        score: cell(&impact.score)?,
+        waiting: cell(&impact.waiting)?,
+        confidence: cell(&confidence.level)?,
+        confidence_reasons: cell(&confidence.reasons.iter().map(|reason| reason.text()).collect::<Vec<_>>())?,
+        participants: cell(&participants.entries)?,
+        wait_edges: cell(&participants.edges)?,
+        shared_waits: cell(&participants.shared_waits)?,
+        responsible_parts: cell(&participants.parts)?,
+        attribution_status: cell(status)?,
+        claims: cell(&claims.iter().map(ShownClaim::new).collect::<Vec<_>>())?,
         developer_action: cell(&row.developer_action)?,
         verification: cell(&row.verification)?,
     }
@@ -202,6 +233,7 @@ pub fn project_finding<F: culprit_protocol::derived_diagnosis::RecordedFinding>(
     output: &mut ProjectedRow,
 ) -> Result<()> {
     let finding = &row.finding;
+    let DerivedCase { headline: _, status, confidence, impact, claims, participants } = &row.case;
     Finding {
         finding_id: cell(&finding.id)?,
         check_id: cell(&finding.check)?,
@@ -215,8 +247,13 @@ pub fn project_finding<F: culprit_protocol::derived_diagnosis::RecordedFinding>(
         impact: cell(&finding.impact)?,
         metrics: cell(&finding.metrics)?,
         affected_queries: cell(&finding.queries)?,
-        original_query: cell(&row.query)?,
-        established_cause: cell(&row.cause)?,
+        score: cell(&impact.score)?,
+        shares: cell(&impact.shares)?,
+        confidence_reasons: cell(&confidence.reasons.iter().map(|reason| reason.text()).collect::<Vec<_>>())?,
+        participants: cell(&participants.entries)?,
+        responsible_parts: cell(&participants.parts)?,
+        attribution_status: cell(status)?,
+        claims: cell(&claims.iter().map(ShownClaim::new).collect::<Vec<_>>())?,
         developer_action: cell(&finding.fix)?,
         verification: cell(&finding.verify)?,
         caveats: cell(&finding.caveats)?,
@@ -262,6 +299,7 @@ mod tests {
             DerivedAttributionStatus, DerivedDiagnosisCounts, DerivedDisplayContext, DerivedInputRole,
             DerivedOutputCoverage, DerivedOutputCoverageSet,
         },
+        finding::Confidence,
         i18n::MessageValue,
         identity::DatabaseIdentity,
         plan::digest,
@@ -271,7 +309,8 @@ mod tests {
         IncidentDatabaseSelector, NativeRecordIdentity, REPRESENTATION_VERSION, TelemetryStream, batch_id,
         collector_fleet::DiagnosticAnalysisIssue,
         derived_diagnosis::{
-            DerivedDiagnosisDescription, DerivedIncident, DerivedInputReference, messages::DerivedIncidentMessages,
+            CaseVerdict, DerivedConfidence, DerivedDiagnosisDescription, DerivedImpact, DerivedIncident,
+            DerivedInputReference, messages::DerivedIncidentMessages,
         },
         reports::incident_history_report::IncidentHistoryEntry,
     };
@@ -387,13 +426,8 @@ mod tests {
             reasons: vec![],
             next_step: culprit_model::message!("view.incident_history.next.incomplete").into(),
         };
-        let messages = DerivedIncidentMessages::for_entry(
-            &entry,
-            None,
-            None,
-            None,
-            culprit_model::message!("view.synthesis.verify"),
-        );
+        let messages =
+            DerivedIncidentMessages::for_entry(&entry, None, None, culprit_model::message!("view.synthesis.verify"));
         let row = DerivedIncident {
             analysis_id: description.analysis_id.clone(),
             engine: EngineId::from_static("fixture-first"),
@@ -403,9 +437,16 @@ mod tests {
             original_interval: None,
             revision_reference: reference,
             victim_summary: messages.victim_summary.render(),
-            participants: Default::default(),
-            attribution_status: DerivedAttributionStatus::Unestablished,
-            mechanism: None,
+            case: DerivedCase::new(
+                CaseVerdict {
+                    status: DerivedAttributionStatus::Unestablished,
+                    headline: None,
+                    confidence: DerivedConfidence { level: Confidence::Low, reasons: Vec::new() },
+                    impact: DerivedImpact { score: 0.0, waiting: None, shares: vec![] },
+                },
+                Vec::new(),
+                Default::default(),
+            ),
             developer_action: messages.developer_action.render(),
             verification: messages.verification.render(),
             messages,

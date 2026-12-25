@@ -2,7 +2,7 @@
 //! and the request's current SQL are separate observations.
 use culprit_model::{
     Result, SourceState,
-    derived_diagnosis::DerivedParticipantRole as Role,
+    derived_diagnosis::{DerivedClaimKind, DerivedParticipantRole as Role},
     error_detail::DeliveryProblem,
     i18n::{Message, ReportText},
     identity::BlockingRequestState,
@@ -10,7 +10,7 @@ use culprit_model::{
 };
 use culprit_protocol::{
     DiagnosticEvidenceRef,
-    activity::{ActivityRequestFocus, RequestPoint},
+    activity::{ActivityRequestFocus, NativeSessionDetails, RequestPoint},
     derived_diagnosis::{explanation::IncidentExplanation, participants::DerivedParticipant},
     secondary_recovery::{ReadableSecondaryRecoveryReport, RecoveryWindow},
 };
@@ -63,11 +63,12 @@ pub struct Reader<'a, Row> {
     pub window: RecoveryWindow<'a, ActivityRequestFocus<Row>>,
 }
 
-pub fn incident<Change, Session: Clone, Lock>(
+pub fn incident<Change, Session: NativeSessionDetails + Clone, Lock>(
     report: ReadableSecondaryRecoveryReport<Change>,
     reader: Option<Reader<'_, RequestPoint<Session, Lock>>>,
 ) -> Result<IncidentExplanation> {
-    let mut explanation = IncidentExplanation::words(&report.summary, &report.investigation, &report.verify);
+    let mut explanation =
+        IncidentExplanation::words(DerivedClaimKind::Observed, &report.summary, &report.investigation, &report.verify);
     explanation.add_limits(report.limitations);
     let holds = !report.readers.is_empty();
     let Some(reader) = reader else {

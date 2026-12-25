@@ -94,7 +94,7 @@ async fn retained_oom_originals_project_memory_failure_mechanisms_to_gold_withou
         for incident in &output.incidents {
             let told = [
                 incident.victim_summary.as_str(),
-                incident.mechanism.as_deref().unwrap(),
+                &incident.claimed(),
                 &incident.developer_action,
                 &incident.verification,
             ];
@@ -106,10 +106,10 @@ async fn retained_oom_originals_project_memory_failure_mechanisms_to_gold_withou
                 "{told:#?} isn't one of {:#?}",
                 reported.collect::<Vec<_>>()
             );
-            let names_pool = incident.mechanism.as_ref().unwrap().contains("in the elastic pool fixture-native-pool");
+            let names_pool = incident.claimed().contains("in the elastic pool fixture-native-pool");
             assert_eq!(names_pool, case == Case::MemoryPool);
-            assert!(incident.participants.is_empty());
-            assert_eq!(incident.attribution_status, DerivedAttributionStatus::Unestablished);
+            assert!(incident.case.participants.is_empty());
+            assert_eq!(incident.case.status, DerivedAttributionStatus::Unestablished);
             for limitation in &expected.limitations {
                 assert!(incident.entry.reasons.contains(limitation), "missing OOM limitation: {limitation}");
             }
@@ -143,14 +143,14 @@ async fn retained_native_failures_across_mssql_postgres_and_mysql_project_to_gol
             assert!(
                 expected.entries.iter().any(|entry| {
                     incident.victim_summary == entry.title.as_str()
-                        && incident.mechanism.as_deref() == Some(entry.explanation.as_str())
+                        && incident.claimed() == entry.explanation.as_str()
                         && incident.developer_action == entry.investigation.as_str()
                         && incident.verification == entry.verify.as_str()
                 }),
                 "{case:?}: {}",
                 incident.victim_summary
             );
-            assert_eq!(incident.attribution_status, DerivedAttributionStatus::Unestablished, "{case:?}");
+            assert_eq!(incident.case.status, DerivedAttributionStatus::Unestablished, "{case:?}");
             assert!(incident.blames_no_statement(), "{case:?}");
             let others = incident.others();
             assert!(others.iter().all(|other| other.session_id().is_some()), "only a deadlock names another session");
@@ -164,7 +164,7 @@ async fn retained_native_failures_across_mssql_postgres_and_mysql_project_to_gol
                     assert_eq!(application, Some("native-client-label"));
                 }
             } else {
-                assert!(incident.participants.is_empty(), "{case:?}");
+                assert!(incident.case.participants.is_empty(), "{case:?}");
             }
             for limitation in &expected.limitations {
                 assert!(incident.entry.reasons.contains(limitation), "{case:?}: missing {limitation}");
@@ -176,7 +176,7 @@ async fn retained_native_failures_across_mssql_postgres_and_mysql_project_to_gol
                     .incidents
                     .iter()
                     .any(|incident| incident.victim_summary == t!("native_logs.mssql.attention.title")
-                        && incident.mechanism.as_deref() == Some(&t!("native_logs.mssql.attention.explanation")))
+                        && incident.claimed() == t!("native_logs.mssql.attention.explanation"))
             );
         }
     }
@@ -219,7 +219,7 @@ async fn blank_native_event_text_cannot_name_who_failed_but_an_observed_client_k
     let output = project(&[&revisions, &basis], vec![]).unwrap();
     output.validate().unwrap();
     assert_eq!(output.incidents.len(), 3);
-    let mut named = output.incidents.iter().flat_map(|incident| &incident.participants.entries);
+    let mut named = output.incidents.iter().flat_map(|incident| &incident.case.participants.entries);
     let failed = named.next().expect("the labelled client is still observed");
     assert!(named.next().is_none(), "blank event labels and statements cannot identify who failed");
     assert_eq!(failed.receipts().collect::<Vec<_>>(), [&client_event]);

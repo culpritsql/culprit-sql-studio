@@ -2,13 +2,13 @@ use super::*;
 use crate::collector::synthesis::{
     AutomaticSynthesis, SynthesisCapture, SynthesisContextIssue, SynthesisDeferral, SynthesisTurn,
 };
+use culprit_checks::case::Case;
 use culprit_model::{
     ComponentVersion,
     analysis_provenance::AnalysisOrigin,
     coverage::StateSourceCoverage,
     derived_diagnosis::{
-        DerivedAttributionStatus, DerivedDiagnosisCounts, DerivedInputRole, DerivedOutputCoverage,
-        DerivedOutputCoverageSet, DerivedOutputGap,
+        DerivedDiagnosisCounts, DerivedInputRole, DerivedOutputCoverage, DerivedOutputCoverageSet, DerivedOutputGap,
     },
     error_detail::{DeliveryProblem, OutboxProblem},
     limits::OperationGuard,
@@ -23,8 +23,7 @@ use culprit_protocol::{
     TelemetryStream,
     collector_fleet::ActivityPolicy,
     derived_diagnosis::{
-        DerivedDiagnosisDescription, DerivedInputReference,
-        participants::{DerivedParticipant, DerivedParticipants},
+        DerivedCase, DerivedDiagnosisDescription, DerivedInputReference, participants::DerivedParticipant,
     },
 };
 
@@ -237,8 +236,10 @@ impl Synthesizer for AffectedSession {
         };
         let [activity] = input.context() else { panic!("expected the authenticated activity original") };
         let TelemetryRecord::Activity(observation) = &activity.records()[0].record else { panic!("activity") };
-        let mut participants = DerivedParticipants::default();
-        participants.add(affected(observation, activity.reference(0)?))?;
+        let mut case = Case::default();
+        case.add(affected(observation, activity.reference(0)?))?;
+        let case = case.judge();
+        let case = DerivedCase::new(case.verdict, Vec::new(), case.participants);
         let TelemetryRecord::Operational(row) = &primary.records()[0].record else { panic!("revision") };
         let culprit_core::ObservationBody::DiagnosticRevision(revision) = &row.body else { panic!("revision") };
         let reference = primary.reference(0)?;
@@ -251,7 +252,6 @@ impl Synthesizer for AffectedSession {
         .remove(0);
         let messages = culprit_protocol::derived_diagnosis::messages::DerivedIncidentMessages::for_entry(
             &entry,
-            None,
             None,
             None,
             culprit_model::message!("view.synthesis.verify"),
@@ -269,9 +269,7 @@ impl Synthesizer for AffectedSession {
             original_interval: None,
             revision_reference: reference,
             victim_summary: messages.victim_summary.render(),
-            participants,
-            attribution_status: DerivedAttributionStatus::Unestablished,
-            mechanism: None,
+            case,
             developer_action: messages.developer_action.render(),
             verification: messages.verification.render(),
             messages,
@@ -384,7 +382,7 @@ async fn an_incident_is_saved_only_with_the_engine_that_its_evidence_was_read_fr
                 .unwrap();
             let row: ExportedRecord = serde_json::from_str(&body).unwrap();
             let TelemetryRecord::DerivedIncident(incident) = row.record else { panic!("expected the sealed incident") };
-            let [saved] = incident.participants.entries.as_slice() else { panic!("one session") };
+            let [saved] = incident.case.participants.entries.as_slice() else { panic!("one session") };
             assert_eq!((&saved.actor, &saved.sightings), (&expected.actor, &expected.sightings));
             assert_eq!((&saved.client, &saved.statements), (&expected.client, &expected.statements));
         }

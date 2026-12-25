@@ -2,8 +2,9 @@
 use super::{Case, DerivedActor, DerivedParticipant, Role, Statement, Status, holds, proves};
 
 impl Case {
-    /// Only the end of a chain can confirm why it formed. A proof further up explains the wait right behind it. If
-    /// something else is responsible, the statements that contributed most are named and aren't the cause.
+    /// Only the end of a chain can confirm why it formed. A proof further up explains the wait right behind it. A ring has
+    /// no end, so each of its members counts as one. If something else is responsible, the statements that contributed
+    /// most are named and aren't the cause.
     pub(super) fn attribution(&self) -> Status {
         let blocks = |entry: &DerivedParticipant| {
             [Role::HeadBlocker, Role::LastKnownBlocker, Role::IntermediateBlocker].iter().any(|role| entry.is(*role))
@@ -15,7 +16,11 @@ impl Case {
             (false, true) => (Status::Unestablished, &[Role::Holder, Role::Contributor]),
             (false, false) => (Status::PartConfirmed, &[]),
         };
-        case.entries.iter().map(|entry| known_of(entry, ends)).fold(part, Status::max)
+        let of = |entry: &DerivedParticipant| match self.ring_at(entry.id()) {
+            Some(_) => known_of(entry, &[Role::IntermediateBlocker]),
+            None => known_of(entry, ends),
+        };
+        case.entries.iter().map(of).fold(part, Status::max)
     }
 }
 

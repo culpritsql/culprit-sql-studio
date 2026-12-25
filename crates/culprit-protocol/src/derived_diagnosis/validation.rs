@@ -1,6 +1,6 @@
 //! Structural validation of a retained record. The selected reader authenticates
 //! exact row bodies; this layer checks identity, membership and wire bounds.
-use super::{DerivedCause, DerivedQuery, MAX_DERIVED_RECORD_BYTES, MAX_DERIVED_REFERENCES, MAX_DERIVED_SQL_BYTES};
+use super::{MAX_DERIVED_RECORD_BYTES, MAX_DERIVED_REFERENCES, MAX_DERIVED_SQL_BYTES};
 use crate::{DiagnosticEvidenceRef, NativeRecordIdentity};
 use culprit_model::{
     derived_diagnosis::DerivedDisplayContext,
@@ -56,18 +56,6 @@ pub fn has_its_definition(sql: &DefinitionPayload, evidence: &[DiagnosticEvidenc
         return measured.next().is_some();
     }
     measured.any(defines)
-}
-
-impl DerivedQuery {
-    pub fn is_valid(&self) -> bool {
-        self.identity.is_valid() && self.reference.is_valid() && valid_sql_payload(&self.sql)
-    }
-}
-
-impl DerivedCause {
-    pub fn is_valid(&self) -> bool {
-        valid_prose(&self.summary) && !self.evidence.is_empty() && valid_receipts(&self.evidence)
-    }
 }
 
 #[cfg(test)]

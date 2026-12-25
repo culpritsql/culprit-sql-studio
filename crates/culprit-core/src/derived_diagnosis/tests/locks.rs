@@ -9,9 +9,12 @@ use culprit_model::{
 use culprit_postgres_portable::plan::deadlocks::{DeadlockLogContext, parse_deadlock_details};
 use culprit_protocol::{
     ActivityWaitOwner,
-    derived_diagnosis::participants::{
-        DerivedActor, DerivedPartProof, DerivedParticipant, DerivedParticipants, DerivedSharedWait, DerivedWaitBlocker,
-        DerivedWaitCount, DerivedWaitEdge, DerivedWaitResource, ResponsiblePart,
+    derived_diagnosis::{
+        DerivedClaim,
+        participants::{
+            DerivedActor, DerivedPartProof, DerivedParticipant, DerivedParticipants, DerivedSharedWait,
+            DerivedWaitBlocker, DerivedWaitCount, DerivedWaitEdge, DerivedWaitResource, ResponsiblePart,
+        },
     },
 };
 
@@ -24,12 +27,13 @@ fn published(graph: Deadlock, engine: &EngineId) -> String {
     let owner = culprit_portable_roster::builtin_roster().require(engine).unwrap();
     let explained = culprit_checks::deadlocks::incident::retained(graph, owner, &reference("original")).unwrap();
     let mut row = incident();
-    row.messages.mechanism = explained.mechanism;
-    row.mechanism = row.messages.mechanism.as_ref().map(culprit_model::i18n::Message::render);
-    row.participants = explained.participants;
-    assert!(!row.participants.edges.is_empty());
+    assert!(!explained.claims.is_empty());
+    row.case.claims =
+        explained.claims.into_iter().map(|(kind, said)| DerivedClaim { kind, text: said.into() }).collect();
+    row.case.participants = explained.participants;
+    assert!(!row.case.participants.edges.is_empty());
     row.redact_for_grammar(owner.grammar()).unwrap();
-    assert!(row.participants.is_valid());
+    assert!(row.case.participants.is_valid());
     let mut again = row.clone();
     again.redact_for_grammar(owner.grammar()).unwrap();
     assert_eq!(again, row);

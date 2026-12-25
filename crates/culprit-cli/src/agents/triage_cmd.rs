@@ -366,10 +366,7 @@ pub async fn run(ws: &Workspace, args: TriageWarehouseArgs, out: &Out) -> Result
     let mut extracted = Vec::new();
     for analysis in &win_report.published {
         for published_finding in &analysis.findings {
-            let sql = published_finding.finding.query.as_ref().and_then(|q| match &q.sql {
-                culprit_model::plan::DefinitionPayload::Available { text, .. } => Some(text.clone()),
-                _ => None,
-            });
+            let sql = published_finding.finding.case.first_sql().map(str::to_owned);
             extracted.push((published_finding.finding.finding.clone(), sql));
         }
     }

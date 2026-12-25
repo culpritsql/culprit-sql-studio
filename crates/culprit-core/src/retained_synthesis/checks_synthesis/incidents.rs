@@ -148,11 +148,11 @@ pub(super) fn project(
         let original = entry.original.as_ref().ok_or_else(|| locate_error!(invalid()))?;
         let revision = revisions.resolve(original)?;
         let episode = &revision.episode;
-        let JudgedExplanation { explanation, status } = explanations.for_replay(replay, episode)?;
+        let JudgedExplanation { explanation, verdict } = explanations.for_replay(replay, episode)?;
         let original_interval = query_history.episode_interval(episode);
         let engine = replay.engine.id();
         let mut incident =
-            explanation.finish(status, engine, entry, description, database.clone(), original_interval)?;
+            explanation.finish(verdict, engine, entry, description, database.clone(), original_interval)?;
         incident.redact_for_grammar(replay.engine.owner().grammar())?;
         budget.admit(&incident)?;
         output.push(incident);

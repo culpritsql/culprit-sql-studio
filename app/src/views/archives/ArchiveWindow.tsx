@@ -11,7 +11,7 @@ import { NativeValue, nativeTextPreview } from "../../components/NativeObservati
 import { count, duration } from "../../lib/format";
 import { key, t } from "../../lib/i18n";
 import { ArchiveIncident } from "./ArchiveIncident";
-import { ArchiveSql } from "./ArchiveSql";
+import { ArchiveCase } from "./ArchiveCase";
 import { TimedText } from "../../components/ui/When";
 const text = (value: string) => nativeTextPreview(value, 2000);
 /** A reader of canonical window results. It never assembles a current Snapshot or authorizes stored fixes. */
@@ -48,10 +48,9 @@ function Finding({ row, onArtifacts }: { row: WindowPublishedFinding; onArtifact
   return <article className="operational-card">
     <h4>{text(finding.title)}</h4><p>{text(finding.summary)}</p>
     <p className="muted">{text(row.placement.qualification)}</p>
-    {original.query && <ArchiveSql sql={original.query.sql} />}
-    {onArtifacts && (original.query || original.inputs.length > 0) && <button type="button" className="btn" onClick={() => onArtifacts({ references: original.query ? [original.query.reference] : original.inputs, sql: original.query?.sql ?? null })}>{t("artifact.ui.open")}</button>}
+    <ArchiveCase answer={original.case} onArtifacts={onArtifacts} />
+    {onArtifacts && original.inputs.length > 0 && <button type="button" className="btn" onClick={() => onArtifacts({ references: original.inputs, sql: null })}>{t("artifact.ui.open")}</button>}
     {original.unlinked_inputs != null && <p className="muted">{t("window.reader.unlinked_inputs", { n: original.unlinked_inputs, count: count(original.unlinked_inputs) })}</p>}
-    {original.cause && <p>{text(original.cause.summary)}</p>}
     {finding.fix && <><h5>{t("ui.archives.action")}</h5><p>{text(finding.fix.summary)}</p>{finding.fix.sql && <pre>{text(finding.fix.sql)}</pre>}</>}
     {finding.verify.length > 0 && <><h5>{t("ui.archives.verification")}</h5>{finding.verify.map((verify, index) => <p key={index}>{text(verify)}</p>)}</>}
   </article>;

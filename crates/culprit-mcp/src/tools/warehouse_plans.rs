@@ -357,7 +357,7 @@ mod tests {
     #[test]
     fn unreadable_linked_reference_is_an_integrity_error() {
         let host = Host::new();
-        let target = report(&host.database()).incidents[0].participants.entries[0].evidence[0].clone();
+        let target = report(&host.database()).incidents[0].case.participants.entries[0].evidence[0].clone();
         let mut other = target.clone();
         other.manifest_sha256 = "b".repeat(64);
         let mut artifact = artifact_report(&host, other, demo_plans().0);
@@ -371,7 +371,7 @@ mod tests {
     #[tokio::test]
     async fn fleet_attention_and_warehouse_plan_insights_and_compare_operate_source_free_within_64kib() {
         let host = Host::new();
-        let ref_a = report(&host.database()).incidents[0].participants.entries[0].evidence[0].clone();
+        let ref_a = report(&host.database()).incidents[0].case.participants.entries[0].evidence[0].clone();
         let ref_b = ref_a.clone();
         let (plan_seek, plan_scan) = demo_plans();
 

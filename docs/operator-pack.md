@@ -48,7 +48,7 @@ helpers or Culprit's paged warehouse workflow for a selected resource. No untrus
 into the dashboard's SQL. Native resource/source/member generations remain separate.
 
 Incident tables keep victim summary, attribution status, participants with their clients and statements, the waits
-between them, mechanism, developer action and verification. Missing fields stay unavailable. Native deadlock
+between them, what was seen and what is only possible, developer action and verification. Missing fields stay unavailable. Native deadlock
 counts are graph metadata, not query attribution or a Culprit cause/action; use the original graph and incident
 analysis for those. Findings use the recorded `high` severity, actionable state and inactive flag; they are not
 promoted to a new outage. Changes retain native time labels and comparison bounds; proximity is not causality.

@@ -1,7 +1,7 @@
 //! Actual Standard enrollment and automatic Settings Gold, using the same owned source/canonical archive owners.
 
 use super::*;
-use culprit_model::derived_diagnosis::DerivedGuidance;
+use culprit_model::derived_diagnosis::{DerivedAttributionStatus, DerivedGuidance};
 use culprit_protocol::{CollectionStatus, OutboxLimits, SourcePartition, derived_diagnosis::DerivedFindingScope};
 
 const CONNECTION: &str = "owned-builtin-pg-settings";
@@ -102,7 +102,10 @@ async fn prove(fixture: &mut MaintenanceFixture) {
         assert_eq!(finding.finding.title, culprit_model::t!("check.config.autovacuum.title"));
         assert!(finding.finding.fix.as_ref().unwrap().sql.is_none());
         assert_eq!(finding.guidance, DerivedGuidance::HistoricalRequiresFreshVerification);
-        assert!(finding.query.is_none() && finding.cause.is_none());
+        assert_eq!(finding.case.status, DerivedAttributionStatus::PartConfirmed);
+        let [part] = finding.case.participants.parts.as_slice() else { panic!("the setting") };
+        assert_eq!(part.name(), finding.finding.subject.name);
+        assert!(finding.case.participants.entries.is_empty());
         assert!(finding.inputs.iter().any(|reference| reference.capture_ref() == original.original));
     }
     let gold = archive::retained(&outbox, &fixture.cancellation)

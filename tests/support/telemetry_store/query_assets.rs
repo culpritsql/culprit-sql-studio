@@ -126,7 +126,8 @@ fn episode_heads_precede_window_and_rules_selection_and_alerts_join_first_origin
         "WaitEdges",
         "SharedWaits",
         "ResponsibleParts",
-        "Mechanism",
+        "Headline",
+        "Claims",
         "DeveloperAction",
         "Verification",
     ] {

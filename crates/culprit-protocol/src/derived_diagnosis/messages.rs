@@ -1,13 +1,12 @@
 //! Keep recipes beside the durable incident. A projected history read alone carries display strings,
 //! so it cannot be used to mint a new incident or to recover a key by comparing translated prose.
+use super::case::redact_words;
 use crate::reports::incident_history_report::IncidentHistoryEntry;
 use culprit_model::dialect::grammar::GrammarProfile;
 use culprit_model::{
     Result,
     error_detail::DeliveryProblem,
     i18n::{Message, ReportText},
-    redact::{redact_argument_values, redact_message_with},
-    sql::{ProseSource, redact_prose_for_grammar},
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -25,9 +24,6 @@ pub struct IncidentEvidenceMessages {
 #[engine_owners(api = culprit_model)]
 pub struct DerivedIncidentMessages {
     pub victim_summary: Message,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub mechanism: Option<Message>,
     pub developer_action: Message,
     pub verification: Message,
     pub scope_label: Message,
@@ -42,13 +38,11 @@ impl DerivedIncidentMessages {
     pub fn for_entry(
         entry: &IncidentHistoryEntry,
         victim_summary: Option<Message>,
-        mechanism: Option<Message>,
         developer_action: Option<Message>,
         verification: Message,
     ) -> Self {
         Self {
             victim_summary: victim_summary.unwrap_or_else(|| entry.title.message()),
-            mechanism,
             developer_action: developer_action.unwrap_or_else(|| entry.next_step.message()),
             verification,
             scope_label: entry.scope_label.message(),
@@ -68,17 +62,12 @@ impl DerivedIncidentMessages {
     }
 
     pub fn redact_for_grammar(&mut self, grammar: &GrammarProfile) {
-        self.visit_mut(|message| {
-            redact_message_with(message, &mut |role, text| {
-                redact_argument_values(role, text, |text| redact_prose_for_grammar(text, grammar, ProseSource::User))
-            })
-        });
+        self.visit_mut(|message| redact_words(message, grammar));
     }
 
     fn visit_mut(&mut self, mut visit: impl FnMut(&mut Message)) {
         let Self {
             victim_summary,
-            mechanism,
             developer_action,
             verification,
             scope_label,
@@ -89,9 +78,6 @@ impl DerivedIncidentMessages {
             evidence,
         } = self;
         for message in [victim_summary, developer_action, verification, scope_label, title, phase, next_step] {
-            visit(message);
-        }
-        if let Some(message) = mechanism {
             visit(message);
         }
         for reason in reasons {

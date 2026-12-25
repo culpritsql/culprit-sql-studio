@@ -1,26 +1,28 @@
 import { NativeValue, nativeTextPreview } from "../../components/NativeObservationFields";
 import { ObservationList } from "../../components/ObservationList";
 import { RequestCodeDetails } from "../../components/RequestCodeDetails";
+import type { DerivedCase } from "../../gen/DerivedCase";
 import type { DerivedParticipant } from "../../gen/DerivedParticipant";
 import type { DerivedStatement } from "../../gen/DerivedStatement";
-import type { WarehouseIncidentView } from "../../gen/WarehouseIncidentView";
 import { type InspectArtifacts, participantOriginals } from "../../lib/archive-artifacts";
-import { caseStatus, historyWords, narrowedWords, participantName, partInCase, partWords, sharedWaitWords, sightingWords, statementWords, unprovenWords, waitWords } from "../../lib/case-words";
+import { claimWords, confidenceWords, historyWords, impactWords, narrowedWords, participantName, partInCase, partWords, sharedWaitWords, sightingWords, statementWords, unprovenWords, waitWords } from "../../lib/case-words";
 import { t } from "../../lib/i18n";
 import { ArchiveSql } from "./ArchiveSql";
 
-type DerivedIncident = WarehouseIncidentView["report"]["incidents"][number];
 const text = (value: string) => nativeTextPreview(value, 2000);
 
-/** Who and what took part, with which SQL, and who waited for whom. The sentences say what each of them may be used for. */
-export function ArchiveCase({ incident, onArtifacts }: { incident: DerivedIncident; onArtifacts?: InspectArtifacts }) {
-  const { participants } = incident;
+/** Who and what took part, with which SQL, and who waited for whom, in an incident and in a finding alike. The sentences say
+ * what each of them may be used for. */
+export function ArchiveCase({ answer, onArtifacts }: { answer: DerivedCase; onArtifacts?: InspectArtifacts }) {
+  const { participants, confidence, impact, claims } = answer;
+  const cost = impactWords(impact);
   const waits = [
     ...participants.edges.map((edge) => waitWords(edge, participants)),
     ...participants.shared_waits.map(sharedWaitWords),
   ];
   return <>
-    <p>{caseStatus(incident.attribution_status)}</p>
+    <p>{confidenceWords(confidence).join(" ")}</p>
+    {cost.length > 0 && <p>{cost.join(" ")}</p>}
     {participants.parts.map((part, index) => <p key={index}>{partWords(part, participants)}</p>)}
     {participants.entries.length > 0 && <details>
       <summary>{t("ui.archives.participants")}</summary>
@@ -32,6 +34,10 @@ export function ArchiveCase({ incident, onArtifacts }: { incident: DerivedIncide
       <summary>{t("ui.archives.waits")}</summary>
       <ul>{waits.map((words, index) => <li key={index}>{words}</li>)}</ul>
     </details>}
+    {claims.length > 0 && <>
+      <h4>{t("ui.archives.mechanism")}</h4>
+      <ul>{claims.map((claim, index) => <li key={index}>{claimWords(claim)}</li>)}</ul>
+    </>}
   </>;
 }
 
@@ -42,7 +48,7 @@ function Participant({ participant, onArtifacts }: { participant: DerivedPartici
   return <article className="operational-card">
     <h4>{participantName(participant)}</h4>
     <p>{partInCase(participant)}</p>
-    <Client participant={participant} />
+    {participant.actor && <Client participant={participant} />}
     {participant.sightings.map((seen, index) => <p className="muted" key={index}>{sightingWords(seen)}</p>)}
     {participant.statements.map((known, index) => {
       const statement = known.kind === "responsible" ? known.statement.statement : known.statement;

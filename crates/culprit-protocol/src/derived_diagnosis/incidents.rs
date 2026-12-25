@@ -1,7 +1,7 @@
 //! An incident carries the exact controller revision and the native action receipts.
 //! A reader can rerender its language only after matching the complete saved rendering.
 use super::{
-    DerivedDiagnosisDescription, DerivedParticipants,
+    DerivedCase, DerivedDiagnosisDescription,
     messages::DerivedIncidentMessages,
     valid_derived_utc as utc,
     validation::{valid_context, valid_prose, within_record_limit},
@@ -12,10 +12,9 @@ use crate::{
 };
 use culprit_model::{
     EngineId, ObservationBounds, Result, TelemetryInterval,
-    derived_diagnosis::{DerivedAttributionStatus, DerivedDisplayContext, valid_derived_label as label},
+    derived_diagnosis::{DerivedDisplayContext, valid_derived_label as label},
     dialect::grammar::GrammarProfile,
     error_detail::DeliveryProblem,
-    i18n::Message,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -35,10 +34,7 @@ pub struct DerivedIncident {
     pub original_interval: Option<TelemetryInterval>,
     pub revision_reference: DiagnosticEvidenceRef,
     pub victim_summary: String,
-    /// Who and what took part, and who waited for whom.
-    pub participants: DerivedParticipants,
-    pub attribution_status: DerivedAttributionStatus,
-    pub mechanism: Option<String>,
+    pub case: DerivedCase,
     pub developer_action: String,
     pub verification: String,
     /// Every saved sentence is the rendering of a typed recipe, checked before replay.
@@ -56,9 +52,7 @@ struct DerivedIncidentWire {
     original_interval: Option<TelemetryInterval>,
     revision_reference: DiagnosticEvidenceRef,
     victim_summary: String,
-    participants: DerivedParticipants,
-    attribution_status: DerivedAttributionStatus,
-    mechanism: Option<String>,
+    case: DerivedCase,
     developer_action: String,
     verification: String,
     messages: DerivedIncidentMessages,
@@ -76,9 +70,7 @@ impl TryFrom<DerivedIncidentWire> for DerivedIncident {
             original_interval: wire.original_interval,
             revision_reference: wire.revision_reference,
             victim_summary: wire.victim_summary,
-            participants: wire.participants,
-            attribution_status: wire.attribution_status,
-            mechanism: wire.mechanism,
+            case: wire.case,
             developer_action: wire.developer_action,
             verification: wire.verification,
             messages: wire.messages,
@@ -89,7 +81,7 @@ impl TryFrom<DerivedIncidentWire> for DerivedIncident {
 
 impl DerivedIncident {
     pub fn referenced_evidence(&self) -> impl Iterator<Item = &DiagnosticEvidenceRef> {
-        std::iter::once(&self.revision_reference).chain(self.participants.evidence())
+        std::iter::once(&self.revision_reference).chain(self.case.participants.evidence())
     }
 
     pub fn key(&self) -> String {
@@ -102,10 +94,8 @@ impl DerivedIncident {
             && valid_prose(&self.victim_summary)
             && valid_prose(&self.developer_action)
             && valid_prose(&self.verification)
-            && self.mechanism.as_deref().is_none_or(valid_prose)
             && self.has_recorded_wording()
-            && self.participants.is_valid()
-            && self.participants.allows(self.attribution_status)
+            && self.case.is_valid()
             && self.original_interval.as_ref().is_none_or(|interval| {
                 label(&interval.native_id)
                     && utc(&interval.from)
@@ -121,9 +111,10 @@ impl DerivedIncident {
             && self.display == description.display
             && self.referenced_evidence().all(|reference| description.contains_capture_for(reference))
             && self
+                .case
                 .participants
                 .searched()
-                .chain(self.participants.earlier_reads())
+                .chain(self.case.participants.earlier_reads())
                 .all(|capture| description.contains_capture(capture))
     }
 
@@ -132,11 +123,6 @@ impl DerivedIncident {
         messages.victim_summary.matches_rendering(&self.victim_summary)
             && messages.developer_action.matches_rendering(&self.developer_action)
             && messages.verification.matches_rendering(&self.verification)
-            && match (&messages.mechanism, &self.mechanism) {
-                (Some(recipe), Some(text)) => recipe.matches_rendering(text),
-                (None, None) => true,
-                _ => false,
-            }
             && messages.matches_history(&self.entry)
     }
 
@@ -145,10 +131,8 @@ impl DerivedIncident {
             return Err(invalid());
         }
         self.messages.redact_for_grammar(grammar);
-        self.render_wording()?;
-        self.participants.redact_for_grammar(grammar);
-        self.participants.hide_secrets();
-        Ok(())
+        self.case.redact_for_grammar(grammar);
+        self.render_wording()
     }
 
     /// Make a stored incident ready for its reader: in the reader's language, and without the passwords that a client
@@ -157,7 +141,7 @@ impl DerivedIncident {
         if !self.has_recorded_wording() {
             return Err(invalid());
         }
-        self.participants.hide_secrets();
+        self.case.refresh_for_reader();
         self.render_wording()
     }
 
@@ -165,7 +149,6 @@ impl DerivedIncident {
         let messages = &self.messages;
         messages.render_history(&mut self.entry)?;
         self.victim_summary = messages.victim_summary.render();
-        self.mechanism = messages.mechanism.as_ref().map(Message::render);
         self.developer_action = messages.developer_action.render();
         self.verification = messages.verification.render();
         Ok(())

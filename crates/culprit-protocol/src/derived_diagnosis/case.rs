@@ -1,0 +1,157 @@
+//! What is known of one case. An incident and a finding save it in the same form, so whoever reads one of them gets the
+//! same kind of answer. `culprit-checks` decides everything in it.
+use super::{DerivedParticipants, valid_derived_utc, validation::valid_prose};
+use crate::DiagnosticEvidenceRef;
+use culprit_model::{
+    Counter, LocalizedText, NativeQueryIdentity,
+    derived_diagnosis::{DerivedAttributionStatus, DerivedClaimKind},
+    dialect::grammar::GrammarProfile,
+    finding::Confidence,
+    i18n::Message,
+    plan::DefinitionPayload,
+    redact::{redact_argument_values, redact_message_with},
+    sql::{ProseSource, redact_prose_for_grammar},
+    workload::share::RecordedShare,
+};
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+/// One sentence, and what it may be used for. What was seen never shares a sentence with what is only possible.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = culprit_model)]
+pub struct DerivedClaim {
+    pub kind: DerivedClaimKind,
+    pub text: LocalizedText,
+}
+
+/// How sure the whole answer is, and why.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = culprit_model)]
+pub struct DerivedConfidence {
+    pub level: Confidence,
+    pub reasons: Vec<LocalizedText>,
+}
+
+/// The moment at which most sessions waited.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = culprit_model)]
+pub struct DerivedWaiting {
+    pub observed_at: String,
+    pub requests: u32,
+    /// More of them waited than are saved here.
+    pub at_least: bool,
+    /// The longest wait of the whole case. `None` if the server measures no time.
+    pub longest_ms: Option<Counter>,
+}
+
+/// How much the case cost.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = culprit_model)]
+pub struct DerivedImpact {
+    /// 0–100. Incidents and findings are ranked by it together.
+    pub score: f64,
+    /// `None` if nobody was seen waiting.
+    pub waiting: Option<DerivedWaiting>,
+    /// Every kind of recorded work of which the statement did most, the largest share first, each with both amounts.
+    pub shares: Vec<RecordedShare>,
+}
+
+/// The text of the query that a finding is about, and the row that defines it. It isn't saved like this.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DefinedQuery {
+    pub identity: NativeQueryIdentity,
+    pub reference: DiagnosticEvidenceRef,
+    pub sql: DefinitionPayload,
+}
+
+/// What was decided about a case, before it is saved with what it rests on.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CaseVerdict {
+    pub status: DerivedAttributionStatus,
+    pub headline: Option<Message>,
+    pub confidence: DerivedConfidence,
+    pub impact: DerivedImpact,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = culprit_model)]
+pub struct DerivedCase {
+    /// Who or what is responsible, in one sentence. `None` if the title of the incident or finding says all that is known.
+    pub headline: Option<LocalizedText>,
+    pub status: DerivedAttributionStatus,
+    pub confidence: DerivedConfidence,
+    pub impact: DerivedImpact,
+    pub claims: Vec<DerivedClaim>,
+    /// Who and what took part, and who waited for whom.
+    pub participants: DerivedParticipants,
+}
+
+impl DerivedCase {
+    pub fn new(verdict: CaseVerdict, claims: Vec<DerivedClaim>, participants: DerivedParticipants) -> Self {
+        let CaseVerdict { status, headline, confidence, impact } = verdict;
+        Self { headline: headline.map(LocalizedText::new), status, confidence, impact, claims, participants }
+    }
+
+    /// The first text to show. The participants are saved in the order of their importance, and so are their statements.
+    pub fn first_sql(&self) -> Option<&str> {
+        let statements = self.participants.entries.iter().flat_map(|participant| &participant.statements);
+        statements
+            .filter_map(|known| match &known.statement().sql {
+                DefinitionPayload::Available { text, .. } => Some(text.as_str()),
+                DefinitionPayload::Unavailable { .. } => None,
+            })
+            .next()
+    }
+
+    pub fn is_valid(&self) -> bool {
+        self.participants.is_valid()
+            && self.participants.allows(self.status)
+            && self.impact.is_valid()
+            && self.sentences().all(|text| valid_prose(text) && text.source().is_some() && text.source_matches_text())
+    }
+
+    fn sentences(&self) -> impl Iterator<Item = &LocalizedText> {
+        let claims = self.claims.iter().map(|claim| &claim.text);
+        self.headline.iter().chain(claims).chain(&self.confidence.reasons)
+    }
+
+    fn sentences_mut(&mut self) -> impl Iterator<Item = &mut LocalizedText> {
+        let claims = self.claims.iter_mut().map(|claim| &mut claim.text);
+        self.headline.iter_mut().chain(claims).chain(&mut self.confidence.reasons)
+    }
+
+    pub fn redact_for_grammar(&mut self, grammar: &GrammarProfile) {
+        self.sentences_mut().for_each(|text| text.redact(|message| redact_words(message, grammar)));
+        self.participants.redact_for_grammar(grammar);
+        self.participants.hide_secrets();
+    }
+
+    /// In the reader's language, and without the passwords that a client reported in its name.
+    pub fn refresh_for_reader(&mut self) {
+        self.sentences_mut().for_each(LocalizedText::render);
+        self.participants.hide_secrets();
+    }
+}
+
+impl DerivedImpact {
+    fn is_valid(&self) -> bool {
+        (0.0..=100.0).contains(&self.score)
+            && self.shares.iter().all(RecordedShare::is_valid)
+            && self
+                .waiting
+                .as_ref()
+                .is_none_or(|waiting| waiting.requests > 0 && valid_derived_utc(&waiting.observed_at))
+    }
+}
+
+/// Hides what a user or an application can have written into a sentence.
+pub(super) fn redact_words(message: &mut Message, grammar: &GrammarProfile) {
+    redact_message_with(message, &mut |role, text| {
+        redact_argument_values(role, text, |text| redact_prose_for_grammar(text, grammar, ProseSource::User))
+    });
+}

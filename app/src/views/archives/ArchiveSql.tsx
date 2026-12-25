@@ -12,5 +12,6 @@ const WHY_MISSING: Partial<Record<PayloadUnavailable, string>> = {
 /** The statement that was saved with a finding or an incident, or why it isn't here. */
 export function ArchiveSql({ sql }: { sql: DefinitionPayload }) {
   if (sql.state === "available") return <pre>{nativeTextPreview(sql.text, 2000)}</pre>;
-  return <p className="muted">{t(WHY_MISSING[sql.reason] ?? "ui.archives.sql_unknown")}</p>;
+  const why = WHY_MISSING[sql.reason];
+  return <p className="muted">{why ? t(why) : t("ui.archives.sql_unknown")}</p>;
 }

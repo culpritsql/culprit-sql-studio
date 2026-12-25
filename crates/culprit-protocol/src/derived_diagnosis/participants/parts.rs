@@ -50,6 +50,8 @@ pub enum DerivedPartProof {
     EngineReported,
     /// The use of it was measured, and it had reached what it allows.
     ReachedLimit,
+    /// A check read it from the server and found the problem in it.
+    FoundByCheck,
     /// This participant worked for it.
     RanAsParticipant { participant: String },
 }
@@ -89,7 +91,7 @@ impl ResponsiblePart {
         let Self { kind, name, identity, object, value, proof, evidence } = self;
         public((kind, identity, evidence));
         match proof {
-            DerivedPartProof::EngineReported | DerivedPartProof::ReachedLimit => {}
+            DerivedPartProof::EngineReported | DerivedPartProof::ReachedLimit | DerivedPartProof::FoundByCheck => {}
             DerivedPartProof::RanAsParticipant { participant } => public(participant),
         }
         hide_secrets(std::iter::once(name).chain(value));
@@ -132,7 +134,7 @@ impl ResponsiblePart {
     pub fn worker(&self) -> Option<&str> {
         match &self.proof {
             DerivedPartProof::RanAsParticipant { participant } => Some(participant),
-            DerivedPartProof::EngineReported | DerivedPartProof::ReachedLimit => None,
+            DerivedPartProof::EngineReported | DerivedPartProof::ReachedLimit | DerivedPartProof::FoundByCheck => None,
         }
     }
 }

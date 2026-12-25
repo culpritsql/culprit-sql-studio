@@ -8,6 +8,7 @@ use culprit_model::{
     identity::NativeActivityIdentity,
     plan::{DefinitionPayload, digest},
     wait_resources::{ObservedWaitResource, WaitResourceKind},
+    workload::share::{ShareOf, WorkMeasure},
 };
 use culprit_protocol::{
     DiagnosticEvidenceRef, TransactionWaitOwner, UnknownWaitOwner,
@@ -125,8 +126,11 @@ fn a_statement_says_what_its_sql_may_be_used_for() {
         DerivedStatementSupport::InLastRequest { basis: DerivedLockBasis::ServerListed },
         DerivedStatementSupport::InLastRequest { basis: DerivedLockBasis::ConcludedFromTransaction },
         DerivedStatementSupport::SeenOnObject { observed_at: AT.into(), evidence: vec![receipt()] },
+        DerivedStatementSupport::WaitedInRing,
         DerivedStatementSupport::HeldScarceResource,
         DerivedStatementSupport::OwnPlan,
+        DerivedStatementSupport::MeasuredWork,
+        DerivedStatementSupport::FoundByCheck,
     ];
     let supports = all_differ(supports.map(|reason| Message::from(supported(reason))));
     assert!(supports.iter().all(|text| text.starts_with("This statement may be responsible. ")), "{supports:#?}");
@@ -373,4 +377,39 @@ fn what_is_responsible_without_being_a_statement_is_named_with_its_proof() {
     let job = DerivedPartProof::RanAsParticipant { participant: "61".into() };
     let job = part(DerivedPartKind::Job, job).on("sales.orders").unwrap();
     assert!(text(&job).ends_with("It concerned sales.orders. Session 61 worked for it."), "{}", text(&job));
+}
+
+#[test]
+fn a_share_says_what_is_missing_in_its_counts() {
+    let share = |change: fn(&mut RecordedShare)| {
+        let mut share = RecordedShare {
+            measure: WorkMeasure::LogicalReads,
+            own: 600_000.0,
+            own_extent: WorkExtent::Exact,
+            of: ShareOf::RecordedStatements,
+            whole: 800_000.0,
+            whole_extent: WorkExtent::Exact,
+            from: "2030-05-06T04:00:00Z".into(),
+            until: "2030-05-06T06:00:00Z".into(),
+            periods: 2,
+            expected_periods: 2,
+            calls: Some(300.0),
+            also_in_callers: false,
+            earlier: None,
+        };
+        change(&mut share);
+        said(&impact(&DerivedImpact { score: 10.0, waiting: None, shares: vec![share] }))
+    };
+    let lost = message!("view.case.impact.lost").render();
+    let nested = message!("view.case.impact.in_callers").render();
+    let exact = share(|_| {});
+    for shown in ["75% of all recorded page reads from memory", "600K of 800K", "300 times", "2K of that"] {
+        assert!(exact.contains(shown), "{shown}: {exact}");
+    }
+    assert!(!exact.contains(&lost) && !exact.contains(&nested) && !exact.contains("Only"), "{exact}");
+    assert!(share(|share| share.own_extent = WorkExtent::AtLeast).contains(&lost));
+    assert!(share(|share| share.whole_extent = WorkExtent::AtLeast).contains(&lost));
+    assert!(share(|share| share.also_in_callers = true).contains(&nested));
+    assert!(share(|share| share.periods = 1).contains("Only 1 of the 2 intervals"));
+    assert!(!share(|share| share.calls = None).contains("times"));
 }

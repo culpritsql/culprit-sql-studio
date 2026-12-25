@@ -26,8 +26,8 @@ use culprit_protocol::{
     IncidentDatabaseSelector, NativeRecordIdentity, REPRESENTATION_VERSION, SourcePartition, TelemetryStream, batch_id,
     collector_fleet::DiagnosticAnalysisIssue,
     derived_diagnosis::{
-        DERIVED_DIAGNOSIS_SOURCE, DerivedChangeEvaluation, DerivedDiagnosisDescription, DerivedFindingAssessment,
-        DerivedFindingEvaluations, DerivedFindingScope, DerivedInputReference,
+        DERIVED_DIAGNOSIS_SOURCE, DerivedCase, DerivedChangeEvaluation, DerivedDiagnosisDescription,
+        DerivedFindingAssessment, DerivedFindingEvaluations, DerivedFindingScope, DerivedInputReference,
     },
 };
 
@@ -156,7 +156,8 @@ pub(crate) fn incident() -> DerivedIncident {
         next_step: culprit_model::message!("view.incident_history.next.incomplete").into(),
     };
     let messages =
-        DerivedIncidentMessages::for_entry(&entry, None, None, None, culprit_model::message!("view.synthesis.verify"));
+        DerivedIncidentMessages::for_entry(&entry, None, None, culprit_model::message!("view.synthesis.verify"));
+    let unknown = culprit_checks::case::Case::default().judge();
     DerivedIncident {
         analysis_id: description().analysis_id,
         engine: culprit_portable_roster::engine_ids::MSSQL,
@@ -166,9 +167,7 @@ pub(crate) fn incident() -> DerivedIncident {
         original_interval: None,
         revision_reference: reference,
         victim_summary: messages.victim_summary.render(),
-        participants: Default::default(),
-        attribution_status: DerivedAttributionStatus::Unestablished,
-        mechanism: None,
+        case: DerivedCase::new(unknown.verdict, Vec::new(), unknown.participants),
         developer_action: messages.developer_action.render(),
         verification: messages.verification.render(),
         messages,
@@ -301,7 +300,7 @@ fn decimal_predecessor_lifecycle_and_enrichment_survive_without_a_false_culprit(
     row.entry.previous_revision = Some(row.entry.revision);
     assert!(!row.is_valid());
     row = incident();
-    row.attribution_status = DerivedAttributionStatus::ActorOnly;
+    row.case.status = DerivedAttributionStatus::ActorOnly;
     assert!(!row.is_valid());
     row = incident();
     row.entry.lifecycle = DiagnosticLifecycle::Resolved;

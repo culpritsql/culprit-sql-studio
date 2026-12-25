@@ -2,7 +2,7 @@
 use super::{QueryCompilationAnswer, QueryCompilationGap, QueryCompilationSelection};
 use crate::query_store::compilation::report::CompilationReport;
 use crate::query_store::compilation::view::CompilationCoverage;
-use culprit_model::{Result, SourceState, locate_error};
+use culprit_model::{Result, SourceState, derived_diagnosis::DerivedClaimKind, locate_error};
 use culprit_model::{
     i18n::{Message, MessageValue},
     message,
@@ -27,7 +27,12 @@ impl QueryCompilationAnswer {
             .iter()
             .find(|entry| entry.observation_key == counters.observation_key)
             .ok_or_else(|| locate_error!(CollectionStop::InvalidPage.error()))?;
-        let mut incident = IncidentExplanation::words(&entry.explanation, &entry.investigation, &entry.verify);
+        let mut incident = IncidentExplanation::words(
+            DerivedClaimKind::Observed,
+            &entry.explanation,
+            &entry.investigation,
+            &entry.verify,
+        );
         for limitation in report.limitations {
             incident.add_limitation(limitation.into_message());
         }

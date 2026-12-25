@@ -66,7 +66,7 @@ async fn hyperscale_cleanup_replays_under_the_observed_logical_database_and_repl
     let output = project(&[&revisions, &basis], vec![]).unwrap();
     output.validate().unwrap();
     assert_eq!(output.incidents.len(), 1);
-    assert_eq!(output.incidents[0].mechanism.as_deref(), Some(horizon.explanation.as_str()));
+    assert_eq!(output.incidents[0].claimed(), horizon.explanation.as_str());
 }
 
 #[tokio::test]
@@ -138,13 +138,13 @@ async fn cleanup_originals_project_shared_cleanup_report_to_gold_without_inventi
         output.validate().unwrap();
         assert_eq!(output.incidents.len(), 1);
         let incident = &output.incidents[0];
-        assert_eq!(incident.mechanism.as_deref(), Some(expected_entry.explanation.as_str()));
-        assert!(incident.mechanism.as_deref().unwrap().contains(&expected_context), "{case:?}");
+        assert_eq!(incident.claimed(), expected_entry.explanation.as_str());
+        assert!(incident.claimed().contains(&expected_context), "{case:?}");
         assert_eq!(incident.developer_action, expected_entry.investigation.as_str());
         assert!(incident.developer_action.contains(&expected_action), "{case:?}");
         assert_eq!(incident.verification, expected_entry.verify.as_str());
-        assert!(incident.participants.is_empty());
-        assert_eq!(incident.attribution_status, DerivedAttributionStatus::Unestablished);
+        assert!(incident.case.participants.is_empty());
+        assert_eq!(incident.case.status, DerivedAttributionStatus::Unestablished);
         for limitation in &expected_report.limitations {
             assert!(incident.entry.reasons.contains(limitation), "{case:?}: missing limitation {limitation}");
         }
@@ -264,18 +264,18 @@ async fn cleanup_original_retains_sibling_pvs_skip_mechanisms_and_resolved_histo
     output.validate().unwrap();
     let incident = &output.incidents[0];
     assert_eq!(incident.entry.lifecycle, DiagnosticLifecycle::Resolved);
-    let mechanism = incident.mechanism.as_deref().unwrap();
+    let mechanism = incident.claimed();
     assert!(mechanism.contains(&t!("view.cleanup.transaction.context.snapshot_zero_log")));
     assert!(mechanism.contains(&t!("view.cleanup.pvs.off_row")));
     assert!(incident.developer_action.contains(&t!("view.cleanup.transaction.investigate_snapshot")));
     assert!(incident.verification.contains(&t!("view.cleanup.transaction.verify")));
     assert!(incident.verification.contains(&t!("view.cleanup.pvs.verify")));
     assert!(incident.entry.evidence.iter().any(|evidence| evidence.reference.as_ref() == Some(&pvs_reference)));
-    assert!(incident.participants.is_empty());
+    assert!(incident.case.participants.is_empty());
 
     let missing = project(&[&revisions], vec![DerivedContextIssue::MissingOriginal]).unwrap();
     assert_eq!(missing.incidents[0].entry.lifecycle, DiagnosticLifecycle::Resolved);
-    assert!(missing.incidents[0].mechanism.is_none());
+    assert!(missing.incidents[0].claimed().is_empty());
     assert!(missing.incidents[0].entry.reasons.contains(&DerivedContextIssue::MissingOriginal.message().into()));
 }
 
@@ -286,19 +286,14 @@ async fn cleanup_original_combined_with_task_space_followup_retains_cleanup_mech
     let output = project(&[&revisions, &basis, &result], vec![]).unwrap();
     output.validate().unwrap();
     let incident = &output.incidents[0];
-    assert!(
-        incident
-            .mechanism
-            .as_deref()
-            .is_some_and(|text| text.contains(&t!("view.cleanup.transaction.context.snapshot_zero_log")))
-    );
+    assert!(incident.claimed().contains(&t!("view.cleanup.transaction.context.snapshot_zero_log")));
     assert!(incident.developer_action.contains(&t!("view.cleanup.transaction.investigate_snapshot")));
     assert_eq!(incident.verification, t!("view.cleanup.transaction.verify"));
-    assert_eq!(incident.participants.entries.len(), 1, "both tasks are of one request");
-    assert!(incident.participants.entries.iter().any(Ran::is_supported));
-    assert!(!incident.participants.entries.iter().any(Ran::is_responsible));
+    assert_eq!(incident.case.participants.entries.len(), 1, "both tasks are of one request");
+    assert!(incident.case.participants.entries.iter().any(Ran::is_supported));
+    assert!(!incident.case.participants.entries.iter().any(Ran::is_responsible));
     assert!(incident.with(Role::Affected).is_empty());
-    assert_eq!(incident.attribution_status, DerivedAttributionStatus::CandidatesOnly);
+    assert_eq!(incident.case.status, DerivedAttributionStatus::CandidatesOnly);
     assert!(incident.entry.reasons.iter().any(|text| text.as_str() == t!("view.cleanup.limit.ownership")));
 }
 

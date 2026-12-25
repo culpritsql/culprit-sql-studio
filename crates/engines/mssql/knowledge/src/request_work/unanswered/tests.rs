@@ -5,6 +5,7 @@ use crate::{
         activity::{ActivitySource, frame, idle, receipts},
         page_waits::{identified_request, request, waiting},
         request_memory::context,
+        told,
     },
 };
 use culprit_model::{
@@ -69,7 +70,9 @@ const IDLE_BLOCKER: Trouble = Trouble::Condition(Some(ActivityCondition::IdleBlo
 
 struct Words {
     victim: String,
+    /// What is known, and after it what isn't.
     mechanism: Option<String>,
+    unknown: String,
     action: Option<String>,
 }
 
@@ -107,11 +110,10 @@ fn explained_with(
     let frame = frame(&source, rows, &receipts, complete);
     let explanation: IncidentExplanation = explain(trouble, lifecycle, issue, &frame, place, request, answers).unwrap();
     let text = |message: Option<Message>| message.map(|message| message.render());
-    Words {
-        victim: text(explanation.victim_summary).unwrap_or_default(),
-        mechanism: text(explanation.mechanism),
-        action: text(explanation.action),
-    }
+    let mechanism = Some(told(&explanation)).filter(|said| !said.is_empty());
+    let unknown = explanation.limitations.iter().map(Message::render).collect::<Vec<_>>().join(" ");
+    let victim = text(explanation.victim_summary).unwrap_or_default();
+    Words { victim, mechanism, unknown, action: text(explanation.action) }
 }
 
 #[test]
@@ -287,7 +289,7 @@ fn a_poll_that_was_cut_off_says_how_many_sessions_it_shows() {
         let place = behind(node(&blocker, WaitPosition::LastKnown));
         let explanation: IncidentExplanation =
             explain(trouble, DiagnosticLifecycle::Active, None, &frame, &place, &rows[row], None).unwrap();
-        explanation.mechanism.unwrap().render()
+        told(&explanation)
     };
     assert!(!said(&source, BLOCKED, 0).contains("sessions"));
     source.snapshot.native_rows = 681;
@@ -493,22 +495,26 @@ fn a_lock_wait_that_is_over_says_what_the_follow_up_still_found() {
             },
         };
         let (state, place) = ((DiagnosticLifecycle::Resolved, None), behind(node(&blocker, WaitPosition::End)));
-        explained_with(BLOCKED, &waiter, state, &place, true, Some(&answers)).mechanism.unwrap()
+        let said = explained_with(BLOCKED, &waiter, state, &place, true, Some(&answers));
+        (said.mechanism.unwrap().strip_suffix(&said.unknown).unwrap().trim_end().to_owned(), said.unknown)
     };
     let said = |on, lock| said_of("KEY: 5:42 (8194443284a0)", on, lock);
     let taken = || LockTaker::LastRequest { basis: DerivedLockBasis::ServerListed };
     let unclear = || LockTaker::Unknown { reason: DerivedUnproven::StatementChanged };
     let key = Some(("KEY: 5:42 (8194443284a0)", Some("PK_orders")));
     let whole = "Session 61 waited for a lock on dbo.orders (index PK_orders).";
-    assert!(said(key, taken()).ends_with(whole), "{}", said(key, taken()));
+    let (known, unknown) = said(key, taken());
+    assert!(known.ends_with(whole) && unknown.is_empty(), "{known} / {unknown}");
+    // The object is known, and only the rest is called unknown.
     let open = said(key, unclear());
-    assert!(open.ends_with(&format!("{whole} It isn't known which statement took that lock.")), "{open}");
+    assert!(open.0.ends_with(whole) && open.1 == "It isn't known which statement took that lock.", "{open:?}");
     assert_eq!(said_of("OBJECT: 5:42:0", key, taken()), open, "the session at the end took another lock");
-    assert!(said(None, taken()).ends_with("It isn't known which table or row was locked."));
+    let (known, unknown) = said(None, taken());
+    assert!(!known.contains("waited for a lock on") && unknown == "It isn't known which table or row was locked.");
     let nothing = "It isn't known which table or row was locked and which statement had locked it.";
     // The name of something else that a session in the chain waited for says nothing about this lock.
     for on in [None, Some(("OBJECT: 5:42:0", None))] {
-        let said = said(on, unclear());
-        assert!(said.ends_with(nothing), "{said}");
+        let (known, unknown) = said(on, unclear());
+        assert!(!known.contains("waited for a lock on") && unknown.ends_with(nothing), "{known} / {unknown}");
     }
 }

@@ -3,7 +3,7 @@ use super::{MssqlWorkerStarvationPoint, WorkerStarvationAnswer};
 use crate::request_work::workers::{WorkerContributionKind, report::MAX_PRESENTED_WORKER_ACTORS};
 use culprit_model::{
     ActivityKey, Result,
-    derived_diagnosis::{DerivedParticipantRole as Role, DerivedWaitBasis},
+    derived_diagnosis::{DerivedClaimKind, DerivedParticipantRole as Role, DerivedWaitBasis},
     i18n::{Message, ReportText},
     locate_error,
 };
@@ -28,6 +28,7 @@ impl WorkerStarvationAnswer {
         // Recreate every assignment and owner from this point before selecting presentation detail.
         let report = self.explain(point)?;
         let mut incident = IncidentExplanation::from_messages(
+            DerivedClaimKind::Observed,
             Message::paragraph(
                 std::iter::once(report.summary).chain(report.mechanisms).map(ReportText::into_message).collect(),
             ),

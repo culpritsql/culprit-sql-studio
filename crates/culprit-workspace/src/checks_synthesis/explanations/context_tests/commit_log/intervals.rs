@@ -77,14 +77,8 @@ async fn shared_pg17_and_pg18_native_epochs_explain_sync_work_without_database_c
         let incident = &output.incidents[0];
         assert_eq!(incident.with(Role::Affected).len(), 1);
         assert!(incident.others().is_empty());
-        assert_eq!(incident.attribution_status, DerivedAttributionStatus::Unestablished);
-        assert!(
-            incident
-                .mechanism
-                .as_deref()
-                .unwrap()
-                .contains(&culprit_model::t!("view.commit_pipeline.interval.mechanism"))
-        );
+        assert_eq!(incident.case.status, DerivedAttributionStatus::Unestablished);
+        assert!(incident.claimed().contains(&culprit_model::t!("view.commit_pipeline.interval.mechanism")));
         assert!(incident.developer_action.contains(&culprit_model::t!("view.commit_pipeline.interval.action.sync")));
         assert!(incident.verification.contains(&culprit_model::t!("view.commit_pipeline.interval.verify")));
         assert!(

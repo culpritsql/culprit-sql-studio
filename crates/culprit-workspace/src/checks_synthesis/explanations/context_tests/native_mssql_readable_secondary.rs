@@ -103,7 +103,7 @@ async fn prove(fixture: &mut AgRedoBlockingFixture, cancellation: &CancellationT
     no_redo_gold.validate()?;
     let [no_redo_inc] = no_redo_gold.incidents.as_slice() else { panic!() };
     assert!(no_redo_inc.with(Role::Holder).is_empty());
-    assert_eq!(no_redo_inc.attribution_status, DerivedAttributionStatus::Unestablished);
+    assert_eq!(no_redo_inc.case.status, DerivedAttributionStatus::Unestablished);
 
     // 2. Blocked AG redo positive -> the reader holds up the recovery, and none of its SQL is blamed.
     let (blocked_ans, blocked_obs, _) = build_recovery_answer(r_basis, r_blocked, &focus, &reader_id)?;
@@ -128,7 +128,7 @@ async fn prove(fixture: &mut AgRedoBlockingFixture, cancellation: &CancellationT
     let active_gold = synthesize(&reopened, &[&active_hist], &[r_basis, r_blocked])?;
     active_gold.validate()?;
     let [active_inc] = active_gold.incidents.as_slice() else { panic!() };
-    assert_eq!(active_inc.attribution_status, DerivedAttributionStatus::ActorOnly);
+    assert_eq!(active_inc.case.status, DerivedAttributionStatus::ActorOnly);
     assert_eq!(active_inc.with(Role::Affected).len(), 1);
     let reader = active_inc.only(Role::Holder);
     assert_eq!(reader.actor.as_ref().and_then(DerivedActor::session).as_ref(), Some(&reader_id));
@@ -146,7 +146,7 @@ async fn prove(fixture: &mut AgRedoBlockingFixture, cancellation: &CancellationT
     resolved_gold.validate()?;
     let [resolved_inc] = resolved_gold.incidents.as_slice() else { panic!() };
     assert_eq!(resolved_inc.entry.lifecycle, DiagnosticLifecycle::Resolved);
-    assert_eq!(resolved_inc.attribution_status, DerivedAttributionStatus::ActorOnly);
+    assert_eq!(resolved_inc.case.status, DerivedAttributionStatus::ActorOnly);
     assert_eq!(resolved_inc.with(Role::Holder).len(), 1);
     assert!(resolved_inc.blames_no_statement());
 
@@ -160,8 +160,8 @@ async fn prove(fixture: &mut AgRedoBlockingFixture, cancellation: &CancellationT
             ended_cap.manifest.source_queries,
             recovered_act.manifest.source_queries,
         ],
-        "no_redo_attribution": no_redo_inc.attribution_status,
-        "blocked_redo_attribution": active_inc.attribution_status,
+        "no_redo_attribution": no_redo_inc.case.status,
+        "blocked_redo_attribution": active_inc.case.status,
         "resolved_lifecycle": resolved_inc.entry.lifecycle,
         "acquiring_sql_invented": false,
         "native_cost_qualified": false,

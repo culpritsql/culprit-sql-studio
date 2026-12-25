@@ -72,12 +72,9 @@ impl PublishedAnswers for WindowPublishedAnalysis {
     fn artifacts<'a>(&'a self, choices: &mut Vec<WindowArtifactChoice<'a>>) {
         for row in &self.findings {
             let finding = &row.finding;
-            if let Some(query) = &finding.query {
-                choices.push(WindowArtifactChoice::query(
-                    &finding.finding.title,
-                    std::slice::from_ref(&query.reference),
-                    &query.sql,
-                ));
+            let of_case = WindowArtifactChoice::of_case(&finding.finding.title, &finding.case);
+            if !of_case.is_empty() {
+                choices.extend(of_case);
             } else if !finding.inputs.is_empty() {
                 choices.push(WindowArtifactChoice {
                     title: &finding.finding.title,

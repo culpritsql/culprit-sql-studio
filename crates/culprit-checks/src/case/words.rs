@@ -1,27 +1,105 @@
 //! What a case says about one participant, one statement or one wait, sentence by sentence. The command line and the tools
 //! print these. The app has the same messages.
-use crate::blocking::transaction_name;
+use crate::{blocking::transaction_name, work_share::kind};
 use culprit_model::{
-    Counter, NativeQueryIdentity,
+    Counter, LocalizedText, NativeQueryIdentity, Unit,
     derived_diagnosis::{
-        DerivedAttributionStatus as Status, DerivedLockBasis, DerivedPartKind, DerivedParticipantRole as Role,
-        DerivedPlanLink, DerivedSessionState, DerivedUnseen,
+        DerivedAttributionStatus as Status, DerivedClaimKind, DerivedLockBasis, DerivedPartKind,
+        DerivedParticipantRole as Role, DerivedPlanLink, DerivedSessionState, DerivedUnseen,
     },
+    finding::Confidence,
     i18n::{Message, MessageValue},
     message,
+    workload::{
+        family::{StatementFamily, WorkExtent},
+        share::RecordedShare,
+    },
 };
 use culprit_protocol::{
     ActivityWaitOwner,
-    derived_diagnosis::participants::{
-        DerivedActor, DerivedHistoryMatch, DerivedNarrowing, DerivedPartProof, DerivedParticipant,
-        DerivedParticipantStatement as Statement, DerivedParticipants, DerivedSharedWait, DerivedSighting,
-        DerivedStatementProof, DerivedStatementSupport, DerivedUnproven, DerivedWaitBlocker, DerivedWaitEdge,
-        ResponsiblePart,
+    derived_diagnosis::{
+        DerivedClaim, DerivedConfidence, DerivedImpact, DerivedWaiting,
+        participants::{
+            DerivedActor, DerivedHistoryMatch, DerivedNarrowing, DerivedPartProof, DerivedParticipant,
+            DerivedParticipantStatement as Statement, DerivedParticipants, DerivedSharedWait, DerivedSighting,
+            DerivedStatementProof, DerivedStatementSupport, DerivedUnproven, DerivedWaitBlocker, DerivedWaitEdge,
+            ResponsiblePart,
+        },
     },
 };
 
 fn duration(elapsed: Counter) -> MessageValue {
     MessageValue::Duration(elapsed.get() as f64)
+}
+
+/// What a sentence of the case may be used for. Every view shows it with the sentence.
+pub fn claim(claim: &DerivedClaim) -> Message {
+    let kind = match claim.kind {
+        DerivedClaimKind::Observed => message!("view.case.claim.observed"),
+        DerivedClaimKind::Supports => message!("view.case.claim.supports"),
+        DerivedClaimKind::Hypothesis => message!("view.case.claim.hypothesis"),
+    };
+    message!("view.case.said", kind = kind, text = claim.text.message())
+}
+
+/// How sure the answer is, and why.
+pub fn confidence(confidence: &DerivedConfidence) -> Vec<Message> {
+    let level = MessageValue::keyword(match confidence.level {
+        Confidence::High => "high",
+        Confidence::Medium => "medium",
+        Confidence::Low => "low",
+    });
+    let reasons = confidence.reasons.iter().map(LocalizedText::message);
+    std::iter::once(message!("view.case.confidence", level = level)).chain(reasons).collect()
+}
+
+/// How many waited at once and for how long, and of which recorded work it did most. Nothing if neither is known.
+pub fn impact(impact: &DerivedImpact) -> Vec<Message> {
+    let waited = impact.waiting.iter().flat_map(waiting);
+    let any = |holds: fn(&RecordedShare) -> bool| impact.shares.iter().any(holds);
+    let lost = any(|share| [share.own_extent, share.whole_extent].contains(&WorkExtent::AtLeast));
+    let limits = [
+        lost.then(|| message!("view.case.impact.lost")),
+        any(|share| share.also_in_callers).then(|| message!("view.case.impact.in_callers")),
+    ];
+    waited.chain(impact.shares.iter().flat_map(recorded_share)).chain(limits.into_iter().flatten()).collect()
+}
+
+/// A share always stands with both amounts, because a large part of very little is little.
+fn recorded_share(share: &RecordedShare) -> Vec<Message> {
+    let amount = |amount: f64| match share.measure.unit() {
+        Unit::Ms => MessageValue::Duration(amount),
+        _ => MessageValue::Count(amount),
+    };
+    let had = message!(
+        "view.case.impact.share",
+        from = MessageValue::Timestamp(share.from.clone()),
+        until = MessageValue::Timestamp(share.until.clone()),
+        share = MessageValue::Percent(share.ratio()),
+        of = message!("check.work_share.of", of = MessageValue::keyword(kind(share.measure))),
+        own = amount(share.own),
+        whole = amount(share.whole)
+    );
+    let calls = share.calls.zip(share.per_call()).map(|(calls, each)| {
+        message!("view.case.impact.calls", calls = MessageValue::Count(calls), each = amount(each))
+    });
+    let count = |periods: u32| MessageValue::Count(f64::from(periods));
+    let read = (share.periods < share.expected_periods).then(|| {
+        message!("view.case.impact.periods", read = count(share.periods), all = count(share.expected_periods))
+    });
+    std::iter::once(had).chain(calls).chain(read).collect()
+}
+
+fn waiting(waiting: &DerivedWaiting) -> Vec<Message> {
+    let waited = message!(
+        "view.case.impact.waited",
+        at = MessageValue::Timestamp(waiting.observed_at.clone()),
+        least = MessageValue::keyword(if waiting.at_least { "yes" } else { "no" }),
+        n = waiting.requests,
+        count = MessageValue::Count(f64::from(waiting.requests))
+    );
+    let longest = waiting.longest_ms.map(|longest| message!("view.case.impact.longest", longest = duration(longest)));
+    std::iter::once(waited).chain(longest).collect()
 }
 
 /// How far the cause is known.
@@ -130,8 +208,11 @@ fn support_message(support: &DerivedStatementSupport) -> Message {
         DerivedStatementSupport::SeenOnObject { observed_at, .. } => {
             message!("view.case.support.seen_on_object", at = MessageValue::name(observed_at))
         }
+        DerivedStatementSupport::WaitedInRing => message!("view.case.support.waited_in_ring"),
         DerivedStatementSupport::HeldScarceResource => message!("view.case.support.held_scarce_resource"),
         DerivedStatementSupport::OwnPlan => message!("view.case.support.own_plan"),
+        DerivedStatementSupport::MeasuredWork => message!("view.case.support.measured_work"),
+        DerivedStatementSupport::FoundByCheck => message!("view.case.support.found_by_check"),
     }
 }
 
@@ -163,6 +244,7 @@ pub fn in_history(found: &DerivedHistoryMatch) -> Vec<Message> {
         DerivedHistoryMatch::Family { queries, .. } => {
             vec![message!("view.case.history.family", queries = list(queries))]
         }
+        DerivedHistoryMatch::Recorded { family, .. } => recorded_as(family),
         DerivedHistoryMatch::Exact { query, plans, .. } => {
             let plans = plans.iter().map(|plan| {
                 let id = MessageValue::name(&plan.identity.plan_id);
@@ -175,6 +257,22 @@ pub fn in_history(found: &DerivedHistoryMatch) -> Vec<Message> {
             std::iter::once(query).chain(plans).collect()
         }
     }
+}
+
+/// Each of its queries with the plans that it had.
+fn recorded_as(family: &StatementFamily) -> Vec<Message> {
+    let named: Vec<_> = family.members.iter().map(|member| member.query.query_id.clone()).collect();
+    let queries = family.members.len() + family.omitted.as_ref().map_or(0, |rest| rest.members as usize);
+    let all = message!(
+        "view.case.history.recorded",
+        n = queries,
+        count = MessageValue::Count(queries as f64),
+        queries = MessageValue::list(&named)
+    );
+    let plans: Vec<_> =
+        family.members.iter().flat_map(|member| &member.plans).map(|plan| plan.plan_id.clone()).collect();
+    let plans = (!plans.is_empty()).then(|| message!("view.case.history.plans", plans = MessageValue::list(&plans)));
+    std::iter::once(all).chain(plans).collect()
 }
 
 /// The few statements that come into question, if not one of them is known to be it.
@@ -285,6 +383,7 @@ pub fn responsible_part(part: &ResponsiblePart, case: &DerivedParticipants) -> V
     words.push(match part.proof() {
         DerivedPartProof::EngineReported => message!("view.case.part.engine_reported"),
         DerivedPartProof::ReachedLimit => message!("view.case.part.reached_limit"),
+        DerivedPartProof::FoundByCheck => message!("view.case.part.found_by_check"),
         DerivedPartProof::RanAsParticipant { participant } => {
             let worker = case.get(participant).map_or_else(|| Message::from(participant.as_str()), who);
             message!("view.case.part.ran_as", who = worker)

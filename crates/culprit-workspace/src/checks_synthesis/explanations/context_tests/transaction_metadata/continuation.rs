@@ -106,12 +106,12 @@ fn assert_first_context(fixture: &Captures, incident: &DerivedIncident, expected
     let overflowed = incident.with(Role::Contributor);
     assert_eq!((overflowed.len(), incident.others().len()), (expected_overflows, expected_overflows));
     assert!(incident.blames_no_statement());
-    assert_eq!(incident.attribution_status, DerivedAttributionStatus::ActorOnly);
+    assert_eq!(incident.case.status, DerivedAttributionStatus::ActorOnly);
     assert!(overflowed.iter().all(|backend| backend.receipts().all(|cited| *cited == first)));
     assert!(incident.entry.evidence.iter().any(|evidence| evidence.reference.as_ref() == Some(&first)));
     assert!(incident.entry.reasons.iter().any(|reason| reason.contains("1234")));
     assert!(!incident.entry.reasons.iter().any(|reason| reason.contains("9999")));
-    assert!(incident.participants.entries.len() <= MAX_PARTICIPANTS);
+    assert!(incident.case.participants.entries.len() <= MAX_PARTICIPANTS);
 }
 #[tokio::test]
 async fn same_incident_counter_continuation_preserves_who_overflowed_first_and_xmin_without_a_second_roster() {

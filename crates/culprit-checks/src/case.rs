@@ -12,20 +12,28 @@ use culprit_model::{
 };
 use culprit_protocol::{
     ActivityWaitOwner, TransactionWaitOwner,
-    derived_diagnosis::participants::{
-        DerivedActor, DerivedParticipant, DerivedParticipantStatement as Statement, DerivedParticipants,
-        DerivedSharedWait, DerivedStatementProof, DerivedWaitEdge, ResponsiblePart,
+    derived_diagnosis::{
+        CaseVerdict,
+        participants::{
+            DerivedActor, DerivedParticipant, DerivedParticipantStatement as Statement, DerivedParticipants,
+            DerivedSharedWait, DerivedStatement, DerivedStatementProof, DerivedStatementSupport, DerivedWaitEdge,
+            ResponsiblePart,
+        },
     },
 };
 
 mod attribution;
 mod explanation;
+mod finding;
 mod limits;
 mod merge;
+mod ring;
 #[cfg(test)]
 mod tests;
+mod verdict;
 pub mod words;
 pub use explanation::{CaseExplanation, JudgedExplanation};
+pub use finding::{has_room_for, of_finding};
 
 /// One case while its evidence is put together.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -39,7 +47,7 @@ pub struct Case {
 #[derive(Clone, Debug, PartialEq)]
 pub struct JudgedCase {
     pub participants: DerivedParticipants,
-    pub status: Status,
+    pub verdict: CaseVerdict,
     pub limitations: Vec<Message>,
 }
 
@@ -91,8 +99,12 @@ impl Case {
             let who = self.disagreements.join(", ");
             limitations.push(message!("view.synthesis.limit.readings_disagree", who = who));
         }
+        self.judge_rings();
+        // What it cost doesn't depend on how much of it can be saved.
+        let impact = verdict::impact(&self.participants);
         limitations.extend(self.limit());
-        JudgedCase { status: self.attribution(), participants: self.participants, limitations }
+        let verdict = verdict::verdict(&self, impact);
+        JudgedCase { verdict, participants: self.participants, limitations }
     }
 
     /// Who worked for a responsible job or for maintenance has to be the one who held up the others.

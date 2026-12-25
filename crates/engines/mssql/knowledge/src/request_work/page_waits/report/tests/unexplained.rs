@@ -8,6 +8,7 @@ use crate::{
         activity::{ActivitySource, frame, receipts},
         page_waits::{holder, waiting},
         request_memory::context,
+        told,
     },
 };
 use culprit_model::{
@@ -31,7 +32,7 @@ fn explained(waiter: MssqlActivityPoint) -> String {
     let frame = frame(&source, &rows, &receipts, true);
     let explanation: IncidentExplanation =
         unexplained(&frame, &rows[0], &signal, DiagnosticLifecycle::Active, None).unwrap();
-    explanation.mechanism.unwrap().render()
+    told(&explanation)
 }
 
 #[test]
@@ -50,29 +51,30 @@ fn a_task_without_an_answer_says_what_it_waited_for_and_which_permission_is_miss
     let (mut focus, ..) = holder();
     focus.task.wait_duration_ms = Some(Counter::new(1_500));
     let signal = MssqlDiagnosticSignal::from_task(&focus).unwrap();
-    let told = |issue: Option<DiagnosticAnalysisIssue>| {
+    let answered = |issue: Option<DiagnosticAnalysisIssue>| {
         let explanation: IncidentExplanation = signal.task_point().unwrap().unanswered(issue.as_ref());
-        (explanation.victim_summary.unwrap().render(), explanation.mechanism.unwrap().render())
+        let cause = told(&explanation);
+        (explanation.victim_summary.unwrap().render(), cause)
     };
     let refused = |code| DiagnosticAnalysisIssue::SourceUnavailable { code: Some(code), stopped: None };
     let right = t!("view.page_holders.missing_right");
-    let (wait, open) = told(None);
+    let (wait, open) = answered(None);
     let page = &focus.task.resource.native.id;
     let (session, kind) = (focus.task.session_id, &focus.task.wait_type);
     assert_eq!(wait, format!("A task of session {session} waited 1.5 s for page {page} in memory ({kind})."));
     assert_eq!(open, "The cause of this wait is not known yet.");
-    let (_, gone) = told(Some(DiagnosticAnalysisIssue::NativeContextGone));
+    let (_, gone) = answered(Some(DiagnosticAnalysisIssue::NativeContextGone));
     assert_eq!(gone, "The wait had ended before a follow-up could look at it, so its cause is unknown.");
     let refusal = SourceRefusal::missing_right(rights::PAGE_OWNER);
     let named = refusal.message().render();
-    assert_eq!(told(Some(DiagnosticAnalysisIssue::Refused { refusal })).1, format!("{open} {named} {right}"));
+    assert_eq!(answered(Some(DiagnosticAnalysisIssue::Refused { refusal })).1, format!("{open} {named} {right}"));
     for (right, platform) in
         [("VIEW SERVER PERFORMANCE STATE", "2022+)"), ("VIEW DATABASE STATE", "Azure SQL Database)")]
     {
         let part = named.split(" or ").find(|part| part.contains(right));
         assert!(part.is_some_and(|part| part.contains(platform)), "{right} on {platform}: {named}");
     }
-    assert_eq!(told(Some(refused(ErrorCode::Timeout))).1, open);
+    assert_eq!(answered(Some(refused(ErrorCode::Timeout))).1, open);
 }
 
 /// Everybody who needs space in the file waits for such a page, so no table explains it.
@@ -86,7 +88,7 @@ fn a_page_that_records_free_space_is_named_for_a_request_and_for_a_task() {
         let MssqlDiagnosticSignal::PageTaskWait { task, .. } = &mut signal else { panic!() };
         task.resource.native.id = page.into();
         let of_task: IncidentExplanation = signal.task_point().unwrap().unanswered(None);
-        for told in [explained(waiter.clone()), of_task.mechanism.unwrap().render()] {
+        for told in [explained(waiter.clone()), told(&of_task)] {
             assert_eq!(told.contains("belongs to no table"), words.is_some(), "{page}: {told}");
             assert!(words.is_none_or(|words| told.contains(&format!("{words} page"))), "{page}: {told}");
         }

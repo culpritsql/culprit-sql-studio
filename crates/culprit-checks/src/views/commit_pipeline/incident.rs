@@ -1,7 +1,11 @@
 //! Project only the wait and candidates proven by this frame. A session's
 //! previous batch cannot establish the statement that produced transaction log.
-use super::{CommitPipelineReport, Primary, invalid};
-use culprit_model::{Result, derived_diagnosis::DerivedParticipantRole as Role, locate_error};
+use super::{CommitPipelineReport, Primary, invalid, words::stage_words};
+use culprit_model::{
+    Result,
+    derived_diagnosis::{DerivedClaimKind, DerivedParticipantRole as Role},
+    locate_error, message,
+};
 use culprit_protocol::{
     activity::{ActivityFrameEvidence, ActivityLock, NativeSessionDetails, RequestPoint},
     derived_diagnosis::{explanation::IncidentExplanation, participants::DerivedParticipant},
@@ -16,14 +20,21 @@ pub fn incident<Session: NativeSessionDetails + Clone, Lock: ActivityLock, Sourc
     if primary.actor.key != report.actor {
         return Err(locate_error!(invalid()));
     }
-    let Some(mechanism) = &report.mechanism else {
+    let (Some(stage), Some(mechanism)) = (report.stage, &report.mechanism) else {
         let mut explanation = IncidentExplanation::default();
         explanation.limitations.push(report.summary.into_message());
         explanation.add_limits(report.limitations);
         return Ok(explanation);
     };
-    let mut explanation =
-        IncidentExplanation::with_victim(&report.summary, mechanism, &report.investigation, &report.verify);
+    let waited_for = stage_words(stage);
+    // What the server counted in the time around the wait is about everybody, and not about this request alone.
+    let counted = mechanism.message() != waited_for;
+    let (action, verify) = (report.investigation.message(), report.verify.message());
+    let mut explanation = IncidentExplanation::from_messages(DerivedClaimKind::Observed, waited_for, action, verify)
+        .with_victim(&report.summary);
+    if counted {
+        explanation.claim(DerivedClaimKind::Supports, message!("view.commit_pipeline.interval.mechanism"));
+    }
     if frame.has_session_generation_authority(&report.actor.session) {
         let at = &frame.native().at;
         let affected = [Role::Affected];

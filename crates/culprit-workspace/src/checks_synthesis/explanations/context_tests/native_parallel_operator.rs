@@ -153,9 +153,9 @@ async fn prove(fixture: &mut ParallelOperatorFixture<'_>, cancellation: &Cancell
     let active_gold = synthesize(&reopened, &[&active_hist], &[r_basis, r_work, r_profiled])?;
     active_gold.validate()?;
     let [inc] = active_gold.incidents.as_slice() else { panic!() };
-    assert_eq!(inc.attribution_status, DerivedAttributionStatus::Unestablished);
+    assert_eq!(inc.case.status, DerivedAttributionStatus::Unestablished);
     assert!(inc.blames_no_statement());
-    assert!(inc.mechanism.as_ref().unwrap().contains("culprit_parallel_items"));
+    assert!(inc.claimed().contains("culprit_parallel_items"));
     assert!(inc.developer_action.contains(&t!("view.execution_profile.operator_context.lock_action")));
     assert!(inc.verification.contains(&t!("view.execution_profile.operator_context.lock_verify")));
     assert!(
@@ -184,7 +184,7 @@ async fn prove(fixture: &mut ParallelOperatorFixture<'_>, cancellation: &Cancell
             ended.manifest.source_queries,
             recovered.manifest.source_queries,
         ],
-        "gold_attribution": inc.attribution_status,
+        "gold_attribution": inc.case.status,
         "culprit_claimed": false,
         "native_cost_qualified": false,
     }))?;

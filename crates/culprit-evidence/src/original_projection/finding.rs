@@ -11,32 +11,36 @@ use culprit_model::{
 };
 use culprit_protocol::{
     DiagnosticCaptureRef, DiagnosticEvidenceRef, RetainedRecord,
-    derived_diagnosis::{DerivedQuery, MAX_DERIVED_RECORD_BYTES, MAX_DERIVED_REFERENCES},
+    derived_diagnosis::{DefinedQuery, MAX_DERIVED_RECORD_BYTES, MAX_DERIVED_REFERENCES},
 };
 use culprit_protocol::{
     IncidentDatabaseSelector,
-    derived_diagnosis::{DerivedDiagnosisDescription, DerivedFinding, RecordedFinding},
+    derived_diagnosis::{DerivedCase, DerivedDiagnosisDescription, DerivedFinding, RecordedFinding},
     synthesis_output_budget::OutputBudget,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
 
-/// The SQL of the finding and its links need the other half.
-const MAX_FINDING_BYTES: usize = MAX_DERIVED_RECORD_BYTES / 2;
-
 pub struct FindingEvidence {
-    pub query: Option<DerivedQuery>,
+    /// The text of the statement that the finding is about, if it is about one.
+    pub text: Option<DefinedQuery>,
+    /// The row that says most about it.
+    pub measured: Option<DiagnosticEvidenceRef>,
     pub links: FindingLinks,
 }
 
 impl FindingEvidence {
     pub(super) fn collect(
         queries: &[QueryRef],
-        sole: impl FnOnce(&QueryRef) -> Result<Option<DerivedQuery>>,
+        sole: impl FnOnce(&QueryRef) -> Result<Option<DefinedQuery>>,
         links: FindingLinks,
     ) -> Result<Self> {
-        let query = if let [single] = queries { sole(single)? } else { None };
-        Ok(Self { query, links })
+        let text = if let [single] = queries { sole(single)? } else { None };
+        Ok(Self { text, ..Self::of_rows(links) })
+    }
+
+    pub fn of_rows(links: FindingLinks) -> Self {
+        Self { text: None, measured: links.ranked.first().map(|(_, link)| link.clone()), links }
     }
 }
 
@@ -136,12 +140,11 @@ impl<'a, F: RecordedFinding + Clone> FindingRows<'a, F> {
         Self { description, database, profile, budget, identities: BTreeMap::new(), rows: Vec::new() }
     }
 
-    pub fn admit(&mut self, original: &F, mut finding: F, evidence: FindingEvidence) -> Result<()> {
+    /// `case` says which statement or setting it is. The rows are linked as far as there is room for them.
+    pub fn admit(&mut self, original: &F, finding: F, case: DerivedCase, mut links: FindingLinks) -> Result<()> {
         if finding.id != original.id || finding.check != original.check {
             return Err(locate_error!(invalid()));
         }
-        finding.make_room(&|finding| json_size(finding, MAX_FINDING_BYTES).is_ok());
-        let FindingEvidence { query, mut links } = evidence;
         let mut projected = DerivedFinding {
             analysis_id: self.description.analysis_id.clone(),
             database: self.database.clone(),
@@ -150,8 +153,7 @@ impl<'a, F: RecordedFinding + Clone> FindingRows<'a, F> {
             finding,
             inputs: vec![],
             unlinked_inputs: Some(NonZeroU32::MAX),
-            query,
-            cause: None,
+            case,
             guidance: DerivedGuidance::HistoricalRequiresFreshVerification,
         };
         projected.project_links(self.profile);
@@ -229,14 +231,14 @@ impl OperationalEvidence {
 /// The measurement, definition, prior point and baseline stay in that order.
 #[derive(Default)]
 pub struct StatementEvidence {
-    entries: BTreeMap<String, (DerivedQuery, Vec<DiagnosticEvidenceRef>)>,
+    entries: BTreeMap<String, (DefinedQuery, Vec<DiagnosticEvidenceRef>)>,
 }
 
 impl StatementEvidence {
     pub(super) fn record(
         &mut self,
         id: String,
-        query: DerivedQuery,
+        query: DefinedQuery,
         measurement: DiagnosticEvidenceRef,
         preceding: Option<DiagnosticEvidenceRef>,
     ) -> Result<()> {

@@ -586,10 +586,10 @@ async fn sequential_leaf_inserts_multiple_writers_and_non_rightmost_or_non_leaf_
     // while keeping the unrelated SELECT read-only and never saying that a writer is responsible.
     let hot_out = synthesize_writers(PageWriterCase::EndOfLeafInsert, |_, _| {}, false, 9_100_000).await;
     let [hot_inc] = hot_out.incidents.as_slice() else { panic!() };
-    assert_eq!(hot_inc.attribution_status, DerivedAttributionStatus::CandidatesOnly);
+    assert_eq!(hot_inc.case.status, DerivedAttributionStatus::CandidatesOnly);
     assert!(hot_inc.only(Role::Affected).sql().is_some());
     assert!(hot_inc.only(Role::Contributor).is_supported() && !hot_inc.only(Role::Context).is_supported());
-    let hot_mech = hot_inc.mechanism.as_deref().unwrap();
+    let hot_mech = hot_inc.claimed();
     assert!(hot_mech.contains(&t!(
         "view.page_waits.target.index",
         schema = "dbo",
@@ -615,7 +615,7 @@ async fn sequential_leaf_inserts_multiple_writers_and_non_rightmost_or_non_leaf_
     )
     .await;
     let [mid_inc] = mid_out.incidents.as_slice() else { panic!() };
-    assert!(!mid_inc.mechanism.as_deref().unwrap().contains(&t!("view.page_writers.insert_hotspot.candidate")));
+    assert!(!mid_inc.claimed().contains(&t!("view.page_writers.insert_hotspot.candidate")));
     assert!(!mid_inc.developer_action.contains(&t!("view.page_writers.insert_hotspot.investigate")));
     assert!(mid_inc.developer_action.contains(&t!("view.page_writers.investigate.target")));
 
@@ -825,7 +825,7 @@ async fn sequential_leaf_inserts_multiple_writers_and_non_rightmost_or_non_leaf_
         assert!(writers.iter().all(|one| one.is_supported() && starts_with(one, "INSERT")));
         let reader = inc.only(Role::Context);
         assert!(!reader.is_supported() && starts_with(&reader, "SELECT"));
-        assert!(!inc.participants.entries.iter().any(Ran::is_responsible));
+        assert!(!inc.case.participants.entries.iter().any(Ran::is_responsible));
         assert!(inc.developer_action.contains(&t!("view.page_writers.insert_hotspot.investigate")));
         assert!(!inc.developer_action.contains(&t!("view.page_writers.investigate.other")));
     }
@@ -905,8 +905,8 @@ async fn allocation_pages_physical_io_shared_tempdb_and_reused_or_unmapped_targe
     )
     .await;
     let [io_inc] = io_out.incidents.as_slice() else { panic!() };
-    assert!(io_inc.mechanism.as_deref().unwrap().contains(&t!("view.page_waits.io.explanation")));
-    assert!(!io_inc.mechanism.as_deref().unwrap().contains(&t!("view.page_waits.memory.explanation")));
+    assert!(io_inc.claimed().contains(&t!("view.page_waits.io.explanation")));
+    assert!(!io_inc.claimed().contains(&t!("view.page_waits.memory.explanation")));
     assert!(io_inc.developer_action.contains(&t!("view.page_waits.investigation.io")));
 
     // 3. Page/index/request-ID reuse and missing permissions / unmapped pages reject stale attribution and suppress unsupported fixes.
@@ -988,7 +988,7 @@ async fn direct_task_holders_resolved_episodes_and_non_mssql_provider_waits_neve
     // 1. A direct task holder at both bounds is responsible with the statement it ran; TaskOnly, Sentinel, ChangedPage and ChangedRequest name no holder.
     let both_out = synthesize_holders(PageTaskHolderCase::QualifiedBoth, 9_100_500).await;
     let [both_inc] = both_out.incidents.as_slice() else { panic!() };
-    assert_eq!(both_inc.attribution_status, DerivedAttributionStatus::StatementConfirmed);
+    assert_eq!(both_inc.case.status, DerivedAttributionStatus::StatementConfirmed);
     assert!(both_inc.only(Role::Holder).is_responsible());
     assert!(both_inc.developer_action.contains(&t!("view.page_holders.investigate.request")));
     assert!(both_inc.verification.contains(&t!("view.page_holders.verify")));
@@ -1006,7 +1006,7 @@ async fn direct_task_holders_resolved_episodes_and_non_mssql_provider_waits_neve
         let out = synthesize_holders(case, 9_100_520 + (idx as u64) * 10).await;
         let [inc] = out.incidents.as_slice() else { panic!() };
         assert!(inc.with(Role::Holder).is_empty(), "{case:?}");
-        assert_eq!(inc.attribution_status, DerivedAttributionStatus::Unestablished, "{case:?}");
+        assert_eq!(inc.case.status, DerivedAttributionStatus::Unestablished, "{case:?}");
         if expect_nobody_else {
             assert!(inc.others().is_empty(), "{case:?}");
         }
@@ -1018,7 +1018,7 @@ async fn direct_task_holders_resolved_episodes_and_non_mssql_provider_waits_neve
     for (incident, sequence) in [(PageIncident::New, 9_100_560), (PageIncident::SeenBefore, 9_100_580)] {
         let out = synthesize_focused_page(|_| {}, incident, sequence).await;
         let [incident] = out.incidents.as_slice() else { panic!() };
-        told.push(incident.mechanism.clone().unwrap());
+        told.push(incident.claimed());
     }
     assert!(!told[0].contains(&t!("view.page_waits.blocking.frame_unavailable")), "{}", told[0]);
     assert_eq!(told[0], told[1]);

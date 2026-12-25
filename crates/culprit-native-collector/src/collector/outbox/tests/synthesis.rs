@@ -14,7 +14,7 @@ use culprit_model::{
 use culprit_protocol::{
     CollectionStatus, DiagnosticCaptureRef, IncidentDatabaseSelector, OutboxCaptureState, SourceShutdown,
     SourceWorkState, TelemetryStream,
-    derived_diagnosis::{DerivedDiagnosisDescription, DerivedInputReference},
+    derived_diagnosis::{DerivedCase, DerivedDiagnosisDescription, DerivedInputReference},
 };
 use std::sync::{
     Arc, Mutex,
@@ -124,8 +124,10 @@ impl Synthesizer for ControlledAnalysis {
                 finding: finding.into(),
                 inputs: vec![reference],
                 unlinked_inputs: None,
-                query: None,
-                cause: None,
+                case: {
+                    let judged = culprit_checks::case::Case::default().judge();
+                    DerivedCase::new(judged.verdict, vec![], judged.participants)
+                },
                 guidance: DerivedGuidance::HistoricalRequiresFreshVerification,
             }],
             description,

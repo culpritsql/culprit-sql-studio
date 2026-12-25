@@ -80,10 +80,10 @@ async fn a_finding_about_a_very_long_statement_says_where_its_text_is_and_costs_
         assert_eq!(ids(&findings), known, "{bytes} {column}");
         let finding = findings.iter().find(|row| row.finding.check == "heavy-query").unwrap();
         assert_eq!(finding.inputs.len(), 3);
-        let query = finding.query.as_ref().unwrap();
-        assert_eq!(query.reference.stream, TelemetryStream::QueryDefinitions);
+        let [participant] = finding.case.participants.entries.as_slice() else { panic!("one statement") };
+        assert!(participant.receipts().any(|row| row.stream == TelemetryStream::QueryDefinitions));
         assert_eq!(
-            query.sql,
+            participant.statements[0].statement().sql,
             if bytes > MAX_DERIVED_SQL_BYTES {
                 DefinitionPayload::Unavailable { reason: PayloadUnavailable::KeptInOriginal }
             } else {

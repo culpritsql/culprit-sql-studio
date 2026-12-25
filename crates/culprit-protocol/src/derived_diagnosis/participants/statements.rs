@@ -17,6 +17,7 @@ use culprit_model::{
     locate_error,
     plan::{DefinitionPayload, sanitize_deadlock_identifier},
     redact::{REDACTED_PLACEHOLDER, public},
+    workload::family::{StatementFamily, StatementId},
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -229,6 +230,13 @@ impl DerivedStatement {
                     Some(DerivedStatementIdentity::QueryHistory(query)),
                     Some(DerivedHistoryMatch::Exact { query: found, evidence, .. }),
                 ) => query == found && has_its_definition(&self.sql, evidence),
+                (Some(DerivedStatementIdentity::Recorded(id)), history) => match history {
+                    Some(DerivedHistoryMatch::Recorded { family, evidence }) => {
+                        *id == family.id && has_its_definition(&self.sql, evidence)
+                    }
+                    _ => false,
+                },
+                (_, Some(DerivedHistoryMatch::Recorded { .. })) => false,
                 _ => true,
             }
     }
@@ -244,6 +252,8 @@ pub enum DerivedStatementIdentity {
     QueryHistory(NativeQueryIdentity),
     /// The row of its running totals.
     StatementCounters(NativeQueryIdentity),
+    /// Every query that the source recorded for it, whatever IDs they have.
+    Recorded(StatementId),
 }
 
 impl DerivedStatementIdentity {
@@ -251,6 +261,8 @@ impl DerivedStatementIdentity {
         match self {
             Self::Native(identity) => identity.is_valid(),
             Self::QueryHistory(query) | Self::StatementCounters(query) => query.is_valid(),
+            // The family that has it is checked as a whole.
+            Self::Recorded(_) => true,
         }
     }
 
@@ -258,6 +270,7 @@ impl DerivedStatementIdentity {
         match self {
             Self::Native(identity) => &identity.id,
             Self::QueryHistory(query) | Self::StatementCounters(query) => &query.query_id,
+            Self::Recorded(statement) => statement.label(),
         }
     }
 }
@@ -291,13 +304,21 @@ pub enum DerivedHistoryMatch {
         plans: Vec<DerivedHistoryPlan>,
         evidence: Vec<DiagnosticEvidenceRef>,
     },
+    /// All of these queries are the statement, with their plans and with what each of them did.
+    Recorded {
+        family: Box<StatementFamily>,
+        evidence: Vec<DiagnosticEvidenceRef>,
+    },
 }
 
 impl DerivedHistoryMatch {
     fn evidence(&self) -> &[DiagnosticEvidenceRef] {
         match self {
             Self::NoMatch { .. } => &[],
-            Self::Ambiguous { evidence, .. } | Self::Family { evidence, .. } | Self::Exact { evidence, .. } => evidence,
+            Self::Ambiguous { evidence, .. }
+            | Self::Family { evidence, .. }
+            | Self::Exact { evidence, .. }
+            | Self::Recorded { evidence, .. } => evidence,
         }
     }
 
@@ -316,6 +337,7 @@ impl DerivedHistoryMatch {
                     && plans.iter().all(|plan| plan.identity.is_valid() && plan.identity.query == *query)
                     && cited(receipts)
             }
+            Self::Recorded { family, .. } => family.is_valid() && cited(receipts),
         }
     }
 }
@@ -346,16 +368,28 @@ pub enum DerivedStatementSupport {
     InLastRequest { basis: DerivedLockBasis },
     /// The same transaction was seen with it on that object earlier.
     SeenOnObject { observed_at: String, evidence: Vec<DiagnosticEvidenceRef> },
+    /// It waited in a ring, such as a deadlock: for something that another one had, while others waited for what it had.
+    WaitedInRing,
     /// It held part of what ran short, such as memory, workers or temporary space.
     HeldScarceResource,
     /// The plan that the server kept for it shows the problem that the case describes.
     OwnPlan,
+    /// Most of the measured work has its hash. Whether all of it is this one statement isn't known.
+    MeasuredWork,
+    /// A check found the problem in this statement.
+    FoundByCheck,
 }
 
 impl DerivedStatementSupport {
     fn redact(&mut self) {
         match self {
-            Self::WritesBlockedObject | Self::OwnTransaction | Self::HeldScarceResource | Self::OwnPlan => {}
+            Self::WritesBlockedObject
+            | Self::OwnTransaction
+            | Self::WaitedInRing
+            | Self::HeldScarceResource
+            | Self::OwnPlan
+            | Self::MeasuredWork
+            | Self::FoundByCheck => {}
             Self::InLastRequest { basis } => public(basis),
             Self::SeenOnObject { observed_at, evidence } => public((observed_at, evidence)),
         }
@@ -366,8 +400,11 @@ impl DerivedStatementSupport {
             Self::WritesBlockedObject
             | Self::OwnTransaction
             | Self::InLastRequest { .. }
+            | Self::WaitedInRing
             | Self::HeldScarceResource
-            | Self::OwnPlan => true,
+            | Self::OwnPlan
+            | Self::MeasuredWork
+            | Self::FoundByCheck => true,
             Self::SeenOnObject { observed_at, evidence } => super::utc(observed_at) && cited(evidence),
         }
     }

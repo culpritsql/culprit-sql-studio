@@ -210,17 +210,23 @@ Window filters use explicit original UTC capture/interval/controller-recorded bo
 first/last labels or synthesis arrival. Time selects candidates; it never establishes a cause. Findings and changes
 retain independent original populations, scopes, windows and interpretations; they are not pooled into database
 rates or a single cross-capture finding lifetime. Full typed Details accompanies the convenient developer fields.
-Missing mechanism, client, query text or fix remains unavailable; string presence columns preserve native-null
+A missing headline, client, query text or fix remains unavailable; string presence columns preserve native-null
 semantics in ADX.
 
-`AttributionStatus` says how far the cause of an incident is known: `unestablished`, `actor-only`, `candidates-only`,
-`narrowed`, `part-confirmed` or `statement-confirmed`. Four columns hold the case:
+Incidents and findings say who or what is responsible in the same columns. `AttributionStatus` says how far that is
+known: `unestablished`, `actor-only`, `candidates-only`, `narrowed`, `part-confirmed` or `statement-confirmed`.
 
 | Column | What it holds |
 |---|---|
+| `Headline` | One sentence that names who is responsible, or says that nobody knows it. Only an incident has it, because the title of a finding says it |
+| `Confidence`, `ConfidenceReasons` | How sure the answer is, and why |
+| `Claims` | Each sentence about the cause with its kind: `observed` was seen in the originals, `supports` speaks for a cause, and `hypothesis` is only possible. A hypothesis changes neither the status nor the score |
+| `Score` | Orders cases by how much they matter, from 0 to 100 |
+| `Waiting` | How many requests of an incident waited at once, and how long the longest had waited |
+| `Shares` | Which part of the recorded work a statement of a finding did. Each share has both amounts, its time and the number of runs. If `also_in_callers` is true, the same work also counts for the statements that call it, and shares can add up to more than all |
 | `Participants` | Each session, transaction or measured statement, the most important first: its roles, its client, what each reading saw of it, and its statements. A statement of the kind `responsible` has a proof. One of the kind `supported` has a reason and may be responsible. `suffered`, `current` and `previous` only say what ran |
-| `WaitEdges` | Who waited for whom, how long, for which kind of lock and on which object |
-| `SharedWaits` | How many requests waited for one page or lock at one moment, by wait type |
+| `WaitEdges` | In an incident, who waited for whom, how long, for which kind of lock and on which object |
+| `SharedWaits` | In an incident, how many requests waited for one page or lock at one moment, by wait type |
 | `ResponsibleParts` | What is responsible without being a statement: a job, a setting, a schema change, maintenance or a limit |
 
 ## Alerts over recorded answers

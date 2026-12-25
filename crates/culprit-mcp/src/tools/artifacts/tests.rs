@@ -20,7 +20,7 @@ use std::sync::{
 };
 use tokio::sync::{Notify, oneshot};
 fn query(host: &Host) -> WarehouseArtifactQuery {
-    let reference = report(&host.database()).incidents[0].participants.entries[0].evidence[0].clone();
+    let reference = report(&host.database()).incidents[0].case.participants.entries[0].evidence[0].clone();
     WarehouseArtifactQuery {
         resource: host.selector(),
         references: vec![reference],

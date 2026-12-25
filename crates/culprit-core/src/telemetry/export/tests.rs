@@ -78,8 +78,7 @@ fn normalization_defenses_require_the_source_for_activity_checkpoint_and_derived
         },
         inputs: vec![incident.revision_reference.clone()],
         unlinked_inputs: None,
-        query: None,
-        cause: None,
+        case: incident.case.clone(),
         guidance: DerivedGuidance::HistoricalRequiresFreshVerification,
     };
     let change = DerivedChange {

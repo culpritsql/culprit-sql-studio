@@ -11,7 +11,7 @@ use culprit_check_kit::Contributions;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::{Engine, Result, Roster, SourceId};
 use culprit_protocol::DiagnosticCaptureRef;
-use culprit_protocol::derived_diagnosis::DerivedQuery;
+use culprit_protocol::derived_diagnosis::DefinedQuery;
 use culprit_protocol::settings::SettingObservation;
 
 use culprit_protocol::MeaningKey;
@@ -33,7 +33,7 @@ pub trait OperationalProjection: Send + Sync {
     }
     fn populate(&self, read: &CapturedOperationalRead, snapshot: &mut Snapshot, roster: &Roster) -> Result<()>;
     fn includes(&self, row: &TelemetryRecord, finding: &Finding) -> bool;
-    fn representative(&self, original: &NativeProjection<'_>, finding: &Finding) -> Result<Option<DerivedQuery>>;
+    fn representative(&self, original: &NativeProjection<'_>, finding: &Finding) -> Result<Option<DefinedQuery>>;
     fn accepts_original(&self, _source: &CollectionDescription, _record: &TelemetryRecord) -> bool {
         true
     }

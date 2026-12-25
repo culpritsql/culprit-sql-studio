@@ -354,7 +354,7 @@ async fn a_stopped_receiver_replays_its_sources_gtid_refusal_and_recovery_option
         .unwrap();
     assert!(answer.blames_no_statement());
     let answer = answer.explanation;
-    let mechanism = answer.mechanism.unwrap().render();
+    let mechanism = answer.claimed();
     assert!(mechanism.contains("orders") && mechanism.contains("purged binary logs"));
     assert!(answer.action.unwrap().render().contains("another source"));
     assert_eq!(warehouse.work(), work);

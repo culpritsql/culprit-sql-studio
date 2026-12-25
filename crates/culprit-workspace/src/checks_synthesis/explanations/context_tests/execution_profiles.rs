@@ -145,8 +145,8 @@ async fn canonical_profile_uses_one_pure_gold_owner_and_adds_its_text_and_row_to
         incident.others().is_empty() && incident.blames_no_statement(),
         "a profiled victim/task wait or uneven row count does not identify harmful SQL or a blocker generation"
     );
-    assert!(incident.mechanism.as_ref().unwrap().contains("9007199254740993"));
-    assert!(incident.mechanism.as_ref().unwrap().contains("PAGEIOLATCH_SH"));
+    assert!(incident.claimed().contains("9007199254740993"));
+    assert!(incident.claimed().contains("PAGEIOLATCH_SH"));
     assert!(!incident.developer_action.is_empty() && !incident.verification.is_empty());
     assert!(incident.entry.reasons.iter().any(|text| text.as_str() == t!("view.execution_profile.population")));
     let read: DerivedDiagnosis = serde_json::from_slice(&serde_json::to_vec(&diagnosis).unwrap()).unwrap();
@@ -181,7 +181,7 @@ async fn missing_profile_body_changed_actor_and_unavailable_profiling_cannot_bla
         let missing = project(&[&history, &basis, &work], vec![]).unwrap();
         assert!(missing.incidents[0].others().is_empty());
         assert!(
-            !missing.incidents[0].mechanism.as_ref().is_some_and(|text| text.contains("9007199254740993")),
+            !missing.incidents[0].claimed().contains("9007199254740993"),
             "serialized answer counts cannot replace a missing original profile"
         );
     }

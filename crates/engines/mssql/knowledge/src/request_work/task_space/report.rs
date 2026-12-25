@@ -17,7 +17,7 @@ use culprit_protocol::{CollectionStop, NativeReadContext};
 
 use super::{MAX_TASK_SPACE_OBSERVATIONS, TaskRequestContext, TaskSpaceObservation};
 use crate::request_work::participant::RequestObservation;
-use culprit_model::derived_diagnosis::DerivedParticipantRole as Role;
+use culprit_model::derived_diagnosis::{DerivedClaimKind, DerivedParticipantRole as Role};
 use culprit_protocol::{
     DiagnosticEvidenceRef,
     activity::{ActivityLock, NativeSessionDetails, RequestPoint},
@@ -172,7 +172,12 @@ impl<N: NativeSessionDetails, L: ActivityLock> TaskSpaceObservation<RequestPoint
         receipt: &DiagnosticEvidenceRef,
     ) -> Result<IncidentExplanation> {
         let (entry, _) = self.reported_task(&report)?;
-        let mut answer = IncidentExplanation::words(&entry.explanation, &entry.investigation, &entry.verify);
+        let mut answer = IncidentExplanation::words(
+            DerivedClaimKind::Observed,
+            &entry.explanation,
+            &entry.investigation,
+            &entry.verify,
+        );
         if let Some(task) = self.participant(&report, receipt)? {
             answer.participants.add(task)?;
         }

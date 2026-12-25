@@ -63,7 +63,6 @@ fn generate() -> std::result::Result<(), Box<dyn std::error::Error>> {
         ongoing,
         None,
         None,
-        None,
         culprit_model::message!("view.synthesis.verify"),
     );
     // The sample remains display-only. Formatter controls exercise the corresponding archive recipe.

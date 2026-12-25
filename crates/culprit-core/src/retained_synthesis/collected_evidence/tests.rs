@@ -2227,7 +2227,7 @@ async fn an_operational_meaning_runs_after_owner_and_catalog_admission() {
             &self,
             _: &NativeProjection<'_>,
             _: &crate::Finding,
-        ) -> Result<Option<culprit_protocol::derived_diagnosis::DerivedQuery>> {
+        ) -> Result<Option<culprit_protocol::derived_diagnosis::DefinedQuery>> {
             Ok(None)
         }
     }

@@ -170,7 +170,7 @@ impl crate::retained_synthesis::collected_evidence::native_operations::Operation
         &self,
         _original: &crate::evidence::NativeProjection<'_>,
         _finding: &crate::Finding,
-    ) -> Result<Option<culprit_protocol::derived_diagnosis::DerivedQuery>> {
+    ) -> Result<Option<culprit_protocol::derived_diagnosis::DefinedQuery>> {
         Ok(None)
     }
 }

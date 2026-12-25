@@ -2,6 +2,7 @@
 use super::{kind, last_like_it};
 use culprit_model::{
     UtcInstant,
+    derived_diagnosis::DerivedClaimKind,
     i18n::{Message, MessageValue},
     message,
     workload::{
@@ -46,7 +47,7 @@ pub fn verification() -> Message {
 pub fn explanation(opened: &HeavyStatement) -> IncidentExplanation {
     IncidentExplanation {
         victim_summary: title(opened),
-        mechanism: Some(Message::sequence(details(opened), " ")),
+        claims: details(opened).into_iter().map(|said| (DerivedClaimKind::Observed, said)).collect(),
         action: next_step(opened),
         verify: Some(verification()),
         ..Default::default()

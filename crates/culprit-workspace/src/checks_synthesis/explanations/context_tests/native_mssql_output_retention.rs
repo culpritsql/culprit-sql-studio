@@ -108,7 +108,7 @@ async fn prove(fixture: &mut OutputRetentionFixture<'_>, cancellation: &Cancella
     let [grant_inc] = grant_gold.incidents.as_slice() else { panic!() };
     assert_eq!(grant_inc.with(Role::Affected).len(), 1);
     assert!(grant_inc.blames_no_statement());
-    assert!(grant_inc.mechanism.is_some());
+    assert!(!grant_inc.claimed().is_empty());
 
     let resolved_output_rev = resolve_episode(r_recovered, &answered_output_ep, &policy)?;
     let grant_res_hist = history_revision(resolved_output_rev, 996_101).await;
@@ -198,8 +198,8 @@ async fn prove(fixture: &mut OutputRetentionFixture<'_>, cancellation: &Cancella
             block_ended.manifest.source_queries,
             recovered.manifest.source_queries,
         ],
-        "grant_gold_attribution": grant_inc.attribution_status,
-        "blocking_gold_attribution": lock_inc.attribution_status,
+        "grant_gold_attribution": grant_inc.case.status,
+        "blocking_gold_attribution": lock_inc.case.status,
         "http_or_network_fault_inferred": false,
         "native_cost_qualified": false,
     }))?;

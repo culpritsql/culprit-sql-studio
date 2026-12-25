@@ -2,12 +2,16 @@
 //! Each source binds its own evidence to the unredacted finding.
 use super::{Finding, ReportPartsBuilder, ResolvedSnapshot, Result, RetainedAccess};
 use crate::Report;
+use culprit_checks::{case, work_share::room::make_room};
 use culprit_evidence::original_projection::finding::{FindingEvidence, FindingRows};
 use culprit_model::{
     derived_diagnosis::{CollectedAnalysisLimit, CollectedAnalysisLimitation},
     ledger::{AnalyzedHour, EarlierPages},
 };
-use culprit_protocol::{AssessedChecks, EvaluationSink, derived_diagnosis::DerivedFindingScope};
+use culprit_protocol::{
+    AssessedChecks, DiagnosticEvidenceRef, EvaluationSink,
+    derived_diagnosis::{DefinedQuery, DerivedCase, DerivedFindingScope},
+};
 
 pub(super) struct FindingContext<'a> {
     pub pipeline: &'a dyn ReportPartsBuilder,
@@ -40,9 +44,10 @@ impl FindingContext<'_> {
         self.evaluated = true;
         let snapshot = ResolvedSnapshot::open(&report.snapshot, self.engine.roster(), self.engine.owner())?;
         for finding in &report.findings {
-            let links = evidence(finding)?;
-            let projected = crate::redact::redact_finding_in(finding, &snapshot)?;
-            self.rows.admit(finding, projected, links)?;
+            let FindingEvidence { text, measured, links } = evidence(finding)?;
+            let public = crate::redact::redact_finding_in(finding, &snapshot)?;
+            let (projected, case) = with_its_case(public, text, measured)?;
+            self.rows.admit(finding, projected, case, links)?;
         }
         Ok(())
     }
@@ -58,6 +63,18 @@ impl FindingContext<'_> {
             catalog_inputs: &[],
         })
     }
+}
+
+/// The case has the statement with its queries and shares, so the finding doesn't have them a second time.
+pub(super) fn with_its_case(
+    mut finding: Finding,
+    text: Option<DefinedQuery>,
+    measured: Option<DiagnosticEvidenceRef>,
+) -> Result<(Finding, DerivedCase)> {
+    make_room(&mut finding, &|finding| case::has_room_for(&finding.facts.base));
+    let case = case::of_finding(&finding, &finding.facts.base, text, measured)?;
+    finding.facts.base.recorded_statement = None;
+    Ok((finding, case))
 }
 
 fn limitation_reasons(limitations: &[CollectedAnalysisLimitation]) -> Vec<CollectedAnalysisLimit> {

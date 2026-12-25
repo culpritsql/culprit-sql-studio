@@ -135,12 +135,12 @@ async fn retained_output_grant_requires_the_exact_original_wait() {
         ] {
             let without_basis = IncidentExplanations::new(&[&later]).for_episode_in(&episode, &roster).unwrap();
             let without_basis = without_basis.explanation;
-            assert!(without_basis.mechanism.is_none());
+            assert!(without_basis.claims.is_empty());
             assert!(without_basis.context_evidence.is_empty());
             let result = IncidentExplanations::new(&[&original, &later]).for_episode_in(&episode, &roster);
             if is_output {
                 let explained = result.unwrap().explanation;
-                assert!(explained.mechanism.is_some() && explained.action.is_some() && explained.verify.is_some());
+                assert!(!explained.claims.is_empty() && explained.action.is_some() && explained.verify.is_some());
             } else {
                 assert_eq!(result.err().unwrap().detail, Some(ErrorDetail::Delivery(DeliveryProblem::Integrity)));
             }
@@ -187,7 +187,7 @@ async fn retained_metadata_lock_answer_uses_the_admitted_presenter() {
     let explanations = IncidentExplanations::new(&originals);
     let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MYSQL]).unwrap();
     let output = explanations.for_episode_in(&episode, &roster).unwrap().explanation;
-    assert!(output.mechanism.is_some() && output.action.is_some() && output.verify.is_some());
+    assert!(!output.claims.is_empty() && output.action.is_some() && output.verify.is_some());
     let has_ticket_holders = |participants: &DerivedParticipants| {
         participants.entries.iter().any(|session| session.is(DerivedParticipantRole::Context))
     };
@@ -252,10 +252,10 @@ async fn a_retained_answer_without_its_original_does_not_supply_native_wording()
         .unwrap();
     let explanations = IncidentExplanations::new(&[]);
     let saved = explanations.for_episode_in(&episode, &culprit_portable_roster::builtin_roster()).unwrap().explanation;
-    assert!(saved.mechanism.is_none() && saved.action.is_none() && saved.verify.is_none());
+    assert!(saved.claims.is_empty() && saved.action.is_none() && saved.verify.is_none());
     let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap();
     let explained = explanations.for_episode_in(&episode, &roster).unwrap().explanation;
-    assert!(explained.mechanism.is_none());
+    assert!(explained.claims.is_empty());
     assert!(explained.context_evidence.is_empty());
 
     let originals: [&NativeProjection<'_>; 1] = [&original];
@@ -268,6 +268,6 @@ async fn a_retained_answer_without_its_original_does_not_supply_native_wording()
         )
         .unwrap()
         .explanation;
-    assert!(saved.mechanism.is_some());
-    assert_eq!((admitted.mechanism, admitted.action, admitted.verify), (saved.mechanism, saved.action, saved.verify));
+    assert!(!saved.claims.is_empty());
+    assert_eq!((admitted.claims, admitted.action, admitted.verify), (saved.claims, saved.action, saved.verify));
 }

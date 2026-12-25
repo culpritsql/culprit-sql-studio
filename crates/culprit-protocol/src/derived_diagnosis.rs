@@ -9,6 +9,7 @@ use ts_rs::TS;
 
 use crate::{DiagnosticCaptureRef, DiagnosticEvidenceRef};
 
+mod case;
 mod changes;
 mod description;
 mod diagnosis;
@@ -23,6 +24,9 @@ pub mod messages;
 pub mod participants;
 pub use participants::DerivedParticipants;
 pub mod validation;
+pub use case::{
+    CaseVerdict, DefinedQuery, DerivedCase, DerivedClaim, DerivedConfidence, DerivedImpact, DerivedWaiting,
+};
 pub use changes::DerivedChange;
 pub use description::DerivedDiagnosisDescription;
 pub use evaluation::{DerivedFindingAssessment, DerivedFindingEvaluations, DerivedFindingScope};
@@ -136,23 +140,4 @@ impl DerivedChangeEvaluation {
             Self::JobExecutions { .. } => culprit_model::t!("view.synthesis.context.job_executions"),
         }
     }
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[serde(deny_unknown_fields)]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model)]
-pub struct DerivedQuery {
-    pub identity: NativeQueryIdentity,
-    pub reference: DiagnosticEvidenceRef,
-    pub sql: DefinitionPayload,
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[serde(deny_unknown_fields)]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model)]
-pub struct DerivedCause {
-    pub summary: String,
-    pub evidence: Vec<DiagnosticEvidenceRef>,
 }

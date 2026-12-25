@@ -11,10 +11,10 @@ fn the_incident_row_masks_dollar_quotes_with_the_supplied_grammar() {
         .unwrap();
     let masked = DefinitionPayload::sql_with_grammar(&format!("SELECT $token${canary}$token$"), owner.grammar());
     assert!(!serde_json::to_string(&masked).unwrap().contains(canary));
-    *incident.participants.entries[0].texts_mut().next().unwrap() = masked;
+    *incident.case.participants.entries[0].texts_mut().next().unwrap() = masked;
     let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
     incident
         .redact_for_grammar(roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap().grammar())
         .unwrap();
-    assert!(!serde_json::to_string(&incident.participants).unwrap().contains(canary));
+    assert!(!serde_json::to_string(&incident.case.participants).unwrap().contains(canary));
 }

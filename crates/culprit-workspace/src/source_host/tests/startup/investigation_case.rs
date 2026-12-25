@@ -106,10 +106,11 @@ fn general(server: &Server, parameters: &[SqlParameter], now: DateTime<Utc>) -> 
 
 /// What a person reads about one incident in the warehouse, on the command line and in the app.
 fn read(revision: &Row) -> String {
-    let texts = ["Title", "VictimSummary", "Mechanism", "DeveloperAction"].map(|name| revision[name].as_str());
+    let texts = ["Title", "Headline", "VictimSummary", "DeveloperAction"].map(|name| revision[name].as_str());
     let reasons = parsed(revision, "Details")["entry"]["reasons"].clone();
     let reasons = reasons.as_array().unwrap().iter().map(|reason| reason.as_str().unwrap().to_owned());
-    let who = ["Participants", "WaitEdges", "SharedWaits", "ResponsibleParts"].map(|name| string(revision, name));
+    let who =
+        ["Claims", "Participants", "WaitEdges", "SharedWaits", "ResponsibleParts"].map(|name| string(revision, name));
     let told = texts.into_iter().flatten().chain(who).map(str::to_owned);
     told.chain(reasons).collect::<Vec<_>>().join("\n")
 }

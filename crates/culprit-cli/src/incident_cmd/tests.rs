@@ -59,6 +59,7 @@ pub(crate) fn incident_report() -> culprit_core::IncidentReadReport {
         derived_diagnosis::DerivedDisplayContext,
         plan::{ActivityClient, digest},
     };
+    use culprit_protocol::derived_diagnosis::DerivedCase;
     use culprit_protocol::{
         IncidentDatabaseSelector, NativeRecordIdentity, TelemetryStream, batch_id,
         derived_diagnosis::participants::DerivedStatementSupport,
@@ -100,9 +101,7 @@ pub(crate) fn incident_report() -> culprit_core::IncidentReadReport {
         original_interval: None,
         revision_reference: original,
         victim_summary: messages.victim_summary.render(),
-        participants: case.participants,
-        attribution_status: case.status,
-        mechanism: None,
+        case: DerivedCase::new(case.verdict, Vec::new(), case.participants),
         developer_action: messages.developer_action.render(),
         verification: messages.verification.render(),
         messages,
@@ -210,7 +209,7 @@ fn human_incidents_show_who_took_part_with_its_client_in_the_readers_language() 
         assert!(text.contains(&t!("incident.cli.caller_qualification")));
         assert!(!text.contains(&t!("incident.cli.caller_unavailable")));
         assert!(!text.contains("native-owner-login-generation"));
-        for reference in report.incidents[0].participants.entries[0].receipts() {
+        for reference in report.incidents[0].case.participants.entries[0].receipts() {
             assert!(!text.contains(&reference.manifest_sha256));
             assert!(!text.contains(&reference.payload_sha256));
         }
@@ -221,7 +220,7 @@ fn human_incidents_show_who_took_part_with_its_client_in_the_readers_language() 
 #[test]
 fn human_client_fields_escape_controls_and_truncate_unicode_without_changing_unknowns() {
     let mut report = incident_report();
-    let participant = &mut report.incidents[0].participants.entries[0];
+    let participant = &mut report.incidents[0].case.participants.entries[0];
     let application = format!("{}\n\u{1b}end-native-application", "界".repeat(120));
     let client = participant.client.as_mut().unwrap();
     client.application = Some(application.clone().into());
@@ -237,7 +236,7 @@ fn human_client_fields_escape_controls_and_truncate_unicode_without_changing_unk
         library = t!("evidence.cli.page_holders.not_recorded"),
         process = "4294967296"
     )));
-    let participant = &mut report.incidents[0].participants.entries[0];
+    let participant = &mut report.incidents[0].case.participants.entries[0];
     (participant.client, participant.client_process_id) = (None, None);
     assert!(native::incidents(&report).contains(&t!("incident.cli.caller_unavailable")));
 }

@@ -137,7 +137,7 @@ async fn an_idle_transaction_that_blocks_others_says_who_waited() {
         ),
         "{victims}"
     );
-    let mechanism = said.mechanism.expect("the open transaction").render();
+    let mechanism = said.claims[0].1.render();
     assert!(mechanism.contains("it still had an open transaction, which had begun 5 min earlier"), "{mechanism}");
     assert!(said.action.expect("the next step").render().contains("session 64"));
 }
@@ -145,7 +145,7 @@ async fn an_idle_transaction_that_blocks_others_says_who_waited() {
 #[tokio::test]
 async fn a_blocked_blocker_leads_to_the_session_where_the_chain_begins() {
     let said = incident(&idle_transaction(true).await, 0, ActivityCondition::Blocked);
-    let mechanism = said.mechanism.expect("the blocking session").render();
+    let mechanism = said.claims[0].1.render();
     for expected in [
         "named session 63 as the one that blocked it. Session 63 was itself waiting for session 64.",
         "The chain begins with session 64. Session 64 ran nothing at that moment, but it still had an open transaction, \

@@ -1794,13 +1794,18 @@ mod tests {
             deadlock::Deadlock,
             derived_diagnosis::{DerivedAttributionStatus, DerivedDisplayContext, DerivedParticipantRole},
             error_detail::DeliveryProblem,
+            finding::Confidence,
             identity::DatabaseIdentity,
             plan::{ActivityClient, DefinitionPayload},
         };
         use culprit_protocol::{
             IncidentDatabaseSelector, IncidentReadGap, PublishedResourceWindow, WarehouseWindowView,
-            derived_diagnosis::participants::{
-                DerivedActor, DerivedParticipant, DerivedParticipantStatement, DerivedParticipants, DerivedStatement,
+            derived_diagnosis::{
+                CaseVerdict, DerivedCase, DerivedConfidence, DerivedImpact,
+                participants::{
+                    DerivedActor, DerivedParticipant, DerivedParticipantStatement, DerivedParticipants,
+                    DerivedStatement,
+                },
             },
             reports::incident_history_report::IncidentHistoryReport,
         };
@@ -1870,9 +1875,16 @@ mod tests {
                 original_interval: None,
                 revision_reference: original,
                 victim_summary: messages.victim_summary.render(),
-                participants,
-                attribution_status: DerivedAttributionStatus::Unestablished,
-                mechanism: None,
+                case: DerivedCase::new(
+                    CaseVerdict {
+                        status: DerivedAttributionStatus::Unestablished,
+                        headline: None,
+                        confidence: DerivedConfidence { level: Confidence::Low, reasons: Vec::new() },
+                        impact: DerivedImpact { score: 0.0, waiting: None, shares: vec![] },
+                    },
+                    Vec::new(),
+                    participants,
+                ),
                 developer_action: messages.developer_action.render(),
                 verification: messages.verification.render(),
                 messages,
@@ -1955,7 +1967,7 @@ mod tests {
         assert!(!wire.contains("CANARY_INCIDENT_SECRET"), "/api/archive/incident leaked a literal: {wire}");
         assert_eq!(disclosure_probe::violation(&wire), None, "/api/archive/incident");
         let ok_json: serde_json::Value = serde_json::from_str(&wire).unwrap();
-        let shown = ok_json["report"]["incidents"][0]["participants"]["entries"].as_array().unwrap();
+        let shown = ok_json["report"]["incidents"][0]["case"]["participants"]["entries"].as_array().unwrap();
         assert_eq!(shown.len(), 2);
         for participant in shown {
             let client = &participant["client"];
@@ -2076,7 +2088,7 @@ mod tests {
         }
         let win_json: serde_json::Value = serde_json::from_str(&win_wire).unwrap();
         assert_eq!(
-            win_json["incidents"]["incidents"][0]["participants"]["entries"][0]["client"]["application"],
+            win_json["incidents"]["incidents"][0]["case"]["participants"]["entries"][0]["client"]["application"],
             disclosure_probe::SHOWN_CLIENT
         );
         let participant = &win_json["telemetry"]["deadlocks"][0]["processes"][0];

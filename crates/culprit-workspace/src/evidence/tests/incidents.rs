@@ -20,7 +20,7 @@ use culprit_protocol::{
     DiagnosticLifecycle, IncidentDatabaseSelector, IncidentEvidenceAvailability, IncidentReadGap, NativeRecordIdentity,
     PublishedResourceSelector, SourcePartition, TelemetryStream,
     collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue},
-    derived_diagnosis::{DERIVED_DIAGNOSIS_SOURCE, DerivedDiagnosisDescription, DerivedInputReference},
+    derived_diagnosis::{DERIVED_DIAGNOSIS_SOURCE, DerivedCase, DerivedDiagnosisDescription, DerivedInputReference},
 };
 
 use culprit_core::telemetry::*;
@@ -138,6 +138,8 @@ pub(super) async fn scenario() -> Scenario {
         },
     };
     description.analysis_id = description.expected_analysis_id().unwrap();
+    let unknown = culprit_checks::case::Case::default().judge();
+    let unestablished = DerivedCase::new(unknown.verdict, Vec::new(), unknown.participants);
     let incidents = history_entries
         .iter()
         .map(|entry| DerivedIncident {
@@ -149,14 +151,11 @@ pub(super) async fn scenario() -> Scenario {
             original_interval: None,
             revision_reference: entry.original.clone().unwrap(),
             victim_summary: entry.title.to_string(),
-            participants: Default::default(),
-            attribution_status: DerivedAttributionStatus::Unestablished,
-            mechanism: None,
+            case: unestablished.clone(),
             developer_action: entry.next_step.to_string(),
             verification: entry.next_step.to_string(),
             messages: culprit_protocol::derived_diagnosis::messages::DerivedIncidentMessages::for_entry(
                 entry,
-                None,
                 None,
                 None,
                 entry.next_step.message(),
@@ -255,7 +254,7 @@ async fn database_around_resolves_exact_revision_ancestry_recovery_and_empty_ori
     assert!(report.relationships.iter().any(|link| link.capture == scenario.empty
         && link.reference.is_none()
         && link.availability == IncidentEvidenceAvailability::Authenticated));
-    let is_unestablished = |row: &DerivedIncident| row.attribution_status == DerivedAttributionStatus::Unestablished;
+    let is_unestablished = |row: &DerivedIncident| row.case.status == DerivedAttributionStatus::Unestablished;
     assert!(report.incidents.iter().all(is_unestablished));
     assert_eq!(*scenario.fixture.profiles.0.lock().unwrap(), before, "native credentials are never requested");
     assert_eq!(scenario.fixture.store.candidate_requests.lock().unwrap().len(), 2);

@@ -341,14 +341,14 @@ fn verify_gold(
     };
     if !incident.blames_no_statement()
         || incident.with(Role::Affected).is_empty()
-        || incident.attribution_status != DerivedAttributionStatus::Unestablished
+        || incident.case.status != DerivedAttributionStatus::Unestablished
         || incident.entry.lifecycle == DiagnosticLifecycle::Resolved
     {
         return Err(invalid());
     }
     if positive {
         if incident.with(Role::Context).len() < 2
-            || incident.mechanism.is_none()
+            || incident.claimed().is_empty()
             || incident.developer_action.is_empty()
             || incident.verification.is_empty()
         {

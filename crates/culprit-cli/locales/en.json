@@ -458,7 +458,6 @@
   "incident.cli.caller_session": "Database-reported client context: library {library}; client-reported process ID {process}.",
   "incident.cli.caller_unavailable": "Database-reported caller context was not retained.",
   "incident.cli.inputs_partial": "Some original analysis inputs were incomplete. Completing this archive read does not establish complete native coverage or exclude competing causes.",
-  "incident.cli.mechanism": "Mechanism: {mechanism}",
   "incident.cli.mechanism_unknown": "The mechanism remains unestablished.",
   "incident.cli.participant": "{who}: {part}",
   "incident.cli.resource_ambiguous": "More than one observed database matches this name. Use a unique recorded display name or a narrower archive configuration.",

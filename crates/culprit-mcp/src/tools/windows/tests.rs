@@ -2,13 +2,23 @@
 
 use super::super::incidents::tests::{Host, body, report};
 use super::*;
+use culprit_checks::case::Case;
 use culprit_core::*;
+use culprit_model::derived_diagnosis::DerivedParticipantRole;
 use culprit_model::identity::NativeQueryIdentity;
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable, digest};
 use culprit_model::{error_detail::DeliveryProblem, t};
+use culprit_protocol::derived_diagnosis::{
+    DerivedCase,
+    participants::{
+        DerivedParticipant, DerivedParticipantStatement, DerivedStatement, DerivedStatementIdentity,
+        DerivedStatementSupport,
+    },
+};
 use culprit_protocol::{
-    PublishedResourceCursor, PublishedResourcePosition, PublishedResourceRequest, PublishedResourceSelector,
-    PublishedResourceWindow, WarehouseWindowGap, WarehouseWindowQuery, WarehouseWindowView, WindowNativeClock,
+    DiagnosticEvidenceRef, PublishedResourceCursor, PublishedResourcePosition, PublishedResourceRequest,
+    PublishedResourceSelector, PublishedResourceWindow, WarehouseWindowGap, WarehouseWindowQuery, WarehouseWindowView,
+    WindowNativeClock,
 };
 use culprit_workspace::{WarehouseIncidentReader, WarehouseIncidentTask, WarehouseResourcesTask, WarehouseWindowTask};
 use rmcp::ServerHandler;
@@ -118,6 +128,28 @@ fn reader(host: &Host, wait: bool, foreign: bool) -> Arc<Reader> {
         finished: AtomicUsize::new(0),
     })
 }
+fn no_case() -> DerivedCase {
+    let judged = Case::default().judge();
+    DerivedCase::new(judged.verdict, vec![], judged.participants)
+}
+
+/// The query that a check found, with its text or the reason why it isn't there.
+fn case_of(reference: DiagnosticEvidenceRef, sql: DefinitionPayload) -> DerivedCase {
+    let identity = NativeQueryIdentity { query_id: "17".into(), qualifiers: Default::default() };
+    let statement = DerivedStatement {
+        identity: Some(DerivedStatementIdentity::StatementCounters(identity)),
+        ..DerivedStatement::new(sql)
+    };
+    let mut participant = DerivedParticipant::new(None, [DerivedParticipantRole::Contributor]);
+    let support = vec![DerivedStatementSupport::FoundByCheck];
+    participant.statements.push(DerivedParticipantStatement::Supported { statement, support });
+    participant.evidence = vec![reference];
+    let mut case = Case::default();
+    case.add(participant).unwrap();
+    let judged = case.judge();
+    DerivedCase::new(judged.verdict, vec![], judged.participants)
+}
+
 #[tokio::test]
 async fn delegated_window_is_source_free_and_returns_bound_continuation_and_unknown_workload_without_healthy_empty() {
     let host = Host::new();
@@ -337,8 +369,7 @@ fn a_window_is_told_in_the_names_of_its_record() {
             finding,
             inputs: vec![],
             unlinked_inputs: None,
-            query: None,
-            cause: None,
+            case: no_case(),
             guidance: culprit_model::derived_diagnosis::DerivedGuidance::HistoricalRequiresFreshVerification,
         };
         if row.finding.fix.is_some() {
@@ -354,25 +385,31 @@ fn a_window_is_told_in_the_names_of_its_record() {
         let answered = |row: &DerivedFinding| {
             let record = json!({ "finding": present_json_value(row, target).unwrap(), "placement": placement });
             let answer = presentation::finding(row, &placement, Some("SELECT 1"), true);
-            crate::record_names::assert_from_record(&answer, &record, &["presentation_complete"]);
+            // The case has the shape of the `incident` tool.
+            let mut own = answer.clone();
+            own.as_object_mut().unwrap().remove("case");
+            crate::record_names::assert_from_record(&own, &record, &["presentation_complete"]);
             answer
         };
         assert_eq!(answered(&row).get("unlinked_inputs"), None);
         let mut row = row;
-        for (sql, said) in [
-            (DefinitionPayload::from_redacted_text("SELECT 1".into()), json!("SELECT 1")),
+        for (sql, state, text, reason) in [
+            (DefinitionPayload::from_redacted_text("SELECT 1".into()), "available", json!("SELECT 1"), json!(null)),
             (
                 DefinitionPayload::Unavailable { reason: PayloadUnavailable::KeptInOriginal },
-                json!({ "state": "unavailable", "reason": "kept-in-original" }),
+                "unavailable",
+                json!(null),
+                json!("kept-in-original"),
             ),
         ] {
-            let identity = NativeQueryIdentity { query_id: "17".into(), qualifiers: Default::default() };
-            row.query = Some(culprit_protocol::derived_diagnosis::DerivedQuery {
-                identity,
-                reference: incident.revision_reference.clone(),
-                sql,
-            });
-            assert_eq!(answered(&row)["query"]["sql"], said);
+            row.case = case_of(incident.revision_reference.clone(), sql);
+            let statement = &answered(&row)["case"]["participants"]["items"][0]["statements"]["items"][0];
+            assert_eq!(
+                (&statement["kind"], &statement["identity"]["data"]["query_id"]),
+                (&json!("supported"), &json!("17"))
+            );
+            assert_eq!((&statement["sql"]["state"], &statement["sql"]["text"]), (&json!(state), &text));
+            assert_eq!(statement["sql"]["reason"], reason);
         }
         let missing = DerivedFinding { unlinked_inputs: std::num::NonZeroU32::new(44), ..row };
         assert_eq!(answered(&missing)["unlinked_inputs"], json!(44));

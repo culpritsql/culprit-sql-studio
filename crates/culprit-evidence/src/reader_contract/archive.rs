@@ -31,8 +31,26 @@ pub struct WindowArtifactChoice<'a> {
 }
 
 impl<'a> WindowArtifactChoice<'a> {
-    pub fn query(title: &'a str, references: &'a [DiagnosticEvidenceRef], sql: &'a DefinitionPayload) -> Self {
-        Self { title, references: references.iter().collect(), sql_sha256: sql_sha256(sql) }
+    /// The rows that each participant rests on, for an incident and for a finding alike.
+    pub fn of_case(title: &'a str, case: &'a DerivedCase) -> Vec<Self> {
+        let mut choices = Vec::new();
+        for participant in &case.participants.entries {
+            let mut references: Vec<&DiagnosticEvidenceRef> = Vec::new();
+            for receipt in participant.receipts() {
+                if !references.contains(&receipt) {
+                    references.push(receipt);
+                }
+            }
+            // One that ran several statements is offered once for each of them, because a reader asks for one text.
+            let texts = participant.statements.iter().map(|known| sql_sha256(&known.statement().sql));
+            let texts = if participant.statements.is_empty() { vec![None] } else { texts.collect() };
+            choices.extend(texts.into_iter().map(|sql_sha256| Self {
+                title,
+                references: references.clone(),
+                sql_sha256,
+            }));
+        }
+        choices
     }
 }
 
@@ -95,31 +113,14 @@ impl ArchivedIncident for DerivedIncident {
         DerivedIncident::fits_description(self, description)
     }
     fn shared_member(&self) -> Option<(SharedResourceKind, &str)> {
-        self.participants.entries.iter().find_map(|participant| match &participant.actor {
+        self.case.participants.entries.iter().find_map(|participant| match &participant.actor {
             Some(DerivedActor::Shared { member_id, member_kind, .. }) => Some((*member_kind, member_id.as_str())),
             Some(DerivedActor::Activity(_) | DerivedActor::WaitOwner(_)) | None => None,
         })
     }
 
     fn artifacts<'a>(&'a self, choices: &mut Vec<WindowArtifactChoice<'a>>) {
-        for participant in &self.participants.entries {
-            let mut references: Vec<&DiagnosticEvidenceRef> = Vec::new();
-            for receipt in participant.receipts() {
-                if !references.contains(&receipt) {
-                    references.push(receipt);
-                }
-            }
-            // One that ran several statements is offered once for each of them, because a reader asks for one text.
-            let texts = participant.statements.iter().map(|known| sql_sha256(&known.statement().sql));
-            let texts = if participant.statements.is_empty() { vec![None] } else { texts.collect() };
-            for sql_sha256 in texts {
-                choices.push(WindowArtifactChoice {
-                    title: &self.entry.title,
-                    references: references.clone(),
-                    sql_sha256,
-                });
-            }
-        }
+        choices.extend(WindowArtifactChoice::of_case(&self.entry.title, &self.case));
     }
 }
 

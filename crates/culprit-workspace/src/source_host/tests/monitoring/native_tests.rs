@@ -287,7 +287,7 @@ async fn prove(fixture: &mut MaintenanceFixture, recover_at_default_cadence: boo
     let expected_revision = history.references.last().unwrap();
     let incident = stored_incidents.iter().find(|incident| incident.revision_reference == *expected_revision).unwrap();
     let expected_phase = culprit_model::t!("view.maintenance_progress.wait.writers_before_build");
-    assert!(incident.mechanism.as_deref().is_some_and(|mechanism| mechanism.contains(&expected_phase)));
+    assert!(incident.claimed().contains(&expected_phase));
     synthesis::verify_incident(incident, &history.latest, expected_revision, &victim, &owner, focused_capture);
     assert_eq!(
         stored_incidents.iter().filter(|incident| incident.entry.episode_id == history.first.id).count(),
@@ -305,8 +305,8 @@ async fn prove(fixture: &mut MaintenanceFixture, recover_at_default_cadence: boo
             serde_json::json!({
                 "episode_id":incident.entry.episode_id,"revision_id":incident.entry.revision_id,
                 "revision":incident.entry.revision,"lifecycle":incident.entry.lifecycle,
-                "revision_reference":incident.revision_reference,"attribution_status":incident.attribution_status,
-                "participants":incident.participants.entries.iter().map(|one|(&one.actor,&one.roles)).collect::<Vec<_>>(),
+                "revision_reference":incident.revision_reference,"attribution_status":incident.case.status,
+                "participants":incident.case.participants.entries.iter().map(|one|(&one.actor,&one.roles)).collect::<Vec<_>>(),
             })
         })
         .collect::<Vec<_>>();

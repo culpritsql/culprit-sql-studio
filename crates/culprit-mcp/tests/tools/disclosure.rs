@@ -6,7 +6,10 @@ use culprit_model::{
     snapshot_options::SnapshotOptions,
 };
 use culprit_portable_roster::BuiltinPlan as Plan;
-use culprit_protocol::derived_diagnosis::participants::{DerivedParticipant, DerivedStatement};
+use culprit_protocol::derived_diagnosis::{
+    DerivedCase,
+    participants::{DerivedParticipant, DerivedStatement},
+};
 use culprit_workspace::reports::fixtures::ReportFixture;
 use std::sync::{Mutex, mpsc};
 
@@ -1149,9 +1152,7 @@ impl SweepWarehouse {
                 original_interval: None,
                 revision_reference: ref_a.clone(),
                 victim_summary: messages.victim_summary.render(),
-                participants: case.participants,
-                attribution_status: case.status,
-                mechanism: None,
+                case: DerivedCase::new(case.verdict, Vec::new(), case.participants),
                 developer_action: messages.developer_action.render(),
                 verification: messages.verification.render(),
                 messages,

@@ -30,9 +30,9 @@ pub(super) fn project(
             &evaluated.limitations,
             catalogs.inputs(),
             |finding| {
-                let FindingEvidence { query, links } = evaluated.query_evidence.finding(&finding.queries)?;
-                let links = catalogs.provenance.complete_links(originals, &finding.facts.catalog_refs, links)?;
-                Ok(FindingEvidence { query, links })
+                let found = evaluated.query_evidence.finding(&finding.queries)?;
+                let links = catalogs.provenance.complete_links(originals, &finding.facts.catalog_refs, found.links)?;
+                Ok(FindingEvidence { links, ..found })
             },
         ),
     }

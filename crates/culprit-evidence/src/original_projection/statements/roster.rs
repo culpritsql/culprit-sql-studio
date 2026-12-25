@@ -15,7 +15,7 @@ use culprit_model::{NativeQueryIdentity, Result, derived_diagnosis::CollectedAna
 use culprit_protocol::{
     DatasetFields, DiagnosticEvidenceRef, ExportedRecord, RetainedRecord, StatementCapture, StatementContribution,
     StatementCounterRead, StatementCounterRow, StatementQueryMetrics, TelemetryStream,
-    derived_diagnosis::DerivedQuery,
+    derived_diagnosis::DefinedQuery,
     query_definitions::{DefinitionSource, QueryDefinition},
 };
 
@@ -181,7 +181,7 @@ where
             });
             evidence.record(
                 row.id,
-                DerivedQuery {
+                DefinedQuery {
                     identity: definition.identity.clone(),
                     reference: self.original.reference(row.definition)?,
                     sql: definition.sql.clone(),

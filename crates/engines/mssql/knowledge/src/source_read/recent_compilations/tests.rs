@@ -2,8 +2,12 @@ use super::*;
 use crate::{
     query_store::reads::{compilation::CompilationLayout, fixture::compilation_row},
     row::{Val, replace},
-    test_support::database_followup::{receipts, row},
+    test_support::{
+        database_followup::{receipts, row},
+        told,
+    },
 };
+use culprit_model::derived_diagnosis::DerivedClaimKind;
 
 fn query(id: i64, last_memory_kb: Option<i64>) -> MssqlQueryCompilation {
     let memory = |kb: Option<i64>| kb.map_or(Val::Null, Val::Int);
@@ -98,14 +102,13 @@ fn an_unknown_size_isnt_shown_as_a_small_one() {
 #[test]
 fn an_empty_answer_is_only_an_answer_when_query_store_was_recording() {
     let nothing = answered(&[], SourceState::Empty).unwrap().retained_explanation();
-    assert_eq!(
-        nothing.mechanism.unwrap().render(),
-        "Nothing was compiled in the hour before the read, as far as Query Store recorded it."
-    );
+    let [(DerivedClaimKind::Observed, said)] = nothing.claims.as_slice() else { panic!("{:?}", nothing.claims) };
+    let empty = "Nothing was compiled in the hour before the read, as far as Query Store recorded it.";
+    assert_eq!(said.render(), empty);
     assert!(nothing.action.is_none() && nothing.verify.is_none());
 
     let unknown = answered(&[], SourceState::Unavailable).unwrap().retained_explanation();
-    let said = unknown.mechanism.unwrap().render();
+    let said = told(&unknown);
     assert!(said.contains("wasn't recording") && !said.contains("Nothing was compiled"), "{said}");
     assert!(unknown.action.unwrap().render().contains("sys.database_query_store_options") && unknown.verify.is_none());
     for state in [SourceState::Empty, SourceState::Unavailable] {

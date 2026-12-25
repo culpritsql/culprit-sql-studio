@@ -30,7 +30,7 @@ mod readable_secondary_recovery;
 mod retained_failures;
 mod transaction_metadata;
 use super::*;
-use crate::checks_synthesis::case_reading::{Ran, TakingPart, judged};
+use crate::checks_synthesis::case_reading::{Claimed, Ran, TakingPart, judged};
 use crate::collected_evidence::RetainedEvidenceFixture as Fixture;
 use culprit_core::evidence::EvidenceCapture;
 
@@ -345,11 +345,11 @@ async fn task_point_incident_uses_its_authenticated_activity_parent_for_the_vict
     assert_eq!(affected.actor, Some(DerivedActor::Activity(waiter.key.clone())));
     assert_native_caller(affected);
     assert!(incident.others().is_empty());
-    assert_eq!(incident.attribution_status, DerivedAttributionStatus::Unestablished);
+    assert_eq!(incident.case.status, DerivedAttributionStatus::Unestablished);
     let wrong_revision = history(wrong_episode, 850_004).await;
     assert!(project(&[&wrong_revision, &activity, &pages], vec![]).is_err());
     let missing = project(&[&revisions, &pages], vec![DerivedContextIssue::MissingOriginal]).unwrap();
-    assert!(missing.incidents[0].participants.is_empty());
+    assert!(missing.incidents[0].case.participants.is_empty());
     let TelemetryRecord::Activity(changed) = &mut changed_records[0] else { panic!() };
     changed.key.session.generation = "a-different-native-login".into();
     let changed = retained(changed_source, changed_records, 850_001).await;
@@ -489,9 +489,11 @@ async fn completed_tempdb_answer_retains_only_its_exact_checked_native_requests_
         let revisions = history(answered(episode, answer), 860_003).await;
         let output = project(&[&revisions, &basis, &result], vec![]).unwrap();
         let incident = &output.incidents[0];
-        let [participant] = incident.participants.entries.as_slice() else { panic!("both tasks are of one request") };
+        let [participant] = incident.case.participants.entries.as_slice() else {
+            panic!("both tasks are of one request")
+        };
         assert!(incident.with(Role::Affected).is_empty(), "an old cleanup boundary does not identify a victim query");
-        assert_eq!(incident.attribution_status, DerivedAttributionStatus::CandidatesOnly);
+        assert_eq!(incident.case.status, DerivedAttributionStatus::CandidatesOnly);
         assert!(!participant.is_responsible(), "task counters never prove which statement took the pages");
         let receipts = participant.receipts().collect::<Vec<_>>();
         assert!(checked.iter().all(|task| receipts.contains(&task)), "{receipts:?}");
@@ -500,8 +502,8 @@ async fn completed_tempdb_answer_retains_only_its_exact_checked_native_requests_
         assert!(participant.statements.iter().all(|known| known.statement().identity.is_some()));
         assert_eq!(incident.entry.analysis, DiagnosticAnalysisStatus::Recorded);
         let missing = project(&[&revisions, &basis], vec![DerivedContextIssue::MissingOriginal]).unwrap();
-        assert!(missing.incidents[0].participants.is_empty());
-        assert_eq!(missing.incidents[0].attribution_status, DerivedAttributionStatus::Unestablished);
+        assert!(missing.incidents[0].case.participants.is_empty());
+        assert_eq!(missing.incidents[0].case.status, DerivedAttributionStatus::Unestablished);
         assert!(!missing.incidents[0].entry.reasons.is_empty());
     }
 }
@@ -609,7 +611,7 @@ async fn a_missing_first_task_row_does_not_hide_an_independently_authenticated_c
     let output = project(&[&revisions, &basis, &partial], vec![]).unwrap();
     assert!(!output.description.input_read_complete);
     let incident = &output.incidents[0];
-    let [visible] = incident.participants.entries.as_slice() else { panic!("{:?}", incident.participants) };
+    let [visible] = incident.case.participants.entries.as_slice() else { panic!("{:?}", incident.case.participants) };
     assert_eq!(visible.receipts().collect::<Vec<_>>(), [&checked[1]]);
     assert_native_caller(visible);
     assert!(!visible.is_responsible());
@@ -747,7 +749,7 @@ async fn compiler_admission_keeps_canonical_ownership_limits_without_naming_gate
     assert!(gateway.participants.is_empty());
     assert!(explanation.limitations.contains(&culprit_model::message!("view.compiler_admission.limit.ownership")));
     assert!(explanation.limitations.contains(&culprit_model::message!("view.compiler_admission.limit.clock")));
-    assert!(explanation.mechanism.is_some());
+    assert!(!explanation.claimed().is_empty());
     assert!(explanation.action.is_some());
     assert!(explanation.verify.is_some());
 }
@@ -806,7 +808,7 @@ async fn archived_long_request_uses_the_timer_of_its_own_disk_temporary_stage() 
     let explanation = current_work(&original, 0, owner, &roster).unwrap();
     let measured =
         t!("view.current_request_work.stage.disk_temp_timed", elapsed = culprit_model::format::duration(250.0));
-    assert!(explanation.mechanism.unwrap().render().contains(&measured));
+    assert!(explanation.claimed().contains(&measured));
     assert!(explanation.participants.is_empty());
 }
 

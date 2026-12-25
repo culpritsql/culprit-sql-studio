@@ -4,7 +4,7 @@ use super::{participants::invalid, receipts::RecordedGrant, report::RequestMemor
 use culprit_model::{
     Result, StateSourceCoverage,
     coverage::read_outcome,
-    derived_diagnosis::DerivedParticipantRole as Role,
+    derived_diagnosis::{DerivedClaimKind, DerivedParticipantRole as Role},
     engine_access::EngineAccess,
     reports::memory_participants::{
         MemoryParticipantExplanation, MemoryParticipantMechanism, MemoryParticipantsReport,
@@ -44,7 +44,14 @@ pub fn reservations<N: NativeSessionDetails, L: ActivityLock>(
     let report = report(context, coverage, complete, rows, engine)?;
     let selected = report.entries.iter().find(|entry| entry.observation_key == affected);
     let mut incident = selected
-        .map(|entry| IncidentExplanation::words(&entry.explanation, &entry.investigation, &entry.verify))
+        .map(|entry| {
+            IncidentExplanation::words(
+                DerivedClaimKind::Observed,
+                &entry.explanation,
+                &entry.investigation,
+                &entry.verify,
+            )
+        })
         .unwrap_or_default();
     if let Some(selected) = selected {
         append_peers(&mut incident, &report, selected, rows, Symptom::MemoryAdmission)?;
@@ -59,7 +66,8 @@ pub(crate) fn output_wait<N: NativeSessionDetails, L: ActivityLock>(
     report: OutputGrantRetentionReport,
     rows: &[RecordedGrant<'_, RequestPoint<N, L>>],
 ) -> Result<IncidentExplanation> {
-    let mut incident = IncidentExplanation::words(&report.summary, &report.investigation, &report.verify);
+    let mut incident =
+        IncidentExplanation::words(DerivedClaimKind::Observed, &report.summary, &report.investigation, &report.verify);
     incident.add_limits(report.limitations);
     if report.status == OutputGrantRetentionStatus::Observed {
         let key = report.subject_key.as_deref().ok_or_else(invalid)?;

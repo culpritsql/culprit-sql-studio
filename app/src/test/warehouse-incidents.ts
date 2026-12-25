@@ -4,7 +4,8 @@ import { incidentHistoryCase } from "./incident-history";
 import type { WarehouseIncidentView } from "../gen/WarehouseIncidentView";
 import type { DiagnosticEvidenceRef } from "../gen/DiagnosticEvidenceRef";
 
-type Participants = WarehouseIncidentView["report"]["incidents"][number]["participants"];
+type Case = WarehouseIncidentView["report"]["incidents"][number]["case"];
+type Participants = Case["participants"];
 type Participant = Participants["entries"][number];
 
 const displayOnly = (text: string) => ({ kind: "text" as const, text });
@@ -18,7 +19,6 @@ export function warehouseIncidentCase(marker = "", database = "b".repeat(64)): W
   const verification = "Compare a bounded later original";
   const messages = {
     victim_summary: displayOnly(victim_summary),
-    mechanism: displayOnly(mechanism),
     developer_action: displayOnly(developer_action),
     verification: displayOnly(verification),
     scope_label: displayOnly(entry.scope_label),
@@ -66,10 +66,18 @@ export function warehouseIncidentCase(marker = "", database = "b".repeat(64)): W
     edges: [{ waiter: waiter.id, blocker: { kind: "participant", id: blocker.id }, observed_at: "2026-11-22T10:00:00Z", wait_type: "LCK_M_U", mode: "U", held_mode: null, resource: null, object: "shop.orders", index: null, elapsed_ms: "4200", basis: "engine-reported", evidence: [activityReference] }],
     shared_waits: [], parts: [], omitted_entries: 0, omitted_edges: 0, omitted_shared_waits: 0,
   };
+  const said = (text: string) => ({ text, source: displayOnly(text) });
+  const known: Case = {
+    headline: said("Session presentation-blocker kept 1 request waiting."), status: "candidates-only",
+    confidence: { level: "medium", reasons: [said("Statements that may be responsible are known. None of them is confirmed.")] },
+    impact: { score: 12, waiting: { observed_at: "2026-11-22T10:00:00Z", requests: 1, at_least: false, longest_ms: "4200" }, shares: [] },
+    claims: [{ kind: "observed", text: said(mechanism) }, { kind: "hypothesis", text: said("The lock could have grown to the whole table") }],
+    participants,
+  };
   return { analysis_limitations: [{ observed_from: "2026-11-22T10:00:00Z", observed_until: "2026-11-22T10:00:01Z", reasons: ["Original schema context unavailable"] }], report: {
     database, from: "2026-11-22T09:55:00Z", until: "2026-11-22T10:05:00Z", recorded_before: "2026-11-22T12:00:00Z", discovery_complete: false,
     incidents: [{ analysis_id: "c".repeat(64), database, display: { connection_alias: "historical", environment: null, database_name: "db" }, entry, original_interval: null, revision_reference: revisionReference,
-      messages, victim_summary, engine: "mssql", participants, attribution_status: "candidates-only", mechanism, developer_action, verification }],
+      messages, victim_summary, engine: "mssql", case: known, developer_action, verification }],
     analyses: [], history, relationships: [], gaps: [], archive_work: { selected_rows: 0, queries: 1, pages: 1, returned_rows: 0, response_bytes: 2n, expanded_bytes: 0n, proof_bytes: 3n, recovery_objects: 0, recovery_bytes: 0n }, candidate_rows: 1,
   } };
 }

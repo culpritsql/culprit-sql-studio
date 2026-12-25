@@ -1,9 +1,10 @@
 //! What the activity poll saw of a request, for an incident that no follow-up has explained. It names who waited, for
 //! how long and for what, and the session that SQL Server named as the blocker. It never guesses a cause.
-use super::page_waits::report::incident::{unexplained, wait_end};
+use super::page_waits::report::incident::{observed, unexplained, wait_end};
 use crate::diagnostic_signal::MssqlDiagnosticSignal;
 use culprit_model::{
     Result,
+    derived_diagnosis::DerivedClaimKind,
     i18n::{Message, MessageValue},
     key, message,
     plan::ActivityClient,
@@ -50,15 +51,15 @@ pub fn explain<N: NativeSessionDetails, L: ActivityLock, Source>(
     };
     // The incident of a lock wait stands for everybody behind the same session.
     let others = (sought == Sought::Lock && place.waiters > 1).then(|| waiting_for(frame, place)).flatten();
-    let cause = match (sought, answers) {
+    let lock = match (sought, answers) {
         (Sought::Lock, Some(answers)) => about_lock(request, answers),
         _ => None,
     };
-    let mut words = sought.words(wait_end(issue, lifecycle), place, request, others, cause);
+    let mut words = sought.words(wait_end(issue, lifecycle), place, request, others, lock);
     if place.blocker.is_some()
         && let Some(missing) = cut_off(frame)
     {
-        words.append_mechanism_message(missing);
+        words.add_limitation(missing);
     }
     Ok(words)
 }
@@ -75,9 +76,15 @@ fn cut_off<N: NativeSessionDetails, L: ActivityLock, Source>(
 type Place<'a, N, L> = WaitPlace<'a, RequestPoint<N, L>>;
 type Answers<N, L> = ActivityBlockingFocusResult<RequestPoint<N, L>>;
 
-/// What was locked, and that nobody knows the rest. `None` if the answers say nothing about the lock. The statement that
-/// took it stands with its session, so no sentence repeats it here.
-fn about_lock<N, L>(request: &RequestPoint<N, L>, answers: &Answers<N, L>) -> Option<Message> {
+/// What the answers still said about the lock. The statement that took it stands with its session, so no sentence
+/// repeats it here.
+struct AboutLock {
+    object: Option<Message>,
+    unknown: Option<Message>,
+}
+
+/// `None` if the answers say nothing about the lock.
+fn about_lock<N, L>(request: &RequestPoint<N, L>, answers: &Answers<N, L>) -> Option<AboutLock> {
     let wanted = request.wait.iter().flat_map(|wait| &wait.identified_resources).collect::<Vec<_>>();
     let object = wanted.iter().find_map(|resource| answers.object_behind(resource));
     // Somebody further down the chain can have taken another lock.
@@ -85,19 +92,22 @@ fn about_lock<N, L>(request: &RequestPoint<N, L>, answers: &Answers<N, L>) -> Op
         let is_known = !matches!(answer.lock, None | Some(LockTaker::Unknown { .. }));
         is_known && answer.held.as_ref().is_some_and(|held| wanted.contains(&&held.resource))
     });
-    let (session, name) = (request.key.session.id.as_str(), |name: &str| MessageValue::name(name));
-    Some(match (object, taken) {
+    let unknown = match (object, taken) {
         (None, false) => return None,
-        (None, true) => message!("view.unanswered.lock_object_unknown"),
-        (Some(object), _) => message!(
+        (None, true) => Some(message!("view.unanswered.lock_object_unknown")),
+        (Some(_), false) => Some(message!("view.unanswered.lock_taker_unknown")),
+        (Some(_), true) => None,
+    };
+    let object = object.map(|object| {
+        message!(
             "view.unanswered.locked_object",
-            session = session,
-            object = name(&object.name),
+            session = request.key.session.id.as_str(),
+            object = MessageValue::name(&object.name),
             has_index = MessageValue::keyword(if object.index.is_some() { "yes" } else { "no" }),
-            index = name(object.index.as_deref().unwrap_or_default()),
-            taken = MessageValue::keyword(if taken { "yes" } else { "no" })
-        ),
-    })
+            index = MessageValue::name(object.index.as_deref().unwrap_or_default())
+        )
+    });
+    Some(AboutLock { object, unknown })
 }
 
 /// The session needed nothing. Others waited for it, because it left a transaction open and ran nothing.
@@ -107,13 +117,11 @@ fn idle_blocker<N: NativeSessionDetails, L: ActivityLock, Source>(
     blocker: &RequestPoint<N, L>,
 ) -> IncidentExplanation {
     let session = blocker.key.session.id.as_str();
-    let details = std::iter::once(open_transaction(blocker))
-        .chain(client(session, blocker.client.as_ref()))
-        .chain([message!("view.unanswered.idle_blocker_cause")])
-        .chain(cut_off(frame));
+    let details = std::iter::once(open_transaction(blocker)).chain(client(session, blocker.client.as_ref()));
     IncidentExplanation {
         victim_summary: waiting_for(frame, place),
-        mechanism: Some(Message::paragraph(details.collect())),
+        claims: vec![(DerivedClaimKind::Observed, Message::paragraph(details.collect()))],
+        limitations: std::iter::once(message!("view.unanswered.idle_blocker_cause")).chain(cut_off(frame)).collect(),
         action: Some(message!("view.unanswered.action.idle_blocker", session = session)),
         ..IncidentExplanation::default()
     }
@@ -165,7 +173,7 @@ impl Sought {
         place: &Place<'_, N, L>,
         request: &RequestPoint<N, L>,
         others: Option<Message>,
-        cause: Option<Message>,
+        lock: Option<AboutLock>,
     ) -> IncidentExplanation {
         let who = client(&request.key.session.id, request.client.as_ref());
         let affected: Vec<_> = self.waited(request).into_iter().chain(who).chain(others).collect();
@@ -179,14 +187,23 @@ impl Sought {
             None if self == Self::Lock => details.push(message!("view.unanswered.no_blocker")),
             None => {}
         }
-        details.push(cause.unwrap_or_else(|| match self {
-            Self::End => message!("view.unanswered.long_request_cause", end = end),
-            Self::Lock => message!("view.unanswered.lock_cause", end = end),
-            _ => message!("view.page_waits.unexplained.cause", end = end),
-        }));
+        // What the answers still said about the lock is known, and only the rest is unknown.
+        let (locked, unknown) = match lock {
+            Some(lock) => (lock.object, lock.unknown),
+            None => {
+                let nothing = match self {
+                    Self::End => message!("view.unanswered.long_request_cause", end = end),
+                    Self::Lock => message!("view.unanswered.lock_cause", end = end),
+                    _ => message!("view.page_waits.unexplained.cause", end = end),
+                };
+                (None, Some(nothing))
+            }
+        };
+        details.extend(locked);
         IncidentExplanation {
             victim_summary,
-            mechanism: Some(Message::paragraph(details)),
+            claims: observed(details),
+            limitations: unknown.into_iter().collect(),
             action: Some(self.next_step(place)),
             ..IncidentExplanation::default()
         }

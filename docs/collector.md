@@ -51,8 +51,8 @@ Two complete replication captures within an hour can show growth in retained Pos
 
 | Table | Contents |
 |---|---|
-| `CulpritIncidentsV1` | Recorded incident updates, victim summary, who and what took part with which SQL, who waited for whom, how far the cause is known, mechanism, developer action and verification |
-| `CulpritFindingsV1` | Ranked findings from supported original query history or Settings captures, with exact input references and explicit check coverage |
+| `CulpritIncidentsV1` | Recorded incident updates, victim summary, who and what took part with which SQL, who waited for whom, how far the cause is known and why, what was seen and what is only possible, how much it cost, developer action and verification |
+| `CulpritFindingsV1` | Ranked findings from supported original query history or Settings captures, with exact input references and explicit check coverage. Who or what is responsible stands in the same columns as in an incident, and a share stands with both amounts |
 | `CulpritChangesV1` | The shared change-event contract; unavailable comparisons remain explicit in output coverage |
 
 An observed blocker, a reported task holder and a memory reservation contributor retain their different native

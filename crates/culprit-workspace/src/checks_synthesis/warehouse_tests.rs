@@ -21,7 +21,7 @@ use culprit_model::{
 use culprit_protocol::settings::{SettingDefaultSource, SettingNature, SettingObservation};
 use culprit_protocol::{
     CollectionTarget, MAX_SYNTHESIS_CAPTURES as MAX_DERIVED_CAPTURES, SourcePartition, TelemetryStream,
-    derived_diagnosis::{DERIVED_DIAGNOSIS_SOURCE, DerivedChangeEvaluation},
+    derived_diagnosis::{DERIVED_DIAGNOSIS_SOURCE, DerivedChangeEvaluation, participants::DerivedHistoryMatch},
 };
 mod agent_steps;
 mod digest_regression;
@@ -34,7 +34,7 @@ mod relational_inputs;
 mod replication_growth;
 mod tempdb_resources;
 mod timescale_policies;
-use super::case_reading::{Ran, TakingPart};
+use super::case_reading::{Claimed, Ran, TakingPart};
 use super::test_support::CaptureFinding;
 use super::*;
 use culprit_core::evidence::CommittedRange;
@@ -300,9 +300,8 @@ async fn a_finding_says_how_much_the_hours_before_had() {
     let replay = |earlier: Option<&EarlierPages>| {
         let (originals, display) = ([&original], display());
         let replayed = policy.replay(&originals, RECORDED_AT, &display, vec![], earlier).unwrap();
-        let mut findings = replayed.diagnosis.findings.iter().map(|row| &row.finding);
-        let recorded = findings.find_map(|finding| finding.facts.recorded_statement.clone()).unwrap();
-        let time = recorded.shares.iter().find(|share| share.measure == WorkMeasure::Elapsed).unwrap();
+        let mut shares = replayed.diagnosis.findings.iter().flat_map(|row| &row.case.impact.shares);
+        let time = shares.find(|share| share.measure == WorkMeasure::Elapsed).unwrap();
         (time.earlier.clone(), replayed.hours)
     };
     let (unasked, hours) = replay(None);
@@ -359,13 +358,16 @@ async fn a_statement_arrives_in_the_warehouse_with_its_ids_and_without_the_value
     }
     let capture = ReadOnlyFixture::capture_selected(source, rows, 302, "2020-01-01T12:00:00Z", QUERY_FAMILIES).await;
     let arrived = arrived(&capture, &policy(false)).await;
-    let recorded = arrived.iter().find_map(|row| row.finding.facts.recorded_statement.as_deref()).unwrap();
-    let [member] = &recorded.statement.members[..] else { panic!("{recorded:?}") };
+    let case = &arrived.iter().find(|row| !row.case.impact.shares.is_empty()).unwrap().case;
+    let known = case.participants.entries[0].statements[0].statement();
+    let Some(DerivedHistoryMatch::Recorded { family, .. }) = &known.history else { panic!("{known:?}") };
+    let [member] = &family.members[..] else { panic!("{family:?}") };
     assert_eq!(
         (member.query.query_id.as_str(), member.plans[0].plan_id.as_str()),
         ("native-query-17", "native-plan-42")
     );
-    assert!(recorded.shares.iter().any(|share| share.measure == WorkMeasure::Elapsed && share.own == 5_000.0));
+    let shares = &case.impact.shares;
+    assert!(shares.iter().any(|share| share.measure == WorkMeasure::Elapsed && share.own == 5_000.0), "{shares:?}");
     let wire = serde_json::to_string(&arrived).unwrap();
     for value in ["fixture-private-literal", "= 9264"] {
         assert!(text.contains(value) && !wire.contains(value), "{value}");
@@ -460,8 +462,8 @@ async fn retained_revision_projects_incident_history_without_an_outbox_or_curren
     assert_eq!(output.incidents.len(), 1);
     assert_eq!(output.description.output_coverage.incidents, DerivedOutputCoverage::Evaluated);
     assert_eq!(output.incidents[0].entry.original.as_ref(), Some(&output.incidents[0].revision_reference));
-    assert!(output.incidents[0].participants.is_empty());
-    assert_eq!(output.incidents[0].attribution_status, DerivedAttributionStatus::Unestablished);
+    assert!(output.incidents[0].case.participants.is_empty());
+    assert_eq!(output.incidents[0].case.status, DerivedAttributionStatus::Unestablished);
     assert_eq!(warehouse.work(), before);
     output.validate().unwrap();
 }
@@ -634,7 +636,7 @@ fn its_own_plan_is_a_candidate(incident: &DerivedIncident) {
     use culprit_protocol::derived_diagnosis::participants::{
         DerivedParticipantStatement as Statement, DerivedStatementSupport,
     };
-    let [request] = incident.participants.entries.as_slice() else { panic!("{:?}", incident.participants) };
+    let [request] = incident.case.participants.entries.as_slice() else { panic!("{:?}", incident.case.participants) };
     assert!(request.is(Role::Affected) && request.is(Role::Contributor));
     assert!(request.statements.iter().any(|known| matches!(known, Statement::Suffered { .. })));
     let reasons = request.statements.iter().find_map(|known| match known {

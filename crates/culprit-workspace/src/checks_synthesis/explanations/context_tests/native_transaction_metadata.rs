@@ -131,10 +131,10 @@ async fn prove(fixture: &mut TransactionMetadataInterventionFixture) {
             entry.is(Role::Contributor)
                 && entry.actor.as_ref().and_then(DerivedActor::session).as_ref() == Some(session)
         };
-        incident.participants.entries.iter().find(|entry| is_it(entry)).cloned()
+        incident.case.participants.entries.iter().find(|entry| is_it(entry)).cloned()
     };
     assert!(arm1_inc.blames_no_statement());
-    assert_eq!(arm1_inc.attribution_status, DerivedAttributionStatus::ActorOnly);
+    assert_eq!(arm1_inc.case.status, DerivedAttributionStatus::ActorOnly);
     let overflowed = contributor(arm1_inc, &fixture.overflow_identity)
         .expect("66-savepoint overflowing backend is retained with its SQL and client");
     assert!(overflowed.sql().is_some());
@@ -173,7 +173,7 @@ async fn prove(fixture: &mut TransactionMetadataInterventionFixture) {
     let arm2_gold = Box::pin(evaluate_single_point(&arm2_basis, &arm2_ret, &arm2_ep, &arm2_focus, 998_511)).await;
     let [arm2_inc] = arm2_gold.incidents.as_slice() else { panic!() };
     assert!(arm2_inc.blames_no_statement());
-    assert_eq!(arm2_inc.attribution_status, DerivedAttributionStatus::ActorOnly);
+    assert_eq!(arm2_inc.case.status, DerivedAttributionStatus::ActorOnly);
     assert!(!arm2_inc.entry.reasons.iter().any(|r| r.contains("pg_prepared_xacts")));
     let retainer = contributor(arm2_inc, &fixture.retainer_identity)
         .expect("after COMMIT PREPARED, live session retainer holds the oldest Data horizon");
@@ -208,7 +208,7 @@ async fn prove(fixture: &mut TransactionMetadataInterventionFixture) {
     let arm2b_gold = Box::pin(evaluate_single_point(&arm2b_basis, &arm2b_ret, &arm2b_ep, &arm2b_focus, 998_515)).await;
     let [arm2b_inc] = arm2b_gold.incidents.as_slice() else { panic!() };
     assert!(arm2b_inc.blames_no_statement());
-    assert_eq!(arm2b_inc.attribution_status, DerivedAttributionStatus::ActorOnly);
+    assert_eq!(arm2b_inc.case.status, DerivedAttributionStatus::ActorOnly);
     assert_eq!(arm2b_inc.others().len(), 1, "unique REPEATABLE READ backend_xmin retainer is the only one named");
     assert!(arm2b_inc.entry.reasons.iter().any(|r| r.contains("backend_xmin")));
     assert!(arm2b_inc.developer_action.contains(&t!("view.transaction_metadata.xmin_session.action")));
@@ -273,7 +273,7 @@ async fn prove(fixture: &mut TransactionMetadataInterventionFixture) {
         "retired retainer and overflow sessions must be absent in Arm 3"
     );
     assert!(mx_inc.others().iter().all(|other| other.sql().is_none()));
-    assert!(mx_inc.mechanism.as_deref().unwrap().contains(&t!("view.transaction_metadata.multixact.mechanism")));
+    assert!(mx_inc.claimed().contains(&t!("view.transaction_metadata.multixact.mechanism")));
     assert!(mx_inc.developer_action.contains(&t!("view.transaction_metadata.multixact.action")));
 
     // Arm 4: Retire focus actor -> ended PostgresProvider TransactionMetadata capture (`records == 0`) + resolved Gold!

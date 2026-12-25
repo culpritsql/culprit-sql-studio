@@ -174,7 +174,7 @@ async fn canonical_output_wait_plus_same_request_positive_reservation_reuses_the
         assert_eq!(incident.others().len(), usize::from(case == Case::Peer));
         assert_eq!(incident.with(Role::Context).len(), usize::from(case == Case::Peer));
         assert!(!serde_json::to_string(&output).unwrap().contains("output-private-canary"));
-        assert!(incident.mechanism.is_some());
+        assert!(!incident.claimed().is_empty());
         assert!(!incident.developer_action.is_empty());
         assert!(!incident.verification.is_empty());
         assert!(
@@ -227,7 +227,7 @@ async fn an_output_wait_peer_needs_a_measured_reservation_and_is_not_blamed_for_
         let output = project(&[&revisions, &basis, &result], vec![]).unwrap();
         output.validate().unwrap();
         let [incident] = output.incidents.as_slice() else { panic!("output wait incident") };
-        assert!(incident.mechanism.is_some());
+        assert!(!incident.claimed().is_empty());
         assert_eq!(incident.with(Role::Affected).len(), 1);
         assert!(incident.blames_no_statement());
         assert_eq!(incident.others().len(), usize::from(expected), "{relationship:?} {granted:?}");
@@ -425,11 +425,11 @@ async fn a_complete_large_native_reservation_roster_publishes_a_bounded_incident
     let [incident] = output.incidents.as_slice() else { panic!() };
     assert_eq!(incident.with(Role::Affected).len(), 1);
     assert_eq!(incident.with(Role::Context).len(), MAX_PARTICIPANTS - 1);
-    assert_eq!(incident.participants.omitted_entries, 9);
-    assert_eq!(incident.attribution_status, DerivedAttributionStatus::Unestablished);
+    assert_eq!(incident.case.participants.omitted_entries, 9);
+    assert_eq!(incident.case.status, DerivedAttributionStatus::Unestablished);
     assert_eq!(
-        incident.mechanism.as_deref(),
-        Some(full_report.summary.as_str()),
+        incident.claimed(),
+        full_report.summary.as_str(),
         "full-roster interpretation is retained before presentation selection"
     );
     assert!(
@@ -467,7 +467,7 @@ async fn a_reservation_roster_at_the_combined_gold_boundary_keeps_all_details_wi
     let output = project(&[&revisions, &basis, &result], vec![]).unwrap();
     output.validate().unwrap();
     let incident = &output.incidents[0];
-    assert_eq!(incident.participants.entries.len(), MAX_PARTICIPANTS);
+    assert_eq!(incident.case.participants.entries.len(), MAX_PARTICIPANTS);
     assert_eq!(incident.with(Role::Context).len(), peers);
     let omitted = t!("view.synthesis.limit.participants", participants = "0", waits = "0", resources = "0");
     assert!(!incident.entry.reasons.iter().any(|text| text.as_str() == omitted));
@@ -522,14 +522,9 @@ async fn drain_resolution_cancelled_followup_and_zero_client_inference_hold_in_g
         resolved_out.incidents.iter().find(|i| i.entry.lifecycle == DiagnosticLifecycle::Resolved).unwrap();
     assert_eq!(resolved_inc.with(Role::Affected).len(), 1);
     assert!(resolved_inc.blames_no_statement());
-    assert!(resolved_inc.mechanism.is_some());
-    let prose = format!(
-        "{}\n{}\n{}",
-        resolved_inc.mechanism.as_deref().unwrap_or_default(),
-        resolved_inc.developer_action,
-        resolved_inc.verification
-    )
-    .to_ascii_lowercase();
+    assert!(!resolved_inc.claimed().is_empty());
+    let prose = format!("{}\n{}\n{}", resolved_inc.claimed(), resolved_inc.developer_action, resolved_inc.verification)
+        .to_ascii_lowercase();
     for forbidden in ["http", "microservice", "packet loss", "nic ", "buffer every"] {
         assert!(!prose.contains(forbidden), "forbidden client/network inference: {forbidden}");
     }

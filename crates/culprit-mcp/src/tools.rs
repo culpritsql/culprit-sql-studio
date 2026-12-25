@@ -26,6 +26,7 @@ use crate::CulpritMcp;
 use crate::view;
 mod activity;
 mod arguments;
+mod cases;
 pub(crate) use arguments::{AuditFields, CallArguments, ToolFailure};
 use arguments::{ToolResult, WaitSelection, args, validate_argument};
 mod artifacts;

@@ -5,7 +5,7 @@ use culprit_evidence::analytical::{catalog::LogicalCatalog, schema::ProjectedRow
 use culprit_evidence::delivery::recovery::reopen;
 use culprit_model::{
     ActivityKey,
-    derived_diagnosis::{DerivedParticipantRole, DerivedSessionState},
+    derived_diagnosis::{DerivedAttributionStatus, DerivedParticipantRole, DerivedSessionState},
     identity::NativeActivityIdentity,
     plan::ActivityClient,
 };
@@ -116,7 +116,8 @@ fn every_derived_table_requires_the_common_developer_contract_and_does_not_modif
         "WaitEdges",
         "SharedWaits",
         "ResponsibleParts",
-        "Mechanism",
+        "Headline",
+        "Claims",
         "DeveloperAction",
         "Verification",
         "OriginalReference",
@@ -150,7 +151,7 @@ fn authenticated_unresolved_revision_exposes_unopened_ancestry_without_claiming_
     output.findings.clear();
     output.changes.clear();
     output.incidents[0].analysis_id = output.description.analysis_id.clone();
-    output.incidents[0].participants = Default::default();
+    output.incidents[0].case.participants = Default::default();
     assert!(!output.description.contains_capture_for(&original));
     assert!(output.validate().is_ok());
     source.observation = SourceObservation::DerivedDiagnosis(Box::new(output.description.clone()));
@@ -165,15 +166,15 @@ fn authenticated_unresolved_revision_exposes_unopened_ancestry_without_claiming_
     let culprit_core::telemetry::TelemetryRecord::DerivedIncident(incident) = row.record else { panic!() };
     assert_eq!(incident.entry.original, Some(revision.clone()));
     assert_eq!(incident.entry.evidence[0].reference, Some(original.clone()));
-    assert!(incident.participants.is_empty());
+    assert!(incident.case.participants.is_empty());
     let unread = culprit_model::plan::DefinitionPayload::Unavailable {
         reason: culprit_model::plan::PayloadUnavailable::NotCollected,
     };
     let affected = |receipt| DerivedParticipant::without_session(DerivedStatement::new(unread.clone()), None, receipt);
-    let participants = &mut output.incidents[0].participants;
+    let participants = &mut output.incidents[0].case.participants;
     participants.add(affected(revision)).unwrap();
     assert!(output.validate().is_ok());
-    output.incidents[0].participants.add(affected(original)).unwrap();
+    output.incidents[0].case.participants.add(affected(original)).unwrap();
     assert!(output.validate().is_err(), "what shows a participant must be one of the captures that were read");
 }
 
@@ -182,7 +183,7 @@ fn authenticated_unresolved_revision_exposes_unopened_ancestry_without_claiming_
 async fn a_session_without_sql_reaches_the_row_of_a_store_with_its_client_and_what_it_waited_for() {
     let (source, mut output) = crate::capture_fixtures::derived_diagnoses::derived_diagnosis_output(false, false);
     let incident = &mut output.incidents[0];
-    let mut evidence = incident.participants.entries[0].evidence[0].clone();
+    let mut evidence = incident.case.participants.entries[0].evidence[0].clone();
     let named = |id: &str| NativeActivityIdentity { id: id.into(), generation: "g1".into() };
     let key = ActivityKey { session: named("73"), request: Some(named("0")), transaction: None };
     evidence.native_key = NativeRecordIdentity::Activity(key.clone());
@@ -207,8 +208,8 @@ async fn a_session_without_sql_reaches_the_row_of_a_store_with_its_client_and_wh
         transaction: None,
         evidence,
     });
-    incident.participants = Default::default();
-    incident.participants.add(waiting).unwrap();
+    incident.case.participants = Default::default();
+    incident.case.participants.add(waiting).unwrap();
     output.validate().unwrap();
 
     let catalog = LogicalCatalog::new().unwrap();
@@ -239,10 +240,9 @@ fn capture_wide_findings_keep_mandatory_capture_authority_without_dummy_rows_or_
     let (_, mut output) = crate::capture_fixtures::derived_diagnoses::derived_diagnosis_output(false, false);
     output.findings[0].inputs.clear();
     assert!(output.validate().is_ok(), "the fully authenticated input captures remain declared in the header");
-    output.findings[0].cause =
-        Some(culprit_protocol::derived_diagnosis::DerivedCause { summary: "Unproved cause".into(), evidence: vec![] });
+    let known = std::mem::replace(&mut output.findings[0].case.status, DerivedAttributionStatus::StatementConfirmed);
     assert!(output.validate().is_err(), "capture-wide basis does not establish a cause without its own evidence");
-    output.findings[0].cause = None;
+    output.findings[0].case.status = known;
     output.description.output_coverage.changes =
         culprit_model::derived_diagnosis::DerivedOutputCoverage::ContextUnavailable {
             reason: culprit_model::derived_diagnosis::DerivedOutputGap::CatalogComparisonUnavailable,

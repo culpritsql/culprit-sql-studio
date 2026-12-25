@@ -159,7 +159,7 @@ async fn prove(fixture: &mut WorkerStarvationFixture<'_>, cancellation: &Cancell
     let active_gold = synthesize(&reopened, &[&active_hist], &[r_basis, r_worker])?;
     active_gold.validate()?;
     let [active_inc] = active_gold.incidents.as_slice() else { panic!() };
-    assert_eq!(active_inc.attribution_status, DerivedAttributionStatus::Unestablished);
+    assert_eq!(active_inc.case.status, DerivedAttributionStatus::Unestablished);
     let others = active_inc.others();
     assert!(
         others.iter().all(|other| other.roles == [Role::Context].into()),
@@ -169,7 +169,7 @@ async fn prove(fixture: &mut WorkerStarvationFixture<'_>, cancellation: &Cancell
         let is_it = |client: &ActivityClient| client.application.as_deref() == Some(name);
         assert!(others.iter().any(|other| other.client.as_ref().is_some_and(is_it)), "{name}");
     }
-    assert!(active_inc.mechanism.as_ref().unwrap().contains(report.summary.as_str()));
+    assert!(active_inc.claimed().contains(report.summary.as_str()));
     assert!(active_inc.entry.reasons.iter().any(|reason| reason == &t!("view.worker_starvation.units")));
 
     // Stopped Gold when the diagnostic worker itself timed out during full 128-worker saturation.

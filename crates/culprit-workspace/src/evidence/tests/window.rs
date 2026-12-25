@@ -364,7 +364,9 @@ async fn actual_published_findings_and_raw_window_analysis_reuse_the_same_authen
     let finding = &mut published.findings[0].finding;
     finding.unlinked_inputs = std::num::NonZeroU32::new(44);
     let reason = culprit_model::plan::PayloadUnavailable::KeptInOriginal;
-    finding.query.as_mut().unwrap().sql = culprit_model::plan::DefinitionPayload::Unavailable { reason };
+    let mut texts = finding.case.participants.entries.iter_mut().flat_map(|participant| participant.texts_mut());
+    *texts.next().expect("the statement") = culprit_model::plan::DefinitionPayload::Unavailable { reason };
+    drop(texts);
     assert!(text(&report).contains(note));
     assert!(text(&report).contains(in_original));
 }

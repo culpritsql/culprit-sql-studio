@@ -387,6 +387,20 @@ pub enum DerivedAttributionStatus {
     StatementConfirmed,
 }
 
+/// What a sentence about a case may be used for.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "kebab-case")]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub enum DerivedClaimKind {
+    /// The server or its log says so.
+    Observed,
+    /// It speaks for a cause, and something else can still be the reason.
+    Supports,
+    /// It is possible, and nothing that was read speaks for it more than for something else.
+    Hypothesis,
+}
+
 /// What a participant was in a case. One session can be several of these.
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "kebab-case")]

@@ -68,6 +68,7 @@ fn the_advice_fits_the_largest_share() {
     assert!(english(&next_step(&time).unwrap()).contains("time of one run"));
     let said = explanation(&time);
     assert_eq!((said.victim_summary, said.action), (title(&time), next_step(&time)));
-    assert!(said.mechanism.is_some() && said.verify.is_some());
+    let observed: Vec<_> = details(&time).into_iter().map(|said| (DerivedClaimKind::Observed, said)).collect();
+    assert!(said.claims == observed && said.verify.is_some());
     assert!(said.participants.is_empty(), "its rows name the statement");
 }

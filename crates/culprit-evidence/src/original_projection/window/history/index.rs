@@ -23,11 +23,12 @@ use culprit_model::{
     locate_error,
     plan::{DefinitionPayload, PayloadUnavailable},
     runtime_measurement::{RuntimeMeasurement, RuntimePageStatistics, StatementReferences, WaitMeasurement},
+    workload::family::{FamilyMember, StatementFamily},
 };
 use culprit_protocol::{
     CollectionTarget, DiagnosticEvidenceRef,
     derived_diagnosis::{
-        DerivedQuery,
+        DefinedQuery,
         participants::{
             DerivedHistoryMatch, DerivedHistoryPlan, DerivedParticipant, DerivedStatement, DerivedStatementIdentity,
         },
@@ -236,6 +237,7 @@ impl<'a, D: HistoryDomain> QueryHistory<'a, D> {
         population: &CollectedQueryPopulation,
         collected: &[CollectedQueryInput],
         queries: &[QueryRef],
+        statement: Option<&StatementFamily>,
     ) -> Result<FindingEvidence> {
         let ids = queries.iter().map(|query| query.id.as_str()).collect::<BTreeSet<_>>();
         let inputs = collected.iter().filter(|input| ids.contains(input.query_id.as_str())).collect::<Vec<_>>();
@@ -262,14 +264,26 @@ impl<'a, D: HistoryDomain> QueryHistory<'a, D> {
             Ok(((self.original().records()[position].row_ordinal(), position), Reverse(time.map(f64::to_bits))))
         });
         let ranked = ranked.collect::<Result<_>>()?;
-        FindingEvidence::collect(
+        let links = FindingLinks::choose(ranked, |(_, position)| self.original().reference(position))?;
+        let mut found = FindingEvidence::collect(
             queries,
             |_| match inputs.as_slice() {
                 [input] => self.link(&input.references),
                 _ => Ok(None),
             },
-            FindingLinks::choose(ranked, |(_, position)| self.original().reference(position))?,
-        )
+            links,
+        )?;
+        if let Some(statement) = statement {
+            // The costliest of its queries whose text was read. If they are known to be one statement, all have the same.
+            let definitions = inputs.iter().filter_map(|input| self.link(&input.references).transpose());
+            let definitions = definitions.collect::<Result<Vec<_>>>()?;
+            let of = |member: &FamilyMember| {
+                let mut own = definitions.iter().filter(|definition| definition.identity == member.query);
+                own.find(|definition| definition.sql.is_available())
+            };
+            found.text = statement.members.iter().find_map(of).cloned().or(found.text);
+        }
+        Ok(found)
     }
 
     fn runtime(&self, position: usize) -> Result<&'a RuntimeMeasurement<D::Pages>> {
@@ -279,10 +293,10 @@ impl<'a, D: HistoryDomain> QueryHistory<'a, D> {
         }
     }
 
-    fn link(&self, references: &StatementReferences) -> Result<Option<DerivedQuery>> {
+    fn link(&self, references: &StatementReferences) -> Result<Option<DefinedQuery>> {
         let Some(query) = self.join(references)?.query else { return Ok(None) };
         let &(position, _) = self.queries.get(query.id.as_str()).ok_or_else(|| locate_error!(invalid()))?;
-        Ok(Some(DerivedQuery {
+        Ok(Some(DefinedQuery {
             identity: query.identity.clone(),
             reference: self.original().reference(position)?,
             sql: query.sql.clone(),

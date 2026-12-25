@@ -71,7 +71,24 @@ impl TakingPart for JudgedExplanation {
 
 impl TakingPart for DerivedIncident {
     fn taking_part(&self) -> &DerivedParticipants {
-        &self.participants
+        &self.case.participants
+    }
+}
+
+/// What was said about the case, whatever each sentence may be used for.
+pub(crate) trait Claimed {
+    fn claimed(&self) -> String;
+}
+
+impl Claimed for IncidentExplanation {
+    fn claimed(&self) -> String {
+        self.claims.iter().map(|(_, message)| message.render()).collect::<Vec<_>>().join("\n\n")
+    }
+}
+
+impl Claimed for DerivedIncident {
+    fn claimed(&self) -> String {
+        self.case.claims.iter().map(|claim| claim.text.text()).collect::<Vec<_>>().join("\n\n")
     }
 }
 

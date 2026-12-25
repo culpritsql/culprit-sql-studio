@@ -6,8 +6,11 @@ use super::{
 };
 use crate::backend_activity::CapturedBackend;
 use culprit_model::{
-    ActivityKey, Result, SourceState, derived_diagnosis::DerivedParticipantRole as Role, i18n::MessageValue,
-    identity::BlockingRequestState, locate_error, message,
+    ActivityKey, Result, SourceState,
+    derived_diagnosis::{DerivedClaimKind, DerivedParticipantRole as Role},
+    i18n::MessageValue,
+    identity::BlockingRequestState,
+    locate_error, message,
 };
 use culprit_protocol::{
     DiagnosticEvidenceRef,
@@ -96,6 +99,7 @@ impl TransactionMetadataAnswer {
         endpoints.retain(|endpoint| continuation.selects(self, endpoint.reference()));
         let report = report::explain(self, point, &endpoints)?;
         let mut incident = IncidentExplanation::from_messages(
+            DerivedClaimKind::Observed,
             report.summary.into_message(),
             report.investigation.into_message(),
             report.verify.into_message(),

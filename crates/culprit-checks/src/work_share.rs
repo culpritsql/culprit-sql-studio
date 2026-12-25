@@ -190,7 +190,7 @@ fn decision(case: WorkShare<'_>) -> Result<Decision<WorkShare<'_>>> {
         number(key!("check.work_share.metric.whole"), share.whole, unit),
     ];
     metrics.extend(share.calls.map(|calls| number(key!("common.metric.runs"), calls, Unit::Count)));
-    let subject = case.query.map_or_else(|| id_text(&case.recorded.statement.id).to_owned(), |query| query.id.clone());
+    let subject = case.query.map_or_else(|| case.recorded.statement.id.label().to_owned(), |query| query.id.clone());
     Ok(Decision {
         // The next hour can list another of its queries, or none.
         subject_key: subject_key(&case.recorded.statement.id, &case.followed)?,
@@ -221,15 +221,8 @@ pub fn queries_of(workload: &Workload, statement: &StatementFamily) -> Vec<Query
 
 const MOST_QUERIES: usize = culprit_model::workload::family::MAX_FAMILY_MEMBERS;
 
-fn id_text(id: &StatementId) -> &str {
-    match id {
-        StatementId::HashAndText { hash, .. } | StatementId::HashOnly { hash, .. } => hash,
-        StatementId::Text { text_digest, .. } => text_digest,
-    }
-}
-
 fn unnamed(id: &StatementId) -> String {
-    t!("check.work_share.unnamed", hash = format::name(id_text(id)))
+    t!("check.work_share.unnamed", hash = format::name(id.label()))
 }
 
 fn words(case: &WorkShare<'_>, handle: String) -> Words {
@@ -404,7 +397,7 @@ fn of(measure: WorkMeasure) -> String {
 }
 
 /// Selects the words in a message.
-fn kind(measure: WorkMeasure) -> &'static str {
+pub(crate) fn kind(measure: WorkMeasure) -> &'static str {
     match measure {
         WorkMeasure::Elapsed => "elapsed",
         WorkMeasure::Cpu => "cpu",

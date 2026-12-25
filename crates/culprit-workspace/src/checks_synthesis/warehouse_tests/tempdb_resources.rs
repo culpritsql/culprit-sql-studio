@@ -287,50 +287,50 @@ async fn internal_sort_hash_user_temp_later_waitfor_and_unchecked_task_generatio
     let internal = synthesize_tempdb_followup(TaskFollowupCase::InternalSortHashSpool, 8_910_000).await;
     internal.validate().unwrap();
     let [inc] = internal.incidents.as_slice() else { panic!() };
-    assert_eq!(inc.attribution_status, DerivedAttributionStatus::CandidatesOnly);
+    assert_eq!(inc.case.status, DerivedAttributionStatus::CandidatesOnly);
     assert!(inc.only(Role::Contributor).is_supported());
-    assert!(inc.mechanism.as_deref().unwrap().contains(&t!("view.task_space.activity.internal")));
+    assert!(inc.claimed().contains(&t!("view.task_space.activity.internal")));
     assert!(inc.developer_action.contains(&t!("view.task_space.investigate.internal")));
 
     // Later WAITFOR DELAY after earlier #temp allocation keeps current SQL as a candidate only, with explicit batch caveat.
     let waitfor = synthesize_tempdb_followup(TaskFollowupCase::UserTempObjectsLaterWaitfor, 8_910_010).await;
     waitfor.validate().unwrap();
     let [wf_inc] = waitfor.incidents.as_slice() else { panic!() };
-    assert_eq!(wf_inc.attribution_status, DerivedAttributionStatus::CandidatesOnly);
+    assert_eq!(wf_inc.case.status, DerivedAttributionStatus::CandidatesOnly);
     let wf_cand = wf_inc.only(Role::Contributor);
     assert!(!wf_cand.is_responsible(), "current WAITFOR SQL must never be blamed as the allocator");
     let Some(DefinitionPayload::Available { text, .. }) = wf_cand.sql() else { panic!() };
     assert!(text.contains("WAITFOR"));
-    assert!(wf_inc.mechanism.as_deref().unwrap().contains(&t!("view.task_space.activity.user")));
-    assert!(wf_inc.mechanism.as_deref().unwrap().contains(&t!("view.task_space.context.checked")));
+    assert!(wf_inc.claimed().contains(&t!("view.task_space.activity.user")));
+    assert!(wf_inc.claimed().contains(&t!("view.task_space.context.checked")));
     assert!(wf_inc.entry.reasons.iter().any(|text| text.as_str() == t!("view.task_space.limit.context")));
 
     let mixed = synthesize_tempdb_followup(TaskFollowupCase::MixedAllocations, 8_910_020).await;
     let [mx_inc] = mixed.incidents.as_slice() else { panic!() };
-    assert!(mx_inc.mechanism.as_deref().unwrap().contains(&t!("view.task_space.activity.mixed")));
+    assert!(mx_inc.claimed().contains(&t!("view.task_space.activity.mixed")));
     assert!(mx_inc.developer_action.contains(&t!("view.task_space.investigate.mixed")));
 
     // Request reuse, missing task generation, ended request and unavailable TaskSpace withhold candidates while preserving mechanisms/limits.
-    for (idx, (case, expected_text, expected_limit)) in [
+    for (idx, (case, expected_claim, expected_limits)) in [
         (
             TaskFollowupCase::RequestReused,
-            t!("view.task_space.context.changed"),
-            t!("view.task_space.limit.source_partial"),
+            Some(t!("view.task_space.context.changed")),
+            vec![t!("view.task_space.limit.source_partial")],
         ),
         (
             TaskFollowupCase::MissingTaskGeneration,
-            t!("view.task_space.context.unverified"),
-            t!("view.task_space.limit.source_partial"),
+            Some(t!("view.task_space.context.unverified")),
+            vec![t!("view.task_space.limit.source_partial")],
         ),
         (
             TaskFollowupCase::EndedRequest,
-            t!("view.task_space.context.missing"),
-            t!("view.task_space.limit.source_partial"),
+            Some(t!("view.task_space.context.missing")),
+            vec![t!("view.task_space.limit.source_partial")],
         ),
         (
             TaskFollowupCase::UnavailableSource,
-            t!("view.task_space.summary.empty"),
-            t!("view.task_space.limit.source_unavailable"),
+            None,
+            vec![t!("view.task_space.summary.empty"), t!("view.task_space.limit.source_unavailable")],
         ),
     ]
     .into_iter()
@@ -340,9 +340,10 @@ async fn internal_sort_hash_user_temp_later_waitfor_and_unchecked_task_generatio
         out.validate().unwrap();
         let [incident] = out.incidents.as_slice() else { panic!() };
         assert!(incident.others().is_empty(), "{case:?}");
-        assert_eq!(incident.attribution_status, DerivedAttributionStatus::Unestablished, "{case:?}");
-        assert!(incident.mechanism.as_deref().unwrap().contains(&expected_text), "{case:?}");
-        assert!(incident.entry.reasons.iter().any(|text| text.as_str() == expected_limit), "{case:?}");
+        assert_eq!(incident.case.status, DerivedAttributionStatus::Unestablished, "{case:?}");
+        assert!(expected_claim.is_none_or(|text| incident.claimed().contains(&text)), "{case:?}");
+        let said = |limit: &String| incident.entry.reasons.iter().any(|text| text.as_str() == limit);
+        assert!(expected_limits.iter().all(said), "{case:?}");
     }
 }
 
@@ -441,15 +442,7 @@ async fn concurrent_modest_reservations_workload_group_tempdb_governance_and_mai
     let roster = culprit_portable_roster::builtin_roster();
     let owner = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
     let gov_exp = explanations::mssql::request_memory(&gov_orig, gov_waiter, owner, &roster).unwrap();
-    assert!(
-        gov_exp
-            .mechanism
-            .as_ref()
-            .map(|message| message.render())
-            .as_deref()
-            .unwrap()
-            .contains(&t!("view.request_memory.tempdb.violations", count = "3"))
-    );
+    assert!(gov_exp.claimed().contains(&t!("view.request_memory.tempdb.violations", count = "3")));
     assert!(
         gov_exp
             .action

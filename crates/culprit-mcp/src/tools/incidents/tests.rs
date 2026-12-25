@@ -6,7 +6,9 @@ use culprit_core::{DerivedIncident, IncidentReadReport, PublishedDatabaseResourc
 use culprit_model::Secret;
 use culprit_model::{
     AuthKind, Counter, NativeIdentity,
-    derived_diagnosis::{DerivedDisplayContext, DerivedParticipantRole as Role, DerivedSessionState, DerivedWaitBasis},
+    derived_diagnosis::{
+        DerivedClaimKind, DerivedDisplayContext, DerivedParticipantRole as Role, DerivedSessionState, DerivedWaitBasis,
+    },
 };
 use culprit_model::{
     coverage::StateSourceCoverage,
@@ -19,9 +21,12 @@ use culprit_model::{
 use culprit_protocol::{
     IncidentDatabaseSelector, PublishedResourceCoverage, PublishedResourceGap, PublishedResourceRequest,
     PublishedResourceSelector, PublishedResourceTime,
-    derived_diagnosis::participants::{
-        DerivedActor, DerivedParticipant, DerivedParticipantStatement, DerivedSighting, DerivedSightingWait,
-        DerivedStatement, DerivedStatementSupport, DerivedWaitBlocker, DerivedWaitEdge,
+    derived_diagnosis::{
+        DerivedCase, DerivedClaim,
+        participants::{
+            DerivedActor, DerivedParticipant, DerivedParticipantStatement, DerivedSighting, DerivedSightingWait,
+            DerivedStatement, DerivedStatementSupport, DerivedWaitBlocker, DerivedWaitEdge,
+        },
     },
     reports::incident_history_report::IncidentHistoryReport,
 };
@@ -274,9 +279,7 @@ pub(in crate::tools) fn report(database: &culprit_model::identity::DatabaseIdent
             original_interval: None,
             revision_reference: original,
             victim_summary: messages.victim_summary.render(),
-            participants: case.participants,
-            attribution_status: case.status,
-            mechanism: None,
+            case: DerivedCase::new(case.verdict, Vec::new(), case.participants),
             developer_action: messages.developer_action.render(),
             verification: messages.verification.render(),
             messages,
@@ -426,7 +429,8 @@ async fn canonical_roles_history_clocks_and_nulls_are_preserved_without_native_c
     assert_eq!(output["gaps_available"], 1);
     let incident = &output["incidents"][0];
     assert_eq!(incident["attribution_status"], "candidates-only");
-    assert_eq!(incident["attribution"], culprit_model::t!("view.case.status.candidates_only"));
+    assert_eq!(incident["confidence"]["level"], "medium");
+    assert_eq!(incident["confidence"]["reasons"][0], culprit_model::t!("view.case.status.candidates_only"));
     let holder = &incident["participants"]["items"][0];
     assert_eq!((&holder["id"], &holder["name"]), (&json!("61"), &json!("Session 61")));
     assert_eq!(holder["roles"], json!(["holder"]));
@@ -869,7 +873,7 @@ fn bounded_presentation_keeps_roles_distinct_reports_omissions_and_does_not_clai
     let mut report = report(&host.database());
     let mut row = report.incidents[0].clone();
     row.victim_summary = "native \u{1b} label ".repeat(50_000);
-    row.participants.entries = vec![row.participants.entries[0].clone(); 20];
+    row.case.participants.entries = vec![row.case.participants.entries[0].clone(); 20];
     report.incidents = vec![row; 20];
     report.gaps = vec![culprit_protocol::IncidentReadGap::CandidateLimit; 100];
     let value = presentation::value(&report).unwrap();
@@ -955,7 +959,7 @@ fn a_session_without_sql_arrives_with_its_client_its_wait_and_whom_it_waited_for
     })
     .unwrap();
     let judged = case.judge();
-    (incident.participants, incident.attribution_status) = (judged.participants, judged.status);
+    incident.case = DerivedCase::new(judged.verdict, Vec::new(), judged.participants);
     let value = presentation::value(&report).unwrap();
     let row = &value["incidents"][0];
     let shown = &row["participants"]["items"][0];
@@ -982,10 +986,10 @@ fn incident_texts_arrive_as_they_are_even_in_advice() {
     );
     incident.messages.developer_action = message.clone();
     incident.messages.verification = message.clone();
-    incident.messages.mechanism = Some(message.clone());
     incident.developer_action = message.render();
     incident.verification = message.render();
-    incident.mechanism = Some(message.render());
+    let kind = DerivedClaimKind::Hypothesis;
+    incident.case.claims = vec![DerivedClaim { kind, text: message.clone().into() }];
 
     let output = presentation::value(&report).unwrap();
     let shown = &output["incidents"][0];
@@ -994,9 +998,10 @@ fn incident_texts_arrive_as_they_are_even_in_advice() {
         condition = "user's \"label\"\\query\n\u{1b}end",
         revision = "1"
     );
-    for field in ["developer_action", "verification", "mechanism"] {
+    for field in ["developer_action", "verification"] {
         assert_eq!(shown[field], expected, "{field}");
     }
+    assert_eq!(shown["claims"], json!([{"kind":"hypothesis","text":expected}]));
     assert_eq!(shown["text_truncated"], false);
 }
 

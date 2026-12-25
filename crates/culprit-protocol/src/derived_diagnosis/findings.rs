@@ -1,8 +1,8 @@
 //! The saved finding binds typed advice to its admitted fragment registry before
 //! the finding can be read, independently of field order in the envelope.
 use super::{
-    DerivedCause, DerivedDiagnosisDescription, DerivedQuery,
-    validation::{leave_long_sql_in_original, valid_context, valid_receipts, within_record_limit},
+    DerivedCase, DerivedDiagnosisDescription,
+    validation::{valid_context, valid_receipts, within_record_limit},
 };
 use crate::{DiagnosticEvidenceRef, IncidentDatabaseSelector};
 use culprit_model::{
@@ -10,7 +10,6 @@ use culprit_model::{
     derived_diagnosis::{DerivedDisplayContext, DerivedGuidance, valid_derived_label as label},
     error_detail::DeliveryProblem,
     finding::Finding,
-    sql::{ProseSource, redact_prose_for_grammar},
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::num::NonZeroU32;
@@ -23,8 +22,6 @@ pub trait RecordedFinding:
     type Facts;
     fn advice_fragments(engine: &str) -> Option<AdviceFragmentSet>;
     fn redact_for_profile(&self, profile: &Profile) -> Result<Self>;
-    /// Leave out the least important entries of its lists until it `fits`, and let the finding say so.
-    fn make_room(&mut self, fits: &dyn Fn(&Self) -> bool);
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
@@ -45,9 +42,8 @@ pub struct DerivedFinding<F> {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub unlinked_inputs: Option<NonZeroU32>,
-    /// Redacted SQL of a separately established original query, never a query inferred from a label.
-    pub query: Option<DerivedQuery>,
-    pub cause: Option<DerivedCause>,
+    /// The same as in an incident: which statement or setting it is, with its SQL, and how sure that is.
+    pub case: DerivedCase,
     /// Stored fixes are historical guidance. They never authorize execution against current catalog state.
     pub guidance: DerivedGuidance,
 }
@@ -64,8 +60,7 @@ struct DerivedFindingWire {
     finding: serde_json::Value,
     inputs: Vec<DiagnosticEvidenceRef>,
     unlinked_inputs: Option<NonZeroU32>,
-    query: Option<DerivedQuery>,
-    cause: Option<DerivedCause>,
+    case: DerivedCase,
     guidance: DerivedGuidance,
 }
 
@@ -81,8 +76,7 @@ impl<F: RecordedFinding> TryFrom<DerivedFindingWire> for DerivedFinding<F> {
             finding,
             inputs: wire.inputs,
             unlinked_inputs: wire.unlinked_inputs,
-            query: wire.query,
-            cause: wire.cause,
+            case: wire.case,
             guidance: wire.guidance,
         })
     }
@@ -132,22 +126,12 @@ impl<F: RecordedFinding> DerivedFinding<F> {
     /// The catalog-bound finding itself may already have been projected against its source snapshot.
     pub fn project_links(&mut self, profile: &Profile) {
         self.advice_engine = has_typed_advice(&self.finding).then(|| profile.id.clone());
-        let grammar = profile.grammar();
-        if let Some(query) = &mut self.query {
-            query.sql.redact_for_grammar(grammar);
-            leave_long_sql_in_original(&mut query.sql);
-        }
-        if let Some(cause) = &mut self.cause {
-            cause.summary = redact_prose_for_grammar(&cause.summary, grammar, ProseSource::Engine);
-        }
+        self.case.redact_for_grammar(profile.grammar());
     }
 
     /// The one structural roster; each consumer still authenticates the exact original row independently.
     pub fn referenced_evidence(&self) -> impl Iterator<Item = &DiagnosticEvidenceRef> {
-        self.inputs
-            .iter()
-            .chain(self.query.iter().map(|query| &query.reference))
-            .chain(self.cause.iter().flat_map(|cause| cause.evidence.iter()))
+        self.inputs.iter().chain(self.case.participants.evidence())
     }
 
     /// Tell every reader of the links that the list isn't complete.
@@ -171,8 +155,7 @@ impl<F: RecordedFinding> DerivedFinding<F> {
             && self.finding.impact.score.is_finite()
             && self.finding.impact.db_time_share.is_none_or(f64::is_finite)
             && self.finding.impact.time_ms_per_day.is_none_or(f64::is_finite)
-            && self.query.as_ref().is_none_or(DerivedQuery::is_valid)
-            && self.cause.as_ref().is_none_or(DerivedCause::is_valid)
+            && self.case.is_valid()
             && within_record_limit(self)
     }
 

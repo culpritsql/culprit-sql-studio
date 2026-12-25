@@ -1,10 +1,11 @@
 //! Human output reads the same closed derived fields as JSON; it never promotes a victim or candidate.
 
-use super::*;
-use culprit_checks::{blocking::code_note, case::words};
-use culprit_core::{DerivedIncident, IncidentReadReport};
-use culprit_model::{EngineId, i18n::Message, plan::DefinitionPayload, t};
-use culprit_protocol::derived_diagnosis::participants::{DerivedParticipant, DerivedStatement};
+use super::{
+    cases::{append, append_case, preview},
+    *,
+};
+use culprit_core::IncidentReadReport;
+use culprit_model::t;
 
 pub fn incidents(report: &IncidentReadReport) -> String {
     let mut output = incident_history(&report.history);
@@ -26,15 +27,15 @@ pub fn incidents(report: &IncidentReadReport) -> String {
     append(&mut output, t!("incident.cli.caller_qualification"));
     for incident in &report.incidents {
         output.push_str("\n\n");
+        if let Some(headline) = &incident.case.headline {
+            output.push_str(&preview(headline));
+            output.push('\n');
+        }
         output.push_str(&t!("incident.cli.victim", victim = preview(&incident.victim_summary)));
-        append_case(&mut output, incident);
-        append(
-            &mut output,
-            match &incident.mechanism {
-                Some(mechanism) => t!("incident.cli.mechanism", mechanism = preview(mechanism)),
-                None => t!("incident.cli.mechanism_unknown"),
-            },
-        );
+        append_case(&mut output, &incident.engine, &incident.case);
+        if incident.case.claims.is_empty() {
+            append(&mut output, t!("incident.cli.mechanism_unknown"));
+        }
         append(&mut output, t!("incident.cli.action", action = preview(&incident.developer_action)));
         append(&mut output, t!("incident.cli.verification", verification = preview(&incident.verification)));
     }
@@ -43,119 +44,6 @@ pub fn incidents(report: &IncidentReadReport) -> String {
     }
     output.push('\n');
     output
-}
-
-/// Who took part with what, who waited for whom, and what else is responsible.
-fn append_case(output: &mut String, incident: &DerivedIncident) {
-    let case = &incident.participants;
-    append(output, sentences(&[words::status(incident.attribution_status)]));
-    for part in &case.parts {
-        append(output, sentences(&words::responsible_part(part, case)));
-    }
-    for participant in &case.entries {
-        append_participant(output, &incident.engine, participant);
-    }
-    for edge in &case.edges {
-        append(output, sentences(&words::wait(edge, case)));
-    }
-    for wait in &case.shared_waits {
-        append(output, sentences(&[words::shared_wait(wait)]));
-    }
-}
-
-fn append_participant(output: &mut String, engine: &EngineId, participant: &DerivedParticipant) {
-    let who = [words::who(participant)];
-    let part = words::part_in_case(participant);
-    append(output, t!("incident.cli.participant", who = sentences(&who), part = sentences(&part)));
-    append_client(output, engine, participant);
-    for seen in &participant.sightings {
-        append_detail(output, sentences(&words::sighting(seen)));
-    }
-    for known in &participant.statements {
-        append_detail(output, sentences(&words::statement(known)));
-        append_statement(output, known.statement());
-    }
-    for narrowing in &participant.narrowed {
-        append_detail(output, sentences(&[words::narrowed(narrowing)]));
-        for statement in &narrowing.statements {
-            append_statement(output, statement);
-        }
-    }
-    if let Some(reason) = &participant.unproven {
-        append_detail(output, sentences(&[words::unproven(reason)]));
-    }
-}
-
-fn append_client(output: &mut String, engine: &EngineId, participant: &DerivedParticipant) {
-    let (library, process) = (participant.client_library.as_deref(), participant.client_process_id.as_deref());
-    if participant.client.is_none() && library.is_none() && process.is_none() {
-        append_detail(output, t!("incident.cli.caller_unavailable"));
-        return;
-    }
-    append_detail(output, request_labels::client(participant.client.as_ref()));
-    let step = |client| culprit_core::telemetry::SessionNativeContext::reported_agent_step(engine, client);
-    if let Some(step) = participant.client.as_ref().and_then(step) {
-        append_detail(
-            output,
-            t!("incident.cli.caller_agent_step", job = preview(&step.job_id), step = preview(&step.step_id)),
-        );
-    }
-    append_detail(
-        output,
-        t!(
-            "incident.cli.caller_session",
-            library = request_labels::optional(library),
-            process = request_labels::optional(process)
-        ),
-    );
-}
-
-fn append_statement(output: &mut String, known: &DerivedStatement) {
-    if let Some(found) = &known.history {
-        append_detail(output, sentences(&words::in_history(found)));
-    }
-    match &known.code {
-        // The label says that the text isn't one statement.
-        Some(code) if !known.sql.is_available() => {
-            append_detail(output, preview(&code_note(code).render()));
-            if let Some(batch) = code.batch() {
-                append_sql(output, batch);
-            }
-        }
-        _ => append_sql(output, &known.sql),
-    }
-}
-
-/// The stored text has no values any more. A long one is cut at its end and not left out, because it is what a reader
-/// looks for.
-fn append_sql(output: &mut String, sql: &DefinitionPayload) {
-    let shown = match sql {
-        DefinitionPayload::Available { text, .. } => {
-            let text = format::text_excerpt(&format::terminal_text(text), OBSERVATION_DETAIL_CHARS);
-            t!("evidence.cli.page_holders.sql", sql = text)
-        }
-        DefinitionPayload::Unavailable { .. } => statement::sql(Some(sql)),
-    };
-    append_detail(output, shown);
-}
-
-fn append(output: &mut String, line: String) {
-    output.push('\n');
-    output.push_str(&line);
-}
-
-/// A line about the participant above it.
-fn append_detail(output: &mut String, line: String) {
-    output.push_str("\n  ");
-    output.push_str(&line);
-}
-
-fn sentences(messages: &[Message]) -> String {
-    messages.iter().map(|message| preview(&message.render())).collect::<Vec<_>>().join(" ")
-}
-
-fn preview(text: &str) -> String {
-    culprit_model::format::escaped_preview(text, OBSERVATION_DETAIL_CHARS).text
 }
 
 #[cfg(test)]
@@ -172,13 +60,20 @@ mod tests {
     use culprit_protocol::{
         DiagnosticEvidenceRef, IncidentDatabaseSelector, NativeRecordIdentity, REPRESENTATION_VERSION, TelemetryStream,
         batch_id,
-        derived_diagnosis::participants::{
-            DerivedActor, DerivedParticipantStatement, DerivedSighting, DerivedSightingWait, DerivedStatement,
+        derived_diagnosis::{
+            DerivedCase,
+            participants::{
+                DerivedActor, DerivedParticipantStatement, DerivedSighting, DerivedSightingWait, DerivedStatement,
+            },
         },
         reports::incident_history_report::IncidentHistoryReport,
     };
 
-    use super::*;
+    use super::{super::cases::append_participant, *};
+    use culprit_checks::case::words;
+    use culprit_core::DerivedIncident;
+    use culprit_model::EngineId;
+    use culprit_protocol::derived_diagnosis::participants::DerivedParticipant;
 
     fn actor(id: &str) -> ActivityKey {
         ActivityKey {
@@ -241,9 +136,7 @@ mod tests {
             original_interval: None,
             revision_reference: evidence("55"),
             victim_summary: messages.victim_summary.render(),
-            participants: case.participants,
-            attribution_status: case.status,
-            mechanism: None,
+            case: DerivedCase::new(case.verdict, Vec::new(), case.participants),
             developer_action: messages.developer_action.render(),
             verification: messages.verification.render(),
             messages,

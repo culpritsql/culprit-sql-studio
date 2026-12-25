@@ -8,7 +8,7 @@ use crate::telemetry::{
 };
 use crate::{PageWaitActivityEvidence, evidence::NativeProjection};
 use culprit_evidence::original_projection::state::{CapturedRows, SnapshotEnvelope};
-use culprit_model::{engine_access::EngineAccess, locate_error};
+use culprit_model::{derived_diagnosis::DerivedClaimKind, engine_access::EngineAccess, locate_error};
 use culprit_mssql::dataset::{DatasetRules, IncidentFamily};
 use culprit_mssql::operations::compiler_receipts::CompilerInput;
 use culprit_mssql::request_work::compiler::focus::CompilerEvidence;
@@ -67,7 +67,7 @@ pub fn compilation(original: &NativeProjection<'_>, position: usize) -> Result<E
     if let Some(waiter) = waiter.filter(|waiter| waiter.request.recorded_text().1.is_available())
         && let Some(code) = &waiter.request.code
     {
-        explanation.append_mechanism_message(culprit_checks::blocking::code_note(code));
+        explanation.claim(DerivedClaimKind::Observed, culprit_checks::blocking::code_note(code));
     }
     Ok(explanation)
 }

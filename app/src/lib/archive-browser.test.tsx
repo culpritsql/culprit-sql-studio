@@ -45,19 +45,24 @@ test("an incident says how far the cause is known, who took part, and who waited
   expect(html).toContain("database-user"); expect(html).not.toContain("<img"); expect(html).not.toContain("<script>"); expect(html).toContain("&lt;script&gt;"); expect(html).toContain("&lt;img");
   expect(html).not.toContain("interrupt_session"); expect(html).not.toContain("Kill session");
   expect(html).not.toMatch(/<details[^>]*\bopen(?:=|\s|>)/);
-  incident.participants = { ...incident.participants, entries: [], edges: [] }; incident.attribution_status = "unestablished"; incident.mechanism = null;
+  expect(html).toContain("Session presentation-blocker kept 1 request waiting.");
+  expect(html).toContain(t("view.case.said", { kind: t("view.case.claim.observed"), text: "Original lock dependency" }));
+  expect(html).toContain(t("view.case.said", { kind: t("view.case.claim.hypothesis"), text: "The lock could have grown to the whole table" }));
+  expect(html).toContain(t("view.case.impact.longest", { longest: "4.2 s" }));
+  const reason = { text: t("view.case.status.unestablished") };
+  incident.case = { ...incident.case, headline: null, status: "unestablished", confidence: { level: "low", reasons: [reason] }, impact: { score: 0, waiting: null, shares: [] }, claims: [], participants: { ...incident.case.participants, entries: [], edges: [] } };
   const unknown = renderToStaticMarkup(<ArchiveIncident value={value} />); expect(unknown).toContain(t("view.case.status.unestablished").replaceAll("'", "&#x27;")); expect(unknown).toContain(t("ui.archives.mechanism_unknown"));
 });
 
 test("a session without SQL still shows its client and what it waited for", () => {
   const value = warehouseIncidentCase();
   const incident = value.report.incidents[0]!;
-  const waiter = incident.participants.entries[0]!;
+  const waiter = incident.case.participants.entries[0]!;
   waiter.statements = [];
   waiter.client = { application: "nightly-import", user: "orders_job", host: "worker-7" };
   waiter.sightings = [{ observed_at: "2026-11-22T10:00:00Z", waited: true, state: "waiting", native_state: null, command: null, database: "shop <script>", elapsed_ms: null, last_request_started_ms: null, last_request_ended_ms: null, logged_in_ms: null,
     wait: { wait_type: "PAGELATCH_EX", resources: [{ kind: "memory-page", native: { id: "2:1:128", qualifiers: {} } }], elapsed_ms: "4200" }, transaction: null, evidence: waiter.evidence[0]! }];
-  incident.participants = { ...incident.participants, entries: [waiter], edges: [] };
+  incident.case.participants = { ...incident.case.participants, entries: [waiter], edges: [] };
   const html = renderToStaticMarkup(<ArchiveIncident value={value} onArtifacts={() => {}} />);
   for (const shown of ["Session presentation-waiter", "nightly-import", "orders_job", "worker-7", "shop &lt;script&gt;", "PAGELATCH_EX", "2:1:128", "4.2"]) expect(html).toContain(shown);
   expect(html).toContain(t("artifact.ui.open"));
@@ -65,7 +70,7 @@ test("a session without SQL still shows its client and what it waited for", () =
 
 test("a request without a current statement shows its procedure and says that the statement isn't known", () => {
   const value = warehouseIncidentCase();
-  const known = value.report.incidents[0]!.participants.entries[0]!.statements[0]!;
+  const known = value.report.incidents[0]!.case.participants.entries[0]!.statements[0]!;
   if (known.kind !== "suffered") throw new Error("Expected the statement that waited");
   known.statement.sql = { state: "unavailable", reason: "not-collected" };
   known.statement.code = { identity: { handle: "0x03", database_id: null }, phase: "ended", content: { kind: "module", object: { id: "42", qualifiers: {} }, name: "sales.close_day" } } as unknown as NonNullable<typeof known.statement.code>;

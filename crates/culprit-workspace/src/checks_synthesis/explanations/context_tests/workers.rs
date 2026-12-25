@@ -212,10 +212,10 @@ async fn worker_question_uses_canonical_originals_and_keeps_victim_blocker_paral
     for id in ["62", "64"] {
         assert_eq!(incident.session(id).roles, [Role::Context].into(), "{id}");
     }
-    let [wait] = &incident.participants.edges[..] else { panic!("{:?}", incident.participants.edges) };
+    let [wait] = &incident.case.participants.edges[..] else { panic!("{:?}", incident.case.participants.edges) };
     assert_eq!(wait.blocker_id(), Some(contributor.id()));
     assert_eq!(wait.waiter, incident.session("62").id());
-    assert!(incident.mechanism.as_ref().unwrap().contains(&t!(
+    assert!(incident.claimed().contains(&t!(
         "view.worker_starvation.summary",
         tasks = "5",
         workers = "4",
@@ -266,7 +266,7 @@ async fn sessionless_shared_trigger_never_invents_a_database_or_victim_and_retai
     assert_eq!(incident.entry.episode_id, retained_revision.episode.id);
     assert!(incident.entry.original.as_ref().is_some_and(|reference| reference.capture == *history.capture()));
     assert!(incident.database.is_none());
-    assert!(incident.participants.is_empty());
+    assert!(incident.case.participants.is_empty());
     assert!(
         incident.entry.reasons.iter().any(|text| text.as_str() == t!("view.worker_starvation.unassigned", count = "1"))
     );
@@ -358,7 +358,7 @@ async fn query_detail_cap_is_explicit_while_the_full_bounded_worker_point_remain
     let diagnosis = project(&[&history, &original, &result], vec![]).unwrap();
     diagnosis.validate().unwrap();
     let incident = &diagnosis.incidents[0];
-    assert!(incident.participants.entries.len() <= MAX_PARTICIPANTS);
+    assert!(incident.case.participants.entries.len() <= MAX_PARTICIPANTS);
     assert!(incident.entry.reasons.iter().any(|text| text.as_str()
         == t!(
             "view.worker_starvation.presentation_limited",
@@ -431,7 +431,7 @@ async fn unavailable_diagnostic_worker_preserves_starvation_episode_without_fals
         );
         assert_eq!(incident.with(Role::Affected).len(), usize::from(!shared));
         assert!(incident.others().is_empty());
-        assert_eq!(incident.attribution_status, DerivedAttributionStatus::Unestablished);
+        assert_eq!(incident.case.status, DerivedAttributionStatus::Unestablished);
         assert!(
             incident
                 .entry
@@ -469,11 +469,7 @@ async fn competing_blocking_parallel_and_preemptive_mechanisms_and_resolved_reco
     let b_inc = &b_gold.incidents[0];
     assert_eq!(b_inc.only(Role::Holder).session_id().as_deref(), Some("63"));
     assert!(b_inc.with(Role::Contributor).is_empty());
-    assert!(b_inc.mechanism.as_ref().unwrap().contains(&t!(
-        "view.worker_starvation.mechanism",
-        kind = "blocked",
-        count = "1"
-    )));
+    assert!(b_inc.claimed().contains(&t!("view.worker_starvation.mechanism", kind = "blocked", count = "1")));
 
     // 2. Pure parallel worker occupation: only whoever has the workers, task-vs-DOP disclaimer explicit.
     let (p_orig, p_res, p_hist) = answered(false, 870_210, |point| {
@@ -491,11 +487,7 @@ async fn competing_blocking_parallel_and_preemptive_mechanisms_and_resolved_reco
     let p_inc = &p_gold.incidents[0];
     assert!(p_inc.with(Role::Holder).is_empty());
     assert!(p_inc.only(Role::Contributor).is_supported());
-    assert!(p_inc.mechanism.as_ref().unwrap().contains(&t!(
-        "view.worker_starvation.mechanism",
-        kind = "parallel",
-        count = "2"
-    )));
+    assert!(p_inc.claimed().contains(&t!("view.worker_starvation.mechanism", kind = "parallel", count = "2")));
     assert!(p_inc.entry.reasons.iter().any(|text| text.as_str() == t!("view.worker_starvation.units")));
 
     // 3. Pure preemptive external wait occupation: whoever has the workers, with the "preemptive" mechanism.
@@ -529,11 +521,7 @@ async fn competing_blocking_parallel_and_preemptive_mechanisms_and_resolved_reco
     let e_gold = project(&[&e_hist, &e_orig, &e_res], vec![]).unwrap();
     e_gold.validate().unwrap();
     let e_inc = &e_gold.incidents[0];
-    assert!(e_inc.mechanism.as_ref().unwrap().contains(&t!(
-        "view.worker_starvation.mechanism",
-        kind = "preemptive",
-        count = "1"
-    )));
+    assert!(e_inc.claimed().contains(&t!("view.worker_starvation.mechanism", kind = "preemptive", count = "1")));
     assert!(!e_inc.with(Role::Contributor).is_empty());
 
     // 4. Resolved lifecycle retains who had the workers, with their client, and the mechanism.
@@ -585,5 +573,5 @@ async fn competing_blocking_parallel_and_preemptive_mechanisms_and_resolved_reco
     let [res_inc] = res_gold.incidents.as_slice() else { panic!() };
     assert_eq!(res_inc.entry.lifecycle, DiagnosticLifecycle::Resolved);
     assert_eq!(res_inc.with(Role::Contributor), p_inc.with(Role::Contributor));
-    assert_eq!(res_inc.mechanism, p_inc.mechanism);
+    assert_eq!(res_inc.claimed(), p_inc.claimed());
 }

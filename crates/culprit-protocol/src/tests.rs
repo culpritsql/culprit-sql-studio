@@ -749,6 +749,11 @@ fn export_protocol_declarations() {
     derived_diagnosis::DerivedChange::<()>::export(&config).unwrap();
     derived_diagnosis::DerivedFinding::<()>::export(&config).unwrap();
     derived_diagnosis::DerivedIncident::export(&config).unwrap();
+    derived_diagnosis::DerivedCase::export(&config).unwrap();
+    derived_diagnosis::DerivedClaim::export(&config).unwrap();
+    derived_diagnosis::DerivedConfidence::export(&config).unwrap();
+    derived_diagnosis::DerivedImpact::export(&config).unwrap();
+    derived_diagnosis::DerivedWaiting::export(&config).unwrap();
     derived_diagnosis::participants::DerivedParticipants::export(&config).unwrap();
     derived_diagnosis::participants::DerivedParticipant::export(&config).unwrap();
     derived_diagnosis::participants::DerivedActor::export(&config).unwrap();
@@ -773,8 +778,6 @@ fn export_protocol_declarations() {
     derived_diagnosis::participants::ResponsibleStatement::export(&config).unwrap();
     derived_diagnosis::participants::ResponsiblePart::export(&config).unwrap();
     derived_diagnosis::participants::DerivedPartProof::export(&config).unwrap();
-    derived_diagnosis::DerivedQuery::export(&config).unwrap();
-    derived_diagnosis::DerivedCause::export(&config).unwrap();
     derived_diagnosis::messages::DerivedIncidentMessages::export(&config).unwrap();
     derived_diagnosis::messages::IncidentEvidenceMessages::export(&config).unwrap();
     blocking::HeadKind::export(&config).unwrap();

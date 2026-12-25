@@ -23,7 +23,7 @@ async fn canonical_serial_tvp_work_stays_with_the_affected_request_and_its_clien
         let incident = &result.incidents[0];
         is_the_profiled_request(incident, &basis, &profile);
         assert!(incident.others().is_empty() && incident.blames_no_statement());
-        assert!(incident.mechanism.as_ref().unwrap().contains("one observed serial scan"));
+        assert!(incident.claimed().contains("one observed serial scan"));
         assert!(
             incident.entry.reasons.iter().any(|text| text.as_str() == t!("view.execution_profile.input.causality"))
         );
@@ -70,14 +70,14 @@ async fn unknown_kind_ended_reused_missing_and_incompatible_work_cannot_create_a
         let incident = &result.incidents[0];
         assert!(incident.others().is_empty());
         if matches!(case, Case::UnknownKind) {
-            assert!(incident.mechanism.as_deref().unwrap_or("").contains("kind is unknown"));
-            assert!(!incident.mechanism.as_deref().unwrap_or("").contains("to a table-valued parameter"));
+            assert!(incident.claimed().contains("kind is unknown"));
+            assert!(!incident.claimed().contains("to a table-valued parameter"));
         } else {
-            assert!(!incident.mechanism.as_deref().unwrap_or("").contains("output exceeds"));
+            assert!(!incident.claimed().contains("output exceeds"));
         }
         let missing = project(&[&history, &basis, &work], vec![]).unwrap();
         assert!(missing.incidents[0].others().is_empty());
-        assert!(!missing.incidents[0].mechanism.as_deref().unwrap_or("").contains("one observed serial scan"));
+        assert!(!missing.incidents[0].claimed().contains("one observed serial scan"));
     }
 }
 
@@ -90,14 +90,14 @@ async fn canonical_lightweight_output_reaches_same_gold_with_native_caller_and_r
     let incident = &result.incidents[0];
     is_the_profiled_request(incident, &basis, &profile);
     assert!(incident.others().is_empty() && incident.blames_no_statement());
-    assert_eq!(incident.attribution_status, DerivedAttributionStatus::Unestablished);
-    assert!(incident.mechanism.as_ref().unwrap().contains(&t!(
+    assert_eq!(incident.case.status, DerivedAttributionStatus::Unestablished);
+    assert!(incident.claimed().contains(&t!(
         "view.execution_profile.input.output_so_far",
         operator_id = "0",
         rows = "512",
         estimate = "1"
     )));
-    assert!(!incident.mechanism.as_ref().unwrap().contains("one observed serial scan"));
+    assert!(!incident.claimed().contains("one observed serial scan"));
     assert!(incident.developer_action.contains(&t!("view.execution_profile.input.action")));
     assert_eq!(project(&captures, vec![]).unwrap(), result);
 }
@@ -110,14 +110,11 @@ async fn partial_unknown_kind_and_foreign_profile_do_not_fill_missing_gold_execu
         result.validate().unwrap();
         assert!(result.incidents[0].others().is_empty());
         let words = t!("view.execution_profile.input.output_so_far", operator_id = "0", rows = "512", estimate = "1");
-        assert_eq!(
-            result.incidents[0].mechanism.as_deref().unwrap_or("").contains(&words),
-            matches!(case, Case::LightweightUnknownKind)
-        );
+        assert_eq!(result.incidents[0].claimed().contains(&words), matches!(case, Case::LightweightUnknownKind));
         let (_, _, foreign, _) = originals(Case::Lightweight, 998301 + index as u64 * 10).await;
         let unavailable = project(&[&history, &basis, &work, &foreign], vec![]).unwrap();
         unavailable.validate().unwrap();
         assert!(unavailable.incidents[0].others().is_empty());
-        assert!(!unavailable.incidents[0].mechanism.as_deref().unwrap_or("").contains(&words));
+        assert!(!unavailable.incidents[0].claimed().contains(&words));
     }
 }

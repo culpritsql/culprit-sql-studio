@@ -8,7 +8,7 @@ use crate::{
 };
 use culprit_model::{
     PlanRuleId, Result,
-    derived_diagnosis::DerivedParticipantRole as Role,
+    derived_diagnosis::{DerivedClaimKind, DerivedParticipantRole as Role},
     engine_access::PlanView,
     error_detail::DeliveryProblem,
     i18n::Message,
@@ -122,7 +122,6 @@ fn explain_insights(
     qualified_relational: &BTreeSet<u32>,
     parameter_mechanism: Option<&RetainedParameterMechanism>,
 ) -> Option<()> {
-    let mut mechanisms = Vec::new();
     let mut actions = Vec::new();
     let mut verifies = Vec::new();
     if !qualified_relational.is_empty() {
@@ -140,18 +139,17 @@ fn explain_insights(
                 }
             }
         }
-        mechanisms.push(Message::paragraph(details));
+        explanation.claim(DerivedClaimKind::Supports, Message::paragraph(details));
         verifies.push(message!("view.relational_input_question.verify"));
     }
     if let Some(mechanism) = parameter_mechanism
         && let Some(context) = all_items.iter().find(|item| item.rule == PortablePlanRule::ParameterContext.id())
     {
         let (detail, action, verify) = parameter_wording(all_items, context, mechanism)?;
-        mechanisms.push(detail);
+        explanation.claim(DerivedClaimKind::Supports, detail);
         actions.push(action);
         verifies.push(verify);
     }
-    explanation.mechanism = paragraphs(mechanisms);
     explanation.action = paragraphs(actions);
     explanation.verify = paragraphs(verifies);
     explanation.add_limitation(message!("view.relational_input_question.execution_limit"));
@@ -225,7 +223,8 @@ mod tests {
         let insights = [insight.clone(), insight];
         let mut words = IncidentExplanation::default();
         explain_insights(&mut words, &insights, &matching, None).unwrap();
-        assert!(words.mechanism.unwrap().is_catalog_message());
+        let [(DerivedClaimKind::Supports, said)] = words.claims.as_slice() else { panic!("{:?}", words.claims) };
+        assert!(said.is_catalog_message());
         assert_eq!(
             words.action,
             Some(Message::sequence(vec![message!("view.relational_input_question.action"), fix], "\n\n"))

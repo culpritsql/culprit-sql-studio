@@ -43,7 +43,7 @@ async fn missing_profile_original_never_uses_recorded_reuse_to_fabricate_runtime
     let diagnosis = project(&[&history, &basis, &work], vec![]).unwrap();
     let incident = &diagnosis.incidents[0];
     assert!(incident.others().is_empty());
-    assert!(!incident.mechanism.as_ref().is_some_and(|text| text.contains("9007199254740993")));
+    assert!(!incident.claimed().contains("9007199254740993"));
     assert!(
         incident.entry.reasons.iter().any(|text| text.as_str() == t!("view.execution_profile.reused_input_context")),
         "recorded acquisition and current raw-input availability are different"

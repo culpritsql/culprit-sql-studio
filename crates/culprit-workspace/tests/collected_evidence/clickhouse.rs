@@ -10,7 +10,12 @@ use culprit_clickhouse_knowledge::{
 };
 use culprit_core::evidence::EvidenceCapture;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
-use culprit_model::{coverage::StateSourceCoverage, plan::DefinitionPayload};
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    derived_diagnosis::{DerivedClaimKind, DerivedParticipantRole},
+    plan::DefinitionPayload,
+};
+use culprit_protocol::derived_diagnosis::participants::DerivedStatementIdentity;
 
 #[tokio::test]
 async fn retained_failed_insert_yields_an_actionable_finding_from_its_native_row() {
@@ -80,11 +85,20 @@ async fn retained_failed_insert_yields_an_actionable_finding_from_its_native_row
     assert_eq!(portable.title, live.title);
     assert_eq!(portable.impact.score, live.impact.score);
     assert_eq!(portable.verify, live.verify);
-    let query = retained.query.as_ref().expect("associated family from the same capture");
-    assert_eq!(query.identity.query_id, "941122");
+    let [failed] = &retained.case.participants.entries[..] else { panic!("{:?}", retained.case.participants) };
+    let is = |role| failed.is(role);
+    assert!(is(DerivedParticipantRole::Affected) && !is(DerivedParticipantRole::Contributor), "it met too many parts");
+    let [known] = &failed.statements[..] else { panic!("{failed:?}") };
+    let Some(DerivedStatementIdentity::QueryHistory(query) | DerivedStatementIdentity::StatementCounters(query)) =
+        &known.statement().identity
+    else {
+        panic!("{known:?}")
+    };
+    assert_eq!(query.query_id, "941122");
     assert!(
-        matches!(&query.sql, DefinitionPayload::Available{text,..} if text == "INSERT INTO sales.orders VALUES (?)")
+        matches!(&known.statement().sql, DefinitionPayload::Available{text,..} if text == "INSERT INTO sales.orders VALUES (?)")
     );
+    let [definition] = &failed.evidence[..] else { panic!("associated family from the same capture") };
 
     let original = capture.verified_original().unwrap();
     let position = original
@@ -96,14 +110,14 @@ async fn retained_failed_insert_yields_an_actionable_finding_from_its_native_row
         })
         .unwrap();
     let explanation = original_observation_in(&original, position, &roster).unwrap();
-    let message = explanation.mechanism.as_ref().unwrap();
+    let [(DerivedClaimKind::Observed, message)] = &explanation.claims[..] else { panic!("{:?}", explanation.claims) };
     let mechanism = message.render();
     assert!(mechanism.contains("TOO_MANY_PARTS"));
     assert!(message.is_translatable());
     assert!(explanation.verify.as_ref().unwrap().render().contains("node-a"));
     let [context] = explanation.context_evidence.as_slice() else { panic!("one family from the same capture") };
-    assert_eq!(context.reference.as_ref(), Some(&query.reference));
-    assert!(context.label.contains(&query.identity.query_id), "{}", context.label);
+    assert_eq!(context.reference.as_ref(), Some(definition));
+    assert!(context.label.contains(&query.query_id), "{}", context.label);
     assert_eq!(context.capture, original.reference(position).unwrap().capture_ref());
     let excluded = culprit_portable_roster::builtin_subset(&[]).unwrap();
     let refused = original_observation_in(&original, position, &excluded).err().unwrap();

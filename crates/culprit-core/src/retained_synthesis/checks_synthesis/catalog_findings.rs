@@ -15,10 +15,8 @@ pub(super) fn project(
         &analysis.limitations,
         &analysis.companion_inputs,
         |finding| {
-            Ok(FindingEvidence {
-                links: analysis.provenance.references(originals, &finding.facts.catalog_refs)?,
-                query: None,
-            })
+            let links = analysis.provenance.references(originals, &finding.facts.catalog_refs)?;
+            Ok(FindingEvidence::of_rows(links))
         },
     )
 }

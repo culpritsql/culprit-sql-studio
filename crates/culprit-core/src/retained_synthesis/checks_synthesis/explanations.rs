@@ -20,7 +20,7 @@ use super::{
     Roster, SnapshotDataset, TelemetryRecord, invalid,
 };
 use crate::retained_synthesis::collected_evidence::native_operations::{OperationalProjection, declared_meaning};
-use culprit_model::{locate_error, workload::heavy::HeavyStatement};
+use culprit_model::{derived_diagnosis::DerivedClaimKind, locate_error, workload::heavy::HeavyStatement};
 pub use culprit_protocol::derived_diagnosis::explanation::IncidentExplanation as Explanation;
 use culprit_protocol::{
     DiagnosticCaptureRef, DiagnosticLifecycle, derived_diagnosis::participants::DerivedParticipants,
@@ -161,14 +161,14 @@ impl<'a> IncidentExplanations<'a> {
                 if unexplained {
                     let poll = activity::recorded(basis)?;
                     let mut recorded = Self::recorded_request(&poll, actor, episode, self.answers(episode)?, owner)?;
-                    if case.has_mechanism() {
+                    if case.has_claims() {
                         // An answer about the whole database gave the cause. It doesn't name the request that waited.
                         recorded = Explanation { victim_summary: recorded.victim_summary, ..Explanation::default() };
                     }
                     case.add(recorded)?;
                 }
                 if let Some(code) = &actor.code {
-                    case.append_mechanism_message(culprit_checks::blocking::code_note(code));
+                    case.claim(DerivedClaimKind::Observed, culprit_checks::blocking::code_note(code));
                 }
                 if let Some(commit) =
                     crate::analysis::commit_pipeline::incident_in(self.originals.all(), &episode.first, actor, owner)?
@@ -187,7 +187,7 @@ impl<'a> IncidentExplanations<'a> {
             sentences.for_each(|sentence| case.add_limitation(sentence));
         }
         for sentence in episode.recurrence.iter().flat_map(culprit_checks::blocking::how_often) {
-            case.append_mechanism_message(sentence);
+            case.claim(DerivedClaimKind::Observed, sentence);
         }
         Ok(case.judge())
     }
@@ -255,12 +255,16 @@ fn from_report<'a>(
         ReportInput::Statement(opened) => Ok(culprit_checks::work_share::incident::explanation(opened)),
         ReportInput::Provider(incident) => {
             let native = incident.native();
-            let mut explanation =
-                Explanation::from_messages(native.title(), native.next_step(episode.lifecycle), native.verification());
+            let mut explanation = Explanation::from_messages(
+                DerivedClaimKind::Observed,
+                native.title(),
+                native.next_step(episode.lifecycle),
+                native.verification(),
+            );
             if let Some(detail) =
                 incident.describe_original(original.source(), &original.records()[position].row().record)
             {
-                explanation.append_mechanism_message(detail.explanation);
+                explanation.claim(DerivedClaimKind::Observed, detail.explanation);
                 if episode.lifecycle != DiagnosticLifecycle::Resolved
                     && let Some(action) = detail.investigation
                 {

@@ -1,5 +1,8 @@
-import type { DerivedAttributionStatus } from "../gen/DerivedAttributionStatus";
+import type { DerivedClaim } from "../gen/DerivedClaim";
+import type { DerivedClaimKind } from "../gen/DerivedClaimKind";
+import type { DerivedConfidence } from "../gen/DerivedConfidence";
 import type { DerivedHistoryMatch } from "../gen/DerivedHistoryMatch";
+import type { DerivedImpact } from "../gen/DerivedImpact";
 import type { DerivedLockBasis } from "../gen/DerivedLockBasis";
 import type { DerivedNarrowing } from "../gen/DerivedNarrowing";
 import type { DerivedParticipant } from "../gen/DerivedParticipant";
@@ -14,10 +17,14 @@ import type { DerivedStatementProof } from "../gen/DerivedStatementProof";
 import type { DerivedStatementSupport } from "../gen/DerivedStatementSupport";
 import type { DerivedUnproven } from "../gen/DerivedUnproven";
 import type { DerivedWaitEdge } from "../gen/DerivedWaitEdge";
+import type { DerivedWaiting } from "../gen/DerivedWaiting";
+import type { RecordedShare } from "../gen/RecordedShare";
 import type { ResponsiblePart } from "../gen/ResponsiblePart";
 import type { TransactionWaitOwner } from "../gen/TransactionWaitOwner";
+import type { WaitClass } from "../gen/WaitClass";
+import type { WorkMeasure } from "../gen/WorkMeasure";
 import { nativeTextPreview } from "../components/NativeObservationFields";
-import { count, duration } from "./format";
+import { count, duration, percent } from "./format";
 import { key, t } from "./i18n";
 
 // The same messages as in the command line and the tools (`culprit_checks::case::words`). Nothing is decided here: every
@@ -26,14 +33,6 @@ import { key, t } from "./i18n";
 const name = (value: string) => nativeTextPreview(value, 500);
 const waited = (ms: string) => duration(Number(ms));
 
-const STATUS: Record<DerivedAttributionStatus, string> = {
-  unestablished: key("view.case.status.unestablished"),
-  "actor-only": key("view.case.status.actor_only"),
-  "candidates-only": key("view.case.status.candidates_only"),
-  narrowed: key("view.case.status.narrowed"),
-  "part-confirmed": key("view.case.status.part_confirmed"),
-  "statement-confirmed": key("view.case.status.statement_confirmed"),
-};
 const ROLE: Record<DerivedParticipantRole, string> = {
   affected: key("view.case.role.affected"),
   "intermediate-blocker": key("view.case.role.intermediate_blocker"),
@@ -72,8 +71,11 @@ const SUPPORT: Record<Exclude<DerivedStatementSupport["kind"], "in-last-request"
   "writes-blocked-object": key("view.case.support.writes_blocked_object"),
   "own-transaction": key("view.case.support.own_transaction"),
   "seen-on-object": key("view.case.support.seen_on_object"),
+  "waited-in-ring": key("view.case.support.waited_in_ring"),
   "held-scarce-resource": key("view.case.support.held_scarce_resource"),
   "own-plan": key("view.case.support.own_plan"),
+  "measured-work": key("view.case.support.measured_work"),
+  "found-by-check": key("view.case.support.found_by_check"),
 };
 const PROOF: Record<Exclude<DerivedStatementProof["kind"], "statement-transaction">, string> = {
   "measured-work": key("view.case.proof.measured_work"),
@@ -112,8 +114,74 @@ const PART: Record<DerivedPartKind, string> = {
   "service-limit": key("view.case.part.service_limit"),
 };
 
-export function caseStatus(status: DerivedAttributionStatus): string {
-  return t(STATUS[status]);
+// The branches of the message for the whole, as `culprit_checks::work_share` chooses them.
+const WORK: Record<Exclude<WorkMeasure["kind"], "wait">, string> = {
+  elapsed: "elapsed",
+  cpu: "cpu",
+  "logical-reads": "logical_reads",
+  "physical-reads": "physical_reads",
+  calls: "other",
+  rows: "other",
+};
+const WAITED_FOR: Record<WaitClass, string> = {
+  lock: "lock",
+  latch: "latch",
+  storage: "storage",
+  io: "io",
+  log: "log",
+  "log-governance": "log",
+  network: "network",
+  memory: "memory",
+  parallelism: "parallelism",
+  compilation: "compilation",
+  workers: "workers",
+  cpu: "other",
+  rpc: "other",
+  rows: "other",
+  other: "other",
+};
+
+const CLAIM: Record<DerivedClaimKind, string> = {
+  observed: key("view.case.claim.observed"),
+  supports: key("view.case.claim.supports"),
+  hypothesis: key("view.case.claim.hypothesis"),
+};
+
+/** What a sentence may be used for always stands beside it. */
+export function claimWords({ kind, text }: DerivedClaim): string {
+  return t("view.case.said", { kind: t(CLAIM[kind]), text: nativeTextPreview(text.text, 2000) });
+}
+
+/** How sure the answer is, and why. */
+export function confidenceWords({ level, reasons }: DerivedConfidence): string[] {
+  return [t("view.case.confidence", { level }), ...reasons.map(({ text }) => nativeTextPreview(text, 2000))];
+}
+
+/** How many waited at once and for how long, and of which recorded work it did most. */
+export function impactWords({ waiting, shares }: DerivedImpact): string[] {
+  const lost = shares.some((share) => share.own_extent === "at-least" || share.whole_extent === "at-least");
+  return [
+    ...(waiting ? waitingWords(waiting) : []), ...shares.flatMap(shareWords),
+    ...(lost ? [t("view.case.impact.lost")] : []),
+    ...(shares.some((share) => share.also_in_callers) ? [t("view.case.impact.in_callers")] : []),
+  ];
+}
+
+function waitingWords({ observed_at: at, requests, at_least, longest_ms }: DerivedWaiting): string[] {
+  const told = t("view.case.impact.waited", { at, least: at_least ? "yes" : "no", n: requests, count: count(requests) });
+  return longest_ms == null ? [told] : [told, t("view.case.impact.longest", { longest: waited(longest_ms) })];
+}
+
+/** A share always stands with both amounts, because a large part of very little is little. */
+function shareWords({ measure, own, whole, from, until, calls, periods, expected_periods }: RecordedShare): string[] {
+  const amount = measure.kind === "elapsed" || measure.kind === "cpu" || measure.kind === "wait" ? duration : count;
+  const of = t("check.work_share.of", { of: measure.kind === "wait" ? WAITED_FOR[measure.class] : WORK[measure.kind] });
+  const had = t("view.case.impact.share", { from, until, share: percent(whole > 0 ? own / whole : 0), of, own: amount(own), whole: amount(whole) });
+  return [
+    had,
+    ...(calls != null && calls > 0 ? [t("view.case.impact.calls", { calls: count(calls), each: amount(own / calls) })] : []),
+    ...(periods < expected_periods ? [t("view.case.impact.periods", { read: count(periods), all: count(expected_periods) })] : []),
+  ];
 }
 
 export function participantName({ actor }: DerivedParticipant): string {
@@ -178,6 +246,12 @@ export function historyWords(found: DerivedHistoryMatch): string {
         t("view.case.history.query", { query: name(found.query.query_id) }),
         ...found.plans.map(({ identity, link }) => t(link === "running" ? "view.case.history.plan_running" : "view.case.history.plan_historical", { plan: name(identity.plan_id) })),
       ].join(" ");
+    case "recorded": {
+      const { members, omitted } = found.family;
+      const n = members.length + (omitted?.members ?? 0), plans = members.flatMap((member) => member.plans);
+      const all = t("view.case.history.recorded", { n, count: count(n), queries: listed(members.map((member) => member.query)) });
+      return plans.length === 0 ? all : `${all} ${t("view.case.history.plans", { plans: plans.map((plan) => name(plan.plan_id)).join(", ") })}`;
+    }
   }
 }
 
@@ -267,6 +341,9 @@ export function partWords(part: ResponsiblePart, participants: DerivedParticipan
       break;
     case "reached-limit":
       words.push(t("view.case.part.reached_limit"));
+      break;
+    case "found-by-check":
+      words.push(t("view.case.part.found_by_check"));
       break;
     case "ran-as-participant":
       words.push(t("view.case.part.ran_as", { who: nameOf(part.proof.participant, participants) }));

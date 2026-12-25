@@ -18,6 +18,8 @@ pub mod type_schema;
 pub mod workers;
 
 use culprit_model::{Digest, Engine, Roster, plan::DefinitionPayload};
+#[cfg(test)]
+use culprit_protocol::derived_diagnosis::explanation::IncidentExplanation;
 
 /// Put the statement back as its producer sent it, before its values were hidden.
 pub fn restore_raw_statement(payload: &mut DefinitionPayload, raw: &str) {
@@ -27,6 +29,13 @@ pub fn restore_raw_statement(payload: &mut DefinitionPayload, raw: &str) {
     assert_ne!(text.as_str(), raw, "fixture must exercise SQL redaction");
     *text = raw.into();
     *sha256 = Digest::sha256(raw.as_bytes());
+}
+
+/// What an explanation says of the cause, and after it what it says isn't known.
+#[cfg(test)]
+pub fn told(explanation: &IncidentExplanation) -> String {
+    let known = explanation.claims.iter().map(|(_, said)| said);
+    known.chain(&explanation.limitations).map(culprit_model::i18n::Message::render).collect::<Vec<_>>().join(" ")
 }
 
 /// SQL Server without any other engine beside it.

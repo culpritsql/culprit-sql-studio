@@ -1,8 +1,8 @@
 //! Exercise the portable admission budget with a real stored finding.
 mod tests {
-    use super::super::OutputBudget;
+    use super::super::{OutputBudget, finding_context::with_its_case};
     use crate::test_support::captures;
-    use culprit_evidence::original_projection::finding::{FindingEvidence, FindingLinks, FindingRows};
+    use culprit_evidence::original_projection::finding::{FindingLinks, FindingRows};
     use culprit_model::{
         NativePlanIdentity, NativeQueryIdentity, TelemetryInterval, WaitClass,
         finding::FindingStatement,
@@ -19,8 +19,8 @@ mod tests {
     use culprit_protocol::{
         DiagnosticEvidenceRef,
         derived_diagnosis::{
-            DerivedDiagnosisDescription, DerivedQuery, MAX_DERIVED_RECORD_BYTES, MAX_DERIVED_REFERENCES,
-            MAX_DERIVED_SQL_BYTES,
+            DefinedQuery, DerivedDiagnosisDescription, MAX_DERIVED_REFERENCES, MAX_DERIVED_SQL_BYTES,
+            participants::DerivedHistoryMatch,
         },
     };
     use std::collections::BTreeMap;
@@ -41,21 +41,23 @@ mod tests {
         let (description, owner, row) = stored();
         let mut budget = OutputBudget::new(&(), 1_000_000, 1, 1_000_000, 0).unwrap();
         let mut rows = FindingRows::new(&description, row.database.clone(), owner.spec(), &mut budget);
-        let evidence = || FindingEvidence { links: links(&row.inputs), query: row.query.clone() };
+        let (case, evidence) = (|| row.case.clone(), || links(&row.inputs));
         let original = &row.finding;
-        rows.admit(original, original.clone(), evidence()).unwrap();
-        rows.admit(original, original.clone(), evidence()).unwrap();
+        rows.admit(original, original.clone(), case(), evidence()).unwrap();
+        rows.admit(original, original.clone(), case(), evidence()).unwrap();
         let mut changed = original.clone();
         changed.summary.push_str(" independent claim");
-        assert!(rows.admit(&changed, original.clone(), evidence()).is_err());
-        assert!(rows.admit(original, changed, evidence()).is_err());
-        let substituted = FindingEvidence { links: links(&[]), query: row.query.clone() };
+        assert!(rows.admit(&changed, original.clone(), case(), evidence()).is_err());
+        assert!(rows.admit(original, changed, case(), evidence()).is_err());
         assert!(!row.inputs.is_empty());
-        assert!(rows.admit(original, original.clone(), substituted).is_err());
+        assert!(rows.admit(original, original.clone(), case(), links(&[])).is_err());
+        let mut unsure = case();
+        unsure.impact.score += 1.0;
+        assert!(rows.admit(original, original.clone(), unsure, evidence()).is_err());
         let mut another = original.clone();
         another.id = culprit_model::FindingId::new(&original.check, "different").unwrap();
-        assert!(rows.admit(original, another.clone(), evidence()).is_err());
-        assert!(rows.admit(&another, another.clone(), evidence()).is_err());
+        assert!(rows.admit(original, another.clone(), case(), evidence()).is_err());
+        assert!(rows.admit(&another, another.clone(), case(), evidence()).is_err());
         assert_eq!(rows.finish().len(), 1);
     }
 
@@ -74,14 +76,16 @@ mod tests {
             let text = format!("SELECT {}id FROM orders", "orders.note, ".repeat(columns));
             let sql = DefinitionPayload::from_redacted_text(text.clone());
             let identity = serde_json::from_value(serde_json::json!({"query_id": "17", "qualifiers": {}})).unwrap();
-            let query = Some(DerivedQuery { identity, reference: row.inputs[0].clone(), sql });
+            let text = Some(DefinedQuery { identity, reference: row.inputs[0].clone(), sql });
+            let mut finding = row.finding.clone();
+            finding.subject.kind = culprit_model::finding::SubjectKind::Query;
+            let case = culprit_checks::case::of_finding(&finding, &finding.facts.base, text, None).unwrap();
             let mut budget = OutputBudget::for_replay(&()).unwrap();
             let mut rows = FindingRows::new(&description, row.database.clone(), owner.spec(), &mut budget);
-            rows.admit(&row.finding, row.finding.clone(), FindingEvidence { links: links(&inputs), query }).unwrap();
+            rows.admit(&finding, finding.clone(), case, links(&inputs)).unwrap();
             let saved = rows.finish().remove(0);
             assert!(saved.is_valid());
-            let statement = &saved.query.as_ref().unwrap().sql;
-            assert!(matches!(statement, DefinitionPayload::Available { text: saved, .. } if *saved == text));
+            assert_eq!(saved.case.first_sql(), Some(text.as_str()));
             let missing = saved.unlinked_inputs.unwrap().get() as usize;
             assert_eq!(saved.inputs.len() + missing, inputs.len(), "every row has a link or is counted");
             assert_eq!(saved.inputs, inputs[..saved.inputs.len()]);
@@ -154,18 +158,21 @@ mod tests {
         row.finding.facts.recorded_statement = Some(Box::new(recorded));
         let sql = DefinitionPayload::from_redacted_text("x".repeat(MAX_DERIVED_SQL_BYTES));
         let identity = serde_json::from_value(serde_json::json!({"query_id": "17", "qualifiers": {}})).unwrap();
-        let query = Some(DerivedQuery { identity, reference: row.inputs[0].clone(), sql });
+        let text = Some(DefinedQuery { identity, reference: row.inputs[0].clone(), sql });
 
         let mut budget = OutputBudget::for_replay(&()).unwrap();
         let mut rows = FindingRows::new(&description, row.database.clone(), owner.spec(), &mut budget);
-        rows.admit(&row.finding, row.finding.clone(), FindingEvidence { links: links(&row.inputs), query }).unwrap();
+        let measured = Some(row.inputs[0].clone());
+        let (finding, case) = with_its_case(row.finding.clone(), text, measured).unwrap();
+        rows.admit(&row.finding, finding, case, links(&row.inputs)).unwrap();
         let saved = rows.finish().remove(0);
         assert!(saved.is_valid());
         assert_eq!(saved.inputs, row.inputs);
-        assert!(serde_json::to_vec(&saved.finding).unwrap().len() <= MAX_DERIVED_RECORD_BYTES / 2);
-        let kept = saved.finding.facts.recorded_statement.as_deref().unwrap();
-        assert_eq!((kept.statement.members.len(), kept.statement.work()), (1, whole));
-        assert!(kept.statement.is_valid());
+        assert!(saved.finding.facts.recorded_statement.is_none(), "its case has it");
+        let known = saved.case.participants.entries[0].statements[0].statement();
+        let Some(DerivedHistoryMatch::Recorded { family, .. }) = &known.history else { panic!("{known:?}") };
+        assert_eq!((family.members.len(), family.work()), (1, whole));
+        assert!(family.is_valid());
         assert!(saved.finding.summary.contains("Only 1 of its 40 IDs is listed here"), "{}", saved.finding.summary);
     }
 }

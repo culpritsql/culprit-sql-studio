@@ -1,6 +1,6 @@
 //! Actual canonical replay reaches the same typed report and Gold role adapter, without a provider.
 
-use super::case_reading::{Ran, TakingPart, judged};
+use super::case_reading::{Claimed, Ran, TakingPart, judged};
 use super::*;
 use crate::collected_evidence::RetainedEvidenceFixture as Fixture;
 use culprit_model::blocking::{MetadataQueueIssue, MetadataQueueStatus};
@@ -47,10 +47,7 @@ async fn canonical_pending_gate_and_granted_holder_have_distinct_roles_sql_calle
             explanation.victim_summary.as_ref().map(|message| message.render()).as_deref(),
             Some(report.metadata_queue.explanations[0].victim_summary.as_str())
         );
-        assert_eq!(
-            explanation.mechanism.as_ref().map(|message| message.render()).as_deref(),
-            Some(report.metadata_queue.explanations[0].mechanism.as_str())
-        );
+        assert_eq!(explanation.claimed(), report.metadata_queue.explanations[0].mechanism.as_str());
         assert_eq!(fixture.recovery_object_reads(), opened);
     }
 }
@@ -132,7 +129,7 @@ async fn missing_canonical_rows_keep_partial_queue_evidence_and_name_nobody() {
     assert_eq!(report.observed_rows, 2);
     let partial = capture.verified_original().unwrap();
     let explanation = explanations::blocking_in(&partial, crate::fixture_admission::fixture_roster()).unwrap();
-    assert_eq!(judged(&explanation).status, DerivedAttributionStatus::Unestablished);
+    assert_eq!(judged(&explanation).verdict.status, DerivedAttributionStatus::Unestablished);
     assert!(explanation.participants.is_empty());
     assert!(report.limitations.iter().all(|limit| explanation.limitations.contains(&limit.message())));
 }
@@ -183,16 +180,7 @@ async fn pg_cloud_standby_permission_and_single_object_lock_never_invent_escalat
     let standby_explanation =
         explanations::blocking_in(&standby_original, crate::fixture_admission::fixture_roster()).unwrap();
     gate_and_holder(&standby_explanation, true);
-    assert!(
-        !standby_explanation
-            .mechanism
-            .as_ref()
-            .map(|message| message.render())
-            .as_deref()
-            .unwrap_or_default()
-            .to_ascii_lowercase()
-            .contains("escalat")
-    );
+    assert!(!standby_explanation.claimed().to_ascii_lowercase().contains("escalat"));
 
     // 2. Direct two-actor relation lock without a pending AccessExclusive gatekeeper keeps MetadataQueueStatus::Unavailable
     // and names only the session that blocks.

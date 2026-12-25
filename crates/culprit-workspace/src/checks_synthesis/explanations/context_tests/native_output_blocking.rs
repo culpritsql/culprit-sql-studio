@@ -363,7 +363,7 @@ fn verify_gold(
     assert_eq!(owner.client.as_ref().unwrap().application.as_deref(), Some("fixture-output-consumer"));
     assert!(owner.statements.iter().any(|known| known.statement().sql.is_available()));
     assert!(incident.blames_no_statement(), "current output SQL is not the acquiring statement");
-    assert!(incident.mechanism.is_some());
+    assert!(!incident.claimed().is_empty());
     assert!(!incident.developer_action.is_empty() && !incident.verification.is_empty());
     assert!(incident.developer_action.contains(&t!("view.output_blocking.action")));
     assert!(incident.verification.contains(&t!("view.output_blocking.verify")));

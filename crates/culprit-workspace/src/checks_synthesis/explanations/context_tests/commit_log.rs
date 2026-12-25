@@ -145,7 +145,7 @@ async fn exact_log_wait_keeps_independent_totals_and_producer_candidate_without_
     let incident = &output.incidents[0];
     assert_eq!(incident.with(Role::Affected).len(), 1);
     // The server measured that its transaction wrote log. Which of its statements did isn't known.
-    assert_eq!(incident.attribution_status, DerivedAttributionStatus::ActorOnly);
+    assert_eq!(incident.case.status, DerivedAttributionStatus::ActorOnly);
     let producer = incident.only(Role::Contributor);
     assert!(
         matches!(&producer.actor, Some(DerivedActor::Activity(actor)) if actor.request.is_none() && actor.transaction.as_deref()==Some("900"))
@@ -154,7 +154,7 @@ async fn exact_log_wait_keeps_independent_totals_and_producer_candidate_without_
     assert_eq!(producer.receipts().count(), 3);
     assert_eq!(producer.client.as_ref().unwrap().application.as_deref(), Some("native-log-producer"));
     assert!(!serde_json::to_string(incident).unwrap().contains("commit-private-canary"));
-    assert!(incident.mechanism.as_deref().unwrap().contains("flush"));
+    assert!(incident.claimed().contains("flush"));
 }
 
 #[tokio::test]
@@ -610,17 +610,14 @@ async fn all_commit_pipeline_hops_downstream_context_and_instant_init_growth_bou
         out.validate().unwrap();
         let [inc] = out.incidents.as_slice() else { panic!() };
         assert!(inc.blames_no_statement(), "{native_wait}");
-        assert!(
-            inc.mechanism.as_deref().unwrap().contains(&culprit_model::i18n::t(expected_mech_key, &[])),
-            "{native_wait}"
-        );
+        assert!(inc.claimed().contains(&culprit_model::i18n::t(expected_mech_key, &[])), "{native_wait}");
         assert!(inc.developer_action.contains(&culprit_model::i18n::t(expected_action_key, &[])), "{native_wait}");
         assert!(inc.entry.reasons.iter().any(|text| text.as_str() == t!("view.commit_pipeline.limit.io")));
         assert!(inc.entry.reasons.iter().any(|text| text.as_str() == t!("view.commit_pipeline.limit.configuration")));
         assert!(inc.entry.reasons.iter().any(|text| text.as_str() == t!("view.commit_pipeline.context.hyperscale")));
         // Instant log initialization boundary: <= 64 MiB growth (131,072 bytes here) never diagnoses a zero-init freeze.
         assert!(inc.entry.reasons.iter().any(|text| text.as_str() == t!("view.commit_pipeline.limit.growth")));
-        assert!(!inc.mechanism.as_deref().unwrap().to_ascii_lowercase().contains("zero-init"));
+        assert!(!inc.claimed().to_ascii_lowercase().contains("zero-init"));
     }
 
     // 2. Every PostgreSQL commit-stage hop (WALWrite, WALSync, WALInitWrite, WALInitSync, IPC: SyncRep)
@@ -680,10 +677,7 @@ async fn all_commit_pipeline_hops_downstream_context_and_instant_init_growth_bou
         out.validate().unwrap();
         let [inc] = out.incidents.as_slice() else { panic!() };
         assert!(inc.blames_no_statement(), "{native_wait}");
-        assert!(
-            inc.mechanism.as_deref().unwrap().contains(&culprit_model::i18n::t(expected_mech_key, &[])),
-            "{native_wait}"
-        );
+        assert!(inc.claimed().contains(&culprit_model::i18n::t(expected_mech_key, &[])), "{native_wait}");
         assert!(inc.developer_action.contains(&culprit_model::i18n::t(expected_action_key, &[])), "{native_wait}");
     }
 }

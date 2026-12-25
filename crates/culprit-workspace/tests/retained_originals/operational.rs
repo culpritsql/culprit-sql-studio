@@ -546,7 +546,7 @@ async fn standalone_incident_qualifies_execution_profile_even_without_a_report_o
     let originals: [&NativeProjection<'_>; 1] = [&original];
     let explanations = IncidentExplanations::new(&originals);
     let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
-    assert!(explanations.for_episode_in(&episode, &roster).unwrap().explanation.mechanism.is_some());
+    assert!(!explanations.for_episode_in(&episode, &roster).unwrap().explanation.claims.is_empty());
     let excluding = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
     let Err(error) = explanations.for_episode_in(&episode, &excluding) else {
         panic!("excluded execution profile was interpreted");

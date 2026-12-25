@@ -101,7 +101,7 @@ async fn canonical_both_flavor_tickets_show_everybody_with_a_ticket_without_a_pr
         let incident = &output.incidents[0];
         assert!(answer.is_valid());
         assert_eq!(answer.evidence.candidates.len(), 1);
-        assert_eq!(incident.attribution_status, DerivedAttributionStatus::Unestablished);
+        assert_eq!(incident.case.status, DerivedAttributionStatus::Unestablished);
         assert!(incident.blames_no_statement());
         let others = incident.with(Role::Context);
         assert_eq!((others.len(), incident.others().len()), (2, 2));
@@ -323,12 +323,12 @@ async fn mysql_and_mariadb_permission_unavailable_and_three_ticket_cohorts_never
         let history = history(episode.clone(), 985_002 + (idx as u64) * 10).await;
         let output = project(&[&history, &basis, &result], vec![]).unwrap();
         let [incident] = output.incidents.as_slice() else { panic!() };
-        assert_eq!(incident.attribution_status, DerivedAttributionStatus::Unestablished);
+        assert_eq!(incident.case.status, DerivedAttributionStatus::Unestablished);
         assert!(incident.blames_no_statement());
         assert!(
             answer.evidence.issues.contains(&culprit_model::blocking::MetadataQueueIssue::PendingBlockerNotExposed)
         );
-        assert!(!incident.mechanism.as_deref().unwrap_or_default().to_ascii_lowercase().contains("escalat"));
+        assert!(!incident.claimed().to_ascii_lowercase().contains("escalat"));
     }
 
     // Deferred / permission-denied Performance Schema metadata_locks stage retains the victim without healthy absence.
@@ -374,7 +374,7 @@ async fn mysql_and_mariadb_permission_unavailable_and_three_ticket_cohorts_never
     let [deferred_inc] = deferred_out.incidents.as_slice() else { panic!() };
     assert_eq!(deferred_inc.with(Role::Affected).len(), 1);
     assert!(deferred_inc.others().is_empty());
-    assert_eq!(deferred_inc.attribution_status, DerivedAttributionStatus::Unestablished);
+    assert_eq!(deferred_inc.case.status, DerivedAttributionStatus::Unestablished);
 }
 
 #[cfg(all(feature = "collector", feature = "mysql-native-tests"))]

@@ -492,9 +492,9 @@ async fn small_to_large_and_large_to_small_cached_scalar_plans_reach_gold_as_can
     let lookup_out = synthesize_scalar_episode(ScalarCase::CachedLookup, 8_850_000).await;
     lookup_out.validate().unwrap();
     let [incident] = lookup_out.incidents.as_slice() else { panic!() };
-    assert_eq!(incident.attribution_status, DerivedAttributionStatus::CandidatesOnly);
+    assert_eq!(incident.case.status, DerivedAttributionStatus::CandidatesOnly);
     its_own_plan_is_a_candidate(incident);
-    let mech = incident.mechanism.as_deref().expect("parameterized lookup mechanism");
+    let mech = incident.claimed();
     assert!(mech.contains(&t!("insight.parameter_lookup.limit")));
     assert!(!incident.developer_action.contains(&t!("insight.parameter_lookup.verify")));
     assert!(incident.verification.contains(&t!("insight.parameter_lookup.verify")));
@@ -507,9 +507,9 @@ async fn small_to_large_and_large_to_small_cached_scalar_plans_reach_gold_as_can
     let scan_out = synthesize_scalar_episode(ScalarCase::SelectiveScan, 8_850_010).await;
     scan_out.validate().unwrap();
     let [scan_inc] = scan_out.incidents.as_slice() else { panic!() };
-    assert_eq!(scan_inc.attribution_status, DerivedAttributionStatus::CandidatesOnly);
+    assert_eq!(scan_inc.case.status, DerivedAttributionStatus::CandidatesOnly);
     its_own_plan_is_a_candidate(scan_inc);
-    assert!(scan_inc.mechanism.as_deref().unwrap().contains("Clustered Index Scan"));
+    assert!(scan_inc.claimed().contains("Clustered Index Scan"));
     assert!(scan_inc.developer_action.contains(&t!("insight.parameter_context.fix")));
     assert!(!scan_inc.developer_action.contains("INCLUDE"), "large-to-small scan never invents a lookup INCLUDE fix");
     assert!(!serde_json::to_string(&scan_out).unwrap().contains("scan-canary-7711"));
@@ -518,7 +518,7 @@ async fn small_to_large_and_large_to_small_cached_scalar_plans_reach_gold_as_can
         synthesize_scalar_episode(ScalarCase::Evidence(ParameterEvidenceCase::AccessMismatch), 8_850_020).await;
     seek_out.validate().unwrap();
     let [seek_inc] = seek_out.incidents.as_slice() else { panic!() };
-    assert_eq!(seek_inc.attribution_status, DerivedAttributionStatus::CandidatesOnly);
+    assert_eq!(seek_inc.case.status, DerivedAttributionStatus::CandidatesOnly);
     assert!(seek_inc.developer_action.contains(&t!("insight.parameter_context.access_fix")));
 }
 
@@ -540,7 +540,7 @@ async fn healthy_psp_variants_covering_access_and_equal_integers_never_manufactu
         out.validate().unwrap();
         let [incident] = out.incidents.as_slice() else { panic!() };
         assert!(incident.others().is_empty(), "healthy/equal/unqualified {case:?} adds no candidate");
-        assert_eq!(incident.attribution_status, DerivedAttributionStatus::Unestablished, "{case:?}");
+        assert_eq!(incident.case.status, DerivedAttributionStatus::Unestablished, "{case:?}");
     }
 
     // Healthy PSP child variants without a dispatcher runtime row and converged plans emit zero parameter findings in Gold.
@@ -638,7 +638,7 @@ async fn a_reopened_compilation_response_proves_its_own_counters_selection_and_c
             .for_episode_in(&episode, crate::fixture_admission::fixture_roster())
     };
 
-    assert!(replay(observed.clone()).unwrap().explanation.mechanism.is_some());
+    assert!(!replay(observed.clone()).unwrap().explanation.claims.is_empty());
     let mut altered = observed.clone();
     let QueryCompilationSelection::Observed { counters, .. } = &mut altered.selection else { panic!() };
     counters.compilations = Counter::new(counters.compilations.get() * 10);
@@ -812,10 +812,10 @@ async fn recycled_incarnations_vanished_plans_and_compilation_followups_preserve
         assert!(incident.others().is_empty(), "{case:?}");
         assert!(incident.original_interval.is_some());
         if matches!(case, QueryCompilationFollowupCase::Exact | QueryCompilationFollowupCase::Partial) {
-            assert!(incident.mechanism.is_some(), "{case:?}");
+            assert!(!incident.claimed().is_empty(), "{case:?}");
             assert!(incident.entry.reasons.iter().any(|text| text.as_str() == t!("view.compilation.limit.lifetime")));
         } else {
-            assert!(incident.mechanism.is_none(), "changed/missing/unavailable {case:?} attaches no foreign entry");
+            assert!(incident.claimed().is_empty(), "changed/missing/unavailable {case:?} attaches no foreign entry");
         }
     }
 }

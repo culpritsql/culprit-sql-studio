@@ -7,7 +7,7 @@ import { warehouseArtifactCase } from "../test/warehouse-artifacts";
 import { warehouseIncidentCase } from "../test/warehouse-incidents";
 const resource = { namespace_id: "a".repeat(64), database: "b".repeat(64) };
 function selection() {
-  const waiter = warehouseIncidentCase().report.incidents[0]!.participants.entries[0]!;
+  const waiter = warehouseIncidentCase().report.incidents[0]!.case.participants.entries[0]!;
   const known = waiter.statements[0]!;
   if (known.kind !== "suffered") throw new Error("Expected the statement that waited");
   return { references: participantOriginals(waiter), sql: known.statement.sql };
@@ -50,7 +50,7 @@ test("full original SQL remains complete escaped text with concise expandable ev
 });
 
 test("a participant offers every row that it rests on: what saw it, who named it, and what a proof cites", () => {
-  const participant = warehouseIncidentCase().report.incidents[0]!.participants.entries[0]!;
+  const participant = warehouseIncidentCase().report.incidents[0]!.case.participants.entries[0]!;
   const row = (row_ordinal: number) => ({ ...participant.evidence[0]!, row_ordinal });
   const known = participant.statements[0]!;
   if (known.kind !== "suffered") throw new Error("Expected the statement that waited");

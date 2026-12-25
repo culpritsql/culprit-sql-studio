@@ -10,7 +10,7 @@ pub(super) fn findings(projection: SettingsProjection<'_>, context: &mut Finding
     let analysis = projection.analyze(context.pipeline, context.engine)?;
     let settings = crate::engines::native_spec(context.engine.owner()).retained_settings();
     context.project(DerivedFindingScope::Settings, &analysis.report, &analysis.limitations, &[], |finding| {
-        Ok(FindingEvidence { links: references(original, finding, settings)?, query: None })
+        references(original, finding, settings).map(FindingEvidence::of_rows)
     })
 }
 

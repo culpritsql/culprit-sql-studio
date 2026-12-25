@@ -4,6 +4,7 @@ use super::FocusedClosure;
 use crate::blocking::{around_the_waiter, focused_root};
 use culprit_model::{
     ActivityKey, Profile, Result,
+    derived_diagnosis::DerivedClaimKind,
     i18n::{Message, MessageValue},
     message,
     reports::blocking_explanations::BlockingExplanation,
@@ -37,14 +38,25 @@ impl<S: NativeSessionDetails + Clone, L: ActivityLock + Clone, Source>
         let waiter = &self.result.focus.original.key;
         let mut explanation = if let Some(words) = specialized(waiter, &report.output_retention, &report.metadata_queue)
         {
-            IncidentExplanation::with_victim(
-                &words.victim_summary,
+            IncidentExplanation::words(
+                DerivedClaimKind::Observed,
                 &words.mechanism,
                 &words.investigation,
                 &words.verify,
             )
+            .with_victim(&words.victim_summary)
         } else {
-            let mut answer = IncidentExplanation::words(&report.summary, &report.investigation, &report.verify);
+            let mut answer = IncidentExplanation {
+                action: Some(report.investigation.message()),
+                verify: Some(report.verify.message()),
+                ..IncidentExplanation::default()
+            };
+            // What the read didn't find out is no claim about the wait.
+            if report.blocking.as_ref().is_some_and(|graph| !graph.chains.is_empty()) {
+                answer.claim(DerivedClaimKind::Observed, report.summary.message());
+            } else {
+                answer.add_limitation(report.summary.message());
+            }
             if let Some(root) = report.blocking.as_ref().and_then(|graph| {
                 focused_root(graph, &report.context, self.frame.native(), self.result, self.frame.read_complete())
             }) {
@@ -54,14 +66,19 @@ impl<S: NativeSessionDetails + Clone, L: ActivityLock + Clone, Source>
                 if let Some((head, wait, lock)) = root.direct_lock()
                     && let Some((mechanism, action)) = native_guidance(head, wait, lock)
                 {
-                    answer.append_mechanism_message(mechanism);
+                    answer.claim(DerivedClaimKind::Hypothesis, mechanism);
                     answer.append_action_message(action);
                 }
             }
             answer
         };
         if let Some(progress) = report.maintenance_progress {
-            explanation.append_words(&progress.explanation, &progress.investigation, &progress.verify);
+            explanation.append_words(
+                DerivedClaimKind::Observed,
+                &progress.explanation,
+                &progress.investigation,
+                &progress.verify,
+            );
         }
         explanation.add_limits(report.limitations);
         explanation.add_limits(report.metadata_queue.limitations);
@@ -97,12 +114,13 @@ fn explain_idle_transaction<L>(chain: &BlockingChain<L>, profile: &Profile, expl
         has_age = MessageValue::keyword(has_age),
         duration = duration
     ));
-    explanation.append_mechanism_message(message!(
+    let mechanism = message!(
         "view.blocking.synthesis.idle_transaction.mechanism",
         head = chain.head.as_str(),
         n = chain.waiters,
         count = MessageValue::Digits(chain.waiters.to_string())
-    ));
+    );
+    explanation.claim(DerivedClaimKind::Observed, mechanism);
     explanation.append_action_message(Message::paragraph(vec![
         message!("view.blocking.synthesis.idle_transaction.action", head = chain.head.as_str()),
         profile.reporting.idle_in_transaction_prevention_advice.to_message(),

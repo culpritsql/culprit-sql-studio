@@ -2,7 +2,7 @@
 use culprit_check_kit::sections::{SectionTitle, failures::NativeFailureBuffer};
 use culprit_model::{
     Engine, Error, Result, SourceOutcome,
-    derived_diagnosis::DerivedParticipantRole as Role,
+    derived_diagnosis::{DerivedClaimKind, DerivedParticipantRole as Role},
     format, locate_error, message,
     plan::{ActivityClient, DefinitionPayload, deadlock::Deadlock},
     t,
@@ -80,8 +80,13 @@ impl<'a> FailurePoint<'a> {
         let Some(entry) = report.entries.iter().find(|entry| entry.position == self.position) else {
             return Ok(IncidentExplanation::default());
         };
-        let mut explanation =
-            IncidentExplanation::with_victim(&entry.title, &entry.explanation, &entry.investigation, &entry.verify);
+        let mut explanation = IncidentExplanation::words(
+            DerivedClaimKind::Observed,
+            &entry.explanation,
+            &entry.investigation,
+            &entry.verify,
+        )
+        .with_victim(&entry.title);
         explanation.add_limits(report.limitations);
         if let Some(graph) = &self.deadlock {
             explanation.participants = crate::deadlocks::taking_part(graph, owner, receipt)?;

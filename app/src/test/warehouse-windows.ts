@@ -4,14 +4,42 @@ import type { WarehouseWindowQuery } from "../gen/WarehouseWindowQuery";
 import type { WarehouseWindowReport } from "../gen/WarehouseWindowReport";
 import type { WarehouseWindowComparison } from "../gen/WarehouseWindowComparison";
 import type { WarehouseWindowComparisonQuery } from "../gen/WarehouseWindowComparisonQuery";
+import type { DefinitionPayload } from "../gen/DefinitionPayload";
+import type { DerivedCase } from "../gen/DerivedCase";
+import type { DiagnosticEvidenceRef } from "../gen/DiagnosticEvidenceRef";
 import type { Finding } from "../gen/Finding";
 import type { QueryChange } from "../gen/QueryChange";
 import { partial } from "./fixtures";
 import { warehouseIncidentCase } from "./warehouse-incidents";
+/** The statement that a check found, with its part of the run time and its text, or the reason why that isn't there. */
+export function foundByCheck(reference: DiagnosticEvidenceRef, sql: DefinitionPayload): DerivedCase {
+  const [from, until] = ["2026-11-22T09:00:00Z", "2026-11-22T10:00:00Z"];
+  const reason = "Statements that may be responsible are known. None of them is confirmed.";
+  return {
+    headline: null, status: "candidates-only", confidence: { level: "medium", reasons: [{ text: reason, source: { kind: "text", text: reason } }] },
+    impact: { score: 40, waiting: null, shares: [{
+      measure: { kind: "elapsed" }, own: 2_736_669, own_extent: "exact", of: "recorded-statements", whole: 4_970_067, whole_extent: "exact",
+      from, until, periods: 1, expected_periods: 1, calls: 84_184, also_in_callers: true, earlier: null,
+    }] },
+    claims: [],
+    participants: {
+      entries: [{
+        id: "measured", actor: null, roles: ["contributor"], sightings: [], unseen: null, narrowed: [], unproven: null,
+        client: null, client_library: null, client_process_id: null, evidence: [reference],
+        statements: [{ kind: "supported", support: [{ kind: "found-by-check" }], statement: {
+          identity: { kind: "statement-counters", data: { query_id: "17", qualifiers: {} } },
+          code: null, query_hash: null, object: null, sql, observed_at: null, history: null,
+        } }],
+      }],
+      edges: [], shared_waits: [], parts: [], omitted_entries: 0, omitted_edges: 0, omitted_shared_waits: 0,
+    },
+  };
+}
+
 export function warehouseWindowCase(request: WarehouseWindowQuery, marker = "window finding"): WarehouseWindowReport {
   const incident = warehouseIncidentCase("Window victim", request.resource.database);
   incident.report.from = request.window.from; incident.report.until = request.window.until;
-  const activity = incident.report.incidents[0]!.participants.entries[0]!.evidence[0]!;
+  const activity = incident.report.incidents[0]!.case.participants.entries[0]!.evidence[0]!;
   const original = { capture: activity.capture, manifest_sha256: activity.manifest_sha256, source_scope_id: activity.source_scope_id };
   const gold = { capture: { observation_id: `presentation-gold:${request.after == null ? "first" : "second"}`, revision: { outbox_id: "presentation-only", owner_epoch: "1", sequence: "3" } }, manifest_sha256: "f".repeat(64), source_scope_id: "a".repeat(64) };
   const finding = partial<Finding>({ id: "presentation:window", check: "presentation", title: marker,
@@ -34,7 +62,7 @@ export function warehouseWindowCase(request: WarehouseWindowQuery, marker = "win
       rules: { kind: "other-rules", expected: "current rules" }, read_complete: false,
       findings: [{ finding: { analysis_id: "d".repeat(64), database: request.resource.database,
         display: { connection_alias: "window archive", environment: null, database_name: null }, finding,
-        inputs: [], query: null, cause: null, guidance: "historical-requires-fresh-verification" }, placement }],
+        inputs: [], case: foundByCheck(activity, { state: "available", text: "SELECT '<script>measured</script>'", sha256: "c".repeat(64), redaction_version: 1 }), guidance: "historical-requires-fresh-verification" }, placement }],
       changes: [{ change: { analysis_id: "d".repeat(64), database: request.resource.database,
         display: { connection_alias: "window archive", environment: null, database_name: null }, inputs: [],
         change: { id: "presentation:change", kind: "setting", source: "scans", action: "changed", at: request.window.until,

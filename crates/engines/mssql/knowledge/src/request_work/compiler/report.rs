@@ -6,7 +6,7 @@ use culprit_model::{ActivityKey, Error, Result, SourceOutcome, format, locate_er
 
 use super::{CompilerGatewayFacts, CompilerWaiterObservation, focus::CompilerEvidence, snapshot::valid_rows};
 use crate::{operations::compiler_receipts::CompilerInput, request_work::participant::RequestObservation};
-use culprit_model::derived_diagnosis::DerivedParticipantRole as Role;
+use culprit_model::derived_diagnosis::{DerivedClaimKind, DerivedParticipantRole as Role};
 use culprit_protocol::{
     DiagnosticEvidenceRef, NativeReadContext,
     activity::{ActivityLock, CodeContent, NativeSessionDetails, RequestPoint},
@@ -70,7 +70,14 @@ pub fn incident<N: NativeSessionDetails, L: ActivityLock>(
         .waiters
         .iter()
         .find(|entry| entry.observation_key == key)
-        .map(|entry| IncidentExplanation::words(&entry.explanation, &entry.investigation, &entry.verify))
+        .map(|entry| {
+            IncidentExplanation::words(
+                DerivedClaimKind::Observed,
+                &entry.explanation,
+                &entry.investigation,
+                &entry.verify,
+            )
+        })
         .unwrap_or_default();
     answer.add_limits(report.limitations);
     if let Some(waiter) = waiter {

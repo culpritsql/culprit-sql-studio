@@ -3,6 +3,7 @@ use super::{RecentCompilation, RecentCompilationsAnswer};
 use crate::query_store::reads::costs::HEAVIEST_COMPILATIONS;
 use culprit_model::{
     SourceState,
+    derived_diagnosis::DerivedClaimKind,
     i18n::{Message, MessageValue},
     message,
 };
@@ -53,10 +54,16 @@ impl RecentCompilationsAnswer {
     }
 
     pub fn retained_explanation(&self) -> IncidentExplanation {
-        let mut incident = IncidentExplanation {
-            mechanism: Some(Message::paragraph(self.mechanism())),
-            ..IncidentExplanation::default()
-        };
+        let mut incident = IncidentExplanation::default();
+        let found = Message::paragraph(self.mechanism());
+        if self.not_recorded() {
+            incident.add_limitation(found);
+        } else if self.heaviest.is_empty() {
+            incident.claim(DerivedClaimKind::Observed, found);
+        } else {
+            // None of them is known to be the one that this request waited for.
+            incident.claim(DerivedClaimKind::Supports, found);
+        }
         if self.not_recorded() {
             incident.action = Some(message!("view.compilation.recent.start_recording"));
         } else if !self.heaviest.is_empty() {
