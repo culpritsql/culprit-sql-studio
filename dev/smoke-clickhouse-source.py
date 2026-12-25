@@ -430,6 +430,39 @@ def verify_memory_overcommit_wait(db):
     print(f"Native overcommit wait in microseconds: {wait['value']}", flush=True)
 
 
+def verify_read_behind_a_table_lock(db, question_test, env, password):
+    """A read of Culprit's own never lets a change of a locked table in too early, whether it gives up or not."""
+    db.run("CREATE TABLE orders.held_probe (n UInt64) ENGINE=Memory")
+    db.run("INSERT INTO orders.held_probe SELECT number FROM numbers(12800000)")
+    query = ("SELECT sum(reinterpretAsUInt64(SHA256(toString(n*96+i)))) FROM orders.held_probe "
+             "ARRAY JOIN range(96) AS i SETTINGS max_threads=1 FORMAT Null")
+    waiting = "SELECT value > 0 FROM system.metrics WHERE metric='RWLockWaitingWriters'"
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        holder = workers.submit(db.run_http, query, database="orders", query_id="held-by", check=False)
+        try:
+            await_fixture_state(db, holder, "SELECT count() FROM system.processes WHERE query_id='held-by' AND elapsed>=0.3",
+                                "the initial reader")
+            writer = workers.submit(db.run_http, "TRUNCATE TABLE orders.held_probe SYNC", database="orders")
+            await_fixture_state(db, writer, waiting, "the queued writer")
+            verify_lost_read_question(question_test, env, password,
+                                      "native_tests::list_of_columns_never_lets_a_change_in_while_a_table_is_locked")
+            assert db.run_http(waiting).stdout.strip() == "1", "the read let the change in while another read still held the table"
+        finally:
+            db.run_http("KILL QUERY WHERE query_id='held-by'")
+        writer.result()
+
+
+def verify_logins_with_a_fixed_lock_limit(db, question_test, env, password):
+    for number, constraint in enumerate(["lock_acquire_timeout=120 CONST", "lock_acquire_timeout=1 MAX 1"]):
+        user = f"constrained_reader_{number}"
+        db.run(f"CREATE USER {user} IDENTIFIED BY '{password}' SETTINGS {constraint}")
+        db.run(f"GRANT SELECT ON system.* TO {user}")
+        refused = db.run_http("SELECT 1", check=False, user=user, password=password, lock_acquire_timeout=15).stdout
+        assert "Code: 452" in refused, f"the profile lets a statement change the limit: {refused}"
+        run_test(question_test, "native_tests::login_whose_profile_fixes_the_lock_limit_still_reads",
+                 env | {"CULPRIT_SMOKE_LIMITED_USER": user, "CULPRIT_SMOKE_LIMITED_PASSWORD": password})
+
+
 def verify_table_lock_contention(db):
     db.run("CREATE TABLE orders.lock_probe (n UInt64) ENGINE=Memory")
     db.run("INSERT INTO orders.lock_probe SELECT number FROM numbers(1600000)")
@@ -585,6 +618,8 @@ def verify(image, provider_test, question_test, cli):
         verify_memory_overcommit_wait(db)
         verify_table_lock_contention(db)
         if provider_test:
+            verify_read_behind_a_table_lock(db, question_test, env, password)
+            verify_logins_with_a_fixed_lock_limit(db, question_test, env, password)
             # Last, because Docker gives the restarted container another port.
             verify_lost_read_question(question_test, env | {"CULPRIT_SMOKE_CONTAINER": db.container}, password,
                                       "native_tests::restarted_server_has_ended_a_cut_read")

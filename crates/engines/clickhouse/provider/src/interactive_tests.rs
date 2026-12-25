@@ -7,6 +7,7 @@ use crate::{
     http_fixture::request,
     interruptions::{Behavior, Engine, Event, TABLE, interruptions},
 };
+use culprit_clickhouse_knowledge::reads::Session as _;
 use culprit_model::{Result, interactive::ExplainMode, limits};
 use culprit_protocol::{
     CollectionBudget, CollectionStop, SourceShutdown,
@@ -219,6 +220,65 @@ impl Engine for Scripted {
 }
 
 interruptions!(Scripted);
+
+#[tokio::test]
+async fn a_wait_for_a_locked_table_gets_half_the_time_where_a_read_can_give_up() {
+    for (version, limited) in [("", false), ("23.8.4.69", false), ("26.8.1.1", true)] {
+        let scripted = Scripted::start(Behavior::Answer).await;
+        scripted.provider.client.remember_version(version);
+        scripted.call(Call::Run).await.unwrap();
+        let seen = scripted.server.seen.lock().unwrap();
+        let settings = parameters(statements(&seen).next().unwrap());
+        let seconds = |name| settings.get(name).map(|value| value.parse::<f64>().unwrap());
+        let (whole, wait) = (seconds("max_execution_time").unwrap(), seconds("lock_acquire_timeout"));
+        assert_eq!(wait.is_some(), limited, "{version}");
+        assert!(wait.is_none_or(|wait| (wait * 2.0 - whole).abs() < 0.001), "{wait:?} of {whole}");
+    }
+}
+
+#[tokio::test]
+async fn a_profile_that_fixes_the_wait_for_a_lock_costs_one_refusal_and_no_read() {
+    // Which version the server has, what it says to that setting, whether that ends the first read, and how many
+    // requests two reads take.
+    for (version, code, fails, requests) in [
+        ("26.8.1.1", 452, false, 3),
+        ("26.8.1.1", 164, false, 3),
+        ("26.8.1.1", 497, true, 2),
+        ("23.8.4.69", 452, false, 2),
+    ] {
+        let (provider, server) = serve(None, move |_, socket, id, request| {
+            if request.contains("lock_acquire_timeout") {
+                refuse(socket, id, code)
+            } else {
+                answer(socket, id, request)
+            }
+        });
+        provider.client.remember_version(version);
+        let sql = format!("SELECT id FROM {TABLE}");
+        for _ in 0..2 {
+            assert_eq!(provider.run(&sql, 10).await.is_err(), fails, "{version} {code}");
+        }
+        let seen = server.seen.lock().unwrap();
+        assert_eq!(statements(&seen).count(), requests, "{version} {code}");
+        let refused = statements(&seen).filter(|sent| sent.contains("lock_acquire_timeout")).count();
+        assert_eq!(refused, usize::from(version.starts_with("26")) + usize::from(fails), "{version} {code}");
+    }
+}
+
+#[tokio::test]
+async fn a_profile_that_refuses_another_limit_refuses_the_read() {
+    let (provider, server) = serve(None, |_, socket, id, _| refuse(socket, id, 452));
+    provider.client.remember_version("26.8.1.1");
+    let error = provider.run(&format!("SELECT id FROM {TABLE}"), 10).await.unwrap_err();
+    assert_eq!(error.hint, Some(culprit_model::t!("provider.clickhouse.profile")));
+    let limited = |server: &Server| {
+        statements(&server.seen.lock().unwrap()).map(|sent| sent.contains("lock_acquire_timeout")).collect::<Vec<_>>()
+    };
+    assert_eq!(limited(&server), [true, false]);
+    // It wasn't that setting, so the next statement has it again.
+    provider.run(&format!("SELECT id FROM {TABLE}"), 10).await.unwrap_err();
+    assert_eq!(limited(&server), [true, false, true, false]);
+}
 
 #[tokio::test]
 async fn a_person_s_statement_has_settings_of_its_own_and_culprit_s_reads_keep_theirs() {

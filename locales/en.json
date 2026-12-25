@@ -6456,6 +6456,7 @@
   "provider.clickhouse.source.view_events": "slow or failed materialized view executions (system.query_views_log)",
   "provider.clickhouse.source.worker_executions": "queries executed by distributed workers (system.query_log)",
   "provider.clickhouse.source.worker_pool_window": "global thread pool queue waits (system.metric_log)",
+  "provider.clickhouse.table_lock": "This read waited for a locked table until its time limit. Find the long statement on that table, or try again when it has ended.",
   "provider.clickhouse.table_summary": "Node {node} recorded this condition for {table} in {database}. Native record {record} identifies the affected work.",
   "provider.clickhouse.timeline": "Each run is counted when its initial query finished on this node. Logging filters, retention and flush timing affect coverage.",
   "provider.clickhouse.timeout": "ClickHouse stopped this read at its execution time limit.",

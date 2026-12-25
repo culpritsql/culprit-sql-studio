@@ -1,13 +1,17 @@
 //! These tests run only against the server that dev/smoke-clickhouse-source.py starts.
 use crate::{ClickHouseProvider, client::QueryOutput};
-use culprit_model::AuthKind;
+use culprit_clickhouse_knowledge::reads::{Columns, DeclaredRead, Session, can_give_up_a_lock, server_version};
+use culprit_model::{AuthKind, ErrorCode};
 use culprit_protocol::{
-    CollectionBudget, SourceShutdown,
+    CollectionBudget, CollectionStop, SourceShutdown,
     connection::ConnectionSpec,
     lost_read::{RecordedSessions, SessionJournal},
 };
 use lost_read::Login::{self, Admin, Limited};
-use std::sync::Arc;
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 #[path = "../../../../../tests/support/lost_read.rs"]
 mod lost_read;
@@ -17,11 +21,16 @@ fn server() -> u16 {
 }
 
 fn login(login: Login, port: u16) -> ClickHouseProvider {
+    login_to(None, login, port)
+}
+
+fn login_to(database: Option<&str>, login: Login, port: u16) -> ClickHouseProvider {
     let (user, password) = login.credentials();
     let spec = ConnectionSpec {
         engine: Some(culprit_clickhouse_portable::ID),
         host: "127.0.0.1".into(),
         port: Some(port),
+        database: database.map(Into::into),
         user: Some(user),
         password: Some(password.into()),
         auth: AuthKind::PASSWORD,
@@ -57,6 +66,48 @@ async fn question_about_the_read_of_another_login_stays_open() {
     let read = async |port, journal| sleep(login(Admin, port), journal).await;
     let ask = async |sessions: &RecordedSessions| login(Limited, server()).lost_read(sessions).await;
     lost_read::a_login_that_cant_see_the_read_doesnt_end_it(server(), read, ask).await;
+}
+
+/// The fixture runs a long read of a table in `orders`, and a statement that wants to change that table waits for it.
+/// Every further read of the table waits behind that one, and so does the list of its columns. The fixture then checks
+/// that the change still waits.
+#[tokio::test]
+#[ignore = "requires the owned ClickHouse fixture"]
+async fn list_of_columns_never_lets_a_change_in_while_a_table_is_locked() {
+    let provider = login_to(Some("orders"), Limited, server());
+    let version = server_version(&provider.client).await.unwrap();
+    let limit = Duration::from_secs(4);
+    let budget = CollectionBudget { statement_timeout_ms: 4_000, ..Default::default() };
+    let client = provider.client.with_budget(&budget, None).unwrap();
+    let parameters = vec![("row_limit".into(), "100".into())];
+    let started = Instant::now();
+    let columns = client.query(Columns::READ.statements[0], parameters).await;
+    let error = columns.map(|answer| answer.len()).expect_err("the table is locked");
+    let took = started.elapsed();
+    if can_give_up_a_lock(&version) {
+        assert_eq!(error.code, ErrorCode::Timeout, "{error}");
+        assert_eq!(error.hint, Some(culprit_model::t!("provider.clickhouse.table_lock")), "it ended the read itself");
+        assert!(took >= limit / 2 && took < limit, "the list of columns took {took:?}");
+        assert_eq!(provider.source_shutdown(), SourceShutdown::Quiescent);
+    } else {
+        assert!(took >= limit, "the list of columns took {took:?}");
+        assert_eq!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed, "{error}");
+        assert_eq!(provider.source_shutdown(), SourceShutdown::Unconfirmed, "it still waits for the table");
+    }
+}
+
+/// The fixture gives this login a profile that doesn't let a statement choose how long it waits for a lock.
+#[tokio::test]
+#[ignore = "requires the owned ClickHouse fixture"]
+async fn login_whose_profile_fixes_the_lock_limit_still_reads() {
+    let provider = login_to(Some("orders"), Limited, server());
+    server_version(&provider.client).await.unwrap();
+    let client = provider.client.with_budget(&CollectionBudget::default(), None).unwrap();
+    for _ in 0..2 {
+        let parameters = vec![("row_limit".into(), "100".into())];
+        client.query(Columns::READ.statements[0], parameters).await.unwrap();
+    }
+    assert_eq!(provider.source_shutdown(), SourceShutdown::Quiescent);
 }
 
 #[tokio::test]

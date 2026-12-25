@@ -2,7 +2,7 @@
 //! proof the source starts no more. Statements may overlap, except in one HTTP session.
 use culprit_clickhouse_knowledge::{
     lost_read,
-    reads::{Parameters, Session, invalid_response},
+    reads::{Parameters, Session, can_give_up_a_lock, invalid_response},
 };
 use culprit_model::{
     Engine, Error, ErrorCode, Result, Secret,
@@ -31,6 +31,9 @@ use ureq::{RequestBuilder, typestate::WithBody};
 const STATEMENT_TIMEOUT: Duration = Duration::from_secs(8);
 /// How long to wait before asking again to stop a statement.
 const STOP_INTERVAL: Duration = Duration::from_secs(1);
+/// A setting that the login's profile doesn't let a statement change.
+const READONLY: u32 = 164;
+const SETTING_CONSTRAINT_VIOLATION: u32 = 452;
 type Settings = &'static [(&'static str, &'static str)];
 /// Applied to every read of Culprit's own and bound into scheduled read grants.
 pub(crate) const READ_SETTINGS: Settings = &[
@@ -111,6 +114,8 @@ struct Endpoint {
     agent: ureq::Agent,
     fence: ReadFence,
     server_version: OnceLock<String>,
+    /// The login's settings profile fixes how long a statement waits for a locked table, or caps it lower.
+    lock_limit_refused: AtomicBool,
     observer: Option<Arc<dyn StatementObserver>>,
     engine: Engine,
     port: u16,
@@ -203,6 +208,7 @@ impl Client {
                 agent,
                 fence: ReadFence::default(),
                 server_version: OnceLock::new(),
+                lock_limit_refused: AtomicBool::new(false),
                 observer,
                 engine,
                 port,
@@ -565,6 +571,10 @@ pub(crate) fn escaped(value: &str) -> String {
     out
 }
 
+fn seconds(limit: Duration) -> String {
+    format!("{}.{:06}", limit.as_secs(), limit.subsec_micros())
+}
+
 impl Client {
     fn post(&self, id: &str, settings: Settings, limit: Duration) -> RequestBuilder<WithBody> {
         let mut request = self
@@ -575,18 +585,52 @@ impl Client {
             .header("X-ClickHouse-Key", self.endpoint.password.expose_secret())
             .query("database", &self.endpoint.database)
             .query("query_id", id)
-            .query("max_execution_time", format!("{}.{:06}", limit.as_secs(), limit.subsec_micros()));
+            .query("max_execution_time", seconds(limit));
         for &(name, value) in settings {
             request = request.query(name, value);
         }
         request.config().timeout_global(Some(limit + limits::STOP_CONFIRMATION_TIMEOUT)).build()
     }
 
-    fn request(&self, Statement { sql, parameters, output, id, until }: &Statement) -> Reply {
-        let mut request = match self.check_admission().and_then(|()| remaining(*until)) {
-            Ok(limit) => self.post(id, self.settings, limit),
+    /// Whether a statement gets a limit for its wait for the lock of a table. Such a wait looks neither at
+    /// `max_execution_time` nor at KILL QUERY, and takes up to two minutes unless a profile changes it.
+    fn gives_up_locks(&self) -> bool {
+        !self.endpoint.lock_limit_refused.load(Ordering::Acquire)
+            && self.cached_version().is_some_and(can_give_up_a_lock)
+    }
+
+    /// ClickHouse refuses a setting before it starts the statement, so the same one can be sent again without it. Only
+    /// if ClickHouse then takes the statement was it this setting. Another one, or a statement that writes, is refused
+    /// again.
+    fn request(&self, statement: &Statement) -> Reply {
+        let refused = |(_, reply): &Reply| {
+            let code = reply.as_ref().err().and_then(Error::diagnostic).and_then(|diagnostic| diagnostic.native_code());
+            matches!(code, Some(DatabaseCode::Number(READONLY | SETTING_CONSTRAINT_VIOLATION)))
+        };
+        let gives_up_locks = self.gives_up_locks();
+        let reply = self.request_once(statement, gives_up_locks);
+        if !gives_up_locks || !refused(&reply) {
+            return reply;
+        }
+        let reply = self.request_once(statement, false);
+        if !refused(&reply) {
+            self.endpoint.lock_limit_refused.store(true, Ordering::Release);
+        }
+        reply
+    }
+
+    fn request_once(&self, statement: &Statement, gives_up_locks: bool) -> Reply {
+        let Statement { sql, parameters, output, id, until } = statement;
+        let limit = match self.check_admission().and_then(|()| remaining(*until)) {
+            Ok(limit) => limit,
             Err(error) => return (true, Err(error)),
         };
+        let mut request = self.post(id, self.settings, limit);
+        // Half of the time leaves the other half for the work, and lets ClickHouse say what the statement waited for
+        // before Culprit gives up.
+        if gives_up_locks {
+            request = request.query("lock_acquire_timeout", seconds(limit / 2));
+        }
         if let Some(session) = &self.session {
             request = request.query("session_id", &session.id).query("session_timeout", "60");
             if session.established.load(Ordering::Acquire) {
@@ -653,16 +697,17 @@ fn clickhouse_failure(status: u16, code: Option<u32>) -> Error {
         Some(516) => {
             (ErrorCode::AuthFailed, DatabaseFailure::Permission, Some(message!("provider.clickhouse.credentials")))
         }
-        Some(164) => {
+        Some(READONLY) => {
             (ErrorCode::PermissionDenied, DatabaseFailure::Permission, Some(message!("provider.clickhouse.profile")))
         }
-        Some(452) => {
+        Some(SETTING_CONSTRAINT_VIOLATION) => {
             (ErrorCode::PermissionDenied, DatabaseFailure::Other, Some(message!("provider.clickhouse.profile")))
         }
         Some(497) => {
             (ErrorCode::PermissionDenied, DatabaseFailure::Permission, Some(message!("provider.clickhouse.permission")))
         }
         Some(159) => (ErrorCode::Timeout, DatabaseFailure::Timeout, Some(message!("provider.clickhouse.timeout"))),
+        Some(473) => (ErrorCode::Timeout, DatabaseFailure::Timeout, Some(message!("provider.clickhouse.table_lock"))),
         Some(394) => (ErrorCode::QueryFailed, DatabaseFailure::Cancelled, None),
         Some(47 | 60 | 81) => (ErrorCode::QueryFailed, DatabaseFailure::MissingObject, None),
         Some(62) => (ErrorCode::QueryFailed, DatabaseFailure::Syntax, None),
@@ -843,6 +888,14 @@ mod failure_tests {
                 })
             );
         }
+    }
+
+    #[test]
+    fn a_read_that_waited_too_long_for_a_table_lock_has_timed_out_and_says_so() {
+        let error = clickhouse_failure(500, Some(473));
+        assert_eq!(error.code, ErrorCode::Timeout);
+        assert_eq!(error.diagnostic().unwrap().native_code(), Some(DatabaseCode::Number(473)));
+        assert_eq!(error.hint, Some(culprit_model::t!("provider.clickhouse.table_lock")));
     }
 
     #[test]

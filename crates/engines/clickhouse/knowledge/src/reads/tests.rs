@@ -570,3 +570,13 @@ fn pruning_plan_output_requires_clickhouse_25_9() {
     assert!(supports_pruning_plan_output("25.9.0"));
     assert!(supports_pruning_plan_output("25.10.1.2"));
 }
+
+#[test]
+fn a_read_waits_for_a_lock_to_the_end_where_giving_up_would_let_a_change_in() {
+    for version in ["", "unknown", "23.8.4.69", "24.7.99", "24.8.13"] {
+        assert!(!can_give_up_a_lock(version), "{version}");
+    }
+    for version in ["24.8.14.39", "24.9.1", "25.8.33.6", "26.11.5.8"] {
+        assert!(can_give_up_a_lock(version), "{version}");
+    }
+}
