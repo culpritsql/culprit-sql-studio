@@ -266,7 +266,7 @@ fn plan_inventory_with(
     let monitoring = if options.explicit_query_history {
         MonitoringPolicy::Explicit
     } else {
-        MonitoringPolicy::Standard { budget: CollectionBudget::default() }
+        MonitoringPolicy::default()
     };
 
     let mut shards = Vec::with_capacity(assignments.len());

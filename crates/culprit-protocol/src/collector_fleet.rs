@@ -43,13 +43,13 @@ impl ActivityPolicy {
 pub enum MonitoringPolicy {
     Explicit,
     Standard {
-        #[serde(default)]
+        #[serde(default = "CollectionBudget::for_monitoring")]
         budget: CollectionBudget,
     },
 }
 impl Default for MonitoringPolicy {
     fn default() -> Self {
-        Self::Standard { budget: CollectionBudget::default() }
+        Self::Standard { budget: CollectionBudget::for_monitoring() }
     }
 }
 impl MonitoringPolicy {

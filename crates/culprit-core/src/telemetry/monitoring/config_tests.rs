@@ -15,7 +15,7 @@ fn compact_standard_uses_the_existing_defaults_and_preserves_its_serialized_budg
     let expected = MonitoringPolicy::default();
     assert_eq!(serde_json::to_value(&compact).unwrap(), serde_json::to_value(&expected).unwrap());
     let MonitoringPolicy::Standard { budget } = compact else { panic!("standard policy") };
-    assert_eq!(budget, CollectionBudget::default());
+    assert_eq!(budget, CollectionBudget::for_monitoring());
     let inventory: FleetInventory = serde_json::from_value(inventory()).unwrap();
     assert!(inventory.targets[0].schedules.is_empty());
     expected.validate(&inventory, "pilot").unwrap();

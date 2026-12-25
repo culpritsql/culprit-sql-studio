@@ -38,6 +38,13 @@ impl Default for CollectionBudget {
 }
 
 impl CollectionBudget {
+    /// What a scheduled read may take if nobody has configured a limit. Its number of rows is up to the read itself:
+    /// only its owner knows how many a server can have. A general limit would end the reads with the most rows on
+    /// exactly the servers that have most to tell.
+    pub fn for_monitoring() -> Self {
+        Self { max_snapshot_rows: Self::upper_limits().max_snapshot_rows, ..Self::default() }
+    }
+
     /// The validated protocol ceiling, not a suggested collection profile or a production cost qualification.
     /// Provider-owned limits clamp this envelope; an actual read still intersects its caller's budget.
     pub const fn upper_limits() -> Self {
@@ -100,6 +107,18 @@ impl CollectionBudget {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_scheduled_read_takes_as_many_rows_as_its_own_limit_allows() {
+        let rows = |own: u32| {
+            let read = CollectionBudget { max_snapshot_rows: own, ..CollectionBudget::upper_limits() };
+            CollectionBudget::for_monitoring().intersection(&read)
+        };
+        assert_eq!((rows(20).max_snapshot_rows, rows(5_000).max_snapshot_rows), (20, 5_000));
+        let standard = CollectionBudget::default();
+        assert_eq!(CollectionBudget { max_snapshot_rows: 500, ..rows(5_000) }, standard, "time and size stay limited");
+        CollectionBudget::for_monitoring().validate().unwrap();
+    }
 
     #[test]
     fn admission_requires_two_valid_budgets_and_observes_each_limit() {
