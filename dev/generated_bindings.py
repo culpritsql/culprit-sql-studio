@@ -19,7 +19,7 @@ PLAN_MODEL = frozenset(name + ".ts" for name in """
     PlanNodeNames PlanTemporaryTableUse PlanJoinKind PlanBitmapOperation PortablePlan
     ActualSummary ActivityClient ClientName Deadlock DeadlockFix DeadlockFixKind DeadlockFixMessages DeadlockGroup DeadlockMessages DeadlockPattern DeadlockProcess
     DeadlockReport DeadlockResource DefinitionPayload ExecutionProtection ExportFile ExportFormat ExportNote ExportOptions
-    Guess InsightArea LockHolder Message MessageValue NativeLogIssue NativeLogLimits NativeLogProblem NodeKind NodeRuntime
+    Guess ImportedEventDeadlock ImportedEventLocation InsightArea LockHolder Message MessageValue NativeLogIssue NativeLogLimits NativeLogProblem NodeKind NodeRuntime
     PayloadUnavailable PlanAccessRows PlanAutomaticIndex PlanChangedColumn PlanConversion PlanConversionIssue
     PlanCurrentTypeSchemaView PlanExecutionMode PlanFacts PlanIndexColumns PlanIndexHint PlanIndexSpool
     PlanInsight PlanInsightShare PlanInsights PlanKind PlanMeasurementRef PlanMemoryGrantFeedback
@@ -85,7 +85,7 @@ NATIVE_PLAN = {
         IndexedViewIndexEntry IndexedViewsReport MssqlCatalogAvailability MssqlIndexParentKind MssqlIndexUsage
         MssqlIndexUsageCounters PartitionConfigurationEntry TableFullTextEntry TableFullTextReport
         TableTemporalEntry TableTemporalField TableTemporalReport
-        ExtendedEventsBatch ExtendedEventsFormat ImportedEventDeadlock ImportedEventLocation
+        ExtendedEventsBatch ExtendedEventsFormat
         MssqlCatalogIndexColumn MssqlCurrentTableType MssqlCurrentTypeColumn MssqlCurrentTypeIndex
         MssqlCurrentTypeModule MssqlCurrentTypeParameter MssqlCurrentTypeSchema MssqlCurrentTypeSchemaStatus
         MssqlExtendedEventKind MssqlExtendedEventObservation MssqlObjectIdentity MssqlPlanFacts MssqlPlanStatistic

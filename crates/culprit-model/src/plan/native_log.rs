@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::{Result, error_detail::CollectionStop};
+use crate::{Result, deadlock::Deadlock, error_detail::CollectionStop};
 
 pub const MAX_NATIVE_FAILURE_OBSERVATIONS: usize = 4096;
 
@@ -78,4 +78,26 @@ pub struct NativeLogIssue {
     /// Zero-based supplied record position, not an occurrence identity across acquisitions.
     pub position: u32,
     pub problem: NativeLogProblem,
+}
+
+/// Where one event stands in the file that a person supplied.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub struct ImportedEventLocation {
+    /// Zero-based position in `evidence.observations` within this supplied artifact.
+    pub position: u32,
+    /// Byte offset of the block that holds the event. `None` for a format without blocks.
+    #[ts(type = "number | null")]
+    pub buffer_offset: Option<u64>,
+    /// Byte offset of the event record within the supplied artifact.
+    #[ts(type = "number")]
+    pub event_offset: u64,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub struct ImportedEventDeadlock {
+    /// Position in this artifact only; graph IDs do not prove a distinct native occurrence across imports.
+    pub position: u32,
+    pub graph: Deadlock,
 }

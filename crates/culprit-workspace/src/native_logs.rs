@@ -8,10 +8,10 @@ use culprit_model::{
     coverage::{SourceOutcome, SourceState},
     error::{Error, ErrorCode, Result},
     message,
-    plan::{NativeLogIssue, NativeLogLimits, NativeLogProblem, digest},
+    plan::{ImportedEventDeadlock, ImportedEventLocation, NativeLogIssue, NativeLogLimits, NativeLogProblem, digest},
     t,
 };
-use culprit_mssql_portable::plan::{ImportedEventDeadlock, ImportedEventLocation, MssqlExtendedEventObservation};
+use culprit_mssql_portable::plan::MssqlExtendedEventObservation;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 

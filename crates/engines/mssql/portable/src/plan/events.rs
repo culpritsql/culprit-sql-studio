@@ -1,13 +1,16 @@
 //! Bounded supplied Extended Events XML and shared event normalization. Binary .xel framing lives in `super::xel`.
 use super::{
-    ExtendedEventsBatch, ExtendedEventsFormat, ImportedEventDeadlock, ImportedEventLocation, MssqlExtendedEventKind,
-    MssqlExtendedEventObservation, native_clock::digest,
+    ExtendedEventsBatch, ExtendedEventsFormat, MssqlExtendedEventKind, MssqlExtendedEventObservation,
+    native_clock::digest,
 };
 use culprit_model::{
     ClientName, Error, Result,
     deadlock::Deadlock,
     format as fmt,
-    plan::{ActivityClient, DefinitionPayload, NativeLogIssue, NativeLogLimits, NativeLogProblem, PayloadUnavailable},
+    plan::{
+        ActivityClient, DefinitionPayload, ImportedEventDeadlock, ImportedEventLocation, NativeLogIssue,
+        NativeLogLimits, NativeLogProblem, PayloadUnavailable,
+    },
     t,
 };
 use roxmltree::{Document, Node};

@@ -104,8 +104,8 @@ pub struct DecodedImportedEvents<Job> {
     pub records_examined: u32,
     pub timeline: Vec<culprit_model::events::ChangeEvent<Job>>,
     pub unplaced_positions: Vec<u32>,
-    pub deadlocks: Vec<culprit_mssql_portable::plan::ImportedEventDeadlock>,
-    pub locations: Vec<culprit_mssql_portable::plan::ImportedEventLocation>,
+    pub deadlocks: Vec<culprit_model::plan::ImportedEventDeadlock>,
+    pub locations: Vec<culprit_model::plan::ImportedEventLocation>,
     pub has_events_payload: bool,
 }
 
@@ -121,9 +121,8 @@ pub fn decode_imported_events<Job>(
         events::{ChangeEvent, EventKind, EventSource},
         i18n::MessageValue,
         message,
-        plan::digest,
+        plan::{ImportedEventDeadlock, digest},
     };
-    use culprit_mssql_portable::plan::ImportedEventDeadlock;
 
     let parsed = if binary_xel {
         culprit_mssql_portable::plan::events::parse_xel(input, limits)

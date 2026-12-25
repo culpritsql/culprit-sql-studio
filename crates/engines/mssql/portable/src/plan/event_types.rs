@@ -2,9 +2,11 @@
 use culprit_model::redact::public;
 use culprit_model::{
     Result,
-    deadlock::Deadlock,
     error_detail::CollectionStop,
-    plan::{ActivityClient, DefinitionPayload, NativeLogIssue, NativeLogProblem},
+    plan::{
+        ActivityClient, DefinitionPayload, ImportedEventDeadlock, ImportedEventLocation, NativeLogIssue,
+        NativeLogProblem,
+    },
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -152,31 +154,6 @@ fn valid_timestamp(value: &str) -> bool {
 }
 fn native_int(value: &str) -> bool {
     value.len() <= 10 && value.parse::<i32>().is_ok_and(|number| number >= 0 && number.to_string() == value)
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model)]
-pub struct ImportedEventLocation {
-    /// Zero-based position in `evidence.observations` within this supplied artifact.
-    pub position: u32,
-    /// Byte offset of the enclosing binary XEL event buffer in the supplied artifact (`None` for XML exports).
-    #[ts(type = "number | null")]
-    pub buffer_offset: Option<u64>,
-    /// Byte offset of the event record within the supplied artifact.
-    #[ts(type = "number")]
-    pub event_offset: u64,
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model)]
-pub struct ImportedEventDeadlock {
-    /// Position in this artifact only; graph IDs do not prove a distinct native occurrence across imports.
-    pub position: u32,
-    pub graph: Deadlock,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]

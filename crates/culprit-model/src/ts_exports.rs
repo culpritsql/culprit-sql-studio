@@ -403,6 +403,8 @@ fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::plan::NativeLogLimits::export(&config)?;
     crate::plan::NativeLogIssue::export(&config)?;
     crate::plan::NativeLogProblem::export(&config)?;
+    crate::plan::ImportedEventLocation::export(&config)?;
+    crate::plan::ImportedEventDeadlock::export(&config)?;
     crate::cloud::CloudLimitKind::export(&config)?;
     crate::cloud::CloudPoint::export(&config)?;
     crate::cloud::CloudSeries::export(&config)?;
