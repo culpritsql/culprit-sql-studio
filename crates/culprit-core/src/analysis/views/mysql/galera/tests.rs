@@ -172,6 +172,7 @@ fn disabled_or_denied_preserves_native_metadata_without_a_healthy_empty_or_rows(
                 unread_log: None,
                 unread_lock_waits: None,
                 unplaced: None,
+                unread_blockers: None,
             }
         };
         let result = report(&source, &[], true).unwrap();

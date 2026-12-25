@@ -2179,9 +2179,15 @@ actual production cost.
 
 `activity` captures a bounded metadata baseline before optional SQL or blocker investigation. It retains ordinary
 actors and short waits within the provider's declared population; blocked/running thresholds belong to later
-episode analysis. The baseline uses the existing native projection and decoder without a SQL payload read,
-blocker closure, PostgreSQL lock-manager walk or YugabyteDB DocDB lock RPC. Native wait owners already present in
-the metadata remain attached to the original activity row. An unavailable owner or statement stays unavailable.
+episode analysis. The baseline uses the existing native projection and decoder without a SQL payload read or
+YugabyteDB DocDB lock RPC. Native wait owners already present in the metadata remain attached to the original
+activity row. An unavailable owner or statement stays unavailable.
+
+From PostgreSQL 14 on, a poll also says for which lock a session waits and since when. It goes through the server's
+locks for that only if somebody waits for one. If a wait has lasted a second, if at least five sessions wait, or if the
+poll couldn't take every session, it asks the server once who blocks them. It asks for the session that has waited
+longest for each lock, for at most 12 locks, because nobody can take or release a lock while the server looks. If the
+question fails, the poll keeps its sessions and says that the blockers weren't read.
 
 ### When a trouble opens an incident
 
@@ -2521,7 +2527,8 @@ schedules use `{"kind":"snapshot","dataset":"statement-counters"}`. Keep definit
 fast health profile. The collector does not run application statements, EXPLAIN, table scans or expression deparsing.
 Native snapshots retain their explicit bounds and coverage; failed reads and identity changes cannot become complete
 observations. Activity freezes and verifies its metadata before paging, preserving a capped positive prefix with
-partial coverage. Optional lock resources, blocker closure and SQL are excluded from this baseline.
+partial coverage. It names the lock that a session waits for, and asks for the blockers only of waits that last or pile
+up. Everything else about locks is left to an investigation.
 
 Counter values are current native totals or gauges, not fabricated time buckets. Per-entry reset timestamps are used
 when PostgreSQL exposes them; a global reset does not prove each entry's lifetime. Unknown resets cannot establish

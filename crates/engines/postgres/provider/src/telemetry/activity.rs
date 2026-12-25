@@ -18,8 +18,17 @@ pub struct ActivityReader<R = ReadSession> {
     budget: CollectionBudget,
     profile: Option<NativeProfileGuard>,
     approved: Option<Releases>,
-    observed: Option<(NativeReadContext, Option<u64>)>,
+    observed: Option<Observed>,
 }
+
+/// A poll that `capture` has verified.
+struct Observed {
+    context: NativeReadContext,
+    generation: Option<u64>,
+    /// The question for the blockers cost the connection. Nothing was read after it, so the poll stays verified.
+    ended: bool,
+}
+
 impl ActivityReader {
     pub(crate) fn new(
         connector: Connector,
@@ -49,18 +58,22 @@ impl<R: NativeRead> NativeFrozenCapture for ActivityReader<R> {
     async fn observe(&mut self) -> Result<Self::Frame> {
         self.observed = None;
         let binding = self.profile.as_ref().map(|guard| guard as &dyn ReadBinding);
-        let frame = capture(&mut self.io, &self.host, self.port, &self.budget, binding, self.approved).await?;
-        self.observed = Some((frame.context.clone(), self.io.connection_generation()));
+        let poll = capture(&mut self.io, &self.host, self.port, &self.budget, binding, self.approved).await?;
+        let generation = self.io.connection_generation();
+        let frame = poll.with_blockers(&mut self.io).await;
+        self.observed =
+            Some(Observed { context: frame.context.clone(), generation, ended: self.io.connection_ended() });
         Ok(frame)
     }
     async fn verify(&mut self) -> Result<bool> {
-        let Some((context, generation)) = &self.observed else {
+        let Some(Observed { context, generation, ended }) = &self.observed else {
             return Ok(false);
         };
+        let current = if *ended { *generation } else { self.io.connection_generation() };
         if let Some(profile) = &self.profile {
-            profile.verify_final(context, self.io.connection_generation())?;
+            profile.verify_final(context, current)?;
         }
-        Ok(*generation == self.io.connection_generation())
+        Ok(*generation == current)
     }
     fn query_count(&self) -> u32 {
         self.io.queries()
@@ -75,3 +88,6 @@ impl<R: NativeRead> NativeFrozenCapture for ActivityReader<R> {
         self.io.close().await
     }
 }
+
+#[cfg(test)]
+mod tests;

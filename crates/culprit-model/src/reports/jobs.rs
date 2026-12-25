@@ -129,6 +129,7 @@ impl JobExecutionAssessment {
                     unread_log: None,
                     unread_lock_waits: None,
                     unplaced: None,
+                    unread_blockers: None,
                 }
                 .is_valid()
                     && sources.insert(&source.source)

@@ -16,7 +16,10 @@ pub(in crate::reads) const DATABASE_OID: u32 = 1;
 
 pub(super) fn activity(read: &Registration, version: u32) -> Result<Vec<String>> {
     let mut statements = context(version)?;
-    statements.push(backend_activity::poll_sql(version, read.limit.max_snapshot_rows as usize + 1));
+    statements.extend([
+        backend_activity::poll_sql(version, read.limit.max_snapshot_rows as usize + 1),
+        backend_activity::poll_blockers_sql(version, crate::reads::activity::MAX_BLOCKERS),
+    ]);
     Ok(statements)
 }
 

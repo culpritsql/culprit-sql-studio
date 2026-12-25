@@ -173,7 +173,9 @@ impl Session {
             _ if sql == backend_activity::blocking_edges_sql() => {
                 vec![row(&[("pid", Some("42")), ("owners", Some("[43]"))])]
             }
-            _ if is(backend_activity::blocking_owner_context_sql(version, &[43].into())) => {
+            _ if is(backend_activity::blocking_owner_context_sql(version, &[43].into()))
+                || is(backend_activity::poll_blockers_sql(version, activity::MAX_BLOCKERS)) =>
+            {
                 vec![session("43", version)]
             }
             _ if sql.starts_with("WITH k AS ") => vec![self.host.survey()],
@@ -212,6 +214,9 @@ fn session(pid: &str, version: u32) -> Row {
         ("transaction_ms", Some("60000")),
         ("wait_event_type", waits.then_some("Lock")),
         ("wait_event", waits.then_some("virtualxid")),
+        ("lock_wait_ms", waits.then_some("60000")),
+        ("owner_pid", Some(pid)),
+        ("blockers", Some("1")),
         ("blocking_waiters", Some("[42]")),
         ("native_backend_id", Some("7")),
         ("native_cached_subxids", Some("64")),
@@ -316,7 +321,11 @@ async fn run(read: &Registration, session: &mut Session, host: Host) -> Result<(
     let profile: Option<&dyn ReadBinding> = host.profiled.then_some(&Admitted);
     let seen = Seen::on(host).await?;
     match read.route {
-        Route::Activity => activity::capture(session, HOST, PORT, &budget, profile, None).await.map(drop),
+        Route::Activity => {
+            let poll = activity::capture(session, HOST, PORT, &budget, profile, None).await?;
+            assert_eq!(poll.with_blockers(session).await.snapshot.coverage.unread_blockers, None);
+            Ok(())
+        }
         Route::MaintenanceProgress | Route::CurrentRequestWork => {
             let mode =
                 if matches!(read.route, Route::MaintenanceProgress) { Mode::Retained } else { Mode::CurrentWork };
@@ -427,8 +436,8 @@ fn each_capture_keeps_its_queries_and_its_deadline() {
         assert_eq!(read.guarded_templates().is_ok(), read.is_guarded(), "{}", read.id);
         read.limit.validate().unwrap();
         let queries = match read.route {
-            Route::Activity | Route::Snapshot(Settings | Definitions) => 6,
-            Route::Snapshot(Statements) => 7,
+            Route::Snapshot(Settings | Definitions) => 6,
+            Route::Activity | Route::Snapshot(Statements) => 7,
             Route::CurrentRequestWork => 8,
             Route::ReadableSecondaryRecovery | Route::Jobs => 9,
             Route::MaintenanceProgress => 11,

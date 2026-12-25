@@ -91,6 +91,21 @@ impl CountedSessions {
         counted.all(|rows| rows <= all)
     }
 
+    /// One session more, which the read found after the server had counted.
+    pub fn add<S: ActivitySession, L: ActivityLock>(&mut self, row: &ActivityPoint<S, L>) {
+        let Self { waiting_for_lock, waiting, running, idle_in_transaction } = self;
+        for (kind, counted) in [
+            (SessionKind::WaitsForLock, waiting_for_lock),
+            (SessionKind::Waits, waiting),
+            (SessionKind::Runs, running),
+            (SessionKind::IdleInTransaction, idle_in_transaction),
+        ] {
+            if let Some(counted) = counted.as_mut().filter(|_| kind.includes(row)) {
+                *counted += 1;
+            }
+        }
+    }
+
     /// Whether a read has every session of `kind`. `listed` says how many of a kind it has.
     pub(super) fn are_all_listed(&self, kind: SessionKind, listed: impl Fn(SessionKind) -> usize) -> bool {
         let is_whole = |kind: &SessionKind| self.of(*kind).is_some_and(|counted| counted as usize == listed(*kind));

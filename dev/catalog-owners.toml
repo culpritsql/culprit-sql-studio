@@ -3343,6 +3343,7 @@ keys = [
   "collection.rows_left_out",
   "collection.source_not_ready",
   "collection.source_stopped",
+  "collection.unread_blockers",
   "collection.unread_count", "collection.unread_lock_waits", "collection.unread_log.before", "collection.unread_log.newest_file",
   "common.bytes.b",
   "common.bytes.gb",

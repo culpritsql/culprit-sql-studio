@@ -312,6 +312,7 @@ fn report_for(
             unread_log: None,
             unread_lock_waits: None,
             unplaced: None,
+            unread_blockers: None,
         },
         observations: observations.iter().map(|row| (*row).clone()).collect(),
     };

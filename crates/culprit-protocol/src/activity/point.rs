@@ -474,7 +474,9 @@ impl ActivityIdentity<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::activity::{ActivitySessionContext, CodeContent, CodeIdentity, CodePhase, NativeSessionDetails};
+    use crate::activity::{
+        ActivitySessionContext, CodeContent, CodeIdentity, CodePhase, CountedSessions, NativeSessionDetails,
+    };
     use culprit_model::{NativeActivityIdentity, identity::SessionLifecycle};
 
     #[derive(Clone, Debug, PartialEq)]
@@ -592,6 +594,39 @@ mod tests {
             previous: None,
             statement_maintenance: None,
         }
+    }
+
+    #[test]
+    fn a_session_that_a_read_adds_counts_under_every_kind_that_it_is_and_that_the_server_counts() {
+        let counted = |of: [Option<u32>; 4]| {
+            let [waiting_for_lock, waiting, running, idle_in_transaction] = of;
+            CountedSessions { waiting_for_lock, waiting, running, idle_in_transaction }
+        };
+        let added = |to: [Option<u32>; 4], row: &Row| {
+            let mut sessions = counted(to);
+            sessions.add(row);
+            sessions
+        };
+        let all = [Some(1); 4];
+        let idle = idle_row();
+        assert_eq!(added(all, &idle), counted(all), "it has nothing open");
+        let holder = Row { open_transactions: Some(1), ..idle_row() };
+        assert_eq!(added(all, &holder), counted([Some(1), Some(1), Some(1), Some(2)]));
+        let mut running = Row { idle: false, ..idle_row() };
+        running.key.request = Some(NativeActivityIdentity { id: "1".into(), generation: "1".into() });
+        assert_eq!(added(all, &running), counted([Some(1), Some(1), Some(2), Some(1)]));
+        running.wait = Some(ActivityWait {
+            class: None,
+            identified_resources: vec![],
+            native_type: None,
+            elapsed_ms: None,
+            owners: vec![],
+            resources: None,
+        });
+        assert_eq!(added(all, &running), counted([Some(1), Some(2), Some(2), Some(1)]));
+        running.waiting_on_lock = Some(true);
+        assert_eq!(added(all, &running), counted([Some(2), Some(2), Some(2), Some(1)]));
+        assert_eq!(added([Some(1), None, None, None], &running), counted([Some(2), None, None, None]));
     }
 
     #[test]

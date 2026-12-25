@@ -759,7 +759,7 @@ fn standard_builtin_pg_enrollment_needs_no_operator_receipt_and_never_constructs
 
 #[cfg(feature = "postgres")]
 #[test]
-fn automatic_activity_preserves_its_six_queries_and_the_exact_distinct_followup_caller_ceiling() {
+fn automatic_activity_preserves_its_seven_queries_and_the_exact_distinct_followup_caller_ceiling() {
     for queries in [64, 25, 7, 2] {
         let root = tempfile::tempdir().unwrap();
         let (mut config, workspace, calls) = builtin_pg_workspace(root.path());
@@ -779,7 +779,7 @@ fn automatic_activity_preserves_its_six_queries_and_the_exact_distinct_followup_
         let inventory = plan.inventory.as_ref().unwrap();
         let target = &inventory.targets[0];
         let baseline = &target.schedules[0];
-        assert_eq!(baseline.budget.max_queries, queries.min(6));
+        assert_eq!(baseline.budget.max_queries, queries.min(7));
         assert_eq!(baseline.budget.statement_timeout_ms, 900);
         assert_eq!(baseline.budget.total_timeout_ms, 4_000);
         let backend = plan.backend(&workspace);

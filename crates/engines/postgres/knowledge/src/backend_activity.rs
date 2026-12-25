@@ -276,6 +276,9 @@ pub type BlockingRead = culprit_protocol::activity::NativeBlockingRead<
     Option<Box<crate::maintenance_progress::PostgresMaintenanceProgressObservation>>,
 >;
 
+/// The first release with `pg_locks.waitstart`.
+pub const DATED_LOCK_WAITS: u32 = 140_000;
+
 /// The sessions of the database, the most useful ones first.
 pub fn poll_sql(version: u32, limit: usize) -> String {
     use crate::family::activity::{LockWaits, query_layout};
@@ -283,8 +286,7 @@ pub fn poll_sql(version: u32, limit: usize) -> String {
         version >= 140_000,
         "'client backend'",
         "",
-        // `pg_locks.waitstart` came with PostgreSQL 14.
-        if version >= 140_000 { LockWaits::Dated } else { LockWaits::Shown },
+        if version >= DATED_LOCK_WAITS { LockWaits::Dated } else { LockWaits::Shown },
         limit,
     )
 }
@@ -296,15 +298,47 @@ pub fn blocking_edges_sql() -> String {
     )
 }
 
+/// Whom the sessions in `targets` wait for: everybody who has a lock that is in their way, and everybody who stands
+/// ahead of them for the same one. A prepared transaction is 0.
+/// https://www.postgresql.org/docs/current/functions-info.html#FUNCTIONS-INFO-SESSION
+const NATIVE_OWNERS_CTE: &str = "native_owners AS MATERIALIZED (
+            SELECT a.pid AS waiter_pid,unnest(pg_catalog.pg_blocking_pids(a.pid)) AS owner_pid
+            FROM targets t JOIN pg_catalog.pg_stat_activity a
+            ON a.pid=t.pid AND a.backend_start=t.backend_start AND a.query_start IS NOT DISTINCT FROM t.query_start
+            WHERE a.wait_event_type='Lock')";
+
+/// The blockers of a poll's waiting sessions with their own rows, in one statement. `limit` is for all of them, so each
+/// session gets its best one first: somebody who waits for nothing, with the oldest transaction.
+pub fn poll_blockers_sql(version: u32, limit: usize) -> String {
+    let ctes = format!(
+        "{},
+         {NATIVE_OWNERS_CTE},
+         ranked AS (SELECT o.waiter_pid,o.owner_pid,row_number() OVER (PARTITION BY o.waiter_pid
+            ORDER BY a.wait_event_type IS NOT DISTINCT FROM 'Lock',a.xact_start NULLS LAST,o.owner_pid) AS place
+            FROM (SELECT DISTINCT waiter_pid,owner_pid FROM native_owners) o
+            LEFT JOIN pg_catalog.pg_stat_activity a ON a.pid=o.owner_pid),
+         owner_context AS (SELECT owner_pid,min(place) AS place,array_agg(waiter_pid) AS blocking_waiters,
+            count(*) OVER () AS blockers FROM ranked GROUP BY owner_pid),",
+        crate::family::activity::BOUND_TARGETS_CTE
+    );
+    crate::family::activity::metadata_query(
+        version >= 140_000,
+        &format!(
+            ",a.owner_pid::text AS owner_pid,a.blockers::text AS blockers,
+            pg_catalog.array_to_json(a.blocking_waiters)::text AS blocking_waiters{}",
+            crate::family::activity::last_statement_columns()
+        ),
+        "SELECT a.*,c.owner_pid,c.place,c.blocking_waiters,c.blockers FROM owner_context c LEFT JOIN pg_catalog.pg_stat_activity a ON a.pid=c.owner_pid ORDER BY c.place,c.owner_pid",
+        limit,
+        &ctes,
+    )
+}
+
 pub fn blocking_owner_context_sql(version: u32, owners: &std::collections::BTreeSet<u32>) -> String {
     let ids = owners.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
     let ctes = format!(
         "{},
-         native_owners AS MATERIALIZED (
-            SELECT a.pid AS waiter_pid,unnest(pg_catalog.pg_blocking_pids(a.pid)) AS owner_pid
-            FROM targets t JOIN pg_catalog.pg_stat_activity a
-            ON a.pid=t.pid AND a.backend_start=t.backend_start AND a.query_start IS NOT DISTINCT FROM t.query_start
-            WHERE a.wait_event_type='Lock'),
+         {NATIVE_OWNERS_CTE},
          owner_context AS (SELECT owner_pid,array_agg(DISTINCT waiter_pid) AS blocking_waiters
             FROM native_owners WHERE owner_pid IN ({ids}) GROUP BY owner_pid),",
         crate::family::activity::BOUND_TARGETS_CTE

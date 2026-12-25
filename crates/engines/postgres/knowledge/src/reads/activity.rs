@@ -1,4 +1,9 @@
 //! One held PostgreSQL session brackets the unfiltered client population with metadata and member probes.
+mod blockers;
+
+pub(super) use blockers::MAX_BLOCKERS;
+pub use blockers::Polled;
+
 use super::{
     native::{
         local_context::{self, Context},
@@ -7,13 +12,16 @@ use super::{
     recipes::{Releases, TELEMETRY, check_release},
 };
 use crate::{
+    backend_activity::DATED_LOCK_WAITS,
     family::{
         activity_point::{BackendPoint, acquire},
         rights::ALL_STATS,
     },
     transaction_metadata::native_wait_class,
 };
-use culprit_model::{Error, ErrorCode, MeasurementScope, Result, SourceFailure, StateSourceCoverage, t};
+use culprit_model::{
+    ActivityScopeBasis, Error, ErrorCode, MeasurementScope, Result, SourceFailure, StateSourceCoverage, t,
+};
 use culprit_protocol::text_query::{QueryRead, ReadBinding};
 use culprit_protocol::{
     CollectionBudget, CollectionStop,
@@ -23,13 +31,17 @@ use culprit_protocol::{
 };
 
 pub const SOURCE: &str = "pg_stat_activity";
+/// The `backend_type` of the sessions that a poll counts.
+const POPULATION: &str = "client backend";
 
-/// The session's own setup, two database and member bounds, and one activity frame.
+/// The session's own setup, two database and member bounds, one activity frame, and one question for the blockers.
 /// Orders and counts take 1 to 3 ms more with 680 sessions. If somebody waits for a lock, the poll also goes once through
 /// the server's locks: 11 to 13 ms with 5 waiting sessions and 40,000 locks, and never more than the family's limit.
 pub(super) const LIMIT: CollectionBudget =
-    CollectionBudget { max_snapshot_rows: 500, page_rows: 500, max_queries: 6, ..TELEMETRY };
+    CollectionBudget { max_snapshot_rows: 500, page_rows: 500, max_queries: 7, ..TELEMETRY };
 
+/// Polls the sessions and checks at the end that it was the same server all the time. `Polled::with_blockers` comes after
+/// it: if that question takes too long, it costs the connection, and the poll no longer needs one.
 pub async fn capture<R: QueryRead>(
     reader: &mut R,
     host: &str,
@@ -37,7 +49,7 @@ pub async fn capture<R: QueryRead>(
     budget: &CollectionBudget,
     profile: Option<&dyn ReadBinding>,
     approved: Option<Releases>,
-) -> Result<ActivityFrame<BackendPoint>> {
+) -> Result<Polled> {
     if let Some(profile) = profile {
         profile.ensure_active()?;
     }
@@ -58,7 +70,7 @@ pub async fn capture<R: QueryRead>(
         acquire(&database_oid, culprit_postgres_portable::PROFILE.grammar(), limit, |cap| reader.query(&sql, cap))
             .await?;
     if read.records.iter().any(|(row, _)| {
-        row.text("backend_type").as_deref() != Some("client backend")
+        row.text("backend_type").as_deref() != Some(POPULATION)
             || row.text("database_oid").as_deref() != Some(database_oid.as_str())
     }) {
         return Err(CollectionStop::SourceChanged.error());
@@ -71,13 +83,8 @@ pub async fn capture<R: QueryRead>(
         profile.verify_final(&context, reader.connection_generation())?;
     }
     let qualified = context.has_qualified_local_owner();
-    let mut observations: Vec<_> = read.records.into_iter().filter_map(|(_, point)| point).collect();
-    for row in &mut observations {
-        row.blocking_status = ActivityBlockingStatus::Unknown;
-        if let Some(wait) = &mut row.wait {
-            wait.class = native_wait_class(wait.native_type.as_deref()).or(wait.class);
-        }
-    }
+    let observations: Vec<_> = read.records.into_iter().filter_map(|(_, point)| point).map(as_polled).collect();
+    let dates_waits = before.version >= DATED_LOCK_WAITS && read.unread_lock_waits.is_none();
     let mut coverage =
         StateSourceCoverage::observed(SOURCE.into(), observations.len() as u32, visible && qualified && !read.limited)
             .with_unread_lock_waits(read.unread_lock_waits);
@@ -102,7 +109,27 @@ pub async fn capture<R: QueryRead>(
         observations: observations.len() as u32,
         coverage,
     };
-    Ok(ActivityFrame { context, snapshot, rows: observations })
+    Ok(Polled {
+        frame: ActivityFrame { context, snapshot, rows: observations },
+        version: before.version,
+        database_oid,
+        limit,
+        dates_waits,
+    })
+}
+
+/// A row of a poll says who waits, and nothing about whom the session waits for.
+fn as_polled(mut row: BackendPoint) -> BackendPoint {
+    row.blocking_status = ActivityBlockingStatus::Unknown;
+    if let Some(wait) = &mut row.wait {
+        wait.class = native_wait_class(wait.native_type.as_deref()).or(wait.class);
+    }
+    row
+}
+
+/// Whether a poll counts this session. A blocker can also be in another database, or no client at all.
+fn is_counted(row: &BackendPoint) -> bool {
+    row.scope == ActivityScopeBasis::SessionDatabase && row.session_context.backend_type.as_deref() == Some(POPULATION)
 }
 
 #[cfg(test)]

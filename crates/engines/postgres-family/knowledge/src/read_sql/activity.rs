@@ -43,6 +43,8 @@ pub struct ActivityRow {
     pub elapsed_ms: Option<Counter>,
     pub transaction_ms: Option<Counter>,
     pub open_transaction: bool,
+    /// Which lock the session waits for. Two that wait for the same one have the same text here.
+    pub waited_lock: Option<String>,
     /// What an idle session ran last. None when the query didn't ask for it.
     pub previous: Option<PreviousRequest>,
 }
@@ -91,6 +93,7 @@ impl ActivityRow {
             elapsed_ms: optional_counter(row, "elapsed_ms")?,
             transaction_ms: optional_counter(row, "transaction_ms")?,
             open_transaction: transaction.is_some(),
+            waited_lock: row.value(WAITED_LOCK).flatten().map(str::to_owned),
             previous: if active {
                 None
             } else {
@@ -313,6 +316,8 @@ const LEFT_OPEN: &str = "state IN ('idle in transaction','idle in transaction (a
 const ROWS_IN_SCOPE: &str = "rows_in_scope";
 const WAITING_ROWS: &str = "waiting_rows";
 const LOCK_WAIT_MS: &str = "lock_wait_ms";
+/// The columns that name a lock in `pg_locks`, without the empty ones. Its first word says which ones these are.
+const WAITED_LOCK: &str = "waited_lock";
 const POSSIBLE_LOCKS: &str = "possible_locks";
 
 /// Whether an engine's activity view shows every session that waits for a lock. Each engine has to say it, because a
@@ -346,15 +351,15 @@ pub fn most_useful_first(sessions: &str, lock_waits: LockWaits) -> String {
     )
 }
 
-/// When each session's wait began, in seconds. Only a session that waits for a lock reads this table, so the server
-/// doesn't look through its locks for a poll without one, and all sessions share one look. A wait that began a moment
-/// ago has no start yet.
+/// When each session's wait began, in seconds, and for which lock it is. Only a session that waits for a lock reads this
+/// table, so the server doesn't look through its locks for a poll without one, and all sessions share one look. A wait
+/// that began a moment ago has no start yet.
 ///
 /// It's one value with the process ID as its key. Going through a list of the waits for each session took more time than
 /// all the rest: with 500 and 2,000 waiting sessions a poll took 12 and 144 ms, and it takes 6 and 36 ms with this table
 /// (medians on PostgreSQL 18).
 /// https://www.postgresql.org/docs/current/view-pg-locks.html
-const LOCK_WAIT_STARTS: &str = "lock_waits AS MATERIALIZED (SELECT pg_catalog.jsonb_object_agg(pid,extract(epoch FROM waitstart)) AS by_pid FROM pg_catalog.pg_locks WHERE NOT granted AND pid IS NOT NULL),";
+const LOCK_WAIT_STARTS: &str = "lock_waits AS MATERIALIZED (SELECT pg_catalog.jsonb_object_agg(pid,pg_catalog.jsonb_build_array(extract(epoch FROM waitstart),pg_catalog.concat_ws(':',locktype,database,relation,page,tuple,virtualxid,transactionid,classid,objid,objsubid))) AS by_pid FROM pg_catalog.pg_locks WHERE NOT granted AND pid IS NOT NULL),";
 
 /// The most locks that a server may be able to hold for this list to be read. The view goes through all of them, while
 /// no session can take or release one. The server doesn't count them, but its settings say how many fit.
@@ -370,7 +375,8 @@ const LOCK_TABLE_SIZE: &str = "(pg_catalog.current_setting('max_locks_per_transa
 fn lock_wait_columns() -> String {
     const WAITS: &str = "a.wait_event_type='Lock'";
     format!(
-        ",CASE WHEN {WAITS} AND {LOCK_TABLE_SIZE}<={MAX_POSSIBLE_LOCKS} THEN (SELECT floor((w.now-w.began)*1000)::text FROM (SELECT extract(epoch FROM stamp.at) AS now,((SELECT by_pid FROM lock_waits)->>a.pid::text)::numeric AS began) w WHERE w.now>=w.began) END AS {LOCK_WAIT_MS},
+        ",CASE WHEN {WAITS} AND {LOCK_TABLE_SIZE}<={MAX_POSSIBLE_LOCKS} THEN (SELECT floor((w.now-w.began)*1000)::text FROM (SELECT extract(epoch FROM stamp.at) AS now,((SELECT by_pid FROM lock_waits)->a.pid::text->>0)::numeric AS began) w WHERE w.now>=w.began) END AS {LOCK_WAIT_MS},
+        CASE WHEN {WAITS} AND {LOCK_TABLE_SIZE}<={MAX_POSSIBLE_LOCKS} THEN (SELECT by_pid FROM lock_waits)->a.pid::text->>1 END AS {WAITED_LOCK},
         CASE WHEN {WAITS} AND {LOCK_TABLE_SIZE}>{MAX_POSSIBLE_LOCKS} THEN {LOCK_TABLE_SIZE}::text END AS {POSSIBLE_LOCKS}"
     )
 }
@@ -381,7 +387,7 @@ pub fn counted_columns() -> String {
 }
 
 /// `query` is text that the server holds already. Only an open transaction that runs nothing sends it.
-fn last_statement_columns() -> String {
+pub fn last_statement_columns() -> String {
     format!(",{}", LAST_STATEMENT.select(&format!("a.{LEFT_OPEN}"), MAX_LAST_STATEMENT_BYTES))
 }
 
@@ -630,11 +636,11 @@ mod tests {
             assert_eq!(sql.contains(&columns), dates_them, "{sql}");
             assert!(columns.starts_with(",CASE WHEN a.wait_event_type='Lock' AND (pg_catalog.current_setting("));
             assert!(columns.contains("<=350000 THEN (SELECT") && columns.contains(">350000 THEN (pg_catalog."));
-            assert_eq!(sql.matches("lock_waits").count(), if dates_them { 2 } else { 0 });
+            assert_eq!(sql.matches("lock_waits").count(), if dates_them { 3 } else { 0 });
             assert_eq!(sql.matches("pg_locks").count(), usize::from(dates_them));
         }
         assert_eq!(LOCK_WAIT_STARTS.matches("AS MATERIALIZED").count(), 1, "one look at the locks for all of them");
-        assert!(lock_wait_columns().contains("->>a.pid::text"), "each session finds its own wait by its key");
+        assert!(lock_wait_columns().contains("->a.pid::text->>0"), "each session finds its own wait by its key");
         assert!(!lock_wait_columns().contains(".pid=a.pid"), "nobody goes through the list of the waits");
         let one = target_query(false, 7, "'client backend'", "");
         assert!(!one.contains(ROWS_IN_SCOPE) && !one.contains("ORDER BY"));

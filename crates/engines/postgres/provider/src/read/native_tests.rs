@@ -1,6 +1,8 @@
 //! Read safety on the existing owned loopback PostgreSQL fixture, never on a user-supplied database.
 use super::*;
 use crate::connect::Connector;
+use culprit_model::plan::DefinitionPayload;
+use culprit_protocol::activity::{ActivityBlockingStatus, PreviousRequest};
 use culprit_protocol::text_query::MeteredQuery as _;
 
 use culprit_postgres_knowledge::family::settings::SettingsRead;
@@ -388,9 +390,13 @@ async fn native_poll_keeps_the_waiting_sessions_of_a_crowded_server_and_says_how
         .await
         .unwrap();
     let dated = dates_lock_waits(&holder).await;
-    run("BEGIN; /* culprit */ UPDATE public.crowded SET value=1").await.unwrap();
+    run("BEGIN").await.unwrap();
+    run("/* culprit */ UPDATE public.crowded SET value=1").await.unwrap();
+    let holder_pid = holder.query_one("/* culprit */ SELECT pg_catalog.pg_backend_pid()", &[]).await.unwrap();
+    let holder_pid = holder_pid.get::<_, i32>(0).to_string();
+    run("/* culprit */ SELECT 'the last one'").await.unwrap();
     let mut waiting = Vec::new();
-    for _ in 0..2 {
+    for _ in 0..14 {
         let waiter = client().await;
         waiting.push(tokio::spawn(async move {
             waiter.batch_execute("/* culprit */ UPDATE public.crowded SET value=2").await
@@ -402,23 +408,40 @@ async fn native_poll_keeps_the_waiting_sessions_of_a_crowded_server_and_says_how
         crowd.push(client().await);
     }
     tokio::time::sleep(Duration::from_millis(1_200)).await;
-    let budget = CollectionBudget { max_snapshot_rows: 3, ..Default::default() };
+    let budget = CollectionBudget { max_snapshot_rows: 13, ..Default::default() };
     let mut reader = session(budget.clone());
     let port = spec().port.unwrap();
     let poll =
         culprit_postgres_knowledge::reads::activity::capture(&mut reader, "127.0.0.1", port, &budget, None, None)
             .await
             .unwrap();
-    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
-    let [first, second, owner] = poll.rows.as_slice() else { panic!("three rows fit") };
-    for waiter in [first, second] {
+    for waiter in &poll.frame.rows {
         assert_eq!(waiter.waiting_on_lock, Some(true));
-        let waited = waiter.wait.as_ref().unwrap().elapsed_ms.map(|ms| ms.get());
+        let wait = waiter.wait.as_ref().unwrap();
+        let waited = wait.elapsed_ms.map(|ms| ms.get());
         assert_eq!(waited.is_some_and(|ms| (1_000..60_000).contains(&ms)), dated, "{waited:?}");
+        assert_eq!(wait.identified_resources.len(), usize::from(dated), "{wait:?}");
     }
-    assert!(owner.idle && owner.key.transaction.is_some(), "the holder comes before the idle crowd");
-    assert_eq!(poll.snapshot.counted.waiting_for_lock, Some(2));
-    assert!(poll.snapshot.native_rows >= 15 && poll.snapshot.observations == 3);
+    assert_eq!(poll.frame.rows.len(), 13, "the poll has no place for the holder");
+    let poll = poll.with_blockers(&mut reader).await;
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+    assert_eq!(poll.snapshot.coverage.unread_blockers, None);
+    // One session waits for the holder's transaction. The others stand behind it, for the row.
+    let owners = |row: &culprit_postgres_knowledge::family::activity_point::BackendPoint| {
+        let owners = row.wait.iter().flat_map(|wait| &wait.owners);
+        owners.filter_map(|owner| owner.session()).map(|session| session.id).collect::<Vec<_>>()
+    };
+    let behind_holder = poll.rows.iter().find(|row| owners(row).contains(&holder_pid));
+    assert!(behind_holder.is_some_and(|row| row.blocking_status == ActivityBlockingStatus::Known));
+    let owner = poll.rows.iter().find(|row| row.key.session.id == holder_pid).expect("the holder took a place");
+    assert!(owner.idle && owner.key.transaction.is_some());
+    let Some(PreviousRequest::Statement { text: DefinitionPayload::Available { text, .. } }) = &owner.previous else {
+        panic!("{:?}", owner.previous)
+    };
+    assert!(text.contains("SELECT") && !text.contains("UPDATE"), "{text}");
+    let listed = poll.rows.iter().filter(|row| row.waiting_on_lock == Some(true)).count();
+    assert_eq!((poll.snapshot.counted.waiting_for_lock, listed), (Some(14), 12), "one gave its place to the holder");
+    assert!(poll.snapshot.is_valid() && poll.snapshot.native_rows >= 27 && poll.snapshot.observations == 13);
     assert_eq!(poll.snapshot.coverage.stopped, Some(CollectionStop::RowLimit));
     run("ROLLBACK").await.unwrap();
     for waiter in waiting {

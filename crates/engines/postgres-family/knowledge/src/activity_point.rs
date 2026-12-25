@@ -2,10 +2,11 @@
 use crate::activity::ActivityRow;
 use culprit_model::identity::SessionLifecycle;
 use culprit_model::{
-    ActivityKey, ActivityScopeBasis, GrammarProfile, Result,
+    ActivityKey, ActivityScopeBasis, GrammarProfile, NativeIdentity, Result,
     identity::valid_activity_label,
     parse_utc_instant,
     plan::{ActivityClient, DefinitionPayload, PayloadUnavailable},
+    wait_resources::{ObservedWaitResource, WaitResourceKind},
 };
 use culprit_protocol::{
     CollectionStop,
@@ -217,7 +218,14 @@ impl ActivityRow {
             waiting_on_lock: self.waiting_on_lock,
             wait: self.wait.map(|native_type| ActivityWait {
                 class: (native_type == OWN_PAUSE).then_some(ActivityWaitClass::OwnPause),
-                identified_resources: vec![],
+                identified_resources: self
+                    .waited_lock
+                    .map(|lock| ObservedWaitResource {
+                        kind: WaitResourceKind::DataLock,
+                        native: NativeIdentity::new(lock),
+                    })
+                    .into_iter()
+                    .collect(),
                 native_type: Some(native_type),
                 elapsed_ms: self.lock_wait_ms,
                 owners: vec![],

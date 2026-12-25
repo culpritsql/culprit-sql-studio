@@ -106,6 +106,7 @@ pub fn galera_evidence(case: GaleraCase) -> (CollectionDescription, Vec<Telemetr
             refused: None,
             unread_log: None,
             unread_lock_waits: None,
+            unread_blockers: None,
             unplaced: None,
         }
     } else if absent {

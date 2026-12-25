@@ -29,7 +29,7 @@ fn most_queries(schedule: &str) -> u32 {
     match schedule {
         "postgres.blocking" => 25,
         "postgres.readable-secondary-recovery" => 9,
-        "postgres.statement-counters" => 7,
+        "postgres.activity" | "postgres.statement-counters" => 7,
         _ => 6,
     }
 }

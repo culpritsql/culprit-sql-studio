@@ -10,7 +10,7 @@ use culprit_model::{
 use culprit_postgres_provider::native_test_support::inspection as activity;
 use culprit_protocol::{
     ActivityBlockingStatus, ActivityCondition, ActivityPopulation, CollectionBudget, CollectionSubject,
-    NativeReadContext, SourcePartition, collector_fleet::ActivityPolicy,
+    NativeReadContext, SourcePartition, SourceShutdown, TelemetryStream, collector_fleet::ActivityPolicy,
 };
 async fn capture<R: QueryRead>(
     io: &mut R,
@@ -37,7 +37,9 @@ async fn capture_with_profile<R: QueryRead>(
             guard.as_ref().map(|guard| guard as &dyn culprit_protocol::text_query::ReadBinding),
             approved?,
         )
-        .await?,
+        .await?
+        .with_blockers(io)
+        .await,
         request,
     )
 }
@@ -232,6 +234,7 @@ async fn a_drained_row_witness_retains_the_prefix_with_partial_native_coverage()
         Row::from_fields(fields.into_iter().chain(counted.map(|(name, value)| (name.into(), Some(value.into())))))
     });
     let mut reader = reader(rows.into(), true);
+    reader.replies.push_back(Ok(vec![]));
     let capture = capture(&mut reader, "fixture.invalid", 5432, &request(1)).await.unwrap();
     let native = capture.description.observation.activity().unwrap();
     assert!(native.is_valid());
@@ -240,7 +243,76 @@ async fn a_drained_row_witness_retains_the_prefix_with_partial_native_coverage()
     assert_eq!(native.coverage.stopped, Some(CollectionStop::RowLimit));
     assert!(!native.coverage.complete_scope);
     assert_eq!(reader.calls[2].1, 2);
-    assert_eq!(reader.calls.len(), 5, "only the bounded database/member checks bracket the baseline");
+    assert_eq!(reader.calls.len(), 6);
+    let last = &reader.calls[5].0;
+    assert!(last.contains("pg_blocking_pids") && !last.contains("pg_locks"), "{last}");
+    assert_eq!(native.coverage.unread_blockers, None, "the wait had ended when the server was asked");
+}
+
+/// Its sixth answer never comes, and giving up on it costs the connection.
+struct TooSlowForBlockers(Read);
+#[async_trait::async_trait]
+impl QueryRead for TooSlowForBlockers {
+    fn connection_generation(&self) -> Option<u64> {
+        (!self.connection_ended()).then_some(1)
+    }
+    fn connection_ended(&self) -> bool {
+        self.0.calls.len() == 6
+    }
+    async fn query(&mut self, sql: &str, limit: usize) -> Result<Vec<Row>> {
+        self.0.query(sql, limit).await
+    }
+    async fn query_array_rows(
+        &mut self,
+        sql: &str,
+        _: culprit_pgwire_host::ArrayParameter,
+        limit: usize,
+    ) -> Result<Vec<Row>> {
+        self.0.query(sql, limit).await
+    }
+}
+impl culprit_protocol::text_query::MeteredQuery for TooSlowForBlockers {
+    fn queries(&self) -> u32 {
+        self.0.calls.len() as u32
+    }
+}
+#[async_trait::async_trait]
+impl culprit_pgwire_host::read::NativeRead for TooSlowForBlockers {
+    fn metrics(&self) -> Option<culprit_protocol::read_metrics::ClientReadMetrics> {
+        None
+    }
+    fn stopped_read(&self) -> Option<culprit_model::error::StoppedRead> {
+        None
+    }
+    async fn close(&mut self) -> SourceShutdown {
+        SourceShutdown::Quiescent
+    }
+}
+
+#[tokio::test]
+async fn a_poll_is_kept_whole_if_asking_for_the_blockers_takes_too_long() {
+    let lasts = [("lock_wait_ms".to_owned(), Some("1000".to_owned()))];
+    let known = ["observed_at", "pid", "backend_start", "query_start", "database_oid", "database", "backend_type"];
+    let waits = known.into_iter().chain(["state", "wait_event_type", "wait_event", "elapsed_ms"]);
+    let row = actor("11", "active", Some("2020-01-01T05:30:00.000000Z"));
+    let waits = Row::from_fields(waits.map(|name| (name.to_owned(), row.text(name))).chain(lasts));
+    let mut io = reader(vec![waits, actor("12", "idle", Some("2020-01-01T05:31:00.000000Z"))], true);
+    io.replies.push_back(Err(CollectionStop::TimedOut.error()));
+    let request = request(500);
+    let mut source = frozen(ActivityReader::fixture(TooSlowForBlockers(io), request.budget.clone()), &request).unwrap();
+    let description = source.describe().await.unwrap();
+    let poll = description.observation.activity().unwrap();
+    assert_eq!((poll.observations, poll.native_rows), (2, 2));
+    assert!(poll.coverage.fully_observed());
+    assert_eq!(poll.coverage.unread_blockers, Some(CollectionStop::TimedOut));
+    let CollectionRead::Page { records, next_cursor: None, .. } =
+        source.read_page(TelemetryStream::ActivityObservations, None).await.unwrap()
+    else {
+        panic!("both sessions fit into one page")
+    };
+    assert_eq!(records.len(), 2);
+    assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
+    assert_eq!((source.close().await, source.query_count()), (SourceShutdown::Quiescent, 6));
 }
 #[tokio::test]
 async fn hidden_or_disabled_rows_cannot_become_fabricated_idle_sessions_or_complete_absence() {
