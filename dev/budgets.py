@@ -148,7 +148,7 @@ def name_lookups(root):
 
 
 def swallowed_reads(root):
-    names = [name for name in tracked(root, "crates/engines")
+    names = [name for name in tracked(root, "crates/engines", "crates/culprit-cloud")
              if name.endswith(".rs") and not FOR_TESTS.search(name.split("/src/", 1)[-1])
              # A server that only tests talk to.
              and "/scripted" not in name]

@@ -123,6 +123,10 @@ class BudgetHistory(unittest.TestCase):
         (source / "reads.rs").write_text("")
         (source / "test_support.rs").write_text(dropped[0])
         self.assertEqual(budgets.swallowed_reads(self.root), 0)
+        cloud = self.root / "crates/culprit-cloud/src"
+        cloud.mkdir(parents=True)
+        (cloud / "metrics.rs").write_text(f"async fn read() {{ {dropped[0]} }}")
+        self.assertEqual(budgets.swallowed_reads(self.root), 1)
 
     def test_a_check_that_cuts_its_own_list_counts(self):
         source = self.root / "crates/clock/src"

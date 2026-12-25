@@ -77,8 +77,9 @@ one-engine-questions = 70
 #   plan cache and counts cancelled runs apart, and only YugabyteDB counts the use of an index on each node.
 # - ReportingProfile and the structs with one or two fields: a word or a limit of one engine in a shared sentence.
 one-engine-settings = 157
-# Reads in the engine packages whose error is dropped. Record it with `Coverage::read_rows` or `Coverage::read_value`, so
-# that the report says what is missing. A value that no required source stands for gets a source of its own. The ones left:
+# Reads in the engine packages and in culprit-cloud whose error is dropped. An engine records it with `Coverage::read_rows`
+# or `Coverage::read_value`, so that the report says what is missing. A value that no required source stands for gets a
+# source of its own. In culprit-cloud there is none: a failed read is an error, a warning or a note. The ones left:
 # - Most leave their value unknown, but the report doesn't say that a read failed. Nearly all are MySQL's.
 # - Three in MySQL answer in place of the read, and need an unknown state first: a failed `innodb_read_only` counts as
 #   off (probe.rs), our own sessions as one (pressure.rs), and the statement consumers as on (workload.rs).
