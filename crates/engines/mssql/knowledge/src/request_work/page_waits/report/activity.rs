@@ -68,9 +68,10 @@ impl<N: NativeSessionDetails, L: ActivityLock, Source> PageActivity<'_, RequestP
             return None;
         }
         let (row, receipt) = self.frame.established_row(waiter)?;
-        let PageWaitRecordedRequest { original, observed_at, request, sql, client } =
+        let PageWaitRecordedRequest { original, observed_at, request, sql, code, client } =
             self.recorded_request(row, receipt);
-        Some(PageWaitRecordedIncident { original, observed_at, request, resource: (*resource).clone(), sql, client })
+        let resource = (*resource).clone();
+        Some(PageWaitRecordedIncident { original, observed_at, request, resource, sql, code, client })
     }
 
     pub(super) fn entry(
@@ -92,11 +93,16 @@ impl<N: NativeSessionDetails, L: ActivityLock, Source> PageActivity<'_, RequestP
     }
 
     fn recorded_request(&self, row: &RequestPoint<N, L>, receipt: &DiagnosticEvidenceRef) -> PageWaitRecordedRequest {
+        let mut code = row.code.clone();
+        if let Some(code) = &mut code {
+            code.redact_for_grammar(self.grammar);
+        }
         PageWaitRecordedRequest {
             original: receipt.clone(),
             observed_at: self.frame.native().at.clone(),
             request: row.key.clone(),
             sql: row.statement.clone_redacted_for_grammar(self.grammar),
+            code,
             client: row.client.as_ref().map(ActivityClient::shown),
         }
     }

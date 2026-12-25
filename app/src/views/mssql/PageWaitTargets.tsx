@@ -11,6 +11,7 @@ import type { PageWaitRequestState } from "../../gen/PageWaitRequestState";
 import type { PageWaitResolution } from "../../gen/PageWaitResolution";
 import type { PageWaitTargetKind } from "../../gen/PageWaitTargetKind";
 import type { PageTargetIdentityBasis } from "../../gen/PageTargetIdentityBasis";
+import type { RequestCode } from "../../gen/RequestCode";
 import type { WaitResourceKind } from "../../gen/WaitResourceKind";
 import { digits } from "../../lib/format";
 import { key, t } from "../../lib/i18n";
@@ -43,7 +44,7 @@ function RecordedIncident({ incident }: { incident: NonNullable<PageWaitReport["
     <h4>{t("view.page_waits.recorded.title")}</h4>
     <p className="muted"><TimedText message={key("view.page_waits.recorded.context")} times={{ at: incident.observed_at }} args={{ session: incident.request.session.id, request: incident.request.request?.id ?? t("ui.memory_failures.not_reported"), resource: incident.resource.native.id }} /></p>
     <p className="muted">{t("view.page_waits.recorded.qualification")}</p>
-    <RecordedStatement sql={incident.sql} />
+    <RecordedWork sql={incident.sql} code={incident.code} />
     <RecordedApplication application={incident.client?.application} />
   </article>;
 }
@@ -53,9 +54,13 @@ function RecordedRequest({ request }: { request: PageWaitRecordedRequest }) {
     <summary>{t("view.page_waits.recorded_request.title")}</summary>
     <p className="muted"><TimedText message={key("view.page_waits.recorded_request.context")} times={{ at: request.observed_at }} args={{ session: request.request.session.id, request: request.request.request?.id ?? t("ui.memory_failures.not_reported") }} /></p>
     <p className="muted">{t("view.page_waits.recorded_request.qualification")}</p>
-    <RecordedStatement sql={request.sql} />
+    <RecordedWork sql={request.sql} code={request.code} />
     <RecordedApplication application={request.client?.application} />
   </details>;
+}
+
+function RecordedWork({ sql, code }: { sql: DefinitionPayload; code: RequestCode | null }) {
+  return code ? <RequestCodeDetails code={code} /> : <RecordedStatement sql={sql} />;
 }
 
 function RecordedStatement({ sql }: { sql: DefinitionPayload }) {

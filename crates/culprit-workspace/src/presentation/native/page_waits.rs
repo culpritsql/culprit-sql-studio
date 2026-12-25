@@ -1,8 +1,10 @@
 //! A recorded incident is independent of current rows and retains only its authenticated original context.
 use super::{SourceQualification, Summary, blocking::line, render_summary, request_labels, statement};
 use crate::reports::mssql::{PageWaitExplanation, PageWaitRecordedIncident, PageWaitReport};
+use culprit_checks::blocking::code_note;
 use culprit_model::{
     plan::{ActivityClient, DefinitionPayload},
+    request_code::RequestCode,
     t,
 };
 
@@ -37,7 +39,7 @@ fn recorded_incident(text: &mut String, incident: &PageWaitRecordedIncident) {
             resource = statement::preview(&incident.resource.native.id)
         ),
     );
-    append_statement_context(text, &incident.sql, incident.client.as_ref());
+    append_statement_context(text, &incident.sql, incident.code.as_ref(), incident.client.as_ref());
     line(text, &t!("view.page_waits.recorded.qualification"));
 }
 
@@ -65,7 +67,7 @@ fn append_entry(text: &mut String, entry: &PageWaitExplanation) {
     );
     // Qualify the earlier context before any optional client text can reach the common output ceiling.
     line(&mut detail, &t!("view.page_waits.recorded_request.qualification"));
-    append_statement_context(&mut detail, &request.sql, request.client.as_ref());
+    append_statement_context(&mut detail, &request.sql, request.code.as_ref(), request.client.as_ref());
     crate::presentation::text::append_brief_details(
         text,
         std::iter::once(detail.as_str()),
@@ -73,8 +75,18 @@ fn append_entry(text: &mut String, entry: &PageWaitExplanation) {
     );
 }
 
-fn append_statement_context(text: &mut String, sql: &DefinitionPayload, client: Option<&ActivityClient>) {
-    line(text, &statement::sql(Some(sql)));
+fn append_statement_context(
+    text: &mut String,
+    sql: &DefinitionPayload,
+    code: Option<&RequestCode>,
+    client: Option<&ActivityClient>,
+) {
+    if let Some(code) = code {
+        line(text, &code_note(code).render());
+    }
+    if code.is_none_or(|code| code.batch().is_some()) {
+        line(text, &statement::sql(Some(code.and_then(RequestCode::batch).unwrap_or(sql))));
+    }
     if client.is_some() {
         line(text, &request_labels::client(client));
     }

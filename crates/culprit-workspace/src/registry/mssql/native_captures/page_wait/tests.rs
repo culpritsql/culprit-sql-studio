@@ -74,6 +74,7 @@ fn retained_original_expectation_redacts_only_original_sql_and_refuses_any_later
         request: focus.participant.original.key.clone(),
         resource: focus.resource.clone(),
         sql: expected,
+        code: None,
         client: None,
     });
     require_original_incident(&focus, &report).unwrap();

@@ -363,6 +363,26 @@ test("unavailable earlier task SQL never borrows the unqualified later statement
   }
 });
 
+test("a recorded request without a statement shows its batch, marked as such, or its procedure", () => {
+  const text = { state: "available", text: "UPDATE dbo.batch_canary SET total = ?", sha256: "c".repeat(64), redaction_version: 1 } as const;
+  const object = { id: "7", qualifiers: {} };
+  for (const [content, shown] of [
+    [{ kind: "batch", text }, "dbo.batch_canary"],
+    [{ kind: "module", object, name: "dbo.close_day" }, "dbo.close_day"],
+  ] as const) {
+    const row = pageTaskWait();
+    const code = { identity: { id: "handle-canary", qualifiers: {} }, content, phase: "compiling" } as const;
+    const report = pageReport([row]);
+    report.entries[0]!.recorded_request = { ...recordedPageRequest(row), sql: { state: "unavailable", reason: "missing" }, code };
+    report.recorded_incident = { ...recordedPageIncident(), sql: { state: "unavailable", reason: "missing" }, code };
+    const html = renderToStaticMarkup(<PageWaitTargets evidence={pageEvidence([row])} report={report} />);
+    expect(html.split(shown)).toHaveLength(3);
+    expect(html.split(t("view.request_code.compiling"))).toHaveLength(3);
+    expect(html).not.toContain(t("ui.statement_grants.unavailable", { reason: "missing" }));
+    expect(html).not.toContain("handle-canary");
+  }
+});
+
 test("earlier task statements use the same bounded lazy preview without promoting a recorded page incident", () => {
   const row = pageTaskWait();
   row.after_check!.request = "changed";

@@ -9,6 +9,7 @@ use culprit_model::i18n::ReportText;
 use culprit_model::{
     identity::NativeIdentity,
     plan::{ActivityClient, DefinitionPayload, PayloadUnavailable},
+    request_code::{CodeContent, CodeIdentity, CodePhase, RequestCode},
     t,
 };
 use culprit_mssql_portable::reports::page_waits::PageWaitTaskReference;
@@ -38,6 +39,7 @@ fn report(sql: DefinitionPayload) -> PageWaitReport {
             request: original.original.key.clone(),
             resource: focus.waiter.resource.clone(),
             sql,
+            code: None,
             client: Some(ActivityClient {
                 application: Some("recorded-application".into()),
                 user: Some("recorded-login".into()),
@@ -67,6 +69,7 @@ fn task_report(sql: DefinitionPayload) -> PageWaitReport {
             observed_at: original.observed_at,
             request: original.request,
             sql: original.sql,
+            code: original.code,
             client: original.client,
         }),
         blocking: culprit_mssql_portable::reports::page_waits::PageWaitBlockingParticipation::unavailable(),
@@ -116,6 +119,31 @@ fn every_recorded_sql_unavailability_stays_explicit_without_a_fallback_statement
         let output = page_waits(&report(payload));
         assert!(output.contains(&expected));
         assert!(!output.contains("dbo.recorded_waiter"));
+    }
+}
+
+/// What a request ran while the server named none of its statements is said, never presented as a statement.
+#[test]
+fn a_recorded_request_without_a_statement_shows_its_batch_or_its_procedure() {
+    let missing = || DefinitionPayload::Unavailable { reason: PayloadUnavailable::Missing };
+    let batch = DefinitionPayload::from_redacted_text("UPDATE dbo.batch_canary SET total = ?".into());
+    let procedure = CodeContent::module(NativeIdentity::new("7"), Some("dbo.close_day".into()), None);
+    for (content, shown, hidden) in [
+        (CodeContent::Batch { text: batch }, "dbo.batch_canary", "dbo.close_day"),
+        (procedure, "dbo.close_day", "dbo.batch_canary"),
+    ] {
+        let identity = CodeIdentity::new(NativeIdentity::new("handle-canary"));
+        let code = RequestCode { identity, content, phase: CodePhase::Compiling };
+        let mut incident = report(missing());
+        incident.recorded_incident.as_mut().unwrap().code = Some(code.clone());
+        let mut task = task_report(missing());
+        task.entries[0].recorded_request.as_mut().unwrap().code = Some(code.clone());
+        for output in [page_waits(&incident), page_waits(&task)] {
+            assert!(output.contains(shown) && !output.contains(hidden), "{output}");
+            assert!(output.contains(&t!("view.request_code.compiling")), "{output}");
+            assert!(!output.contains(&statement::sql(Some(&missing()))), "{output}");
+            assert!(!output.contains("handle-canary"), "{output}");
+        }
     }
 }
 

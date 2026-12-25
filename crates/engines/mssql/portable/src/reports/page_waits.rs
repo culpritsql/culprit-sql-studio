@@ -6,6 +6,7 @@ use culprit_model::SourceState;
 use culprit_model::i18n::ReportText;
 use culprit_model::plan::ActivityClient;
 use culprit_model::plan::DefinitionPayload;
+use culprit_model::request_code::RequestCode;
 use culprit_model::wait_resources::ObservedWaitResource;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -116,6 +117,8 @@ pub struct PageWaitRecordedIncident<EvidenceRef> {
     pub request: ActivityKey,
     pub resource: ObservedWaitResource,
     pub sql: DefinitionPayload,
+    /// What the request ran, if the server named no current statement.
+    pub code: Option<RequestCode>,
     pub client: Option<ActivityClient>,
 }
 
@@ -129,6 +132,8 @@ pub struct PageWaitRecordedRequest<EvidenceRef> {
     pub observed_at: String,
     pub request: ActivityKey,
     pub sql: DefinitionPayload,
+    /// What the request ran, if the server named no current statement.
+    pub code: Option<RequestCode>,
     pub client: Option<ActivityClient>,
 }
 

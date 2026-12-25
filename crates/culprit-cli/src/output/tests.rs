@@ -960,6 +960,7 @@ fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_opera
                 native: NativeIdentity::new("2:1:100"),
             },
             sql: DefinitionPayload::from_redacted_text("SELECT 'CANARY_PAGE_INCIDENT_SQL'".into()),
+            code: None,
             client: Some(ActivityClient {
                 application: Some("canary-app-incident".into()),
                 user: Some("canary-user-incident".into()),
@@ -980,6 +981,7 @@ fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_opera
                 observed_at: "2026-10-01T10:00:00Z".into(),
                 request: activity_key("52"),
                 sql: DefinitionPayload::from_redacted_text("SELECT 'CANARY_PAGE_REQ_SQL'".into()),
+                code: None,
                 client: Some(ActivityClient {
                     application: Some("canary-app-req".into()),
                     user: Some("canary-user-req".into()),
