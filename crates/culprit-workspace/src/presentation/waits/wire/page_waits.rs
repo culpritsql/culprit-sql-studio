@@ -8,8 +8,9 @@ use culprit_model::{disclosure::SqlDisclosure, redact::redact_native_identity};
 use culprit_model::{hide_secrets, without_secrets};
 use serde_json::{Value, json};
 
-use crate::presentation::mask::{mask_activity_key, shown_client};
+use crate::presentation::mask::shown_client;
 use crate::presentation::statement::public_json_with as statement_json;
+use culprit_check_kit::presentation::activity::mask_activity_key;
 
 pub(super) fn recorded_incident(incident: &PageWaitRecordedIncident, policy: SqlDisclosure) -> Value {
     let mut context =

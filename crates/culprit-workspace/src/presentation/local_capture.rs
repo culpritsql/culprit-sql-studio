@@ -24,7 +24,7 @@ mod replication;
 mod session_census;
 mod snapshots;
 
-pub const ENTRY_LIMIT: usize = 5;
+pub use culprit_check_kit::presentation::entries::{ENTRY_LIMIT, summary};
 
 /// Project an authenticated capture for a local operator JSON reader.
 pub fn public_json(analysis: LocalCapturedAnalysis) -> Result<Value> {
@@ -202,7 +202,7 @@ fn participant_with_authority(
         .map(|payload| statement_json(payload, policy));
     let mut value = match policy.is_some_and(|policy| !policy.allows_original()) {
         true => json!({
-            "actor": super::mask::mask_activity_key(&row.key),
+            "actor": culprit_check_kit::presentation::activity::mask_activity_key(&row.key),
             "observed_at": observed_at,
             "scope": row.scope,
             "state": row.state,
@@ -271,18 +271,6 @@ pub fn single_source_fact<'a>(
         .ok_or_else(|| DeliveryProblem::Integrity.error())
 }
 
-pub fn summary(
-    title: &str,
-    text: &str,
-    state: Option<culprit_model::coverage::SourceState>,
-    reason: Option<&str>,
-    limitations: &[impl serde::Serialize],
-    available: usize,
-    entries: Vec<Value>,
-) -> Value {
-    json!({"title":title,"summary":text,"source_state":state,"source_reason":reason,"limitations":limitations,
-        "entries_available":available,"entries_presented":entries.len(),"entries_omitted":available.saturating_sub(entries.len()),"entries_limited":available>ENTRY_LIMIT,"entries":entries})
-}
 pub fn entry_reference(analysis: &LocalSnapshotAnalysis, key: &str) -> String {
     let capture = &analysis.original().read().origin.capture;
     digest(

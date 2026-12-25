@@ -2,9 +2,7 @@
 
 use crate::presentation::{
     disclosure,
-    mask::{
-        is_exact_measurement, is_timestamp_scan_id, mask_activity_identity, mask_source_outcome, project_report_text,
-    },
+    mask::{is_exact_measurement, is_timestamp_scan_id, mask_source_outcome, project_report_text},
     reference,
     sections::ReportSections,
     waits::{self, WaitDetail, overview::RetainedOverview},
@@ -582,7 +580,8 @@ pub fn replication_value_with(
                     fields: g.fields.iter().map(|f| member_replication::mask_replication_field(f, policy)).collect(),
                 })
                 .collect();
-            masked.session = entry.session.as_ref().map(mask_activity_identity);
+            masked.session =
+                entry.session.as_ref().map(culprit_check_kit::presentation::activity::mask_activity_identity);
             masked.unresolved_session_id =
                 entry.unresolved_session_id.as_deref().map(|s| without_secrets(s).into_owned());
             masked

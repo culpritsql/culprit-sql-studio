@@ -2,7 +2,7 @@
 use super::statement;
 use culprit_model::{plan::ActivityClient, t};
 
-pub(super) fn client(client: Option<&ActivityClient>) -> String {
+pub fn client(client: Option<&ActivityClient>) -> String {
     t!(
         "evidence.cli.page_writers.client",
         application = optional(client.and_then(|client| client.application.as_deref())),
@@ -11,7 +11,7 @@ pub(super) fn client(client: Option<&ActivityClient>) -> String {
     )
 }
 
-pub(super) fn optional(value: Option<&str>) -> String {
+pub fn optional(value: Option<&str>) -> String {
     value.map_or_else(
         || t!("evidence.cli.page_holders.not_recorded"),
         |value| statement::preview(&culprit_model::without_secrets(value)),

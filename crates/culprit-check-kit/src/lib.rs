@@ -40,6 +40,7 @@ pub mod plan_rule_labels;
 pub mod plan_warnings;
 pub mod predicate_columns;
 pub mod preparation;
+pub mod presentation;
 pub mod query_health;
 pub mod recorded_statement;
 pub mod recorded_waits;

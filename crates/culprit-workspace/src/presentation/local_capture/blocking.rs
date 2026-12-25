@@ -1,7 +1,8 @@
 //! Only a closed two-capture owner may present a retained closure as bound to its original participant.
 
-use crate::presentation::mask::{mask_activity_key, project_report_text, shown_wait};
+use crate::presentation::mask::{project_report_text, shown_wait};
 use crate::{LocalActivityRead, LocalBlockingAnalysis};
+use culprit_check_kit::presentation::activity::mask_activity_key;
 use culprit_core::{
     MetadataQueueReport,
     blocking::{BlockNode, BlockingChain, LockWait, MetadataQueueResource},

@@ -1,6 +1,7 @@
 //! Project the shared cache-entry explanations without exporting their original SQL or revising pair ownership.
 
 use super::*;
+use culprit_check_kit::presentation::work_summary::append_native_work_entries;
 use culprit_model::t;
 use culprit_mssql_portable::reports::cache_memory::{CacheEntryContextDifference, CacheEntryMemoryReport};
 

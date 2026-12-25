@@ -1,0 +1,9 @@
+//! How a front door shows a recorded observation: bounded, without a password, and with the SQL its reader may see.
+//! An engine's own reports use the same words and limits as the shared ones.
+
+pub mod activity;
+pub mod entries;
+pub mod request_labels;
+pub mod statement;
+pub mod text;
+pub mod work_summary;

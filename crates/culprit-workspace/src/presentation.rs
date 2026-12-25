@@ -16,7 +16,7 @@ pub mod query_history;
 pub mod records;
 pub mod sections;
 pub mod statement;
-pub mod text;
+pub use culprit_check_kit::presentation::text;
 pub mod waits;
 
 /// An opaque reference to a qualified original. The serialized identity stays private.

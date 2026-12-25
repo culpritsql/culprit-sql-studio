@@ -4,8 +4,9 @@ use culprit_model::{hide_secrets, without_secrets};
 use culprit_mssql_portable::reports::task_space::{TaskSpaceCurrentRequest, TaskSpaceExplanation};
 use serde_json::{Value, json};
 
-use crate::presentation::mask::{mask_activity_key, shown_client};
+use crate::presentation::mask::shown_client;
 use crate::presentation::statement;
+use culprit_check_kit::presentation::activity::mask_activity_key;
 
 pub fn entry(entry: &TaskSpaceExplanation, policy: SqlDisclosure) -> Value {
     entry_in(entry, policy)
