@@ -155,6 +155,7 @@ impl Investigations {
             source.matches_request(&request)?;
         }
         let attempt = admitted.attempt()?.ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?;
+        let mut found = None;
         let result = if manifest.status == CollectionStatus::Complete
             && matches!(
                 ready.intent.focus,
@@ -184,6 +185,7 @@ impl Investigations {
             {
                 return Err(locate_error!(DeliveryProblem::Integrity.error()));
             }
+            found = intent.focus.found(&input.source, input.rows.iter().map(|row| &row.row.record))?;
             Some(input.parent)
         } else {
             None
@@ -198,7 +200,7 @@ impl Investigations {
                         &intent,
                         Some(attempt),
                         admitted.source_work(),
-                        DiagnosticInvestigationOutcome::Captured { capture: result.clone() },
+                        DiagnosticInvestigationOutcome::Captured { capture: result.clone(), found },
                     )
                     .await?;
                 }

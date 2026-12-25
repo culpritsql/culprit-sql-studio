@@ -64,6 +64,13 @@ const SCRIPTS: [Script; 2] = [
 
 const LONG_RUNNING: &str = "Long-running request";
 const TASK_WAIT: &str = "Native task-page wait";
+/// What the history of the long-running request says about its tasks.
+const ONE_WAITED: &str =
+    "When the follow-up looked, one of this query's tasks waited for a page, in memory or from disk.";
+const NONE_WAITED: &str =
+    "none of this query's tasks waited for a page, in memory or from disk. The query may have ended";
+const PARTLY_SEEN: &str =
+    "The follow-up didn't see all tasks of this query, so it can't say how many waited for a page.";
 const WAITED: &str = "A task of session 42 waited 4.0 s for page 7:1:4144 in memory (PAGELATCH_EX).";
 
 /// A request whose workers wait for a page while it waits for them.
@@ -96,7 +103,7 @@ fn case() -> Case {
         asked: vec![TASKS, HOLDERS, GENERAL, GENERAL],
         statements: 41,
         told: vec![
-            Told { title: LONG_RUNNING, session: COORDINATOR, says: vec![GENERAL_ANSWER], said: vec![] },
+            Told { title: LONG_RUNNING, session: COORDINATOR, says: vec![GENERAL_ANSWER], said: vec![ONE_WAITED] },
             Told { title: LONG_RUNNING, session: NEIGHBOR, says: vec![GENERAL_ANSWER], said: vec![] },
             Told { title: TASK_WAIT, session: COORDINATOR, says: holder, said: vec![] },
         ],
@@ -131,7 +138,7 @@ async fn a_login_that_may_not_see_tasks_still_gets_every_general_answer() {
         denied.asked = vec![TASKS, GENERAL, GENERAL];
         denied.statements = statements;
         denied.told.pop();
-        denied.told[0].said.push("VIEW SERVER STATE");
+        denied.told[0].said = vec!["VIEW SERVER STATE"];
         denied.holds().await;
     }
 }
@@ -139,7 +146,21 @@ async fn a_login_that_may_not_see_tasks_still_gets_every_general_answer() {
 /// The documentation can ask for more than the server does. The tasks and the holder that it shows are the same facts.
 #[tokio::test(start_paused = true)]
 async fn a_server_that_shows_tasks_without_the_documented_right_is_believed() {
-    Case { lacks: Some(Right::SeeTasks), ..case() }.holds().await;
+    let mut shown = Case { lacks: Some(Right::SeeTasks), ..case() };
+    shown.told[0].said = vec![PARTLY_SEEN];
+    shown.holds().await;
+}
+
+/// The question was asked and has its answer, also when that answer is that no task waited.
+#[tokio::test(start_paused = true)]
+async fn a_parallel_request_without_a_waiting_task_says_so() {
+    let mut calm = case();
+    calm.scripts[0].answers = |_, _, _| vec![Ok(vec![page_targets::context()])];
+    calm.asked = vec![TASKS, GENERAL, GENERAL];
+    calm.statements = 17;
+    calm.told.pop();
+    calm.told[0].said = vec![NONE_WAITED];
+    calm.holds().await;
 }
 
 /// The wait of the task is a fact without its page, and it names the right that the next question needs.

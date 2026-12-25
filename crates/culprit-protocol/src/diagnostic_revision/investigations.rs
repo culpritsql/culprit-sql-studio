@@ -16,8 +16,15 @@ use ts_rs::TS;
 #[engine_owners(api=culprit_model,id=culprit_model::EngineId)]
 pub enum DiagnosticInvestigationOutcome {
     Admitted,
-    Stopped { issue: DiagnosticAnalysisIssue },
-    Captured { capture: DiagnosticCaptureRef },
+    Stopped {
+        issue: DiagnosticAnalysisIssue,
+    },
+    Captured {
+        capture: DiagnosticCaptureRef,
+        /// How often the follow-up found what it looked for in this incident. None if its report says it, or if the
+        /// read didn't see everything.
+        found: Option<u32>,
+    },
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
@@ -58,7 +65,7 @@ impl<Intent: FocusIntent> DiagnosticInvestigationEvent<Intent> {
                 SourceWorkState::Quiescent => self.attempt.is_some(),
                 SourceWorkState::Active => false,
             },
-            DiagnosticInvestigationOutcome::Captured { capture } => {
+            DiagnosticInvestigationOutcome::Captured { capture, .. } => {
                 self.source_work == SourceWorkState::Quiescent
                     && capture.is_valid()
                     && self.attempt.as_ref().is_some_and(|attempt| {

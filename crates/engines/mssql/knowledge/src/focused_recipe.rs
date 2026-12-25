@@ -32,6 +32,15 @@ pub fn missing_right(kind: MssqlFocusedRecipeKind) -> Option<Message> {
     rules(kind).missing_right.map(|render| render())
 }
 
+/// How many tasks of the query waited for a page, or that the follow-up didn't see all of them.
+fn waiting_tasks(found: Option<u32>) -> Message {
+    match found {
+        Some(0) => message!("view.page_tasks.none_waited"),
+        Some(n) => message!("view.page_tasks.waited", n = n, count = culprit_model::format::count(f64::from(n))),
+        None => message!("view.page_tasks.partly_seen"),
+    }
+}
+
 pub const fn rules(kind: MssqlFocusedRecipeKind) -> FocusedRules {
     match kind {
         MssqlFocusedRecipeKind::PageWait => FocusedRules {

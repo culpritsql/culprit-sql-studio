@@ -40,6 +40,10 @@ impl ReportedEpisode for DiagnosticEpisode {
         }
     }
 
+    fn finding(intent: &DiagnosticInvestigationIntent, found: Option<u32>) -> Option<Message> {
+        intent.focus.finding(found)
+    }
+
     fn native_guidance(&self) -> Guidance {
         let verdict =
             self.report.as_ref().and_then(DiagnosticReport::original_verdict).and_then(|v| v.detail(&self.signal));

@@ -190,7 +190,7 @@ fn diagnostic_investigation_events_publish_safe_receipts_without_private_intents
             SourceWorkState::Quiescent,
             DiagnosticInvestigationOutcome::Stopped { issue: DiagnosticAnalysisIssue::EvidenceUnavailable },
         ),
-        (Some(attempt), SourceWorkState::Quiescent, DiagnosticInvestigationOutcome::Captured { capture }),
+        (Some(attempt), SourceWorkState::Quiescent, DiagnosticInvestigationOutcome::Captured { capture, found: None }),
     ] {
         let event = DiagnosticInvestigationEvent { intent: Box::new(intent.clone()), attempt, source_work, outcome };
         let revision =

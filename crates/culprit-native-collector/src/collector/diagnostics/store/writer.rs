@@ -565,7 +565,7 @@ impl Files {
                 }
             }
         }
-        if let DiagnosticInvestigationOutcome::Captured { capture } = &event.outcome {
+        if let DiagnosticInvestigationOutcome::Captured { capture, .. } = &event.outcome {
             let input = self.diagnostic_input(&capture.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION)?;
             if input.parent != *capture
                 || !event.intent.matches_result_source(&input.source)

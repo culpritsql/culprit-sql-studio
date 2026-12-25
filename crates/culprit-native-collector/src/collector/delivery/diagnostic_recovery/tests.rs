@@ -161,7 +161,7 @@ impl CapturedInvestigation {
                 manifest_sha256: Some(capture.manifest_sha256.clone()),
             }),
             source_work: SourceWorkState::Quiescent,
-            outcome: DiagnosticInvestigationOutcome::Captured { capture },
+            outcome: DiagnosticInvestigationOutcome::Captured { capture, found: None },
         }
     }
 
@@ -273,7 +273,9 @@ async fn captured_event_rejects_wrong_native_digest_or_absent_or_numerically_equ
         let mut event = fixture.captured();
         match mismatch {
             "digest" => {
-                let DiagnosticInvestigationOutcome::Captured { capture } = &mut event.outcome else { unreachable!() };
+                let DiagnosticInvestigationOutcome::Captured { capture, .. } = &mut event.outcome else {
+                    unreachable!()
+                };
                 capture.manifest_sha256 = digest(b"a different original native manifest");
                 event.attempt.as_mut().unwrap().manifest_sha256 = Some(capture.manifest_sha256.clone());
             }
@@ -292,7 +294,7 @@ async fn captured_event_rejects_wrong_native_digest_or_absent_or_numerically_equ
                     capture: capture.capture.clone(),
                     manifest_sha256: Some(capture.manifest_sha256.clone()),
                 });
-                event.outcome = DiagnosticInvestigationOutcome::Captured { capture };
+                event.outcome = DiagnosticInvestigationOutcome::Captured { capture, found: None };
             }
             _ => {}
         }
@@ -357,7 +359,7 @@ async fn validation_precedence_staged_checks_receipt_before_missing_investigatio
         let fixture = CapturedInvestigation::new(false).await;
         let mut event = fixture.captured();
         if wrong_receipt {
-            let DiagnosticInvestigationOutcome::Captured { capture } = &mut event.outcome else { unreachable!() };
+            let DiagnosticInvestigationOutcome::Captured { capture, .. } = &mut event.outcome else { unreachable!() };
             capture.manifest_sha256 = digest(b"wrong native manifest");
             event.attempt.as_mut().unwrap().manifest_sha256 = Some(capture.manifest_sha256.clone());
         }

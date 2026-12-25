@@ -60,7 +60,7 @@ fn captured(scenario: &Scenario) -> DiagnosticInvestigationEvent {
     DiagnosticInvestigationEvent {
         attempt: Some(attempt),
         source_work: SourceWorkState::Quiescent,
-        outcome: DiagnosticInvestigationOutcome::Captured { capture },
+        outcome: DiagnosticInvestigationOutcome::Captured { capture, found: None },
         ..event(scenario)
     }
 }
@@ -140,7 +140,7 @@ fn captured_events_bind_the_exact_attempt_and_sealed_manifest_without_faking_a_n
             "digest" => current.attempt.as_mut().unwrap().manifest_sha256 = Some(digest(b"other-manifest")),
             "missing-digest" => current.attempt.as_mut().unwrap().manifest_sha256 = None,
             "scope" => {
-                let DiagnosticInvestigationOutcome::Captured { capture } = &mut current.outcome else { panic!() };
+                let DiagnosticInvestigationOutcome::Captured { capture, .. } = &mut current.outcome else { panic!() };
                 capture.source_scope_id.clear();
             }
             _ => current.source_work = SourceWorkState::Unconfirmed,

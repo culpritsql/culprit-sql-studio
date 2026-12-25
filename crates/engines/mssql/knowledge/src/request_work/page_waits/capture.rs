@@ -1,8 +1,8 @@
 //! Only the originally admitted activity population can select paired task reads.
-use super::{NativePageWaitSnapshot, PageWaitRelation, PageWaitRequestState, RequestPageEvidence};
+use super::{NativePageWaitSnapshot, PageWaitObservation, PageWaitRelation, PageWaitRequestState, RequestPageEvidence};
 use crate::read_sources::activity::PAGE_WAIT_TARGETS;
 use crate::row::invalid_data;
-use culprit_model::{Result, SharedResourceIdentity, StateSourceCoverage};
+use culprit_model::{ActivityKey, Result, SharedResourceIdentity, StateSourceCoverage, locate_error};
 use culprit_protocol::activity::{
     ACTIVITY_SESSIONS_SOURCE, ActivityLock, ActivityWaitFocus, RequestPoint, RequestSession,
 };
@@ -108,6 +108,28 @@ pub struct PagePopulationRead {
 /// Page reads establish only a point or a selected roster, never the entire population.
 pub(super) fn page_coverage(count: u32) -> StateSourceCoverage {
     StateSourceCoverage::observed(PAGE_WAIT_TARGETS.id.into(), count, false)
+}
+
+/// A page read never covers a whole server, but it sees every waiting task of the requests that it asks about, unless
+/// it says why it stopped before that.
+fn saw_every_task(sources: &[StateSourceCoverage]) -> bool {
+    matches!(sources, [read] if read.source == PAGE_WAIT_TARGETS.id && read.stopped.is_none() && read.error_code.is_none())
+}
+
+/// How many tasks of this request waited for a page. The read covers every request of its poll. The number is unknown if
+/// the read didn't see all tasks, also when it saw some.
+pub fn waiting_tasks<'a, N: RequestSession + 'a, L: ActivityLock + 'a>(
+    request: &ActivityKey,
+    sources: &[StateSourceCoverage],
+    pages: impl IntoIterator<Item = &'a PageWaitObservation<RequestPoint<N, L>>>,
+) -> Result<Option<u32>> {
+    if !saw_every_task(sources) {
+        return Ok(None);
+    }
+    let own =
+        |page: &&PageWaitObservation<RequestPoint<N, L>>| page.request.key == *request && page.task_wait.is_some();
+    let tasks = pages.into_iter().filter(own).count();
+    u32::try_from(tasks).map(Some).map_err(|_| locate_error!(culprit_protocol::CollectionStop::InvalidPage.error()))
 }
 
 impl PagePopulationRead {
@@ -217,8 +239,11 @@ impl PageWaitFocusCheck {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::activity::MssqlActivityPoint;
+    use crate::test_support::page_waits::{holder, waiting};
     use culprit_model::DatabaseIdentity;
-    use culprit_model::{ActivityKey, NativeIdentity};
+    use culprit_model::wait_resources::WaitResourceKind;
+    use culprit_model::{ErrorCode, NativeIdentity};
     use culprit_protocol::CollectionStop;
 
     #[test]
@@ -234,6 +259,42 @@ mod tests {
         read.snapshot.observed_until = read.context.observed_until.clone();
         read.snapshot.source = ACTIVITY_SESSIONS_SOURCE.into();
         assert!(read.coverage().is_err());
+    }
+
+    #[test]
+    fn a_read_saw_every_task_unless_a_limit_or_a_missing_right_stopped_it() {
+        for (limited, hidden) in [(false, false), (true, false), (false, true), (true, true)] {
+            let coverage = population_read(limited, hidden).coverage().unwrap();
+            assert_eq!(saw_every_task(std::slice::from_ref(&coverage)), !limited && !hidden, "{limited} {hidden}");
+        }
+        let unread = StateSourceCoverage::unavailable(PAGE_WAIT_TARGETS.id.into(), ErrorCode::PermissionDenied, None);
+        let another = StateSourceCoverage::observed(ACTIVITY_SESSIONS_SOURCE.into(), 0, true);
+        for sources in [&[][..], &[unread], &[another]] {
+            assert!(!saw_every_task(sources), "{sources:?}");
+        }
+    }
+
+    #[test]
+    fn only_a_complete_read_counts_the_waiting_tasks_and_only_those_of_the_request() {
+        let page = |session, task: Option<_>| {
+            let mut page = waiting::<MssqlActivityPoint>(session, WaitResourceKind::MemoryPage);
+            page.task_wait = task;
+            page
+        };
+        let task = || Some(holder().0.task);
+        // The request itself waits for a page too, and that is no task of it.
+        let pages = [page("61", task()), page("61", None), page("62", task())];
+        let of = |pages: &[PageWaitObservation<MssqlActivityPoint>], (limited, hidden)| {
+            let coverage = population_read(limited, hidden).coverage().unwrap();
+            waiting_tasks(&page("61", None).request.key, &[coverage], pages).unwrap()
+        };
+        assert_eq!(of(&pages, (false, false)), Some(1));
+        assert_eq!(of(&pages[1..], (false, false)), Some(0));
+        assert_eq!(of(&[], (false, false)), Some(0));
+        for incomplete in [(true, false), (false, true)] {
+            assert_eq!(of(&pages, incomplete), None);
+            assert_eq!(of(&[], incomplete), None);
+        }
     }
 
     fn population_read(limited: bool, task_visibility_unavailable: bool) -> PagePopulationRead {

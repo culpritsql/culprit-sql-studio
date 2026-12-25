@@ -204,7 +204,7 @@ impl<'a> StagedDiagnostics<'a> {
             let Some(event) = &revision.investigation else { continue };
             authenticate_investigation_intent(store, &manifest.contract, &event.intent, authenticated).await?;
             authorize_shared_owner(shared_references, &event.intent)?;
-            let DiagnosticInvestigationOutcome::Captured { capture } = &event.outcome else { continue };
+            let DiagnosticInvestigationOutcome::Captured { capture, .. } = &event.outcome else { continue };
             let range_id = range_id_for(&manifest.contract, &capture.capture)?;
             if !manifests.contains_key(&range_id) {
                 ManifestUse::Investigation.check_capacity(manifests.len())?;

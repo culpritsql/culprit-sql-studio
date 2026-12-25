@@ -916,7 +916,7 @@ fn an_earlier_native_recovery_stays_intact_when_historical_writer_analysis_finis
             manifest_sha256: Some(input.manifest_sha256.clone()),
         }),
         source_work: SourceWorkState::Quiescent,
-        outcome: DiagnosticInvestigationOutcome::Captured { capture: input.clone() },
+        outcome: DiagnosticInvestigationOutcome::Captured { capture: input.clone(), found: None },
     };
     let captured = DiagnosticRevision::with_investigation(
         &admitted.episode,

@@ -258,7 +258,7 @@ pub fn query_compilation_followup_evidence(
                 manifest_sha256: Some(parent.manifest_sha256.clone()),
             }),
             source_work: SourceWorkState::Quiescent,
-            outcome: DiagnosticInvestigationOutcome::Captured { capture: parent.clone() },
+            outcome: DiagnosticInvestigationOutcome::Captured { capture: parent.clone(), found: None },
         },
         at,
     )

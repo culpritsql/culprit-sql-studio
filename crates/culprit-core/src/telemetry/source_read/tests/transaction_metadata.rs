@@ -90,7 +90,7 @@ fn a_stored_result_without_an_answer_never_settles_a_question() {
     assert!(serde_json::from_value::<SourceReadStages>(wire.clone()).is_ok());
     wire[0]["state"] = serde_json::json!({ "kind": "captured", "capture": capture });
     assert!(serde_json::from_value::<SourceReadStages>(wire).is_err());
-    let outcome = crate::telemetry::DiagnosticInvestigationOutcome::Captured { capture };
+    let outcome = crate::telemetry::DiagnosticInvestigationOutcome::Captured { capture, found: None };
     assert!(outcome.source_read_state::<SourceReadAnswer>().is_none());
 }
 

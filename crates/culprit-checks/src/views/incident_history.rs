@@ -27,6 +27,8 @@ pub trait ReportedEpisode: RevisionEpisode<Intent: PartialEq> {
     fn native_guidance(&self) -> Guidance;
     /// What the login needs before the source answers this question. A source read says it at its own stage instead.
     fn missing_right(question: &Self::Intent) -> Option<Message>;
+    /// What a follow-up found, if only the history says it. The number is unknown if the read didn't see everything.
+    fn finding(question: &Self::Intent, found: Option<u32>) -> Option<Message>;
 }
 
 pub struct NativeLinks<'a> {
@@ -300,7 +302,7 @@ fn evidence_links<E: ReportedEpisode>(
         evidence.push(link(message!("view.incident_history.evidence.analysis"), report, &availability));
     }
     if let Some(event) = &revision.investigation
-        && let DiagnosticInvestigationOutcome::Captured { capture } = &event.outcome
+        && let DiagnosticInvestigationOutcome::Captured { capture, .. } = &event.outcome
     {
         evidence.push(IncidentHistoryEvidence {
             label: message!("view.incident_history.evidence.attempt").into(),
@@ -343,10 +345,16 @@ fn recorded_reasons<E: ReportedEpisode>(
                 SourceWorkState::Unconfirmed => "unconfirmed",
             })
         ));
-        if let DiagnosticInvestigationOutcome::Stopped { issue } = &event.outcome {
-            reasons.push(issue_message(issue));
-            let right = issue.lacks_permission().then(|| E::missing_right(&event.intent)).flatten();
-            reasons.extend(right.filter(|right| !reasons.contains(right)));
+        match &event.outcome {
+            DiagnosticInvestigationOutcome::Admitted => (),
+            DiagnosticInvestigationOutcome::Captured { found, .. } => {
+                reasons.extend(E::finding(&event.intent, *found));
+            }
+            DiagnosticInvestigationOutcome::Stopped { issue } => {
+                reasons.push(issue_message(issue));
+                let right = issue.lacks_permission().then(|| E::missing_right(&event.intent)).flatten();
+                reasons.extend(right.filter(|right| !reasons.contains(right)));
+            }
         }
     }
     if episode.report.is_some() {

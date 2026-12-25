@@ -2,4 +2,9 @@
 import type { DiagnosticAnalysisIssue } from "./DiagnosticAnalysisIssue";
 import type { DiagnosticCaptureRef } from "./DiagnosticCaptureRef";
 
-export type DiagnosticInvestigationOutcome = { "kind": "admitted" } | { "kind": "stopped", issue: DiagnosticAnalysisIssue, } | { "kind": "captured", capture: DiagnosticCaptureRef, };
+export type DiagnosticInvestigationOutcome = { "kind": "admitted" } | { "kind": "stopped", issue: DiagnosticAnalysisIssue, } | { "kind": "captured", capture: DiagnosticCaptureRef, 
+/**
+ * How often the follow-up found what it looked for in this incident. None if its report says it, or if the
+ * read didn't see everything.
+ */
+found: number | null, };

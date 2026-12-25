@@ -70,7 +70,7 @@ fn investigated(outcome: DiagnosticInvestigationOutcome) -> episode::Revision {
 }
 
 fn captured() -> DiagnosticInvestigationOutcome {
-    DiagnosticInvestigationOutcome::Captured { capture: waiting_in("answer").capture_ref() }
+    DiagnosticInvestigationOutcome::Captured { capture: waiting_in("answer").capture_ref(), found: None }
 }
 
 /// Every recorded field has to agree. One that differs belongs to another revision.

@@ -424,6 +424,57 @@ async fn an_empty_partial_population_keeps_its_header_original_and_unresolved_in
     assert!(!runtime.enroll().await);
 }
 
+/// The number is about this incident's own query. It is unknown as soon as the read didn't see every task.
+#[tokio::test]
+async fn the_history_says_that_no_task_waited_only_after_a_complete_read() {
+    use CollectionStop::{RowLimit, SourceUnavailable};
+    use culprit_model::StateSourceCoverage;
+    for (waits, stopped, expected, said) in [
+        (true, None, Some(1), "one of this query's tasks waited for a page"),
+        (false, None, Some(0), "none of this query's tasks waited for a page"),
+        (true, Some(SourceUnavailable), None, "didn't see all tasks of this query"),
+        (false, Some(RowLimit), None, "didn't see all tasks of this query"),
+    ] {
+        let mut runtime = Runtime::from_fixture(fixture(true, false).await).await;
+        assert!(runtime.enroll().await);
+        let intent = intent(&runtime).await;
+        let DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageWaitTasks { focus, original_context, .. }) = &intent.focus
+        else {
+            panic!()
+        };
+        let current = &runtime.fixture.backend.activity;
+        let mut answer = population_frame(&focus.parent.capture_ref(), original_context, current);
+        let SourceObservation::Snapshot { snapshot, .. } = &mut answer.source.observation else { panic!() };
+        if !waits {
+            answer.records.clear();
+        }
+        snapshot.records = u32::from(waits);
+        let mut coverage = StateSourceCoverage::observed(snapshot.sources[0].source.clone(), snapshot.records, false);
+        coverage.stopped = stopped;
+        snapshot.sources = vec![coverage];
+        let found = |question: &DiagnosticFocus| question.found(&answer.source, &answer.records).unwrap();
+        assert_eq!(found(&intent.focus), expected, "{waits} {stopped:?}");
+        let mut another = intent.focus.clone();
+        let DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageWaitTasks { focus: other, .. }) = &mut another else {
+            panic!()
+        };
+        other.original.key.session.id = "999".into();
+        assert_eq!(found(&another), expected.map(|_| 0), "the task belongs to another query");
+
+        runtime.fixture.backend.page_tasks = Some(answer);
+        let job = runtime.take_focus().await;
+        let result = runtime.execute(&job).await;
+        assert!(matches!(result.outcome, Outcome::FocusedComplete { .. }));
+        let recorded = runtime.transitions(&focus.parent.capture).await.into_iter().flatten();
+        let mut answers = recorded.filter_map(|revision| match revision.investigation?.outcome {
+            DiagnosticInvestigationOutcome::Captured { found, .. } => Some(found),
+            _ => None,
+        });
+        assert_eq!((answers.next(), answers.next()), (Some(expected), None));
+        assert!(intent.focus.finding(expected).unwrap().render().contains(said));
+    }
+}
+
 #[tokio::test]
 async fn changed_route_refuses_before_open_and_failed_native_describe_keeps_the_admitted_parent() {
     for changed_route in [true, false] {

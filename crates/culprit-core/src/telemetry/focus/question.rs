@@ -11,7 +11,9 @@ use super::{
 };
 use crate::telemetry::{
     CollectionSelection, FocusedRecipeKind, RecipeSelector, SnapshotDataset, SnapshotSelectionFocus, SourceReadFocus,
+    TelemetryRecord,
 };
+use culprit_model::{Result, i18n::Message};
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
@@ -34,7 +36,23 @@ pub enum DiagnosticFocus {
     Mssql(MssqlDiagnosticFocus),
 }
 
+/// What a question starts from: a recorded execution, a saved source, or a request that was seen running.
+enum Origin<'a> {
+    Execution(&'a RecordedExecutionFocus),
+    Source(&'a SourceReadFocus),
+    Request(&'a ActivityRequestFocus),
+}
+
 impl DiagnosticFocus {
+    fn origin(&self) -> Origin<'_> {
+        match self {
+            Self::RecordedExecution { focus } => Origin::Execution(focus),
+            Self::SourceRead { focus } => Origin::Source(focus),
+            Self::Blocking { focus } | Self::CurrentRequestWork { focus } => Origin::Request(focus),
+            Self::Mssql(focus) => Origin::Request(focus.participant()),
+        }
+    }
+
     fn admission_owner(&self) -> Option<culprit_model::EngineId> {
         match self {
             Self::Mssql(_) => Some(crate::engines::admission_ids::MSSQL),
@@ -46,10 +64,9 @@ impl DiagnosticFocus {
     }
 
     pub fn activity_participant(&self) -> Option<&ActivityRequestFocus> {
-        match self {
-            Self::RecordedExecution { .. } | Self::SourceRead { .. } => None,
-            Self::Blocking { focus } | Self::CurrentRequestWork { focus } => Some(focus),
-            Self::Mssql(focus) => Some(focus.participant()),
+        match self.origin() {
+            Origin::Execution(_) | Origin::Source(_) => None,
+            Origin::Request(focus) => Some(focus),
         }
     }
     pub fn activity_participant_mut(&mut self) -> Option<&mut ActivityRequestFocus> {
@@ -60,19 +77,17 @@ impl DiagnosticFocus {
         }
     }
     pub fn parent(&self) -> &DiagnosticEvidenceRef {
-        match self {
-            Self::RecordedExecution { focus } => &focus.parent,
-            Self::SourceRead { focus } => &focus.basis,
-            Self::Blocking { focus } | Self::CurrentRequestWork { focus } => &focus.parent,
-            Self::Mssql(focus) => &focus.participant().parent,
+        match self.origin() {
+            Origin::Execution(focus) => &focus.parent,
+            Origin::Source(focus) => &focus.basis,
+            Origin::Request(focus) => &focus.parent,
         }
     }
     pub fn target(&self) -> &CollectionTarget {
-        match self {
-            Self::RecordedExecution { focus } => &focus.scope.target,
-            Self::SourceRead { focus } => &focus.target,
-            Self::Blocking { focus } | Self::CurrentRequestWork { focus } => &focus.target,
-            Self::Mssql(focus) => &focus.participant().target,
+        match self.origin() {
+            Origin::Execution(focus) => &focus.scope.target,
+            Origin::Source(focus) => &focus.target,
+            Origin::Request(focus) => &focus.target,
         }
     }
     pub fn selector(&self) -> RecipeSelector {
@@ -138,6 +153,33 @@ impl DiagnosticFocus {
                     .is_none_or(|original| source.activity_read_context().is_ok_and(|context| context == *original)),
                 _ => true,
             }
+    }
+    /// How often the answer has what this incident asked for. None if the question's own report says it, or if the read
+    /// can't tell.
+    pub fn found<'a>(
+        &self,
+        source: &CollectionDescription,
+        records: impl IntoIterator<Item = &'a TelemetryRecord>,
+    ) -> Result<Option<u32>> {
+        let Some(read) = source.observation.snapshot() else { return Ok(None) };
+        let bodies = records.into_iter().filter_map(|record| Some(&record.operational()?.body));
+        match self {
+            Self::RecordedExecution { .. }
+            | Self::SourceRead { .. }
+            | Self::Blocking { .. }
+            | Self::CurrentRequestWork { .. } => Ok(None),
+            Self::Mssql(focus) => focus.found(&read.sources, bodies.filter_map(|body| body.page_wait())),
+        }
+    }
+    /// The words for what [`Self::found`] counted.
+    pub fn finding(&self, found: Option<u32>) -> Option<Message> {
+        match self {
+            Self::RecordedExecution { .. }
+            | Self::SourceRead { .. }
+            | Self::Blocking { .. }
+            | Self::CurrentRequestWork { .. } => None,
+            Self::Mssql(focus) => focus.finding(found),
+        }
     }
     pub fn references(&self) -> impl Iterator<Item = &DiagnosticEvidenceRef> {
         let mut seen = Vec::new();

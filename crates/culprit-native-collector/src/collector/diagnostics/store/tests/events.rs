@@ -148,7 +148,7 @@ impl Harness {
         DiagnosticInvestigationEvent {
             attempt: Some(self.files.attempt_receipt(&identity, Some(&owner)).unwrap()),
             source_work: SourceWorkState::Quiescent,
-            outcome: DiagnosticInvestigationOutcome::Captured { capture: input.parent },
+            outcome: DiagnosticInvestigationOutcome::Captured { capture: input.parent, found: None },
             ..self.admitted()
         }
     }
@@ -515,7 +515,7 @@ fn captured_events_bind_the_actual_local_capture_scope_and_preserve_pending_nati
     let event = harness.captured();
     let before = harness.episode();
     let mut forged = event.clone();
-    let DiagnosticInvestigationOutcome::Captured { capture } = &mut forged.outcome else { panic!() };
+    let DiagnosticInvestigationOutcome::Captured { capture, .. } = &mut forged.outcome else { panic!() };
     capture.source_scope_id = digest(b"unrelated-native-source-scope");
     let revision =
         DiagnosticRevision::with_investigation(&before, before.clone(), forged, ANALYZED_AT).unwrap().unwrap();
@@ -524,7 +524,7 @@ fn captured_events_bind_the_actual_local_capture_scope_and_preserve_pending_nati
         DiagnosticRevision::with_investigation(&before, before.clone(), event.clone(), ANALYZED_AT).unwrap().unwrap();
     harness.commit(revision);
     assert_eq!(harness.episode().analysis, before.analysis, "captured output alone is not completed analysis");
-    let DiagnosticInvestigationOutcome::Captured { capture } = event.outcome else { panic!() };
+    let DiagnosticInvestigationOutcome::Captured { capture, .. } = event.outcome else { panic!() };
     assert_eq!(
         harness.files.diagnostic_input_state(&capture, DIAGNOSTIC_CONTROLLER_VERSION).unwrap(),
         DiagnosticInputState::Pending

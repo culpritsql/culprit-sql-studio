@@ -721,7 +721,7 @@ fn the_settled_source_attempt_and_episode_must_name_the_same_result_capture() {
                 manifest_sha256: Some(capture.manifest_sha256.clone()),
             }),
             source_work: SourceWorkState::Quiescent,
-            outcome: DiagnosticInvestigationOutcome::Captured { capture },
+            outcome: DiagnosticInvestigationOutcome::Captured { capture, found: None },
         };
         assert!(event.is_valid());
         DiagnosticRevision::with_investigation(&collecting, completed.clone(), event, "2020-01-01T12:00:04Z")

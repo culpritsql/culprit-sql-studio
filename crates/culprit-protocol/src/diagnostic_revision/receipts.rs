@@ -80,7 +80,7 @@ impl<'a> RevisionEvidence<'a> {
             if let Some(owner) = event.intent.shared_owner() {
                 self.input(Role::SharedExecutionOwner, owner)?;
             }
-            if let DiagnosticInvestigationOutcome::Captured { capture } = &event.outcome {
+            if let DiagnosticInvestigationOutcome::Captured { capture, .. } = &event.outcome {
                 self.capture(Role::Investigation, capture)?;
             }
         }

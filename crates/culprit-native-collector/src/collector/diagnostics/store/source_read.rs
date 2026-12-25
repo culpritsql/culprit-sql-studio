@@ -37,7 +37,7 @@ impl CaptureStore {
         event: &DiagnosticInvestigationEvent,
         input: &DiagnosticInput,
     ) -> Result<CollectionDescription> {
-        let DiagnosticInvestigationOutcome::Captured { capture } = &event.outcome else {
+        let DiagnosticInvestigationOutcome::Captured { capture, .. } = &event.outcome else {
             return Err(locate_error!(integrity()));
         };
         // The private input was constructed by the same canonical local verifier, or by authenticated

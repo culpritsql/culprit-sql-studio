@@ -99,7 +99,7 @@ pub(super) fn analyze(input: &DiagnosticInput, original: &OriginalBasis, at: &st
                     manifest_sha256: Some(input.parent.manifest_sha256.clone()),
                 }),
                 source_work: SourceWorkState::Quiescent,
-                outcome: DiagnosticInvestigationOutcome::Captured { capture: input.parent.clone() },
+                outcome: DiagnosticInvestigationOutcome::Captured { capture: input.parent.clone(), found: None },
             };
             let revision = DiagnosticRevision::with_investigation(&before, next, event, at)?
                 .ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?;

@@ -235,7 +235,7 @@ impl<Focus: ReadFocus<Answer>, Answer> SourceReadStage<Focus, Answer> {
     {
         use crate::diagnostic_revision::DiagnosticInvestigationOutcome as Outcome;
         match outcome {
-            Outcome::Captured { capture } => self.result() == Some(capture),
+            Outcome::Captured { capture, .. } => self.result() == Some(capture),
             Outcome::Admitted => matches!(self.state, SourceReadStageState::Collecting),
             Outcome::Stopped { issue } => {
                 matches!(&self.state,SourceReadStageState::Stopped{issue:actual} if issue==actual)

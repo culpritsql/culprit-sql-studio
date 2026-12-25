@@ -276,6 +276,9 @@ impl ReportedEpisode for Episode {
     fn missing_right(question: &Question) -> Option<Message> {
         (question.recipe != "needs-nothing").then(missing_right)
     }
+    fn finding(_: &Question, _: Option<u32>) -> Option<Message> {
+        None
+    }
 }
 
 /// What a login of this engine needs for its questions.
