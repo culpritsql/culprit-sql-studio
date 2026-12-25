@@ -37,7 +37,7 @@ class BudgetHistory(unittest.TestCase):
 
     def budget(self, guard, clocks, loosened=""):
         values = {"check-names-as-text": 0, "clock-files": clocks, "credentials-outside-secret": 0, "cut-lists": 0,
-                  "guard-lines": guard, "name-lookups": 0, "one-engine-code": 0, "one-engine-lines": 0, "one-engine-questions": 0, "one-engine-settings": 0}
+                  "guard-lines": guard, "name-lookups": 0, "one-engine-code": 0, "one-engine-questions": 0, "one-engine-settings": 0}
         limits = "".join(f"{name} = {value}\n" for name, value in values.items() if value is not None)
         (self.root / budgets.BUDGET).write_text(f"[limits]\n{limits}[loosened]\n{loosened}")
 
@@ -59,9 +59,10 @@ class BudgetHistory(unittest.TestCase):
             self.assertIn(word, output)
 
     def test_exact_counts_pass(self):
-        self.assertEqual(self.check(), (False, "check-names-as-text 0, clock-files 2, credentials-outside-secret 0, cut-lists 0, "
-                                               "guard-lines 10, name-lookups 0, one-engine-code 0, one-engine-lines 0, one-engine-questions 0, "
-                                               "one-engine-settings 0, secret-openings 0\n"))
+        self.assertEqual(self.check(), (False, "check-names-as-text 0, clock-files 2, credentials-outside-secret 0, cut-lists 0, engine-lines 0, "
+                                               "engine-packages 0, guard-lines 10, name-lookups 0, neutral-names 0, one-engine-code 0, one-engine-questions 0, "
+                                               "one-engine-settings 0, secret-openings 0\n"
+                                               "Without a limit: 0 more lines in shared files that use the packages of only one engine.\n"))
 
     def test_growth_and_unclaimed_improvement_both_fail(self):
         self.guard(11)
@@ -220,6 +221,40 @@ class Compiled(unittest.TestCase):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text)
 
+    def test_every_line_of_one_engine_counts_in_every_shared_package(self):
+        engine = "crates/engines/elm"
+        lines = "//! Leaves.\n\nfn leaves() {\n    // One.\n    1\n}\n#[cfg(test)]\nmod tests {\n    fn elm() {}\n}\n"
+        for package in (engine + "/provider", "crates/shared", "crates/culprit-knowledge-roster"):
+            self.write(f"{package}/Cargo.toml", '[package]\nname = "any"\n')
+            self.write(f"{package}/src/lib.rs", "mod elm;")
+            self.write(f"{package}/src/elm.rs", lines)
+        self.assertEqual(budgets.engine_lines(self.root), {"crates/shared": 4})
+        for text, more in (("fn cut(limb: ElmLimb) {}", 1), ("fn cut() {}\nuse culprit_elm::Limb;", 1), ("// An elm.", 0),
+                           ("fn cut() { rusqlite::open() }", 0), ('const TREE: &str = "elm";', 0),
+                           ("#[cfg(test)]\nfn elm() {}", 0), ("fn cut() { elm_family::limb() }", 0)):
+            self.write("crates/shared/src/lib.rs", "mod elm;\n" + text)
+            self.assertEqual(budgets.engine_lines(self.root), {"crates/shared": 4 + more}, text)
+
+    def test_an_engine_in_a_shared_manifest_counts(self):
+        self.write("crates/engines/elm/provider/src/lib.rs", "")
+        self.write("crates/engines/elm/provider/Cargo.toml", '[package]\nname = "elm-provider"\n')
+        for package in ("shared", "culprit-knowledge-roster"):
+            self.write(f"crates/{package}/Cargo.toml", '[package]\nname = "any"\n[dependencies]\nelm-provider = "1"\noak = "1"\n'
+                                                       '[dev-dependencies]\nelm-provider = "1"\n')
+        self.assertEqual(budgets.engine_packages(self.root), {"crates/shared": 1})
+
+    def test_the_rest_of_a_file_for_one_engine_is_watched(self):
+        for engine in ("elm", "ash"):
+            self.write(f"crates/engines/{engine}/provider/src/lib.rs", "")
+            self.write(f"crates/engines/{engine}/provider/Cargo.toml", f'[package]\nname = "{engine}"\n')
+        for text, lines in (("use elm::Leaf;\nfn a() {}\nfn b() {}", 2), ("use elm::Leaf;\nuse ash::Leaf;\nfn b() {}", 0), ("fn a() {}", 0)):
+            self.write("crates/oak/src/lib.rs", text)
+            self.assertEqual(budgets.watched_lines(self.root), lines, text)
+
+    def test_a_neutral_name_for_one_engine_counts_where_it_is_used(self):
+        self.write("crates/oak/src/lib.rs", "fn scan(options: &Options) -> bool {\n    options.collect_task_space // collect_task_space\n}")
+        self.assertEqual(budgets.neutral_names(self.root), {"collect_task_space": 1})
+
     def test_each_place_that_opens_a_secret_counts_once_for_its_package(self):
         self.write("crates/oak/src/lib.rs", "mod shared;")
         self.write("crates/oak/examples/run.rs", '#[path = "../src/shared.rs"] mod shared;')
@@ -326,13 +361,6 @@ class OneEngine(unittest.TestCase):
             self.assertEqual(self.code(item), 0, item)
         self.assertEqual(self.code("fn oak() {}", "oak/leaves.rs"), 0)
         self.assertEqual(self.code("fn oak() {}", "leaves_tests.rs"), 0)
-
-    def test_code_in_a_file_named_after_an_engine_counts(self):
-        text = "//! Leaves.\n\nfn leaves() {\n    // One.\n    1\n}\n#[cfg(test)]\nmod tests {\n    fn oak() {}\n}\n"
-        for name, lines in (("oak.rs", 3), ("views/oak/leaves.rs", 6), ("leaves.rs", 6), ("oak_family.rs", 6),
-                            ("oak/leaves_tests.rs", 6)):
-            self.write(f"crates/culprit-core/src/{name}", text)
-            self.assertEqual(budgets.one_engine_lines(self.root), lines, name)
 
     def test_a_question_only_one_engine_answers_counts(self):
         engines = budgets.QUESTIONS

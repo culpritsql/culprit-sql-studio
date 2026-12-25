@@ -35,18 +35,8 @@ guard-lines = 17399
 name-lookups = 36
 # Struct fields, functions, enums, types and constants in the packages all engines share (Model, Protocol, Check Kit,
 # Checks, Plans, Evidence and Core) that name one engine and no other. What only one engine needs belongs to its owner.
-# Files named after an engine don't count here. In Core, one-engine-lines counts them.
+# Files named after an engine don't count here. engine-lines counts them.
 one-engine-code = 316
-# Lines of code, without comments and tests, in Core's files named after an engine. Code that only needs its own
-# engine's types belongs in that engine's Knowledge package. What stays needs a type that Core puts together from all
-# engines:
-# - facts: one engine's rows inside the row, scan and recording that all engines share.
-# - telemetry, read_adapter: what a collector asks and gets back, kept in the request and answer all engines share.
-# - analysis: takes one engine's readings out of a whole scan and hands them to the check its Knowledge package owns.
-# - retained_synthesis, reports, local_capture_analysis, warehouse_projection: the same from stored rows.
-# - engines: the answers that one-engine-questions counts, and those that several engines give.
-# - model: the parts of a saved scan that only one engine fills in.
-one-engine-lines = 17821
 # Functions of Core's native traits that one engine answers itself while every other keeps the default. The default is
 # silent, so a new engine isn't told about the question. Why these stay:
 # - NativeSamples, NativeSourceScope, NativeSettings, NativeDiagnosticInputs, NativeOperationalReports,
@@ -61,7 +51,11 @@ one-engine-lines = 17821
 #   or call its code only through a question.
 # - NativeCatalogPolicy, NativeCleanup, NativeRetainedSettings, NativeSourceVocabulary, NativeStatementCounters: one
 #   engine differs from the rule all others share, such as YugabyteDB's hash keys.
-one-engine-questions = 68
+one-engine-questions = 66
+# This one doesn't have to reach 0. About 145 are values that an engine states about itself, such as its quote
+# characters, and a shared rule reads them without knowing the engine. About ten switch on code that only one engine
+# needs. That code moves to its engine.
+#
 # Fields of the engine profile, its grammar and its check policies where one engine's value differs and all others
 # agree. Such a field asks every engine a question that only one of them has an answer to.
 # Why these stay, by the struct that holds them:
@@ -77,6 +71,34 @@ one-engine-questions = 68
 #   plan cache and counts cancelled runs apart, and only YugabyteDB counts the use of an index on each node.
 # - ReportingProfile and the structs with one or two fields: a word or a limit of one engine in a shared sentence.
 one-engine-settings = 157
+
+# Lines of code of a single engine, for each package that all engines share, without comments and tests. A line counts if
+# it names an engine or sits in a file named after one. The goal is 0. A package that isn't listed has none.
+[limits.engine-lines]
+"crates/culprit-cloud" = 10
+"crates/culprit-core" = 18786
+"crates/culprit-native-collector" = 41
+"crates/culprit-workspace" = 4021
+
+# Packages of an engine in the manifest of a shared package. At 0 the compiler refuses such code by itself.
+[limits.engine-packages]
+"crates/culprit-core" = 12
+"crates/culprit-native-collector" = 2
+"crates/culprit-workspace" = 11
+
+# Uses of names that only one engine needs, though the name doesn't say so. Whoever finds another one adds it to NEUTRAL
+# in dev/budgets.py.
+[limits.neutral-names]
+"OperationalSpace" = 29
+"SuspectPages" = 14
+"TuningFact" = 26
+"TuningObservation" = 16
+"collect_memory_failures" = 10
+"collect_page_wait_targets" = 10
+"collect_session_memory" = 10
+"collect_task_space" = 10
+"configured_log_rates" = 5
+"instance_resources" = 56
 
 # Places that take the value out of a `Secret` or copy one, for each package. A package that isn't listed has none. Only
 # where a value was taken out can it be printed or written, so read each new place.
@@ -104,7 +126,7 @@ one-engine-settings = 157
 [loosened]
 guard-lines = { to = 18697, reason = "It now counts all guards, the trials and the tests of both. Before, it left out 2,300 lines of guards and 8,400 of tests." }
 one-engine-code = { to = 316, reason = "Only SQL Server names a request before it names a statement of it, so only its incidents go on from one to the other." }
-one-engine-lines = { to = 18099, reason = "Core hands the request of a compile wait to its incident, with its text and what is known about it." }
+one-engine-lines = { reason = "engine-lines replaces it. It counts every shared package, and also single lines in shared files." }
 one-engine-questions = { to = 71, reason = "Only SQL Server has to say why a request with a text has no statement: NativeRequests.without_statement." }
 one-engine-settings = { to = 157, reason = "It now looks at EvidencePolicy too, which every engine fills in as well: three fields more." }
 swallowed-reads = { reason = "It reached its goal, none. check-boundaries.py now refuses a read in an engine or in culprit-cloud that drops its error." }

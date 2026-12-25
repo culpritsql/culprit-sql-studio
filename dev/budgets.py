@@ -41,6 +41,17 @@ SETTINGS = ("crates/culprit-model/src/profile.rs", "crates/culprit-model/src/pol
 # Core asks each engine through the traits in native/. The engines answer beside it.
 QUESTIONS = "crates/culprit-core/src/engines"
 FOR_TESTS = re.compile("test|fixture")
+# Where an engine may be named: its own packages, the lists that dev/engine-roster.py generates from one file, the wire
+# protocol that several engines speak, and the archives a user can choose, one of which is ClickHouse.
+MAY_NAME_ENGINES = re.compile(r"crates/(?:engines/|culprit-\w+-roster/|culprit-pgwire(?:-host)?/|telemetry/"
+                              r"|culprit-workspace/store-registry/"
+                              r"|culprit-workspace/src/(?:inventory_onboarding|warehouse_connections)|culprit-protocol/src/warehouse_connection\.rs)")
+# What only one engine needs under a name that every engine could have. Found by looking for what no other engine uses.
+NEUTRAL = {
+    "collect_memory_failures", "collect_page_wait_targets", "collect_session_memory", "collect_task_space",
+    "OperationalSpace", "SuspectPages", "TuningFact", "TuningObservation", "configured_log_rates", "instance_resources"}
+# The library behind the files that Culprit itself writes.
+OWN_TOOLS = re.compile(r"\b(?:rusqlite|SQLITE_\w+|SqliteFailure)\b")
 SECRET = "crates/culprit-model/src/secret.rs"
 # The methods of `Secret`, also ones added later. All but `is_empty` hand out or copy what it holds.
 OPENS = re.compile(r"\bfn\s+(?!is_empty\b)(\w+)[^;{(]*\(\s*(?:&\s*)?(?:mut\s+)?self\b")
@@ -185,15 +196,60 @@ def one_engine_code(root):
     return found
 
 
-def one_engine_lines(root):
-    """Lines of code in Core's files named after an engine, without comments and tests."""
+def engine_lines(root):
+    """Lines of code of a single engine in each package that all engines share."""
     if not engines(root):
+        return {}
+    named, lines = engine_name(root), Counter()
+    for name, code in compiled(root).items():
+        package, _, inside = name.partition("/src/")
+        if not inside or MAY_NAME_ENGINES.match(name):
+            continue
+        whole_file = named.search(inside)
+        code = OWN_TOOLS.sub("", rust.mask_tokens(code, literals=True))
+        lines[package] += sum(bool(whole_file and line.strip() or named.search(line)) for line in code.splitlines())
+    return +lines
+
+
+def engine_packages(root):
+    """Packages of an engine that a shared package depends on, for each manifest. The generated lists pass them on."""
+    manifests = {name.removesuffix("/Cargo.toml"): tomllib.loads((root / name).read_text(encoding="utf-8"))
+                 for name in tracked(root, "crates") if name.endswith("/Cargo.toml")}
+    own = {manifest["package"]["name"] for place, manifest in manifests.items()
+           if place.startswith("crates/engines/") and "package" in manifest}
+    found = {place: len(own & set(manifest.get("dependencies", {}))) for place, manifest in manifests.items()
+             if not MAY_NAME_ENGINES.match(place + "/")}
+    return +Counter(found)
+
+
+def watched_lines(root):
+    """The rest of shared files that use the packages of one engine and no other. An upper limit: part of such a file can
+    serve every engine."""
+    owners = {}
+    for name in tracked(root, "crates/engines"):
+        if name.endswith("/Cargo.toml") and (package := tomllib.loads((root / name).read_text(encoding="utf-8")).get("package")):
+            owners[package["name"].replace("-", "_")] = name.split("/")[2]
+    if not owners:
         return 0
-    named = engine_name(root)
-    inside = lambda name: name.split("/src/", 1)[1]
-    return sum(bool(line.strip()) for name in tracked(root, SHARED[-1])
-               if name.endswith(".rs") and named.search(inside(name)) and not FOR_TESTS.search(inside(name))
-               for line in rust.production_source((root / name).read_text(encoding="utf-8")).splitlines())
+    named, used, lines = engine_name(root), re.compile(rf"\b(?:{'|'.join(owners)})\b"), 0
+    for name, code in compiled(root).items():
+        inside = name.partition("/src/")[2]
+        if not inside or MAY_NAME_ENGINES.match(name) or named.search(inside):
+            continue
+        code = rust.mask_tokens(code, literals=True)
+        if len({owners[package] for package in used.findall(code)}) == 1:
+            lines += sum(bool(line.strip() and not named.search(line)) for line in code.splitlines())
+    return lines
+
+
+def neutral_names(root):
+    """Lines in shared packages that use a name which only one engine needs, though the name doesn't say so."""
+    lines = Counter()
+    for name, code in compiled(root).items():
+        if not name.startswith("crates/engines/"):
+            for line in rust.mask_tokens(code, literals=True).splitlines():
+                lines.update({word for word in re.findall(r"\w+", line) if word in NEUTRAL})
+    return lines
 
 
 def one_engine_questions(root):
@@ -257,9 +313,10 @@ def one_engine_settings(root):
 
 
 COUNTS = {"check-names-as-text": check_names_as_text, "clock-files": clock_files,
-          "credentials-outside-secret": credentials_outside_secret, "cut-lists": cut_lists, "guard-lines": guard_lines,
-          "name-lookups": name_lookups,
-          "one-engine-code": one_engine_code, "one-engine-lines": one_engine_lines,
+          "credentials-outside-secret": credentials_outside_secret, "cut-lists": cut_lists,
+          "engine-lines": engine_lines, "engine-packages": engine_packages, "guard-lines": guard_lines,
+          "name-lookups": name_lookups, "neutral-names": neutral_names,
+          "one-engine-code": one_engine_code,
           "one-engine-questions": one_engine_questions, "one-engine-settings": one_engine_settings,
           "secret-openings": secret_openings}
 
@@ -325,6 +382,7 @@ def main(root=ROOT):
     found = list(problems(budget, flat(counts), tightest(root, budget.get("loosened", {}))))
     totals = {name: sum(count.values()) if isinstance(count, dict) else count for name, count in counts.items()}
     print("\n".join(found) if found else ", ".join(f"{name} {total}" for name, total in totals.items()))
+    print(f"Without a limit: {watched_lines(root)} more lines in shared files that use the packages of only one engine.")
     return bool(found)
 
 
