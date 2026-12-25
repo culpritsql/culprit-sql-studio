@@ -2,8 +2,9 @@ use super::fixture::{
     azure_database, database_ring, database_session, error_xml, newest_events, sys_health_config, xel_row,
 };
 use super::*;
+use crate::instance::fixture::{azure_metadata, epoch, metadata};
 use crate::native_failures::extended_events::MssqlExtendedEventKind;
-use crate::row::{NativeRow, Val, replace};
+use crate::row::{Val, replace};
 use crate::scan::areas::native_failures::collect_from;
 use crate::session::SqlServerSession;
 use crate::session::scripted::FakeRead;
@@ -214,6 +215,26 @@ async fn the_files_of_a_new_server_are_found_by_their_bare_name() {
 }
 
 #[tokio::test]
+async fn a_scan_of_a_server_with_failures_stays_within_the_limit_of_its_statements() {
+    let at = "2020-01-01T06:00:00.0000000Z";
+    let event = xel_row("/var/opt/mssql/log/system_health_0_100.xel", 512, at, &error_xml(at, 701, 17, false));
+    let limit = bounded_budget(&CollectionBudget::default()).max_queries;
+    let mut io = FakeRead::new(vec![
+        Ok(vec![metadata()]),
+        Ok(vec![epoch(100)]),
+        Ok(vec![sys_health_config()]),
+        Ok(vec![newest_events(1)]),
+        Ok(vec![event]),
+        Ok(vec![sys_health_config()]),
+        Ok(vec![metadata()]),
+        Ok(vec![epoch(100)]),
+    ])
+    .with_query_limit(limit);
+    let (found, coverage) = collect_from(&mut io, "sql.fixture.invalid", 1433).await;
+    assert_eq!(found.map(|found| found.observations.len()), Some(1), "{:?}", coverage.outcomes());
+}
+
+#[tokio::test]
 async fn missing_config_oversized_targets_permissions_and_database_session_guards_never_touch_azure_dl() {
     // Missing configuration -> Unsupported.
     let mut missing = FakeRead::new(vec![Ok(vec![])]);
@@ -235,11 +256,7 @@ async fn missing_config_oversized_targets_permissions_and_database_session_guard
     assert!(err.hint.is_some());
 
     // Azure SQL Database missing `culprit_events` returns explicit setup guidance and never queries `dl`.
-    let mut io_azure = FakeRead::new(vec![
-        Ok(vec![NativeRow::of(&[("edition", Val::Int(5))])]),
-        Ok(vec![azure_database()]),
-        Ok(vec![]),
-    ]);
+    let mut io_azure = FakeRead::new(vec![Ok(vec![azure_metadata()]), Ok(vec![azure_database()]), Ok(vec![])]);
     let (_, coverage) = collect_from(&mut io_azure, "azure.fixture.invalid", 1433).await;
     assert_eq!(
         coverage.outcomes().into_iter().find(|o| o.source == sources::NATIVE_FAILURES.name).unwrap().state,

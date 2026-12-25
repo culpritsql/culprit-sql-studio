@@ -675,8 +675,9 @@ pub async fn collect_staged<R: SqlServerSession>(
     host: &str,
     port: u16,
 ) -> Result<(MssqlExtendedEventsSnapshot, bool, Option<UnreadLog>)> {
-    let edition = read_edition(io).await?;
-    if edition == ENGINE_EDITION_AZURE_SQL_DATABASE {
+    // The edition comes with the server. A statement of its own would be one more than this source may send.
+    let platform = instance::observe(io).await?;
+    if platform.edition == ENGINE_EDITION_AZURE_SQL_DATABASE {
         let before = database_identity::read_azure(io).await?;
         let captured = read_database_session(io, &before, host, port, MAX_EVENT_ROWS).await?;
         let after = database_identity::read_azure(io).await?;
@@ -695,10 +696,8 @@ pub async fn collect_staged<R: SqlServerSession>(
         }
         return Ok((snapshot, captured.frame.complete_scope, None));
     }
-    if !instance::SUPPORTED_EDITIONS.contains(&edition) {
-        return Err(unsupported());
-    }
-    let (before_instance, observed_from) = instance::read(io).await?;
+    let before_instance = platform.context(io).await?.ok_or_else(unsupported)?;
+    let observed_from = platform.observed_at;
     if before_instance.major < MIN_NATIVE_MAJOR {
         return Err(unsupported());
     }
