@@ -49,7 +49,9 @@ pub async fn capture<R: QueryRead>(
     let limit = budget.max_snapshot_rows as usize;
     let sql = crate::backend_activity::poll_sql(before.version, limit + 1);
     let database_oid = before.database_oid_string();
-    let read = acquire(&database_oid, limit, |cap| reader.query(&sql, cap)).await?;
+    let read =
+        acquire(&database_oid, culprit_postgres_portable::PROFILE.grammar(), limit, |cap| reader.query(&sql, cap))
+            .await?;
     if read.records.iter().any(|(row, _)| {
         row.text("backend_type").as_deref() != Some("client backend")
             || row.text("database_oid").as_deref() != Some(database_oid.as_str())

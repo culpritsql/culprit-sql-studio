@@ -101,6 +101,8 @@ mod native_tests;
 
 #[cfg(test)]
 mod focus_fixture;
+#[cfg(test)]
+mod idle_blocker;
 
 #[cfg(test)]
 mod cluster_tests;

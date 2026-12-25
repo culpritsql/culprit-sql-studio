@@ -2,7 +2,7 @@
 use crate::activity::ActivityRow;
 use culprit_model::identity::SessionLifecycle;
 use culprit_model::{
-    ActivityKey, ActivityScopeBasis, Result,
+    ActivityKey, ActivityScopeBasis, GrammarProfile, Result,
     identity::valid_activity_label,
     parse_utc_instant,
     plan::{ActivityClient, DefinitionPayload, PayloadUnavailable},
@@ -191,7 +191,7 @@ impl ActivityRow {
             code: None,
             client: Some(ActivityClient { application: self.application_name, user: self.username, host: self.host }),
             statement: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
-            previous: None,
+            previous: self.previous,
             statement_maintenance: None,
         };
         point.is_valid().then_some(point).ok_or_else(|| CollectionStop::InvalidPage.error())
@@ -208,10 +208,11 @@ pub struct BackendBatch<R, L = std::convert::Infallible> {
 }
 pub async fn acquire<R: culprit_protocol::NativeRow, F: std::future::Future<Output = Result<Vec<R>>>>(
     database_oid: &str,
+    grammar: &GrammarProfile,
     limit: usize,
     query: impl FnOnce(usize) -> F,
 ) -> Result<BackendBatch<R>> {
-    acquire_with_locks(database_oid, limit, query).await
+    acquire_with_locks(database_oid, grammar, limit, query).await
 }
 pub async fn acquire_with_locks<
     R: culprit_protocol::NativeRow,
@@ -219,10 +220,11 @@ pub async fn acquire_with_locks<
     F: std::future::Future<Output = Result<Vec<R>>>,
 >(
     database_oid: &str,
+    grammar: &GrammarProfile,
     limit: usize,
     query: impl FnOnce(usize) -> F,
 ) -> Result<BackendBatch<R, L>> {
-    let read = crate::activity::acquire(database_oid, limit, query).await?;
+    let read = crate::activity::acquire(database_oid, grammar, limit, query).await?;
     let records = read
         .rows
         .into_iter()

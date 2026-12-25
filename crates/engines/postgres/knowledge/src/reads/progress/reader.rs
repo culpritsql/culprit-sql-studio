@@ -219,9 +219,12 @@ async fn actor<R: QueryRead>(
     };
     let query = crate::reads::native::activity::actor_query(metadata.version, pid, &extra);
     let database_oid = metadata.database_oid_string();
-    let frame = activity_point::acquire(&database_oid, budget.max_snapshot_rows as usize, |cap| async move {
-        reader.query(&query, cap).await
-    })
+    let frame = activity_point::acquire(
+        &database_oid,
+        culprit_postgres_portable::PROFILE.grammar(),
+        budget.max_snapshot_rows as usize,
+        |cap| async move { reader.query(&query, cap).await },
+    )
     .await?;
     if frame.limited {
         return Err(CollectionStop::RowLimit.error());

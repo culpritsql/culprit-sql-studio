@@ -38,7 +38,7 @@ pub async fn live(
     let cap = (budget.page_bytes as usize / frame.records.len().max(1))
         .saturating_sub(SESSION_OVERHEAD_BYTES)
         .min(budget.max_sql_bytes as usize);
-    native::activity::enrich(reader, &mut frame, &keys, cap, true, owner.grammar()).await?;
+    native::activity::enrich(reader, &mut frame, &keys, cap, owner.grammar()).await?;
     let action_context = match action_context {
         Some(context) => context.recheck(reader, host, port).await?,
         None => None,

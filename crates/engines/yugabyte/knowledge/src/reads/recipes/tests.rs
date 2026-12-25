@@ -102,7 +102,10 @@ async fn run(route: Route, session: &mut Session, budget: CollectionBudget) -> R
     match route {
         Route::Activity => activity::capture(session, HOST, PORT, &budget).await.map(drop),
         Route::MaintenanceProgress => {
-            let selected: BackendPoint = local::qualify(ActivityRow::decode(&actor(), "42")?.unwrap(), NODE)?;
+            let selected: BackendPoint = local::qualify(
+                ActivityRow::decode(&actor(), "42", culprit_yugabyte_portable::PROFILE.grammar())?.unwrap(),
+                NODE,
+            )?;
             let origin = RequestOrigin {
                 target: &DatabaseIdentity::server(culprit_yugabyte_portable::ID, "shop", HOST, PORT, None).into(),
                 partition: &SourcePartition::Target,

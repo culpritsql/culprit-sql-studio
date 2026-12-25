@@ -137,7 +137,11 @@ where
 {
     let sql = live_query(database_oid, &layout);
     let read =
-        activity::acquire(&database_oid.to_string(), LIVE_ROWS, |cap| query(sql, cap)).await.map_err(|error| {
+        activity::acquire(&database_oid.to_string(), culprit_yugabyte_portable::PROFILE.grammar(), LIVE_ROWS, |cap| {
+            query(sql, cap)
+        })
+        .await
+        .map_err(|error| {
             if error.detail == Some(ErrorDetail::CollectionStopped(CollectionStop::InvalidPage)) {
                 error.with_message(message!("provider.yugabyte.error.malformed_session"))
             } else {

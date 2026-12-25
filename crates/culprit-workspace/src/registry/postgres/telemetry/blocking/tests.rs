@@ -6,7 +6,7 @@ use culprit_model::{
     error::{Error, ErrorCode, Result},
     error_detail::CollectionStop,
     identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership},
-    plan::{DefinitionPayload, digest},
+    plan::{DefinitionPayload, PayloadUnavailable, digest},
 };
 use culprit_pgwire::rows::Row;
 use culprit_postgres_provider::native_test_support::inspection::{self as native_activity, Context};
@@ -678,4 +678,48 @@ async fn builtin_focused_blocking_uses_the_same_native_reader_and_refuses_every_
         .is_err()
     );
     assert_eq!(reader.native.calls.len(), 1, "unsupported major is refused before member/population work");
+}
+
+#[tokio::test]
+async fn an_idle_blocker_shows_what_it_ran_last_as_that_and_never_as_what_it_runs() {
+    let request = request(qualified_focus().await);
+    let ended = |text: &str| {
+        fixture::row(&[("pid", Some("43")), ("query", Some(text)), ("query_bytes", Some(&text.len().to_string()))])
+    };
+    for (last, shown) in [
+        ("UPDATE orders SET total = 0 WHERE id = 7", Ok("UPDATE orders SET total = ? WHERE id = ?")),
+        ("<insufficient privilege>", Err(PayloadUnavailable::Restricted)),
+    ] {
+        let mut reader = scripted();
+        reader.replies[6] = Ok(vec![sql(), ended(last)]);
+        let captured = capture(&mut reader, "fixture.invalid", 9, &request).await.unwrap();
+        let rows = captured
+            .records
+            .iter()
+            .map(|row| {
+                let TelemetryRecord::Activity(observation) = row else { panic!() };
+                ActivityFrameRow { observation, reference: None }
+            })
+            .collect::<Vec<_>>();
+        let [waiter, holder] = rows.as_slice() else { panic!("the waiter and its blocker") };
+        assert!(waiter.observation.statement.is_available() && waiter.observation.previous.is_none());
+        assert!(holder.observation.idle && !holder.observation.statement.is_available());
+        let previous = holder.observation.previous.as_ref().and_then(|previous| previous.text()).unwrap();
+        match (previous, shown) {
+            (DefinitionPayload::Available { text, .. }, Ok(shown)) => assert_eq!(text, shown),
+            (DefinitionPayload::Unavailable { reason }, Err(shown)) => assert_eq!(*reason, shown),
+            other => panic!("{other:?}"),
+        }
+        let report = culprit_core::analysis::focused_blocking::explain_in_roster(
+            &captured.description,
+            &rows,
+            true,
+            &culprit_postgres_provider::native_test_support::inspection::roster(),
+        )
+        .unwrap();
+        let chain = &report.blocking.as_ref().unwrap().chains;
+        let head = chain.iter().find_map(|chain| chain.tree.context.as_ref().filter(|head| head.id == "43")).unwrap();
+        assert_eq!(head.sql.as_deref(), shown.ok());
+        assert_eq!(head.sql_context, shown.ok().map(|_| culprit_protocol::SessionStatementContext::PreviousStatement));
+    }
 }

@@ -287,7 +287,7 @@ impl Fixture {
                 .any(|owner_ref| owner_ref.session().as_ref() == Some(&owner.key.session))
         );
         let keys = blocked.observations().into_iter().map(|row| row.key).collect();
-        enrich(observer, &mut blocked, &keys, 4096, false, inspection::owner().grammar()).await.unwrap();
+        enrich(observer, &mut blocked, &keys, 4096, inspection::owner().grammar()).await.unwrap();
         let waiter = blocked.records[0].facts.as_ref().unwrap();
         assert_eq!(waiter.key, request_key);
         // What follows the verb can hold a password, so the masked statement ends there.

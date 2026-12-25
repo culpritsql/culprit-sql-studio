@@ -35,7 +35,7 @@ pub async fn acquire<R: NativeRow, F: Future<Output = Result<Vec<R>>>>(
     limit: usize,
     query: impl FnOnce(usize) -> F,
 ) -> Result<LocalParticipants> {
-    let captured = activity::acquire(database, limit, query).await?;
+    let captured = activity::acquire(database, culprit_yugabyte_portable::PROFILE.grammar(), limit, query).await?;
     let fully_visible = captured
         .rows
         .iter()

@@ -4,6 +4,7 @@ use crate::{
     transaction_metadata::{ActorWitness, TransactionActor},
 };
 use culprit_model::{ActivityKey, ActivityScopeBasis, ClientName, GrammarProfile, Result};
+use culprit_postgres_portable::PROFILE;
 use culprit_protocol::{
     CollectionStop, NativeRow, Session, SessionStatementContext,
     activity::{
@@ -38,7 +39,7 @@ impl<N: CapturedBackend, L: ActivityLock> TransactionActor
     for ActivityPoint<Option<Box<ActivitySessionContext<N>>>, L>
 {
     fn transaction_witness(&self) -> Option<ActorWitness<'_>> {
-        if !self.is_valid() || !self.has_session_generation_authority_for_profile(&culprit_postgres_portable::PROFILE) {
+        if !self.is_valid() || !self.has_session_generation_authority_for_profile(&PROFILE) {
             return None;
         }
         transaction_witness(self, self.session_context.as_deref()?.native.as_deref()?.as_backend()?)
@@ -92,7 +93,9 @@ impl<R: NativeRow> ActivityFrame<R> {
 }
 
 pub fn decode_row<R: NativeRow>(row: R, database_oid: &str) -> Result<ActivityRecord<R>> {
-    let facts = ActivityRow::decode(&row, database_oid)?.map(ActivityRow::into_point_with_locks).transpose()?;
+    let facts = ActivityRow::decode(&row, database_oid, PROFILE.grammar())?
+        .map(ActivityRow::into_point_with_locks)
+        .transpose()?;
     Ok(ActivityRecord { facts, row, sql: None })
 }
 pub async fn observe_complete<R, F>(
@@ -104,7 +107,8 @@ where
     R: NativeRow,
     F: Future<Output = Result<Vec<R>>>,
 {
-    let read = family_knowledge::activity_point::acquire_with_locks(database_oid, limit, query).await?;
+    let read =
+        family_knowledge::activity_point::acquire_with_locks(database_oid, PROFILE.grammar(), limit, query).await?;
     if read.limited {
         return Err(CollectionStop::RowLimit.error());
     }
@@ -120,7 +124,6 @@ pub async fn enrich_for<R, F>(
     frame: &mut ActivityFrame<R>,
     selected: &BTreeSet<ActivityKey>,
     max_sql_bytes: usize,
-    include_idle: bool,
     grammar: &GrammarProfile,
     query: impl FnOnce(String, Vec<String>, usize) -> F,
 ) -> Result<ActivityDetailStatus>
@@ -131,11 +134,7 @@ where
     let targets = frame
         .records
         .iter()
-        .filter(|row| {
-            row.facts
-                .as_ref()
-                .is_some_and(|facts| selected.contains(&facts.key) && (include_idle || facts.key.request.is_some()))
-        })
+        .filter(|row| row.facts.as_ref().is_some_and(|facts| selected.contains(&facts.key)))
         .map(selector)
         .collect::<Result<Vec<_>>>()?;
     if targets.is_empty() {
@@ -153,6 +152,8 @@ where
                 facts.statement = detail.payload(grammar);
                 facts.statement_maintenance =
                     detail.text().map(|raw| culprit_model::StatementMaintenance::classify_for_grammar(raw, grammar));
+            } else {
+                facts.previous = Some(detail.previous(grammar));
             }
         }
     }

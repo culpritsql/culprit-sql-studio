@@ -90,7 +90,7 @@ pub async fn capture<R: culprit_protocol::text_query::MeteredQuery>(
         let keys = frame.observations().into_iter().map(|row| row.key).collect::<BTreeSet<_>>();
         let pool = detail_budget(budget);
         let per_statement = (pool / keys.len().max(1)).min(budget.max_sql_bytes as usize);
-        native_activity::enrich(reader, &mut frame, &keys, per_statement, false, grammar).await?;
+        native_activity::enrich(reader, &mut frame, &keys, per_statement, grammar).await?;
         let end = actor(reader, &before, pid, budget).await?;
         request_end = match visible_actor(&end)? {
             None => BlockingRequestState::Missing,

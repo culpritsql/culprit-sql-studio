@@ -160,10 +160,9 @@ pub async fn enrich<R: QueryRead>(
     frame: &mut ActivityFrame,
     selected: &BTreeSet<ActivityKey>,
     max_sql_bytes: usize,
-    include_idle: bool,
     grammar: &GrammarProfile,
 ) -> Result<ActivityDetailStatus> {
-    shared::enrich_for(frame, selected, max_sql_bytes, include_idle, grammar, |sql, params, limit| async move {
+    shared::enrich_for(frame, selected, max_sql_bytes, grammar, |sql, params, limit| async move {
         reader.query_array_rows(&sql, culprit_protocol::text_query::ArrayParameter::Text(params), limit).await
     })
     .await

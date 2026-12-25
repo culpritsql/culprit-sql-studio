@@ -163,11 +163,15 @@ pub(crate) fn original_source() -> CollectionDescription {
 }
 pub(crate) fn original_focus() -> ActivityRequestFocus {
     let mut original = culprit_core::telemetry::family_activity::bind_point(
-        culprit_yugabyte_knowledge::family::activity::ActivityRow::decode(&actor(BACKEND, REQUEST), "16384")
-            .unwrap()
-            .unwrap()
-            .into_point()
-            .unwrap(),
+        culprit_yugabyte_knowledge::family::activity::ActivityRow::decode(
+            &actor(BACKEND, REQUEST),
+            "16384",
+            culprit_yugabyte_portable::PROFILE.grammar(),
+        )
+        .unwrap()
+        .unwrap()
+        .into_point()
+        .unwrap(),
     );
     original.key.session.id = format!("{NODE}/42");
     original.blocking_status = ActivityBlockingStatus::Unknown;

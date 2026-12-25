@@ -171,7 +171,7 @@ async fn only_reached_cross_database_blockers_join_the_same_native_frame_and_gua
         "foreign relation IDs cannot borrow local catalog names"
     );
     let keys = selected.observations.iter().map(|row| row.key.clone()).collect();
-    enrich(&mut reader, &mut frame, &keys, 1024, true, inspection::owner().grammar()).await.unwrap();
+    enrich(&mut reader, &mut frame, &keys, 1024, inspection::owner().grammar()).await.unwrap();
     let sql = &reader.calls[5].0;
     assert!(
         sql.contains("a.backend_start=t.backend_start")

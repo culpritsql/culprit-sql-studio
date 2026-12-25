@@ -2,13 +2,16 @@
 
 use super::{iso_micros, statements::NativeStatementText};
 use culprit_model::{
-    ClientName, Counter, Result,
+    ClientName, Counter, GrammarProfile, Result,
     coverage::UnreadLockWaits,
     identity::{ActivityKey, NativeActivityIdentity, NativeIdentity},
     plan::digest,
     time::canonical_time,
 };
-use culprit_protocol::{CollectionBudget, CollectionStop, NativeRow, activity::MAX_ACTIVITY_NATIVE_ROWS};
+use culprit_protocol::{
+    CollectionBudget, CollectionStop, NativeRow,
+    activity::{MAX_ACTIVITY_NATIVE_ROWS, PreviousRequest},
+};
 
 /// Source-owned token bytes shared by PostgreSQL Activity and selected current-request readers.
 /// The caller validates native PID and generation facts; no SQL text or query hash establishes this token.
@@ -40,11 +43,13 @@ pub struct ActivityRow {
     pub elapsed_ms: Option<Counter>,
     pub transaction_ms: Option<Counter>,
     pub open_transaction: bool,
+    /// What an idle session ran last. None when the query didn't ask for it.
+    pub previous: Option<PreviousRequest>,
 }
 
 impl ActivityRow {
     /// Known hidden or unsupported backends count towards the native population without supplying an actor.
-    pub fn decode(row: &impl NativeRow, database_oid: &str) -> Result<Option<Self>> {
+    pub fn decode(row: &impl NativeRow, database_oid: &str, grammar: &GrammarProfile) -> Result<Option<Self>> {
         let pid = required(row, "pid")?;
         pid.parse::<u32>().map_err(|_| invalid())?;
         let state = required(row, "state")?;
@@ -86,6 +91,7 @@ impl ActivityRow {
             elapsed_ms: optional_counter(row, "elapsed_ms")?,
             transaction_ms: optional_counter(row, "transaction_ms")?,
             open_transaction: transaction.is_some(),
+            previous: if active { None } else { last_statement(row)?.map(|text| text.previous(grammar)) },
         }))
     }
 
@@ -105,6 +111,13 @@ fn required<'a>(row: &'a impl NativeRow, field: &str) -> Result<&'a str> {
 
 pub fn optional_counter(row: &impl NativeRow, name: &str) -> Result<Option<Counter>> {
     row.value(name).flatten().map(|raw| raw.parse().map(Counter::new).map_err(|_| invalid())).transpose()
+}
+
+/// `pg_stat_activity.query` is the last statement of a session that runs nothing.
+fn last_statement(row: &impl NativeRow) -> Result<Option<NativeStatementText>> {
+    let Some(bytes) = optional_counter(row, LAST_STATEMENT_BYTES)? else { return Ok(None) };
+    let text = row.value(LAST_STATEMENT).flatten().map(str::to_owned);
+    NativeStatementText::definition(text, Some(bytes), MAX_LAST_STATEMENT_BYTES).map(Some)
 }
 
 pub fn waiting_on_lock(row: &impl NativeRow) -> Option<bool> {
@@ -140,7 +153,12 @@ pub struct ActivityBatch<R> {
 
 /// The native clock is present even for a legitimately empty activity population.
 /// The extra row is a completeness witness and its actor is never decoded.
-pub async fn acquire<R, F>(database_oid: &str, limit: usize, query: impl FnOnce(usize) -> F) -> Result<ActivityBatch<R>>
+pub async fn acquire<R, F>(
+    database_oid: &str,
+    grammar: &GrammarProfile,
+    limit: usize,
+    query: impl FnOnce(usize) -> F,
+) -> Result<ActivityBatch<R>>
 where
     R: NativeRow,
     F: std::future::Future<Output = Result<Vec<R>>>,
@@ -165,7 +183,7 @@ where
         if row.value("pid").flatten().is_some() {
             native_rows += 1;
             if decoded.len() < limit {
-                let actor = ActivityRow::decode(&row, database_oid)?;
+                let actor = ActivityRow::decode(&row, database_oid, grammar)?;
                 decoded.push((row, actor));
             }
         }
@@ -250,7 +268,7 @@ where
                 .flatten()
                 .and_then(|bytes| bytes.parse::<u64>().ok())
                 .map(culprit_model::Counter::new);
-            Ok((pid, NativeStatementText::bounded(text, bytes, max_sql_bytes)?))
+            Ok((pid, NativeStatementText::definition(text, bytes, max_sql_bytes)?))
         })
         .collect()
 }
@@ -286,6 +304,11 @@ fn age(start: &str) -> String {
     )
 }
 
+const LAST_STATEMENT: &str = "last_statement";
+const LAST_STATEMENT_BYTES: &str = "last_statement_bytes";
+/// Four times the default of `track_activity_query_size`. The blocking read has room for longer ones.
+const MAX_LAST_STATEMENT_BYTES: usize = 4096;
+const LEFT_OPEN: &str = "state IN ('idle in transaction','idle in transaction (aborted)')";
 const ROWS_IN_SCOPE: &str = "rows_in_scope";
 const WAITING_ROWS: &str = "waiting_rows";
 const LOCK_WAIT_MS: &str = "lock_wait_ms";
@@ -306,7 +329,6 @@ pub enum LockWaits {
 /// The sessions of a poll in the order in which it keeps them, with their number before its limit: those that wait for
 /// a lock, those that left a transaction open, those that run something, the rest. The oldest of each come first.
 pub fn most_useful_first(sessions: &str, lock_waits: LockWaits) -> String {
-    const LEFT_OPEN: &str = "state IN ('idle in transaction','idle in transaction (aborted)')";
     const WAITS: &str = "wait_event_type='Lock'";
     let waiting = match lock_waits {
         // A row without a start is hidden from this login, and so is its wait.
@@ -353,6 +375,14 @@ pub fn counted_columns() -> String {
     [ROWS_IN_SCOPE, WAITING_ROWS].map(|name| format!(",a.{name}::text AS {name}")).concat()
 }
 
+/// `query` is text that the server holds already. Only an open transaction that runs nothing sends it.
+fn last_statement_columns() -> String {
+    format!(
+        ",CASE WHEN a.{LEFT_OPEN} AND pg_catalog.octet_length(a.query)<={MAX_LAST_STATEMENT_BYTES} THEN a.query END AS {LAST_STATEMENT},
+        CASE WHEN a.{LEFT_OPEN} THEN pg_catalog.octet_length(a.query)::text END AS {LAST_STATEMENT_BYTES}"
+    )
+}
+
 pub fn query_layout(
     query_id: bool,
     backend_types: &str,
@@ -371,7 +401,7 @@ pub fn query_layout(
     };
     metadata_query(
         query_id,
-        &format!("{extra_columns}{}{age}", counted_columns()),
+        &format!("{extra_columns}{}{}{age}", counted_columns(), last_statement_columns()),
         &most_useful_first(&sessions, lock_waits),
         limit,
         starts,
@@ -456,7 +486,7 @@ mod tests {
     #[test]
     fn activity_batch_preserves_native_time_coverage_and_actor_identity() {
         let visible = actor(NOW, Some("7"), "active");
-        let first = acquire("42", 1, |limit| {
+        let first = acquire("42", culprit_yugabyte_portable::PROFILE.grammar(), 1, |limit| {
             assert_eq!(limit, 2);
             let lookahead = actor(NOW, Some("bad"), "active");
             std::future::ready(Ok(vec![visible, lookahead]))
@@ -470,22 +500,28 @@ mod tests {
         assert_eq!(acquired.key.session.generation, START);
         assert_eq!(acquired.statement_identity(), Some(statement_identity("7", START, NOW)));
 
-        let no_rows = ready(acquire("42", 1, |_| std::future::ready(Ok(vec![actor(NOW, None, "disabled")])))).unwrap();
+        let no_rows = ready(acquire("42", culprit_yugabyte_portable::PROFILE.grammar(), 1, |_| {
+            std::future::ready(Ok(vec![actor(NOW, None, "disabled")]))
+        }))
+        .unwrap();
         assert_eq!(no_rows.native_rows, 0);
         assert!(no_rows.rows.is_empty());
         assert!(!no_rows.limited);
 
-        let hidden =
-            ready(acquire("42", 1, |_| std::future::ready(Ok(vec![actor(NOW, Some("7"), "disabled")])))).unwrap();
+        let hidden = ready(acquire("42", culprit_yugabyte_portable::PROFILE.grammar(), 1, |_| {
+            std::future::ready(Ok(vec![actor(NOW, Some("7"), "disabled")]))
+        }))
+        .unwrap();
         assert_eq!(hidden.native_rows, 1);
         assert!(hidden.rows[0].1.is_none());
 
-        let inconsistent = ready(acquire("42", 1, |_| {
+        let inconsistent = ready(acquire("42", culprit_yugabyte_portable::PROFILE.grammar(), 1, |_| {
             std::future::ready(Ok(vec![actor(NOW, None, "disabled"), actor(START, None, "disabled")]))
         }));
         assert_eq!(CollectionStop::from_error(&inconsistent.err().unwrap()), CollectionStop::InvalidPage);
         for reason in [CollectionStop::Cancelled, CollectionStop::TimedOut, CollectionStop::CancellationUnconfirmed] {
-            let failure = ready(acquire::<Row<0>, _>("42", 1, |_| std::future::ready(Err(reason.error()))));
+            let grammar = culprit_yugabyte_portable::PROFILE.grammar();
+            let failure = ready(acquire::<Row<0>, _>("42", grammar, 1, |_| std::future::ready(Err(reason.error()))));
             assert_eq!(CollectionStop::from_error(&failure.err().unwrap()), reason);
         }
     }
@@ -501,7 +537,9 @@ mod tests {
             let [at, id, state, backend, query, oid, database, kind] = actor(NOW, Some(pid), "active").0;
             Row([at, id, state, backend, query, oid, database, kind, (ROWS_IN_SCOPE, all), (WAITING_ROWS, waiting)])
         };
-        ready(acquire("42", 3, |_| std::future::ready(Ok(PIDS[..rows].iter().copied().map(session).collect()))))
+        ready(acquire("42", culprit_yugabyte_portable::PROFILE.grammar(), 3, |_| {
+            std::future::ready(Ok(PIDS[..rows].iter().copied().map(session).collect()))
+        }))
     }
 
     #[test]
@@ -529,7 +567,7 @@ mod tests {
             let wait = [("wait_event_type", Some("Lock")), ("wait_event", Some("transactionid"))];
             let [class, event] = wait;
             let row = Row([at, id, state, backend, query, oid, database, kind, class, event, (LOCK_WAIT_MS, started)]);
-            let actor = ActivityRow::decode(&row, "42").unwrap().unwrap();
+            let actor = ActivityRow::decode(&row, "42", culprit_yugabyte_portable::PROFILE.grammar()).unwrap().unwrap();
             assert_eq!(actor.waiting_on_lock, Some(true));
             assert_eq!(actor.lock_wait_ms, expected.map(Counter::new));
         }
@@ -542,7 +580,8 @@ mod tests {
         let poll = |locks| {
             let [at, id, state, backend, query, oid, database, kind] = actor(NOW, Some("7"), "active").0;
             let row = Row([at, id, state, backend, query, oid, database, kind, (POSSIBLE_LOCKS, locks)]);
-            ready(acquire("42", 1, |_| std::future::ready(Ok(vec![row])))).map(|poll| poll.unread_lock_waits)
+            ready(acquire("42", culprit_yugabyte_portable::PROFILE.grammar(), 1, |_| std::future::ready(Ok(vec![row]))))
+                .map(|poll| poll.unread_lock_waits)
         };
         assert_eq!(poll(None).unwrap(), None);
         let unread = UnreadLockWaits { possible_locks: 640_000, limit: MAX_POSSIBLE_LOCKS };
@@ -593,5 +632,68 @@ mod tests {
         assert_eq!(generation_timestamp("2020-01-01T11:50:00.000001+00:00").unwrap(), "2020-01-01T11:50:00.000001Z");
         assert!(generation_timestamp("2020-01-01T11:50:60.000000Z").is_err());
         assert!(generation_timestamp("2020-01-01T11:50:60Z").is_err());
+    }
+
+    #[test]
+    fn the_text_of_a_session_that_runs_nothing_is_its_last_statement_and_never_its_current_one() {
+        use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
+        let point = |state, text: Option<&'static str>, bytes| {
+            let [at, id, state, backend, query, oid, database, kind] = actor(NOW, Some("7"), state).0;
+            let row = Row([
+                at,
+                id,
+                state,
+                backend,
+                query,
+                oid,
+                database,
+                kind,
+                (LAST_STATEMENT, text),
+                (LAST_STATEMENT_BYTES, bytes),
+            ]);
+            ActivityRow::decode(&row, "42", culprit_yugabyte_portable::PROFILE.grammar())
+                .unwrap()
+                .unwrap()
+                .into_point()
+                .unwrap()
+        };
+        let unread = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
+        let ended = |state, text, bytes| {
+            let point = point(state, text, bytes);
+            assert_eq!(point.statement, unread, "{state}: it runs nothing");
+            match point.previous {
+                Some(PreviousRequest::Statement { text: DefinitionPayload::Unavailable { reason } }) => Err(reason),
+                Some(PreviousRequest::Statement { text: DefinitionPayload::Available { text, .. } }) => Ok(text),
+                other => panic!("{state}: the server was asked for a statement: {other:?}"),
+            }
+        };
+        const UPDATE: &str = "UPDATE orders SET total = 0";
+        for state in ["idle in transaction", "idle in transaction (aborted)"] {
+            assert!(ended(state, Some(UPDATE), Some("27")).unwrap().starts_with("UPDATE orders SET total"));
+        }
+        for (text, bytes, reason) in [
+            (Some("<insufficient privilege>"), "24", PayloadUnavailable::Restricted),
+            (None, "4097", PayloadUnavailable::Oversized),
+            (None, "4096", PayloadUnavailable::Missing),
+            (Some(""), "0", PayloadUnavailable::Missing),
+        ] {
+            assert_eq!(ended("idle in transaction", text, Some(bytes)), Err(reason), "{text:?} {bytes}");
+        }
+        assert_eq!(point("idle", None, None).previous, None, "nobody asked for it");
+        let running = point("active", Some(UPDATE), Some("27"));
+        assert_eq!((running.previous, running.statement), (None, unread));
+    }
+
+    #[test]
+    fn a_poll_asks_for_the_last_statement_of_open_transactions_only() {
+        let sql = query_layout(false, "'client backend'", "", LockWaits::Shown, 501);
+        let open = "CASE WHEN a.state IN ('idle in transaction','idle in transaction (aborted)')";
+        assert!(sql.contains(&format!(
+            "{open} AND pg_catalog.octet_length(a.query)<=4096 THEN a.query END AS last_statement,"
+        )));
+        assert!(
+            sql.contains(&format!("{open} THEN pg_catalog.octet_length(a.query)::text END AS last_statement_bytes"))
+        );
+        assert_eq!(sql.matches("a.query END").count(), 1, "{sql}");
     }
 }

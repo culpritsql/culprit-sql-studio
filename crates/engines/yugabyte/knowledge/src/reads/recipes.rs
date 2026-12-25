@@ -76,7 +76,7 @@ const HISTORY_AND_HOSTS: &[DeclaredRight] = &[DeclaredRight::everywhere("pg_read
 
 // Recipe ID and version, purpose, read, budget, rights, statements.
 reads! {
-    "yugabyte.activity", 3, Baseline, [Route::Activity], activity::LIMIT, ALL_STATS, activity::statements;
+    "yugabyte.activity", 4, Baseline, [Route::Activity], activity::LIMIT, ALL_STATS, activity::statements;
     "yugabyte.maintenance-progress", 2, Investigation, [Route::MaintenanceProgress], progress::LIMIT, ALL_STATS, progress::statements;
     "yugabyte.operational", 2, Baseline, [Route::Operational], PAGES, HISTORY_AND_HOSTS, operational::statements;
     "yugabyte.statement-counters", 1, Baseline, [Route::Snapshot(Statements)], PAGES, ALL_STATS, paged::statements;

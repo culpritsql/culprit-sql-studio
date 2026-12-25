@@ -29,7 +29,7 @@ fn native_actor(backend: Option<&str>, backend_type: &str, database_oid: u32) ->
         ("state", Some("active")),
         ("application_name", Some("app")),
     ]);
-    ActivityRow::decode(&row, &database_oid.to_string()).unwrap()
+    ActivityRow::decode(&row, &database_oid.to_string(), culprit_yugabyte_portable::PROFILE.grammar()).unwrap()
 }
 async fn original_target() -> SessionActionTarget {
     let mut replies = context(NODE, "2020-01-01T05:00:00Z");

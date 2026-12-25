@@ -150,7 +150,7 @@ pub async fn observe_point<R: QueryRead>(
         .collect::<BTreeSet<_>>();
     let pool = detail_budget(budget);
     let per_statement = (pool / keys.len().max(1)).min(budget.max_sql_bytes as usize);
-    native_activity::enrich(reader, &mut reading.frame, &keys, per_statement, false, grammar).await?;
+    native_activity::enrich(reader, &mut reading.frame, &keys, per_statement, grammar).await?;
     native_activity::transaction_metadata::synchronize(&reading.frame, &mut reading.caches)?;
     let end = actor(reader, meta, pid, budget).await?;
     let request_end = match current(&end)? {

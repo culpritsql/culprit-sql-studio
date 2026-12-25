@@ -4,7 +4,7 @@ use culprit_model::{
     Counter, GrammarProfile, NativeQueryIdentity, Result,
     plan::{DefinitionPayload, PayloadUnavailable},
 };
-use culprit_protocol::{CollectionStop, NativeRow};
+use culprit_protocol::{CollectionStop, NativeRow, activity::PreviousRequest};
 
 #[derive(
     Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize, ts_rs::TS, culprit_model::EngineOwners,
@@ -43,7 +43,7 @@ impl NativeStatementText {
         })
     }
 
-    fn definition(text: Option<String>, bytes: Option<Counter>, limit: usize) -> Result<Self> {
+    pub(crate) fn definition(text: Option<String>, bytes: Option<Counter>, limit: usize) -> Result<Self> {
         match text.as_deref() {
             Some("<insufficient privilege>") => Ok(NativeStatementText::Unavailable(PayloadUnavailable::Restricted)),
             Some("<command string not enabled>") => Ok(NativeStatementText::Unavailable(PayloadUnavailable::Missing)),
@@ -65,6 +65,11 @@ impl NativeStatementText {
             let (origin, template) = StatementOrigin::from_sql_for_grammar(raw, grammar);
             (origin, template.map(culprit_model::Digest::into_string))
         })
+    }
+
+    /// The text that the server shows for a session that runs nothing. It ended, so nobody may read it as current.
+    pub fn previous(&self, grammar: &GrammarProfile) -> PreviousRequest {
+        PreviousRequest::Statement { text: self.payload(grammar) }
     }
 
     pub fn payload(&self, grammar: &GrammarProfile) -> DefinitionPayload {
