@@ -183,6 +183,7 @@ impl<'a, Pages: RuntimePageStatistics> WindowRuntime<'a, Pages> {
             active.total_time_ms = denominator.time_ms;
             active.total_cpu_ms = denominator.cpu_ms;
             active.query_count = denominator.query_count;
+            active.recorded_totals = Some(denominator.recorded);
             active.window_start = Some(observed.from.clone());
             active.window_end = Some(observed.until.clone());
             active.window_hours = Some(hours(&observed.from, &observed.until)?);

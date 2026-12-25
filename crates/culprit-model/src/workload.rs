@@ -80,6 +80,10 @@ pub struct Workload<P = PortablePlan, C = QueryCosts, V = PlanVariant, W = WaitS
     pub total_cpu_ms: Option<f64>,
     pub total_executions: f64,
     pub query_count: f64,
+    /// The same for the other measures. `None` when the source gives no totals for them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub recorded_totals: Option<RecordedTotals>,
     pub queries: Vec<QueryStat<P, C, V, W>>,
     /// Database time across the window, oldest first. `None` when the source keeps no history and Culprit has no
     /// earlier scans of this connection to compare with.
@@ -110,6 +114,64 @@ pub struct Workload<P = PortablePlan, C = QueryCosts, V = PlanVariant, W = WaitS
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub source_label: Option<crate::LocalizedText>,
+}
+
+/// What the source recorded for statements in a period, besides their time. `None` is unknown, never zero.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, crate::EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = crate)]
+pub struct RecordedTotals {
+    pub rows: Option<f64>,
+    pub logical_reads: Option<f64>,
+    pub physical_reads: Option<f64>,
+    /// `None` when some of the period's waits are missing or can't be counted.
+    pub waits: Option<RecordedWaits>,
+}
+
+/// All waits that a source recorded in a period.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, crate::EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = crate)]
+pub struct RecordedWaits {
+    /// Milliseconds by kind of wait. A kind that isn't here wasn't recorded.
+    pub known_ms: std::collections::BTreeMap<crate::WaitClass, f64>,
+    /// Milliseconds that the source itself assigned to no kind. They belong to none of the kinds above, so a share of
+    /// one kind holds without them.
+    pub unassigned_ms: f64,
+}
+
+impl RecordedWaits {
+    /// `None` when a sum loses a part of what it adds.
+    fn plus(mut self, other: &Self) -> Option<Self> {
+        let sum = |total: f64, next: f64| crate::waits::WaitSum::combine(total, next).measured();
+        self.unassigned_ms = sum(self.unassigned_ms, other.unassigned_ms)?;
+        for (class, ms) in &other.known_ms {
+            let known = self.known_ms.entry(*class).or_default();
+            *known = sum(*known, *ms)?;
+        }
+        Some(self)
+    }
+}
+
+impl RecordedTotals {
+    /// Nothing ran yet, so each sum starts at zero.
+    pub fn nothing() -> Self {
+        Self {
+            rows: Some(0.0),
+            logical_reads: Some(0.0),
+            physical_reads: Some(0.0),
+            waits: Some(RecordedWaits::default()),
+        }
+    }
+
+    /// Add what the same statements did in another period. A sum with an unknown part is unknown.
+    pub fn add(&mut self, other: &Self) {
+        let sum = |total: Option<f64>, next: Option<f64>| crate::waits::WaitSum::combine(total?, next?).measured();
+        self.rows = sum(self.rows, other.rows);
+        self.logical_reads = sum(self.logical_reads, other.logical_reads);
+        self.physical_reads = sum(self.physical_reads, other.physical_reads);
+        self.waits = self.waits.take().zip(other.waits.as_ref()).and_then(|(total, next)| total.plus(next));
+    }
 }
 
 /// Native contributors to distributed cumulative counters. A missing epoch or skipped node cannot establish

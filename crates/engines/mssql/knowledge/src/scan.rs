@@ -245,6 +245,7 @@ mod tests {
             window_hours: None,
             total_time_ms: 10.0,
             total_cpu_ms: None,
+            recorded_totals: None,
             total_executions: 2.0,
             query_count: 1.0,
             queries: Vec::new(),

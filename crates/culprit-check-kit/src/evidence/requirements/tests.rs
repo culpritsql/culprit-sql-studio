@@ -176,6 +176,7 @@ fn workload(queries: Vec<QueryStat>) -> Workload {
         window_hours: Some(240.0),
         total_time_ms: 1000.0,
         total_cpu_ms: None,
+        recorded_totals: None,
         total_executions: 100.0,
         query_count: queries.len() as f64,
         queries,

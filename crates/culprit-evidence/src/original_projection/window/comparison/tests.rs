@@ -135,7 +135,13 @@ fn an_empty_measured_population_and_an_unavailable_period_are_distinct() {
     let chosen = periods(&[START, middle, END], &mut gaps).unwrap().unwrap();
     let empty = |interval: TelemetryInterval| PreparedPopulation::<Workload> {
         population: Population::Unpartitioned,
-        totals: CapturedTotals::from_measurements::<()>(&interval, std::iter::empty(), |_| unreachable!()).unwrap(),
+        totals: CapturedTotals::from_measurements::<()>(
+            &interval,
+            std::iter::empty(),
+            Default::default(),
+            |_| unreachable!(),
+        )
+        .unwrap(),
         query_inputs: vec![],
         workload: None,
         partial: false,

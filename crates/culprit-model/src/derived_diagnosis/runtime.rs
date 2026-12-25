@@ -13,7 +13,7 @@ use crate::{
         MeasurementValue, RuntimeMeasurement, RuntimeMetric, RuntimeMetricKey, RuntimeMetricUnit,
         RuntimePageStatistics, StatementReferences,
     },
-    workload::{StatementOrigin, StatementTemporaryWork},
+    workload::{RecordedTotals, RecordedWaits, StatementOrigin, StatementTemporaryWork},
 };
 use std::collections::BTreeSet;
 
@@ -23,6 +23,8 @@ pub struct CapturedTotals {
     executions: u128,
     time_ms: Option<f64>,
     cpu_ms: Option<f64>,
+    /// Waits are recorded on their own, so [`Self::with_waits`] supplies them.
+    recorded: RecordedTotals,
     queries: BTreeSet<String>,
 }
 
@@ -31,6 +33,7 @@ pub struct RuntimeDenominator {
     pub time_ms: f64,
     pub cpu_ms: Option<f64>,
     pub query_count: f64,
+    pub recorded: RecordedTotals,
 }
 
 impl CapturedTotals {
@@ -39,12 +42,15 @@ impl CapturedTotals {
     pub fn from_measurements<'a, P: 'a>(
         interval: &TelemetryInterval,
         rows: impl IntoIterator<Item = &'a RuntimeMeasurement<P>> + Clone,
+        reads: ReadUnits,
         mut origin: impl FnMut(&StatementReferences) -> Result<Option<StatementOrigin>>,
     ) -> Result<Option<Self>> {
         if rows.clone().into_iter().any(|row| !row.key.references.is_resolved()) {
             return Ok(None);
         }
-        let mut totals = Self { executions: 0, time_ms: Some(0.0), cpu_ms: Some(0.0), queries: BTreeSet::new() };
+        let recorded = RecordedTotals { waits: None, ..RecordedTotals::nothing() };
+        let mut totals =
+            Self { executions: 0, time_ms: Some(0.0), cpu_ms: Some(0.0), recorded, queries: BTreeSet::new() };
         for row in rows {
             if origin(&row.key.references)?.is_some_and(StatementOrigin::excludes_application_work) {
                 continue;
@@ -62,6 +68,13 @@ impl CapturedTotals {
             }
             totals.time_ms = optional_total(totals.time_ms, row.metric(&RuntimeMetricKey::Duration), n, milliseconds);
             totals.cpu_ms = optional_total(totals.cpu_ms, row.metric(&RuntimeMetricKey::CpuTime), n, milliseconds);
+            let recorded = &mut totals.recorded;
+            let pages = |value, unit| reads.count(value, unit);
+            let (logical, physical) =
+                (row.metric(&RuntimeMetricKey::LogicalReads), row.metric(&RuntimeMetricKey::PhysicalReads));
+            recorded.rows = optional_total(recorded.rows, row.metric(&RuntimeMetricKey::Rows), n, counted);
+            recorded.logical_reads = optional_total(recorded.logical_reads, logical, n, pages);
+            recorded.physical_reads = optional_total(recorded.physical_reads, physical, n, pages);
             let Some(query_id) = row.key.references.query.as_ref().and_then(|query| query.definition_id.as_deref())
             else {
                 return Ok(None);
@@ -69,6 +82,12 @@ impl CapturedTotals {
             totals.queries.insert(query_id.to_owned());
         }
         Ok(Some(totals))
+    }
+
+    /// The waits of the same statements, or `None` when they aren't all known.
+    pub fn with_waits(mut self, waits: Option<RecordedWaits>) -> Self {
+        self.recorded.waits = waits;
+        self
     }
 
     pub fn is_empty(&self) -> bool {
@@ -85,6 +104,7 @@ impl CapturedTotals {
             time_ms: self.time_ms?,
             cpu_ms: self.cpu_ms,
             query_count: self.queries.len() as f64,
+            recorded: self.recorded.clone(),
         })
     }
 
@@ -96,6 +116,7 @@ impl CapturedTotals {
             .ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?;
         self.time_ms = finite_sum(self.time_ms, other.time_ms);
         self.cpu_ms = finite_sum(self.cpu_ms, other.cpu_ms);
+        self.recorded.add(&other.recorded);
         self.queries.extend(other.queries);
         Ok(())
     }
@@ -148,8 +169,8 @@ impl PeriodAccumulator {
 }
 
 /// Native read counts keep the engine's unit. A byte total is not a read count,
-/// and explicit pages must agree with the database owner's page size.
-#[derive(Clone, Copy)]
+/// and explicit pages must agree with the database owner's page size. By default only plain counts are read.
+#[derive(Clone, Copy, Default)]
 pub struct ReadUnits {
     page_bytes: Option<u32>,
 }
@@ -241,9 +262,7 @@ impl RuntimeSummary {
                 return omitted(record_id, CollectedAnalysisLimit::CounterPrecision, limitations);
             }
             cpu = optional_total(cpu, row.metric(&RuntimeMetricKey::CpuTime), n, milliseconds);
-            rows = optional_total(rows, row.metric(&RuntimeMetricKey::Rows), n, |value, unit| {
-                (unit == RuntimeMetricUnit::Count).then_some(value)
-            });
+            rows = optional_total(rows, row.metric(&RuntimeMetricKey::Rows), n, counted);
             let count = |value, unit| reads.count(value, unit);
             logical_reads = optional_total(logical_reads, row.metric(&RuntimeMetricKey::LogicalReads), n, count);
             physical_reads = optional_total(physical_reads, row.metric(&RuntimeMetricKey::PhysicalReads), n, count);
@@ -377,6 +396,10 @@ fn omitted<T>(
 
 fn milliseconds(value: f64, unit: RuntimeMetricUnit) -> Option<f64> {
     unit.milliseconds(value)
+}
+
+fn counted(value: f64, unit: RuntimeMetricUnit) -> Option<f64> {
+    (unit == RuntimeMetricUnit::Count).then_some(value)
 }
 
 fn finite_sum(a: Option<f64>, b: Option<f64>) -> Option<f64> {

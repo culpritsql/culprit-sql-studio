@@ -18,7 +18,7 @@ pub struct CollectedQueryInput {
     pub measurements: Vec<NativeMeasurementKey>,
 }
 
-#[derive(Clone, Debug, Serialize, TS)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 #[derive(crate::EngineOwners)]
 #[engine_owners(api = crate)]

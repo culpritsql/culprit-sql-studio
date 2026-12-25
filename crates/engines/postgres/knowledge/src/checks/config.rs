@@ -860,6 +860,7 @@ mod tests {
                 window_hours: Some(24.0),
                 total_time_ms: 100_000.0,
                 total_cpu_ms: None,
+                recorded_totals: None,
                 total_executions: 1_000.0,
                 query_count: 1.0,
                 queries: Vec::new(),

@@ -48,6 +48,7 @@ impl SnapshotShare<'_> {
             total_cpu_ms,
             total_executions,
             query_count,
+            recorded_totals,
             queries,
             timeline,
             untracked_time_ms,
@@ -62,7 +63,7 @@ impl SnapshotShare<'_> {
         let _: &Vec<QueryStat> = queries;
         public((kind, windowed, log, window_start, window_end, window_hours, total_time_ms, total_cpu_ms));
         public((total_executions, query_count, timeline, untracked_time_ms, hourly_time_ms, min_logged_ms));
-        public(eviction_rounds);
+        public((recorded_totals, eviction_rounds));
         if let Some(population) = population {
             redact_native_identity(population);
         }

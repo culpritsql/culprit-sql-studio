@@ -7,7 +7,7 @@ use culprit_model::{
     locate_error,
     runtime_measurement::WaitMeasurement,
     waits::{QueryWaitCoverage, RecordedWait, WaitClass, WaitStat, WaitSum, compare_wait_duration},
-    workload::QueryStat,
+    workload::{QueryStat, RecordedWaits},
 };
 use culprit_protocol::{
     ExportedRecord, TelemetryStream,
@@ -22,6 +22,8 @@ use total::WaitTotal;
 /// Only the dictionary recorded with this capture can classify its wait observations.
 pub struct WaitProjection<'a> {
     semantics: Option<&'a QueryWaitSemantics>,
+    /// Every wait row of the period was read.
+    all_read: bool,
     complete: bool,
 }
 
@@ -53,7 +55,29 @@ impl<'a> WaitProjection<'a> {
             report(CollectedAnalysisLimit::WaitFamilyIncomplete);
         }
         let qualified = semantics.is_some_and(|meaning| meaning.coverage == WaitCaptureCoverage::Qualified);
-        Self { semantics, complete: qualified && family_complete && joins_complete }
+        Self { semantics, all_read: family_complete, complete: qualified && family_complete && joins_complete }
+    }
+
+    /// What the source recorded for all statements together, to say how much of it one statement has. That share is also
+    /// right when waits weren't captured all the time, because this leaves out every statement's waits alike. `None`
+    /// when a row is missing or can't be counted.
+    pub fn recorded<'r>(&self, rows: impl IntoIterator<Item = &'r WaitMeasurement>) -> Option<RecordedWaits> {
+        let semantics =
+            self.semantics.filter(|meaning| self.all_read && meaning.capture != WaitCaptureState::Unavailable)?;
+        let mut known = BTreeMap::<WaitClass, WaitTotal>::new();
+        let mut unassigned = WaitTotal::default();
+        for row in rows {
+            let total = match semantics.categories.get(&row.category)?.disposition {
+                WaitDisposition::Ignore => continue,
+                WaitDisposition::Unknown => &mut unassigned,
+                WaitDisposition::Analyze(class) => known.entry(class).or_default(),
+            };
+            (total.add(&row.total, row.unit) && row.key.references.is_resolved()).then_some(())?;
+        }
+        Some(RecordedWaits {
+            known_ms: known.into_iter().map(|(class, total)| (class, total.observed_ms())).collect(),
+            unassigned_ms: unassigned.observed_ms(),
+        })
     }
 
     /// Retain supported positive lower bounds and return whether this makes the workload partial.
@@ -166,3 +190,6 @@ fn category_waits<W: From<WaitStat>>(totals: impl Iterator<Item = (WaitClass, Op
         })
         .collect()
 }
+
+#[cfg(test)]
+mod tests;

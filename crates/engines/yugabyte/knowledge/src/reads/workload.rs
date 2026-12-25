@@ -286,6 +286,7 @@ pub async fn read(
         window_hours: hours,
         total_time_ms: head.and_then(|r| r.number("all_ms")).unwrap_or(0.0),
         total_cpu_ms: None,
+        recorded_totals: None,
         total_executions: head.and_then(|r| r.number("all_calls")).unwrap_or(0.0),
         query_count: head.and_then(|r| r.number("all_queries")).unwrap_or(0.0),
         queries,

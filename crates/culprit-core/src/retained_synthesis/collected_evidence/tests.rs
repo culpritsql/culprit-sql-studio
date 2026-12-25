@@ -249,6 +249,39 @@ async fn history_qualifies_one_page_reader_before_any_population_is_prepared() {
 }
 
 #[tokio::test]
+async fn a_closed_hour_carries_the_totals_that_a_share_of_its_waits_needs() {
+    let roster = culprit_portable_roster::builtin_roster();
+    let totals = async |source, rows, families: &[EvidenceFamily]| {
+        let capture = ReadOnlyFixture::capture_selected(source, rows, 302, "2020-01-01T12:00:00Z", families).await;
+        let original = capture.verified_original().unwrap();
+        let history = super::HistoryInput::<NativeRange>::require(&original).unwrap().index(None).unwrap();
+        let owner = roster.require(&capture.source().target.engine()).unwrap();
+        let [prepared] = &history.prepare(owner, |_| Ok(None)).unwrap().collect::<Result<Vec<_>>>().unwrap()[..] else {
+            panic!("one population")
+        };
+        prepared.workload.as_ref().unwrap().recorded_totals.clone().unwrap()
+    };
+    let runtime = [EvidenceFamily::QueryDefinitions, EvidenceFamily::PlanDefinitions, EvidenceFamily::QueryRuntime];
+    let (source, mut rows) = captures::orders_history();
+    for row in &mut rows {
+        if let TelemetryRecord::QueryRuntime(row) = row {
+            use culprit_model::runtime_measurement::{RuntimeMetric, RuntimeMetricKey, RuntimeMetricUnit};
+            row.metrics.push(RuntimeMetric::average(RuntimeMetricKey::Rows, RuntimeMetricUnit::Count, 2.0));
+        }
+    }
+    let with_waits = [&runtime[..], &[EvidenceFamily::QueryWaits]].concat();
+    let whole = totals(source.clone(), rows.clone(), &with_waits).await;
+    // One statement ran 50 times under two plans, and both waited for locks.
+    assert_eq!((whole.rows, whole.logical_reads), (Some(100.0), None));
+    let lock = [(culprit_model::WaitClass::Lock, 30.0)].into();
+    assert_eq!(whole.waits, Some(culprit_model::workload::RecordedWaits { known_ms: lock, unassigned_ms: 0.0 }));
+
+    // Without the waits of the hour, the other totals stay.
+    let unread = totals(source, rows, &runtime).await;
+    assert_eq!(unread, culprit_model::workload::RecordedTotals { waits: None, ..whole });
+}
+
+#[tokio::test]
 async fn scoped_query_and_catalog_replay_refuse_before_running_the_pipeline() {
     let queries = orders_history_capture().await;
     let (source, rows) = captures::table_storage();

@@ -148,6 +148,7 @@ impl<'a, Row, Pages: RuntimePageStatistics> NativeRows<'a, Row, Pages> {
             prepared.totals = CapturedTotals::from_measurements(
                 &history.interval,
                 self.runtime.iter().map(|(_, row)| *row),
+                reads.units,
                 |references| Ok(resolve(references)?.query.map(|query| query.origin)),
             )?;
         } else {
@@ -184,11 +185,13 @@ impl<'a, Row, Pages: RuntimePageStatistics> NativeRows<'a, Row, Pages> {
             }
         }
         let mut native_waits = BTreeMap::<String, Vec<_>>::new();
+        let mut recorded_waits = Vec::new();
         let mut wait_joins_complete = true;
         for &(record, wait) in &self.waits {
             if resolve(&wait.key.references)?.query.is_some_and(|query| query.origin.excludes_application_work()) {
                 continue;
             }
+            recorded_waits.push(wait);
             let key = source.group_key(&wait.key, &self.population)?;
             if !runtime_plans.contains(&(key.clone(), source.plan_key(&wait.key.references)?)) {
                 limitations.push(Limitation::new(record.record_id.clone(), Limit::WaitWithoutRuntime));
@@ -199,6 +202,7 @@ impl<'a, Row, Pages: RuntimePageStatistics> NativeRows<'a, Row, Pages> {
             native_waits.entry(key).or_default().push((record, wait));
         }
         let waits = WaitProjection::new(capture, history.waits.as_ref(), wait_joins_complete, limitations);
+        prepared.totals = prepared.totals.map(|totals| totals.with_waits(waits.recorded(recorded_waits)));
         for (id, query) in &mut queries {
             prepared.partial |=
                 waits.apply(query, native_waits.get(id).map(Vec::as_slice).unwrap_or_default(), limitations);
@@ -308,6 +312,7 @@ fn workload<P, C, R, W>(
         total_cpu_ms: total.cpu_ms,
         total_executions: total.executions,
         query_count: total.query_count,
+        recorded_totals: Some(total.recorded),
         queries,
         timeline: None,
         untracked_time_ms: None,

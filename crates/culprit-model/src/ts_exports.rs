@@ -193,6 +193,8 @@ fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::workload::Spread::export(&config)?;
     crate::workload::StatementCost::export(&config)?;
     crate::workload::StatementActivity::export(&config)?;
+    crate::workload::RecordedTotals::export(&config)?;
+    crate::workload::RecordedWaits::export(&config)?;
     crate::workload::CounterSet::export(&config)?;
     crate::workload::CounterScope::export(&config)?;
     crate::workload::PlanHistoryKind::export(&config)?;

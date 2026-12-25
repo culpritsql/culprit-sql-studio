@@ -4,8 +4,9 @@ use super::{
     StatementReferences, TelemetryInterval,
 };
 use crate::{
-    NativeIdentity,
+    NativeIdentity, WaitClass,
     runtime_measurement::{NativeDefinitionReference, NativeMeasurementKey},
+    workload::{RecordedTotals, RecordedWaits},
 };
 use std::convert::Infallible;
 
@@ -71,7 +72,7 @@ fn weight_only_measured_fragments_and_preserve_unprojected_spread() {
 #[test]
 fn a_precise_wire_count_outlives_the_workload_denominator() {
     let row = fragment("large", MAX_EXACT_COUNT + 1, 2.0);
-    let totals = CapturedTotals::from_measurements(&interval(), [&row], |_| Ok(None)).unwrap().unwrap();
+    let totals = CapturedTotals::from_measurements(&interval(), [&row], READ_UNITS, |_| Ok(None)).unwrap().unwrap();
     let report = totals.report();
     assert_eq!(report.executions, "9007199254740993");
     assert!(matches!(report.duration, CollectedRuntimeTimeTotal::Incomplete));
@@ -86,23 +87,29 @@ fn a_precise_wire_count_outlives_the_workload_denominator() {
 fn missing_bodies_keep_cost_but_unresolved_references_withhold_the_denominator() {
     let row = fragment("sample", 2, 10.0);
     for origin in [None, Some(StatementOrigin::Unknown), Some(StatementOrigin::Application)] {
-        let totals = CapturedTotals::from_measurements(&interval(), [&row], |_| Ok(origin)).unwrap().unwrap();
+        let totals =
+            CapturedTotals::from_measurements(&interval(), [&row], READ_UNITS, |_| Ok(origin)).unwrap().unwrap();
         assert_eq!(totals.denominator().unwrap().time_ms, 20.0);
     }
     for origin in [StatementOrigin::EngineInternal, StatementOrigin::Culprit, StatementOrigin::CulpritMonitoring] {
-        let totals = CapturedTotals::from_measurements(&interval(), [&row], |_| Ok(Some(origin))).unwrap().unwrap();
+        let totals =
+            CapturedTotals::from_measurements(&interval(), [&row], READ_UNITS, |_| Ok(Some(origin))).unwrap().unwrap();
         assert!(totals.is_empty());
     }
     let mut unresolved = fragment("unresolved", 0, 10.0);
     unresolved.key.references.query = None;
-    assert!(CapturedTotals::from_measurements(&interval(), [&row, &unresolved], |_| Ok(None)).unwrap().is_none());
+    assert!(
+        CapturedTotals::from_measurements(&interval(), [&row, &unresolved], READ_UNITS, |_| Ok(None))
+            .unwrap()
+            .is_none()
+    );
 }
 
 #[test]
 fn a_fragment_outside_its_native_window_never_becomes_a_workload() {
     let mut row = fragment("outside", 1, 5.0);
     row.last_execution_at = Some("2026-01-01T01:00:00.000000001Z".into());
-    assert!(CapturedTotals::from_measurements(&interval(), [&row], |_| Ok(None)).unwrap().is_none());
+    assert!(CapturedTotals::from_measurements(&interval(), [&row], READ_UNITS, |_| Ok(None)).unwrap().is_none());
     let mut limits = Vec::new();
     let rows = [(Some("fragment"), &row)];
     assert!(
@@ -166,4 +173,107 @@ fn the_time_of_all_executions_is_known_only_with_a_duration_and_an_exact_count()
     let above = RuntimeMeasurement { executions: crate::Counter::new(MAX_EXACT_COUNT + 1), ..row.clone() };
     assert_eq!(above.total_time_ms(), None);
     assert_eq!(RuntimeMeasurement { metrics: vec![], ..row }.total_time_ms(), None);
+}
+
+fn measured(
+    native: &str,
+    executions: u64,
+    metrics: &[(RuntimeMetricKey, RuntimeMetricUnit, f64)],
+) -> RuntimeMeasurement<Infallible> {
+    let mut row = fragment(native, executions, 1.0);
+    row.metrics.extend(metrics.iter().map(|(key, unit, mean)| RuntimeMetric::average(key.clone(), *unit, *mean)));
+    row
+}
+
+fn recorded(rows: &[RuntimeMeasurement<Infallible>]) -> RecordedTotals {
+    let totals = CapturedTotals::from_measurements(&interval(), rows, READ_UNITS, |_| Ok(None)).unwrap().unwrap();
+    totals.denominator().unwrap().recorded
+}
+
+#[test]
+fn a_period_adds_up_the_rows_and_reads_of_every_statement() {
+    use RuntimeMetricKey::{LogicalReads, PhysicalReads, Rows};
+    use RuntimeMetricUnit::Count;
+    let pages = RuntimeMetricUnit::Pages { bytes_per_page: 8192 };
+    let first = measured("first", 2, &[(Rows, Count, 3.0), (LogicalReads, pages, 10.0), (PhysicalReads, pages, 1.0)]);
+    let second = measured("second", 5, &[(Rows, Count, 1.0), (LogicalReads, pages, 4.0), (PhysicalReads, pages, 0.0)]);
+    let known = RecordedTotals { rows: Some(11.0), logical_reads: Some(40.0), physical_reads: Some(2.0), waits: None };
+    assert_eq!(recorded(&[first.clone(), second.clone()]), known);
+
+    // A statement that ran but has no such measure makes only that sum unknown.
+    let no_reads = measured("third", 1, &[(Rows, Count, 1.0), (PhysicalReads, pages, 0.0)]);
+    let partial = RecordedTotals { rows: Some(12.0), logical_reads: None, ..known.clone() };
+    assert_eq!(recorded(&[first.clone(), second.clone(), no_reads]), partial);
+    let never_ran = measured("fourth", 0, &[]);
+    assert_eq!(recorded(&[first, second, never_ran]), known);
+    let other_unit = measured("fifth", 1, &[(Rows, pages, 1.0)]);
+    assert_eq!(recorded(&[other_unit]).rows, None);
+}
+
+/// The hours of one statement that waits for locks: its own lock waits and those of all statements.
+const LOCK_WAITS_MS: [(f64, f64); 7] = [
+    (4849.0, 4955.0),
+    (6693.0, 6823.0),
+    (3230.0, 3400.0),
+    (3605.0, 3621.0),
+    (7958.0, 8588.0),
+    (5865.0, 5896.0),
+    (6318.0, 6367.0),
+];
+
+fn waits<const N: usize>(known_ms: [(WaitClass, f64); N]) -> RecordedWaits {
+    RecordedWaits { known_ms: known_ms.into(), unassigned_ms: 0.0 }
+}
+
+fn locks(ms: f64) -> RecordedTotals {
+    RecordedTotals { waits: Some(waits([(WaitClass::Lock, ms)])), ..RecordedTotals::nothing() }
+}
+
+#[test]
+fn a_share_of_several_hours_comes_from_their_sums() {
+    let (mut own, mut all) = (RecordedTotals::nothing(), RecordedTotals::nothing());
+    for (statement, every) in LOCK_WAITS_MS {
+        own.add(&locks(statement));
+        all.add(&locks(every));
+    }
+    let lock = |totals: &RecordedTotals| totals.waits.as_ref().unwrap().known_ms[&WaitClass::Lock];
+    assert_eq!((lock(&own), lock(&all)), (38_518.0, 39_650.0));
+    assert_eq!((lock(&own) / lock(&all) * 1000.0).round(), 971.0);
+}
+
+#[test]
+fn one_hour_with_unknown_waits_makes_only_the_waits_unknown() {
+    let hour = |recorded| {
+        CapturedTotals::from_measurements(&interval(), [&fragment("hour", 1, 10.0)], READ_UNITS, |_| Ok(None))
+            .unwrap()
+            .unwrap()
+            .with_waits(recorded)
+    };
+    let known = Some(RecordedWaits { unassigned_ms: 3.0, ..waits([(WaitClass::Lock, 5.0), (WaitClass::Io, 1.0)]) });
+    let mut totals = hour(known.clone());
+    totals.merge_disjoint(hour(Some(RecordedWaits { unassigned_ms: 0.5, ..waits([(WaitClass::Lock, 2.0)]) }))).unwrap();
+    let both = totals.denominator().unwrap().recorded.waits;
+    let sums = waits([(WaitClass::Lock, 7.0), (WaitClass::Io, 1.0)]);
+    assert_eq!(both, Some(RecordedWaits { unassigned_ms: 3.5, ..sums }));
+    totals.merge_disjoint(hour(None)).unwrap();
+    assert_eq!(totals.denominator().unwrap().recorded.waits, None);
+    // A later complete hour can't bring them back.
+    totals.merge_disjoint(hour(known)).unwrap();
+    let denominator = totals.denominator().unwrap();
+    assert_eq!(denominator.recorded.waits, None);
+    assert_eq!((denominator.executions, denominator.time_ms), (4.0, 40.0));
+}
+
+#[test]
+fn a_sum_that_loses_a_part_is_unknown() {
+    let mut totals = RecordedTotals { rows: Some(1e16), ..locks(1e16) };
+    totals.add(&RecordedTotals { rows: Some(1.0), ..locks(1.0) });
+    assert_eq!((totals.rows, totals.waits, totals.logical_reads), (None, None, Some(0.0)));
+    let unassigned = |ms| RecordedTotals {
+        waits: Some(RecordedWaits { unassigned_ms: ms, ..Default::default() }),
+        ..RecordedTotals::nothing()
+    };
+    let mut totals = unassigned(1e16);
+    totals.add(&unassigned(1.0));
+    assert_eq!(totals.waits, None);
 }
