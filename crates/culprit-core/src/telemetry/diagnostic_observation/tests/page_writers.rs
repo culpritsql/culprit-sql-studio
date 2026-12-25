@@ -380,6 +380,28 @@ fn a_waiter_between_commands_leaves_only_the_other_requests_as_possible_writers(
     );
 }
 
+/// SQL Server hides the text of an encrypted procedure. That is a gap in the answer and no damaged evidence, which would
+/// stop the collector.
+#[test]
+fn a_page_wait_whose_statement_text_is_hidden_has_no_writer_question() {
+    let scenario = scenario(2);
+    let mut page = scenario.page;
+    (page.statement_identity, page.plan_identity) = (None, None);
+    let focused = focus_frame(
+        scenario.original.clone(),
+        PageWaitRequestState::SameStatement,
+        PageWaitRelation::OriginalObserved,
+        vec![page],
+    );
+    let (reference, page) = &focused.2[0];
+    let frame = frame_evidence(&scenario.baseline, true);
+    assert_eq!(
+        plan_page_wait_writer_focus(&focused.0, &super::page_record(page), reference, &scenario.original, &frame)
+            .unwrap(),
+        DiagnosticFocusPlan::from(culprit_protocol::collector_fleet::MissingIdentity::Statement),
+    );
+}
+
 #[test]
 fn a_mapped_header_for_another_page_cannot_start_a_writer_investigation() {
     let scenario = scenario(2);

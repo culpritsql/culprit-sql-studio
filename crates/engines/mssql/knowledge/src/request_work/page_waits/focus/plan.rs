@@ -103,6 +103,10 @@ where
             return Ok(FocusPlan::Unavailable(issue));
         }
         let participant = original.participant();
+        // The text of the statement couldn't be read, for example because its procedure is encrypted.
+        if page.statement_identity.is_none() && participant.statement_identity.is_some() {
+            return Ok(MissingIdentity::Statement.into());
+        }
         if !frame.context().partition.is_qualified_for(&frame.context().target)
             || frame.capture_ref().is_some_and(|capture| capture != participant.parent.capture_ref())
             || frame.context().target != participant.target
