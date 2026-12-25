@@ -1,7 +1,7 @@
 //! The text of each page, for every role, permission and extension state that a server can have.
 use super::{Recipe, native, rows};
 use crate::{
-    family::catalog::statistics_visibility_sql,
+    family::{catalog::statistics_visibility_sql, statement_selection::listed_within},
     instance::{self, Metadata, MetadataCatalogs, StatementCatalog},
     memory::{self, Access},
     reads::recipes::{Registration, Route, statements::DATABASE_OID},
@@ -25,7 +25,7 @@ pub(in crate::reads) fn statements(read: &Registration, version: u32) -> Result<
     if names_instance(page, version) {
         statements.push(instance::instance_sql(version)?);
     }
-    let limit = read.limit.max_snapshot_rows as usize + 1;
+    let limit = super::row_limit(page, &read.limit) + 1;
     for (server, access) in servers(page, version) {
         let sql = rows::query(page, &server, &read.limit, access, &culprit_postgres_portable::PROFILE, limit)?;
         if !statements.contains(&sql) {
@@ -35,7 +35,7 @@ pub(in crate::reads) fn statements(read: &Registration, version: u32) -> Result<
     match page {
         Recipe::Statements => {
             let (server, listed, profile) =
-                (metadata(version), read.limit.max_snapshot_rows, &culprit_postgres_portable::PROFILE);
+                (metadata(version), listed_within(&read.limit), &culprit_postgres_portable::PROFILE);
             statements.push(survey_sql(&server, listed, profile)?);
             statements.push(query(
                 &server,

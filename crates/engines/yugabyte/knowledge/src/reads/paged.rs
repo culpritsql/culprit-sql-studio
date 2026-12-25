@@ -6,7 +6,10 @@ use super::native::{
 };
 use super::recipes::{Registration, Route};
 use crate::{
-    family::{statement_roster::StatementRoster, statement_selection::MAX_LISTED},
+    family::{
+        statement_roster::StatementRoster,
+        statement_selection::{MAX_LISTED, listed_within},
+    },
     paged_capture::{PageHeader, PageRead as Recipe, PageRow},
     probe::Probe,
     statements::{RELATION_COLUMNS_SQL, TRUSTED_EXTENSION_FUNCTION_SQL},
@@ -33,6 +36,12 @@ fn partition(recipe: Recipe, meta: &Metadata) -> Result<SourcePartition> {
     Ok(SourcePartition::Target)
 }
 
+/// How many rows of the node a read takes. Only statements share a record with others.
+fn row_limit(recipe: Recipe, budget: &CollectionBudget) -> usize {
+    let rows = if recipe == Recipe::Statements { listed_within(budget) } else { budget.max_snapshot_rows };
+    rows as usize
+}
+
 fn counts_statements(recipe: Recipe) -> bool {
     matches!(recipe, Recipe::Statements | Recipe::Definitions)
 }
@@ -57,7 +66,7 @@ pub(super) fn statements(read: &Registration, server: &Probe) -> Result<Vec<Stri
     };
     let grammar = culprit_yugabyte_portable::PROFILE.grammar();
     if let Some(layout) = layout.as_ref().filter(|_| recipe == Recipe::Statements) {
-        statements.push(layout.survey(server, read.limit.max_snapshot_rows));
+        statements.push(layout.survey(server, listed_within(&read.limit)));
         let condition = layout.0.declared_condition()?;
         statements.push(query(recipe, server, Some(layout), Some(&condition), &read.limit, grammar)?);
     }
@@ -74,7 +83,7 @@ fn query(
     grammar: &culprit_model::GrammarProfile,
 ) -> Result<String> {
     // Between the survey and the read another statement can exceed it. It mustn't end a read that is full.
-    let limit = budget.max_snapshot_rows as usize + usize::from(listed.is_none());
+    let limit = row_limit(recipe, budget) + usize::from(listed.is_none());
     match recipe {
         Recipe::Statements | Recipe::Definitions => layout.ok_or_else(native::invalid)?.query(
             probe,
@@ -165,7 +174,7 @@ impl PageCapture {
         };
         let selection = match &layout {
             Some(layout) if self.recipe == Recipe::Statements => {
-                layout.selection(reader, &meta.probe, self.budget.max_snapshot_rows).await?
+                layout.selection(reader, &meta.probe, listed_within(&self.budget)).await?
             }
             _ => None,
         };
@@ -205,7 +214,7 @@ impl PageCapture {
             let names = crate::settings::READ.names();
             ArrayParameter::Text(names.map(str::to_owned).collect())
         });
-        Ok(PageQuery { sql, parameter, limit: self.budget.max_snapshot_rows as usize + 1 })
+        Ok(PageQuery { sql, parameter, limit: row_limit(self.recipe, &self.budget) + 1 })
     }
 
     pub fn decode(&mut self, rows: &[Row]) -> Result<Vec<PageRow>> {

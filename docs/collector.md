@@ -772,13 +772,14 @@ Automatic analysis of a counter-only original currently records a `statement-cou
 missing query-definition, unknown statement-origin, execution-population and workload-denominator limitations.
 It does not run application-query findings from counters alone or report a healthy empty workload. A separate
 Activity or definition capture cannot supply those proofs merely through a matching query ID; original source IDs
-are preserved. Standard schedules the counters of PostgreSQL 18 with version 1.12 of the extension every five minutes.
-It doesn't schedule statement definitions, whose cost PostgreSQL doesn't bound.
+are preserved. Standard schedules the counters of PostgreSQL 14 to 18 every five minutes. It doesn't schedule statement
+definitions, whose cost PostgreSQL doesn't bound.
 
-One read lists at most 5,000 statements of a database. If the server has more, the read chooses by total time, calls,
-blocks read and written, WAL and temporary blocks, so a statement that is expensive in only one of these ways still
-arrives. It also keeps the number of all statements and the sums of their work. The report then says how many statements
-are missing and what part of the time they took. A missing statement is unknown and never counts as idle.
+One read lists at most 5,000 statements of a database. A record carries up to a hundred of them, so the standard budget of
+500 records is enough. If the server has more, the read chooses by total time, calls, blocks read and written, WAL and
+temporary blocks, so a statement that is expensive in only one of these ways still arrives. It also keeps the number of
+all statements and the sums of their work. The report then says how many statements are missing and what part of the time
+they took. A missing statement is unknown and never counts as idle.
 YugabyteDB makes the same choice for each node.
 
 Yugabyte points retain the observed node and native user/top-level statement context. Readback requires the same

@@ -23,7 +23,7 @@ fn counter_request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::StatementCounters),
-        budget: Route::Snapshot(PageRead::Statements).bounded(&CollectionBudget::for_monitoring()),
+        budget: Route::Snapshot(PageRead::Statements).bounded(&CollectionBudget::default()),
     }
 }
 fn metadata_row(writable: bool, at: &str, max: Option<&str>) -> Row {
@@ -169,6 +169,15 @@ async fn same_held_counter_reader_uses_six_charges_exact_native_entries_and_no_t
         assert_eq!(read, [first, second]);
     }
 }
+/// What a collector in Standard uses. It keeps the server that the read finds first.
+fn builtin_profile(request: &CollectionRequest) -> culprit_read::NativeProfileGuard {
+    let recipe = declarations().into_iter().find(|recipe| recipe.id == "postgres.statement-counters").unwrap();
+    let RecipeAdmission::BuiltinSafety(policy) = recipe.admission else { panic!("the counters have a policy") };
+    let route = culprit_model::plan::digest(b"saved route");
+    let budget = request.budget.clone();
+    let admission = crate::SourceProfileAdmission::for_builtin(route, *policy, None, budget, || true).unwrap();
+    admission.open_guard(request).unwrap()
+}
 /// Every release that the read is approved for arrives under the built-in policy, also those that don't say since when
 /// they count an entry.
 #[tokio::test]
@@ -176,6 +185,9 @@ async fn every_approved_release_gives_its_counters_and_an_older_one_no_start_of_
     for (major, extension) in [("14", "1.9"), ("15", "1.10"), ("16", "1.10"), ("17", "1.11"), ("18", "1.12")] {
         let request = counter_request();
         let (mut reader, _) = counter_reader(&request, true).await;
+        let profile = builtin_profile(&request);
+        reader.fixture_io_mut().profile = profile.clone();
+        reader.select_fixture(Recipe::Statements, Some(profile));
         let replies = &mut reader.fixture_io_mut().original.replies;
         for (at, time) in [(0, FROM), (3, FINAL_METADATA)] {
             replies[at] = Ok(vec![metadata_of(major, extension, true, time, Some("5000"))]);

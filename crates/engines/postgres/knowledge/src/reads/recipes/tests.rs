@@ -80,14 +80,13 @@ impl Host {
             ("pgss_columns", Some(&columns)),
             ("pgss_info", flag(self.first)),
             ("pgss_version", counters.extension_version.as_deref()),
-            ("pgss_max_entries", Some("5000")),
+            ("pgss_max_entries", Some("5001")),
         ])
     }
 
-    /// The second state has one statement more than a read with the default budget lists.
+    /// The second state has one statement more than a read lists.
     fn survey(&self) -> Row {
-        let listed = CollectionBudget::default().max_snapshot_rows;
-        let statements = (listed + u32::from(self.second)).to_string();
+        let statements = (family::statement_selection::MAX_LISTED + u32::from(self.second)).to_string();
         let work = ["w0", "w1", "w2", "w3", "w4", "calls"].map(|name| (name, Some("1")));
         row(&[&work[..], &[("statements", Some(statements.as_str())), ("observed_at", Some(AT))]].concat())
     }

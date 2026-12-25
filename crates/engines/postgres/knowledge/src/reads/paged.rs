@@ -12,7 +12,7 @@ use super::{
 };
 use crate::family::{
     statement_roster::StatementRoster,
-    statement_selection::{MAX_LISTED, Selection},
+    statement_selection::{MAX_LISTED, Selection, listed_within},
 };
 use crate::paged_capture::{PageHeader, PageRead as Recipe, PageRow};
 use crate::settings::cohort::PostgresSettingsContext;
@@ -90,6 +90,12 @@ fn measured_with(page: Recipe) -> Option<Recipe> {
     }
 }
 
+/// How many rows of the server a read takes. Only statements share a record with others.
+fn row_limit(page: Recipe, budget: &CollectionBudget) -> usize {
+    let rows = if page == Recipe::Statements { listed_within(budget) } else { budget.max_snapshot_rows };
+    rows as usize
+}
+
 // Opening and closing identity checks around the ordinary four-statement snapshot.
 const OWNER_BRACKETED_SNAPSHOT_QUERIES: u32 = 6;
 
@@ -161,7 +167,7 @@ impl PageRequest {
     }
 
     async fn selection(&self, io: &mut impl QueryRead, meta: &Metadata) -> Result<Option<Selection>> {
-        let listed = self.budget.max_snapshot_rows;
+        let listed = listed_within(&self.budget);
         if !matches!(self.recipe, Recipe::Statements) || !native::statements::may_exceed(meta, listed)? {
             return Ok(None);
         }
@@ -225,7 +231,7 @@ impl PageRequest {
         }
 
         let memory_access = self.memory_access(io, meta.version).await?;
-        let limit = self.budget.max_snapshot_rows as usize + 1;
+        let limit = row_limit(self.recipe, &self.budget) + 1;
         let selection = self.selection(io, &meta).await?;
         let sql = match &selection {
             // Between the two reads another statement can exceed the survey. It mustn't end a read that is full.
@@ -233,7 +239,7 @@ impl PageRequest {
                 &meta,
                 false,
                 Some(&chosen.condition),
-                self.budget.max_snapshot_rows as usize,
+                limit - 1,
                 self.budget.max_sql_bytes as usize,
                 self.owner.spec(),
             )?,

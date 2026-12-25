@@ -18,12 +18,23 @@ use crate::{
     statements::{clock_column, integer, nonnegative},
 };
 use culprit_model::{MeasurementScope, Result, UtcInstant};
-use culprit_protocol::{CollectionStop, NativeRow, StatementCounter, StatementPopulation};
+use culprit_protocol::{
+    CollectionBudget, CollectionStop, MAX_BLOCK_STATEMENTS, NativeRow, StatementCounter, StatementPopulation,
+};
 
 /// The most statements that one read lists.
 pub const MAX_LISTED: u32 = 5_000;
 /// The kinds of work besides time.
 pub const OTHER_WORK: usize = 4;
+
+/// How many statements a read with this budget lists. A budget limits the records that the collector takes, and one record
+/// carries up to a hundred statements. One stays free for the sums of all statements.
+pub fn listed_within(budget: &CollectionBudget) -> u32 {
+    // Statements of two batches never share a record.
+    let records_of_a_batch = budget.page_rows.div_ceil(MAX_BLOCK_STATEMENTS as u32).max(1);
+    let records = budget.max_snapshot_rows.saturating_sub(1);
+    records.saturating_mul(budget.page_rows / records_of_a_batch).min(MAX_LISTED)
+}
 
 /// How an engine measures the work of a statement, as expressions over the row `s` of `pg_stat_statements`.
 pub struct Work {
@@ -128,6 +139,17 @@ mod tests {
 
     fn work() -> Work {
         Work { time: "s.time".into(), others: ["s.calls", "s.read + s.written", "s.log", "s.temp"].map(str::to_owned) }
+    }
+
+    #[test]
+    fn a_read_lists_as_many_statements_as_fit_into_the_records_of_its_budget() {
+        let listed = |max_snapshot_rows, page_rows| {
+            listed_within(&CollectionBudget { max_snapshot_rows, page_rows, ..Default::default() })
+        };
+        assert_eq!(listed_within(&CollectionBudget::default()), MAX_LISTED, "the standard budget is enough for all");
+        assert_eq!([listed(51, 500), listed(50, 500), listed(3, 500)], [5_000, 4_900, 200]);
+        assert_eq!([listed(3, 100), listed(3, 101), listed(3, 5)], [200, 100, 10], "batches never share a record");
+        assert_eq!([listed(1, 500), listed(0, 500), listed(3, 0)], [0; 3], "one record is for the sums");
     }
 
     #[test]

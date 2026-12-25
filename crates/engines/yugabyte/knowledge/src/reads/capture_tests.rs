@@ -70,7 +70,7 @@ async fn a_node_with_more_statements_than_a_read_lists_gives_the_most_expensive_
     use crate::{paged_capture::PageRow, statements::known_columns};
     use culprit_model::{MeasurementScope, runtime_measurement::MeasurementValue};
     for (statements, chosen) in [("20048", true), ("5001", true), ("5000", false)] {
-        let budget = CollectionBudget { max_snapshot_rows: 5_000, ..Default::default() };
+        let budget = CollectionBudget::default();
         let mut capture = PageCapture::new(HOST.into(), PORT, fixture_owner(), PageRead::Statements, budget);
         let mut replies = context(NODE, STARTED);
         replies[0] =

@@ -120,7 +120,10 @@ fn activity_uses_its_existing_native_profile_while_generic_recipes_keep_larger_v
             assert_eq!(bounded.budget.statement_timeout_ms, 1_000);
             assert_eq!(bounded.budget.total_timeout_ms, 5_000);
         } else {
-            assert_eq!(bounded.budget, maximum, "{}", registration.id);
+            // The counters of statements share their records, so this read needs no more of them.
+            let rows = if registration.id == "yugabyte.statement-counters" { 5_000 } else { maximum.max_snapshot_rows };
+            let own = CollectionBudget { max_snapshot_rows: rows, ..maximum.clone() };
+            assert_eq!(bounded.budget, own, "{}", registration.id);
             assert!(bounded.budget.max_snapshot_rows > CollectionBudget::default().max_snapshot_rows);
         }
         assert_eq!(bind_descriptor(registration).budget, bounded.budget);

@@ -469,27 +469,6 @@ mod tests {
         }
     }
 
-    /// Each scheduled read has a row limit of its own. These need more than the 500 rows of a request that names none.
-    #[cfg(feature = "collector")]
-    #[test]
-    fn scheduled_reads_that_may_take_more_than_500_rows() {
-        use culprit_core::telemetry::RecipeAdmission;
-        use culprit_protocol::{CollectionBudget, RecipePurpose};
-        let mut larger = Vec::new();
-        for owner in culprit_portable_roster::builtin_roster().engines() {
-            let registration = registration(owner.id().clone()).unwrap();
-            for recipe in registration.telemetry_recipes() {
-                let scheduled = recipe.purpose == RecipePurpose::Baseline
-                    && !matches!(recipe.admission, RecipeAdmission::Unqualified);
-                let rows = CollectionBudget::for_monitoring().intersection(&recipe.budget).max_snapshot_rows;
-                if scheduled && rows > CollectionBudget::default().max_snapshot_rows {
-                    larger.push((recipe.id.clone(), rows));
-                }
-            }
-        }
-        assert_eq!(larger, [("postgres.statement-counters".to_owned(), 5_000)]);
-    }
-
     #[cfg(feature = "collector")]
     #[test]
     fn baseline_profile_intake_names_only_provider_owned_guarded_routes_without_approving_costs() {
