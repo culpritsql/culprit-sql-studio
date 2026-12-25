@@ -243,6 +243,9 @@ fn target(name: &str) -> FleetTarget {
 /// These databases share one server. The collector chooses what it reads there.
 fn standard(names: &[&str]) -> CollectorConfig {
     let mut config: CollectorConfig = serde_json::from_str(EXAMPLE).unwrap();
+    // The example's folders are those of the container, which aren't absolute on Windows.
+    let folder = std::env::temp_dir().join("culprit");
+    (config.workspace, config.state) = (folder.join("workspace"), folder.join("state"));
     config.shard = "alpha".into();
     config.inventory.targets = names.iter().map(|name| target(name)).collect();
     config.source_credentials.clear();
