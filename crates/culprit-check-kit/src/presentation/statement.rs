@@ -107,12 +107,18 @@ pub fn bounded_text(value: &str, limit: usize) -> String {
 #[cfg(test)]
 mod tests {
     use culprit_model::{
+        Profile, Roster,
+        dialect::GrammarProfile,
         plan::{DefinitionPayload, PayloadUnavailable},
         t,
     };
 
     use super::*;
-    use crate::test_support::profile;
+    use crate::test_support::profile::{ID, PROFILE, base_grammar};
+
+    /// The fixture engine names no statement whose words may be shown, so it hides all of them.
+    static GRAMMAR: GrammarProfile = GrammarProfile { redact_template_leads: &["SELECT"], ..base_grammar() };
+    static SHOWS_SELECT: Profile = Profile { grammar: &GRAMMAR, ..PROFILE };
 
     /// A statement with this many characters. Its names are short, because a very long one is masked itself.
     fn statement(length: usize) -> String {
@@ -128,7 +134,8 @@ mod tests {
 
     #[test]
     fn a_program_learns_whether_it_has_the_whole_statement() {
-        let policy = SqlDisclosure::redacted(profile::engine());
+        let engine = Roster::new([&SHOWS_SELECT], &[]).unwrap().require(&ID).unwrap();
+        let policy = SqlDisclosure::redacted(engine);
         for (length, truncated) in [(512, false), (513, true)] {
             let payload = DefinitionPayload::from_redacted_text(statement(length));
             for answer in [public_json(&payload), public_json_with(&payload, policy)] {
