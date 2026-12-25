@@ -2,7 +2,10 @@ use super::*;
 use culprit_model::ActivityScopeBasis;
 use culprit_protocol::activity::BlockingClosureStatus;
 
-use culprit_postgres_knowledge::family::activity::{query_for_version, query_layout};
+use culprit_postgres_knowledge::{
+    backend_activity::poll_sql,
+    family::activity::{LockWaits, query_layout},
+};
 
 fn selected_evidence(frame: &ActivityFrame) -> culprit_core::telemetry::ActivityEvidence {
     let rows = frame
@@ -87,16 +90,21 @@ fn assert_unresolved(frame: &ActivityFrame, index: usize, pid: u32) {
 
 #[test]
 fn native_root_database_filter_precedes_limit_for_postgres_and_shared_ysql_layouts() {
-    for (query_id, backends, extra) in [
-        (true, "'client backend'", ""),
-        (false, "'client backend','yb-conn-mgr worker connection'", ",a.yb_backend_xid::text AS transaction_id"),
+    for (query_id, backends, extra, lock_waits) in [
+        (true, "'client backend'", "", LockWaits::Dated),
+        (
+            false,
+            "'client backend','yb-conn-mgr worker connection'",
+            ",a.yb_backend_xid::text AS transaction_id",
+            LockWaits::Hidden,
+        ),
     ] {
-        let sql = query_layout(query_id, backends, extra, 3);
+        let sql = query_layout(query_id, backends, extra, lock_waits, 3);
         let selected_database = sql
             .find("AND datid=(SELECT oid FROM pg_catalog.pg_database WHERE datname=pg_catalog.current_database())")
             .unwrap();
         assert!(selected_database < sql.find("LIMIT 3").unwrap());
-        assert!(sql.contains(&format!("AND backend_type IN ({backends}) LIMIT 3")));
+        assert!(sql.contains(&format!("AND backend_type IN ({backends})")));
         assert!(sql.contains("a.backend_start") && sql.contains("a.query_start"));
         assert!(!sql.contains("a.query,"), "the baseline metadata read collects no statement text");
     }
@@ -115,7 +123,7 @@ async fn healthy_or_young_database_requests_add_no_blocker_context_or_lock_reads
 #[tokio::test]
 async fn database_root_row_witness_remains_a_stop_before_any_blocker_read() {
     let mut reader = Reader::new(vec![Ok(vec![metadata(10, "42", false), metadata(11, "42", false)])]);
-    let error = observe_limited(&mut reader, &query_for_version(180_000, 2), "42", 1).await.err().unwrap();
+    let error = observe_limited(&mut reader, &poll_sql(180_000, 2), "42", 1).await.err().unwrap();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::RowLimit);
     assert_eq!(reader.calls.len(), 1);
     assert_eq!(reader.calls[0].1, 2);

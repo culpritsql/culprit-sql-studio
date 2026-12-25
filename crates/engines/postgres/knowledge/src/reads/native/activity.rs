@@ -14,7 +14,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::backend_activity as shared;
 #[cfg(test)]
 pub use crate::family::activity::generation_timestamp;
-pub use crate::family::activity::{optional_counter, query_for_version, target_query};
+pub use crate::family::activity::{optional_counter, target_query};
 pub use shared::selector;
 pub type ActivityFrame = shared::ActivityFrame<Row>;
 pub type ActivityRecord = shared::ActivityRecord<Row>;
@@ -132,7 +132,7 @@ pub(crate) fn actor_query(version: u32, pid: u32, extra: &str) -> String {
 }
 
 pub fn query(version: u32, limit: usize) -> String {
-    query_for_version(version, limit)
+    shared::poll_sql(version, limit)
 }
 
 pub async fn observe<R: QueryRead>(

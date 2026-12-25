@@ -76,7 +76,7 @@ pub async fn capture<R: NoticeRead>(
         scope: MeasurementScope::Node,
         population: ActivityPopulation::NodeClientBackendsAndConnectionWorkers,
         native_rows: read.native_rows,
-        waiting_rows: None,
+        waiting_rows: read.waiting_rows,
         observations: observations.len() as u32,
         coverage,
     };

@@ -273,6 +273,19 @@ pub type BlockingRead = culprit_protocol::activity::NativeBlockingRead<
     Option<Box<crate::maintenance_progress::PostgresMaintenanceProgressObservation>>,
 >;
 
+/// The sessions of the database, the most useful ones first.
+pub fn poll_sql(version: u32, limit: usize) -> String {
+    use crate::family::activity::{LockWaits, query_layout};
+    query_layout(
+        version >= 140_000,
+        "'client backend'",
+        "",
+        // `pg_locks.waitstart` came with PostgreSQL 14.
+        if version >= 140_000 { LockWaits::Dated } else { LockWaits::Shown },
+        limit,
+    )
+}
+
 pub fn blocking_edges_sql() -> String {
     format!(
         "WITH {} SELECT a.pid::text AS pid,pg_catalog.array_to_json(pg_catalog.pg_blocking_pids(a.pid))::text AS owners FROM targets t JOIN pg_catalog.pg_stat_activity a ON a.pid=t.pid AND a.backend_start=t.backend_start AND a.query_start IS NOT DISTINCT FROM t.query_start WHERE a.wait_event_type='Lock'",

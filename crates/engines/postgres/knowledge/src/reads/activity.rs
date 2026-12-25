@@ -7,10 +7,7 @@ use super::{
     recipes::{TELEMETRY, check_release},
 };
 use crate::{
-    family::{
-        activity::query_for_version,
-        activity_point::{BackendPoint, acquire},
-    },
+    family::activity_point::{BackendPoint, acquire},
     transaction_metadata::native_wait_class,
 };
 use culprit_model::{Error, ErrorCode, MeasurementScope, Result, StateSourceCoverage, t};
@@ -48,7 +45,7 @@ pub async fn capture<R: QueryRead>(
         profile.bind_native(&owner.read_context()?, reader.connection_generation())?;
     }
     let limit = budget.max_snapshot_rows as usize;
-    let sql = query_for_version(before.version, limit + 1);
+    let sql = crate::backend_activity::poll_sql(before.version, limit + 1);
     let database_oid = before.database_oid_string();
     let read = acquire(&database_oid, limit, |cap| reader.query(&sql, cap)).await?;
     if read.records.iter().any(|(row, _)| {
@@ -91,7 +88,7 @@ pub async fn capture<R: QueryRead>(
         scope: MeasurementScope::Database,
         population: ActivityPopulation::ClientBackends,
         native_rows: read.native_rows,
-        waiting_rows: None,
+        waiting_rows: read.waiting_rows,
         observations: observations.len() as u32,
         coverage,
     };

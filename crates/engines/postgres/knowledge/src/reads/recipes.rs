@@ -118,7 +118,7 @@ recipes! {
     "postgres.readable-secondary-recovery", 1, Investigation, Database, [Route::ReadableSecondaryRecovery], true, native::readable_secondary_recovery::acquire::LIMIT, statements::recovery;
     "postgres.transaction-metadata", 2, Investigation, Database, [Route::TransactionMetadata], true, native::transaction_metadata::LIMIT, statements::transactions;
     "postgres.timescale-jobs", 5, Investigation, Database, [Route::Jobs], false, native::jobs::LIMIT, native::jobs::statements;
-    "postgres.activity", 4, Baseline, Database, [Route::Activity], true, activity::LIMIT, statements::activity;
+    "postgres.activity", 5, Baseline, Database, [Route::Activity], true, activity::LIMIT, statements::activity;
     "postgres.maintenance-progress", 2, Investigation, Database, [Route::MaintenanceProgress], true, progress::LIMIT, statements::maintenance;
     "postgres.current-request-work", 2, Investigation, Database, [Route::CurrentRequestWork], true, progress::CURRENT_WORK_LIMIT, statements::current_work;
     "postgres.blocking", 5, Investigation, Database, [Route::Blocking], true, native::activity::blocking::capture::LIMIT, statements::blocking;

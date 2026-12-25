@@ -70,7 +70,7 @@ const PAGES: CollectionBudget = CollectionBudget::upper_limits();
 
 // Recipe ID and version, purpose, read, budget, statements.
 reads! {
-    "yugabyte.activity", 2, Baseline, [Route::Activity], activity::LIMIT, activity::statements;
+    "yugabyte.activity", 3, Baseline, [Route::Activity], activity::LIMIT, activity::statements;
     "yugabyte.maintenance-progress", 2, Investigation, [Route::MaintenanceProgress], progress::LIMIT, progress::statements;
     "yugabyte.operational", 2, Baseline, [Route::Operational], PAGES, operational::statements;
     "yugabyte.statement-counters", 1, Baseline, [Route::Snapshot(Statements)], PAGES, paged::statements;

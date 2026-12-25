@@ -13,6 +13,7 @@ use std::future::Future;
 pub struct LocalParticipants {
     pub at: String,
     pub native_rows: u32,
+    pub waiting_rows: Option<u32>,
     pub limited: bool,
     pub fully_visible: bool,
     pub rows: Vec<Option<BackendPoint>>,
@@ -49,6 +50,7 @@ pub async fn acquire<R: NativeRow, F: Future<Output = Result<Vec<R>>>>(
     Ok(LocalParticipants {
         at: captured.observed_at,
         native_rows: captured.native_rows,
+        waiting_rows: captured.waiting_rows,
         limited: captured.limited,
         fully_visible,
         rows,

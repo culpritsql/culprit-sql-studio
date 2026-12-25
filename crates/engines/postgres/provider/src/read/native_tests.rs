@@ -266,6 +266,61 @@ async fn native_disconnect_without_ready_poisoning_blocks_the_next_source_withou
 }
 #[tokio::test]
 #[ignore = "requires the owned loopback PostgreSQL provider fixture"]
+async fn native_poll_keeps_the_waiting_sessions_of_a_crowded_server_and_says_how_long_they_wait() {
+    async fn client() -> tokio_postgres::Client {
+        connector().connect_unconfigured().await.unwrap().into_fixture_client()
+    }
+    let holder = client().await;
+    let run = |sql| holder.batch_execute(sql);
+    run("/* culprit */ CREATE TABLE public.crowded (id int PRIMARY KEY, value int); INSERT INTO public.crowded VALUES (1, 0)")
+        .await
+        .unwrap();
+    let dated = holder
+        .query_one("/* culprit */ SELECT current_setting('server_version_num')::int >= 140000", &[])
+        .await
+        .unwrap()
+        .get::<_, bool>(0);
+    run("BEGIN; /* culprit */ UPDATE public.crowded SET value=1").await.unwrap();
+    let mut waiting = Vec::new();
+    for _ in 0..2 {
+        let waiter = client().await;
+        waiting.push(tokio::spawn(async move {
+            waiter.batch_execute("/* culprit */ UPDATE public.crowded SET value=2").await
+        }));
+    }
+    // The crowd comes after them, so a server that lists its newest sessions first would leave them out.
+    let mut crowd = Vec::new();
+    for _ in 0..12 {
+        crowd.push(client().await);
+    }
+    tokio::time::sleep(Duration::from_millis(1_200)).await;
+    let budget = CollectionBudget { max_snapshot_rows: 3, ..Default::default() };
+    let mut reader = session(budget.clone());
+    let port = spec().port.unwrap();
+    let poll =
+        culprit_postgres_knowledge::reads::activity::capture(&mut reader, "127.0.0.1", port, &budget, None, None)
+            .await
+            .unwrap();
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+    let [first, second, owner] = poll.rows.as_slice() else { panic!("three rows fit") };
+    for waiter in [first, second] {
+        assert_eq!(waiter.waiting_on_lock, Some(true));
+        let waited = waiter.wait.as_ref().unwrap().elapsed_ms.map(|ms| ms.get());
+        assert_eq!(waited.is_some_and(|ms| (1_000..60_000).contains(&ms)), dated, "{waited:?}");
+    }
+    assert!(owner.idle && owner.key.transaction.is_some(), "the holder comes before the idle crowd");
+    assert_eq!(poll.snapshot.waiting_rows, Some(2));
+    assert!(poll.snapshot.native_rows >= 15 && poll.snapshot.observations == 3);
+    assert_eq!(poll.snapshot.coverage.stopped, Some(CollectionStop::RowLimit));
+    run("ROLLBACK").await.unwrap();
+    for waiter in waiting {
+        waiter.await.unwrap().unwrap();
+    }
+    run("/* culprit */ DROP TABLE public.crowded").await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires the owned loopback PostgreSQL provider fixture"]
 async fn native_index_counters_are_dated_by_their_last_reset() {
     use culprit_postgres_knowledge::{probe, reads::catalog};
     let admin = connector().connect_unconfigured().await.unwrap().into_fixture_client();

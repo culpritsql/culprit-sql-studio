@@ -182,7 +182,7 @@ impl ActivityRow {
                 class: None,
                 identified_resources: vec![],
                 native_type: Some(native_type),
-                elapsed_ms: None,
+                elapsed_ms: self.lock_wait_ms,
                 owners: vec![],
                 resources: None,
             }),
@@ -201,6 +201,7 @@ impl ActivityRow {
 pub struct BackendBatch<R, L = std::convert::Infallible> {
     pub observed_at: String,
     pub native_rows: u32,
+    pub waiting_rows: Option<u32>,
     pub limited: bool,
     pub records: Vec<(R, Option<ActivityPoint<BackendSample, L>>)>,
 }
@@ -227,7 +228,13 @@ pub async fn acquire_with_locks<
         .map(|(row, actor)| Ok((row, actor.map(ActivityRow::into_point_with_locks).transpose()?)))
         .collect::<Result<Vec<_>>>()?;
     culprit_protocol::activity::ActivityIndex::new(records.iter().filter_map(|(_, point)| point.as_ref()))?;
-    Ok(BackendBatch { observed_at: read.observed_at, native_rows: read.native_rows, limited: read.limited, records })
+    Ok(BackendBatch {
+        observed_at: read.observed_at,
+        native_rows: read.native_rows,
+        waiting_rows: read.waiting_rows,
+        limited: read.limited,
+        records,
+    })
 }
 
 #[cfg(test)]

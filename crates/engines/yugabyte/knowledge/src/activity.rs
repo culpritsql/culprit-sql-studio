@@ -1,16 +1,19 @@
 //! Native YSQL activity layouts for held local reads and bounded live observations.
 
 pub mod local;
-use crate::family::activity::{self, ActivityRow};
+use crate::family::activity::{self, ActivityRow, LockWaits};
 use culprit_model::{ClientName, Counter, ErrorDetail, Result, message, plan::ActivityClient};
 use culprit_protocol::{CollectionBudget, CollectionStop, NativeRow};
 use std::future::Future;
 
 const LIVE_ROWS: usize = 1_000;
 const BACKENDS: &str = "'client backend','yb-conn-mgr worker connection'";
+/// A session that waits for the row of another transaction shows `RPCWait: TableWrite` here, like any other write.
+/// Only `yb_lock_status` and the session history know better.
+const LOCK_WAITS: LockWaits = LockWaits::Hidden;
 
 pub fn selected_query(limit: usize) -> String {
-    activity::query_layout(false, BACKENDS, ",a.yb_backend_xid::text AS transaction_id", limit)
+    activity::query_layout(false, BACKENDS, ",a.yb_backend_xid::text AS transaction_id", LOCK_WAITS, limit)
 }
 
 pub fn target_query(pid: u32) -> String {
@@ -89,13 +92,14 @@ fn live_query(database_oid: u32, layout: &LiveLayout) -> String {
     let extras = format!(
         ",{node} AS node,{transaction} AS transaction_id,a.state AS live_state,
         a.client_addr::text AS live_host,
-        CASE WHEN pg_catalog.octet_length(a.query)<={max_sql_bytes} THEN a.query END AS live_query"
+        CASE WHEN pg_catalog.octet_length(a.query)<={max_sql_bytes} THEN a.query END AS live_query{}",
+        activity::counted_columns()
     );
-    let selection = format!(
-        "SELECT * FROM {relation} WHERE datid={database_oid} AND backend_type IN ({BACKENDS})
+    let sessions = format!(
+        "{relation} WHERE datid={database_oid} AND backend_type IN ({BACKENDS})
          AND COALESCE(application_name,'') <> 'culprit'"
     );
-    activity::metadata_query(false, &extras, &selection, LIVE_ROWS + 1, "")
+    activity::metadata_query(false, &extras, &activity::most_useful_first(&sessions, LOCK_WAITS), LIVE_ROWS + 1, "")
 }
 
 /// Presentation fields remain available when a visible backend has no qualified request generation.
@@ -330,6 +334,16 @@ mod tests {
             std::future::ready(Err(CollectionStop::Cancelled.error()))
         }));
         assert_eq!(CollectionStop::from_error(&failed.err().unwrap()), CollectionStop::Cancelled);
+    }
+
+    #[test]
+    fn both_polls_keep_the_most_useful_sessions_and_count_no_waiter_that_they_cannot_see() {
+        let live = |cluster| live_query(42, &LiveLayout { cluster, node: cluster, transaction: true });
+        for sql in [selected_query(501), live(false), live(true)] {
+            assert!(sql.contains("count(*) OVER () AS rows_in_scope,NULL::bigint AS waiting_rows FROM"), "{sql}");
+            assert!(sql.find("ORDER BY").unwrap() < sql.find(" LIMIT ").unwrap(), "{sql}");
+            assert!(sql.contains(",a.rows_in_scope::text AS rows_in_scope,a.waiting_rows::text AS waiting_rows"));
+        }
     }
 
     #[test]

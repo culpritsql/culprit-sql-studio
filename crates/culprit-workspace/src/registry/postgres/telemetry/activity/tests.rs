@@ -178,9 +178,7 @@ async fn metadata_baseline_keeps_short_waits_and_ordinary_backends_before_any_op
     assert!(context.has_qualified_local_owner());
     assert_eq!(context.observed_from, "2020-01-01T06:00:00.000000000Z");
     assert_eq!(context.observed_until, "2020-01-01T06:00:00.250000000Z");
-    assert!(reader.calls.iter().all(|(sql, _)| !sql.contains("pg_blocking_pids")
-        && !sql.contains("pg_locks")
-        && !sql.contains("a.query ELSE")));
+    assert!(reader.calls.iter().all(|(sql, _)| !sql.contains("pg_blocking_pids") && !sql.contains("a.query ELSE")));
     let TelemetryRecord::Activity(row) = &capture.records[0] else { panic!() };
     assert_eq!(row.elapsed_ms, Some(culprit_model::Counter::new(100)));
     assert_eq!(row.wait.as_ref().unwrap().native_type.as_deref(), Some("Lock: transactionid"));
@@ -207,9 +205,7 @@ async fn a_native_lock_point_at_forty_seconds_needs_neither_an_owner_walk_nor_an
             .contains(&ActivityCondition::Blocked)
     );
     assert_eq!(reader.calls.len(), 5);
-    assert!(reader.calls.iter().all(|(sql, _)| !sql.contains("pg_blocking_pids")
-        && !sql.contains("pg_locks")
-        && !sql.contains("a.query ELSE")));
+    assert!(reader.calls.iter().all(|(sql, _)| !sql.contains("pg_blocking_pids") && !sql.contains("a.query ELSE")));
 }
 
 #[tokio::test]
@@ -226,18 +222,21 @@ async fn unknown_extension_and_other_native_waits_are_not_a_proven_negative_lock
 }
 #[tokio::test]
 async fn a_drained_row_witness_retains_the_prefix_with_partial_native_coverage() {
-    let mut reader = reader(
-        vec![
-            actor("11", "active", Some("2020-01-01T05:30:00.000000Z")),
-            actor("12", "active", Some("2020-01-01T05:31:00.000000Z")),
-        ],
-        true,
-    );
+    // The server counted 681 sessions, five of them waiting for a lock, and sent one more than the poll takes.
+    let counted = [("rows_in_scope", "681"), ("waiting_rows", "5")];
+    let rows = ["11", "12"].map(|pid| {
+        let row = actor(pid, "active", Some("2020-01-01T05:30:00.000000Z"));
+        let known =
+            ["observed_at", "pid", "backend_start", "query_start", "database_oid", "database", "backend_type", "state"];
+        let fields = known.map(|name| (name.to_owned(), row.text(name)));
+        Row::from_fields(fields.into_iter().chain(counted.map(|(name, value)| (name.into(), Some(value.into())))))
+    });
+    let mut reader = reader(rows.into(), true);
     let capture = capture(&mut reader, "fixture.invalid", 5432, &request(1)).await.unwrap();
     let native = capture.description.observation.activity().unwrap();
     assert!(native.is_valid());
     assert_eq!(capture.records.len(), 1);
-    assert_eq!(native.native_rows, 2);
+    assert_eq!((native.cut_off(), native.waiting_rows), (Some((1, 681)), Some(5)));
     assert_eq!(native.coverage.stopped, Some(CollectionStop::RowLimit));
     assert!(!native.coverage.complete_scope);
     assert_eq!(reader.calls[2].1, 2);
@@ -310,7 +309,7 @@ async fn native_member_process_and_updateability_are_retained_from_both_original
         assert!(context.has_qualified_local_owner());
         assert_eq!(reader.calls.len(), 5);
         assert!(reader.replies.is_empty());
-        assert!(reader.calls.iter().all(|(sql, _)| !sql.contains("pg_blocking_pids") && !sql.contains("pg_locks")));
+        assert!(reader.calls.iter().all(|(sql, _)| !sql.contains("pg_blocking_pids")));
         let canonical = ExportedRecord::new_in(
             &capture.description,
             &CaptureIdentity { observation_id: "native-role".into(), revision: None },
