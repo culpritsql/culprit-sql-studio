@@ -309,6 +309,9 @@ MySQL
   metadata_locks            sys.schema_table_lock_waits (metadata lock dependencies; sys schema and enabled metadata-lock instrumentation required) · adds detail
   workload                  statement digests · performance_schema statement digests, Query plans
   tables                    tables · Table statistics
+  table-writes              rows inserted, updated and deleted per table · adds detail
+  full-scans                rows read by full table scans · adds detail
+  innodb-statistics         InnoDB's statistics of tables and indexes · adds detail
   columns                   columns · adds detail
   indexes                   indexes · Index usage statistics
   foreign_keys              foreign keys · adds detail
@@ -329,6 +332,10 @@ MySQL
   file latency              file latency · adds detail
   connections               connection counters · adds detail
   server variables          server variables · adds detail
+  server-start              when the server started · adds detail
+  platform                  whether the server is Amazon Aurora · adds detail
+  server-role               whether the server is a replica · Index usage statistics
+  userstat                  whether MariaDB counts index reads (userstat) · Index usage statistics
   replication               replica status · adds detail
 SQLite
   catalog                   the file's catalog · Table statistics

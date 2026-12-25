@@ -39,6 +39,9 @@ fn the_scan_reports_the_existing_coverage_names() {
             "metadata_locks",
             "workload",
             "tables",
+            "table-writes",
+            "full-scans",
+            "innodb-statistics",
             "columns",
             "indexes",
             "foreign_keys",
@@ -59,6 +62,10 @@ fn the_scan_reports_the_existing_coverage_names() {
             "file latency",
             "connections",
             "server variables",
+            "server-start",
+            "platform",
+            "server-role",
+            "userstat",
             "replication",
         ]
     );

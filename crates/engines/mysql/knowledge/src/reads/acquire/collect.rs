@@ -77,15 +77,17 @@ async fn acquire_with_event_validation(
         ServerDigestStatus::default()
     };
     let workload = collect_workload(&mut reader, host, &probe, options, &digest_status).await;
-    let tables_result = tables(&mut reader, &db).await;
+    let mut table_counters = Coverage::default();
+    let tables_result = tables(&mut reader, &db, &mut table_counters).await;
     let columns_result = columns(&mut reader, &db, &probe).await;
     let indexes_result = indexes(&mut reader, &db, &probe).await;
     let fks_result = foreign_keys(&mut reader, &db).await;
     let mut settings_result = settings(&mut reader, probe.flavor).await;
-    if let (Ok(settings), Some(role)) = (settings_result.as_mut(), replica_role(&mut reader, &probe).await) {
+    let role = replica_role(&mut reader, &probe).await;
+    if let (Ok(settings), Ok(Some(role))) = (settings_result.as_mut(), &role) {
         settings.push(Setting {
             name: culprit_model::catalog::REPLICA_SETTING.into(),
-            value: role.into(),
+            value: (*role).into(),
             default_value: None,
             scope: "server".into(),
         });
@@ -96,6 +98,9 @@ async fn acquire_with_event_validation(
     let mut server = probe.server_info(host.owner().spec());
     // What the sources could read, starting from what the probe found (`Coverage`).
     let mut coverage = Coverage::with(std::mem::take(&mut server.capabilities), std::mem::take(&mut server.missing));
+    for (source, error) in &probe.unread {
+        coverage.source_failed(source, error);
+    }
     if options.collect_shared_resources {
         coverage.shared_resource_details_unavailable_in(host.owner().label());
     }
@@ -158,7 +163,9 @@ async fn acquire_with_event_validation(
             indexes
         })
         .unwrap_or_default();
+    coverage.read(&sources::SERVER_ROLE, role);
     let tables_out = coverage.read_rows(&sources::TABLES, tables_result).unwrap_or_default();
+    coverage.merge(table_counters);
     let columns_out = coverage.read_rows(&sources::COLUMNS, columns_result).unwrap_or_default();
     let fks_out = coverage.read_rows(&sources::FOREIGN_KEYS, fks_result).unwrap_or_default();
     coverage.merge(pressure_coverage);
@@ -217,7 +224,9 @@ async fn acquire_with_event_validation(
     let readings =
         crate::reads::acquire::signals::collect(&mut reader, &probe, &mut base, workload.as_mut(), identity.into())
             .await;
-    measure_innodb_catalog(&mut reader, &probe, &mut base.tables, &mut base.indexes).await;
+    let mut innodb = Coverage::default();
+    measure_innodb_catalog(&mut reader, &probe, &mut base.tables, &mut base.indexes, &mut innodb).await;
+    record_coverage(&mut base, innodb);
     let shutdown = reader.settle_session().await;
     if shutdown != SourceShutdown::Quiescent {
         statement_work =
@@ -336,7 +345,7 @@ mod tests {
                 Environment::Local,
                 "example",
                 &options,
-                ScanReader { shutdown: SourceShutdown::Quiescent, deny_waits: false, closes: Arc::default() },
+                ScanReader { shutdown: SourceShutdown::Quiescent, refused: &[], closes: Arc::default() },
             )
             .await
             .unwrap()
@@ -371,7 +380,7 @@ mod tests {
                     Environment::Local,
                     "example",
                     &options,
-                    ScanReader { shutdown, deny_waits: true, closes: closes.clone() },
+                    ScanReader { shutdown, refused: scan_fixture::WAITS, closes: closes.clone() },
                 )
                 .await
                 .unwrap()
@@ -415,6 +424,51 @@ mod tests {
     }
 
     #[test]
+    fn a_scan_names_what_it_could_not_read_and_asserts_no_role() {
+        let scan = |refused| {
+            let (base, _, _) = crate::reads::testing::complete(acquire_with_reader(
+                &fixture_route(),
+                Environment::Local,
+                "example",
+                &SnapshotOptions { plans: 0, ..Default::default() },
+                ScanReader { shutdown: SourceShutdown::Quiescent, refused, closes: Default::default() },
+            ))
+            .unwrap()
+            .into_parts();
+            base
+        };
+        let expected = [
+            sources::SERVER_START,
+            sources::PLATFORM,
+            sources::SERVER_ROLE,
+            sources::TABLE_WRITES,
+            sources::FULL_SCANS,
+        ];
+        let read = scan(&[]);
+        assert!(read.fields().settings.iter().any(|setting| setting.name == culprit_model::catalog::REPLICA_SETTING));
+        for source in &expected {
+            let state = read.source_outcome(source.name).map(|outcome| outcome.state);
+            assert_ne!(state, Some(SourceState::Unavailable), "{}", source.name);
+        }
+        let unread = scan(&[
+            "Uptime",
+            crate::probe::AURORA_VERSION_SQL,
+            crate::probe::INNODB_READ_ONLY_SQL,
+            "SHOW REPLICA STATUS",
+            crate::catalog::TABLE_IO_SUMMARY_SQL,
+            crate::catalog::TABLE_FULL_SCAN_SQL,
+        ]);
+        assert!(unread.fields().settings.iter().all(|setting| setting.name != culprit_model::catalog::REPLICA_SETTING));
+        for source in &expected {
+            assert_eq!(unread.source_outcome(source.name).unwrap().state, SourceState::Unavailable, "{}", source.name);
+        }
+        let usage = |base: &culprit_model::SnapshotBase| {
+            base.fields().server.missing.iter().any(|missing| missing.capability == Capability::IndexUsage)
+        };
+        assert!(usage(&unread));
+    }
+
+    #[test]
     fn portable_scan_preserves_the_native_table_wait_label_for_host_binding() {
         crate::reads::testing::complete(async {
             let options = SnapshotOptions { plans: 0, top_queries: 7, ..Default::default() };
@@ -423,7 +477,7 @@ mod tests {
                 Environment::Local,
                 "example",
                 &options,
-                ScanReader { shutdown: SourceShutdown::Quiescent, deny_waits: false, closes: Default::default() },
+                ScanReader { shutdown: SourceShutdown::Quiescent, refused: &[], closes: Default::default() },
             )
             .await
             .unwrap()

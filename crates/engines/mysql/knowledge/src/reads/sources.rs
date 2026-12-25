@@ -61,6 +61,25 @@ pub const TABLES: Source = Source {
     reads: culprit_model::catalog_key!("provider.mysql.source.tables"),
     delivers: &[Capability::TableStats],
 };
+/// performance_schema's I/O summary per table: rows inserted, updated and deleted.
+pub const TABLE_WRITES: Source = Source {
+    name: "table-writes",
+    reads: culprit_model::catalog_key!("provider.mysql.source.table_writes"),
+    delivers: &[],
+};
+/// performance_schema's I/O summary per index, for no index: rows read by full table scans.
+pub const FULL_SCANS: Source = Source {
+    name: "full-scans",
+    reads: culprit_model::catalog_key!("provider.mysql.source.full_scans"),
+    delivers: &[],
+};
+/// mysql.innodb_table_stats and innodb_index_stats: when a table was last analyzed, and the size of each index. Many
+/// logins can't read them.
+pub const INNODB_STATISTICS: Source = Source {
+    name: "innodb-statistics",
+    reads: culprit_model::catalog_key!("provider.mysql.source.innodb_statistics"),
+    delivers: &[],
+};
 pub const COLUMNS: Source = Source {
     name: culprit_model::coverage::sources::COLUMNS,
     reads: culprit_model::catalog_key!("provider.mysql.source.columns"),
@@ -177,6 +196,28 @@ pub const SERVER_VARIABLES: Source = Source {
     reads: culprit_model::catalog_key!("provider.mysql.source.server_variables"),
     delivers: &[],
 };
+/// Uptime: when the server started, which is when its counters began.
+pub const SERVER_START: Source = Source {
+    name: "server-start",
+    reads: culprit_model::catalog_key!("provider.mysql.source.server_start"),
+    delivers: &[],
+};
+/// AURORA_VERSION(): whether the server is Amazon Aurora.
+pub const PLATFORM: Source =
+    Source { name: "platform", reads: culprit_model::catalog_key!("provider.mysql.source.platform"), delivers: &[] };
+/// The replication status, or read_only where a login can't read that. A replica counts only its own reads, so index use
+/// says nothing while the role is unknown.
+pub const SERVER_ROLE: Source = Source {
+    name: "server-role",
+    reads: culprit_model::catalog_key!("provider.mysql.source.server_role"),
+    delivers: &[Capability::IndexUsage],
+};
+/// MariaDB's userstat, which counts index reads while performance_schema is off.
+pub const USERSTAT: Source = Source {
+    name: "userstat",
+    reads: culprit_model::catalog_key!("provider.mysql.source.userstat"),
+    delivers: &[Capability::IndexUsage],
+};
 /// SHOW REPLICA STATUS (or SLAVE STATUS): asynchronous channels.
 pub const REPLICATION: Source = Source {
     name: culprit_model::coverage::sources::REPLICATION,
@@ -202,6 +243,9 @@ pub const ALL: &[Source] = &[
     METADATA_LOCKS,
     STATEMENTS,
     TABLES,
+    TABLE_WRITES,
+    FULL_SCANS,
+    INNODB_STATISTICS,
     COLUMNS,
     INDEXES,
     FOREIGN_KEYS,
@@ -222,6 +266,10 @@ pub const ALL: &[Source] = &[
     FILE_LATENCY,
     CONNECTIONS,
     SERVER_VARIABLES,
+    SERVER_START,
+    PLATFORM,
+    SERVER_ROLE,
+    USERSTAT,
     REPLICATION,
 ];
 

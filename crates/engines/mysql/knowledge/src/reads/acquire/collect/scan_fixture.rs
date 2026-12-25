@@ -6,9 +6,12 @@ use std::sync::{
     atomic::{AtomicUsize, Ordering},
 };
 
+pub(super) const WAITS: &[&str] = &["events_waits_summary_global_by_event_name"];
+
 pub(super) struct ScanReader {
     pub(super) shutdown: SourceShutdown,
-    pub(super) deny_waits: bool,
+    /// Statements that contain one of these are refused.
+    pub(super) refused: &'static [&'static str],
     pub(super) closes: Arc<AtomicUsize>,
 }
 
@@ -21,6 +24,9 @@ impl crate::reads::session::QueryRead for ScanReader {
     ) -> Result<Vec<crate::reads::session::Rec>> {
         use crate::reads::session::Rec;
         use crate::reads::session::Value;
+        if self.refused.iter().any(|part| sql.contains(part)) {
+            return Err(Error::new(ErrorCode::PermissionDenied, "fixture read denied"));
+        }
         if sql.contains("@@version_comment AS comment") {
             return Ok(vec![Rec::from_values(vec![
                 ("database_name", Value::from("shop")),
@@ -48,9 +54,6 @@ impl crate::reads::session::QueryRead for ScanReader {
             ])]);
         }
         if sql.contains("events_waits_summary_global_by_event_name") {
-            if self.deny_waits {
-                return Err(Error::new(ErrorCode::PermissionDenied, "fixture waits denied"));
-            }
             return Ok(vec![Rec::from_values(vec![
                 ("event", Value::from("wait/io/table/fixture")),
                 ("wait_ps", Value::UInt(10_000_000_000)),
@@ -115,7 +118,7 @@ impl SessionHost for Fixture {
     fn bounded(self: &Arc<Self>, _: culprit_protocol::CollectionBudget) -> Self::Reader {
         let closes = self.optional_closes.as_ref().expect("this scan cannot start follow-up work").clone();
         assert_eq!(closes.load(Ordering::SeqCst), 0, "the previous optional scan did not confirm shutdown");
-        ScanReader { shutdown: SourceShutdown::Unconfirmed, deny_waits: false, closes }
+        ScanReader { shutdown: SourceShutdown::Unconfirmed, refused: &[], closes }
     }
 }
 
@@ -133,7 +136,7 @@ pub async fn acquire_scan_fixture(
         Environment::Local,
         "example",
         options,
-        ScanReader { shutdown, deny_waits, closes: Arc::default() },
+        ScanReader { shutdown, refused: if deny_waits { WAITS } else { &[] }, closes: Arc::default() },
     )
     .await
 }
