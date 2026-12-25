@@ -9,8 +9,8 @@ use culprit_checks::{
     query_family::recorded::TEXT_RULES,
 };
 use culprit_model::{
-    CaptureIdentity, Counter, Digest, NativeIdentity, NativeQueryIdentity, Result, SourceContinuity, TelemetryInterval,
-    UtcInstant,
+    CaptureIdentity, CaptureRevision, Counter, Digest, NativeIdentity, NativeQueryIdentity, Result, SourceContinuity,
+    TelemetryInterval, UtcInstant,
     cause::CauseSubject,
     derived_diagnosis::CollectedQueryPopulation,
     ledger::{Covered, HourPage, LedgerKey, LedgerMeasure, LedgerValue, UtcHour},
@@ -19,6 +19,7 @@ use culprit_model::{
         RuntimeMetricUnit, StatementReferences,
     },
     workload::{
+        RuntimePopulationMembership,
         family::{StatementId, WorkExtent},
         heavy::{HeavyStatement, HeavyWork, RecordedHour},
         share::WorkMeasure,
@@ -27,7 +28,7 @@ use culprit_model::{
 use culprit_protocol::{
     CollectionTarget, DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticEvidenceRef, DiagnosticLifecycle,
     QueryHistoryDescription, QueryHistoryPopulationBinding, SourcePartition,
-    query_definitions::NativeDefinitionIdentity,
+    query_definitions::NativeDefinitionIdentity, runtime_population::NativeRuntimePopulationCatalog,
 };
 use std::collections::BTreeMap;
 
@@ -96,14 +97,22 @@ fn captured(number: i64, rows: &[(NativeQueryIdentity, f64)], heavy: Vec<HeavySt
                 until: at(number + 1).to_string(),
             },
             acquisition_owner: Some(Box::new(owner)),
-            population_catalog: None,
+            population_catalog: Some(NativeRuntimePopulationCatalog {
+                source: "replicas".into(),
+                membership: RuntimePopulationMembership::NativeCatalog,
+                partitioned: false,
+                requires_selection: false,
+                populations: vec![],
+            }),
             population_binding: QueryHistoryPopulationBinding::Unpartitioned,
             waits: None,
             dimensions: Default::default(),
             native_properties: Default::default(),
         }),
     };
-    let capture = CaptureIdentity { observation_id: format!("hour-{number}"), revision: None };
+    let sequence = (number + 1).to_string();
+    let revision = Some(CaptureRevision { outbox_id: "outbox".into(), owner_epoch: "1".into(), sequence });
+    let capture = CaptureIdentity { observation_id: format!("hour-{number}"), revision };
     let input = DiagnosticCaptureRef {
         capture: capture.clone(),
         manifest_sha256: Digest::sha256(&number.to_le_bytes()).into_string(),

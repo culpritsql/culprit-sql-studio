@@ -15,12 +15,13 @@ use culprit_model::{
     derived_diagnosis::CollectedQueryPopulation,
     ledger::{AnalyzedHour, Covered, HourPage, UtcHour},
     workload::{
+        RuntimePopulationMembership,
         family::StatementId,
         heavy::{HeavyStatement, HeavyWork, RecordedHour},
         share::WorkMeasure,
     },
 };
-use culprit_protocol::{NativeReadContext, SourcePartition};
+use culprit_protocol::{NativeReadContext, SourcePartition, runtime_population::NativeRuntimePopulationCatalog};
 use tokio_util::sync::CancellationToken;
 
 /// Says that the only query of the capture needed more of the hour than ever before.
@@ -51,6 +52,13 @@ fn owned_source() -> CollectionDescription {
         panic!("a query history")
     };
     history.acquisition_owner = Some(Box::new(owner));
+    history.population_catalog = Some(NativeRuntimePopulationCatalog {
+        source: "replicas".into(),
+        membership: RuntimePopulationMembership::NativeCatalog,
+        partitioned: false,
+        requires_selection: false,
+        populations: vec![],
+    });
     history.population_binding = culprit_protocol::QueryHistoryPopulationBinding::Unpartitioned;
     source
 }

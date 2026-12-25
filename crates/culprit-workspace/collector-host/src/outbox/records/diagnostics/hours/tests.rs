@@ -3,7 +3,7 @@ use crate::outbox::{
     fixture::{FixtureCaptures, journal},
     repository::CaptureJournal,
 };
-use culprit_model::{UtcInstant, derived_diagnosis::CollectedQueryPopulation};
+use culprit_model::{NativeIdentity, UtcInstant, derived_diagnosis::CollectedQueryPopulation};
 
 const VERSION: u32 = 7;
 
@@ -39,8 +39,8 @@ fn hour(at: &str) -> RecordedHour {
 }
 
 fn on_replica(of: RecordedHour) -> RecordedHour {
-    let identity = serde_json::from_value(serde_json::json!({"replica_group_id": "2"})).unwrap();
-    RecordedHour { history: CollectedQueryPopulation::Population { identity }, ..of }
+    let history = CollectedQueryPopulation::Population { identity: NativeIdentity::new("2") };
+    RecordedHour { history, ..of }
 }
 
 fn save(journal: &mut CaptureJournal<FixtureCaptures>, id: &str, recorded: &RecordedHour) {
