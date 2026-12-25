@@ -277,7 +277,7 @@ impl<'a> Questions<'a> {
             if !binding.matches_episode(&episode.scope) {
                 if self.has_lost_its_server(outbox, target, episode, binding).await? {
                     for question in &available {
-                        explain(outbox, sample, episode, question, DiagnosticAnalysisIssue::SourceChanged).await?;
+                        self.explain(outbox, sample, episode, question, DiagnosticAnalysisIssue::SourceChanged).await?;
                     }
                 }
                 continue;
@@ -313,14 +313,14 @@ impl<'a> Questions<'a> {
                     }
                     Ok(candidate) => {
                         if question.issue(episode).is_some_and(outlasts_polls) {
-                            explain(outbox, sample, episode, question, DiagnosticAnalysisIssue::Queued).await?;
+                            self.explain(outbox, sample, episode, question, DiagnosticAnalysisIssue::Queued).await?;
                         }
                         self.prepared.push(candidate);
                         self.round.finished_one();
                         return Ok(true);
                     }
                     Err(Unasked::NotNow) => {}
-                    Err(Unasked::Never(issue)) => explain(outbox, sample, episode, question, issue).await?,
+                    Err(Unasked::Never(issue)) => self.explain(outbox, sample, episode, question, issue).await?,
                     Err(Unasked::Failed(error)) => return Err(error),
                 }
                 if self.is_stopped() {
@@ -330,7 +330,7 @@ impl<'a> Questions<'a> {
                     }
                     return Ok(false);
                 }
-                // One that can't be asked comes up again in the next round, so it's no progress.
+                // One that can't be asked comes up again in the next round, so only a reason that is new is progress.
             }
             if let Some(place) = place.as_deref_mut() {
                 place.target = target_index + 1;
@@ -429,6 +429,24 @@ impl<'a> Questions<'a> {
         Ok(candidate)
     }
 
+    async fn explain(
+        &self,
+        outbox: &mut Outbox,
+        sample: &DiagnosticCaptureRef,
+        episode: &DiagnosticEpisode,
+        question: &EpisodeQuestion<'_>,
+        issue: DiagnosticAnalysisIssue,
+    ) -> Result<()> {
+        // The state of the incident belongs to its general question, which goes on without the tasks of a whole poll.
+        if matches!(question, EpisodeQuestion::Primary(selector) if selector.requires_original_population()) {
+            return Ok(());
+        }
+        if leave_unasked(outbox, sample, episode, question.followup(), issue).await? {
+            self.round.finished_one();
+        }
+        Ok(())
+    }
+
     fn route(
         &mut self,
         target: &FleetTarget,
@@ -439,20 +457,6 @@ impl<'a> Questions<'a> {
         let select = || select_route(self.evidence.backend, target, &binding.revision, selector);
         self.routes.entry(key).or_insert_with(select).clone()
     }
-}
-
-async fn explain(
-    outbox: &mut Outbox,
-    sample: &DiagnosticCaptureRef,
-    episode: &DiagnosticEpisode,
-    question: &EpisodeQuestion<'_>,
-    issue: DiagnosticAnalysisIssue,
-) -> Result<()> {
-    // The state of the incident belongs to its general question, which goes on without the tasks of a whole poll.
-    if matches!(question, EpisodeQuestion::Primary(selector) if selector.requires_original_population()) {
-        return Ok(());
-    }
-    leave_unasked(outbox, sample, episode, question.followup(), issue).await
 }
 
 /// The general questions come first, except when a follow-up can't wait for them.

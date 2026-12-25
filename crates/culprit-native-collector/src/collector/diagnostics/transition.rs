@@ -44,20 +44,20 @@ pub(crate) async fn defer_question(
 
 /// Say in its incident why nobody asks this question, once. None is the incident's general question. `sample` is the
 /// input that the incidents of this database were last changed with. What the question is about may be gone, so this
-/// doesn't read it.
+/// doesn't read it. False if the incident says so already, or can't be changed before the next poll.
 pub(crate) async fn leave_unasked(
     outbox: &mut Outbox,
     sample: &DiagnosticCaptureRef,
     episode: &DiagnosticEpisode,
     followup: Option<&SourceReadFocus>,
     issue: DiagnosticAnalysisIssue,
-) -> Result<()> {
+) -> Result<bool> {
     let at = culprit_collector::clock::now().to_rfc3339();
     if episode.leave_unasked(followup, issue.clone(), &at)?.is_none() {
-        return Ok(());
+        return Ok(false);
     }
     // The next poll brings another sample.
-    let Some(sample) = sample_for(outbox, episode, sample).await? else { return Ok(()) };
+    let Some(sample) = sample_for(outbox, episode, sample).await? else { return Ok(false) };
     let refused = outbox
         .files
         .run(|| {
@@ -72,7 +72,7 @@ pub(crate) async fn leave_unasked(
         })
         .await?;
     report(outbox, refused);
-    Ok(())
+    Ok(true)
 }
 
 /// The sample that a decision about this incident is saved with. The answer to a question changes only the incident that

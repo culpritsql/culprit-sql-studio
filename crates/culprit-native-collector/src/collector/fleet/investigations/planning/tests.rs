@@ -127,7 +127,7 @@ async fn cancellation_discards_prepared_candidates_without_enrollment_or_native_
     assert_eq!(harness.backend.verified.load(Ordering::SeqCst), 1);
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn bounded_scans_resume_after_a_withheld_prefix_instead_of_starving_later_episodes() {
     let mut harness = Harness::new(MAX_QUESTIONS_PER_PASS + 2).await;
     harness.backend.recipe.admission = RecipeAdmission::Unqualified;
@@ -136,6 +136,24 @@ async fn bounded_scans_resume_after_a_withheld_prefix_instead_of_starving_later_
     assert!(harness.prepare(&CancellationToken::new()).await.unwrap().is_empty());
     assert_eq!(harness.bindings.planning_position(), PlanningPosition::default());
     assert_eq!(harness.backend.verified.load(Ordering::SeqCst), 0);
+}
+
+/// A reason is written once, so a round that wrote one has done something and doesn't need more time than usual.
+#[tokio::test(start_paused = true)]
+async fn rounds_that_only_write_reasons_do_not_keep_the_reads_waiting_longer_each_time() {
+    let mut harness = Harness::new(MAX_QUESTIONS_PER_PASS).await;
+    harness.backend.recipe.admission = RecipeAdmission::Unqualified;
+    slow::becomes(Disk { piece: Duration::from_millis(200), write: Duration::ZERO });
+    let mut rounds = vec![];
+    while rounds.is_empty() || harness.bindings.planning_position() != PlanningPosition::default() {
+        let began = tokio::time::Instant::now();
+        assert!(harness.prepare(&CancellationToken::new()).await.unwrap().is_empty());
+        rounds.push(began.elapsed());
+        assert!(rounds.len() < MAX_QUESTIONS_PER_PASS, "{rounds:?}");
+    }
+    slow::becomes(Disk::default());
+    assert!(rounds.len() > 2, "one longer round would have been enough, so this proves nothing: {rounds:?}");
+    assert!(rounds.iter().all(|round| *round < Duration::from_secs(4)), "{rounds:?}");
 }
 
 #[tokio::test(start_paused = true)]
