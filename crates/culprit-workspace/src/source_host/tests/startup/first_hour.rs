@@ -192,8 +192,9 @@ async fn an_hour_in_parts_late_rows_and_a_restart_delay_no_poll_and_lose_nothing
             assert_eq!(incidents[id][..revisions.len()], revisions);
         }
 
-        // Read when it closed and once more after 15 minutes, and never because of the restart.
-        assert_eq!(servers[database].reads_of_the_hour(), 2, "{database}");
+        // Read when it closed, again once its texts and plans had arrived, which proves that they belong to these numbers,
+        // and once more 15 minutes after it closed. The restart, which comes between the texts and the plans, adds none.
+        assert_eq!(servers[database].reads_of_the_hour(), 3, "{database}");
         assert_eq!(hour(&delivered, database), (ClosingHour::EXECUTIONS, ClosingHour::WAITED_MS), "{database}");
     }
 }
