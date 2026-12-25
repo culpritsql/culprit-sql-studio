@@ -125,6 +125,13 @@ pub struct BlockNode<Native> {
     pub children: Vec<BlockNode<Native>>,
 }
 
+impl<Native> BlockNode<Native> {
+    /// Everyone who waits for this one, directly or through others. Somebody who waits for two of them is there twice.
+    pub fn descendants(&self) -> Vec<&Self> {
+        self.children.iter().flat_map(|child| std::iter::once(child).chain(child.descendants())).collect()
+    }
+}
+
 /// Everyone waiting, directly or through others, on one head blocker.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model)]
@@ -160,4 +167,32 @@ pub struct Blocking<Native> {
     pub chains: Vec<BlockingChain<Native>>,
     /// Distinct session identities waiting on another session, across all chains.
     pub waiting: u32,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::BlockNode;
+
+    fn node(session: &str, children: Vec<BlockNode<()>>) -> BlockNode<()> {
+        BlockNode {
+            key: session.into(),
+            session: session.into(),
+            owner: None,
+            transaction: None,
+            context: None,
+            lock: None,
+            waits_for: None,
+            children,
+        }
+    }
+
+    #[test]
+    fn everyone_behind_a_blocker_is_found_at_every_depth() {
+        let head = node("1", vec![node("2", vec![node("3", vec![])]), node("4", vec![])]);
+        let sessions = |node: &BlockNode<()>| -> Vec<String> {
+            node.descendants().into_iter().map(|node| node.session.clone()).collect()
+        };
+        assert_eq!(sessions(&head), ["2", "3", "4"]);
+        assert!(sessions(&head.children[1]).is_empty());
+    }
 }

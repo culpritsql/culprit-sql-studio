@@ -168,15 +168,6 @@ fn collect<'a>(id: &'a str, children: &BTreeMap<&'a str, BTreeSet<&'a str>>, pla
     }
 }
 
-fn descendants<Native>(node: &BlockNode<Native>) -> Vec<&BlockNode<Native>> {
-    let mut out = Vec::new();
-    for child in &node.children {
-        out.push(child);
-        out.extend(descendants(child));
-    }
-    out
-}
-
 fn most_common<T: Ord>(items: impl Iterator<Item = T>) -> Option<T> {
     let mut counts: BTreeMap<T, usize> = BTreeMap::new();
     for item in items {
@@ -207,7 +198,7 @@ fn build_chain_in<Native: Clone, C: BlockingClassifier + ?Sized>(
     let head = tree.session.as_str();
     let session = tree.context.as_ref();
     let kind = head_kind(classifier, session);
-    let all = descendants(&tree);
+    let all = tree.descendants();
     let waiters = all.iter().map(|node| node.key.as_str()).collect::<BTreeSet<_>>().len() as u32;
     let longest_wait_ms = all
         .iter()

@@ -108,8 +108,7 @@ pub fn writers(original: &NativeProjection<'_>, position: usize, owner: Engine) 
     else {
         return Err(locate_error!(invalid()));
     };
-    let explanation = incident::writers(focus, &context, point, &outcome, owner)?;
-    bind_participants(explanation, original, position)
+    bind_participants(incident::writers(focus, &context, point, &outcome, owner)?, original, position)
 }
 
 pub fn holders(original: &NativeProjection<'_>, position: usize) -> Result<Explanation> {
@@ -118,8 +117,7 @@ pub fn holders(original: &NativeProjection<'_>, position: usize) -> Result<Expla
     else {
         return Err(locate_error!(invalid()));
     };
-    let explanation = incident::holders(focus, &context, point, &outcome)?;
-    bind_participants(explanation, original, position)
+    bind_participants(incident::holders(focus, &context, point, &outcome)?, original, position)
 }
 
 /// The source owner selects a family. Bind only the locator carried by that family's native row.
@@ -177,8 +175,7 @@ impl IncidentSample<'_> {
         match self {
             Self::TaskSpace(task) => {
                 let report = SingleSource::original(original, access.owner(), access.roster())?.task_space()?;
-                let incident = task.retained_incident(report)?;
-                bind_participants(incident, original, position)
+                bind_participants(task.retained_incident(report)?, original, position)
             }
             Self::MemoryFailure(failure) => {
                 let report = crate::retained_synthesis::collected_resources::memory_failures_from_original(original)?;
