@@ -294,7 +294,7 @@ fn the_work_of_a_period_has_its_longest_run_only_when_every_part_measured_it() {
     assert_eq!((one_unknown.elapsed_ms, one_unknown.longest_ms), (Some(90.0), None));
 
     let largest = fragment("most that can be counted", MAX_EXACT_COUNT, 1.0);
-    assert_eq!(work(&[largest.clone()]).unwrap().calls, MAX_EXACT_COUNT as f64);
+    assert_eq!(work(std::slice::from_ref(&largest)).unwrap().calls, MAX_EXACT_COUNT as f64);
     assert_eq!(work(&[largest, fragment("one more", 1, 1.0)]), None);
 }
 
