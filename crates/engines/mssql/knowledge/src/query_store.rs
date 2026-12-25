@@ -9,6 +9,7 @@ pub mod history;
 pub mod identity;
 pub mod intervals;
 pub mod layout;
+pub mod matching;
 mod mode;
 pub mod options;
 pub mod page_server_reads;
