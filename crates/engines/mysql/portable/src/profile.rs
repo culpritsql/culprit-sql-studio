@@ -324,6 +324,7 @@ static CONNECTION: ConnectionProfile = ConnectionProfile {
                 entra: culprit_model::profile::FlexibleEntraSource::Administrators,
                 hidden_databases: &[],
                 skip_default: false,
+                io_metric: culprit_model::profile::FlexibleIoMetric::ConsumptionUsed,
             }),
         }),
         rds: Ok(&[

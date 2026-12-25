@@ -3,16 +3,18 @@ use culprit_model::cloud::{
     CloudPoint, CloudProvider, CloudSeries, CloudSignals, CloudUnit, Rule, ThrottleKind, episodes,
 };
 use culprit_model::{
-    EngineId,
     error::{Error, ErrorCode, Result},
     format,
     i18n::Message,
-    key, message, t,
+    key, message,
+    profile::FlexibleIoMetric,
+    t,
 };
-use culprit_portable_roster::engine_ids;
 use serde::Deserialize;
 
-use super::{Answer, Answers, CloudAssessment, Gaps, Resource, Target, finish, iso, normalize_time, period_for};
+use super::{
+    Answer, Answers, CloudAssessment, FlexibleService, Gaps, Resource, Target, finish, iso, normalize_time, period_for,
+};
 use crate::discovery as discover;
 
 pub(crate) async fn resolve_azure_sql(client: &AzureCloud, server: &str, database: &str) -> Result<Resource> {
@@ -43,7 +45,11 @@ pub(crate) async fn resolve_azure_sql(client: &AzureCloud, server: &str, databas
     })
 }
 
-pub(crate) async fn resolve_azure_flexible(client: &AzureCloud, engine: &EngineId, server: &str) -> Result<Resource> {
+pub(crate) async fn resolve_azure_flexible(
+    client: &AzureCloud,
+    flexible: &FlexibleService,
+    server: &str,
+) -> Result<Resource> {
     #[derive(Deserialize)]
     struct Row {
         id: String,
@@ -53,9 +59,9 @@ pub(crate) async fn resolve_azure_flexible(client: &AzureCloud, engine: &EngineI
         iops: Option<f64>,
         size: Option<f64>,
     }
-    let kind = flexible_provider(engine).ok_or_else(|| Error::invalid(t!("collection.invalid_source")))?;
+    let resource_type = &flexible.resource_type;
     let query = format!(
-        "resources | where type =~ 'microsoft.{kind}/flexibleservers' and name =~ '{server}' \
+        "resources | where type =~ '{resource_type}' and name =~ '{server}' \
          | project id, name, sku = tostring(sku.name), tier = tostring(sku.tier), \
            iops = todouble(properties.storage.iops), size = todouble(properties.storage.storageSizeGB)"
     );
@@ -64,10 +70,7 @@ pub(crate) async fn resolve_azure_flexible(client: &AzureCloud, engine: &EngineI
             .with_hint(message!("engine.cloud.azure.sign_in_hint"))
     })?;
     Ok(Resource {
-        service: format!(
-            "Azure Database for {} flexible server",
-            if engine == &engine_ids::POSTGRES { "PostgreSQL" } else { "MySQL" }
-        ),
+        service: format!("{} flexible server", flexible.label),
         name: row.name,
         azure_id: Some(row.id),
         sku: row.sku.filter(|s| !s.is_empty()),
@@ -78,34 +81,7 @@ pub(crate) async fn resolve_azure_flexible(client: &AzureCloud, engine: &EngineI
     })
 }
 
-pub(crate) fn flexible_provider(engine: &EngineId) -> Option<&'static str> {
-    if engine == &engine_ids::POSTGRES {
-        Some("dbforpostgresql")
-    } else if engine == &engine_ids::MYSQL {
-        Some("dbformysql")
-    } else {
-        None
-    }
-}
-
-/// Azure's resource families, recognized from the resource type a connection declares.
-pub(super) enum DatabaseKind {
-    Sql,
-    PostgresFlexible,
-    MysqlFlexible,
-}
-
-impl DatabaseKind {
-    pub(super) fn from_resource_type(resource_type: &str) -> Option<Self> {
-        [
-            ("Microsoft.Sql/servers", Self::Sql),
-            ("Microsoft.DBforPostgreSQL/flexibleServers", Self::PostgresFlexible),
-            ("Microsoft.DBforMySQL/flexibleServers", Self::MysqlFlexible),
-        ]
-        .into_iter()
-        .find_map(|(known, kind)| known.eq_ignore_ascii_case(resource_type).then_some(kind))
-    }
-}
+pub(super) const SQL_SERVERS: &str = "Microsoft.Sql/servers";
 
 fn az_interval(period: u32) -> &'static str {
     match period {
@@ -126,7 +102,7 @@ fn azure_metrics(target: &Target) -> &'static [(&'static str, &'static str, Clou
             ("workers_percent", key!("engine.cloud.azure.series.workers"), CloudUnit::Percent),
             ("sessions_percent", key!("engine.cloud.azure.series.sessions"), CloudUnit::Percent),
         ],
-        Target::AzureFlexible { engine, .. } if engine == &engine_ids::POSTGRES => &[
+        Target::AzureFlexible { service: FlexibleService { io: FlexibleIoMetric::OperationsUsed, .. }, .. } => &[
             ("cpu_percent", key!("engine.cloud.series.cpu"), CloudUnit::Percent),
             ("memory_percent", key!("engine.cloud.azure.series.memory"), CloudUnit::Percent),
             ("disk_iops_consumed_percentage", key!("engine.cloud.azure.series.iops_used"), CloudUnit::Percent),
@@ -268,9 +244,6 @@ pub(crate) async fn azure_signals(
 ) -> Result<CloudSignals> {
     let id = resource.azure_id.clone().ok_or_else(|| Error::internal(message!("engine.cloud.azure.no_id")))?;
     let period = period_for(end - start);
-    if let Target::AzureFlexible { engine, .. } = target {
-        flexible_provider(engine).ok_or_else(|| Error::invalid(t!("collection.invalid_source")))?;
-    }
     let wanted = azure_metrics(target);
     let names: Vec<&str> = wanted.iter().map(|(m, _, _)| *m).collect();
     let mut refusal = None;

@@ -56,16 +56,33 @@ fn a_fetch_said_in_another_language_is_not_reused() {
 }
 
 #[test]
-fn the_azure_adapter_knows_every_declared_resource_type() {
+fn the_azure_adapter_knows_the_service_of_every_engine() {
+    let mut services = Vec::new();
     for engine in culprit_portable_roster::builtin_roster().engines() {
-        if let Some(resource_type) = engine.spec().azure_discovery().map(|azure| azure.resource_type) {
-            assert!(
-                super::azure::DatabaseKind::from_resource_type(resource_type).is_some(),
-                "{} declares an unknown Azure resource type: {resource_type}",
-                engine.id()
-            );
-        }
+        let Some(azure) = engine.spec().azure_discovery() else { continue };
+        services.push(match target(&info(engine.id(), &format!("shop.{}", azure.host_suffix), Some("orders"))) {
+            Some(Target::AzureSql { .. }) => "sql".to_owned(),
+            Some(Target::AzureFlexible { service, .. }) => {
+                format!("{} {} {:?}", service.resource_type, service.label, service.io)
+            }
+            other => panic!("{} has no readable service: {other:?}", engine.id()),
+        });
     }
+    services.sort();
+    assert_eq!(
+        services,
+        [
+            "microsoft.dbformysql/flexibleservers Azure Database for MySQL ConsumptionUsed",
+            "microsoft.dbforpostgresql/flexibleservers Azure Database for PostgreSQL OperationsUsed",
+            "sql"
+        ]
+    );
+}
+
+fn flexible_target(engine: EngineId) -> Target {
+    let roster = culprit_portable_roster::builtin_roster();
+    let suffix = roster.resolve(&engine).unwrap().spec().azure_discovery().unwrap().host_suffix;
+    target(&info(engine, &format!("shop.{suffix}"), None)).unwrap()
 }
 
 #[test]
@@ -84,9 +101,14 @@ fn hosts_map_to_cloud_resources() {
         Some(Target::AzureSql { server: "contoso".into(), database: "orders".into() })
     );
     assert_eq!(target(&info(engine_ids::MSSQL, "contoso.database.windows.net", Some("o'rders"))), None);
+    let service = FlexibleService {
+        resource_type: "microsoft.dbforpostgresql/flexibleservers".into(),
+        label: "Azure Database for PostgreSQL".into(),
+        io: FlexibleIoMetric::OperationsUsed,
+    };
     assert_eq!(
         target(&info(engine_ids::POSTGRES, "pg1.postgres.database.azure.com", Some("app"))),
-        Some(Target::AzureFlexible { engine: engine_ids::POSTGRES, server: "pg1".into() })
+        Some(Target::AzureFlexible { service, server: "pg1".into() })
     );
     assert_eq!(target(&info(engine_ids::POSTGRES, "localhost", None)), None);
     assert_eq!(target(&info(engine_ids::POSTGRES, "db.example.com", None)), None);
@@ -232,7 +254,7 @@ fn azure_sql_at_its_log_rate_limit() {
 
 #[test]
 fn azure_allocated_memory_is_visible_without_asserting_a_shortage() {
-    let target = Target::AzureFlexible { engine: engine_ids::POSTGRES, server: "shop".into() };
+    let target = flexible_target(engine_ids::POSTGRES);
     let raw = series_of(&[("memory_percent", &[100.0, 100.0, 100.0])]);
     let s = azure_judge(&target, &Resource::default(), raw, None, 1_791_720_000.0, 1_791_720_900.0, 300);
     assert!(s.series("memory_percent").is_some());
@@ -369,24 +391,8 @@ fn azure_cases() -> Vec<CloudSignals> {
             end,
             300,
         ),
-        azure_judge(
-            &Target::AzureFlexible { engine: engine_ids::POSTGRES, server: "shop".into() },
-            &flexible,
-            flexible_raw,
-            None,
-            start,
-            end,
-            300,
-        ),
-        azure_judge(
-            &Target::AzureFlexible { engine: engine_ids::MYSQL, server: "shop".into() },
-            &Resource::default(),
-            mysql_raw,
-            None,
-            start,
-            end,
-            300,
-        ),
+        azure_judge(&flexible_target(engine_ids::POSTGRES), &flexible, flexible_raw, None, start, end, 300),
+        azure_judge(&flexible_target(engine_ids::MYSQL), &Resource::default(), mysql_raw, None, start, end, 300),
     ]
 }
 
@@ -783,7 +789,7 @@ async fn after_a_refusal_azure_says_what_it_really_shows() {
         assert!(signals.summary.ends_with("The notes name what it couldn't."), "{}", signals.summary);
     }
 
-    let flexible = Target::AzureFlexible { engine: engine_ids::POSTGRES, server: "shop".into() };
+    let flexible = flexible_target(engine_ids::POSTGRES);
     let some = [("cpu_percent", "Success", Some(5.0)), ("memory_percent", "Success", Some(5.0))];
     for (tier, skipped) in
         [("Burstable", "IOPS used, CPU credits and Connections"), ("GeneralPurpose", "IOPS used and Connections")]
@@ -831,7 +837,7 @@ async fn an_azure_answer_names_the_metrics_without_data() {
             ("active_connections", "Success", Some(5.0)),
         ])
     };
-    let flexible = Target::AzureFlexible { engine: engine_ids::POSTGRES, server: "shop".into() };
+    let flexible = flexible_target(engine_ids::POSTGRES);
     let failed = "Azure Monitor answered `InternalServerError` for Storage used, so Culprit may have missed a limit reached there.";
     for (tier, credits, silent) in [
         ("Burstable", None, "IOPS used and CPU credits"),

@@ -138,6 +138,17 @@ pub struct FlexibleServerDiscovery {
     pub entra: FlexibleEntraSource,
     pub hidden_databases: &'static [&'static str],
     pub skip_default: bool,
+    pub io_metric: FlexibleIoMetric,
+}
+
+/// What Azure Monitor measures for the disk of a flexible server. It isn't the same for every engine.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum FlexibleIoMetric {
+    /// `disk_iops_consumed_percentage`
+    OperationsUsed,
+    /// `io_consumption_percent`
+    ConsumptionUsed,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

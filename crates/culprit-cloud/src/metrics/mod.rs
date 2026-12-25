@@ -9,8 +9,6 @@ pub(crate) mod azure;
 mod tests;
 
 use crate::{CloudConnection, MetricsCache, MetricsProvider};
-use azure::DatabaseKind;
-use culprit_portable_roster::engine_ids;
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -19,11 +17,12 @@ use culprit_model::changes::{epoch, short_time};
 use culprit_model::cloud::{CloudPoint, CloudProvider, CloudSeries, CloudSignals, ThrottleEpisode, summarize};
 pub(crate) use culprit_model::format::iso_from_epoch as iso;
 use culprit_model::{
-    EngineId,
     error::{Error, ErrorCode, Result},
     format,
     i18n::LocalizedText,
-    message, t,
+    message,
+    profile::FlexibleIoMetric,
+    t,
 };
 use serde::{Deserialize, Serialize};
 
@@ -36,7 +35,7 @@ const RESOLVE_SECONDS: f64 = 86_400.0;
 const MIN_WINDOW_SECONDS: f64 = 10.0 * 60.0;
 const MAX_WINDOW_SECONDS: f64 = 30.0 * 86_400.0;
 /// Resource metadata and measured periods belong to the same cache format.
-const ASSESSMENT_VERSION: u8 = 2;
+const ASSESSMENT_VERSION: u8 = 3;
 const CLI_TIMEOUT: Duration = Duration::from_secs(25);
 
 /// Where a connection lives in the cloud, from its host name.
@@ -55,9 +54,17 @@ pub enum Target {
         database: String,
     },
     AzureFlexible {
-        engine: EngineId,
+        service: FlexibleService,
         server: String,
     },
+}
+
+/// What Azure calls a flexible server of one engine. The engine's profile supplies it.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct FlexibleService {
+    pub resource_type: String,
+    pub label: String,
+    pub io: FlexibleIoMetric,
 }
 
 /// The connection's cloud resource, when its host is one Culprit can read metrics for.
@@ -79,16 +86,18 @@ pub fn target(info: &CloudConnection) -> Option<Target> {
     {
         return None;
     }
-    let engine = match DatabaseKind::from_resource_type(info.host_policy.azure_resource_type?)? {
-        DatabaseKind::Sql if host.contains(".database.") => {
-            let database = info.database.clone().filter(|d| valid_azure_database(d))?;
-            return Some(Target::AzureSql { server: first.to_string(), database });
-        }
-        DatabaseKind::Sql => return None,
-        DatabaseKind::PostgresFlexible => engine_ids::POSTGRES,
-        DatabaseKind::MysqlFlexible => engine_ids::MYSQL,
-    };
-    Some(Target::AzureFlexible { engine, server: first.to_string() })
+    let azure = info.host_policy.azure?;
+    let server = first.to_string();
+    if let Some(io) = azure.flexible_io {
+        let resource_type = azure.resource_type.to_ascii_lowercase();
+        let service = FlexibleService { resource_type, label: azure.label.to_owned(), io };
+        return Some(Target::AzureFlexible { service, server });
+    }
+    if !azure.resource_type.eq_ignore_ascii_case(azure::SQL_SERVERS) || !host.contains(".database.") {
+        return None;
+    }
+    let database = info.database.clone().filter(|d| valid_azure_database(d))?;
+    Some(Target::AzureSql { server, database })
 }
 
 fn valid_rds_id(id: &str) -> bool {

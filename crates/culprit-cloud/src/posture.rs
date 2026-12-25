@@ -5,7 +5,6 @@
 
 use crate::{AwsCloud, AzureCloud, CloudConnection, discovery as discover, metrics};
 use culprit_model::{
-    EngineId,
     error::{Error, ErrorCode, Result},
     posture::PostureSnapshot,
     t,
@@ -16,8 +15,8 @@ use serde_json::Value;
 pub(crate) async fn read_azure_posture(client: &AzureCloud, connection: &CloudConnection) -> Result<PostureSnapshot> {
     match metrics::target(connection) {
         Some(metrics::Target::AzureSql { server, database }) => azure_sql_posture(client, &server, &database).await,
-        Some(metrics::Target::AzureFlexible { engine, server }) => {
-            azure_flexible_posture(client, &engine, &server).await
+        Some(metrics::Target::AzureFlexible { service, server }) => {
+            azure_flexible_posture(client, &service.resource_type, &server).await
         }
         _ => Err(Error::new(ErrorCode::Unsupported, t!("engine.cloud.not_cloud", name = &connection.name))),
     }
@@ -83,17 +82,15 @@ async fn azure_sql_posture(client: &AzureCloud, server: &str, database: &str) ->
     })
 }
 
-async fn azure_flexible_posture(client: &AzureCloud, engine: &EngineId, server: &str) -> Result<PostureSnapshot> {
+async fn azure_flexible_posture(client: &AzureCloud, resource_type: &str, server: &str) -> Result<PostureSnapshot> {
     #[derive(Deserialize)]
     struct FlexRow {
         public_network: Option<String>,
         password_auth: Option<String>,
         retention_days: Option<u32>,
     }
-    let kind = crate::metrics::azure::flexible_provider(engine)
-        .ok_or_else(|| Error::invalid(t!("collection.invalid_source")))?;
     let query = format!(
-        "resources | where type =~ 'microsoft.{kind}/flexibleservers' and name =~ '{server}' \
+        "resources | where type =~ '{resource_type}' and name =~ '{server}' \
          | project public_network = tostring(properties.network.publicNetworkAccess), \
            password_auth = tostring(properties.authConfig.passwordAuth), \
            retention_days = toint(properties.backup.backupRetentionDays)"

@@ -196,6 +196,7 @@ pub(crate) static CONNECTION: ConnectionProfile = ConnectionProfile {
                 entra: culprit_model::profile::FlexibleEntraSource::ServerProperty,
                 hidden_databases: &["azure_maintenance", "azure_sys"],
                 skip_default: true,
+                io_metric: culprit_model::profile::FlexibleIoMetric::OperationsUsed,
             }),
         }),
         rds: Ok(&[
