@@ -1,10 +1,13 @@
 use crate::telemetry::NativeDataset;
 use crate::{
     WindowSchemaCatalog,
+    collected_resource_analysis::{CollectedCompletedSpillAnalysis, CollectedResourceAnalysis},
     facts::{EngineFact, MssqlFact},
+    retained_synthesis::collected_resources::{completed_spills_in, labelled_section_in},
     telemetry::{CollectionDescription, ObjectDefinitionFact, SnapshotDataset, SourceObservation, TelemetryRecord},
 };
-use culprit_mssql::warehouse_replay::PrimaryObservation;
+use culprit_model::{GenericSection, Result};
+use culprit_mssql::{labelled::labelled, warehouse_replay::PrimaryObservation};
 use culprit_mssql_portable::capture::LabelledSection;
 
 pub(super) const MEMORY: super::operational::MemoryProjection = super::operational::MemoryProjection {
@@ -72,29 +75,21 @@ fn project_schema(catalog: &mut WindowSchemaCatalog, dataset: SnapshotDataset, f
 }
 
 impl super::operational::WindowCapture<'_> {
-    pub(in crate::warehouse_projection) fn append_memory_clerks(
+    /// `None` when the capture holds no memory clerks.
+    pub(super) fn memory_clerks(
         &self,
-        telemetry: &mut crate::WindowTelemetry,
-    ) -> culprit_model::Result<()> {
-        use crate::retained_synthesis::collected_resources::labelled_section_in;
-        if let Ok(analysis) = labelled_section_in(self.capture, self.roster, LabelledSection::MemoryClerks) {
-            telemetry.memory_clerks.push(crate::WindowMemoryClerkPoint {
-                original: self.reference()?,
-                native_clock: self.native_clock.clone(),
-                read_complete: self.capture.is_read_complete(),
-                report: *analysis.report,
-            });
-        }
-        Ok(())
+        sources: &[culprit_model::StateSourceCoverage],
+    ) -> Option<Result<CollectedResourceAnalysis<Box<GenericSection>>>> {
+        let clerks = LabelledSection::MemoryClerks;
+        let holds_clerks = sources.iter().any(|read| read.source == labelled(clerks).decl.source);
+        holds_clerks.then(|| labelled_section_in(self.capture, self.roster, clerks))
     }
 
-    pub(in crate::warehouse_projection) fn append_completed_spills(
+    pub(super) fn completed_spills(
         &self,
         captures: &[&crate::evidence::EvidenceCapture],
         projection: &super::BuiltinWarehouseProjection,
-        telemetry: &mut crate::WindowTelemetry,
-    ) -> culprit_model::Result<()> {
-        use crate::retained_synthesis::collected_resources::completed_spills_in;
+    ) -> Result<CollectedCompletedSpillAnalysis> {
         use culprit_evidence::analytical::evidence::EvidenceFamily;
         use culprit_protocol::WarehouseProjection;
         let capture = self.capture;
@@ -111,19 +106,9 @@ impl super::operational::WindowCapture<'_> {
                 },
             )
         });
-        let spill = definitions
-            .into_iter()
-            .map(Some)
-            .chain([None])
-            .find_map(|definitions| completed_spills_in(capture, definitions, self.roster).ok());
-        if let Some(analysis) = spill {
-            telemetry.spills.push(crate::WindowSpillPoint {
-                original: self.reference()?,
-                native_clock: self.native_clock.clone(),
-                read_complete: capture.is_read_complete(),
-                report: analysis.report,
-            });
-        }
-        Ok(())
+        // The definitions only name the statements. The counters are explained without them too.
+        definitions
+            .and_then(|definitions| completed_spills_in(capture, Some(definitions), self.roster).ok())
+            .map_or_else(|| completed_spills_in(capture, None, self.roster), Ok)
     }
 }

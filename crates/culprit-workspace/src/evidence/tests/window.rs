@@ -601,13 +601,23 @@ async fn open_clickhouse_window(
     rows: Vec<TelemetryRecord>,
     roster: Roster,
 ) -> Result<WarehouseWindowReport> {
+    open_window(source, rows, roster, ["2025-01-01T11:45:00Z", "2025-01-01T12:02:00Z"]).await
+}
+
+async fn open_window(
+    source: CollectionDescription,
+    rows: Vec<TelemetryRecord>,
+    roster: Roster,
+    window: [&str; 2],
+) -> Result<WarehouseWindowReport> {
+    let [from, until] = window.map(String::from);
     let mut fixture = Fixture::capture(source, rows).await;
     let budget = EvidenceReadBudget::default();
     let cancel = CancellationToken::new();
     let resources = fixture.service.resources(&PublishedResourceRequest::default(), budget, &cancel).await.unwrap();
     let request = WarehouseWindowQuery {
         resource: resources.resources.into_iter().next().unwrap().selector,
-        window: PublishedResourceWindow { from: "2025-01-01T11:45:00Z".into(), until: "2025-01-01T12:02:00Z".into() },
+        window: PublishedResourceWindow { from, until },
         as_of: "2030-01-01T00:00:00Z".into(),
         view: WarehouseWindowView::CompatibleWorkload,
         after: None,
@@ -635,6 +645,21 @@ async fn clickhouse_window_opens_a_successful_execution_from_an_archived_family(
     assert_eq!(sample.focus.query_id, "successful-insert");
     assert_eq!(sample.endpoint.as_deref(), Some("checkout"));
     assert_eq!(sample.profile.get("SelectedMarks"), Some(&2));
+}
+
+#[tokio::test]
+async fn a_window_says_which_read_it_could_not_explain() {
+    use crate::capture_fixtures::{memory_clerks, storage};
+    // Memory clerks belong to a server, so nobody can explain them in a capture of one database.
+    let clerks = memory_clerks::memory_clerk_evidence(memory_clerks::MemoryClerkCase::Exact);
+    for ((source, rows), explained) in [(storage::storage_evidence(storage::StorageCase::Exact), 1), (clerks, 0)] {
+        let roster = culprit_portable_roster::builtin_roster();
+        let window = ["2020-01-01T11:45:00Z", "2020-01-01T12:15:00Z"];
+        let report = open_window(source, rows, roster, window).await.unwrap();
+        let told = report.telemetry.map_or(0, |telemetry| telemetry.storage.len() + telemetry.memory_clerks.len());
+        let unexplained = |gap: &&WarehouseWindowGap| matches!(gap, WarehouseWindowGap::UnsupportedOriginal { .. });
+        assert_eq!((told, report.gaps.iter().filter(unexplained).count()), (explained, 1 - explained));
+    }
 }
 
 fn backlog_gauge(scope: MeasurementScope) -> ObservationBody {

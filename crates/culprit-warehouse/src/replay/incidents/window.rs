@@ -198,21 +198,23 @@ impl<'a, D: ArchiveDomain> SelectedWindow<'a, D> {
                 let window = self.request.window.clone();
                 let roster = service.roster.clone();
                 let pipeline = service.pipeline.clone();
-                let (analysis, telemetry) = self
+                let (analysis, telemetry, unexplained) = self
                     .assembly
                     .session
                     .analyze(move |fence| {
                         let captures = captures.iter().map(Arc::as_ref).collect::<Vec<_>>();
                         let analysis =
                             D::workload(&captures, &window, self.superseded, &pipeline, &roster, &|| fence.check())?;
+                        let mut unexplained = Vec::new();
                         let telemetry = if include_telemetry {
-                            D::telemetry(&captures, operational, &roster, &|| fence.check())?
+                            D::telemetry(&captures, operational, &roster, &mut unexplained, &|| fence.check())?
                         } else {
                             None
                         };
-                        Ok((analysis, telemetry))
+                        Ok((analysis, telemetry, unexplained))
                     })
                     .await?;
+                self.gaps.extend(unexplained);
                 (WindowWorkload::Evaluated { analysis: Box::new(analysis) }, telemetry)
             }
             WarehouseWindowView::PublishedAnswers => {

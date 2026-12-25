@@ -267,10 +267,12 @@ pub trait ArchiveDomain:
         roster: &Roster,
         check: &dyn Fn() -> Result<()>,
     ) -> Result<Self::Analysis>;
+    /// A read that can't be explained is added to `gaps`.
     fn telemetry(
         captures: &[&EvidenceCapture<Self>],
         qualified: Self::Qualified,
         roster: &Roster,
+        gaps: &mut Vec<culprit_protocol::WarehouseWindowGap>,
         check: &dyn Fn() -> Result<()>,
     ) -> Result<Option<Self::Telemetry>>;
     fn prepare_window(report: &mut WindowReport<Self>);

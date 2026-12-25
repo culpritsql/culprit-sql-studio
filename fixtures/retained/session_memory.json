@@ -1,0 +1,145 @@
+[
+  {
+    "target": {
+      "scope": "shared",
+      "identity": {
+        "engine": "mysql",
+        "kind": "instance",
+        "namespace": {
+          "id": "native-mysql-instance",
+          "qualifiers": {
+            "network": "fixture-network"
+          }
+        },
+        "native": {
+          "id": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+          "qualifiers": {}
+        }
+      }
+    },
+    "partition": {
+      "kind": "target"
+    },
+    "source": "session-allocation-capture",
+    "observation": {
+      "kind": "snapshot",
+      "data": {
+        "snapshot": {
+          "dataset": {
+            "mysql": "session-memory"
+          },
+          "observed_from": "2020-01-01T12:00:00Z",
+          "observed_until": "2020-01-01T12:00:01Z",
+          "records": 2,
+          "sources": [
+            {
+              "source": "session memory",
+              "state": "collected",
+              "records": 2,
+              "complete_scope": true,
+              "error_code": null,
+              "stopped": null
+            }
+          ]
+        }
+      }
+    },
+    "continuity": "unverified"
+  },
+  [
+    {
+      "stream": "operational-samples",
+      "data": {
+        "source": "session memory",
+        "key": "30ec100d9842e341a3e9920f6ec21f83784a60edafbba8cadfac9aac5a551ba3",
+        "scope": "server",
+        "body": {
+          "kind": "engine",
+          "data": {
+            "engine": "mysql",
+            "fact": {
+              "kind": "session-memory",
+              "data": {
+                "source": "session memory",
+                "identity": {
+                  "id": "61",
+                  "qualifiers": {
+                    "server_started_second": "1577836800",
+                    "server_uuid": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+                  }
+                },
+                "observed_at": "2020-01-01T12:00:00.250000000Z",
+                "session": {
+                  "id": "17",
+                  "generation": "61"
+                },
+                "tracking_enabled": true,
+                "current_bytes": "18446744073709551615",
+                "controlled_current_bytes": "0",
+                "high_water_bytes": "18446744073709551615",
+                "controlled_high_water_bytes": null,
+                "current_context": {
+                  "request": {
+                    "id": "42",
+                    "generation": "9007199254740993"
+                  },
+                  "observed_at": "2020-01-01T12:00:00.750000000Z",
+                  "database": "context-only-other-db",
+                  "query_hash": "context-only-native-digest"
+                },
+                "native_properties": {
+                  "INSTRUMENTED": "YES",
+                  "global_instrumentation": "YES",
+                  "thread_instrumentation": "YES"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "stream": "operational-samples",
+      "data": {
+        "source": "session memory",
+        "key": "2e21cc1c08837a994d3c46b8f5a93e2b86cf308fed4ae786107d5dcbcf82660b",
+        "scope": "server",
+        "body": {
+          "kind": "engine",
+          "data": {
+            "engine": "mysql",
+            "fact": {
+              "kind": "session-memory",
+              "data": {
+                "source": "session memory",
+                "identity": {
+                  "id": "62",
+                  "qualifiers": {
+                    "server_started_second": "1577836800",
+                    "server_uuid": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+                  }
+                },
+                "observed_at": "2020-01-01T12:00:00.500000000Z",
+                "session": {
+                  "id": "18",
+                  "generation": "62"
+                },
+                "tracking_enabled": true,
+                "current_bytes": "0",
+                "controlled_current_bytes": null,
+                "high_water_bytes": "9007199254740993",
+                "controlled_high_water_bytes": "0",
+                "current_context": null,
+                "native_properties": {
+                  "INSTRUMENTED": "YES",
+                  "global_instrumentation": "YES",
+                  "thread_instrumentation": "YES"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+]

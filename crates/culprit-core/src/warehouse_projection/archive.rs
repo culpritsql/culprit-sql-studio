@@ -136,9 +136,10 @@ impl ArchiveDomain for NativeRange {
         captures: &[&EvidenceCapture],
         qualified: Self::Qualified,
         roster: &Roster,
+        gaps: &mut Vec<culprit_protocol::WarehouseWindowGap>,
         check: &dyn Fn() -> Result<()>,
     ) -> Result<Option<Self::Telemetry>> {
-        telemetry::project(captures, qualified, roster, &BuiltinWarehouseProjection, check)
+        telemetry::project(captures, qualified, roster, &BuiltinWarehouseProjection, gaps, check)
     }
     fn prepare_window(report: &mut WindowReport<Self>) {
         crate::prepare_window_report_for_reader(report);

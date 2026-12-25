@@ -11,7 +11,7 @@ use culprit_evidence::original_projection::{
     admit_captures_in, references::from_capture, state::CapturedRows, wait_intervals::WaitIntervals,
 };
 use culprit_model::{Result, UtcInstant};
-use culprit_protocol::{WindowNativeClock, WindowReplicationPoint};
+use culprit_protocol::{WarehouseWindowGap, WindowNativeClock, WindowReplicationPoint};
 use schema::SchemaHeads;
 
 use crate::{
@@ -45,6 +45,7 @@ pub(super) fn project(
     mut operational: OperationalWindows,
     roster: &culprit_model::Roster,
     projection: &BuiltinWarehouseProjection,
+    gaps: &mut Vec<WarehouseWindowGap>,
     check_cancelled: &dyn Fn() -> Result<()>,
 ) -> Result<Option<WindowTelemetry>> {
     let mut telemetry = WindowTelemetry::default();
@@ -102,10 +103,11 @@ pub(super) fn project(
             }
         }
 
-        if capture.families().contains(&EvidenceFamily::ReplicationSamples)
-            && source.observation.snapshot().is_some_and(|snap| snap.dataset == SnapshotDataset::Replication)
-            && let Ok(analysis) = crate::retained_synthesis::collected_resources::replication_in(capture, roster)
-        {
+        let holds_replication = capture.families().contains(&EvidenceFamily::ReplicationSamples)
+            && source.observation.snapshot().is_some_and(|snap| snap.dataset == SnapshotDataset::Replication);
+        let read =
+            holds_replication.then(|| crate::retained_synthesis::collected_resources::replication_in(capture, roster));
+        if let Some(analysis) = window.explained(read, gaps)? {
             telemetry.replication.push(WindowReplicationPoint {
                 original: from_capture(capture)?,
                 native_clock: native_clock.clone(),
@@ -114,7 +116,7 @@ pub(super) fn project(
             });
         }
 
-        window.append_observations(captures, projection, &mut telemetry)?;
+        window.append_observations(captures, projection, &mut telemetry, gaps)?;
 
         if capture.families().contains(&EvidenceFamily::WaitCounterSamples)
             && let Some(snapshot) = source.observation.snapshot()
