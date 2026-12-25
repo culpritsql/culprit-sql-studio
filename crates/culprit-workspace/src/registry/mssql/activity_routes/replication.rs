@@ -495,3 +495,6 @@ async fn selected_hyperscale_topology_reuses_original_header_and_final_witness_w
     assert_eq!(source.query_count(), 9);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
+
+#[cfg(feature = "collector")]
+mod switched;
