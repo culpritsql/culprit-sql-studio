@@ -35,11 +35,14 @@ pub struct Refused {
     pub reason: Message,
 }
 
-/// One report of an engine. `None` is a scan that never asked for it.
+/// `None` is a scan that never asked for the report.
+pub type Explain<Fact, Report> = fn(&ReportContext<'_>, &[&Fact]) -> Option<Result<Report, Refused>>;
+
+/// One report of an engine.
 pub struct ReportDecl<Fact: 'static, Report: 'static> {
     /// Its place among all sections of a report.
     pub slot: PreparationSlot,
-    pub explain: fn(&ReportContext<'_>, &[&Fact]) -> Option<Result<Report, Refused>>,
+    pub explain: Explain<Fact, Report>,
 }
 
 /// An engine's facts, and every report that a scan can make of them.

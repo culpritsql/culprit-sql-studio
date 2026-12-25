@@ -44,13 +44,20 @@ pub struct SavedReportDecl<Fact: 'static, Kind: 'static, Dataset: 'static, Repor
     pub local: Local<Fact, Report>,
 }
 
+/// One report of this engine, in its own types.
+pub type OwnSavedReport<Own> =
+    SavedReportDecl<Own, <Own as SavedReports>::Kind, <Own as SavedReports>::Dataset, <Own as SavedReports>::Report>;
+
 /// An engine's facts, and every report that one saved capture of them can make.
 pub trait SavedReports: Sized + 'static {
     type Kind: Copy + 'static;
     type Dataset: Copy + 'static;
     type Report: 'static;
-    const SAVED: &'static [SavedReportDecl<Self, Self::Kind, Self::Dataset, Self::Report>];
+    const SAVED: &'static [OwnSavedReport<Self>];
 }
+
+type HostExplain<Fact, Report> = Box<dyn Fn(SavedRead<'_, Fact>) -> Result<Report> + Send + Sync>;
+type HostLocal<Fact, Report> = Box<dyn Fn(&Report, &dyn SavedRows<Fact>) -> Result<Value> + Send + Sync>;
 
 /// One saved report of any engine, over the unions of its host.
 pub struct SavedReport<Fact, Kind, Dataset, Report> {
@@ -59,8 +66,8 @@ pub struct SavedReport<Fact, Kind, Dataset, Report> {
     pub dataset: DatasetFields<Dataset>,
     pub archive: Option<&'static str>,
     pub without_query_grant: WithoutQueryGrant,
-    explain: Box<dyn Fn(SavedRead<'_, Fact>) -> Result<Report> + Send + Sync>,
-    local: Box<dyn Fn(&Report, &dyn SavedRows<Fact>) -> Result<Value> + Send + Sync>,
+    explain: HostExplain<Fact, Report>,
+    local: HostLocal<Fact, Report>,
 }
 
 impl<Fact, Kind, Dataset, Report> SavedReport<Fact, Kind, Dataset, Report> {
