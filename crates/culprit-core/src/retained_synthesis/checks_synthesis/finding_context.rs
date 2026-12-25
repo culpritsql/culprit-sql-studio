@@ -15,6 +15,7 @@ pub(super) struct FindingContext<'a> {
     pub rows: FindingRows<'a, Finding>,
     pub evaluated: bool,
     pub evaluations: &'a mut dyn EvaluationSink,
+    pub earlier: Option<&'a [HourPage]>,
     /// For later hours to be compared with.
     pub hours: Vec<HourPage>,
 }

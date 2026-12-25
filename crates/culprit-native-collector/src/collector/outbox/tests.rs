@@ -45,7 +45,7 @@ pub(super) fn request() -> CollectionRequest {
         budget: CollectionBudget::default(),
     }
 }
-pub(super) fn source() -> CollectionDescription {
+pub(in crate::collector) fn source() -> CollectionDescription {
     let mut database =
         culprit_model::DatabaseIdentity::server(engine_ids::MSSQL, "fixture", "fixture.invalid", 1433, None);
     database.incarnation = Some("native-fixture-guid".into());

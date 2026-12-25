@@ -10,9 +10,9 @@ use culprit_model::{
     error::{ErrorDetail, Result},
     error_detail::DeliveryProblem,
     events::EventSource,
-    ledger::{LedgerMeasure, UtcHour},
+    ledger::{HourPage, LedgerMeasure, UtcHour},
     time::canonical_time,
-    workload::share::WorkMeasure,
+    workload::share::{EarlierHours, HourCompared, WorkMeasure},
 };
 use culprit_protocol::settings::{SettingDefaultSource, SettingNature, SettingObservation};
 use culprit_protocol::{
@@ -276,7 +276,7 @@ async fn an_analyzed_hour_comes_with_its_statements() {
     let (source, rows) = recorded_hour();
     let capture = ReadOnlyFixture::capture_selected(source, rows, 302, "2020-01-01T12:00:00Z", QUERY_FAMILIES).await;
     let original = capture.verified_original().unwrap();
-    let hours = policy(false).replay(&[&original], RECORDED_AT, &display(), vec![]).unwrap().hours;
+    let hours = policy(false).replay(&[&original], RECORDED_AT, &display(), vec![], None).unwrap().hours;
     let [hour] = &hours[..] else { panic!("one interval") };
     assert_eq!(
         (&hour.scope, &hour.source),
@@ -291,6 +291,30 @@ async fn an_analyzed_hour_comes_with_its_statements() {
     };
     assert_eq!(elapsed(|subject| *subject == CauseSubject::Database), [5_000.0]);
     assert_eq!(elapsed(|subject| matches!(subject, CauseSubject::Statement { .. })), [5_000.0]);
+}
+
+#[tokio::test]
+async fn a_finding_says_how_much_the_hours_before_had() {
+    let (source, rows) = recorded_hour();
+    let capture = ReadOnlyFixture::capture_selected(source, rows, 302, "2020-01-01T12:00:00Z", QUERY_FAMILIES).await;
+    let original = capture.verified_original().unwrap();
+    let policy = policy(false);
+    let replay = |earlier: Option<&[HourPage]>| {
+        let (originals, display) = ([&original], display());
+        let replayed = policy.replay(&originals, RECORDED_AT, &display, vec![], earlier).unwrap();
+        let mut findings = replayed.diagnosis.findings.iter().map(|row| &row.finding);
+        let recorded = findings.find_map(|finding| finding.facts.recorded_statement.clone()).unwrap();
+        let time = recorded.shares.iter().find(|share| share.measure == WorkMeasure::Elapsed).unwrap();
+        (time.earlier, replayed.hours)
+    };
+    let (unasked, hours) = replay(None);
+    assert_eq!(unasked, None);
+    let before: Vec<_> =
+        (1..=3).map(|before| HourPage { hour: hours[0].hour.earlier(before), ..hours[0].clone() }).collect();
+    let (earlier, same) = replay(Some(&before));
+    let expected = EarlierHours { compared: HourCompared::Usual, hours: 24, read: 3, highest: 5_000.0 };
+    assert_eq!((earlier, same), (Some(expected), hours));
+    assert_eq!(replay(Some(&[])).0.unwrap().compared, HourCompared::TooFewHours);
 }
 
 #[tokio::test]

@@ -12,7 +12,7 @@ use culprit_model::{
     workload::{
         QueryStat, Workload,
         family::{FamilyBasis, FamilyMember, RecordedPeriod, RecordedWork, StatementFamily, StatementId},
-        share::RankedStatements,
+        share::{ComparedStatement, EarlierHours, RankedStatements, WorkMeasure},
     },
 };
 
@@ -184,6 +184,15 @@ impl ScanFixture {
         self.recorded_family(hash, members, |family| {
             family.id = StatementId::HashOnly { hash: hash.into(), schema: None };
             (family.basis, family.text_digest) = (FamilyBasis::QueryHashOnly, None);
+        })
+    }
+
+    /// What was read about the last recorded statement in the hours before.
+    pub fn compared(self, measure: WorkMeasure, earlier: EarlierHours) -> Self {
+        self.workload(|workload| {
+            let ranked = ranked(workload);
+            let statement = ranked.statements.last().expect("a recorded statement").id.clone();
+            ranked.compared.push(ComparedStatement { statement, measure, earlier, is_incident: false });
         })
     }
 
@@ -439,6 +448,7 @@ fn ranked(workload: &mut Workload) -> &mut RankedStatements {
         whole: vec![recorded_hour(RecordedWork::nothing())],
         statements: Vec::new(),
         omitted: None,
+        compared: Vec::new(),
     })
 }
 

@@ -25,6 +25,11 @@ pub fn scope(database: &str, population: &CollectedQueryPopulation) -> Result<Op
     })
 }
 
+/// Whether [`scope`] can have made this scope of the database.
+pub fn is_history_of(database: &str, scope: &str) -> bool {
+    scope.strip_prefix(database).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+}
+
 /// Where an interval was read. Together with its hour it names the page.
 pub struct ReadInterval {
     pub scope: String,
@@ -94,4 +99,4 @@ fn amount_of(work: &RecordedWork, measure: WorkMeasure) -> Option<LedgerValue> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

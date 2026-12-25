@@ -163,6 +163,7 @@ async fn sql_server_suspect_pages_archive_keeps_selected_evidence_distinct_from_
         pipeline: &pipeline,
         origin: AnalysisOrigin::RetainedInput,
         catalogs: &catalogs,
+        earlier: None,
     };
     let database = original.source().target.database().unwrap().clone();
     let engine = RetainedAccess::bind(&roster, owner, database.engine.clone()).unwrap();
@@ -319,7 +320,7 @@ async fn a_closed_hour_hands_every_query_with_its_plans_and_waits_to_the_ranking
     assert_eq!(work.totals.waits.as_ref().unwrap().known_ms, [(culprit_model::WaitClass::Lock, 30.0)].into());
     assert_eq!((unranked, unnamed), (None, None));
 
-    let answer = RankedStatements { whole: vec![], statements: vec![], omitted: None };
+    let answer = RankedStatements { whole: vec![], statements: vec![], omitted: None, compared: vec![] };
     let id = StatementId::HashOnly { hash: "F1".into(), schema: None };
     let (_, contributors, statement) = ranked(Some((answer.clone(), id.clone())));
     assert_eq!((contributors, statement), (Some(answer), Some(id)));
@@ -1045,7 +1046,7 @@ async fn revision_preparation_verifies_the_borrowed_digest_before_owner_admissio
     let prepare = |input: &NativeProjection<'_>, roster: &Roster| {
         let originals: [&NativeProjection<'_>; 1] = [input];
         let selected = SelectedOriginals::check(&originals).unwrap();
-        service.prepare(selected, roster).map(drop)
+        service.prepare(selected, roster, None).map(drop)
     };
     let admitted = culprit_portable_roster::builtin_roster();
     let excluded = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
@@ -1865,7 +1866,7 @@ async fn settings_decline_ties_at_either_selected_endpoint_but_preserve_earlier_
         let duplicate = settings_interval(target.clone(), hour, 473).await;
         let duplicate = duplicate.verified_original().unwrap();
         let inputs: [&NativeProjection<'_>; 5] = [&query, &after, &older, &duplicate, &before];
-        let plan = analyzer.prepare(SelectedOriginals::check(&inputs).unwrap(), &roster).unwrap();
+        let plan = analyzer.prepare(SelectedOriginals::check(&inputs).unwrap(), &roster, None).unwrap();
         let changes = plan.change_evaluations().unwrap();
         if hour == 9 {
             let [
@@ -1926,7 +1927,7 @@ async fn session_settings_cannot_grant_catalog_coverage_or_an_interval_across_ca
         let after = after.verified_original().unwrap();
         let inputs: [&NativeProjection<'_>; 3] = [&query, &before, &after];
         let context = catalogs::CatalogContext::from_originals_in(&query, &inputs, &roster).unwrap();
-        let plan = analyzer.prepare(SelectedOriginals::check(&inputs).unwrap(), &roster).unwrap();
+        let plan = analyzer.prepare(SelectedOriginals::check(&inputs).unwrap(), &roster, None).unwrap();
         let changes = plan.change_evaluations().unwrap();
         let retained = settings::analyze_settings_original_in(&after, pipeline.as_ref(), &roster).unwrap();
         let snapshot = &retained.report.snapshot;
@@ -1963,7 +1964,7 @@ async fn a_settings_primary_requires_its_receipt_even_if_a_tie_withholds_the_com
 
     let mut primary = latest.clone();
     let inputs: [&NativeProjection<'_>; 3] = [&primary, &first, &second];
-    let plan = analyzer.prepare(SelectedOriginals::check(&inputs).unwrap(), &roster).unwrap();
+    let plan = analyzer.prepare(SelectedOriginals::check(&inputs).unwrap(), &roster, None).unwrap();
     assert!(plan.change_evaluations().unwrap().is_empty());
     assert!(plan.context_issues().contains(&DerivedContextIssue::AmbiguousCatalog));
     drop(plan);
@@ -1972,7 +1973,7 @@ async fn a_settings_primary_requires_its_receipt_even_if_a_tie_withholds_the_com
     primary.rows[0] =
         crate::evidence::OriginalProjectionRecord::new(row.row(), row.row_ordinal(), digest(b"unrelated settings"));
     let inputs: [&NativeProjection<'_>; 3] = [&primary, &first, &second];
-    let rejected = analyzer.prepare(SelectedOriginals::check(&inputs).unwrap(), &roster);
+    let rejected = analyzer.prepare(SelectedOriginals::check(&inputs).unwrap(), &roster, None);
     assert_eq!(rejected.err().and_then(|error| error.detail), DeliveryProblem::Integrity.error().detail);
 }
 
@@ -2001,7 +2002,7 @@ async fn borrowed_settings_require_receipts_for_direct_analysis_and_both_compari
         let trio: [&NativeProjection<'_>; 3] = [&query, &after, input];
         let inputs = if baseline { trio.as_slice() } else { pair.as_slice() };
         let changes = SelectedOriginals::check(inputs)
-            .and_then(|selection| analyzer.prepare(selection, &roster))
+            .and_then(|selection| analyzer.prepare(selection, &roster, None))
             .and_then(|plan| plan.change_evaluations());
         let direct = settings::analyze_settings_original_in(input, pipeline.as_ref(), &roster);
         (direct, changes)

@@ -17,7 +17,7 @@ use culprit_model::{
     workload::{
         QueryStat, Workload,
         family::{FamilyBasis, FamilyDifference, StatementFamily, StatementId},
-        share::{RankedStatements, RecordedShare, WorkMeasure},
+        share::{HourCompared, RankedStatements, RecordedShare, WorkMeasure},
     },
 };
 
@@ -43,7 +43,7 @@ pub fn main_shares(ranked: &RankedStatements, statement: &StatementFamily) -> Ve
 
 /// Many calls or rows alone are no reason to look at a statement. Time on a processor is in the CPU time already, and
 /// the other waits don't say what a statement waited for.
-fn measures() -> impl Iterator<Item = WorkMeasure> {
+pub(crate) fn measures() -> impl Iterator<Item = WorkMeasure> {
     let waits = WaitClass::ALL.iter().filter(|class| !matches!(class, WaitClass::Cpu | WaitClass::Other));
     [WorkMeasure::Elapsed, WorkMeasure::Cpu, WorkMeasure::LogicalReads, WorkMeasure::PhysicalReads]
         .into_iter()
@@ -221,7 +221,9 @@ fn words(case: &WorkShare<'_>, handle: String) -> Words {
         ));
     }
     summary.extend(whole_statement(&case.recorded, share.measure));
-    summary.push(t!("check.work_share.summary.not_compared"));
+    if share.earlier.is_none() {
+        summary.push(t!("check.work_share.summary.not_compared"));
+    }
     let mut caveats = Vec::new();
     if !case.is_proven() {
         caveats.push(t!("check.work_share.caveat.hash_only"));
@@ -279,7 +281,23 @@ pub fn whole_statement(recorded: &FindingStatement, said: WorkMeasure) -> Vec<St
     if statement.also_in_callers {
         sentences.push(t!("check.work_share.summary.nested"));
     }
+    sentences.extend(recorded.shares.iter().find(|share| share.measure == said).and_then(earlier_hours));
     sentences
+}
+
+/// Whether so much is normal for the statement. `None` when nobody compared it.
+fn earlier_hours(share: &RecordedShare) -> Option<String> {
+    let earlier = share.earlier?;
+    let (hours, read) = (earlier.hours, earlier.read);
+    let highest = amount(share.measure, earlier.highest);
+    Some(match earlier.compared {
+        HourCompared::Unusual if earlier.highest <= 0.0 => t!("check.work_share.summary.new", hours = hours),
+        HourCompared::Unusual => {
+            t!("check.work_share.summary.unusual", highest = highest, hours = hours, read = read)
+        }
+        HourCompared::Usual => t!("check.work_share.summary.usual", highest = highest, hours = hours, read = read),
+        HourCompared::TooFewHours => t!("check.work_share.summary.too_few_hours", hours = hours, read = read),
+    })
 }
 
 fn difference_words(difference: FamilyDifference) -> String {

@@ -77,6 +77,7 @@ pub fn analyze_statement_counters_in<'a>(
         pipeline,
         origin: culprit_model::analysis_provenance::AnalysisOrigin::RetainedInput,
         catalogs,
+        earlier: None,
     };
     let mut snapshot =
         super::snapshot(primary, database.clone(), projected.workload, projected.partial, &policy, engine)?;

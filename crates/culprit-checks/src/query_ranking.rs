@@ -79,6 +79,7 @@ fn select<'a>(
         whole,
         statements: kept.into_iter().map(|candidate| candidate.statement).collect(),
         omitted: (omitted.statements > 0).then_some(omitted),
+        compared: Vec::new(),
     }
 }
 

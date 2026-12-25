@@ -10,8 +10,11 @@ use culprit_model::{
 };
 use std::collections::BTreeMap;
 
-/// Finds 300 ms of work in the same hour of every original.
-struct HourAnalysis(QueueAnalysis);
+/// Finds 300 ms of work in the same hour of every original, and keeps which hours it got to compare with.
+struct HourAnalysis {
+    queue: QueueAnalysis,
+    earlier: Arc<Mutex<Vec<Vec<HourPage>>>>,
+}
 
 const ELAPSED: LedgerMeasure = LedgerMeasure::Work(WorkMeasure::Elapsed);
 
@@ -20,17 +23,19 @@ fn database() -> LedgerKey {
 }
 
 fn hour() -> UtcHour {
-    UtcHour::containing(&UtcInstant::parse("2020-01-01T06:00:00Z").unwrap())
+    let source = source();
+    UtcHour::containing(&UtcInstant::parse(&source.query_history().unwrap().interval.from).unwrap())
 }
 
 impl Synthesizer for HourAnalysis {
     fn analyzer(&self) -> ComponentVersion {
-        self.0.analyzer()
+        self.queue.analyzer()
     }
     fn rules_version(&self) -> &str {
-        self.0.rules_version()
+        self.queue.rules_version()
     }
     fn synthesize(&self, input: &SynthesisInput) -> Result<Synthesis> {
+        self.earlier.lock().unwrap().push(input.earlier_hours().to_vec());
         let original = input.primary();
         let page = HourPage {
             scope: original.source().target.telemetry_id()?,
@@ -46,12 +51,16 @@ impl Synthesizer for HourAnalysis {
             entries: [(database(), LedgerValue::Sum { amount: 300.0, extent: WorkExtent::Exact })].into(),
             left_out: BTreeMap::new(),
         };
-        Ok(Synthesis { hours: vec![page], ..self.0.synthesize(input)? })
+        Ok(Synthesis { hours: vec![page], ..self.queue.synthesize(input)? })
     }
 }
 
 fn analysis() -> AutomaticSynthesis {
-    let analysis = HourAnalysis(QueueAnalysis { seen: Arc::default(), cancel: None });
+    analysis_with(Arc::default())
+}
+
+fn analysis_with(earlier: Arc<Mutex<Vec<Vec<HourPage>>>>) -> AutomaticSynthesis {
+    let analysis = HourAnalysis { queue: QueueAnalysis { seen: Arc::default(), cancel: None }, earlier };
     AutomaticSynthesis::new(Arc::new(analysis), CompletedCaptureBudget::default()).unwrap()
 }
 
@@ -132,4 +141,24 @@ async fn an_analysis_that_stays_queued_saves_its_hour_the_next_time() {
     let SynthesisTurn::Committed { queue_retired, hours_saved, .. } = turn(&outbox, &automatic).await else { panic!() };
     assert_eq!((queue_retired, hours_saved), (true, true));
     assert_eq!(saved(&outbox).await, all_of_it());
+}
+
+#[tokio::test]
+async fn an_analysis_gets_what_was_read_before_it() {
+    let temp = tempfile::tempdir().unwrap();
+    let (_, mut outbox) = box_at(&temp);
+    let earlier = Arc::default();
+    let automatic = analysis_with(Arc::clone(&earlier));
+    install(&mut outbox, &automatic).await;
+    for _ in 0..2 {
+        complete(&mut outbox).await;
+        assert!(matches!(turn(&outbox, &automatic).await, SynthesisTurn::Committed { hours_saved: true, .. }));
+    }
+    let earlier = earlier.lock().unwrap();
+    let [nothing, first] = &earlier[..] else { panic!("two analyses") };
+    assert_eq!(nothing, &[]);
+    assert_eq!(
+        first.iter().map(|page| (page.hour, page.entries[&database()].size())).collect::<Vec<_>>(),
+        [(hour(), 300.0)]
+    );
 }

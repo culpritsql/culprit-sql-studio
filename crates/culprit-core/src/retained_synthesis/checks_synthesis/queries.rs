@@ -21,6 +21,7 @@ pub(super) fn findings(
         &key,
         context.pipeline,
         catalogs,
+        context.earlier,
         context.engine.roster(),
         |checked| {
             context.hours.extend(checked.hour.cloned());

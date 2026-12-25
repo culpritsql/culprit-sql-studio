@@ -52,6 +52,7 @@ pub(in crate::retained_synthesis) fn analyze_selected(
         pipeline,
         origin: culprit_model::analysis_provenance::AnalysisOrigin::RetainedInput,
         catalogs: &empty_catalogs,
+        earlier: None,
     };
     let mut snapshot = super::snapshot(primary, database, None, !primary.is_read_complete(), &policy, engine)?;
     snapshot.taken_at = header.observed_until.clone();

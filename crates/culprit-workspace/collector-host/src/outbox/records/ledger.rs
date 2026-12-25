@@ -171,6 +171,12 @@ fn count_bytes(tx: &CaptureTx<'_>, scope: i64) -> Result<()> {
     Ok(())
 }
 
+pub fn scope_names(conn: &JournalRead<'_>) -> Result<Vec<String>> {
+    let mut query = conn.db().prepare("SELECT scope FROM ledger_scopes ORDER BY scope").map_err(failed_here!())?;
+    let names = query.query_map([], |row| row.get(0)).map_err(failed_here!())?;
+    names.collect::<rusqlite::Result<_>>().map_err(failed_here!())
+}
+
 /// How many databases and shared resources have pages.
 pub fn scopes(conn: &JournalRead<'_>) -> Result<u64> {
     let count: i64 =

@@ -83,6 +83,7 @@ pub(crate) fn analyze_operational_original_registered(
         pipeline,
         origin: culprit_model::analysis_provenance::AnalysisOrigin::RetainedInput,
         catalogs,
+        earlier: None,
     };
     let mut snapshot = super::snapshot(original, database, None, !original.is_read_complete(), &policy, engine)?;
     snapshot.taken_at = taken_at;

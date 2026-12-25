@@ -45,6 +45,7 @@ pub struct SynthesisInput {
     recorded_at: String,
     display: DerivedDisplayContext,
     context_issues: Vec<SynthesisContextIssue>,
+    earlier_hours: Vec<HourPage>,
 }
 
 impl SynthesisInput {
@@ -65,9 +66,23 @@ impl SynthesisInput {
             environment: None,
             database_name: None,
         };
-        let input = Self { primary, context, recorded_at: canonical_time(&recorded_at)?, display, context_issues };
+        let input = Self {
+            primary,
+            context,
+            recorded_at: canonical_time(&recorded_at)?,
+            display,
+            context_issues,
+            earlier_hours: Vec::new(),
+        };
         validate_capture_references(&input.captures().map(SynthesisCapture::original).collect::<Vec<_>>())?;
         Ok(input)
+    }
+    pub(crate) fn with_earlier_hours(self, earlier_hours: Vec<HourPage>) -> Self {
+        Self { earlier_hours, ..self }
+    }
+    /// What the collector read of the hours before the primary, and of its own hour.
+    pub fn earlier_hours(&self) -> &[HourPage] {
+        &self.earlier_hours
     }
     pub fn context_issues(&self) -> &[SynthesisContextIssue] {
         &self.context_issues

@@ -25,7 +25,7 @@ fn id() -> StatementId {
     hash_only()
 }
 
-fn ranked(from: &str, until: &str, omitted: Option<OmittedStatements>) -> RankedStatements {
+pub(in crate::ledger) fn ranked(from: &str, until: &str, omitted: Option<OmittedStatements>) -> RankedStatements {
     let member = |id: &str, work| FamilyMember {
         query: NativeQueryIdentity { query_id: id.into(), qualifiers: BTreeMap::new() },
         object: None,
@@ -41,10 +41,15 @@ fn ranked(from: &str, until: &str, omitted: Option<OmittedStatements>) -> Ranked
         members: vec![member("1", work(300.0, 0.0)), member("2", work(200.0, 0.0))],
         omitted: None,
     };
-    RankedStatements { whole: vec![period(from, until, work(900.0, 40.0))], statements: vec![statement], omitted }
+    RankedStatements {
+        whole: vec![period(from, until, work(900.0, 40.0))],
+        statements: vec![statement],
+        omitted,
+        compared: vec![],
+    }
 }
 
-fn page(ranked: &RankedStatements) -> Option<HourPage> {
+pub(in crate::ledger) fn page(ranked: &RankedStatements) -> Option<HourPage> {
     let read = ReadInterval {
         scope: "database-1".into(),
         source: "history".into(),
@@ -54,8 +59,8 @@ fn page(ranked: &RankedStatements) -> Option<HourPage> {
     page_of(read, ranked)
 }
 
-const FROM: &str = "2030-05-06T04:00:00Z";
-const UNTIL: &str = "2030-05-06T05:00:00Z";
+pub(in crate::ledger) const FROM: &str = "2030-05-06T04:00:00Z";
+pub(in crate::ledger) const UNTIL: &str = "2030-05-06T05:00:00Z";
 
 #[test]
 fn a_closed_hour_has_the_work_of_each_statement_and_of_the_database() {
@@ -103,6 +108,8 @@ fn a_readable_secondary_has_pages_of_its_own() {
     assert_eq!(of(CollectedQueryPopulation::Unpartitioned).as_deref(), Some("database-1"));
     assert_eq!(of(secondary), Some(format!("database-1/{}", identity.key().unwrap())));
     assert_eq!(of(CollectedQueryPopulation::Unknown), None);
+    let belongs = |scope| is_history_of("database-1", scope);
+    assert!(belongs("database-1") && belongs("database-1/2f") && !belongs("database-12") && !belongs("database"));
 }
 
 #[test]

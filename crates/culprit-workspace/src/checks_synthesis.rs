@@ -9,6 +9,7 @@ use culprit_model::{
     ComponentVersion, Roster,
     derived_diagnosis::{DerivedContextIssue, DerivedDisplayContext},
     error::Result,
+    ledger::HourPage,
 };
 #[cfg(feature = "collector")]
 use culprit_native_collector::collector::synthesis::{Synthesis, SynthesisCapture, SynthesisInput, Synthesizer};
@@ -52,15 +53,16 @@ impl ChecksSynthesizer {
         display: &DerivedDisplayContext,
         context_issues: Vec<DerivedContextIssue>,
     ) -> Result<DerivedDiagnosis> {
-        self.replay(originals, recorded_at, display, context_issues).map(|replayed| replayed.diagnosis)
+        self.replay(originals, recorded_at, display, context_issues, None).map(|replayed| replayed.diagnosis)
     }
 
     fn replay<'a>(
         &'a self,
         originals: &'a [&'a NativeProjection<'a>],
-        recorded_at: &str,
-        display: &DerivedDisplayContext,
+        recorded_at: &'a str,
+        display: &'a DerivedDisplayContext,
         context_issues: Vec<DerivedContextIssue>,
+        earlier: Option<&'a [HourPage]>,
     ) -> Result<synthesis::Replayed<NativeReplay<'a>>> {
         synthesis::analyze_originals_in(
             synthesis::SynthesisRequest {
@@ -72,7 +74,7 @@ impl ChecksSynthesizer {
                 analyzer: self.analyzer(),
                 rules_version: self.rules_version(),
             },
-            |selection, roster| self.inner.prepare(selection, roster),
+            |selection, roster| self.inner.prepare(selection, roster, earlier),
         )
     }
 
@@ -103,7 +105,7 @@ impl Synthesizer for ChecksSynthesizer {
         synthesis::replay_captures_in(input.primary(), &context, SynthesisCapture::verified_original, |originals| {
             let issues = input.derived_context_issues();
             let synthesis::Replayed { diagnosis, hours } =
-                self.replay(originals, input.recorded_at(), input.display(), issues)?;
+                self.replay(originals, input.recorded_at(), input.display(), issues, Some(input.earlier_hours()))?;
             Ok(Synthesis { diagnosis, hours })
         })
     }

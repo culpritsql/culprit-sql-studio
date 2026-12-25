@@ -6,6 +6,7 @@ use culprit_model::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
+mod compared;
 mod growth;
 mod heavy_hour;
 mod pages;
@@ -13,10 +14,11 @@ mod ranked;
 mod reading;
 mod room;
 
-pub use growth::{Grown, Growth};
+pub use compared::{compare, hours_to_compare};
+pub use growth::Growth;
 pub use heavy_hour::{HEAVY_HOUR_MS, HeavyHour, HeavyHourState, HourOfWork, incident_measures};
 pub use pages::{Taken, day, take};
-pub use ranked::{ReadInterval, page_of, scope};
+pub use ranked::{ReadInterval, is_history_of, page_of, scope};
 pub use room::{PageSize, Saving, next_saving, subjects, thin};
 
 /// A day is closed when its hours are older than this many days. Today is one of them.
@@ -77,11 +79,16 @@ pub struct Ledger {
 
 impl Ledger {
     pub fn open(saved: &dyn LedgerPages, scope: &str, window: HoursBefore) -> Result<Self> {
+        Ok(Self::of(saved.hours(scope, window)?, window))
+    }
+
+    /// The pages are all of one scope, and there's one for each source and hour.
+    pub fn of(read: impl IntoIterator<Item = HourPage>, window: HoursBefore) -> Self {
         let mut pages = BTreeMap::<String, BTreeMap<UtcHour, HourPage>>::new();
-        for page in saved.hours(scope, window)? {
+        for page in read {
             pages.entry(page.source.clone()).or_default().insert(page.hour, page);
         }
-        Ok(Self { window, pages })
+        Self { window, pages }
     }
 
     /// Every hour of the window with what is known about it, the oldest first. A missing hour is never left out.

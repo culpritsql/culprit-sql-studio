@@ -2,7 +2,7 @@ use super::*;
 use culprit_check_kit::test_support::{ScanFixture, findings};
 use culprit_model::{
     finding::Finding,
-    workload::{RecordedTotals, RecordedWaits, family::RecordedWork},
+    workload::{RecordedTotals, RecordedWaits, family::RecordedWork, share::EarlierHours},
 };
 
 fn work(calls: f64, elapsed_ms: f64, lock_ms: f64) -> RecordedWork {
@@ -105,4 +105,42 @@ fn a_statement_that_is_not_the_applications_is_left_out() {
     };
     assert_eq!(found(own(UPDATE)).len(), 1);
     assert!(found(own("/* culprit */ SELECT 1")).is_empty());
+}
+
+#[test]
+fn a_finding_says_whether_so_much_is_normal_for_the_statement() {
+    let locks_after = |compared, read, highest| {
+        let earlier = EarlierHours { compared, hours: 24, read, highest };
+        let lock = WorkMeasure::Wait { class: WaitClass::Lock };
+        let [finding] = &found(locks().compared(lock, earlier))[..] else { panic!("one finding") };
+        assert!(!finding.summary.contains("weren't compared"), "{}", finding.summary);
+        finding.summary.clone()
+    };
+    for (compared, read, highest, said) in [
+        (
+            HourCompared::Unusual,
+            20,
+            900.0,
+            "far more than before: in the 24 hours before, it had at most 900 ms in one hour",
+        ),
+        (HourCompared::Unusual, 24, 0.0, "In all 24 hours before, it had none of this, so it's new."),
+        (
+            HourCompared::Usual,
+            23,
+            8_000.0,
+            "isn't far more than before: in the 24 hours before, it had up to 8 s in one hour",
+        ),
+        (HourCompared::TooFewHours, 2, 0.0, "Culprit read only 2 of the 24 hours before"),
+    ] {
+        let summary = locks_after(compared, read, highest);
+        assert!(summary.contains(said), "{said}: {summary}");
+        assert_eq!(summary.contains(&format!("Culprit read {read} of these hours")), read < 24 && read > 2);
+    }
+}
+
+#[test]
+fn hours_of_another_kind_of_work_say_nothing_about_this_one() {
+    let earlier = EarlierHours { compared: HourCompared::Unusual, hours: 24, read: 24, highest: 1.0 };
+    let [finding] = &found(locks().compared(WorkMeasure::Elapsed, earlier))[..] else { panic!("one finding") };
+    assert!(finding.summary.contains("Earlier hours weren't compared"), "{}", finding.summary);
 }

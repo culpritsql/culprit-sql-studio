@@ -73,6 +73,7 @@ pub fn analyze_with_limit_in(
             pipeline,
             origin: culprit_model::analysis_provenance::AnalysisOrigin::ArchivedTelemetry,
             catalogs: &catalogs::CatalogContext::default(),
+            earlier: None,
         },
         roster,
         |_| Ok(()),
@@ -107,6 +108,7 @@ pub fn analyze_original_for_findings(
         analysis_key,
         pipeline,
         catalogs,
+        None,
         roster,
         |checked| inspect(checked.report),
     )?)
@@ -127,11 +129,12 @@ pub(super) fn analyze_history<'policy>(
     analysis_key: &'policy str,
     pipeline: &'policy dyn crate::retained_synthesis::report_parts::ReportPartsBuilder,
     catalogs: &'policy catalogs::CatalogContext,
+    earlier: Option<&'policy [HourPage]>,
     roster: &Roster,
     inspect: impl FnMut(CheckedPopulation<'_>) -> Result<()>,
 ) -> Result<impl Iterator<Item = Result<CollectedQueryAnalysisResult>>> {
     let policy: AnalysisPolicy<'policy> =
-        AnalysisPolicy { analysis_key, pipeline, origin: AnalysisOrigin::RetainedInput, catalogs };
+        AnalysisPolicy { analysis_key, pipeline, origin: AnalysisOrigin::RetainedInput, catalogs, earlier };
     analyze_populations(history, policy, roster, inspect)
 }
 /// Comparison uses the same empty historical Snapshot owner, with only the admitted settings populated.
@@ -150,6 +153,7 @@ pub fn settings_snapshot_in(
         pipeline,
         origin: culprit_model::analysis_provenance::AnalysisOrigin::RetainedInput,
         catalogs: &catalogs,
+        earlier: None,
     };
     let engine = RetainedAccess::resolve(roster, database.engine.clone())?;
     let mut snapshot = snapshot(original, database, None, false, &policy, engine)?;
@@ -184,10 +188,14 @@ fn finish_population(
     engine: RetainedAccess<'_>,
     inspect: &mut dyn FnMut(CheckedPopulation<'_>) -> Result<()>,
 ) -> Result<CollectedQueryAnalysisResult> {
-    let PreparedPopulation { population, totals, query_inputs, workload, partial, limitations: observations } =
+    let PreparedPopulation { population, totals, query_inputs, mut workload, partial, limitations: observations } =
         prepared;
     let runtime_totals = totals.as_ref().map(CapturedTotals::report);
     let hour = hour_of(capture, &population, workload.as_ref())?;
+    let ranked = workload.as_mut().and_then(|workload| workload.contributors.as_mut());
+    if let (Some(ranked), Some(hour), Some(earlier)) = (ranked, &hour, policy.earlier) {
+        ledger::compare(ranked, hour, earlier);
+    }
     let mut snapshot = snapshot(capture, database.clone(), workload, partial, policy, engine)?;
     policy.catalogs.apply(&mut snapshot);
     let mut limitations = report_limitations(
@@ -310,4 +318,6 @@ struct AnalysisPolicy<'a> {
     pipeline: &'a dyn crate::retained_synthesis::report_parts::ReportPartsBuilder,
     origin: culprit_model::analysis_provenance::AnalysisOrigin,
     catalogs: &'a catalogs::CatalogContext,
+    /// What was read of the hours before. `None` where nobody keeps it.
+    earlier: Option<&'a [HourPage]>,
 }

@@ -147,7 +147,7 @@ impl Synthesizer for JobChangeAnalysis {
                     analyzer: self.analyzer(),
                     rules_version: self.rules_version(),
                 };
-                analyze_originals_in(request, |selection, roster| checks.prepare(selection, roster))
+                analyze_originals_in(request, |selection, roster| checks.prepare(selection, roster, None))
                     .map(|replayed| replayed.diagnosis)
             })?;
         let [row] = output.changes.as_mut_slice() else { panic!("one Timescale job event") };

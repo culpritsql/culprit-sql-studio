@@ -2,12 +2,15 @@
 //!
 //! The statement that costs most of an hour is always a finding. It's an incident only if that isn't normal for it:
 //! every database has a most expensive statement, in every hour.
-use super::{Grown, Growth, HoursBefore, Ledger};
+use super::{Growth, HoursBefore, Ledger};
 use culprit_model::{
     cause::CauseSubject,
     ledger::{LedgerKey, LedgerMeasure, Reading, UtcHour},
     waits::WaitClass,
-    workload::{family::StatementId, share::WorkMeasure},
+    workload::{
+        family::StatementId,
+        share::{ComparedStatement, HourCompared, WorkMeasure},
+    },
 };
 
 /// A tenth of an hour. A statement that needs less than that of one session can't be what an application waits for.
@@ -36,7 +39,7 @@ pub enum HeavyHourState {
     /// Nobody can say yet what is normal for it.
     TooFewHours {
         work: HourOfWork,
-        read: usize,
+        read: u16,
     },
     /// The hour, or a part of it, wasn't read. Or it was, but nobody knows whether enough of the work was done by this
     /// statement.
@@ -79,12 +82,26 @@ impl HeavyHour {
             Weight::Light => return HeavyHourState::Below,
             Weight::Unknown => return HeavyHourState::Unknown,
         };
-        match self.growth.compare(now, own.into_iter()) {
-            Grown::Yes { highest_before } => HeavyHourState::Incident { work, highest_before },
-            Grown::No { .. } => HeavyHourState::Below,
-            Grown::TooFewHours { read } => HeavyHourState::TooFewHours { work, read },
-            Grown::Unknown => HeavyHourState::Unknown,
+        let Some(earlier) = self.growth.compare(now, own.into_iter()) else { return HeavyHourState::Unknown };
+        match earlier.compared {
+            HourCompared::Unusual => HeavyHourState::Incident { work, highest_before: earlier.highest },
+            HourCompared::Usual => HeavyHourState::Below,
+            HourCompared::TooFewHours => HeavyHourState::TooFewHours { work, read: earlier.read },
         }
+    }
+
+    /// Whether so much is normal for the statement. That can be said of every kind of work, also of one that never
+    /// opens an incident alone. `None` unless the whole hour was read, which is the last one of the ledger's window.
+    pub fn compare(self, ledger: &Ledger, statement: &StatementId, measure: WorkMeasure) -> Option<ComparedStatement> {
+        let mut own: Vec<_> = readings(ledger, own_key(statement, measure)).collect();
+        let now = own.pop().filter(|now| now.is_whole())?;
+        let can_open = incident_measures().any(|one| one == measure);
+        Some(ComparedStatement {
+            statement: statement.clone(),
+            measure,
+            earlier: self.growth.compare(now, own.into_iter())?,
+            is_incident: can_open && matches!(self.judge(ledger, statement, measure), HeavyHourState::Incident { .. }),
+        })
     }
 
     /// The hour that ended an incident which this one opened. The work that stays high for days is still the same

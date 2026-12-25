@@ -79,6 +79,51 @@ pub struct RecordedShare {
     /// Other statements called this one, and the source counts its time in theirs too. The shares of such statements
     /// can add up to more than the whole.
     pub also_in_callers: bool,
+    /// `None` when nobody compared it with the hours before.
+    pub earlier: Option<EarlierHours>,
+}
+
+/// How much a statement did in the hours before an hour, as far as Culprit read them.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, crate::EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = crate)]
+pub struct EarlierHours {
+    pub compared: HourCompared,
+    /// So many hours before it were looked at, and so many of them were read as a whole.
+    pub hours: u16,
+    pub read: u16,
+    /// The most that it can have done in one of them.
+    pub highest: f64,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[serde(rename_all = "kebab-case")]
+#[engine_owners(api = crate)]
+pub enum HourCompared {
+    /// Far more than in any of them.
+    Unusual,
+    /// Not far more, or it isn't certain that it was.
+    Usual,
+    /// Too few of them were read to know what is normal.
+    TooFewHours,
+}
+
+impl EarlierHours {
+    pub fn is_valid(&self) -> bool {
+        self.read <= self.hours && self.highest.is_finite() && self.highest >= 0.0
+    }
+}
+
+/// One kind of work of a statement that did a large part of it.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = crate)]
+pub struct ComparedStatement {
+    pub statement: StatementId,
+    pub measure: WorkMeasure,
+    pub earlier: EarlierHours,
+    /// It's far more than before, and enough of the hour that somebody has to look at it now.
+    pub is_incident: bool,
 }
 
 impl RecordedShare {
@@ -89,6 +134,7 @@ impl RecordedShare {
             && self.whole > 0.0
             && (1..=self.expected_periods).contains(&self.periods)
             && self.calls.is_none_or(|calls| calls.is_finite() && calls >= 0.0)
+            && self.earlier.is_none_or(|earlier| earlier.is_valid())
             && ObservationBounds::new(&self.from, &self.until).is_some_and(|bounds| bounds.has_positive_duration())
     }
 
@@ -113,6 +159,8 @@ pub struct RankedStatements {
     /// The ones with the most time first.
     pub statements: Vec<StatementFamily>,
     pub omitted: Option<OmittedStatements>,
+    /// Empty when nobody compared this hour with the hours before.
+    pub compared: Vec<ComparedStatement>,
 }
 
 /// What was found in one closed interval.
@@ -163,6 +211,11 @@ impl RankedStatements {
             expected_periods: self.expected_periods()?,
             calls: Some(own.calls),
             also_in_callers: statement.also_in_callers,
+            earlier: self
+                .compared
+                .iter()
+                .find(|compared| compared.statement == statement.id && compared.measure == measure)
+                .map(|compared| compared.earlier),
         };
         share.is_valid().then_some(share)
     }
@@ -178,6 +231,8 @@ impl RankedStatements {
 
     pub fn is_valid(&self) -> bool {
         let intervals: BTreeSet<_> = self.whole.iter().map(|period| &period.interval.native_id).collect();
+        let listed: BTreeSet<_> = self.statements.iter().map(|statement| &statement.id).collect();
+        let compared: BTreeSet<_> = self.compared.iter().map(|one| (&one.statement, one.measure)).collect();
         (1..=MAX_FAMILY_PERIODS).contains(&self.whole.len())
             && intervals.len() == self.whole.len()
             && self.whole.iter().all(RecordedPeriod::is_valid)
@@ -186,6 +241,8 @@ impl RankedStatements {
                 statement.is_valid() && statement.periods().all(|period| intervals.contains(&period.interval.native_id))
             })
             && self.omitted.as_ref().is_none_or(|rest| rest.is_valid())
+            && compared.len() == self.compared.len()
+            && self.compared.iter().all(|one| listed.contains(&one.statement) && one.earlier.is_valid())
     }
 }
 

@@ -83,6 +83,7 @@ fn analyze_admitted(
                 pipeline,
                 origin: culprit_model::analysis_provenance::AnalysisOrigin::ArchivedTelemetry,
                 catalogs,
+                earlier: None,
             };
             let analysis =
                 finish_population(history.original(), history.database(), prepared, &policy, engine, &mut |_| Ok(()))?;

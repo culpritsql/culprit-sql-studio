@@ -128,3 +128,20 @@ fn small_numbers_of_old_hours_go_first_and_the_reader_says_so() {
     let left = hours(&journal, largest, 48, 48);
     assert_eq!((left[..47].to_vec(), left[47]), (vec![NO_PAGE; 47], Reading::known(sum(40.0))));
 }
+
+#[test]
+fn an_interval_is_compared_with_every_history_of_its_own_database() {
+    let root = tempfile::tempdir().unwrap();
+    let mut journal = journal(root.path());
+    let source = crate::collector::outbox::tests::source();
+    let interval = &source.query_history().unwrap().interval;
+    let own = UtcHour::containing(&UtcInstant::parse(&interval.from).unwrap());
+    let database = source.target.telemetry_id().unwrap();
+    let page = |scope: String, hours: i64| HourPage { scope, ..whole(own.earlier(hours).0, 1.0) };
+    let scopes = [database.clone(), format!("{database}/secondary"), format!("{database}2")];
+    write(&mut journal, scopes.iter().flat_map(|scope| [0, 24, 25].map(|hours| page(scope.clone(), hours))).collect());
+    let pages = journal.with_conn(|conn| to_compare(conn, &source)).unwrap();
+    let found: BTreeSet<_> = pages.into_iter().map(|page| (page.scope, own.0 - page.hour.0)).collect();
+    let expected = scopes[..2].iter().flat_map(|scope| [0, 24].map(|hours| (scope.clone(), hours)));
+    assert_eq!(found, expected.collect());
+}

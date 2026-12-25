@@ -50,7 +50,7 @@ fn hours(hours: &[(u32, f64, f64, f64)]) -> RankedStatements {
         omitted: None,
     };
     let whole = hours.iter().map(|&(hour, calls, _, all)| period(hour, calls + 1.0, all)).collect();
-    RankedStatements { whole, statements: vec![update], omitted: None }
+    RankedStatements { whole, statements: vec![update], omitted: None, compared: vec![] }
 }
 
 fn share(ranked: &RankedStatements, measure: WorkMeasure) -> Option<RecordedShare> {
@@ -145,4 +145,32 @@ fn a_ranking_is_complete_and_within_its_limits() {
     assert!(rest(1, runs(0.0)) && rest(1, runs(2.0)));
     // Whose work it is isn't known, but it's a part of what was left out.
     assert!(!rest(0, runs(0.0)) && !rest(1, runs(3.0)) && !rest(1, runs(0.5)));
+}
+
+fn earlier(compared: HourCompared) -> EarlierHours {
+    EarlierHours { compared, hours: 24, read: 20, highest: 70.0 }
+}
+
+#[test]
+fn a_share_brings_what_was_read_about_the_hours_before() {
+    let mut one = hours(&HOURS[..1]);
+    assert_eq!(share(&one, LOCKS).unwrap().earlier, None, "nobody compared it");
+    let statement = one.statements[0].id.clone();
+    let compared =
+        |measure, earlier| ComparedStatement { statement: statement.clone(), measure, earlier, is_incident: false };
+    one.compared = vec![
+        compared(WorkMeasure::Calls, earlier(HourCompared::Usual)),
+        compared(LOCKS, earlier(HourCompared::Unusual)),
+    ];
+    assert!(one.is_valid());
+    assert_eq!(share(&one, LOCKS).unwrap().earlier, Some(earlier(HourCompared::Unusual)));
+    let changed = |change: fn(&mut Vec<ComparedStatement>)| {
+        let mut one = one.clone();
+        change(&mut one.compared);
+        one.is_valid()
+    };
+    assert!(!changed(|compared| compared[0].measure = compared[1].measure), "two answers to one question");
+    assert!(!changed(|compared| compared[0].statement = StatementId::HashOnly { hash: "0B".into(), schema: None }));
+    assert!(!changed(|compared| compared[0].earlier.read = 25));
+    assert!(!changed(|compared| compared[0].earlier.highest = -1.0));
 }

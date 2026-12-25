@@ -6,7 +6,7 @@ use crate::retained_synthesis::RetainedAccess;
 use crate::{Finding, ResolvedSnapshot, telemetry::*};
 use culprit_model::derived_diagnosis::DerivedContextIssue;
 use culprit_model::{ComponentVersion, Engine, error::Error, finding::SubjectKind, locate_error};
-use culprit_model::{Result, Roster, error_detail::DeliveryProblem};
+use culprit_model::{Result, Roster, error_detail::DeliveryProblem, ledger::HourPage};
 use culprit_protocol::derived_diagnosis::{DerivedChangeEvaluation, DerivedDiagnosisDescription};
 
 use crate::retained_synthesis::collected_evidence::settings::SettingsProjection;
@@ -80,10 +80,12 @@ impl ChecksSynthesizer {
     }
     /// The replay service selects the ordered original proofs. Complete the cross-record authority
     /// checks before consulting the roster, running any check or returning a native projection.
+    /// `earlier` has what was read of the hours before the primary, or `None` where nobody keeps it.
     pub fn prepare<'a>(
         &'a self,
         selection: SelectedOriginals<'a, TelemetryRecord>,
         roster: &'a Roster,
+        earlier: Option<&'a [HourPage]>,
     ) -> Result<NativeReplay<'a>> {
         let primary = selection.primary();
         let originals = selection.all();
@@ -124,6 +126,7 @@ impl ChecksSynthesizer {
             catalogs,
             changes,
             change_issues: settings.issues,
+            earlier,
         })
     }
 }
@@ -152,6 +155,7 @@ pub struct NativeReplay<'a> {
     catalogs: CatalogContext,
     changes: ChangePlan<'a, TelemetryRecord, crate::JobExecutionIdentity>,
     change_issues: Vec<DerivedContextIssue>,
+    earlier: Option<&'a [HourPage]>,
 }
 
 impl SynthesisProjection for NativeReplay<'_> {
@@ -193,13 +197,21 @@ impl SynthesisProjection for NativeReplay<'_> {
             catalogs,
             changes,
             change_issues: _,
+            earlier,
         } = self;
         let primary = selection.primary();
         let originals = selection.all();
         let database = primary.source().target.database().map(IncidentDatabaseSelector::from_route).transpose()?;
         let rows = FindingRows::new(description, database, engine.owner().spec(), budget);
-        let mut context =
-            FindingContext { pipeline: builder, engine, rows, evaluations, evaluated: false, hours: Vec::new() };
+        let mut context = FindingContext {
+            pipeline: builder,
+            engine,
+            rows,
+            evaluations,
+            evaluated: false,
+            earlier,
+            hours: Vec::new(),
+        };
         let meaning = declared_meaning(primary.source())?;
         if primary.source().query_history().is_some() {
             queries::findings(&selection, &catalogs, &mut context)?;
