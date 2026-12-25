@@ -1,5 +1,6 @@
 //! The native sampling clock, accounting and thresholds are shared by tier findings and health gauges.
 
+use culprit_check_kit::evidence::LIMIT_REACHED_PERCENT;
 use culprit_model::Severity;
 use culprit_model::resources::{DataIoAccounting, ResourceSample};
 
@@ -8,7 +9,6 @@ pub mod signals;
 const SAMPLE_SECONDS: i64 = 15;
 const MIN_SECONDS: i64 = 30 * 60;
 const MIN_COVERAGE: f64 = 0.8;
-const NEAR_LIMIT_PERCENT: f64 = 95.0;
 const WATCH_SHARE: f64 = 0.1;
 const HIGH_SHARE: f64 = 0.3;
 const EDGE_TOLERANCE: i64 = 2 * SAMPLE_SECONDS;
@@ -81,7 +81,7 @@ impl Dimension {
             last,
             average: values.iter().map(|(_, v)| v).sum::<f64>() / n,
             peak: values.iter().map(|(_, v)| *v).fold(0.0, f64::max),
-            at_limit: values.iter().filter(|(_, v)| *v >= NEAR_LIMIT_PERCENT).count() as f64 / n,
+            at_limit: values.iter().filter(|(_, v)| *v >= LIMIT_REACHED_PERCENT).count() as f64 / n,
             hours: seconds / 3600.0,
             measured: observed >= MIN_SECONDS as f64
                 && seconds >= MIN_SECONDS as f64

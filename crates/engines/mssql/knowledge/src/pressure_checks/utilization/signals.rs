@@ -1,6 +1,6 @@
 //! Display the same qualified native measurements used for tier findings.
 
-use super::{Dimension, MIN_SECONDS, NEAR_LIMIT_PERCENT, ResourceUsage, WATCH_SHARE};
+use super::{Dimension, LIMIT_REACHED_PERCENT, MIN_SECONDS, ResourceUsage, WATCH_SHARE};
 use culprit_model::i18n::{Message, recipe};
 use culprit_model::resources::{DataIoAccounting, LimitUse, ResourceSample, Signal, SignalStatus, SignalUnit};
 use culprit_model::{Severity, SignalScope, format, t};
@@ -59,7 +59,7 @@ impl Dimension {
             Self::Workers => t!("health.resource.label.workers_use"),
             Self::Memory => t!("health.resource.label.memory_use"),
         };
-        let limit = LimitUse { from: NEAR_LIMIT_PERCENT, share: usage.at_limit };
+        let limit = LimitUse { from: LIMIT_REACHED_PERCENT, share: usage.at_limit };
         let used = recipe(|| {
             let span = culprit_model::span::span_words(usage.hours);
             let coverage = selected

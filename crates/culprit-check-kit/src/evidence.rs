@@ -10,6 +10,11 @@ const HOURS_PER_DAY: f64 = 24.0;
 const SECONDS_PER_HOUR: f64 = 3600.0;
 const MIN_ABSENCE_DAYS: f64 = 7.0;
 
+/// From this share of its limit a resource is tight: work still fits, and little more does.
+pub const LIMIT_TIGHT_PERCENT: f64 = 80.0;
+/// From this share of its limit a resource is used up. A sample is an average, so work already waited inside it.
+pub const LIMIT_REACHED_PERCENT: f64 = 95.0;
+
 mod history;
 pub mod requirements;
 #[cfg(test)]
