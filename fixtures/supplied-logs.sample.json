@@ -1805,6 +1805,16 @@
   },
   "options": [
     [
+      "mssql-xe-xel",
+      "mssql-extended-events-xel",
+      "mssql"
+    ],
+    [
+      "mssql-xe-xml",
+      "mssql-extended-events-xml",
+      "mssql"
+    ],
+    [
       "json",
       "postgres-json",
       "postgres"
@@ -1818,16 +1828,6 @@
       "csv",
       "postgres-csv",
       "postgres"
-    ],
-    [
-      "mssql-xe-xel",
-      "mssql-extended-events-xel",
-      "mssql"
-    ],
-    [
-      "mssql-xe-xml",
-      "mssql-extended-events-xml",
-      "mssql"
     ]
   ],
   "xel": {

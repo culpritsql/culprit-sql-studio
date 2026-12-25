@@ -24,6 +24,8 @@ pub const EVENT_XEL: InputFormat = InputFormat {
 };
 
 pub const INPUTS: &[InputFormat] = &[
+    EVENT_XEL,
+    EVENT_XML,
     InputFormat {
         name: "json",
         format: NativeLogFormat::PostgresJson,
@@ -42,8 +44,6 @@ pub const INPUTS: &[InputFormat] = &[
         engine: &culprit_portable_roster::engine_ids::POSTGRES,
         event_extension: None,
     },
-    EVENT_XEL,
-    EVENT_XML,
 ];
 
 pub fn event_extensions() -> impl Iterator<Item = &'static str> {
