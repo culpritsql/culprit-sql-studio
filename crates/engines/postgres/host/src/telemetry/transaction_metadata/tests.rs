@@ -119,7 +119,7 @@ async fn original_at(at: &str) -> (CollectionDescription, ActivityObservation) {
     let before = metadata::activity(&mut io, "fixture.invalid", 9).await.unwrap();
     let context = Context::observe(&mut io, &before).await.unwrap().unwrap().read_context().unwrap();
     let record = native_activity::decode_row(cache_row_at(Some("0"), Some("false"), at), "16384").unwrap();
-    let mut frame = native_activity::ActivityFrame { at: at.into(), records: vec![record], locks: vec![] };
+    let mut frame = native_activity::ActivityFrame::of(at.into(), vec![record]);
     inspection::cache::classify(&mut frame);
     let original = frame.observations().pop().unwrap();
     let source = CollectionDescription {

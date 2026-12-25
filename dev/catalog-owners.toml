@@ -1294,6 +1294,7 @@ keys = [
   "provider.postgres.error.no_virtual_index",
   "provider.postgres.plan.generic",
   "provider.postgres.plan.guessed",
+  "provider.postgres.sessions.left_out",
   "queries.bulk_insert.postgres",
   "queries.many_keys.postgres",
   "view.commit_pipeline.context.maintenance",

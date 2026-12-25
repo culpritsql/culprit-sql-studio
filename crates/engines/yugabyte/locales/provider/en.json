@@ -119,7 +119,6 @@
   "provider.yugabyte.sessions.no_backend": "A YSQL session had no usable backend identity.",
   "provider.yugabyte.sessions.node_scope": "Sessions cover connected YB-TServer {node} only. Enable and authorize cluster views to observe other nodes.",
   "provider.yugabyte.sessions.node_skipped": "A YSQL node was skipped or raised a warning while reading sessions; cluster activity is incomplete.",
-  "provider.yugabyte.sessions.truncated": "Only the first 1,000 YSQL sessions are retained; activity and blocking totals are partial.",
   "provider.yugabyte.sessions.unknown_node": "A YSQL session's node identity is unknown; it cannot be signaled safely.",
   "provider.yugabyte.sessions.unknown_node_scope": "Sessions cover only the connected YB-TServer, whose identity is unknown. Enable and authorize cluster views to observe other nodes.",
   "provider.yugabyte.sessions.young_locks": "Short-lived DocDB locks may be omitted by the server's minimum transaction-age filter.",

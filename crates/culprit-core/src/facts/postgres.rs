@@ -455,7 +455,7 @@ pub fn bind_sessions(
     let locks = read.locks.into_iter().map(bind_backend_lock).collect::<Vec<_>>();
     let blocking = crate::blocking::analyze_in(owner.spec(), &read.sessions, &locks, &read.unresolved_owners);
     crate::LiveState {
-        finished: Default::default(),
+        finished: crate::model::FinishedRead { notes_beside_blocking: read.blocking_is_complete, ..Default::default() },
         taken_at: read.taken_at,
         sessions: read.sessions,
         waits,
@@ -463,7 +463,7 @@ pub fn bind_sessions(
         session_actions: read.session_actions,
         session_action_route: None,
         session_actions_note: None,
-        notes: vec![],
+        notes: read.notes,
         session_census: None,
         activity_census: None,
     }

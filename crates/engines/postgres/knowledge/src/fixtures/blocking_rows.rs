@@ -54,9 +54,5 @@ pub fn metadata(pid: u32, database: &str, waiting: bool) -> Row {
     )
 }
 pub fn activity_frame(rows: Vec<Row>) -> ActivityFrame {
-    ActivityFrame {
-        at: AT.into(),
-        records: rows.into_iter().map(|row| decode_row(row, "42").unwrap()).collect(),
-        locks: Vec::new(),
-    }
+    ActivityFrame::of(AT.into(), rows.into_iter().map(|row| decode_row(row, "42").unwrap()).collect())
 }

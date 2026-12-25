@@ -137,7 +137,7 @@ fn generic_slru_io_extension_or_lock_counts_do_not_select_a_transaction_metadata
         let base = cache_row(Some("0"), Some("false"));
         let mut record = decode_row(base, "16384").unwrap();
         record.facts.as_mut().unwrap().wait.as_mut().unwrap().native_type = Some(format!("{kind}: {event}"));
-        let mut frame = ActivityFrame { at: AT.into(), records: vec![record], locks: vec![] };
+        let mut frame = ActivityFrame::of(AT.into(), vec![record]);
         classify(&mut frame);
         assert_eq!(frame.observations()[0].wait.as_ref().unwrap().class, expected, "{kind}:{event}");
     }

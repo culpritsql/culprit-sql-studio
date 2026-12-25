@@ -121,12 +121,35 @@ async fn healthy_or_young_database_requests_add_no_blocker_context_or_lock_reads
 }
 
 #[tokio::test]
-async fn database_root_row_witness_remains_a_stop_before_any_blocker_read() {
-    let mut reader = Reader::new(vec![Ok(vec![metadata(10, "42", false), metadata(11, "42", false)])]);
-    let error = observe_limited(&mut reader, &poll_sql(180_000, 2), "42", 1).await.err().unwrap();
-    assert_eq!(CollectionStop::from_error(&error), CollectionStop::RowLimit);
+async fn a_read_of_more_sessions_than_fit_keeps_the_first_ones_and_counts_the_others() {
+    let mut reader = Reader::new(vec![Ok(vec![metadata(10, "42", true), metadata(11, "42", false)])]);
+    let frame = observe_limited(&mut reader, &poll_sql(180_000, 2), "42", 1).await.unwrap();
+    assert_eq!((frame.records.len(), frame.native_rows), (1, 2));
+    assert_eq!(frame.records[0].facts.as_ref().unwrap().key.session.id, "10");
+    assert!(!frame.has_every_wait(), "this server didn't say how many of them wait");
     assert_eq!(reader.calls.len(), 1);
     assert_eq!(reader.calls[0].1, 2);
+}
+
+/// The live view leaves out what doesn't fit. Only a missing wait makes its answer about blocking incomplete.
+#[test]
+fn a_live_view_without_some_sessions_is_complete_about_blocking_if_every_wait_is_there() {
+    let roster = inspection::roster();
+    let engine = roster.require(&culprit_postgres_portable::ID).unwrap();
+    for (blocking_is_complete, incomplete) in [(true, false), (false, true)] {
+        let read = culprit_postgres_knowledge::backend_activity::LiveSessions {
+            taken_at: AT.into(),
+            notes: culprit_postgres_knowledge::family::activity::left_out(2, 800).into_iter().collect(),
+            blocking_is_complete,
+            sessions: vec![],
+            unresolved_owners: vec![],
+            locks: vec![],
+            session_actions: vec![],
+        };
+        let live = culprit_core::facts::postgres::bind_sessions(engine, read);
+        assert_eq!(live.notes.len(), 1);
+        assert_eq!(live.blocking_incomplete(), incomplete);
+    }
 }
 
 #[tokio::test]

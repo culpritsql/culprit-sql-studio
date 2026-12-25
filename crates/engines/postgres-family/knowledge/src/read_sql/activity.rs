@@ -4,7 +4,9 @@ use super::{iso_micros, session_text::TextColumns, statements::NativeStatementTe
 use culprit_model::{
     ClientName, Counter, GrammarProfile, Result,
     coverage::UnreadLockWaits,
+    i18n::{MessageValue, ReportText},
     identity::{ActivityKey, NativeActivityIdentity, NativeIdentity},
+    message,
     plan::{PayloadUnavailable, digest},
     time::canonical_time,
 };
@@ -205,6 +207,16 @@ where
 fn is_cut_off(limit: usize, came: usize) -> bool {
     let highest = CollectionBudget::upper_limits().max_snapshot_rows as usize;
     came > limit || (limit >= highest && came >= highest)
+}
+
+/// Says that a view of the live sessions shows `shown` of the `server_has`, if some are missing. `most_useful_first` has
+/// put them in this order.
+pub fn left_out(shown: usize, server_has: u32) -> Option<ReportText> {
+    // A rounded count could say that all of them are here.
+    let count = |sessions: usize| MessageValue::Digits(sessions.to_string());
+    let all = server_has as usize;
+    (all > shown)
+        .then(|| message!("provider.postgres.sessions.left_out", shown = count(shown), all = count(all)).into())
 }
 
 /// A count that the query took before its limit. A query for selected sessions has none.
@@ -566,6 +578,14 @@ mod tests {
             assert_eq!((poll.native_rows, poll.limited), (native_rows, limited), "{all:?} with {rows} rows");
             assert_eq!((poll.rows.len(), poll.waiting_rows), (rows.min(3), None));
         }
+    }
+
+    #[test]
+    fn a_view_of_the_sessions_says_what_it_left_out_and_nothing_if_all_are_there() {
+        assert!(left_out(3, 3).is_none() && left_out(0, 0).is_none());
+        let note = left_out(500, 1_204).unwrap();
+        assert!(note.as_str().starts_with("Shows 500 of this database's 1204 sessions."), "{note:?}");
+        assert!(left_out(3, 4).is_some());
     }
 
     #[test]

@@ -134,7 +134,8 @@ pub struct LiveRow {
 pub struct LiveActivity {
     pub at: String,
     pub rows: Vec<LiveRow>,
-    pub limited: bool,
+    /// How many sessions the server had. `rows` can have fewer.
+    pub native_rows: u32,
 }
 
 pub async fn acquire_live<R, F>(
@@ -203,7 +204,7 @@ where
             })
         })
         .collect::<Result<_>>()?;
-    Ok(LiveActivity { at: read.observed_at, rows, limited: read.limited })
+    Ok(LiveActivity { at: read.observed_at, rows, native_rows: read.native_rows })
 }
 
 /// Only the native type/event establishes a category. A missing event is unknown, not measured CPU time.
@@ -333,7 +334,7 @@ mod tests {
             }))
             .unwrap();
             assert_eq!(live.at, culprit_model::time::canonical_time(AT).unwrap());
-            assert!(!live.limited);
+            assert_eq!(live.native_rows, 2);
             let [qualified, hidden] = live.rows.as_slice() else { panic!("both rows stay visible") };
             assert_eq!(qualified.node.as_deref(), Some(NODE));
             assert_eq!(qualified.elapsed_ms, Some(20.0));

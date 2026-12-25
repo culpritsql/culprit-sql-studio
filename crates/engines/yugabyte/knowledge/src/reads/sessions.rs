@@ -54,7 +54,7 @@ pub async fn read_live(
 
     let partial = observed.notices() != count;
     let (mut live, mut notes) =
-        SessionIndex::from_activity(&p, owner, activity.rows, activity.limited, partial, action_context.as_ref());
+        SessionIndex::from_activity(&p, owner, activity.rows, activity.native_rows, partial, action_context.as_ref());
     let waits = live.read_locks(observed, p.oid, &mut notes).await?;
     let sessions = live.sessions;
     notes.sort_by(|one, other| one.as_str().cmp(other.as_str()));
@@ -111,7 +111,7 @@ impl SessionIndex {
         p: &probe::Probe,
         owner: Engine,
         rows: Vec<LiveRow>,
-        limited: bool,
+        native_rows: u32,
         partial: bool,
         context: Option<&NativeReadContext>,
     ) -> (Self, Vec<ReportText>) {
@@ -125,9 +125,7 @@ impl SessionIndex {
         if partial {
             notes.push(message!("provider.yugabyte.sessions.node_skipped").into());
         }
-        if limited {
-            notes.push(message!("provider.yugabyte.sessions.truncated").into());
-        }
+        notes.extend(crate::family::activity::left_out(rows.len(), native_rows));
 
         let mut index = Self::default();
         for row in rows {

@@ -3,7 +3,9 @@ use crate::{
     relation_locks::PostgresLockPoint,
     transaction_metadata::{ActorWitness, TransactionActor},
 };
-use culprit_model::{ActivityKey, ActivityScopeBasis, ClientName, GrammarProfile, Result, plan::PayloadUnavailable};
+use culprit_model::{
+    ActivityKey, ActivityScopeBasis, ClientName, GrammarProfile, Result, i18n::ReportText, plan::PayloadUnavailable,
+};
 use culprit_postgres_portable::PROFILE;
 use culprit_protocol::{
     CollectionStop, NativeRow, Session, SessionStatementContext,
@@ -82,11 +84,25 @@ impl<R: NativeRow> ActivityRecord<R> {
 
 pub struct ActivityFrame<R> {
     pub at: String,
+    /// How many sessions the server had, and how many of them waited for a lock if it says so. `records` can have fewer.
+    pub native_rows: u32,
+    pub waiting_rows: Option<u32>,
     pub records: Vec<ActivityRecord<R>>,
     pub locks: Vec<LockWait<PostgresLockPoint>>,
 }
 
 impl<R: NativeRow> ActivityFrame<R> {
+    /// A frame of all the sessions that a question was about.
+    pub fn of(at: String, records: Vec<ActivityRecord<R>>) -> Self {
+        Self { at, native_rows: records.len() as u32, waiting_rows: None, records, locks: vec![] }
+    }
+
+    /// None of the sessions that wait for a lock is missing. A server that hides sessions from this login doesn't say how
+    /// many of them wait.
+    pub fn has_every_wait(&self) -> bool {
+        let shown = self.records.iter().filter(|record| activity::waiting_on_lock(&record.row) == Some(true)).count();
+        self.waiting_rows.is_some_and(|waiting| waiting as usize <= shown)
+    }
     pub fn observations(&self) -> Vec<BackendPoint> {
         self.records.iter().filter_map(|row| row.facts.clone()).collect()
     }
@@ -98,22 +114,20 @@ pub fn decode_row<R: NativeRow>(row: R, database_oid: &str) -> Result<ActivityRe
         .transpose()?;
     Ok(ActivityRecord { facts, row, sql: NOT_ASKED })
 }
-pub async fn observe_complete<R, F>(
-    database_oid: &str,
-    limit: usize,
-    query: impl FnOnce(usize) -> F,
-) -> Result<ActivityFrame<R>>
+/// The sessions that fit into `limit`, and how many the server had.
+pub async fn observe<R, F>(database_oid: &str, limit: usize, query: impl FnOnce(usize) -> F) -> Result<ActivityFrame<R>>
 where
     R: NativeRow,
     F: Future<Output = Result<Vec<R>>>,
 {
     let read =
         family_knowledge::activity_point::acquire_with_locks(database_oid, PROFILE.grammar(), limit, query).await?;
-    if read.limited {
-        return Err(CollectionStop::RowLimit.error());
-    }
     let records = read.records.into_iter().map(|(row, facts)| ActivityRecord { facts, row, sql: NOT_ASKED }).collect();
-    Ok(ActivityFrame { at: read.observed_at, records, locks: vec![] })
+    Ok(ActivityFrame {
+        native_rows: read.native_rows,
+        waiting_rows: read.waiting_rows,
+        ..ActivityFrame::of(read.observed_at, records)
+    })
 }
 pub fn selector(record: &ActivityRecord<impl NativeRow>) -> Result<activity::DetailTarget> {
     let facts = record.facts.as_ref().ok_or_else(invalid)?;
@@ -222,6 +236,10 @@ pub fn project(record: &ActivityRecord<impl NativeRow>, command: fn(&str) -> Opt
 
 pub struct LiveSessions {
     pub taken_at: String,
+    /// What this view can't show, in the user's words.
+    pub notes: Vec<ReportText>,
+    /// The notes don't concern who waits for whom.
+    pub blocking_is_complete: bool,
     pub sessions: Vec<Session>,
     pub unresolved_owners: Vec<ActivityWaitOwner>,
     pub locks: Vec<LockWait<PostgresLockPoint>>,

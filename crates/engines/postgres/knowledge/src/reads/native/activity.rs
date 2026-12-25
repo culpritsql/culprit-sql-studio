@@ -108,7 +108,7 @@ pub async fn observe_limited<R: QueryRead>(
     database_oid: &str,
     limit: usize,
 ) -> Result<ActivityFrame> {
-    shared::observe_complete(database_oid, limit, move |cap| async move { reader.query(sql, cap).await }).await
+    shared::observe(database_oid, limit, move |cap| async move { reader.query(sql, cap).await }).await
 }
 
 pub async fn observe_limited_array<R: QueryRead>(
@@ -118,7 +118,7 @@ pub async fn observe_limited_array<R: QueryRead>(
     database_oid: &str,
     limit: usize,
 ) -> Result<ActivityFrame> {
-    shared::observe_complete(
+    shared::observe(
         database_oid,
         limit,
         move |cap| async move { reader.query_array_rows(sql, values, cap).await },

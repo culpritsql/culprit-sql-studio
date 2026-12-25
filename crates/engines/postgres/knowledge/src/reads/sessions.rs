@@ -1,7 +1,10 @@
 //! Live PostgreSQL sessions and guarded actions over one borrowed reader.
 //! Native PID signalling still has a check-to-signal race.
 use super::native::{self, local_context::Context};
-use crate::{backend_activity::LiveSessions, family::session::actions};
+use crate::{
+    backend_activity::LiveSessions,
+    family::{activity::left_out, session::actions},
+};
 use culprit_model::{Engine, Environment, Error, Result, SessionAction, session_number, t};
 use culprit_protocol::{
     CollectionBudget, Session, SessionActionOutcome, SessionActionTarget,
@@ -22,6 +25,8 @@ pub async fn live(
     let meta = native::metadata::read(reader, host, port).await?;
     let action_context = if environment.is_production() { None } else { Context::observe(reader, &meta).await? };
     let mut frame = native::activity::observe(reader, &meta, budget).await?;
+    let notes = left_out(frame.records.len(), frame.native_rows).into_iter().collect();
+    let blocking_is_complete = frame.has_every_wait();
     native::activity::blockers(
         reader,
         &mut frame,
@@ -57,7 +62,15 @@ pub async fn live(
         .collect();
     let unresolved_owners = native::activity::unresolved_owners(&frame);
     let session_actions = actions::offered(&sessions, environment, owner.spec());
-    Ok(LiveSessions { taken_at: frame.at, sessions, unresolved_owners, locks: frame.locks, session_actions })
+    Ok(LiveSessions {
+        taken_at: frame.at,
+        notes,
+        blocking_is_complete,
+        sessions,
+        unresolved_owners,
+        locks: frame.locks,
+        session_actions,
+    })
 }
 
 pub async fn interrupt_from<R: QueryRead>(

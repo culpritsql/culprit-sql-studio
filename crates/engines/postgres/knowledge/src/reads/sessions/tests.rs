@@ -290,3 +290,46 @@ async fn replacement_transport_invalidates_even_an_identical_backend_witness() {
     assert_eq!(reader.calls.len(), before_signal);
     assert_eq!(reader.replies.len(), 1);
 }
+
+/// One of `all` sessions of the server, `waiting` of which wait for a lock.
+fn one_of(pid: &str, waits: bool, all: &str, waiting: Option<&str>) -> Row {
+    let wait = waits.then_some("Lock");
+    let event = waits.then_some("transactionid");
+    row(&[
+        ("observed_at", Some(AT)),
+        ("pid", Some(pid)),
+        ("backend_type", Some("client backend")),
+        ("backend_start", Some(BACKEND)),
+        ("query_start", Some(REQUEST)),
+        ("database_oid", Some("16384")),
+        ("database", Some("shop")),
+        ("state", Some("active")),
+        ("wait_event_type", wait),
+        ("wait_event", event),
+        ("elapsed_ms", Some("2000")),
+        ("rows_in_scope", Some(all)),
+        ("waiting_rows", waiting),
+    ])
+}
+
+/// A pool of 800 connections used to end the whole view with an error, just when somebody needs it.
+#[tokio::test]
+async fn a_view_of_more_sessions_than_fit_shows_the_most_useful_ones_and_counts_the_rest() {
+    for (all, waiting, note, complete) in [
+        ("2", Some("0"), None, true),
+        ("800", Some("0"), Some("Shows 2 of this database's 800 sessions."), true),
+        ("800", Some("1"), Some("Shows 2 of this database's 800 sessions."), false),
+        ("800", None, Some("Shows 2 of this database's 800 sessions."), false),
+    ] {
+        let sessions = vec![one_of("42", false, all, waiting), one_of("43", false, all, waiting)];
+        let mut reader =
+            Reader { replies: [Ok(vec![metadata()]), Ok(sessions), Ok(vec![])].into(), ..Default::default() };
+        let budget = CollectionBudget { max_snapshot_rows: 2, ..Default::default() };
+        let live = live(&mut reader, HOST, PORT, fixture_owner(), Environment::Production, &budget).await.unwrap();
+        assert_eq!(live.sessions.len(), 2, "{all} sessions");
+        let said = live.notes.iter().map(|note| note.as_str()).collect::<Vec<_>>();
+        assert_eq!(said.len(), usize::from(note.is_some()));
+        assert!(note.is_none_or(|note| said[0].starts_with(note)), "{said:?}");
+        assert_eq!(live.blocking_is_complete, complete, "{waiting:?} wait");
+    }
+}
