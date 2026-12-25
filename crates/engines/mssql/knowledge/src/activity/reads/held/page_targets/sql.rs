@@ -119,7 +119,11 @@ fn header_clock() -> &'static str {
 
 /// A page has one header. SQL Server expects a thousand from the function, and would reserve memory to sort them: the
 /// read would wait in the same queue as the requests of a memory incident.
+///
+/// The function fails for a page that isn't there, and would take the headers of all other pages with it. Such a page gets
+/// an empty header instead. The arguments are guarded as well, because SQL Server may call the function before it filters.
 fn header_select(database: &str, catalog: &str, guard: &str, path: &str) -> String {
+    let present = "f.type=0 AND f.state=0 AND a.page_id<f.size";
     format!(
         r#"
 SELECT /* culprit */
@@ -137,8 +141,9 @@ SELECT /* culprit */
 FROM @targets.nodes('{path}') t(n)
 CROSS APPLY(SELECT t.n.value('@ordinal[1]','int') AS ordinal,t.n.value('@database[1]','int') AS database_id,
  t.n.value('@file[1]','int') AS file_id,t.n.value('@page[1]','int') AS page_id) a
-OUTER APPLY(SELECT TOP (1) i.* FROM sys.dm_db_page_info({database},a.file_id,a.page_id,'LIMITED') i) p
 LEFT JOIN {catalog}.database_files f ON f.file_id=a.file_id
+OUTER APPLY(SELECT TOP (1) i.* FROM sys.dm_db_page_info({database},CASE WHEN {present} THEN a.file_id ELSE 1 END,
+  CASE WHEN {present} THEN a.page_id ELSE 0 END,'LIMITED') i WHERE {present}) p
 LEFT JOIN {catalog}.all_objects o ON o.object_id=p.object_id
 LEFT JOIN {catalog}.schemas s ON s.schema_id=o.schema_id
 LEFT JOIN {catalog}.indexes i ON i.object_id=p.object_id AND i.index_id=p.index_id

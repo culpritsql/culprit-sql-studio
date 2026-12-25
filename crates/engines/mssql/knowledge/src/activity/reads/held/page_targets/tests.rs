@@ -643,3 +643,21 @@ fn a_page_has_one_header_so_the_statement_needs_no_memory_grant() {
         assert_eq!(statement.matches("SELECT TOP (1) i.* FROM sys.dm_db_page_info(").count(), pages, "{statement}");
     }
 }
+
+#[test]
+fn a_page_that_is_not_there_does_not_take_the_headers_of_the_others_with_it() {
+    for (statement, pages) in
+        [(sql::headers(), 1), (sql::shared_tempdb_headers(), 1), (sql::headers_with_shared_tempdb(), 2)]
+    {
+        let calls: Vec<_> = statement.split("sys.dm_db_page_info(").skip(1).collect();
+        assert_eq!(calls.len(), pages);
+        for call in calls {
+            let call = call.split(") p\n").next().unwrap();
+            let present = "f.type=0 AND f.state=0 AND a.page_id<f.size";
+            // SQL Server may call the function before it filters, so its arguments must be a page that always exists.
+            assert!(call.contains(&format!("CASE WHEN {present} THEN a.file_id ELSE 1 END")), "{call}");
+            assert!(call.contains(&format!("CASE WHEN {present} THEN a.page_id ELSE 0 END")), "{call}");
+            assert!(call.ends_with(&format!("WHERE {present}")), "{call}");
+        }
+    }
+}
