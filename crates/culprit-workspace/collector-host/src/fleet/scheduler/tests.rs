@@ -114,7 +114,7 @@ fn a_failure_is_the_reads_own_only_when_the_read_has_ended_and_the_server_answer
         assert_eq!(waits(stop, failed, settled), RESOURCE_GAP, "{stop:?}");
     }
     for source_work in [None, Some(SourceWorkState::Active), Some(SourceWorkState::Unconfirmed)] {
-        for stop in own.into_iter().chain(shared).chain(busy).chain([Stop::SourceNotReady]) {
+        for stop in own.into_iter().chain(shared).chain(busy).chain([Stop::SourceNotReady, Stop::AdmissionExpired]) {
             for code in [failed, Some(ErrorCode::PermissionDenied)] {
                 assert_eq!(waits(stop, code, source_work), RESOURCE_GAP, "{stop:?} {source_work:?}");
             }

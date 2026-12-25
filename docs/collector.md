@@ -2819,6 +2819,7 @@ Each schedule also tells what its last attempt brought:
 | Only a part could be read | 0 | absent | `partial` | since that read |
 | The read failed | 1 | for example `invalid-page` or `timed-out` | absent, or `partial` | since the last complete read, so it grows |
 | The source couldn't be read | 1 | `source-unavailable` | absent | since the last complete read, so it grows |
+| The credentials or the connection weren't ready within five seconds, so nothing was sent | 1 | `admission-expired` | absent | since the last complete read, so it grows |
 | The server or its pool was busy | 1 | `pressure`, or `pressure-unavailable` when its load is unknown | absent | since the last complete read, so it grows |
 
 `…` stands for `culprit_collector`. Not every source says how much it covers: activity polls, query history and
@@ -2840,6 +2841,10 @@ Only a full outbox gives a schedule no reason, because every read waits for room
 without any reason means that a read was missed: nothing tried it, and nothing held it back on purpose. When a pool's
 rest or a hold ends, the reason goes away at once, and each schedule stays overdue until its own next read. Let an alert
 wait for that.
+
+`culprit_collector_stopped_operations_total{connection,reason}` counts reads and other work that ended early, with
+their follow-ups, by the same reasons. A rising `admission-expired` means that the collector waits too long for the
+credentials of a read, for example for a token: nothing was sent, and the database has no part in it.
 
 `culprit_collector_schedule_lost_history_seconds_total` adds up the history that expired before a schedule read it.
 Unknown completion age is absent. Each line of a schedule has the names from the configuration as its labels:

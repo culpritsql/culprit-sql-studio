@@ -39,15 +39,18 @@ impl<N> ScheduledJob<N> {
         let is_poll = ScheduleClass::for_schedule(&self.job.schedule) == ScheduleClass::Incident;
         let ran = match kind {
             OutcomeKind::NoRoom | OutcomeKind::NotStarted | OutcomeKind::Skipped { .. } => return,
-            OutcomeKind::Pressure => false,
+            // The others that are due go first now.
+            OutcomeKind::Pressure | OutcomeKind::AdmissionExpired => false,
             _ => true,
         };
         if ran || is_poll {
             self.last_start = Some(started);
         }
-        if ran {
+        // A poll that couldn't start in time held the slot for as long, and it does so again if it can't the next time.
+        let expired = is_poll && matches!(kind, OutcomeKind::AdmissionExpired);
+        if ran || expired {
             self.longest = self.longest.max(elapsed);
-            self.is_measured |= matches!(kind, OutcomeKind::Complete);
+            self.is_measured |= expired || matches!(kind, OutcomeKind::Complete);
         }
     }
 
@@ -77,7 +80,7 @@ impl<N: Clone + Eq> Scheduler<N> {
     }
 
     pub(super) fn asked_for(&mut self, key: &str, outcome: &Outcome, elapsed: Duration) {
-        let asked = !matches!(outcome.kind(), OutcomeKind::NoRoom | OutcomeKind::NotStarted | OutcomeKind::Withheld);
+        let asked = !outcome.kind().sent_nothing();
         if let Some(pending) = self.focused.get(key).filter(|_| asked) {
             let longest = self.questions.entry(pending.job.recipe_id.clone()).or_default();
             *longest = (*longest).max(elapsed);

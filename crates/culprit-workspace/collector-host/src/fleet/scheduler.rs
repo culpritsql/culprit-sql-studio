@@ -81,6 +81,8 @@ struct ScheduledJob<N> {
     last_start: Option<Duration>,
     longest: Duration,
     is_measured: bool,
+    /// How many of its last admissions in a row expired before it could start.
+    expired: u32,
 }
 pub enum Outcome {
     Complete,
@@ -93,9 +95,12 @@ pub enum Outcome {
     ReadUnavailable,
     /// The read has ended, and what failed is its own: its page, its size or its reach. Its next try may work.
     ReadFailed,
-    /// Admission expired or was canceled before any native work, or the saved connection can't be used. Only this job
-    /// owes a retry.
+    /// The read was canceled before any native work, or the saved connection can't be used. Only this job owes a retry.
     NotStarted,
+    /// The collector wasn't ready to start the read in time, so it sent nothing and nobody owes a rest. The next try
+    /// comes at once and gets an admission of its own. The next ones wait for a minute and then longer each time, but not
+    /// longer than the period, because a collector that is never ready in time would do nothing else.
+    AdmissionExpired,
     /// The outbox was full, so nothing was attempted. The job keeps its turn and its source owes no rest.
     NoRoom,
     /// The read has ended, and it doesn't show whether it or its server was the reason. After a poll the whole pool
@@ -127,6 +132,8 @@ pub enum Outcome {
 pub enum FocusRetry {
     More,
     NotStarted,
+    /// [`Outcome::AdmissionExpired`].
+    AdmissionExpired,
     NoRoom,
     Withheld,
     /// [`Outcome::ReadUnavailable`] or [`Outcome::ReadFailed`].
@@ -142,6 +149,7 @@ enum OutcomeKind {
     Withheld,
     NotReady,
     NotStarted,
+    AdmissionExpired,
     NoRoom,
     /// Only the read itself failed, which says nothing about the pool.
     LocalFailure,
@@ -153,12 +161,16 @@ enum OutcomeKind {
     },
 }
 impl OutcomeKind {
+    /// Nothing was sent, so there is nothing to rest from.
+    fn sent_nothing(self) -> bool {
+        matches!(self, Self::NotStarted | Self::AdmissionExpired | Self::NoRoom | Self::Withheld)
+    }
     fn failures_after(self, previous: u32) -> Result<u32> {
         match self {
             Self::Failed | Self::Stopped | Self::NotStarted | Self::LocalFailure | Self::Pressure => {
                 previous.checked_add(1).ok_or_else(|| locate_error!(state_failed()))
             }
-            Self::NotReady | Self::NoRoom | Self::Withheld => Ok(previous),
+            Self::NotReady | Self::NoRoom | Self::Withheld | Self::AdmissionExpired => Ok(previous),
             Self::Complete | Self::Skipped { .. } => Ok(0),
         }
     }
@@ -175,6 +187,7 @@ impl Outcome {
         match stopped {
             CollectionStop::Pressure | CollectionStop::PressureUnavailable => Self::Pressure,
             _ if may_still_run => Self::Failed,
+            CollectionStop::AdmissionExpired => Self::AdmissionExpired,
             CollectionStop::TimedOut | CollectionStop::Cancelled if never_ran => Self::NotStarted,
             CollectionStop::SourceNotReady => Self::NotReady,
             // The server answered. The answer can't be used, is larger than its budget or lacks a part.
@@ -228,6 +241,9 @@ impl Outcome {
                 OutcomeKind::LocalFailure
             }
             Self::NotStarted | Self::FocusedRetry { reason: FocusRetry::NotStarted, .. } => OutcomeKind::NotStarted,
+            Self::AdmissionExpired | Self::FocusedRetry { reason: FocusRetry::AdmissionExpired, .. } => {
+                OutcomeKind::AdmissionExpired
+            }
             Self::NoRoom | Self::FocusedRetry { reason: FocusRetry::NoRoom, .. } => OutcomeKind::NoRoom,
             Self::FocusedRetry { reason: FocusRetry::Withheld, .. } => OutcomeKind::Withheld,
             Self::ReadStopped | Self::FocusedRetry { reason: FocusRetry::Stopped, .. } => OutcomeKind::Stopped,
@@ -363,6 +379,7 @@ impl<N: Clone + Eq> Scheduler<N> {
                             last_start: None,
                             longest: Duration::ZERO,
                             is_measured: false,
+                            expired: 0,
                         });
                     }
                 }
@@ -508,7 +525,7 @@ impl<N: Clone + Eq> Scheduler<N> {
         self.finish_with_cost(now, outcome, ReadCost::default())
     }
     pub fn finish_with_cost(&mut self, now: Duration, outcome: Outcome, cost: ReadCost) -> Result<()> {
-        if matches!(outcome.kind(), OutcomeKind::NotStarted | OutcomeKind::NoRoom | OutcomeKind::Withheld)
+        if outcome.kind().sent_nothing()
             && (cost != ReadCost::default()
                 || matches!(outcome, Outcome::FocusedRetry { source_work, .. } if source_work != SourceWorkState::NotStarted))
         {
@@ -562,9 +579,11 @@ impl<N: Clone + Eq> Scheduler<N> {
         pending.continuation = pending.continuation_after(outcome)?;
         let usual = pending.next_delay(outcome);
         let delay = pending.early_retry(outcome, usual).unwrap_or(usual);
-        if !matches!(kind, OutcomeKind::NoRoom) {
+        if !matches!(kind, OutcomeKind::NoRoom | OutcomeKind::AdmissionExpired) {
             pending.early_by = usual - delay;
         }
+        pending.expired =
+            if matches!(kind, OutcomeKind::AdmissionExpired) { pending.expired.saturating_add(1) } else { 0 };
         pending.due = now.saturating_add(delay);
         if matches!(kind, OutcomeKind::Complete) {
             pending.due = self.renewed_deadline(&pending, now);
@@ -578,7 +597,7 @@ impl<N: Clone + Eq> Scheduler<N> {
         }
         let reservation = native_reservation(&schedule.budget);
         let mut resource = self.resource_completion(&pending.job.resource, now, kind, spacing, reservation, is_poll)?;
-        if !matches!(kind, OutcomeKind::Skipped { .. } | OutcomeKind::NoRoom) {
+        if !matches!(kind, OutcomeKind::Skipped { .. } | OutcomeKind::NoRoom | OutcomeKind::AdmissionExpired) {
             resource.last_reads.record(schedule, now.saturating_sub(elapsed));
             resource.refused_question &= is_poll;
             if was_early && !matches!(kind, OutcomeKind::NotStarted) {
@@ -675,10 +694,7 @@ impl<N: Clone + Eq> Scheduler<N> {
         let mut resource = self.resources.get(key).cloned().ok_or_else(|| locate_error!(state_failed()))?;
         resource.attempts = resource.attempts.checked_add(1).ok_or_else(|| locate_error!(state_failed()))?;
         resource.max_reservation = resource.max_reservation.max(reservation);
-        if !matches!(
-            outcome,
-            OutcomeKind::Skipped { .. } | OutcomeKind::NotStarted | OutcomeKind::NoRoom | OutcomeKind::Withheld
-        ) {
+        if !matches!(outcome, OutcomeKind::Skipped { .. }) && !outcome.sent_nothing() {
             resource.polled_last = is_poll;
             let poll_delay = match outcome {
                 OutcomeKind::Pressure => {
@@ -760,6 +776,14 @@ impl<N> ScheduledJob<N> {
     fn next_delay(&self, outcome: &Outcome) -> Duration {
         if matches!(outcome.kind(), OutcomeKind::Skipped { more: true } | OutcomeKind::NoRoom) {
             return Duration::ZERO;
+        }
+        if matches!(outcome.kind(), OutcomeKind::AdmissionExpired) {
+            // Each try holds up every other read for five seconds.
+            if self.expired == 0 {
+                return Duration::ZERO;
+            }
+            let every = Duration::from_secs(u64::from(self.job.schedule.every_seconds));
+            return failure_delay(MIN_RESOURCE_GAP_SECONDS, self.expired).min(every);
         }
         if matches!(outcome, Outcome::Expired { resume: true })
             || matches!(outcome, Outcome::ContinueBatch(_)) && self.continuation.is_some()

@@ -49,6 +49,8 @@ struct State {
     schedules: BTreeMap<(String, String), Schedule>,
     /// The latest one by target and recipe. A recipe isn't a schedule of its own.
     followup_delays: BTreeMap<(String, String), FollowupDelay>,
+    /// How often a read or other work ended early, by connection and reason. Follow-ups count too.
+    stops: BTreeMap<(String, String), u64>,
     delivery_errors: BTreeMap<String, u64>,
     deliveries: u64,
     failure_diagnostics: BTreeMap<FailureLabels, u64>,
@@ -255,6 +257,7 @@ impl CollectorHealth {
                 initialized: false,
                 schedules,
                 followup_delays: BTreeMap::new(),
+                stops: BTreeMap::new(),
                 delivery_errors: BTreeMap::new(),
                 deliveries: 0,
                 failure_diagnostics: BTreeMap::new(),
@@ -371,14 +374,21 @@ impl CollectorHealth {
             }
             None => None,
         };
+        let stopped = match event.status {
+            CollectionStatus::Incomplete(stopped) => Some((event.connection.clone(), word(stopped)?)),
+            CollectionStatus::Complete => None,
+        };
         self.with(|state| {
-            if let Some((delay, key)) = followup
-                && state
-                    .schedules
-                    .iter()
-                    .any(|((target, _), known)| *target == event.target && known.connection == event.connection)
-            {
+            let is_known = state
+                .schedules
+                .iter()
+                .any(|((target, _), known)| *target == event.target && known.connection == event.connection);
+            if let Some((delay, key)) = followup.filter(|_| is_known) {
                 state.followup_delays.insert(key, delay);
+            }
+            if let Some(stopped) = stopped.filter(|_| is_known) {
+                let count = state.stops.entry(stopped).or_default();
+                *count = count.saturating_add(1);
             }
             let now = Instant::now();
             state.last_attempt = Some(now);
@@ -550,6 +560,14 @@ impl CollectorHealth {
         for FollowupDelay { labels, milliseconds } in state.followup_delays.values() {
             writeln!(body, "culprit_collector_followup_delay_milliseconds{{{labels}}} {milliseconds}")
                 .map_err(|_| locate_error!(metric_error()))?;
+        }
+        for ((connection, reason), count) in &state.stops {
+            let connection = label(connection);
+            writeln!(
+                body,
+                "culprit_collector_stopped_operations_total{{connection=\"{connection}\",reason=\"{reason}\"}} {count}"
+            )
+            .map_err(|_| locate_error!(metric_error()))?;
         }
         for (problem, count) in &state.delivery_errors {
             writeln!(body, "culprit_collector_delivery_errors_total{{problem=\"{problem}\"}} {count}")

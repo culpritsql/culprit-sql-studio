@@ -7,6 +7,7 @@ check.unstable_query.verify.server_log
 check.unstable_query.verify.slow_query_log
 check.unstable_query.wait.storage_checkpoint
 check.unstable_query.wait.storage_commit
+collection.admission_expired
 collection.cancellation_unconfirmed
 collection.invalid_source
 collection.source_not_ready

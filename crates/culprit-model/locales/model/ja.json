@@ -1,6 +1,7 @@
 {
   "_meta": {
     "source_hashes": {
+      "collection.admission_expired": "a2e366f7184a0b16e49f7ba052f2befa3abfe73af46915c7a1a06da871afcb43",
       "collection.cancellation_unconfirmed": "e1238875001b3e315dbe2bba1ad99a27ecd5695316e0ccef480663e3954ddb44",
       "collection.catalog_part.end": "746422c62a271b38dcef2ff91cb188fef1131f6a9f6ee370884ae94c367712ab",
       "collection.catalog_part.middle": "6dfef10ace5d71ee9454572e28c1b5c77abfadc4f9c619d78320471fc253ff83",
@@ -138,6 +139,7 @@
       "view.dashboard.unavailable": "ba691ba042bcedd9a61a36f5969026bc95859dccdc7e47f24e6bce35673baf2f"
     }
   },
+  "collection.admission_expired": "この読み取りの資格情報または接続が 5 秒以内に準備できなかったため、データベースには何も送信されませんでした。",
   "collection.cancellation_unconfirmed": "SQL のキャンセルが確認できなかったため、ステートメントがサーバーでまだ実行されている可能性があります。停止したことを確認するまで、この接続はブロックされます。",
   "collection.catalog_part.end": "{source} はオブジェクト ID {from} 以降しか読み取っていません。カタログが 1 回の読み取りに収まらなかったため、分割して読み取ります。",
   "collection.catalog_part.middle": "{source} はオブジェクト ID {from} から {to} までしか読み取っていません。カタログが 1 回の読み取りに収まらなかったため、分割して読み取ります。",

@@ -3300,6 +3300,7 @@ prefixes = [
 keys = [
   "check.unstable_query.verify.server_log",
   "check.unstable_query.wait.storage_commit",
+  "collection.admission_expired",
   "collection.cancellation_unconfirmed",
   "collection.catalog_part.end",
   "collection.catalog_part.middle",

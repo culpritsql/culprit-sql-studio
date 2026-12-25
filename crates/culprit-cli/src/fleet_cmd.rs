@@ -5,6 +5,7 @@ use crate::{
 use clap::Args;
 use culprit_core::telemetry::*;
 use culprit_model::error::{Error, Result};
+use culprit_model::error_detail::CollectionStop;
 use culprit_native_collector::collector::fleet::FleetJournal;
 use culprit_native_collector::collector::fleet::FleetRunner;
 use culprit_native_collector::collector::outbox::Outbox;
@@ -143,6 +144,8 @@ fn description(event: &FleetCollectionEvent) -> String {
         }
     } else if event.diagnostic.as_ref().and_then(|diagnostic| diagnostic.locator()) == Some(CLOCK_MOVED_BACK) {
         culprit_model::t!("fleet.cli.clock_moved_back", connection = &event.connection, schedule = &event.schedule)
+    } else if event.status == CollectionStatus::Incomplete(CollectionStop::AdmissionExpired) {
+        culprit_model::t!("fleet.cli.admission_expired", connection = &event.connection, schedule = &event.schedule)
     } else {
         culprit_model::t!("fleet.cli.incomplete", connection = &event.connection, schedule = &event.schedule)
     }
@@ -151,7 +154,6 @@ fn description(event: &FleetCollectionEvent) -> String {
 #[cfg(test)]
 mod tests {
     use culprit_model::error::{ExpectedValue, FoundValue, RefusedAnswer};
-    use culprit_model::error_detail::CollectionStop;
     use culprit_model::{ErrorCode, StateSourceCoverage};
     use culprit_protocol::{CollectionStatus, FleetCollectionEvent, FleetWork, RefusedFollowup};
 
@@ -242,6 +244,32 @@ mod tests {
             event_line(&event, Format::Text).unwrap(),
             "The clock of this machine was set back, so shop (resources) waits. It goes on when the clock has passed the \
              end of its last read again.\nRule: fleet.window.clock_moved_back"
+        );
+    }
+
+    #[test]
+    fn a_read_that_the_collector_started_too_late_is_no_fault_of_the_database() {
+        let error = CollectionStop::AdmissionExpired.error();
+        let event = FleetCollectionEvent {
+            target: "database".into(),
+            connection: "shop".into(),
+            schedule: "activity".into(),
+            work: FleetWork::Capture,
+            status: CollectionStatus::Incomplete(CollectionStop::AdmissionExpired),
+            native_coverage: None,
+            unavailable_sources: vec![],
+            untracked_sessions: None,
+            capture: None,
+            error_code: Some(error.code),
+            diagnostic: None,
+            next_allowed_seconds: None,
+            gap: None,
+            refused_followup: None,
+            followup_delay_ms: None,
+        };
+        assert_eq!(
+            event_line(&event, Format::Text).unwrap(),
+            "Nothing was sent for shop (activity). Its credentials or its connection weren't ready within five seconds."
         );
     }
 

@@ -72,6 +72,8 @@ pub(super) struct FocusedAdmission {
     pub asked: bool,
     pub last_attempt: Option<CaptureIdentity>,
     pub source_work: SourceWorkState,
+    /// Its last admission expired before it could be asked. Not saved.
+    pub has_expired: bool,
 }
 impl FocusedAdmission {
     /// The first question about a request that can be gone at any moment. A retry has had its chance.
@@ -178,6 +180,7 @@ impl<N: Clone + Eq> Scheduler<N> {
             asked: false,
             last_attempt: None,
             source_work: SourceWorkState::NotStarted,
+            has_expired: false,
         };
         // Build before mutating; an invalid wall clock or overflowing revision cannot leave half an enrollment.
         let mut update = self.focus_update(&pending, &family, self.resource_for(&pending.job.resource)?, now, wall)?;
@@ -361,17 +364,17 @@ impl<N: Clone + Eq> Scheduler<N> {
         family.cooldown_seconds = family.cooldown_seconds.max(pending.job.cooldown_seconds);
         let after = |rest| now.checked_add(rest).ok_or_else(|| locate_error!(state_failed()));
         let live = pending.job.first_seen_at.is_some();
-        let reached = !matches!(
-            kind,
-            OutcomeKind::NoRoom | OutcomeKind::NotStarted | OutcomeKind::Withheld | OutcomeKind::Pressure
-        );
+        let reached = !kind.sent_nothing() && !matches!(kind, OutcomeKind::Pressure);
+        let expires_again = pending.has_expired;
+        pending.has_expired = matches!(kind, OutcomeKind::AdmissionExpired);
         pending.asked |= reached;
         match kind {
             OutcomeKind::NoRoom => {}
             // The whole pool waits, so the database owes no rest of its own and the question stays a first one.
             OutcomeKind::Pressure if live => pending.due = now,
+            OutcomeKind::AdmissionExpired if !expires_again => pending.due = now,
             // The request may still be there in a minute, but hardly in fifteen.
-            _ if live || matches!(kind, OutcomeKind::Withheld) => {
+            _ if live || matches!(kind, OutcomeKind::Withheld | OutcomeKind::AdmissionExpired) => {
                 pending.due = after(Duration::from_secs(u64::from(family.cooldown_seconds)))?
             }
             _ => {

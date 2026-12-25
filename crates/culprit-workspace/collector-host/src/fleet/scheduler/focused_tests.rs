@@ -966,6 +966,7 @@ fn restore_rejects_unknown_route_duplicate_episode_and_unmatched_admitted_marker
 
 mod catalogs;
 mod early_retries;
+mod expired_starts;
 mod first_followups;
 mod full_pool;
 mod poll_gaps;

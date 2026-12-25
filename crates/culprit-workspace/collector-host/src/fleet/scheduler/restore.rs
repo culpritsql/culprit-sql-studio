@@ -230,6 +230,7 @@ impl<N: Clone + Eq> Scheduler<N> {
                     asked: saved.asked,
                     last_attempt: saved.last_attempt.clone(),
                     source_work: if pending { SourceWorkState::Unconfirmed } else { saved.source_work },
+                    has_expired: false,
                 },
             );
         }

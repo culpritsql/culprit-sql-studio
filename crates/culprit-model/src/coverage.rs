@@ -960,6 +960,7 @@ mod tests {
             CollectionStop::TimedOut,
             CollectionStop::CancellationUnconfirmed,
             CollectionStop::SourceNotReady,
+            CollectionStop::AdmissionExpired,
             CollectionStop::RowLimit,
         ] {
             let error = stop.error();

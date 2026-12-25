@@ -126,6 +126,8 @@ pub enum CollectionStop {
     Cancelled,
     CancellationUnconfirmed,
     TimedOut,
+    /// The collector itself wasn't ready in time to start the read that it had just admitted. Nothing was sent.
+    AdmissionExpired,
     PageLimit,
     QueryLimit,
     ByteLimit,
@@ -153,6 +155,7 @@ impl CollectionStop {
             Self::TimedOut => crate::message!("model.limits.timeout"),
             Self::CancellationUnconfirmed => crate::message!("collection.cancellation_unconfirmed"),
             Self::SourceNotReady => crate::message!("collection.source_not_ready"),
+            Self::AdmissionExpired => crate::message!("collection.admission_expired"),
             _ => crate::message!("collection.source_stopped"),
         }
     }

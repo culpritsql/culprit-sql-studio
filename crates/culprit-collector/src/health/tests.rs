@@ -772,6 +772,28 @@ fn the_latest_delay_of_a_first_follow_up_is_shown_for_its_recipe_until_the_next_
 }
 
 #[test]
+fn work_that_ended_early_is_counted_by_its_reason() {
+    let health = health();
+    let stops = || {
+        let metrics = String::from_utf8(health.reply().unwrap().metrics).unwrap();
+        let lines = metrics.lines().filter_map(|line| line.strip_prefix("culprit_collector_stopped_operations_total"));
+        lines.map(str::to_owned).collect::<Vec<_>>()
+    };
+    health.collection(&event(CollectionStatus::Complete)).unwrap();
+    assert!(stops().is_empty());
+    let late = event(CollectionStatus::Incomplete(CollectionStop::AdmissionExpired));
+    let mut followup = late.clone();
+    followup.schedule = "private-recipe-canary".into();
+    let mut unknown = late.clone();
+    unknown.target = "unknown".into();
+    for stopped in [late, followup, unknown, event(CollectionStatus::Incomplete(CollectionStop::TimedOut))] {
+        health.collection(&stopped).unwrap();
+    }
+    let line = |reason, count| format!("{{connection=\"private-connection-canary\",reason=\"{reason}\"}} {count}");
+    assert_eq!(stops(), [line("admission-expired", 2), line("timed-out", 1)]);
+}
+
+#[test]
 fn missing_native_evidence_on_a_later_capture_is_unknown_instead_of_reusing_old_healthy_scope() {
     let health = health();
     let mut captured = event(CollectionStatus::Complete);
