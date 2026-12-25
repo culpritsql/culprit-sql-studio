@@ -41,9 +41,9 @@ impl EvidencePlanner<'_> {
             return Ok(Box::new(DiagnosticFocus::RecordedExecution { focus: Box::new(focus) }));
         }
         let TelemetryRecord::Activity(original) = &row.record else {
-            return Err(locate_error!(DeliveryProblem::Integrity.error()).into());
+            return Err(rule_broken!(DeliveryProblem::Integrity.error()).into());
         };
-        ready(episode.plan_focus(&source, original, reference)?)
+        ready(episode.plan_focus(&source, original, reference).map_err(Rejected::Rule)?)
     }
 
     async fn focused_followup(
@@ -55,17 +55,14 @@ impl EvidencePlanner<'_> {
     ) -> Planned<Box<DiagnosticFocus>> {
         let (source, row) = self.original(outbox, target, reference).await?;
         let Some(original) = source.focused_wait_participant() else {
-            return Err(locate_error!(DeliveryProblem::Integrity.error()).into());
+            return Err(rule_broken!(DeliveryProblem::Integrity.error()).into());
         };
         // Recover the exact original Activity capture through its existing bounded cache owner before borrowing it.
         self.original(outbox, target, &original.parent).await?;
-        let parent =
-            outbox.diagnostic_input(&original.parent.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).await?;
-        if parent.parent != original.parent.capture_ref() {
-            return Err(locate_error!(DeliveryProblem::Integrity.error()).into());
-        }
-        let frame = parent.activity_frame()?;
-        ready(episode.plan_focused_followup(&source, &row.record, reference, &parent.source, &frame)?)
+        let parent = self.poll(outbox, &original.parent).await?;
+        let frame = parent.activity_frame().map_err(Rejected::Rule)?;
+        let plan = episode.plan_focused_followup(&source, &row.record, reference, &parent.source, &frame);
+        ready(plan.map_err(Rejected::Rule)?)
     }
 }
 

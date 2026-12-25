@@ -50,7 +50,7 @@ fn investigations(harness: &mut Harness) -> Investigations {
 }
 async fn enqueue(harness: &mut Harness, scheduler: &mut Scheduler) -> DiagnosticInvestigationIntent {
     let candidate = harness.prepare(&CancellationToken::new()).await.unwrap().pop().unwrap();
-    harness.outbox.pin_investigation_parent(&candidate.intent).await.unwrap();
+    harness.outbox.pin_investigation_parent(&candidate.intent).await.unwrap().unwrap();
     let FocusEnrollment::Enqueued(update) =
         scheduler.enqueue_focus(candidate.job, Duration::ZERO, chrono::Utc::now()).unwrap()
     else {
@@ -98,7 +98,7 @@ async fn startup_reconciles_orphan_owners_without_removing_or_reopening_canonica
     let key = intent.key().unwrap();
     let mut orphan_intent = intent.clone();
     orphan_intent.episode_revision = "2".parse().unwrap();
-    harness.outbox.pin_investigation_parent(&orphan_intent).await.unwrap();
+    harness.outbox.pin_investigation_parent(&orphan_intent).await.unwrap().unwrap();
     let mut manager = Investigations::new(&harness.inventory, "one");
     let source_calls = harness.backend.calls.opened.load(std::sync::atomic::Ordering::SeqCst);
     manager
@@ -600,6 +600,7 @@ async fn remote_retirement_waits_for_exact_result_and_analysis_archive_then_acce
             .result_consumed(
                 &mut CaptureStorage { outbox: &mut cold, recovery: Some(&recovery) },
                 &intent,
+                &job,
                 &capture,
                 &RoundTime::default().begin(Duration::MAX)
             )

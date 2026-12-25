@@ -3024,7 +3024,8 @@ fleet` has no metrics. It reports the same event, and `samples` in it is the cou
   the next round. Everything else in the sample is diagnosed. The event names the broken rule in `rule` and the newest
   incident that it hit in `incident`. All incidents of one database that break the same rule are one event a day, and
   `samples` counts the samples that they were in, and each try to save a reason.
-  The event also reports an incident that couldn't save what became of a read. If that read failed, its server gets no
+  A question that is saved already, or its result, can break a rule too. Then this question ends and the event names the
+  rule. The event also reports an incident that couldn't save what became of a read. If that read failed, its server gets no
   other read until the collector's own record, or the server, says that this one has ended. Other servers go on.
 - Any other reason is the rule that the sample broke.
 

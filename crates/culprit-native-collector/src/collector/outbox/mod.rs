@@ -102,6 +102,9 @@ pub(crate) struct CaptureStore {
     /// What a test lets go wrong when an incident changes.
     #[cfg(test)]
     pub(crate) planted: Option<crate::collector::diagnostics::Plant>,
+    /// Every question that a test wants to queue breaks a rule.
+    #[cfg(test)]
+    pub(crate) refuses_questions: bool,
 }
 
 pub(crate) struct Files {
@@ -270,6 +273,8 @@ impl Files {
                 poll: None,
                 #[cfg(test)]
                 planted: None,
+                #[cfg(test)]
+                refuses_questions: false,
             },
             extensions,
             _owner: owner,
@@ -299,6 +304,8 @@ impl Files {
                 poll: None,
                 #[cfg(test)]
                 planted: None,
+                #[cfg(test)]
+                refuses_questions: false,
             },
             extensions,
             _owner: owner,

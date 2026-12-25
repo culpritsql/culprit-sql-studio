@@ -12,7 +12,7 @@ macro_rules! rule_broken {
         Rejected::Rule(locate_error!($error))
     };
 }
-pub(super) use rule_broken;
+pub(crate) use rule_broken;
 
 mod focus_pins;
 mod input;
@@ -68,7 +68,7 @@ impl<T> HistoryStep<T> {
 }
 
 /// Why a change of the history isn't saved. Nothing is written before it is known.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) enum Rejected {
     /// The change itself breaks a rule. What is saved is whole.
     Rule(Error),

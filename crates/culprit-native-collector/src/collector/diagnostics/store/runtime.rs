@@ -1,6 +1,6 @@
 //! Async Outbox entry points for offline diagnostic queue, recovery restoration and investigation pins.
 
-use super::{HistoryStep, RestoredInput, retirement};
+use super::{HistoryStep, Rejected, RestoredInput, retirement};
 use crate::collector::{
     delivery,
     diagnostics::Inputs,
@@ -11,7 +11,7 @@ use crate::collector::{
 };
 use culprit_core::{collector_diagnostics::Diagnosis, telemetry::*};
 use culprit_model::{CaptureIdentity, error_detail::DeliveryProblem};
-use culprit_model::{Result, locate_error};
+use culprit_model::{Error, Result, locate_error};
 use culprit_protocol::{CollectionTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef};
 
 impl Outbox {
@@ -285,11 +285,18 @@ impl Outbox {
     }
 
     /// Authenticate and retain the exact original before storing a queued investigation. This grants no native rights.
-    pub async fn pin_investigation_parent(&mut self, intent: &DiagnosticInvestigationIntent) -> Result<()> {
+    /// The inner error is a rule that the question itself breaks. Nothing is retained for it.
+    pub async fn pin_investigation_parent(
+        &mut self,
+        intent: &DiagnosticInvestigationIntent,
+    ) -> Result<std::result::Result<(), Error>> {
         self.files
             .run(|| {
                 let intent = intent.clone();
-                move |files| files.pin_investigation_parent(&intent)
+                move |files| match files.pin_investigation_parent(&intent) {
+                    Err(Rejected::Rule(error)) => Ok(Err(error)),
+                    pinned => Ok(Ok(pinned?)),
+                }
             })
             .await
     }

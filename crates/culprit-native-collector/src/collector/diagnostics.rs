@@ -9,6 +9,7 @@ mod pages;
 mod source_reads;
 pub(crate) mod store;
 use store::HistoryStep;
+pub(crate) use store::{Judged, Rejected, rule_broken};
 #[cfg(test)]
 pub(crate) use store::{Plant, Planted};
 mod transition;
@@ -41,7 +42,10 @@ use culprit_model::error_detail::{CollectionStop, DeliveryProblem, OutboxProblem
 use culprit_model::locate_error;
 use culprit_model::{Error, ErrorDetail, Result};
 use culprit_protocol::collector_diagnostics::RetainedRoute;
-use culprit_protocol::{CollectionSubject, collector_fleet::ActivityPolicy};
+use culprit_protocol::{
+    CollectionSubject, CollectionTarget,
+    collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue},
+};
 use culprit_protocol::{
     DiagnosisRefusal, DiagnosticCheckpoint, DiagnosticEvidenceRef, TelemetryStream, capture_digest,
 };
@@ -390,6 +394,21 @@ fn broken_rule(error: &Error) -> DiagnosisRefusal {
 
 fn rule_of(error: &Error) -> Option<String> {
     error.diagnostic().and_then(|diagnostic| diagnostic.locator()).map(str::to_owned)
+}
+
+/// A follow-up question that breaks a rule, which is a fault in Culprit. Its incident goes without the answer, and
+/// everything else goes on. Returns what the incident says about it.
+pub(crate) fn lose_question(
+    outbox: &Outbox,
+    connection: &str,
+    server: &CollectionTarget,
+    incident: &str,
+    error: &Error,
+) -> DiagnosticAnalysisIssue {
+    let rule = rule_of(error);
+    let refusal = DiagnosisRefusal::Incident { incident: incident.to_owned(), rule: rule.clone() };
+    outbox.refused_diagnosis(connection, server, refusal);
+    DiagnosticAnalysisIssue::NotPlanned { rule }
 }
 
 /// Finish an input that can't be analyzed. No incident is added or ends, and a question that this input was to answer

@@ -299,7 +299,9 @@ async fn unqualified_or_selector_mismatched_cost_never_enrolls_a_current_work_so
             assert!(!fixture.backend.recipe.is_valid());
         }
         if !unqualified {
-            assert!(fixture.prepare(&CancellationToken::new()).await.is_err());
+            assert!(fixture.prepare(&CancellationToken::new()).await.unwrap().is_empty());
+            let lost = fixture.outbox.delivery().newest_refusals();
+            assert!(!lost.is_empty() && lost.keys().all(|(_, lost)| lost.rule() == Some("investigation.catalog")));
             assert_eq!(fixture.backend.calls.opened.load(Ordering::SeqCst), 0);
         } else {
             let mut runtime = Runtime::from_fixture(fixture).await;

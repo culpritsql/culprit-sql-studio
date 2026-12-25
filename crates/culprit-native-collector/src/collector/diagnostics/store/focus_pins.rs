@@ -29,9 +29,13 @@ pub(super) fn pin_source_read_result(
 }
 
 impl CaptureStore {
-    pub(super) fn pin_investigation_parent(&mut self, intent: &DiagnosticInvestigationIntent) -> Result<()> {
+    pub(super) fn pin_investigation_parent(&mut self, intent: &DiagnosticInvestigationIntent) -> Judged<()> {
         let owner = owner(&intent.key()?)?;
         self.verify_investigation_intent(intent)?;
+        #[cfg(test)]
+        if self.refuses_questions {
+            return Err(Rejected::Rule(locate_error!(integrity(), "diagnostic.pin.planted")));
+        }
         let mut expected = intent
             .focus
             .references()
@@ -64,7 +68,8 @@ impl CaptureStore {
                 pins::pin_new(transaction, &owner, &parent)?;
             }
             Ok(())
-        })
+        })?;
+        Ok(())
     }
 
     pub(super) fn investigation_parent_keys(&self) -> Result<Vec<String>> {

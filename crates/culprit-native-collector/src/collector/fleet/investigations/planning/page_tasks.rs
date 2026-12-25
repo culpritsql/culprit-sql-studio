@@ -13,22 +13,21 @@ impl EvidencePlanner<'_> {
         reference: &DiagnosticEvidenceRef,
     ) -> Planned<Box<DiagnosticFocus>> {
         let capture = reference.capture_ref();
-        let key = capture.key()?;
+        let key = capture.key().map_err(Rejected::Rule)?;
         if !self.population_frames.contains_key(&key) {
             if self.population_frames.len() == MAX_QUESTIONS_PER_PASS {
                 return Err(locate_error!(DeliveryProblem::Capacity.error()).into());
             }
             let (source, _) = self.original(outbox, target, reference).await?;
-            let input = outbox.diagnostic_input(&capture.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).await?;
-            if input.parent != capture || input.source != source {
-                return Err(locate_error!(DeliveryProblem::Integrity.error()).into());
+            let input = self.poll(outbox, reference).await?;
+            if input.source != source {
+                return Err(rule_broken!(DeliveryProblem::Integrity.error()).into());
             }
-            input.activity_frame()?;
+            input.activity_frame().map_err(Rejected::Rule)?;
             self.population_frames.insert(key.clone(), input);
         }
-        let input =
-            self.population_frames.get(&key).ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?;
-        let frame = input.activity_frame()?;
-        writers::ready(episode.plan_original_population_focus(&frame)?)
+        let input = self.population_frames.get(&key).ok_or_else(|| rule_broken!(DeliveryProblem::Integrity.error()))?;
+        let frame = input.activity_frame().map_err(Rejected::Rule)?;
+        writers::ready(episode.plan_original_population_focus(&frame).map_err(Rejected::Rule)?)
     }
 }

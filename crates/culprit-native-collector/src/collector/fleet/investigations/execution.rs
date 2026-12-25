@@ -3,6 +3,7 @@
 use super::evidence::{
     Authority, ExecutionAdmissionStatus, resolve_optional_evidence, resolve_question, verify_execution_admission,
 };
+use super::queue::{check_record, lose};
 use super::refusals::without_answer;
 use super::routes::RouteBinding;
 use super::*;
@@ -20,7 +21,6 @@ use culprit_model::{
     CaptureIdentity,
     error_detail::{CollectionStop, DeliveryProblem, OutboxProblem},
 };
-use culprit_protocol::recipes::recipe_catalog_is_valid;
 use culprit_protocol::{
     CollectionBudget, CollectionStatus, DiagnosticCaptureRef, FleetCollectionEvent, FleetWork, SourceWorkState,
     collector_fleet::{DiagnosticAnalysisIssue, DiagnosticAttemptReceipt},
@@ -285,8 +285,8 @@ impl Investigations {
         let Some(catalog) = planning::metadata(backend.telemetry_recipes(&target.connection))? else {
             return Ok(Revalidation::Withheld(DiagnosticAnalysisIssue::Unsupported));
         };
-        if !recipe_catalog_is_valid(&catalog) {
-            return Err(locate_error!(CollectionStop::InvalidPage.error()));
+        if let Err(broken) = planning::check_catalog(&catalog) {
+            return Ok(Revalidation::Withheld(lose(storage.outbox, intent, job, &broken)));
         }
         let Some(recipe) = catalog.iter().find(|recipe| {
             recipe.id == intent.qualification.recipe_id() && recipe.version == intent.qualification.recipe_version()
@@ -307,8 +307,8 @@ impl Investigations {
         else {
             return Ok(missing_evidence(cancellation));
         };
-        if !intent.matches_parent_record(&source, &original) {
-            return Err(locate_error!(CollectionStop::InvalidPage.error()));
+        if let Err(broken) = check_record(intent, &source, &original) {
+            return Ok(Revalidation::Withheld(lose(storage.outbox, intent, job, &broken)));
         }
         if let Some(owner) = &intent.shared_owner {
             let Some((owner_source, owner_row)) =
@@ -318,10 +318,13 @@ impl Investigations {
                 return Ok(missing_evidence(cancellation));
             };
             if !intent.matches_shared_owner(&owner_source, &owner_row) {
-                return Err(locate_error!(DeliveryProblem::Integrity.error()));
+                let broken = locate_error!(DeliveryProblem::Integrity.error(), "investigation.question.other_owner");
+                return Ok(Revalidation::Withheld(lose(storage.outbox, intent, job, &broken)));
             }
         }
-        storage.outbox.pin_investigation_parent(intent).await?;
+        if let Err(broken) = storage.outbox.pin_investigation_parent(intent).await? {
+            return Ok(Revalidation::Withheld(lose(storage.outbox, intent, job, &broken)));
+        }
         let current = storage
             .outbox
             .diagnostic_input(&intent.focus.parent().capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION)
@@ -336,7 +339,7 @@ impl Investigations {
         if !binding.observed_after(episode.last_seen_at.as_str()) {
             return Ok(Revalidation::Withheld(DiagnosticAnalysisIssue::SourceChanged));
         }
-        let budget = match binding.budget(backend, target)? {
+        let budget = match binding.usable_budget(backend, target)? {
             Some(budget) if intent.matches_admission(episode, recipe, &component, &budget) => budget,
             _ => return Ok(Revalidation::Withheld(DiagnosticAnalysisIssue::PolicyChanged)),
         };

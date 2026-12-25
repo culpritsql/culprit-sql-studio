@@ -4,7 +4,10 @@ use super::{
     refusals::{Refusals, ServerRun},
     round_time::RoundTime,
 };
-use crate::collector::fleet::{admission_state::FocusedJob, work::WorkResult};
+use crate::collector::{
+    diagnostics::{Judged, Rejected},
+    fleet::{admission_state::FocusedJob, work::WorkResult},
+};
 use culprit_core::telemetry::*;
 use culprit_model::locate_error;
 use culprit_model::{ErrorCode, Result};
@@ -13,13 +16,21 @@ use culprit_protocol::{
     CollectionBudget, CollectionStatus, CollectionTarget, DiagnosticEvidenceRef, LocalResourceReadScope,
     SourcePartition, TelemetryStream, collector_fleet::DiagnosticAnalysisIssue,
 };
-use std::{collections::BTreeMap, sync::Mutex, time::Duration};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::{Mutex, PoisonError},
+    time::Duration,
+};
+
+const MAX_LOST_QUESTIONS: usize = 1024;
 
 #[derive(Default)]
 pub(in crate::collector::fleet) struct RouteBindings {
     routes: BTreeMap<String, RouteBinding>,
     pub(super) refusals: Refusals,
     planning: Mutex<PlanningPosition>,
+    /// Questions that broke a rule. Nobody tries them again before a new poll changes them.
+    lost: Mutex<BTreeSet<String>>,
     /// For the questions about the database that was just read.
     pub(super) planning_time: RoundTime,
     /// For the search through the incidents of all databases.
@@ -143,7 +154,7 @@ impl RouteBinding {
         &self,
         backend: &dyn super::super::FleetBackend<BuiltinCaptureFiles>,
         target: &FleetTarget,
-    ) -> Result<Option<CollectionBudget>> {
+    ) -> Judged<Option<CollectionBudget>> {
         let schedule = target.schedules.iter().find(|schedule| {
             schedule.collection.collection() == self.source.observation.collection()
                 && (self.shared_owner.is_some() || RouteBindings::accepts_source(&self.source))
@@ -152,8 +163,22 @@ impl RouteBinding {
         let selected = backend
             .investigation_budget(&target.connection, &target.subject, schedule.collection.collection())?
             .unwrap_or_else(|| schedule.budget.clone());
-        selected.validate()?;
+        let broken = |_| Rejected::Rule(locate_error!(CollectionStop::InvalidPage.error(), "investigation.budget"));
+        selected.validate().map_err(broken)?;
         Ok(Some(selected))
+    }
+
+    /// None as well if the budget breaks a rule. Planning says so in the incidents that it costs an answer.
+    pub fn usable_budget(
+        &self,
+        backend: &dyn super::super::FleetBackend<BuiltinCaptureFiles>,
+        target: &FleetTarget,
+    ) -> Result<Option<CollectionBudget>> {
+        match self.budget(backend, target) {
+            Ok(budget) => Ok(budget),
+            Err(Rejected::Rule(_)) => Ok(None),
+            Err(Rejected::Failed(error)) => Err(error),
+        }
     }
 }
 
@@ -179,6 +204,19 @@ impl RouteBindings {
         let native_authority = source.observation.activity().is_some()
             || context.is_ok_and(|context| context.has_qualified_local_owner() && context.database_writable.is_some());
         native_authority && (local_scope || acquired_history)
+    }
+
+    /// False if this question was lost before.
+    pub(super) fn remember_lost(&self, question: String) -> bool {
+        let mut lost = self.lost.lock().unwrap_or_else(PoisonError::into_inner);
+        if lost.len() >= MAX_LOST_QUESTIONS {
+            lost.clear();
+        }
+        lost.insert(question)
+    }
+
+    pub(super) fn is_lost(&self, question: &str) -> bool {
+        self.lost.lock().unwrap_or_else(PoisonError::into_inner).contains(question)
     }
 
     pub fn get(&self, target: &str) -> Option<&RouteBinding> {
