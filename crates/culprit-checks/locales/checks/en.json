@@ -1058,6 +1058,7 @@
   "check.temp_spill.info.title": "Temporary resource work",
   "check.temporary_work.title": "{query}: {work}",
   "check.temporary_work.totals_basis": "These resource totals cover {basis}; they are separate from the recent query figures.",
+  "check.temporary_work.whole_database": "{label}, by the whole database: {amount}.",
   "check.unencrypted_connections.fix": "Enable forced TLS/SSL (minimum TLS 1.2) on the database server and configure verify-full / Encrypt=True on every client.",
   "check.unencrypted_connections.impact": "Plaintext wire traffic",
   "check.unencrypted_connections.info.description": "Transport encryption (TLS 1.2+) is not enforced on the server or active plaintext sessions were observed.",

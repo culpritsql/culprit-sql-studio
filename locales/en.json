@@ -2515,6 +2515,7 @@
   "check.temp_spill.info.title": "Temporary resource work",
   "check.temporary_work.title": "{query}: {work}",
   "check.temporary_work.totals_basis": "These resource totals cover {basis}; they are separate from the recent query figures.",
+  "check.temporary_work.whole_database": "{label}, by the whole database: {amount}.",
   "check.terminated_queries.by_id": "The query with the ID {id}",
   "check.terminated_queries.impact": "ended by the server",
   "check.terminated_queries.info.description": "Queries that YugabyteDB ended itself: their process crashed or was killed, or they wrote more temporary files than allowed. A crash or a kill counts from the first time, the limit for temporary files from five times.",
