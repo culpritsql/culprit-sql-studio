@@ -1,7 +1,7 @@
 //! The warehouse shows the rows or the marker of one database minutes late, with a batching window of 30 seconds, and the
 //! collector restarts while they are on their way.
 
-use super::shard::{self, Archive, Held, Reads, Samples, Warehouse, schedule};
+use super::shard::{self, Accepted, Archive, Held, Reads, Samples, Warehouse, schedule};
 use super::*;
 use culprit_collector::clock;
 use culprit_protocol::{CollectionTarget, DeliveryPhase};
@@ -40,7 +40,7 @@ impl ServiceReporter for Log {
     }
 }
 
-impl shard::Accepted for Log {
+impl Accepted for Log {
     fn accepted(&self, database: &str) -> usize {
         self.samples.accepted(database)
     }
@@ -116,7 +116,7 @@ async fn collector_with_late(held: Held) {
     // An open incident keeps the poll that it began with and its newest one. The long request and its lock wait begin with
     // the first poll, and the page wait with the second, because it has to last. The polls in between are gone.
     const KEPT: usize = 3;
-    assert!(DATABASES.iter().all(|(database, _)| log.samples.accepted(database) > 2 * KEPT));
+    assert!(DATABASES.iter().all(|(database, _)| log.accepted(database) > 2 * KEPT));
     assert!(queue.captures as usize <= KEPT * DATABASES.len(), "only what open incidents need: {queue:?}");
     // The restart came in the middle of it.
     let late = waiting.keys().filter(|range| of_late(range)).collect::<BTreeSet<_>>();
