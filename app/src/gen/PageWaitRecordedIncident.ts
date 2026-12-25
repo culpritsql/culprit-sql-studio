@@ -3,5 +3,10 @@ import type { ActivityClient } from "./ActivityClient";
 import type { ActivityKey } from "./ActivityKey";
 import type { DefinitionPayload } from "./DefinitionPayload";
 import type { ObservedWaitResource } from "./ObservedWaitResource";
+import type { RequestCode } from "./RequestCode";
 
-export type PageWaitRecordedIncident<EvidenceRef> = { original: EvidenceRef, observed_at: string, request: ActivityKey, resource: ObservedWaitResource, sql: DefinitionPayload, client: ActivityClient | null, };
+export type PageWaitRecordedIncident<EvidenceRef> = { original: EvidenceRef, observed_at: string, request: ActivityKey, resource: ObservedWaitResource, sql: DefinitionPayload, 
+/**
+ * What the request ran, if the server named no current statement.
+ */
+code: RequestCode | null, client: ActivityClient | null, };

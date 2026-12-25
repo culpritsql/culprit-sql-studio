@@ -4,6 +4,7 @@ import type { CollectionStop } from "./CollectionStop";
 import type { ErrorCode } from "./ErrorCode";
 import type { RefusedAnswer } from "./RefusedAnswer";
 import type { SourceState } from "./SourceState";
+import type { UnplacedAnswer } from "./UnplacedAnswer";
 import type { UnreadCount } from "./UnreadCount";
 import type { UnreadLockWaits } from "./UnreadLockWaits";
 import type { UnreadLog } from "./UnreadLog";
@@ -24,4 +25,8 @@ unread_log?: UnreadLog,
 /**
  * Set when sessions wait for a lock and the capture doesn't know since when.
  */
-unread_lock_waits?: UnreadLockWaits, };
+unread_lock_waits?: UnreadLockWaits, 
+/**
+ * Set when the source has its rows, but nobody can tell which server process they came from.
+ */
+unplaced?: UnplacedAnswer, };

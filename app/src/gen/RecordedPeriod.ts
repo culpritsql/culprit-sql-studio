@@ -4,6 +4,11 @@ import type { TelemetryInterval } from "./TelemetryInterval";
 
 export type RecordedPeriod = { 
 /**
- * The source's own interval, so the same hour never counts twice.
+ * The source's own interval, so the same hour never counts twice. In a long window, several of them that follow
+ * each other are one period.
  */
-interval: TelemetryInterval, work: RecordedWork, };
+interval: TelemetryInterval, 
+/**
+ * The work is from so many of the source's intervals.
+ */
+intervals: number, work: RecordedWork, };

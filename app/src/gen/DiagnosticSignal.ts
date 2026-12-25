@@ -3,12 +3,21 @@ import type { ActivityCondition } from "./ActivityCondition";
 import type { ActivityKey } from "./ActivityKey";
 import type { ActivityPolicy } from "./ActivityPolicy";
 import type { DiagnosticOriginalCondition } from "./DiagnosticOriginalCondition";
-import type { MssqlDiagnosticSignal } from "./MssqlDiagnosticSignal";
+import type { EngineSignal } from "./EngineSignal";
 import type { NativeIdentity } from "./NativeIdentity";
 import type { NativeRecordIdentity } from "./NativeRecordIdentity";
-import type { PostgresDiagnosticSignal } from "./PostgresDiagnosticSignal";
+import type { WaitHead } from "./WaitHead";
 
 /**
  * The implemented native questions retain typed evidence; hashes are storage indexes, never diagnostic policy.
  */
-export type DiagnosticSignal = { "kind": "original-observation", condition: DiagnosticOriginalCondition, native_key: NativeRecordIdentity, } | { "kind": "activity", key: ActivityKey, condition: ActivityCondition, policy: ActivityPolicy, } | { "kind": "lock-wait", key: ActivityKey, } | { "kind": "client-result-output", key: ActivityKey, statement_identity: NativeIdentity | null, } | MssqlDiagnosticSignal | PostgresDiagnosticSignal;
+export type DiagnosticSignal = { "kind": "original-observation", condition: DiagnosticOriginalCondition, native_key: NativeRecordIdentity, } | { "kind": "activity", key: ActivityKey, condition: ActivityCondition, policy: ActivityPolicy, } | { "kind": "lock-wait", 
+/**
+ * The request that waited longest when the case was opened. Others can carry the case on.
+ */
+key: ActivityKey, 
+/**
+ * Whom they waited for. The case goes on as long as somebody waits behind it. `None` if the poll didn't know,
+ * and then the case ends when its request stops waiting.
+ */
+head?: WaitHead, } | { "kind": "client-result-output", key: ActivityKey, statement_identity: NativeIdentity | null, } | EngineSignal;

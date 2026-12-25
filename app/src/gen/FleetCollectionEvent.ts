@@ -4,11 +4,11 @@ import type { CollectionStatus } from "./CollectionStatus";
 import type { ErrorCode } from "./ErrorCode";
 import type { ErrorDiagnostic } from "./ErrorDiagnostic";
 import type { FleetWork } from "./FleetWork";
-import type { MissingIdentity } from "./MissingIdentity";
 import type { RefusedFollowup } from "./RefusedFollowup";
 import type { SourceState } from "./SourceState";
 import type { StateSourceCoverage } from "./StateSourceCoverage";
 import type { TelemetryRange } from "./TelemetryRange";
+import type { UntrackedSessions } from "./UntrackedSessions";
 import type { WorkTimes } from "./WorkTimes";
 
 export type FleetCollectionEvent = { target: string, connection: string, schedule: string, work: FleetWork, status: CollectionStatus, 
@@ -24,7 +24,7 @@ unavailable_sources?: Array<StateSourceCoverage>,
  * What this activity poll couldn't read about the server. Without it no session can be followed to the next
  * poll, so the poll keeps its rows but opens no session incident.
  */
-untracked_sessions?: MissingIdentity, 
+untracked_sessions?: UntrackedSessions, 
 /**
  * How many query texts and plans the server didn't deliver in time although each was asked for alone. They rest before
  * the next try. Only a query history knows it.

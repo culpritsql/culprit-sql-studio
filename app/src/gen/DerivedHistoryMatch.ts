@@ -7,4 +7,12 @@ import type { NativeQueryIdentity } from "./NativeQueryIdentity";
 /**
  * How a statement was found in the query history, from the weakest match to the strongest.
  */
-export type DerivedHistoryMatch = { "kind": "no-match", captures: Array<DiagnosticCaptureRef>, } | { "kind": "ambiguous", queries: Array<NativeQueryIdentity>, evidence: Array<DiagnosticEvidenceRef>, } | { "kind": "family", queries: Array<NativeQueryIdentity>, evidence: Array<DiagnosticEvidenceRef>, } | { "kind": "exact", query: NativeQueryIdentity, plans: Array<DerivedHistoryPlan>, evidence: Array<DiagnosticEvidenceRef>, };
+export type DerivedHistoryMatch = { "kind": "no-match", captures: Array<DiagnosticCaptureRef>, } | { "kind": "ambiguous", queries: Array<NativeQueryIdentity>, 
+/**
+ * How many more there are.
+ */
+omitted_queries: number, evidence: Array<DiagnosticEvidenceRef>, } | { "kind": "family", queries: Array<NativeQueryIdentity>, 
+/**
+ * How many more there are.
+ */
+omitted_queries: number, evidence: Array<DiagnosticEvidenceRef>, } | { "kind": "exact", query: NativeQueryIdentity, plans: Array<DerivedHistoryPlan>, evidence: Array<DiagnosticEvidenceRef>, };

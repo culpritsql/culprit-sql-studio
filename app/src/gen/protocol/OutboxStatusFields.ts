@@ -19,4 +19,8 @@ unconfirmed_sources: number, unfinished: number,
 /**
  * Actual baseline attempts waiting for their canonical collector-only connection record.
  */
-connection_controls_pending: number, charged_bytes: number, entries: Array<OutboxEntryFields<Req>>, next_cursor: string | null, };
+connection_controls_pending: number, charged_bytes: number,
+/**
+ * For each connection, how many kinds of saved capture its analyses miss because the outbox needed the room.
+ */
+dropped_context: { [key in string]: number }, entries: Array<OutboxEntryFields<Req>>, next_cursor: string | null, };

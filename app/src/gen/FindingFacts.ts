@@ -16,6 +16,7 @@ import type { FindingPlanChange } from "./FindingPlanChange";
 import type { FindingPlanRecommendation } from "./FindingPlanRecommendation";
 import type { FindingRole } from "./FindingRole";
 import type { FindingRuntimeVariation } from "./FindingRuntimeVariation";
+import type { FindingStatement } from "./FindingStatement";
 import type { FixActionKind } from "./FixActionKind";
 import type { IndexAdviceRole } from "./IndexAdviceRole";
 import type { NothingToCheck } from "./NothingToCheck";
@@ -52,7 +53,11 @@ catalog_refs?: Array<CatalogObjectRef>, histogram_columns: Array<string>, index_
 /**
  * The graph group selected by the check, independent of public ID spelling and display names.
  */
-deadlock_group?: DeadlockGroup, lock_wait: FindingLockWait | null, plan_change: FindingPlanChange | null, recommended_plan: FindingPlanRecommendation | null, 
+deadlock_group?: DeadlockGroup, lock_wait: FindingLockWait | null, 
+/**
+ * The whole statement that the finding is about, as its source recorded it.
+ */
+recorded_statement?: FindingStatement, plan_change: FindingPlanChange | null, recommended_plan: FindingPlanRecommendation | null, 
 /**
  * Recorded performance variation selects an investigation; it does not establish parameter sensitivity.
  */

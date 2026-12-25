@@ -7,6 +7,7 @@ import type { DerivedParticipantRole } from "./DerivedParticipantRole";
 import type { DerivedParticipantStatement } from "./DerivedParticipantStatement";
 import type { DerivedSighting } from "./DerivedSighting";
 import type { DerivedUnproven } from "./DerivedUnproven";
+import type { DerivedUnseen } from "./DerivedUnseen";
 import type { DiagnosticEvidenceRef } from "./DiagnosticEvidenceRef";
 
 export type DerivedParticipant = { 
@@ -21,7 +22,11 @@ actor: DerivedActor | null, roles: Array<DerivedParticipantRole>,
 /**
  * What each reading saw of it. Empty if others only named it.
  */
-sightings: Array<DerivedSighting>, statements: Array<DerivedParticipantStatement>, 
+sightings: Array<DerivedSighting>, 
+/**
+ * Why no reading shows it. `None` once one does.
+ */
+unseen: DerivedUnseen | null, statements: Array<DerivedParticipantStatement>, 
 /**
  * For an object that others waited for, the few statements that can have taken its lock.
  */

@@ -2,10 +2,20 @@
 import type { ActivityRequestFocus } from "./ActivityRequestFocus";
 import type { BlockingClosureDescription } from "./BlockingClosureDescription";
 import type { BlockingRequestState } from "./BlockingRequestState";
+import type { ChainAnswer } from "./ChainAnswer";
+import type { ChainMember } from "./ChainMember";
 import type { FocusedRequestBinding } from "./FocusedRequestBinding";
 import type { FocusedRequestMembership } from "./FocusedRequestMembership";
 
-export type ActivityBlockingFocusResult<Row> = { focus: ActivityRequestFocus<Row>, binding: FocusedRequestBinding, membership: FocusedRequestMembership, 
+export type ActivityBlockingFocusResult<Row> = { focus: ActivityRequestFocus<Row>, 
+/**
+ * The others of the chain that the question named.
+ */
+chain?: Array<ChainMember<Row>>, 
+/**
+ * What the rows of the question had named. It doesn't need the chain to be there still.
+ */
+answers?: Array<ChainAnswer>, binding: FocusedRequestBinding, membership: FocusedRequestMembership, 
 /**
  * Final request guard, separate from the earlier native point and from incident recovery.
  */
