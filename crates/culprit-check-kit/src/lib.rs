@@ -72,7 +72,7 @@ mod wording;
 
 pub use check::{
     Applicability, Check, CheckDecl, CheckText, Decision, Diagnosis, Evidence, Findings, GradedSignal, ImpactEvidence,
-    MetricEvidence, MetricValue, ScoreBasis, SignalGradeKind, Tense, Verdict, Words, WorstCases, first_few,
+    Judges, MetricEvidence, MetricValue, ScoreBasis, SignalGradeKind, Tense, Verdict, Words, WorstCases, first_few,
     run_diagnosis, run_diagnosis_with, severity_score, share_score, word_decision,
 };
 pub use check_list::{ListedCheck, SharedCheck};

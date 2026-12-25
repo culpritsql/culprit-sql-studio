@@ -8,7 +8,7 @@ use crate::SnapshotDraft as Snapshot;
 use crate::{Check, Finding, ResolvedSnapshot};
 use culprit_model::error::Result;
 use culprit_model::{
-    CheckEngines, CheckId, EngineRefusal,
+    CheckEngines, CheckId, EngineRefusal, SharedResourceIdentity,
     check_evidence::CheckEvidence,
     engine_access::{CheckPlans, EngineAccess},
     finding::CheckInfo,
@@ -69,6 +69,15 @@ impl RegisteredCheck {
         match &self.0 {
             Registration::Builtin(check) => check.declaration().info(engines.roster().engines(), policies),
             Registration::Extension { check, .. } => engines.restrict(check.info_in(engines)),
+        }
+    }
+
+    /// Whether the check may judge this server, or one database if it's `None`. A check from outside can't say that it
+    /// judges a whole server.
+    pub fn judges(&self, whole_server: Option<&SharedResourceIdentity>) -> bool {
+        match &self.0 {
+            Registration::Builtin(check) => check.declaration().judges.covers(whole_server),
+            Registration::Extension { .. } => whole_server.is_none(),
         }
     }
 

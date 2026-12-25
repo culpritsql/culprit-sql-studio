@@ -2,16 +2,21 @@
 
 use crate::{
     facts::PostgresFact,
-    maintenance::FreezeAge,
+    maintenance::{Checkpoints, FreezeAge},
     reads::native::replication::project,
     replication::concerns_database,
     retention::{RetentionSnapshot, cleanup::RetentionRow},
-    scan::pressure::{ScanPressure, project_cleanup},
-    scan_sources::MULTIXACTS,
+    scan::pressure::{ScanPressure, project_cleanup, push_checkpoint_signals},
+    scan_sources::{CHECKPOINTS, MULTIXACTS},
 };
 use culprit_model::{
-    Error, Result, SourceOutcome, StateSourceCoverage, coverage::read_outcome, derived_diagnosis::EvidenceUse,
-    error_detail::DeliveryProblem, locate_error, native_counters::counter_number, resources::Replica,
+    Error, Result, SourceOutcome, StateSourceCoverage,
+    coverage::read_outcome,
+    derived_diagnosis::EvidenceUse,
+    error_detail::DeliveryProblem,
+    locate_error,
+    native_counters::{MeasurementValue, counter_number},
+    resources::Replica,
 };
 use culprit_postgres_portable::capture::PostgresDataset;
 use culprit_protocol::{
@@ -19,7 +24,7 @@ use culprit_protocol::{
     captured_snapshot::OperationalSource,
     saved_scan::{
         CopyFact, OwnParts, SavedCapture, SavedRow, SavedScans, SavedSource, ScanAnswer, ScanParts, ScanRead,
-        ScanSources, ScanUse,
+        ScanSources, ScanUse, ServerRead,
     },
 };
 use std::convert::Infallible;
@@ -27,6 +32,19 @@ use std::convert::Infallible;
 const DATABASE_AGE: &str = "pg_database";
 const MULTIXACT_AGE: &str = "mxid_age";
 const MULTIXACT_FREEZE_MAX_AGE: &str = "autovacuum_multixact_freeze_max_age";
+
+/// Where a version counts its checkpoints. PostgreSQL 17 moved the counts out of the background writer's view, so the
+/// newer view comes first.
+struct CheckpointCounts {
+    source: &'static str,
+    timed: &'static str,
+    requested: &'static str,
+}
+
+const CHECKPOINT_COUNTS: [CheckpointCounts; 2] = [
+    CheckpointCounts { source: "pg_stat_checkpointer", timed: "num_timed", requested: "num_requested" },
+    CheckpointCounts { source: "pg_stat_bgwriter", timed: "checkpoints_timed", requested: "checkpoints_req" },
+];
 
 /// What only a scan of PostgreSQL has a place for.
 pub enum PostgresParts {}
@@ -70,6 +88,10 @@ where
             },
         }
     }
+
+    fn read_of_a_server(source: SavedSource<PostgresDataset>) -> Option<ServerRead<Self, Source, Row>> {
+        matches!(source, SavedSource::Snapshot(Operational)).then_some(ScanRead::Rows(instance))
+    }
 }
 
 fn copy<Own>(fact: CopyFact<'_, Own>) -> Option<Replica> {
@@ -89,7 +111,9 @@ fn operational<Own, Source: OperationalSource<Row>, Row: SavedRow>(
         return Err(locate_error!(invalid()));
     }
     let read = sources.iter().find(|read| read.source == DATABASE_AGE);
-    let outcome = read.map(|read| freeze_outcome(read, usize::from(age.is_some()), capture.complete)).transpose()?;
+    let rows = usize::from(age.is_some());
+    // A live scan reads the ages of the database and of its tables under one name. The age of the database is the highest.
+    let outcome = read.map(|read| outcome_of(MULTIXACTS.name, read, rows, capture.complete)).transpose()?;
     let mut parts = ScanParts::new(ScanSources::Explained(outcome.into_iter().collect()));
     parts.counts_connections = true;
     let freeze_age = age.and_then(|age| {
@@ -103,9 +127,36 @@ fn operational<Own, Source: OperationalSource<Row>, Row: SavedRow>(
     Ok(parts)
 }
 
-/// A live scan reads the ages of the database and of its tables under one name. The age of the database is the highest.
-fn freeze_outcome(read: &StateSourceCoverage, rows: usize, complete: bool) -> Result<SourceOutcome> {
-    read_outcome(&StateSourceCoverage { source: MULTIXACTS.name.into(), ..read.clone() }, rows, complete)
+/// The state of a scan's source that this capture read under another name.
+fn outcome_of(source: &str, read: &StateSourceCoverage, rows: usize, complete: bool) -> Result<SourceOutcome> {
+    read_outcome(&StateSourceCoverage { source: source.into(), ..read.clone() }, rows, complete)
+}
+
+/// The checkpoints since the counters were reset. No check asks for the other counters of a server yet.
+fn instance<Own, Source: OperationalSource<Row>, Row: SavedRow>(
+    capture: &SavedCapture<'_, Own, Source, Row>,
+) -> Result<ScanParts<Own, PostgresParts>> {
+    let sources = coverage(capture)?;
+    let read = CHECKPOINT_COUNTS
+        .iter()
+        .find_map(|counts| Some((counts, sources.iter().find(|read| read.source == counts.source)?)));
+    let Some((counts, read)) = read else {
+        return Ok(ScanParts::new(ScanSources::Explained(Vec::new())));
+    };
+    let row = capture.counters_of(counts.source).next();
+    let count = |key| match row?.counters.iter().find(|counter| counter.key == key)?.value {
+        MeasurementValue::Integer(count) => Some(count),
+        MeasurementValue::Real(_) => None,
+    };
+    let mut pressure = ScanPressure::default();
+    push_checkpoint_signals(
+        &Checkpoints { timed: count(counts.timed), requested: count(counts.requested) },
+        &mut pressure,
+    );
+    let outcome = outcome_of(CHECKPOINTS.name, read, usize::from(row.is_some()), capture.complete)?;
+    let mut parts = ScanParts::new(ScanSources::Explained(vec![outcome]));
+    parts.pressure = Some(pressure.base).filter(|pressure| !pressure.signals.is_empty());
+    Ok(parts)
 }
 
 fn cleanup<Own, Source: OperationalSource<Row>, Row: RetentionRow>(

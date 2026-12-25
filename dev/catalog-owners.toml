@@ -1438,6 +1438,7 @@ prefixes = [
   "check.replica_lag.title.",
   "check.replica_lag.verify.",
   "check.scan_heavy.",
+  "check.scope.",
   "check.sequence_capacity.",
   "check.slow_storage.caveat.",
   "check.slow_storage.info.",

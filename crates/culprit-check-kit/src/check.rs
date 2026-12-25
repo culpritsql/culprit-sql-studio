@@ -1,11 +1,12 @@
 use culprit_model::{
-    Capability, CheckId, Engine, EngineId, EngineRefusal, FindingId, Fix, Metric, MetricKey, Result, Severity, Unit,
-    UtcInstant,
+    Capability, CheckId, Engine, EngineId, EngineRefusal, FindingId, Fix, Metric, MetricKey, Result, Severity,
+    SharedResourceIdentity, SharedResourceKind, Unit, UtcInstant,
     finding::{
         Actionability, Category, CheckInfo, Confidence, DashboardSignalSlot, ElapsedTimeExplanation, Finding,
-        FindingFacts, FindingRole, Impact, IndexAdviceRole, QueryRef, Subject, VerificationBasis,
+        FindingFacts, FindingRole, Impact, IndexAdviceRole, QueryRef, Subject, SubjectKind, VerificationBasis,
     },
     i18n::MessageValue,
+    t,
 };
 
 use std::collections::BTreeMap;
@@ -26,6 +27,21 @@ pub enum Applicability {
     Where(fn(Engine) -> bool),
     /// The engines whose policy lists this check run it.
     OptIn,
+}
+
+/// What a check may judge. A check that says nothing judges one database.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Judges {
+    #[default]
+    OneDatabase,
+    /// Also evidence that belongs to a server, pool, cluster or node as a whole. The finding then names it.
+    WholeServerToo,
+}
+
+impl Judges {
+    pub fn covers(self, whole_server: Option<&SharedResourceIdentity>) -> bool {
+        whole_server.is_none() || self == Self::WholeServerToo
+    }
 }
 
 /// Grading rule for a check-owned pressure signal tile.
@@ -56,6 +72,7 @@ pub struct CheckDecl {
     pub category: Category,
     pub text: fn() -> CheckText,
     pub applicability: Applicability,
+    pub judges: Judges,
     pub capabilities: &'static [Capability],
     pub requires: &'static [Requirement<'static>],
     pub refine_role: Option<FindingRole>,
@@ -78,6 +95,7 @@ impl CheckDecl {
             category,
             text,
             applicability: Applicability::All,
+            judges: Judges::OneDatabase,
             capabilities: &[],
             requires,
             refine_role: None,
@@ -374,19 +392,39 @@ pub fn run_diagnosis_with<D: Diagnosis, Receipt>(
 pub fn word_decision<'s, D: Diagnosis>(
     diagnosis: &D,
     scan: &Scan<'s>,
-    decision: Decision<D::Case<'s>>,
+    mut decision: Decision<D::Case<'s>>,
 ) -> Result<Finding> {
     let id = FindingId::new(diagnosis.finding_family(&decision.case), &decision.subject_key)?;
     let verdict = diagnosis.verdict(&decision.case);
+    let whole_server = scan.whole_server();
+    if let Some(server) = whole_server
+        && decision.subject.kind == SubjectKind::Database
+    {
+        decision.subject = Subject { kind: SubjectKind::Server, name: server.native.id.clone() };
+    }
     let word = || {
         let wording = Wording::for_decision(scan, decision.rate_basis, decision.tense);
-        let words = diagnosis.word(&wording, &decision.case);
+        let mut words = diagnosis.word(&wording, &decision.case);
+        if let Some(server) = whole_server {
+            words.summary = [words.summary, every_database_of(server)].join(" ");
+        }
         build_finding(diagnosis.declaration(), id.clone(), &decision, verdict, words)
     };
     let mut finding = word()?;
     let (recorded, recording) = culprit_model::i18n::record(word);
     crate::recipes::keep_recipes(&mut finding, &recorded?, &recording);
     Ok(finding)
+}
+
+/// No check words this itself, so a finding about a whole server never passes for one about a single database.
+fn every_database_of(server: &SharedResourceIdentity) -> String {
+    let kind = match server.kind {
+        SharedResourceKind::Instance => "server",
+        SharedResourceKind::Pool => "pool",
+        SharedResourceKind::Cluster => "cluster",
+        SharedResourceKind::Node => "node",
+    };
+    t!("check.scope.every_database", kind = kind, name = &server.native.id)
 }
 
 fn build_finding<Case>(

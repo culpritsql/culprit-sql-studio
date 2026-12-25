@@ -39,7 +39,7 @@ use culprit_protocol::{
     captured_snapshot::OperationalSource,
     saved_scan::{
         CopyFact, DatabaseWaits, OwnParts, SavedCapture, SavedRow, SavedScans, SavedSource, ScanAnswer, ScanParts,
-        ScanRead, ScanSources, ScanUse,
+        ScanRead, ScanSources, ScanUse, ServerRead,
     },
     source_observation::CollectionSource,
     wait_semantics::{WaitCounterObservation, counters::WaitCounterRead},
@@ -117,6 +117,10 @@ where
                 }),
             },
         }
+    }
+
+    fn read_of_a_server(_: SavedSource<MssqlDataset>) -> Option<ServerRead<Self, Source, Row>> {
+        None
     }
 }
 

@@ -96,6 +96,8 @@ pub enum SubjectKind {
     Index,
     Database,
     Setting,
+    /// A server, pool, cluster or node, with every database there.
+    Server,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]

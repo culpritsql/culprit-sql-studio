@@ -127,6 +127,13 @@ impl CollectionTarget {
         }
     }
 
+    pub fn shared(&self) -> Option<&SharedResourceIdentity> {
+        match self {
+            Self::Shared(resource) => Some(resource),
+            Self::Database(_) | Self::ConfiguredConnection(_) => None,
+        }
+    }
+
     /// Compare qualified owners, allowing a server rename when the engine retains
     /// the same native database incarnation. Missing identities never establish equality.
     pub fn same_resource(&self, other: &Self) -> bool {

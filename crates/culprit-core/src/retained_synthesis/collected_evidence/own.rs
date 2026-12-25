@@ -30,8 +30,8 @@ use culprit_model::{
 use culprit_protocol::{
     ObservedSample, ProjectedFindings,
     saved_scan::{
-        CopyFact, DatabaseWaits, MeasuredRow, OwnParts, SavedCapture, SavedRow, SavedScans, SavedSource, ScanAnswer,
-        ScanCatalog, ScanParts, ScanRead, ScanSources, ScanUse,
+        CaptureSubject, CopyFact, DatabaseWaits, MeasuredRow, OwnParts, SavedCapture, SavedRow, SavedScans,
+        SavedSource, ScanAnswer, ScanCatalog, ScanParts, ScanRead, ScanSources, ScanUse,
     },
     wait_semantics::{WaitCounterObservation, counters::WaitCounterRead},
 };
@@ -90,7 +90,7 @@ impl SavedRow for Observation {
 /// An engine's saved captures, without the type of its facts.
 pub trait SavedCaptures: RowRules {
     /// What the checks do with this kind of capture.
-    fn use_in_scan(&self, source: SavedSource<NativeDataset>) -> ScanUse<()>;
+    fn use_in_scan(&self, source: SavedSource<NativeDataset>, subject: CaptureSubject) -> ScanUse<()>;
     /// Only for a dataset that the engine reads for a scan. `before` is the same capture one round earlier, for what
     /// counts only when it lasts.
     fn write(
@@ -124,8 +124,28 @@ type Recorded<Own> = <Own as SavedScans<CollectionDescription, Observation>>::Re
 
 impl<Own: SavedScans<CollectionDescription, Observation>> Host<Own> {
     /// A dataset of another engine is none that this one collects.
-    fn answer(&self, source: SavedSource<NativeDataset>) -> ScanAnswer<Own, CollectionDescription, Observation> {
-        source.try_map_native(self.dataset).map_or(ScanUse::NotCollected, Own::use_in_scan)
+    fn answer(
+        &self,
+        source: SavedSource<NativeDataset>,
+        subject: CaptureSubject,
+    ) -> ScanAnswer<Own, CollectionDescription, Observation> {
+        let Some(source) = source.try_map_native(self.dataset) else { return ScanUse::NotCollected };
+        let about_a_database = Own::use_in_scan(source);
+        match subject {
+            CaptureSubject::OneDatabase => about_a_database,
+            CaptureSubject::WholeServer => match Own::read_of_a_server(source) {
+                Some(read) => ScanUse::Read(read),
+                None => without_a_database(about_a_database),
+            },
+        }
+    }
+}
+
+/// The checks would read this capture if it were about one database, and none of them judges a whole server by it.
+fn without_a_database<Read>(about_a_database: ScanUse<Read>) -> ScanUse<Read> {
+    match about_a_database {
+        ScanUse::Read(_) | ScanUse::Shared | ScanUse::Registered => ScanUse::EvidenceOnly(EvidenceUse::SharedResource),
+        other @ (ScanUse::EvidenceOnly(_) | ScanUse::AwaitsCheck(_) | ScanUse::NotCollected) => other,
     }
 }
 
@@ -133,8 +153,12 @@ impl<Own: SavedScans<CollectionDescription, Observation>> Host<Own> {
 pub(crate) struct SharedCaptures;
 
 impl SavedCaptures for SharedCaptures {
-    fn use_in_scan(&self, source: SavedSource<NativeDataset>) -> ScanUse<()> {
-        if is_shared(source) { ScanUse::Shared } else { ScanUse::NotCollected }
+    fn use_in_scan(&self, source: SavedSource<NativeDataset>, subject: CaptureSubject) -> ScanUse<()> {
+        let about_a_database = if is_shared(source) { ScanUse::Shared } else { ScanUse::NotCollected };
+        match subject {
+            CaptureSubject::OneDatabase => about_a_database,
+            CaptureSubject::WholeServer => without_a_database(about_a_database),
+        }
     }
 
     fn write(
@@ -164,7 +188,8 @@ pub fn is_shared(source: SavedSource<NativeDataset>) -> bool {
 /// What the checks do with this capture. `None` for what Culprit writes about itself.
 pub(crate) fn use_in_scan(source: &CollectionDescription) -> Option<ScanUse<()>> {
     let saved = SavedSource::of(source.observation.collection())?;
-    Some(captures_of(&source.target.engine()).use_in_scan(saved))
+    let subject = CaptureSubject::of(&source.target)?;
+    Some(captures_of(&source.target.engine()).use_in_scan(saved, subject))
 }
 
 /// Why no check looked for findings in this capture.
@@ -172,7 +197,6 @@ pub(crate) fn without_findings<Finding>(source: &CollectionDescription) -> Proje
     match use_in_scan(source) {
         Some(ScanUse::EvidenceOnly(used_for)) => ProjectedFindings::EvidenceOnly(used_for),
         Some(ScanUse::AwaitsCheck(checks)) => ProjectedFindings::AwaitsCheck(checks),
-        Some(_) if source.target.database().is_none() => ProjectedFindings::EvidenceOnly(EvidenceUse::SharedResource),
         _ => ProjectedFindings::Unavailable(DerivedOutputGap::AnalysisSourceUnavailable),
     }
 }
@@ -187,8 +211,8 @@ where
     PressureNative: From<<Recorded<Own> as OwnParts>::Pressure>,
     NativeIndexFacts: From<<Recorded<Own> as OwnParts>::Index> + Into<Option<<Recorded<Own> as OwnParts>::Index>>,
 {
-    fn use_in_scan(&self, source: SavedSource<NativeDataset>) -> ScanUse<()> {
-        self.answer(source).map(|_| ())
+    fn use_in_scan(&self, source: SavedSource<NativeDataset>, subject: CaptureSubject) -> ScanUse<()> {
+        self.answer(source, subject).map(|_| ())
     }
 
     fn write(
@@ -199,7 +223,8 @@ where
         snapshot: &mut SnapshotDraft,
         measured: &mut OperationalEvidence,
     ) -> Result<()> {
-        let ScanUse::Read(read) = self.answer(SavedSource::Snapshot(dataset)) else {
+        let subject = CaptureSubject::of(&original.source().target).ok_or_else(|| locate_error!(invalid()))?;
+        let ScanUse::Read(read) = self.answer(SavedSource::Snapshot(dataset), subject) else {
             return Err(locate_error!(invalid()));
         };
         match read {

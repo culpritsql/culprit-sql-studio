@@ -3,7 +3,7 @@
 use culprit_model::derived_diagnosis::EvidenceUse;
 use culprit_protocol::{
     DatasetFields::*,
-    saved_scan::{SavedScans, SavedSource, ScanAnswer, ScanUse},
+    saved_scan::{SavedScans, SavedSource, ScanAnswer, ScanUse, ServerRead},
 };
 use std::convert::Infallible;
 
@@ -39,5 +39,9 @@ impl<Source: 'static, Row: 'static> SavedScans<Source, Row> for SqliteFact {
                 Native(dataset) => match dataset {},
             },
         }
+    }
+
+    fn read_of_a_server(_: SavedSource<Infallible>) -> Option<ServerRead<Self, Source, Row>> {
+        None
     }
 }

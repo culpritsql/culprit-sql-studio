@@ -18,7 +18,7 @@ use culprit_model::{
     workload::{family::RecordedInterval, heavy::RecordedHour, share::RecognizedStatements},
 };
 use culprit_model::{Result, Roster, derived_diagnosis::runtime::CapturedTotals, error_detail::DeliveryProblem};
-use culprit_protocol::derived_diagnosis::DerivedFindingScope;
+use culprit_protocol::{CollectionTarget, derived_diagnosis::DerivedFindingScope};
 
 pub mod catalog_findings;
 pub mod catalogs;
@@ -148,7 +148,10 @@ pub fn settings_snapshot_in(
     pipeline: &dyn crate::retained_synthesis::report_parts::ReportPartsBuilder,
     roster: &Roster,
 ) -> Result<Snapshot> {
-    let database = original.source().target.database().ok_or_else(|| locate_error!(invalid()))?.clone();
+    let target = &original.source().target;
+    if target.database().is_none() {
+        return Err(locate_error!(invalid()));
+    }
     let analysis_key = original.original().key()?;
     let catalogs = catalogs::CatalogContext::default();
     let policy = AnalysisPolicy {
@@ -158,8 +161,8 @@ pub fn settings_snapshot_in(
         catalogs: &catalogs,
         earlier: None,
     };
-    let engine = RetainedAccess::resolve(roster, database.engine.clone())?;
-    let mut snapshot = snapshot(original, database, None, false, &policy, engine)?;
+    let engine = RetainedAccess::resolve(roster, target.engine())?;
+    let mut snapshot = snapshot(original, target, None, false, &policy, engine)?;
     snapshot.taken_at = taken_at.into();
     snapshot.settings = settings;
     Ok(snapshot)
@@ -177,7 +180,7 @@ fn analyze_populations(
     let rank = ranking(policy.pipeline, engine);
     Ok(history
         .prepare(engine.owner(), move |text| parse(engine.owner(), text), rank)?
-        .map(move |prepared| finish_population(capture, history.database(), prepared?, &policy, engine, &mut inspect)))
+        .map(move |prepared| finish_population(capture, prepared?, &policy, engine, &mut inspect)))
 }
 
 /// The rule that finds the statements behind the work of one interval. `None` if the engine can't say which queries are one
@@ -194,7 +197,6 @@ type PreparedPopulation = culprit_evidence::original_projection::window::Prepare
 
 fn finish_population(
     capture: &NativeProjection<'_>,
-    database: &culprit_model::identity::DatabaseIdentity,
     prepared: PreparedPopulation,
     policy: &AnalysisPolicy<'_>,
     engine: RetainedAccess<'_>,
@@ -208,7 +210,7 @@ fn finish_population(
     if let (Some(ranked), Some(hour), Some(earlier)) = (ranked, &mut hour, policy.earlier) {
         hour.recorded.heavy = ledger::compare(ranked, &mut hour.page, earlier)?;
     }
-    let mut snapshot = snapshot(capture, database.clone(), workload, partial, policy, engine)?;
+    let mut snapshot = snapshot(capture, &capture.source().target, workload, partial, policy, engine)?;
     policy.catalogs.apply(&mut snapshot);
     let mut limitations = report_limitations(
         &DerivedFindingScope::QueryHistory { population: population.clone() },
@@ -263,14 +265,15 @@ fn hour_of(
 
 fn snapshot(
     capture: &NativeProjection<'_>,
-    database: culprit_model::identity::DatabaseIdentity,
+    target: &CollectionTarget,
     workload: Option<Workload>,
     partial: bool,
     policy: &AnalysisPolicy<'_>,
     engine: RetainedAccess<'_>,
 ) -> Result<Snapshot> {
     let RetainedCoverage { server, sources, note } = RetainedCoverage::for_analysis(
-        &database,
+        engine.owner().id(),
+        target.name(),
         workload.as_ref(),
         partial,
         policy.pipeline.archive_placeholder_sources(engine.owner()),
@@ -309,7 +312,7 @@ fn snapshot(
         sizes_before: None,
         observations: Vec::new(),
         sources,
-        identity: Some(database),
+        identity: target.database().cloned(),
     })
 }
 

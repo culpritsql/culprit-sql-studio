@@ -2,8 +2,8 @@
 
 use crate::PostgresCheck;
 use culprit_check_kit::{
-    Applicability, CheckDecl, Decision, Diagnosis, GradedSignal, MetricEvidence, MetricValue, Scan, Verdict, Wording,
-    Words, evidence::requirements::Requirement,
+    Applicability, CheckDecl, Decision, Diagnosis, GradedSignal, Judges, MetricEvidence, MetricValue, Scan, Verdict,
+    Wording, Words, evidence::requirements::Requirement,
 };
 use culprit_model::finding::{Category, Confidence, Subject, SubjectKind};
 use culprit_model::{Fix, MetricKey, Platform, Severity, Unit, format, resources::signal_id, t};
@@ -126,6 +126,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
         },
     );
     declaration.applicability = Applicability::Engines(crate::APPLICABLE_ENGINES);
+    declaration.judges = Judges::WholeServerToo;
     declaration.graded_signal =
         Some(GradedSignal { key: MetricKey::parse(signal_id::CHECKPOINTS_REQUESTED).expect("signal key") });
     declaration

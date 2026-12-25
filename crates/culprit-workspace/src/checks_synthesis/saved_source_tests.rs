@@ -1,12 +1,14 @@
 //! What Culprit collects either reaches a check, or the engine says why not.
 use culprit_core::{
     Observation, ObservationBody,
+    analysis::Pipeline,
     facts::{EngineFact, MssqlFact},
     retained_synthesis::collected_evidence::{captures_of, is_shared},
     telemetry::*,
 };
 use culprit_model::{
-    Counter, DatabaseIdentity, Engine, MeasurementScope, NativeIdentity, StateSourceCoverage,
+    CheckEngines, Counter, DatabaseIdentity, Engine, EngineId, MeasurementScope, NativeIdentity,
+    SharedResourceIdentity, SharedResourceKind, StateSourceCoverage,
     check_evidence::CheckStatus,
     derived_diagnosis::{DerivedOutputCoverage, EvidenceUse},
     native_counters::{CounterUnit, NativeCounterSample, NativeCounterSet},
@@ -17,8 +19,9 @@ use culprit_mssql::focused_recipe;
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::{
+    CollectionTarget, SourcePartition,
     recipes::RecipeSubject,
-    saved_scan::{SavedSource, ScanUse},
+    saved_scan::{CaptureSubject, SavedSource, ScanUse},
 };
 
 use super::operational_tests::{RECORDED_AT, display, mssql_database_base, policy, seal_between, seal_operational};
@@ -45,16 +48,38 @@ fn collection(selector: &RecipeSelector) -> TelemetryCollection {
     }
 }
 
-/// Every recipe of an engine, with the engine's answer for what the recipe collects.
-fn answers(engine: Engine) -> Vec<(RecipeDescriptor, SavedSource<NativeDataset>, ScanUse<()>)> {
+/// A server that belongs to nobody.
+fn server(engine: EngineId, kind: SharedResourceKind) -> SharedResourceIdentity {
+    let namespace = NativeIdentity::new("fixture-network");
+    SharedResourceIdentity { engine, kind, namespace, native: NativeIdentity::new("db-host-1") }
+}
+
+/// What a recipe collects, and the engine's answer for it. A recipe that takes a database or a server has one for each.
+struct Answer {
+    recipe: String,
+    source: SavedSource<NativeDataset>,
+    subject: CaptureSubject,
+    of_the_engine: ScanUse<()>,
+}
+
+fn answers(engine: Engine) -> Vec<Answer> {
     let recipes = crate::registry::registration(engine.id()).unwrap().telemetry_recipes().to_vec();
     assert!(!recipes.is_empty(), "{} has no recipes", engine.id());
     let captures = captures_of(&engine.id());
-    let answer = |recipe: RecipeDescriptor| {
-        let source = SavedSource::of(collection(&recipe.selector))?;
-        Some((recipe, source, captures.use_in_scan(source)))
-    };
-    recipes.into_iter().filter_map(answer).collect()
+    let mut answers = Vec::new();
+    for recipe in recipes {
+        let Some(source) = SavedSource::of(collection(&recipe.selector)) else { continue };
+        for (subject, takes) in [
+            (CaptureSubject::OneDatabase, recipe.subjects.contains(&RecipeSubject::Database)),
+            (CaptureSubject::WholeServer, recipe.subjects.iter().any(|kind| matches!(kind, RecipeSubject::Shared(_)))),
+        ] {
+            if takes {
+                let of_the_engine = captures.use_in_scan(source, subject);
+                answers.push(Answer { recipe: recipe.id.to_string(), source, subject, of_the_engine });
+            }
+        }
+    }
+    answers
 }
 
 #[test]
@@ -73,42 +98,57 @@ fn every_recipe_of_every_engine_reaches_a_check_or_says_why_not() {
         ("yugabyte.operational", &[]),
     ];
     // The engine has a read of its own for these.
-    const REGISTERED: &[&str] = &["clickhouse.node-health", "clickhouse.operational", "sqlite.operational"];
+    const REGISTERED: &[&str] = &["clickhouse.operational", "sqlite.operational"];
 
-    // These describe a whole server or pool, and a scan is about one database. The capture publishes that as the reason.
-    const WHOLE_SERVER: &[&str] = &[
+    // These describe a whole server or pool, and no check judges one by them. The capture publishes that as the reason.
+    const NO_CHECK_OF_A_SERVER: &[&str] = &[
+        "clickhouse.node-health",
         "mariadb.thread-pool",
         "mssql.instance-wait-counters",
         "mssql.pool-operational",
         "mssql.pool-wait-counters",
+        "mssql.resource-pool-settings",
         "mssql.shared-operational",
         "mssql.system-health-deadlocks",
-        "postgres.instance-operational",
     ];
+    // The checks that judge a whole server, each with the captures that it reads for that.
+    const JUDGES_A_SERVER: &[(&str, &[&str])] = &[("checkpoint-pressure", &["postgres.instance-operational"])];
 
     let roster = culprit_portable_roster::builtin_roster();
     let (mut wrong, mut awaits, mut registered) = (Vec::new(), Vec::new(), Vec::new());
-    let mut whole_server = Vec::new();
+    let (mut no_check_of_a_server, mut read_of_a_server) = (Vec::new(), Vec::new());
     for engine in roster.engines() {
-        for (recipe, source, answer) in answers(engine) {
-            let about_a_database = recipe.subjects.contains(&RecipeSubject::Database);
-            let recipe = recipe.id;
-            match answer {
+        for Answer { recipe, source, subject, of_the_engine } in answers(engine) {
+            let whole_server = subject == CaptureSubject::WholeServer;
+            match of_the_engine {
                 ScanUse::NotCollected => wrong.push(format!("{recipe} is collected, but its engine says it never is")),
                 ScanUse::Shared if !is_shared(source) => wrong.push(format!("the host has no branch for {recipe}")),
                 ScanUse::Registered => registered.push(recipe),
                 ScanUse::AwaitsCheck(checks) => awaits.push((recipe, checks)),
-                ScanUse::Read(()) | ScanUse::Shared if !about_a_database => whole_server.push(recipe),
+                ScanUse::EvidenceOnly(EvidenceUse::SharedResource) => no_check_of_a_server.push(recipe),
+                ScanUse::Read(()) if whole_server => read_of_a_server.push(recipe),
                 ScanUse::Read(()) | ScanUse::Shared | ScanUse::EvidenceOnly(_) => {}
             }
         }
     }
     awaits.sort();
     registered.sort();
-    whole_server.sort();
+    no_check_of_a_server.sort();
+    read_of_a_server.sort();
     assert!(wrong.is_empty(), "{wrong:#?}");
     assert_eq!(registered, REGISTERED);
-    assert_eq!(whole_server, WHOLE_SERVER);
+    assert_eq!(no_check_of_a_server, NO_CHECK_OF_A_SERVER);
+
+    let some_server = server(engine_ids::POSTGRES, SharedResourceKind::Instance);
+    let pipeline = Pipeline::builtin();
+    let judges = pipeline.checks().iter().filter(|check| check.judges(Some(&some_server)));
+    let mut judges: Vec<_> =
+        judges.map(|check| check.info_in(CheckEngines::Admitted(&roster)).id.to_string()).collect();
+    judges.sort();
+    assert_eq!(judges, JUDGES_A_SERVER.iter().map(|(check, _)| *check).collect::<Vec<_>>());
+    let mut read_for_them: Vec<_> = JUDGES_A_SERVER.iter().flat_map(|(_, recipes)| *recipes).collect();
+    read_for_them.sort();
+    assert_eq!(read_of_a_server.iter().collect::<Vec<_>>(), read_for_them);
     let awaits: Vec<(&str, Vec<&str>)> =
         awaits.iter().map(|(recipe, checks)| (&**recipe, checks.iter().map(|check| &**check).collect())).collect();
     let expected: Vec<_> = AWAITS_CHECK.iter().map(|(recipe, checks)| (*recipe, checks.to_vec())).collect();
@@ -278,4 +318,59 @@ async fn a_saved_late_copy_is_reported_only_when_the_capture_before_shows_it_too
     // Late before and in time now: there is nothing to confirm.
     assert_eq!(judged(Some(geo_link(7200)), geo_link(0)).await, nothing_to_say);
     assert_eq!(judged(None, geo_link(0)).await, nothing_to_say);
+}
+
+/// The saved checkpoints of a PostgreSQL server, of this version and in these numbers.
+fn postgres_checkpoints(version: u32, timed: u64, requested: u64) -> Capture {
+    let (id, values) = if version >= 170_000 {
+        ("pg_stat_checkpointer", serde_json::json!({ "num_timed": timed, "num_requested": requested }))
+    } else {
+        ("pg_stat_bgwriter", serde_json::json!({ "checkpoints_timed": timed, "checkpoints_req": requested }))
+    };
+    let (mut source, _) = cleanup_evidence(CleanupCase::QualifiedEmptyRetention);
+    let instance = culprit_postgres_knowledge::instance::endpoint("10.0.0.5", "5432", "7").unwrap();
+    source.partition =
+        SourcePartition::InstanceLocal { member: Some(instance.clone()), epoch: Some("fixture-start".into()) };
+    source.target = CollectionTarget::Shared(instance);
+    let snapshot = source.observation.snapshot().unwrap().clone();
+    source.observation = SourceObservation::plain_snapshot(StateSnapshotDescription {
+        dataset: SnapshotDataset::Operational,
+        records: 1,
+        sources: vec![StateSourceCoverage::collected(id.into(), 1)],
+        ..snapshot
+    });
+    let context = culprit_postgres_knowledge::operational::CounterReadContext {
+        database_oid: "5",
+        started_at: "2019-12-01T00:00:00Z",
+        block_bytes: 8192,
+        version,
+    };
+    let counters = culprit_postgres_knowledge::operational::decode_values(id, values, context).unwrap();
+    (source, vec![TelemetryRecord::Operational(Observation::from_counters(id, counters).unwrap())])
+}
+
+#[tokio::test]
+async fn a_postgres_server_is_judged_once_and_by_name() {
+    for version in [160_000, 170_000] {
+        let judged = async |timed, requested| {
+            let (source, records) = postgres_checkpoints(version, timed, requested);
+            let capture = seal_operational(source, records).await;
+            let output = policy().synthesize_captures(&capture, &[], RECORDED_AT, &display()).unwrap();
+            output.validate().unwrap();
+            assert_eq!(output.description.output_coverage.findings, DerivedOutputCoverage::Evaluated);
+            // The checks of one database aren't named, neither as done nor as missing.
+            let asked: Vec<_> =
+                output.description.finding_evaluations.checks.iter().map(|state| state.check.to_string()).collect();
+            assert_eq!(asked, ["checkpoint-pressure"]);
+            output.findings
+        };
+        assert!(judged(90, 10).await.is_empty(), "{version}");
+
+        let found = judged(50, 50).await;
+        let [row] = found.as_slice() else { panic!("{version}: {}", found.len()) };
+        assert_eq!(row.finding.check, "checkpoint-pressure");
+        assert_eq!(row.database, None);
+        let summary = &row.finding.summary;
+        assert!(summary.ends_with("This concerns every database on the server 10.0.0.5."), "{summary}");
+    }
 }

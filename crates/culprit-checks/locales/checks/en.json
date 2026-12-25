@@ -911,6 +911,7 @@
   "check.scan_heavy.verify.either_fix": "Whether the fix adds an index or reads fewer rows or columns: {verify}",
   "check.scan_heavy.verify.queries": "{n, plural, one {the query} other {the queries}}",
   "check.scan_heavy.verify.rescan": "Re-scan after the workload has run: {n, plural, one {its time per run should drop} other {their time per run should drop}}.",
+  "check.scope.every_database": "This concerns every database {kind, select, pool {in the pool} cluster {in the cluster} node {on the node} other {on the server}} {name}.",
   "check.sequence_capacity.fix": "Plan a migration to a larger numeric range, including referencing columns, constraints, indexes and application types. Validate cache/increment behavior and rollout locking first. Do not reseed, restart or enable cycling without proving values cannot collide.",
   "check.sequence_capacity.fix_cost": "Changing column types and dependent keys may rewrite data and require locks; plan and test the migration.",
   "check.sequence_capacity.impact": "{steps} steps to bound",

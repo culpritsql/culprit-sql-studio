@@ -22,9 +22,8 @@ pub struct RetainedOperationalAnalysis {
 
 pub fn supports_operational(original: &NativeProjection<'_>) -> bool {
     let source = original.source();
-    source.target.database().is_some()
-        && (source.observation.events().is_some()
-            || (source.observation.snapshot().is_some() && super::own::use_in_scan(source) == Some(ScanUse::Read(()))))
+    (source.observation.events().is_some() && source.target.database().is_some())
+        || (source.observation.snapshot().is_some() && super::own::use_in_scan(source) == Some(ScanUse::Read(())))
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -56,7 +55,6 @@ pub(crate) fn analyze_operational_original_registered(
     meaning: Option<&dyn super::native_operations::OperationalProjection>,
 ) -> Result<RetainedOperationalAnalysis> {
     let source = original.source();
-    let database = source.target.database().ok_or_else(|| locate_error!(invalid()))?.clone();
     if (meaning.is_none() && !supports_operational(original))
         || !source.partition_is_consistent()
         || !original.original().is_valid()
@@ -87,12 +85,13 @@ pub(crate) fn analyze_operational_original_registered(
         catalogs,
         earlier: None,
     };
-    let mut snapshot = super::snapshot(original, database, None, !original.is_read_complete(), &policy, engine)?;
+    let mut snapshot = super::snapshot(original, &source.target, None, !original.is_read_complete(), &policy, engine)?;
     snapshot.taken_at = taken_at;
     catalogs.apply(&mut snapshot);
     let mut limitations = report_limitations(&DerivedFindingScope::Operational, catalogs.settings_complete());
 
-    let mut contributions = culprit_check_kit::Contributions::default();
+    let whole_server = source.target.shared().cloned();
+    let mut contributions = culprit_check_kit::Contributions { whole_server, ..Default::default() };
     let mut measured = OperationalEvidence::bind(original);
     if let Some(projection) = meaning {
         let verified = CapturedRows::<crate::Observation>::reconstruct(original)?;

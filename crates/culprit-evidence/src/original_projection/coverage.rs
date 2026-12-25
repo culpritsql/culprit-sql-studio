@@ -1,9 +1,9 @@
 //! A historical analysis can report the workload it actually recovered. Its source list
 //! and missing capabilities never claim a current server read or current server metadata.
 use culprit_model::{
-    Capability, CollectorNote, MissingCapability, Result, ServerInfo, Source, SourceId, SourceOutcome, SourceState,
+    Capability, CollectorNote, EngineId, MissingCapability, Result, ServerInfo, Source, SourceId, SourceOutcome,
+    SourceState,
     coverage::sources::{QUERY_WAITS, WORKLOAD},
-    identity::DatabaseIdentity,
     message,
     workload::Workload,
 };
@@ -54,8 +54,10 @@ impl RetainedCoverage {
         record_measurement(sources, culprit_model::posture::POSTURE_SOURCE, false)
     }
 
+    /// `name` is the name of the database, or of the server when the capture is about all of it.
     pub fn for_analysis<P, C, V, W>(
-        database: &DatabaseIdentity,
+        engine: EngineId,
+        name: &str,
         workload: Option<&Workload<P, C, V, W>>,
         partial: bool,
         placeholders: &[&str],
@@ -90,8 +92,8 @@ impl RetainedCoverage {
             }
         }
         let server = ServerInfo {
-            engine: database.engine.clone(),
-            database: database.database.clone(),
+            engine,
+            database: name.to_owned(),
             product: String::new(),
             version: String::new(),
             edition: None,

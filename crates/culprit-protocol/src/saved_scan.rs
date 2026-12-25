@@ -4,7 +4,7 @@
 //! one value for each place in the scan, and the host alone writes there.
 
 use crate::{
-    DatasetFields, ObservedSample, TelemetryCollection,
+    CollectionTarget, DatasetFields, ObservedSample, TelemetryCollection,
     own_rows::FactOwner,
     wait_semantics::{WaitCounterObservation, counters::WaitCounterRead},
 };
@@ -54,6 +54,25 @@ impl<D> SavedSource<D> {
             Self::Activity => SavedSource::Activity,
             Self::Snapshot(dataset) => SavedSource::Snapshot(dataset.try_map_native(project)?),
         })
+    }
+}
+
+/// What a saved capture is about.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CaptureSubject {
+    OneDatabase,
+    /// A server, pool, cluster or node, with every database there.
+    WholeServer,
+}
+
+impl CaptureSubject {
+    /// `None` for a saved connection, which names neither.
+    pub fn of(target: &CollectionTarget) -> Option<Self> {
+        match target {
+            CollectionTarget::Database(_) => Some(Self::OneDatabase),
+            CollectionTarget::Shared(_) => Some(Self::WholeServer),
+            CollectionTarget::ConfiguredConnection(_) => None,
+        }
     }
 }
 
@@ -236,12 +255,19 @@ pub enum ScanRead<Own, Source, Row, Recorded: OwnParts> {
 }
 
 /// An engine's answer for each kind of capture. It names every kind, so a new dataset doesn't compile without one.
+///
+/// It is about a capture of one database. What the checks read of a whole server is in [`SavedScans::read_of_a_server`].
 pub type ScanAnswer<Own, Source, Row> = ScanUse<ScanRead<Own, Source, Row, <Own as SavedScans<Source, Row>>::Recorded>>;
+
+/// An engine's read for a capture of a whole server.
+pub type ServerRead<Own, Source, Row> = ScanRead<Own, Source, Row, <Own as SavedScans<Source, Row>>::Recorded>;
 
 /// An engine's facts, and what a scan does with each kind of capture that they come from.
 pub trait SavedScans<Source, Row>: FactOwner + 'static {
     type Recorded: OwnParts;
     fn use_in_scan(source: SavedSource<Self::Dataset>) -> ScanAnswer<Self, Source, Row>;
+    /// The read for a capture of a whole server. Only checks that say they judge one see it. `None` if no check does.
+    fn read_of_a_server(source: SavedSource<Self::Dataset>) -> Option<ServerRead<Self, Source, Row>>;
 }
 
 #[cfg(test)]

@@ -1,14 +1,15 @@
 use std::sync::Mutex;
 
 use culprit_model::{
-    Coverage, DatabaseIdentity, EngineId, EngineRefusal, JobEntryRow, LocalizedText, Metric, SectionBody, SectionCell,
-    SectionColumn, SectionEntry, SectionProvenance, SectionStatus, SectionTable, SectionValue, Source, SourceId,
-    SourceState, Unit, UtcInstant, catalog_key,
-    finding::{Actionability, Category, DashboardSignalSlot, ElapsedTimeExplanation, FindingRole},
+    Coverage, DatabaseIdentity, EngineId, EngineRefusal, JobEntryRow, LocalizedText, Metric, NativeIdentity,
+    SectionBody, SectionCell, SectionColumn, SectionEntry, SectionProvenance, SectionStatus, SectionTable,
+    SectionValue, SharedResourceIdentity, SharedResourceKind, Source, SourceId, SourceState, Unit, UtcInstant,
+    catalog_key,
+    finding::{Actionability, Category, DashboardSignalSlot, ElapsedTimeExplanation, FindingRole, SubjectKind},
 };
 
 use crate::{
-    Check, CheckDecl, ConfigCase, Contributed, Contributions, Scan,
+    Check, CheckDecl, ConfigCase, Contributed, Contributions, Judges, Scan,
     engine_policy::AnalysisPolicies,
     evidence::{self, RateBasis, requirements::Requirement},
     sections::{SectionDecl, generic, jobs},
@@ -248,6 +249,53 @@ fn the_cases_that_a_list_has_no_room_for_keep_their_ids() {
     let ids = |names: &[&str]| names.iter().map(|name| format!("alternate-example:{name}")).collect::<Vec<_>>();
     assert_eq!(run(2), (ids(&["orders", "orders1"]), ids(&[])));
     assert_eq!(run(4), (ids(&["orders", "orders1"]), ids(&["orders2", "orders3"])));
+}
+
+#[test]
+fn only_a_check_that_says_so_judges_a_whole_server_and_its_finding_names_it() {
+    let fixture = ScanFixture::healthy().admit();
+    let server = |kind| SharedResourceIdentity {
+        engine: profile::engine().id(),
+        kind,
+        namespace: NativeIdentity::new("fixture-network"),
+        native: NativeIdentity::new("db-host-1"),
+    };
+    let run = |judges, whole_server| {
+        let mut declaration = CheckDecl::new(ExternalCheck::Example, Category::Queries, &[], || crate::CheckText {
+            title: "External example".into(),
+            description: "External diagnosis used by the embedding application.".into(),
+        });
+        declaration.judges = judges;
+        let about = Contributions { whole_server, ..Default::default() };
+        let scan = Scan::open(fixture.base(), profile::engine(), &about, &AnalysisPolicies::default()).unwrap();
+        let assesses = declaration.can_assess_absence(&scan);
+        let visits = Mutex::new(Vec::new());
+        let mut found = external_consumer::Detector { declaration, cases: 1, visits }.run(&scan).unwrap().listed;
+        assert!(found.len() <= 1);
+        found.pop().map(|finding| (finding.subject.kind, finding.summary)).ok_or(assesses)
+    };
+
+    let (kind, about_one) = run(Judges::OneDatabase, None).unwrap();
+    assert_eq!(kind, SubjectKind::Database);
+    assert_eq!(run(Judges::WholeServerToo, None).unwrap(), (kind, about_one.clone()));
+
+    // A check that says nothing about servers finds nothing there, and doesn't claim that all is well either.
+    assert_eq!(
+        CheckDecl::new(ExternalCheck::Example, Category::Queries, &[], || unreachable!()).judges,
+        Judges::OneDatabase
+    );
+    assert_eq!(run(Judges::OneDatabase, Some(server(SharedResourceKind::Instance))), Err(false));
+
+    for (native, place) in [
+        (SharedResourceKind::Instance, "on the server"),
+        (SharedResourceKind::Pool, "in the pool"),
+        (SharedResourceKind::Cluster, "in the cluster"),
+        (SharedResourceKind::Node, "on the node"),
+    ] {
+        let (kind, summary) = run(Judges::WholeServerToo, Some(server(native))).unwrap();
+        assert_eq!(kind, SubjectKind::Server);
+        assert_eq!(summary, format!("{about_one} This concerns every database {place} db-host-1."));
+    }
 }
 
 #[test]

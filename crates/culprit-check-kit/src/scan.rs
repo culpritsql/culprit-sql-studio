@@ -6,7 +6,8 @@ use culprit_model::finding::DashboardSignalSlot;
 use culprit_model::workload::QueryStat;
 use culprit_model::{
     CheckPlans, Engine, EngineOwners, EngineRefusal, Environment, GenericSection, JobEntryRow, JobsSection, Metric,
-    OwnerVisitor, Profile, Result, SectionProvenance, ServerInfo, SnapshotBase, UtcInstant, parse_utc_instant,
+    OwnerVisitor, Profile, Result, SectionProvenance, ServerInfo, SharedResourceIdentity, SnapshotBase, UtcInstant,
+    parse_utc_instant,
 };
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
@@ -117,6 +118,8 @@ pub struct Contributions {
     pub dashboard: Option<Contributed<Vec<DashboardSignal>>>,
     pub jobs: Option<JobsSection<JobEntryRow>>,
     pub sections: Vec<GenericSection>,
+    /// The server, pool, cluster or node that all of the evidence is about. `None` for a scan of one database.
+    pub whole_server: Option<SharedResourceIdentity>,
 }
 
 impl Contributions {
@@ -169,9 +172,14 @@ impl<'s> Scan<'s> {
         Ok(scan)
     }
 
-    /// Whether this scan's engine runs the check.
+    /// Whether this scan's engine runs the check, and the check may judge what the scan is about.
     pub fn runs(&self, declaration: &CheckDecl) -> bool {
-        declaration.applies(self.engine, self.opt_in_checks)
+        declaration.applies(self.engine, self.opt_in_checks) && declaration.judges.covers(self.whole_server())
+    }
+
+    /// The server, pool, cluster or node that all of the evidence is about. `None` for a scan of one database.
+    pub fn whole_server(&self) -> Option<&'s SharedResourceIdentity> {
+        self.contributions.whole_server.as_ref()
     }
 
     /// What this scan's engine answers about its own evidence, if it registered a policy.

@@ -43,7 +43,9 @@ pub(in crate::retained_synthesis) fn analyze_selected(
 ) -> Result<RetainedCatalogAnalysis> {
     context.require_primary(primary)?;
     let source = primary.source();
-    let database = source.target.database().ok_or_else(|| locate_error!(invalid()))?.clone();
+    if source.target.database().is_none() {
+        return Err(locate_error!(invalid()));
+    }
     let header = source.observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
     let analysis_key = primary.original().key()?;
     let empty_catalogs = catalogs::CatalogContext::default();
@@ -54,7 +56,7 @@ pub(in crate::retained_synthesis) fn analyze_selected(
         catalogs: &empty_catalogs,
         earlier: None,
     };
-    let mut snapshot = super::snapshot(primary, database, None, !primary.is_read_complete(), &policy, engine)?;
+    let mut snapshot = super::snapshot(primary, &source.target, None, !primary.is_read_complete(), &policy, engine)?;
     snapshot.taken_at = header.observed_until.clone();
 
     let mut limitations = report_limitations(&DerivedFindingScope::Catalog, context.settings_complete());

@@ -20,7 +20,7 @@ use culprit_protocol::{
     DatasetFields::*,
     saved_scan::{
         CopyFact, SavedCapture, SavedRow, SavedScans, SavedSource, ScanAnswer, ScanParts, ScanRead, ScanSources,
-        ScanUse,
+        ScanUse, ServerRead,
     },
 };
 use std::convert::Infallible;
@@ -56,6 +56,10 @@ where
                 },
             },
         }
+    }
+
+    fn read_of_a_server(_: SavedSource<MysqlCaptureDataset>) -> Option<ServerRead<Self, Source, Row>> {
+        None
     }
 }
 

@@ -15,7 +15,7 @@ use culprit_evidence::original_projection::{
 use culprit_model::derived_diagnosis::{CollectedAnalysisLimit, CollectedAnalysisLimitation};
 use culprit_model::locate_error;
 use culprit_protocol::{
-    CollectionTarget, StatementCounterRead, derived_diagnosis::DerivedFindingScope, query_definitions::QueryDefinition,
+    StatementCounterRead, derived_diagnosis::DerivedFindingScope, query_definitions::QueryDefinition,
 };
 
 impl StatementRecord for TelemetryRecord {
@@ -64,9 +64,9 @@ pub fn analyze_statement_counters_in<'a>(
     culprit_model::engine_access::EngineAccess::admitted(engine.owner()).require_owner(context.target.engine())?;
     let counter_only = counters.counter_only_limits()?;
 
-    let CollectionTarget::Database(database) = &primary.source().target else {
+    if primary.source().target.database().is_none() {
         return Ok(StatementCounterOutcome::CounterOnly { limitations: counter_only });
-    };
+    }
     let statements = crate::native_spec(engine.owner()).statements();
     let Some(projected) = statements.project_retained(&counters, originals, &super::ranking(pipeline, engine))? else {
         return Ok(StatementCounterOutcome::CounterOnly { limitations: counter_only });
@@ -79,8 +79,8 @@ pub fn analyze_statement_counters_in<'a>(
         catalogs,
         earlier: None,
     };
-    let mut snapshot =
-        super::snapshot(primary, database.clone(), projected.workload, projected.partial, &policy, engine)?;
+    let target = &primary.source().target;
+    let mut snapshot = super::snapshot(primary, target, projected.workload, projected.partial, &policy, engine)?;
     catalogs.apply(&mut snapshot);
     let mut limitations = report_limitations(&DerivedFindingScope::StatementCounters, catalogs.settings_complete());
     limitations.extend(projected.limitations);

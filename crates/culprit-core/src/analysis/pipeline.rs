@@ -361,8 +361,9 @@ impl Pipeline {
             sections.contribute(section.clone())?;
         }
         let checks = super::checks::context::CheckContext::new(source, &scan)?;
+        let judging: Vec<_> = self.checks.iter().filter(|check| check.judges(scan.whole_server())).collect();
         let mut detection = detect(
-            &self.checks,
+            &judging,
             &snapshot.server,
             roster,
             |check| check.admitted_info_in(engines, source.policies()),

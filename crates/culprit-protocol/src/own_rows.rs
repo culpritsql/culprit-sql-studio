@@ -18,7 +18,7 @@ pub mod test_support;
 
 /// An engine's facts, with the datasets and questions that belong to them.
 pub trait FactOwner: Sized {
-    type Dataset;
+    type Dataset: Copy;
     type Question;
 }
 
