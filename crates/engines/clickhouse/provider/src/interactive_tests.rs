@@ -460,6 +460,18 @@ async fn a_session_is_written_down_before_its_first_read_and_can_be_asked_about(
 }
 
 #[tokio::test]
+async fn a_slow_disk_under_the_record_costs_the_read_none_of_its_time() {
+    let (provider, _server) = serve(None, |_, socket, id, request| answer(socket, id, request));
+    provider.journal_sessions(culprit_read::slow_record::SlowRecord::taking(Duration::from_millis(2_500)));
+    let budget = CollectionBudget { total_timeout_ms: 2_000, statement_timeout_ms: 1_900, ..Default::default() };
+    let client = provider.client.with_budget(&budget, None).unwrap();
+    // The collector also saves that a read may be running, and nothing is asked until then.
+    tokio::time::sleep(Duration::from_millis(2_100)).await;
+    let read = format!("/* culprit */ SELECT id FROM {TABLE}");
+    client.dispatch(read, vec![], QueryOutput::Native).await.unwrap();
+}
+
+#[tokio::test]
 async fn a_server_that_refuses_to_say_who_it_is_is_still_read() {
     let (provider, server) = serve(None, |_, socket, id, request| answer(socket, id, request));
     let journal = Arc::new(QuestionSessions::default());

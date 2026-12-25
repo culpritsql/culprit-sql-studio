@@ -154,7 +154,7 @@ pub(crate) struct ReadSession {
     pool: Arc<Pool>,
     client: Option<MsClient>,
     budget: CollectionBudget,
-    deadline: Instant,
+    time: culprit_read::ReadTime,
     /// Which limit the running statement would run into first, and the one that ended the read before another began.
     next_limit: TimeLimit,
     hit_limit: Option<TimeLimit>,
@@ -238,18 +238,17 @@ impl ReadSession {
         culprit_mssql_knowledge::scan::application_budget()
     }
     pub(crate) fn new(pool: Arc<Pool>, budget: CollectionBudget) -> Self {
-        let deadline = Instant::now() + Duration::from_millis(budget.total_timeout_ms.into());
         let observation = pool.observation.as_ref().map(|observer| observer.reader_started(pool.engine()));
         let observed = observation.is_some();
         let grammar = pool.engine().grammar();
         Self {
             #[cfg(all(feature = "native-test-support", debug_assertions))]
             script: pool.script.as_ref().map(scripted::Slot::claim),
+            time: culprit_read::ReadTime::new(&budget, pool.sessions.clone()),
             pool,
             identity: None,
             client: None,
             budget,
-            deadline,
             next_limit: TimeLimit::Statement,
             hit_limit: None,
             connecting: None,
@@ -510,12 +509,13 @@ impl ReadSession {
         }
         let attempt = self.connection_work.as_ref().map(|work| work.begin());
         let phase = attempt.as_ref().map(|attempt| attempt.phase(culprit_protocol::ReadConnectionStage::Acquire, None));
+        let before = self.time.remaining();
         let acquisition = self.pool.get_observed(self.session_setup.as_ref(), attempt.as_ref());
-        let result = tokio::time::timeout(timeout, acquisition).await;
+        let result = self.time.limit(timeout, acquisition).await;
         self.acquiring = false;
         let result = match result {
-            Ok(Ok(client)) => {
-                self.connected_after = self.connecting.map(|began| began.elapsed());
+            Some(Ok(client)) => {
+                self.connected_after = Some(before.saturating_sub(self.time.remaining()));
                 self.identity = client.identity().cloned();
                 self.connection_generation = generation;
                 self.native_work.generation(generation);
@@ -525,8 +525,8 @@ impl ReadSession {
                 self.first_query_attempt = attempt;
                 Ok(client)
             }
-            Ok(Err(error)) => Err(ReadError::Source(error)),
-            Err(_) => {
+            Some(Err(error)) => Err(ReadError::Source(error)),
+            None => {
                 self.cancellation_confirmed = false;
                 self.pool.mark_uncertain();
                 Err(self.out_of_time())
@@ -545,7 +545,7 @@ impl ReadSession {
     }
 
     fn remaining_total_time(&mut self) -> ReadResult<Duration> {
-        let timeout = self.deadline.saturating_duration_since(Instant::now());
+        let timeout = self.time.remaining();
         if timeout.is_zero() { Err(self.out_of_time()) } else { Ok(timeout) }
     }
 
@@ -1134,7 +1134,8 @@ mod tests {
     #[test]
     fn an_expired_deadline_is_rejected_before_connection_acquisition() {
         let mut session = session();
-        session.deadline = Instant::now();
+        let budget = CollectionBudget { total_timeout_ms: 0, ..Default::default() };
+        session.time = culprit_read::ReadTime::new(&budget, Default::default());
         assert!(matches!(session.admit(), Err(ReadError::Stopped(CollectionStop::TimedOut))));
         assert_eq!(session.queries(), 0);
     }

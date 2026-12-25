@@ -23,7 +23,7 @@ use culprit_protocol::{
 };
 use culprit_read::{
     ReadBatch, ReadConnectionAttemptRecorder, ReadConnectionRecorder, ReadMetricsRecorder, ReadProgress,
-    ReadTaskOutcome, SettledSession, confirm_shutdown,
+    ReadTaskOutcome, ReadTime, SessionRecord, SettledSession, confirm_shutdown,
 };
 use mysql_async::{Conn, prelude::Queryable};
 use std::{
@@ -36,7 +36,6 @@ use std::{
 use tokio::{
     sync::{mpsc, oneshot},
     task::JoinHandle,
-    time::Instant,
 };
 
 pub(crate) use culprit_mysql_knowledge::reads::session::QueryRead;
@@ -130,7 +129,7 @@ impl ReadSession {
         Self::new(connector, culprit_read::application_budget(window), scope)
     }
     pub(crate) fn new(connector: Arc<Connector>, budget: CollectionBudget, scope: Scope) -> Self {
-        let mut accounting = Accounting::new(budget);
+        let mut accounting = Accounting::new(budget, connector.sessions.clone());
         let observation = connector.observation.as_ref().map(|observer| {
             let receipt = observer.reader_started(connector.owner);
             accounting.observation = Some(receipt.checkpoint);
@@ -387,7 +386,7 @@ async fn settled_work<O: owned::Operation>(
         statement_timeout_ms: culprit_model::limits::OBSERVE_TIMEOUT.as_millis() as u32,
         ..Default::default()
     };
-    let accounting = Accounting::new(budget);
+    let accounting = Accounting::new(budget, connector.sessions.clone());
     let task = owned::Task { connector, peer, scope: Scope::Database, operation, accounting };
     let mut reply = task.run(cancellation).await;
     if let Some(peer) = reply.peer.take() {

@@ -128,7 +128,7 @@ pub struct ReadSession {
     streaming: Option<StreamingCursor<Row>>,
     active: Option<JoinHandle<CompletedRead>>,
     budget: CollectionBudget,
-    deadline: Instant,
+    time: culprit_read::ReadTime,
     queries: u32,
     acquiring: bool,
     initialized: bool,
@@ -160,13 +160,13 @@ impl ReadSession {
         let grammar = connector.owner().grammar();
         let fence = connector.fence.clone();
         let observation = connector.observation.as_ref().map(|observer| observer.reader_started(connector.owner()));
-        let connection_work = Some(Default::default());
+        let (connection_work, sessions) = (Some(Default::default()), connector.sessions.clone());
         Self {
             connector,
             client: None,
             streaming: None,
             active: None,
-            deadline: Instant::now() + Duration::from_millis(budget.total_timeout_ms.into()),
+            time: culprit_read::ReadTime::new(&budget, sessions),
             budget,
             queries: 0,
             acquiring: false,
@@ -196,7 +196,6 @@ impl ReadSession {
             ..CollectionBudget::default()
         };
         let mut reader = Self::new(connector, budget);
-        reader.deadline = scope.deadline;
         reader.setup = SessionSetup::Application(limits);
         reader.application_scope = Some(scope);
         reader
@@ -218,7 +217,6 @@ impl ReadSession {
         }
     }
     pub fn under_scope(mut self, scope: ApplicationReadScope) -> Self {
-        self.deadline = self.deadline.min(scope.deadline);
         self.application_scope = Some(scope);
         self
     }
@@ -230,14 +228,15 @@ impl ReadSession {
         Ok(value)
     }
     fn remaining(&self) -> Result<Duration> {
-        let time = self
-            .deadline
-            .saturating_duration_since(Instant::now())
-            .min(Duration::from_millis(self.budget.statement_timeout_ms.into()));
-        if time.is_zero() { Err(CollectionStop::TimedOut.error()) } else { Ok(time) }
+        Ok(self.remaining_total()?.min(Duration::from_millis(self.budget.statement_timeout_ms.into())))
+    }
+    /// The end of its own time, or of the operation that it belongs to.
+    fn deadline(&self) -> Instant {
+        let own = self.time.end();
+        self.application_scope.as_ref().map_or(own, |scope| own.min(scope.deadline))
     }
     fn remaining_total(&self) -> Result<Duration> {
-        let time = self.deadline.saturating_duration_since(Instant::now());
+        let time = self.deadline().saturating_duration_since(Instant::now());
         if time.is_zero() { Err(CollectionStop::TimedOut.error()) } else { Ok(time) }
     }
     async fn initialize(&mut self) -> Result<()> {
@@ -287,10 +286,10 @@ impl ReadSession {
             attempt.connection_use(culprit_protocol::ReadConnectionUse::FreshConnection);
         }
         self.observe_work();
-        let result = tokio::time::timeout(timeout, self.connector.connect_unconfigured()).await;
+        let result = self.time.limit(timeout, self.connector.connect_unconfigured()).await;
         self.acquiring = false;
         let result = match result {
-            Ok(result) => result.map(|session| {
+            Some(result) => result.map(|session| {
                 self.connection_generation = self.connection_generation.saturating_add(1);
                 if let Some(attempt) = &attempt {
                     attempt.acquired(self.connection_generation);
@@ -299,7 +298,7 @@ impl ReadSession {
                 self.notices = Some(notices);
                 client
             }),
-            Err(_) => {
+            None => {
                 self.fence.mark_uncertain();
                 Err(CollectionStop::CancellationUnconfirmed.error())
             }

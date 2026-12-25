@@ -73,6 +73,9 @@ pub trait SessionJournal: Send + Sync {
     fn lock(&self) -> Option<Arc<dyn Any + Send + Sync>> {
         None
     }
+    /// How long the operation has waited for its record so far, with a write that isn't done yet. The time limits of a
+    /// read are for the server, so they don't count this.
+    fn waited(&self) -> std::time::Duration;
 }
 
 /// What a server says about a read that was lost.

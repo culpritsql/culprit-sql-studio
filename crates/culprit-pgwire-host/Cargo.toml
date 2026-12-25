@@ -27,6 +27,7 @@ tokio-postgres.workspace = true
 tokio-postgres-rustls.workspace = true
 
 [dev-dependencies]
+culprit-read = { workspace = true, features = ["test-support"] }
 tokio = { workspace = true, features = ["io-util"] }
 rustls-pki-types.workspace = true
 webpki-roots.workspace = true

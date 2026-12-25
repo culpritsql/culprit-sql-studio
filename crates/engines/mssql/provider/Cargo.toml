@@ -33,6 +33,7 @@ tokio = { workspace = true, features = ["net"] }
 tokio-util = { workspace = true, features = ["compat"] }
 
 [dev-dependencies]
+culprit-read = { workspace = true, features = ["test-support"] }
 # A build of the whole workspace turns this on. Without it, tests are left out and their fixtures look unused.
 culprit-mssql-provider = { path = ".", features = ["native-test-support"] }
 culprit-plans.workspace = true

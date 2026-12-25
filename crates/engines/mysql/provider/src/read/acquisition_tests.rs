@@ -121,14 +121,7 @@ async fn a_session_that_ended_keeps_saying_why() {
     }
 }
 
-#[tokio::test]
-async fn a_connection_is_written_down_before_its_first_read_and_can_be_asked_about() {
-    use crate::{
-        interruptions::{Behavior, TABLE},
-        scripted_server::Server,
-    };
-    use culprit_protocol::lost_read::ReadEnd;
-    let server = Server::start(Behavior::Answer).await;
+fn connector_to(server: &crate::scripted_server::Server) -> Arc<Connector> {
     let connector = Connector::new(&ConnectionSpec {
         engine: Some(culprit_mysql_knowledge::ID),
         host: "127.0.0.1".into(),
@@ -137,7 +130,32 @@ async fn a_connection_is_written_down_before_its_first_read_and_can_be_asked_abo
         options: [("ssl-mode".to_owned(), "DISABLED".to_owned())].into(),
         ..Default::default()
     });
-    let connector = Arc::new(connector.unwrap());
+    Arc::new(connector.unwrap())
+}
+
+#[tokio::test]
+async fn a_slow_disk_under_the_record_costs_the_read_none_of_its_time() {
+    use crate::interruptions::{Behavior, TABLE};
+    let server = crate::scripted_server::Server::start(Behavior::Answer).await;
+    let connector = connector_to(&server);
+    connector.sessions.keep_in(culprit_read::slow_record::SlowRecord::taking(Duration::from_millis(2_500)));
+    let budget = CollectionBudget { total_timeout_ms: 2_000, statement_timeout_ms: 1_900, ..Default::default() };
+    let mut reader = ReadSession::new(connector, budget, Scope::Server);
+    // The collector also saves that a read may be running, and nothing is asked until then.
+    tokio::time::sleep(Duration::from_millis(2_100)).await;
+    reader.read(&format!("SELECT id FROM {TABLE}"), vec![], 1).await.unwrap();
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+}
+
+#[tokio::test]
+async fn a_connection_is_written_down_before_its_first_read_and_can_be_asked_about() {
+    use crate::{
+        interruptions::{Behavior, TABLE},
+        scripted_server::Server,
+    };
+    use culprit_protocol::lost_read::ReadEnd;
+    let server = Server::start(Behavior::Answer).await;
+    let connector = connector_to(&server);
     let read = async || {
         let mut reader = ReadSession::new(connector.clone(), CollectionBudget::default(), Scope::Server);
         for _ in 0..2 {

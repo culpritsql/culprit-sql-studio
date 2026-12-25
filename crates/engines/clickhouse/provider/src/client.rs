@@ -15,7 +15,9 @@ use culprit_protocol::{
     connection::{ConnectionSpec, expand_home, resolve_ca_option, resolve_raw_mode, validate_certificate_options},
     lost_read::{ReadCheck, RecordedSessions, SessionJournal},
 };
-use culprit_read::{Ended, QuestionSessions, ReadApproval, ReadFence, SessionRecord, StatementObserver, until_ended};
+use culprit_read::{
+    Ended, QuestionSessions, ReadApproval, ReadFence, ReadTime, SessionRecord, StatementObserver, until_ended,
+};
 use ring::rand::{SecureRandom, SystemRandom};
 use std::{
     net::{IpAddr, Ipv6Addr},
@@ -71,7 +73,7 @@ pub struct Client {
     endpoint: Arc<Endpoint>,
     timeout: Duration,
     settings: Settings,
-    deadline: Option<Instant>,
+    time: Option<ReadTime>,
     session: Option<Arc<HttpSession>>,
     sessions: SessionRecord,
     approval: Option<ReadApproval>,
@@ -215,7 +217,7 @@ impl Client {
             }),
             timeout: STATEMENT_TIMEOUT,
             settings: READ_SETTINGS,
-            deadline: None,
+            time: None,
             session: None,
             sessions: SessionRecord::default(),
             approval: None,
@@ -246,12 +248,12 @@ impl Client {
         Ok(Self {
             timeout: self.timeout.min(Duration::from_millis(u64::from(budget.statement_timeout_ms))),
             approval,
-            deadline: Some(Instant::now() + Duration::from_millis(u64::from(budget.total_timeout_ms))),
+            time: Some(ReadTime::new(budget, self.sessions.clone())),
             ..self.session()?
         })
     }
     pub(crate) fn check_admission(&self) -> Result<()> {
-        if self.deadline.is_some_and(|end| Instant::now() >= end) {
+        if self.time.as_ref().is_some_and(|time| time.remaining().is_zero()) {
             return Err(CollectionStop::TimedOut.error());
         }
         if self.approval.as_ref().is_some_and(|active| !active()) {
@@ -313,7 +315,7 @@ impl Client {
     async fn run(&self, sql: String, parameters: Parameters, output: QueryOutput) -> Result<Vec<u8>> {
         self.check_admission()?;
         let own = Instant::now() + self.timeout;
-        let until = self.deadline.map_or(own, |deadline| own.min(deadline));
+        let until = self.time.as_ref().map_or(own, |time| own.min(time.end().into_std()));
         let limit = remaining(until)?;
         let id = self.session.as_ref().map_or_else(request_id, |session| Ok(session.next_statement()))?;
         let statement = Statement { sql, parameters, output, id, until };

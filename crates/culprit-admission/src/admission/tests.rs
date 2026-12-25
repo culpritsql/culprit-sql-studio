@@ -1,5 +1,6 @@
 use super::*;
 use culprit_protocol::{ConnectionTestKind, RecoveryLabel, RecoveryTransport, ScanRecoveryRoute, SourceAdmissionRoute};
+use std::time::Duration;
 
 const FIRST: &str = "0123456789abcdef0123456789abcdef";
 const SECOND: &str = "1123456789abcdef0123456789abcdef";
@@ -421,6 +422,30 @@ async fn a_killed_collector_leaves_the_sessions_that_it_may_have_read_on() {
     fs::write(&file, record.to_string()).unwrap();
     SourceAdmission::set_lost_sessions(root.clone(), &target, FIRST, &asked).await.unwrap();
     assert_eq!(SourceAdmission::pending_records(root).await.unwrap()[0].recorded_at_unix_seconds, Some(5));
+}
+
+#[tokio::test]
+async fn a_read_knows_how_long_it_has_waited_for_its_record_also_during_a_write() {
+    let directory = tempfile::tempdir().unwrap();
+    let owner = SourceAdmission::acquire(directory.path().join("admission"), saved()).await.unwrap();
+    let journal = owner.started_on(FIRST.into(), saved_start("production"), vec![]).await.unwrap();
+    assert!(journal.waited().is_zero(), "its own start isn't part of the read");
+    let write = Duration::from_millis(100);
+    crate::disk::slow::becomes(crate::disk::slow::Disk { write, ..Default::default() });
+    let began = tokio::time::Instant::now();
+    let halfway = async {
+        tokio::time::sleep(write / 2).await;
+        journal.waited()
+    };
+    // Two writes at the same time count once.
+    let (first, second, halfway) = tokio::join!(journal.opened(None), journal.opened(Some(session("51"))), halfway);
+    crate::disk::slow::becomes(Default::default());
+    first.and(second).unwrap();
+    let (waited, elapsed) = (journal.waited(), began.elapsed());
+    assert!(halfway > write / 4 && halfway < waited, "{halfway:?}, {waited:?}");
+    assert!(waited >= write && waited <= elapsed, "{waited:?} of {elapsed:?}");
+    tokio::time::sleep(write).await;
+    assert_eq!(journal.waited(), waited, "it isn't waiting any more");
 }
 
 #[tokio::test]

@@ -21,6 +21,10 @@ mod paged_capture;
 pub use paged_capture::NativePagedCapture;
 mod profile;
 pub mod provider_observation;
+mod read_time;
+pub use read_time::ReadTime;
+#[cfg(any(test, feature = "test-support"))]
+pub use read_time::slow_record;
 #[cfg(test)]
 mod session;
 mod settle;

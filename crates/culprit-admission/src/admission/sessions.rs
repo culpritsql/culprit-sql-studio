@@ -1,7 +1,8 @@
 //! The sessions of a running operation, saved in its record while it still owns that record.
 use super::*;
 use culprit_protocol::lost_read::{RecordedSession, SessionJournal};
-use std::sync::Weak;
+use std::{sync::Weak, time::Duration};
+use tokio::time::Instant;
 
 impl SourceAdmission {
     /// Like `started`, for a provider that writes each new session to the returned journal. `idle` are the sessions that
@@ -19,6 +20,7 @@ impl SourceAdmission {
             journal: Arc::downgrade(&self.journal),
             announced: AtomicBool::new(sessions.opening > 0),
             sessions: std::sync::Mutex::new(sessions),
+            waited: Waited::default(),
         }))
     }
 
@@ -28,7 +30,7 @@ impl SourceAdmission {
         observation_id: &str,
     ) -> Result<Option<(SavedAdmissionTarget, RecordedSessions)>> {
         let id = observation_id.to_owned();
-        tokio::task::spawn_blocking(move || {
+        crate::disk::run(move || {
             Ok(scan(&root)?.0.into_iter().find_map(|(_, record)| match record.work {
                 Work::Started { observation_id, start, sessions, .. } if observation_id == id => {
                     start.saved_target().cloned().map(|target| (target, sessions))
@@ -52,7 +54,7 @@ impl SourceAdmission {
         match journal.work.clone() {
             Work::Started { observation_id: pending, start, since, .. } if pending == observation_id => {
                 let work = Work::Started { observation_id: pending, start, sessions: sessions.clone(), since };
-                tokio::task::spawn_blocking(move || journal.write(work)).await.map_err(|_| storage())?
+                crate::disk::run(move || journal.write(work)).await.map_err(|_| storage())?
             }
             _ => Err(wrong_observation()),
         }
@@ -65,6 +67,42 @@ struct OperationSessions {
     sessions: std::sync::Mutex<RecordedSessions>,
     /// The record already says that one connection is opening.
     announced: AtomicBool,
+    waited: Waited,
+}
+
+/// The time of all writes that have ended, and since when others are on their way.
+#[derive(Default)]
+struct Waited(std::sync::Mutex<(Duration, Option<(u32, Instant)>)>);
+
+impl Waited {
+    fn change(&self, change: impl FnOnce(&mut Duration, &mut Option<(u32, Instant)>)) {
+        let mut state = self.0.lock().unwrap_or_else(|poison| poison.into_inner());
+        let (ended, running) = &mut *state;
+        change(ended, running);
+    }
+    fn so_far(&self) -> Duration {
+        let mut so_far = Duration::ZERO;
+        self.change(|ended, running| so_far = *ended + running.map_or(Duration::ZERO, |(_, since)| since.elapsed()));
+        so_far
+    }
+    /// Counts until the guard goes, also when nobody waits for the end.
+    fn begin(&self) -> Waiting<'_> {
+        self.change(|_, running| match running {
+            Some((writes, _)) => *writes += 1,
+            None => *running = Some((1, Instant::now())),
+        });
+        Waiting(self)
+    }
+}
+
+struct Waiting<'a>(&'a Waited);
+impl Drop for Waiting<'_> {
+    fn drop(&mut self) {
+        self.0.change(|ended, running| match running {
+            Some((writes @ 2.., _)) => *writes -= 1,
+            _ => *ended += running.take().map_or(Duration::ZERO, |(_, since)| since.elapsed()),
+        });
+    }
 }
 
 impl OperationSessions {
@@ -73,13 +111,14 @@ impl OperationSessions {
     }
 
     async fn save(&self, change: impl FnOnce(&mut RecordedSessions)) -> Result<()> {
+        let _waiting = self.waited.begin();
         // The operation is over, so nothing may start in its name.
         let mut journal = self.journal.upgrade().ok_or_else(storage)?.lock_owned().await;
         let Work::Started { observation_id, start, since, .. } = journal.work.clone() else { return Err(storage()) };
         let mut sessions = self.sessions().clone();
         change(&mut sessions);
         let work = Work::Started { observation_id, start, sessions: sessions.clone(), since };
-        tokio::task::spawn_blocking(move || journal.write(work)).await.map_err(|_| storage())??;
+        crate::disk::run(move || journal.write(work)).await.map_err(|_| storage())??;
         // Only what is saved may be read on. The journal's lock keeps two changes apart.
         *self.sessions() = sessions;
         Ok(())
@@ -106,5 +145,8 @@ impl SessionJournal for OperationSessions {
     }
     fn lock(&self) -> Option<Arc<dyn std::any::Any + Send + Sync>> {
         Some(self.journal.upgrade()?)
+    }
+    fn waited(&self) -> Duration {
+        self.waited.so_far()
     }
 }

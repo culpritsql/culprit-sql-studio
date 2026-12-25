@@ -17,7 +17,7 @@ use std::sync::Mutex;
 /// Shared by both native connections, including their actual session-setup batches.
 pub(crate) struct Admission {
     budget: CollectionBudget,
-    deadline: Instant,
+    time: culprit_read::ReadTime,
     state: Mutex<Consumption>,
 }
 #[derive(Default)]
@@ -27,10 +27,10 @@ struct Consumption {
     stopped: Option<CollectionStop>,
 }
 impl Admission {
-    fn new(budget: CollectionBudget) -> Result<Self> {
+    fn new(budget: CollectionBudget, record: culprit_read::SessionRecord) -> Result<Self> {
         budget.validate()?;
         Ok(Self {
-            deadline: Instant::now() + Duration::from_millis(budget.total_timeout_ms.into()),
+            time: culprit_read::ReadTime::new(&budget, record),
             budget,
             state: Mutex::new(Consumption::default()),
         })
@@ -40,7 +40,7 @@ impl Admission {
         if let Some(stop) = state.stopped {
             return Err(stop);
         }
-        let stop = if Instant::now() >= self.deadline {
+        let stop = if self.time.remaining().is_zero() {
             Some(CollectionStop::TimedOut)
         } else if state.queries >= self.budget.max_queries {
             Some(CollectionStop::QueryLimit)
@@ -80,7 +80,7 @@ impl Admission {
         if let Some(stop) = state.stopped {
             return Err(stop.error());
         }
-        if Instant::now() >= self.deadline {
+        if self.time.remaining().is_zero() {
             return Err(CollectionStop::TimedOut.error());
         }
         Ok(())
@@ -184,7 +184,7 @@ impl ReadSession {
     fn qualification(pool: Arc<Pool>, admission: Arc<Admission>) -> Self {
         let mut owner = Self::new(pool, admission.budget.clone());
         owner.connection_work = Some(Default::default());
-        owner.deadline = admission.deadline;
+        owner.time = admission.time.clone();
         owner.session_setup = Some(SetupWork::new(admission.clone()));
         owner.admission = Some(admission);
         owner
@@ -260,7 +260,7 @@ pub(crate) struct QualificationRead<R: QualificationSession = ReadSession> {
 }
 impl QualificationRead {
     pub(crate) fn new(pool: Arc<Pool>, budget: CollectionBudget, host: String, port: u16) -> Result<Self> {
-        let admission = Arc::new(Admission::new(budget)?);
+        let admission = Arc::new(Admission::new(budget, pool.sessions.clone())?);
         let source = ReadSession::qualification(pool.clone(), admission.clone());
         let observer = ReadSession::qualification(pool, admission.clone());
         Ok(Self::with_sessions(source, observer, admission, host, port))

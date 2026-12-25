@@ -5,7 +5,11 @@ use culprit_protocol::{
     CollectionBudget, SourceShutdown,
     lost_read::{EndUnknown, ReadCheck, ReadEnd, RecordedSession, RecordedSessions, SessionJournal},
 };
-use std::sync::{Arc, Mutex};
+use culprit_read::slow_record::SlowRecord;
+use std::{
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
 /// What was written down, and how many statements the server had by then.
 struct Journal {
@@ -31,6 +35,9 @@ impl SessionJournal for Journal {
     }
     fn names(&self, _: &RecordedSession) -> bool {
         unreachable!("no session is used by two operations")
+    }
+    fn waited(&self) -> Duration {
+        Duration::ZERO
     }
 }
 
@@ -72,6 +79,19 @@ async fn a_session_is_written_down_before_its_first_read() {
         assert_eq!(sent.len(), asked + 2, "who, the settings and the read");
         assert!(sent.iter().all(|sql| sql.contains(culprit_pgwire::rows::TAG)), "{sent:?}");
     }
+}
+
+#[tokio::test]
+async fn a_slow_disk_under_the_record_costs_the_read_none_of_its_time() {
+    let server = server(Reply::Row("session", "1".into()), Reply::Empty).await;
+    let connector = loopback(server.port);
+    connector.journal_sessions(SlowRecord::taking(Duration::from_millis(2_500)));
+    let budget = CollectionBudget { total_timeout_ms: 2_000, statement_timeout_ms: 1_900, ..Default::default() };
+    let mut reader = ReadSession::new(connector, budget);
+    // The collector also saves that a read may be running, and nothing is asked until then.
+    tokio::time::sleep(Duration::from_millis(2_100)).await;
+    reader.query("SELECT rows", 1).await.unwrap();
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }
 
 #[tokio::test]

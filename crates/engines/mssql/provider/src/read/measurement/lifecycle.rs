@@ -45,11 +45,11 @@ async fn cancelled(
         return Err(result.err().map(ReadError::into_error).unwrap_or_else(invalid_data));
     }
     let before = reader.queries();
-    let before_deadline = reader.owner.deadline;
+    let before_deadline = reader.owner.time.end();
     let before_metrics = reader.source_metrics();
     assert!(reader.owner.measurement_window(budget).is_err(), "active native work cannot receive a new budget");
     assert_eq!(reader.queries(), before);
-    assert_eq!(reader.owner.deadline, before_deadline);
+    assert_eq!(reader.owner.time.end(), before_deadline);
     assert_eq!(reader.source_metrics(), before_metrics);
     let shutdown = reader.close().await;
     let quiet = reader.observer.is_quiet().await?;

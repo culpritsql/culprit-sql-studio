@@ -205,7 +205,7 @@ pub(crate) fn scripted_reader(
     batches: Vec<ReadBatch>,
     budget: CollectionBudget,
 ) -> QualificationRead<ScriptedSession> {
-    let admission = Arc::new(Admission::new(budget).unwrap());
+    let admission = Arc::new(Admission::new(budget, Default::default()).unwrap());
     let trace = Arc::new(Mutex::new(vec![]));
     let mut replies = vec![
         Ok(vec![Rec::of(&[("session_id", Val::Int(71)), ("login_time", Val::Text(login(71)))])]),

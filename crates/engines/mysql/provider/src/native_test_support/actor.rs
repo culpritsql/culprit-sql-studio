@@ -39,7 +39,7 @@ impl Actor {
         let mut actor = Self {
             id: client.id(),
             queries: 0,
-            accounting: Accounting::new(CollectionBudget::default()),
+            accounting: Accounting::new(CollectionBudget::default(), Default::default()),
             client: Some(client),
             control: Some(control),
             task: None,

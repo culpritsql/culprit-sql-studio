@@ -172,9 +172,9 @@ impl<O: Operation> Task<O> {
                 *shutdown = SourceShutdown::Unconfirmed;
                 Err(CollectionStop::CancellationUnconfirmed.error())
             }
-            result = tokio::time::timeout(timeout, connect) => match result {
-                Ok(result) => result,
-                Err(_) => {
+            result = self.accounting.time.limit(timeout, connect) => match result {
+                Some(result) => result,
+                None => {
                     *shutdown = SourceShutdown::Unconfirmed;
                     Err(CollectionStop::CancellationUnconfirmed.error())
                 }

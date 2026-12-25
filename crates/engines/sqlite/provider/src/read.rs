@@ -138,22 +138,24 @@ impl FileReader {
         + Send
         + 'static,
     ) -> Result<T> {
-        // The caller guard fences immediately on abandonment; a later worker completion cannot erase that debt.
-
-        let guard = limits::OperationGuard::new(budget)?;
-        let handle = guard.handle();
-        let permit = tokio::time::timeout(handle.remaining(), self.worker.clone().acquire_owned())
+        let asked = tokio::time::Instant::now();
+        let permit = tokio::time::timeout(budget, self.worker.clone().acquire_owned())
             .await
             .map_err(|_| CollectionStop::TimedOut.error())?
             .map_err(|_| crate::execution_unavailable())?;
-        let capacity = tokio::time::timeout(handle.remaining(), STATEMENTS.acquire())
+        let capacity = tokio::time::timeout(budget.saturating_sub(asked.elapsed()), STATEMENTS.acquire())
             .await
             .map_err(|_| CollectionStop::TimedOut.error())?
             .map_err(|_| crate::execution_unavailable())?;
+        let left = budget.saturating_sub(asked.elapsed());
         let recorded = match self.sessions.journal() {
             Some(journal) => Some(lost_read::record(&*journal).await?),
             None => None,
         };
+        // The file has nothing to do with how long the record took, so the time that was left begins only now.
+        // The caller guard fences immediately on abandonment; a later worker completion cannot erase that debt.
+        let guard = limits::OperationGuard::new(left)?;
+        let handle = guard.handle();
         let caller = self.fence.start_work()?;
         let worker = self.fence.start_work()?;
         self.partial_coverage();

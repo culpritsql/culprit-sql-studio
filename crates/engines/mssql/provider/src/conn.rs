@@ -600,7 +600,7 @@ pub(crate) struct Pool {
     uncertain: culprit_read::ReadFence,
     pub(crate) observation: Option<Arc<dyn culprit_read::ReaderObserver<crate::ReaderWork>>>,
     engine: Engine,
-    journal: Mutex<Option<Arc<dyn SessionJournal>>>,
+    pub(crate) sessions: culprit_read::SessionRecord,
 }
 // The driver's configuration holds the password in plain text.
 culprit_model::never_implements!(Pool: std::fmt::Debug);
@@ -644,16 +644,13 @@ impl Pool {
             uncertain: culprit_read::ReadFence::default(),
             observation,
             engine,
-            journal: Mutex::new(None),
+            sessions: Default::default(),
         }
     }
 
     /// From here on, no read starts on a session that this journal doesn't name.
     pub(crate) fn journal_sessions(&self, journal: Arc<dyn SessionJournal>) {
-        *self.journal.lock().unwrap_or_else(|poison| poison.into_inner()) = Some(journal);
-    }
-    fn journal(&self) -> Option<Arc<dyn SessionJournal>> {
-        self.journal.lock().unwrap_or_else(|poison| poison.into_inner()).clone()
+        self.sessions.keep_in(journal);
     }
     /// The sessions that the next read may use again.
     pub(crate) fn idle_sessions(&self) -> Vec<RecordedSession> {
@@ -688,7 +685,7 @@ impl Pool {
             return Err(culprit_protocol::CollectionStop::SourceUnavailable.error());
         }
         self.ensure_available()?;
-        let journal = self.journal();
+        let journal = self.sessions.journal();
         if let Some(journal) = &journal {
             journal.opening().await?;
         }
@@ -719,7 +716,7 @@ impl Pool {
     }
 
     fn take_idle(&self) -> Option<MsClient> {
-        let journal = self.journal();
+        let journal = self.sessions.journal();
         let named = |client: &MsClient| {
             journal.as_ref().is_none_or(|journal| client.recorded().is_some_and(|session| journal.names(&session)))
         };

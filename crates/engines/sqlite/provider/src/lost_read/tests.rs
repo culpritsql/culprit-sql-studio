@@ -26,6 +26,9 @@ impl SessionJournal for Journal {
     fn names(&self, session: &RecordedSession) -> bool {
         self.sessions.names(session)
     }
+    fn waited(&self) -> Duration {
+        self.sessions.waited()
+    }
     fn lock(&self) -> Option<Arc<dyn Any + Send + Sync>> {
         Some(self.lock.lock().unwrap().clone()?)
     }
@@ -33,6 +36,14 @@ impl SessionJournal for Journal {
 
 const ENDED: ReadCheck =
     ReadCheck { end: ReadEnd::Ended, lost: RecordedSessions { opening: 0, known: vec![], unnamed: false } };
+
+#[tokio::test]
+async fn a_slow_disk_under_the_record_costs_the_read_none_of_its_time() {
+    let file = tempfile::NamedTempFile::new().unwrap();
+    let reader = FileReader::new(file.path().into());
+    reader.journal_reads(culprit_read::slow_record::SlowRecord::taking(Duration::from_millis(2_500)));
+    reader.execute(Duration::from_secs(2), |_, _| Ok(())).await.unwrap();
+}
 
 #[tokio::test]
 async fn a_read_keeps_its_record_locked_until_its_thread_has_closed_the_file() {

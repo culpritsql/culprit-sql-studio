@@ -30,5 +30,6 @@ ureq.workspace = true
 libc = "0.2"
 
 [dev-dependencies]
+culprit-read = { workspace = true, features = ["test-support"] }
 culprit-process = { workspace = true, features = ["test-support"] }
 tokio = { workspace = true, features = ["io-util", "net", "test-util"] }

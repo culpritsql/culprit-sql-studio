@@ -5,6 +5,7 @@ use culprit_protocol::{
     lost_read::{EndUnknown, ReadCheck, ReadEnd, RecordedSession, RecordedSessions, SessionJournal},
 };
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
 
 /// The record of the running operation, shared by all connections of one provider. Without an operation that keeps a
 /// record, no server is asked who a session is.
@@ -68,6 +69,10 @@ impl SessionJournal for QuestionSessions {
     }
     fn names(&self, session: &RecordedSession) -> bool {
         lock(&self.0).known.contains(session)
+    }
+    /// It is kept in memory.
+    fn waited(&self) -> Duration {
+        Duration::ZERO
     }
 }
 

@@ -57,7 +57,7 @@ async fn closing_an_undispatched_application_reader_checkpoints_and_settles_once
         crate::connect::COLLECTOR,
         scope.clone(),
     );
-    assert_eq!(reader.deadline, scope.deadline);
+    assert_eq!(reader.deadline(), scope.deadline);
     assert!(!reader.initialized);
     assert!(reader.client.is_none());
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
@@ -222,7 +222,7 @@ async fn an_application_session_reconnects_only_after_a_stop_and_with_time_for_a
     let ended = |until: Duration| {
         let mut reader = application();
         reader.connection_generation = 1;
-        reader.deadline = Instant::now() + until;
+        reader.application_scope = Some(ApplicationReadScope::until(Instant::now() + until));
         reader
     };
     ended(CONNECT_TIMEOUT + Duration::from_secs(5)).admit().unwrap();
