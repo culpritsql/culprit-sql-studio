@@ -48,8 +48,8 @@ pub const STATE: &[DeclaredRight] = rights!([boxed_2022 older_or_managed azure] 
 pub const QUERY_STORE: &[DeclaredRight] = STATE;
 /// Workers, tasks and the plan cache.
 pub const SERVER_STATE: &[DeclaredRight] = rights!([boxed_2022 older_or_managed azure pooled] "");
-/// Objects and columns whose definition the login may see. Without this right the catalog leaves them out.
-pub const DEFINITION: &[DeclaredRight] = &[DeclaredRight::everywhere("VIEW DEFINITION")];
+/// Objects and columns whose definition the login may see. Without that right the catalog leaves them out. Before a read
+/// of the catalog starts, it identifies the server and checks how busy it is, and the state views answer both.
 pub const STATE_AND_DEFINITION: &[DeclaredRight] = rights!([boxed_2022 older_or_managed azure] " + VIEW DEFINITION");
 
 /// What a page in memory belongs to. Microsoft's page for `sys.dm_db_page_info` names a right on the database for SQL
