@@ -105,7 +105,13 @@ pub const SEQUENCE_CAPACITY: Source = Source {
 };
 
 /// Query Store's runtime statistics, plans and waits per query, by interval.
-pub use crate::query_store::QUERY_STORE;
+pub use crate::query_store::{QUERY_STORE, QUERY_STORE_TIMELINE};
+/// When the server started, which is when the counters in its views began.
+pub const SERVER_START: Source = Source {
+    name: read_sources::catalog::SERVER_START.id,
+    reads: read_sources::catalog::SERVER_START.reads,
+    delivers: &[],
+};
 /// Query Store wait categories over the selected workload window, including known zeroes.
 pub const QUERY_WAITS: Source = Source {
     name: read_sources::query_store::QUERY_WAITS.id,
@@ -476,6 +482,7 @@ pub const ALL: &[Source] = &[
     SEQUENCE_CAPACITY,
     SUSPECT_PAGES,
     QUERY_STORE,
+    QUERY_STORE_TIMELINE,
     QUERY_WAITS,
     PLAN_CACHE,
     TABLES,
@@ -514,6 +521,7 @@ pub const ALL: &[Source] = &[
     UNENCRYPTED_SESSIONS,
     SCOPED_SETTINGS,
     SERVER_SETTINGS,
+    SERVER_START,
     QUERY_STORE_SETTINGS,
     POOL_GOVERNANCE_SETTINGS,
     PROCESSOR_TOPOLOGY,

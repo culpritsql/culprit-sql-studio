@@ -52,7 +52,7 @@ pub async fn operational_scan_acquisition(
         can_view_definition: Some(true),
         login: "admin".into(),
         user: "dbo".into(),
-        started_at: None,
+        started_at: Ok(None),
         query_store: QueryStoreProbe::Failed(crate::read::invalid_data()),
     };
     let server = server_info(&probe, vec![], vec![], crate::conn::standalone_owner());

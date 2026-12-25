@@ -33,7 +33,7 @@ pub(crate) mod tests {
             can_view_definition: Some(true),
             login: "admin".into(),
             user: "dbo".into(),
-            started_at: None,
+            started_at: Ok(None),
             query_store: QueryStoreProbe::Failed(crate::read::invalid_data()),
         }
     }

@@ -180,6 +180,7 @@ SQL Server
   sequence_capacity         sequence and identity allocation limits · adds detail
   suspect_pages             retained suspect-page records · adds detail
   query_store               Query Store · Query Store
+  query-store-timeline      the workload's time per interval · adds detail
   query_waits               Query Store statement waits · adds detail
   plan_cache                plan cache statistics · Plan cache statistics
   tables                    table statistics · Table statistics
@@ -218,6 +219,7 @@ SQL Server
   unencrypted-sessions      the number of unencrypted sessions · adds detail
   database scoped settings  database scoped configurations · adds detail
   server settings           configured and active server settings · adds detail
+  server-start              when the server started · adds detail
   query store settings      Query Store configuration and status · adds detail
   pool-resource-governance-settings Current native user-resource-pool settings through a verified member · adds detail
   processor topology        host processors and online SQL scheduler topology · adds detail

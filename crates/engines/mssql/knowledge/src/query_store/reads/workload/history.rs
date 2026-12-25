@@ -267,7 +267,7 @@ async fn read_trends<R: SqlServerSession>(
         }
         Err(error) if stops_remaining_reads(&error) => Err(error),
         Err(error) => {
-            coverage.partial(&crate::sources::QUERY_STORE, error.message_source());
+            coverage.source_failed(&crate::sources::QUERY_STORE_TIMELINE, &error);
             Ok((None, HashMap::new()))
         }
         Ok(None) => Ok((None, HashMap::new())),

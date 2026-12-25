@@ -254,7 +254,7 @@ fn probe() -> Probe {
         can_view_definition: Some(false),
         login: "reader".into(),
         user: "reader".into(),
-        started_at: None,
+        started_at: Ok(None),
         query_store: QueryStoreProbe::Present(QueryStoreState {
             actual: "READ_WRITE".into(),
             options: Default::default(),

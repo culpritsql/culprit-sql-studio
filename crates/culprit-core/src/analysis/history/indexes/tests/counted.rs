@@ -101,7 +101,7 @@ mod sql_server {
             can_view_definition: Some(true),
             login: "fixture".into(),
             user: "fixture".into(),
-            started_at: None,
+            started_at: Ok(None),
             query_store: QueryStoreProbe::Failed(CollectionStop::InvalidPage.error()),
         }
     }

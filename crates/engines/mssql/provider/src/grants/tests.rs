@@ -180,7 +180,7 @@ async fn a_scan_without_workload_selectors_keeps_a_source_gap_without_opening_ca
         can_view_definition: Some(true),
         login: "fixture".into(),
         user: "fixture".into(),
-        started_at: None,
+        started_at: Ok(None),
         query_store: crate::probe::QueryStoreProbe::Failed(crate::read::invalid_data()),
     };
     let mut coverage = Coverage::default();

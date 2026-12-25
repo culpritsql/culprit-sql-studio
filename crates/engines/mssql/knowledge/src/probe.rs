@@ -113,7 +113,8 @@ pub struct Probe {
     pub can_view_definition: Option<bool>,
     pub login: String,
     pub user: String,
-    pub started_at: Option<String>,
+    /// An error where this login can't read it.
+    pub started_at: culprit_model::Result<Option<String>>,
     pub query_store: QueryStoreProbe,
 }
 
@@ -278,7 +279,7 @@ pub fn server_info(
         platform: p.platform(),
         database: p.database.clone(),
         database_size_bytes: p.data_bytes,
-        started_at: p.started_at.clone(),
+        started_at: p.started_at.clone().unwrap_or_default(),
         read_only_session: false,
         capabilities,
         missing,

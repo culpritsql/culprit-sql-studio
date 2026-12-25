@@ -83,6 +83,13 @@ pub const QUERY_STORE: culprit_model::Source = culprit_model::Source {
     delivers: &[culprit_model::Capability::IntervalHistory],
 };
 
+/// The database's time per bucket and each query's trend. The checks of single plans don't rest on it.
+pub const QUERY_STORE_TIMELINE: culprit_model::Source = culprit_model::Source {
+    name: crate::read_sources::query_store::QUERY_STORE_TIMELINE.id,
+    reads: crate::read_sources::query_store::QUERY_STORE_TIMELINE.reads,
+    delivers: &[],
+};
+
 #[cfg(test)]
 mod tests {
     use super::*;

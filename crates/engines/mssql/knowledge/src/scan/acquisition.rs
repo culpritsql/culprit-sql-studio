@@ -187,6 +187,7 @@ impl<S: ScanSessions> SnapshotRead<'_, '_, S> {
         let probe = &self.probe;
         let taken_at = self.request.taken_at;
         let mut outcome = Coverage::default();
+        super::coverage::server_start(&mut outcome, probe);
         let (expected_have, expected_missing) = probe::expected_capabilities(probe);
         for capability in [Capability::EstimatedPlans, Capability::Sessions] {
             if expected_have.contains(&capability) {

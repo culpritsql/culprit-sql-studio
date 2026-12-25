@@ -40,6 +40,13 @@ pub fn query_store_account(outcome: &mut Coverage, probe: &Probe) {
     }
 }
 
+/// Without it, how long the server's counters have been running is unknown.
+pub fn server_start(outcome: &mut Coverage, probe: &Probe) {
+    if let Err(error) = &probe.started_at {
+        outcome.source_failed(&sources::SERVER_START, error);
+    }
+}
+
 /// Query Store plans whose XML couldn't be read.
 pub fn unparsed_plans(count: usize) -> culprit_model::i18n::Message {
     culprit_model::message!(
