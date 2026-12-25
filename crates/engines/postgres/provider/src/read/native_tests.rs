@@ -255,6 +255,7 @@ async fn native_disconnect_without_ready_poisoning_blocks_the_next_source_withou
         executor: crate::SqlExecutor::with_connector(&default_spec, connection.clone()),
         connector: connection.clone(),
         environment: default_spec.environment,
+        last_statements: Default::default(),
     };
     assert_eq!(provider.source_shutdown(), SourceShutdown::Unconfirmed);
     let mut next = ReadSession::new(connection, CollectionBudget::default());

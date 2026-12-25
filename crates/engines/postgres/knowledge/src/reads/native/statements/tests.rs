@@ -389,7 +389,6 @@ fn a_selection_uses_the_columns_that_this_server_has() {
             ("w4", Some("64")),
             ("calls", Some("9007199254740993")),
             ("total_exec_time", Some("250.5")),
-            ("observed_at", Some("2020-01-02T00:00:00Z")),
         ])
     };
     let mut meta = metadata(180_000);
@@ -408,10 +407,10 @@ fn a_selection_uses_the_columns_that_this_server_has() {
     }
 
     assert!(selection(&survey("5000"), &meta, 5_000).unwrap().is_none(), "all of them have a place");
-    let Selection { condition, population } = selection(&survey("5001"), &meta, 5_000).unwrap().unwrap();
+    let Selection { condition, all } = selection(&survey("5001"), &meta, 5_000).unwrap().unwrap();
     assert!(condition.starts_with("((s.total_exec_time+s.total_plan_time)::float8>7.5::float8 OR (s.calls)::float8>3"));
-    assert_eq!((population.statements, population.scope), (5_001, MeasurementScope::Database));
-    let totals: Vec<_> = population.totals.iter().map(|total| (total.key.clone(), total.total.clone())).collect();
+    assert_eq!(all.statements, 5_001);
+    let totals: Vec<_> = all.totals.iter().map(|total| (total.key.clone(), total.total.clone())).collect();
     use culprit_model::runtime_measurement::MeasurementValue;
     assert_eq!(
         totals,

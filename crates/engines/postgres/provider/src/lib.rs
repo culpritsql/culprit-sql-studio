@@ -83,6 +83,7 @@ pub struct PostgresProvider {
     connector: Connector,
     executor: SqlExecutor,
     environment: Environment,
+    last_statements: capture::LastStatements,
 }
 
 impl PostgresProvider {
@@ -111,6 +112,7 @@ impl PostgresProvider {
             executor: SqlExecutor::with_connector(spec, connector.clone()),
             connector,
             environment: spec.environment,
+            last_statements: Default::default(),
         })
     }
 

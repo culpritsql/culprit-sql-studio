@@ -7,7 +7,11 @@ pub use crate::{
     jobs::JobReader,
     native::instance::Instance,
     progress::frozen::ProgressReader,
-    telemetry::{activity::ActivityReader, focused::FocusedReader, paged::PostgresSnapshotReader},
+    telemetry::{
+        activity::ActivityReader,
+        focused::FocusedReader,
+        paged::{LastStatements, PostgresSnapshotReader},
+    },
 };
 use culprit_model::Result;
 use culprit_postgres_knowledge::reads::recipes::Releases;
@@ -37,7 +41,8 @@ impl PostgresProvider {
         guard: Option<NativeProfileGuard>,
         approved: Option<Releases>,
     ) -> PostgresSnapshotReader {
-        PostgresSnapshotReader::new(self.connector.clone(), recipe, subject, budget, guard, approved)
+        let last = self.last_statements.clone();
+        PostgresSnapshotReader::new(self.connector.clone(), recipe, subject, budget, guard, approved, last)
     }
     pub fn read_progress(
         &self,

@@ -4,7 +4,8 @@ pub mod workload;
 
 use crate::family::{
     CULPRIT_TAG, QuotedRelation, iso_micros,
-    statement_selection::{Selection, Work},
+    statement_history::CounterEpoch,
+    statement_selection::{Amount, Selection, Work},
     statements as family,
 };
 use crate::instance::{Metadata, StatementCatalog};
@@ -32,6 +33,10 @@ pub const TEMP_WRITE_TIME_COLUMN: &str = "temp_blk_write_time";
 const TEMP_BLOCK_BYTES: &str = "temp_block_bytes";
 /// Since when the server counts an entry. Version 1.11 of the extension brought it.
 const ENTRY_START: &str = "stats_since";
+/// When the server last set the counters of all statements to zero, and how often it has removed the ones that ran least
+/// to make room.
+const ALL_RESET: &str = "all_reset";
+const REMOVALS: &str = "removals";
 
 struct MetricSpec {
     column: &'static str,
@@ -433,24 +438,35 @@ pub fn query(
     )
 }
 
-/// The work by which a statement gets into a read, and the counters whose sums the read gives for all statements.
-fn selected_work(catalog: &StatementCatalog, layout: &Layout) -> (Work, Vec<&'static str>) {
-    let present = |names: &[&'static str]| -> Vec<&'static str> {
-        names.iter().copied().filter(|name| catalog.columns.contains(*name)).collect()
+const READ_AND_WRITTEN_BLOCKS: [&str; 4] =
+    ["shared_blks_read", "shared_blks_written", "local_blks_read", "local_blks_written"];
+
+/// The work by which a statement gets into a read.
+pub fn selected_work(meta: &Metadata) -> Result<Work> {
+    let catalog = catalog(meta)?;
+    let layout = Layout::detect(catalog, meta.version)?;
+    let counters = metrics(meta.block_bytes, &layout);
+    let amount = |names: &[&str]| -> Amount {
+        let counters = counters.iter().filter(|counter| names.contains(&counter.column));
+        let present = counters.filter(|counter| catalog.columns.contains(counter.column));
+        present.map(|counter| (counter.column, counter.key.clone())).collect()
     };
-    let sum = |names: &[&'static str]| {
-        let columns: Vec<_> = present(names).iter().map(|name| format!("s.{name}")).collect();
-        if columns.is_empty() { "0".into() } else { columns.join("+") }
-    };
-    let blocks = ["shared_blks_read", "shared_blks_written", "local_blks_read", "local_blks_written"];
-    let temporary = [TEMP_READ_BLOCKS.0, TEMP_WRITTEN_BLOCKS.0];
-    let work = Work {
-        time: sum(&[layout.total, "total_plan_time"]),
-        others: [sum(&["calls"]), sum(&blocks), sum(&["wal_bytes"]), sum(&temporary)],
-    };
-    let sums =
-        [&["calls", "rows", layout.total, "total_plan_time", "wal_bytes"][..], &blocks[..2], &temporary].concat();
-    (work, present(&sums))
+    Ok(Work {
+        time: amount(&[layout.total, "total_plan_time"]),
+        others: [
+            amount(&["calls"]),
+            amount(&READ_AND_WRITTEN_BLOCKS),
+            amount(&["wal_bytes"]),
+            amount(&[TEMP_READ_BLOCKS.0, TEMP_WRITTEN_BLOCKS.0]),
+        ],
+    })
+}
+
+/// The counters whose sums a server with more statements than a read may list gives for all of them.
+fn summed_columns(catalog: &StatementCatalog, layout: &Layout) -> Vec<&'static str> {
+    let names = ["calls", "rows", layout.total, "total_plan_time", "wal_bytes"];
+    let blocks = [READ_AND_WRITTEN_BLOCKS[0], READ_AND_WRITTEN_BLOCKS[1], TEMP_READ_BLOCKS.0, TEMP_WRITTEN_BLOCKS.0];
+    names.into_iter().chain(blocks).filter(|name| catalog.columns.contains(*name)).collect()
 }
 
 /// Whether a server can have more statements than a read may list. Without the setting nobody knows.
@@ -460,23 +476,20 @@ pub fn may_exceed(meta: &Metadata, listed: u32) -> Result<bool> {
 
 pub fn survey_sql(meta: &Metadata, listed: u32, profile: &Profile) -> Result<String> {
     let catalog = catalog(meta)?;
-    let (work, sums) = selected_work(catalog, &Layout::detect(catalog, meta.version)?);
+    let sums = summed_columns(catalog, &Layout::detect(catalog, meta.version)?);
     let function = QuotedRelation::qualified(profile, &catalog.schema, "pg_stat_statements")?;
-    Ok(work.survey_sql(&function, meta.database_oid, listed, &sums))
+    Ok(selected_work(meta)?.survey_sql(&function, meta.database_oid, listed, &sums))
 }
 
 /// What the listing of a server with more statements asks for, without the amounts that only a survey can give.
 pub fn declared_condition(meta: &Metadata) -> Result<String> {
-    let catalog = catalog(meta)?;
-    selected_work(catalog, &Layout::detect(catalog, meta.version)?).0.declared_condition()
+    selected_work(meta)?.declared_condition()
 }
 
 /// None if the server has no more statements than the read may list.
 pub fn selection(survey: &impl NativeRow, meta: &Metadata, listed: u32) -> Result<Option<Selection>> {
-    let catalog = catalog(meta)?;
-    let layout = Layout::detect(catalog, meta.version)?;
-    let (work, _) = selected_work(catalog, &layout);
-    work.selection(survey, listed, MeasurementScope::Database, totals(survey, meta.block_bytes, &layout)?)
+    let layout = Layout::detect(catalog(meta)?, meta.version)?;
+    selected_work(meta)?.selection(survey, listed, totals(survey, meta.block_bytes, &layout)?)
 }
 
 struct PointRead<'a> {
@@ -505,6 +518,13 @@ impl PointRead<'_> {
         if definitions {
             columns.extend(family::DefinitionColumn::Query.columns(max_sql_bytes));
         } else {
+            if catalog.info {
+                // The server answers both once for the whole read, after it has gone through the entries. An entry that it
+                // removed before then is in the number.
+                let info = QuotedRelation::qualified(profile, &catalog.schema, "pg_stat_statements_info")?;
+                columns.push(format!("(SELECT {} FROM {info} i) AS {ALL_RESET}", iso_micros("i.stats_reset")));
+                columns.push(format!("(SELECT i.dealloc::text FROM {info} i) AS {REMOVALS}"));
+            }
             for spec in metrics(block_bytes, &layout) {
                 if catalog.columns.contains(spec.column) {
                     columns.push(format!("s.{0}::text AS {0}", spec.column));
@@ -550,7 +570,7 @@ pub(crate) fn shipped_catalog(version: u32) -> StatementCatalog {
     StatementCatalog {
         schema: "public".into(),
         columns: columns.collect(),
-        info: true,
+        info: !old,
         extension_version: Some(extension.into()),
         max_entries: None,
     }
@@ -607,6 +627,14 @@ fn reset_marker(row: &impl NativeRow, name: &str) -> Result<ResetMarker> {
         .map(|value| canonical_time(&value).map(ResetMarker::At))
         .transpose()
         .map(|value| value.unwrap_or(ResetMarker::Unknown))
+}
+
+/// What each row of a read says about the counters of all statements. Before version 1.9 the extension doesn't say it.
+pub fn counter_epoch(row: &impl NativeRow, meta: &Metadata) -> Result<CounterEpoch> {
+    if !catalog(meta)?.info {
+        return Ok(CounterEpoch::UNKNOWN);
+    }
+    Ok(CounterEpoch { reset: reset_marker(row, ALL_RESET)?, removals: family::integer(row, REMOVALS)? })
 }
 
 pub fn counters(row: &impl NativeRow, meta: &Metadata) -> Result<StatementCounterSample> {

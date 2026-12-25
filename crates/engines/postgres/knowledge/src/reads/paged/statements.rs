@@ -34,17 +34,16 @@ pub(in crate::reads) fn statements(read: &Registration, version: u32) -> Result<
     }
     match page {
         Recipe::Statements => {
-            let (server, listed, profile) =
-                (metadata(version), listed_within(&read.limit), &culprit_postgres_portable::PROFILE);
-            statements.push(survey_sql(&server, listed, profile)?);
-            statements.push(query(
-                &server,
-                false,
-                Some(&declared_condition(&server)?),
-                listed as usize,
-                read.limit.max_sql_bytes as usize,
-                profile,
-            )?);
+            let (listed, profile) = (listed_within(&read.limit), &culprit_postgres_portable::PROFILE);
+            statements.push(survey_sql(&metadata(version), listed, profile)?);
+            for (server, _) in servers(page, version) {
+                let chosen = declared_condition(&server)?;
+                let bytes = read.limit.max_sql_bytes as usize;
+                let sql = query(&server, false, Some(&chosen), listed as usize, bytes, profile)?;
+                if !statements.contains(&sql) {
+                    statements.push(sql);
+                }
+            }
         }
         Recipe::InstanceOperational if memory::supported(version) => statements.push(memory::access_sql()),
         Recipe::Catalog(native::catalog::Kind::Statistics) => statements.push(statistics_visibility_sql()),
@@ -80,19 +79,19 @@ fn metadata(version: u32) -> Metadata {
 fn servers(page: Recipe, version: u32) -> Vec<(Metadata, Access)> {
     let server = metadata(version);
     let standby = Metadata { standby: true, ..server.clone() };
+    // An upgraded server can still have a version of the extension that doesn't tell of its resets.
+    let older = StatementCatalog { info: false, ..shipped_catalog(version) };
+    let older = Metadata { statements: Some(older), ..server.clone() };
     match page {
+        Recipe::Statements => vec![(server, Access::Unsupported), (older, Access::Unsupported)],
         Recipe::Operational => {
             let restricted = Metadata { counter_member_access: false, ..server.clone() };
             vec![(server, Access::Unsupported), (restricted, Access::Unsupported)]
         }
-        Recipe::InstanceOperational => {
-            let older = StatementCatalog { info: false, ..shipped_catalog(version) };
-            let older = Metadata { statements: Some(older), ..server.clone() };
-            [server, older]
-                .into_iter()
-                .flat_map(|server| [Access::Available, Access::Restricted].map(|access| (server.clone(), access)))
-                .collect()
-        }
+        Recipe::InstanceOperational => [server, older]
+            .into_iter()
+            .flat_map(|server| [Access::Available, Access::Restricted].map(|access| (server.clone(), access)))
+            .collect(),
         Recipe::Replication => ReplayPauseAccess::ALL
             .into_iter()
             .map(|replay_pause_access| Metadata { replay_pause_access, ..standby.clone() })

@@ -78,7 +78,7 @@ impl Host {
             ("replay_pause_state_access", flag(self.second)),
             ("pgss_schema", Some("public")),
             ("pgss_columns", Some(&columns)),
-            ("pgss_info", flag(self.first)),
+            ("pgss_info", flag(self.first && counters.info)),
             ("pgss_version", counters.extension_version.as_deref()),
             ("pgss_max_entries", Some("5001")),
         ])
@@ -354,7 +354,16 @@ async fn run(read: &Registration, session: &mut Session, host: Host) -> Result<(
                 Shared(_) => CollectionSubject::Shared { resource: decode_instance(&member("127.0.0.1"))?.identity },
             };
             let owner = fixture_owner();
-            let request = PageRequest { owner, subject, approved: None, budget, recipe, host: HOST.into(), port: PORT };
+            let request = PageRequest {
+                owner,
+                subject,
+                approved: None,
+                budget,
+                recipe,
+                host: HOST.into(),
+                port: PORT,
+                earlier: None,
+            };
             let metadata = request.metadata(session).await?;
             let (_, statement, observation) = request.describe(session, metadata, profile).await?;
             session.sent.push(statement.sql);

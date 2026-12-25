@@ -15,17 +15,21 @@
 //! | 98,000 | 261 ms | 86 ms |
 use crate::{
     QuotedRelation,
-    statements::{clock_column, integer, nonnegative},
+    statements::{integer, nonnegative},
 };
-use culprit_model::{MeasurementScope, ResetMarker, Result, UtcInstant};
-use culprit_protocol::{
-    CollectionBudget, CollectionStop, MAX_BLOCK_STATEMENTS, NativeRow, StatementCounter, StatementPopulation,
+use culprit_model::{
+    Result,
+    native_counters::MeasurementValue,
+    runtime_measurement::{RuntimeMetricKey, StatementCounter},
 };
+use culprit_protocol::{CollectionBudget, CollectionStop, MAX_BLOCK_STATEMENTS, NativeRow};
 
 /// The most statements that one read lists.
 pub const MAX_LISTED: u32 = 5_000;
 /// The kinds of work besides time.
 pub const OTHER_WORK: usize = 4;
+/// Time comes first.
+pub const KINDS_OF_WORK: usize = 1 + OTHER_WORK;
 
 /// How many statements a read with this budget lists. A budget limits the records that the collector takes, and one record
 /// carries up to a hundred statements. One stays free for the sums of all statements.
@@ -36,28 +40,60 @@ pub fn listed_within(budget: &CollectionBudget) -> u32 {
     records.saturating_mul(budget.page_rows / records_of_a_batch).min(MAX_LISTED)
 }
 
-/// How an engine measures the work of a statement, as expressions over the row `s` of `pg_stat_statements`.
+/// The columns of `pg_stat_statements` whose sum is one kind of work, each with its counter in a record. A kind without a
+/// column brings no statement into a read.
+pub type Amount = Vec<(&'static str, RuntimeMetricKey)>;
+
+/// How an engine measures the work of a statement.
+#[derive(Clone)]
 pub struct Work {
-    pub time: String,
-    pub others: [String; OTHER_WORK],
+    pub time: Amount,
+    pub others: [Amount; OTHER_WORK],
 }
 
 /// The statements that a read lists on a server with more of them, and what all of them did.
 pub struct Selection {
     pub condition: String,
-    pub population: StatementPopulation,
+    pub all: SurveyedStatements,
+}
+
+/// What the server said about all of its statements just before it listed some of them.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SurveyedStatements {
+    pub statements: u32,
+    pub totals: Vec<StatementCounter>,
+}
+
+fn expression(amount: &Amount) -> String {
+    let columns: Vec<_> = amount.iter().map(|(column, _)| format!("s.{column}")).collect();
+    if columns.is_empty() { "0".into() } else { columns.join("+") }
 }
 
 impl Work {
+    fn kinds(&self) -> [&Amount; KINDS_OF_WORK] {
+        let [calls, blocks, log, temporary] = &self.others;
+        [&self.time, calls, blocks, log, temporary]
+    }
+
+    /// The same amounts from the counters of a statement.
+    pub(crate) fn of(&self, totals: &[StatementCounter]) -> [f64; KINDS_OF_WORK] {
+        self.kinds().map(|amount| {
+            let counters = totals.iter().filter(|total| amount.iter().any(|(_, key)| *key == total.key));
+            counters
+                .map(|counter| match &counter.total {
+                    MeasurementValue::Integer(count) => count.get() as f64,
+                    MeasurementValue::Real(value) => *value,
+                })
+                .sum()
+        })
+    }
+
     /// Every kind of work, and how many statements it brings into a read of this many.
-    fn places(&self, listed: u32) -> impl Iterator<Item = (usize, &String, u32)> {
+    fn places(&self, listed: u32) -> impl Iterator<Item = (usize, String, u32)> {
         let other = listed / 10;
         let by_time = listed - other * OTHER_WORK as u32;
-        let others = self.others.iter().map(move |amount| (amount, other));
-        std::iter::once((&self.time, by_time))
-            .chain(others)
-            .enumerate()
-            .map(|(at, (amount, places))| (at, amount, places))
+        let kinds = self.kinds().into_iter().enumerate();
+        kinds.map(move |(at, amount)| (at, expression(amount), if at == 0 { by_time } else { other }))
     }
 
     /// One row: how many statements there are, the first amount of each kind without a place, and the sums of these
@@ -71,7 +107,6 @@ impl Work {
         }
         amounts.extend(sums.iter().map(|column| format!("s.{column}")));
         result.extend(sums.iter().map(|column| format!("sum(k.{column})::text AS {column}")));
-        result.push(clock_column("pg_catalog.clock_timestamp()", "observed_at"));
         format!(
             "WITH k AS (SELECT {} FROM {function}(false) s WHERE s.dbid={database_oid}), least AS (SELECT {}) SELECT {} FROM k",
             amounts.join(","),
@@ -85,7 +120,6 @@ impl Work {
         &self,
         survey: &impl NativeRow,
         listed: u32,
-        scope: MeasurementScope,
         totals: Vec<StatementCounter>,
     ) -> Result<Option<Selection>> {
         let invalid = || CollectionStop::InvalidPage.error();
@@ -94,14 +128,7 @@ impl Work {
         if statements <= listed {
             return Ok(None);
         }
-        let observed_at = survey.value("observed_at").flatten().ok_or_else(invalid)?;
-        let observed_at = UtcInstant::parse(observed_at).map_err(|_| invalid())?;
-        let (reset, removals, since) = (ResetMarker::Unknown, None, None);
-        let population = StatementPopulation { scope, observed_at, reset, removals, statements, totals, since };
-        if !population.is_valid() {
-            return Err(invalid());
-        }
-        Ok(Some(Selection { condition: self.condition(survey)?, population }))
+        Ok(Some(Selection { condition: self.condition(survey)?, all: SurveyedStatements { statements, totals } }))
     }
 
     /// The condition for a place, from the row of the survey.
@@ -130,6 +157,7 @@ impl Work {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use culprit_model::runtime_measurement::RuntimeMetricUnit;
 
     struct Survey([Option<&'static str>; 5]);
     impl NativeRow for Survey {
@@ -139,7 +167,34 @@ mod tests {
     }
 
     fn work() -> Work {
-        Work { time: "s.time".into(), others: ["s.calls", "s.read + s.written", "s.log", "s.temp"].map(str::to_owned) }
+        let native = |column: &'static str| (column, RuntimeMetricKey::Native(format!("fixture.{column}")));
+        Work {
+            time: vec![native("time")],
+            others: [
+                vec![("calls", RuntimeMetricKey::Executions)],
+                vec![native("read"), native("written")],
+                vec![native("log")],
+                vec![],
+            ],
+        }
+    }
+
+    #[test]
+    fn the_counters_of_a_statement_give_the_amounts_that_the_server_compares() {
+        let counter = |key, total| StatementCounter { key, unit: RuntimeMetricUnit::Count, total };
+        let native = |key: &str| RuntimeMetricKey::Native(format!("fixture.{key}"));
+        let totals = [
+            counter(native("written"), MeasurementValue::count(30)),
+            counter(native("time"), MeasurementValue::Real(1.5)),
+            counter(native("read"), MeasurementValue::count(4)),
+            counter(native("hit"), MeasurementValue::count(1_000)),
+            counter(RuntimeMetricKey::Executions, MeasurementValue::count(2)),
+        ];
+        assert_eq!(
+            work().of(&totals),
+            [1.5, 2.0, 34.0, 0.0, 0.0],
+            "a missing counter and a missing column are no work"
+        );
     }
 
     #[test]
@@ -177,7 +232,7 @@ mod tests {
             QuotedRelation::qualified(&culprit_yugabyte_portable::PROFILE, "stats", "pg_stat_statements").unwrap();
         let sql = work().survey_sql(&function, 23, 500, &["calls", "wal_bytes"]);
         assert_eq!(sql.matches("\"stats\".\"pg_stat_statements\"(false) s WHERE s.dbid=23").count(), 1);
-        assert!(sql.contains("(s.read + s.written)::float8 AS w2,"));
+        assert!(sql.contains("(s.read+s.written)::float8 AS w2,(s.log)::float8 AS w3,(0)::float8 AS w4,"));
         assert!(sql.contains("(SELECT w0 FROM k ORDER BY 1 DESC NULLS LAST OFFSET 300 LIMIT 1) AS w0"));
         assert!(sql.contains("(SELECT w4 FROM k ORDER BY 1 DESC NULLS LAST OFFSET 50 LIMIT 1) AS w4"));
         assert!(sql.contains("sum(k.calls)::text AS calls,sum(k.wal_bytes)::text AS wal_bytes"));
@@ -189,8 +244,8 @@ mod tests {
         let sql = work().condition(&Survey([Some("0.1"), Some("12"), Some("0"), None, Some("1e+20")])).unwrap();
         assert_eq!(
             sql,
-            "((s.time)::float8>0.1::float8 OR (s.calls)::float8>12::float8 OR (s.read + s.written)::float8>0::float8 \
-             OR (s.log) IS NOT NULL OR (s.temp)::float8>100000000000000000000::float8)"
+            "((s.time)::float8>0.1::float8 OR (s.calls)::float8>12::float8 OR (s.read+s.written)::float8>0::float8 \
+             OR (s.log) IS NOT NULL OR (0)::float8>100000000000000000000::float8)"
         );
         for forged in ["-1", "NaN", "1); DROP TABLE t --"] {
             assert!(work().condition(&Survey([Some(forged), None, None, None, None])).is_err(), "{forged}");

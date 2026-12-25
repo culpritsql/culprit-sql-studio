@@ -71,7 +71,6 @@ pub(super) fn survey(statements: &str) -> Row {
         ("calls", Some("9007199254740993")),
         ("rows", Some("12")),
         ("total_exec_time", Some("250.5")),
-        ("observed_at", Some(NOW)),
     ])
 }
 pub(super) fn context(node: &str, started: &str) -> Vec<Result<Vec<Row>>> {

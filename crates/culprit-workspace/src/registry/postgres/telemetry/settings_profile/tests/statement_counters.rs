@@ -52,15 +52,20 @@ fn metadata_of(major: &str, extension: &str, writable: bool, at: &str, max: Opti
     ])
 }
 fn point(user: &str, toplevel: bool) -> Row {
+    point_at(POINT, user, toplevel, "9007199254740993")
+}
+fn point_at(time: &str, user: &str, toplevel: bool, calls: &str) -> Row {
     test_support::row(&[
         ("userid", Some(user)),
         ("dbid", Some("16384")),
         ("queryid", Some("-9223372036854775808")),
         ("toplevel", Some(if toplevel { "t" } else { "f" })),
-        ("observed_at", Some(POINT)),
+        ("observed_at", Some(time)),
+        ("all_reset", Some(ENTRY)),
+        ("removals", Some("3")),
         ("stats_since", Some(ENTRY)),
         ("minmax_stats_since", Some(EXTREMA)),
-        ("calls", Some("9007199254740993")),
+        ("calls", Some(calls)),
         ("rows", Some("0")),
         ("total_exec_time", Some("3.5")),
         ("mean_exec_time", Some("0.5")),
@@ -110,7 +115,7 @@ async fn same_held_counter_reader_uses_six_charges_exact_native_entries_and_no_t
         assert!(original.target.database().unwrap().incarnation.is_none());
         let rows = read_stream(&mut source, TelemetryStream::OperationalSamples).await.unwrap();
         assert_eq!(source.query_count(), 4, "only setup/metadata/member/body before final witnesses");
-        assert_eq!(rows.len(), 1, "both statements share a record");
+        assert_eq!(rows.len(), 2, "both statements share a record, and one has the sums of all");
         let [first, second] = block(&rows[0]) else { panic!("two statements") };
         let (first, second) = (first.clone(), second.clone());
         let completed = original.completed(source.finish().await.unwrap()).unwrap().unwrap();
@@ -261,11 +266,63 @@ async fn caller_five_cannot_complete_the_new_counter_population_or_refill() {
     let (reader, _) = counter_reader(&request, true).await;
     let mut source = bound_source(reader, &request).unwrap();
     source.describe().await.unwrap();
-    assert_eq!(read_stream(&mut source, TelemetryStream::OperationalSamples).await.unwrap().len(), 1);
+    assert_eq!(read_stream(&mut source, TelemetryStream::OperationalSamples).await.unwrap().len(), 2);
     assert_eq!(CollectionStop::from_error(&source.finish().await.unwrap_err()), CollectionStop::QueryLimit);
     assert_eq!(source.query_count(), 5);
     assert!(source.finish().await.is_err());
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
+}
+
+/// The reads of one provider follow one another. Each compares itself with the last one that was complete.
+#[tokio::test]
+async fn a_read_lists_what_has_run_since_the_last_complete_one_and_names_both_times() {
+    use culprit_protocol::{EarlierTotals, StatementPopulation};
+    let last = culprit_postgres_provider::capture::LastStatements::default();
+    let read = async |second: u32, calls: [&str; 2], completes: bool| {
+        let request = counter_request();
+        let (mut reader, _) = counter_reader(&request, true).await;
+        let time = format!("2026-11-15T10:00:00.01500{second}Z");
+        let rows = [("10", true, calls[0]), ("11", false, calls[1])];
+        let rows = rows.map(|(user, toplevel, calls)| point_at(&time, user, toplevel, calls));
+        let replies = &mut reader.fixture_io_mut().original.replies;
+        replies[2] = Ok(rows.into());
+        if !completes {
+            replies[4] = Ok(vec![test_support::member_at("127.0.0.2", UNTIL)]);
+        }
+        let mut source = bound_source(reader.following(&last), &request).unwrap();
+        source.describe().await.unwrap();
+        let records = read_stream(&mut source, TelemetryStream::OperationalSamples).await.unwrap();
+        assert_eq!(source.finish().await.is_ok(), completes);
+        assert_eq!(source.close().await, SourceShutdown::Quiescent);
+        let (mut listed, mut all) = (vec![], None::<StatementPopulation>);
+        for record in records {
+            let TelemetryRecord::Operational(row) = record else { panic!() };
+            match row.body {
+                culprit_core::ObservationBody::StatementCounterBlock(block) => {
+                    let earlier = block.earlier.unwrap_or_default().into_iter().map(|earlier| match earlier {
+                        EarlierTotals::Counted { totals, .. } => totals[0].total.clone(),
+                        other => panic!("{other:?}"),
+                    });
+                    let now = block.samples.into_iter().map(|sample| sample.totals[0].total.clone());
+                    listed.extend(earlier.chain(now));
+                }
+                culprit_core::ObservationBody::StatementPopulation(population) => all = Some(*population),
+                other => panic!("{other:?}"),
+            }
+        }
+        (listed, all.unwrap())
+    };
+    let counts = |values: &[u64]| values.iter().copied().map(MeasurementValue::count).collect::<Vec<_>>();
+    let (listed, all) = read(1, ["5", "7"], true).await;
+    assert_eq!((listed, all.since), (counts(&[5, 7]), None));
+    assert_eq!(all.removals.map(|removals| removals.get()), Some(3));
+
+    let (listed, all) = read(2, ["5", "8"], false).await;
+    assert_eq!((listed, all.since.unwrap().unchanged), (counts(&[7, 8]), 1));
+
+    let (listed, all) = read(3, ["5", "9"], true).await;
+    assert_eq!(listed, counts(&[7, 9]), "the read in between never got to its end");
+    assert_eq!(all.since.unwrap().observed_at.as_str(), "2026-11-15T10:00:00.015001Z");
 }
 
 /// A server can keep more statements than a read lists. Then the most expensive ones arrive, with the sums of all.
@@ -289,13 +346,12 @@ async fn a_server_with_more_statements_than_a_read_lists_gives_the_most_expensiv
                 ("w4", None),
                 ("calls", Some("18014398509481986")),
                 ("total_exec_time", Some("14")),
-                ("observed_at", Some(POINT)),
             ])]),
         );
         let mut source = bound_source(reader, &request).unwrap();
         let original = source.describe().await.unwrap();
         let rows = read_stream(&mut source, TelemetryStream::OperationalSamples).await.unwrap();
-        assert_eq!(rows.len(), if chosen { 2 } else { 1 });
+        assert_eq!(rows.len(), 2);
         let completed = original.completed(source.finish().await.unwrap()).unwrap().unwrap();
         assert!(completed.observation.covers_request());
         assert_eq!(source.query_count(), 7, "the survey is one more query");
@@ -310,11 +366,10 @@ async fn a_server_with_more_statements_than_a_read_lists_gives_the_most_expensiv
         let read = read.unwrap();
         let read = read.read(true).unwrap();
         assert_eq!((read.points().len(), read.lists_all()), (2, !chosen));
-        let all = read.population().map(|all| (all.statements, all.totals.len(), all.totals[0].total.clone()));
-        assert_eq!(
-            all,
-            chosen.then(|| (statements.parse().unwrap(), 2, MeasurementValue::count(18_014_398_509_481_986)))
-        );
+        let all = read.population().unwrap();
+        assert_eq!(all.statements, if chosen { statements.parse().unwrap() } else { 2 });
+        assert_eq!(all.totals[0].total, MeasurementValue::count(18_014_398_509_481_986));
+        assert_eq!(all.totals.len() == 2, chosen, "a server that lists all of them needs no survey for the sums");
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
 }
@@ -398,7 +453,7 @@ fn counter_recipe_bounds_intersect_every_caller_limit_and_never_make_definitions
     }
     let recipes = crate::registry::postgres::recipes::declarations();
     let counters = recipes.iter().find(|recipe| recipe.id == "postgres.statement-counters").unwrap();
-    assert_eq!(counters.version, 4);
+    assert_eq!(counters.version, 5);
     assert!(matches!(counters.admission, RecipeAdmission::BuiltinSafety(_)));
     assert!(!matches!(counters.admission, RecipeAdmission::Measured(_)));
     assert!(
@@ -418,7 +473,8 @@ async fn a_server_with_5000_statements_delivers_every_one_of_them_in_pages_that_
     let mut request = counter_request();
     request.budget.page_bytes = 64 * 1024;
     let (mut reader, _) = counter_reader(&request, true).await;
-    reader.fixture_io_mut().original.replies[2] = Ok((1..=5_000).map(|user| point(&user.to_string(), true)).collect());
+    let rows = (1..=5_000).map(|user| point_at(POINT, &user.to_string(), true, "9007199254"));
+    reader.fixture_io_mut().original.replies[2] = Ok(rows.collect());
     let mut source = bound_source(reader, &request).unwrap();
     let original = source.describe().await.unwrap();
     let capture = CaptureIdentity { observation_id: "expanded-native-counter-page".into(), revision: None };
@@ -452,7 +508,12 @@ async fn a_server_with_5000_statements_delivers_every_one_of_them_in_pages_that_
             .sum::<usize>();
         assert!(bytes <= request.budget.page_bytes as usize, "the real exported envelope fits the page");
         emitted += records.len();
-        statements += records.iter().map(|record| block(record).len()).sum::<usize>();
+        if next_cursor.is_none() {
+            assert!(matches!(records.last(), Some(TelemetryRecord::Operational(all))
+                if matches!(&all.body, culprit_core::ObservationBody::StatementPopulation(all) if all.statements == 5_000)));
+        }
+        let listed = records.len() - usize::from(next_cursor.is_none());
+        statements += records[..listed].iter().map(|record| block(record).len()).sum::<usize>();
         total_bytes += bytes;
         pages += 1;
         assert_eq!(source.query_count(), 4, "splitting records cannot dispatch or refill native work");
@@ -465,10 +526,10 @@ async fn a_server_with_5000_statements_delivers_every_one_of_them_in_pages_that_
         }
     }
     assert!(pages > 10, "a batch of 500 statements takes more than one page of this size");
-    assert_eq!((statements, emitted), (5_000, 50));
+    assert_eq!((statements, emitted), (5_000, 51), "the last record has the sums of all");
     assert!(total_bytes < 2 * 1024 * 1024, "{total_bytes} bytes for 5,000 statements");
     let completed = original.completed(source.finish().await.unwrap()).unwrap().unwrap();
-    assert_eq!(completed.observation.snapshot().unwrap().records, 50);
+    assert_eq!(completed.observation.snapshot().unwrap().records, 51);
     assert_eq!(source.query_count(), 6);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }

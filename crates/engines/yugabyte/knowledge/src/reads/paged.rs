@@ -7,17 +7,16 @@ use super::native::{
 use super::recipes::{Registration, Route};
 use crate::{
     family::{
-        statement_roster::StatementRoster,
+        statement_history::{CounterEpoch, StatementRead, StatementRecord},
         statement_selection::{MAX_LISTED, listed_within},
     },
     paged_capture::{PageHeader, PageRead as Recipe, PageRow},
     probe::Probe,
     statements::{RELATION_COLUMNS_SQL, TRUSTED_EXTENSION_FUNCTION_SQL},
 };
-use culprit_model::{Engine, Error, ErrorCode, Result, t};
+use culprit_model::{Engine, Error, ErrorCode, MeasurementScope, Result, t};
 use culprit_protocol::{
     CatalogDefinitionKind, CollectionBudget, CollectionStop, SnapshotRecheck, SnapshotScope, SourcePartition,
-    StatementPopulation,
     text_query::{ArrayParameter, NoticeRead, Row, check_declaration_limit},
 };
 use std::convert::Infallible;
@@ -132,23 +131,12 @@ pub struct PageCapture {
     budget: CollectionBudget,
     baseline: Option<Baseline>,
     rows_read: usize,
-    roster: StatementRoster,
-    /// Not yet handed out.
-    population: Option<Box<StatementPopulation>>,
+    /// Only for the statement counters.
+    statements: Option<StatementRead>,
 }
 impl PageCapture {
     pub fn new(host: String, port: u16, owner: Engine, recipe: Recipe, budget: CollectionBudget) -> Self {
-        Self {
-            host,
-            port,
-            owner,
-            recipe,
-            budget,
-            baseline: None,
-            rows_read: 0,
-            roster: StatementRoster::default(),
-            population: None,
-        }
+        Self { host, port, owner, recipe, budget, baseline: None, rows_read: 0, statements: None }
     }
 
     async fn visible(&self, reader: &mut impl NoticeRead) -> Result<bool> {
@@ -194,8 +182,11 @@ impl PageCapture {
             max_sql_bytes: self.budget.max_sql_bytes as usize,
         };
 
-        let (listed, population) = selection.map(|chosen| (chosen.condition, Box::new(chosen.population))).unzip();
-        self.population = population;
+        let (listed, surveyed) = selection.map(|chosen| (chosen.condition, chosen.all)).unzip();
+        self.statements = layout
+            .as_ref()
+            .filter(|_| self.recipe == Recipe::Statements)
+            .map(|layout| StatementRead::new(layout.0.selected_work(), MeasurementScope::Node, None, surveyed));
         self.baseline = Some(Baseline { metadata: meta, layout, listed, notices });
         Ok(description)
     }
@@ -217,18 +208,24 @@ impl PageCapture {
         Ok(PageQuery { sql, parameter, limit: row_limit(self.recipe, &self.budget) + 1 })
     }
 
-    pub fn decode(&mut self, rows: &[Row]) -> Result<Vec<PageRow>> {
+    /// The records of these rows. `last` says that no more rows follow.
+    pub fn decode(&mut self, rows: &[Row], last: bool) -> Result<Vec<PageRow>> {
         let before = self.baseline.as_ref().ok_or_else(native::invalid)?;
         if matches!(self.recipe, Recipe::Statements | Recipe::Definitions | Recipe::Schema(schema::Kind::Catalog(_))) {
             self.rows_read = self.rows_read.checked_add(rows.len()).ok_or_else(native::invalid)?;
             check_declaration_limit(self.rows_read, self.budget.max_snapshot_rows as usize)?;
         }
-        if self.recipe == Recipe::Statements {
+        if let Some(read) = &mut self.statements {
             let layout = before.layout.as_ref().ok_or_else(native::invalid)?;
             let samples =
                 rows.iter().map(|row| counters::counters(row, layout, &before.metadata)).collect::<Result<_>>()?;
-            let blocks = self.roster.records(samples).into_iter().map(Box::new).map(PageRow::StatementCounters);
-            return Ok(blocks.chain(self.population.take().map(PageRow::StatementPopulation)).collect());
+            // The collector doesn't compare two reads of a node yet, so each one lists all statements.
+            let records = read.records(CounterEpoch::UNKNOWN, samples, last)?;
+            let rows = records.into_iter().map(|record| match record {
+                StatementRecord::Listed(block) => PageRow::StatementCounters(Box::new(block)),
+                StatementRecord::All(all) => PageRow::StatementPopulation(Box::new(all)),
+            });
+            return Ok(rows.collect());
         }
         rows.iter().map(|row| decode(self.recipe, row, &before.metadata, &self.budget)).collect()
     }

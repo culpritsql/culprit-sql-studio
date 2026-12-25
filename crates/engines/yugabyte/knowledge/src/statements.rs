@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use crate::{
     family::{
         QuotedRelation,
-        statement_selection::{Selection, Work},
+        statement_selection::{Amount, Selection, Work},
         statements as family,
     },
     row::{Columns, invalid},
@@ -303,14 +303,27 @@ impl StatementLayout {
 
 impl StatementLayout {
     /// The work by which a statement gets into a read. DocDB counts rows and requests where PostgreSQL counts blocks.
-    fn selected_work(&self) -> Work {
-        let sum = |names: &[&str]| {
-            let present = names.iter().filter(|name| self.columns.contains(**name));
-            let columns: Vec<_> = present.map(|name| format!("s.{name}")).collect();
-            if columns.is_empty() { "0".into() } else { columns.join("+") }
+    pub fn selected_work(&self) -> Work {
+        let present = |counters: Amount| -> Amount {
+            counters.into_iter().filter(|(column, _)| self.columns.contains(*column)).collect()
         };
-        let others = [&["calls"][..], &["docdb_rows_scanned"], &["docdb_write_rpcs"], &[READ_BLOCKS, WRITTEN_BLOCKS]];
-        Work { time: sum(&[self.total]), others: others.map(sum) }
+        let native = |name: &str| {
+            let metrics = METRICS.iter().filter(|metric| metric.column == name);
+            present(metrics.map(|metric| (metric.column, metric.point_key())).collect())
+        };
+        let temporary = vec![
+            (READ_BLOCKS, RuntimeMetricKey::TemporaryBlocksRead),
+            (WRITTEN_BLOCKS, RuntimeMetricKey::TemporaryBlocksWritten),
+        ];
+        Work {
+            time: present(vec![(self.total, RuntimeMetricKey::Duration)]),
+            others: [
+                present(vec![("calls", RuntimeMetricKey::Executions)]),
+                native("docdb_rows_scanned"),
+                native("docdb_write_rpcs"),
+                present(temporary),
+            ],
+        }
     }
 
     /// The counters whose sums a read gives for all statements, if it lists only some of them.
@@ -330,7 +343,7 @@ impl StatementLayout {
     pub fn selection(&self, survey: &impl NativeRow, listed: u32) -> Result<Option<Selection>> {
         let mut metrics = point_metrics(self, Instruments::default());
         metrics.retain(|metric| self.sums().contains(&metric.column));
-        self.selected_work().selection(survey, listed, MeasurementScope::Node, totals(survey, metrics)?)
+        self.selected_work().selection(survey, listed, totals(survey, metrics)?)
     }
 }
 

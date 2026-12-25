@@ -44,7 +44,7 @@ async fn page_header_and_settings_request_share_the_owner_budget_and_native_sour
     replies.extend(context(OTHER_NODE, STARTED));
     let mut reader = scripted(replies);
     assert!(capture.request().is_err());
-    assert!(capture.decode(&[]).is_err());
+    assert!(capture.decode(&[], true).is_err());
     assert!(capture.recheck(&mut reader).await.is_err());
     assert!(reader.calls.is_empty());
     let header = capture.describe(&mut reader).await.unwrap();
@@ -57,7 +57,7 @@ async fn page_header_and_settings_request_share_the_owner_budget_and_native_sour
     assert!(query.sql.contains("$1"));
     let Some(ArrayParameter::Text(names)) = query.parameter else { panic!("expected a separate settings name array") };
     assert_eq!(names, crate::settings::READ.names().collect::<Vec<_>>());
-    assert!(capture.decode(&[]).unwrap().is_empty());
+    assert!(capture.decode(&[], true).unwrap().is_empty());
     reader.notices += 1;
     let check = capture.recheck(&mut reader).await.unwrap();
     assert!(!check.unchanged);
@@ -69,6 +69,26 @@ async fn page_header_and_settings_request_share_the_owner_budget_and_native_sour
 async fn a_node_with_more_statements_than_a_read_lists_gives_the_most_expensive_ones_and_the_sums_of_all() {
     use crate::{paged_capture::PageRow, statements::known_columns};
     use culprit_model::{MeasurementScope, runtime_measurement::MeasurementValue};
+    let statement = row(&[
+        ("queryid", Some("7")),
+        ("dbid", Some("42")),
+        ("userid", Some("10")),
+        ("toplevel", Some("true")),
+        ("observed_at", Some(super::fixture::NOW)),
+        ("calls", Some("41")),
+        ("rows", Some("3")),
+        ("total_exec_time", Some("0.5")),
+        ("docdb_rows_scanned", Some("9")),
+        ("docdb_rows_returned", Some("3")),
+        ("total_retries", Some("0")),
+        ("conflict_retries", Some("0")),
+        ("read_restart_retries", Some("0")),
+        ("temp_blks_read", Some("0")),
+        ("temp_blks_written", Some("0")),
+        ("temp_blk_read_time", Some("0")),
+        ("temp_blk_write_time", Some("0")),
+        ("temp_block_bytes", Some("8192")),
+    ]);
     for (statements, chosen) in [("20048", true), ("5001", true), ("5000", false)] {
         let budget = CollectionBudget::default();
         let mut capture = PageCapture::new(HOST.into(), PORT, fixture_owner(), PageRead::Statements, budget);
@@ -84,16 +104,22 @@ async fn a_node_with_more_statements_than_a_read_lists_gives_the_most_expensive_
         let request = capture.request().unwrap();
         assert_eq!(request.sql.contains("(s.total_exec_time)::float8>0.25::float8 OR (s.calls)::float8>40"), chosen);
         assert_eq!(request.sql.ends_with("LIMIT 5000"), chosen, "{}", request.sql);
-        let mut rows = capture.decode(&[]).unwrap();
-        assert_eq!(rows.len(), usize::from(chosen));
-        if let Some(PageRow::StatementPopulation(all)) = rows.pop() {
-            let all = header.population(all).unwrap();
-            assert_eq!((all.statements, all.scope), (statements.parse().unwrap(), MeasurementScope::Node));
-            let totals: Vec<_> = all.totals.iter().map(|total| total.total.clone()).collect();
+        let listed = capture.decode(std::slice::from_ref(&statement), false).unwrap();
+        assert!(matches!(listed.as_slice(), [PageRow::StatementCounters(_)]));
+        let mut rows = capture.decode(&[], true).unwrap();
+        let Some(PageRow::StatementPopulation(all)) = rows.pop() else { panic!("the sums come last") };
+        assert!(rows.is_empty());
+        let all = header.population(all).unwrap();
+        assert_eq!((all.scope, &all.since), (MeasurementScope::Node, &None));
+        let totals: Vec<_> = all.totals.iter().map(|total| total.total.clone()).collect();
+        if chosen {
+            assert_eq!(all.statements, statements.parse::<u32>().unwrap());
             let [calls, returned] = [9_007_199_254_740_993, 12].map(MeasurementValue::count);
-            assert_eq!(totals, [calls, returned, MeasurementValue::Real(250.5)]);
+            assert_eq!(totals, [calls, returned, MeasurementValue::Real(250.5)], "the node's own sums");
+        } else {
+            assert_eq!(all.statements, 1);
+            assert_eq!(totals[..2], [41, 3].map(MeasurementValue::count));
         }
-        assert!(capture.decode(&[]).unwrap().is_empty(), "the sums come once");
     }
 }
 

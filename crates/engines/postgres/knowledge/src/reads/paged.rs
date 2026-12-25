@@ -11,18 +11,25 @@ use super::{
     recipes::{Releases, Route, TELEMETRY, check_release},
 };
 use crate::family::{
-    statement_roster::StatementRoster,
+    statement_history::{StatementMemory, StatementRead},
     statement_selection::{MAX_LISTED, Selection, listed_within},
 };
 use crate::paged_capture::{PageHeader, PageRead as Recipe, PageRow};
 use crate::settings::cohort::PostgresSettingsContext;
-use culprit_model::{Engine, Error, ErrorCode, Result, SharedResourceIdentity};
+use culprit_model::{Engine, Error, ErrorCode, MeasurementScope, Result, SharedResourceIdentity};
 use culprit_protocol::{
     CollectionBudget, CollectionStop, CollectionSubject, CollectionTarget, NativeReadContext, SnapshotRecheck,
-    SnapshotScope, SourcePartition, StatementPopulation,
+    SnapshotScope, SourcePartition,
     text_query::{ArrayParameter, QueryRead, ReadBinding, Row, check_declaration_limit},
 };
 pub(super) use statements::statements;
+use std::sync::Arc;
+
+/// What the last complete read of the statement counters leaves for the next one.
+pub struct EarlierStatements {
+    metadata: Metadata,
+    statements: Arc<StatementMemory>,
+}
 
 pub struct PageRequest {
     pub owner: Engine,
@@ -32,6 +39,8 @@ pub struct PageRequest {
     pub recipe: Recipe,
     pub host: String,
     pub port: u16,
+    /// Only a read of the statement counters looks at it.
+    pub earlier: Option<Arc<EarlierStatements>>,
 }
 
 /// A single-use query selected from the observed server layout and visibility.
@@ -48,9 +57,8 @@ pub struct PageObservation {
     memory_access: native::memory::Access,
     acquisition: Option<native::local_context::Context>,
     rows_read: usize,
-    roster: StatementRoster,
-    /// Not yet handed out.
-    population: Option<Box<StatementPopulation>>,
+    /// Only for the statement counters.
+    statements: Option<StatementRead>,
 }
 /// A server goes through all of its statements for every read of them, whatever a read lists. The documented default is
 /// 5,000. The costs up to this limit are at `statement_selection`.
@@ -257,6 +265,20 @@ impl PageRequest {
         };
         let execution = acquisition.as_ref().map(native::local_context::Context::read_context).transpose()?;
         let header = self.header(&meta, target, execution)?;
+        let statements = matches!(self.recipe, Recipe::Statements)
+            .then(|| {
+                // After a restart, a failover or a change of the extension the counters are other ones.
+                let earlier = self.earlier.as_ref().filter(|earlier| earlier.metadata.same_source(&meta));
+                let earlier = earlier.map(|earlier| Arc::clone(&earlier.statements));
+                let work = native::statements::selected_work(&meta)?;
+                Ok::<_, Error>(StatementRead::new(
+                    work,
+                    MeasurementScope::Database,
+                    earlier,
+                    selection.map(|chosen| chosen.all),
+                ))
+            })
+            .transpose()?;
 
         let observation = PageObservation {
             request: self,
@@ -265,28 +287,33 @@ impl PageRequest {
             memory_access,
             acquisition,
             rows_read: 0,
-            roster: StatementRoster::default(),
-            population: selection.map(|chosen| Box::new(chosen.population)),
+            statements,
         };
         Ok((header, statement, observation))
     }
 }
 
 impl PageObservation {
+    /// What the next read of the statement counters compares itself with. The caller asks once this read is complete and
+    /// its server is still the same.
+    pub fn remembered(self) -> Option<Arc<EarlierStatements>> {
+        let statements = Arc::new(self.statements?.remembered()?);
+        Some(Arc::new(EarlierStatements { metadata: self.metadata, statements }))
+    }
+
     pub async fn metadata(&self, io: &mut impl QueryRead) -> Result<Metadata> {
         self.request.metadata(io).await
     }
 
-    pub fn decode(&mut self, rows: &[Row]) -> Result<Vec<PageRow>> {
+    /// The records of these rows. `last` says that no more rows follow.
+    pub fn decode(&mut self, rows: &[Row], last: bool) -> Result<Vec<PageRow>> {
         let request = &self.request;
         if matches!(request.recipe, Recipe::Catalog(_) | Recipe::Replication | Recipe::Statements) {
             self.rows_read += rows.len();
             check_declaration_limit(self.rows_read, request.budget.max_snapshot_rows as usize)?;
         }
-        if request.recipe == Recipe::Statements {
-            let mut records = rows::statements(&mut self.roster, rows, &self.metadata, self.acquisition.is_some())?;
-            records.extend(self.population.take().map(PageRow::StatementPopulation));
-            return Ok(records);
+        if let Some(read) = &mut self.statements {
+            return rows::statements(read, rows, last, &self.metadata, self.acquisition.is_some());
         }
         rows.iter()
             .map(|row| {

@@ -40,7 +40,7 @@ impl NativePagedCapture for PageReader {
     }
     async fn next_batch(&mut self) -> Result<ReadBatch<PageRow>> {
         let batch = self.io.next_batch().await?;
-        Ok(ReadBatch { rows: self.capture.decode(&batch.rows)?, complete: batch.complete })
+        Ok(ReadBatch { rows: self.capture.decode(&batch.rows, batch.complete)?, complete: batch.complete })
     }
     async fn recheck(&mut self) -> Result<SnapshotRecheck<Infallible>> {
         self.capture.recheck(&mut self.io).await

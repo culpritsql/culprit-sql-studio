@@ -1,7 +1,10 @@
 //! Queries and original rows for each registered PostgreSQL stream.
 use super::native::{self, metadata::Metadata};
 use crate::{
-    family::{catalog::DefinitionIdentity as _, statement_roster::StatementRoster},
+    family::{
+        catalog::DefinitionIdentity as _,
+        statement_history::{CounterEpoch, StatementRead, StatementRecord},
+    },
     paged_capture::{INDEXES, PageRead as Recipe, PageRow, STATEMENTS, TABLES},
     retention::{self, RetentionCoverage},
 };
@@ -88,8 +91,9 @@ pub(super) fn query(
 }
 
 pub(super) fn statements(
-    roster: &mut StatementRoster,
+    read: &mut StatementRead,
     rows: &[Row],
+    last: bool,
     meta: &Metadata,
     qualified: bool,
 ) -> Result<Vec<PageRow>> {
@@ -100,8 +104,16 @@ pub(super) fn statements(
         }
         Ok(sample)
     };
-    let records = roster.records(rows.iter().map(sample).collect::<Result<_>>()?);
-    Ok(records.into_iter().map(Box::new).map(PageRow::StatementCounters).collect())
+    let epoch = rows.first().map(|row| native::statements::counter_epoch(row, meta)).transpose()?;
+    let samples = rows.iter().map(sample).collect::<Result<_>>()?;
+    let records = read.records(epoch.unwrap_or(CounterEpoch::UNKNOWN), samples, last)?;
+    Ok(records
+        .into_iter()
+        .map(|record| match record {
+            StatementRecord::Listed(block) => PageRow::StatementCounters(Box::new(block)),
+            StatementRecord::All(all) => PageRow::StatementPopulation(Box::new(all)),
+        })
+        .collect())
 }
 
 pub(super) fn decode(
