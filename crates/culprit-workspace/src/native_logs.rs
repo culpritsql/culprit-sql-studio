@@ -337,6 +337,8 @@ fn read_failed(error: std::io::Error) -> Error {
 #[cfg(test)]
 mod event_tests;
 #[cfg(test)]
+mod recorded_tests;
+#[cfg(test)]
 mod tests;
 
 #[cfg(test)]
