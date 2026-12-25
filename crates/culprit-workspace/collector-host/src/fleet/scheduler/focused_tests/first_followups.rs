@@ -25,7 +25,7 @@ fn answer(scheduler: &mut Scheduler, state: &mut ScheduleState, job: &FocusedJob
     persist(scheduler, state, update);
 }
 /// The longest time without a turn, also before the first and after the last one.
-fn longest_gap(turns: &[u64], end: u64) -> u64 {
+pub(super) fn longest_gap(turns: &[u64], end: u64) -> u64 {
     let ends = turns.iter().copied().chain([end]);
     [0].into_iter().chain(turns.iter().copied()).zip(ends).map(|(from, until)| until - from).max().unwrap()
 }

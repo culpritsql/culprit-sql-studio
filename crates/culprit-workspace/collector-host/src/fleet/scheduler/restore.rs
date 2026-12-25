@@ -274,6 +274,7 @@ fn restore_resources<N>(
                     max_reservation,
                     last_reads: LastReads::none_since(now),
                     polled_last: false,
+                    refused_question: false,
                 },
             ))
         })

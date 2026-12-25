@@ -251,6 +251,9 @@ struct ResourceAdmission {
     last_reads: LastReads,
     /// Whether the last turn went to a poll. A restart begins with one.
     polled_last: bool,
+    /// Whether it was at its limit for the last question, and no other read but polls has had a turn since. Not saved,
+    /// like the times of the last reads.
+    refused_question: bool,
 }
 impl ResourceAdmission {
     /// None while the pool owes nobody a turn. After it was full it rests longer than a read may wait, so every read but
@@ -435,6 +438,19 @@ impl<N: Clone + Eq> Scheduler<N> {
             return Err(locate_error!(state_failed()));
         }
         let deadlines = self.deadlines(now, &allowed);
+        let starts = |pending: &ScheduledJob<N>| {
+            self.periodic_admission_at(pending, now, &deadlines) == Some(now)
+                && fits(Due::Scheduled(&pending.job.schedule))
+        };
+        // Only a poll goes before a question about an incident. But a full pool refuses one question after the other,
+        // for hours. After each refusal, a read that the pool owes a turn goes before its next question.
+        let goes_before_questions = |pending: &&ScheduledJob<N>| {
+            matches!(deadlines.rank(pending, now), Rank::Owed | Rank::Overdue)
+                && self.resources.get(&pending.job.resource).is_some_and(|pool| pool.refused_question)
+                && starts(pending)
+        };
+        let reads_first = self.jobs.iter().filter(goes_before_questions);
+        let reads_first = reads_first.map(|pending| pending.job.resource.as_str()).collect::<BTreeSet<_>>();
         let follow_up = self
             .focused
             .iter()
@@ -442,21 +458,24 @@ impl<N: Clone + Eq> Scheduler<N> {
                 self.focus_admission_at(pending, now, &allowed, &deadlines) == Some(now)
                     && fits(Due::Focused(&pending.job))
             })
-            .max_by_key(|(key, pending)| (pending.precedence(), Reverse(*key)))
-            .map(|(key, _)| key.clone());
-        // Only a poll goes before a question about an incident.
+            .max_by_key(|(key, pending)| {
+                let waits_for_read = reads_first.contains(pending.job.resource.as_str());
+                (!waits_for_read, pending.precedence(), Reverse(*key))
+            });
         let scheduled = self
             .jobs
             .iter()
             .enumerate()
             .filter(|(_, pending)| {
-                (follow_up.is_none() || deadlines.rank(pending, now) == Rank::Poll)
-                    && self.periodic_admission_at(pending, now, &deadlines) == Some(now)
-                    && fits(Due::Scheduled(&pending.job.schedule))
+                let goes_before = |question: &FocusedAdmission| {
+                    deadlines.rank(pending, now) == Rank::Poll
+                        || (pending.job.resource == question.job.resource && goes_before_questions(pending))
+                };
+                follow_up.is_none_or(|(_, question)| goes_before(question)) && starts(pending)
             })
             .max_by(|(_, left), (_, right)| deadlines.urgency(left, right, now))
             .map(|(index, _)| index);
-        let follow_up = follow_up.filter(|_| scheduled.is_none());
+        let follow_up = follow_up.filter(|_| scheduled.is_none()).map(|(key, _)| key.clone());
         let next_sequence = self.sequence.checked_add(1).ok_or_else(|| locate_error!(state_failed()))?;
         let work = if let Some(key) = follow_up {
             let pending = self.focused.get_mut(&key).ok_or_else(|| locate_error!(state_failed()))?;
@@ -561,6 +580,7 @@ impl<N: Clone + Eq> Scheduler<N> {
         let mut resource = self.resource_completion(&pending.job.resource, now, kind, spacing, reservation, is_poll)?;
         if !matches!(kind, OutcomeKind::Skipped { .. } | OutcomeKind::NoRoom) {
             resource.last_reads.record(schedule, now.saturating_sub(elapsed));
+            resource.refused_question &= is_poll;
             if was_early && !matches!(kind, OutcomeKind::NotStarted) {
                 resource.retry_due = now.saturating_add(early_retry::POOL_GAP);
             }

@@ -1434,6 +1434,11 @@ saved baseline. Short requests can finish between polls.
 When several reads could start, a due poll goes first. Then come incident investigations, because the wait they
 look at may be over in two seconds. Then come the SQL and plans of the costliest queries, then late reads, and of those
 the one that is late by the most of its own periods. Everything else comes last.
+A server that is at its limit can refuse one investigation after the other for hours. So once a pool has refused one, a
+read that the pool owes a turn, as described below, goes before the next investigation of that pool. A new investigation
+then waits for one read and the rest after it, which is 75 seconds at most with reads of up to 15 seconds, and for the
+polls that are due. This happens once for each refusal. In simulated hours in which a pool refused every investigation
+but nothing else, query history and the other reads each had a turn at least every 11 minutes.
 Except for polls and investigations, a read waits for an opening between the polls that is seven seconds longer than its
 time limit. Once it has waited for half its period, or for 10 minutes, it is late and needs less: it starts where every
 poll behind it still starts within one and a quarter of its period, which is 75 seconds for a poll of each minute. For
@@ -1442,12 +1447,15 @@ completed once, its whole time limit counts. The costliest queries of an hour us
 A read that finds no such place within 10 minutes, or 2 for query history, starts anyway. Then each poll that is due gets
 its turn before another read does that, so a poll waits for one such read at most.
 When a pool has read no query history for 8 minutes and some is due, the read that has waited longest gets the next
-place that leaves the polls in time. After 10 minutes, and once it has been due for 2, it goes before the polls. The
-other reads, such as tables, indexes or settings, have the same promise with a clock of their own.
+place that leaves the polls in time. After 10 minutes, and once it has been due for 2, it goes before the polls. So its
+turn comes after about ten minutes, plus the polls that are due. The other reads, such as tables, indexes or settings,
+have the same promise with a clock of their own. These clocks start again with the collector.
 A read with a time limit of more than 30 seconds always waits for an opening, because it could cost several polls.
 In simulated hours of five databases in three pools, with two polls of up to 2 seconds for each database, no poll
 started more than 75 seconds after its last one beside reads of up to 29 seconds. Only the first such read after a start
 made it 82. Polls of 4 seconds fill the whole minute, and one read of 29 seconds then makes a gap of 105 seconds.
+Five databases in one pool whose polls take 500 ms of CPU each share one turn for query history every ten minutes. The
+last of them can wait about 50 minutes for the first read of an hour.
 If none comes, `culprit_collector_schedule_overdue` is 1 for its schedule. The example configuration limits every read
 to 15 seconds.
 A pool whose polls leave no opening keeps its polls, and gives up part of the rest after them and some hours of query
@@ -1474,10 +1482,10 @@ the newest incident first. A follow-up about a request that a poll saw is a firs
 A first follow-up waits only for the measured rest of its pool, and for 15 seconds after the last follow-up of the same
 kind in its database. With an activity and a deadlock poll every 60 seconds in each of three databases, it can start up
 to 17 seconds after the poll, because other polls that are due at the same moment go first. No other read may run past
-its start. One that has waited 8 minutes for its turn, or that is late, may hold it up for 15 seconds at most.
-A first follow-up that was refused
-because the server is at its limit stays a first one. A repeated one waits 60 seconds. When a complete poll shows that
-the request has ended, its open question is closed as gone and nothing is read for it.
+its start, with two exceptions. One that has waited 8 minutes for its turn, or that is late, may hold it up for 15
+seconds at most. After its pool has refused a follow-up, one read can go first, as described above. A first follow-up
+that was refused because the server is at its limit stays a first one. A repeated one waits 60 seconds. When a complete
+poll shows that the request has ended, its open question is closed as gone and nothing is read for it.
 
 All reads of a collector share one slot, so its polls also decide whether a follow-up fits. A follow-up of 15 seconds
 needs a gap of 24 seconds: 5 to start, 15 to read, 2 to stop and 2 of rest before the next poll. With 3 seconds for a

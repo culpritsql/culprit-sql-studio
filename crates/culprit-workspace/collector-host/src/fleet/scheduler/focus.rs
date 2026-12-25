@@ -383,7 +383,7 @@ impl<N: Clone + Eq> Scheduler<N> {
             family.due = family.due.max(pending.due);
             family.first_due = after(cadence::FIRST_FOLLOWUP_REST)?;
         }
-        let resource = self.resource_completion(
+        let mut resource = self.resource_completion(
             &pending.job.resource,
             now,
             kind,
@@ -391,6 +391,9 @@ impl<N: Clone + Eq> Scheduler<N> {
             native_reservation(&pending.job.budget),
             false,
         )?;
+        if reached || matches!(kind, OutcomeKind::Pressure) {
+            resource.refused_question = !reached;
+        }
         Ok(FocusCompletion { pending, resource, family })
     }
     pub(super) fn finish_focus(&mut self, key: &str, now: Duration, outcome: &Outcome, cost: ReadCost) -> Result<()> {
