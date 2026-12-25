@@ -3378,6 +3378,7 @@
   "collection.cli.statement_timeout": "Timeout in milliseconds for an individual source statement.",
   "collection.cli.timeout": "Overall collection timeout in milliseconds.",
   "collection.cli.until": "End of the completed collection window in RFC 3339 format; query history requires a native interval boundary.",
+  "collection.costliest_part": "Culprit read {read} of the {of} entries of {source}, beginning with those that cost the most.",
   "collection.exact_closed_interval": "Choose the exact start and end of one retained, completed Query Store interval.",
   "collection.file_closed": "The telemetry output file is already closed.",
   "collection.file_error": "The telemetry export could not be saved.",

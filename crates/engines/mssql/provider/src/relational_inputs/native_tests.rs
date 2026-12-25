@@ -1,14 +1,13 @@
 //! Native declaration/binding qualification is confined to a nonce-named disposable loopback database.
 use super::*;
-use crate::read::Parameter;
 #[cfg(test)]
-use crate::read::SqlServerSession;
+use crate::read::{Parameter, SqlServerSession};
 #[cfg(test)]
 use crate::value::Rec;
 use crate::{
     cached_definitions,
     conn::{MsClient, Pool, SessionKind},
-    read::{NativeRead, ReadError, ReadSession},
+    read::{NativeRead, ReadSession},
     test_support::batch,
 };
 #[cfg(test)]
@@ -177,11 +176,7 @@ async fn verified_definitions(
     select: impl Fn(&crate::value::Rec) -> bool,
 ) -> Vec<NamedDefinition> {
     let limits = cached_definitions::Limits::from_budget(&CollectionBudget::default()).unwrap();
-    let rows = reader
-        .query(&cached_definitions::select_sql(&limits), vec![Parameter::Integer(501)], 501)
-        .await
-        .map_err(ReadError::into_error)
-        .unwrap();
+    let rows = cached_definitions::listed::rows(reader, &limits, 501).await.unwrap();
     let mut selected = Vec::new();
     let mut seen = std::collections::BTreeSet::new();
     let mut bindings = Bindings::default();

@@ -55,6 +55,10 @@ pub fn with_role(base: &NativeRow, writable: bool) -> NativeRow {
         ))),
     )
 }
+/// The answer to the question which statements the cache has, when this one is all of them.
+pub fn ranking(row: &NativeRow) -> Vec<NativeRow> {
+    vec![culprit_mssql_knowledge::plan_cache::reads::cached_definitions::fixture::ranked(row, 1)]
+}
 pub fn module_row(sql: &str, xml: &str) -> NativeRow {
     culprit_mssql_knowledge::plan_cache::reads::cached_definitions::fixture::module_row(sql, xml)
 }

@@ -71,5 +71,46 @@ impl CaptureRoom {
     }
 }
 
+/// The pages of the file that a capture may still fill. Each batch of the server begins a new one.
+pub struct PageRoom {
+    /// One of them is for the end of a capture that has nothing more to send.
+    pages_left: u32,
+    rows_left: u32,
+    bytes_left: usize,
+    page_rows: u32,
+    page_bytes: usize,
+}
+
+impl PageRoom {
+    pub fn new(budget: &CollectionBudget) -> Self {
+        Self {
+            pages_left: budget.max_pages.max(2) - 1,
+            rows_left: 0,
+            bytes_left: 0,
+            page_rows: budget.page_rows,
+            page_bytes: budget.page_bytes as usize,
+        }
+    }
+
+    pub fn begin_batch(&mut self) {
+        self.rows_left = 0;
+    }
+
+    /// Whether a row of `bytes` still finds a page, which it then takes a part of.
+    pub fn has_room(&mut self, bytes: usize) -> bool {
+        let bytes = bytes + EXPORT_BYTES;
+        if self.rows_left == 0 || self.bytes_left < bytes {
+            if self.pages_left == 0 || self.page_bytes < bytes {
+                return false;
+            }
+            self.pages_left -= 1;
+            (self.rows_left, self.bytes_left) = (self.page_rows, self.page_bytes);
+        }
+        self.rows_left -= 1;
+        self.bytes_left -= bytes;
+        true
+    }
+}
+
 #[cfg(test)]
 mod tests;

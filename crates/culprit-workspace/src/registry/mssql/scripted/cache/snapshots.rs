@@ -43,6 +43,11 @@ fn cache_source(
     bind(read, &request, script)
 }
 
+fn cached_definitions(row: NativeRow) -> (Source, Arc<ReadTrace>) {
+    let layout = vec![Ok(native::ranking(&row))];
+    cache_source(CachedDefinitions, row, Default::default(), CatalogReplies { layout, final_proof: vec![] })
+}
+
 #[tokio::test]
 async fn cached_runtime_uses_the_shared_identity_and_exports_only_qualified_native_counters() {
     let roster = culprit_portable_roster::builtin_roster();
@@ -95,13 +100,7 @@ async fn cached_runtime_uses_the_shared_identity_and_exports_only_qualified_nati
 async fn cached_definitions_export_two_bounded_payloads_without_duplicating_the_native_read() {
     let roster = culprit_portable_roster::builtin_roster();
     let row = native::frame(CachedDefinitions, None);
-    let proof = native::binding_row(row.clone());
-    let (mut source, trace) = cache_source(
-        CachedDefinitions,
-        row,
-        Default::default(),
-        CatalogReplies { layout: vec![], final_proof: vec![Ok(vec![proof])] },
-    );
+    let (mut source, trace) = cached_definitions(row);
     let initial = source.describe().await.unwrap();
     let CollectionRead::Page { records, next_cursor } =
         source.read_page(TelemetryStream::ObjectDefinitions, None).await.unwrap()
@@ -132,8 +131,8 @@ async fn cached_definitions_export_two_bounded_payloads_without_duplicating_the_
         "local authority reads include both native clocks; no separate state-clock reads are needed"
     );
     let calls = &trace.calls();
-    let [platform, before, describe_pressure, stream_pressure, payload, binding, after] = calls.as_slice() else {
-        panic!("platform, initial authority, two pressure checks, one payload, binding and final authority")
+    let [platform, before, describe_pressure, ranking, stream_pressure, payload, after] = calls.as_slice() else {
+        panic!("platform, initial authority, two pressure checks, the ranking, one payload and final authority")
     };
     assert!(platform.sql.contains("SERVERPROPERTY('EngineEdition')"));
     for column in ["AS observed_at", "AS physical_incarnation", "AS replica_id", "AS local_started_ticks"] {
@@ -144,37 +143,25 @@ async fn cached_definitions_export_two_bounded_payloads_without_duplicating_the_
     assert!(matches!(after.parameters.as_slice(), [Parameter::Integer(1)]));
     assert!(describe_pressure.sql.contains("FROM sys.dm_db_resource_stats"));
     assert_eq!(describe_pressure.sql, stream_pressure.sql, "pressure is checked again before native payload work");
-    assert!(payload.sql.contains("sys.dm_exec_query_stats"));
+    assert!(ranking.sql.contains("ORDER BY qs.total_worker_time DESC") && !ranking.sql.contains("sql_text"));
     assert!(payload.sql.contains("AS [statement_bytes]") && payload.sql.contains("AS [plan_bytes]"));
-    assert!(binding.sql.contains("sys.dm_exec_plan_attributes(selected.plan_handle)"));
-    assert!(!binding.sql.contains("sys.dm_exec_query_stats"), "binding proof cannot walk the cache again");
-    assert_eq!(calls.iter().filter(|call| call.sql.contains("sys.dm_exec_query_stats")).count(), 1);
-    assert_eq!(
-        calls.iter().filter(|call| call.sql.contains("sys.dm_exec_plan_attributes(selected.plan_handle)")).count(),
-        1
+    assert!(
+        matches!(payload.parameters.as_slice(), [Parameter::Text(list)] if list.matches("<statement ").count() == 1)
     );
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
 
 #[tokio::test]
-async fn retained_input_binding_uses_the_original_stream_descriptor_and_still_requires_final_native_handle_proof() {
+async fn an_input_is_bound_to_the_original_stream_and_only_to_a_plan_of_its_own_text() {
     let sql = "SELECT r.id FROM @Rows r JOIN dbo.Items i ON r.id=i.id";
     let xml = format!(
         r#"<ShowPlanXML><BatchSequence><Batch><Statements><StmtSimple StatementText="{sql}" QueryHash="0x0123456789ABCDEF"><QueryPlan><RelOp NodeId="0" PhysicalOp="Nested Loops"><NestedLoops><RelOp NodeId="1" PhysicalOp="Table Scan"><TableScan><Object Table="[@Rows]" Alias="[r]" /></TableScan></RelOp><RelOp NodeId="2" PhysicalOp="Index Seek"><IndexScan><Object Database="[sample]" Schema="[dbo]" Table="[Items]" Alias="[i]" /></IndexScan></RelOp></NestedLoops></RelOp></QueryPlan></StmtSimple></Statements></Batch></BatchSequence></ShowPlanXML>"#
     );
     let row = native::module_row(sql, &xml);
-    let original = native::binding_row(row.clone());
-    for changed in [false, true] {
-        let mut witness = original.clone();
-        if changed {
-            witness = replace(&witness, &[("sql_handle", Val::Text("0x9999".into()))]);
-        }
-        let (mut source, trace) = cache_source(
-            CachedDefinitions,
-            row.clone(),
-            Default::default(),
-            CatalogReplies { layout: vec![], final_proof: vec![Ok(vec![witness])] },
-        );
+    for other_text in [None, Some(Val::Text("0x9999".into())), Some(Val::Null)] {
+        let changed = other_text.is_some();
+        let row = other_text.map_or_else(|| row.clone(), |text| replace(&row, &[("plan_sql_handle", text)]));
+        let (mut source, trace) = cached_definitions(row);
         let initial = source.describe().await.unwrap();
         let CollectionRead::Page { records, .. } =
             source.read_page(TelemetryStream::ObjectDefinitions, None).await.unwrap()
@@ -188,20 +175,13 @@ async fn retained_input_binding_uses_the_original_stream_descriptor_and_still_re
         else {
             panic!()
         };
-        let proof = definition
-            .relational_input_proof
-            .as_ref()
-            .expect("the same native scope must reach the decoder before privacy removes namespace");
-        assert!(cached_relational_inputs_match(proof, &initial, definition));
-        if changed {
-            let error = source.finish().await.unwrap_err();
-            assert_eq!(
-                error.detail,
-                Some(culprit_model::ErrorDetail::CollectionStopped(CollectionStop::SourceChanged))
-            );
-            assert_eq!(source.query_count(), 6, "native failure stops before any later authority reads");
-        } else {
-            let completed = initial.completed(source.finish().await.unwrap()).unwrap().unwrap();
+        let completed = initial.completed(source.finish().await.unwrap()).unwrap().unwrap();
+        assert_eq!(completed.observation.snapshot().unwrap().sources[0].complete_scope, !changed);
+        assert!(definition.statement.payload.is_available(), "the text is its own");
+        assert_eq!(definition.estimated_plan.payload.is_available(), !changed);
+        assert_eq!(definition.relational_input_proof.is_some(), !changed);
+        if let Some(proof) = &definition.relational_input_proof {
+            assert!(cached_relational_inputs_match(proof, &initial, definition));
             assert!(
                 cached_relational_inputs_match(proof, &completed, definition),
                 "final clocks and row counts do not replace the original native scope"
@@ -212,46 +192,10 @@ async fn retained_input_binding_uses_the_original_stream_descriptor_and_still_re
                 plan.root.children[0].facts().relational_input.unwrap().qualified_kind(),
                 culprit_model::plan::facts::RelationalInputKind::TableValuedParameter
             );
-            assert_eq!(source.query_count(), 7, "retained classification adds no source SQL");
         }
+        assert_eq!(source.query_count(), 7, "retained classification adds no source SQL");
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
         assert_eq!(trace.close_count(), 1);
-    }
-}
-
-#[tokio::test]
-async fn a_drained_cache_definition_stream_cannot_complete_after_its_native_module_binding_changes() {
-    for native_sql in [Val::Text("0x9999".into()), Val::Null] {
-        let row = native::frame(CachedDefinitions, None);
-        let binding = native::binding_row(row.clone());
-        let (mut source, trace) = cache_source(
-            CachedDefinitions,
-            row,
-            Default::default(),
-            CatalogReplies {
-                layout: vec![],
-                final_proof: vec![Ok(vec![replace(&binding, &[("sql_handle", native_sql)])])],
-            },
-        );
-        let initial = source.describe().await.unwrap();
-        let CollectionRead::Page { records, next_cursor } =
-            source.read_page(TelemetryStream::ObjectDefinitions, None).await.unwrap()
-        else {
-            panic!("provisional definitions")
-        };
-        assert_eq!(records.len(), 1);
-        assert!(next_cursor.is_none());
-        assert!(!initial.observation.covers_request());
-        let error = source.finish().await.err().unwrap();
-        assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
-        let reads = source.query_count();
-        assert!(
-            trace.calls().last().unwrap().sql.contains("sys.dm_exec_plan_attributes(selected.plan_handle)"),
-            "a failed recipe proof must stop before the later target identity and clock reads"
-        );
-        assert!(source.finish().await.is_err());
-        assert_eq!(source.query_count(), reads);
-        assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
 }
 
@@ -259,10 +203,13 @@ async fn a_drained_cache_definition_stream_cannot_complete_after_its_native_modu
 async fn an_uncertain_post_stream_proof_fails_closed_before_identity_and_close_stays_owned() {
     for stop in [CollectionStop::TimedOut, CollectionStop::CancellationUnconfirmed, CollectionStop::ByteLimit] {
         let (mut source, trace) = cache_source(
-            CachedDefinitions,
-            native::frame(CachedDefinitions, None),
+            RetainedPlans,
+            native::frame(RetainedPlans, None),
             Default::default(),
-            CatalogReplies { layout: vec![], final_proof: vec![Err(ScriptError::Stopped(stop))] },
+            CatalogReplies {
+                layout: vec![Ok(vec![native::feature(1, 1)]), Ok(vec![NativeRow::of(&[("value", Val::Int(1))])])],
+                final_proof: vec![Err(ScriptError::Stopped(stop))],
+            },
         );
         source.describe().await.unwrap();
         source.read_page(TelemetryStream::ObjectDefinitions, None).await.unwrap();
@@ -413,14 +360,7 @@ async fn cached_definitions_keep_relational_input_binding_limit_and_literal_vers
 
     for count in [MAX_MSSQL_RELATIONAL_INPUT_BINDINGS, MAX_MSSQL_RELATIONAL_INPUT_BINDINGS + 1] {
         let (sql, xml) = joined_parameter_plan(count);
-        let row = native::module_row(&sql, &xml);
-        let proof_row = native::binding_row(row.clone());
-        let (mut source, _) = cache_source(
-            CachedDefinitions,
-            row,
-            Default::default(),
-            CatalogReplies { layout: vec![], final_proof: vec![Ok(vec![proof_row])] },
-        );
+        let (mut source, _) = cached_definitions(native::module_row(&sql, &xml));
         let initial = source.describe().await.unwrap();
         let CollectionRead::Page { records, next_cursor } =
             source.read_page(TelemetryStream::ObjectDefinitions, None).await.unwrap()
@@ -454,14 +394,7 @@ async fn cached_definitions_keep_relational_input_binding_limit_and_literal_vers
     let xml = r#"<ShowPlanXML><BatchSequence><Batch><Statements><StmtSimple StatementText="SELECT 'private-value' AS canary" QueryHash="0x0123456789ABCDEF" StatementSubTreeCost="1"><QueryPlan><RelOp NodeId="0" PhysicalOp="Constant Scan" LogicalOp="Constant Scan" EstimateRows="1" EstimatedTotalSubtreeCost="1"/></QueryPlan></StmtSimple></Statements></Batch></BatchSequence></ShowPlanXML>"#;
     let mut captured = Vec::new();
     for sql in ["SELECT 'private-value' AS canary", "SELECT 'another-value' AS canary"] {
-        let row = native::module_row(sql, xml);
-        let proof_row = native::binding_row(row.clone());
-        let (mut source, _) = cache_source(
-            CachedDefinitions,
-            row,
-            Default::default(),
-            CatalogReplies { layout: vec![], final_proof: vec![Ok(vec![proof_row])] },
-        );
+        let (mut source, _) = cached_definitions(native::module_row(sql, xml));
         let initial = source.describe().await.unwrap();
         let CollectionRead::Page { records, next_cursor } =
             source.read_page(TelemetryStream::ObjectDefinitions, None).await.unwrap()

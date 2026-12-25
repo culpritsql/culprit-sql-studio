@@ -5,7 +5,9 @@ use crate::catalog::{
     sql::{self, CatalogWindow},
 };
 use crate::plan_cache::reads::{
-    actual, cached_definitions, cached_runtime, grants, relational_inputs, retained_definitions,
+    actual,
+    cached_definitions::{Limits, listed},
+    cached_runtime, grants, relational_inputs, retained_definitions,
 };
 use crate::query_store::reads::{compilation, costs};
 use crate::resources::{hyperscale_log_components as hyperscale, instance::pressure, reads::sql as resources};
@@ -55,8 +57,8 @@ pub(crate) fn cached_runtime() -> Vec<String> {
 }
 
 pub(crate) fn cached_definitions(budget: &CollectionBudget) -> Result<Vec<String>> {
-    let limits = cached_definitions::Limits::from_budget(budget)?;
-    Ok(admitted(vec![cached_definitions::acquisition_sql(&limits), relational_inputs::sql::VERIFY.to_owned()]))
+    let limits = Limits::from_budget(budget)?;
+    Ok(admitted(vec![listed::ranking_sql(), listed::list_sql(&limits)]))
 }
 
 pub(crate) fn retained_plans(budget: &CollectionBudget) -> Result<Vec<String>> {

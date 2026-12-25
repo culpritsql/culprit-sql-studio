@@ -341,11 +341,7 @@ async fn verify_cached_definitions(pool: &Arc<Pool>) {
     };
     let mut reader = ReadSession::application(pool.clone());
     let limits = cached_definitions::Limits::from_budget(&CollectionBudget::default()).unwrap();
-    let rows = reader
-        .query(&cached_definitions::select_sql(&limits), vec![Parameter::Integer(501)], 501)
-        .await
-        .map_err(ReadError::into_error)
-        .unwrap();
+    let rows = cached_definitions::listed::rows(&mut reader, &limits, 501).await.unwrap();
     let definitions = rows
         .iter()
         .map(|row| {

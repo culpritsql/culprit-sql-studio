@@ -1404,7 +1404,7 @@ pub const DECLARED: &[CaptureRead] = &[
     },
     CaptureRead {
         id: "mssql.cached-definitions",
-        version: 7,
+        version: 8,
         purpose: RecipePurpose::Investigation,
         selects: Selects::Dataset(Native(MssqlDataset::CachedDefinitions)),
         subjects: &[RecipeSubject::Database],

@@ -7,7 +7,11 @@ use crate::{
     row::{NativeRow, RowError, decode_rows, integer, invalid_data},
     session::{Opening, ReadError, SqlServerSession, StreamHolder, StreamQuery, StreamRequest, StreamTime, clock},
 };
-use culprit_model::{DatabaseIdentity, ErrorCode, Result, coverage::UnreadCount, serialization::json_size};
+use culprit_model::{
+    DatabaseIdentity, ErrorCode, Result,
+    coverage::{SourcePart, UnreadCount},
+    serialization::json_size,
+};
 use culprit_protocol::{CollectionBudget, NativeReadContext, SnapshotRecheck, SnapshotScope, SourcePartition};
 use cursor::CatalogCursor;
 use std::convert::Infallible;
@@ -203,7 +207,7 @@ impl<D: CatalogRecipe> crate::session::StreamDeclaration for CatalogCapture<D> {
                 complete: complete && !cursor.is_cut_short(),
                 error_code: (!visible).then_some(ErrorCode::PermissionDenied),
                 unread_counts: unread_counts.clone(),
-                part: cursor.part(),
+                part: cursor.part().map(SourcePart::Catalog),
             }],
         })
     }

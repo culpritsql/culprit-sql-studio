@@ -13,6 +13,7 @@
   "collection.catalog_part.end": "{source} was read only from object ID {from} on. The catalog didn't fit into one read, so it's read in parts.",
   "collection.catalog_part.middle": "{source} was read only from object ID {from} to {to}. The catalog didn't fit into one read, so it's read in parts.",
   "collection.catalog_part.start": "{source} was read only up to object ID {to}. The catalog didn't fit into one read, so the next one goes on from there.",
+  "collection.costliest_part": "Culprit read {read} of the {of} entries of {source}, beginning with those that cost the most.",
   "collection.invalid_source": "The telemetry source returned missing, invalid or unsupported fields.",
   "collection.more_rows": "Only the first {rows} rows of {source} were read. There are more.",
   "collection.read_refused.read_only": "Culprit doesn't make this read by itself on a read-only server. It is approved for writable ones.",

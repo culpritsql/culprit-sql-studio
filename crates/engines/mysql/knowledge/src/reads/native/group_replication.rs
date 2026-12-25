@@ -129,6 +129,7 @@ fn unavailable(kind: GroupKind, error: ErrorCode) -> StateSourceCoverage {
         stopped: None,
         unread_counts: Vec::new(),
         part: None,
+        costliest: None,
         refused: None,
         unread_log: None,
         unread_lock_waits: None,

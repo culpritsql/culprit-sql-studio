@@ -73,11 +73,8 @@ impl<R: NativeStreamRead, D: StreamDeclaration> StreamReader<R, D> {
         loop {
             if self.stage == Stage::BetweenStatements {
                 self.stage = Stage::Described;
+                // A declaration that has nothing more to ask ends the capture with the rows that it has.
                 self.begin_page().await?;
-                if self.stage != Stage::Active {
-                    self.stage = Stage::Retired;
-                    return Err(invalid_data());
-                }
             }
             match self.stage {
                 Stage::NotApplicable => {

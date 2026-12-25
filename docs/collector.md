@@ -707,6 +707,8 @@ plan parsers and existing plan insights. SQL Server statement selection requires
 unambiguous statement when the hash is unavailable. Original module metadata can establish a cached or retained TVP input;
 another capture's module header cannot supply missing historical metadata. Estimated rows, actual rows and cache
 execution counters remain separate. Yugabyte node-cache counters retain node scope and use the Yugabyte parser.
+On SQL Server a `cached-definitions` capture begins with the statements that used the most CPU and reads sixteen at a time. If
+its time, its budget or the load of the server ends it early, it keeps what it has and says how many of how many that is.
 Stored SQL Server plans mask database names, so named relations in JOINs remain unclassified without retained proof
 of their original bindings. Direct and all-variable module proofs remain available. A TVP classification does not
 suppress an independent native Cartesian-join warning.

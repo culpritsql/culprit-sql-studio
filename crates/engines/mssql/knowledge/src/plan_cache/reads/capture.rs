@@ -7,10 +7,13 @@ use crate::{
         cache::{CacheFocus, CacheHeader, CacheRead, CacheRow},
     },
     row::{NativeRow, RowError, decode_rows, invalid_data},
-    session::{Opening, ReadError, SqlServerSession, StreamHolder, StreamQuery, StreamRequest},
+    session::{Opening, ReadError, SqlServerSession, StreamHolder, StreamQuery, StreamRequest, StreamTime},
     sql_parameter::{SqlParameter, limit_parameter},
 };
-use culprit_model::{Result, coverage::UnreadCount};
+use culprit_model::{
+    Result,
+    coverage::{CostliestPart, SourcePart, UnreadCount},
+};
 use culprit_protocol::{CollectionBudget, CollectionStop, SnapshotRecheck, SnapshotScope, SourcePartition};
 use std::convert::Infallible;
 pub mod cached_definitions;
@@ -78,10 +81,27 @@ pub trait CacheRecipe: Send + Sync {
     fn parameters(&self, _: &Self::Layout, limit: usize) -> Result<Vec<SqlParameter>> {
         limit_parameter(limit)
     }
+    /// What to ask next, or nothing when the source has nothing for this read.
+    fn next(&self, layout: &Self::Layout, row_limit: usize) -> Result<Option<StreamQuery>> {
+        let parameters = self.parameters(layout, row_limit)?;
+        Ok(Some(StreamQuery { sql: self.query(layout), parameters, row_limit }))
+    }
     fn decode(&self, row: &NativeRow, layout: &Self::Layout, origin: PlanInputOrigin<'_>)
     -> Result<CacheRow, RowError>;
     fn observe_batch(&self, _: &[NativeRow], _: &mut Self::Layout) -> Result<()> {
         Ok(())
+    }
+    /// Whether the capture has room for this row.
+    fn keep(&self, _: &CacheRow, _: &mut Self::Layout) -> Result<bool> {
+        Ok(true)
+    }
+    /// Whether another statement follows the one that just ended.
+    fn advance(&self, _: &mut Self::Layout, _: StreamTime, _: &CollectionBudget) -> bool {
+        false
+    }
+    /// How much of the source the capture has, unless it has all of it.
+    fn part(&self, _: &Self::Layout) -> Option<CostliestPart> {
+        None
     }
     async fn recheck<R: SqlServerSession>(&self, _: &mut R, _: &Self::Layout) -> Result<()> {
         Ok(())
@@ -95,10 +115,15 @@ async fn admit(reader: &mut impl SqlServerSession, owner: &Context) -> Result<()
     }
     .map_err(ReadError::into_error)
 }
+fn is_pressure(error: &culprit_model::Error) -> bool {
+    matches!(CollectionStop::from_error(error), CollectionStop::Pressure | CollectionStop::PressureUnavailable)
+}
 struct ObservedCache<L> {
     owner: Context,
     layout: Option<L>,
     unread_counts: Vec<UnreadCount>,
+    /// Another statement follows one that ended.
+    goes_on: bool,
 }
 pub struct CacheCapture<D: CacheRecipe> {
     recipe: D,
@@ -134,30 +159,42 @@ impl<D: CacheRecipe> crate::session::StreamDeclaration for CacheCapture<D> {
         }
         admit(io, &owner).await?;
         let layout = self.recipe.layout(io, &self.budget, self.focus.as_ref().map(|focus| &focus.statement)).await?;
-        self.observed = Some(ObservedCache { owner, layout, unread_counts: Vec::new() });
+        self.observed = Some(ObservedCache { owner, layout, unread_counts: Vec::new(), goes_on: false });
         Ok(CacheHeader { read: D::READ, context })
     }
 
     async fn begin<S: SqlServerSession>(&self, io: &mut S) -> Result<Option<StreamQuery>> {
         let original = self.original()?;
         let Some(layout) = &original.layout else { return Ok(None) };
-        admit(io, &original.owner).await?;
-        let row_limit = self.budget.max_snapshot_rows as usize + 1;
-        Ok(Some(StreamQuery {
-            sql: self.recipe.query(layout),
-            parameters: self.recipe.parameters(layout, row_limit)?,
-            row_limit,
-        }))
+        let Some(query) = self.recipe.next(layout, self.budget.max_snapshot_rows as usize + 1)? else {
+            return Ok(None);
+        };
+        match admit(io, &original.owner).await {
+            // The rows that are already there stay, and the source says that they aren't all.
+            Err(error) if original.goes_on && is_pressure(&error) => Ok(None),
+            admitted => admitted.map(|()| Some(query)),
+        }
     }
     fn decode(&mut self, rows: &[NativeRow]) -> Result<Vec<CacheRow>> {
-        let ObservedCache { owner, layout, unread_counts } = self.observed.as_mut().ok_or_else(invalid_data)?;
+        let ObservedCache { owner, layout, unread_counts, .. } = self.observed.as_mut().ok_or_else(invalid_data)?;
         let layout = layout.as_mut().ok_or_else(invalid_data)?;
         D::AUTHORITY.check_rows(rows, owner)?;
         self.recipe.observe_batch(rows, layout)?;
         let target = owner.activity.database.clone().into();
         let partition = if self.focus.is_some() { SourcePartition::Target } else { owner.source_partition()? };
         let origin = || PlanInputOrigin::OriginalCapture { target: &target, partition: &partition };
-        decode_rows(rows, unread_counts, |row| self.recipe.decode(row, layout, origin()))
+        let mut kept = Vec::with_capacity(rows.len());
+        for row in decode_rows(rows, unread_counts, |row| self.recipe.decode(row, layout, origin()))? {
+            if self.recipe.keep(&row, layout)? {
+                kept.push(row);
+            }
+        }
+        Ok(kept)
+    }
+    fn advance(&mut self, time: StreamTime) -> bool {
+        let Some(ObservedCache { layout: Some(layout), goes_on, .. }) = &mut self.observed else { return false };
+        *goes_on = self.recipe.advance(layout, time, &self.budget);
+        *goes_on
     }
     async fn recheck<S: SqlServerSession>(&self, io: &mut S) -> Result<SnapshotRecheck<Infallible>> {
         let original = self.original()?;
@@ -179,16 +216,15 @@ impl<D: CacheRecipe> crate::session::StreamDeclaration for CacheCapture<D> {
             return Err(CollectionStop::SourceChanged.error());
         }
         let source = D::READ.source().into();
-        let scope = if original.layout.is_none() {
-            SnapshotScope::NotApplicable { source }
-        } else {
-            SnapshotScope::Available {
+        let scope = match &original.layout {
+            None => SnapshotScope::NotApplicable { source },
+            Some(layout) => SnapshotScope::Available {
                 source,
                 complete: context.partition.is_qualified() && before.database_wide && after.database_wide,
                 error_code: None,
                 unread_counts: original.unread_counts.clone(),
-                part: None,
-            }
+                part: self.recipe.part(layout).map(SourcePart::Costliest),
+            },
         };
         Ok(SnapshotRecheck {
             settings_context: None,

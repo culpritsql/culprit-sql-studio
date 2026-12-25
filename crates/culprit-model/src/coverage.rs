@@ -687,6 +687,31 @@ impl CatalogPart {
     }
 }
 
+/// How many entries of a list one capture read, when it takes the ones that cost the server the most first.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = crate)]
+pub struct CostliestPart {
+    #[ts(type = "number")]
+    pub read: u64,
+    #[ts(type = "number")]
+    pub of: u64,
+}
+
+impl CostliestPart {
+    fn message(self, source: &str) -> crate::i18n::Message {
+        let count = |entries: u64| crate::i18n::MessageValue::Count(entries as f64);
+        crate::message!("collection.costliest_part", source = source, read = count(self.read), of = count(self.of))
+    }
+}
+
+/// Why a capture that ended in good order doesn't have all rows of a source.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SourcePart {
+    Catalog(CatalogPart),
+    Costliest(CostliestPart),
+}
+
 /// What a read left out of a log that is too long for it. It takes the newest entries first.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
@@ -766,6 +791,10 @@ pub struct StateSourceCoverage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub part: Option<CatalogPart>,
+    /// Set when the capture has only the entries that cost the server the most.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub costliest: Option<CostliestPart>,
     /// Set when the source answered, but with something that the reader couldn't use.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -806,13 +835,17 @@ impl StateSourceCoverage {
         self
     }
 
-    /// A part of a catalog can't establish that an object doesn't exist.
-    pub fn with_part(mut self, part: Option<CatalogPart>) -> Self {
+    /// A part can't establish that the source doesn't have something.
+    pub fn with_part(mut self, part: Option<SourcePart>) -> Self {
         if part.is_some() {
             self.complete_scope = false;
             self.state = SourceState::Partial;
         }
-        self.part = part;
+        (self.part, self.costliest) = match part {
+            Some(SourcePart::Catalog(part)) => (Some(part), None),
+            Some(SourcePart::Costliest(part)) => (None, Some(part)),
+            None => (None, None),
+        };
         self
     }
 
@@ -834,11 +867,12 @@ impl StateSourceCoverage {
     /// What this source lacks although the capture ended in good order.
     pub fn missing_rows_message(&self) -> Option<crate::i18n::Message> {
         let part = self.part.as_ref().map(|part| part.message(&self.source));
+        let costliest = self.costliest.map(|part| part.message(&self.source));
         let log = self.unread_log.as_ref().map(|log| log.message(&self.source));
         let refused = self.refused.as_ref().map(RefusedAnswer::message);
         let waits = self.unread_lock_waits.as_ref().map(UnreadLockWaits::message);
         let unplaced = self.unplaced.as_ref().map(UnplacedAnswer::message);
-        let known = [part, log, self.unread_counts_message(), refused, waits, unplaced];
+        let known = [part, costliest, log, self.unread_counts_message(), refused, waits, unplaced];
         let messages = known.into_iter().flatten().collect::<Vec<_>>();
         (!messages.is_empty()).then(|| crate::i18n::Message::paragraph(messages))
     }
@@ -875,6 +909,7 @@ impl StateSourceCoverage {
             stopped: None,
             unread_counts: Vec::new(),
             part: None,
+            costliest: None,
             refused: None,
             unread_log: None,
             unread_lock_waits: None,
@@ -891,6 +926,7 @@ impl StateSourceCoverage {
             stopped,
             unread_counts: Vec::new(),
             part: None,
+            costliest: None,
             refused: None,
             unread_log: None,
             unread_lock_waits: None,
@@ -907,6 +943,7 @@ impl StateSourceCoverage {
             stopped: None,
             unread_counts: Vec::new(),
             part: None,
+            costliest: None,
             refused: None,
             unread_log: None,
             unread_lock_waits: None,
@@ -936,6 +973,7 @@ impl StateSourceCoverage {
             && self.records <= 100_000
             && self.unread_counts_are_valid()
             && self.part.as_ref().is_none_or(|part| self.state == SourceState::Partial && part.is_valid())
+            && self.costliest.is_none_or(|part| self.state == SourceState::Partial && part.read < part.of)
             && (self.refused.is_none() || self.state == SourceState::Unavailable)
             && self
                 .unread_log
@@ -1188,7 +1226,7 @@ mod tests {
     fn a_part_of_a_catalog_is_never_the_whole_and_says_where_it_starts_and_ends() {
         let part = |after: &[i32], through: &[i32]| {
             let ids = |ids: &[i32]| (!ids.is_empty()).then(|| ids.to_vec());
-            Some(CatalogPart { after: ids(after), through: ids(through) })
+            Some(SourcePart::Catalog(CatalogPart { after: ids(after), through: ids(through) }))
         };
         let read = |part| StateSourceCoverage::collected("sys.columns".into(), 2).with_part(part);
         assert_eq!(read(None), StateSourceCoverage::collected("sys.columns".into(), 2));
@@ -1206,6 +1244,24 @@ mod tests {
         for (after, through) in [(vec![], vec![]), (vec![7], vec![7]), (vec![7], vec![-7]), (vec![1; 4], vec![])] {
             assert!(!read(part(&after, &through)).is_valid());
         }
+    }
+
+    #[test]
+    fn a_read_of_the_costliest_entries_says_how_many_there_are() {
+        let read = |read, of| {
+            let part = SourcePart::Costliest(CostliestPart { read, of });
+            StateSourceCoverage::collected("sys.dm_exec_query_stats".into(), 2).with_part(Some(part))
+        };
+        let source = read(2, 4_900);
+        assert!(source.is_valid() && !source.fully_observed());
+        let outcome = read_outcome(&source, 2, true).unwrap();
+        assert_eq!(outcome.state, SourceState::Partial);
+        assert_eq!(
+            outcome.reason_text().unwrap(),
+            "Culprit read 2 of the 4.9K entries of sys.dm_exec_query_stats, beginning with those that cost the most."
+        );
+        assert!(!read(4_900, 4_900).is_valid(), "all of them are no part");
+        assert!(serde_json::to_value(source.with_part(None)).unwrap().get("costliest").is_none());
     }
 
     #[test]

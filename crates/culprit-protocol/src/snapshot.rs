@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 
 use culprit_model::{
     ErrorCode, ObservationBounds, Result, UtcInstant,
-    coverage::{CatalogPart, SourceState, StateSourceCoverage, UnreadCount},
+    coverage::{SourcePart, SourceState, StateSourceCoverage, UnreadCount},
     parse_utc_instant,
 };
 use serde::{Deserialize, Serialize};
@@ -36,8 +36,8 @@ pub enum SnapshotScope {
         complete: bool,
         error_code: Option<ErrorCode>,
         unread_counts: Vec<UnreadCount>,
-        /// Set when the read ended before the catalog did, or started where an earlier one had ended.
-        part: Option<CatalogPart>,
+        /// Set when the read ended before the source did, or started where an earlier one had ended.
+        part: Option<SourcePart>,
     },
     NotApplicable {
         source: String,

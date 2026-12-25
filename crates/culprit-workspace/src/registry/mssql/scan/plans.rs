@@ -95,13 +95,12 @@ pub(in crate::registry::mssql) async fn bind_cached_record(
 ) -> Result<(CollectionDescription, ObjectDefinitionRecord)> {
     let before = replace(&app_authority("2020-01-01T06:02:00Z"), authority_patch);
     let after = replace(&app_authority("2020-01-01T06:02:01Z"), authority_patch);
-    let binding = native::binding_row(row.clone());
     let replies = vec![
         Ok(vec![native::grant_platform()]),
         Ok(vec![before]),
         Ok(vec![native::pressure()]),
+        Ok(native::ranking(&row)),
         Ok(vec![native::pressure()]),
-        Ok(vec![binding]),
         Ok(vec![after]),
     ];
     let batches = vec![Ok(ReadBatch { rows: vec![native::with_role(&row, true)], complete: true })];

@@ -63,11 +63,13 @@ fn source(
             replies.push(Ok(vec![native::feature(1, 1)]));
             replies.push(Ok(vec![NativeRow::of(&[("value", Val::Int(1))])]));
         }
-        SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedDefinitions)) => {}
+        SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedDefinitions)) => {
+            replies.push(Ok(native::ranking(&native_row(recipe))));
+        }
         _ => panic!("only the three local cache recipes"),
     }
     replies.push(Ok(vec![if edition == 5 { native::pressure() } else { instance_pressure() }]));
-    if cache_dataset(recipe) != SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedRuntime)) {
+    if recipe == RetainedPlans {
         replies.push(Ok(vec![native::binding_row(native_row(recipe))]));
     }
     if edition != 5 {
@@ -119,9 +121,8 @@ async fn completes(recipe: CacheRead, edition: i64, writable: bool) {
     assert_eq!(source.query_count(), expected, "same native source roster for either observed role");
     assert_eq!(trace.stream_count(), 1);
     let calls = &trace.calls();
-    let stream = calls.iter().find(|call| call.sql.contains("SELECT TOP (@P1) qs.plan_handle")).unwrap();
-    assert!(stream.sql.contains(native::DATABASE_PREDICATE));
-    assert!(!stream.sql.contains("COALESCE(st.dbid") && !stream.sql.contains("ISNULL(st.dbid"));
+    let of_this_database = calls.iter().filter(|call| call.sql.contains(native::DATABASE_PREDICATE)).count();
+    assert_eq!(of_this_database, 1, "one way through the cache chooses its statements");
     if edition != 5 {
         assert!(calls.iter().all(|call| !call.sql.contains("sys.dm_user_db_resource_governance")));
     }

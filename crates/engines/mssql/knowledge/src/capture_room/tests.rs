@@ -1,7 +1,7 @@
 use super::*;
 
 fn budget() -> CollectionBudget {
-    CollectionBudget { total_bytes: 20_000, ..Default::default() }
+    CollectionBudget { page_rows: 2, page_bytes: 10_000, total_bytes: 20_000, max_pages: 4, ..Default::default() }
 }
 
 #[test]
@@ -20,4 +20,20 @@ fn another_statement_needs_its_whole_limit_and_time_for_the_last_look() {
     let room = CaptureRoom::new(5, &CollectionBudget { statement_timeout_ms: 5_000, ..budget() });
     assert!(room.has_time(Duration::from_secs(6)));
     assert!(!room.has_time(Duration::from_millis(5_999)));
+}
+
+#[test]
+fn each_batch_begins_a_page_and_one_page_is_kept_for_the_end() {
+    let mut pages = PageRoom::new(&budget());
+    pages.begin_batch();
+    // Two rows fill the first page, and the third needs another one.
+    assert!((0..3).all(|_| pages.has_room(100)));
+    pages.begin_batch();
+    assert!(pages.has_room(100));
+    pages.begin_batch();
+    assert!(!pages.has_room(100), "the fourth page is for the end");
+    let mut pages = PageRoom::new(&budget());
+    assert!(pages.has_room(5_000) && pages.has_room(5_000));
+    assert_eq!(pages.pages_left, 1, "two rows of this size don't fit into one page");
+    assert!(!PageRoom::new(&budget()).has_room(10_000), "no page has room for such a row");
 }

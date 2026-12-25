@@ -69,10 +69,7 @@ pub fn statement_plan_relation(cache: &str, plan: &str) -> String {
 }
 
 /// Select the bounded native statement set before optional plan payload functions are requested.
-pub fn selected_statements() -> String {
-    selected_statements_for(false)
-}
-pub fn selected_statements_for(selected: bool) -> String {
+pub fn selected_statements(selected: bool) -> String {
     let mut sql = format!(
         "SELECT TOP (@P1) qs.plan_handle,qs.sql_handle,qs.statement_start_offset,qs.statement_end_offset,qs.creation_time,qs.plan_generation_num,qs.query_hash,qs.query_plan_hash,qs.execution_count,qs.last_execution_time,CAST(pa.value AS int) AS compilation_database_id,st.text,st.dbid,st.objectid,st.number,st.encrypted {} WHERE {}",
         relation(),

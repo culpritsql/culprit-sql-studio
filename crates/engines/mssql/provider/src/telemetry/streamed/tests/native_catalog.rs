@@ -1,7 +1,7 @@
 //! Pure driver tests for the catalog stream: SQL construction, physical decoding, database scope, errors, cancel and close.
 use super::*;
 use crate::resources::test_support::refusal;
-use culprit_model::ErrorCode;
+use culprit_model::{ErrorCode, coverage::SourcePart};
 use culprit_mssql_knowledge::catalog::capture::{CatalogRead, CatalogRow};
 use culprit_mssql_knowledge::catalog::reads::capture::CatalogCapture as CatalogDeclaration;
 use culprit_mssql_knowledge::catalog::reads::capture::{
@@ -307,8 +307,14 @@ async fn a_catalog_over_the_row_limit_hands_over_its_rows_and_checks_the_source_
     let batch = source.next_batch().await.unwrap();
     assert_eq!((batch.rows.len(), batch.complete), (3, true));
     let recheck = source.recheck().await.unwrap();
-    let [culprit_protocol::SnapshotScope::Available { complete: false, error_code: None, part: Some(part), .. }] =
-        recheck.scopes.as_slice()
+    let [
+        culprit_protocol::SnapshotScope::Available {
+            complete: false,
+            error_code: None,
+            part: Some(SourcePart::Catalog(part)),
+            ..
+        },
+    ] = recheck.scopes.as_slice()
     else {
         panic!("an incomplete source without an error")
     };

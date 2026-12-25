@@ -62,7 +62,7 @@ pub fn select_projection(
     frame: cached_statements::acquisition_frame::Projection,
     selection: bool,
 ) -> String {
-    let selected = cached_statements::selected_statements_for(selection);
+    let selected = cached_statements::selected_statements(selection);
     let context = frame.context_columns("qs", "qs", "qs.compilation_database_id");
     let projection = retained::projection(context, "qs", "qs.encrypted", &layout.maximum_bytes.to_string());
     let current_types_relation = crate::plan_cache::reads::relational_inputs::type_schema::relation("qs");

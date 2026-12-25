@@ -118,7 +118,8 @@ pub(in crate::telemetry) async fn cache(read: &CaptureRead, kind: CacheRead) -> 
         let selections: &[bool] = if kind == CacheRead::RetainedPlans { &[false, true] } else { &[false] };
         for (layout, selected) in layouts.iter().flat_map(|layout| selections.iter().map(move |one| (layout, *one))) {
             let mut answers = admitted();
-            answers.extend::<[Answer; 5]>([
+            answers.extend::<[Answer; 6]>([
+                (&["AS statements"], rows::ranking(&row)),
                 (&["@plans xml"], vec![rows::binding_row(row.clone())]),
                 (&["sys.all_columns"], layout.clone()),
                 (&["AS last_actual"], vec![rows::feature(1, 1)]),
