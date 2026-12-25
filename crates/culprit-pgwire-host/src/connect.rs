@@ -782,6 +782,16 @@ mod tests {
         assert_eq!(connector.port, 5432);
     }
 
+    /// A settings read knows the values of our SETs from those of the server. One that is sent at the login stands for
+    /// both, so only our name is sent there.
+    #[tokio::test]
+    async fn the_login_sends_no_setting_but_our_name() {
+        let owner = crate::fixture::roster().require(&engine_ids::POSTGRES).unwrap();
+        let connector = admitted_connector(&spec(None), owner).unwrap();
+        let (config, _) = connector.dial_config().await.unwrap();
+        assert_eq!((config.get_application_name(), config.get_options()), (Some("culprit"), None));
+    }
+
     fn spec(sslmode: Option<&str>) -> ConnectionSpec {
         let mut spec =
             ConnectionSpec { engine: Some(engine_ids::POSTGRES), host: "db.example.com".into(), ..Default::default() };

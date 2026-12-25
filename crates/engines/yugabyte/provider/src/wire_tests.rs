@@ -8,11 +8,14 @@ use culprit_protocol::{
     connection::ConnectionSpec,
     lost_read::{RecordedSessions, SessionJournal},
 };
+use culprit_yugabyte_knowledge::family::settings::SettingsRead;
 use culprit_yugabyte_portable::ID;
 use lost_read::Login::{self, Admin, Limited};
 
 #[path = "../../../../../tests/support/lost_read.rs"]
 mod lost_read;
+#[path = "../../../../../tests/support/session_settings.rs"]
+mod session_settings;
 
 fn server() -> u16 {
     lost_read::environment("CULPRIT_YSQL_TEST_PORT").parse().unwrap()
@@ -175,4 +178,19 @@ async fn live_ysql_execution_retains_native_metrics_notices_and_transaction_boun
         plan.nodes().iter().all(|n| n.table_rows.is_none()),
         "YSQL must not receive heap-based row-count enrichment"
     );
+}
+
+#[test]
+fn every_setting_of_our_own_connection_is_read_as_the_server_had_it() {
+    session_settings::a_value_that_our_connection_sets_is_read_as_the_server_had_it();
+}
+
+#[tokio::test]
+#[ignore = "requires dev/yugabyte and CULPRIT_YSQL_TEST_PORT"]
+async fn live_ysql_settings_read_names_no_value_of_our_own_session() {
+    let limited = || login(Limited, server());
+    let (role, _) = Limited.credentials();
+    let admin = login(Admin, server());
+    session_settings::our_own_values_never_stand_for_those_of_the_server(admin, limited, &role, "culprit_yugabyte")
+        .await;
 }

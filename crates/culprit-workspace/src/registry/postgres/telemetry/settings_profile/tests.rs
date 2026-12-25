@@ -159,7 +159,9 @@ fn settings() -> Vec<Row> {
             ("setting", None),
             ("unit", Some("kB")),
             ("boot_value", None),
+            ("reset_value", None),
             ("source", Some("session")),
+            ("reset_source", None),
             ("context", Some("user")),
             ("pending_restart", Some("f")),
         ]),
@@ -503,7 +505,7 @@ fn declared_caps_preserve_every_stricter_caller_dimension_and_never_approve_nati
         assert_eq!(actual, actual.intersection(&budget));
     }
     let recipe = declarations().into_iter().find(|recipe| recipe.id == "postgres.settings").unwrap();
-    assert_eq!(recipe.version, 2);
+    assert_eq!(recipe.version, 3);
     assert_eq!(recipe.budget, bounded);
     assert!(!matches!(recipe.admission, RecipeAdmission::Measured(_)));
     assert_eq!(

@@ -2396,8 +2396,12 @@ when PostgreSQL exposes them; a global reset does not prove each entry's lifetim
 rates, and minimum/maximum statistics retain their separate reset epoch. Disabled I/O or planning instrumentation
 may produce native zero totals; consult the captured settings before interpreting those totals as observed work.
 Server-scoped observations must not be summed as if each database owns them. Settings retain native scope, context,
-unit, default provenance and pending-restart state where available. Server values and collector-session values remain
-distinct; neither reveals every application's effective configuration.
+unit, default provenance and pending-restart state where available. PostgreSQL and YugabyteDB answer for the session
+that asks, and Culprit sets a few limits for its own. Such a setting is kept with the value from before that. Its native
+source is `user` or `database user` if `ALTER ROLE` gave that value to Culprit's own login, and `database` if `ALTER DATABASE`
+gave it to every login there. Neither is the server's value. Without a source it is the server's own, and the server doesn't
+say whether from a file, its command line or the built-in default. What the login itself sends, its application name, has no
+value. None of this reveals every application's effective configuration.
 
 Guarded Settings captures use the same native reader and checked conversion as scans, then the same `ConfigCheck`
 and pure pipeline to publish `CulpritFindingsV1`. Their final header binds the actual native version, member/process,

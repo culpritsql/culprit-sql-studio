@@ -60,10 +60,12 @@ mod tests {
         let row = Row::from_fields(
             [
                 ("name", Some("work_mem")),
-                ("setting", Some("4096")),
+                ("setting", Some("64")),
                 ("unit", Some("kB")),
                 ("boot_value", Some("4096")),
+                ("reset_value", Some("4096")),
                 ("source", Some("session")),
+                ("reset_source", None),
                 ("context", Some("user")),
                 ("pending_restart", Some("f")),
             ]

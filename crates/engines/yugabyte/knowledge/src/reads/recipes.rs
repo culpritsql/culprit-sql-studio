@@ -85,7 +85,7 @@ reads! {
     "yugabyte.statement-counters", 3, Baseline, [Route::Snapshot(Statements)], paged::STATEMENTS_LIMIT, ALL_STATS, paged::statements;
     "yugabyte.statement-definitions", 1, Investigation, [Route::Snapshot(Definitions)], PAGES, ALL_STATS, paged::statements;
     "yugabyte.retained-plans", 1, Investigation, [Route::Snapshot(Plans)], PAGES, ALL_STATS, paged::statements;
-    "yugabyte.settings", 1, Baseline, [Route::Snapshot(Schema(Settings))], PAGES, OPEN, paged::statements;
+    "yugabyte.settings", 2, Baseline, [Route::Snapshot(Schema(Settings))], PAGES, OPEN, paged::statements;
     "yugabyte.tables", 1, Baseline, [Route::Snapshot(Schema(Tables))], PAGES, OPEN, paged::statements;
     "yugabyte.indexes", 1, Baseline, [Route::Snapshot(Schema(Indexes))], PAGES, OPEN, paged::statements;
     "yugabyte.columns", 1, Investigation, [Route::Snapshot(Schema(Catalog(Kind::Columns)))], PAGES, OPEN, paged::statements;

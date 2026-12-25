@@ -3,8 +3,12 @@ use super::*;
 use crate::connect::Connector;
 use culprit_protocol::text_query::MeteredQuery as _;
 
+use culprit_postgres_knowledge::family::settings::SettingsRead;
+
 #[path = "../../../../../../tests/support/lost_read.rs"]
 mod lost_read;
+#[path = "../../../../../../tests/support/session_settings.rs"]
+mod session_settings;
 
 use culprit_protocol::{
     CollectionBudget, CollectionStop, SourceShutdown,
@@ -521,4 +525,16 @@ async fn restarted_server_has_ended_a_cut_read() {
     let read = async |port, journal| sleep(login(Limited, port), journal).await;
     let ask = async |port, sessions: &RecordedSessions| login(Limited, port).check_lost_read(sessions).await;
     lost_read::a_restart_ends_a_read(spec().port.unwrap(), read, ask).await;
+}
+#[test]
+fn every_setting_of_our_own_connection_is_read_as_the_server_had_it() {
+    session_settings::a_value_that_our_connection_sets_is_read_as_the_server_had_it();
+}
+#[tokio::test]
+#[ignore = "requires the owned loopback PostgreSQL provider fixture"]
+async fn native_settings_read_names_no_value_of_our_own_session() {
+    let limited = || login(lost_read::Login::Limited, spec().port.unwrap());
+    let (role, _) = lost_read::Login::Limited.credentials();
+    let database = spec().database.unwrap();
+    session_settings::our_own_values_never_stand_for_those_of_the_server(connector(), limited, &role, &database).await;
 }

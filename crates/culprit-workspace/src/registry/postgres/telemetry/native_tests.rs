@@ -384,7 +384,10 @@ async fn native_streamed_statements_definitions_and_health_pass_through_common_c
                     assert!(row.is_valid());
                     if row.name == "work_mem" {
                         assert_eq!(row.scope, culprit_model::MeasurementScope::Session);
-                        assert_eq!(row.native_source.as_deref(), Some("session"));
+                        assert_eq!(
+                            row.native_source, None,
+                            "our own session set it, and nothing else names where from"
+                        );
                         assert!(
                             row.value.is_none(),
                             "pg_settings reports the effective value, not a separately persisted configuration"
