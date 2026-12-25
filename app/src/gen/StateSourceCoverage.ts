@@ -5,6 +5,7 @@ import type { ErrorCode } from "./ErrorCode";
 import type { RefusedAnswer } from "./RefusedAnswer";
 import type { SourceState } from "./SourceState";
 import type { UnreadCount } from "./UnreadCount";
+import type { UnreadLockWaits } from "./UnreadLockWaits";
 import type { UnreadLog } from "./UnreadLog";
 
 export type StateSourceCoverage = { source: string, state: SourceState, records: number, complete_scope: boolean, error_code: ErrorCode | null, stopped: CollectionStop | null, unread_counts?: Array<UnreadCount>, 
@@ -19,4 +20,8 @@ refused?: RefusedAnswer,
 /**
  * Set when the capture doesn't have the whole log.
  */
-unread_log?: UnreadLog, };
+unread_log?: UnreadLog, 
+/**
+ * Set when sessions wait for a lock and the capture doesn't know since when.
+ */
+unread_lock_waits?: UnreadLockWaits, };

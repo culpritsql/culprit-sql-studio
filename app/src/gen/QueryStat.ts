@@ -11,6 +11,7 @@ import type { QueryVariantFamily } from "./QueryVariantFamily";
 import type { QueryWaitCoverage } from "./QueryWaitCoverage";
 import type { RequestEvidence } from "./RequestEvidence";
 import type { Spread } from "./Spread";
+import type { StatementId } from "./StatementId";
 import type { StatementTemporaryWork } from "./StatementTemporaryWork";
 import type { WaitClass } from "./WaitClass";
 import type { WaitStat } from "./WaitStat";
@@ -23,7 +24,11 @@ native_identity?: NativeQueryIdentity,
 /**
  * Exact identity of the selected captured plan, independent of this workload's runtime population.
  */
-native_plan_identity?: NativePlanIdentity, requests: RequestEvidence | null, 
+native_plan_identity?: NativePlanIdentity, 
+/**
+ * The same in every hour and for every ID that the source gave the statement. `None` where nobody asked.
+ */
+statement?: StatementId, requests: RequestEvidence | null, 
 /**
  * A CTE write's unambiguous base table, resolved by shared SQL analysis. Absent when unknown or unnecessary.
  */
