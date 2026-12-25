@@ -2,7 +2,10 @@
 
 #[cfg(test)]
 use culprit_model::SharedResourceIdentity;
-use culprit_model::{DatabaseIdentity, Result, coverage::UnreadLog};
+use culprit_model::{
+    DatabaseIdentity, Result,
+    coverage::{StateSourceCoverage, UnreadLog},
+};
 pub use culprit_mssql_portable::plan::{MssqlExtendedEventKind, MssqlExtendedEventObservation};
 use culprit_protocol::{CollectionTarget, DiagnosticInputIneligibility, SourcePartition};
 
@@ -73,6 +76,13 @@ impl ExtendedEventsFrame {
             CollectionTarget::Shared(_) => Ok(MSSQL_SYSTEM_HEALTH_EVENTS_SOURCE),
             _ => Err(crate::row::invalid_data()),
         }
+    }
+
+    /// Failures that weren't read back to the oldest never count as all of them.
+    pub fn coverage(&self) -> StateSourceCoverage {
+        let source = crate::read_sources::native_failures::NATIVE_FAILURES.id.into();
+        StateSourceCoverage::observed(source, self.observations.len() as u32, self.complete_scope)
+            .with_unread_log(self.unread.clone())
     }
 
     pub fn redact_statements(&mut self, grammar: &culprit_model::GrammarProfile) {
@@ -209,6 +219,30 @@ mod tests {
         assert!(permits_unidentified_member(&target, &scope, MSSQL_DATABASE_EVENTS_SOURCE));
         assert!(!permits_unidentified_member(&target, &scope, MSSQL_SYSTEM_HEALTH_EVENTS_SOURCE));
         assert!(!permits_unidentified_member(&target, &SourcePartition::Target, MSSQL_DATABASE_EVENTS_SOURCE));
+    }
+
+    #[test]
+    fn failures_that_were_not_read_to_the_oldest_never_count_as_all_of_them() {
+        for unread in [
+            None,
+            Some(UnreadLog::Before { time: "2026-10-11T12:00:00Z".into() }),
+            Some(UnreadLog::NewestFile { file: "/log/events_1.xel".into(), bytes: 1 << 20 }),
+        ] {
+            let database = DatabaseIdentity::server(crate::ID, "app", "fixture.invalid", 1433, None);
+            let coverage = ExtendedEventsFrame {
+                target: CollectionTarget::Database(database),
+                partition: SourcePartition::Target,
+                observed_from: "2026-10-11T12:01:00Z".into(),
+                observed_until: "2026-10-11T12:01:01Z".into(),
+                complete_scope: true,
+                unread: unread.clone(),
+                observations: Vec::new(),
+            }
+            .coverage();
+            assert!(coverage.is_valid());
+            assert_eq!(coverage.fully_observed(), unread.is_none());
+            assert_eq!(coverage.unread_log, unread);
+        }
     }
 
     #[test]
