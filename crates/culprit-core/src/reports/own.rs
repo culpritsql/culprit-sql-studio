@@ -28,7 +28,7 @@ static SAVED: LazyLock<Vec<Saved>> = LazyLock::new(EngineReport::saved);
 
 impl EngineReportKind {
     /// Every report that one saved capture can make.
-    pub fn all() -> impl Iterator<Item = Self> {
+    pub fn of_captures() -> impl Iterator<Item = Self> {
         SAVED.iter().map(|saved| saved.kind)
     }
 

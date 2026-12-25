@@ -50,8 +50,8 @@ pub trait OwnReports: Sized + 'static {
 
 /// What a finished report says of itself. No answer has a default.
 pub trait OwnReport {
-    /// Whether a report of this name is one of these. No section of labels and values may take the name.
-    fn declares(id: &str) -> bool
+    /// The name of every report. A name belongs to one report: no other engine and no other section may take it.
+    fn ids() -> impl Iterator<Item = &'static str>
     where
         Self: Sized;
     /// Its name in a saved report and in every answer.
@@ -118,6 +118,10 @@ macro_rules! own_reports {
 
         $(const _: &str = $why;)+
 
+        impl $kinds {
+            pub const ALL: &'static [Self] = &[$(Self::$kind),+];
+        }
+
         impl $reports {
             pub fn kind(&self) -> $kinds {
                 match self { $(Self::$kind(_) => $kinds::$kind,)+ }
@@ -125,8 +129,8 @@ macro_rules! own_reports {
         }
 
         impl $crate::own_reports::OwnReport for $reports {
-            fn declares(id: &str) -> bool {
-                matches!(id, $(stringify!($id))|+)
+            fn ids() -> impl Iterator<Item = &'static str> {
+                [$(stringify!($id)),+].into_iter()
             }
 
             fn id(&self) -> &'static str {

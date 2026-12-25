@@ -62,7 +62,7 @@ impl ReportSection {
                 return id != culprit_check_kit::sections::JOBS_SECTION_ID
                     && !SharedDetail::declares(id)
                     && !NativeDetail::declares(id)
-                    && !EngineReport::declares(id);
+                    && !EngineReport::ids().any(|own| own == id);
             }
             Self::Jobs(section) => {
                 if !header.limitations.iter().all(culprit_model::LocalizedText::source_matches_text)

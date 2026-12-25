@@ -245,8 +245,8 @@ macro_rules! engine_reports {
         }
 
         impl ::culprit_check_kit::own_reports::OwnReport for $union {
-            fn declares(id: &str) -> bool {
-                <$crate::mssql::own_reports::MssqlReport as ::culprit_check_kit::own_reports::OwnReport>::declares(id)
+            fn ids() -> impl Iterator<Item = &'static str> {
+                ::std::iter::empty().chain(<$crate::mssql::own_reports::MssqlReport as ::culprit_check_kit::own_reports::OwnReport>::ids())
             }
 
             fn id(&self) -> &'static str {
@@ -270,6 +270,13 @@ macro_rules! engine_reports {
 
             fn shown(&self, policy: ::culprit_model::disclosure::SqlDisclosure) -> ::serde_json::Value {
                 match self { Self::Mssql(own) => ::culprit_check_kit::own_reports::OwnReport::shown(own, policy), }
+            }
+        }
+
+        impl $kinds {
+            /// Every report of every engine.
+            $vis fn all() -> impl Iterator<Item = Self> {
+                ::std::iter::empty().chain($crate::mssql::own_reports::MssqlReportKind::ALL.iter().copied().map(Self::Mssql))
             }
         }
 

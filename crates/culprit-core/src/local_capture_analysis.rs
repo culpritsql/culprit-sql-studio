@@ -177,7 +177,7 @@ impl LocalCaptureAnalysisKind {
         .into_iter()
         .chain(MssqlCaptureAnalysis::all().map(Self::Mssql))
         .chain(MysqlCaptureAnalysis::all().map(Self::Mysql))
-        .chain(EngineReportKind::all().map(Self::Engine))
+        .chain(EngineReportKind::of_captures().map(Self::Engine))
     }
     pub fn read_plan(self) -> LocalCaptureReadPlan {
         use crate::telemetry::SnapshotDataset as Dataset;

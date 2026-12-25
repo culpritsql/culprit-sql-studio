@@ -3,6 +3,7 @@ use culprit_model::{LocalizedText, SectionProvenance, SourceId, SourceOutcome, S
 use culprit_mssql::own_reports::MssqlReport;
 use serde_json::{Value, json};
 
+mod names;
 mod own_screens;
 
 fn counters(state: SourceState, reason: LocalizedText) -> ReportSection {

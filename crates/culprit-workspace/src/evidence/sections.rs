@@ -10,7 +10,7 @@ use std::sync::LazyLock;
 pub fn archive_analyses() -> &'static [Analysis] {
     static ALL: LazyLock<Vec<Analysis>> = LazyLock::new(|| {
         let sections = LabelledSection::ALL.iter().filter_map(|&section| archived(section)).map(Analysis::Section);
-        let reports = EngineReportKind::all().filter_map(archived_as).map(Analysis::Report);
+        let reports = EngineReportKind::of_captures().filter_map(archived_as).map(Analysis::Report);
         Analysis::OWN.iter().copied().chain(sections).chain(reports).collect()
     });
     &ALL
@@ -23,7 +23,7 @@ pub(crate) fn archived_section(asked: ArchivedSection) -> Option<LabelledSection
 
 /// The report behind a name that the archive was asked for.
 pub(crate) fn archived_report(asked: ArchivedReport) -> Option<EngineReportKind> {
-    EngineReportKind::all().find(|&kind| archived_as(kind) == Some(asked))
+    EngineReportKind::of_captures().find(|&kind| archived_as(kind) == Some(asked))
 }
 
 fn archived_as(kind: EngineReportKind) -> Option<ArchivedReport> {
@@ -35,4 +35,32 @@ fn archived(section: LabelledSection) -> Option<ArchivedSection> {
     let owner = labelled(section);
     let dataset = owner.dataset.try_map_native(|native| Some(NativeDataset::Mssql(native)))?;
     Some(ArchivedSection { name: owner.archive.name()?, family: EvidenceFamily::from_stream(dataset.stream())? })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Whoever asks for a name gets the first analysis that has it, so a second one would never be asked.
+    fn found(among: &[Analysis], asked: Analysis) -> Option<Analysis> {
+        among.iter().copied().find(|analysis| analysis.name() == asked.name())
+    }
+
+    #[test]
+    fn every_analysis_of_an_archive_is_found_again_by_its_name() {
+        for &analysis in archive_analyses() {
+            assert_eq!(found(archive_analyses(), analysis), Some(analysis), "{} names two", analysis.name());
+        }
+        for asked in EngineReportKind::of_captures().filter_map(|kind| Some((kind, archived_as(kind)?))) {
+            assert_eq!(archived_report(asked.1), Some(asked.0));
+        }
+    }
+
+    #[test]
+    fn a_report_with_a_name_that_is_taken_is_not_found_again() {
+        let taken = Analysis::OWN[0].name();
+        let planted = Analysis::Report(ArchivedReport { name: taken, family: EvidenceFamily::ALL[0] });
+        let all = [archive_analyses(), &[planted]].concat();
+        assert_ne!(found(&all, planted), Some(planted));
+    }
 }
