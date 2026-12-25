@@ -167,6 +167,9 @@ MSSQL_STRICT_WRITER = "local_native_writer_plans_keep_targeted_writes_separate_f
 MSSQL_MARS_CENSUS = MSSQL_NATIVE_CAPTURES + "mars_census::"
 MSSQL_AGENT_TESTS = MSSQL_NATIVE_CAPTURES + "jobs::"
 MSSQL_CDC_TESTS = MSSQL_NATIVE_CAPTURES + "cdc::"
+# Needs the settings of dev/measure_investigations.py, which runs it on a server of its own.
+MSSQL_INVESTIGATION_COST_TEST = (MSSQL_NATIVE_CAPTURES + "investigation_cost::"
+                                 "every_declared_investigation_is_sent_through_its_installed_source")
 MYSQL_OPERATIONAL_TESTS = "registry::mysql::fixture::operational::"
 
 
@@ -675,7 +678,7 @@ SELECT 1;"""
             skips.append(YUGABYTE_CLUSTER_MODULE)
         if self.fixture.engine == "mssql" and crate == "culprit-workspace":
             optional += (MSSQL_SCALAR_GRANT_TEST, MSSQL_REFUSED_CONNECTION, MSSQL_QUERY_HISTORY_TEST,
-                         MSSQL_AGENT_TESTS, MSSQL_CDC_TESTS, MSSQL_MARS_CENSUS, MSSQL_STRICT_WRITER, AG_REPLICATION_TEST, AG_WORKLOAD_TEST, AG_SECONDARY_TEST,
+                         MSSQL_AGENT_TESTS, MSSQL_CDC_TESTS, MSSQL_MARS_CENSUS, MSSQL_INVESTIGATION_COST_TEST, MSSQL_STRICT_WRITER, AG_REPLICATION_TEST, AG_WORKLOAD_TEST, AG_SECONDARY_TEST,
                          MSSQL_DATABASE_COUNTER_TEST, *MSSQL_FULL_TEXT_TESTS)
         skips += [module for module in optional if module not in selection]
         with restarts_on_request(self.begin_restart) if RESTART_TEST in selection else nullcontext({}) as restarts:

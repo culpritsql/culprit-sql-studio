@@ -27,7 +27,7 @@ RUNNER = "dev/smoke-providers.py"
 ITEM = re.compile(r"\bmod\s+(\w+)\s*([;{])|\bfn\s+(\w+)|#\s*!?\s*\[|[;{}]")
 
 # Tests that no workflow runs, and why.
-_WORKSPACE = "culprit-workspace"
+_WORKSPACE, _DAY = "culprit-workspace", "source_host::tests::startup::simulated_day::"
 _CHILD = "another test starts it as a process of its own"
 NOT_RUN = {
     ("culprit-cli", "tests::stalled_stack_fixture"): _CHILD,
@@ -36,14 +36,14 @@ NOT_RUN = {
      "unsupported_without_erasing_native_roles"): "SQL Server 2016 has no container image",
     (_WORKSPACE, "registry::mssql::native_captures::mars_census::owned_census_idle_connections_measure_small_medium_"
      "and_require_real_mars_and_foreign_request_witnesses"): "needs a .NET client that downloads a package",
+    (_WORKSPACE, "registry::mssql::native_captures::investigation_cost::every_declared_investigation_is_sent_through_"
+     "its_installed_source"): "dev/measure_investigations.py runs it on a server of its own",
     (_WORKSPACE, "source_host::tests::startup::archive_outage::the_default_queue_covers_more_than_an_hour_without_"
      "an_archive"): "collects more than 8,000 captures",
-    (_WORKSPACE, "source_host::tests::startup::simulated_day::a_whole_day_with_refused_reads_and_without_a_"
-     "warehouse_for_two_hours_publishes_everything"): "takes about an hour",
-    (_WORKSPACE, "source_host::tests::startup::simulated_day::a_slow_and_then_a_missing_archive_needs_no_operator"):
-     "takes more than ten minutes",
-    (_WORKSPACE, "source_host::tests::startup::simulated_day::a_pool_that_is_full_for_hours_needs_no_operator_and_"
-     "comes_back"): "takes more than ten minutes",
+    (_WORKSPACE, _DAY + "a_whole_day_with_refused_reads_and_without_a_warehouse_for_two_hours_publishes_"
+     "everything"): "takes about an hour",
+    (_WORKSPACE, _DAY + "a_slow_and_then_a_missing_archive_needs_no_operator"): "takes more than ten minutes",
+    (_WORKSPACE, _DAY + "a_pool_that_is_full_for_hours_needs_no_operator_and_comes_back"): "takes more than ten minutes",
     (_WORKSPACE, "collected_evidence::vendor_conformance::export_vendor_field_conformance_from_canonical_original_"
      "evidence"): "writes a file for a person who asks for it",
 }
