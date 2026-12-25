@@ -1,4 +1,5 @@
 use super::*;
+use crate::capture_room::EXPORT_BYTES;
 use crate::row::Val;
 
 const QUICK: Duration = Duration::from_millis(20);

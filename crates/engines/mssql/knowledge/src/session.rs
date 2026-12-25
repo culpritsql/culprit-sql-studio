@@ -57,6 +57,19 @@ pub struct StreamQuery {
     pub row_limit: usize,
 }
 
+/// How long the statement that just drained took, and the whole capture so far.
+#[derive(Clone, Copy)]
+pub struct StreamTime {
+    pub statement: Duration,
+    pub capture: Duration,
+}
+impl StreamTime {
+    /// What the capture still has of the time that it was given.
+    pub fn left(self, budget: &CollectionBudget) -> Duration {
+        Duration::from_millis(budget.total_timeout_ms.into()).saturating_sub(self.capture)
+    }
+}
+
 /// A single bounded stream together with its layout, row decoder and final scope check.
 #[async_trait::async_trait]
 pub trait StreamDeclaration: Send + Sync {
@@ -66,9 +79,9 @@ pub trait StreamDeclaration: Send + Sync {
     /// An absent statement is a native not-applicable result, distinct from an empty stream.
     async fn begin<S: SqlServerSession>(&self, io: &mut S) -> Result<Option<StreamQuery>>;
     fn decode(&mut self, rows: &[NativeRow]) -> Result<Vec<Self::Row>>;
-    /// Called only after a statement drains, with the time that it `took`. A continuation uses the original
-    /// description and passes through admission again on the next demand.
-    fn advance(&mut self, _took: Duration) -> bool {
+    /// Called only after a statement drains. A continuation uses the original description and passes through
+    /// admission again on the next demand.
+    fn advance(&mut self, _time: StreamTime) -> bool {
         false
     }
     async fn recheck<S: SqlServerSession>(

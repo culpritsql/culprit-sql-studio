@@ -4,7 +4,7 @@ use culprit_model::{
     Result,
     error::{ReadStep, StoppedRead},
 };
-use culprit_mssql_knowledge::session::StreamDeclaration;
+use culprit_mssql_knowledge::session::{StreamDeclaration, StreamTime};
 use culprit_protocol::{SnapshotRecheck, SourceShutdown};
 use culprit_read::{NativePagedCapture, ReadBatch};
 use std::{convert::Infallible, time::Instant};
@@ -23,12 +23,21 @@ pub(super) struct StreamReader<R, D> {
     pub(super) io: R,
     declaration: D,
     stage: Stage,
+    /// When the capture began, and its latest statement.
+    opened: Instant,
     began: Instant,
     steps: Steps,
 }
 impl<R, D> StreamReader<R, D> {
     pub(super) fn bind(io: R, declaration: D) -> Self {
-        Self { io, declaration, stage: Stage::Pending, began: Instant::now(), steps: Steps::default() }
+        Self {
+            io,
+            declaration,
+            stage: Stage::Pending,
+            opened: Instant::now(),
+            began: Instant::now(),
+            steps: Steps::default(),
+        }
     }
 }
 impl<R: NativeStreamRead, D: StreamDeclaration> StreamReader<R, D> {
@@ -38,6 +47,7 @@ impl<R: NativeStreamRead, D: StreamDeclaration> StreamReader<R, D> {
         }
         // Retire before every fallible await. A dropped future cannot advance the cursor or reuse a layout.
         self.stage = Stage::Retired;
+        self.opened = Instant::now();
         self.steps.begin(ReadStep::Describe);
         let header = self.declaration.describe(&mut self.io).await?;
         self.steps.complete();
@@ -84,7 +94,8 @@ impl<R: NativeStreamRead, D: StreamDeclaration> StreamReader<R, D> {
                 Stage::Active
             } else {
                 self.steps.complete();
-                if self.declaration.advance(self.began.elapsed()) { Stage::BetweenStatements } else { Stage::Drained }
+                let time = StreamTime { statement: self.began.elapsed(), capture: self.opened.elapsed() };
+                if self.declaration.advance(time) { Stage::BetweenStatements } else { Stage::Drained }
             };
             let complete = self.stage == Stage::Drained;
             // A batch whose rows were all left out has nothing to hand over, and neither has the empty end of a

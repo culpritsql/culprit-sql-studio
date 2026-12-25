@@ -17,6 +17,7 @@ pub mod analysis_policy;
 pub mod backup_history;
 #[cfg(feature = "native-reads")]
 pub mod capture_recipes;
+mod capture_room;
 pub mod catalog;
 pub mod changing_modules;
 mod check_list;

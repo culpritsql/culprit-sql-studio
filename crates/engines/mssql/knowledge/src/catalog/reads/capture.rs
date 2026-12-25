@@ -5,15 +5,12 @@ use crate::{
     platform::ENGINE_EDITION_AZURE_SQL_DATABASE,
     resources::reads::admission::admit_resources,
     row::{NativeRow, RowError, decode_rows, integer, invalid_data},
-    session::{Opening, ReadError, SqlServerSession, StreamHolder, StreamQuery, StreamRequest, clock},
+    session::{Opening, ReadError, SqlServerSession, StreamHolder, StreamQuery, StreamRequest, StreamTime, clock},
 };
 use culprit_model::{DatabaseIdentity, ErrorCode, Result, coverage::UnreadCount, serialization::json_size};
 use culprit_protocol::{CollectionBudget, NativeReadContext, SnapshotRecheck, SnapshotScope, SourcePartition};
 use cursor::CatalogCursor;
-use std::{
-    convert::Infallible,
-    time::{Duration, Instant},
-};
+use std::convert::Infallible;
 pub mod check_constraints;
 pub mod columns;
 pub(crate) mod cursor;
@@ -73,12 +70,11 @@ pub struct CatalogCapture<D: CatalogRecipe> {
     host: String,
     port: u16,
     after: Option<Vec<i32>>,
-    ends: Option<Instant>,
     observed: Option<ObservedCatalog<D::Layout>>,
 }
 impl<D: CatalogRecipe> CatalogCapture<D> {
     pub fn new(recipe: D, budget: CollectionBudget, host: String, port: u16) -> Self {
-        Self { recipe, budget, host, port, after: None, ends: None, observed: None }
+        Self { recipe, budget, host, port, after: None, observed: None }
     }
     /// Go on behind the last row of an earlier capture.
     pub fn after(self, row: Option<Vec<i32>>) -> Self {
@@ -97,7 +93,6 @@ impl<D: CatalogRecipe> crate::session::StreamDeclaration for CatalogCapture<D> {
     type Row = CatalogRow;
     async fn describe<S: SqlServerSession>(&mut self, io: &mut S) -> Result<CatalogHeader> {
         self.observed = None;
-        self.ends = Some(Instant::now() + Duration::from_millis(self.budget.total_timeout_ms.into()));
         if let Some(guard) = io.read_binding() {
             guard.ensure_active()?;
         }
@@ -163,9 +158,9 @@ impl<D: CatalogRecipe> crate::session::StreamDeclaration for CatalogCapture<D> {
         }
         Ok(kept)
     }
-    fn advance(&mut self, took: Duration) -> bool {
-        let left = self.ends.map_or(Duration::ZERO, |ends| ends.saturating_duration_since(Instant::now()));
-        self.observed.as_mut().is_some_and(|original| original.cursor.advance(took, left))
+    fn advance(&mut self, time: StreamTime) -> bool {
+        let left = time.left(&self.budget);
+        self.observed.as_mut().is_some_and(|original| original.cursor.advance(time.statement, left))
     }
     async fn recheck<S: SqlServerSession>(&self, io: &mut S) -> Result<SnapshotRecheck<Infallible>> {
         let ObservedCatalog { authority, cursor, unread_counts, .. } = self.original()?;
