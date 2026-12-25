@@ -85,6 +85,7 @@ fn payload(text: &str) -> MssqlCachedPayload {
             sha256: culprit_model::Digest::sha256(text.as_bytes()),
             redaction_version: REDACTION_VERSION,
             recompile_on_execution: None,
+            cut_by_source: false,
         },
     }
 }

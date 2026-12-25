@@ -596,6 +596,7 @@ mod tests {
             sha256: culprit_model::Digest::sha256(SQL.as_bytes()),
             redaction_version: REDACTION_VERSION,
             recompile_on_execution: None,
+            cut_by_source: false,
         };
         let record = TelemetryRecord::ObjectDefinition(
             ObjectDefinitionRecord::new(

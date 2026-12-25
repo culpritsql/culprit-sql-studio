@@ -116,6 +116,17 @@ fn said(messages: &[Message]) -> String {
 }
 
 #[test]
+fn a_text_that_its_server_has_cut_is_shown_and_never_compared_with_another() {
+    let finding = insert(|_| {});
+    let whole = definition("41");
+    let case = judged(&finding, Some(DefinedQuery { sql: whole.sql.clone().with_cut(true), ..whole.clone() }));
+    assert!(only(&case).1.statement().sql.is_cut_by_source());
+    assert_eq!((case.first_sql().as_deref(), case.first_whole_sql()), (Some(&*format!("{INSERT}…")), None));
+    let case = judged(&finding, Some(whole));
+    assert_eq!((case.first_sql().as_deref(), case.first_whole_sql()), (Some(INSERT), Some(INSERT)));
+}
+
+#[test]
 fn a_statement_with_most_of_the_run_time_is_named_with_its_sql_its_queries_and_both_amounts() {
     let plan = |query: &str, plan: &str| NativePlanIdentity {
         plan_id: plan.into(),
@@ -133,7 +144,7 @@ fn a_statement_with_most_of_the_run_time_is_named_with_its_sql_its_queries_and_b
     let Statement::Responsible { statement } = known else { panic!("{known:?}") };
     assert_eq!(statement.proof(), &DerivedStatementProof::MeasuredWork);
     assert_eq!(statement.evidence(), [measured(), definition("41").reference]);
-    assert_eq!(case.first_sql(), Some(INSERT));
+    assert_eq!(case.first_whole_sql(), Some(INSERT));
     let [share] = case.impact.shares.as_slice() else { panic!("{:?}", case.impact) };
     assert_eq!((share.own, share.whole, share.calls), (2_736_669.0, 4_970_067.0, Some(84_184.0)));
     let words = said(&words::impact(&case.impact));
@@ -265,7 +276,7 @@ fn a_statement_with_many_plans_lists_fewer_of_them_and_keeps_its_text() {
     let (_, known) = only(&case);
     let Some(DerivedHistoryMatch::Recorded { family, .. }) = &known.statement().history else { panic!("{known:?}") };
     assert_eq!(family.members.iter().map(|member| member.plans.len()).collect::<Vec<_>>(), [50, 50]);
-    assert_eq!(case.first_sql(), Some(longest.as_str()));
+    assert_eq!(case.first_whole_sql(), Some(longest.as_str()));
     let missing = "300 plans of the listed IDs aren't named here.";
     assert!(finding.summary.ends_with(missing), "{}", finding.summary);
     assert_eq!(said(&incident.explanation.limitations), missing);
@@ -359,7 +370,7 @@ fn a_setting_is_responsible_only_by_its_own_row_and_with_high_confidence() {
 #[test]
 fn a_statement_without_its_text_is_still_named_by_its_hash_and_its_queries() {
     let case = judged(&insert(|_| {}), None);
-    assert_eq!((case.status, case.first_sql()), (Status::StatementConfirmed, None));
+    assert_eq!((case.status, case.first_whole_sql()), (Status::StatementConfirmed, None));
     let (_, known) = only(&case);
     assert!(!known.statement().sql.is_available());
     assert!(matches!(&known.statement().history, Some(DerivedHistoryMatch::Recorded { family, .. })

@@ -260,11 +260,7 @@ fn current_owner(pid: &str, backend: &str) -> Row {
     ])
 }
 fn statement() -> Row {
-    fixture::row(&[
-        ("pid", Some("42")),
-        ("query", Some(INDEX_SQL)),
-        ("query_bytes", Some(&INDEX_SQL.len().to_string())),
-    ])
+    statement_of("42", INDEX_SQL, false)
 }
 fn blocking_reader(owner_pid: &str, owner_backend: &str) -> NativeReader {
     let mut reader = scripted();

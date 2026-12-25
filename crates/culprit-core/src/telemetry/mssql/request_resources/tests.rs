@@ -192,6 +192,7 @@ fn resource_ids_remain_native_and_export_payloads_and_redaction_use_the_existing
         sha256: culprit_model::Digest::sha256(raw.as_bytes()),
         redaction_version: REDACTION_VERSION,
         recompile_on_execution: None,
+        cut_by_source: false,
     };
     value.request.as_mut().unwrap().client = Some(ActivityClient {
         application: Some("application-name".into()),
@@ -272,6 +273,7 @@ fn a_shared_memory_grant_shows_its_client_and_hides_the_values_of_its_statement(
         sha256: culprit_model::Digest::sha256(raw.as_bytes()),
         redaction_version: REDACTION_VERSION,
         recompile_on_execution: None,
+        cut_by_source: false,
     };
     request.client = Some(ActivityClient {
         application: Some("private-application-canary".into()),

@@ -5,7 +5,6 @@ use culprit_model::{
     Result,
     derived_diagnosis::runtime::{CapturedTotals, CountedWaits, MeasurementRules},
     identity::NativePlanIdentity,
-    plan::DefinitionPayload,
     runtime_measurement::{RuntimeMeasurement, StatementReferences, WaitMeasurement},
     workload::{
         StatementOrigin,
@@ -86,10 +85,7 @@ fn described<'a>(
     plans: BTreeMap<&'a str, &'a NativePlanIdentity>,
     work: RecordedWork,
 ) -> RecordedQuery<'a> {
-    let text = match &definition.sql {
-        DefinitionPayload::Available { text, .. } => Some(text.as_str()),
-        DefinitionPayload::Unavailable { .. } => None,
-    };
+    let text = definition.sql.whole_text();
     let plans = plans.into_values().collect();
     RecordedQuery { query: &definition.identity, context: &definition.context, text, plans, work }
 }

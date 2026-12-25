@@ -546,6 +546,7 @@ fn both_consumers_reject_duplicate_receipts_changed_payloads_and_valid_sha_unred
         sha256: culprit_model::Digest::sha256(text.as_bytes()),
         redaction_version: *redaction_version,
         recompile_on_execution: None,
+        cut_by_source: false,
     };
     assert!(changed.is_valid());
     let replacement = [ReferencedQueryDefinition { reference: rows[0].reference.clone(), definition: &changed }];

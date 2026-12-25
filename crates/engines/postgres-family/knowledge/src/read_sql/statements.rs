@@ -2,7 +2,7 @@
 
 use culprit_model::{
     Counter, GrammarProfile, NativeQueryIdentity, Result,
-    plan::{DefinitionPayload, PayloadUnavailable},
+    plan::{DefinitionPayload, PayloadUnavailable, shown_text},
 };
 use culprit_protocol::{CollectionStop, NativeRow, activity::PreviousRequest};
 
@@ -27,14 +27,14 @@ pub struct StatementDefinition {
 
 /// Native text can be observed independently of a statement's identity or counters.
 pub enum NativeStatementText {
-    Present(String),
+    Present { text: String, cut: bool },
     Unavailable(PayloadUnavailable),
 }
 
 impl NativeStatementText {
     pub(crate) fn bounded(text: Option<String>, bytes: Option<Counter>, max_bytes: usize) -> Result<Self> {
         Ok(match text {
-            Some(text) if text.len() <= max_bytes => Self::Present(text),
+            Some(text) if text.len() <= max_bytes => Self::Present { text, cut: false },
             Some(_) => return Err(invalid()),
             None if bytes.is_some_and(|value| value.get() > max_bytes as u64) => {
                 Self::Unavailable(PayloadUnavailable::Oversized)
@@ -53,21 +53,35 @@ impl NativeStatementText {
     }
 
     pub fn text(&self) -> Option<&str> {
-        self.text_or_reason().ok()
+        match self {
+            Self::Present { text, .. } => Some(text),
+            Self::Unavailable(_) => None,
+        }
     }
 
-    pub fn text_or_reason(&self) -> std::result::Result<&str, PayloadUnavailable> {
+    /// The original text for the live view of a session, or why there's none.
+    pub fn shown(&self) -> std::result::Result<String, PayloadUnavailable> {
         match self {
-            Self::Present(text) => Ok(text),
+            Self::Present { text, cut } => Ok(shown_text(text, *cut).into_owned()),
             Self::Unavailable(reason) => Err(*reason),
         }
     }
 
+    /// The server kept only the beginning of the text.
+    pub(crate) fn with_cut(mut self, is_cut: bool) -> Self {
+        if let Self::Present { cut, .. } = &mut self {
+            *cut = is_cut;
+        }
+        self
+    }
+
+    /// A cut text still says who sent it, but it's no whole template.
     pub fn origin(&self, grammar: &GrammarProfile) -> (culprit_model::workload::StatementOrigin, Option<String>) {
         use culprit_model::workload::StatementOrigin;
         self.text().map_or((StatementOrigin::Unknown, None), |raw| {
             let (origin, template) = StatementOrigin::from_sql_for_grammar(raw, grammar);
-            (origin, template.map(culprit_model::Digest::into_string))
+            let whole = matches!(self, Self::Present { cut: false, .. });
+            (origin, template.filter(|_| whole).map(culprit_model::Digest::into_string))
         })
     }
 
@@ -78,7 +92,7 @@ impl NativeStatementText {
 
     pub fn payload(&self, grammar: &GrammarProfile) -> DefinitionPayload {
         match self {
-            Self::Present(text) => DefinitionPayload::sql_with_grammar(text, grammar),
+            Self::Present { text, cut } => DefinitionPayload::sql_with_grammar(text, grammar).with_cut(*cut),
             Self::Unavailable(reason) => DefinitionPayload::Unavailable { reason: *reason },
         }
     }

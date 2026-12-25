@@ -22,6 +22,7 @@ fn retained_module_metadata_must_match_its_own_original_database_and_sql_handle(
                     sha256: culprit_model::Digest::sha256(b"other"),
                     redaction_version: REDACTION_VERSION,
                     recompile_on_execution: None,
+                    cut_by_source: false,
                 }
             }
         }

@@ -27,6 +27,7 @@ fn ordinary_redaction_preserves_native_client_context_and_the_payload_inventory_
         sha256: culprit_model::Digest::sha256(sql.as_bytes()),
         redaction_version: REDACTION_VERSION,
         recompile_on_execution: None,
+        cut_by_source: false,
     };
     value.request.client = Some(ActivityClient {
         application: Some("page-application-canary".into()),
@@ -85,6 +86,7 @@ fn a_shared_page_wait_shows_its_client_and_hides_the_values_of_its_statement() {
         sha256: culprit_model::Digest::sha256(sql.as_bytes()),
         redaction_version: REDACTION_VERSION,
         recompile_on_execution: None,
+        cut_by_source: false,
     };
     row.request.client = Some(ActivityClient {
         application: Some("page-application-canary".into()),

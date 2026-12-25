@@ -6,7 +6,6 @@ use super::{
 use crate::statements::is_top_level;
 use culprit_model::{
     Result, TelemetryInterval,
-    plan::DefinitionPayload,
     runtime_measurement::{RuntimeMetricKey, RuntimeMetricUnit, StatementCounter},
     time::canonical_time,
     workload::{
@@ -46,10 +45,7 @@ pub(super) fn recorded<'a>(
             Some(definition) => queries.push(RecordedQuery {
                 query: &sample.identity,
                 context: definition.context,
-                text: match definition.sql {
-                    DefinitionPayload::Available { text, .. } => Some(text),
-                    DefinitionPayload::Unavailable { .. } => None,
-                },
+                text: definition.sql.whole_text(),
                 plans: vec![],
                 work,
             }),

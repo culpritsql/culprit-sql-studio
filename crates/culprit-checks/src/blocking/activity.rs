@@ -7,7 +7,7 @@ use super::graph::Graph;
 use culprit_model::{
     Counter, Digest, Result,
     error_detail::CollectionStop,
-    plan::{ActivityClient, DefinitionPayload},
+    plan::{ActivityClient, DefinitionPayload, shown_text},
 };
 use culprit_protocol::{
     NativeReadContext, Session, SessionStatementContext,
@@ -83,7 +83,7 @@ fn session<S: ActivitySession, L: ActivityLock>(row: &ActivityPoint<S, L>) -> Se
         ended.unwrap_or(&row.statement)
     };
     let shown = match sql {
-        DefinitionPayload::Available { text, .. } => Ok(text.clone()),
+        DefinitionPayload::Available { text, cut_by_source, .. } => Ok(shown_text(text, *cut_by_source).into_owned()),
         DefinitionPayload::Unavailable { reason } => Err(*reason),
     };
     let (sql, sql_unavailable) = Session::sql_or_reason(shown, row.code.as_ref());

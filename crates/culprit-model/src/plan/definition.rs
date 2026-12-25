@@ -59,10 +59,20 @@ pub enum DefinitionPayload {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         recompile_on_execution: Option<bool>,
+        /// The source keeps only the beginning of a long text, and this one fills its room. So it can look like another
+        /// query, and only an ID from the source says which one it is.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        #[ts(as = "Option<bool>", optional)]
+        cut_by_source: bool,
     },
     Unavailable {
         reason: PayloadUnavailable,
     },
+}
+
+/// An ellipsis ends a text that its source has cut.
+pub fn shown_text(text: &str, cut_by_source: bool) -> std::borrow::Cow<'_, str> {
+    if cut_by_source { format!("{text}…").into() } else { text.into() }
 }
 
 impl DefinitionPayload {
@@ -90,7 +100,7 @@ impl DefinitionPayload {
 
     /// Re-redact an existing SQL payload idempotently while preserving an already-derived ingress fact.
     pub fn redact_for_grammar(&mut self, grammar: &crate::GrammarProfile) {
-        if let Self::Available { text, sha256, redaction_version, recompile_on_execution } = self {
+        if let Self::Available { text, sha256, redaction_version, recompile_on_execution, .. } = self {
             if current_version(*redaction_version).is_err() {
                 *self = Self::Unavailable { reason: PayloadUnavailable::RedactionFailed };
                 return;
@@ -133,6 +143,35 @@ impl DefinitionPayload {
             text,
             redaction_version: REDACTION_VERSION,
             recompile_on_execution,
+            cut_by_source: false,
+        }
+    }
+
+    /// Says that the source had no room for the whole text. A missing text stays what it is.
+    pub fn with_cut(mut self, cut: bool) -> Self {
+        if let Self::Available { cut_by_source, .. } = &mut self {
+            *cut_by_source = cut;
+        }
+        self
+    }
+
+    pub fn is_cut_by_source(&self) -> bool {
+        matches!(self, Self::Available { cut_by_source: true, .. })
+    }
+
+    /// The text for a comparison with other statements. A cut one could be the beginning of several.
+    pub fn whole_text(&self) -> Option<&str> {
+        match self {
+            Self::Available { text, cut_by_source: false, .. } => Some(text),
+            _ => None,
+        }
+    }
+
+    /// The text for a reader, who sees where the source has cut it.
+    pub fn shown_text(&self) -> Option<std::borrow::Cow<'_, str>> {
+        match self {
+            Self::Available { text, cut_by_source, .. } => Some(shown_text(text, *cut_by_source)),
+            Self::Unavailable { .. } => None,
         }
     }
 
@@ -168,6 +207,30 @@ impl DefinitionPayload {
 mod tests {
     use super::{DefinitionPayload, REDACTION_VERSION};
     use serde_json::json;
+
+    #[test]
+    fn a_cut_text_says_so_wherever_it_goes() {
+        let whole = DefinitionPayload::from_redacted_text("SELECT total FROM invo".into());
+        assert!(!whole.is_cut_by_source());
+        assert!(!serde_json::to_string(&whole).unwrap().contains("cut_by_source"));
+        let cut = whole.clone().with_cut(true);
+        assert!(cut.is_cut_by_source() && cut.is_valid());
+        assert_ne!(cut, whole, "the same words of a whole statement are another one");
+        assert_eq!(serde_json::from_str::<DefinitionPayload>(&serde_json::to_string(&cut).unwrap()).unwrap(), cut);
+        assert_eq!(cut.clone().with_cut(false), whole);
+
+        let missing = DefinitionPayload::Unavailable { reason: super::PayloadUnavailable::Oversized };
+        assert_eq!(missing.clone().with_cut(true), missing);
+        assert!(!missing.is_cut_by_source());
+
+        let seen = |payload: &DefinitionPayload| {
+            (payload.whole_text().map(str::to_owned), payload.shown_text().map(|text| text.into_owned()))
+        };
+        let text = "SELECT total FROM invo".to_owned();
+        assert_eq!(seen(&whole), (Some(text.clone()), Some(text.clone())));
+        assert_eq!(seen(&cut), (None, Some(format!("{text}…"))));
+        assert_eq!(seen(&missing), (None, None));
+    }
 
     #[test]
     fn only_the_current_redactor_can_author_a_saved_definition() {

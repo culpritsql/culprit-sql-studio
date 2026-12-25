@@ -17,8 +17,8 @@ const HUMAN_PREVIEW_CHARS: usize = 100;
 
 pub fn sql(payload: Option<&DefinitionPayload>) -> String {
     match payload {
-        Some(DefinitionPayload::Available { text, .. }) => {
-            t!("evidence.cli.page_holders.sql", sql = sql_excerpt(text))
+        Some(payload @ DefinitionPayload::Available { .. }) => {
+            t!("evidence.cli.page_holders.sql", sql = payload_excerpt(payload).unwrap_or_default())
         }
         Some(DefinitionPayload::Unavailable { reason }) => why_missing(*reason).render(),
         None => t!("evidence.cli.page_holders.sql_not_retained"),
@@ -43,6 +43,11 @@ pub fn why_missing(reason: PayloadUnavailable) -> Message {
 
 pub fn preview(text: &str) -> String {
     format::escaped_preview(text, HUMAN_PREVIEW_CHARS).text
+}
+
+/// The statement by itself, and an ellipsis if its source has cut it.
+pub fn payload_excerpt(payload: &DefinitionPayload) -> Option<String> {
+    payload.shown_text().map(|text| sql_excerpt(&text))
 }
 
 /// Native reports can retain a complete redacted statement without its grammar. Without span boundaries, any
@@ -95,7 +100,12 @@ pub fn statement_json(payload: &DefinitionPayload, policy: Option<SqlDisclosure>
                     preview
                 }
             };
-            json!({"availability":"available", "preview":preview.text, "preview_truncated":preview.truncated})
+            let mut shown =
+                json!({"availability":"available", "preview":preview.text, "preview_truncated":preview.truncated});
+            if payload.is_cut_by_source() {
+                shown["cut_by_source"] = json!(true);
+            }
+            shown
         }
         DefinitionPayload::Unavailable { reason } => json!({"availability":"unavailable", "reason":reason}),
     }
@@ -177,6 +187,15 @@ mod tests {
         let payload =
             DefinitionPayload::from_redacted_text("SELECT \"id\"\nFROM orders WHERE note = 'it''s'".to_owned());
         assert_eq!(sql(Some(&payload)), "SQL excerpt: SELECT \"id\"\nFROM orders WHERE note = 'it''s'");
+    }
+
+    #[test]
+    fn a_text_that_its_server_has_cut_never_looks_whole() {
+        let whole = DefinitionPayload::from_redacted_text("SELECT total FROM invo".to_owned());
+        assert!(public_json(&whole).get("cut_by_source").is_none());
+        let cut = whole.with_cut(true);
+        assert_eq!(sql(Some(&cut)), "SQL excerpt: SELECT total FROM invo…");
+        assert_eq!(public_json(&cut)["cut_by_source"], true);
     }
 
     #[test]

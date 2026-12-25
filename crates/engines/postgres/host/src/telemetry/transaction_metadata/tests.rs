@@ -100,6 +100,7 @@ fn scripted_at(at: &str) -> Scripted {
                     ("pid", Some("42")),
                     ("query", Some("SELECT payload FROM orders WHERE tenant=5241")),
                     ("query_bytes", Some("42")),
+                    ("query_cut", Some("false")),
                 ])]),
                 Ok(vec![cache_row_at(Some("0"), Some("false"), at)]),
                 Ok(vec![fixture::metadata_at(180_000, "f", PROCESS, true, at)]),

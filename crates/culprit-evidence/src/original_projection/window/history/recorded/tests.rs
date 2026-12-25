@@ -1,7 +1,7 @@
 use super::*;
 use culprit_model::{
     Counter, NativeIdentity, NativeQueryIdentity, TelemetryInterval, WaitClass,
-    plan::PayloadUnavailable,
+    plan::{DefinitionPayload, PayloadUnavailable},
     runtime_measurement::{
         MeasurementValue, NativeDefinitionReference, NativeMeasurementKey, RuntimeMetric, RuntimeMetricKey,
         RuntimeMetricUnit,

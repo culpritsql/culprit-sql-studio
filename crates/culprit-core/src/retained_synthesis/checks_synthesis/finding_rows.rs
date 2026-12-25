@@ -102,7 +102,7 @@ mod tests {
             rows.admit(&finding, finding.clone(), case, links(&inputs)).unwrap();
             let saved = rows.finish().remove(0);
             assert!(saved.is_valid());
-            assert_eq!(saved.case.first_sql(), Some(text.as_str()));
+            assert_eq!(saved.case.first_whole_sql(), Some(text.as_str()));
             let missing = saved.unlinked_inputs.unwrap().get() as usize;
             assert_eq!(saved.inputs.len() + missing, inputs.len(), "every row has a link or is counted");
             assert_eq!(saved.inputs, inputs[..saved.inputs.len()]);

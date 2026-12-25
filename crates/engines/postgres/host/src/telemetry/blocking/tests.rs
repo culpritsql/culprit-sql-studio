@@ -92,7 +92,15 @@ fn lock_point(locktype: &str, mode: &str, owners: &[(&str, bool)]) -> Row {
     ])
 }
 fn sql() -> Row {
-    fixture::row(&[("pid", Some("42")), ("query", Some("SELECT id FROM orders")), ("query_bytes", Some("21"))])
+    statement_of("42", "SELECT id FROM orders", false)
+}
+fn statement_of(pid: &str, text: &str, cut: bool) -> Row {
+    fixture::row(&[
+        ("pid", Some(pid)),
+        ("query", Some(text)),
+        ("query_bytes", Some(&text.len().to_string())),
+        ("query_cut", Some(if cut { "true" } else { "false" })),
+    ])
 }
 fn request(focus: ActivityRequestFocus) -> CollectionRequest {
     CollectionRequest {
@@ -673,15 +681,13 @@ async fn builtin_focused_blocking_uses_the_same_native_reader_and_refuses_every_
 #[tokio::test]
 async fn an_idle_blocker_shows_what_it_ran_last_as_that_and_never_as_what_it_runs() {
     let request = request(qualified_focus().await);
-    let ended = |text: &str| {
-        fixture::row(&[("pid", Some("43")), ("query", Some(text)), ("query_bytes", Some(&text.len().to_string()))])
-    };
-    for (last, shown) in [
-        ("UPDATE orders SET total = 0 WHERE id = 7", Ok("UPDATE orders SET total = ? WHERE id = ?")),
-        ("<insufficient privilege>", Err(PayloadUnavailable::Restricted)),
+    for (last, cut, shown) in [
+        ("UPDATE orders SET total = 0 WHERE id = 7", false, Ok("UPDATE orders SET total = ? WHERE id = ?")),
+        ("UPDATE orders SET total = 0 WHERE i", true, Ok("UPDATE orders SET total = ? WHERE i…")),
+        ("<insufficient privilege>", false, Err(PayloadUnavailable::Restricted)),
     ] {
         let mut reader = scripted();
-        reader.replies[6] = Ok(vec![sql(), ended(last)]);
+        reader.replies[6] = Ok(vec![sql(), statement_of("43", last, cut)]);
         let captured = capture(&mut reader, "fixture.invalid", 9, &request).await.unwrap();
         let rows = captured
             .records
@@ -695,8 +701,9 @@ async fn an_idle_blocker_shows_what_it_ran_last_as_that_and_never_as_what_it_run
         assert!(waiter.observation.statement.is_available() && waiter.observation.previous.is_none());
         assert!(holder.observation.idle && !holder.observation.statement.is_available());
         let previous = holder.observation.previous.as_ref().and_then(|previous| previous.text()).unwrap();
+        assert_eq!(previous.is_cut_by_source(), cut);
         match (previous, shown) {
-            (DefinitionPayload::Available { text, .. }, Ok(shown)) => assert_eq!(text, shown),
+            (DefinitionPayload::Available { .. }, Ok(shown)) => assert_eq!(previous.shown_text().unwrap(), shown),
             (DefinitionPayload::Unavailable { reason }, Err(shown)) => assert_eq!(*reason, shown),
             other => panic!("{other:?}"),
         }

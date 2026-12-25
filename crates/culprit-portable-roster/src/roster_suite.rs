@@ -255,6 +255,7 @@ fn scoped_statement_payload_matches_saved_for_each_engine() {
                 sha256: culprit_model::Digest::parse(digest).unwrap(),
                 redaction_version: culprit_model::plan::REDACTION_VERSION,
                 recompile_on_execution,
+                cut_by_source: false
             },
             "{owner:?}"
         );

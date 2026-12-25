@@ -213,6 +213,7 @@ fn producer_boundary_rejects_foreign_original_receipts_native_scopes_pointers_an
                         sha256: culprit_model::Digest::sha256(b"different original"),
                         redaction_version: REDACTION_VERSION,
                         recompile_on_execution: None,
+                        cut_by_source: false,
                     };
                 }
             }

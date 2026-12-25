@@ -474,6 +474,7 @@ async fn an_oversized_original_statement_cannot_consume_unbounded_journal_metada
         text,
         redaction_version: REDACTION_VERSION,
         recompile_on_execution: None,
+        cut_by_source: false,
     };
     assert!(intent.is_valid(), "the metadata owner enforces its own byte ceiling");
     let update = enrollment(&mut scheduler, fixture.focused_job(&intent), 0);

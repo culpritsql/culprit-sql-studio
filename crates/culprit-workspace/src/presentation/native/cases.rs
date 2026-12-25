@@ -108,12 +108,12 @@ fn append_statement(output: &mut String, known: &DerivedStatement) {
 /// The stored text has no values any more. A long one is cut at its end and not left out, because it is what a reader
 /// looks for.
 fn append_sql(output: &mut String, sql: &DefinitionPayload) {
-    let shown = match sql {
-        DefinitionPayload::Available { text, .. } => {
-            let text = format::text_excerpt(&format::terminal_text(text), OBSERVATION_DETAIL_CHARS);
+    let shown = match sql.shown_text() {
+        Some(text) => {
+            let text = format::text_excerpt(&format::terminal_text(&text), OBSERVATION_DETAIL_CHARS);
             t!("evidence.cli.page_holders.sql", sql = text)
         }
-        DefinitionPayload::Unavailable { .. } => statement::sql(Some(sql)),
+        None => statement::sql(Some(sql)),
     };
     append_detail(output, shown);
 }

@@ -77,6 +77,7 @@ fn original_grant() -> StatementGrantStatistics {
             text,
             redaction_version: REDACTION_VERSION,
             recompile_on_execution: None,
+            cut_by_source: false,
         },
         available_columns: vec!["execution_count".into(), "total_grant_kb".into(), "total_used_grant_kb".into()],
         executions: Some(Counter::new(40)),

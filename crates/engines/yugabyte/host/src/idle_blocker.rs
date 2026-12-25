@@ -36,6 +36,7 @@ async fn an_idle_blocker_shows_what_it_ran_last_as_that_and_never_as_what_it_run
             ("state", Some(state)),
             ("last_statement", last),
             ("last_statement_bytes", bytes.as_deref()),
+            ("last_statement_cut", bytes.as_ref().map(|_| "false")),
         ])
     };
     let poll = vec![

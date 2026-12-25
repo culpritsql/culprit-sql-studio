@@ -92,6 +92,7 @@ mod tests {
                 text,
                 redaction_version: REDACTION_VERSION,
                 recompile_on_execution: None,
+                cut_by_source: false,
             },
             failures: Counter::new(9_007_199_254_740_993),
             last_failure_reason: None,

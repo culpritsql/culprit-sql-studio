@@ -129,7 +129,7 @@ impl DerivedCase {
         let (queries, plans) = first.history.as_ref().map(DerivedHistoryMatch::found).unwrap_or_default();
         Some(AnsweredStatement {
             kind,
-            sql: self.first_sql().map(str::to_owned),
+            sql: self.first_sql().map(|sql| sql.into_owned()),
             queries: queries.into_iter().cloned().collect(),
             plans: plans.into_iter().cloned().collect(),
         })
@@ -146,7 +146,7 @@ impl DerivedIncident {
             title: self.entry.title.as_str().to_owned(),
             headline: case.in_one_sentence(),
             statement: case.first_statement().map(|(kind, _)| kind),
-            sql: case.first_sql().map(|sql| format::text_excerpt(sql, MOST_SQL_CHARACTERS)),
+            sql: case.first_sql().map(|sql| format::text_excerpt(&sql, MOST_SQL_CHARACTERS)),
             status: case.status,
             confidence: case.confidence.level,
             score: case.impact.score,
@@ -185,7 +185,7 @@ impl<F: RecordedFinding> DerivedFinding<F> {
             title: self.finding.title.clone(),
             headline: case.in_one_sentence(),
             statement: case.first_statement().map(|(kind, _)| kind),
-            sql: case.first_sql().map(|sql| format::text_excerpt(sql, MOST_SQL_CHARACTERS)),
+            sql: case.first_sql().map(|sql| format::text_excerpt(&sql, MOST_SQL_CHARACTERS)),
             status: case.status,
             confidence: case.confidence.level,
             score: case.impact.score,

@@ -295,6 +295,7 @@ fn definitions_keep_native_provenance_and_payload_references_without_copying_lar
             sha256: culprit_model::Digest::parse(&sql_sha).unwrap(),
             redaction_version: REDACTION_VERSION,
             recompile_on_execution: None,
+            cut_by_source: false,
         },
     };
     assert!(query.is_valid());

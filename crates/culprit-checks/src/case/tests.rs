@@ -835,6 +835,50 @@ fn a_text_that_was_read_for_this_case_takes_the_place_of_the_same_one_from_befor
     }
 }
 
+/// The texts that stay in the case if each reading of the session names a statement with its ID and its text.
+fn texts_of(readings: &[(&str, &DefinitionPayload)]) -> Vec<DefinitionPayload> {
+    let mut known = case([affected("61")]);
+    for (id, sql) in readings {
+        let statement = DerivedStatement { identity: Some(native(id)), ..DerivedStatement::new((*sql).clone()) };
+        merged(&mut known, case([with(affected("61"), Statement::Suffered { statement })]));
+    }
+    let [entry] = known.participants.entries.as_slice() else { panic!("one participant") };
+    entry.statements[1..].iter().map(|statement| statement.statement().sql.clone()).collect()
+}
+
+#[test]
+fn a_cut_text_belongs_to_the_statement_with_its_id_and_gives_way_to_the_one_that_shows_more() {
+    let whole = sql("INSERT INTO a VALUES (?), (?), (?)");
+    // Short values leave room for more of the same statement.
+    let cut = sql("INSERT INTO a VALUES (?").with_cut(true);
+    let longer = sql("INSERT INTO a VALUES (?), (?").with_cut(true);
+    for (known, later, kept) in [
+        (&cut, &whole, &whole),
+        (&whole, &cut, &whole),
+        (&cut, &longer, &longer),
+        (&longer, &cut, &longer),
+        (&cut, &cut, &cut),
+    ] {
+        assert_eq!(texts_of(&[("s", known), ("s", later)]), std::slice::from_ref(kept));
+    }
+    let two = [cut.clone(), cut.clone()];
+    assert_eq!(texts_of(&[("s", &cut), ("another", &cut)]), two, "the same beginning isn't the same statement");
+}
+
+#[test]
+fn two_texts_that_differ_in_what_both_show_stay_although_one_or_both_are_cut() {
+    let beginning = sql("UPDATE a SET").with_cut(true);
+    let (one, other) = (sql("UPDATE a SET b = ?, c").with_cut(true), sql("UPDATE a SET d = ?, c").with_cut(true));
+    let (whole, short) = (sql("UPDATE a SET d = ?, c = ?"), sql("UPDATE a"));
+    for (known, later) in [(&one, &other), (&one, &whole), (&whole, &one), (&one, &short), (&whole, &short)] {
+        assert_eq!(texts_of(&[("s", known), ("s", later)]), [known.clone(), later.clone()]);
+    }
+    // What the two have in common doesn't join them, whenever it was read.
+    for readings in [[&beginning, &one, &other], [&one, &beginning, &other], [&one, &other, &beginning]] {
+        assert_eq!(texts_of(&readings.map(|text| ("s", text))), [one.clone(), other.clone()]);
+    }
+}
+
 fn narrowed(mut entry: DerivedParticipant, ids: &[&str], checked: u32) -> DerivedParticipant {
     let known = |id: &&str| DerivedStatement { identity: Some(native(id)), ..DerivedStatement::new(sql("UPDATE a")) };
     entry.narrowed.push(DerivedNarrowing {

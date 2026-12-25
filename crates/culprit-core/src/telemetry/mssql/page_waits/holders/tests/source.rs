@@ -352,6 +352,7 @@ fn a_changed_pointer_wrong_fact_or_invalid_original_payload_fails_before_sharing
         sha256: culprit_model::Digest::sha256(b"different"),
         redaction_version: REDACTION_VERSION,
         recompile_on_execution: None,
+        cut_by_source: false,
     };
     assert!(export(&source, invalid).is_err());
     let mut wrong = source.clone();

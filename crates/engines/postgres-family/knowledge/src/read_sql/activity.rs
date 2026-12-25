@@ -1,11 +1,11 @@
 //! Current request clocks and waits from the same activity row.
 
-use super::{iso_micros, statements::NativeStatementText};
+use super::{iso_micros, session_text::TextColumns, statements::NativeStatementText};
 use culprit_model::{
     ClientName, Counter, GrammarProfile, Result,
     coverage::UnreadLockWaits,
     identity::{ActivityKey, NativeActivityIdentity, NativeIdentity},
-    plan::digest,
+    plan::{PayloadUnavailable, digest},
     time::canonical_time,
 };
 use culprit_protocol::{
@@ -91,7 +91,11 @@ impl ActivityRow {
             elapsed_ms: optional_counter(row, "elapsed_ms")?,
             transaction_ms: optional_counter(row, "transaction_ms")?,
             open_transaction: transaction.is_some(),
-            previous: if active { None } else { last_statement(row)?.map(|text| text.previous(grammar)) },
+            previous: if active {
+                None
+            } else {
+                LAST_STATEMENT.read(row, MAX_LAST_STATEMENT_BYTES)?.map(|text| text.previous(grammar))
+            },
         }))
     }
 
@@ -111,13 +115,6 @@ fn required<'a>(row: &'a impl NativeRow, field: &str) -> Result<&'a str> {
 
 pub fn optional_counter(row: &impl NativeRow, name: &str) -> Result<Option<Counter>> {
     row.value(name).flatten().map(|raw| raw.parse().map(Counter::new).map_err(|_| invalid())).transpose()
-}
-
-/// `pg_stat_activity.query` is the last statement of a session that runs nothing.
-fn last_statement(row: &impl NativeRow) -> Result<Option<NativeStatementText>> {
-    let Some(bytes) = optional_counter(row, LAST_STATEMENT_BYTES)? else { return Ok(None) };
-    let text = row.value(LAST_STATEMENT).flatten().map(str::to_owned);
-    NativeStatementText::definition(text, Some(bytes), MAX_LAST_STATEMENT_BYTES).map(Some)
 }
 
 pub fn waiting_on_lock(row: &impl NativeRow) -> Option<bool> {
@@ -251,7 +248,8 @@ pub fn detail_target(key: &ActivityKey, query_start: Option<&str>) -> Result<Det
 
 pub fn detail_query(max_sql_bytes: usize) -> String {
     format!(
-        "WITH {BOUND_TARGETS_CTE} SELECT a.pid::text AS pid,CASE WHEN pg_catalog.octet_length(a.query)<={max_sql_bytes} THEN a.query ELSE NULL END AS query,pg_catalog.octet_length(a.query)::text AS query_bytes FROM targets t JOIN pg_catalog.pg_stat_activity a ON a.pid=t.pid AND a.backend_start=t.backend_start AND a.query_start IS NOT DISTINCT FROM t.query_start",
+        "WITH {BOUND_TARGETS_CTE} SELECT a.pid::text AS pid,{} FROM targets t JOIN pg_catalog.pg_stat_activity a ON a.pid=t.pid AND a.backend_start=t.backend_start AND a.query_start IS NOT DISTINCT FROM t.query_start",
+        SELECTED_STATEMENT.select("true", max_sql_bytes),
     )
 }
 
@@ -268,13 +266,8 @@ where
     rows.iter()
         .map(|row| {
             let pid = required(row, "pid")?.parse().map_err(|_| invalid())?;
-            let text = row.value("query").flatten().map(str::to_owned);
-            let bytes = row
-                .value("query_bytes")
-                .flatten()
-                .and_then(|bytes| bytes.parse::<u64>().ok())
-                .map(culprit_model::Counter::new);
-            Ok((pid, NativeStatementText::definition(text, bytes, max_sql_bytes)?))
+            let missing = || NativeStatementText::Unavailable(PayloadUnavailable::Missing);
+            Ok((pid, SELECTED_STATEMENT.read(row, max_sql_bytes)?.unwrap_or_else(missing)))
         })
         .collect()
 }
@@ -310,8 +303,10 @@ fn age(start: &str) -> String {
     )
 }
 
-const LAST_STATEMENT: &str = "last_statement";
-const LAST_STATEMENT_BYTES: &str = "last_statement_bytes";
+/// `pg_stat_activity.query` is the last statement of a session that runs nothing.
+const LAST_STATEMENT: TextColumns =
+    TextColumns { text: "last_statement", bytes: "last_statement_bytes", cut: "last_statement_cut" };
+const SELECTED_STATEMENT: TextColumns = TextColumns { text: "query", bytes: "query_bytes", cut: "query_cut" };
 /// Four times the default of `track_activity_query_size`. The blocking read has room for longer ones.
 const MAX_LAST_STATEMENT_BYTES: usize = 4096;
 const LEFT_OPEN: &str = "state IN ('idle in transaction','idle in transaction (aborted)')";
@@ -387,10 +382,7 @@ pub fn counted_columns() -> String {
 
 /// `query` is text that the server holds already. Only an open transaction that runs nothing sends it.
 fn last_statement_columns() -> String {
-    format!(
-        ",CASE WHEN a.{LEFT_OPEN} AND pg_catalog.octet_length(a.query)<={MAX_LAST_STATEMENT_BYTES} THEN a.query END AS {LAST_STATEMENT},
-        CASE WHEN a.{LEFT_OPEN} THEN pg_catalog.octet_length(a.query)::text END AS {LAST_STATEMENT_BYTES}"
-    )
+    format!(",{}", LAST_STATEMENT.select(&format!("a.{LEFT_OPEN}"), MAX_LAST_STATEMENT_BYTES))
 }
 
 pub fn query_layout(
@@ -670,8 +662,9 @@ mod tests {
                 oid,
                 database,
                 kind,
-                (LAST_STATEMENT, text),
-                (LAST_STATEMENT_BYTES, bytes),
+                (LAST_STATEMENT.text, text),
+                (LAST_STATEMENT.bytes, bytes),
+                (LAST_STATEMENT.cut, bytes.map(|bytes| if bytes == "1023" { "true" } else { "false" })),
             ]);
             ActivityRow::decode(&row, "42", culprit_yugabyte_portable::PROFILE.grammar())
                 .unwrap()
@@ -685,6 +678,7 @@ mod tests {
             assert_eq!(point.statement, unread, "{state}: it runs nothing");
             match point.previous {
                 Some(PreviousRequest::Statement { text: DefinitionPayload::Unavailable { reason } }) => Err(reason),
+                Some(PreviousRequest::Statement { text }) if text.is_cut_by_source() => Ok("a beginning".into()),
                 Some(PreviousRequest::Statement { text: DefinitionPayload::Available { text, .. } }) => Ok(text),
                 other => panic!("{state}: the server was asked for a statement: {other:?}"),
             }
@@ -692,6 +686,7 @@ mod tests {
         const UPDATE: &str = "UPDATE orders SET total = 0";
         for state in ["idle in transaction", "idle in transaction (aborted)"] {
             assert!(ended(state, Some(UPDATE), Some("27")).unwrap().starts_with("UPDATE orders SET total"));
+            assert_eq!(ended(state, Some(UPDATE), Some("1023")).unwrap(), "a beginning");
         }
         for (text, bytes, reason) in [
             (Some("<insufficient privilege>"), "24", PayloadUnavailable::Restricted),
@@ -730,9 +725,7 @@ mod tests {
         assert!(sql.contains(&format!(
             "{open} AND pg_catalog.octet_length(a.query)<=4096 THEN a.query END AS last_statement,"
         )));
-        assert!(
-            sql.contains(&format!("{open} THEN pg_catalog.octet_length(a.query)::text END AS last_statement_bytes"))
-        );
-        assert_eq!(sql.matches("a.query END").count(), 1, "{sql}");
+        // The text, its length and whether it is cut.
+        assert_eq!((sql.matches(open).count(), sql.matches("a.query END").count()), (3, 1), "{sql}");
     }
 }

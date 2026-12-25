@@ -99,13 +99,14 @@ impl DerivedCase {
         Self { headline: headline.map(LocalizedText::new), status, confidence, impact, claims, participants }
     }
 
-    /// The text to show first.
-    pub fn first_sql(&self) -> Option<&str> {
-        let (_, statement) = self.first_statement()?;
-        match &statement.sql {
-            DefinitionPayload::Available { text, .. } => Some(text),
-            DefinitionPayload::Unavailable { .. } => None,
-        }
+    /// The text to show first. An ellipsis says where its source has cut it.
+    pub fn first_sql(&self) -> Option<std::borrow::Cow<'_, str>> {
+        self.first_statement()?.1.sql.shown_text()
+    }
+
+    /// The same text for a comparison with other statements. A cut one could be the beginning of several.
+    pub fn first_whole_sql(&self) -> Option<&str> {
+        self.first_statement()?.1.sql.whole_text()
     }
 
     pub fn is_valid(&self) -> bool {

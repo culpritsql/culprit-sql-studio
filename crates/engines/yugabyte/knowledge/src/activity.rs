@@ -3,7 +3,7 @@
 pub mod local;
 use crate::family::{
     activity::{self, ActivityRow, LockWaits},
-    statements::NativeStatementText,
+    session_text::TextColumns,
 };
 use culprit_model::{
     ClientName, Counter, ErrorDetail, Result, message,
@@ -90,16 +90,21 @@ where
     Ok(LiveLayout { cluster, node: flag("node")?, transaction: flag("transaction_id")? })
 }
 
+const LIVE_STATEMENT: TextColumns =
+    TextColumns { text: "live_query", bytes: "live_query_bytes", cut: "live_query_cut" };
+
+fn max_statement_bytes() -> usize {
+    CollectionBudget::default().max_sql_bytes as usize
+}
+
 fn live_query(database_oid: u32, layout: &LiveLayout) -> String {
     let relation = relation(layout.cluster);
     let node = if layout.cluster && layout.node { "a.server_uuid::text" } else { "NULL::text" };
     let transaction = if layout.transaction { "a.yb_backend_xid::text" } else { "NULL::text" };
-    let max_sql_bytes = CollectionBudget::default().max_sql_bytes;
     let extras = format!(
         ",{node} AS node,{transaction} AS transaction_id,a.state AS live_state,
-        a.client_addr::text AS live_host,
-        CASE WHEN pg_catalog.octet_length(a.query)<={max_sql_bytes} THEN a.query END AS live_query,
-        pg_catalog.octet_length(a.query)::text AS live_query_bytes{}",
+        a.client_addr::text AS live_host,{}{}",
+        LIVE_STATEMENT.select("true", max_statement_bytes()),
         activity::counted_columns()
     );
     let sessions = format!(
@@ -155,7 +160,6 @@ where
                 error
             }
         })?;
-    let max_sql_bytes = CollectionBudget::default().max_sql_bytes as usize;
     let rows = read
         .rows
         .into_iter()
@@ -169,9 +173,7 @@ where
             };
             let milliseconds =
                 |alias| field(alias).and_then(|value| Counter::parse(value).ok()).map(|value| value.get() as f64);
-            let bytes = field("live_query_bytes").and_then(|bytes| Counter::parse(bytes).ok());
-            let text = NativeStatementText::definition(field("live_query").map(str::to_owned), bytes, max_sql_bytes)?;
-            let statement = text.text_or_reason().map(str::to_owned);
+            let text = LIVE_STATEMENT.read(&row, max_statement_bytes())?;
             Ok(LiveRow {
                 pid: field("pid").unwrap_or_default().into(),
                 node: if layout.cluster {
@@ -196,7 +198,7 @@ where
                     == culprit_model::waits::WaitClass::Lock,
                 elapsed_ms: (state == Some("active")).then(|| milliseconds("elapsed_ms")).flatten(),
                 transaction_ms: milliseconds("transaction_ms"),
-                statement,
+                statement: text.map_or(Err(PayloadUnavailable::Missing), |text| text.shown()),
                 actor,
             })
         })
@@ -287,7 +289,6 @@ mod tests {
                 "wait_event_type" => Some(Some("Lock")),
                 "wait_event" => Some(Some("tuple")),
                 "elapsed_ms" => Some(Some("20")),
-                "live_query" => Some(None),
                 _ => None,
             }
         }

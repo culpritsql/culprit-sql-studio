@@ -434,9 +434,20 @@ fn stronger_basis(one: DerivedLockBasis, other: DerivedLockBasis) -> DerivedLock
     if one == other { one } else { DerivedLockBasis::ServerListed }
 }
 
-/// Two texts that were both read.
+/// Two texts that were both read and aren't the same in what both show. A cut one can be the beginning of another.
 fn differ(one: &DefinitionPayload, other: &DefinitionPayload) -> bool {
-    one.is_available() && other.is_available() && one != other
+    let begins = |cut: &DefinitionPayload, longer: &DefinitionPayload| {
+        cut.is_cut_by_source() && read_text(cut).zip(read_text(longer)).is_some_and(|(cut, text)| text.starts_with(cut))
+    };
+    one.is_available() && other.is_available() && one != other && !begins(one, other) && !begins(other, one)
+}
+
+/// What there is of a text, without a sign that it's cut.
+fn read_text(sql: &DefinitionPayload) -> Option<&str> {
+    match sql {
+        DefinitionPayload::Available { text, .. } => Some(text),
+        DefinitionPayload::Unavailable { .. } => None,
+    }
 }
 
 fn is_same_code(one: &RequestCode, other: &RequestCode) -> bool {
@@ -505,6 +516,7 @@ fn joined_proofs(proven: &ResponsibleStatement, weaker: &Statement) -> Option<Re
 }
 
 fn with_details(mut known: DerivedStatement, later: DerivedStatement) -> DerivedStatement {
+    let is_better = !known.sql.is_available() || worth_of_text(&later) > worth_of_text(&known);
     known.code = match (known.code.take(), later.code) {
         (Some(known), Some(later)) => Some(fuller_code(known, later)),
         (known, later) => known.or(later),
@@ -512,9 +524,6 @@ fn with_details(mut known: DerivedStatement, later: DerivedStatement) -> Derived
     fill(&mut known.query_hash, later.query_hash);
     fill(&mut known.history_name, later.history_name);
     fill(&mut known.object, later.object);
-    // A text that was read for this case is worth more than the same one from an earlier read. It is in the row of the look
-    // that read it.
-    let is_better = !known.sql.is_available() || (known.text_from.is_some() && later.text_from.is_none());
     if is_better && later.sql.is_available() {
         (known.sql, known.text_from) = (later.sql, later.text_from);
         known.observed_at = later.observed_at.or(known.observed_at);
@@ -526,6 +535,15 @@ fn with_details(mut known: DerivedStatement, later: DerivedStatement) -> Derived
         (known, later) => fill(known, later),
     }
     known
+}
+
+/// A whole text is worth more than a cut one, and a cut one that shows more is worth more than its beginning. After that, one
+/// that was read for this case is worth more than the same one from an earlier read. It is in the row of the look that read
+/// it.
+fn worth_of_text(statement: &DerivedStatement) -> (Option<usize>, bool) {
+    let sql = &statement.sql;
+    let shown = if sql.is_cut_by_source() { read_text(sql).map(str::len) } else { Some(usize::MAX) };
+    (shown, statement.text_from.is_none())
 }
 
 /// The reading that says more about the code. If it doesn't know why no statement was named, the other one may.

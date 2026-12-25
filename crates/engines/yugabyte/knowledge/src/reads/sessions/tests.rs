@@ -11,8 +11,9 @@ fn backend(pid: &str, transaction: &str) -> Row {
     backend_that(pid, transaction, "active", None)
 }
 
+/// The server has room for 40 bytes of a statement here.
 fn backend_that(pid: &str, transaction: &str, state: &str, sql: Option<&str>) -> Row {
-    backend_with(pid, transaction, state, (sql, None))
+    backend_with(pid, transaction, state, (sql, sql.map(|sql| sql.len().to_string()).as_deref()))
 }
 
 fn backend_with(pid: &str, transaction: &str, state: &str, (sql, bytes): (Option<&str>, Option<&str>)) -> Row {
@@ -28,6 +29,7 @@ fn backend_with(pid: &str, transaction: &str, state: &str, (sql, bytes): (Option
         ("live_state", Some(state)),
         ("live_query", sql),
         ("live_query_bytes", bytes),
+        ("live_query_cut", bytes.map(|bytes| if bytes == "39" { "true" } else { "false" })),
         ("transaction_id", Some(transaction)),
     ])
 }
@@ -106,6 +108,13 @@ async fn only_a_missing_right_is_told_as_one() {
         let hidden = t!("provider.yugabyte.sessions.hidden");
         assert_eq!(live.notes.iter().any(|note| note.as_str() == hidden), is_hidden, "{reason:?}");
     }
+}
+
+#[tokio::test]
+async fn a_statement_that_the_server_has_cut_ends_with_an_ellipsis() {
+    let sql = "UPDATE orders SET total = 0 WHERE id = ";
+    let live = read(vec![backend_that("42", WAITING, "active", Some(sql))]).await;
+    assert_eq!(live.sessions[0].sql, Some(format!("{sql}…")));
 }
 
 /// Each thing that a reader should know about the list is said once, however many rows it applies to.

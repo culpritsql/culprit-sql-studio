@@ -428,6 +428,7 @@ fn export_sanitizes_sql_without_changing_exact_work_or_native_event_identity() {
             sha256: culprit_model::Digest::sha256(private.as_bytes()),
             redaction_version: REDACTION_VERSION,
             recompile_on_execution: None,
+            cut_by_source: false,
         };
     });
     let point = mysql_row(&input).clone();
@@ -639,6 +640,7 @@ fn every_engine_binds_its_running_request_and_masks_the_statement_it_shows() {
         sha256: culprit_model::Digest::sha256(raw.as_bytes()),
         redaction_version: REDACTION_VERSION,
         recompile_on_execution: None,
+        cut_by_source: false,
     };
     let roster = culprit_portable_roster::builtin_roster();
     for input in [snapshot(), postgres::copy_snapshot(), mssql::input(), clickhouse_snapshot()] {

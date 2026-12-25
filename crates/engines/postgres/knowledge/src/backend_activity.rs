@@ -147,7 +147,7 @@ where
         };
         let pid = facts.key.session.id.parse::<u64>().map_err(|_| invalid())?;
         if let Some(detail) = by_pid.get(&pid) {
-            record.sql = detail.text_or_reason().map(str::to_owned);
+            record.sql = detail.shown();
             if facts.key.request.is_some() {
                 facts.statement = detail.payload(grammar);
                 facts.statement_maintenance =

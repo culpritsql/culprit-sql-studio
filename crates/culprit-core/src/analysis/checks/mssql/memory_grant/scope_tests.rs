@@ -93,6 +93,7 @@ fn a_shared_finding_opens_its_row_in_the_shared_scan_and_hides_the_values_of_the
         text: text.into(),
         redaction_version: culprit_model::plan::REDACTION_VERSION,
         recompile_on_execution: None,
+        cut_by_source: false,
     };
     let finding = memory_grant(&original).remove(0);
     assert!(serde_json::to_string(&finding).unwrap().contains("private-note"));
