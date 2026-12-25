@@ -67,7 +67,7 @@ fn a_finding_without_room_lists_the_queries_that_did_most_of_its_work_and_says_h
     let mut finding = locked();
     let before = recorded(&finding).clone();
     assert_eq!(before.shares[0].measure, WorkMeasure::Wait { class: WaitClass::Lock });
-    make_room(&mut finding, &|finding| recorded(finding).statement.members.len() <= 3);
+    make_room(&mut finding, &|recorded| recorded.statement.members.len() <= 3);
     // The two with the most lock waits, and of these the one with more time first.
     assert_eq!(ids(&finding), ["7", "8"]);
     let after = recorded(&finding);
@@ -90,7 +90,7 @@ fn queries_that_were_not_listed_before_count_too() {
     let mut whole = finding.clone();
     make_room(&mut whole, &|_| true);
     assert!(summary(&whole).ends_with("Only 8 of its 32 IDs are listed here, the ones that did most."), "{whole:#?}");
-    make_room(&mut finding, &|finding| recorded(finding).statement.members.len() == 1);
+    make_room(&mut finding, &|recorded| recorded.statement.members.len() == 1);
     assert_eq!((ids(&finding), recorded(&finding).statement.work()), (vec!["8"], work));
     assert_eq!(recorded(&finding).statement.omitted.as_ref().unwrap().members, 31);
     assert!(summary(&finding).ends_with("Only 1 of its 32 IDs is listed here, the one that did most."), "{finding:#?}");
@@ -99,9 +99,8 @@ fn queries_that_were_not_listed_before_count_too() {
 #[test]
 fn plans_without_room_are_counted() {
     let mut finding = with_plans(locked(), 20);
-    make_room(&mut finding, &|finding| {
-        let statement = &recorded(finding).statement;
-        statement.members.iter().map(|member| member.plans.len()).sum::<usize>() <= 16
+    make_room(&mut finding, &|recorded| {
+        recorded.statement.members.iter().map(|member| member.plans.len()).sum::<usize>() <= 16
     });
     let after = recorded(&finding);
     assert_eq!((ids(&finding).len(), after.statement.members[0].plans.len()), (4, 2));

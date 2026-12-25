@@ -2,6 +2,7 @@
 //! a problem and how sure that is. Here it is only decided what the recorded work shows about the statement, the setting
 //! or the query that the check names.
 use super::{Case, DerivedParticipant, Role, Statement, verdict};
+use crate::work_share::room::shorten_until;
 use culprit_model::{
     NativeQueryIdentity, Result, WaitClass,
     derived_diagnosis::{DerivedClaimKind, DerivedPartKind},
@@ -19,6 +20,7 @@ use culprit_protocol::{
     DiagnosticEvidenceRef, NativeRecordIdentity,
     derived_diagnosis::{
         CaseVerdict, DefinedQuery, DerivedCase, DerivedClaim, DerivedConfidence, DerivedImpact, MAX_DERIVED_SQL_BYTES,
+        explanation::IncidentExplanation,
         participants::{
             DerivedHistoryMatch, DerivedPartProof, DerivedReason, DerivedRelation, DerivedStatement,
             DerivedStatementIdentity, DerivedStatementProof, DerivedStatementSupport, DerivedWhen,
@@ -34,9 +36,8 @@ const MOSTLY_WAITED: f64 = 0.5;
 const MAX_STATEMENT_BYTES: usize = MAX_PARTICIPANT_BYTES - MAX_DERIVED_SQL_BYTES - 8 * 1024;
 
 /// Whether the statement can be saved with its text.
-pub fn has_room_for(facts: &FindingFacts) -> bool {
-    let recorded = facts.recorded_statement.as_deref();
-    recorded.is_none_or(|recorded| json_size(&recorded.statement, MAX_STATEMENT_BYTES).is_ok())
+pub fn has_room_for(recorded: &FindingStatement) -> bool {
+    json_size(&recorded.statement, MAX_STATEMENT_BYTES).is_ok()
 }
 
 /// `text` is the statement's own, and `measured` is the row that says most about it. `looked_at` is the time from
@@ -92,6 +93,20 @@ pub fn of_finding<Facts>(
         impact: DerivedImpact { score: verdict::within_scale(finding.impact.score), waiting: None, shares },
     };
     Ok(DerivedCase::new(verdict, claims, judged.participants))
+}
+
+/// Adds the statement whose work opened an incident. It gets the role and the proof that it has in the finding of its hour.
+pub fn of_recorded_work(
+    mut said: IncidentExplanation,
+    mut recorded: FindingStatement,
+    text: Option<DefinedQuery>,
+    measured: DiagnosticEvidenceRef,
+    looked_at: &DerivedWhen,
+) -> Result<IncidentExplanation> {
+    shorten_until(&mut recorded, &has_room_for).into_iter().for_each(|sentence| said.add_limitation(sentence));
+    said.participants.add(measured_statement(&recorded, !did_the_work(&recorded), text, measured, looked_at)?)?;
+    said.shares = recorded.shares;
+    Ok(said)
 }
 
 /// Whether it did the work that it is named for. If it stands out only by the time in which it waited for others, somebody

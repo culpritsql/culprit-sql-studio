@@ -9,6 +9,7 @@ use culprit_model::{
     error_detail::DeliveryProblem,
     i18n::Message,
     locate_error, message,
+    workload::share::RecordedShare,
 };
 use culprit_protocol::{
     ActivityWaitOwner, TransactionWaitOwner,
@@ -37,7 +38,7 @@ mod tests;
 mod verdict;
 pub mod words;
 pub use explanation::{CaseExplanation, JudgedExplanation};
-pub use finding::{has_room_for, of_finding};
+pub use finding::{has_room_for, of_finding, of_recorded_work};
 
 /// One case while its evidence is put together.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -46,6 +47,8 @@ pub struct Case {
     /// The participants about whom two readings disagree.
     disagreements: Vec<String>,
     before: Option<Before>,
+    /// Of the statement that the case is about, in the newest hour that was measured.
+    shares: Vec<RecordedShare>,
 }
 
 /// What an earlier answer counted. It no longer has everybody whom it counted.
@@ -98,6 +101,12 @@ impl Case {
         self.join_part(part)
     }
 
+    pub fn measured(&mut self, shares: Vec<RecordedShare>) {
+        if !shares.is_empty() {
+            self.shares = shares;
+        }
+    }
+
     /// The caller saw more than it added.
     pub fn leave_out(&mut self, participants: u32, edges: u32) {
         let case = &mut self.participants;
@@ -118,7 +127,8 @@ impl Case {
         // A wait that has to go can't settle what is in dispute.
         self.dispute_proofs();
         // What it cost doesn't depend on how much of it can be saved.
-        let waits = verdict::Waits::of(&self.participants, self.before.as_ref().map(|before| &before.impact));
+        let before = self.before.as_ref().map(|before| &before.impact);
+        let waits = verdict::Waits::of(&self.participants, std::mem::take(&mut self.shares), before);
         limitations.extend(self.limit());
         // The wait that connected a proof with another look can be one of those that had to go.
         self.drop_what_counts_for_nothing();

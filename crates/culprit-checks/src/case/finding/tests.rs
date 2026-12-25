@@ -1,10 +1,13 @@
-use super::{has_room_for, of_finding};
+use super::{has_room_for, of_finding, of_recorded_work};
 use crate::{
     blocking::made_up_engine,
-    case::{Role, Status, words},
+    case::{CaseExplanation, JudgedExplanation, Originals, Role, Status, words},
     work_share::{WorkShareDiagnosis, room::make_room},
 };
-use culprit_check_kit::test_support::{ScanFixture, findings, unworded_finding};
+use culprit_check_kit::{
+    share_score,
+    test_support::{ScanFixture, findings, unworded_finding},
+};
 use culprit_model::{
     NativeIdentity, NativePlanIdentity, NativeQueryIdentity, WaitClass,
     derived_diagnosis::DerivedClaimKind,
@@ -14,13 +17,14 @@ use culprit_model::{
     workload::{
         RecordedTotals, RecordedWaits,
         family::{RecordedWork, StatementFamily},
-        share::WorkMeasure,
+        share::{RecordedShare, WorkMeasure},
     },
 };
 use culprit_protocol::{
     DiagnosticEvidenceRef, NativeRecordIdentity, TelemetryStream, batch_id,
     derived_diagnosis::{
         DefinedQuery, DerivedCase, MAX_DERIVED_SQL_BYTES,
+        explanation::IncidentExplanation,
         participants::{
             DerivedHistoryMatch, DerivedPartProof, DerivedParticipantStatement as Statement, DerivedStatementIdentity,
             DerivedStatementProof, DerivedStatementSupport, DerivedWhen,
@@ -225,10 +229,9 @@ fn a_statement_has_56_kib_of_its_case_for_its_queries_and_hours() {
         family.members[0].object = Some(String::new());
         let size = serde_json::to_vec(&*family).unwrap().len();
         family.members[0].object = Some("x".repeat(56 * 1024 - size + more));
-        has_room_for(&finding.facts)
+        has_room_for(finding.facts.recorded_statement.as_ref().unwrap())
     };
     assert_eq!((has_room(0), has_room(1)), (true, false));
-    assert!(has_room_for(&Default::default()), "there is no statement");
 }
 
 #[test]
@@ -246,12 +249,17 @@ fn a_statement_with_many_plans_lists_fewer_of_them_and_keeps_its_text() {
     let longest = "x".repeat(MAX_DERIVED_SQL_BYTES);
     let text = || DefinedQuery { sql: DefinitionPayload::from_redacted_text(longest.clone()), ..definition("41") };
     assert!(!judged(&finding, Some(text())).is_valid(), "there is no room for all of them");
-    make_room(&mut finding, &|finding| has_room_for(&finding.facts));
+    let incident = incident_of(&finding);
+    make_room(&mut finding, &has_room_for);
     let case = judged(&finding, Some(text()));
     let (_, known) = only(&case);
     let Some(DerivedHistoryMatch::Recorded { family, .. }) = &known.statement().history else { panic!("{known:?}") };
     assert_eq!(family.members.iter().map(|member| member.plans.len()).collect::<Vec<_>>(), [50, 50]);
     assert_eq!(case.first_sql(), Some(longest.as_str()));
+    let missing = "300 plans of the listed IDs aren't named here.";
+    assert!(finding.summary.ends_with(missing), "{}", finding.summary);
+    assert_eq!(said(&incident.explanation.limitations), missing);
+    assert_eq!(incident.explanation.participants, judged(&finding, Some(definition("41"))).participants);
 }
 
 /// The lock-time check looks at the waits, whatever part of the time they are.
@@ -366,4 +374,50 @@ fn the_score_of_a_finding_keeps_to_the_scale_of_all_answers() {
     };
     assert_eq!([score(-1.0), score(0.0), score(41.5), score(100.0), score(140.0)], [0.0, 0.0, 41.5, 100.0, 100.0]);
     assert_eq!(score(f64::NAN), 0.0);
+}
+
+fn incident_of(finding: &Finding) -> JudgedExplanation {
+    let recorded = finding.facts.recorded_statement.as_deref().unwrap().clone();
+    let said = IncidentExplanation::default();
+    let mut incident = CaseExplanation::default();
+    incident.add(of_recorded_work(said, recorded, Some(definition("41")), measured(), &hour()).unwrap()).unwrap();
+    incident.judge()
+}
+
+#[test]
+fn an_incident_and_the_finding_of_its_hour_say_the_same_about_the_statement() {
+    let did_it = (insert(|_| {}), Role::Contributor, Status::StatementConfirmed);
+    let waited = (held_up(WaitClass::Lock, 38_518.0, 40_000.0), Role::Affected, Status::Unestablished);
+    for (finding, role, status) in [did_it, waited] {
+        let (case, incident) = (judged(&finding, Some(definition("41"))), incident_of(&finding));
+        assert_eq!(incident.explanation.participants, case.participants);
+        assert_eq!(only(&case).0, [role]);
+        assert_eq!((incident.verdict.status, case.status), (status, status));
+        let impact = incident.verdict.impact;
+        assert!(!impact.shares.is_empty());
+        assert_eq!(impact.shares, case.impact.shares);
+        let largest = impact.shares.iter().map(|share| share.ratio()).fold(0.0, f64::max);
+        assert_eq!(impact.score, share_score(largest));
+    }
+}
+
+#[test]
+fn an_incident_keeps_its_shares_until_another_hour_is_measured() {
+    let first = incident_of(&insert(|_| {}));
+    let after = |answer: JudgedExplanation| {
+        CaseExplanation::after(answer.explanation, answer.verdict.impact, Originals::SomeAreGone).unwrap()
+    };
+    let unread = after(first.clone()).judge();
+    assert_eq!(unread.verdict.impact, first.verdict.impact);
+    let newer = incident_of(&held_up(WaitClass::Lock, 38_518.0, 40_000.0)).verdict.impact.shares;
+    let mut next = after(unread);
+    next.add(IncidentExplanation { shares: newer.clone(), ..IncidentExplanation::default() }).unwrap();
+    let impact = next.judge().verdict.impact;
+    assert_ne!(newer, first.verdict.impact.shares);
+    assert_eq!(impact.shares, newer);
+    // An answer that had measured nothing says nothing about how bad it was.
+    let mut unmeasured = after(CaseExplanation::default().judge());
+    let small: Vec<_> = newer.into_iter().map(|share| RecordedShare { own: share.whole / 100.0, ..share }).collect();
+    unmeasured.add(IncidentExplanation { shares: small, ..IncidentExplanation::default() }).unwrap();
+    assert_eq!(unmeasured.judge().verdict.impact.score.round(), 10.0);
 }

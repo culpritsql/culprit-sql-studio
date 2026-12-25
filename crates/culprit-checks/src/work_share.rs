@@ -71,7 +71,10 @@ pub(crate) const MEASURES: &[WorkMeasure] = &[
 ];
 
 /// What a finding says about the whole statement, whatever led to it.
-pub fn facts(workload: &Workload, statement: &StatementFamily) -> Option<Box<FindingStatement>> {
+pub fn facts<P, C, V, W>(
+    workload: &Workload<P, C, V, W>,
+    statement: &StatementFamily,
+) -> Option<Box<FindingStatement>> {
     let ranked = workload.contributors.as_ref()?;
     Some(Box::new(FindingStatement {
         statement: statement.clone(),
@@ -209,7 +212,7 @@ fn decision(case: WorkShare<'_>) -> Result<Decision<WorkShare<'_>>> {
 }
 
 /// The queries of the report that are this statement, the one with most time first.
-pub fn queries_of(workload: &Workload, statement: &StatementFamily) -> Vec<QueryRef> {
+pub fn queries_of<P, C, V, W>(workload: &Workload<P, C, V, W>, statement: &StatementFamily) -> Vec<QueryRef> {
     let mut queries: Vec<_> =
         workload.queries.iter().filter(|query| query.statement.as_ref() == Some(&statement.id)).collect();
     queries.sort_by(|one, other| other.total_time_ms.total_cmp(&one.total_time_ms));

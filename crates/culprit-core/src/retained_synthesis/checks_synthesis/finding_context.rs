@@ -74,7 +74,7 @@ pub(super) fn with_its_case(
     measured: Option<DiagnosticEvidenceRef>,
     looked_at: &DerivedWhen,
 ) -> Result<(Finding, DerivedCase)> {
-    make_room(&mut finding, &|finding| case::has_room_for(&finding.facts.base));
+    make_room(&mut finding, &case::has_room_for);
     let case = case::of_finding(&finding, &finding.facts.base, text, measured, looked_at)?;
     finding.facts.base.recorded_statement = None;
     Ok((finding, case))

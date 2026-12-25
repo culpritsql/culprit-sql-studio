@@ -9,19 +9,20 @@ use culprit_model::{
 };
 use std::collections::HashMap;
 
-/// Shorten the lists until the finding fits, or until only one query is left, without its plans.
-pub fn make_room<F: RefinableFinding>(finding: &mut F, fits: &dyn Fn(&F) -> bool) {
-    let Some(recorded) = finding.facts().recorded_statement.as_deref() else { return };
+/// Shorten the lists until the statement fits, and let the finding say so.
+pub fn make_room<F: RefinableFinding>(finding: &mut F, fits: &dyn Fn(&FindingStatement) -> bool) {
+    let Some(recorded) = finding.facts_mut().recorded_statement.as_deref_mut() else { return };
+    let listed = shorten_until(recorded, fits);
+    listed.into_iter().for_each(|sentence| append_summary_message(finding, sentence));
+}
+
+/// Shorten the lists until the statement fits, or until only one query is left, without its plans. The answer says what
+/// the lists don't have.
+pub fn shorten_until(recorded: &mut FindingStatement, fits: &dyn Fn(&FindingStatement) -> bool) -> Vec<Message> {
     let members = recorded.statement.members.iter();
     let plans: HashMap<_, _> = members.map(|member| (member.query.clone(), member.plans.len())).collect();
-    while !fits(finding) {
-        let recorded = finding.facts_mut().recorded_statement.as_deref_mut();
-        if !recorded.is_some_and(|recorded| shorten(recorded, &plans)) {
-            break;
-        }
-    }
-    let listed = finding.facts().recorded_statement.as_deref().map(what_is_listed);
-    listed.into_iter().flatten().for_each(|sentence| append_summary_message(finding, sentence));
+    while !fits(recorded) && shorten(recorded, &plans) {}
+    what_is_listed(recorded)
 }
 
 /// The longest list loses half. `plans` says how many each query has. `false` when nothing is left to shorten.

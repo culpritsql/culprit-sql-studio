@@ -7,6 +7,7 @@ use culprit_model::{
     finding::Confidence,
     i18n::{Message, MessageValue},
     message,
+    workload::share::RecordedShare,
 };
 use culprit_protocol::derived_diagnosis::{
     CaseVerdict, DerivedConfidence, DerivedImpact, DerivedWaiting, participants::DerivedParticipants,
@@ -75,7 +76,11 @@ fn reasons(case: &Case, status: Status) -> Vec<culprit_model::LocalizedText> {
 
 impl Waits {
     /// `earlier` is what an answer about the same case said before. What was seen then still happened.
-    pub(super) fn of(case: &DerivedParticipants, earlier: Option<&DerivedImpact>) -> Self {
+    pub(super) fn of(
+        case: &DerivedParticipants,
+        mut shares: Vec<RecordedShare>,
+        earlier: Option<&DerivedImpact>,
+    ) -> Self {
         let mut moments: BTreeMap<String, Moment> = BTreeMap::new();
         let waits = |entry: &&DerivedParticipant| entry.is(Role::Affected) || entry.is(Role::IntermediateBlocker);
         for entry in case.entries.iter().filter(waits) {
@@ -118,14 +123,21 @@ impl Waits {
             longest_ms: longest,
         });
         let waited = moments.values().map(|moment| moment.waited_ms).max().unwrap_or_default();
-        let mut score = score(longest.map(|_| waited));
-        if let Some(DerivedImpact { score: before, waiting: seen, shares: _ }) = earlier {
-            score = score.max(*before);
+        // If no hour of the statement can be read any more, the earlier answer still has its shares.
+        if shares.is_empty() {
+            shares = earlier.map(|earlier| earlier.shares.clone()).unwrap_or_default();
+        }
+        let mut score = score(longest.map(|_| waited), &shares);
+        if let Some(DerivedImpact { score: before, waiting: seen, shares: had }) = earlier {
+            // An answer that had measured nothing had only guessed how bad it is.
+            if !had.is_empty() || seen.as_ref().is_some_and(|seen| seen.longest_ms.is_some()) {
+                score = score.max(*before);
+            }
             let longest = seen.iter().chain(&waiting).filter_map(|waiting| waiting.longest_ms).max();
             waiting = seen.iter().chain(&waiting).rev().max_by_key(|waiting| waiting.requests).cloned();
             waiting.iter_mut().for_each(|waiting| waiting.longest_ms = longest);
         }
-        Self { moments, impact: DerivedImpact { score, waiting, shares: Vec::new() } }
+        Self { moments, impact: DerivedImpact { score, waiting, shares } }
     }
 
     /// How many waited at that time, and for how long at most. `None` if nobody was seen waiting then.
@@ -140,12 +152,11 @@ pub(super) fn within_scale(score: f64) -> f64 {
     if score.is_finite() { score.clamp(0.0, 100.0) } else { 0.0 }
 }
 
-/// `None` if nobody measured how long it took.
-fn score(waited_ms: Option<u64>) -> f64 {
-    match waited_ms {
-        Some(waited) => share_score(waited as f64 / WAITED_LIKE_ALL_WORK_MS),
-        None => severity_score(Severity::Medium),
-    }
+/// The worst of what was measured: `None` if nobody measured how long it took, and no share if nobody measured the work.
+fn score(waited_ms: Option<u64>, shares: &[RecordedShare]) -> f64 {
+    let waited = waited_ms.map(|waited| waited as f64 / WAITED_LIKE_ALL_WORK_MS);
+    let parts = waited.into_iter().chain(shares.iter().map(RecordedShare::ratio));
+    parts.map(share_score).reduce(f64::max).unwrap_or_else(|| severity_score(Severity::Medium))
 }
 
 /// Who was the end of the wait at one time, with those who waited then. It is the time for which most is known. Somebody

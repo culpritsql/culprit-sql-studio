@@ -1,8 +1,10 @@
 //! Existing native interpreters own qualification and wording; this adapter only selects their exact original.
 use crate::evidence::NativeProjection;
 use crate::facts::EngineFact;
-use crate::retained_synthesis::{activity, operational_reports::SingleSource};
-use crate::telemetry::{ActivityObservation, NativeDataset, NativeDiagnosticReport, ProviderIncident};
+use crate::retained_synthesis::{activity, operational_reports::SingleSource, report_parts::ReportPartsBuilder};
+use crate::telemetry::{
+    ActivityObservation, DiagnosticPopulation, NativeDataset, NativeDiagnosticReport, ProviderIncident,
+};
 use culprit_check_kit::incident_limit::Trouble;
 use culprit_checks::{
     blocking::{EarlierRead, SeenAt},
@@ -124,7 +126,7 @@ impl<'a> IncidentExplanations<'a> {
         let report = self.select_report(episode)?;
         // Job history and commit context may read beyond the report and the first basis.
         culprit_evidence::original_projection::admit_originals_in(self.originals.all(), roster)?;
-        self.explain(episode, report, roster)
+        self.explain(episode, report, roster, None)
     }
 
     /// The batch has already checked engine ownership for this selection before running any checks.
@@ -133,7 +135,7 @@ impl<'a> IncidentExplanations<'a> {
         replay: &super::NativeReplay<'_>,
         episode: &DiagnosticEpisode,
     ) -> Result<JudgedExplanation> {
-        self.explain(episode, self.select_report(episode)?, replay.engine.roster())
+        self.explain(episode, self.select_report(episode)?, replay.engine.roster(), Some(replay.builder))
     }
 
     fn select_report<'r>(&self, episode: &'r DiagnosticEpisode) -> Result<Option<SelectedReport<'a, 'r>>> {
@@ -175,6 +177,7 @@ impl<'a> IncidentExplanations<'a> {
         episode: &DiagnosticEpisode,
         report: Option<SelectedReport<'a, '_>>,
         roster: &Roster,
+        rankings: Option<&dyn ReportPartsBuilder>,
     ) -> Result<JudgedExplanation> {
         #[cfg(test)]
         self.explanation_started.get_or_init(|| ());
@@ -191,7 +194,7 @@ impl<'a> IncidentExplanations<'a> {
         // Whoever was there when it opened keeps its place. Every later answer adds to it.
         case.add(self.opening(episode)?)?;
         if let Some(selected) = report {
-            case.add(from_report(selected, episode, &self.jobs, roster)?)?;
+            case.add(from_report(selected, episode, &self.jobs, roster, rankings)?)?;
         }
         if unexplained && let Some(task) = episode.signal.task_point() {
             case.add(task.unanswered(episode.issue.as_ref()))?;
@@ -240,7 +243,10 @@ impl<'a> IncidentExplanations<'a> {
         let mut opening = Explanation::default();
         if let Some(seen) = self.first_reading(episode)? {
             opening.participants = seen;
-        } else if let Some(measured) = queries::of_incident(&self.originals, episode)? {
+        } else if episode.signal.heavy_statement().is_none()
+            // Its report has the whole hour, and names it with all its queries.
+            && let Some(measured) = queries::of_incident(&self.originals, episode)?
+        {
             opening.participants.add(measured)?;
         }
         Ok(opening)
@@ -286,6 +292,7 @@ fn from_report<'a>(
     episode: &DiagnosticEpisode,
     jobs: &job_history::JobHistory<'a>,
     roster: &Roster,
+    rankings: Option<&dyn ReportPartsBuilder>,
 ) -> Result<Explanation> {
     let SelectedReport { original, position, .. } = selected;
     let engine = RetainedAccess::resolve(roster, original.source().target.engine())?;
@@ -294,7 +301,12 @@ fn from_report<'a>(
         ReportInput::CurrentRequest => current_work(original, position, engine.owner(), engine.roster()),
         ReportInput::Native(report) => selected.explain_native(report, engine),
         ReportInput::Original(observation) => observation.explain(original, position, engine),
-        ReportInput::Statement(opened) => Ok(culprit_checks::work_share::incident::explanation(opened)),
+        ReportInput::Statement(opened) => match &episode.scope.population {
+            DiagnosticPopulation::QueryHistory { history } => {
+                queries::of_hour(original, history, opened, engine, rankings)
+            }
+            _ => Err(locate_error!(invalid())),
+        },
         ReportInput::Provider(incident) => {
             let native = incident.native();
             let mut explanation = Explanation::from_messages(

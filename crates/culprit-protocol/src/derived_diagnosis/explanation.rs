@@ -14,6 +14,7 @@ use culprit_model::{
     error_detail::DeliveryProblem,
     i18n::{Message, ReportText},
     message,
+    workload::share::RecordedShare,
 };
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -27,6 +28,8 @@ pub struct IncidentExplanation {
     pub context_evidence: Vec<IncidentHistoryEvidence>,
     /// Who and what took part, and who waited for whom, as this answer shows it.
     pub participants: DerivedParticipants,
+    /// How much of all recorded work the statement of the case did, if somebody measured it.
+    pub shares: Vec<RecordedShare>,
 }
 
 impl IncidentExplanation {

@@ -1,11 +1,21 @@
-use super::{DiagnosticEpisode, FindingContext, IncidentReferences, Result, TelemetryRecord, invalid};
+use super::{
+    DiagnosticEpisode, FindingContext, IncidentReferences, ReportPartsBuilder, Result, RetainedAccess, TelemetryRecord,
+    explanations::Explanation, invalid,
+};
 use crate::evidence::{NativeProjection, NativeRange};
 use crate::telemetry::SourceObservation;
+use culprit_checks::{case, query_ranking::rank_statements, work_share};
 use culprit_evidence::original_projection::{
-    analysis::AnalysisBudget, finding::FindingEvidence, window::history::index::HistoryInput,
+    analysis::AnalysisBudget,
+    finding::FindingEvidence,
+    window::{PreparedPopulation, history::index::HistoryInput},
 };
-use culprit_model::locate_error;
-use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
+use culprit_model::{
+    derived_diagnosis::CollectedQueryPopulation,
+    locate_error,
+    plan::{DefinitionPayload, PayloadUnavailable},
+    workload::heavy::HeavyStatement,
+};
 use culprit_protocol::derived_diagnosis::{
     DerivedFindingScope,
     participants::{DerivedParticipant, DerivedStatement, DerivedStatementIdentity, DerivedWhen},
@@ -80,6 +90,38 @@ pub(super) fn of_incident(
     opening()
 }
 
+/// The incident of a statement that needed a large part of an hour. The hour is ranked again, as for its findings, so both
+/// say the same about the statement.
+pub(super) fn of_hour(
+    original: &NativeProjection<'_>,
+    of: &CollectedQueryPopulation,
+    opened: &HeavyStatement,
+    engine: RetainedAccess<'_>,
+    rankings: Option<&dyn ReportPartsBuilder>,
+) -> Result<Explanation> {
+    let said = work_share::incident::explanation(opened);
+    let Some(statements) = rankings.and_then(|rankings| rankings.recorded_statements(engine.owner())) else {
+        return Ok(said);
+    };
+    let history = HistoryInput::<NativeRange>::require(original)?.index(None)?;
+    // Nobody looks at the plans here.
+    let populations = history.prepare(engine.owner(), |_| Ok(None), |hour| Some(rank_statements(statements, hour)))?;
+    for population in populations {
+        let PreparedPopulation { population, query_inputs, workload, .. } = population?;
+        let Some(workload) = workload.filter(|_| population == *of) else { continue };
+        let ranked = workload.contributors.iter().flat_map(|ranked| &ranked.statements);
+        let mut ranked = ranked.filter(|one| one.members.iter().any(|member| opened.queries.contains(&member.query)));
+        let Some(statement) = ranked.next() else { continue };
+        let Some(recorded) = work_share::facts(&workload, statement) else { continue };
+        let queries = work_share::queries_of(&workload, statement);
+        let FindingEvidence { text, measured, .. } =
+            history.finding(&population, &query_inputs, &queries, Some(statement))?;
+        let Some(measured) = measured else { continue };
+        return case::of_recorded_work(said, *recorded, text, measured, &DerivedWhen::look(opened.hour.canonical()));
+    }
+    Ok(said)
+}
+
 fn has_text(measured: &DerivedParticipant) -> bool {
     measured.statements.iter().any(|known| known.statement().sql.is_available())
 }
@@ -110,13 +152,111 @@ pub fn from_record(original: &NativeProjection<'_>, position: usize) -> Result<O
 
 #[cfg(test)]
 mod tests {
-    use super::{HistoryInput, NativeRange, TelemetryRecord};
+    use super::{HistoryInput, NativeRange, ReportPartsBuilder, TelemetryRecord};
     use crate::retained_synthesis::collected_evidence::analyze_in;
+    use crate::retained_synthesis::report_parts::ReportInput;
     use crate::test_support::captures::{self, ReadOnlyFixture};
+    use culprit_check_kit::recorded_statement::{
+        CallLevel, RecordedStatements, StatementHash, StatementIdentity, TextKey,
+    };
     use culprit_evidence::analytical::evidence::EvidenceFamily;
     use culprit_model::{
         derived_diagnosis::CollectedAnalysisLimit, finding::QueryRef, runtime_measurement::RuntimeMetricKey,
+        workload::family::RecordedQuery,
     };
+
+    /// The example's own engine can't tell which queries are one statement. Here each text is one.
+    struct EachText;
+
+    impl RecordedStatements for EachText {
+        fn identify<'q>(&self, query: &RecordedQuery<'q>) -> Option<StatementIdentity<'q>> {
+            Some(StatementIdentity {
+                hash: StatementHash::NotKept { schema: "public" },
+                text_key: TextKey::NotKept,
+                text: query.text,
+                told_apart_by: Default::default(),
+                object: None,
+                level: CallLevel::NotRecorded,
+            })
+        }
+    }
+
+    struct Ranks(crate::analysis::Pipeline);
+
+    impl ReportPartsBuilder for Ranks {
+        fn recorded_statements(&self, _: culprit_model::Engine) -> Option<&'static dyn RecordedStatements> {
+            Some(&EachText)
+        }
+        fn required_capabilities(
+            &self,
+            roster: &culprit_model::Roster,
+        ) -> std::collections::BTreeSet<culprit_model::Capability> {
+            self.0.required_capabilities(roster)
+        }
+        fn build(&self, input: ReportInput<'_>) -> culprit_model::Result<crate::Report> {
+            self.0.build(input)
+        }
+    }
+
+    /// The incident of a statement and the finding of the same hour can't say two different things.
+    #[tokio::test]
+    async fn the_incident_of_an_expensive_hour_names_its_statement_as_the_finding_does() {
+        use super::{HeavyStatement, RetainedAccess, case, of_hour};
+        use culprit_model::{
+            UtcInstant,
+            derived_diagnosis::DerivedAttributionStatus,
+            workload::{family::StatementId, heavy::HeavyWork, share::WorkMeasure},
+        };
+        use culprit_protocol::query_definitions::StatementReferencesExt;
+
+        let (source, rows) = captures::orders_history();
+        let families = [
+            EvidenceFamily::QueryDefinitions,
+            EvidenceFamily::PlanDefinitions,
+            EvidenceFamily::QueryRuntime,
+            EvidenceFamily::QueryWaits,
+        ];
+        let capture = ReadOnlyFixture::capture_selected(source, rows, 480, "2020-01-01T12:00:00Z", &families).await;
+        let original = capture.verified_original().unwrap();
+        let roster = culprit_portable_roster::builtin_roster();
+        let pipeline = Ranks(crate::analysis::Pipeline::builtin());
+        let population = analyze_in(&capture, None, &pipeline.0, &roster).unwrap().analyses[0].population.clone();
+        let query = original
+            .records()
+            .iter()
+            .find_map(|row| match &row.row().record {
+                TelemetryRecord::QueryRuntime(runtime) => runtime.key.references.query_identity(),
+                _ => None,
+            })
+            .unwrap();
+        let work = HeavyWork {
+            measure: WorkMeasure::Elapsed,
+            own_seconds: 900,
+            whole_seconds: 1_000,
+            highest_before_seconds: 20,
+            hours_read: 24,
+            last: None,
+            is_unusual: true,
+        };
+        let opened = HeavyStatement {
+            statement: StatementId::HashOnly { hash: "0123456789ABCDEF".into(), schema: None },
+            text_rules: culprit_checks::query_family::recorded::TEXT_RULES,
+            hour: UtcInstant::parse("2020-01-01T11:00:00Z").unwrap(),
+            queries: vec![query],
+            work: vec![work],
+        };
+        let engine = RetainedAccess::resolve(&roster, original.source().target.engine()).unwrap();
+
+        let unranked = of_hour(&original, &population, &opened, engine, None).unwrap();
+        assert!(unranked.participants.is_empty() && !unranked.claims.is_empty());
+        let mut answer = case::CaseExplanation::default();
+        answer.add(of_hour(&original, &population, &opened, engine, Some(&pipeline)).unwrap()).unwrap();
+        let case::JudgedExplanation { explanation, verdict } = answer.judge();
+        assert_eq!(verdict.status, DerivedAttributionStatus::StatementConfirmed, "{:#?}", explanation.participants);
+        assert!(!verdict.impact.shares.is_empty() && verdict.impact.score > 0.0, "{:?}", verdict.impact);
+        let [statement] = explanation.participants.entries[0].statements.as_slice() else { panic!("one statement") };
+        assert!(statement.statement().sql.is_available());
+    }
 
     #[tokio::test]
     async fn a_history_incident_links_its_measurement_and_only_the_definition_that_supplied_its_statement() {

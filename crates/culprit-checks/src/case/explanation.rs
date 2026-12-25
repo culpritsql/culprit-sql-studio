@@ -8,7 +8,7 @@ use culprit_protocol::derived_diagnosis::{
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CaseExplanation {
-    /// Its participants stay empty: they are in the case.
+    /// Its participants and its shares stay empty: they are in the case.
     words: IncidentExplanation,
     pub(super) case: Case,
     /// The words of the answer before this one, if a part of what it had can't be read any more.
@@ -25,9 +25,18 @@ pub struct JudgedExplanation {
 impl CaseExplanation {
     pub fn add(&mut self, answer: IncidentExplanation) -> Result<()> {
         // A new part of an answer has to find its place here.
-        let IncidentExplanation { victim_summary, claims, action, verify, limitations, context_evidence, participants } =
-            answer;
+        let IncidentExplanation {
+            victim_summary,
+            claims,
+            action,
+            verify,
+            limitations,
+            context_evidence,
+            participants,
+            shares,
+        } = answer;
         self.case.merge(participants)?;
+        self.case.measured(shares);
         let words = &mut self.words;
         let append: [(_, fn(&mut IncidentExplanation, Message)); 3] = [
             (victim_summary, IncidentExplanation::append_victim_message),
