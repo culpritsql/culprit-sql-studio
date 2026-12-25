@@ -229,7 +229,10 @@ async fn seal_source_records(
     files.finish(0).unwrap()
 }
 pub(crate) async fn complete(outbox: &mut Outbox) -> CollectionManifest {
-    let mut lease = outbox.reserve("fixture", &request()).await.unwrap();
+    complete_for(outbox, "fixture").await
+}
+pub(crate) async fn complete_for(outbox: &mut Outbox, connection: &str) -> CollectionManifest {
+    let mut lease = outbox.reserve(connection, &request()).await.unwrap();
     let manifest = sealed(&mut lease).await;
     lease.finish().await.unwrap();
     manifest

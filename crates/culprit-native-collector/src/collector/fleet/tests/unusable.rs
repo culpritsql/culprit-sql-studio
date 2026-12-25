@@ -105,20 +105,24 @@ async fn a_run_says_once_for_each_database_what_earlier_runs_left() {
     let inventory = servers(ScheduledCollection::Snapshot { dataset: SnapshotDataset::Settings });
     let journal = FleetJournal::open(&root.path().join("state"), &inventory, "one").await.unwrap();
     let mut outbox = outbox(&root.path().join("outbox")).await;
+    // The backend of these tests saves nothing itself.
+    for connection in ["first", "second"] {
+        crate::collector::outbox::tests::complete_for(&mut outbox, connection).await;
+    }
     let (backend, told, delivery) = (Backend::new(), Told::default(), outbox.delivery());
     let mut runner = FleetRunner::new(&backend, &inventory, "one", &journal, &mut outbox).unwrap();
     collect_fleet(&mut runner, &delivery, &CancellationToken::new(), Some(3), &told, |_| Ok(())).await.unwrap();
     assert_eq!(told.take(), [""; 0], "every capture is complete");
 
-    let left = "UPDATE captures SET state='\"quarantined\"' WHERE connection='first';
-                UPDATE captures SET source_work='\"unconfirmed\"' WHERE connection='second'";
-    let change = || {
-        move |files: &mut crate::collector::outbox::Files| {
-            files.journal.test_conn().execute_batch(left).unwrap();
-            Ok(())
-        }
-    };
-    delivery.files.run(change).await.unwrap();
+    for left in [
+        "UPDATE captures SET state='\"quarantined\"' WHERE connection='first'",
+        "UPDATE captures SET source_work='\"unconfirmed\"' WHERE connection='second'",
+    ] {
+        let change = || {
+            move |files: &mut crate::collector::outbox::Files| Ok(files.journal.test_conn().execute(left, []).unwrap())
+        };
+        assert_eq!(delivery.files.run(change).await.unwrap(), 1, "{left}");
+    }
     let mut reads = 0;
     let report = |_: &culprit_protocol::FleetCollectionEvent| {
         reads += 1;
