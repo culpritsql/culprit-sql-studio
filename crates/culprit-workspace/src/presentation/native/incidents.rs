@@ -88,6 +88,7 @@ mod tests {
 
     fn evidence(session: &str) -> DiagnosticEvidenceRef {
         DiagnosticEvidenceRef {
+            origin: Default::default(),
             capture: CaptureIdentity {
                 observation_id: "obs-1".into(),
                 revision: Some(CaptureRevision {

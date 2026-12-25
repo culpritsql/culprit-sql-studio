@@ -9,8 +9,11 @@ use culprit_model::{
     message,
     workload::share::RecordedShare,
 };
-use culprit_protocol::derived_diagnosis::{
-    CaseVerdict, DerivedConfidence, DerivedImpact, DerivedWaiting, participants::DerivedParticipants,
+use culprit_protocol::{
+    EvidenceOrigin,
+    derived_diagnosis::{
+        CaseVerdict, DerivedConfidence, DerivedImpact, DerivedWaiting, participants::DerivedParticipants,
+    },
 };
 use std::{cmp::Reverse, collections::BTreeMap};
 
@@ -70,8 +73,27 @@ fn reasons(case: &Case, status: Status) -> Vec<culprit_model::LocalizedText> {
             }
         }
     }
-    reasons.truncate(MOST_REASONS);
-    reasons.into_iter().map(Into::into).collect()
+    let limits = limits_of_the_look(&case.participants);
+    reasons.truncate(MOST_REASONS - limits.len());
+    reasons.into_iter().chain(limits).map(Into::into).collect()
+}
+
+/// What nobody can know from evidence that isn't in a capture: the collector looks again and again, a scan or a live view
+/// only once.
+fn limits_of_the_look(case: &DerivedParticipants) -> Vec<Message> {
+    let origins = || case.evidence().map(|receipt| receipt.origin).filter(|origin| *origin != EvidenceOrigin::Capture);
+    if origins().next().is_none() {
+        return Vec::new();
+    }
+    let seen_at_a_moment = case.entries.iter().any(|entry| !entry.sightings.is_empty())
+        || !case.edges.is_empty()
+        || !case.shared_waits.is_empty();
+    let mut limits =
+        vec![if seen_at_a_moment { message!("view.case.limit.one_look") } else { message!("view.case.limit.one_scan") }];
+    if origins().any(|origin| origin == EvidenceOrigin::LiveView) {
+        limits.push(message!("view.case.limit.only_in_this_view"));
+    }
+    limits
 }
 
 impl Waits {

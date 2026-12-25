@@ -32,7 +32,7 @@ pub(crate) fn first() -> DiagnosticRevision {
         measurement_scope: culprit_model::MeasurementScope::Database,
         native_epoch: Some("native-process".into()),
     };
-    let reference = DiagnosticEvidenceRef {
+    let reference = DiagnosticEvidenceRef { origin: Default::default(),
         capture: CaptureIdentity {
             observation_id: "native-first".into(),
             revision: Some(CaptureRevision {

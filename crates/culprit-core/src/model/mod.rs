@@ -365,7 +365,7 @@ mod telemetry_model {
 
     impl LiveState {
         /// Records what only the finished read can say: which sessions `profile`, the engine's own classifier, calls
-        /// idle in a transaction, and whether everyone who waits was found.
+        /// idle in a transaction, whether everyone who waits was found, and who is responsible for each chain.
         pub fn finish_read(&mut self, profile: &culprit_model::Profile) {
             let idle_in_transaction = self
                 .sessions
@@ -377,6 +377,15 @@ mod telemetry_model {
                 .collect();
             self.finished.blocking_incomplete = self.blocking_incomplete();
             self.finished.idle_in_transaction = idle_in_transaction;
+            let Some(blocking) = &mut self.blocking else { return };
+            let read = culprit_checks::case::live::LiveRead {
+                engine: &profile.id,
+                grammar: profile.grammar,
+                taken_at: &self.taken_at,
+                sessions: &self.sessions,
+                is_complete: !self.finished.blocking_incomplete,
+            };
+            self.notes.extend(culprit_checks::case::live::answer(blocking, profile, &read));
         }
 
         /// How many sessions wait for another one. Every answer about live sessions gives this number.

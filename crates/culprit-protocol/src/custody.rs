@@ -9,6 +9,8 @@ use ts_rs::TS;
 
 pub(crate) mod canonical;
 pub use canonical::{DiagnosticOriginalRow, DiagnosticOriginals};
+mod look;
+pub use look::Look;
 pub(super) mod original_receipts;
 mod response;
 mod saved_manifest;
@@ -432,11 +434,35 @@ impl DiagnosticCaptureRef {
     }
 }
 
+/// Where the row of a reference can be found again.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, Default, PartialEq, Eq, Hash, culprit_model::EngineOwners)]
+#[serde(rename_all = "kebab-case")]
+#[engine_owners(api = culprit_model)]
+pub enum EvidenceOrigin {
+    /// In a capture that the collector keeps in its queue and in the archive.
+    #[default]
+    Capture,
+    /// In a saved scan. The observation has the scan's ID, and the row its number there.
+    Scan,
+    /// Only in what is on the screen, until somebody saves it.
+    LiveView,
+}
+
+impl EvidenceOrigin {
+    fn is_capture(&self) -> bool {
+        *self == Self::Capture
+    }
+}
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, Hash)]
 #[serde(deny_unknown_fields)]
 #[derive(culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
 pub struct DiagnosticEvidenceRef {
+    /// Without it, the row is in a capture.
+    #[serde(default, skip_serializing_if = "EvidenceOrigin::is_capture")]
+    #[ts(as = "Option<EvidenceOrigin>", optional)]
+    pub origin: EvidenceOrigin,
     pub capture: CaptureIdentity,
     pub manifest_sha256: String,
     pub source_scope_id: String,
@@ -451,7 +477,8 @@ pub struct DiagnosticEvidenceRef {
 impl DiagnosticEvidenceRef {
     /// Compare the full identity without allocating a fresh copy for each candidate capture.
     pub fn belongs_to(&self, capture: &DiagnosticCaptureRef) -> bool {
-        self.capture == capture.capture
+        self.origin.is_capture()
+            && self.capture == capture.capture
             && self.manifest_sha256 == capture.manifest_sha256
             && self.source_scope_id == capture.source_scope_id
     }
@@ -469,7 +496,16 @@ impl DiagnosticEvidenceRef {
         }
     }
     pub fn is_valid(&self) -> bool {
-        valid_capture_receipt(&self.capture, &self.manifest_sha256, &self.source_scope_id)
+        let has_its_origin = match self.origin {
+            EvidenceOrigin::Capture => self.capture.is_valid(),
+            // Only the collector numbers what it keeps.
+            EvidenceOrigin::Scan | EvidenceOrigin::LiveView => {
+                valid_key(&self.capture.observation_id) && self.capture.revision.is_none()
+            }
+        };
+        has_its_origin
+            && valid_digest(&self.manifest_sha256)
+            && valid_digest(&self.source_scope_id)
             && valid_digest(&self.batch_id)
             && batch_id(&self.capture.observation_id, self.stream).is_ok_and(|expected| expected == self.batch_id)
             && valid_digest(&self.record_id)

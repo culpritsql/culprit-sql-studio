@@ -2,7 +2,7 @@ use super::*;
 use serde_json::json;
 
 fn original() -> DiagnosticEvidenceRef {
-    DiagnosticEvidenceRef {
+    DiagnosticEvidenceRef { origin: Default::default(),
         capture: culprit_model::CaptureIdentity {
             observation_id: "fixture".into(),
             revision: Some(culprit_model::CaptureRevision {

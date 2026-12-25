@@ -2,7 +2,7 @@ use super::*;
 use crate::{
     activity::{ActivityBlockingStatus, ActivityCounters, RunKey, RunningRequest},
     batch_id,
-    custody::REPRESENTATION_VERSION,
+    custody::{EvidenceOrigin, REPRESENTATION_VERSION},
 };
 use culprit_model::{
     ActivityKey, Counter, DatabaseIdentity, NativeActivityIdentity,
@@ -47,6 +47,7 @@ fn request(database: &str, query: Option<&str>, plan: Option<&'static str>, ran_
     let engine = EngineId::from_static("fixture");
     Request {
         parent: DiagnosticEvidenceRef {
+            origin: EvidenceOrigin::Capture,
             batch_id: batch_id("poll", TelemetryStream::ActivityObservations).unwrap(),
             capture: CaptureIdentity { observation_id: "poll".into(), revision: None },
             manifest_sha256: digest(b"manifest"),

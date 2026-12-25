@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
-    CollectionTarget, DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeRecordIdentity,
-    REPRESENTATION_VERSION, SourcePartition, TelemetryStream, batch_id,
+    CollectionTarget, DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticEvidenceRef, EvidenceOrigin,
+    NativeRecordIdentity, REPRESENTATION_VERSION, SourcePartition, TelemetryStream, batch_id,
     diagnostic_revision::{EpisodeRevision, TransitionViolation},
     diagnostic_scope::{DiagnosticPopulation, DiagnosticScope},
 };
@@ -27,6 +27,7 @@ fn seen_in(hour: i64) -> DiagnosticEvidenceRef {
     let capture = format!("hour-{hour}");
     let stream = TelemetryStream::QueryRuntime;
     DiagnosticEvidenceRef {
+        origin: EvidenceOrigin::Capture,
         manifest_sha256: digest(&capture),
         source_scope_id: digest("history"),
         stream,

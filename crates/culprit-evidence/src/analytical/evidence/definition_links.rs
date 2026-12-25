@@ -89,7 +89,7 @@ fn locator<D: EvidenceDomain>(
 ) -> Result<DiagnosticEvidenceRef> {
     let manifest = range.manifest();
     let row = batch.rows.get(ordinal).ok_or_else(|| locate_error!(invalid()))?;
-    let reference = DiagnosticEvidenceRef {
+    let reference = DiagnosticEvidenceRef { origin: Default::default(),
         capture: manifest.capture.clone(),
         manifest_sha256: manifest.capture_manifest_sha256.clone(),
         source_scope_id: D::captured_range(&manifest.source)?.scope_id,

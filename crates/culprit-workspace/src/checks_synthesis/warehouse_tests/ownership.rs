@@ -348,7 +348,7 @@ async fn incident_contributors_must_share_the_scope_and_the_rows_typed_owner() {
         let TelemetryRecord::Activity(actor) = &exported.record else { panic!("activity") };
         let reference = if foreign_native {
             assert!(original.reference(0).is_err());
-            DiagnosticEvidenceRef {
+            DiagnosticEvidenceRef { origin: Default::default(),
                 capture: exported.capture.clone(),
                 manifest_sha256: original.capture_manifest_sha256().into(),
                 source_scope_id: original.source().captured_range().unwrap().scope_id.clone(),

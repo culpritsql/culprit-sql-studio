@@ -382,7 +382,7 @@ mod tests {
         };
         description.analysis_id = description.expected_analysis_id().unwrap();
         let db = DatabaseIdentity::server(EngineId::from_static("mssql"), "app", "fixture.invalid", 1433, None);
-        let reference = DiagnosticEvidenceRef {
+        let reference = DiagnosticEvidenceRef { origin: Default::default(),
             capture: capture.capture,
             manifest_sha256: capture.manifest_sha256,
             source_scope_id: capture.source_scope_id,

@@ -134,7 +134,7 @@ impl Synthesizer for InventedInformationalReference {
         let capture = input.primary();
         let (position, row) = capture.records().iter().enumerate().find(|(_, row)| row.record_id.is_none()).unwrap();
         assert!(capture.reference(position).is_err());
-        let invented = DiagnosticEvidenceRef {
+        let invented = DiagnosticEvidenceRef { origin: Default::default(),
             capture: capture.original().capture.clone(),
             manifest_sha256: capture.original().manifest_sha256.clone(),
             source_scope_id: capture.original().source_scope_id.clone(),

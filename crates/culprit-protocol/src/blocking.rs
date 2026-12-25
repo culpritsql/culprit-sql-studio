@@ -9,7 +9,7 @@ use culprit_model::{
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::Session;
+use crate::{Session, derived_diagnosis::DerivedCase};
 use crate::activity::{ActivityWaitOwner, LockWait};
 
 mod earlier_texts;
@@ -185,6 +185,10 @@ pub struct BlockingChain<Native> {
     #[ts(as = "String")]
     pub advice: ReportText,
     pub tree: BlockNode<Native>,
+    /// Who is responsible, by the same rules as in an incident. An incident that shows this chain has its own answer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub case: Option<Box<DerivedCase>>,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]

@@ -254,6 +254,7 @@ fn build_chain_in<Native: Clone, C: BlockingClassifier + ?Sized>(
         headline,
         advice,
         tree,
+        case: None,
     }
 }
 

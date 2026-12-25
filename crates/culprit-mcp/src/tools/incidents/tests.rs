@@ -905,7 +905,7 @@ fn a_session_without_sql_arrives_with_its_client_its_wait_and_whom_it_waited_for
     let row_of = |id: &str| {
         let session = culprit_model::NativeActivityIdentity { id: id.into(), generation: "login".into() };
         let key = culprit_model::ActivityKey { session, request: None, transaction: None };
-        culprit_protocol::DiagnosticEvidenceRef {
+        culprit_protocol::DiagnosticEvidenceRef { origin: Default::default(),
             native_key: culprit_protocol::NativeRecordIdentity::Activity(key),
             record_id: digest(id.as_bytes()),
             row_ordinal: id.parse().unwrap(),
