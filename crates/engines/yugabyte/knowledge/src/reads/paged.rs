@@ -58,9 +58,8 @@ pub(super) fn statements(read: &Registration, server: &Probe) -> Result<Vec<Stri
     let grammar = culprit_yugabyte_portable::PROFILE.grammar();
     if let Some(layout) = layout.as_ref().filter(|_| recipe == Recipe::Statements) {
         statements.push(layout.survey(server, read.limit.max_snapshot_rows));
-        // The amounts in the condition come from the survey.
-        let condition = Some("(s.calls::float8>0::float8)");
-        statements.push(query(recipe, server, Some(layout), condition, &read.limit, grammar)?);
+        let condition = layout.0.declared_condition()?;
+        statements.push(query(recipe, server, Some(layout), Some(&condition), &read.limit, grammar)?);
     }
     statements.push(query(recipe, server, layout.as_ref(), None, &read.limit, grammar)?);
     Ok(statements)

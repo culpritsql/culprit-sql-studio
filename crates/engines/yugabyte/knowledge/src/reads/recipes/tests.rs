@@ -11,7 +11,7 @@ use crate::{
     paged_capture::PageRead,
     probe::{decode_probe, nodes_sql},
     reads::{
-        fixture::{BACKEND, NODE, NOW, REQUEST, probe, row, survey},
+        fixture::{BACKEND, NODE, NOW, REQUEST, probe, row},
         fixture_owner,
         operational::OperationalCapture,
         paged::PageCapture,
@@ -61,7 +61,7 @@ impl Session {
             TRUSTED_EXTENSION_FUNCTION_SQL => one("trusted", "t"),
             RELATION_COLUMNS_SQL => known_columns().iter().map(|name| row(&[("attname", Some(name))])).collect(),
             _ if sql == probe_sql() => vec![self.probe.clone()],
-            _ if sql.starts_with("WITH k AS ") => vec![survey(if self.crowded { "5001" } else { "500" })],
+            _ if sql.starts_with("WITH k AS ") => vec![survey(self.crowded)],
             _ if sql == nodes_sql() => one("node", NODE),
             _ if sql == clock_sql() => one("at", NOW),
             _ if sql == statistics_visibility_sql() => one("visible", "t"),
@@ -73,6 +73,13 @@ impl Session {
             _ => vec![],
         }
     }
+}
+
+/// The amounts are whole numbers, so only digits differ from the statement that the row declares.
+fn survey(crowded: bool) -> Row {
+    let statements = if crowded { "5001" } else { "500" };
+    let smallest = ["w0", "w1", "w2", "w3", "w4"].map(|kind| (kind, Some("1")));
+    row(&[&smallest[..], &[("statements", Some(statements)), ("observed_at", Some(NOW))]].concat())
 }
 
 fn actor() -> Row {

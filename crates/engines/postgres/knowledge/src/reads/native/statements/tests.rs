@@ -7,7 +7,7 @@ use culprit_protocol::text_query::Row;
 
 use crate::{
     family::statement_selection::Selection, fixtures::statement_rows::*, instance::StatementCatalog,
-    statements::guarded_catalog,
+    statements::shipped_catalog,
 };
 #[test]
 fn native_and_scan_projection_share_exact_temporary_counts_units_and_timers() {
@@ -179,7 +179,7 @@ const EXTENSIONS: [(u32, &str, usize); 4] =
 fn guarded_counters_require_a_known_native_entry_bound_and_the_complete_layout_of_the_extension() {
     for (version, extension, columns) in EXTENSIONS {
         let mut meta = metadata(version);
-        meta.statements = Some(StatementCatalog { max_entries: Some(5000), ..guarded_catalog(version) });
+        meta.statements = Some(StatementCatalog { max_entries: Some(5000), ..shipped_catalog(version) });
         assert!(validate_guarded_counters(&meta, 5000).is_ok(), "{extension}");
         let known = guarded_columns(extension).unwrap();
         assert_eq!(known.len(), columns, "{extension}");
@@ -203,11 +203,26 @@ fn guarded_counters_require_a_known_native_entry_bound_and_the_complete_layout_o
     }
 }
 
+/// The documentation of each release lists the columns: 23 in 12, and 32 in 13.
+#[test]
+fn a_server_before_14_has_a_layout_that_no_profile_admits() {
+    for (version, extension, columns, total) in
+        [(120_000, "1.7", 23, "total_time"), (130_000, "1.8", 32, "total_exec_time")]
+    {
+        let shipped = shipped_catalog(version);
+        assert_eq!((shipped.extension_version.as_deref(), shipped.columns.len()), (Some(extension), columns));
+        assert!(shipped.columns.contains(total) && !shipped.columns.contains("toplevel"));
+        let mut meta = metadata(version);
+        meta.statements = Some(StatementCatalog { max_entries: Some(5000), ..shipped });
+        assert_eq!(validate_guarded_counters(&meta, 5000).unwrap_err().code, ErrorCode::Unsupported);
+    }
+}
+
 /// An upgraded server keeps the old version of the extension until somebody updates it.
 #[test]
 fn a_newer_server_with_an_older_version_of_the_extension_still_has_its_counters_read() {
     let mut meta = metadata(180_006);
-    meta.statements = Some(StatementCatalog { max_entries: Some(5000), ..guarded_catalog(140_000) });
+    meta.statements = Some(StatementCatalog { max_entries: Some(5000), ..shipped_catalog(140_000) });
     assert!(validate_guarded_counters(&meta, 5000).is_ok());
 }
 
@@ -384,7 +399,7 @@ fn a_selection_uses_the_columns_that_this_server_has() {
     assert!(old.contains("(s.temp_blks_read+s.temp_blks_written)::float8 AS w4"));
     assert!(!old.contains("wal_bytes") && !old.contains("plan_time"));
 
-    meta.statements = Some(guarded_catalog(meta.version));
+    meta.statements = Some(shipped_catalog(meta.version));
     let sql = survey_sql(&meta, 5_000, profile).unwrap();
     assert!(sql.contains("(s.total_exec_time+s.total_plan_time)::float8 AS w0"));
     assert!(sql.contains("(s.wal_bytes)::float8 AS w3"));

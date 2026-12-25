@@ -94,9 +94,18 @@ impl Work {
 
     /// The condition for a place, from the row of the survey.
     fn condition(&self, survey: &impl NativeRow) -> Result<String> {
+        self.above(|at| nonnegative(survey, &format!("w{at}")))
+    }
+
+    /// The condition as a read declares it before any survey. Only the amounts differ from the one that it sends.
+    pub fn declared_condition(&self) -> Result<String> {
+        self.above(|_| Ok(Some(0.)))
+    }
+
+    fn above(&self, least: impl Fn(usize) -> Result<Option<f64>>) -> Result<String> {
         let mut conditions = vec![];
         for (at, amount, _) in self.places(MAX_LISTED) {
-            conditions.push(match nonnegative(survey, &format!("w{at}"))? {
+            conditions.push(match least(at)? {
                 Some(least) => format!("({amount})::float8>{least}::float8"),
                 // Fewer statements have such an amount than there are places for it.
                 None => format!("({amount}) IS NOT NULL"),
@@ -130,6 +139,13 @@ mod tests {
         for listed in [1, 9, 10, 11, 499, 500, MAX_LISTED] {
             assert_eq!(places(listed).iter().sum::<u32>(), listed);
         }
+    }
+
+    #[test]
+    fn a_read_declares_its_condition_with_every_kind_of_work_and_no_amounts() {
+        let sent = work().condition(&Survey([Some("0"); 5])).unwrap();
+        assert_eq!(work().declared_condition().unwrap(), sent);
+        assert_eq!(sent.matches("::float8>0::float8").count(), 1 + OTHER_WORK);
     }
 
     #[test]

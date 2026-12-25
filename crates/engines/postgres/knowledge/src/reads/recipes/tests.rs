@@ -24,7 +24,7 @@ use crate::{
     },
     relation_locks,
     retention::{self, RetentionCoverage},
-    statements::guarded_catalog,
+    statements::shipped_catalog,
 };
 use culprit_model::{ActivityKey, NativeIdentity};
 use culprit_protocol::{
@@ -61,7 +61,7 @@ impl Host {
 
     fn metadata(&self) -> Row {
         let flag = |set| Some(if set { "t" } else { "f" });
-        let counters = guarded_catalog(self.version);
+        let counters = shipped_catalog(self.version);
         let columns = serde_json::to_string(&counters.columns).unwrap();
         row(&[
             ("build", Some(&format!("PostgreSQL {}.0", self.version / 10_000))),
@@ -82,6 +82,14 @@ impl Host {
             ("pgss_version", counters.extension_version.as_deref()),
             ("pgss_max_entries", Some("5000")),
         ])
+    }
+
+    /// The second state has one statement more than a read with the default budget lists.
+    fn survey(&self) -> Row {
+        let listed = CollectionBudget::default().max_snapshot_rows;
+        let statements = (listed + u32::from(self.second)).to_string();
+        let smallest = ["w0", "w1", "w2", "w3", "w4"].map(|kind| (kind, Some("1")));
+        row(&[&smallest[..], &[("statements", Some(statements.as_str())), ("observed_at", Some(AT))]].concat())
     }
 
     /// The first state gives the aggregates their newest column. The second hides the older views and the catalog.
@@ -169,6 +177,7 @@ impl Session {
             _ if is(backend_activity::blocking_owner_context_sql(version, &[43].into())) => {
                 vec![session("43", version)]
             }
+            _ if sql.starts_with("WITH k AS ") => vec![self.host.survey()],
             _ if sql.contains("cleanup_holders") => vec![row(&[
                 ("native_source", Some(RetentionCoverage::SOURCE)),
                 ("native_values", Some(&coverage(self.host.standby))),

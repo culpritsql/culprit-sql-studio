@@ -465,6 +465,12 @@ pub fn survey_sql(meta: &Metadata, listed: u32, profile: &Profile) -> Result<Str
     Ok(work.survey_sql(&function, meta.database_oid, listed, &sums))
 }
 
+/// What the listing of a server with more statements asks for, without the amounts that only a survey can give.
+pub fn declared_condition(meta: &Metadata) -> Result<String> {
+    let catalog = catalog(meta)?;
+    selected_work(catalog, &Layout::detect(catalog, meta.version)?).0.declared_condition()
+}
+
 /// None if the server has no more statements than the read may list.
 pub fn selection(survey: &impl NativeRow, meta: &Metadata, listed: u32) -> Result<Option<Selection>> {
     let catalog = catalog(meta)?;
@@ -524,17 +530,26 @@ impl PointRead<'_> {
     }
 }
 
-/// The layout that a server of this version brings and the guard above admits, installed under an example schema.
-pub(crate) fn guarded_catalog(version: u32) -> StatementCatalog {
+/// The layout that a server of this version brings, installed under an example schema. The guard above admits it from 14
+/// on. Versions 1.7 and 1.8 of the extension don't tell a statement of a client from one inside a function.
+pub(crate) fn shipped_catalog(version: u32) -> StatementCatalog {
     let extension = match version / 10_000 {
-        ..=14 => "1.9",
+        ..=12 => "1.7",
+        13 => "1.8",
+        14 => "1.9",
         15 | 16 => "1.10",
         17 => "1.11",
         _ => "1.12",
     };
+    let (old, oldest) = (version < 140_000, version < 130_000);
+    let known = guarded_columns(if old { "1.9" } else { extension }).into_iter().flatten();
+    let columns = known
+        .filter(|name| !old || *name != "toplevel")
+        .filter(|name| !oldest || !(name.starts_with("wal_") || name.contains("plan")))
+        .map(|name| if oldest { name.replace("_exec_time", "_time") } else { name.into() });
     StatementCatalog {
         schema: "public".into(),
-        columns: guarded_columns(extension).into_iter().flatten().map(String::from).collect(),
+        columns: columns.collect(),
         info: true,
         extension_version: Some(extension.into()),
         max_entries: None,

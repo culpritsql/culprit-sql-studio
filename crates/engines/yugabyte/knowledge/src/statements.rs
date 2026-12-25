@@ -322,6 +322,10 @@ impl StatementLayout {
         self.selected_work().survey_sql(&self.function, database_oid, listed, &self.sums())
     }
 
+    pub fn declared_condition(&self) -> Result<String> {
+        self.selected_work().declared_condition()
+    }
+
     /// None if the node has no more statements than the read may list.
     pub fn selection(&self, survey: &impl NativeRow, listed: u32) -> Result<Option<Selection>> {
         let mut metrics = point_metrics(self, Instruments::default());
