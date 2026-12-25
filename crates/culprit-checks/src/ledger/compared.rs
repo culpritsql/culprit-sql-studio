@@ -1,5 +1,5 @@
 //! What the hours before say about the main statements of an hour.
-use super::{HeavyHour, HoursBefore, Ledger, ReadInterval, older::known, page_of, take};
+use super::{HeavyHour, HoursBefore, Ledger, OlderAmounts, ReadInterval, older::known, page_of, take};
 use crate::{
     query_family::{
         call_pattern::{self, CountedHour},
@@ -102,16 +102,21 @@ pub fn compare(
         FollowedAs::OneOfSeveral => None,
     });
     let goes_on: Vec<_> = goes_on.collect();
-    let subjects: BTreeSet<_> = goes_on.iter().map(|(_, id)| CauseSubject::Statement { id: id.clone() }).collect();
-    let older = older.iter().flat_map(|other| &other.amounts).filter(|(key, _)| subjects.contains(&key.subject));
-    let older = older.map(|(key, amounts)| (key.clone(), amounts.clone())).collect();
+    let subjects = goes_on.iter().map(|(_, id)| CauseSubject::Statement { id: id.clone() });
+    let subjects: BTreeSet<_> = subjects.chain([CauseSubject::Database]).collect();
+    // A scope has one entry for each source and epoch.
+    let older = older.first().map(|other| {
+        let amounts = other.amounts.iter().filter(|(key, _)| subjects.contains(&key.subject));
+        let amounts = amounts.map(|(key, amounts)| (key.clone(), amounts.clone())).collect();
+        OlderAmounts { amounts, read: other.read.clone() }
+    });
     match pages.iter_mut().find(|other| other.hour == page.hour) {
         Some(part) => {
             take(part, page.clone());
         }
         None => pages.push(page.clone()),
     }
-    let ledger = Ledger::of(pages, limit.window(page.hour)).with_older(older);
+    let ledger = Ledger::of(pages, limit.window(page.hour)).with_older(older.unwrap_or_default());
     let (mut compared, mut call_patterns, mut heavy) = (Vec::new(), Vec::new(), Vec::new());
     for (statement, id) in &goes_on {
         let is_large = |measure| ranked.share(statement, measure).is_some_and(|share| share.ratio() >= limit.share);

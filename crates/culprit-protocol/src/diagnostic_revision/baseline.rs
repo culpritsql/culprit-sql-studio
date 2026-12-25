@@ -1,7 +1,7 @@
 //! Build one diagnostic checkpoint from immutable prior episodes and a batch of native observations.
 use super::{
-    DiagnosticCommit, DiagnosticReport, DiagnosticRevision, EpisodeHistory, NativeAnswer, OriginalGroups,
-    RevisionEpisode, RevisionSignal,
+    DiagnosticCommit, DiagnosticReport, DiagnosticRevision, EndedStatement, EpisodeHistory, HistoryOf, NativeAnswer,
+    OriginalGroups, Recurrence, RevisionEpisode, RevisionSignal, StatementRecurrence, recurrence,
 };
 use crate::{
     DiagnosisRefusal, DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticCheckpoint, DiagnosticEvidenceRef,
@@ -11,7 +11,7 @@ use crate::{
     diagnostic_scope::DiagnosticScope,
     invalid_page,
 };
-use culprit_model::{Result, UtcInstant};
+use culprit_model::{Result, UtcInstant, workload::family::StatementId};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Evidence for an admitted episode that was missing from an observed population.
@@ -34,6 +34,8 @@ pub struct ObservationBatch<'a, Episode: RevisionEpisode> {
     observed: BTreeSet<String>,
     /// What the polls have covered so far. Other evidence leaves it as it was.
     watch: Option<PollWatch>,
+    /// The statements whose incident ended last, the newest at the end.
+    ended: Vec<EndedStatement>,
     revisions: Vec<DiagnosticRevision<Episode, Episode::Intent>>,
 }
 
@@ -84,6 +86,7 @@ where
             active,
             observed: BTreeSet::new(),
             watch: previous.and_then(|checkpoint| checkpoint.watch.clone()),
+            ended: previous.map(|checkpoint| checkpoint.ended.clone()).unwrap_or_default(),
             revisions: Vec::new(),
         })
     }
@@ -97,6 +100,19 @@ where
     /// The incidents of this scope that haven't ended.
     pub fn ongoing(&self) -> impl Iterator<Item = &'a Episode> + '_ {
         self.active.values().copied()
+    }
+
+    /// The incidents of this scope that ended with quiet hours a short time ago.
+    pub fn paused(&self) -> impl Iterator<Item = &'a Episode> + '_ {
+        let is_paused =
+            |history: &HistoryOf<Episode>| history.scope.same_scope(self.scope) && history.quiet_hours().is_some();
+        self.prior.values().copied().filter(move |episode| is_paused(episode.history()))
+    }
+
+    /// The last incident of a statement of this scope that is over.
+    pub fn ended(&self, statement: &StatementId) -> Result<Option<&EndedStatement>> {
+        let scope = self.scope.key()?;
+        Ok(self.ended.iter().rev().find(|ended| ended.scope == scope && ended.statement == *statement))
     }
 
     pub fn is_ongoing(&self, signal: &Episode::Signal) -> bool {
@@ -121,6 +137,23 @@ where
         self.record(next)
     }
 
+    /// An incident of [`paused`](Self::paused) goes on. `resumed` is when the hour of this observation started.
+    pub fn come_back(
+        &mut self,
+        paused: &Episode,
+        resumed: &UtcInstant,
+        reference: &DiagnosticEvidenceRef,
+        plan: impl FnOnce(&mut Episode) -> Result<()>,
+    ) -> Result<()> {
+        if !reference.belongs_to(self.input) {
+            return Err(culprit_model::locate_error!(invalid_page()));
+        }
+        let mut next = paused.clone();
+        next.history_mut().come_back(resumed, self.at, reference)?;
+        plan(&mut next)?;
+        self.record(next)
+    }
+
     fn observed(
         &self,
         before: Option<&Episode>,
@@ -135,7 +168,14 @@ where
             next.history_mut().observe(self.at, reference)?;
             return Ok(next);
         }
-        let history = EpisodeHistory::start(self.scope.clone(), signal.clone(), self.at.clone(), reference.clone())?;
+        let mut history =
+            EpisodeHistory::start(self.scope.clone(), signal.clone(), self.at.clone(), reference.clone())?;
+        if let Some(statement) = signal.statement()
+            && let Some(earlier) = self.ended(statement)?
+        {
+            let returned = StatementRecurrence { earlier: Some(earlier.clone()), ..Default::default() };
+            history.recurrence = Some(Recurrence::Statement(returned));
+        }
         Episode::from_history(history)
     }
 
@@ -254,24 +294,44 @@ where
         }
         for revision in &self.revisions {
             let history = revision.episode.history();
+            if history.lifecycle != DiagnosticLifecycle::Resolved {
+                continue;
+            }
             if let Some(watch) = &mut self.watch
-                && let Some(recurrence) = &history.recurrence
-                && history.lifecycle == DiagnosticLifecycle::Resolved
+                && let Some(seen) = history.seen_waits()
             {
                 watch.remember(EndedCase {
                     id: history.id.clone(),
-                    resource: recurrence.resource.clone(),
+                    resource: seen.resource.clone(),
                     last_seen_at: history.last_seen_at.clone(),
                 });
+            }
+            if let Some(statement) = history.signal.statement() {
+                let ended = EndedStatement {
+                    id: history.id.clone(),
+                    scope: history.scope.key()?,
+                    statement: statement.clone(),
+                    last_seen_at: history.last_seen_at.clone(),
+                };
+                recurrence::remember(&mut self.ended, ended);
             }
         }
         let mut current = self.prior;
         for revision in &self.revisions {
             current.insert(revision.episode.history().id.as_str(), &revision.episode);
         }
-        let episodes: Vec<_> =
-            current.into_values().filter(|episode| episode.checkpoint_identity().is_some()).cloned().collect();
-        let commit = DiagnosticCommit::publish(&self.scope.target, self.input, self.watch, episodes, self.revisions)?;
+        let at = self.at;
+        let stays =
+            |episode: &&Episode| episode.checkpoint_identity().is_some() && !episode.history().is_over_for_good(at);
+        let episodes: Vec<_> = current.into_values().filter(stays).cloned().collect();
+        let commit = DiagnosticCommit::publish(
+            &self.scope.target,
+            self.input,
+            self.watch,
+            self.ended,
+            episodes,
+            self.revisions,
+        )?;
         Ok(DiagnosticCommit { refusal, ..commit })
     }
 }

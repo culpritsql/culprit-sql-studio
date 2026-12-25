@@ -28,9 +28,9 @@ use Poll::{Incomplete, Quiet, Seen};
 #[derive(Default)]
 struct Polls {
     watch: Option<PollWatch>,
-    open: Option<(u32, Recurrence)>,
+    open: Option<(u32, WaitRecurrence)>,
     last_seen: Option<UtcInstant>,
-    ended: Vec<(u32, Recurrence)>,
+    ended: Vec<(u32, WaitRecurrence)>,
 }
 
 impl Polls {
@@ -168,7 +168,7 @@ fn a_question_that_came_too_late_is_asked_again_less_and_less_often() {
 fn the_words_count_samples_and_claim_nothing_about_the_time_between_them() {
     let mut polls = Polls::default();
     polls.every_minute(0..40, |minute| if minute % 13 == 0 { Seen(2) } else { Quiet });
-    let words = |case: &Recurrence| how_often(case).iter().map(Message::render).collect::<Vec<_>>();
+    let words = |case: &WaitRecurrence| how_often(case).iter().map(Message::render).collect::<Vec<_>>();
     let (_, case) = polls.open.as_ref().unwrap();
     assert_eq!(
         words(case),

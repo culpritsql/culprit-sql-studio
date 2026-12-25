@@ -372,6 +372,7 @@ fn original_checkpoint(focus: &ActivityRequestFocus) -> (CollectionDescription, 
         target: original.target.clone(),
         input: focus.parent.capture_ref(),
         watch: None,
+        ended: vec![],
         episodes: vec![episode],
     };
     assert!(checkpoint.is_valid());

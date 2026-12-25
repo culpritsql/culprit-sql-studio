@@ -12,27 +12,40 @@ use culprit_checks::{
 use culprit_core::telemetry::{DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticEpisode, HeavyStatementEvidence};
 use culprit_model::{
     Digest, SharedResourceIdentity, SharedResourceKind, UtcInstant,
+    cause::CauseSubject,
     derived_diagnosis::CollectedQueryPopulation,
-    ledger::{AnalyzedHour, Covered, HourPage, UtcHour},
+    ledger::{AnalyzedHour, Covered, HourPage, LedgerKey, LedgerMeasure, LedgerValue, UtcHour},
     workload::{
         RuntimePopulationMembership,
-        family::StatementId,
+        family::{StatementId, WorkExtent},
         heavy::{HeavyStatement, HeavyWork, RecordedHour},
         share::WorkMeasure,
     },
 };
-use culprit_protocol::{NativeReadContext, SourcePartition, runtime_population::NativeRuntimePopulationCatalog};
+use culprit_protocol::{
+    DiagnosticLifecycle, NativeReadContext, SourcePartition, runtime_population::NativeRuntimePopulationCatalog,
+};
 use tokio_util::sync::CancellationToken;
 
-/// Says that the only query of the capture needed more of the hour than ever before.
+/// Says that the only query of the capture needed more of these hours than ever before, and nothing of the others.
 struct HeavyAnalysis {
     queue: QueueAnalysis,
     query: NativeQueryIdentity,
+    heavy: &'static [i64],
+}
+
+/// The request of the shared fixture, for an hour that comes so many hours later.
+fn request_of(later: i64) -> CollectionRequest {
+    let (from, until) = request().bounds().unwrap();
+    let at = |time: chrono::DateTime<chrono::Utc>| (time + chrono::TimeDelta::hours(later)).to_rfc3339();
+    let selection = culprit_core::telemetry::CollectionSelection::QueryHistory { from: at(from), until: at(until) };
+    CollectionRequest { selection, ..request() }
 }
 
 /// Unlike the shared fixture, this one names the instance that it was read from.
-fn owned_source() -> CollectionDescription {
+fn owned_source(later: i64) -> CollectionDescription {
     let mut source = source();
+    let (from, until) = request_of(later).bounds().unwrap();
     let owner = NativeReadContext {
         target: source.target.clone(),
         partition: SourcePartition::InstanceLocal {
@@ -44,12 +57,17 @@ fn owned_source() -> CollectionDescription {
             }),
             epoch: Some("process-and-database".into()),
         },
-        observed_from: "2020-01-01T07:01:00Z".into(),
-        observed_until: "2020-01-01T07:01:01Z".into(),
+        observed_from: (until + chrono::TimeDelta::seconds(60)).to_rfc3339(),
+        observed_until: (until + chrono::TimeDelta::seconds(61)).to_rfc3339(),
         database_writable: Some(true),
     };
     let culprit_core::telemetry::SourceObservation::QueryHistory(history) = &mut source.observation else {
         panic!("a query history")
+    };
+    history.interval = culprit_model::TelemetryInterval {
+        native_id: (8 + later).to_string(),
+        from: from.to_rfc3339(),
+        until: until.to_rfc3339(),
     };
     history.acquisition_owner = Some(Box::new(owner));
     history.population_catalog = Some(NativeRuntimePopulationCatalog {
@@ -63,9 +81,30 @@ fn owned_source() -> CollectionDescription {
     source
 }
 
+/// The records of the shared fixture. Only in its own hour are the times of its runs right.
+fn records_of(later: i64) -> impl Fn(TelemetryStream) -> Vec<TelemetryRecord> {
+    move |stream| {
+        let mut records = records(stream);
+        for record in &mut records {
+            if let TelemetryRecord::QueryRuntime(runtime) = record
+                && later > 0
+            {
+                (runtime.first_execution_at, runtime.last_execution_at) = (None, None);
+            }
+        }
+        records
+    }
+}
+
+fn hour_of(source: &CollectionDescription) -> UtcHour {
+    UtcHour::containing(&UtcInstant::parse(&source.query_history().unwrap().interval.from).unwrap())
+}
+
 fn recorded(query: NativeQueryIdentity) -> RecordedHour {
-    let source = source();
-    let hour = UtcHour::containing(&UtcInstant::parse(&source.query_history().unwrap().interval.from).unwrap());
+    recorded_in(hour_of(&source()), query)
+}
+
+fn recorded_in(hour: UtcHour, query: NativeQueryIdentity) -> RecordedHour {
     let work = HeavyWork {
         measure: WorkMeasure::Elapsed,
         own_seconds: 900,
@@ -94,7 +133,16 @@ impl Synthesizer for HeavyAnalysis {
     }
     fn synthesize(&self, input: &SynthesisInput) -> Result<Synthesis> {
         let original = input.primary();
-        let recorded = recorded(self.query.clone());
+        if original.source().query_history().is_none() {
+            return self.queue.synthesize(input);
+        }
+        let hour = hour_of(original.source());
+        let mut recorded = recorded_in(hour, self.query.clone());
+        if !self.heavy.contains(&(hour.0 - hour_of(&source()).0)) {
+            recorded.heavy.clear();
+        }
+        let elapsed = LedgerMeasure::Work(WorkMeasure::Elapsed);
+        let whole = LedgerKey { subject: CauseSubject::Database, by: None, measure: elapsed };
         let page = HourPage {
             scope: original.source().target.telemetry_id()?,
             source: original.source().source.clone(),
@@ -105,8 +153,8 @@ impl Synthesizer for HeavyAnalysis {
             input: Digest::json(original.original()).unwrap(),
             covered: Covered::whole(),
             skipped: false,
-            measured: Default::default(),
-            entries: Default::default(),
+            measured: [elapsed].into(),
+            entries: [(whole, LedgerValue::Sum { amount: 1_000_000.0, extent: WorkExtent::Exact })].into(),
             left_out: Default::default(),
             matching_calls: Default::default(),
             followed: Default::default(),
@@ -118,16 +166,34 @@ impl Synthesizer for HeavyAnalysis {
 /// A queue with one hour that is read and analyzed, but not yet diagnosed.
 async fn analyzed(temp: &tempfile::TempDir, query: NativeQueryIdentity) -> Outbox {
     let (_, mut outbox) = box_at(temp);
-    let queue = QueueAnalysis { seen: Arc::default(), cancel: None };
-    let analysis = Arc::new(HeavyAnalysis { queue, query });
-    let automatic = AutomaticSynthesis::new(analysis, CompletedCaptureBudget::default()).unwrap();
+    let automatic = analysis(query, &[0]);
     install(&mut outbox, &automatic).await;
-    let mut lease = outbox.reserve("fixture", &request()).await.unwrap();
-    seal_source_records(&mut lease, owned_source(), records).await;
-    lease.finish().await.unwrap();
-    let SynthesisTurn::Committed { lost, .. } = turn(&outbox, &automatic).await else { panic!("analyzed") };
-    assert!(lost.is_none());
+    read_hour(&mut outbox, &automatic, 0).await;
     outbox
+}
+
+fn analysis(query: NativeQueryIdentity, heavy: &'static [i64]) -> AutomaticSynthesis {
+    let queue = QueueAnalysis { seen: Arc::default(), cancel: None };
+    let analysis = Arc::new(HeavyAnalysis { queue, query, heavy });
+    AutomaticSynthesis::new(analysis, CompletedCaptureBudget::default()).unwrap()
+}
+
+/// Read and analyze the hour that comes so many hours after the first one.
+async fn read_hour(outbox: &mut Outbox, automatic: &AutomaticSynthesis, later: i64) {
+    let request = request_of(later);
+    let mut lease = outbox.reserve("fixture", &request).await.unwrap();
+    seal_requested_records(&mut lease, request, owned_source(later), records_of(later)).await;
+    lease.finish().await.unwrap();
+    // The capture of an earlier incident waits too, and it has its turn before the hour.
+    let mut analyzed = 0;
+    loop {
+        match turn(outbox, automatic).await {
+            SynthesisTurn::Committed { lost: None, .. } => analyzed += 1,
+            SynthesisTurn::Idle => break,
+            turn => panic!("expected an analysis: {turn:?}"),
+        }
+    }
+    assert!(analyzed > 0);
 }
 
 async fn diagnose(outbox: &mut Outbox) {
@@ -175,6 +241,38 @@ async fn an_analyzed_hour_opens_the_incident_of_its_statement_once() {
         .unwrap();
     assert!(follow_hour(&mut outbox).await.unwrap());
     assert_eq!((incidents(&outbox).await, diagnoses(&outbox).await), (opened, saved));
+}
+
+#[tokio::test]
+async fn an_incident_that_is_over_comes_back_after_a_restart_in_the_pause() {
+    let temp = tempfile::tempdir().unwrap();
+    let automatic = analysis(plan().query, &[0, 6]);
+    let (path, mut outbox) = box_at(&temp);
+    install(&mut outbox, &automatic).await;
+    for later in 0..=3 {
+        read_hour(&mut outbox, &automatic, later).await;
+        diagnose(&mut outbox).await;
+        assert!(follow_hour(&mut outbox).await.unwrap());
+    }
+    let ended = incidents(&outbox).await;
+    let [before] = ended.as_slice() else { panic!("one incident") };
+    assert_eq!(before.lifecycle, DiagnosticLifecycle::Resolved);
+    drop(outbox);
+
+    let mut outbox = Outbox::open(crate::collector::capture::test_capture_admission(), &path).unwrap();
+    install(&mut outbox, &automatic).await;
+    assert_eq!(incidents(&outbox).await, ended);
+    read_hour(&mut outbox, &automatic, 6).await;
+    diagnose(&mut outbox).await;
+    assert!(follow_hour(&mut outbox).await.unwrap());
+    let back = incidents(&outbox).await;
+    let [after] = back.as_slice() else { panic!("one incident") };
+    assert_eq!((&after.id, &after.first_seen_at, &after.first), (&before.id, &before.first_seen_at, &before.first));
+    assert_eq!(after.lifecycle, DiagnosticLifecycle::Active);
+    assert_eq!(after.came_back_at().map(UtcHour::containing), Some(hour_of(&owned_source(6))));
+    let saved = diagnoses(&outbox).await;
+    assert!(!follow_hour(&mut outbox).await.unwrap());
+    assert_eq!((incidents(&outbox).await, diagnoses(&outbox).await), (back, saved), "it came back once");
 }
 
 #[tokio::test]

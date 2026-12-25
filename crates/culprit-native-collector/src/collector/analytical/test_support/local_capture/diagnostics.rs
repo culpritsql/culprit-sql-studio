@@ -103,6 +103,7 @@ fn history_update(
         target: input.source.target.clone(),
         input: input.parent.clone(),
         watch: None,
+        ended: vec![],
         episodes: if revision.episode.retained_in_checkpoint() { vec![revision.episode.clone()] } else { vec![] },
     };
     DiagnosticUpdate {

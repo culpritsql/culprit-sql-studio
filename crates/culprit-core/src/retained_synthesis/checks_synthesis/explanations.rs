@@ -25,8 +25,9 @@ use crate::retained_synthesis::collected_evidence::native_operations::{Operation
 use culprit_model::{derived_diagnosis::DerivedClaimKind, locate_error, workload::heavy::HeavyStatement};
 pub use culprit_protocol::derived_diagnosis::explanation::IncidentExplanation as Explanation;
 use culprit_protocol::{
-    DiagnosticCaptureRef, DiagnosticLifecycle, derived_diagnosis::participants::DerivedParticipants,
-    diagnostic_revision::RevisionEvidence,
+    DiagnosticCaptureRef, DiagnosticLifecycle,
+    derived_diagnosis::participants::DerivedParticipants,
+    diagnostic_revision::{Recurrence, RevisionEvidence},
 };
 
 /// What a server said about the sessions of a chain.
@@ -230,7 +231,12 @@ impl<'a> IncidentExplanations<'a> {
             let earlier = culprit_checks::blocking::about_earlier_texts(taken);
             earlier.into_iter().chain(gaps).for_each(|sentence| case.add_limitation(sentence));
         }
-        for sentence in episode.recurrence.iter().flat_map(culprit_checks::blocking::how_often) {
+        let how_often = match &episode.recurrence {
+            Some(Recurrence::Wait(seen)) => culprit_checks::blocking::how_often(seen),
+            Some(Recurrence::Statement(returned)) => culprit_checks::work_share::incident::came_back(returned),
+            None => Vec::new(),
+        };
+        for sentence in how_often {
             case.claim(DerivedClaimKind::Observed, sentence);
         }
         Ok(case.judge())

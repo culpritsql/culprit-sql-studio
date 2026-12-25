@@ -92,7 +92,7 @@ pub struct EndedCase {
 #[serde(deny_unknown_fields)]
 #[derive(culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model)]
-pub struct Recurrence {
+pub struct WaitRecurrence {
     /// What the requests waited for.
     pub resource: ObservedWaitResource,
     /// How many polls saw somebody wait for it.
@@ -173,7 +173,7 @@ impl EndedCase {
     }
 }
 
-impl Recurrence {
+impl WaitRecurrence {
     pub fn is_valid(&self) -> bool {
         self.resource.is_valid()
             && (1..=self.polls).contains(&self.samples)
@@ -200,8 +200,8 @@ mod tests {
     use super::*;
     use culprit_model::{NativeIdentity, wait_resources::WaitResourceKind};
 
-    fn seen() -> Recurrence {
-        Recurrence {
+    fn seen() -> WaitRecurrence {
+        WaitRecurrence {
             resource: ObservedWaitResource {
                 kind: WaitResourceKind::MemoryPage,
                 native: NativeIdentity::new("7:1:4144").qualified("database_id", "7"),
@@ -218,10 +218,10 @@ mod tests {
     fn a_wait_can_not_be_seen_in_more_polls_than_there_were() {
         assert!(seen().is_valid());
         for wrong in [
-            Recurrence { samples: 10, ..seen() },
-            Recurrence { samples: 0, ..seen() },
-            Recurrence { most_waiting: 0, ..seen() },
-            Recurrence { last: WatchMark { polls: 0, covered_ms: Counter::new(0) }, ..seen() },
+            WaitRecurrence { samples: 10, ..seen() },
+            WaitRecurrence { samples: 0, ..seen() },
+            WaitRecurrence { most_waiting: 0, ..seen() },
+            WaitRecurrence { last: WatchMark { polls: 0, covered_ms: Counter::new(0) }, ..seen() },
         ] {
             assert!(!wrong.is_valid(), "{wrong:?}");
         }
@@ -229,16 +229,16 @@ mod tests {
 
     #[test]
     fn the_record_only_grows_and_only_when_the_wait_is_seen_again() {
-        let again = Recurrence { samples: 4, polls: 12, most_waiting: 6, ..seen() };
+        let again = WaitRecurrence { samples: 4, polls: 12, most_waiting: 6, ..seen() };
         assert!(seen().may_become(&again, true) && seen().may_become(&seen(), false));
         assert!(!seen().may_become(&again, false), "nobody saw the wait");
         let mut elsewhere = again.clone();
         elsewhere.resource.native.id = "7:1:4145".into();
         for wrong in [
             seen(),
-            Recurrence { samples: 5, ..again.clone() },
-            Recurrence { polls: 9, ..again.clone() },
-            Recurrence { most_waiting: 3, ..again.clone() },
+            WaitRecurrence { samples: 5, ..again.clone() },
+            WaitRecurrence { polls: 9, ..again.clone() },
+            WaitRecurrence { most_waiting: 3, ..again.clone() },
             elsewhere,
         ] {
             assert!(!seen().may_become(&wrong, true), "{wrong:?}");

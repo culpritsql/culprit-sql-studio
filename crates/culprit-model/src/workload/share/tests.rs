@@ -170,7 +170,7 @@ fn a_ranking_is_complete_and_within_its_limits() {
 }
 
 fn earlier(compared: HourCompared) -> EarlierHours {
-    EarlierHours { compared, hours: 24, read: 20, highest: 70.0, last: None }
+    EarlierHours { compared, hours: 24, read: 20, in_incident: 0, highest: 70.0, last: None }
 }
 
 #[test]
@@ -201,6 +201,8 @@ fn a_share_brings_what_was_read_about_the_hours_before() {
     assert!(!changed(|compared| compared[0].earlier.last = last()), "nobody looks for it where so much is usual");
     let planned = |last| EarlierHours { last, ..earlier(HourCompared::Scheduled) };
     assert!(planned(last()).is_valid() && !planned(None).is_valid(), "a schedule needs an earlier time");
+    let daily = |last| EarlierHours { last, ..earlier(HourCompared::Daily) };
+    assert!(daily(last()).is_valid() && !daily(None).is_valid());
     assert!(!changed(|compared| compared[0].earlier.highest = -1.0));
     // A comparison that lost its earlier time is worth nothing. The share is as large as before.
     one.compared[1].earlier = planned(None);

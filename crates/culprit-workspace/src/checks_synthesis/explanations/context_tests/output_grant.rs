@@ -373,6 +373,7 @@ async fn native_memory_acquisition_context_remains_distinct_from_logical_snapsho
         target: input.source.target.clone(),
         input: input.focus.basis.capture_ref(),
         watch: None,
+        ended: vec![],
         episodes: vec![deferred],
     };
     let update = observe_diagnostic_activity(
@@ -499,6 +500,7 @@ async fn drain_resolution_cancelled_followup_and_zero_client_inference_hold_in_g
         target: basis.source().target.clone(),
         input: answered_ep.latest.capture_ref(),
         watch: None,
+        ended: vec![],
         episodes: vec![answered_ep.clone()],
     };
     let update = observe_diagnostic_activity(

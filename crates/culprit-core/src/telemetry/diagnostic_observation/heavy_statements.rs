@@ -6,7 +6,7 @@ use super::{
     Result, TelemetryRecord, invalid,
 };
 use crate::telemetry::{DiagnosticOriginalCondition, DiagnosticPopulation, DiagnosticReport, DiagnosticScope};
-use culprit_checks::ledger::{AfterHour, Ledger, after_hour, opening};
+use culprit_checks::ledger::{AfterHour, Ledger, after_hour, comes_back, opening};
 use culprit_model::{
     UtcInstant,
     derived_diagnosis::CollectedQueryPopulation,
@@ -16,8 +16,9 @@ use culprit_model::{
     workload::heavy::{HeavyStatement, RecordedHour},
 };
 use culprit_protocol::{
-    DiagnosticAnalysisStatus, DiagnosticEvidenceRef, DiagnosticOriginals, QueryExecutionPopulation,
-    QueryHistoryDescription, diagnostic_revision::Absence,
+    DiagnosticAnalysisStatus, DiagnosticEvidenceRef, DiagnosticLifecycle, DiagnosticOriginals,
+    QueryExecutionPopulation, QueryHistoryDescription,
+    diagnostic_revision::{Absence, ObservationBatch},
 };
 use std::collections::{BTreeMap, HashMap};
 
@@ -72,21 +73,12 @@ impl<'a> HeavyStatementEvidence<'a> {
         let mut after = BTreeMap::new();
         for episode in batch.ongoing() {
             let opened = episode.signal.heavy_statement().ok_or_else(|| locate_error!(invalid()))?;
-            after.insert(episode.id.clone(), after_hour(opened, hour, &self.recorded.heavy, ledger));
+            let started = UtcHour::containing(episode.came_back_at().unwrap_or(&opened.hour));
+            after.insert(episode.id.clone(), after_hour(opened, started, hour, &self.recorded.heavy, ledger));
         }
         let ongoing: Vec<_> = batch.ongoing().filter(|episode| after[&episode.id] == AfterHour::GoesOn).collect();
         for (heavy, rows) in self.recorded.heavy.iter().zip(&self.rows) {
-            let signal = match ongoing.iter().find(|episode| episode.signal.is_about(heavy)) {
-                Some(episode) => episode.signal.clone(),
-                None => match opening(heavy, ledger) {
-                    // The one that is ongoing is about another kind of work, or it can't be recognized any more.
-                    Some(opened) if !batch.ongoing().any(|episode| episode.signal.is_about(&opened)) => {
-                        signal(opened, &rows[0])
-                    }
-                    _ => continue,
-                },
-            };
-            batch.observe(&signal, &rows[0], |episode, _| {
+            let record = |episode: &mut DiagnosticEpisode| {
                 episode.report = Some(DiagnosticReport::OriginalObservation {
                     observation: rows[0].clone(),
                     peers: rows[1..].to_vec(),
@@ -95,7 +87,24 @@ impl<'a> HeavyStatementEvidence<'a> {
                 // The hour already says everything, so there's no question to ask.
                 (episode.analysis, episode.issue) = (DiagnosticAnalysisStatus::Recorded, None);
                 Ok(())
-            })?;
+            };
+            if let Some(episode) = ongoing.iter().find(|episode| episode.signal.is_about(heavy)) {
+                batch.observe(&episode.signal, &rows[0], |episode, _| record(episode))?;
+                continue;
+            }
+            // The one that is ongoing is about another kind of work, or it can't be recognized any more.
+            let Some(opened) =
+                opening(heavy, ledger).filter(|opened| !batch.ongoing().any(|episode| episode.signal.is_about(opened)))
+            else {
+                continue;
+            };
+            match self.paused(&batch, &opened) {
+                Paused::ReadLate => {}
+                Paused::ComesBack(episode) => batch.come_back(episode, &self.recorded.hour, &rows[0], record)?,
+                Paused::None => {
+                    batch.observe(&signal(opened, &rows[0]), &rows[0], |episode, _| record(episode))?;
+                }
+            }
         }
         batch.review_absences(|episode| {
             let recovery = match after.get(&episode.id)? {
@@ -113,6 +122,22 @@ impl<'a> HeavyStatementEvidence<'a> {
         Ok((!update.revisions.is_empty()).then_some(update))
     }
 
+    /// The incident of this statement that ended a short time ago, if there is one.
+    fn paused<'e>(&self, batch: &ObservationBatch<'e, DiagnosticEpisode>, now: &HeavyStatement) -> Paused<'e> {
+        let mut last: Option<&DiagnosticEpisode> = None;
+        for episode in batch.paused().filter(|episode| episode.signal.is_about(now)) {
+            let Some((quiet, opened)) = episode.quiet_hours().zip(episode.signal.heavy_statement()) else { continue };
+            if quiet.until > self.recorded.hour {
+                return Paused::ReadLate;
+            }
+            let is_last = last.is_none_or(|other| other.last_seen_at < episode.last_seen_at);
+            if is_last && comes_back(opened, UtcHour::containing(&quiet.from), now) {
+                last = Some(episode);
+            }
+        }
+        last.map_or(Paused::None, Paused::ComesBack)
+    }
+
     fn statement(&self, episode: &DiagnosticEpisode) -> Option<(&HeavyStatement, &[DiagnosticEvidenceRef])> {
         if episode.scope != self.scope || !episode.is_valid() {
             return None;
@@ -120,6 +145,14 @@ impl<'a> HeavyStatementEvidence<'a> {
         let mut heavy = self.recorded.heavy.iter().zip(&self.rows);
         heavy.find(|(heavy, _)| episode.signal.is_about(heavy)).map(|(heavy, rows)| (heavy, rows.as_slice()))
     }
+}
+
+enum Paused<'a> {
+    None,
+    /// The same work of the same statement.
+    ComesBack(&'a DiagnosticEpisode),
+    /// This hour was read after the quiet hours that followed it, so it can't change what they say.
+    ReadLate,
 }
 
 impl OriginalEvidence for HeavyStatementEvidence<'_> {
@@ -164,7 +197,10 @@ impl DiagnosticEpisode {
 /// Whether the hour can change an incident at all. Most hours don't, and then nobody has to read the capture again.
 pub fn can_change_incidents(previous: Option<&DiagnosticCheckpoint>, recorded: &RecordedHour, ledger: &Ledger) -> bool {
     let mut open = previous.into_iter().flat_map(|checkpoint| &checkpoint.episodes);
-    let is_of_history = |episode: &DiagnosticEpisode| matches!(&episode.scope.population, DiagnosticPopulation::QueryHistory { history } if *history == recorded.history);
+    let is_of_history = |episode: &DiagnosticEpisode| {
+        episode.lifecycle != DiagnosticLifecycle::Resolved
+            && matches!(&episode.scope.population, DiagnosticPopulation::QueryHistory { history } if *history == recorded.history)
+    };
     open.any(is_of_history) || recorded.heavy.iter().any(|heavy| opening(heavy, ledger).is_some())
 }
 

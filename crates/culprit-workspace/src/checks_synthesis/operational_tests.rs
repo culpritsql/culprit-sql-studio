@@ -1073,6 +1073,7 @@ fn shared_and_database_deadlock_captures_project_both_gold_incidents_and_databas
         part: 0,
         parts: 1,
         watch: None,
+        ended: vec![],
         episodes: vec![],
     };
     checkpoint.id = checkpoint.expected_id().unwrap();

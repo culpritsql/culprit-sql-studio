@@ -7,7 +7,11 @@ use ts_rs::TS;
 
 use crate::{
     CollectionTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef, MAX_DIAGNOSTIC_EPISODES, NativeReadContext,
-    SourcePartition, blocking::PollWatch, capture_digest, diagnostic_revision::RevisionEvidence, invalid_page,
+    SourcePartition,
+    blocking::PollWatch,
+    capture_digest,
+    diagnostic_revision::{EndedStatement, RevisionEvidence, are_valid},
+    invalid_page,
     replication_pressure::ReplicationPressurePoint,
 };
 
@@ -418,6 +422,8 @@ pub struct DiagnosticCheckpoint<Episode> {
     pub input: DiagnosticCaptureRef,
     /// `None` before the first activity poll.
     pub watch: Option<PollWatch>,
+    /// The statements whose incident ended last, the newest at the end.
+    pub ended: Vec<EndedStatement>,
     pub episodes: Vec<Episode>,
 }
 impl<Episode: CheckpointEpisode> DiagnosticCheckpoint<Episode> {
@@ -465,6 +471,7 @@ impl<Episode: CheckpointEpisode> DiagnosticCheckpoint<Episode> {
 
     pub fn is_valid(&self) -> bool {
         self.watch.as_ref().is_none_or(PollWatch::is_valid)
+            && are_valid(&self.ended)
             && valid_checkpoint(self.controller_version, &self.target, &self.input, &self.episodes)
     }
     pub fn key(&self) -> Result<String> {
@@ -492,8 +499,9 @@ pub struct DiagnosticCheckpointPart<Episode> {
     pub input: DiagnosticCaptureRef,
     pub part: u32,
     pub parts: u32,
-    /// The same in every part.
+    /// This and `ended` are the same in every part.
     pub watch: Option<PollWatch>,
+    pub ended: Vec<EndedStatement>,
     pub episodes: Vec<Episode>,
 }
 impl<Episode: CheckpointEpisode> DiagnosticCheckpointPart<Episode> {
@@ -504,6 +512,7 @@ impl<Episode: CheckpointEpisode> DiagnosticCheckpointPart<Episode> {
             && self.part < self.parts
             && (self.parts == 1 || !self.episodes.is_empty())
             && self.watch.as_ref().is_none_or(PollWatch::is_valid)
+            && are_valid(&self.ended)
             && valid_checkpoint(self.controller_version, &self.target, &self.input, &self.episodes)
     }
     pub fn key(&self) -> Result<String> {
@@ -531,6 +540,7 @@ impl<Episode: CheckpointEpisode> DiagnosticCheckpointPart<Episode> {
             target: first.target.clone(),
             input: first.input.clone(),
             watch: first.watch.clone(),
+            ended: first.ended.clone(),
             episodes: Vec::new(),
         };
         let count = parts.len() as u32;
@@ -542,6 +552,7 @@ impl<Episode: CheckpointEpisode> DiagnosticCheckpointPart<Episode> {
                 || part.target != checkpoint.target
                 || part.input != checkpoint.input
                 || part.watch != checkpoint.watch
+                || part.ended != checkpoint.ended
             {
                 return Err(culprit_model::locate_error!(invalid_page()));
             }

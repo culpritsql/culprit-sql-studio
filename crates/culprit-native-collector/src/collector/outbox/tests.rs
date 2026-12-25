@@ -211,10 +211,20 @@ async fn seal_source_records(
     description: CollectionDescription,
     page: impl Fn(TelemetryStream) -> Vec<TelemetryRecord>,
 ) -> CollectionManifest {
+    seal_requested_records(lease, request(), description, page).await
+}
+
+async fn seal_requested_records(
+    lease: &mut CaptureLease<'_>,
+    request: CollectionRequest,
+    description: CollectionDescription,
+    page: impl Fn(TelemetryStream) -> Vec<TelemetryRecord>,
+) -> CollectionManifest {
+    let streams = request.collection().streams().to_vec();
     let mut files = crate::collector::record_verification::create_bound(
         crate::collector::capture::test_capture_admission(),
         lease.directory(),
-        request(),
+        request,
         lease.identity().clone(),
         None,
         lease.binding_seal(),
@@ -229,7 +239,7 @@ async fn seal_source_records(
         _ => SourceCompletion::Verified,
     };
     files.describe(description).unwrap();
-    for (index, stream) in request().collection().streams().iter().copied().enumerate() {
+    for (index, stream) in streams.into_iter().enumerate() {
         files.begin_page(index).unwrap();
         assert!(files.write_page(index, &page(stream)).unwrap().is_none());
         files.seal(index).unwrap();

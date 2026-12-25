@@ -46,6 +46,7 @@ async fn captures(case: Continued, sequence: u64) -> Captures {
         target: episode.scope.target.clone(),
         input: episode.latest.capture_ref(),
         watch: None,
+        ended: vec![],
         episodes: vec![episode.clone()],
     };
     let update = observe_diagnostic_activity(
@@ -221,6 +222,7 @@ async fn independently_proved_recovery_keeps_the_first_point_and_unavailable_sec
         target: fixture.revision.episode.scope.target.clone(),
         input: fixture.revision.episode.latest.capture_ref(),
         watch: None,
+        ended: vec![],
         episodes: vec![fixture.revision.episode.clone()],
     };
     let update = observe_diagnostic_activity(

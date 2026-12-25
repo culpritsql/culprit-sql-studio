@@ -1,4 +1,7 @@
-use super::{super::tests::*, *};
+use super::{
+    super::{OlderAmounts, tests::*},
+    *,
+};
 use crate::query_family::recorded::TEXT_RULES;
 use culprit_model::ledger::{Covered, HourPage, LeftOut};
 
@@ -29,8 +32,13 @@ fn after_a_day(hour: i64, minutes: f64, older: &[(i64, f64)]) -> HeavyHourState 
     let pages = (hour - 24..hour).map(|hour| work(hour, 1.0, 100.0)).chain([work(hour, minutes, 100.0)]);
     let older = older.iter().map(|&(hour, minutes)| (UtcHour(hour), minutes * MINUTE)).collect();
     let limit = HeavyHour::LIMIT;
-    let ledger = open(pages.collect(), limit.window(UtcHour(hour))).with_older([(own_key(&id(), WAIT), older)].into());
+    let ledger = open(pages.collect(), limit.window(UtcHour(hour))).with_older(amounts(older));
     limit.judge(&ledger, &id(), WAIT)
+}
+
+/// Of days whose hours are gone.
+fn amounts(older: Vec<(UtcHour, f64)>) -> OlderAmounts {
+    OlderAmounts { amounts: [(own_key(&id(), WAIT), older)].into(), ..Default::default() }
 }
 
 /// Whether it opens an incident, and when it was last like this.
@@ -297,8 +305,8 @@ fn only_what_is_unusual_needs_an_earlier_time() {
     let now = hour_at("2030-05-16T10:00:00Z");
     let limit = HeavyHour::LIMIT;
     let judged = |pages: Vec<HourPage>| {
-        let older = [(own_key(&id(), WAIT), vec![(UtcHour(now - 7 * 24), 40.0 * MINUTE)])];
-        let ledger = open(pages, limit.window(UtcHour(now))).with_older(older.into());
+        let older = amounts(vec![(UtcHour(now - 7 * 24), 40.0 * MINUTE)]);
+        let ledger = open(pages, limit.window(UtcHour(now))).with_older(older);
         let state = limit.judge(&ledger, &id(), WAIT);
         (compared(state.clone()).1, last(state).1)
     };

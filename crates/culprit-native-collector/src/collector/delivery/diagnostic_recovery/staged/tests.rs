@@ -46,6 +46,7 @@ fn staged_refusals_distinguish_manifest_checkpoint_intent_and_transition_rules()
         part: 0,
         parts: 1,
         watch: None,
+        ended: vec![],
         episodes: vec![],
     };
     part.id = part.expected_id().unwrap();
@@ -264,6 +265,7 @@ async fn recovery_proof_validation_returns_the_store_error_before_refusing_the_p
         target: episode.scope.target.clone(),
         input: episode.first.capture_ref(),
         watch: None,
+        ended: vec![],
         episodes: vec![episode],
     };
     let references = ObservationReferences::default();

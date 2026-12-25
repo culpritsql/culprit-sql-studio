@@ -1,6 +1,7 @@
 use super::*;
 use crate::query_family::recorded::TEXT_RULES;
 use culprit_model::{NativeQueryIdentity, UtcInstant, WaitClass, workload::family::StatementId};
+use culprit_protocol::diagnostic_revision::{EndedStatement, StatementPause};
 
 fn work(measure: WorkMeasure, own_seconds: u32, whole_seconds: u32, highest_before_seconds: u32) -> HeavyWork {
     HeavyWork {
@@ -51,6 +52,33 @@ fn work_that_came_back_names_the_last_time() {
     let said: Vec<_> = details(&opened).iter().map(english).collect();
     assert_eq!(said.len(), 5);
     assert!(said[4].starts_with("It last had about as much in the hour that started at 2030-04-26"), "{}", said[4]);
+}
+
+#[test]
+fn an_incident_that_came_back_says_when_it_was_over_and_names_the_one_before() {
+    let at = |time| UtcInstant::parse(time).unwrap();
+    let pause = |from, until| StatementPause { from: at(from), until: at(until) };
+    let earlier = EndedStatement {
+        id: "incident".into(),
+        scope: "scope".into(),
+        statement: StatementId::HashOnly { hash: "0A".into(), schema: None },
+        last_seen_at: at("2030-05-01T10:00:00Z"),
+    };
+    let pauses = vec![
+        pause("2030-05-06T05:00:00Z", "2030-05-06T09:00:00Z"),
+        pause("2030-05-06T11:00:00Z", "2030-05-06T17:00:00Z"),
+    ];
+    let said: Vec<_> = came_back(&StatementRecurrence { times: 2, pauses, earlier: Some(earlier.clone()) })
+        .iter()
+        .map(english)
+        .collect();
+    let [back, before] = said.as_slice() else { panic!("{said:#?}") };
+    for part in ["It was over from 2030-05-06", "11:00", "17:00", "Pauses so far: 2."] {
+        assert!(back.contains(part), "{part}: {back}");
+    }
+    assert!(before.starts_with("An earlier incident of this statement was last seen at 2030-05-01"), "{before}");
+    let new = came_back(&StatementRecurrence { times: 0, pauses: vec![], earlier: Some(earlier) });
+    assert_eq!(new.iter().map(english).collect::<Vec<_>>(), [before.as_str()]);
 }
 
 #[test]

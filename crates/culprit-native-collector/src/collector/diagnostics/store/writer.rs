@@ -11,7 +11,7 @@ use culprit_model::{
 use culprit_protocol::{
     CollectionBudget, CollectionStatus, CollectionSubject, CollectionTarget, DiagnosticCaptureRef, DiagnosticLifecycle,
     MAX_DIAGNOSTIC_EPISODES, OutboxCaptureState,
-    collector_diagnostics::{CheckedTransition, forget_oldest_uncertain},
+    collector_diagnostics::{CheckedTransition, forget_oldest},
     diagnostic_revision::RevisionEvidence,
 };
 mod originals;
@@ -617,8 +617,7 @@ enum Commit {
 }
 
 fn make_room(update: &mut DiagnosticUpdate) -> bool {
-    json_size(&update.checkpoint, MAX_CHECKPOINT_BYTES).is_err()
-        && forget_oldest_uncertain(&mut update.checkpoint.episodes)
+    json_size(&update.checkpoint, MAX_CHECKPOINT_BYTES).is_err() && forget_oldest(&mut update.checkpoint.episodes)
 }
 
 /// Room for what the file adds to each row. The encoder still admits every final row.
@@ -656,6 +655,7 @@ pub(super) fn checkpoint_parts(
         part: 0,
         parts: MAX_DIAGNOSTIC_EPISODES as u32,
         watch: checkpoint.watch.clone(),
+        ended: checkpoint.ended.clone(),
         episodes: vec![],
     };
     let limit =
@@ -676,6 +676,7 @@ pub(super) fn checkpoint_parts(
                 part: output.len() as u32,
                 parts: MAX_DIAGNOSTIC_EPISODES as u32,
                 watch: checkpoint.watch.clone(),
+                ended: checkpoint.ended.clone(),
                 episodes: vec![last],
             };
             if serde_json::to_vec(&part).map_err(|_| locate_error!(integrity()))?.len() > limit {

@@ -205,6 +205,7 @@ async fn captures(case: TvpLoopCase) -> Captures {
         part: 0,
         parts: 1,
         watch: None,
+        ended: vec![],
         episodes: vec![revision.episode.clone()],
     };
     checkpoint.id = checkpoint.expected_id().unwrap();
@@ -524,6 +525,7 @@ async fn custom_retained_gold(
         part: 0,
         parts: 1,
         watch: None,
+        ended: vec![],
         episodes: if revision.episode.retained_in_checkpoint() { vec![revision.episode.clone()] } else { vec![] },
     };
     checkpoint.id = checkpoint.expected_id().unwrap();

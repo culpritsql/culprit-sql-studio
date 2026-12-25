@@ -51,3 +51,34 @@ fn the_last_day_of_a_month_is_the_same_as_the_last_day_of_the_month_before() {
     }
     assert!(!is_same("2030-05-30T09:00:00Z", "2030-06-29T06:00:00Z"));
 }
+
+/// The start of the run of the day before and its length.
+fn day_before(like_it: &[i64], now: i64) -> Option<(i64, i64)> {
+    let like_it = like_it.iter().copied().map(UtcHour).collect();
+    let run = started_the_day_before(&like_it, run_since(&like_it, UtcHour(now)))?;
+    Some((run.start.0, run.end.0 - run.start.0))
+}
+
+#[test]
+fn a_daily_run_started_at_the_same_time_on_both_days_before() {
+    assert_eq!(day_before(&[952, 976], 1000), Some((976, 1)));
+    assert_eq!(day_before(&[976], 1000), None, "once isn't a pattern");
+    assert_eq!(day_before(&[952], 1000), None, "it didn't run yesterday");
+    // Two hours off on each day are the same time, and three aren't.
+    assert_eq!(day_before(&[950, 978], 1000), Some((978, 1)));
+    assert_eq!(day_before(&[949, 976], 1000), None);
+    assert_eq!(day_before(&[952, 973], 1000), None);
+}
+
+#[test]
+fn only_the_start_of_a_run_counts() {
+    // It has run since 1000, and it ran for five hours on both days before.
+    let days: Vec<_> = (952..957).chain(976..981).chain(1000..1004).collect();
+    assert_eq!(day_before(&days, 1004), Some((976, 5)));
+    // It started an hour later every day, and yesterday's run was longer.
+    let days: Vec<_> = (951..953).chain(975..990).collect();
+    assert_eq!(day_before(&days, 1000), Some((975, 15)));
+    // It never stopped since the day before yesterday, so nothing started at this time.
+    let days: Vec<_> = (940..1000).collect();
+    assert_eq!(day_before(&days, 1000), None);
+}

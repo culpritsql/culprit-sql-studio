@@ -351,7 +351,7 @@ fn query_name(member: &FamilyMember) -> String {
 /// Whether so much is normal for the statement. `None` when nobody compared it.
 fn earlier_hours(share: &RecordedShare) -> Option<String> {
     let earlier = share.earlier.as_ref()?;
-    let (hours, read) = (earlier.hours, earlier.read);
+    let (hours, read, in_incident) = (earlier.hours, earlier.read, earlier.in_incident);
     let highest = amount(share.measure, earlier.highest);
     let compared = match earlier.compared {
         HourCompared::Unusual if earlier.highest <= 0.0 && earlier.last.is_none() => {
@@ -362,11 +362,19 @@ fn earlier_hours(share: &RecordedShare) -> Option<String> {
             t!("check.work_share.summary.unusual", highest = highest, hours = hours, read = read)
         }
         HourCompared::Scheduled => t!("check.work_share.summary.scheduled", hours = hours),
+        HourCompared::Daily => {
+            let time = MessageValue::Timestamp(earlier.last.as_ref()?.to_string());
+            return Some(message!("check.work_share.summary.daily", time = time).render());
+        }
         HourCompared::Usual => t!("check.work_share.summary.usual", highest = highest, hours = hours, read = read),
+        HourCompared::TooFewHours if in_incident > 0 => {
+            return Some(t!("check.work_share.summary.only_incident", n = in_incident));
+        }
         HourCompared::TooFewHours => t!("check.work_share.summary.too_few_hours", hours = hours, read = read),
     };
+    let left_out = (in_incident > 0).then(|| t!("check.work_share.summary.in_incident", n = in_incident));
     let last = earlier.last.as_ref().map(|last| last_like_it(last).render());
-    Some(std::iter::once(compared).chain(last).collect::<Vec<_>>().join(" "))
+    Some(std::iter::once(compared).chain(left_out).chain(last).collect::<Vec<_>>().join(" "))
 }
 
 /// When it had about as much before the hours that it was compared with.

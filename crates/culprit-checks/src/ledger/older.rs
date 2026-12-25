@@ -3,10 +3,13 @@ use super::{DAYS_KEPT, DAYS_WITH_HOURS, DaysBefore, HeavyHour, HoursBefore, Ledg
 use crate::query_family::recorded::TEXT_RULES;
 use culprit_model::{
     Result, TelemetryInterval, UtcInstant,
-    ledger::{EarlierPages, LedgerKey, OlderHours, TextRules, UtcHour},
-    workload::family::{FollowedAs, StatementId},
+    ledger::{EarlierPages, HourPage, LedgerKey, LedgerMeasure, LedgerValue, OlderHours, TextRules, UtcHour},
+    workload::family::{FollowedAs, StatementId, WorkExtent},
 };
-use std::{cmp::Reverse, collections::BTreeMap};
+use std::{
+    cmp::Reverse,
+    collections::{BTreeMap, BTreeSet},
+};
 
 /// Everything that is saved about these scopes and that [`compare`](super::compare) needs for an interval.
 pub fn read_earlier<'a>(
@@ -28,7 +31,11 @@ pub fn read_earlier<'a>(
             pages.sort_by_key(|page| Reverse(page.hour));
             for page in pages {
                 let amounts = followed_entries(&page).into_iter().map(|(key, value)| (key, page.hour, value.size()));
-                older.add(&page.source, &page.epoch, amounts, known(page.text_rules, page.statements()));
+                let of_source =
+                    older.add(&page.source, &page.epoch, amounts, known(page.text_rules, page.statements()));
+                for measure in read_whole(&page) {
+                    of_source.read.entry(measure).or_default().insert(page.hour);
+                }
             }
         }
         let mut days = saved.days(scope, DaysBefore { before: hour.in_day().0, days: DAYS_KEPT })?;
@@ -53,6 +60,15 @@ pub(super) fn known(
     statements.into_iter().filter(move |_| rules == Some(TEXT_RULES))
 }
 
+/// What this hour has every number of. Under other rules, a statement had another name.
+fn read_whole(page: &HourPage) -> impl Iterator<Item = LedgerMeasure> {
+    let is_certain = page.is_whole() && page.text_rules == Some(TEXT_RULES);
+    let is_lost = |value: &LedgerValue| matches!(value, LedgerValue::Sum { extent: WorkExtent::AtLeast, .. });
+    let lost: BTreeSet<_> =
+        page.entries.iter().filter(|(_, value)| is_lost(value)).map(|(key, _)| key.measure).collect();
+    page.measured.iter().copied().filter(move |measure| is_certain && !lost.contains(measure))
+}
+
 struct Older<'a> {
     scope: &'a str,
     /// By source and epoch.
@@ -67,12 +83,13 @@ impl Older<'_> {
         epoch: &str,
         amounts: impl Iterator<Item = (LedgerKey, UtcHour, f64)>,
         statements: impl Iterator<Item = (StatementId, FollowedAs)>,
-    ) {
+    ) -> &mut OlderHours {
         let known = self.hours.entry((source.into(), epoch.into())).or_insert_with(|| OlderHours {
             scope: self.scope.into(),
             source: source.into(),
             epoch: epoch.into(),
             amounts: BTreeMap::new(),
+            read: BTreeMap::new(),
             statements: BTreeMap::new(),
         });
         for (key, hour, amount) in amounts.filter(|(key, _, amount)| key.has_busiest_hours() && *amount > 0.0) {
@@ -81,6 +98,7 @@ impl Older<'_> {
         for (id, followed) in statements {
             known.statements.entry(id).or_insert(followed);
         }
+        known
     }
 }
 

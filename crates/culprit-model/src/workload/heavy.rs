@@ -45,11 +45,11 @@ pub struct HeavyWork {
     pub own_seconds: u32,
     /// Of all statements that the source recorded in the same hour.
     pub whole_seconds: u32,
-    /// The most that it can have needed in one of the hours before.
+    /// The most that it can have needed in one of the hours before, without those of an incident.
     pub highest_before_seconds: u32,
-    /// So many hours before it were read as a whole.
+    /// So many of these hours were read as a whole.
     pub hours_read: u16,
-    /// When it last needed about as much before these hours. `None` if nobody saw that.
+    /// When it last needed about as much before this time. `None` if nobody saw that.
     pub last: Option<UtcInstant>,
     /// It's far more than in any of them, enough of them were read to say so, and it's no job on a schedule.
     pub is_unusual: bool,

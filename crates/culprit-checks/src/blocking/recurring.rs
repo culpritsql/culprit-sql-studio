@@ -10,7 +10,7 @@ use culprit_model::{
 };
 use culprit_protocol::{
     activity::{ActivityIndex, ActivityLock, ActivityPoint, ActivitySession},
-    blocking::{EarlierTexts, PollWatch, Recurrence, WatchMark},
+    blocking::{EarlierTexts, PollWatch, WaitRecurrence, WatchMark},
     collector_fleet::DiagnosticAnalysisIssue,
 };
 use std::cmp::Reverse;
@@ -89,26 +89,26 @@ pub fn nobody_waits_for<S: ActivitySession, L: ActivityLock>(
 }
 
 /// Whether a wait for `resource` belongs to this case.
-pub fn is_same_trouble(case: &Recurrence, resource: &ObservedWaitResource) -> bool {
+pub fn is_same_trouble(case: &WaitRecurrence, resource: &ObservedWaitResource) -> bool {
     case.resource == *resource
 }
 
 /// The case with one more poll that saw the wait. Without a case it is the first poll of a new one.
 pub fn seen_again(
-    case: Option<&Recurrence>,
+    case: Option<&WaitRecurrence>,
     resource: &ObservedWaitResource,
     waiters: u32,
     watch: &PollWatch,
-) -> Recurrence {
+) -> WaitRecurrence {
     match case {
-        Some(case) => Recurrence {
+        Some(case) => WaitRecurrence {
             samples: case.samples.saturating_add(1),
             polls: case.polls.saturating_add(since(case, watch).polls),
             most_waiting: case.most_waiting.max(waiters),
             last: watch.reached,
             ..case.clone()
         },
-        None => Recurrence {
+        None => WaitRecurrence {
             resource: resource.clone(),
             samples: 1,
             polls: 1,
@@ -120,19 +120,19 @@ pub fn seen_again(
 }
 
 /// Whether the polls covered a quiet time since they last saw the wait.
-pub fn is_over(case: &Recurrence, watch: &PollWatch) -> bool {
+pub fn is_over(case: &WaitRecurrence, watch: &PollWatch) -> bool {
     since(case, watch).covered_ms.get() >= QUIET_MS
 }
 
 /// Whether to ask once more what an earlier question came too late for, when this poll saw the wait again. A page that is
 /// contended for hours gets only a few more questions.
-pub fn asks_again(case: &Recurrence, has_answer: bool, issue: Option<&DiagnosticAnalysisIssue>) -> bool {
+pub fn asks_again(case: &WaitRecurrence, has_answer: bool, issue: Option<&DiagnosticAnalysisIssue>) -> bool {
     let came_too_late = matches!(issue, Some(DiagnosticAnalysisIssue::NativeContextGone));
     !has_answer && came_too_late && case.samples.is_power_of_two()
 }
 
 /// How often the polls saw it. They don't see what happens between them.
-pub fn how_often(case: &Recurrence) -> Vec<Message> {
+pub fn how_often(case: &WaitRecurrence) -> Vec<Message> {
     let count = |number: u32| MessageValue::Count(f64::from(number));
     let mut said = vec![message!(
         "view.recurring.samples",
@@ -151,7 +151,7 @@ const NOTHING: WatchMark = WatchMark { polls: 0, covered_ms: Counter::new(0) };
 
 /// What the polls covered since the last one that saw the wait. They count anew when another server took over between
 /// them, and then all of it came later.
-fn since(case: &Recurrence, watch: &PollWatch) -> WatchMark {
+fn since(case: &WaitRecurrence, watch: &PollWatch) -> WatchMark {
     let (last, now) = (&case.last, &watch.reached);
     let last = if last.polls < now.polls && last.covered_ms <= now.covered_ms { last } else { &NOTHING };
     WatchMark { polls: now.polls - last.polls, covered_ms: Counter::new(now.covered_ms.get() - last.covered_ms.get()) }

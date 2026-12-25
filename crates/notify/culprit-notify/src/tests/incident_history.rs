@@ -53,3 +53,23 @@ fn clearing_an_untracked_incident_cannot_resolve_its_neighbour() {
     assert!(cleared.is_empty(), "cleared {:?}", cleared[0].dedup_key);
     assert_eq!(observe(&mut state, 0, "resolved")[0].dedup_key, INCIDENTS[0].2);
 }
+
+#[test]
+fn an_incident_that_comes_back_triggers_again_although_it_began_long_ago() {
+    let evaluator = AlertEvaluator::new(AlertEvaluationPolicy::default()).unwrap();
+    let mut state = DeduplicationState::default();
+    let mut said = |at: &str, lifecycle: &str, until: &str| {
+        let incidents = vec![sample_incident("1", lifecycle, "2026-11-25T10:00:00Z", until)];
+        let batch = AlertBatchInput { evaluated_at: at.into(), incidents, ..Default::default() };
+        let events = evaluator.evaluate(&batch, &mut state).unwrap();
+        events.into_iter().map(|event| event.transition).collect::<Vec<_>>()
+    };
+    let (triggered, resolved) = (vec![AlertTransition::Triggered], vec![AlertTransition::Resolved]);
+    assert_eq!(said("2026-11-25T10:01:00Z", "active", "2026-11-25T10:00:30Z"), triggered);
+    assert_eq!(said("2026-11-25T13:01:00Z", "resolved", "2026-11-25T13:00:00Z"), resolved);
+    assert_eq!(said("2026-11-26T09:01:00Z", "active", "2026-11-26T09:00:00Z"), triggered);
+    assert_eq!(said("2026-11-26T09:02:00Z", "active", "2026-11-26T09:01:30Z"), vec![], "once");
+    assert_eq!(said("2026-11-26T12:01:00Z", "resolved", "2026-11-26T12:00:00Z"), resolved);
+    // The archive was read a week later, so this is old news.
+    assert_eq!(said("2026-12-03T12:00:00Z", "active", "2026-11-26T20:00:00Z"), vec![]);
+}

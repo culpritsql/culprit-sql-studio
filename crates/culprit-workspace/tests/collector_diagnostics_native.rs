@@ -568,7 +568,7 @@ async fn a_valid_old_focus_is_acknowledged_without_modifying_a_new_recurrence_or
     assert_eq!(harness.work(1).await, 1);
     let recurrence = harness.checkpoint().await.episodes.remove(0);
     assert_ne!(recurrence.first, old_focus.participant.parent);
-    let earlier = recurrence.recurrence.as_ref().and_then(|case| case.earlier.as_ref()).unwrap();
+    let earlier = recurrence.seen_waits().and_then(|case| case.earlier.as_ref()).unwrap();
     assert_eq!((&earlier.id, &earlier.last_seen_at), (&ended.id, &ended.last_seen_at));
     let late = harness.capture(missing(old_focus, 1_210)).await;
     assert_eq!(harness.work(1).await, 1);

@@ -10,6 +10,7 @@ use culprit_model::{
     },
 };
 
+mod came_back;
 mod one_statement;
 
 pub(super) const LOCKS: LedgerMeasure = LedgerMeasure::Work(WorkMeasure::Wait { class: WaitClass::Lock });
@@ -157,6 +158,30 @@ fn a_ledger_says_what_it_has_seen_and_since_when() {
     assert_eq!(ledger.covered(LedgerMeasure::Failures, UtcHour(97)).count(), 0);
     let elsewhere = Ledger::open(&Saved(vec![hour(99, 5.0)], vec![]), "database-2", window).unwrap();
     assert_eq!((elsewhere.keys(LOCKS).len(), elsewhere.watched_since(LOCKS)), (0, None));
+}
+
+#[test]
+fn the_hours_before_the_window_are_only_known_as_far_as_they_were_read() {
+    let window = HoursBefore { before: UtcHour(101), hours: 2 };
+    let older = OlderAmounts {
+        amounts: [(key("a", LOCKS), vec![(UtcHour(97), 4.0), (UtcHour(95), 3.0), (UtcHour(40), 9.0)])].into(),
+        read: [(LOCKS, [UtcHour(98), UtcHour(95), UtcHour(94)].into())].into(),
+    };
+    let ledger = open(vec![hour(99, 5.0)], window).with_older(older);
+    let found: Vec<_> = ledger.hours_with_older(&key("a", LOCKS)).map(|(hour, reading)| (hour.0, reading)).collect();
+    let known = |amount| Reading::known(sum(amount));
+    let expected = [
+        (94, known(0.0)),
+        (95, known(3.0)),
+        (96, NO_PAGE),
+        (97, Reading::at_least(sum(4.0))),
+        (98, known(0.0)),
+        (99, known(5.0)),
+        (100, NO_PAGE),
+    ];
+    assert_eq!(found, expected);
+    let without = open(vec![hour(99, 5.0)], window);
+    assert_eq!(without.hours_with_older(&key("a", LOCKS)).count(), 2);
 }
 
 /// The hours of the fourth day after 1970.

@@ -151,15 +151,22 @@ Each hour of Query Store is ranked by itself, without a live sample. The stateme
 of one kind of wait are findings. One of them opens an incident only if all of this is true for one complete hour:
 
 - It had at least 25% of the recorded run time or waits of that kind, and at least 6 minutes of it.
-- That is at least twice as much as in its highest hour of the 24 hours before. Culprit must have read three of them, or
-  all 24 for a statement that had none of it.
+- That is at least twice as much as in its highest hour of the 24 hours before. Hours in which an incident of the
+  statement was open aren't normal, so they don't count here. Culprit must have read three of the others, or all 24 for a
+  statement that had none of it.
 - It isn't a planned job. A job comes at the same time, so Culprit looks for about as much work one to four weeks before,
-  on the same day of the month before, and for the last day of a month on the last day of the month before. It allows two
-  hours more or less. Any other earlier time doesn't stop the incident, and the incident names it.
+  on the same day of the month before, and for the last day of a month on the last day of the month before. A daily job
+  has to have started at that time on both days before. Culprit allows two hours more or less. Any other earlier time
+  doesn't stop the incident, and the incident names it.
 
 There is one incident for each statement for as long as it goes on. It is over after three complete hours in which the
 statement was below the share or the 6 minutes. An hour that wasn't read says nothing. For the comparison, the collector
 keeps the numbers of each hour for 11 days and those of each day for 35 days, without any statement text.
+
+If the statement needs that much again within 24 hours after the first quiet hour, nobody has fixed it. The same incident
+goes on then, keeps its ID and its first time, and says how long the pause was. Later than that, it's a new incident that
+names the earlier one. So a new nightly job opens one incident, which comes back once in the second night. From the third
+night on, it's only a finding that calls it a daily pattern.
 
 Query Store can have only a statement's hash in one hour and its text in the next. That's still one statement, with one
 finding and one incident. If two statements can have the hash, nobody knows whose hour it was. Its finding says so, and

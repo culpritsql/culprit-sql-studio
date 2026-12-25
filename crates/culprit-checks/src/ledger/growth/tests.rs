@@ -11,7 +11,7 @@ fn known(amount: f64) -> Reading {
 
 /// With how many of the earlier hours were read, and the most in one of them.
 fn after(hour: Reading, before: &[Reading]) -> (HourCompared, u16, f64) {
-    let earlier = DOUBLED.compare(hour, before.iter().copied()).unwrap();
+    let earlier = DOUBLED.compare(hour, before.iter().copied(), false).unwrap();
     assert!(earlier.is_valid() && usize::from(earlier.hours) == before.len());
     (earlier.compared, earlier.read, earlier.highest)
 }
@@ -24,7 +24,7 @@ fn an_hour_has_grown_when_it_is_far_above_the_highest_earlier_one() {
     // It can only have been more.
     assert_eq!(after(Reading::at_least(sum(100.0)), &before), (Unusual, 3, 50.0));
     assert_eq!(after(between(0.0, 100.0), &before), (Usual, 3, 50.0));
-    assert_eq!(DOUBLED.compare(UNREAD, before.into_iter()), None);
+    assert_eq!(DOUBLED.compare(UNREAD, before.into_iter(), false), None);
     let quiet = [known(0.0); 3];
     assert_eq!(after(known(1.0), &quiet), (Unusual, 3, 0.0));
     assert_eq!(after(known(0.0), &quiet), (Usual, 3, 0.0));
@@ -60,4 +60,15 @@ fn something_new_needs_every_earlier_hour() {
     // Whether it ran isn't certain in this hour, but how much it was at most is.
     assert_eq!(after(known(100.0), &before(&[between(0.0, 40.0)])), (Unusual, 4, 40.0));
     assert_eq!(after(known(100.0), &before(&[between(0.0, 60.0)])), (Usual, 4, 60.0));
+}
+
+#[test]
+fn what_was_there_in_an_hour_that_does_not_count_is_not_new() {
+    let after = |was_there| {
+        let before = [known(0.0), known(0.0), known(0.0), UNREAD];
+        let earlier = DOUBLED.compare(known(100.0), before.into_iter(), was_there).unwrap();
+        (earlier.compared, earlier.hours, earlier.read)
+    };
+    assert_eq!(after(false), (TooFewHours, 4, 3));
+    assert_eq!(after(true), (Unusual, 4, 3), "three hours are enough to know what is normal");
 }

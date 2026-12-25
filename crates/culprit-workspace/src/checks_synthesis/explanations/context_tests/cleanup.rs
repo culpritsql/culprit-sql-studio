@@ -220,6 +220,7 @@ async fn cleanup_original_retains_sibling_pvs_skip_mechanisms_and_resolved_histo
         target: basis.source().target.clone(),
         input: basis_original.original().clone(),
         watch: None,
+        ended: vec![],
         episodes: vec![active_episode.clone()],
     };
 

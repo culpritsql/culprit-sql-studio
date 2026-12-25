@@ -8,6 +8,12 @@ use culprit_model::{
 
 /// An old hour can be read later than the ones after it. So many of them can show that it's over already.
 const HOURS_AFTER: u16 = 24;
+/// If the statement needs that much again within so many hours after the end, nobody has fixed it, and it's still the
+/// same incident. Later than that, it's another one.
+pub const COMES_BACK_WITHIN: i64 = 24;
+/// An ended incident is kept until even an hour that is read late can bring it back.
+const _: () =
+    assert!(culprit_protocol::diagnostic_revision::HOURS_TO_COME_BACK >= COMES_BACK_WITHIN + HOURS_AFTER as i64);
 
 /// What the ledger has to be opened with to follow the incidents of an hour that was just read.
 pub fn hours_to_follow(hour: UtcHour) -> HoursBefore {
@@ -42,23 +48,41 @@ pub enum AfterHour {
     Undecided,
 }
 
-/// `heavy` are the statements with a large part of this hour. The hour itself is already in the ledger.
-pub fn after_hour(opened: &HeavyStatement, hour: UtcHour, heavy: &[HeavyStatement], ledger: &Ledger) -> AfterHour {
+/// `heavy` are the statements with a large part of this hour. The hour itself is already in the ledger. `started` is the
+/// hour in which the incident opened, or in which it last came back: a pause before that can't end it again.
+pub fn after_hour(
+    opened: &HeavyStatement,
+    started: UtcHour,
+    hour: UtcHour,
+    heavy: &[HeavyStatement],
+    ledger: &Ledger,
+) -> AfterHour {
     if opened.text_rules != TEXT_RULES {
         return AfterHour::Lost;
     }
-    let opened_in = UtcHour::containing(&opened.hour);
-    if hour <= opened_in {
+    if hour <= started {
         return AfterHour::Undecided;
     }
-    let measures = || opened.work.iter().map(|work| work.measure);
-    let now = heavy.iter().find(|now| now.statement == opened.statement);
-    if now.is_some_and(|now| now.work.iter().any(|work| measures().any(|measure| measure == work.measure))) {
+    if heavy.iter().any(|now| is_same_work(opened, now)) {
         return AfterHour::GoesOn;
     }
-    let since_then = UtcHour(opened_in.0 + 1)..UtcHour(hour.0 + 1);
-    let over = HeavyHour::LIMIT.over_since(ledger, &opened.statement, measures(), since_then);
+    let measures = opened.work.iter().map(|work| work.measure);
+    let since_then = UtcHour(started.0 + 1)..UtcHour(hour.0 + 1);
+    let over = HeavyHour::LIMIT.over_since(ledger, &opened.statement, measures, since_then);
     over.map_or(AfterHour::Undecided, |since| AfterHour::Over { since })
+}
+
+/// Whether an incident that is over goes on with this hour. `quiet_since` is the first of the hours that ended it, and
+/// `now` comes from [`opening`], so the hour is far above what is normal.
+pub fn comes_back(ended: &HeavyStatement, quiet_since: UtcHour, now: &HeavyStatement) -> bool {
+    let pause = UtcHour::containing(&now.hour).0 - quiet_since.0;
+    ended.text_rules == now.text_rules && is_same_work(ended, now) && (1..=COMES_BACK_WITHIN).contains(&pause)
+}
+
+/// The same statement with at least one kind of work that the incident is about.
+fn is_same_work(opened: &HeavyStatement, now: &HeavyStatement) -> bool {
+    let is_measured = |work: &HeavyWork| opened.work.iter().any(|other| other.measure == work.measure);
+    opened.statement == now.statement && now.work.iter().any(is_measured)
 }
 
 #[cfg(test)]

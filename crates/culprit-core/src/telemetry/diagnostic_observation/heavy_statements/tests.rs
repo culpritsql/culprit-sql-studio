@@ -28,6 +28,7 @@ use culprit_model::{
 use culprit_protocol::{
     CollectionTarget, DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticEvidenceRef, DiagnosticLifecycle,
     QueryHistoryDescription, QueryHistoryPopulationBinding, QueryIdGeneration, SourcePartition,
+    diagnostic_revision::Recurrence,
     query_definitions::NativeDefinitionIdentity, runtime_population::NativeRuntimePopulationCatalog,
 };
 use std::collections::BTreeMap;
@@ -179,6 +180,10 @@ impl Captured {
 
 /// Only the statement of the orders was busy, and not any more from the third hour of the day on.
 fn quiet_since_two(last: UtcHour) -> Ledger {
+    quiet_in((hour_of_day(2).0..=last.0).collect(), last)
+}
+
+fn quiet_in(hours: Vec<i64>, last: UtcHour) -> Ledger {
     let whole =
         LedgerKey { subject: CauseSubject::Database, by: None, measure: LedgerMeasure::Work(WorkMeasure::Elapsed) };
     let page = |hour: i64| HourPage {
@@ -197,7 +202,7 @@ fn quiet_since_two(last: UtcHour) -> Ledger {
         matching_calls: BTreeMap::new(),
         followed: BTreeMap::new(),
     };
-    Ledger::of((hour_of_day(2).0..=last.0).map(page), hours_to_follow(last))
+    Ledger::of(hours.into_iter().map(page), hours_to_follow(last))
 }
 
 /// The first hour, with the statement of the orders under two queries.
@@ -255,10 +260,115 @@ fn the_same_incident_goes_on_and_ends_after_three_quiet_hours() {
             until: hour_of_day(5).start().unwrap(),
         }
     );
-    assert!(ended.checkpoint.episodes.is_empty());
+    assert_eq!(ended.checkpoint.episodes, [revision.episode.clone()], "it can still come back");
     assert!(last.evidence().unwrap().confirms_recovery(&revision.episode, proof));
     assert!(!quiet(3).evidence().unwrap().confirms_recovery(&revision.episode, proof), "another hour");
     assert!(!revision.episode.was_seen_in_hour_of(&last.source));
+}
+
+/// The first hour opened the incident, and the hours from the third to the fifth ended it.
+fn over() -> DiagnosticObservationUpdate {
+    let first = opened().observe(None).unwrap();
+    let ended = quiet(4).observe(Some(&first.checkpoint)).unwrap();
+    let (before, after) = (&first.revisions[0].episode, &ended.revisions[0].episode);
+    assert_eq!(after.lifecycle, DiagnosticLifecycle::Resolved);
+    assert!(before.goes_on() && !after.goes_on());
+    assert!(before.retained_in_checkpoint() && after.retained_in_checkpoint(), "it can come back");
+    ended
+}
+
+/// The hour has the statement of the orders again, and the ledger says when it was quiet after that.
+fn again(number: i64, previous: &DiagnosticCheckpoint) -> Option<DiagnosticObservationUpdate> {
+    let hour = captured(number, &[(query("4", ORDERS), 60_000.0)], vec![heavy(number, ORDERS, &["4"], true)]);
+    let ledger = quiet_in(vec![], hour_of_day(number));
+    hour.evidence().unwrap().observe(Some(previous), &ledger, "2020-01-06T00:00:00Z").unwrap()
+}
+
+/// As it is after a restart.
+fn reopened(checkpoint: &DiagnosticCheckpoint) -> DiagnosticCheckpoint {
+    serde_json::from_str(&serde_json::to_string(checkpoint).unwrap()).unwrap()
+}
+
+#[test]
+fn an_incident_that_comes_back_within_a_day_is_the_same_one() {
+    let ended = over();
+    let before = &ended.revisions[0].episode;
+    // The quiet hours began with the third hour of the day, and 24 hours later is still within a day.
+    for number in [5, 26] {
+        let back = again(number, &reopened(&ended.checkpoint)).unwrap();
+        let [revision] = back.revisions.as_slice() else { panic!("one incident") };
+        let episode = &revision.episode;
+        assert_eq!((&episode.id, &episode.first, &episode.signal), (&before.id, &before.first, &before.signal));
+        assert_eq!(episode.first_seen_at, before.first_seen_at);
+        assert_eq!((episode.lifecycle, &episode.recovery), (DiagnosticLifecycle::Active, &None));
+        assert_eq!(revision.previous_revision, Some(before.revision));
+        assert_eq!(episode.last_seen_at, hour_of_day(number + 1).start().unwrap());
+        assert_eq!(episode.came_back_at(), Some(&hour_of_day(number).start().unwrap()));
+        let Some(Recurrence::Statement(returned)) = &episode.recurrence else { panic!("its pause") };
+        let from = hour_of_day(2).start().unwrap();
+        assert_eq!((returned.times, &returned.pauses[0].from, &returned.earlier), (1, &from, &None));
+        assert!(revision.check_predecessor(Some(before)).is_ok());
+        assert!(episode.is_valid() && back.checkpoint.episodes == [episode.clone()]);
+    }
+}
+
+#[test]
+fn an_incident_that_came_back_ends_only_with_new_quiet_hours() {
+    let back = again(6, &over().checkpoint).unwrap();
+    let follow = |number: i64, hours: &[i64]| {
+        let ledger = quiet_in(hours.iter().map(|hour| hour_of_day(*hour).0).collect(), hour_of_day(number));
+        quiet(number).evidence().unwrap().observe(Some(&back.checkpoint), &ledger, NOW).unwrap()
+    };
+    assert!(follow(8, &[2, 3, 4, 7, 8]).is_none(), "the hours of the pause don't count again");
+    let ended = follow(9, &[2, 3, 4, 7, 8, 9]).unwrap();
+    let quiet = ended.revisions[0].episode.quiet_hours().unwrap();
+    assert_eq!((quiet.from, quiet.until), (hour_of_day(7).start().unwrap(), hour_of_day(10).start().unwrap()));
+    // The second pause is added to the first one.
+    let twice = again(12, &ended.checkpoint).unwrap();
+    let Some(Recurrence::Statement(returned)) = &twice.revisions[0].episode.recurrence else { panic!("its pauses") };
+    assert_eq!((returned.times, returned.pauses.len()), (2, 2));
+}
+
+#[test]
+fn an_incident_after_more_than_a_day_is_another_one_that_names_the_first() {
+    let ended = over();
+    let before = &ended.revisions[0].episode;
+    let later = again(27, &reopened(&ended.checkpoint)).unwrap();
+    let [revision] = later.revisions.as_slice() else { panic!("one incident") };
+    assert_ne!(revision.episode.id, before.id);
+    assert_eq!((revision.previous_revision, revision.episode.came_back_at()), (None, None));
+    let Some(Recurrence::Statement(returned)) = &revision.episode.recurrence else { panic!("the earlier one") };
+    let earlier = returned.earlier.as_ref().unwrap();
+    assert_eq!((&earlier.id, &earlier.last_seen_at), (&before.id, &before.last_seen_at));
+    assert!(returned.times == 0 && revision.episode.is_valid());
+    // Days later only its name is left.
+    let ids = |update: &DiagnosticObservationUpdate| {
+        update.checkpoint.episodes.iter().map(|episode| episode.id.clone()).collect::<Vec<_>>()
+    };
+    let much_later = again(80, &ended.checkpoint).unwrap();
+    assert_eq!(ids(&much_later), [much_later.revisions[0].episode.id.clone()]);
+    assert_eq!(much_later.checkpoint.ended[0].id, before.id);
+}
+
+#[test]
+fn an_hour_of_the_pause_that_was_read_late_opens_nothing() {
+    let ended = over();
+    assert!(again(3, &ended.checkpoint).is_none());
+    assert!(again(1, &ended.checkpoint).is_none(), "an hour before the pause");
+}
+
+#[test]
+fn another_statement_does_not_bring_it_back() {
+    let ended = over();
+    let hour = captured(6, &[(query("5", STOCK), 90_000.0)], vec![heavy(6, STOCK, &["5"], true)]);
+    let ledger = quiet_in(vec![], hour_of_day(6));
+    let update = hour.evidence().unwrap().observe(Some(&ended.checkpoint), &ledger, NOW).unwrap().unwrap();
+    let [revision] = update.revisions.as_slice() else { panic!("one incident") };
+    assert_ne!(revision.episode.id, ended.revisions[0].episode.id);
+    assert_eq!(revision.episode.recurrence, None);
+    assert_eq!(update.checkpoint.episodes.len(), 2);
+    // The one that is over doesn't need a look at each new hour.
+    assert!(!can_change_incidents(Some(&ended.checkpoint), &quiet(6).recorded, &quiet_since_two(hour_of_day(6))));
 }
 
 #[test]

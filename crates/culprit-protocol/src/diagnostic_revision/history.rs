@@ -1,16 +1,16 @@
 //! The original evidence and its native clock survive acquisition, journal writes and reopened revisions.
-use super::{DiagnosticRevision, FocusIntent, RevisionEpisode};
+use super::{DiagnosticRevision, FocusIntent, Recurrence, RevisionEpisode, StatementPause};
 use crate::{DiagnosticAnalysisStatus, collector_fleet::DiagnosticAnalysisIssue};
 use crate::{
     DiagnosticCaptureRef, DiagnosticEvidenceRef, DiagnosticLifecycle, DiagnosticRecoveryProof,
-    activity::ActivityRequestFocus, blocking::Recurrence, diagnostic_scope::DiagnosticScope,
+    activity::ActivityRequestFocus, diagnostic_scope::DiagnosticScope,
 };
 use crate::{
     NativeRecordIdentity, capture_digest,
     diagnostic_scope::DiagnosticSource,
     replication_pressure::{ReplicationMeasurement, ReplicationPressureTrigger},
 };
-use culprit_model::{UtcInstant, valid_digest};
+use culprit_model::{UtcInstant, valid_digest, workload::family::StatementId};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -53,7 +53,8 @@ pub struct EpisodeHistory<Source, Signal, Report, Stages> {
     pub latest: DiagnosticEvidenceRef,
     /// Recovery is a qualified complete capture; absence does not have a native row receipt.
     pub recovery: Option<DiagnosticRecoveryProof>,
-    /// How often the polls saw a wait that comes and goes. Every other incident lasts until a poll misses it.
+    /// How often the polls saw a wait that comes and goes, or how often the work of a statement was over and started
+    /// again. Every other incident lasts until a poll misses it.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub recurrence: Option<Recurrence>,
@@ -94,6 +95,8 @@ pub trait RevisionSignal: PartialEq + Serialize + super::DiagnosticReferences {
     fn key(&self) -> culprit_model::Result<String>;
     /// Whether this is the trouble of an ongoing incident, and the server only names it more precisely now.
     fn continues(&self, ongoing: &Self) -> bool;
+    /// The statement whose work this is about, if the incident isn't about sessions or a resource.
+    fn statement(&self) -> Option<&StatementId>;
 }
 
 /// Original reports follow the source row. A separate analysis can have its own receipt.
@@ -188,7 +191,24 @@ impl<Source, Signal: RevisionSignal, Report, Stages> EpisodeHistory<Source, Sign
         Ok(())
     }
 
-    /// Recovery is permanent. A later recurrence needs an independent opening receipt.
+    /// The incident goes on after the quiet hours that ended it. The caller decides whether it's still the same one.
+    /// `resumed` is when the hour of this observation started.
+    pub fn come_back(
+        &mut self,
+        resumed: &UtcInstant,
+        at: &UtcInstant,
+        reference: &DiagnosticEvidenceRef,
+    ) -> culprit_model::Result<()> {
+        let returned = self.returned(resumed).filter(|_| resumed < at && self.latest != *reference);
+        self.recurrence = Some(returned.ok_or_else(|| culprit_model::locate_error!(crate::invalid_page()))?);
+        (self.lifecycle, self.recovery) = (DiagnosticLifecycle::Active, None);
+        self.latest.clone_from(reference);
+        self.last_seen_at.clone_from(at);
+        Ok(())
+    }
+
+    /// Recovery is permanent, except that quiet hours can be a pause. A later recurrence of anything else needs an
+    /// independent opening receipt.
     pub fn mark_absent(&mut self, recovery: Option<DiagnosticRecoveryProof>) -> culprit_model::Result<()> {
         if self.lifecycle == DiagnosticLifecycle::Resolved {
             return Err(culprit_model::locate_error!(crate::invalid_page()));
@@ -199,8 +219,14 @@ impl<Source, Signal: RevisionSignal, Report, Stages> EpisodeHistory<Source, Sign
         Ok(())
     }
 
-    pub fn retained_in_checkpoint(&self, owes_question: bool) -> bool {
+    /// It isn't over yet, or a question about it still needs its answer.
+    pub fn goes_on(&self, owes_question: bool) -> bool {
         owes_question || !self.signal.is_capture_point() && self.lifecycle != DiagnosticLifecycle::Resolved
+    }
+
+    /// One that ended with quiet hours stays for a while, because it can come back.
+    pub fn retained_in_checkpoint(&self, owes_question: bool) -> bool {
+        self.goes_on(owes_question) || !self.signal.is_capture_point() && self.quiet_hours().is_some()
     }
 }
 
@@ -358,23 +384,35 @@ impl<Source: PartialEq, Signal: PartialEq, Report, Stages> EpisodeHistory<Source
         Ok(())
     }
 
-    fn check_successor(&self, next: &Self) -> Result<(), TransitionViolation> {
+    /// The pause is the only thing that is new, and it ended after the quiet hours and before the statement was seen again.
+    fn came_back_as(&self, next: &Self) -> bool {
+        let pause: Option<&StatementPause> =
+            next.recurrence.as_ref().and_then(Recurrence::statement).and_then(|returned| returned.pauses.last());
+        pause.is_some_and(|pause| {
+            pause.until < next.last_seen_at && self.returned(&pause.until).as_ref() == next.recurrence.as_ref()
+        }) && self.latest != next.latest
+    }
+
+    pub(super) fn check_successor(&self, next: &Self) -> Result<(), TransitionViolation> {
         self.check_origin(next)?;
         if self.last_seen_at > next.last_seen_at || self.latest == next.latest && self.last_seen_at != next.last_seen_at
         {
             return Err(TransitionViolation::LastSeen);
         }
         let seen_again = self.latest != next.latest;
+        let came_back = self.quiet_hours().is_some() && next.lifecycle == DiagnosticLifecycle::Active;
         let recurrence_follows = match (&self.recurrence, &next.recurrence) {
-            (Some(before), Some(after)) => before.may_become(after, seen_again),
-            (None, None) => true,
-            _ => false,
+            _ if came_back => self.came_back_as(next),
+            (Some(Recurrence::Wait(before)), Some(Recurrence::Wait(after))) => before.may_become(after, seen_again),
+            (before, after) => before == after,
         };
         if !recurrence_follows {
             return Err(TransitionViolation::Recurrence);
         }
-        // Later analysis can settle a pending question. A recurrence needs its own opening receipt.
+        // Later analysis can settle a pending question. A recurrence needs its own opening receipt, unless the quiet hours
+        // were a pause.
         if self.lifecycle == DiagnosticLifecycle::Resolved
+            && !came_back
             && (next.lifecycle != DiagnosticLifecycle::Resolved
                 || self.recovery != next.recovery
                 || self.latest != next.latest

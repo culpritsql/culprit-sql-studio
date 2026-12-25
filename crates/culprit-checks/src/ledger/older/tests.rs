@@ -68,6 +68,25 @@ fn hours_with_nothing_of_it_and_levels_are_left_out() {
 }
 
 #[test]
+fn only_an_hour_that_was_read_as_a_whole_can_have_nothing() {
+    let read_of = |change: fn(&mut HourPage)| {
+        let mut hour = before(30, 1.0);
+        change(&mut hour);
+        let read = read(vec![hour], vec![]);
+        read.older[0].read.keys().copied().collect::<Vec<_>>()
+    };
+    assert_eq!(read_of(|_| ()), [LOCKS, AT_ONCE, USED]);
+    assert_eq!(read_of(|hour| hour.covered = part(0, 1_800)), []);
+    assert_eq!(read_of(|hour| hour.text_rules = Some(OTHER_RULES)), [], "it had other names for the statements");
+    let lost: fn(&mut HourPage) = |hour| {
+        hour.entries.insert(key("a", LOCKS), sum_at_least(1.0));
+    };
+    assert_eq!(read_of(lost), [AT_ONCE, USED]);
+    // Of a closed day, only the busiest hours are known.
+    assert_eq!(read(vec![], vec![day([before(20 * 24, 1.0)]).unwrap()]).older[0].read, BTreeMap::new());
+}
+
+#[test]
 fn what_was_read_before_a_new_start_stays_apart() {
     let restarted = HourPage { epoch: "zero".into(), ..before(300 - 24, 5.0) };
     let read = read(vec![before(30, 1.0), restarted], vec![]);

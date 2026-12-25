@@ -14,10 +14,16 @@ pub struct Growth {
 }
 
 impl Growth {
-    /// `None` if nobody read the hour itself.
-    pub fn compare(self, hour: Reading, before: impl Iterator<Item = Reading>) -> Option<EarlierHours> {
+    /// `before` has only the hours that can say what is normal. With `was_there`, it had something in one that was left
+    /// out, so it isn't new. `None` if nobody read the hour itself.
+    pub fn compare(
+        self,
+        hour: Reading,
+        before: impl Iterator<Item = Reading>,
+        was_there: bool,
+    ) -> Option<EarlierHours> {
         let now = hour.proven()?;
-        let (mut hours, mut read, mut is_new, mut highest) = (0_u16, 0, true, 0.0_f64);
+        let (mut hours, mut read, mut is_new, mut highest) = (0_u16, 0, !was_there, 0.0_f64);
         for earlier in before {
             hours += 1;
             read += u16::from(earlier.is_whole());
@@ -33,7 +39,7 @@ impl Growth {
         } else {
             HourCompared::Usual
         };
-        Some(EarlierHours { compared, hours, read, highest, last: None })
+        Some(EarlierHours { compared, hours, read, in_incident: 0, highest, last: None })
     }
 
     fn is_far_above(self, now: f64, earlier: f64) -> bool {

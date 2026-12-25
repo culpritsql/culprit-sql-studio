@@ -174,6 +174,7 @@ fn update(input: &DiagnosticInput, episodes: Vec<DiagnosticEpisode>, step: &str)
             target: input.source.target.clone(),
             input: input.parent.clone(),
             watch: None,
+            ended: vec![],
             episodes: episodes.into_iter().filter(DiagnosticEpisode::retained_in_checkpoint).collect(),
         },
     }
@@ -327,6 +328,7 @@ fn a_partial_or_empty_later_population_cannot_silently_drop_old_episodes() {
             target: partial.source.target.clone(),
             input: partial.parent.clone(),
             watch: None,
+            ended: vec![],
             episodes: vec![],
         },
     };
@@ -702,6 +704,7 @@ fn a_large_checkpoint_is_packed_as_bounded_complete_parts_instead_of_one_oversiz
         target: input.source.target.clone(),
         input: input.parent,
         watch: None,
+        ended: vec![],
         episodes: vec![],
     };
     for number in 0..100 {

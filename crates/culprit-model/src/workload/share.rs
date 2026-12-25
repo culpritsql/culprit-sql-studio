@@ -118,12 +118,14 @@ pub struct RecordedShare {
 #[engine_owners(api = crate)]
 pub struct EarlierHours {
     pub compared: HourCompared,
-    /// So many hours before it were looked at, and so many of them were read as a whole.
+    /// It was compared with so many hours before it, and so many of them were read as a whole.
     pub hours: u16,
     pub read: u16,
-    /// The most that it can have done in one of them.
+    /// So many more were left out, because an incident of the statement was open in them.
+    pub in_incident: u16,
+    /// The most that it can have done in one of the hours that it was compared with.
     pub highest: f64,
-    /// When it last did about as much before these hours, or when its schedule last did. `None` if nobody saw that.
+    /// When it last did about as much before this time, or when its schedule last did. `None` if nobody saw that.
     pub last: Option<UtcInstant>,
 }
 
@@ -135,6 +137,8 @@ pub enum HourCompared {
     Unusual,
     /// Far more than in any of them, but it did about as much at the same time a few weeks or a month before.
     Scheduled,
+    /// Far more than in any of them, but on both days before, it started to do about as much at the same time.
+    Daily,
     /// Not far more, or it isn't certain that it was.
     Usual,
     /// Too few of them were read to know what is normal.
@@ -145,7 +149,7 @@ impl EarlierHours {
     pub fn is_valid(&self) -> bool {
         let is_dated = match self.compared {
             HourCompared::Unusual => true,
-            HourCompared::Scheduled => self.last.is_some(),
+            HourCompared::Scheduled | HourCompared::Daily => self.last.is_some(),
             HourCompared::Usual | HourCompared::TooFewHours => self.last.is_none(),
         };
         self.read <= self.hours && self.highest.is_finite() && self.highest >= 0.0 && is_dated

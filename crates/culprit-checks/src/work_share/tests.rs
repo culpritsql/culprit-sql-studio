@@ -132,7 +132,7 @@ fn a_read_of_what_the_server_does_is_left_out() {
 #[test]
 fn a_finding_says_whether_so_much_is_normal_for_the_statement() {
     let locks_after = |compared, read, highest| {
-        let earlier = EarlierHours { compared, hours: 24, read, highest, last: None };
+        let earlier = EarlierHours { compared, hours: 24, read, in_incident: 0, highest, last: None };
         let lock = WorkMeasure::Wait { class: WaitClass::Lock };
         let [finding] = &found(locks().compared(lock, earlier))[..] else { panic!("one finding") };
         assert!(!finding.summary.contains("weren't compared"), "{}", finding.summary);
@@ -164,7 +164,7 @@ fn a_finding_says_whether_so_much_is_normal_for_the_statement() {
 fn a_finding_names_the_last_time_and_tells_a_job_from_a_problem() {
     let summary = |compared, highest| {
         let last = Some(UtcInstant::parse("2030-04-26T11:00:00Z").unwrap());
-        let earlier = EarlierHours { compared, hours: 24, read: 24, highest, last };
+        let earlier = EarlierHours { compared, hours: 24, read: 24, in_incident: 0, highest, last };
         let lock = WorkMeasure::Wait { class: WaitClass::Lock };
         let [finding] = &found(locks().compared(lock, earlier))[..] else { panic!("one finding") };
         let last = "It last had about as much in the hour that started at 2030-04-26";
@@ -179,8 +179,32 @@ fn a_finding_names_the_last_time_and_tells_a_job_from_a_problem() {
 }
 
 #[test]
+fn a_finding_tells_a_daily_job_and_the_hours_of_an_incident() {
+    let summary = |compared, read, in_incident, last: Option<&str>| {
+        let last = last.map(|last| UtcInstant::parse(last).unwrap());
+        let earlier = EarlierHours { compared, hours: 24, read, in_incident, highest: 900.0, last };
+        let lock = WorkMeasure::Wait { class: WaitClass::Lock };
+        let [finding] = &found(locks().compared(lock, earlier))[..] else { panic!("one finding") };
+        finding.summary.clone()
+    };
+    let daily = summary(HourCompared::Daily, 20, 0, Some("2030-05-05T02:00:00Z"));
+    assert!(daily.contains("it's a daily pattern") && daily.contains("last at 2030-05-05"), "{daily}");
+    assert!(!daily.contains("It last had about as much"), "the time is said once: {daily}");
+    let one = summary(HourCompared::Unusual, 23, 1, None);
+    assert!(one.contains("1 more hour isn't compared, because an incident"), "{one}");
+    let several = summary(HourCompared::Unusual, 20, 4, None);
+    assert!(several.contains("far more than before") && several.contains("4 more hours aren't compared"), "{several}");
+    let too_few = summary(HourCompared::TooFewHours, 2, 22, None);
+    assert!(too_few.contains("An incident of this statement was open in 22 hours of the day before."), "{too_few}");
+    assert!(!too_few.contains("Culprit read only"), "{too_few}");
+    let read_too_few = summary(HourCompared::TooFewHours, 2, 0, None);
+    assert!(!read_too_few.contains("incident"), "{read_too_few}");
+}
+
+#[test]
 fn hours_of_another_kind_of_work_say_nothing_about_this_one() {
-    let earlier = EarlierHours { compared: HourCompared::Unusual, hours: 24, read: 24, highest: 1.0, last: None };
+    let earlier =
+        EarlierHours { compared: HourCompared::Unusual, hours: 24, read: 24, in_incident: 0, highest: 1.0, last: None };
     let [finding] = &found(locks().compared(WorkMeasure::Elapsed, earlier))[..] else { panic!("one finding") };
     assert!(finding.summary.contains("Earlier hours weren't compared"), "{}", finding.summary);
 }

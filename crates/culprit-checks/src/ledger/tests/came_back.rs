@@ -1,0 +1,241 @@
+//! One statement, hour after hour: when its incident opens, when it's over, and when it comes back or is a daily pattern.
+use super::*;
+use culprit_model::{
+    NativeQueryIdentity, TelemetryInterval,
+    workload::{
+        family::{FamilyBasis, FamilyMember, RecordedPeriod, RecordedWork, StatementFamily},
+        heavy::HeavyStatement,
+        share::{EarlierHours, HourCompared, RankedStatements},
+    },
+};
+use culprit_protocol::{IntervalRecording, QueryIdGeneration};
+
+/// 2030-05-06, a Monday.
+const MONDAY: i64 = 22_040;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Said {
+    Opened,
+    Over,
+    CameBack,
+}
+use Said::{CameBack, Opened, Over};
+
+struct Incident {
+    opened: HeavyStatement,
+    started: UtcHour,
+    quiet_since: Option<UtcHour>,
+}
+
+/// What a collector saves, and what it says about each hour.
+#[derive(Default)]
+struct Replayed {
+    hours: Vec<HourPage>,
+    days: Vec<DayPage>,
+    incident: Option<Incident>,
+    said: Vec<((i64, i64), Said)>,
+    /// Of each hour in which the statement ran.
+    compared: BTreeMap<(i64, i64), EarlierHours>,
+}
+
+/// `minutes` is what the statement needed in an hour of a day. Nothing else ran.
+fn replay(days: i64, minutes: impl Fn(i64, i64) -> f64) -> Replayed {
+    let mut replayed = Replayed::default();
+    for day in 0..days {
+        for hour in 0..24 {
+            replayed.read((day, hour), minutes(day, hour));
+        }
+    }
+    replayed
+}
+
+impl Replayed {
+    fn read(&mut self, at: (i64, i64), minutes: f64) {
+        let hour = UtcHour((MONDAY + at.0) * 24 + at.1);
+        self.close_days(hour);
+        let (from, until) = (hour.start().unwrap(), hour.earlier(-1).start().unwrap());
+        let interval =
+            TelemetryInterval { native_id: hour.0.to_string(), from: from.to_string(), until: until.to_string() };
+        let mut ranked = RankedStatements::without_work(interval.clone());
+        if minutes > 0.0 {
+            let work = RecordedWork { calls: 10.0, elapsed_ms: Some(minutes * 60_000.0), ..RecordedWork::nothing() };
+            ranked.whole[0].work.add(&work);
+            ranked.statements.push(statement_with(RecordedPeriod::one(interval.clone(), work)));
+        }
+        let input = Digest::sha256(&hour.0.to_le_bytes());
+        let read = ReadInterval {
+            scope: "database-1".into(),
+            source: "history".into(),
+            query_ids: QueryIdGeneration::InTarget,
+            recording: IntervalRecording::Throughout,
+            read_at: until,
+            input,
+        };
+        let mut page = page_of(read, &ranked).unwrap().unwrap();
+        let mut heavy = Vec::new();
+        if minutes > 0.0 {
+            let saved = Saved(self.hours.clone(), self.days.clone());
+            let earlier = read_earlier(&saved, ["database-1"], &interval).unwrap();
+            heavy = compare(&mut ranked, &mut page, &earlier).unwrap();
+            assert!(ranked.is_valid());
+            let elapsed = ranked.compared.into_iter().find(|one| one.measure == WorkMeasure::Elapsed);
+            self.compared.extend(elapsed.map(|one| (at, one.earlier)));
+        }
+        self.hours.push(page);
+        let said = self.follow(hour, &heavy);
+        self.said.extend(said.map(|said| (at, said)));
+    }
+
+    /// The hours of a day are saved for as long as a collector keeps them.
+    fn close_days(&mut self, now: UtcHour) {
+        let open = first_open_hour(now);
+        let closed: Vec<_> = self.hours.extract_if(.., |page| page.hour < open).collect();
+        self.days.extend(day(closed));
+    }
+
+    /// Core does this with the saved incidents.
+    fn follow(&mut self, hour: UtcHour, heavy: &[HeavyStatement]) -> Option<Said> {
+        let ledger = || open(self.hours.clone(), hours_to_follow(hour));
+        if let Some(incident) = self.incident.as_mut().filter(|incident| incident.quiet_since.is_none()) {
+            let AfterHour::Over { since } = after_hour(&incident.opened, incident.started, hour, heavy, &ledger())
+            else {
+                return None;
+            };
+            incident.quiet_since = Some(since);
+            return Some(Over);
+        }
+        let now = opening(heavy.first()?, &ledger())?;
+        match &mut self.incident {
+            Some(ended) if comes_back(&ended.opened, ended.quiet_since.unwrap(), &now) => {
+                (ended.started, ended.quiet_since) = (hour, None);
+                Some(CameBack)
+            }
+            other => {
+                *other = Some(Incident { opened: now, started: hour, quiet_since: None });
+                Some(Opened)
+            }
+        }
+    }
+
+    fn verdict(&self, day: i64, hour: i64) -> HourCompared {
+        self.compared[&(day, hour)].compared
+    }
+}
+
+fn statement_with(period: RecordedPeriod) -> StatementFamily {
+    let query = NativeQueryIdentity { query_id: "42".into(), qualifiers: BTreeMap::new() };
+    let member = FamilyMember { query, object: None, plans: vec![], periods: vec![period] };
+    StatementFamily {
+        id: with_text("SELECT 1"),
+        basis: FamilyBasis::VerifiedDefinition,
+        text_digest: Some(text_digest("SELECT 1")),
+        differs_in: BTreeSet::new(),
+        also_in_callers: false,
+        members: vec![member],
+        omitted: None,
+    }
+}
+
+#[test]
+fn it_comes_back_after_a_pause_of_hours_and_is_another_one_after_more_than_a_day() {
+    let again = |day, hour| {
+        replay(5, move |on, at| if (on, at) == (day, hour) || (on == 2 && (10..12).contains(&at)) { 40.0 } else { 0.0 })
+    };
+    let quiet_hours = again(2, 16);
+    assert_eq!(quiet_hours.said, [((2, 10), Opened), ((2, 14), Over), ((2, 16), CameBack), ((2, 19), Over)]);
+    let earlier = &quiet_hours.compared[&(2, 16)];
+    assert_eq!((earlier.compared, earlier.hours, earlier.in_incident), (HourCompared::Unusual, 22, 2));
+    let last = Some(UtcHour((MONDAY + 2) * 24 + 11));
+    assert_eq!(earlier.last.as_ref().map(UtcHour::containing), last, "when it was last like this");
+    // The first quiet hour was the one from 12:00.
+    let last_time = again(3, 12);
+    assert_eq!(last_time.said[2..], [((3, 12), CameBack), ((3, 15), Over)]);
+    assert_eq!(again(3, 13).said[2..], [((3, 13), Opened), ((3, 16), Over)]);
+    assert_eq!(again(3, 18).said[2..], [((3, 18), Opened), ((3, 21), Over)], "after thirty hours");
+}
+
+#[test]
+fn it_has_to_be_twice_as_much_as_its_highest_normal_hour_to_come_back() {
+    let again = |minutes| {
+        replay(3, move |day, hour| match (day, hour) {
+            (2, 10) => 40.0,
+            (2, 16) => minutes,
+            _ => 5.0,
+        })
+    };
+    assert_eq!(again(9.9).said, [((2, 10), Opened), ((2, 13), Over)]);
+    assert_eq!(again(10.0).said[2], ((2, 16), CameBack));
+}
+
+#[test]
+fn a_statement_that_stays_high_has_one_incident_however_long_it_lasts() {
+    let high = replay(20, |day, _| if day < 2 { 0.0 } else { 40.0 });
+    assert_eq!(high.said, [((2, 0), Opened)]);
+    // After a day, none of the hours before is a normal one.
+    let after_a_day = &high.compared[&(3, 1)];
+    assert_eq!((after_a_day.compared, after_a_day.hours), (HourCompared::TooFewHours, 0));
+    assert_eq!(after_a_day.in_incident, 24);
+}
+
+#[test]
+fn a_new_nightly_job_is_one_incident_that_comes_back_once() {
+    let nightly = replay(9, |day, hour| if day >= 2 && hour == 23 { 40.0 } else { 0.0 });
+    assert_eq!(nightly.said, [((2, 23), Opened), ((3, 2), Over), ((3, 23), CameBack), ((4, 2), Over)]);
+    for day in 4..9 {
+        assert_eq!(nightly.verdict(day, 23), HourCompared::Daily, "day {day}");
+        let last = nightly.compared[&(day, 23)].last.as_ref().map(UtcHour::containing);
+        assert_eq!(last, Some(UtcHour((MONDAY + day - 1) * 24 + 23)));
+    }
+}
+
+#[test]
+fn a_bad_query_at_the_same_time_every_day_is_a_pattern_from_the_third_day_on() {
+    let bad = replay(8, |day, hour| if day >= 2 && (10..13).contains(&hour) { 40.0 } else { 0.0 });
+    assert_eq!(bad.said, [((2, 10), Opened), ((2, 15), Over), ((3, 10), CameBack), ((3, 15), Over)]);
+    let daily = (4..8).flat_map(|day| (10..13).map(move |hour| (day, hour)));
+    assert!(daily.into_iter().all(|(day, hour)| bad.verdict(day, hour) == HourCompared::Daily));
+}
+
+/// A job that has run every night for longer than anybody watched, and one night that is different.
+fn known_job(night: (i64, i64), minutes: f64) -> Replayed {
+    replay(17, move |day, hour| match (day, hour) {
+        at if at == night => minutes,
+        // It ran one hour later than usual.
+        (day, 23) if (day + 1, 0) == night => 0.0,
+        (_, 23) => 20.0,
+        _ => 0.0,
+    })
+}
+
+#[test]
+fn a_job_that_has_run_for_weeks_can_start_an_hour_later() {
+    let late = known_job((16, 0), 20.0);
+    assert_eq!(late.said, []);
+    assert_eq!(late.verdict(16, 0), HourCompared::Daily);
+}
+
+#[test]
+fn twice_as_much_as_every_night_is_an_incident() {
+    assert_eq!(known_job((15, 23), 39.0).said, []);
+    let twice = known_job((15, 23), 40.0);
+    assert_eq!(twice.said[0], ((15, 23), Opened));
+    assert_eq!(twice.verdict(15, 23), HourCompared::Unusual);
+}
+
+#[test]
+fn for_a_job_on_working_days_the_week_before_decides_on_monday() {
+    let working_days = |late: (i64, i64)| {
+        replay(16, move |day, hour| {
+            let is_late = (day + 1, 0) == late;
+            if (day, hour) == late || (day % 7 < 5 && hour == 23 && !is_late) { 20.0 } else { 0.0 }
+        })
+    };
+    // Both days before were a weekend.
+    let monday = working_days((-1, 0));
+    assert_eq!((&monday.said[..], monday.verdict(7, 23)), (&[][..], HourCompared::Scheduled));
+    let last = monday.compared[&(7, 23)].last.as_ref().map(UtcHour::containing);
+    assert_eq!(last, Some(UtcHour(MONDAY * 24 + 23)));
+    // On Tuesday it's an hour late. Monday alone wouldn't be enough.
+    let tuesday = working_days((9, 0));
+    assert_eq!((&tuesday.said[..], tuesday.verdict(9, 0)), (&[][..], HourCompared::Scheduled));
+}

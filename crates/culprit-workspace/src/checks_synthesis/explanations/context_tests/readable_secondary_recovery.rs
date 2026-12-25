@@ -333,6 +333,7 @@ async fn topology_failover_writable_promotion_and_member_mismatch_refuse_mixed_r
             target: episode.scope.target.clone(),
             input: episode.latest.capture_ref(),
             watch: None,
+            ended: vec![],
             episodes: vec![episode.clone()],
         };
         let update = observe_diagnostic_activity(

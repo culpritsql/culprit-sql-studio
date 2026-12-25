@@ -385,6 +385,7 @@ fn an_owed_original_question_stays_working_and_cannot_be_installed_as_retired_hi
         target: basis.source.target.clone(),
         input: owed.first.capture_ref(),
         watch: None,
+        ended: vec![],
         episodes: vec![owed.clone()],
     };
     assert!(checkpoint.is_valid());

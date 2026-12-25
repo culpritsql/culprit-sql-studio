@@ -32,6 +32,11 @@ mod history;
 pub use history::{
     EpisodeHistory, HistoryOf, RecoveryBasis, ReportOrigin, RevisionReport, RevisionSignal, TransitionViolation,
 };
+mod recurrence;
+pub(crate) use recurrence::are_valid;
+pub use recurrence::{
+    EndedStatement, HOURS_TO_COME_BACK, MAX_ENDED_STATEMENTS, Recurrence, StatementPause, StatementRecurrence,
+};
 
 pub struct DiagnosticCommit<Episode, Intent, Focuses = ()> {
     pub revisions: Vec<DiagnosticRevision<Episode, Intent>>,
@@ -65,6 +70,7 @@ impl<Episode: crate::CheckpointEpisode, Intent> DiagnosticCommit<Episode, Intent
         target: &crate::CollectionTarget,
         input: &crate::DiagnosticCaptureRef,
         watch: Option<crate::blocking::PollWatch>,
+        ended: Vec<EndedStatement>,
         mut episodes: Vec<Episode>,
         revisions: Vec<DiagnosticRevision<Episode, Intent>>,
     ) -> Result<Self>
@@ -72,7 +78,7 @@ impl<Episode: crate::CheckpointEpisode, Intent> DiagnosticCommit<Episode, Intent
         Episode: RevisionEpisode,
     {
         if episodes.len() > crate::MAX_DIAGNOSTIC_EPISODES {
-            crate::collector_diagnostics::forget_oldest_uncertain(&mut episodes);
+            crate::collector_diagnostics::forget_oldest(&mut episodes);
         }
         if episodes.len() > crate::MAX_DIAGNOSTIC_EPISODES {
             return Err(DeliveryProblem::Capacity.error());
@@ -82,6 +88,7 @@ impl<Episode: crate::CheckpointEpisode, Intent> DiagnosticCommit<Episode, Intent
             target: target.clone(),
             input: input.clone(),
             watch,
+            ended,
             episodes,
         };
         if !checkpoint.is_valid() {

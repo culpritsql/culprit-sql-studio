@@ -12,7 +12,7 @@ use culprit_model::{
     i18n::{Message, MessageValue},
     message,
 };
-use culprit_protocol::{ActivityCondition, DiagnosticLifecycle};
+use culprit_protocol::{ActivityCondition, DiagnosticLifecycle, diagnostic_revision::Recurrence};
 mod mssql;
 
 impl ReportedEpisode for DiagnosticEpisode {
@@ -79,6 +79,9 @@ impl ReportedEpisode for DiagnosticEpisode {
             Guidance { condition, next_step, signal_reasons: self.signal.recorded_details(), read_reasons: Vec::new() };
         if let Some(task) = self.signal.task_point() {
             guidance.signal_reasons.extend(task.missing_right(self.issue.as_ref()));
+        }
+        if let Some(Recurrence::Statement(returned)) = &self.recurrence {
+            guidance.signal_reasons.extend(incident::came_back(returned));
         }
         if let Some(DiagnosticRecoveryProof::QuietHours { since, until, .. }) = &self.recovery {
             guidance.signal_reasons.push(incident::over(since, until));

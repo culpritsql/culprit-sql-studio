@@ -10,7 +10,7 @@ use culprit_model::{
         share::WorkMeasure,
     },
 };
-use culprit_protocol::derived_diagnosis::explanation::IncidentExplanation;
+use culprit_protocol::{derived_diagnosis::explanation::IncidentExplanation, diagnostic_revision::StatementRecurrence};
 
 /// The first kind of work is the one with the largest share.
 pub fn title(opened: &HeavyStatement) -> Option<Message> {
@@ -27,6 +27,20 @@ pub fn details(opened: &HeavyStatement) -> Vec<Message> {
     let details =
         |work: &HeavyWork| [hour(opened, work), before(work)].into_iter().chain(work.last.as_ref().map(last_like_it));
     opened.work.iter().flat_map(details).collect()
+}
+
+/// The last pause of an incident that came back, and the one that was over before it began.
+pub fn came_back(returned: &StatementRecurrence) -> Vec<Message> {
+    let time = |at: &UtcInstant| MessageValue::Timestamp(at.to_string());
+    let times = MessageValue::Count(f64::from(returned.times));
+    let last = returned.pauses.last().map(|pause| {
+        let (from, until) = (time(&pause.from), time(&pause.until));
+        message!("check.work_share.incident.came_back", from = from, until = until, times = times)
+    });
+    let earlier = returned.earlier.as_ref();
+    let earlier =
+        earlier.map(|earlier| message!("check.work_share.incident.earlier", time = time(&earlier.last_seen_at)));
+    last.into_iter().chain(earlier).collect()
 }
 
 /// The quiet hours that ended it.

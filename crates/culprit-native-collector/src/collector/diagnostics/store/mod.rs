@@ -159,6 +159,7 @@ fn controller_key(parent: &DiagnosticCaptureRef, target: &CollectionTarget, vers
         target: target.clone(),
         input: parent.clone(),
         watch: None,
+        ended: vec![],
         episodes: vec![],
     }
     .key()

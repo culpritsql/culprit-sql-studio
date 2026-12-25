@@ -8,8 +8,7 @@ use crate::telemetry::{
     NativeDiagnosticReport,
 };
 use culprit_protocol::{
-    DiagnosticAncestryRole, DiagnosticAncestryTarget, MAX_DIAGNOSTIC_EPISODES,
-    collector_diagnostics::forget_oldest_uncertain,
+    DiagnosticAncestryRole, DiagnosticAncestryTarget, MAX_DIAGNOSTIC_EPISODES, collector_diagnostics::forget_oldest,
 };
 #[test]
 fn one_ancestry_walk_preserves_original_positions_and_independent_first_latest_peak_and_report_roles() {
@@ -93,6 +92,7 @@ fn terminal_transition_protects_the_empty_inventory_after_removing_the_last_epis
         target: prior.scope.target.clone(),
         input: prior.latest.capture_ref(),
         watch: None,
+        ended: vec![],
         episodes: vec![prior],
     };
     assert!(!row.episode.retained_in_checkpoint());
@@ -104,6 +104,7 @@ fn terminal_transition_protects_the_empty_inventory_after_removing_the_last_epis
             target: row.episode.scope.target.clone(),
             input: reference("qualified-empty-original").capture_ref(),
             watch: None,
+            ended: vec![],
             episodes: vec![],
         },
         revisions: vec![row],
@@ -134,6 +135,7 @@ fn transition_requires_a_matching_checkpoint_history_membership_and_analysis_clo
             target: row.episode.scope.target.clone(),
             input: row.episode.latest.capture_ref(),
             watch: None,
+            ended: vec![],
             episodes: vec![],
         },
         revisions: vec![row],
@@ -172,6 +174,7 @@ fn only_the_oldest_uncertain_incidents_can_leave_a_checkpoint_without_a_revision
             target: incidents[0].scope.target.clone(),
             input: reference("baseline").capture_ref(),
             watch: None,
+            ended: vec![],
             episodes: kept.iter().map(|index| incidents[*index].clone()).collect(),
         },
         revisions: vec![],
@@ -190,10 +193,10 @@ fn only_the_oldest_uncertain_incidents_can_leave_a_checkpoint_without_a_revision
     }
     let mut full = previous.episodes;
     for left in [&[0, 2, 3][..], &[0, 3], &[0]] {
-        assert!(forget_oldest_uncertain(&mut full));
+        assert!(forget_oldest(&mut full));
         assert_eq!(full, update(left).checkpoint.episodes);
     }
-    assert!(!forget_oldest_uncertain(&mut full));
+    assert!(!forget_oldest(&mut full));
 }
 
 #[test]
@@ -213,7 +216,7 @@ fn a_new_incident_finds_room_among_as_many_uncertain_ones_as_a_checkpoint_holds(
         .collect::<Vec<_>>();
     let (target, input) = (incidents[0].scope.target.clone(), reference("baseline").capture_ref());
     let publish = |incidents: &[DiagnosticEpisode]| {
-        DiagnosticFocusUpdate::publish(&target, &input, None, incidents.to_vec(), vec![])
+        DiagnosticFocusUpdate::publish(&target, &input, None, vec![], incidents.to_vec(), vec![])
             .map(|commit| commit.checkpoint)
     };
     let kept = publish(&incidents).unwrap().episodes;

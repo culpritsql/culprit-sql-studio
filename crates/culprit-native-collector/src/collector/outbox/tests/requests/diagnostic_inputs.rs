@@ -88,6 +88,7 @@ impl ArchivedFocus {
                 target: input.controller_target().unwrap().clone(),
                 input: input.parent.clone(),
                 watch: None,
+                ended: vec![],
                 episodes: vec![],
             },
         };

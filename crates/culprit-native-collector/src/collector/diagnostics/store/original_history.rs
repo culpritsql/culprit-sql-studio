@@ -173,7 +173,7 @@ impl CaptureStore {
                 continue;
             }
             // The checkpoint that owes this incident an answer is lost, so the incident can't go on from here.
-            if episode.retained_in_checkpoint() {
+            if episode.goes_on() {
                 reconciled.remove(&episode.original_group_key()?.ok_or_else(|| locate_error!(integrity()))?);
             } else {
                 closed.push(episode);

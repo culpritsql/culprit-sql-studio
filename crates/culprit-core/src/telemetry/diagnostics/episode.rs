@@ -7,11 +7,12 @@ use crate::telemetry::NativeDiagnosticReport;
 use crate::telemetry::ReplicationGauge;
 use crate::telemetry::{EngineSignal, MssqlDiagnosticSignal};
 use culprit_check_kit::{incident_limit::Trouble, own_signals::OwnSignal};
+use culprit_model::workload::family::StatementId;
 use culprit_protocol::DiagnosticEvidenceRef;
 use culprit_protocol::NativeRecordIdentity;
 use culprit_protocol::diagnostic_revision::{
-    EpisodeHistory, OriginalSpan, RecoveryBasis, ReportOrigin, RevisionEpisode, RevisionEvidence, RevisionReport,
-    RevisionSignal,
+    EpisodeHistory, OriginalSpan, RecoveryBasis, Recurrence, ReportOrigin, RevisionEpisode, RevisionEvidence,
+    RevisionReport, RevisionSignal,
 };
 
 impl RevisionSignal for DiagnosticSignal {
@@ -58,6 +59,10 @@ impl RevisionSignal for DiagnosticSignal {
     fn continues(&self, ongoing: &Self) -> bool {
         matches!((self, ongoing), (Self::Engine(signal), Self::Engine(ongoing)) if signal.continues(ongoing))
     }
+
+    fn statement(&self) -> Option<&StatementId> {
+        self.heavy_statement().map(|opened| &opened.statement)
+    }
 }
 
 impl RevisionReport<DiagnosticSignal> for DiagnosticReport {
@@ -96,9 +101,13 @@ impl DiagnosticEpisode {
     }
 
     fn envelope_is_valid(&self) -> bool {
-        let resource = self.recurrence.as_ref().map(|case| &case.resource);
+        let is_about_signal = match &self.recurrence {
+            Some(Recurrence::Wait(seen)) => self.signal.contended_resource() == Some(&seen.resource),
+            Some(Recurrence::Statement(_)) => self.signal.heavy_statement().is_some(),
+            None => true,
+        };
         self.signal.is_valid()
-            && (resource.is_none() || resource == self.signal.contended_resource())
+            && is_about_signal
             && self.observations_are_consistent()
             && self.analysis_is_consistent()
             && self.history().recovery_is_consistent()
@@ -176,6 +185,9 @@ impl DiagnosticEpisode {
         focus.is_valid()
             && self.signal.can_be_shown_by(&focus.original.key)
             && self.history().matches_request_source(focus)
+    }
+    pub fn goes_on(&self) -> bool {
+        self.history().goes_on(self.has_owed_question())
     }
     pub fn retained_in_checkpoint(&self) -> bool {
         self.history().retained_in_checkpoint(self.has_owed_question())

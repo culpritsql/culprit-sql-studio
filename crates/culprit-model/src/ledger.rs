@@ -478,6 +478,9 @@ pub struct OlderHours {
     pub epoch: String,
     /// A statement has the ID under which it goes on.
     pub amounts: BTreeMap<LedgerKey, Vec<(UtcHour, f64)>>,
+    /// The hours that were read as a whole. In these, everything without an amount had nothing. Of a day whose hours are
+    /// gone, only the amounts are known.
+    pub read: BTreeMap<LedgerMeasure, BTreeSet<UtcHour>>,
     /// The statements that these hours named, and how the last of them followed each one.
     pub statements: BTreeMap<StatementId, FollowedAs>,
 }

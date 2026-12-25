@@ -2,7 +2,7 @@
 //!
 //! The statement that costs most of an hour is always a finding. It's an incident only if that isn't normal for it:
 //! every database has a most expensive statement, in every hour.
-use super::{Growth, HoursBefore, Ledger, schedule::is_same_schedule};
+use super::{Growth, HoursBefore, Ledger, past::Past};
 use culprit_model::{
     cause::CauseSubject,
     ledger::{LedgerKey, LedgerMeasure, Reading, UtcHour},
@@ -79,50 +79,24 @@ impl HeavyHour {
 
     /// The hour is the last one of the ledger's window.
     pub fn judge(self, ledger: &Ledger, statement: &StatementId, measure: WorkMeasure) -> HeavyHourState {
-        let key = own_key(statement, measure);
-        let (now, whole) = (last_hour(ledger, &key), last_hour(ledger, &whole_key(measure)));
-        let (Some(now), Some(whole)) = (now, whole) else { return HeavyHourState::Unknown };
-        let work = match self.weigh(now, whole) {
+        let work = match self.weigh_last(ledger, statement, measure) {
             Weight::Heavy(work) => work,
             Weight::Light => return HeavyHourState::Light,
             Weight::Unknown => return HeavyHourState::Unknown,
         };
-        let earlier = self.earlier(ledger, &key);
+        let earlier = Past::of(self, ledger, statement, measure).earlier();
         earlier.map_or(HeavyHourState::Unknown, |earlier| HeavyHourState::Heavy { work, earlier })
-    }
-
-    /// What the hours before the ledger's last one say about it. A job that runs once a week or once a month is far above
-    /// all of these hours, although nobody has to look at it. Only its schedule tells it from a problem that comes back.
-    fn earlier(self, ledger: &Ledger, key: &LedgerKey) -> Option<EarlierHours> {
-        let mut hours: Vec<_> = ledger.hours(key).collect();
-        let (hour, now) = hours.pop()?;
-        let mut earlier = self.growth.compare(now, hours.into_iter().map(|(_, reading)| reading))?;
-        if earlier.compared != HourCompared::Unusual {
-            return Some(earlier);
-        }
-        let now = now.proven()?;
-        let older = ledger.older.get(key).into_iter().flatten();
-        let like_it = older.filter(|(_, amount)| self.growth.is_like(now, *amount)).map(|(earlier, _)| *earlier);
-        let planned = like_it.clone().filter(|&earlier| is_same_schedule(earlier, hour)).max();
-        if planned.is_some() {
-            earlier.compared = HourCompared::Scheduled;
-        }
-        earlier.last = planned.or_else(|| like_it.max()).and_then(UtcHour::start);
-        Some(earlier)
     }
 
     /// Whether so much is normal for the statement. That can be said of every kind of work, also of one that never
     /// opens an incident alone. `None` unless the whole hour was read, which is the last one of the ledger's window.
     pub fn compare(self, ledger: &Ledger, statement: &StatementId, measure: WorkMeasure) -> Option<ComparedStatement> {
-        let key = own_key(statement, measure);
-        last_hour(ledger, &key).filter(|now| now.is_whole())?;
+        last_hour(ledger, &own_key(statement, measure)).filter(|now| now.is_whole())?;
+        let earlier = Past::of(self, ledger, statement, measure).earlier()?;
         let can_open = incident_measures().any(|one| one == measure);
-        Some(ComparedStatement {
-            statement: statement.clone(),
-            measure,
-            earlier: self.earlier(ledger, &key)?,
-            is_incident: can_open && self.judge(ledger, statement, measure).is_incident(),
-        })
+        let is_heavy = || matches!(self.weigh_last(ledger, statement, measure), Weight::Heavy(_));
+        let is_incident = can_open && earlier.compared == HourCompared::Unusual && is_heavy();
+        Some(ComparedStatement { statement: statement.clone(), measure, earlier, is_incident })
     }
 
     /// Everything that somebody waits for and that the statement needed a large part of in the ledger's last hour, the
@@ -157,22 +131,17 @@ impl HeavyHour {
                 weights.entry(hour).or_default().push(self.weigh(own, whole));
             }
         }
-        let mut quiet = Vec::new();
-        for (hour, weights) in weights {
-            if weights.iter().any(|weight| matches!(weight, Weight::Heavy(_))) {
-                quiet.clear();
-            } else if weights.iter().all(|weight| matches!(weight, Weight::Light)) {
-                quiet.push(hour);
-            }
-            if quiet.len() >= self.quiet_hours {
-                return quiet.first().copied();
-            }
-        }
-        None
+        let mut quiet = QuietHours::default();
+        weights.into_iter().find_map(|(hour, weights)| quiet.are_over(self, hour, &heaviest(weights)))
+    }
+
+    fn weigh_last(self, ledger: &Ledger, statement: &StatementId, measure: WorkMeasure) -> Weight {
+        let (own, whole) = (last_hour(ledger, &own_key(statement, measure)), last_hour(ledger, &whole_key(measure)));
+        own.zip(whole).map_or(Weight::Unknown, |(own, whole)| self.weigh(own, whole))
     }
 
     /// Both numbers belong to the same complete hour. A share of a part of an hour can be very different.
-    fn weigh(self, own: Reading, whole: Reading) -> Weight {
+    pub(super) fn weigh(self, own: Reading, whole: Reading) -> Weight {
         let (Some(whole), Reading::Read { least, most, open: false }) = (whole.exact(), own) else {
             return Weight::Unknown;
         };
@@ -186,14 +155,46 @@ impl HeavyHour {
     }
 }
 
-enum Weight {
+pub(super) enum Weight {
     Heavy(HourOfWork),
     Light,
     /// Not everything was read, or nobody knows whose a part of the work is.
     Unknown,
 }
 
-fn own_key(statement: &StatementId, measure: WorkMeasure) -> LedgerKey {
+/// One kind of work that is still high is enough, and an hour is only quiet if all of them are known to be low.
+fn heaviest(weights: Vec<Weight>) -> Weight {
+    let both = |one, other| match (one, other) {
+        (Weight::Heavy(work), _) | (_, Weight::Heavy(work)) => Weight::Heavy(work),
+        (Weight::Light, Weight::Light) => Weight::Light,
+        _ => Weight::Unknown,
+    };
+    weights.into_iter().reduce(both).unwrap_or(Weight::Unknown)
+}
+
+/// The quiet hours of an incident so far. An hour that nobody read neither counts nor starts the count again.
+#[derive(Default)]
+pub(super) struct QuietHours {
+    since: Option<UtcHour>,
+    count: usize,
+}
+
+impl QuietHours {
+    /// The first quiet hour, once there were enough of them. The hours come one after the other.
+    pub fn are_over(&mut self, limit: HeavyHour, hour: UtcHour, weight: &Weight) -> Option<UtcHour> {
+        match weight {
+            Weight::Heavy(_) => *self = Self::default(),
+            Weight::Light => {
+                self.since.get_or_insert(hour);
+                self.count += 1;
+            }
+            Weight::Unknown => {}
+        }
+        self.since.filter(|_| self.count >= limit.quiet_hours)
+    }
+}
+
+pub(super) fn own_key(statement: &StatementId, measure: WorkMeasure) -> LedgerKey {
     LedgerKey {
         subject: CauseSubject::Statement { id: statement.clone() },
         by: None,
@@ -201,7 +202,7 @@ fn own_key(statement: &StatementId, measure: WorkMeasure) -> LedgerKey {
     }
 }
 
-fn whole_key(measure: WorkMeasure) -> LedgerKey {
+pub(super) fn whole_key(measure: WorkMeasure) -> LedgerKey {
     LedgerKey { subject: CauseSubject::Database, by: None, measure: LedgerMeasure::Work(measure) }
 }
 

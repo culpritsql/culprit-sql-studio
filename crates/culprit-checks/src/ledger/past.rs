@@ -1,0 +1,130 @@
+//! What a statement did hour by hour before the hour that is judged, and which of these hours were normal for it.
+//!
+//! The hours of an incident aren't what it usually needs, so nothing is compared with them. The pages themselves say
+//! which hours they were. So a second analysis of the same hour finds the same ones, whatever became of the incident.
+use super::{
+    HeavyHour, Ledger,
+    heavy_hour::{QuietHours, Weight, incident_measures, own_key, whole_key},
+    schedule::{is_same_schedule, run_since, started_the_day_before},
+};
+use culprit_model::{
+    ledger::{NotRead, Reading, UtcHour},
+    workload::{
+        family::StatementId,
+        share::{EarlierHours, HourCompared, WorkMeasure},
+    },
+};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// One kind of work of one statement.
+pub(super) struct Past {
+    limit: HeavyHour,
+    /// One hour after the other. The last one is the hour that is judged.
+    hours: Vec<WorkedHour>,
+    /// How much an hour had at least, also of the weeks before the first of these hours.
+    amounts: BTreeMap<UtcHour, f64>,
+}
+
+struct WorkedHour {
+    hour: UtcHour,
+    own: Reading,
+    whole: Reading,
+    in_incident: bool,
+}
+
+impl Past {
+    pub fn of(limit: HeavyHour, ledger: &Ledger, statement: &StatementId, measure: WorkMeasure) -> Self {
+        let (own, whole) = (own_key(statement, measure), whole_key(measure));
+        let read = ledger.hours_with_older(&own).zip(ledger.hours_with_older(&whole));
+        let hours: Vec<_> =
+            read.map(|((hour, own), (_, whole))| WorkedHour { hour, own, whole, in_incident: false }).collect();
+        let older = ledger.older.amounts.get(&own).into_iter().flatten().copied();
+        let proven = hours.iter().filter_map(|worked| Some((worked.hour, worked.own.proven()?)));
+        let amounts = older.chain(proven).filter(|(_, amount)| *amount > 0.0).collect();
+        let mut past = Self { limit, hours, amounts };
+        if incident_measures().any(|one| one == measure) {
+            past.find_incidents();
+        }
+        past
+    }
+
+    /// From the hour that opened an incident to the last one with that much of the work. The quiet hours that end it are
+    /// normal again.
+    fn find_incidents(&mut self) {
+        let mut open: Option<(usize, QuietHours)> = None;
+        for index in 0..self.hours.len().saturating_sub(1) {
+            let WorkedHour { hour, own, whole, .. } = self.hours[index];
+            let weight = self.limit.weigh(own, whole);
+            match (&mut open, &weight) {
+                (Some((last, quiet)), _) => {
+                    if quiet.are_over(self.limit, hour, &weight).is_some() {
+                        open = None;
+                    } else if matches!(weight, Weight::Heavy(_)) {
+                        self.hours[*last + 1..=index].iter_mut().for_each(|hour| hour.in_incident = true);
+                        *last = index;
+                    }
+                }
+                (None, Weight::Heavy(_)) if self.opens(index) => {
+                    self.hours[index].in_incident = true;
+                    open = Some((index, QuietHours::default()));
+                }
+                (None, _) => {}
+            }
+        }
+    }
+
+    fn opens(&self, index: usize) -> bool {
+        let is_unusual = |earlier: EarlierHours| earlier.compared == HourCompared::Unusual;
+        self.compare(index, |_| false).is_some_and(is_unusual) && self.earlier_than(index).is_some_and(is_unusual)
+    }
+
+    /// What the hours before say about the hour that is judged. `None` if nobody read it.
+    pub fn earlier(&self) -> Option<EarlierHours> {
+        self.earlier_than(self.hours.len().checked_sub(1)?)
+    }
+
+    /// A job that somebody planned is far above the other hours, although nobody has to look at it. Only its schedule
+    /// tells it from a problem that comes back.
+    fn earlier_than(&self, index: usize) -> Option<EarlierHours> {
+        let hour = self.hours[index].hour;
+        let earlier = self.compare(index, |_| false)?;
+        let like_it = self.like(index);
+        let start = run_since(&like_it, hour);
+        if let Some(yesterday) = started_the_day_before(&like_it, start) {
+            // Without its other runs, it's far above what the statement needs the rest of the day.
+            let is_run = |other| other >= start || yesterday.contains(&other);
+            let others = self.compare(index, is_run)?;
+            if others.compared == HourCompared::Unusual {
+                return Some(EarlierHours { compared: HourCompared::Daily, last: yesterday.start.start(), ..others });
+            }
+        }
+        if earlier.compared != HourCompared::Unusual {
+            return Some(earlier);
+        }
+        let planned = like_it.iter().rev().find(|&&other| is_same_schedule(other, hour));
+        let compared = if planned.is_some() { HourCompared::Scheduled } else { HourCompared::Unusual };
+        let last = planned.or_else(|| like_it.range(..start).next_back()).and_then(|last| last.start());
+        Some(EarlierHours { compared, last, ..earlier })
+    }
+
+    fn compare(&self, index: usize, is_run: impl Fn(UtcHour) -> bool) -> Option<EarlierHours> {
+        let wanted = usize::from(self.limit.compared_hours);
+        let before = &self.hours[index.saturating_sub(wanted)..index];
+        let in_incident = before.iter().filter(|other| other.in_incident).count();
+        let normal: Vec<_> = before.iter().filter(|other| !other.in_incident && !is_run(other.hour)).collect();
+        // Nobody knows anything about the hours before the first one.
+        let missing = std::iter::repeat_n(Reading::NotRead(NotRead::NoPage), wanted - before.len());
+        let readings = normal.iter().map(|other| other.own).chain(missing);
+        let was_there = normal.len() < before.len();
+        let earlier = self.limit.growth.compare(self.hours[index].own, readings, was_there)?;
+        Some(EarlierHours { in_incident: in_incident as u16, ..earlier })
+    }
+
+    /// The hours before with about as much.
+    fn like(&self, index: usize) -> BTreeSet<UtcHour> {
+        let WorkedHour { hour, own, .. } = &self.hours[index];
+        let now = own.proven().unwrap_or(0.0);
+        let before = self.amounts.range(..hour);
+        before.filter(|(_, amount)| self.limit.growth.is_like(now, **amount)).map(|(&hour, _)| hour).collect()
+    }
+}

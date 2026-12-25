@@ -272,7 +272,7 @@ fn everybody_who_waits_for_one_page_is_one_incident_until_it_was_quiet_for_fifte
         _ => panic!("a request shows it"),
     };
     let seen = |episode: &DiagnosticEpisode| {
-        let case = episode.recurrence.as_ref().unwrap();
+        let case = episode.seen_waits().unwrap();
         (case.samples, case.polls, case.most_waiting)
     };
     assert_eq!((request(&opened.first).as_str(), seen(opened)), ("52", (1, 1, 3)));
@@ -297,7 +297,7 @@ fn everybody_who_waits_for_one_page_is_one_incident_until_it_was_quiet_for_fifte
     assert_eq!((&ended.episode.id, ended.episode.lifecycle), (&opened.id, DiagnosticLifecycle::Resolved));
     let again = observe(&frame(19, vec![page_waiter("80", 1_005)], true), Some(&over.checkpoint));
     let [new] = again.checkpoint.episodes.as_slice() else { panic!("a new incident") };
-    let earlier = new.recurrence.as_ref().and_then(|case| case.earlier.as_ref()).unwrap();
+    let earlier = new.seen_waits().and_then(|case| case.earlier.as_ref()).unwrap();
     assert_ne!(new.id, opened.id);
     assert_eq!((&earlier.id, &earlier.last_seen_at), (&opened.id, &last_seen));
 }
@@ -1147,6 +1147,7 @@ fn export_refuses_checkpoint_and_revision_bindings_before_normalized_shape() {
         part: 0,
         parts: 1,
         watch: None,
+        ended: vec![],
         episodes: checkpoint.episodes,
     };
     part.id = part.expected_id().unwrap();

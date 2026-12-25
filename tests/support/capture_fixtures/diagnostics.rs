@@ -140,6 +140,7 @@ fn diagnostic_evidence_partition(
         part: 0,
         parts: 1,
         watch: None,
+        ended: vec![],
         episodes: vec![revision.episode.clone()],
     };
     checkpoint.id = checkpoint.expected_id().unwrap();

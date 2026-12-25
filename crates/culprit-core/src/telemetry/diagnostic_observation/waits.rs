@@ -5,7 +5,9 @@ use culprit_checks::blocking::{
     Candidate, OpenCase, SharedWait, WaitCase, Waiting, Waits, asks_again, is_same_trouble, seen_again, shared_waits,
     worth_opening,
 };
-use culprit_protocol::{DiagnosticAnalysisStatus, NativeRecordIdentity, blocking::PollWatch};
+use culprit_protocol::{
+    DiagnosticAnalysisStatus, NativeRecordIdentity, blocking::PollWatch, diagnostic_revision::Recurrence,
+};
 use std::collections::BTreeSet;
 
 pub(in crate::telemetry) type LockWaits<'a> = Waits<'a, ActivityObservation>;
@@ -43,7 +45,7 @@ pub(super) fn of_requests<'a>(
     let shared = shared_waits(contended, DiagnosticSignal::contended_resource).into_iter().map(|shared| {
         let goes_on = |episode: &&&DiagnosticEpisode| {
             let resource = shared.wait.contended_resource();
-            episode.recurrence.as_ref().zip(resource).is_some_and(|(case, resource)| is_same_trouble(case, resource))
+            episode.seen_waits().zip(resource).is_some_and(|(case, resource)| is_same_trouble(case, resource))
         };
         let opened = ongoing.iter().find(goes_on).map(|episode| episode.signal.clone());
         Seen { wait: opened.unwrap_or(shared.wait), shown_by: shared.shown_by, waiting: shared.waiting }
@@ -74,11 +76,11 @@ impl DiagnosticEpisode {
     pub(super) fn count_sample(&mut self, waiting: usize, watch: &PollWatch) {
         let Some(resource) = self.signal.contended_resource() else { return };
         let waiters = u32::try_from(waiting).unwrap_or(u32::MAX);
-        let case = seen_again(self.recurrence.as_ref(), resource, waiters, watch);
+        let case = seen_again(self.seen_waits(), resource, waiters, watch);
         if asks_again(&case, self.report.is_some(), self.issue.as_ref()) {
             (self.analysis, self.issue) = (DiagnosticAnalysisStatus::Pending, None);
         }
-        self.recurrence = Some(case);
+        self.recurrence = Some(Recurrence::Wait(case));
     }
 }
 

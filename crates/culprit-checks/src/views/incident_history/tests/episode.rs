@@ -4,7 +4,7 @@ use culprit_check_kit::test_support::profile::ID;
 use culprit_model::identity::SharedResourceIdentity;
 use culprit_model::{
     ActivityKey, DatabaseIdentity, EngineId, MeasurementScope, NativeActivityIdentity, Result, UtcInstant,
-    i18n::Message, message, plan::digest,
+    i18n::Message, message, plan::digest, workload::family::StatementId,
 };
 use culprit_protocol::{
     ActivityPopulation, CheckpointEpisode, CollectionTarget, DatasetFields, DiagnosticEvidenceRef, NativeReadContext,
@@ -162,6 +162,9 @@ impl RevisionSignal for Waits {
     }
     fn continues(&self, _: &Self) -> bool {
         false
+    }
+    fn statement(&self) -> Option<&StatementId> {
+        None
     }
 }
 

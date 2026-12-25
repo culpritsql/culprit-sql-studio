@@ -312,7 +312,14 @@ async fn a_finding_says_how_much_the_hours_before_had() {
     let before = (1..=3).map(|before| HourPage { hour: page.hour.earlier(before), ..page.clone() }).collect();
     let before = EarlierPages { hours: before, older: vec![] };
     let (earlier, same) = replay(Some(&before));
-    let expected = EarlierHours { compared: HourCompared::Usual, hours: 24, read: 3, highest: 5_000.0, last: None };
+    let expected = EarlierHours {
+        compared: HourCompared::Usual,
+        hours: 24,
+        read: 3,
+        in_incident: 0,
+        highest: 5_000.0,
+        last: None,
+    };
     assert_eq!((earlier, same), (Some(expected), hours));
     assert_eq!(replay(Some(&EarlierPages::default())).0.unwrap().compared, HourCompared::TooFewHours);
 }

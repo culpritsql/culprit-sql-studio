@@ -82,6 +82,7 @@ impl<'a> FocusedAnalysis<'a> {
                     target: input.source.target.clone(),
                     input: input.capture.clone(),
                     watch: None,
+                    ended: vec![],
                     episodes: Vec::new(),
                 };
                 &empty

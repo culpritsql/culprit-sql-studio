@@ -97,8 +97,8 @@ impl DiagnosticAnalysisInput<'_> {
             DiagnosticRoute::RecordedExecution => {
                 let previous = self.checkpoint.ok_or_else(|| locate_error!(DeliveryProblem::Conflict.error()))?;
                 DiagnosticCheckpoint::check_observation(Some(previous), &self.source.target, self.parent, analyzed_at)?;
-                let (watch, episodes) = (previous.watch.clone(), previous.episodes.clone());
-                DiagnosticFocusUpdate::publish(&previous.target, self.parent, watch, episodes, Vec::new())?
+                let DiagnosticCheckpoint { target, watch, ended, episodes, .. } = previous.clone();
+                DiagnosticFocusUpdate::publish(&target, self.parent, watch, ended, episodes, Vec::new())?
             }
             DiagnosticRoute::Original(_) => {
                 let mut original = DiagnosticOriginalEvidence::new(self.source, self.parent, self.rows)?;

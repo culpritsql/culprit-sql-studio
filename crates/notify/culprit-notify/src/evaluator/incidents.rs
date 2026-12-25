@@ -43,6 +43,8 @@ impl<'a> Observation<'a> {
             // Enrichment of an existing episode can never trigger a second page.
             (false, Some(Triggered)) => (Triggered, None),
             (false, Some(SuppressedBackfill)) => (SuppressedBackfill, None),
+            // An incident that was over can come back. When it began long ago doesn't matter then.
+            (false, Some(Resolved)) if self.until >= horizon => (Triggered, Some(AlertTransition::Triggered)),
             (false, _) if self.first < horizon => (SuppressedBackfill, None),
             (false, _) => (Triggered, Some(AlertTransition::Triggered)),
         };

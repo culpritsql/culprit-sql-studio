@@ -154,7 +154,7 @@ pub fn observe_diagnostic_activity(
         // Only a missing actor in a complete native inventory can prove recovery.
         let gone = episode.scope.same_scope(&scope) && episode.signal.has_ended(&frame, &waits);
         // A wait that comes and goes isn't over because one poll missed it.
-        if gone && !clock_went_back && episode.recurrence.as_ref().is_some_and(|case| !is_over(case, &watch)) {
+        if gone && !clock_went_back && episode.seen_waits().is_some_and(|case| !is_over(case, &watch)) {
             return None;
         }
         let issue = if gone {

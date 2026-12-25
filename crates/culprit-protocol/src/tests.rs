@@ -483,6 +483,10 @@ fn export_protocol_declarations() {
     source_read::SourceReadStage::<(), ()>::export(&config).unwrap();
     source_read::SourceReadStages::<(), ()>::export(&config).unwrap();
     EpisodeRevision::export(&config).unwrap();
+    diagnostic_revision::Recurrence::export(&config).unwrap();
+    diagnostic_revision::StatementRecurrence::export(&config).unwrap();
+    diagnostic_revision::StatementPause::export(&config).unwrap();
+    diagnostic_revision::EndedStatement::export(&config).unwrap();
     collector_fleet::DiagnosticAttemptReceipt::export(&config).unwrap();
     collector_fleet::DiagnosticAnalysisIssue::export(&config).unwrap();
     collector_fleet::MissingIdentity::export(&config).unwrap();
@@ -793,11 +797,11 @@ fn export_protocol_declarations() {
     blocking::EarlierTexts::export(&config).unwrap();
     blocking::EndedCase::export(&config).unwrap();
     blocking::PollWatch::export(&config).unwrap();
-    blocking::Recurrence::export(&config).unwrap();
     blocking::ShortWaits::export(&config).unwrap();
     blocking::UnmeasuredWait::export(&config).unwrap();
     blocking::WaitCrowd::export(&config).unwrap();
     blocking::WaitHead::export(&config).unwrap();
+    blocking::WaitRecurrence::export(&config).unwrap();
     blocking::WatchMark::export(&config).unwrap();
     blocking::BlockNode::<()>::export(&config).unwrap();
     blocking::BlockingChain::<()>::export(&config).unwrap();

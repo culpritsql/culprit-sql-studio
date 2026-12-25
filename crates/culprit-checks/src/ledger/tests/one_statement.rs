@@ -126,7 +126,9 @@ impl Collector {
     /// Core does this with the saved incidents.
     fn follow(&mut self, hour: UtcHour, heavy: &[HeavyStatement]) {
         let ledger = open(self.pages.clone(), hours_to_follow(hour));
-        self.after = self.incidents.iter().map(|opened| after_hour(opened, hour, heavy, &ledger)).collect();
+        let after =
+            |opened: &HeavyStatement| after_hour(opened, UtcHour::containing(&opened.hour), hour, heavy, &ledger);
+        self.after = self.incidents.iter().map(after).collect();
         for heavy in heavy {
             let is_about = |opened: &HeavyStatement| opened.statement == heavy.statement;
             if !self.incidents.iter().any(is_about) {

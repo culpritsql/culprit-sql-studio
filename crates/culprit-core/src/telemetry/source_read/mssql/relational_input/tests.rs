@@ -632,6 +632,7 @@ fn readonly_long_running_primary_completion_preserves_its_exact_independent_chil
         target: f.basis_source.target.clone(),
         input: before.first.capture_ref(),
         watch: None,
+        ended: vec![],
         episodes: vec![before.clone()],
     };
     let update = analyze_diagnostic_current_request_work(
@@ -700,6 +701,7 @@ fn readonly_original_can_nominate_recovery_context_before_any_primary_result_wit
         target: f.basis_source.target.clone(),
         input: original.first.capture_ref(),
         watch: None,
+        ended: vec![],
         episodes: vec![enrolled.clone()],
     };
     let update = analyze_diagnostic_current_request_work(
