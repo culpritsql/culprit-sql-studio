@@ -8,7 +8,7 @@ use crate::collector::{
 use culprit_collector::diagnostics::DiagnosticTurn;
 use culprit_core::collector_diagnostics::Diagnosis;
 use culprit_model::error_detail::CollectionStop;
-use culprit_protocol::{DiagnosisRefusal, MAX_DIAGNOSTIC_EPISODES};
+use culprit_protocol::{DiagnosisRefusal, MAX_DIAGNOSTIC_EPISODES, TelemetryStream};
 use std::collections::BTreeMap;
 use tokio_util::sync::CancellationToken;
 
@@ -94,7 +94,7 @@ fn damage_is_never_taken_for_a_change_that_breaks_a_rule() {
     let unchanged = files.diagnostic_input(&sample, DIAGNOSTIC_CONTROLLER_VERSION).unwrap();
     assert_eq!((&unchanged.checkpoint, &unchanged.expected_head), (&input.checkpoint, &input.expected_head));
 
-    let saved = path.join("captures").join(&sample).join("runtime.ndjson");
+    let saved = path.join("captures").join(&sample).join(TelemetryStream::ActivityObservations.file_name());
     let bytes = std::fs::read(&saved).unwrap();
     std::fs::write(&saved, &bytes[..bytes.len() - 1]).unwrap();
     assert!(matches!(files.commit_change(&input, change), Err(Rejected::Failed(_))));
