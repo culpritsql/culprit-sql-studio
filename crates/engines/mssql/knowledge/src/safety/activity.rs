@@ -24,12 +24,14 @@ fn projections(build: impl Fn(IdentityDetail, Availability) -> String) -> Vec<St
 
 pub(crate) fn census(admission: Admission) -> Vec<String> {
     request_fields(page_servers(admission))
+        .chain([SQL_SERVER_2012])
         .map(|fields| sql::census_query(IdentityDetail::Endpoint, fields, true))
         .collect()
 }
 
 pub(crate) fn instance_census() -> Vec<String> {
     request_fields(&[Availability::NotApplicable])
+        .chain([SQL_SERVER_2012])
         .map(|fields| sql::census_query(IdentityDetail::Endpoint, fields, false))
         .collect()
 }
@@ -93,12 +95,13 @@ fn page_servers(admission: Admission) -> &'static [Availability] {
     }
 }
 
-/// SQL Server 2012 is asked without the names that Query Store gives a running statement.
 fn request_fields(page_servers: &[Availability]) -> impl Iterator<Item = sql::RequestFields> + '_ {
-    page_servers.iter().flat_map(|&page_server_reads| {
-        [true, false].map(|statement_names| sql::RequestFields { page_server_reads, statement_names })
-    })
+    page_servers.iter().map(|&page_server_reads| sql::RequestFields { page_server_reads, statement_names: true })
 }
+
+/// It lacks the names that Query Store gives a running statement. No other read of the requests admits it.
+const SQL_SERVER_2012: sql::RequestFields =
+    sql::RequestFields { page_server_reads: Availability::NotApplicable, statement_names: false };
 
 pub(crate) fn compiler(admission: Admission) -> Vec<String> {
     let mut statements = page_requests(admission, pages::sql::focused_observation);

@@ -113,6 +113,13 @@ async fn held(read: &CaptureRead, script: impl AsyncFn(Server) -> Vec<Captured>)
     captured
 }
 
+/// The oldest version gets a statement of its own from the poll.
+async fn held_since_2012(read: &CaptureRead, script: impl AsyncFn(Server) -> Vec<Captured>) -> Vec<Captured> {
+    let mut captured = held(read, &script).await;
+    captured.extend(script(Server::Boxed(11)).await);
+    captured
+}
+
 /// Each native request has its script here, so a recipe with a new one doesn't compile without it.
 async fn run(read: &CaptureRead) -> Vec<Captured> {
     use capture_recipes::Reader;
@@ -128,7 +135,7 @@ async fn run(read: &CaptureRead) -> Vec<Captured> {
         Reader::FullTextPopulations => frozen::objects::full_text(read).await,
         Reader::TableMemory => frozen::objects::table_memory(read).await,
         Reader::Blocking => held(read, async |server| vec![blocking::script(read, server).await]).await,
-        Reader::Census => held(read, async |server| vec![census::script(read, server, shared).await]).await,
+        Reader::Census => held_since_2012(read, async |server| vec![census::script(read, server, shared).await]).await,
         Reader::Cleanup => frozen::cleanup(read).await,
         Reader::Deadlocks => history::deadlocks(read, shared).await,
         Reader::ManagedInstanceHistory => resources::managed_instance(read).await,
