@@ -12,6 +12,9 @@ pub use culprit_collector::service::{
     UnreadableRecord, UnusableEvidence, WaitReason, database_text, name_text, report_saved_quarantines, run_delivery,
 };
 
+mod lost_answers;
+pub use lost_answers::LostAnswers;
+
 /// Report the committed state once, including rows quarantined by this recovery.
 pub async fn recover_outbox(outbox: &mut Outbox, reporter: &dyn ServiceReporter) -> Result<OutboxRecovery> {
     let recovery = outbox.recover().await?;

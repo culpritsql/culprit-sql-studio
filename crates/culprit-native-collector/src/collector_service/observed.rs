@@ -4,21 +4,20 @@ use super::restore::Backlogs;
 use crate::collector::{
     delivery::{columns::Obstacles, object_store::ObjectRecoveryStore, recovery::RecoveryStore as _},
     health::CollectorHealth,
-    outbox::{OutboxDelivery, RefusedDiagnoses},
-    service::{ArchiveOutage, ServiceReporter},
+    outbox::OutboxDelivery,
+    service::{ArchiveOutage, LostAnswers, ServiceReporter, UnusableEvidence},
 };
 use culprit_collector::service::SourceNotice;
-use culprit_model::Result;
+use culprit_model::{Result, error::NamedRule};
 use culprit_protocol::{
     DeliveryEntry, DiagnosisRefusal, FleetCollectionEvent, FleetScheduleRetry, HeldCaptures,
     MonitoringEnrollmentSummary, MonitoringGap,
 };
-use std::{collections::BTreeMap, sync::Arc, time::Duration};
+use std::{sync::Arc, time::Duration};
 use tokio_util::sync::CancellationToken;
 
 const HEALTH_REFRESH_INTERVAL: Duration = Duration::from_secs(5);
 const REMINDER: Duration = Duration::from_secs(600);
-const REFUSAL_REMINDER: Duration = Duration::from_secs(24 * 3_600);
 
 /// Tells the operator when the archive stops answering, once more every ten minutes, and when it answers.
 #[derive(Default)]
@@ -37,26 +36,6 @@ impl ArchiveNotice {
         }
         self.told = outage.is_some().then(tokio::time::Instant::now);
         observed.delegate.archive(outage)
-    }
-}
-
-/// Tells the operator once per connection and reason, and again a day later if there are more by then. Lost history
-/// can touch every sample of a database for as long as an incident lasts, and the metric counts them.
-#[derive(Default)]
-struct RefusalNotice {
-    told: BTreeMap<(String, DiagnosisRefusal), (u64, tokio::time::Instant)>,
-}
-impl RefusalNotice {
-    fn update(&mut self, observed: &ObservedReporter<'_>, refused: RefusedDiagnoses) -> Result<()> {
-        for (key, samples) in refused {
-            let (connection, refusal) = &key;
-            observed.health.refused_diagnosis(connection, refusal, samples)?;
-            if self.told.get(&key).is_none_or(|(told, at)| *told != samples && at.elapsed() >= REFUSAL_REMINDER) {
-                observed.delegate.diagnosis_refused(connection, refusal, samples)?;
-                self.told.insert(key, (samples, tokio::time::Instant::now()));
-            }
-        }
-        Ok(())
     }
 }
 
@@ -97,6 +76,16 @@ impl ServiceReporter for ObservedReporter<'_> {
     fn monitoring_gap(&self, gap: &MonitoringGap) -> Result<()> {
         self.delegate.monitoring_gap(gap)
     }
+    fn diagnosis_refused(&self, connection: &str, refusal: &DiagnosisRefusal, samples: u64) -> Result<()> {
+        self.delegate.diagnosis_refused(connection, refusal, samples)
+    }
+    fn evidence_unusable(&self, evidence: &UnusableEvidence) -> Result<()> {
+        self.health.unusable_evidence(&evidence.connection, evidence.problem)?;
+        self.delegate.evidence_unusable(evidence)
+    }
+    fn capture_quarantined(&self, observation: &str, rule: Option<&NamedRule>) -> Result<()> {
+        self.delegate.capture_quarantined(observation, rule)
+    }
     fn delivery(&self, previous: Option<&DeliveryEntry>, result: Result<DeliveryEntry>) -> Result<()> {
         self.health.delivery(&result)?;
         self.delegate.delivery(previous, result)
@@ -125,7 +114,7 @@ impl HealthSources {
     pub async fn refresh(&self, observed: &ObservedReporter<'_>, cancellation: &CancellationToken) -> Result<()> {
         let health = observed.health;
         let (mut reported, mut unconfirmed) = (None::<(_, tokio::time::Instant)>, 0);
-        let (mut archive, mut refusals) = (ArchiveNotice::default(), RefusalNotice::default());
+        let (mut archive, mut lost) = (ArchiveNotice::default(), LostAnswers::default());
         while !cancellation.is_cancelled() {
             let silence = self.recovery.silence();
             let outage = silence.map(|silence| ArchiveOutage {
@@ -151,14 +140,10 @@ impl HealthSources {
             }
             health.outbox(&status)?;
             health.stale_input(self.outbox.stale_input().await?)?;
-            refusals.update(observed, self.outbox.refused_diagnoses())?;
-            for (observation, rule) in self.outbox.take_quarantined() {
-                observed.delegate.capture_quarantined(&observation, rule.as_ref())?;
+            for ((connection, refusal), samples) in self.outbox.refused_diagnoses() {
+                health.refused_diagnosis(&connection, &refusal, samples)?;
             }
-            for evidence in self.outbox.take_unusable() {
-                health.unusable_evidence(&evidence.connection, evidence.problem)?;
-                observed.delegate.evidence_unusable(&evidence)?;
-            }
+            lost.tell(&self.outbox, observed)?;
             health.archive_backlog(self.backlogs.archive.backlog().await?)?;
             health.missing_columns(self.obstacles.columns())?;
             health.unverified_columns(self.obstacles.unverified_columns())?;
