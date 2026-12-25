@@ -113,12 +113,12 @@ export function ActualSummary({ plan, onPick }: { plan: ViewerPlan; onPick?: (id
           {f.rows != null && <Stat icon={null} value={count(f.rows)} label={t("ui.actual_summary.rows", { n: f.rows })} />}
           {f.workers != null && f.workers > 1 && <Stat icon={<Users size={12} />} value={String(f.workers)} label={t("ui.actual_summary.workers", { n: f.workers })} />}
         </span>
-        {f.lastRunAt && (
-          <span className="as-when" title={when(f.lastRunAt.endsWith("Z") ? f.lastRunAt : `${f.lastRunAt}Z`).full}>
-            {when(f.lastRunAt.endsWith("Z") ? f.lastRunAt : `${f.lastRunAt}Z`).short}
-          </span>
-        )}
       </div>
+      {f.lastRunAt && (
+        <p className="as-note" title={when(f.lastRunAt).full}>
+          {t("ui.actual_summary.last_run_at", { at: when(f.lastRunAt).short })}
+        </p>
+      )}
       {memory && (
         <div className="as-memory" title={t("ui.actual_summary.memory_hint")}>
           <span className="as-label">{t("ui.actual_summary.memory")}</span>

@@ -163,6 +163,7 @@
   "ui.actual_summary.elapsed": "Elapsed time of the statement",
   "ui.actual_summary.estimate": "Expected {expected}, got {actual} at {operator} · ×{factor} off",
   "ui.actual_summary.estimate_hint": "The optimizer chose this plan for a row count that turned out wrong; that is often why a plan is slow",
+  "ui.actual_summary.last_run_at": "The last completed run started {at}. The rows can come from a newer run that hasn't completed.",
   "ui.actual_summary.measured_run": "Measured run",
   "ui.actual_summary.memory": "Memory",
   "ui.actual_summary.memory_hint": "Memory SQL Server reserved for sorts and hashes, and how much the run actually used",

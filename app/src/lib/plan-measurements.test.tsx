@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import samples from "../../../fixtures/plan-view.sample.json";
 import type { Plan } from "../gen/Plan";
 import { fromRust, partial } from "../test/fixtures";
+import { when } from "./format";
 import * as i18n from "./i18n";
 
 function triggerPlan() {
@@ -79,6 +80,19 @@ test("the CPU time spent in functions stands beside the CPU time of the query", 
   for (const none of [0, undefined]) {
     plan.view!.actual!.udf_cpu_ms = none;
     expect(stats().join()).not.toContain("in functions");
+  }
+});
+
+test("a kept plan says when the last completed run started and whose rows it can hold", () => {
+  const plan = triggerPlan();
+  const html = () => renderToStaticMarkup(<ActualSummary plan={plan} />);
+  expect(html()).not.toContain("completed run");
+  for (const timed of [false, true]) {
+    Object.assign(plan.view!.actual!, { timed, last_run_at: "2026-10-11T12:00:00Z" });
+    const { short, full } = when("2026-10-11T12:00:00Z");
+    const [, title, said] = /<p class="as-note" title="([^"]*)">([^<]*completed run[^<]*)<\/p>/.exec(html())!;
+    expect(said!.replace("&#x27;", "'")).toBe(`The last completed run started ${short}. The rows can come from a newer run that hasn't completed.`);
+    expect(title).toBe(full);
   }
 });
 

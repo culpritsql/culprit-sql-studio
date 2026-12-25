@@ -278,15 +278,32 @@ fn a_plan_that_ran_says_how_much_cpu_its_functions_used() {
 }
 
 #[test]
-fn a_plan_says_which_indexes_it_assumes_when_it_ran_and_with_which_triggers() {
+fn a_plan_says_which_indexes_it_assumes_and_which_triggers_ran() {
     let assumed = said(r#"{"Plan":{"Node Type":"Seq Scan","Total Cost":12.5}}"#, &|facts| {
         facts.virtual_indexes = vec!["orders_by_day".into()];
     });
     assert!(assumed.contains("orders_by_day"), "{assumed}");
     let ran = r#"{"Plan":{"Node Type":"Seq Scan","Total Cost":12.5,"Actual Rows":3,"Actual Loops":1},
         "Triggers":[{"Trigger Name":"orders_audit","Relation":"orders","Time":1.5,"Calls":3}]}"#;
-    let ran = said(ran, &|facts| facts.last_run_at = Some("2026-10-11T12:00:00Z".to_owned().try_into().unwrap()));
-    assert!(ran.contains("2026-10-11 12:00:00") && ran.contains("orders_audit"), "{ran}");
+    let ran = said(ran, &|_| {});
+    assert!(ran.contains("orders_audit"), "{ran}");
+}
+
+/// SQL Server can keep the rows of a run that is still going or was stopped, beside the time of the one before it.
+#[test]
+fn a_kept_plan_says_when_the_last_completed_run_started_and_whose_rows_it_can_hold() {
+    let untimed = r#"{"Plan":{"Node Type":"Seq Scan","Total Cost":12.5,"Actual Rows":3,"Actual Loops":1}}"#;
+    let timed = r#"{"Plan":{"Node Type":"Seq Scan","Total Cost":12.5,"Actual Rows":3,"Actual Loops":1,
+        "Actual Total Time":950},"Execution Time":950}"#;
+    for plan in [untimed, timed] {
+        let known = said(plan, &|facts| {
+            facts.last_run_at = Some("2026-10-11T12:00:00Z".to_owned().try_into().unwrap());
+        });
+        let sentence = "The last completed run started 2026-10-11 12:00:00Z. \
+                        The rows can come from a newer run that hasn't completed.";
+        assert!(known.lines().any(|line| line == sentence), "{known}");
+        assert!(!said(plan, &|_| {}).contains("completed run"), "a plan without the time says nothing about it");
+    }
 }
 
 #[test]

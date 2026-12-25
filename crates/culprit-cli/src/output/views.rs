@@ -109,11 +109,7 @@ impl Out {
                 }
             }
             (Some(s), None) => {
-                let line = match &s.last_run_at {
-                    Some(at) => t!("cli.plan.last_run_at", at = at.replace('T', " ")),
-                    None => t!("cli.plan.last_run"),
-                };
-                let line = std::iter::once(line).chain(udf_cpu(s)).collect::<Vec<_>>();
+                let line = std::iter::once(t!("cli.plan.last_run")).chain(udf_cpu(s)).collect::<Vec<_>>();
                 self.line(self.paint(DIM, &line.join(" · ")));
             }
             _ if !plan.weighed() => {
@@ -136,6 +132,9 @@ impl Out {
             }
         }
         if let Some(s) = &summary {
+            if let Some(at) = &s.last_run_at {
+                self.line(self.paint(DIM, &t!("ui.actual_summary.last_run_at", at = at.replace('T', " "))));
+            }
             if let Some(granted) = s.memory_granted_kb
                 && s.memory_used_kb.is_none()
             {

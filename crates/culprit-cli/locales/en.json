@@ -221,7 +221,6 @@
   "cli.plan.elapsed": "{duration} elapsed",
   "cli.plan.insights": "Insights ({count})",
   "cli.plan.last_run": "Actual rows from the last run · % = share of the estimated cost (no per-operator time was kept)",
-  "cli.plan.last_run_at": "Actual rows from the last run · last ran {at} · % = share of the estimated cost (no per-operator time was kept)",
   "cli.plan.memory": "Memory: used {used} of {granted} granted",
   "cli.plan.memory_granted": "Memory granted: {granted}; memory used was not recorded.",
   "cli.plan.no_problems": "No problems found in this plan.",
