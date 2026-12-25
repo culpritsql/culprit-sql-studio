@@ -5636,6 +5636,7 @@
   "insight.note.mysql_estimated": "MySQL's EXPLAIN has no actual rows, spills, memory or threads; EXPLAIN ANALYZE adds actual rows.",
   "insight.note.postgres_actual": "PostgreSQL plans carry no index suggestions or memory grants; index advice comes from the filters.",
   "insight.note.postgres_estimated": "Without EXPLAIN ANALYZE there are no actual rows, spills or timings to check. PostgreSQL plans never carry index suggestions; Culprit reads filters instead.",
+  "insight.note.sample_limit": "The sampled run has a LIMIT of {rows}, so a small result says nothing about how many rows the filter matches.",
   "insight.note.sqlite": "SQLite's EXPLAIN QUERY PLAN shows the access path only: no estimated or actual rows, costs or timings.",
   "insight.note.statistics_maintenance": "This plan updates optimizer statistics. Reading and sorting samples is maintenance work, so ordinary query index, ORDER BY and parallelism advice does not apply. Review its frequency and sampling only if measured maintenance cost warrants it.",
   "insight.note.yugabyte_actual": "DocDB storage RPCs and rows scanned are distinct from PostgreSQL buffer pages. RPC timings may overlap and are not exclusive shares of execution time.",

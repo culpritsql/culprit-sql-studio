@@ -2167,6 +2167,7 @@ keys = [
   "insight.not_in.verify",
   "insight.note.changes_schema",
   "insight.note.generic",
+  "insight.note.sample_limit",
   "insight.note.statistics_maintenance",
   "insight.parameter_context.access",
   "insight.parameter_context.binding_withheld",

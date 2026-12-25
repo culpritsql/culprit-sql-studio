@@ -140,9 +140,19 @@ fn annotation_for(input: PlanInput<'_>) -> PlanInsights {
     PlanInsights { scan_context: Some(false), items: insights_in(input), note: coverage_note_in(input) }
 }
 
-/// Transitional saved entry retained for callers still moving to checked inputs.
+/// What this plan can't show, and which run it was made from. Transitional saved entry retained for callers still moving
+/// to checked inputs.
 #[doc(hidden)]
 pub fn coverage_note_in(input: PlanInput<'_>) -> Option<ReportText> {
+    let facts = input.wire().facts();
+    let stops =
+        facts.sample_limit_rows.map(|rows| message!("insight.note.sample_limit", rows = MessageValue::Count(rows)));
+    let sample = facts.sample_source.map(|source| source.message());
+    let known = uncovered(input).map(ReportText::into_message);
+    known.into_iter().chain(sample).chain(stops).reduce(Message::append_paragraph).map(Into::into)
+}
+
+fn uncovered(input: PlanInput<'_>) -> Option<ReportText> {
     let plan = input.wire();
     // A generic plan first needs a representative execution, independent of statement purpose.
     if plan.kind != PlanKind::Actual && (plan.kind == PlanKind::Generic || plan.facts().generic_plan_reason.is_some()) {
@@ -843,7 +853,7 @@ pub(crate) fn with_owner<
 #[cfg(test)]
 mod tests {
     use culprit_model::Properties;
-    use culprit_model::plan::PlanKind;
+    use culprit_model::plan::{PlanFacts, PlanKind, PlanSampleSource};
     use culprit_model::profile::PlanProfile;
 
     use super::*;
@@ -880,6 +890,10 @@ mod tests {
 
     /// The plan of an engine that infers joins without a condition and states when a plan is cheap.
     fn with_input<T>(root: PlanNode, ask: impl FnOnce(PlanInput<'_>) -> T) -> T {
+        with_facts(root, PlanFacts::default(), ask)
+    }
+
+    fn with_facts<T>(root: PlanNode, facts: PlanFacts, ask: impl FnOnce(PlanInput<'_>) -> T) -> T {
         let policy = crate::redact::test_plan_policy();
         let profile = PlanProfile {
             plan_work_threshold: |_| Some(1_000.0),
@@ -895,7 +909,7 @@ mod tests {
             warnings: Vec::new(),
             index_hints: Vec::new(),
             props: Properties::new(),
-            facts: Default::default(),
+            facts,
             raw: None,
             insights: None,
             view: None,
@@ -911,6 +925,37 @@ mod tests {
             writes_rows: false,
             read_unit: culprit_model::ReadUnit::Pages,
         }
+    }
+
+    #[test]
+    fn a_plan_says_which_run_it_was_made_from_and_where_that_run_stops() {
+        let note = |facts: PlanFacts| {
+            with_facts(step(1, "Table scan", NodeKind::Scan, Some(5.0), Vec::new()), facts, coverage_note_in)
+        };
+        let sampled = |rows| PlanFacts {
+            sample_source: Some(PlanSampleSource::History),
+            sample_limit_rows: rows,
+            ..Default::default()
+        };
+        let source = "Planned from the latest run in performance_schema's statement history.";
+        let stops = "The sampled run has a LIMIT of 50, so a small result says nothing about how many rows the filter \
+                     matches.";
+        assert_eq!(note(PlanFacts::default()), None);
+        assert_eq!(note(sampled(None)).as_deref(), Some(source));
+        assert_eq!(note(sampled(Some(50.0))).as_deref(), Some(format!("{source} {stops}").as_str()));
+
+        // What the plan can't show comes first, and nothing of it is lost.
+        let generic = PlanFacts { generic_plan_reason: Some("parameters".into()), ..Default::default() };
+        let known = note(generic.clone()).unwrap().to_string();
+        let both = note(PlanFacts { sample_source: Some(PlanSampleSource::History), ..generic }).unwrap();
+        assert_eq!(both.as_str(), format!("{known} {source}"));
+
+        // A reader without access to values reads the same sentences. Only a number can stand where the limit is.
+        let grammar = crate::redact::test_plan_policy().grammar();
+        let shared = |message: Message| message.shared(grammar).unwrap().render();
+        assert_eq!(shared(note(sampled(Some(50.0))).unwrap().into_message()), format!("{source} {stops}"));
+        let planted = shared(message!("insight.note.sample_limit", rows = "SECRET-7"));
+        assert!(planted.contains("LIMIT of") && !planted.contains("SECRET-7"), "{planted}");
     }
 
     #[test]

@@ -448,6 +448,7 @@
   "insight.not_in.verify": "Compare original and rewritten results with NULLs on either side, an empty subquery, duplicates and representative values. Then compare repeated subquery executions, reads and execution time in a fresh measured plan. An anti-join is one possible improvement, not a required operator.",
   "insight.note.changes_schema": "This plan builds an index or changes the schema: reading and sorting the table is the work it's for, so no advice is read from it.",
   "insight.note.generic": "This generic plan was obtained without the application's parameter values. Its estimates and connection settings may differ from an application's run, and partitions listed here may be skipped at runtime. It does not identify the plan used by historical executions. Actual rows and timing require a measured plan with representative values.",
+  "insight.note.sample_limit": "The sampled run has a LIMIT of {rows}, so a small result says nothing about how many rows the filter matches.",
   "insight.note.statistics_maintenance": "This plan updates optimizer statistics. Reading and sorting samples is maintenance work, so ordinary query index, ORDER BY and parallelism advice does not apply. Review its frequency and sampling only if measured maintenance cost warrants it.",
   "insight.parallel_skew.detail_process": "Parallel work is only as fast as its busiest process; the others finished early and waited.",
   "insight.parallel_skew.detail_thread": "Parallel work is only as fast as its busiest thread; the others finished early and waited.",

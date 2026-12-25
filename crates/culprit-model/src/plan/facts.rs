@@ -670,12 +670,16 @@ pub enum PlanSampleSource {
 }
 
 impl PlanSampleSource {
-    pub fn sentence(self) -> String {
+    pub fn message(self) -> crate::i18n::Message {
         match self {
-            Self::Digest => crate::t!("core.plan.sample.digest"),
-            Self::History => crate::t!("core.plan.sample.history"),
-            Self::SlowLog => crate::t!("core.plan.sample.slow_log"),
+            Self::Digest => crate::message!("core.plan.sample.digest"),
+            Self::History => crate::message!("core.plan.sample.history"),
+            Self::SlowLog => crate::message!("core.plan.sample.slow_log"),
         }
+    }
+
+    pub fn sentence(self) -> String {
+        self.message().render()
     }
 }
 
