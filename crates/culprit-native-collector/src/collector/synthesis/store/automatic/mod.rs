@@ -6,7 +6,9 @@ use crate::collector::outbox::{
     CAPTURE_ALLOWANCE, CompletedCaptureBudget, Files, MAX_REQUEST_BYTES, Outbox, OutboxDelivery,
     artifacts::VerificationObserver,
     completed_capture::{CaptureWork, CompletedCaptureRead, ReadControl},
-    problem, repository as capture_journal, storage,
+    problem,
+    records::diagnostics as waiting,
+    repository as capture_journal, storage,
 };
 use crate::collector::synthesis::*;
 use culprit_model::error_detail::{CollectionStop, DeliveryProblem, OutboxProblem};
@@ -124,6 +126,9 @@ impl OutboxDelivery {
                     let limits = files.journal.limits().clone();
                     let retired = files.journal.with_accounted_tx(|tx| {
                         journal::complete(tx, &job, &output)?;
+                        for hour in &hours {
+                            waiting::save_hour(tx, &job.primary.capture.observation_id, &hour.recorded)?;
+                        }
                         ledger::save(tx, hours.into_iter().map(|hour| hour.page).collect(), &limits)
                     });
                     // Hours that can't be saved are missing in the ledger, which says so. They don't stop the queue.

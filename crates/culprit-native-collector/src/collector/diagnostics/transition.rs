@@ -159,14 +159,14 @@ async fn update_analysis(
     Ok(())
 }
 
-fn report(outbox: &mut Outbox, refused: Option<Refused>) {
+pub(super) fn report(outbox: &mut Outbox, refused: Option<Refused>) {
     if let Some((connection, target, refusal)) = refused {
         outbox.refused_diagnosis(&connection, &target, refusal);
     }
 }
 
 /// The connection, its database and why nothing was saved.
-type Refused = (String, CollectionTarget, DiagnosisRefusal);
+pub(super) type Refused = (String, CollectionTarget, DiagnosisRefusal);
 
 /// A note that breaks a rule is lost and counted. Its incident stays as it was, and everything else goes on. Damage to
 /// what is saved still ends the run.

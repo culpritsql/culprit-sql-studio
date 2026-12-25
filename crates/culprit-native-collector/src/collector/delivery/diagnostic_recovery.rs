@@ -316,6 +316,12 @@ async fn authenticate_report_participants(
         .report
         .as_ref()
         .ok_or_else(|| locate_error!(invalid(), "delivery.diagnostic_recovery.participant.report_present"))?;
+    if episode.signal.heavy_statement().is_some() {
+        return episode
+            .was_seen_in_hour_of(&manifest.source)
+            .then_some(())
+            .ok_or_else(|| locate_error!(invalid(), "delivery.diagnostic_recovery.participant.hour_matches_episode"));
+    }
     if matches!(report, DiagnosticReport::OriginalObservation { .. }) {
         if let Some(trigger) = episode.signal.replication_pressure() {
             replication_pressure::authenticate_opening(store, manifest, trigger, originals).await?;

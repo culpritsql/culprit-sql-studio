@@ -13,13 +13,15 @@ pub(super) enum Piece {
     Questions,
     /// The analysis of one other capture. A large one can take longer than all polls together.
     Capture,
+    /// The incidents of statements, from one hour whose analysis is done.
+    Hour,
     /// What answered questions leave behind.
     Upkeep,
     /// The questions about older incidents of any database.
     Search,
 }
 
-const ALL: [Piece; 5] = [Piece::Quick, Piece::Questions, Piece::Capture, Piece::Upkeep, Piece::Search];
+const ALL: [Piece; 6] = [Piece::Quick, Piece::Questions, Piece::Capture, Piece::Hour, Piece::Upkeep, Piece::Search];
 /// Nobody knows how long the first piece of its kind takes. Chosen, not measured.
 const UNKNOWN: Duration = Duration::from_secs(5);
 /// How many pieces of a kind tell how long the next one takes.
@@ -120,7 +122,7 @@ impl FleetRunner<'_> {
     pub(super) fn look_again(&mut self) {
         let now = self.started.elapsed();
         self.between.is_full = false;
-        for piece in [Piece::Quick, Piece::Capture, Piece::Search] {
+        for piece in [Piece::Quick, Piece::Capture, Piece::Hour, Piece::Search] {
             self.between.open(piece, now);
         }
     }
@@ -136,7 +138,7 @@ impl FleetRunner<'_> {
     fn has_time_for(&self, piece: Piece, takes: Duration, turn: &room::Turn, now: Duration) -> bool {
         let goes_first = match piece {
             Piece::Quick | Piece::Questions => false,
-            Piece::Capture | Piece::Upkeep => {
+            Piece::Capture | Piece::Hour | Piece::Upkeep => {
                 let allowed = |job: &admission_state::FocusedJob| self.investigations.route_available(job);
                 self.scheduler.has_question(now, allowed, |due| turn.fits(due))
             }
@@ -158,11 +160,12 @@ impl FleetRunner<'_> {
                 };
                 (!self.between.followed.is_empty(), is_full)
             }
+            Piece::Hour => self.follow_hour().await?,
             Piece::Upkeep => (false, self.reconcile(cancellation).await?),
             Piece::Search => (false, self.search(cancellation).await?),
         };
         // A piece that needs room comes back with the next look.
-        self.between.is_full |= is_full && matches!(piece, Piece::Quick | Piece::Capture);
+        self.between.is_full |= is_full && matches!(piece, Piece::Quick | Piece::Capture | Piece::Hour);
         self.between.done(piece, began, self.started.elapsed(), more, in_time);
         Ok(())
     }
@@ -220,8 +223,8 @@ mod tests {
         }
         let times = done.iter().map(|(at, _)| *at).collect::<Vec<_>>();
         assert_eq!(times, (1..10).map(|minute| minute * 60).collect::<Vec<_>>());
-        assert_eq!(done[..5].iter().map(|(_, piece)| *piece).collect::<Vec<_>>(), ALL);
-        assert_eq!(done[5].1, Piece::Quick);
+        assert_eq!(done[..ALL.len()].iter().map(|(_, piece)| *piece).collect::<Vec<_>>(), ALL);
+        assert_eq!(done[ALL.len()].1, Piece::Quick);
     }
 
     #[test]

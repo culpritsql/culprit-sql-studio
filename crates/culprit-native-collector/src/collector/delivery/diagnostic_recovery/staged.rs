@@ -317,7 +317,9 @@ impl<'a> StagedDiagnostics<'a> {
                 return Err(locate_error!(invalid(), "delivery.staged_diagnostics.recovery_receipt_matches"));
             }
             let intent = native_intent(capture)?;
-            if matches!(episode.signal, DiagnosticSignal::OriginalObservation { .. }) {
+            if matches!(episode.signal, DiagnosticSignal::OriginalObservation { .. })
+                && episode.signal.heavy_statement().is_none()
+            {
                 let original = original_source_evidence(store, capture, original_sources).await?;
                 if intent.is_some_and(|intent| intent.shared_owner.is_some())
                     || original.recovery_proof(episode).as_ref() != Some(proof)
@@ -331,6 +333,9 @@ impl<'a> StagedDiagnostics<'a> {
             }
             if !episode.matches_recovery_header(proof, &capture.source, proof.capture(), intent) {
                 return Err(locate_error!(invalid(), "delivery.staged_diagnostics.recovery_proof_matches_source"));
+            }
+            if matches!(proof, DiagnosticRecoveryProof::QuietHours { .. }) {
+                continue;
             }
             if !matches!(proof, DiagnosticRecoveryProof::CompleteScope { .. }) || intent.is_some() {
                 return Err(locate_error!(invalid(), "delivery.staged_diagnostics.recovery_proof_is_complete_scope"));

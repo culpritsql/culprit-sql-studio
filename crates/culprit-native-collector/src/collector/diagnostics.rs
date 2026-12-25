@@ -1,5 +1,7 @@
 //! Offline analysis runs on sealed evidence. This module has no provider, credential or native query dependency.
 use culprit_protocol::recipes::recipe_catalog_is_valid;
+mod heavy_statements;
+pub(crate) use heavy_statements::follow_hour;
 mod original_history;
 mod planning;
 pub(crate) use planning::{continuation_due, outlasts_polls};

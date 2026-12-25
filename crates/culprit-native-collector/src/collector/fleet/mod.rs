@@ -537,6 +537,12 @@ impl<'a> FleetRunner<'a> {
         let more = *analyzed.as_ref().unwrap_or(&true);
         Ok((more, self.unless_full(analyzed.map(drop))?))
     }
+    /// Whether another hour may wait, and whether the queue has no room for what this one changes. Then it stays.
+    async fn follow_hour(&mut self) -> Result<(bool, bool)> {
+        let followed = crate::collector::diagnostics::follow_hour(self.storage.outbox).await;
+        let more = *followed.as_ref().unwrap_or(&true);
+        Ok((more, self.unless_full(followed.map(drop))?))
+    }
     async fn follow_read(&mut self, target: &str, cancellation: &CancellationToken) -> Result<bool> {
         let owners = investigations::QueueOwners {
             backend: self.backend,

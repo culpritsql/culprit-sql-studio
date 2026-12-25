@@ -142,15 +142,23 @@ impl CaptureStore {
 
     /// The target whose checkpoint the analysis of this input continues, and whether this is a poll or an answer.
     fn input_target(&self, id: &str) -> Result<(String, bool)> {
-        let stored = self
-            .journal
-            .with_conn(|conn| stored::acknowledgement(conn, id))?
-            .ok_or_else(|| locate_error!(DeliveryProblem::Conflict.error()))?;
+        let stored = self.acknowledgement(id)?;
         let source: CollectionDescription = decode(&stored.source)?;
         let investigation = decode_investigation(stored.investigation.as_deref())?;
         let is_quick = investigation.is_some() || Entrant::collected(source.observation.collection()) == Entrant::Poll;
         Ok((controller_target(&source, investigation.as_ref())?.telemetry_id()?, is_quick))
     }
+
+    fn acknowledgement(&self, id: &str) -> Result<stored::StoredDiagnosticAcknowledgement> {
+        let stored = self.journal.with_conn(|conn| stored::acknowledgement(conn, id))?;
+        stored.ok_or_else(|| locate_error!(DeliveryProblem::Conflict.error()))
+    }
+
+    /// What this input is a read of. It says that without the rows.
+    pub(in crate::collector::diagnostics) fn diagnostic_source(&self, id: &str) -> Result<CollectionDescription> {
+        decode(&self.acknowledgement(id)?.source)
+    }
+
     pub(crate) fn diagnostic_input(&mut self, id: &str, controller_version: u32) -> Result<DiagnosticInput> {
         let input = self.diagnostic_input_base(id, controller_version)?;
         self.populate_original_history(input)
@@ -794,7 +802,7 @@ impl CaptureStore {
 
 impl CaptureStore {
     /// The current checkpoint of one database or shared resource.
-    pub(super) fn diagnostic_checkpoint(
+    pub(in crate::collector::diagnostics) fn diagnostic_checkpoint(
         &self,
         target: &CollectionTarget,
         version: u32,

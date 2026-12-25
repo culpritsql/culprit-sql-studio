@@ -6,6 +6,7 @@ use culprit_model::{
     serialization::json_size,
     time::SourceContinuity,
     valid_digest,
+    workload::heavy::RecordedHour,
 };
 use culprit_protocol::{
     CollectionBudget, CollectionStatus, CollectionSubject, CollectionTarget, DiagnosticCaptureRef, DiagnosticLifecycle,
@@ -328,7 +329,9 @@ impl Files {
         }
         if acknowledged
             && (update.revisions.is_empty()
-                || update.revisions.iter().any(|revision| revision.previous_revision.is_none()))
+                || update.revisions.iter().any(|revision| {
+                    revision.previous_revision.is_none() && revision.episode.signal.heavy_statement().is_none()
+                }))
         {
             // Retained evidence can support a later CAS transition, but cannot replay baseline admission.
             return Err(rule_broken!(DeliveryProblem::Conflict.error()));
@@ -358,16 +361,19 @@ impl Files {
             };
         let original_frame = paired_original.as_ref().map(DiagnosticInput::activity_frame).transpose()?;
         let mut recovery_frame = None;
-        let original_source =
-            if !update.revisions.is_empty() && diagnostic_original_source_kind(&current.source).is_some() {
-                Some(
-                    DiagnosticOriginalEvidence::new(&current.source, &current.parent, &current.original_rows())?
-                        .with_replication_history(current.checkpoint.as_ref(), &current.replication_predecessors)?
-                        .with_counter_predecessors(&current.counter_predecessors)?,
-                )
-            } else {
-                None
-            };
+        let recorded = self.recorded_hour(update, &current, acknowledged)?;
+        let original_source: Option<Box<dyn OriginalEvidence + '_>> = if let Some(recorded) = &recorded {
+            let rows = current.original_rows();
+            Some(Box::new(HeavyStatementEvidence::new(&current.source, &current.parent, &rows, recorded)?))
+        } else if !update.revisions.is_empty() && diagnostic_original_source_kind(&current.source).is_some() {
+            Some(Box::new(
+                DiagnosticOriginalEvidence::new(&current.source, &current.parent, &current.original_rows())?
+                    .with_replication_history(current.checkpoint.as_ref(), &current.replication_predecessors)?
+                    .with_counter_predecessors(&current.counter_predecessors)?,
+            ))
+        } else {
+            None
+        };
         for revision in &update.revisions {
             let source_read_result = revision
                 .investigation
@@ -376,7 +382,7 @@ impl Files {
                 .transpose()?
                 .flatten();
             if revision.previous_revision.is_none() {
-                validate_new_episode(&current, &revision.episode, original_frame.as_ref(), original_source.as_ref())?;
+                validate_new_episode(&current, &revision.episode, original_frame.as_ref(), original_source.as_deref())?;
             }
             if intent.is_some_and(|intent| !intent.permits_result_episode(&revision.episode)) {
                 return Err(rule_broken!());
@@ -411,7 +417,7 @@ impl Files {
                     {
                         return Err(rule_broken!());
                     }
-                    self.validate_report_participants(&revision.episode, &report_input, original_source.as_ref())?;
+                    self.validate_report_participants(&revision.episode, &report_input, original_source.as_deref())?;
                     if let Some(intent) = report_intent {
                         self.verify_investigation_intent(intent)?;
                         if let Some(owner) = &intent.shared_owner
@@ -436,8 +442,7 @@ impl Files {
                 let episode = &revision.episode;
                 let verified = if matches!(episode.signal, DiagnosticSignal::OriginalObservation { .. }) {
                     intent.is_none_or(|intent| intent.shared_owner.is_none())
-                        && original_source.as_ref().and_then(|original| original.recovery_proof(episode)).as_ref()
-                            == Some(proof)
+                        && original_source.as_ref().is_some_and(|original| original.confirms_recovery(episode, proof))
                 } else if matches!(proof, DiagnosticRecoveryProof::CompleteScope { .. }) {
                     if recovery_frame.is_none() {
                         recovery_frame = Some(current.activity_frame()?);
@@ -454,6 +459,29 @@ impl Files {
             }
         }
         diagnostic_originals(update, &transition).map_err(Rejected::Rule)
+    }
+
+    /// What the analysis of the input said about its hour, if this update is about the incidents of statements. Without
+    /// that, nothing confirms such an update. The input's own diagnosis comes first.
+    fn recorded_hour(
+        &mut self,
+        update: &DiagnosticUpdate,
+        input: &DiagnosticInput,
+        acknowledged: bool,
+    ) -> Judged<Option<RecordedHour>> {
+        let of_statements = |revision: &&DiagnosticRevision| revision.episode.signal.heavy_statement().is_some();
+        let Some(revision) = update.revisions.iter().find(of_statements) else { return Ok(None) };
+        let conflict =
+            || Rejected::Rule(locate_error!(DeliveryProblem::Conflict.error(), "diagnostic.commit.analyzed_hour"));
+        if !acknowledged {
+            return Err(conflict());
+        }
+        let hours = self.journal.with_conn(|conn| stored::hours_of(conn, &input.parent.capture.observation_id))?;
+        let is_same = |hour: &RecordedHour| {
+            matches!(&revision.episode.scope.population, DiagnosticPopulation::QueryHistory { history }
+                if *history == hour.history)
+        };
+        hours.into_iter().find(is_same).map(Some).ok_or_else(conflict)
     }
 
     /// Reuse a receipt only for the episode whose predecessor authenticated it. A sibling
@@ -505,7 +533,7 @@ impl Files {
         &mut self,
         episode: &DiagnosticEpisode,
         input: &DiagnosticInput,
-        original: Option<&DiagnosticOriginalEvidence>,
+        original: Option<&dyn OriginalEvidence>,
     ) -> Judged<()> {
         let source = &input.source;
         if let Some(DiagnosticReport::OriginalObservation { observation, .. }) = &episode.report {
@@ -671,7 +699,7 @@ fn validate_new_episode(
     input: &DiagnosticInput,
     episode: &DiagnosticEpisode,
     original: Option<&ActivityFrameEvidence<'_>>,
-    source_original: Option<&DiagnosticOriginalEvidence>,
+    source_original: Option<&dyn OriginalEvidence>,
 ) -> Judged<()> {
     let row = input.rows.iter().find(|row| row.reference == episode.first).ok_or_else(|| rule_broken!())?;
     if matches!(episode.signal, DiagnosticSignal::OriginalObservation { .. })
