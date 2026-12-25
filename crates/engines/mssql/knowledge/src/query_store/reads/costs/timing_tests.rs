@@ -28,7 +28,8 @@ fn shared_projection_changes_only_columns_not_native_membership_caps_or_tagging(
     let selected = compilation_sql();
     let retained = compilation_snapshot_sql();
     assert!(selected.contains(&columns) && retained.contains(&columns));
-    assert!(selected.contains("q.query_id IN(SELECT") && selected.contains("@ids.nodes('/ids/id')"));
+    assert!(selected.contains("WHERE q.query_id IN(SELECT query_id FROM @wanted)"), "{selected}");
+    assert_eq!(selected.matches("@ids.nodes('/ids/id')").count(), 1, "{selected}");
     for sql in [selected, retained] {
         assert!(sql.contains("/* culprit */") && sql.contains("OPTION(MAXDOP 1"));
         assert_eq!(sql.matches("FROM sys.query_store_query q").count(), 1);
