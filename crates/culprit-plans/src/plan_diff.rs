@@ -1118,12 +1118,14 @@ fn measured_times_decide_which_plan_is_better_and_costs_only_when_one_was_not_ru
 fn what_differs_between_two_plans_can_be_shared() {
     use culprit_model::plan::{NoNativePlanFacts, PlanRegistration};
     static POLICY: std::sync::LazyLock<PlanPolicy> = std::sync::LazyLock::new(crate::redact::test_plan_policy);
-    let plan = |kind: &str, op: &str, object: Option<&str>, index: Option<&str>| -> PlanWire<NoNativePlanFacts> {
-        let root = serde_json::json!({
+    let step = |kind: &str, op: &str, object: Option<&str>, index: Option<&str>| {
+        serde_json::json!({
             "id": 0, "kind": kind, "op": op, "object": object, "index": index,
             "est_rows": 1, "est_executions": 1, "subtree_cost": 1, "self_cost": 1,
             "warnings": [], "props": {}, "facts": culprit_model::plan::PlanNodeFacts::default(), "children": []
-        });
+        })
+    };
+    let of = |root: serde_json::Value| -> PlanWire<NoNativePlanFacts> {
         let mut plan: Plan = serde_json::from_value(serde_json::json!({
             "engine": POLICY.id, "kind": "estimated", "statement": null, "total_cost": 1, "warnings": [], "props": {},
             "index_hints": [], "facts": culprit_model::plan::PlanFacts::default(), "root": root
@@ -1132,6 +1134,7 @@ fn what_differs_between_two_plans_can_be_shared() {
         plan.engine = POLICY.id.clone();
         PlanWire::new(plan).unwrap()
     };
+    let plan = |kind, op, object, index| of(step(kind, op, object, index));
     let registrations: [PlanRegistration<NoNativePlanFacts, EngineId>; 1] =
         [PlanRegistration { id: POLICY.id, policy: &POLICY, codecs: &[], deadlocks: &[], events: &[], hooks: None }];
     let scope = PlanScope { registrations: &registrations, admission: None };
@@ -1149,4 +1152,14 @@ fn what_differs_between_two_plans_can_be_shared() {
     let said = differs(plan("join", "Join", None, None), plan("sort", "Sort by 'lost'", None, None)).unwrap();
     assert_eq!((said.as_str(), shared(&said).as_str()), ("Join → Sort", "Join → Sort"));
     assert!(differs(access("Index Scan", "a"), access("Index Scan", "a")).is_none());
+
+    // How a table is read says more than the step above it, also when that step costs more.
+    let join = |op, read, index| {
+        let (mut root, mut child) = (step("join", op, None, None), step("scan", read, Some("events"), Some(index)));
+        (child["id"], child["subtree_cost"], child["self_cost"]) = (1.into(), 0.1.into(), 0.1.into());
+        root["children"] = vec![child].into();
+        of(root)
+    };
+    let said = differs(join("Hash Join", "Scan", "ix_a"), join("Nested Loops", "Index Scan", "ix_b")).unwrap();
+    assert_eq!(said.as_str(), "events: Scan (ix_a) → Index Scan (ix_b)");
 }
