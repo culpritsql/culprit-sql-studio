@@ -2261,41 +2261,42 @@ mod tests {
             .unwrap();
         ws.connections()
             .add(NewConnection {
-                name: "eus-db".into(),
-                input: "Server=tcp:rcs-eus.database.windows.net,1433;Database=rcs;User ID=reader;Password=first".into(),
+                name: "parcels-db".into(),
+                input: "Server=tcp:parcels.database.windows.net,1433;Database=parcels;User ID=reader;Password=first"
+                    .into(),
                 engine: Some(engine_ids::MSSQL),
                 ..Default::default()
             })
             .unwrap();
 
-        let p1 = ws.connections().cached_provider("eus-db").await.unwrap();
-        let p2 = ws.connections().cached_provider("eus-db").await.unwrap();
+        let p1 = ws.connections().cached_provider("parcels-db").await.unwrap();
+        let p2 = ws.connections().cached_provider("parcels-db").await.unwrap();
         assert_eq!(opened.load(Ordering::SeqCst), 1, "unchanged route and secret must reuse warm provider");
         assert!(Arc::ptr_eq(&p1, &p2));
 
-        ws.connections().set_password("eus-db", &"second".into()).unwrap();
-        let p3 = ws.connections().cached_provider("eus-db").await.unwrap();
+        ws.connections().set_password("parcels-db", &"second".into()).unwrap();
+        let p3 = ws.connections().cached_provider("parcels-db").await.unwrap();
         assert_eq!(opened.load(Ordering::SeqCst), 2, "rotated secret must open a new provider");
         assert!(!Arc::ptr_eq(&p2, &p3));
 
         uncertain.store(true, Ordering::SeqCst);
-        let p4 = ws.connections().cached_provider("eus-db").await.unwrap();
+        let p4 = ws.connections().cached_provider("parcels-db").await.unwrap();
         assert_eq!(opened.load(Ordering::SeqCst), 3, "unconfirmed shutdown must never be reused");
         assert!(!Arc::ptr_eq(&p3, &p4));
 
         uncertain.store(false, Ordering::SeqCst);
         let connection = ws.connections();
-        let admitted = connection.agent_route("eus-db").unwrap();
-        ws.connections().rename("eus-db", "previous-owner").unwrap();
+        let admitted = connection.agent_route("parcels-db").unwrap();
+        ws.connections().rename("parcels-db", "previous-owner").unwrap();
         ws.connections()
             .add(NewConnection {
-                name: "eus-db".into(),
-                input: "Server=replacement,1433;Database=rcs;User ID=reader;Password=third".into(),
+                name: "parcels-db".into(),
+                input: "Server=replacement,1433;Database=parcels;User ID=reader;Password=third".into(),
                 engine: Some(engine_ids::MSSQL),
                 ..Default::default()
             })
             .unwrap();
-        let replacement = connection.cached_provider("eus-db").await.unwrap();
+        let replacement = connection.cached_provider("parcels-db").await.unwrap();
         secrets.forgotten.lock().unwrap().clear();
         let refusal: Result<()> = Err(Error::new(ErrorCode::AuthFailed, "fixture credentials rejected"));
         let error = connection.forget_rejected(&admitted, refusal).unwrap_err();
@@ -2304,7 +2305,7 @@ mod tests {
             secrets.forgotten.lock().unwrap().as_slice(),
             [admitted.stored.password_account.as_deref().unwrap()]
         );
-        assert!(Arc::ptr_eq(&replacement, &connection.cached_provider("eus-db").await.unwrap()));
+        assert!(Arc::ptr_eq(&replacement, &connection.cached_provider("parcels-db").await.unwrap()));
     }
 }
 
