@@ -33,18 +33,6 @@ OUTER APPLY(
 ) holder"#,
         ),
     );
-    let unavailable = actors(
-        availability,
-        &format!(
-            r#"OUTER APPLY(SELECT {empty},
- CAST(NULL AS varchar(16)) AS checked_task_address,CAST(NULL AS smallint) AS checked_task_session_id,
- CAST(NULL AS int) AS checked_task_request_id,CAST(NULL AS int) AS checked_task_execution_context_id,
- CAST(NULL AS nvarchar(60)) AS checked_task_wait_type,CAST(NULL AS nvarchar(3072)) AS checked_task_resource) selected
-OUTER APPLY(SELECT CAST(NULL AS varbinary(8)) AS task_address,CAST(NULL AS smallint) AS session_id,
- CAST(NULL AS int) AS request_id,CAST(NULL AS int) AS exec_context_id) holder"#,
-            empty = super::super::task_waits::empty_projection(),
-        ),
-    );
     let select = |rows: &str| {
         activity::request_frame_select_with_context(
             rows,
@@ -54,11 +42,10 @@ OUTER APPLY(SELECT CAST(NULL AS varbinary(8)) AS task_address,CAST(NULL AS small
         )
     };
     format!(
-        "{clock}DECLARE /* culprit */ @task_visibility bit={permission};\nIF @task_visibility=1\nBEGIN\n{visible}\nEND\nELSE\nBEGIN\n{unavailable}\nEND",
+        "{clock}DECLARE /* culprit */ @task_visibility bit={permission};\n{rows}",
         clock = activity::FRAME_CLOCK,
         permission = super::super::sql::task_visibility(),
-        visible = select(&rows),
-        unavailable = select(&unavailable),
+        rows = select(&rows),
     )
 }
 

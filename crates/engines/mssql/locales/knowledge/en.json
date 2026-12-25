@@ -1947,7 +1947,6 @@
   "view.page_server_reads.unavailable": "Original Hyperscale metadata did not positively expose all five page-server runtime columns. Their values are unavailable.",
   "view.page_server_reads.unknown": "Unknown",
   "view.page_server_reads.verify": "Verify any change with independently measured runtime for the same plan and population; a lower remote-page count alone does not establish lower latency.",
-  "view.page_tasks.missing_right": "The collector's login can't see the parallel tasks of a request, so the pages that they waited for are unknown. SQL Server shows them only to a login with VIEW SERVER STATE (VIEW SERVER PERFORMANCE STATE on SQL Server 2022+), or on Azure SQL Database with VIEW DATABASE STATE and the ##MS_ServerStateReader## role.",
   "view.page_tasks.unexplained.wait": "A task of session {session} waited {time} for page {page} in memory ({wait}).",
   "view.page_waits.blocking.context_unavailable": "A generation-qualified reported blocking session has no matching context in the retained original frame.",
   "view.page_waits.blocking.contexts_limited": "The complete set of matching session contexts exceeds the report bound. All contexts are withheld rather than selecting a representative.",

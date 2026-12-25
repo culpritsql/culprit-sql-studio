@@ -650,11 +650,13 @@ a roster exceeding the existing request-size limit is refused without trimming i
 built-in safety policy, which fixes their statements and their row and time limits. Nobody has measured what they cost
 on a production server. Missing task rows leave the original incident as it was; they do not establish recovery.
 
-To see tasks, a login needs `VIEW SERVER STATE`, from SQL Server 2022 on `VIEW SERVER PERFORMANCE STATE`, and on Azure
-SQL Database `VIEW DATABASE STATE` and the `##MS_ServerStateReader##` role. To see what a page belongs to, `VIEW
-DATABASE STATE` is enough. Without the first right, the long-running request still gets its general answer, and its
-history names the missing right. Without the second, the wait of the task is still recorded as an incident that names
-the missing right. In both cases every other question and incident goes on.
+To see tasks, a login needs `VIEW SERVER STATE`, from SQL Server 2022 on `VIEW SERVER PERFORMANCE STATE`. On Azure SQL
+Database it needs `VIEW DATABASE STATE`, and in an elastic pool and on Basic, S0 and S1 also the
+`##MS_ServerStateReader##` role. The question is asked without that right too, because only the server knows what it
+shows. The tasks that it shows count, and the answer says that there can be others. To see what a page belongs to,
+`VIEW DATABASE STATE` is enough. If the server shows no tasks, the long-running request still gets its general answer,
+and its history names the missing right. Without the second right, the wait of the task is still recorded as an incident
+that names the missing right. In both cases every other question and incident goes on.
 
 The answer about the holder names the request that held the page, its login, application and host, its statement, and
 how long the task had waited by then. SQL Server doesn't tell since when a request holds a page. The answer is also one

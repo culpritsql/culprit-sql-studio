@@ -8,10 +8,13 @@ use culprit_model::{ErrorCode, SourceState, t};
 use culprit_mssql_knowledge::activity::reads::held::page_targets::fixture::{
     context, page_wait, reader, reader_with_native, successful_replies,
 };
+use culprit_mssql_knowledge::activity::reads::held::page_targets::task_waits::fixture::{replies, task_row};
+use culprit_mssql_knowledge::activity::reads::visibility::missing_right;
 use culprit_mssql_knowledge::request_work::page_waits::{
     PageIndexOperationRelation, PageIndexOperations, PageWaitRequestState, PageWaitResolution,
     capture::{ActivityRequestSelector, PagePopulation, PagePopulationRead, PageWaitLookup},
 };
+use culprit_mssql_knowledge::session::scripted::refusal;
 use culprit_protocol::{NativeReadContext, request_work::NativeRequestOrigin};
 
 pub(super) async fn native_wait_lookup() -> (NativeReadContext, PageWaitLookup) {
@@ -296,7 +299,8 @@ async fn paired_task_population_runs_in_the_same_reader_without_more_native_call
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
 
-/// Only the question about the tasks of a known request needs that right. What the requests themselves show stays.
+/// Only the question about the tasks of a known request needs that right. What the requests themselves show stays, and
+/// so do the tasks that SQL Server shows without it.
 #[tokio::test]
 async fn a_login_that_may_not_see_tasks_is_refused_only_when_nothing_else_was_found() {
     let (original, lookup) = native_wait_lookup().await;
@@ -313,15 +317,41 @@ async fn a_login_that_may_not_see_tasks_is_refused_only_when_nothing_else_was_fo
     let refused = source.observe().await.err().unwrap();
     assert_eq!(refused.code, ErrorCode::PermissionDenied);
     assert_eq!(refused.message, t!("provider.mssql.page_tasks.visibility"));
-    assert_eq!(refused.hint, Some(t!("provider.mssql.page_tasks.permissions")));
+    assert_eq!(refused.hint, Some(missing_right().render()));
     assert_eq!(source.query_count(), 2);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 
-    let own = successful_replies(vec![hidden(&page_wait(42, "PAGELATCH_EX", "7:1:4144"))]);
-    let captured = Reader::new(reader(own), paired()).observe().await.unwrap();
-    assert_eq!(captured.snapshot.observations.len(), 1, "the request's own wait");
+    // SQL Server says itself that it doesn't show them. Then the requests are asked for alone.
+    let own = || successful_replies(vec![hidden(&page_wait(42, "PAGELATCH_EX", "7:1:4144"))]);
+    let after_refusal = |mut replies: Vec<_>| {
+        replies.insert(1, Err(refusal(ErrorCode::PermissionDenied, 300)));
+        replies
+    };
+    let mut source = Reader::new(reader(after_refusal(nothing())), paired());
+    let refused = source.observe().await.err().unwrap();
+    assert_eq!(refused.code, ErrorCode::PermissionDenied);
+    assert_ne!(refused.message, t!("provider.mssql.page_tasks.visibility"), "the server's own words");
+    assert_eq!(refused.hint, Some(missing_right().render()));
+    assert_eq!(source.query_count(), 3);
+    for replies in [own(), after_refusal(own())] {
+        let captured = Reader::new(reader(replies), paired()).observe().await.unwrap();
+        assert_eq!(captured.snapshot.observations.len(), 1, "the request's own wait");
+        assert!(captured.snapshot.observations[0].task_wait.is_none() && captured.task_visibility_unavailable);
+    }
+
+    // Another error says nothing about the right, so nobody asks a second time.
+    let failed = vec![Ok(vec![context()]), Err(refusal(ErrorCode::QueryFailed, 8623)), Ok(vec![hidden(&context())])];
+    let mut source = Reader::new(reader(failed), paired());
+    assert_eq!(source.observe().await.err().unwrap().code, ErrorCode::QueryFailed);
+    assert_eq!(source.query_count(), 2);
+
     let everybody = Reader::new(reader(nothing()), PagePopulation::Database).observe().await.unwrap();
     assert!(everybody.snapshot.observations.is_empty() && everybody.task_visibility_unavailable);
+
+    let shown = replies(vec![hidden(&task_row("0000000000000101", 1))]);
+    let captured = Reader::new(reader(shown), paired()).observe().await.unwrap();
+    assert!(captured.snapshot.observations[0].task_wait.is_some());
+    assert!(captured.task_visibility_unavailable, "there can be others");
 }
 
 #[tokio::test]

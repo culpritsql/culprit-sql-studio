@@ -9,7 +9,8 @@ use crate::row::{boolean, optional_counter, optional_text};
 pub struct HolderRead {
     pub frame: ActivityFrame,
     pub task: Option<MssqlPageTaskWait>,
-    pub visible: bool,
+    /// Whether the login has the right that SQL Server documents for tasks. It may show some without it.
+    pub documented: bool,
     checked: CheckedParticipant,
     owner_rows: u32,
     owner_task: Option<MssqlPageTaskIdentity>,
@@ -30,7 +31,7 @@ impl HolderRead {
         }
         let first = rows.first().ok_or_else(invalid_data)?;
         let context = ActivityContext::decode(first, host, port, identity)?;
-        let visible = boolean(first, "task_visibility")?;
+        let documented = boolean(first, "task_visibility")?;
         let mut waiter = None;
         let mut owner_rows = 0;
         let mut owner_task = None;
@@ -38,7 +39,7 @@ impl HolderRead {
         let mut foreign_database = false;
         for row in rows {
             if ActivityContext::decode(row, host, port, identity)? != context
-                || boolean(row, "task_visibility")? != visible
+                || boolean(row, "task_visibility")? != documented
             {
                 return Err(CollectionStop::SourceChanged.error());
             }
@@ -48,9 +49,6 @@ impl HolderRead {
                     let checked = CheckedParticipant::decode(row, true)?;
                     let record = crate::activity::reads::held::rows::record(row)?;
                     let task = task_waits::decode(row, &context.at)?;
-                    if !visible && task.is_some() {
-                        return Err(invalid_data());
-                    }
                     if let Some((previous, previous_record, previous_task)) = &waiter {
                         let expected: &CheckedParticipant = previous;
                         let previous_record: &Option<ActivityRecord> = previous_record;
@@ -68,7 +66,7 @@ impl HolderRead {
                 }
                 1 => {
                     owner_rows += 1;
-                    if !visible || owner_rows > MAX_PAGE_TASK_HOLDER_ROWS {
+                    if owner_rows > MAX_PAGE_TASK_HOLDER_ROWS {
                         return Err(invalid_data());
                     }
                     let task = task_identity(row)?;
@@ -116,7 +114,7 @@ impl HolderRead {
         Ok(Self {
             frame: ActivityFrame { context, records: record.into_iter().collect() },
             task,
-            visible,
+            documented,
             checked,
             owner_rows,
             owner_task,
@@ -125,9 +123,18 @@ impl HolderRead {
         })
     }
 
+    /// Without the right, a task that isn't there may just be hidden.
+    pub fn shows_tasks(&self) -> bool {
+        self.documented || self.task.is_some()
+    }
+
+    pub fn shows_holder(&self) -> bool {
+        self.documented || self.owner_rows > 0
+    }
+
     pub fn recheck(&self, focus: &HolderLookup) -> PageWaitRecheck {
         let mut checked = self.checked.recheck_holder(focus);
-        if !self.visible {
+        if !self.shows_tasks() {
             checked.wait = PageWaitRelation::Unqualified;
         }
         checked
@@ -200,7 +207,7 @@ impl HolderRead {
             return PageTaskHolderRelation::Ambiguous;
         }
         if self.owner_rows == 0 {
-            return if task.blocking_session_id.is_some_and(|id| id > 0) {
+            return if self.shows_holder() && task.blocking_session_id.is_some_and(|id| id > 0) {
                 PageTaskHolderRelation::Changed
             } else {
                 PageTaskHolderRelation::Unavailable

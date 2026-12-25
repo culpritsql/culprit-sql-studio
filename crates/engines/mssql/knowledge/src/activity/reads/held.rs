@@ -218,15 +218,14 @@ impl<R: SqlServerSession> ActivityReader<R> {
     /// connection, and every other error still stops it.
     fn unless_refused<T>(&self, connection: Option<u64>, read: Result<T>) -> Result<Option<T>> {
         match read {
-            Err(error)
-                if error.code == ErrorCode::PermissionDenied
-                    && connection.is_some()
-                    && connection == self.io.connection_generation() =>
-            {
-                Ok(None)
-            }
+            Err(error) if self.only_refused(connection, &error) => Ok(None),
             read => read.map(Some),
         }
+    }
+    fn only_refused(&self, connection: Option<u64>, error: &Error) -> bool {
+        error.code == ErrorCode::PermissionDenied
+            && connection.is_some()
+            && connection == self.io.connection_generation()
     }
     pub fn query_count(&self) -> u32 {
         self.io.queries()

@@ -8,6 +8,7 @@ use crate::replication::reads::native::guarded_sql;
 use crate::request_work::progress::reads::sql as progress;
 use culprit_protocol::CollectionBudget;
 use held::{blocking, memory, page_targets as pages, participants, worker_starvation::sql as workers};
+use pages::sql::TaskRows;
 
 fn projections(build: impl Fn(IdentityDetail, Availability) -> String) -> Vec<String> {
     [
@@ -161,13 +162,30 @@ fn mapped_pages(admission: Admission, pages: usize) -> Vec<String> {
     statements
 }
 
+/// A regular read of the waits of everybody.
+fn regular(identity: IdentityDetail, availability: Availability) -> String {
+    pages::sql::observation(identity, availability, TaskRows::Documented)
+}
+
 /// Each wait it found is checked again, with its task when the server shows tasks.
 fn found_waits() -> [String; 2] {
     [participants::participants_sql(), pages::participants::participants_sql()]
 }
 
 pub(crate) fn waiting_pages(admission: Admission) -> Vec<String> {
-    let mut statements = page_requests(admission, pages::sql::observation);
+    let mut statements = page_requests(admission, regular);
+    statements.extend(found_waits());
+    statements.extend(mapped_pages(admission, pages::MAX_PAGES));
+    statements
+}
+
+/// The tasks of known requests. If SQL Server refuses them, the requests are asked for alone.
+pub(crate) fn waiting_tasks(admission: Admission) -> Vec<String> {
+    let mut statements =
+        page_requests(admission, |identity, fields| pages::sql::observation(identity, fields, TaskRows::Asked));
+    statements.extend(page_requests(admission, |identity, fields| {
+        pages::sql::observation(identity, fields, TaskRows::Refused)
+    }));
     statements.extend(found_waits());
     statements.extend(mapped_pages(admission, pages::MAX_PAGES));
     statements
@@ -204,7 +222,7 @@ fn tempdb_pages() -> [String; 3] {
 }
 
 pub(crate) fn waiting_tempdb_pages(admission: Admission) -> Vec<String> {
-    let mut statements = page_requests(admission, pages::sql::observation);
+    let mut statements = page_requests(admission, regular);
     statements.extend(found_waits());
     statements.extend(tempdb_pages());
     statements

@@ -15,6 +15,7 @@ pub mod rows;
 
 pub mod shared_tempdb;
 pub mod sql;
+use sql::TaskRows;
 pub use sql::focused_observation;
 pub mod task_waits;
 
@@ -23,6 +24,7 @@ pub mod fixture;
 pub mod writers;
 
 use super::{ActivityContext, ActivityFrame, ActivityReader};
+use crate::activity::reads::visibility::refused;
 use crate::row::invalid_data;
 use crate::session::{ReadError, SqlServerSession, stops_remaining_reads};
 use crate::sql_parameter::SqlParameter;
@@ -147,11 +149,11 @@ impl Candidate {
 impl<R: SqlServerSession> ActivityReader<R> {
     /// The caller owns confirmed close and stages the returned data until that close succeeds.
     pub async fn capture_page_wait_targets(&mut self) -> Result<PageWaitCapture> {
-        self.capture_scan_page_wait_targets(false).await
+        self.capture_page_population(false, None, TaskRows::Documented).await
     }
 
     pub async fn capture_scan_page_wait_targets(&mut self, include_shared: bool) -> Result<PageWaitCapture> {
-        self.capture_page_population(include_shared, None).await
+        self.capture_page_population(include_shared, None, TaskRows::Asked).await
     }
 
     pub async fn capture_paired_page_wait_targets(
@@ -166,13 +168,14 @@ impl<R: SqlServerSession> ActivityReader<R> {
         {
             return Err(invalid_data());
         }
-        self.capture_page_population(false, Some((original, requests))).await
+        self.capture_page_population(false, Some((original, requests)), TaskRows::Asked).await
     }
 
     async fn capture_page_population(
         &mut self,
         include_shared: bool,
         original: Option<(&NativeReadContext, &[ActivityRequestSelector])>,
+        wanted: TaskRows,
     ) -> Result<PageWaitCapture> {
         let initial = context::initial_scan(self, include_shared).await?;
         if let Some((original, _)) = original {
@@ -191,7 +194,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
                 return Err(CollectionStop::SourceChanged.error());
             }
         }
-        let mut population = self.page_population().await?;
+        let mut population = self.page_population(wanted).await?;
         if !initial.matches_initial(&population.frame) {
             return Err(CollectionStop::SourceChanged.error());
         }
@@ -213,7 +216,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
         resource: &SharedResourceIdentity,
     ) -> Result<PageWaitCapture> {
         let initial = context::initial_shared(self, resource).await?;
-        let population = self.page_population().await?;
+        let population = self.page_population(TaskRows::Documented).await?;
         if !initial.matches_initial(&population.frame) {
             return Err(CollectionStop::SourceChanged.error());
         }
@@ -226,7 +229,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
         mut initial: context::LookupContext,
         admission: LookupAdmission,
     ) -> Result<PageWaitCapture> {
-        let task_waits::Population { mut frame, tasks, limited, task_visibility } = population;
+        let task_waits::Population { mut frame, tasks, limited, task_visibility, refusal } = population;
         initial.task_visibility = task_visibility;
         let (mut candidates, selection_limited) = select(&frame, &tasks, &initial);
         let limited = limited || selection_limited;
@@ -234,8 +237,8 @@ impl<R: SqlServerSession> ActivityReader<R> {
         if candidates.is_empty() {
             // Without the right nobody can tell a request without waiting tasks from tasks that the login can't see.
             if admission == LookupAdmission::OriginalFocus && initial.task_visibility == Some(false) {
-                let refused = Error::new(ErrorCode::PermissionDenied, t!("provider.mssql.page_tasks.visibility"));
-                return Err(refused.with_hint(t!("provider.mssql.page_tasks.permissions")));
+                let hidden = || Error::new(ErrorCode::PermissionDenied, t!("provider.mssql.page_tasks.visibility"));
+                return Err(refused(refusal.unwrap_or_else(hidden)));
             }
             return self.finish_page_capture(frame, candidates, limited, initial).await;
         }

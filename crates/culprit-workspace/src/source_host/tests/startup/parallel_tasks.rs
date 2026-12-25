@@ -1,11 +1,12 @@
 //! A parallel request whose worker waits for a page that another request holds.
 
 use super::investigation_case::{Case, GENERAL, GENERAL_ANSWER, NEIGHBOR, Told, columns};
-use super::scripted_server::{AZURE, Owner, Reply, Right, Script, Server, Wait, native, text, with};
+use super::scripted_server::{AZURE, Answers, Owner, Reply, Right, Script, Server, Wait, native, text, with};
 use chrono::{DateTime, TimeDelta, Utc};
+use culprit_model::ErrorCode;
 use culprit_mssql::row::{NativeRow, Val};
 use culprit_mssql::sql_parameter::SqlParameter;
-use culprit_mssql_provider::native_test_support::scripted::{activity_metadata, page_targets};
+use culprit_mssql_provider::native_test_support::scripted::{activity_metadata, page_targets, refusal};
 
 /// The request whose workers do the work while it waits for them.
 const COORDINATOR: i64 = 42;
@@ -119,15 +120,26 @@ async fn a_restart_between_the_tasks_and_the_holder_of_their_page_loses_nothing(
 /// The one read that needs the right ends, and its answer names it. Everything else arrives.
 #[tokio::test(start_paused = true)]
 async fn a_login_that_may_not_see_tasks_still_gets_every_general_answer() {
-    let mut denied = case();
-    denied.lacks = Some(Right::SeeTasks);
-    denied.names_right = Some("VIEW SERVER STATE");
-    denied.scripts[0].answers = |_, _, _| vec![Ok(vec![page_targets::context()])];
-    denied.asked = vec![TASKS, GENERAL, GENERAL];
-    denied.statements = 15;
-    denied.told.pop();
-    denied.told[0].said.push("VIEW SERVER STATE");
-    denied.holds().await;
+    let shows_none: Answers = |_, _, _| vec![Ok(vec![page_targets::context()])];
+    let refuses: Answers = |_, _, _| vec![Err(refusal(ErrorCode::PermissionDenied, 300))];
+    // After a refusal the requests are asked for without their tasks.
+    for (answers, statements) in [(shows_none, 15), (refuses, 16)] {
+        let mut denied = case();
+        denied.lacks = Some(Right::SeeTasks);
+        denied.names_right = Some("VIEW SERVER STATE");
+        denied.scripts[0].answers = answers;
+        denied.asked = vec![TASKS, GENERAL, GENERAL];
+        denied.statements = statements;
+        denied.told.pop();
+        denied.told[0].said.push("VIEW SERVER STATE");
+        denied.holds().await;
+    }
+}
+
+/// The documentation can ask for more than the server does. The tasks and the holder that it shows are the same facts.
+#[tokio::test(start_paused = true)]
+async fn a_server_that_shows_tasks_without_the_documented_right_is_believed() {
+    Case { lacks: Some(Right::SeeTasks), ..case() }.holds().await;
 }
 
 /// The wait of the task is a fact without its page, and it names the right that the next question needs.

@@ -43,7 +43,10 @@ pub struct Population {
     pub frame: ActivityFrame,
     pub tasks: Vec<Option<MssqlPageTaskWait>>,
     pub limited: bool,
+    /// Whether these are all tasks that waited for a page. None if nobody asked for tasks.
     pub task_visibility: Option<bool>,
+    /// What SQL Server said when it didn't show any task.
+    pub refusal: Option<Error>,
 }
 
 impl Population {
@@ -116,34 +119,41 @@ pub fn resource(wait_type: &str, description: &str) -> Option<ObservedWaitResour
 }
 
 impl<R: SqlServerSession> ActivityReader<R> {
-    pub async fn page_population(&mut self) -> Result<Population> {
+    async fn page_rows(&mut self, wanted: TaskRows, limit: usize) -> Result<Vec<NativeRow>> {
+        let sql = sql::observation(self.options.identity, self.request_page_server_read_capability, wanted);
+        self.io
+            .query(&sql, vec![SqlParameter::Integer(limit as i64 + 1)], limit + 1)
+            .await
+            .map_err(ReadError::into_error)
+    }
+
+    pub async fn page_population(&mut self, wanted: TaskRows) -> Result<Population> {
         if self.observed {
             return Err(invalid_data());
         }
         self.observed = true;
         let limit = self.options.budget.max_snapshot_rows.min(MAX_PAGE_WAIT_OBSERVATIONS as u32) as usize;
-        let rows = self
-            .io
-            .query(
-                &sql::observation(self.options.identity, self.request_page_server_read_capability),
-                vec![SqlParameter::Integer(limit as i64 + 1)],
-                limit + 1,
-            )
-            .await
-            .map_err(ReadError::into_error)?;
+        let connection = self.connection_generation();
+        let (rows, refusal) = match self.page_rows(wanted, limit).await {
+            Err(error) if wanted == TaskRows::Asked && self.only_refused(connection, &error) => {
+                (self.page_rows(TaskRows::Refused, limit).await?, Some(error))
+            }
+            rows => (rows?, None),
+        };
         if rows.len() > limit + 1 {
             return Err(invalid_data());
         }
         let first = rows.first().ok_or_else(invalid_data)?;
         let context = ActivityContext::decode(first, &self.host, self.port, self.options.identity)?;
-        let task_visibility = crate::row::boolean(first, "task_visibility")?;
+        let documented = crate::row::boolean(first, "task_visibility")?;
+        let shows_tasks = refusal.is_none() && (documented || wanted == TaskRows::Asked);
         let mut records = Vec::new();
         let mut tasks = Vec::new();
         let mut limited = false;
         let mut identities = BTreeSet::new();
         for row in &rows {
             let checked = ActivityContext::decode(row, &self.host, self.port, self.options.identity)?;
-            if context != checked || crate::row::boolean(row, "task_visibility")? != task_visibility {
+            if context != checked || crate::row::boolean(row, "task_visibility")? != documented {
                 return Err(CollectionStop::SourceChanged.error());
             }
             let Some(record) = super::super::rows::record(row)? else { continue };
@@ -152,7 +162,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
                 continue;
             }
             let task = decode(row, &context.at)?;
-            if task.is_some() && !task_visibility {
+            if task.is_some() && !shows_tasks {
                 return Err(invalid_data());
             }
             if task.as_ref().is_some_and(|task| {
@@ -177,7 +187,8 @@ impl<R: SqlServerSession> ActivityReader<R> {
             frame: ActivityFrame { context, records },
             tasks,
             limited,
-            task_visibility: Some(task_visibility),
+            task_visibility: Some(documented && shows_tasks),
+            refusal,
         })
     }
 

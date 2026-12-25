@@ -316,7 +316,7 @@ pub const DECLARED: &[CaptureRead] = &[
     },
     CaptureRead {
         id: "mssql.page-wait-tasks",
-        version: 6,
+        version: 7,
         purpose: RecipePurpose::Investigation,
         selects: Selects::Focused(MssqlFocusedRecipeKind::PageWaitTasks),
         subjects: &[RecipeSubject::Database],
@@ -327,7 +327,7 @@ pub const DECLARED: &[CaptureRead] = &[
         measured_profile: false,
         sql: DeclaredSql {
             admission: Admission::EndpointOrAzure(Detail::PageLookup),
-            statements: |admission, _| Ok(activity::waiting_pages(admission)),
+            statements: |admission, _| Ok(activity::waiting_tasks(admission)),
         },
         reader: Reader::PagePopulation,
     },
@@ -367,7 +367,7 @@ pub const DECLARED: &[CaptureRead] = &[
     },
     CaptureRead {
         id: "mssql.focused-page-task-holders",
-        version: 5,
+        version: 6,
         purpose: RecipePurpose::Investigation,
         selects: Selects::Focused(MssqlFocusedRecipeKind::PageTaskHolders),
         subjects: &[RecipeSubject::Database],

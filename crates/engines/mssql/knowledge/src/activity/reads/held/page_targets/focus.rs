@@ -57,7 +57,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
             // This focus is the original request/coordinator point, not permission to discover other tasks.
             let tasks = vec![None; frame.records.len()];
             self.capture_selected_page_wait_targets(
-                task_waits::Population { frame, tasks, limited: false, task_visibility: None },
+                task_waits::Population { frame, tasks, limited: false, task_visibility: None, refusal: None },
                 initial,
                 LookupAdmission::OriginalFocus,
             )

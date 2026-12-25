@@ -81,6 +81,9 @@ pub(super) const ENTERPRISE: i64 = 3;
 /// One answer of the server, or its refusal.
 pub(super) type Reply = std::result::Result<Vec<NativeRow>, ScriptError>;
 
+/// The answer to the statement that looks for the subject, and then one for each further statement of the same read.
+pub(super) type Answers = fn(&Server, &[SqlParameter], DateTime<Utc>) -> Vec<Reply>;
+
 /// What the server answers to one investigation. A poll that finds a fitting request is what starts it.
 #[derive(Clone, Copy)]
 pub(super) struct Script {
@@ -88,8 +91,7 @@ pub(super) struct Script {
     pub(super) recipe: &'static str,
     /// Tells the statement that looks for the subject from every other one, by the one before it and its own text.
     pub(super) asks: fn(&str, &str) -> bool,
-    /// The answer to that statement, and then one for each further statement of the same read.
-    pub(super) answers: fn(&Server, &[SqlParameter], DateTime<Utc>) -> Vec<Reply>,
+    pub(super) answers: Answers,
 }
 
 /// Tells the statement that stalls from its text, its parameters and the time.

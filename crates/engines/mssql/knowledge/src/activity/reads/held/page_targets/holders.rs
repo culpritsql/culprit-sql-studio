@@ -64,7 +64,8 @@ impl<R: SqlServerSession> ActivityReader<R> {
                     },
                     tasks: vec![before.task.clone()],
                     limited: false,
-                    task_visibility: Some(before.visible),
+                    task_visibility: Some(before.documented),
+                    refusal: None,
                 },
                 initial,
                 LookupAdmission::OriginalFocus,
@@ -79,7 +80,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
             )
             .await?
         };
-        let mut target_state = if before.visible {
+        let mut target_state = if before.shows_tasks() {
             target_state(focus, captured.snapshot.observations.first())
         } else {
             PageWriterTargetState::Unavailable
@@ -113,7 +114,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
             target_state = *state;
         }
         let after = self.page_holder_point(focus).await?;
-        if !captured.guard.0.matches_initial(&after.frame) || before.visible != after.visible {
+        if !captured.guard.0.matches_initial(&after.frame) || before.documented != after.documented {
             return Err(CollectionStop::SourceChanged.error());
         }
         let final_check = after.recheck(focus);
@@ -166,7 +167,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
             read: NativeHolderRead {
                 context,
                 observation: provisional,
-                task_visibility_unavailable: !before.visible,
+                task_visibility_unavailable: !before.shows_holder(),
                 optional_sql_error,
             },
             guard: captured.guard,
@@ -188,7 +189,8 @@ impl<R: SqlServerSession> ActivityReader<R> {
                 HOLDER_POINT_ROWS,
             )
             .await
-            .map_err(ReadError::into_error)?;
+            .map_err(ReadError::into_error)
+            .map_err(refused)?;
         HolderRead::decode(&rows, focus, &self.host, self.port, self.options.identity)
     }
 

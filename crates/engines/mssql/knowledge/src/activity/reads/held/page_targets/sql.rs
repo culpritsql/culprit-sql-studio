@@ -3,11 +3,23 @@
 use super::super::IdentityDetail;
 use super::fields;
 
+/// Which tasks the statement asks for, besides the requests that wait for a page themselves.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum TaskRows {
+    /// A regular read stays away from them without the documented right.
+    Documented,
+    /// Somebody asked for them, so SQL Server decides itself whether it shows them.
+    Asked,
+    /// SQL Server refused them. The requests themselves need less.
+    Refused,
+}
+
 /// Only active user requests already reporting page waits are sampled. Reuse the shared request columns/decoder,
 /// without idle-transaction probes, SQL text, plans, grouping or ordering in this opt-in diagnostic.
 pub fn observation(
     identity: IdentityDetail,
     availability: crate::activity::reads::held::page_server_reads::Availability,
+    wanted: TaskRows,
 ) -> String {
     let requests = format!(
         r#"SELECT {request},
@@ -56,12 +68,18 @@ pub fn observation(
     // the general function documentation says it can return 0 there. Only a positive result grants admission;
     // 0/NULL never establish task absence. No virtual-master or owner-name probe is made.
     // https://learn.microsoft.com/azure/azure-sql/database/security-server-roles#c-complete-example-add-a-login-to-a-server-level-role-retrieve-metadata-for-role-membership-and-permissions-and-run-a-test-query
-    let permission = task_visibility();
+    let statement = match wanted {
+        TaskRows::Documented => {
+            let (tasks, requests) = (select(&rows), select(&requests));
+            format!("IF @task_visibility=1\nBEGIN\n{tasks}\nEND\nELSE\nBEGIN\n{requests}\nEND")
+        }
+        TaskRows::Asked => select(&rows),
+        TaskRows::Refused => select(&requests),
+    };
     format!(
-        "{clock}DECLARE /* culprit */ @task_visibility bit={permission};\nIF @task_visibility=1\nBEGIN\n{tasks}\nEND\nELSE\nBEGIN\n{requests}\nEND",
+        "{clock}DECLARE /* culprit */ @task_visibility bit={permission};\n{statement}",
         clock = super::super::sql::FRAME_CLOCK,
-        tasks = select(&rows),
-        requests = select(&requests),
+        permission = task_visibility(),
     )
 }
 

@@ -46,7 +46,7 @@ pub const fn rules(kind: MssqlFocusedRecipeKind) -> FocusedRules {
             cost_receipt: true,
             shared_execution: false,
             original_population: true,
-            missing_right: Some(|| message!("view.page_tasks.missing_right")),
+            missing_right: Some(crate::activity::reads::visibility::missing_right),
         },
         MssqlFocusedRecipeKind::PageWaitWriters => FocusedRules {
             dataset: MssqlDataset::PageWaitWriters,
