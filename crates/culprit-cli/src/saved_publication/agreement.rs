@@ -5,8 +5,9 @@
 //! A door may leave a field out. Everything else it prints is looked up in the record, for every engine's demo: a new
 //! field or a new record is held to this without a new test. What a door can't yet say in the record's own words is in
 //! `OWN_WORDS` with its reason, and a line there that nothing needs any more fails the test. What masking hides is compared
-//! field by field in Workspace's `fuzz`.
+//! elsewhere: for each answer in `both_sides`, and for the whole record in Workspace's `fuzz`.
 
+mod both_sides;
 mod live;
 
 use super::SavedWorkspace;
