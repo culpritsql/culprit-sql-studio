@@ -52,11 +52,12 @@ pub const SERVER_STATE: &[DeclaredRight] = rights!([boxed_2022 older_or_managed 
 /// of the catalog starts, it identifies the server and checks how busy it is, and the state views answer both.
 pub const STATE_AND_DEFINITION: &[DeclaredRight] = rights!([boxed_2022 older_or_managed azure] " + VIEW DEFINITION");
 
-/// What a page in memory belongs to. Microsoft's page for `sys.dm_db_page_info` names a right on the database for SQL
-/// Server 2022 too, but the server refuses that one, even for a page of the login's own database.
+/// What a page in memory belongs to. Microsoft's page for `sys.dm_db_page_info` names a right on the database everywhere,
+/// but SQL Server 2019 and 2022 refuse that one, even for a page of the login's own database.
 pub const PAGE_OWNER: &[DeclaredRight] = &[
     DeclaredRight { right: "VIEW SERVER PERFORMANCE STATE", on: &[SINCE_2022] },
-    DeclaredRight { right: "VIEW DATABASE STATE", on: &[BEFORE_2022, MANAGED_INSTANCE, AZURE] },
+    DeclaredRight { right: "VIEW SERVER STATE", on: &[BEFORE_2022] },
+    DeclaredRight { right: "VIEW DATABASE STATE", on: &[MANAGED_INSTANCE, AZURE] },
 ];
 
 /// A read of a server that Azure SQL Database doesn't have.

@@ -673,11 +673,12 @@ on a production server. Missing task rows leave the original incident as it was;
 To see tasks, a login needs `VIEW SERVER STATE`, from SQL Server 2022 on `VIEW SERVER PERFORMANCE STATE`, and on Azure
 SQL Database `VIEW DATABASE STATE`. In an elastic pool and on Basic, S0 and S1, Azure shows them only to the
 `##MS_ServerStateReader##` role. The question is asked without that right too, because only the server knows what it
-shows. The tasks that it shows count, and the answer says that there can be others. To see what a page belongs to,
-`VIEW DATABASE STATE` is enough, except on SQL Server 2022 and later. There the server asks for `VIEW SERVER PERFORMANCE
-STATE`, although Microsoft's page names a right on the database. If the server shows no tasks, the long-running request
-still gets its general answer, and its history names the missing right. Without the second right, the wait of the task is
-still recorded as an incident that names the missing right. In both cases every other question and incident goes on.
+shows. The tasks that it shows count, and the answer says that there can be others. To see what a page belongs to, a
+login needs the same right on SQL Server. Microsoft's page names a right on the database for it, but SQL Server 2019
+and 2022 refuse that one. For Azure SQL, Culprit names `VIEW DATABASE STATE`, as Microsoft's page does. If the server
+shows no tasks, the long-running request still gets its general answer, and its history names the missing right.
+Without the second right, the wait of the task is still recorded as an incident that names the missing right. In both
+cases every other question and incident goes on.
 
 The answer about the holder names the request that held the page, its login, application and host, its statement, and
 how long the task had waited by then. SQL Server doesn't tell since when a request holds a page. The answer is also one

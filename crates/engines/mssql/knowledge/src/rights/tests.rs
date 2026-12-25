@@ -116,16 +116,19 @@ fn a_follow_up_that_needs_a_role_on_the_server_says_what_is_known_without_it() {
     assert!(silent.is_empty(), "{silent:?}");
 }
 
-/// A login with `VIEW DATABASE STATE` and `VIEW DATABASE PERFORMANCE STATE` gets the errors 300 and 297 from SQL Server
-/// 2022 when it asks what a page belongs to.
+/// SQL Server 2022 answers the question what a page belongs to with the errors 300 and 297 for a login with `VIEW DATABASE
+/// STATE` and `VIEW DATABASE PERFORMANCE STATE`. SQL Server 2019 answers it with the error 300 for one with `VIEW DATABASE
+/// STATE`, also about its own database.
 #[test]
-fn since_sql_server_2022_a_right_on_the_database_does_not_show_what_a_page_belongs_to() {
-    let on = |rights: &[DeclaredRight]| {
-        let named = rights.iter().filter(|right| right.on.contains(&SINCE_2022));
+fn on_sql_server_a_right_on_the_database_does_not_show_what_a_page_belongs_to() {
+    let on = |rights: &[DeclaredRight], platform| {
+        let named = rights.iter().filter(|right| right.on.contains(&platform));
         named.map(|right| right.right).collect::<Vec<_>>()
     };
-    assert_eq!(on(PAGE_OWNER), ["VIEW SERVER PERFORMANCE STATE"]);
-    assert_eq!(on(PAGE_OWNER), on(STATE));
+    for (platform, right) in [(SINCE_2022, "VIEW SERVER PERFORMANCE STATE"), (BEFORE_2022, "VIEW SERVER STATE")] {
+        assert_eq!(on(PAGE_OWNER, platform), [right]);
+        assert_eq!(on(PAGE_OWNER, platform), on(STATE, platform));
+    }
 }
 
 #[test]
