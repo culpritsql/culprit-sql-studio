@@ -23,8 +23,11 @@ pub struct RetainedOperationalAnalysis {
 
 pub fn supports_operational(original: &NativeProjection<'_>) -> bool {
     let source = original.source();
-    (source.observation.events().is_some() && source.target.database().is_some())
-        || (source.observation.snapshot().is_some() && super::own::use_in_scan(source) == Some(ScanUse::Read(())))
+    match super::own::use_in_scan(source) {
+        Some(ScanUse::Read(())) => source.observation.snapshot().is_some(),
+        Some(ScanUse::Shared) => source.observation.events().is_some(),
+        _ => false,
+    }
 }
 
 #[cfg(any(test, feature = "test-support"))]

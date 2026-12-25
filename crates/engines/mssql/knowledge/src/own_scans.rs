@@ -148,8 +148,9 @@ where
         }
     }
 
-    fn use_for_a_server(_: SavedSource<MssqlDataset>) -> Option<ScanAnswer<Self, Source, Row>> {
-        None
+    fn use_for_a_server(source: SavedSource<MssqlDataset>) -> Option<ScanAnswer<Self, Source, Row>> {
+        // The server's own event session is the only record of the deadlocks where a database can't be asked for them.
+        matches!(source, SavedSource::DeadlockHistory).then_some(ScanUse::Shared)
     }
 }
 

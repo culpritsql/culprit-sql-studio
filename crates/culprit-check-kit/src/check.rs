@@ -36,11 +36,13 @@ pub enum Judges {
     OneDatabase,
     /// Also evidence that belongs to a server, pool, cluster or node as a whole. The finding then names it.
     WholeServerToo,
+    /// Also what a server recorded about its databases. Each finding is about the ones that its evidence names.
+    RecordsOfAServerToo,
 }
 
 impl Judges {
     pub fn covers(self, whole_server: Option<&SharedResourceIdentity>) -> bool {
-        whole_server.is_none() || self == Self::WholeServerToo
+        whole_server.is_none() || self != Self::OneDatabase
     }
 }
 
@@ -405,7 +407,7 @@ pub fn word_decision<'s, D: Diagnosis>(
     let word = || {
         let wording = Wording::for_decision(scan, decision.rate_basis, decision.tense);
         let mut words = diagnosis.word(&wording, &decision.case);
-        if let Some(server) = whole_server {
+        if let Some(server) = whole_server.filter(|_| diagnosis.declaration().judges == Judges::WholeServerToo) {
             words.summary = [words.summary, every_database_of(server)].join(" ");
         }
         build_finding(diagnosis.declaration(), id.clone(), &decision, verdict, words)

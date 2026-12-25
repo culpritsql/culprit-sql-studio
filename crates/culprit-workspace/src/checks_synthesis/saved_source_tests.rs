@@ -105,12 +105,12 @@ fn every_recipe_of_every_engine_reaches_a_check_or_says_why_not() {
         "mssql.pool-wait-counters",
         "mssql.resource-pool-settings",
         "mssql.shared-operational",
-        "mssql.system-health-deadlocks",
     ];
     // The checks that judge a whole server, each with the captures that it reads for that.
     const JUDGES_A_SERVER: &[(&str, &[&str])] = &[
         ("checkpoint-pressure", &["postgres.instance-operational"]),
         ("cluster-health", &["mariadb.galera", "mysql.group-replication"]),
+        ("deadlocks", &["mssql.system-health-deadlocks"]),
     ];
 
     let roster = culprit_portable_roster::builtin_roster();
@@ -125,7 +125,7 @@ fn every_recipe_of_every_engine_reaches_a_check_or_says_why_not() {
                 ScanUse::Registered => registered.push(recipe),
                 ScanUse::AwaitsCheck(checks) => awaits.push((recipe, checks)),
                 ScanUse::EvidenceOnly(EvidenceUse::SharedResource) => no_check_of_a_server.push(recipe),
-                ScanUse::Read(()) if whole_server => read_of_a_server.push(recipe),
+                ScanUse::Read(()) | ScanUse::Shared if whole_server => read_of_a_server.push(recipe),
                 ScanUse::Read(()) | ScanUse::Shared | ScanUse::EvidenceOnly(_) => {}
             }
         }

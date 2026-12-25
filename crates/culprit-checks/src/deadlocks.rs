@@ -1,4 +1,4 @@
-//! Derive findings from database-scoped deadlock graphs or an observed counter.
+//! Derive findings from the deadlock graphs of a database or a server, or from an observed counter.
 use std::sync::LazyLock;
 
 use std::collections::BTreeMap;
@@ -8,8 +8,8 @@ mod taking_part;
 pub use taking_part::taking_part;
 
 use culprit_check_kit::{
-    Applicability, CheckDecl, Decision, Diagnosis, ImpactEvidence, MetricEvidence, MetricValue, Scan, ScoreBasis,
-    SharedCheck, Tense, Verdict, Wording, Words,
+    Applicability, CheckDecl, Decision, Diagnosis, ImpactEvidence, Judges, MetricEvidence, MetricValue, Scan,
+    ScoreBasis, SharedCheck, Tense, Verdict, Wording, Words,
     evidence::{RateBasis, requirements::Requirement},
 };
 use culprit_model::finding::{
@@ -21,7 +21,7 @@ use culprit_model::plan::deadlock::{Deadlock, DeadlockGroup, DeadlockPattern, De
 use culprit_model::time::RATE_MIN_HOURS;
 use culprit_model::{Fix, LocalizedText, MetricKey, Profile, Result, Severity, Unit, UtcInstant, format, t};
 
-/// What the deadlock report establishes about this database.
+/// What the deadlock report establishes about this database, or about the databases of a server.
 pub enum DeadlockCase<'s> {
     /// Deadlocks of one pattern on the same tables, with their graphs.
     Pattern(Pattern<'s>),
@@ -166,6 +166,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     });
     declaration.applicability = Applicability::OptIn;
     declaration.dashboard_slot = Some(DashboardSignalSlot::Deadlocks);
+    declaration.judges = Judges::RecordsOfAServerToo;
     declaration
 });
 

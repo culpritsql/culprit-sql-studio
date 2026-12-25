@@ -934,6 +934,27 @@ fn deadlock_findings_keep_the_original_receipt_order_on_reversed_delivery() {
 }
 
 #[test]
+fn a_deadlock_that_a_server_recorded_names_its_table_and_concerns_no_other_database() {
+    let server = SharedResourceIdentity {
+        engine: engine_ids::MSSQL,
+        kind: SharedResourceKind::Instance,
+        namespace: NativeIdentity::new("fixture-network"),
+        native: NativeIdentity::new("db-host-1"),
+    };
+    let mut capture = complete_deadlock_history("2020-01-01T11:56:00Z");
+    capture.source.target = CollectionTarget::Shared(server.clone());
+    capture.source.partition =
+        SourcePartition::InstanceLocal { member: Some(server), epoch: Some("fixture-start".into()) };
+    let output = policy().analyze_originals(&[&capture.projection()], RECORDED_AT, &display(), vec![]).unwrap();
+    output.validate().unwrap();
+    let [row] = output.findings.as_slice() else { panic!("{}", output.findings.len()) };
+    assert_eq!(row.finding.check, "deadlocks");
+    assert_eq!(row.database, None);
+    assert_eq!(row.finding.subject.name, "dbo.Orders");
+    assert!(!row.finding.summary.contains("every database"), "{}", row.finding.summary);
+}
+
+#[test]
 fn retained_deadlocks_refuse_repeated_graphs_and_events_outside_the_qualified_window() {
     let buffer = complete_deadlock_history("2020-01-01T11:56:00Z");
     let source = &buffer.source;

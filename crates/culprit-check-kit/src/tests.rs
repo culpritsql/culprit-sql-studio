@@ -296,6 +296,9 @@ fn only_a_check_that_says_so_judges_a_whole_server_and_its_finding_names_it() {
         assert_eq!(kind, SubjectKind::Server);
         assert_eq!(summary, format!("{about_one} This concerns every database {place} db-host-1."));
     }
+    // What a server recorded about one of its databases doesn't concern the others.
+    let recorded = run(Judges::RecordsOfAServerToo, Some(server(SharedResourceKind::Instance))).unwrap();
+    assert_eq!(recorded, (SubjectKind::Server, about_one));
 }
 
 #[test]
