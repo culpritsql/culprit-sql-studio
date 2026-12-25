@@ -7,7 +7,9 @@ use crate::{
 };
 use culprit_model::{
     CaptureIdentity, DatabaseIdentity, Engine, EngineId, EngineOwners, ErrorDetail, OwnerVisitor, OwnerWalkResult,
-    Result, error_detail::CollectionStop,
+    Result,
+    error::{ReadStep, StoppedRead},
+    error_detail::CollectionStop,
 };
 use culprit_protocol::{
     CaptureExport, CaptureSource, CollectionBudget, CollectionReadFields, CollectionTarget, ExportedRecord,
@@ -298,6 +300,7 @@ struct ScriptedFrozen {
     alive: Arc<AtomicBool>,
     expire_during_verify: bool,
     unchanged: bool,
+    account: Option<StoppedRead>,
     shutdown: SourceShutdown,
 }
 
@@ -310,6 +313,7 @@ impl ScriptedFrozen {
             alive: Arc::new(AtomicBool::new(true)),
             expire_during_verify: false,
             unchanged: true,
+            account: None,
             shutdown: SourceShutdown::Quiescent,
         }
     }
@@ -346,6 +350,10 @@ impl NativeFrozenCapture for ScriptedFrozen {
 
     fn read_metrics(&self) -> Option<u32> {
         Some(self.query_count())
+    }
+
+    fn stopped_read(&self) -> Option<StoppedRead> {
+        self.account.clone()
     }
 
     async fn close(&mut self) -> SourceShutdown {
@@ -1001,4 +1009,16 @@ async fn unconfirmed_shutdown_overrides_provisional_completion_across_all_source
     let settled = history_session.finish(history_provisional).await;
     assert_eq!(*history_closed.lock().unwrap(), Some(SourceShutdown::Unconfirmed));
     assert_eq!(CollectionStop::from_error(&settled.unwrap_err()), CollectionStop::CancellationUnconfirmed);
+}
+
+#[tokio::test]
+async fn a_frozen_source_hands_on_where_its_reader_stopped() {
+    let account = StoppedRead { step: Some(ReadStep::Page), page: Some(1), ..StoppedRead::ended() };
+    for account in [None, Some(account)] {
+        let mut reader = ScriptedFrozen::new(vec![]);
+        reader.account = account.clone();
+        let binding = FrozenBinding::new(TestRequest::default(), bind_frozen_pair);
+        let source = FrozenSource::from_binding(Box::new(reader), binding).unwrap();
+        assert_eq!(source.stopped_read(), account);
+    }
 }

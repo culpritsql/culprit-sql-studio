@@ -1,9 +1,12 @@
 //! Which part of a read is running, and how long each part took.
-use crate::read::SessionEnd;
+use super::{NativeRead, Parameter, ReadResult, SessionEnd};
+use crate::value::Rec;
 use culprit_model::{
     Result,
     error::{ReadStep, StepTime, StoppedRead},
 };
+use culprit_mssql_knowledge::session::SqlServerSession;
+use culprit_protocol::SourceShutdown;
 use std::time::Duration;
 use tokio::time::Instant;
 
@@ -14,6 +17,8 @@ pub(crate) struct Steps {
     pages: u32,
     /// The part that didn't reach its end.
     stopped: Option<ReadStep>,
+    /// Whether it ended because the reader couldn't use an answer.
+    refused: bool,
 }
 
 impl Steps {
@@ -32,7 +37,8 @@ impl Steps {
 
     /// The clock of the running part ends with its error. Neither storing it nor stopping the server counts.
     pub(crate) fn ended<T>(&mut self, read: Result<T>) -> Result<T> {
-        if read.is_err() {
+        if let Err(error) = &read {
+            self.refused = error.refused_answer().is_some();
             self.stop();
         }
         read
@@ -47,14 +53,17 @@ impl Steps {
 
     /// A connection opens with a statement, so its time is taken out of the part that needed it.
     pub(crate) fn stopped_read(&self, session: SessionEnd) -> StoppedRead {
-        let SessionEnd { statement, limit, connecting, connected } = session;
+        let SessionEnd { statement, answered, limit, connecting, connected } = session;
         let (mut steps, mut stopped) = (self.taken.clone(), self.stopped);
         if let Some(took) = connecting {
             if connected {
                 steps.iter_mut().take(1).for_each(|(_, first)| *first = first.saturating_sub(took));
                 steps.insert(0, (ReadStep::Connect, took));
-            } else if let Some((step, _)) = steps.last_mut() {
-                *step = ReadStep::Connect;
+            } else {
+                match steps.last_mut() {
+                    Some((step, _)) => *step = ReadStep::Connect,
+                    None => steps.push((ReadStep::Connect, took)),
+                }
                 stopped = Some(ReadStep::Connect);
             }
         }
@@ -62,11 +71,67 @@ impl Steps {
         StoppedRead {
             step: stopped,
             page: (stopped == Some(ReadStep::Page)).then_some(self.pages),
-            statement,
+            statement: statement.or(answered.filter(|_| self.refused)),
             limit,
+            // The error itself says which answer it was.
+            refused: None,
             stop_confirmed: true,
             steps: steps.into_iter().map(time).collect(),
         }
+    }
+}
+
+/// A session on which one declaration makes the whole read. The declaration says when its next part begins.
+pub(crate) struct Stepped<R> {
+    pub(super) session: R,
+    steps: Steps,
+}
+
+impl<R: NativeRead> Stepped<R> {
+    pub(super) fn new(session: R) -> Self {
+        Self { session, steps: Steps::default() }
+    }
+
+    /// One call of the reader is over, and with it the part that it was in.
+    pub(super) fn ended<T>(&mut self, read: Result<T>) -> Result<T> {
+        let read = self.steps.ended(read);
+        self.steps.complete();
+        read
+    }
+
+    pub(super) fn stopped_read(&self) -> StoppedRead {
+        self.steps.stopped_read(self.session.session_end())
+    }
+}
+
+#[async_trait::async_trait]
+impl<R: NativeRead> SqlServerSession for Stepped<R> {
+    fn begin_step(&mut self, step: ReadStep) {
+        self.steps.complete();
+        self.steps.begin(step);
+    }
+    fn read_binding(&self) -> Option<&dyn culprit_protocol::text_query::ReadBinding> {
+        self.session.read_binding()
+    }
+    fn observe_session_work(&mut self, observation: culprit_mssql_knowledge::session_work::Observation) {
+        self.session.observe_session_work(observation);
+    }
+    fn engine(&self) -> culprit_model::Engine {
+        self.session.engine()
+    }
+    async fn query(&mut self, sql: &str, parameters: Vec<Parameter>, row_limit: usize) -> ReadResult<Vec<Rec>> {
+        self.session.query(sql, parameters, row_limit).await
+    }
+    fn queries(&self) -> u32 {
+        self.session.queries()
+    }
+    fn connection_generation(&self) -> Option<u64> {
+        self.session.connection_generation()
+    }
+    async fn close(&mut self) -> SourceShutdown {
+        // A read that was dropped while it waited stopped in the part that was still running.
+        self.steps.stop();
+        self.session.close().await
     }
 }
 

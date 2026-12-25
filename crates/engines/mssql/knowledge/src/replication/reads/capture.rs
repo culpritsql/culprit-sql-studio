@@ -7,7 +7,7 @@ use crate::{
     row::invalid_data,
     session::{ReadError, SqlServerSession},
 };
-use culprit_model::{Result, time::ObservationBounds};
+use culprit_model::{Result, error::ReadStep, time::ObservationBounds};
 use culprit_protocol::{CollectionBudget, CollectionStop};
 
 // Worst-case MI: 3 initial + 1 pressure + 2 AG + 1 geo + 3 frame recheck + 3 final.
@@ -56,6 +56,7 @@ impl crate::session::FrozenDeclaration for Capture {
         if let Some(guard) = io.read_binding() {
             guard.ensure_active()?;
         }
+        io.begin_step(ReadStep::Describe);
         let before = Context::read(io, &self.host, self.port).await?;
         if let Some(guard) = io.read_binding() {
             if !before.is_qualified() {
@@ -72,6 +73,7 @@ impl crate::session::FrozenDeclaration for Capture {
                 .await
                 .map_err(ReadError::into_error)?;
         }
+        io.begin_step(ReadStep::Page);
         let mut observed = crate::replication::reads::read_selected(io, before.activity.edition, self.limit).await?;
         let (scope, authority) = if before.activity.edition == crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE {
             let remaining = observed.remaining(self.limit);
@@ -83,6 +85,7 @@ impl crate::session::FrozenDeclaration for Capture {
         } else {
             (None, None)
         };
+        io.begin_step(ReadStep::Recheck);
         let after = before.recheck(io, &self.host, self.port).await?;
         if io.read_binding().is_some() && !before.same_source(&after) {
             return Err(CollectionStop::SourceChanged.error());

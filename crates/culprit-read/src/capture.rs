@@ -1,6 +1,6 @@
 //! Only a fully drained source can verify. Dropping an in-flight transition retires the reader until native close.
 use crate::{FrozenStream, RecordEnvelope};
-use culprit_model::Result;
+use culprit_model::{Result, error::StoppedRead};
 pub use culprit_protocol::invalid_source;
 use culprit_protocol::{CollectionBudget, CollectionReadFields, SourceShutdown, TelemetryStream};
 
@@ -173,5 +173,9 @@ pub trait NativeFrozenCapture: Send {
     async fn verify(&mut self) -> Result<bool>;
     fn query_count(&self) -> u32;
     fn read_metrics(&self) -> Option<Self::Work>;
+    /// Where the read was when it ended early. None when the reader keeps no account of it.
+    fn stopped_read(&self) -> Option<StoppedRead> {
+        None
+    }
     async fn close(&mut self) -> SourceShutdown;
 }

@@ -1,6 +1,6 @@
 //! A bounded frame is read once, drained stream by stream, and verified on the same held session.
 use crate::{FrozenStream, NativeFrozenCapture, PagedProgress, RecordEnvelope, invalid_source};
-use culprit_model::Result;
+use culprit_model::{Result, error::StoppedRead};
 pub use culprit_protocol::{BindFrozenFrame, FrozenBinding, FrozenDomain, FrozenObservation};
 use culprit_protocol::{
     CaptureSource, CollectionReadFields, RetainedRecord, SourceDomain, SourceShutdown, TelemetryStream,
@@ -15,6 +15,9 @@ pub trait ObservationReader<D: SourceDomain>: Send {
     async fn verify(&mut self, description: &D::Description) -> Result<bool>;
     fn query_count(&self) -> u32;
     fn read_metrics(&self) -> Option<D::ReadMetrics>;
+    fn stopped_read(&self) -> Option<StoppedRead> {
+        None
+    }
     async fn close(&mut self) -> SourceShutdown;
 }
 
@@ -42,6 +45,10 @@ impl<D: FrozenDomain, F: Send, W: Send + Into<D::ReadMetrics>> ObservationReader
 
     fn read_metrics(&self) -> Option<D::ReadMetrics> {
         self.native.read_metrics().map(Into::into)
+    }
+
+    fn stopped_read(&self) -> Option<StoppedRead> {
+        self.native.stopped_read()
     }
 
     async fn close(&mut self) -> SourceShutdown {
@@ -119,6 +126,9 @@ impl<D: FrozenDomain> CaptureSource<D> for FrozenSource<D> {
     }
     fn read_metrics(&self) -> Option<D::ReadMetrics> {
         self.reader.read_metrics()
+    }
+    fn stopped_read(&self) -> Option<StoppedRead> {
+        self.reader.stopped_read()
     }
     async fn read_page(
         &mut self,

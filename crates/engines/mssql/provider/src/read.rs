@@ -105,6 +105,8 @@ impl ReadQuery {
 pub(crate) struct SessionEnd {
     /// The last statement, if it failed.
     pub(crate) statement: Option<StoppedStatement>,
+    /// The last statement, if it ended well. It is the one to name when its answer was refused.
+    pub(crate) answered: Option<StoppedStatement>,
     pub(crate) limit: Option<TimeLimit>,
     /// How long it took to get a connection, or to fail at that. None when none was needed.
     pub(crate) connecting: Option<Duration>,
@@ -303,6 +305,7 @@ impl ReadSession {
         let timed_out = asked.flatten() == Some(CollectionStop::TimedOut);
         SessionEnd {
             statement,
+            answered: self.metrics.answered(),
             limit: self.hit_limit.or(timed_out.then_some(self.next_limit)),
             connecting: self.connected_after.or(self.connecting.map(|began| began.elapsed())),
             connected: self.connected_after.is_some(),
@@ -989,6 +992,29 @@ mod tests {
         assert_eq!(session.close().await, culprit_protocol::SourceShutdown::Unconfirmed);
         let _ = fixture.release.send(());
         fixture.server.await.unwrap();
+    }
+    #[tokio::test]
+    async fn a_session_tells_its_last_answered_statement_from_one_that_failed() {
+        let pool = stalled_login().await.pool;
+        let session = ReadSession::new(pool, CollectionBudget::default());
+        let named = |session: &ReadSession| {
+            let end = session.session_end();
+            let id = |statement: Option<StoppedStatement>| statement.map(|statement| statement.template_id);
+            (id(end.statement), id(end.answered))
+        };
+        assert_eq!(named(&session), (None, None));
+        let ran = |sql, failed| {
+            let id = session.metrics.begin(sql);
+            let outcome = culprit_read::ReadTaskOutcome { failed, ..Default::default() };
+            session.metrics.finish(id.as_deref(), Duration::from_millis(3), &Default::default(), &outcome);
+            id
+        };
+        let first = ran("SELECT 1", false);
+        assert_eq!(named(&session), (None, first));
+        let second = ran("SELECT 2", true);
+        assert_eq!(named(&session), (second, None));
+        let third = ran("SELECT 3", false);
+        assert_eq!(named(&session), (None, third));
     }
     #[tokio::test]
     async fn dropping_a_read_during_login_keeps_uncertainty_visible_to_close() {

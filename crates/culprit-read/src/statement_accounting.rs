@@ -24,9 +24,15 @@ struct State {
     active: u32,
     untracked: u32,
     shortest: Option<Duration>,
-    /// The last statement, if it failed, and what its reader had asked for.
-    stopped: Option<(StoppedStatement, Option<CollectionStop>)>,
+    last: Option<LastStatement>,
     templates: BTreeMap<String, Accumulator>,
+}
+#[derive(Clone)]
+struct LastStatement {
+    account: StoppedStatement,
+    failed: bool,
+    /// The stop that its reader asked for.
+    asked: Option<CollectionStop>,
 }
 struct Accumulator {
     statement: DefinitionPayload,
@@ -95,10 +101,11 @@ impl ReadMetricsRecorder {
             state.shortest = Some(round_trip.map_or(elapsed, |shortest| shortest.min(elapsed)));
         }
         let first_row_ms = progress.first_row().map(|first| ms(first.min(elapsed)));
-        state.stopped = id.filter(|_| outcome.failed).map(|id| {
+        state.last = id.map(|id| {
             let round_trip_ms = round_trip.map(ms);
-            let elapsed_ms = ms(elapsed);
-            (StoppedStatement { template_id: id.into(), elapsed_ms, first_row_ms, round_trip_ms }, outcome.stop_cause)
+            let account =
+                StoppedStatement { template_id: id.into(), elapsed_ms: ms(elapsed), first_row_ms, round_trip_ms };
+            LastStatement { account, failed: outcome.failed, asked: outcome.stop_cause }
         });
         let Some(metric) = id.and_then(|id| state.templates.get_mut(id)) else { return };
         metric.completed = metric.completed.saturating_add(1);
@@ -126,7 +133,14 @@ impl ReadMetricsRecorder {
     }
     /// The last statement, if it failed, and the stop that its reader asked for. Without one the server ended it.
     pub fn stopped(&self) -> Option<(StoppedStatement, Option<CollectionStop>)> {
-        self.state.lock().ok()?.stopped.clone()
+        self.last().filter(|last| last.failed).map(|last| (last.account, last.asked))
+    }
+    /// The last statement, if it ended well. Only its reader can say that it couldn't use the answer.
+    pub fn answered(&self) -> Option<StoppedStatement> {
+        self.last().filter(|last| !last.failed).map(|last| last.account)
+    }
+    fn last(&self) -> Option<LastStatement> {
+        self.state.lock().ok()?.last.clone()
     }
     pub fn snapshot(&self) -> Option<ClientReadMetrics> {
         let state = self.state.lock().ok()?;
