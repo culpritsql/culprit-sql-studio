@@ -674,6 +674,29 @@ impl UnreadLog {
     }
 }
 
+/// A list of locks that a read left alone, so it can't say when a wait for a lock began. The server can hold more locks
+/// than one read may go through, and going through them holds up the other sessions.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = crate)]
+pub struct UnreadLockWaits {
+    #[ts(type = "number")]
+    pub possible_locks: u64,
+    #[ts(type = "number")]
+    pub limit: u64,
+}
+
+impl UnreadLockWaits {
+    pub fn message(&self) -> crate::i18n::Message {
+        let count = |locks: u64| crate::i18n::MessageValue::Count(locks as f64);
+        crate::message!(
+            "collection.unread_lock_waits",
+            possible = count(self.possible_locks),
+            limit = count(self.limit)
+        )
+    }
+}
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
 #[engine_owners(api = crate)]
 pub struct StateSourceCoverage {
@@ -698,8 +721,18 @@ pub struct StateSourceCoverage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub unread_log: Option<UnreadLog>,
+    /// Set when sessions wait for a lock and the capture doesn't know since when.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub unread_lock_waits: Option<UnreadLockWaits>,
 }
 impl StateSourceCoverage {
+    /// Every session is there, only the start of its wait isn't.
+    pub fn with_unread_lock_waits(mut self, unread: Option<UnreadLockWaits>) -> Self {
+        self.unread_lock_waits = unread;
+        self
+    }
+
     /// A log that wasn't read to its beginning can't establish that something didn't happen.
     pub fn with_unread_log(mut self, unread: Option<UnreadLog>) -> Self {
         if unread.is_some() {
@@ -742,12 +775,13 @@ impl StateSourceCoverage {
     }
 
     /// What this source lacks although the capture ended in good order.
-    fn missing_rows_message(&self) -> Option<crate::i18n::Message> {
+    pub fn missing_rows_message(&self) -> Option<crate::i18n::Message> {
         let part = self.part.as_ref().map(|part| part.message(&self.source));
         let log = self.unread_log.as_ref().map(|log| log.message(&self.source));
         let refused = self.refused.as_ref().map(RefusedAnswer::message);
-        let messages =
-            part.into_iter().chain(log).chain(self.unread_counts_message()).chain(refused).collect::<Vec<_>>();
+        let waits = self.unread_lock_waits.as_ref().map(UnreadLockWaits::message);
+        let known = [part, log, self.unread_counts_message(), refused, waits];
+        let messages = known.into_iter().flatten().collect::<Vec<_>>();
         (!messages.is_empty()).then(|| crate::i18n::Message::paragraph(messages))
     }
 
@@ -785,6 +819,7 @@ impl StateSourceCoverage {
             part: None,
             refused: None,
             unread_log: None,
+            unread_lock_waits: None,
         }
     }
     pub fn unavailable(source: String, error_code: ErrorCode, stopped: Option<CollectionStop>) -> Self {
@@ -799,6 +834,7 @@ impl StateSourceCoverage {
             part: None,
             refused: None,
             unread_log: None,
+            unread_lock_waits: None,
         }
     }
     pub fn not_applicable(source: String) -> Self {
@@ -813,6 +849,7 @@ impl StateSourceCoverage {
             part: None,
             refused: None,
             unread_log: None,
+            unread_lock_waits: None,
         }
     }
     /// A stopped source may have produced no rows. A partial read can supply a point only
@@ -843,6 +880,10 @@ impl StateSourceCoverage {
                 .unread_log
                 .as_ref()
                 .is_none_or(|log| self.state == SourceState::Partial && log.is_valid(self.records))
+            && self
+                .unread_lock_waits
+                .as_ref()
+                .is_none_or(|locks| self.records > 0 && locks.possible_locks > locks.limit)
     }
 
     fn unread_counts_are_valid(&self) -> bool {
@@ -1023,6 +1064,26 @@ mod tests {
         }
         let whole = serde_json::to_value(StateSourceCoverage::collected("errors".into(), 1)).unwrap();
         assert!(whole.get("unread_log").is_none());
+    }
+
+    #[test]
+    fn a_server_with_too_many_possible_locks_is_named_and_its_sessions_stay_complete() {
+        let locks = |possible_locks| Some(UnreadLockWaits { possible_locks, limit: 350_000 });
+        let poll = StateSourceCoverage::collected("sessions".into(), 3);
+        let unread = poll.clone().with_unread_lock_waits(locks(640_000));
+        assert!(unread.is_valid() && unread.fully_observed());
+        let outcome = read_outcome(&unread, 3, true).unwrap();
+        assert_eq!(outcome.state, SourceState::Collected);
+        assert_eq!(
+            outcome.reason_text().unwrap(),
+            "The start of the lock waits wasn't read. This server can hold 640K locks, and one read may go through at most 350K of them, so that it doesn't hold up other sessions."
+        );
+        assert!(read_outcome(&poll, 3, true).unwrap().reason.is_none());
+        for (records, possible, valid) in [(3, 350_001, true), (3, 350_000, false), (0, 350_001, false)] {
+            let poll = StateSourceCoverage::collected("sessions".into(), records);
+            assert_eq!(poll.with_unread_lock_waits(locks(possible)).is_valid(), valid, "{records} {possible}");
+        }
+        assert!(serde_json::to_value(poll).unwrap().get("unread_lock_waits").is_none());
     }
 
     const PRIMARY: Source =

@@ -131,6 +131,7 @@ fn unavailable(kind: GroupKind, error: ErrorCode) -> StateSourceCoverage {
         part: None,
         refused: None,
         unread_log: None,
+        unread_lock_waits: None,
     }
 }
 #[cfg(any(test, feature = "native-test-support"))]

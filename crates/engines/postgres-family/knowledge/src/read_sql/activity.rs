@@ -3,6 +3,7 @@
 use super::{iso_micros, statements::NativeStatementText};
 use culprit_model::{
     ClientName, Counter, Result,
+    coverage::UnreadLockWaits,
     identity::{ActivityKey, NativeActivityIdentity, NativeIdentity},
     plan::digest,
     time::canonical_time,
@@ -132,6 +133,8 @@ pub struct ActivityBatch<R> {
     pub native_rows: u32,
     /// How many of the server's rows waited for a lock. None when the query or the server doesn't say.
     pub waiting_rows: Option<u32>,
+    /// Set when sessions wait for a lock, but the server can hold too many locks to look up since when.
+    pub unread_lock_waits: Option<UnreadLockWaits>,
     pub limited: bool,
 }
 
@@ -151,6 +154,8 @@ where
     let observed_at = canonical_time(required(first, "observed_at")?)?;
     let counted = counted(first, ROWS_IN_SCOPE)?;
     let waiting_rows = counted_waiters(first, counted)?;
+    let unread_lock_waits = optional_counter(first, POSSIBLE_LOCKS)?
+        .map(|locks| UnreadLockWaits { possible_locks: locks.get(), limit: MAX_POSSIBLE_LOCKS });
     let mut native_rows = 0;
     let mut decoded = Vec::new();
     for row in rows {
@@ -174,7 +179,8 @@ where
         Some(all) => all as usize > decoded.len(),
         None => native_rows > limit || (limit >= maximum && native_rows >= maximum),
     };
-    Ok(ActivityBatch { observed_at, rows: decoded, native_rows: counted.unwrap_or(came), waiting_rows, limited })
+    let native_rows = counted.unwrap_or(came);
+    Ok(ActivityBatch { observed_at, rows: decoded, native_rows, waiting_rows, unread_lock_waits, limited })
 }
 
 /// A count that the query took before its limit. A query for selected sessions has none.
@@ -283,6 +289,7 @@ fn age(start: &str) -> String {
 const ROWS_IN_SCOPE: &str = "rows_in_scope";
 const WAITING_ROWS: &str = "waiting_rows";
 const LOCK_WAIT_MS: &str = "lock_wait_ms";
+const POSSIBLE_LOCKS: &str = "possible_locks";
 
 /// Whether an engine's activity view shows every session that waits for a lock. Each engine has to say it, because a
 /// session that is blocked without showing it would otherwise count as one that isn't.
@@ -317,11 +324,29 @@ pub fn most_useful_first(sessions: &str, lock_waits: LockWaits) -> String {
 }
 
 /// When the waits began. Only a session that waits for a lock reads this list, so the server doesn't look through its
-/// locks for a poll without one. A wait that began a moment ago has no start yet.
+/// locks for a poll without one, and all sessions share one look. A wait that began a moment ago has no start yet.
 /// https://www.postgresql.org/docs/current/view-pg-locks.html
 const LOCK_WAIT_STARTS: &str =
     "lock_waits AS MATERIALIZED (SELECT pid,waitstart FROM pg_catalog.pg_locks WHERE NOT granted),";
-const LOCK_WAIT_AGE: &str = "CASE WHEN a.wait_event_type='Lock' THEN (SELECT floor(extract(epoch FROM stamp.at-min(w.waitstart))*1000)::text FROM lock_waits w WHERE w.pid=a.pid AND stamp.at>=w.waitstart) END";
+
+/// The most locks that a server may be able to hold for this list to be read. The view goes through all of them, while
+/// no session can take or release one. The server doesn't count them, but its settings say how many fit.
+///
+/// Median of 25 polls with five waiting sessions, PostgreSQL 15 and 18: 40,000 locks take 15 to 17 ms, 320,000 about
+/// 100 ms, 500,000 about 200 ms and 1,000,000 360 to 420 ms. A server with 5,000 connections and the default of 64
+/// locks for each can hold 320,000.
+const MAX_POSSIBLE_LOCKS: u64 = 350_000;
+
+/// https://www.postgresql.org/docs/current/runtime-config-locks.html
+const LOCK_TABLE_SIZE: &str = "(pg_catalog.current_setting('max_locks_per_transaction')::bigint*(pg_catalog.current_setting('max_connections')::bigint+pg_catalog.current_setting('max_prepared_transactions')::bigint))";
+
+fn lock_wait_columns() -> String {
+    const WAITS: &str = "a.wait_event_type='Lock'";
+    format!(
+        ",CASE WHEN {WAITS} AND {LOCK_TABLE_SIZE}<={MAX_POSSIBLE_LOCKS} THEN (SELECT floor(extract(epoch FROM stamp.at-min(w.waitstart))*1000)::text FROM lock_waits w WHERE w.pid=a.pid AND stamp.at>=w.waitstart) END AS {LOCK_WAIT_MS},
+        CASE WHEN {WAITS} AND {LOCK_TABLE_SIZE}>{MAX_POSSIBLE_LOCKS} THEN {LOCK_TABLE_SIZE}::text END AS {POSSIBLE_LOCKS}"
+    )
+}
 
 /// The columns that `most_useful_first` adds.
 pub fn counted_columns() -> String {
@@ -341,7 +366,7 @@ pub fn query_layout(
              AND backend_type IN ({backend_types})"
     );
     let (starts, age) = match lock_waits {
-        LockWaits::Dated => (LOCK_WAIT_STARTS, format!(",{LOCK_WAIT_AGE} AS {LOCK_WAIT_MS}")),
+        LockWaits::Dated => (LOCK_WAIT_STARTS, lock_wait_columns()),
         LockWaits::Shown | LockWaits::Hidden => ("", String::new()),
     };
     metadata_query(
@@ -513,6 +538,19 @@ mod tests {
     }
 
     #[test]
+    fn a_server_that_can_hold_too_many_locks_says_so_instead_of_when_the_waits_began() {
+        let poll = |locks| {
+            let [at, id, state, backend, query, oid, database, kind] = actor(NOW, Some("7"), "active").0;
+            let row = Row([at, id, state, backend, query, oid, database, kind, (POSSIBLE_LOCKS, locks)]);
+            ready(acquire("42", 1, |_| std::future::ready(Ok(vec![row])))).map(|poll| poll.unread_lock_waits)
+        };
+        assert_eq!(poll(None).unwrap(), None);
+        let unread = UnreadLockWaits { possible_locks: 640_000, limit: MAX_POSSIBLE_LOCKS };
+        assert_eq!(poll(Some("640000")).unwrap(), Some(unread));
+        assert!(poll(Some("many")).is_err());
+    }
+
+    #[test]
     fn a_count_that_contradicts_its_own_poll_is_refused_and_a_missing_one_stays_unknown() {
         for (waiting, expected) in [(Some("0"), Some(0)), (Some("5"), Some(5)), (Some("681"), Some(681)), (None, None)]
         {
@@ -537,8 +575,10 @@ mod tests {
             assert_eq!(sql.contains("count(*) FILTER"), counts_waiters);
             assert!(!sql.contains("pg_blocking_pids"), "a healthy poll asks nobody for blockers");
             // The list of waits is read by the sessions that wait for a lock, and by nobody else.
-            let guarded = "CASE WHEN a.wait_event_type='Lock' THEN (SELECT";
-            assert_eq!(sql.contains(guarded), dates_them, "{sql}");
+            let columns = lock_wait_columns();
+            assert_eq!(sql.contains(&columns), dates_them, "{sql}");
+            assert!(columns.starts_with(",CASE WHEN a.wait_event_type='Lock' AND (pg_catalog.current_setting("));
+            assert!(columns.contains("<=350000 THEN (SELECT") && columns.contains(">350000 THEN (pg_catalog."));
             assert_eq!(sql.matches("lock_waits").count(), if dates_them { 2 } else { 0 });
             assert_eq!(sql.matches("pg_locks").count(), usize::from(dates_them));
         }
