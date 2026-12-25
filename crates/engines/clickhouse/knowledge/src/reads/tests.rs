@@ -197,7 +197,8 @@ fn a_recipe_names_the_tables_that_its_statements_read() {
         let words = recipe
             .templates()
             .flat_map(|sql| sql.split(|letter: char| !(letter.is_alphanumeric() || "._".contains(letter))));
-        let tables: BTreeSet<_> = words.filter_map(|word| word.strip_prefix("system.")).collect();
+        // A column can follow its table.
+        let tables: BTreeSet<_> = words.filter_map(|word| word.strip_prefix("system.")?.split('.').next()).collect();
         let [right] = recipe.rights else { panic!("{} names {:?}", recipe.id, recipe.rights) };
         let tables = tables.into_iter().collect::<Vec<_>>().join(" + ");
         assert_eq!(right.right, format!("SELECT ON system.{tables}"), "{}", recipe.id);
