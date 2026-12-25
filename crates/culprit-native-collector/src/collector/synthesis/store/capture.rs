@@ -162,7 +162,8 @@ impl Files {
             return Err(locate_error!(DeliveryProblem::Conflict.error()));
         }
         read.check()?;
-        let kept = Kept { hours, answers: diagnosis.incidents.clone(), recorded_at: input.recorded_at().into() };
+        let answers = answers::of(input.primary().records(), &diagnosis.incidents);
+        let kept = Kept { hours, answers, recorded_at: input.recorded_at().into() };
         let output = self.commit_synthesized_output(&input, diagnosis, &analyzer, roster, &|| read.check())?;
         Ok((output, kept))
     }

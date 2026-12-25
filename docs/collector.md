@@ -2707,11 +2707,15 @@ An open incident keeps its original captures in the outbox, also when the archiv
 read them for its last revision. So an outbox with open incidents doesn't become empty. It gives them up earlier when
 it is about half full.
 
-The collector also saves its last answer about each incident for two days, in at most 32 MiB and at most a sixteenth of
-the journal. If an original of the incident is gone by its next revision, the new answer starts from the saved one. It
-keeps who took part, their SQL and their waits, names the earlier analysis in `earlier`, and says in its limits that a
-part of it comes from there. With all originals present, nothing is taken over. The metric
-`culprit_collector_synthesis_lost_incident_answers_total` counts analyses whose answer couldn't be saved.
+The collector also saves its last answer about each incident, as long as the incident is open and for two days after that.
+The answers take at most 32 MiB and at most a sixteenth of the journal. If there is no room for all of them, those about
+ended incidents go first, and the next answer about the incident says that an earlier one couldn't be kept.
+
+An incident links to its first and its latest capture. If the saved answer rests on another one, or if an original is gone,
+the new answer starts from the saved one. It keeps who took part, their SQL and their waits, and names the earlier analysis
+in `earlier`. If an original is gone, it also says so in its limits. A new proof that contradicts the earlier one confirms
+neither, and both stay named. To repeat the analysis elsewhere with the same result, give it the answer that `earlier`
+names. The metric `culprit_collector_synthesis_lost_incident_answers_total` counts analyses whose answer couldn't be saved.
 
 An active investigation keeps its original connection receipt in the local journal until its last
 dependent input retires. The receipt counts against the outbox byte limit. A restart can use it to

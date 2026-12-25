@@ -103,7 +103,7 @@ impl SynthesisInput {
                 && answer.entry.episode_id == incident.entry.episode_id
                 && answer.engine == incident.engine
         };
-        let found = self.earlier_answers.iter().find(is_named);
+        let found = self.earlier_answers.kept.iter().find(is_named);
         found.map(Some).ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))
     }
 }

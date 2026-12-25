@@ -40,12 +40,12 @@ impl Synthesizer for RealAnalysis {
                     analyzer: self.analyzer(),
                     rules_version: self.rules_version(),
                 };
-                let earlier = EarlierAnalyses { hours: None, answers };
+                let earlier = EarlierAnalyses { hours: None, answers: Some(answers) };
                 analyze_originals_in(request, |selection, roster| self.checks.prepare(selection, roster, earlier))
                     .map(|replayed| replayed.diagnosis)
             })?;
         if !diagnosis.incidents.is_empty() {
-            self.seen.lock().unwrap().push((diagnosis.incidents.clone(), answers.len()));
+            self.seen.lock().unwrap().push((diagnosis.incidents.clone(), answers.kept.len()));
         }
         Ok(diagnosis.into())
     }

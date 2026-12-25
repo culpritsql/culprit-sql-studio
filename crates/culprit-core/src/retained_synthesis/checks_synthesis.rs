@@ -55,8 +55,16 @@ pub const BUILTIN_RULES_VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), "/ret
 pub struct EarlierAnalyses<'a> {
     /// What was read of the hours before the primary, or `None` where nobody keeps it.
     pub hours: Option<&'a EarlierPages>,
-    /// The last answers about the incidents of the primary.
-    pub answers: &'a [DerivedIncident],
+    pub answers: Option<&'a EarlierAnswers>,
+}
+
+/// The last answers about the incidents of the primary. Somebody who repeats an analysis elsewhere gets the same result with
+/// the answer that it names as its earlier one.
+#[derive(Clone, Debug, Default)]
+pub struct EarlierAnswers {
+    pub kept: Vec<DerivedIncident>,
+    /// The incidents that had one, for which there was no room.
+    pub not_kept: Vec<String>,
 }
 
 pub struct ChecksSynthesizer {

@@ -52,7 +52,8 @@ impl DerivedIncident {
             })
     }
 
-    fn captures(&self) -> impl Iterator<Item = DiagnosticCaptureRef> {
+    /// Where everybody who is named was seen, and where a statement was looked for.
+    pub fn captures(&self) -> impl Iterator<Item = DiagnosticCaptureRef> {
         let participants = &self.case.participants;
         let whole = participants.searched().chain(participants.earlier_reads());
         participants.evidence().map(|reference| reference.capture_ref()).chain(whole.cloned())

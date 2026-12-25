@@ -1,4 +1,6 @@
-use super::{DiagnosticEpisode, IncidentReferences, NativeProjection, explanations::IncidentExplanations};
+use super::{
+    DiagnosticEpisode, EarlierAnswers, IncidentReferences, NativeProjection, explanations::IncidentExplanations,
+};
 use crate::evidence::EvidenceCapture;
 use crate::retained_synthesis::checks_synthesis::queries;
 use crate::telemetry::{
@@ -6,6 +8,7 @@ use crate::telemetry::{
     observe_diagnostic_original, read_context,
 };
 use crate::test_support::captures::{self, ReadOnlyFixture};
+use culprit_checks::case::JudgedExplanation;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_model::{
     Counter, NativeIdentity, NativePlanIdentity, NativeQueryIdentity, SourceContinuity, TelemetryInterval,
@@ -18,7 +21,10 @@ use culprit_model::{
 };
 use culprit_protocol::{
     CollectionTarget, QueryHistoryDescription, QueryHistoryPopulationBinding, SourcePartition,
-    derived_diagnosis::participants::{DerivedParticipant, DerivedParticipants},
+    derived_diagnosis::{
+        DerivedCase, DerivedClaim,
+        participants::{DerivedParticipant, DerivedParticipants},
+    },
     query_definitions::{NativeDefinitionIdentity, PlanDefinition, QueryDefinition},
 };
 
@@ -200,6 +206,82 @@ async fn a_newer_capture_without_the_text_does_not_hide_the_one_that_has_it() {
     let versions = versions(&[&first, &second]);
     assert_eq!(shown(&[&first, &second], &versions[1], &first), text());
     assert_eq!(shown(&[&second], &versions[1], &second), missing(NotInTime));
+    let opened = saved(answered(&[&first], &versions[0], &EarlierAnswers::default()), &versions[0]);
+    assert_eq!(texts(&answered(&[&second], &versions[1], &opened)), [text()], "the answer before this one has it");
+}
+
+/// The answer to this version of the incident, from these originals and from what was said before.
+fn answered(
+    local: &[&NativeProjection<'_>],
+    episode: &DiagnosticEpisode,
+    earlier: &EarlierAnswers,
+) -> JudgedExplanation {
+    let explanations = IncidentExplanations::new(local).after(Some(earlier));
+    explanations.for_episode_in(episode, &culprit_portable_roster::builtin_roster()).unwrap()
+}
+
+fn saved(answer: JudgedExplanation, episode: &DiagnosticEpisode) -> EarlierAnswers {
+    let JudgedExplanation { explanation, verdict } = answer;
+    let mut incident = crate::derived_diagnosis::tests::incident();
+    incident.entry.episode_id = episode.id.clone();
+    incident.entry.revision = episode.revision;
+    incident.entry.reasons = explanation.limitations.into_iter().map(Into::into).collect();
+    let claims = explanation.claims.into_iter().map(|(kind, claim)| DerivedClaim { kind, text: claim.into() });
+    incident.case = DerivedCase::new(verdict, claims.collect(), explanation.participants);
+    EarlierAnswers { kept: vec![incident], not_kept: Vec::new() }
+}
+
+fn texts(answer: &JudgedExplanation) -> Vec<DefinitionPayload> {
+    let failed = answer.explanation.participants.entries.as_slice();
+    assert!(failed.len() < 2, "one failed statement: {failed:?}");
+    let known = failed.iter().flat_map(|failed| &failed.statements).map(|known| known.statement().sql.clone());
+    known.filter(DefinitionPayload::is_available).collect()
+}
+
+#[tokio::test]
+async fn a_text_that_only_a_capture_in_the_middle_had_stays_whatever_else_is_still_here() {
+    let captures = [hour(1, missing(NotCollected)).await, hour(2, text()).await, hour(3, missing(NotInTime)).await];
+    let [first, second, third] = captures.each_ref().map(|capture| capture.verified_original().unwrap());
+    let versions = versions(&[&first, &second, &third]);
+    let nothing = EarlierAnswers::default();
+    let opened = saved(answered(&[&first], &versions[0], &nothing), &versions[0]);
+    let read = answered(&[&first, &second], &versions[1], &opened);
+    assert_eq!(texts(&read), [text()]);
+    let read = saved(read, &versions[1]);
+    let gone = culprit_model::message!("view.synthesis.limit.earlier_answer");
+    let locals: [(&[&NativeProjection<'_>], bool); 4] =
+        [(&[&first, &third], false), (&[&third], true), (&[&first], true), (&[], true)];
+    for (local, is_original_gone) in locals {
+        assert!(texts(&answered(local, &versions[2], &nothing)).is_empty(), "the incident no longer links to it");
+        let next = answered(local, &versions[2], &read);
+        assert_eq!(texts(&next), [text()], "{} originals", local.len());
+        assert_eq!(next.explanation.limitations.contains(&gone), is_original_gone);
+        // And it goes on like that.
+        assert_eq!(texts(&answered(local, &later(&versions[2]), &saved(next, &versions[2]))), [text()]);
+    }
+}
+
+/// The next version of an incident that didn't change.
+fn later(episode: &DiagnosticEpisode) -> DiagnosticEpisode {
+    let mut next = episode.clone();
+    next.revision = next.revision.checked_next().unwrap();
+    next
+}
+
+#[tokio::test]
+async fn an_answer_that_was_not_kept_is_missed_in_the_next_ones() {
+    let captures = [hour(1, missing(NotCollected)).await, hour(2, missing(NotInTime)).await];
+    let [first, second] = captures.each_ref().map(|capture| capture.verified_original().unwrap());
+    let versions = versions(&[&first, &second]);
+    let limit = culprit_model::message!("view.synthesis.limit.earlier_answer_not_kept");
+    let local = [&first, &second];
+    let of_another = EarlierAnswers { kept: Vec::new(), not_kept: vec!["another incident".into()] };
+    assert!(!answered(&local, &versions[1], &of_another).explanation.limitations.contains(&limit));
+    let not_kept = EarlierAnswers { kept: Vec::new(), not_kept: vec![versions[1].id.clone()] };
+    let missed = answered(&local, &versions[1], &not_kept);
+    assert!(missed.explanation.limitations.contains(&limit));
+    let next = answered(&[&second], &later(&versions[1]), &saved(missed, &versions[1]));
+    assert!(next.explanation.limitations.contains(&limit));
 }
 
 #[tokio::test]

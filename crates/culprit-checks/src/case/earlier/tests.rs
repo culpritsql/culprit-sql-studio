@@ -1,5 +1,5 @@
 use super::super::{
-    CaseExplanation, JudgedExplanation, Role, Status,
+    CaseExplanation, JudgedExplanation, Originals, Role, Status,
     tests::{
         FIRST, LATER, OWN_TRANSACTION, affected, case, edge, head, look, native, proven_for, responsible, seen, with,
     },
@@ -41,7 +41,7 @@ fn first_answer() -> JudgedExplanation {
 }
 
 fn after(earlier: JudgedExplanation) -> CaseExplanation {
-    CaseExplanation::after(earlier.explanation, earlier.verdict.impact).unwrap()
+    CaseExplanation::after(earlier.explanation, earlier.verdict.impact, Originals::SomeAreGone).unwrap()
 }
 
 fn next_answer(add: impl FnOnce(&mut CaseExplanation)) -> JudgedExplanation {
@@ -79,7 +79,7 @@ fn a_proof_for_another_moment_confirms_nothing_whichever_of_the_two_the_earlier_
         let before = before.judge();
         let saved = serde_json::to_string(&before.explanation.participants).unwrap();
         let saved = answer(serde_json::from_str(&saved).unwrap());
-        let mut next = CaseExplanation::after(saved, before.verdict.impact).unwrap();
+        let mut next = CaseExplanation::after(saved, before.verdict.impact, Originals::AllAreHere).unwrap();
         next.add(answer(later)).unwrap();
         let next = next.judge();
         assert_eq!(next.verdict.status, Status::ActorOnly);
@@ -135,5 +135,61 @@ fn a_new_answer_adds_who_came_later_and_says_its_own_words() {
 fn an_earlier_answer_that_gave_the_cause_counts_as_one() {
     assert!(after(first_answer()).has_claims());
     let silent = IncidentExplanation { participants: blocked(), ..IncidentExplanation::default() };
-    assert!(!CaseExplanation::after(silent, first_answer().verdict.impact).unwrap().has_claims());
+    assert!(
+        !CaseExplanation::after(silent, first_answer().verdict.impact, Originals::SomeAreGone).unwrap().has_claims()
+    );
+}
+
+/// A capture that the incident no longer links to can be the only one that had the proof. Everything else is read again, so
+/// it is also said again, as it is now.
+#[test]
+fn if_every_linked_original_is_here_only_the_participants_come_from_the_earlier_answer() {
+    let first = first_answer();
+    let JudgedExplanation { explanation, verdict } = first.clone();
+    let next = CaseExplanation::after(explanation, verdict.impact, Originals::AllAreHere).unwrap();
+    assert!(!next.has_claims());
+    let next = next.judge();
+    assert_eq!(next.verdict, first.verdict);
+    assert_eq!(next.explanation.participants, first.explanation.participants);
+    let said = &next.explanation;
+    assert!(said.claims.is_empty() && said.limitations.is_empty() && said.action.is_none(), "{said:?}");
+}
+
+#[test]
+fn a_later_proof_that_contradicts_the_earlier_answer_takes_the_confirmation_away_and_both_stay() {
+    let proven = |id: &str| responsible(native(id), OWN_TRANSACTION);
+    let read = |id: &str| IncidentExplanation {
+        participants: case([with(head("61"), proven(id))]).participants,
+        ..IncidentExplanation::default()
+    };
+    let same = next_answer(|next| next.add(read("s")).unwrap());
+    assert_eq!(same.verdict.status, Status::StatementConfirmed);
+    let mut other = next_answer(|next| next.add(read("other")).unwrap());
+    // It stays so, whatever the next readings add.
+    for _ in 0..2 {
+        assert_eq!(other.verdict.status, Status::CandidatesOnly);
+        let head = other.explanation.participants.get("61").unwrap();
+        let named: Vec<_> = head.statements.iter().filter_map(|known| known.statement().identity.clone()).collect();
+        assert!([native("s"), native("other")].iter().all(|one| named.contains(one)), "{named:?}");
+        let said: Vec<_> = other.explanation.limitations.iter().map(Message::render).collect();
+        let is_said = |limit: &String| limit.contains("At most one of them can be right");
+        assert_eq!(said.iter().filter(|limit| is_said(limit)).count(), 1, "{said:?}");
+        let mut next = after(other);
+        next.add(read("s")).unwrap();
+        other = next.judge();
+    }
+}
+
+#[test]
+fn an_answer_that_there_was_no_room_for_is_missed_from_then_on() {
+    let limit = message!("view.synthesis.limit.earlier_answer_not_kept");
+    let mut next = CaseExplanation::default();
+    next.miss_the_earlier_answer();
+    let mut answer = next.judge();
+    for originals in [Originals::AllAreHere, Originals::SomeAreGone] {
+        assert_eq!(answer.explanation.limitations.iter().filter(|said| **said == limit).count(), 1);
+        let JudgedExplanation { explanation, verdict } = answer;
+        answer = CaseExplanation::after(explanation, verdict.impact, originals).unwrap().judge();
+    }
+    assert!(answer.explanation.limitations.contains(&limit));
 }

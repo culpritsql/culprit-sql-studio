@@ -52,6 +52,7 @@ impl IncidentExplanation {
             claims: claims.collect(),
             action: said(&messages.developer_action, &messages.next_step),
             verify: said(&messages.verification, &any_verification()),
+            limitations: incident.entry.reasons.iter().filter_map(|reason| reason.source().cloned()).collect(),
             participants: incident.case.participants.clone(),
             ..Self::default()
         }

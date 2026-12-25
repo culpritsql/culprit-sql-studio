@@ -25,6 +25,7 @@ use culprit_protocol::{
 mod attribution;
 mod disputes;
 mod earlier;
+pub use earlier::Originals;
 mod explanation;
 mod finding;
 mod limits;

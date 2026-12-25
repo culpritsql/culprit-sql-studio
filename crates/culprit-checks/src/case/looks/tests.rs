@@ -2,7 +2,7 @@
 use crate::{
     blocking::made_up_engine::{self, Point},
     case::{
-        Case, CaseExplanation, JudgedCase, JudgedExplanation, Role, Statement, Status,
+        Case, CaseExplanation, JudgedCase, JudgedExplanation, Originals, Role, Statement, Status,
         tests::{FIRST, OWN_TRANSACTION, case, edge, job_of, look, native, proven_for, row, with},
     },
 };
@@ -90,7 +90,9 @@ fn answer(case: Case) -> IncidentExplanation {
 /// The answer after each poll starts with the one before it.
 fn go_on(before: Option<JudgedExplanation>, poll: Case) -> JudgedExplanation {
     let mut next = match before {
-        Some(before) => CaseExplanation::after(before.explanation, before.verdict.impact).unwrap(),
+        Some(before) => {
+            CaseExplanation::after(before.explanation, before.verdict.impact, Originals::AllAreHere).unwrap()
+        }
         None => CaseExplanation::default(),
     };
     next.add(answer(poll)).unwrap();

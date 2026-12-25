@@ -1,8 +1,8 @@
 //! Pure diagnosis consumes authenticated, retained observations after native collection has settled.
 //! The host supplies its existing analysis engine; this boundary exposes no provider or credentials.
 
-use crate::collector::outbox::CompletedCaptureBudget;
-use culprit_core::telemetry::*;
+use crate::collector::{answers::NewAnswer, outbox::CompletedCaptureBudget};
+use culprit_core::{retained_synthesis::EarlierAnswers, telemetry::*};
 use culprit_model::ComponentVersion;
 use culprit_model::Result;
 use culprit_model::locate_error;
@@ -49,13 +49,13 @@ pub struct SynthesisInput {
     display: DerivedDisplayContext,
     context_issues: Vec<SynthesisContextIssue>,
     earlier_hours: EarlierPages,
-    earlier_answers: Vec<DerivedIncident>,
+    earlier_answers: EarlierAnswers,
 }
 
 /// What later analyses can need of this one after its originals are gone.
 pub(crate) struct Kept {
     pub hours: Vec<AnalyzedHour>,
-    pub answers: Vec<DerivedIncident>,
+    pub answers: Vec<NewAnswer>,
     pub recorded_at: String,
 }
 
@@ -95,7 +95,7 @@ impl SynthesisInput {
             display,
             context_issues,
             earlier_hours: EarlierPages::default(),
-            earlier_answers: Vec::new(),
+            earlier_answers: EarlierAnswers::default(),
         };
         validate_capture_references(&input.captures().map(SynthesisCapture::original).collect::<Vec<_>>())?;
         Ok(input)
@@ -107,11 +107,11 @@ impl SynthesisInput {
     pub fn earlier_hours(&self) -> &EarlierPages {
         &self.earlier_hours
     }
-    pub(crate) fn with_earlier_answers(self, earlier_answers: Vec<DerivedIncident>) -> Self {
+    pub(crate) fn with_earlier_answers(self, earlier_answers: EarlierAnswers) -> Self {
         Self { earlier_answers, ..self }
     }
     /// The last answers that the collector saved about the incidents of the primary.
-    pub fn earlier_answers(&self) -> &[DerivedIncident] {
+    pub fn earlier_answers(&self) -> &EarlierAnswers {
         &self.earlier_answers
     }
     pub fn context_issues(&self) -> &[SynthesisContextIssue] {

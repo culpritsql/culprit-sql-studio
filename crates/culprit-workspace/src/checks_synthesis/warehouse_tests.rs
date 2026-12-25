@@ -1,13 +1,13 @@
 //! Real canonical warehouse originals enter the same pure analyzer with the Collector feature disabled.
 
-use culprit_core::evidence::EvidenceCapture;
+use culprit_core::{evidence::EvidenceCapture, retained_synthesis::checks_synthesis::EarlierAnalyses};
 use culprit_evidence::delivery::recovery::RangeProof;
 use culprit_model::{
     MeasurementScope, UtcInstant,
     cause::CauseSubject,
     coverage::StateSourceCoverage,
     derived_diagnosis::{
-        DerivedAttributionStatus, DerivedContextIssue, DerivedDisplayContext, DerivedOutputCoverage,
+        DerivedAttributionStatus, DerivedClaimKind, DerivedContextIssue, DerivedDisplayContext, DerivedOutputCoverage,
         DerivedParticipantRole as Role,
     },
     error::{ErrorDetail, Result},
@@ -274,7 +274,8 @@ async fn an_analyzed_hour_comes_with_its_statements() {
     let (source, rows) = recorded_hour();
     let capture = ReadOnlyFixture::capture_selected(source, rows, 302, "2020-01-01T12:00:00Z", QUERY_FAMILIES).await;
     let original = capture.verified_original().unwrap();
-    let hours = policy(false).replay(&[&original], RECORDED_AT, &display(), vec![], None).unwrap().hours;
+    let hours =
+        policy(false).replay(&[&original], RECORDED_AT, &display(), vec![], EarlierAnalyses::default()).unwrap().hours;
     let [AnalyzedHour { page: hour, .. }] = &hours[..] else { panic!("one interval") };
     assert_eq!(
         (&hour.scope, &hour.source),
@@ -299,6 +300,7 @@ async fn a_finding_says_how_much_the_hours_before_had() {
     let policy = policy(false);
     let replay = |earlier: Option<&EarlierPages>| {
         let (originals, display) = ([&original], display());
+        let earlier = EarlierAnalyses { hours: earlier, ..EarlierAnalyses::default() };
         let replayed = policy.replay(&originals, RECORDED_AT, &display, vec![], earlier).unwrap();
         let mut shares = replayed.diagnosis.findings.iter().flat_map(|row| &row.case.impact.shares);
         let time = shares.find(|share| share.measure == WorkMeasure::Elapsed).unwrap();
@@ -623,7 +625,7 @@ async fn archived_membership_failures_explain_the_native_verdict_and_recovery_wi
             .unwrap();
         assert!(report.blames_no_statement());
         let (native, report) = (incident.native(), report.explanation);
-        assert_eq!(report.mechanism, Some(native.title()));
+        assert_eq!(report.claims, [(DerivedClaimKind::Observed, native.title())]);
         assert_eq!(report.action, Some(native.guidance()));
         assert_eq!(report.verify, Some(native.verification()));
     }

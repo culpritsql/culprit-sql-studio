@@ -6,7 +6,7 @@ use crate::telemetry::{ActivityObservation, NativeDataset, NativeDiagnosticRepor
 use culprit_check_kit::incident_limit::Trouble;
 use culprit_checks::{
     blocking::{EarlierRead, SeenAt},
-    case::{CaseExplanation, JudgedExplanation},
+    case::{CaseExplanation, JudgedExplanation, Originals},
     views::retained_failures::FailurePoint,
 };
 use culprit_protocol::DeadlockEvent;
@@ -16,8 +16,8 @@ pub mod mssql;
 use super::IncidentReferences;
 use super::queries;
 use super::{
-    DerivedIncident, DiagnosticEpisode, DiagnosticOriginalCondition, DiagnosticReport, DiagnosticSignal, Engine,
-    Result, RetainedAccess, Roster, SnapshotDataset, TelemetryRecord, invalid,
+    DerivedIncident, DiagnosticEpisode, DiagnosticOriginalCondition, DiagnosticReport, DiagnosticSignal,
+    EarlierAnswers, Engine, Result, RetainedAccess, Roster, SnapshotDataset, TelemetryRecord, invalid,
 };
 use crate::retained_synthesis::collected_evidence::native_operations::{OperationalProjection, declared_meaning};
 use culprit_model::{derived_diagnosis::DerivedClaimKind, locate_error, workload::heavy::HeavyStatement};
@@ -37,7 +37,7 @@ mod tests;
 pub struct IncidentExplanations<'a> {
     pub(super) originals: IncidentReferences<'a>,
     jobs: job_history::JobHistory<'a>,
-    earlier: &'a [DerivedIncident],
+    earlier: Option<&'a EarlierAnswers>,
     #[cfg(test)]
     explanation_started: std::sync::OnceLock<()>,
 }
@@ -77,32 +77,41 @@ impl<'a> IncidentExplanations<'a> {
         Self {
             originals: IncidentReferences::new(originals),
             jobs: job_history::JobHistory::new(originals),
-            earlier: &[],
+            earlier: None,
             #[cfg(test)]
             explanation_started: std::sync::OnceLock::new(),
         }
     }
 
-    /// The answers that were saved before about these incidents.
-    pub fn with_earlier(self, earlier: &'a [DerivedIncident]) -> Self {
-        Self { earlier, ..self }
+    pub(super) fn after(mut self, earlier: Option<&'a EarlierAnswers>) -> Self {
+        self.earlier = earlier;
+        self
     }
 
-    /// The answer before this one, if an original of the incident is gone. As long as all of them are here, today's
-    /// answer sees everything itself, and it is the same wherever it is made.
-    pub(super) fn earlier_answer(&self, episode: &DiagnosticEpisode) -> Result<Option<&'a DerivedIncident>> {
+    /// The answer before this one, if today's one can't see everything that it rests on. The incident links to its first and
+    /// its latest capture, so what one between them showed stands only in there. As long as nothing is missing, the
+    /// answer is the same wherever it is made.
+    pub(super) fn earlier_answer(
+        &self,
+        episode: &DiagnosticEpisode,
+    ) -> Result<Option<(&'a DerivedIncident, Originals)>> {
         let is_before = |answer: &&DerivedIncident| {
             answer.entry.episode_id == episode.id && answer.entry.revision < episode.revision
         };
-        let Some(earlier) = self.earlier.iter().filter(is_before).max_by_key(|answer| answer.entry.revision) else {
+        let kept = self.earlier.iter().flat_map(|earlier| &earlier.kept);
+        let Some(earlier) = kept.filter(is_before).max_by_key(|answer| answer.entry.revision) else {
             return Ok(None);
         };
+        let mut linked = Vec::new();
         for link in RevisionEvidence::episode_links(episode)? {
-            if self.originals.capture(&link.target.capture_ref())?.is_none() {
-                return Ok(Some(earlier));
+            let capture = link.target.capture_ref();
+            if self.originals.capture(&capture)?.is_none() {
+                return Ok(Some((earlier, Originals::SomeAreGone)));
             }
+            linked.push(capture);
         }
-        Ok(None)
+        let has_more = earlier.captures().any(|capture| !linked.contains(&capture));
+        Ok(has_more.then_some((earlier, Originals::AllAreHere)))
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -171,9 +180,14 @@ impl<'a> IncidentExplanations<'a> {
         self.explanation_started.get_or_init(|| ());
         let unexplained = report.is_none();
         let mut case = match self.earlier_answer(episode)? {
-            Some(earlier) => CaseExplanation::after(Explanation::said_in(earlier), earlier.case.impact.clone())?,
+            Some((earlier, originals)) => {
+                CaseExplanation::after(Explanation::said_in(earlier), earlier.case.impact.clone(), originals)?
+            }
             None => CaseExplanation::default(),
         };
+        if self.earlier.is_some_and(|earlier| earlier.not_kept.contains(&episode.id)) {
+            case.miss_the_earlier_answer();
+        }
         // Whoever was there when it opened keeps its place. Every later answer adds to it.
         case.add(self.opening(episode)?)?;
         if let Some(selected) = report {

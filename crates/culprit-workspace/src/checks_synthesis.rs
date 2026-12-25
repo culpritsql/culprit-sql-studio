@@ -104,7 +104,8 @@ impl Synthesizer for ChecksSynthesizer {
         let context = input.context().iter().collect::<Vec<_>>();
         synthesis::replay_captures_in(input.primary(), &context, SynthesisCapture::verified_original, |originals| {
             let issues = input.derived_context_issues();
-            let earlier = EarlierAnalyses { hours: Some(input.earlier_hours()), answers: input.earlier_answers() };
+            let earlier =
+                EarlierAnalyses { hours: Some(input.earlier_hours()), answers: Some(input.earlier_answers()) };
             let synthesis::Replayed { diagnosis, hours } =
                 self.replay(originals, input.recorded_at(), input.display(), issues, earlier)?;
             Ok(Synthesis { diagnosis, hours })

@@ -1,6 +1,6 @@
 use super::{
-    CollectionDescription, DerivedIncident, DiagnosticEpisode, DiagnosticSignal, ExportedRecord, IncidentReferences,
-    NativeReplay, OutputBudget, Result, explanations, invalid,
+    CollectionDescription, DerivedIncident, DiagnosticEpisode, DiagnosticSignal, EarlierAnswers, ExportedRecord,
+    IncidentReferences, NativeReplay, OutputBudget, Result, explanations, invalid,
 };
 use crate::evidence::NativeProjection;
 use crate::telemetry::DiagnosticRevision;
@@ -21,9 +21,9 @@ impl<'a> Batch<'a> {
     pub(super) fn prepare(
         revisions: ReferencedRows<'a, DiagnosticRevision>,
         originals: &'a [&'a NativeProjection<'a>],
-        earlier: &'a [DerivedIncident],
+        earlier: Option<&'a EarlierAnswers>,
     ) -> Result<Self> {
-        let explanations = explanations::IncidentExplanations::new(originals).with_earlier(earlier);
+        let explanations = explanations::IncidentExplanations::new(originals).after(earlier);
         validate_contributing_originals(&revisions, &explanations)?;
         Ok(Self { revisions, explanations })
     }
@@ -154,7 +154,7 @@ pub(super) fn project(
         let engine = replay.engine.id();
         let mut incident =
             explanation.finish(verdict, engine, entry, description, database.clone(), original_interval)?;
-        if let Some(earlier) = explanations.earlier_answer(episode)? {
+        if let Some((earlier, _)) = explanations.earlier_answer(episode)? {
             incident.take_over_from(earlier, description);
         }
         incident.redact_for_grammar(replay.engine.owner().grammar())?;
