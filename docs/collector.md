@@ -1776,7 +1776,9 @@ part of the general operational profile. Managed Instance supports the instance 
 support this native DMV. The pool route requires an eligible writable member and rechecks its physical route and
 pool membership. Native event time has no established UTC offset and is never fabricated from capture time.
 Before the events, the pool route asks once when the pool's process started. The rows and the incident belong to that
-start. If SQL Server hides it from the login, the rows are kept and no incident opens.
+start. If SQL Server hides it from the login, the rows are kept and no incident opens. According to Microsoft's
+documentation the view itself needs the server role `##MS_ServerPerformanceStateReader##` in a pool. Without that role
+SQL Server refuses the read, and no event is stored.
 Rows go through the existing `OperationalSamples` schema in both ADX and ClickHouse. Authenticated SDK readback
 (`culprit_workspace::collected_resources::memory_failures`) reuses the scan's pure explanations and retains native
 rows once, their source qualification and warehouse read gaps. It creates no database snapshot or query owner.

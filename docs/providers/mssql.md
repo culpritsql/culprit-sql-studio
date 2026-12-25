@@ -162,10 +162,14 @@ empty buffer only describes the currently retained events.
 - **Shared hosting scope**: Reports instance-wide (Managed Instance) or elastic-pool / hosting-level memory events rather than blaming the current database or a specific query.
 - **Bounded projection**: Reads at most 128 rows without server-side sorting, joins or JSON parsing inside a 3-second statement / 10-second total budget, keeping offset-free native event timestamps separate from UTC capture bounds.
 - **Incidents**: On a Managed Instance an event opens an incident of the instance. In an elastic pool it opens an
-  incident of the pool, if SQL Server tells the login when the pool's process started. That usually takes the
-  `##MS_ServerStateReader##` role. Without it the rows are still stored and shown, and the report says why no incident
-  opens. Culprit asks nothing more after an event of a pool, because SQL Server names neither the database nor the
-  statement, and each question looks at one database.
+  incident of the pool, if SQL Server tells the login when the pool's process started. Culprit asks nothing more after
+  an event of a pool, because SQL Server names neither the database nor the statement, and each question looks at one
+  database.
+- **Rights in an elastic pool, on Basic, S0 and S1**: Two server roles matter here, according to Microsoft's
+  documentation. The view itself needs `##MS_ServerPerformanceStateReader##`, and a right on the database isn't enough.
+  Without it SQL Server refuses the read, no event is stored, and the answer names that role. The start of the pool's
+  process needs `##MS_ServerStateReader##`. Without it the events are stored and shown, but no incident opens, and the
+  report names this role.
 - **An empty view**: It doesn't mean that memory was enough. SQL Server doesn't record every event.
 
 ## Schema and indexes
