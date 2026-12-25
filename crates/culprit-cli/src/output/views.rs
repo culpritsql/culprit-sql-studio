@@ -46,6 +46,12 @@ fn plan_rows(node: &PlanNode, weighed: bool) -> String {
     }
 }
 
+/// How much of the CPU time went into scalar functions, where the plan says that some did.
+fn udf_cpu(summary: &culprit_model::plan::actual::ActualSummary) -> Option<String> {
+    let ms = summary.udf_cpu_ms.filter(|ms| *ms > 0.0)?;
+    Some(t!("cli.plan.udf_cpu", duration = format::duration(ms)))
+}
+
 impl Out {
     pub fn plan_in(&self, view: culprit_portable_roster::PlanView<'_>) -> culprit_model::error::Result<()> {
         let found = culprit_core::analysis::plan_presentation::insight_set_in(view)?;
@@ -86,6 +92,7 @@ impl Out {
                 if let Some(ms) = s.cpu_ms {
                     parts.push(t!("cli.plan.cpu", duration = format::duration(ms)));
                 }
+                parts.extend(udf_cpu(s));
                 if let Some(reads) = s.logical_reads {
                     parts.push(t!("cli.plan.reads", n = reads, count = format::count(reads)));
                 }
@@ -106,7 +113,8 @@ impl Out {
                     Some(at) => t!("cli.plan.last_run_at", at = at.replace('T', " ")),
                     None => t!("cli.plan.last_run"),
                 };
-                self.line(self.paint(DIM, &line));
+                let line = std::iter::once(line).chain(udf_cpu(s)).collect::<Vec<_>>();
+                self.line(self.paint(DIM, &line.join(" · ")));
             }
             _ if !plan.weighed() => {
                 self.line(self.paint(DIM, &t!("cli.plan.access_path", kind = plan_kind(plan.kind))))

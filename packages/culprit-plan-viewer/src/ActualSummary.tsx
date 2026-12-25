@@ -99,6 +99,9 @@ export function ActualSummary({ plan, onPick }: { plan: ViewerPlan; onPick?: (id
               title={f.workers ? t("ui.actual_summary.across_workers", { workers: String(f.workers) }) : undefined}
             />
           )}
+          {f.udfCpuMs != null && f.udfCpuMs > 0 && (
+            <Stat icon={null} value={duration(f.udfCpuMs)} label={t("ui.actual_summary.udf_cpu")} title={t("ui.actual_summary.udf_cpu_hint")} />
+          )}
           {f.logicalReads != null && (
             <Stat
               icon={<Database size={12} />}

@@ -184,6 +184,8 @@
   "ui.actual_summary.triggers": "Trigger work",
   "ui.actual_summary.triggers_label": "Measured trigger work",
   "ui.actual_summary.triggers_note": "AFTER trigger time is outside the operator tree. BEFORE trigger time also appears in its modifying operator; these totals must not be added together.",
+  "ui.actual_summary.udf_cpu": "CPU in functions",
+  "ui.actual_summary.udf_cpu_hint": "The part of the CPU time that the query spent in scalar functions.",
   "ui.actual_summary.untimed_past": "Actual row counts only: SQL Server keeps rows, not time, for past runs. Shares are of the estimated cost.",
   "ui.actual_summary.untimed_run": "Actual row counts only: this run reported no per-step time. Shares are of the estimated cost.",
   "ui.actual_summary.workers": "{n, plural, one {worker} other {workers}}",

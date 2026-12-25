@@ -236,6 +236,7 @@
   "cli.plan.total_cost_virtual": "{kind} · total cost {cost} · virtual indexes: {indexes}",
   "cli.plan.trigger_calls": "{n, plural, one {{time} across {count} call} other {{time} across {count} calls}}",
   "cli.plan.triggers": "Trigger work (BEFORE timing may overlap its modifying operator; do not sum with operator time):",
+  "cli.plan.udf_cpu": "{duration} CPU in scalar functions",
   "cli.plan_cmd.native_one": "--native saves one plan; compare two as Markdown or --html",
   "cli.plan_cmd.no_file": "No file '{source}'",
   "cli.plan_cmd.no_file_hint": "Pass a plan file, `-` for stdin, or <connection>:<query_id>[:<plan_id>]",

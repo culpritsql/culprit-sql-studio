@@ -207,6 +207,8 @@ export type ActualFacts = {
   triggers: { name: string; relation: string | null; ms: number; calls: number | null }[];
   elapsedMs: number | null;
   cpuMs: number | null;
+  /** The part of `cpuMs` spent in scalar functions. */
+  udfCpuMs: number | null;
   logicalReads: number | null;
   physicalReads: number | null;
   rows: number | null;
@@ -235,6 +237,7 @@ export function actualFacts(plan: ViewerPlan): ActualFacts | null {
     triggers: actual.triggers.map((tr) => ({ name: tr.name, relation: tr.relation, ms: tr.time_ms, calls: tr.calls })),
     elapsedMs: actual.elapsed_ms,
     cpuMs: actual.cpu_ms,
+    udfCpuMs: actual.udf_cpu_ms ?? null,
     logicalReads: actual.logical_reads,
     physicalReads: actual.physical_reads,
     rows: actual.rows,

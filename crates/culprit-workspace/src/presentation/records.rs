@@ -363,6 +363,8 @@ pub fn plan_listed(plan: Value) -> Value {
     const ACTUAL: &[&str] = &[
         "elapsed_ms",
         "cpu_ms",
+        "udf_elapsed_ms",
+        "udf_cpu_ms",
         "logical_reads",
         "physical_reads",
         "rows",
@@ -914,6 +916,20 @@ mod tests {
             json!([["CPUCreditBalance", true, 3.0, 2.0, 3.0], ["CPUUtilization", false, 3.0, 4.0, 3.0]]),
             "a series without a point has nothing to say"
         );
+    }
+
+    #[test]
+    fn an_agent_reads_when_a_plan_ran_and_the_time_in_its_functions() {
+        let roster = culprit_portable_roster::builtin_roster();
+        let ran = r#"{"Plan":{"Node Type":"Seq Scan","Total Cost":12.5,"Actual Rows":3,"Actual Loops":1}}"#;
+        let mut plan = crate::plan_io::read(ran, &roster).unwrap();
+        let facts = plan.facts_mut();
+        (facts.udf_elapsed_ms, facts.udf_cpu_ms) = (Some(450.0), Some(500.0));
+        facts.last_run_at = Some(culprit_model::UtcInstant::parse("2020-01-01T08:01:00Z").unwrap());
+        let view = culprit_portable_roster::PlanView::resolve(&plan, &roster).unwrap();
+        let listed = super::plan_listed(json!({ "actual": super::actual(view).unwrap() }));
+        let shown = ["last_run_at", "udf_elapsed_ms", "udf_cpu_ms"].map(|fact| listed["actual"][fact].clone());
+        assert_eq!(shown, [json!("2020-01-01T08:01:00Z"), json!(450.0), json!(500.0)]);
     }
 
     #[test]

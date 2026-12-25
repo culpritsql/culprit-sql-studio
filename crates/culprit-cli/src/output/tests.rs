@@ -253,16 +253,32 @@ fn the_slowest_step_of_a_batch_mode_plan_is_the_one_that_took_longest() {
     assert!(of("Parallelism")[0].starts_with("<1%"), "{said:?}");
 }
 
+fn said(plan: &str, edit: &dyn Fn(&mut culprit_model::plan::PlanFacts)) -> String {
+    let roster = culprit_portable_roster::builtin_roster();
+    let mut plan = culprit_workspace::plan_io::read(plan, &roster).unwrap();
+    edit(plan.facts_mut());
+    let owner = roster.require(&plan.engine).unwrap().plan_policy();
+    let view = culprit_portable_roster::PlanView::open(&plan, owner).unwrap();
+    lines(|out| out.plan_in(view).unwrap()).join("\n")
+}
+
+#[test]
+fn a_plan_that_ran_says_how_much_cpu_its_functions_used() {
+    let timed = r#"{"Plan":{"Node Type":"Seq Scan","Total Cost":12.5,"Actual Rows":3,"Actual Loops":1,
+        "Actual Total Time":950},"Execution Time":950}"#;
+    let untimed = r#"{"Plan":{"Node Type":"Seq Scan","Total Cost":12.5,"Actual Rows":3,"Actual Loops":1}}"#;
+    let facts = |udf: Option<f64>| {
+        move |facts: &mut culprit_model::plan::PlanFacts| (facts.cpu_ms, facts.udf_cpu_ms) = (Some(900.0), udf)
+    };
+    assert!(said(timed, &facts(Some(500.0))).contains("900 ms CPU · 500 ms CPU in scalar functions"));
+    assert!(said(untimed, &facts(Some(500.0))).contains(" · 500 ms CPU in scalar functions"));
+    for none in [None, Some(0.0)] {
+        assert!([timed, untimed].iter().all(|plan| !said(plan, &facts(none)).contains("scalar functions")), "{none:?}");
+    }
+}
+
 #[test]
 fn a_plan_says_which_indexes_it_assumes_when_it_ran_and_with_which_triggers() {
-    let roster = culprit_portable_roster::builtin_roster();
-    let said = |plan: &str, edit: &dyn Fn(&mut culprit_model::plan::PlanFacts)| {
-        let mut plan = culprit_workspace::plan_io::read(plan, &roster).unwrap();
-        edit(plan.facts_mut());
-        let owner = roster.require(&plan.engine).unwrap().plan_policy();
-        let view = culprit_portable_roster::PlanView::open(&plan, owner).unwrap();
-        lines(|out| out.plan_in(view).unwrap()).join("\n")
-    };
     let assumed = said(r#"{"Plan":{"Node Type":"Seq Scan","Total Cost":12.5}}"#, &|facts| {
         facts.virtual_indexes = vec!["orders_by_day".into()];
     });

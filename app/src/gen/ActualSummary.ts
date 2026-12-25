@@ -5,7 +5,11 @@ import type { WorkerSkew } from "./WorkerSkew";
 /**
  * The headline numbers of an actual plan, for the CLI and agents.
  */
-export type ActualSummary = { triggers: Array<TriggerTiming>, elapsed_ms: number | null, cpu_ms: number | null, logical_reads: number | null, physical_reads: number | null, rows: number | null, memory_granted_kb: number | null, memory_used_kb: number | null, spilled: boolean, 
+export type ActualSummary = { triggers: Array<TriggerTiming>, elapsed_ms: number | null, cpu_ms: number | null, 
+/**
+ * The part of `elapsed_ms` and of `cpu_ms` that the statement spent in scalar functions, where the engine says it.
+ */
+udf_elapsed_ms?: number, udf_cpu_ms?: number, logical_reads: number | null, physical_reads: number | null, rows: number | null, memory_granted_kb: number | null, memory_used_kb: number | null, spilled: boolean, 
 /**
  * The operator that spent the most time of its own, and that time.
  */
