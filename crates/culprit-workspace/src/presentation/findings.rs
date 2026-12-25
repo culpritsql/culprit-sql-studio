@@ -79,6 +79,7 @@ fn project_facts(facts: &mut FindingFacts, policy: SqlDisclosure) {
         cleanup_tied_holders,
         nothing_to_check,
         statement,
+        recorded_statement,
         uncosted_plan_explained,
         explains_elapsed_time,
         refine_role,
@@ -110,6 +111,7 @@ fn project_facts(facts: &mut FindingFacts, policy: SqlDisclosure) {
         cleanup_visibility_complete,
         cleanup_tied_holders,
         nothing_to_check,
+        recorded_statement, // Its text is only here as a digest without values.
         uncosted_plan_explained,
         explains_elapsed_time,
         refine_role,

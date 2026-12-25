@@ -1,14 +1,19 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use culprit_model::{
-    Capability, Coverage, Engine, Environment, Error, ErrorCode, Profile, Roster, SectionProvenance, ServerInfo,
-    SignalScope, SnapshotBase, SnapshotBaseFields, Source, SourceState, UtcInstant,
+    Capability, Coverage, Engine, Environment, Error, ErrorCode, NativeQueryIdentity, Profile, Roster,
+    SectionProvenance, ServerInfo, SignalScope, SnapshotBase, SnapshotBaseFields, Source, SourceState,
+    TelemetryInterval, UtcInstant,
     catalog::{ColumnInfo, ForeignKey, IndexStat, Setting, TableStat},
     catalog_key,
     coverage::sources,
     engine_access::CheckPlans,
     resources::{Pressure, Signal, SignalUnit},
-    workload::{QueryStat, Workload},
+    workload::{
+        QueryStat, Workload,
+        family::{FamilyBasis, FamilyMember, RecordedPeriod, RecordedWork, StatementFamily, StatementId},
+        share::RankedStatements,
+    },
 };
 
 use super::profile;
@@ -166,6 +171,58 @@ impl ScanFixture {
     /// Database time spent by statements the scan doesn't list.
     pub fn other_work(self, total_time_ms: f64) -> Self {
         self.workload(|workload| workload.total_time_ms += total_time_ms)
+    }
+
+    /// In one hour, the source recorded this statement under each of these IDs. The queries of the scan with the same
+    /// IDs are this statement.
+    pub fn recorded_statement(self, hash: &str, members: &[(&str, RecordedWork)]) -> Self {
+        self.recorded_family(hash, members, |_| {})
+    }
+
+    /// The same, but nobody knows whether its queries are one statement.
+    pub fn recorded_hash(self, hash: &str, members: &[(&str, RecordedWork)]) -> Self {
+        self.recorded_family(hash, members, |family| {
+            family.id = StatementId::HashOnly { hash: hash.into(), schema: None };
+            (family.basis, family.text_digest) = (FamilyBasis::QueryHashOnly, None);
+        })
+    }
+
+    pub fn recorded_family(
+        self,
+        hash: &str,
+        members: &[(&str, RecordedWork)],
+        change: impl FnOnce(&mut StatementFamily),
+    ) -> Self {
+        let member = |(id, work): &(&str, RecordedWork)| FamilyMember {
+            query: NativeQueryIdentity { query_id: (*id).into(), qualifiers: BTreeMap::new() },
+            object: None,
+            plans: Vec::new(),
+            periods: vec![recorded_hour(work.clone())],
+        };
+        let text_digest = "0".repeat(64);
+        let mut statement = StatementFamily {
+            id: StatementId::HashAndText { hash: hash.into(), schema: None, text_digest: text_digest.clone() },
+            basis: FamilyBasis::VerifiedDefinition,
+            text_digest: Some(text_digest),
+            differs_in: BTreeSet::new(),
+            also_in_callers: false,
+            members: members.iter().map(member).collect(),
+            omitted: None,
+        };
+        change(&mut statement);
+        assert!(statement.is_valid(), "a statement that no source could record");
+        members.iter().fold(self, |scan, (_, work)| scan.recorded_elsewhere(work)).workload(|workload| {
+            let is_member = |query: &&mut QueryStat| members.iter().any(|(id, _)| query.id == *id);
+            for query in workload.queries.iter_mut().filter(is_member) {
+                query.statement = Some(statement.id.clone());
+            }
+            ranked(workload).statements.push(statement);
+        })
+    }
+
+    /// What the source recorded in the same hour for statements that aren't listed.
+    pub fn recorded_elsewhere(self, work: &RecordedWork) -> Self {
+        self.workload(|workload| ranked(workload).whole[0].work.add(work))
     }
 
     pub fn setting(self, name: &str, value: &str) -> Self {
@@ -375,6 +432,23 @@ fn workload() -> Workload {
         eviction_rounds: None,
         source_label: None,
     }
+}
+
+fn ranked(workload: &mut Workload) -> &mut RankedStatements {
+    workload.contributors.get_or_insert_with(|| RankedStatements {
+        whole: vec![recorded_hour(RecordedWork::nothing())],
+        statements: Vec::new(),
+        omitted: None,
+    })
+}
+
+fn recorded_hour(work: RecordedWork) -> RecordedPeriod {
+    let interval = TelemetryInterval {
+        native_id: "71".into(),
+        from: "2026-10-11T10:00:00Z".into(),
+        until: "2026-10-11T11:00:00Z".into(),
+    };
+    RecordedPeriod { interval, work }
 }
 
 fn query(id: &str, text: &str) -> QueryStat {

@@ -29,6 +29,7 @@ pub(crate) mod slow_storage;
 #[cfg(test)]
 mod tests;
 pub(crate) mod untrusted_constraint;
+pub(crate) mod work_share;
 
 pub(crate) use crate::analysis::checks::mssql::hot_rows::HotRowsCheck;
 pub(crate) use crate::analysis::checks::mssql::last_page_insert::LastPageInsertCheck;
@@ -49,6 +50,7 @@ pub(crate) use planning_time::PlanningTimeCheck;
 pub(crate) use replica_lag::ReplicaLagCheck;
 pub(crate) use slow_storage::SlowStorageCheck;
 pub(crate) use untrusted_constraint::UntrustedConstraintCheck;
+pub(crate) use work_share::WorkShareCheck;
 
 #[cfg(test)]
 pub(crate) fn test_access(snapshot: &Snapshot) -> EngineAccess {

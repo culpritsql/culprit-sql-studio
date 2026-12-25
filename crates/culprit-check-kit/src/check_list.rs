@@ -88,6 +88,7 @@ check_list! {
         UnstableQuery = "unstable-query",
         UntrustedConstraint = "untrusted-constraint",
         UnusedIndex = "unused-index",
+        WorkShare = "work-share",
         WorkerPressure = "worker-pressure",
     }
 }

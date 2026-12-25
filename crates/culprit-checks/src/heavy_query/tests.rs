@@ -23,6 +23,7 @@ use culprit_model::{
     workload::QueryCosts,
 };
 
+mod family;
 mod figures;
 
 /// An engine whose plan does real work from a cost of 100, and which puts no cost on a sort.
@@ -90,8 +91,10 @@ fn decided<R>(
     let diagnosis = HeavyDiagnosis::bind(fixture.plans(), catalog, Box::new(native), IntervalHistoryPolicy::NONE);
     let fields = fixture.base().fields();
     let cx = diagnosis.context(fields, fixture.engine().spec(), true);
-    let query = &fields.workload.as_ref().unwrap().queries[0];
-    let case = decide(&cx, fields, query, cx.read(0, query));
+    let workload = fields.workload.as_ref().unwrap();
+    let statement = judged(workload, workload.queries.iter().enumerate()).remove(0);
+    let proof = cx.read(statement.position, statement.query);
+    let case = decide(&cx, fields, statement, proof);
     read(&cx, &case)
 }
 
@@ -448,7 +451,7 @@ fn a_cheap_write_says_what_each_run_costs() {
             q.logical_reads = Some(q.executions);
             q.costs = Some(costs);
         });
-        decided(scan, None, |cx, case| write_cost(cx, case.query, &case.proof))
+        decided(scan, None, |cx, case| write_cost(cx, case.statement.query, &case.proof))
     };
     let update = "UPDATE app.orders SET note = $1 WHERE id = $2";
     let none = QueryCosts::default;
@@ -493,7 +496,7 @@ fn full_page_images_belong_to_a_write_ahead_log() {
             cheap(q);
             q.costs = Some(QueryCosts { log_bytes: Some(1e6), log_full_pages: Some(5e3), ..Default::default() });
         });
-        decided(scan, None, |cx, case| write_cost(cx, case.query, &case.proof))
+        decided(scan, None, |cx, case| write_cost(cx, case.statement.query, &case.proof))
     };
     assert!(said(&WEIGHS_PLANS).contains("full-page images"));
     let other = said(&COUNTS_ROWS);

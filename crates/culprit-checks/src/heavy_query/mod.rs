@@ -12,7 +12,7 @@ use culprit_check_kit::{
     lock_advice::LockHolder,
     recorded_waits::{IntervalHistoryPolicy, WaitSource},
     workload_finding::{
-        QueryImpact, is_heavy_share, query_impact, rate_per_day_of, reads_for_nothing, scans_sentence,
+        QueryImpact, is_heavy_share, query_impact, rate_per_day_of, reads_for_nothing, runs_of_all, scans_sentence,
         severity_for_statement_share, statement_runs,
     },
 };
@@ -20,8 +20,8 @@ use culprit_model::{
     CheckPlans, Fix, MetricKey, PlanPolicy, Profile, Result, Severity, Unit, WorkloadKind,
     catalog::IndexStat,
     finding::{
-        Actionability, AdviceDisposition, Category, Confidence, FindingFacts, FindingRole, QueryRef, Subject,
-        SubjectKind,
+        Actionability, AdviceDisposition, Category, Confidence, FindingFacts, FindingRole, FindingStatement, QueryRef,
+        Subject, SubjectKind,
     },
     format,
     i18n::Message,
@@ -33,7 +33,7 @@ use culprit_model::{
     snapshot::SnapshotBaseFields,
     statement_metrics::{ReadUnit, WriteLog},
     t,
-    workload::{QueryStat, ScanSpan, Workload},
+    workload::{QueryStat, ScanSpan, Workload, share::WorkMeasure},
 };
 use culprit_plans::insights::PlanInput;
 
@@ -53,6 +53,8 @@ pub use shared::{describe_node, reads_table};
 pub use writes::WriteFacts;
 
 use crate::indexes::{AdmittedCatalog, catalog::SearchIndex};
+use crate::query_family::judged::{Judged, judged};
+use crate::work_share;
 use culprit_check_kit::index_findings::plan_target_in;
 use culprit_check_kit::predicate_columns::predicate_columns;
 use fix::*;
@@ -207,7 +209,8 @@ impl Diagnosis for HeavyDiagnosis<'_> {
 
     /// Statements that stopped running don't take the places of those that still run.
     fn list(&self, case: &Self::Case<'_>) -> Option<WorstCases> {
-        let history = query_is_history(case.snapshot.workload.as_ref(), case.query, case.complete);
+        let workload = case.snapshot.workload.as_ref();
+        let history = case.statement.queries.iter().all(|query| query_is_history(workload, query, case.complete));
         Some(WorstCases { most: 6, of: if history { "stopped" } else { "running" } })
     }
 
@@ -216,20 +219,26 @@ impl Diagnosis for HeavyDiagnosis<'_> {
         let base = scan.base().fields();
         let Some(workload) = &base.workload else { return Ok(Vec::new()) };
         let complete = complete_workload(workload, &base.sources);
-        let mut selected = Vec::new();
-        for (position, query) in workload.queries.iter().enumerate() {
-            let share = workload.statement_share(query);
-            if is_heavy_share(share) && scan.application_query_profile(position, self.plans).is_some() {
-                selected.push((position, query, share));
-            }
-        }
-        selected.sort_by(|a, b| b.2.total_cmp(&a.2));
-        selected.sort_by_key(|(_, query, _)| query_is_history(Some(workload), query, complete));
+        let application = workload
+            .queries
+            .iter()
+            .enumerate()
+            .filter(|(position, _)| scan.application_query_profile(*position, self.plans).is_some());
+        let share = |statement: &Judged<'_>| -> f64 {
+            statement.queries.iter().map(|query| workload.statement_share(query)).sum()
+        };
+        let mut selected = judged(workload, application);
+        selected.retain(|statement| is_heavy_share(share(statement)));
+        selected.sort_by(|a, b| share(b).total_cmp(&share(a)));
+        selected.sort_by_key(|statement| {
+            statement.queries.iter().all(|query| query_is_history(Some(workload), query, complete))
+        });
         let cx = self.context(base, profile, complete);
-        Ok(selected
-            .into_iter()
-            .map(|(position, query, _)| decision(decide(&cx, base, query, cx.read(position, query))))
-            .collect())
+        let judge = |statement: Judged<'s>| {
+            let proof = cx.read(statement.position, statement.query);
+            decision(decide(&cx, base, statement, proof))
+        };
+        Ok(selected.into_iter().map(judge).collect())
     }
 
     fn verdict(&self, case: &Self::Case<'_>) -> Verdict {
@@ -253,7 +262,7 @@ pub fn decision(case: HeavyCase<'_>) -> Decision<HeavyCase<'_>> {
     let share = case.impact.share;
     let score = culprit_check_kit::share_score(share);
     let score = if case.ranked_low { score.min(culprit_check_kit::severity_score(Severity::Low)) } else { score };
-    let subject_key = case.query.id.clone();
+    let subject_key = case.statement.query.id.clone();
     let subject = Subject { kind: SubjectKind::Query, name: subject_key.clone() };
     let evidence = Evidence {
         impact: ImpactEvidence {
@@ -262,10 +271,19 @@ pub fn decision(case: HeavyCase<'_>) -> Decision<HeavyCase<'_>> {
             time_ms_per_day: case.impact.per_day_ms,
         },
         metrics: case.metrics.iter().map(|metric| metric.evidence()).collect(),
-        queries: vec![QueryRef { id: subject_key.clone(), plan_node: case.plan_node, note: None }],
+        queries: case
+            .statement
+            .queries
+            .iter()
+            .map(|query| {
+                let shown = std::ptr::eq(*query, case.statement.query);
+                QueryRef { id: query.id.clone(), plan_node: case.plan_node.filter(|_| shown), note: None }
+            })
+            .collect(),
         ..Default::default()
     };
-    let mut facts = FindingFacts { focuses_plan_view: true, ..Default::default() };
+    let recorded_statement = case.recorded.clone();
+    let mut facts = FindingFacts { focuses_plan_view: true, recorded_statement, ..Default::default() };
     if let Lead::Step { plan, share: None, .. } = case.lead {
         facts.uncosted_plan_explained = (!plan.uncosted_steps().is_empty()).then_some(true);
     }
@@ -282,8 +300,11 @@ fn totals_basis(cx: &Context<'_>, query: &QueryStat) -> Option<String> {
     culprit_check_kit::query_health::totals_basis(cx.snapshot.workload.as_ref()?, query)
 }
 
-fn is_stopped(cx: &Context<'_>, query: &QueryStat) -> bool {
-    cx.snapshot.workload.as_ref().is_some_and(|workload| query_stopped(workload, query, cx.complete).is_some())
+/// None of them runs any more. One statement can have several.
+fn is_stopped(cx: &Context<'_>, queries: &[&QueryStat]) -> bool {
+    let stopped = |workload, query| query_stopped(workload, query, cx.complete).is_some();
+    let workload = cx.snapshot.workload.as_ref();
+    workload.is_some_and(|workload| queries.iter().all(|query| stopped(workload, query)))
 }
 
 fn indexes_on<'a>(indexes: &'a [IndexStat], schema: &'a str, table: &'a str) -> impl Iterator<Item = &'a IndexStat> {
@@ -334,7 +355,9 @@ fn verify_between_scans(cx: &Context<'_>, between: &str, session_statement: bool
 }
 pub struct HeavyCase<'a> {
     snapshot: &'a SnapshotBaseFields,
-    query: &'a QueryStat,
+    statement: Judged<'a>,
+    /// What the source recorded for the whole statement, and what else it did most of.
+    recorded: Option<Box<FindingStatement>>,
     complete: bool,
     proof: QueryProof,
     metrics: Vec<metrics::Measurement>,
@@ -455,15 +478,17 @@ fn admitted_plan<'a>(q: &'a QueryStat, proof: &QueryProof) -> Option<PlanInput<'
 pub fn decide<'a>(
     cx: &Context<'_>,
     snapshot: &'a SnapshotBaseFields,
-    q: &'a QueryStat,
+    statement: Judged<'a>,
     proof: QueryProof,
 ) -> HeavyCase<'a> {
     let w = snapshot.workload.as_ref().expect("workload present");
-    let impact = query_impact(w, &[q]).expect("query present");
+    let q = statement.query;
+    let impact = query_impact(w, &statement.queries).expect("query present");
     let scans = w.scans_of(q);
     // Runs a day at the pace it ran: over Culprit's scans where they measured it, a burst's own total, never
     // extrapolated to a day.
-    let per_day_runs = scans.map(|s| s.per_day(s.runs)).or_else(|| rate_per_day_of(w, &[q], q.executions));
+    let per_day_runs =
+        scans.map(|s| s.per_day(s.runs)).or_else(|| rate_per_day_of(w, &statement.queries, statement.runs()));
     let input = admitted_plan(q, &proof);
     let kind = proof.kind.unwrap_or(StatementKind::Other);
     let profile = cx.profile;
@@ -484,7 +509,7 @@ pub fn decide<'a>(
         .filter(|_| hot.is_none() && idle.is_none() && lookups.is_none() && !cheap_plan)
         .and_then(|p| Some((p, whole_table_scan(p.wire())?)));
     let wait = dominant_wait(q).filter(|_| idle.is_none());
-    let mut severity = severity_for_statement_share(w, &[q], impact.share);
+    let mut severity = severity_for_statement_share(w, &statement.queries, impact.share);
     let mut ranked_low = false;
     let mut confidence = Confidence::High;
     let mut plan_node = hot.map(|(_, n)| n.id);
@@ -561,10 +586,10 @@ pub fn decide<'a>(
             None => Lead::Unexplained,
         },
     };
-    let readings = metrics::read(w, q, scans, &proof, kind, profile, impact.share);
+    let readings = metrics::read(w, &statement, scans, &proof, kind, profile, impact.share);
     HeavyCase {
         snapshot,
-        query: q,
+        recorded: statement.family.and_then(|family| work_share::facts(w, family)),
         complete: cx.complete,
         metrics: readings,
         profile,
@@ -575,7 +600,8 @@ pub fn decide<'a>(
         confidence,
         actionability,
         kind,
-        stopped: is_stopped(cx, q),
+        stopped: is_stopped(cx, &statement.queries),
+        statement,
         recent: scans
             .filter(|s| s.is_recent(q) && s.share() > w.share_of(q.total_time_ms, q) && !w.cadence(q).is_burst()),
         title,
@@ -635,7 +661,7 @@ pub(crate) fn title_with_cost<P, C, V, W: ExaminedWait>(
 }
 
 fn render(cx: &Context<'_>, case: &HeavyCase<'_>) -> Words {
-    let q = case.query;
+    let q = case.statement.query;
     let snapshot = cx.snapshot;
     let handle = query_title(cx, q);
     let time = time_noun(snapshot.workload.as_ref());
@@ -710,6 +736,14 @@ fn render(cx: &Context<'_>, case: &HeavyCase<'_>) -> Words {
     };
     let window = workload.map(Workload::window_phrase).unwrap_or_default();
     let mut summary = vec![match &case.recent {
+        _ if case.statement.is_several() => t!(
+            "check.heavy_query.summary.together",
+            runs = runs_of_all(workload, &case.statement.queries),
+            mean = format::duration(case.statement.time_ms() / case.statement.runs().max(1.0)),
+            share = &share,
+            of = &of,
+            window = &window
+        ),
         Some(s) => t!(
             "check.heavy_query.summary.recent",
             source = workload.map_or_else(|| t!("check.heavy_query.the_statistics"), |w| w.source_name()),
@@ -759,6 +793,9 @@ fn render(cx: &Context<'_>, case: &HeavyCase<'_>) -> Words {
             }
         }),
     }];
+    if let Some(shown) = q.native_identity.as_ref().filter(|_| case.statement.is_several()) {
+        summary.push(t!("check.heavy_query.summary.costliest_id", id = &shown.query_id));
+    }
     let waits = WaitWords::new(cx.profile, cx.profile.server_name(&snapshot.server), workload, q);
     match &case.lead {
         Lead::Idle(idle) => summary.push(idle.evidence(&waits)),
@@ -805,6 +842,9 @@ fn render(cx: &Context<'_>, case: &HeavyCase<'_>) -> Words {
     }
     if case.statistics_maintenance {
         summary.push(t!("check.heavy_query.summary.statistics_maintenance"));
+    }
+    if let Some(recorded) = &case.recorded {
+        summary.extend(work_share::whole_statement(recorded, WorkMeasure::Elapsed));
     }
     f.summary = summary.join(" ");
     for metric in &case.metrics {

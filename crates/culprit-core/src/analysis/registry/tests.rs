@@ -390,6 +390,7 @@ const ENGINES_OF_EACH_CHECK: &str = "
     jit-overhead               postgres
     log-volume                 mssql postgres
     lock-time                  mssql postgres yugabyte mysql sqlite clickhouse
+    work-share                 mssql mysql
     big-result                 mssql postgres yugabyte mysql
     hot-rows                   mssql
     lock-escalations           mssql

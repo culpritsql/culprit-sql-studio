@@ -52,6 +52,7 @@ pub static ANALYSIS_POLICY: EngineAnalysisPolicy = EngineAnalysisPolicy {
         SharedCheck::UnencryptedConnections,
         SharedCheck::UnindexedForeignKey,
         SharedCheck::UnusedIndex,
+        SharedCheck::WorkShare,
         SharedCheck::WorkerPressure,
     ],
     connection_churn: Some(&crate::connection_churn::RULE),

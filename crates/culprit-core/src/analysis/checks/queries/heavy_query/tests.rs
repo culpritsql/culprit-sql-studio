@@ -28,7 +28,8 @@ fn with_query<T>(
     test: impl for<'s> FnOnce(&HeavyDiagnosis<'_>, &Scan<'s>, HeavyCase<'s>) -> T,
 ) -> T {
     with_context(snapshot, query, |cx, diagnosis, scan, q, proof| {
-        let case = portable::decide(cx, scan.base().fields(), q, proof);
+        let statement = culprit_checks::query_family::judged::Judged::alone(proof.position, q);
+        let case = portable::decide(cx, scan.base().fields(), statement, proof);
         test(diagnosis, scan, case)
     })
 }

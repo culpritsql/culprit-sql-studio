@@ -223,6 +223,7 @@ check_table! {
         Postgres::JitOverhead => signals::JitOverheadCheck,
         Shared::LogVolume => signals::LogVolumeCheck,
         Shared::LockTime => signals::LockTimeCheck,
+        Shared::WorkShare => signals::WorkShareCheck,
         Shared::BigResult => signals::BigResultCheck,
         Mssql::HotRows => signals::HotRowsCheck,
         Mssql::LockEscalations => signals::LockEscalationsCheck,

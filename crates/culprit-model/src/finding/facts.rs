@@ -34,6 +34,10 @@ pub struct FindingFacts {
     #[ts(optional)]
     pub deadlock_group: Option<crate::plan::deadlock::DeadlockGroup>,
     pub lock_wait: Option<FindingLockWait>,
+    /// The whole statement that the finding is about, as its source recorded it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub recorded_statement: Option<Box<FindingStatement>>,
     pub plan_change: Option<FindingPlanChange>,
     /// Alternate wording from the same diagnosis, used only while composing findings.
     #[serde(skip)]
@@ -618,6 +622,16 @@ pub enum NothingToCheck {
     UntilItReturns,
     /// The table is too small for the change to matter yet.
     WhileSmall,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = crate)]
+pub struct FindingStatement {
+    /// All queries that are this statement, with their plans and what each of them did.
+    pub statement: crate::workload::family::StatementFamily,
+    /// Every kind of work of which it did most, the largest share first.
+    pub shares: Vec<crate::workload::share::RecordedShare>,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]

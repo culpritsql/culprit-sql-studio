@@ -1472,6 +1472,7 @@ prefixes = [
   "check.unused_index.metric.",
   "check.unused_index.title.",
   "check.unused_index.verify.",
+  "check.work_share.",
   "check.worker_pressure.impact.",
   "check.worker_pressure.info.",
   "check.worker_pressure.metric.",

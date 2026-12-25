@@ -51,6 +51,7 @@ pub mod unstable_query;
 pub mod untrusted_constraint;
 pub mod views;
 pub mod waits;
+pub mod work_share;
 pub mod worker_pressure;
 mod workload_evidence;
 

@@ -49,6 +49,9 @@ fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::workload::family::WorkExtent::export(&config)?;
     crate::workload::share::OmittedStatements::export(&config)?;
     crate::workload::share::RankedStatements::export(&config)?;
+    crate::workload::share::RecordedShare::export(&config)?;
+    crate::workload::share::ShareOf::export(&config)?;
+    crate::workload::share::WorkMeasure::export(&config)?;
     crate::workload::StatementTemporaryWork::export(&config)?;
     crate::workload::ParallelWorkerCounts::export(&config)?;
     crate::workload::StatementWorkBaseline::export(&config)?;
@@ -218,6 +221,7 @@ fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::finding::IndexAdviceRole::export(&config)?;
     crate::finding::Finding::<crate::finding::FindingFacts>::export(&config)?;
     crate::finding::FindingFacts::export(&config)?;
+    crate::finding::FindingStatement::export(&config)?;
     crate::finding::FindingMessages::export(&config)?;
     crate::error::DatabaseFailure::export(&config)?;
     crate::error::ErrorDiagnostic::export(&config)?;

@@ -82,13 +82,14 @@ impl Measurement {
 
 pub(super) fn read(
     w: &Workload,
-    q: &QueryStat,
+    statement: &Judged<'_>,
     scans: Option<ScanSpan>,
     proof: &QueryProof,
     kind: StatementKind,
     profile: &Profile,
     share: f64,
 ) -> Vec<Measurement> {
+    let q = statement.query;
     let count = |label, value, unit| Measurement { label, value: MetricValue::Number { value, unit } };
     let mut out = Vec::new();
     let slow = w.kind() == Some(WorkloadKind::SlowLog);
@@ -125,14 +126,18 @@ pub(super) fn read(
         }
     } else {
         out.push(count(Label::Share(slow), share, Unit::Ratio));
-        if w.per_day_measured(q.executions).is_some() {
-            if let Some(runs) = w.runs_per_day_of(q) {
+        if statement.is_several() || w.per_day_measured(q.executions).is_some() {
+            if let Some(runs) = statement.total(|query| w.runs_per_day_of(query)) {
                 out.push(count(Label::Key(key!("common.metric.runs_per_day")), runs, Unit::Count));
             } else {
-                out.push(count(Label::Key(key!("common.metric.runs")), q.executions, Unit::Count));
+                out.push(count(Label::Key(key!("common.metric.runs")), statement.runs(), Unit::Count));
             }
         }
-        out.push(count(Label::Key(key!("common.metric.average_duration")), w.statement_mean_ms(q), Unit::Ms));
+        let mean = match statement.is_several() {
+            true => statement.time_ms() / statement.runs().max(1.0),
+            false => w.statement_mean_ms(q),
+        };
+        out.push(count(Label::Key(key!("common.metric.average_duration")), mean, Unit::Ms));
     }
     if let Some(reads) = q.reads_per_execution() {
         let unit = profile.statement_metrics().reads;
@@ -143,8 +148,9 @@ pub(super) fn read(
     {
         out.push(count(Label::Rows { per_run: rows, runs: q.executions }, rows, Unit::Rows));
     }
-    if let Some(cpu) = q.cpu_time_ms.filter(|_| q.total_time_ms > 0.0) {
-        out.push(count(Label::Key(key!("common.metric.cpu_share")), (cpu / q.total_time_ms).min(1.0), Unit::Ratio));
+    if let Some(cpu) = statement.total(|query| query.cpu_time_ms).filter(|_| statement.time_ms() > 0.0) {
+        let share = (cpu / statement.time_ms()).min(1.0);
+        out.push(count(Label::Key(key!("common.metric.cpu_share")), share, Unit::Ratio));
     }
     if let Some((_, _, names)) = proof.write.triggers.as_ref().filter(|_| kind == StatementKind::Write) {
         out.push(Measurement {

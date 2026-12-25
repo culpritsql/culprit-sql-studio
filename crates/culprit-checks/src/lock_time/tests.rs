@@ -8,7 +8,7 @@ use culprit_model::{
     Severity,
     finding::Finding,
     waits::{QueryWaitCoverage, WaitStat},
-    workload::{Spread, Timeline, TimelineSource},
+    workload::{Spread, Timeline, TimelineSource, family::RecordedWork},
 };
 
 use super::*;
@@ -263,4 +263,38 @@ fn row_versioning_is_suggested_only_for_a_read() {
     assert!(candidate(read, owner()));
     assert!(!candidate(write, owner()));
     assert!(!candidate(read, None), "the engine already keeps row versions");
+}
+
+/// Each ID waited less than a finding needs. One of them has no proof of its own.
+#[test]
+fn the_lock_waits_of_all_ids_of_one_statement_are_judged_together() {
+    let waited = |ms: f64| {
+        move |query: &mut culprit_model::workload::QueryStat| {
+            query.total_time_ms = 10_000.0;
+            query.waits = vec![WaitStat {
+                mechanism: None,
+                category: Some(WaitClass::Lock),
+                wait_type: None,
+                wait_ms: Some(ms),
+                tasks: None,
+            }];
+        }
+    };
+    let work = RecordedWork { calls: 1_000.0, elapsed_ms: Some(10_000.0), ..RecordedWork::nothing() };
+    let apart = |second: f64| {
+        ScanFixture::healthy().query("one", "UPDATE app.orders SET state = 1", waited(6_000.0)).query(
+            "two",
+            "UPDATE app.orders SET state = 1",
+            waited(second),
+        )
+    };
+    let together =
+        |second: f64| apart(second).recorded_statement("0A", &[("one", work.clone()), ("two", work.clone())]);
+    assert!(lock_waits(&apart(4_000.0)).is_empty());
+    assert!(lock_waits(&together(3_999.0)).is_empty(), "the limit stays at 10 seconds");
+    let findings = lock_waits(&together(4_000.0));
+    let [finding] = findings.as_slice() else { panic!("{findings:#?}") };
+    assert_eq!(finding.facts.lock_wait.as_ref().unwrap().ms, 10_000.0);
+    assert_eq!(finding.queries.len(), 2);
+    assert!(finding.facts.recorded_statement.is_some() && finding.summary.contains("2 IDs"), "{}", finding.summary);
 }

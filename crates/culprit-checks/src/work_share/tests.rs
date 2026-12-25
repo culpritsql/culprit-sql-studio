@@ -1,0 +1,108 @@
+use super::*;
+use culprit_check_kit::test_support::{ScanFixture, findings};
+use culprit_model::{
+    finding::Finding,
+    workload::{RecordedTotals, RecordedWaits, family::RecordedWork},
+};
+
+fn work(calls: f64, elapsed_ms: f64, lock_ms: f64) -> RecordedWork {
+    let waits = RecordedWaits { known_ms: [(WaitClass::Lock, lock_ms)].into(), unassigned_ms: 0.0 };
+    let totals = RecordedTotals { waits: Some(waits), ..RecordedTotals::nothing() };
+    RecordedWork { calls, elapsed_ms: Some(elapsed_ms), cpu_ms: None, totals, ..RecordedWork::nothing() }
+}
+
+const UPDATE: &str = "UPDATE app.orders SET state = 1 WHERE id = 7";
+
+/// The hour at 04:00 of the second case: nearly all lock waits, and very little time.
+fn locks() -> ScanFixture {
+    ScanFixture::healthy()
+        .query("update", UPDATE, |_| {})
+        .recorded_statement("0A", &[("update", work(1_014.0, 6_000.0, 4_849.0))])
+        .recorded_elsewhere(&work(50_000.0, 1_240_205.0, 106.0))
+}
+
+fn found(scan: ScanFixture) -> Vec<Finding> {
+    findings(&scan.admit(), &WorkShareDiagnosis)
+}
+
+#[test]
+fn a_statement_with_nearly_all_lock_waits_is_named_with_how_little_time_it_is() {
+    let findings = found(locks());
+    let [finding] = findings.as_slice() else { panic!("{findings:#?}") };
+    assert_eq!((finding.id.as_str(), finding.severity), ("work-share:update", Severity::Low));
+    assert!(finding.title.contains("97.9% of all recorded lock waits (4.8 s of 5 s)"), "{}", finding.title);
+    for said in ["1,014 times", "4.78 ms for each run", "6 s, 0.5% of all recorded run time"] {
+        assert!(finding.summary.contains(said), "{said}: {}", finding.summary);
+    }
+    assert!(finding.summary.contains("Earlier hours weren't compared"), "{}", finding.summary);
+    assert_eq!(finding.impact.db_time_share, None, "a share of the lock waits isn't one of the time");
+    assert!(finding.fix.as_ref().unwrap().summary.contains("doesn't say who held the locks"));
+    let recorded = finding.facts.recorded_statement.as_ref().unwrap();
+    assert_eq!((recorded.shares.len(), recorded.shares[0].own), (1, 4_849.0));
+}
+
+#[test]
+fn half_of_a_second_is_the_least_that_is_named() {
+    let of = |own: f64, rest: f64| {
+        found(
+            ScanFixture::healthy()
+                .query("update", UPDATE, |_| {})
+                .recorded_statement("0A", &[("update", work(10.0, 2_000.0, own))])
+                .recorded_elsewhere(&work(10.0, 90_000.0, rest)),
+        )
+        .len()
+    };
+    assert_eq!((of(1_000.0, 1_000.0), of(999.0, 10.0), of(1_000.0, 1_001.0)), (1, 0, 0));
+}
+
+#[test]
+fn every_share_of_one_statement_is_in_one_finding() {
+    let both = ScanFixture::healthy()
+        .query("update", UPDATE, |_| {})
+        .recorded_statement("0A", &[("update", work(100.0, 60_000.0, 50_000.0))])
+        .recorded_elsewhere(&work(100.0, 40_000.0, 10_000.0));
+    let findings = found(both);
+    let [finding] = findings.as_slice() else { panic!("{findings:#?}") };
+    assert!(finding.title.contains("83.3% of all recorded lock waits"), "{}", finding.title);
+    assert!(
+        finding.summary.contains("It also has 60% of all recorded run time (1 min of 1.7 min)"),
+        "{}",
+        finding.summary
+    );
+    assert!(!finding.summary.contains("All its runs together"), "the time is said once: {}", finding.summary);
+}
+
+#[test]
+fn a_hash_without_a_text_is_named_after_a_proven_statement_with_the_same_share() {
+    let half = |hash: &str, id: &str, scan: ScanFixture, proven: bool| {
+        let members = [(id, work(10.0, 2_000.0, 2_000.0))];
+        if proven { scan.recorded_statement(hash, &members) } else { scan.recorded_hash(hash, &members) }
+    };
+    let scan = half("0A", "gone", ScanFixture::healthy().query("update", UPDATE, |_| {}), false);
+    let findings = found(half("0B", "update", scan, true));
+    let ids: Vec<_> = findings.iter().map(|finding| finding.id.as_str()).collect();
+    assert_eq!(ids, ["work-share:update", "work-share:0A"]);
+    assert_eq!((findings[0].confidence, findings[1].confidence), (Confidence::High, Confidence::Medium));
+    assert!(findings[1].title.starts_with("The statement with the hash 0A"), "{}", findings[1].title);
+    assert!(findings[0].caveats.is_empty() && findings[1].caveats[0].contains("can be different statements"));
+}
+
+#[test]
+fn a_statement_that_others_call_says_that_its_time_is_in_theirs_too() {
+    let called = |also_in_callers| {
+        let scan = ScanFixture::healthy().query("update", UPDATE, |_| {});
+        let change = |family: &mut StatementFamily| family.also_in_callers = also_in_callers;
+        found(scan.recorded_family("0A", &[("update", work(10.0, 9_000.0, 0.0))], change))
+    };
+    let says = |findings: Vec<Finding>| findings[0].summary.contains("Other statements call it");
+    assert!(says(called(true)) && !says(called(false)));
+}
+
+#[test]
+fn a_statement_that_is_not_the_applications_is_left_out() {
+    let own = |text: &str| {
+        ScanFixture::healthy().query("one", text, |_| {}).recorded_statement("0A", &[("one", work(10.0, 9_000.0, 0.0))])
+    };
+    assert_eq!(found(own(UPDATE)).len(), 1);
+    assert!(found(own("/* culprit */ SELECT 1")).is_empty());
+}

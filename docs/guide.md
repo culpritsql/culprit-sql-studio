@@ -29,6 +29,7 @@ These are examples; `culprit checks` lists the current checks. [Engine parity](p
 | `plan-warnings` | Type mismatches that block index seeks, spills to disk, missing join predicates, missing statistics |
 | `chatty-query` | Repeated small queries that may indicate polling or an N+1 pattern; request-level evidence is needed to confirm the cause |
 | `heavy-query` | Single statements that dominate database time, and what their plan spends it on |
+| `work-share` | A statement that did most of one kind of recorded work, such as the waits for locks, even if it needed little time |
 | `plan-regression` | Query Store saw a query get much slower after its plan changed |
 | `regression` | A query got much slower at a point in the window: when it started, by how much, and whether a plan change coincides |
 | `unstable-query` | The same statement has widely varying durations; source evidence guides the possible causes |
