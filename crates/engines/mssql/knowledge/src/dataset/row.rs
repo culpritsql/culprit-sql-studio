@@ -1,8 +1,6 @@
 //! One row per dataset, for what the collection path and the checks have to know about it.
 use super::{DatabaseAnalysis, IncidentFamily, LocalResourceRead, MssqlDataset, UnscopedRead};
-use crate::check_list::MssqlCheck;
 use crate::resources::processor_capture::ProcessorRead;
-use culprit_check_kit::ListedCheck;
 use culprit_model::derived_diagnosis::EvidenceUse;
 use culprit_mssql_portable::capture::MssqlChangeCaptureFamily;
 use culprit_protocol::{TelemetryStream, saved_scan::ScanUse};
@@ -267,7 +265,7 @@ pub(super) fn row(dataset: MssqlDataset) -> Row {
             commit_point: false,
             local: None,
             incident: None,
-            scan: ScanUse::awaits([MssqlCheck::MemoryGrant.id()]),
+            scan: ScanUse::Read(DatabaseAnalysis::MemoryGrants),
         },
         MssqlDataset::CachedRuntime => Row {
             local: Some(LocalResourceRead::Measurement),

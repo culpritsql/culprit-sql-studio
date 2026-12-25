@@ -10,7 +10,7 @@ use crate::{
     wait_semantics::{WaitCounterObservation, counters::WaitCounterRead},
 };
 use culprit_model::{
-    Capability, CheckId, Result, SourceOutcome,
+    Capability, CaptureIdentity, CheckId, Result, SourceOutcome,
     catalog::{IndexStat, MissingIndex, Setting, TableStat},
     derived_diagnosis::EvidenceUse,
     finding::FindingCause,
@@ -120,6 +120,7 @@ pub trait SavedRow {
 
 /// One saved capture whose rows were checked together.
 pub struct SavedCapture<'a, Own, Source, Row> {
+    pub identity: &'a CaptureIdentity,
     pub source: &'a Source,
     /// What the engine recorded about the read itself.
     pub scope: Option<&'a Own>,

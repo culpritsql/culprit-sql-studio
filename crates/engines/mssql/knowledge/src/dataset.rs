@@ -130,6 +130,7 @@ pub enum DatabaseAnalysis {
     IndexCounters,
     Tuning,
     Compilations,
+    MemoryGrants,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

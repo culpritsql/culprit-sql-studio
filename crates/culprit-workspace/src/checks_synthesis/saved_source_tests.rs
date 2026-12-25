@@ -91,7 +91,6 @@ fn every_recipe_of_every_engine_reaches_a_check_or_says_why_not() {
         ("mssql.managed-instance-resource-history", &["tier-limit"]),
         ("mssql.pool-resource-history", &["tier-limit"]),
         ("mssql.resource-history", &["tier-limit"]),
-        ("mssql.statement-grants", &["memory-grant"]),
         ("yugabyte.operational", &[]),
     ];
     // The engine has a read of its own for these.
@@ -173,9 +172,8 @@ async fn a_capture_that_no_check_reads_publishes_the_reason_or_the_awaited_check
     };
     let native = |dataset| SnapshotDataset::Native(NativeDataset::Mssql(dataset));
 
-    let (grants, found) = published(capture(native(MssqlDataset::StatementGrants))).await;
-    let DerivedOutputCoverage::AwaitsCheck { checks } = grants else { panic!("{grants:?}") };
-    assert_eq!(checks, ["memory-grant"]);
+    let (runtime, found) = published(capture(native(MssqlDataset::CachedRuntime))).await;
+    assert_eq!(runtime, DerivedOutputCoverage::AwaitsCheck { checks: vec![] });
     assert!(found.is_empty());
 
     let (memory, found) = published(capture(native(MssqlDataset::MemoryFailures))).await;
@@ -324,6 +322,35 @@ async fn a_saved_late_copy_is_reported_only_when_the_capture_before_shows_it_too
     // Late before and in time now: there is nothing to confirm.
     assert_eq!(judged(Some(geo_link(7200)), geo_link(0)).await, nothing_to_say);
     assert_eq!(judged(None, geo_link(0)).await, nothing_to_say);
+}
+
+#[tokio::test]
+async fn a_saved_cache_entry_is_reported_when_it_reserves_far_more_memory_than_it_uses() {
+    use crate::capture_fixtures::statement_grants::{StatementGrantCase, statement_grant_evidence};
+    let judged = async |runs, granted, used| {
+        let (source, mut rows) = statement_grant_evidence(StatementGrantCase::Complete);
+        for row in &mut rows {
+            let TelemetryRecord::Operational(row) = row else { panic!("a cache entry") };
+            let ObservationBody::Engine(EngineFact::Mssql(MssqlFact::MssqlStatementGrants(row))) = &mut row.body else {
+                panic!("a cache entry")
+            };
+            let count = |value: u64| Some(Counter::new(value));
+            (row.executions, row.total_grant_kibibytes, row.total_used_kibibytes) =
+                (count(runs), count(granted), count(used));
+        }
+        let capture = seal_operational(source, rows).await;
+        let output = policy().synthesize_captures(&capture, &[], RECORDED_AT, &display()).unwrap();
+        output.validate().unwrap();
+        assert_eq!(output.description.output_coverage.findings, DerivedOutputCoverage::Evaluated);
+        // Each finding leads to the row of its own entry.
+        assert!(output.findings.iter().all(|row| row.finding.check == "memory-grant" && row.inputs.len() == 1));
+        output.findings.len()
+    };
+    let megabytes = |count: u64| count * 1024;
+    assert_eq!(judged(5, megabytes(250), megabytes(62)).await, 2);
+    assert_eq!(judged(4, megabytes(200), megabytes(1)).await, 0, "too few runs");
+    assert_eq!(judged(5, megabytes(249), megabytes(1)).await, 0, "less than 50 MB a run");
+    assert_eq!(judged(5, megabytes(250), megabytes(63)).await, 0, "more than a quarter used");
 }
 
 /// The saved checkpoints of a PostgreSQL server, of this version and in these numbers.

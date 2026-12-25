@@ -64,6 +64,12 @@ pub struct PressureNative {
     pub resource_counters: Option<Vec<culprit_model::native_counters::NativeCounterSet>>,
 }
 
+impl From<crate::telemetry::StatementGrantSnapshot> for PressureNative {
+    fn from(grants: crate::telemetry::StatementGrantSnapshot) -> Self {
+        Self { grants: vec![grants], ..Default::default() }
+    }
+}
+
 impl From<RetentionSnapshot> for PressureNative {
     fn from(retention: RetentionSnapshot) -> Self {
         Self { retention: Some(retention), ..Default::default() }

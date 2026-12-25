@@ -275,7 +275,16 @@ where
                 let statements = texts.as_ref().map(QueryDefinitionSelection::evidence);
                 let before = beside.before.map(|before| earlier(CapturedRows::verified_points(before)?, before));
                 let before = before.transpose()?;
-                let capture = SavedCapture { source, scope, settings: &settings, statements, before, rows, complete };
+                let capture = SavedCapture {
+                    identity: &original.original().capture,
+                    source,
+                    scope,
+                    settings: &settings,
+                    statements,
+                    before,
+                    rows,
+                    complete,
+                };
                 let parts = explain(&capture)?;
                 write_parts(parts, source, &capture.rows, complete, snapshot, measured)?;
                 snapshot.settings = settings;
@@ -287,7 +296,16 @@ where
                 let before = beside.before.map(|before| earlier(own_facts(before, self.fact)?, before)).transpose()?;
                 let complete = original.is_read_complete();
                 let settings = &snapshot.settings;
-                let capture = SavedCapture { source, scope: None, settings, statements: None, before, rows, complete };
+                let capture = SavedCapture {
+                    identity: &original.original().capture,
+                    source,
+                    scope: None,
+                    settings,
+                    statements: None,
+                    before,
+                    rows,
+                    complete,
+                };
                 let parts = explain(&capture)?;
                 write_parts(parts, source, &[], complete, snapshot, measured)
             }

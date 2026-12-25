@@ -12,7 +12,7 @@ use crate::{
     dataset::{DatabaseAnalysis, DatasetRules, MssqlDataset},
     facts::{MssqlFact, selected::SelectedRead, snapshot::SnapshotSample},
     operations::reads::cleanup::RetainedCleanup,
-    plan_cache::summary::PlanCacheSummary,
+    plan_cache::{grants::StatementGrantSnapshot, runtime::read::StatementSource, summary::PlanCacheSummary},
     query_store::{
         self, RecordedMode,
         compilation::{
@@ -51,20 +51,20 @@ use culprit_protocol::{
     source_observation::CollectionSource,
     wait_semantics::{WaitCounterObservation, counters::WaitCounterRead},
 };
-use std::convert::Infallible;
+use std::marker::PhantomData;
 
 type Fact<Session, Lock, Source, Row> = MssqlFact<RequestPoint<Session, Lock>, Source, Row>;
-type Parts<Session, Lock, Source, Row> = Result<ScanParts<Fact<Session, Lock, Source, Row>, MssqlParts>>;
+type Parts<Session, Lock, Source, Row> = Result<ScanParts<Fact<Session, Lock, Source, Row>, MssqlParts<Source>>>;
 /// A capture whose rows aren't samples of their own.
 type FactCapture<'a, Session, Lock, Source, Row> =
     SavedCapture<'a, Fact<Session, Lock, Source, Row>, Source, Fact<Session, Lock, Source, Row>>;
 
 /// What only a scan of SQL Server has a place for.
-pub enum MssqlParts {}
+pub struct MssqlParts<Source>(PhantomData<Source>);
 
-impl OwnParts for MssqlParts {
+impl<Source> OwnParts for MssqlParts<Source> {
     type Scan = MssqlSnapshotFacts;
-    type Pressure = Infallible;
+    type Pressure = StatementGrantSnapshot<Source>;
     type Index = MssqlIndexExt;
 }
 
@@ -75,6 +75,8 @@ pub trait ScanSource<Row>:
     + OperationalSource<Row, NativeDataset: From<MssqlDataset> + PartialEq>
     + HistorySource<Record: for<'a> From<&'a QueryDefinition>>
     + DefinitionSource
+    + StatementSource
+    + Clone
 {
 }
 
@@ -84,6 +86,8 @@ impl<Source, Row> ScanSource<Row> for Source where
         + OperationalSource<Row, NativeDataset: From<MssqlDataset> + PartialEq>
         + HistorySource<Record: for<'a> From<&'a QueryDefinition>>
         + DefinitionSource
+        + StatementSource
+        + Clone
 {
 }
 
@@ -115,7 +119,7 @@ where
     Source: ScanSource<Row> + 'static,
     Row: ScanRow<Self> + 'static,
 {
-    type Recorded = MssqlParts;
+    type Recorded = MssqlParts<Source>;
 
     fn use_in_scan(source: SavedSource<MssqlDataset>) -> ScanAnswer<Self, Source, Row> {
         use DatasetFields::*;
@@ -143,6 +147,7 @@ where
                     DatabaseAnalysis::IndexCounters => ScanRead::Rows(index_counters),
                     DatabaseAnalysis::Tuning => ScanRead::Facts(tuning),
                     DatabaseAnalysis::Compilations => ScanRead::WithStatements(compilations),
+                    DatabaseAnalysis::MemoryGrants => ScanRead::Rows(memory_grants),
                 }),
             },
         }
@@ -368,6 +373,33 @@ where
     let mut parts = ScanParts::new(ScanSources::Explained(vec![outcome]));
     parts.facts.push(MssqlFact::QueryCompilation(Box::new(read.into())));
     parts.about = capture.rows.iter().map(|(position, row)| (row.sample().key.to_owned(), *position)).collect();
+    Ok(parts)
+}
+
+/// How much memory the cached statements reserved and used. A finding names its entry in the cache.
+fn memory_grants<Session, Lock, Source, Row>(
+    capture: &SavedCapture<'_, Fact<Session, Lock, Source, Row>, Source, Row>,
+) -> Parts<Session, Lock, Source, Row>
+where
+    Session: RequestSession + 'static,
+    Lock: ActivityLock + 'static,
+    Source: ScanSource<Row> + 'static,
+    Row: ScanRow<Fact<Session, Lock, Source, Row>> + 'static,
+{
+    let rows = capture.rows().map(|row| match row.native_fact() {
+        Some(MssqlFact::MssqlStatementGrants(grants)) => Ok(grants.as_ref().clone()),
+        _ => Err(locate_error!(invalid())),
+    });
+    let grants = StatementGrantSnapshot {
+        capture: capture.identity.clone(),
+        description: capture.source.clone(),
+        observations: rows.collect::<Result<_>>()?,
+    };
+    let mut parts = ScanParts::new(ScanSources::AsRead);
+    for (row, &(position, _)) in grants.observations.iter().zip(&capture.rows) {
+        parts.about.push((grants.entry_key(row)?, position));
+    }
+    parts.own_pressure = Some(grants);
     Ok(parts)
 }
 
