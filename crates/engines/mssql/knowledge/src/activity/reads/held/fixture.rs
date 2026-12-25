@@ -240,9 +240,12 @@ pub fn baseline_reader(rows: Vec<NativeRow>) -> ActivityReader<FakeRead> {
     reader(vec![Ok(vec![before]), Ok(rows), Ok(vec![after])], IdentityDetail::AzureDatabase)
 }
 
-pub fn census_row(id: i64, request: Option<i64>, native_state: &str) -> NativeRow {
-    let base = metadata(id);
-    let mut columns = base.columns().map(|(name, value)| (name, value.clone())).collect::<Vec<_>>();
+/// The census asks for more about a session than the other reads do.
+pub fn with_session(row: &NativeRow, native_state: &str) -> NativeRow {
+    let is_null = |name| matches!(row.get(name), Some(Val::Null));
+    let of_request = |value| if is_null("request_id") { Val::Null } else { value };
+    let opened_by_user = if is_null("transaction_id") { Val::Null } else { Val::Bool(true) };
+    let mut columns = row.columns().map(|(name, value)| (name, value.clone())).collect::<Vec<_>>();
     columns.extend([
         ("session_context_collected", Val::Int(1)),
         ("session_database_id", Val::Int(7)),
@@ -252,23 +255,23 @@ pub fn census_row(id: i64, request: Option<i64>, native_state: &str) -> NativeRo
         ("host_process_id", Val::Int(0)),
         ("client_version", Val::Null),
         ("session_elapsed_ms", Val::Int(123456)),
-        ("request_transaction_id", Val::Int(123)),
-        ("request_nest_level", Val::Int(0)),
+        ("request_transaction_id", of_request(Val::Int(123))),
+        ("request_nest_level", of_request(Val::Int(0))),
         ("request_statement_handle", Val::Null),
         ("request_statement_context", Val::Null),
         ("request_plan_hash", Val::Null),
-        ("transaction_opened_by_user", Val::Bool(true)),
-        (
-            "request_connection_id",
-            if request.is_some() { Val::Text("a8a44410-5033-4db1-9e90-79354ab31702".into()) } else { Val::Null },
-        ),
+        ("transaction_opened_by_user", opened_by_user),
+        ("request_connection_id", of_request(Val::Text("a8a44410-5033-4db1-9e90-79354ab31702".into()))),
     ]);
-    let row = NativeRow::of(&columns);
+    NativeRow::of(&columns)
+}
+
+pub fn census_row(id: i64, request: Option<i64>, native_state: &str) -> NativeRow {
     if let Some(request) = request {
-        return replace(&row, &[("request_id", Val::Int(request))]);
+        return with_session(&replace(&metadata(id), &[("request_id", Val::Int(request))]), native_state);
     }
-    replace(
-        &row,
+    let idle = replace(
+        &metadata(id),
         &[
             ("request_id", Val::Null),
             ("request_database_id", Val::Null),
@@ -280,9 +283,6 @@ pub fn census_row(id: i64, request: Option<i64>, native_state: &str) -> NativeRo
             ("open_transaction_count", Val::Int(0)),
             ("transaction_id", Val::Null),
             ("transaction_start", Val::Null),
-            ("request_transaction_id", Val::Null),
-            ("request_nest_level", Val::Null),
-            ("transaction_opened_by_user", Val::Null),
             ("elapsed_ms", Val::Null),
             ("wait_type", Val::Null),
             ("wait_ms", Val::Null),
@@ -292,5 +292,6 @@ pub fn census_row(id: i64, request: Option<i64>, native_state: &str) -> NativeRo
             ("statement_start", Val::Null),
             ("statement_end", Val::Null),
         ],
-    )
+    );
+    with_session(&idle, native_state)
 }

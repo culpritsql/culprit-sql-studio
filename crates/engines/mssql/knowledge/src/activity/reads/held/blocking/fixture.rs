@@ -1,7 +1,7 @@
 use crate::activity::MssqlActivityPoint;
 use crate::activity::blocking::BlockingLookup;
 use crate::activity::reads::held::database_context::fixture::row as authority;
-use crate::activity::reads::held::fixture::{details, metadata};
+use crate::activity::reads::held::fixture::{details, metadata, with_session};
 use crate::activity::reads::held::{ActivityReader, IdentityDetail, ReadOptions};
 use crate::instance::fixture::{epoch, metadata as platform};
 use crate::row::{NativeRow, Val, replace};
@@ -24,6 +24,7 @@ pub fn owner() -> NativeRow {
             ("replica_id", Val::Null),
             ("request_id", Val::Null),
             ("request_generation", Val::Null),
+            ("request_database_id", Val::Null),
             ("state", Val::Text("sleeping".into())),
             ("no_current_request", Val::Int(1)),
             ("wait_type", Val::Null),
@@ -89,8 +90,12 @@ pub async fn poll(sessions: Vec<NativeRow>) -> ActivityFrame<MssqlActivityPoint>
 }
 
 async fn poll_of(server: Server<'_>, sessions: Vec<NativeRow>) -> ActivityFrame<MssqlActivityPoint> {
+    let named = |row: &NativeRow| {
+        let idle = matches!(row.get("request_id"), Some(Val::Null));
+        with_session(row, if idle { "sleeping" } else { "running" })
+    };
     let mut values = bound();
-    values.push(Ok(sessions));
+    values.push(Ok(sessions.iter().map(named).collect()));
     values.extend(bound());
     let mut original = reader(from_server(server, values), CollectionBudget::default());
     let frame = crate::activity::reads::held::census::capture(&mut original, None).await.unwrap();
