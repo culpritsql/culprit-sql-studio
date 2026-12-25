@@ -91,7 +91,8 @@ async fn a_batch_that_was_never_compiled_before_gets_the_answers_of_a_compile_wa
 }
 
 /// The database of such a server has no identity that outlives the server. The run of the server is enough for this.
+/// Both ends of each of the three questions ask for that run, with two statements more than on Azure SQL Database.
 #[tokio::test(start_paused = true)]
 async fn a_server_of_its_own_answers_the_same_about_a_first_compile() {
-    answers_a_first_compile(ENTERPRISE, 0).await;
+    answers_a_first_compile(ENTERPRISE, 22 + 3 * 4).await;
 }
