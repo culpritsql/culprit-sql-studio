@@ -28,7 +28,7 @@ pub use compared::compare;
 pub(crate) use compared::{call_pattern_of, of_window};
 pub use growth::Growth;
 pub use heavy_hour::{HEAVY_HOUR_MS, HeavyHour, HeavyHourState, HourOfWork, incident_measures};
-pub use incident::{AfterHour, COMES_BACK_WITHIN, after_hour, comes_back, hours_to_follow, opening};
+pub use incident::{AfterHour, COMES_BACK_WITHIN, after_hour, comes_back, hours_to_follow, is_normal_by_now, opening};
 pub use older::read_earlier;
 pub use pages::{Taken, day, take};
 pub use ranked::{ReadInterval, hour_of, is_history_of, page_of, scope};

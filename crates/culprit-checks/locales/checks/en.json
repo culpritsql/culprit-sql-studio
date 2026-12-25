@@ -1186,6 +1186,7 @@
   "check.work_share.incident.earlier": "An earlier incident of this statement was last seen at {time}.",
   "check.work_share.incident.hour": "In the hour that started at {time}, it had {share} {of} ({own} of {whole}).",
   "check.work_share.incident.new": "In the {read} hours before that Culprit read, it had almost none of this.",
+  "check.work_share.incident.normal": "It has needed a large part of the hours since {since}, so that's its normal level by now. The incident stays open until the statement needs much less for {quiet, plural, one {# hour} other {# hours}}.",
   "check.work_share.incident.over": "It's over. From {since} to {until}, it needed no large part of any hour.",
   "check.work_share.incident.part": "A part of this hour wasn't recorded. The statement needed at least this much, and its share is one of the recorded part.",
   "check.work_share.incident.title": "One statement had {share} {of} in an hour",

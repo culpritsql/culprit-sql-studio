@@ -163,6 +163,9 @@ There is one incident for each statement for as long as it goes on. It is over a
 statement was below the share or the 6 minutes. An hour that wasn't read says nothing. For the comparison, the collector
 keeps the numbers of each hour for 11 days and those of each day for 35 days, without any statement text.
 
+An incident that nobody fixes stays open. After 10 to 11 days, the hours from before it are gone, and so much work is the
+statement's normal level. The incident says so then, with the time since when, and the findings no longer call it unusual.
+
 If the statement needs that much again within 24 hours after the first quiet hour, nobody has fixed it. The same incident
 goes on then, keeps its ID and its first time, and says how long the pause was. Later than that, it's a new incident that
 names the earlier one. So a new nightly job opens one incident, which comes back once in the second night. From the third

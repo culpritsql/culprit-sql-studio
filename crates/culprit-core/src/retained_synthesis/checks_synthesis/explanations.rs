@@ -236,7 +236,7 @@ impl<'a> IncidentExplanations<'a> {
             Some(Recurrence::Statement(returned)) => culprit_checks::work_share::incident::came_back(returned),
             None => Vec::new(),
         };
-        for sentence in how_often {
+        for sentence in how_often.into_iter().chain(episode.normal_by_now()) {
             case.claim(DerivedClaimKind::Observed, sentence);
         }
         Ok(case.judge())

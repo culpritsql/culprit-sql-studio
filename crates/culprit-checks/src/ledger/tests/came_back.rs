@@ -175,6 +175,14 @@ fn a_statement_that_stays_high_has_one_incident_however_long_it_lasts() {
     let after_a_day = &high.compared[&(3, 1)];
     assert_eq!((after_a_day.compared, after_a_day.hours), (HourCompared::TooFewHours, 0));
     assert_eq!(after_a_day.in_incident, 24);
+    // The incident calls the level normal only when the finding of the same hour does so too.
+    let started = UtcHour((MONDAY + 2) * 24);
+    let normal: Vec<_> = (high.compared.iter())
+        .filter(|((day, hour), _)| is_normal_by_now(started, UtcHour((MONDAY + day) * 24 + hour)))
+        .collect();
+    assert_eq!(normal.first().map(|(at, _)| **at), Some((13, 0)));
+    assert_eq!(normal.len(), 7 * 24);
+    assert!(normal.iter().all(|(_, earlier)| earlier.compared == HourCompared::Usual && earlier.in_incident == 0));
 }
 
 #[test]

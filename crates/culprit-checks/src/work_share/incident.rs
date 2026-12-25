@@ -1,9 +1,11 @@
 //! What the incident of a statement says about the hour that opened it. Each share comes with both of its times.
 use super::{kind, last_like_it};
+use crate::ledger::{HeavyHour, is_normal_by_now};
 use culprit_model::{
     UtcInstant,
     derived_diagnosis::DerivedClaimKind,
     i18n::{Message, MessageValue},
+    ledger::UtcHour,
     message,
     workload::{
         family::WorkExtent,
@@ -44,6 +46,19 @@ pub fn came_back(returned: &StatementRecurrence) -> Vec<Message> {
     let earlier =
         earlier.map(|earlier| message!("check.work_share.incident.earlier", time = time(&earlier.last_seen_at)));
     last.into_iter().chain(earlier).collect()
+}
+
+/// Nobody fixed it for so long that so much is normal for the statement now. `started` is the hour in which the incident
+/// opened or last came back, and `seen` the end of the last one it went on in.
+pub fn normal_by_now(started: &UtcInstant, seen: &UtcInstant) -> Option<Message> {
+    let last = UtcHour::containing(seen).earlier(1);
+    is_normal_by_now(UtcHour::containing(started), last).then(|| {
+        message!(
+            "check.work_share.incident.normal",
+            since = MessageValue::Timestamp(started.to_string()),
+            quiet = MessageValue::Count(HeavyHour::LIMIT.quiet_hours as f64)
+        )
+    })
 }
 
 /// The quiet hours that ended it.

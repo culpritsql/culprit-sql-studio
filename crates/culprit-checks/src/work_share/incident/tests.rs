@@ -94,6 +94,17 @@ fn an_incident_that_came_back_says_when_it_was_over_and_names_the_one_before() {
 }
 
 #[test]
+fn it_says_since_when_its_level_is_the_normal_one_and_what_ends_it() {
+    let at = |time| UtcInstant::parse(time).unwrap();
+    let started = at("2030-05-06T04:00:00Z");
+    // Seen last in the hour before midnight of the tenth day after it.
+    assert_eq!(normal_by_now(&started, &at("2030-05-17T00:00:00Z")), None);
+    let said = english(&normal_by_now(&started, &at("2030-05-17T01:00:00Z")).unwrap());
+    assert!(said.starts_with("It has needed a large part of the hours since 2030-05-06"), "{said}");
+    assert!(said.ends_with("until the statement needs much less for 3 hours."), "{said}");
+}
+
+#[test]
 fn it_says_when_it_was_over() {
     let at = |time| UtcInstant::parse(time).unwrap();
     let said = english(&over(&at("2030-05-06T05:00:00Z"), &at("2030-05-06T08:00:00Z")));

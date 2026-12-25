@@ -282,7 +282,7 @@ fn over() -> DiagnosticObservationUpdate {
 fn again(number: i64, previous: &DiagnosticCheckpoint) -> Option<DiagnosticObservationUpdate> {
     let hour = captured(number, &[(query("4", ORDERS), 60_000.0)], vec![heavy(number, ORDERS, &["4"], true)]);
     let ledger = quiet_in(vec![], hour_of_day(number));
-    hour.evidence().unwrap().observe(Some(previous), &ledger, "2020-01-06T00:00:00Z").unwrap()
+    hour.evidence().unwrap().observe(Some(previous), &ledger, "2020-02-01T00:00:00Z").unwrap()
 }
 
 /// As it is after a restart.
@@ -328,6 +328,32 @@ fn an_incident_that_came_back_ends_only_with_new_quiet_hours() {
     let twice = again(12, &ended.checkpoint).unwrap();
     let Some(Recurrence::Statement(returned)) = &twice.revisions[0].episode.recurrence else { panic!("its pauses") };
     assert_eq!((returned.times, returned.pauses.len()), (2, 2));
+}
+
+/// It started in the first hour of a day, and the hours of that day are closed ten days later.
+#[test]
+fn an_open_incident_says_when_its_level_became_normal() {
+    let first = opened().observe(None).unwrap();
+    let at_hour = |number, previous: &DiagnosticCheckpoint| {
+        let update = again(number, previous).unwrap();
+        (update.revisions[0].episode.clone(), update.checkpoint)
+    };
+    let (before, _) = at_hour(10 * 24 + 23, &first.checkpoint);
+    assert_eq!(before.normal_by_now(), None);
+    let (long, checkpoint) = at_hour(11 * 24, &first.checkpoint);
+    assert_eq!((&long.id, long.lifecycle), (&before.id, DiagnosticLifecycle::Active));
+    let said = long.normal_by_now().unwrap().render();
+    assert!(said.contains("since 2020-01-01") && said.contains("its normal level by now"), "{said}");
+    // Once it's over, nothing about it is normal any more, and after a pause the time starts again.
+    let quiet_hours = |from: i64| {
+        let ledger = quiet_in((from..from + 3).map(|hour| hour_of_day(hour).0).collect(), hour_of_day(from + 2));
+        quiet(from + 2).evidence().unwrap().observe(Some(&checkpoint), &ledger, "2020-02-01T00:00:00Z").unwrap()
+    };
+    let ended = quiet_hours(11 * 24 + 1).unwrap();
+    let over = &ended.revisions[0].episode;
+    assert_eq!((over.lifecycle, over.normal_by_now()), (DiagnosticLifecycle::Resolved, None));
+    let (back, _) = at_hour(11 * 24 + 8, &ended.checkpoint);
+    assert_eq!((&back.id, back.normal_by_now()), (&long.id, None));
 }
 
 #[test]

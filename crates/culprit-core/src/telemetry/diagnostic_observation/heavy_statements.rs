@@ -72,9 +72,10 @@ impl<'a> HeavyStatementEvidence<'a> {
         let hour = UtcHour::containing(&self.recorded.hour);
         let mut after = BTreeMap::new();
         for episode in batch.ongoing() {
-            let opened = episode.signal.heavy_statement().ok_or_else(|| locate_error!(invalid()))?;
-            let started = UtcHour::containing(episode.came_back_at().unwrap_or(&opened.hour));
-            after.insert(episode.id.clone(), after_hour(opened, started, hour, &self.recorded.heavy, ledger));
+            let opened = episode.signal.heavy_statement().zip(episode.heavy_since());
+            let (opened, since) = opened.ok_or_else(|| locate_error!(invalid()))?;
+            let since = UtcHour::containing(since);
+            after.insert(episode.id.clone(), after_hour(opened, since, hour, &self.recorded.heavy, ledger));
         }
         let ongoing: Vec<_> = batch.ongoing().filter(|episode| after[&episode.id] == AfterHour::GoesOn).collect();
         for (heavy, rows) in self.recorded.heavy.iter().zip(&self.rows) {

@@ -83,6 +83,7 @@ impl ReportedEpisode for DiagnosticEpisode {
         if let Some(Recurrence::Statement(returned)) = &self.recurrence {
             guidance.signal_reasons.extend(incident::came_back(returned));
         }
+        guidance.signal_reasons.extend(self.normal_by_now());
         if let Some(DiagnosticRecoveryProof::QuietHours { since, until, .. }) = &self.recovery {
             guidance.signal_reasons.push(incident::over(since, until));
         }

@@ -1,5 +1,5 @@
 //! What an hour changes in the incident of a statement. There's one incident as long as the statement needs that much.
-use super::{DAYS_WITH_HOURS, HeavyHour, HoursBefore, Ledger};
+use super::{DAYS_WITH_HOURS, HeavyHour, HoursBefore, Ledger, first_open_hour};
 use crate::query_family::recorded::TEXT_RULES;
 use culprit_model::{
     ledger::UtcHour,
@@ -77,6 +77,12 @@ pub fn after_hour(
 pub fn comes_back(ended: &HeavyStatement, quiet_since: UtcHour, now: &HeavyStatement) -> bool {
     let pause = UtcHour::containing(&now.hour).0 - quiet_since.0;
     ended.text_rules == now.text_rules && is_same_work(ended, now) && (1..=COMES_BACK_WITHIN).contains(&pause)
+}
+
+/// Whether what an open incident is about is the normal level by now. Once the hours of the day in which it started are
+/// closed, there's nothing from before it any more that an hour is compared with. `now` is the last hour it went on in.
+pub fn is_normal_by_now(started: UtcHour, now: UtcHour) -> bool {
+    started < first_open_hour(now)
 }
 
 /// The same statement with at least one kind of work that the incident is about.

@@ -7,8 +7,9 @@ use crate::telemetry::NativeDiagnosticReport;
 use crate::telemetry::ReplicationGauge;
 use crate::telemetry::{EngineSignal, MssqlDiagnosticSignal};
 use culprit_check_kit::{incident_limit::Trouble, own_signals::OwnSignal};
-use culprit_model::workload::family::StatementId;
+use culprit_model::{UtcInstant, i18n::Message, workload::family::StatementId};
 use culprit_protocol::DiagnosticEvidenceRef;
+use culprit_protocol::DiagnosticLifecycle;
 use culprit_protocol::NativeRecordIdentity;
 use culprit_protocol::diagnostic_revision::{
     EpisodeHistory, OriginalSpan, RecoveryBasis, Recurrence, ReportOrigin, RevisionEpisode, RevisionEvidence,
@@ -111,6 +112,18 @@ impl DiagnosticEpisode {
             && self.observations_are_consistent()
             && self.analysis_is_consistent()
             && self.history().recovery_is_consistent()
+    }
+
+    /// The first hour in which its statement needed that much without a pause since then.
+    pub fn heavy_since(&self) -> Option<&UtcInstant> {
+        let opened = self.signal.heavy_statement()?;
+        Some(self.came_back_at().unwrap_or(&opened.hour))
+    }
+
+    /// Of an open incident that nobody has fixed for so long that it became normal.
+    pub fn normal_by_now(&self) -> Option<Message> {
+        let since = self.heavy_since().filter(|_| self.lifecycle != DiagnosticLifecycle::Resolved)?;
+        culprit_checks::work_share::incident::normal_by_now(since, &self.last_seen_at)
     }
 
     /// The saved episode and a reopened source must agree on what can end this incident.
