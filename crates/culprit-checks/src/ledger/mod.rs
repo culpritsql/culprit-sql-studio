@@ -5,7 +5,7 @@ use culprit_model::{
     Digest, Result,
     ledger::{
         Combined, Covered, DayPage, HourPage, HoursOfDay, LedgerKey, LedgerMeasure, LedgerValue, NotRead, Reading,
-        UtcDay, UtcHour,
+        Rest, UtcDay, UtcHour,
     },
     workload::family::{StatementId, WorkExtent},
 };
@@ -198,6 +198,8 @@ impl Ledger {
 pub struct DailyLedger {
     window: DaysBefore,
     pages: BTreeMap<String, BTreeMap<UtcDay, DayPage>>,
+    /// The days of which the hours are still saved. The others are closed and don't change any more.
+    open: BTreeSet<UtcDay>,
 }
 
 impl DailyLedger {
@@ -210,12 +212,14 @@ impl DailyLedger {
         for page in saved.hours(scope, window.hours())? {
             hours.entry((page.source.clone(), page.hour.in_day().0)).or_default().push(page);
         }
+        let mut open = BTreeSet::new();
         for ((source, of_day), hours) in hours {
             if let Some(page) = day(hours) {
                 pages.entry(source).or_default().insert(of_day, page);
+                open.insert(of_day);
             }
         }
-        Ok(Self { window, pages })
+        Ok(Self { window, pages, open })
     }
 
     /// Every day of the window with the hours that were read as a whole, the oldest first.
@@ -230,9 +234,10 @@ impl DailyLedger {
             .filter(move |pages| pages.values().any(|page| page.measured.contains_key(&measure)))
             .collect();
         self.window.iter().map(move |of_day| {
+            let missing = if self.open.contains(&of_day) { Rest::ToCome } else { Rest::Lost };
             let of_source = |pages: &&BTreeMap<UtcDay, DayPage>| {
                 let current = pages.values().next_back().map(|page| page.epoch.as_str());
-                let page = pages.get(&of_day).map(|page| reading::Page::of_day(page, measure));
+                let page = pages.get(&of_day).map(|page| reading::Page::of_day(page, measure, missing));
                 reading::read(page, current, key)
             };
             let read = sources.iter().map(|pages| {

@@ -35,14 +35,14 @@ impl<'a> Page<'a> {
         }
     }
 
-    pub fn of_day(page: &'a DayPage, measure: LedgerMeasure) -> Self {
+    /// `missing` says whether a later read can still bring the hours that the day doesn't have.
+    pub fn of_day(page: &'a DayPage, measure: LedgerMeasure, missing: Rest) -> Self {
         Self {
             epoch: &page.epoch,
             same_ids: page.text_rules == Some(TEXT_RULES),
-            // A closed day doesn't change any more.
             rest: page.measured.get(&measure).map(|&hours| match hours == HoursOfDay::ALL {
                 true => Rest::Nothing,
-                false => Rest::Lost,
+                false => missing,
             }),
             entries: &page.entries,
             left_out: &page.left_out,

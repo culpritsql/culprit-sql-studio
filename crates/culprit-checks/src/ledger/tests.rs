@@ -197,12 +197,15 @@ fn days(saved: &Saved, before: i64, days: u16) -> Vec<(Reading, u32)> {
 
 #[test]
 fn a_day_is_the_same_before_and_after_its_hours_are_gone() {
-    let whole = hours_of_day(0..24, 2.0);
-    let part = hours_of_day(0..20, 2.0);
-    for (hours, expected) in [(whole, (Reading::known(sum(48.0)), 24)), (part, (Reading::at_least(sum(40.0)), 20))] {
+    let whole = (hours_of_day(0..24, 2.0), 24, Reading::known(sum(48.0)), Reading::known(sum(48.0)));
+    // Only as long as its hours are there can a later read add the missing ones.
+    let never = Reading::Read { least: sum(40.0), most: 40.0, rest: Rest::Lost };
+    let part = (hours_of_day(0..20, 2.0), 20, Reading::at_least(sum(40.0)), never);
+    for (hours, count, open, gone) in [whole, part] {
+        let expected = (open, count);
         let closed = day(hours.clone()).unwrap();
         assert_eq!(days(&Saved(hours.clone(), vec![]), 5, 2), [(NO_PAGE, 0), expected]);
-        assert_eq!(days(&Saved(vec![], vec![closed.clone()]), 5, 2), [(NO_PAGE, 0), expected]);
+        assert_eq!(days(&Saved(vec![], vec![closed.clone()]), 5, 2), [(NO_PAGE, 0), (gone, count)]);
         // While the hours are still there, they say it. Nothing counts twice.
         let old = DayPage { entries: BTreeMap::new(), ..closed };
         assert_eq!(days(&Saved(hours, vec![old]), 5, 1), [expected]);
