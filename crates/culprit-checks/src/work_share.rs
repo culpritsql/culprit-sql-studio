@@ -3,8 +3,8 @@
 use std::sync::LazyLock;
 
 use culprit_check_kit::{
-    CheckDecl, Decision, Diagnosis, Evidence, ImpactEvidence, Scan, ScoreBasis, SharedCheck, Verdict, Wording, Words,
-    WorstCases,
+    Applicability, CheckDecl, Decision, Diagnosis, Evidence, ImpactEvidence, Scan, ScoreBasis, SharedCheck, Verdict,
+    Wording, Words, WorstCases,
     evidence::requirements::{QueryMeasure, Requirement},
     first_few, severity_score,
     workload_finding::{number, times},
@@ -75,7 +75,7 @@ pub fn facts(workload: &Workload, statement: &StatementFamily) -> Option<Box<Fin
 }
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    CheckDecl::new(
+    let mut declaration = CheckDecl::new(
         SharedCheck::WorkShare,
         Category::Queries,
         &[Requirement::Query(QueryMeasure::Shares(MEASURES))],
@@ -83,7 +83,9 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
             title: culprit_model::t!("check.work_share.info.title"),
             description: culprit_model::t!("check.work_share.info.description"),
         },
-    )
+    );
+    declaration.applicability = Applicability::OptIn;
+    declaration
 });
 
 pub struct WorkShareDiagnosis;
