@@ -1,7 +1,9 @@
 use culprit_check_kit::{
     counter_period::CounterWindow,
     engine_policy::AnalysisPolicies,
+    index_findings::write_cost::IndexWriteCost,
     index_remedy::{IndexCatalog, IndexFix, IndexShape},
+    statement_handle::admitted_plans,
     test_support::{
         FixtureScan, ScanFixture, assert_reports, findings, findings_prepared, plan_of, run, severity, step,
     },
@@ -125,7 +127,7 @@ fn database() -> DatabaseIdentity {
 }
 
 /// A catalog of at most one index that a filter on its columns can use, and none that duplicates another.
-struct OneIndex<'a>(&'a FixtureScan);
+pub(super) struct OneIndex<'a>(pub(super) &'a FixtureScan);
 
 impl<'a> IndexCatalog<'a> for OneIndex<'a> {
     fn base(&self) -> &'a SnapshotBase {
@@ -162,6 +164,20 @@ impl<'a> IndexCatalog<'a> for OneIndex<'a> {
         IndexFix { fix, widens: None, rebuilt_row: None }
     }
 
+    fn remedy_costing(
+        &self,
+        shape: IndexShape<'_>,
+        linked: &[&QueryStat],
+        policies: &AnalysisPolicies,
+        _: Option<IndexWriteCost>,
+    ) -> IndexFix {
+        self.remedy(shape, linked, policies)
+    }
+
+    fn covers_week(&self) -> bool {
+        true
+    }
+
     fn new_index_cost(&self, _: &str, _: &str) -> Option<String> {
         None
     }
@@ -182,8 +198,9 @@ fn tuned(
     };
     findings_prepared(fixture, |fixture| {
         let queries = fixture.native_queries::<MssqlPlanFacts>();
-        let (catalog, origin) = (OneIndex(fixture), fixture.origin());
-        let inputs = OptimizerInputs::bind(catalog, origin, None, Some(&advice), &queries, fixture.plans());
+        let (catalog, origin) = (Box::new(OneIndex(fixture)), fixture.origin());
+        let plans = || admitted_plans(fixture.base(), &queries, fixture.plans());
+        let inputs = OptimizerInputs::bind(catalog, origin, None, Some(&advice), plans);
         run(fixture, &TuningCheck::bind(inputs.unwrap()))
     })
 }
@@ -304,7 +321,8 @@ fn requested_beside(fixture: ScanFixture, rows: f64, seeks: f64, percent: f64) -
         .admit();
     findings_prepared(&fixture, |fixture| {
         let queries = fixture.native_queries::<MssqlPlanFacts>();
-        let inputs = OptimizerInputs::bind(OneIndex(fixture), fixture.origin(), None, None, &queries, fixture.plans());
+        let plans = || admitted_plans(fixture.base(), &queries, fixture.plans());
+        let inputs = OptimizerInputs::bind(Box::new(OneIndex(fixture)), fixture.origin(), None, None, plans);
         let server = ResolvedServer::open(&fixture.base().fields().server, fixture.engine()).unwrap();
         run(fixture, &OptimizerIndexes::bind(inputs.unwrap(), server, fixture.policies()))
     })

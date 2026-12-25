@@ -57,6 +57,7 @@ mod lookup_observer;
 pub(crate) mod mssql;
 pub(crate) mod mysql;
 mod native;
+pub(crate) mod place;
 pub(crate) mod postgres;
 mod postgres_family;
 pub(crate) mod sqlite;

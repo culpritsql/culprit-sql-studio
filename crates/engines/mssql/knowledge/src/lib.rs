@@ -46,6 +46,7 @@ pub mod native_failures;
 mod native_time;
 pub mod operational_sections;
 pub mod operations;
+pub mod own_checks;
 pub mod own_reports;
 pub mod own_scans;
 pub mod page_wait_blocking;

@@ -16,7 +16,6 @@ mod unused_index;
 #[cfg(test)]
 pub(crate) mod wording;
 
-pub(crate) use crate::analysis::checks::mssql::missing_index::MissingIndexCheck;
 pub(crate) use duplicate_index::DuplicateIndexCheck;
 #[cfg(test)]
 pub(crate) use duplicate_index::duplicate_index;

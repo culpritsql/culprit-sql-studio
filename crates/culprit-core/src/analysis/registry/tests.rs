@@ -192,11 +192,12 @@ fn the_configuration_declaration_cannot_certify_absence_without_settings() {
 #[test]
 fn every_shipped_gate_is_declared_once_and_only_native_observations_need_a_binding() {
     use culprit_check_kit::evidence::requirements::Requirement;
+    let snapshot = crate::analysis::waits::snapshot_with(MSSQL);
     for check in crate::analysis::checks::builtins() {
         let declaration = check.declaration();
         assert!(!declaration.requires.is_empty(), "{}", declaration.id);
         let native = declaration.requires.iter().filter(|r| matches!(r, Requirement::Additional(_))).count();
-        assert_eq!(native, usize::from(check.observation().is_some()), "{}", declaration.id);
+        assert_eq!(native, usize::from(check.observed(&snapshot).is_some()), "{}", declaration.id);
     }
 }
 

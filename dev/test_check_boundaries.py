@@ -3385,10 +3385,43 @@ class ArchitectureCeilingTests(unittest.TestCase):
         def owners():
             return BOUNDARIES.check_owners(self.root / "crates", BOUNDARIES.RustSources(self.root, strict=True))
 
-        with self.assertRaisesRegex(RuntimeError, r"TestCheck::WRITE \(catalog-write\) is listed, but Core"):
+        with self.assertRaisesRegex(RuntimeError, r"TestCheck::WRITE \(catalog-write\) is listed, but neither Core"):
             owners()
         registrations.write_text(registrations.read_text() + "check!(Write: testdb_knowledge::WRITE, kit = run);")
         self.assertEqual(owners(), {"catalog-read": {registrations}, "catalog-write": {registrations}})
+
+    def test_an_engine_registers_its_own_checks_in_its_own_list(self):
+        self.native_declarations(READ="catalog-read", WRITE="catalog-write")
+        self.write("crates/culprit-core/Cargo.toml", '[package]\nname = "culprit-core"\n')
+        self.write("crates/culprit-core/src/lib.rs", "mod analysis;")
+        self.write("crates/culprit-core/src/analysis/mod.rs", "mod checks;")
+        shared = self.write("crates/culprit-core/src/analysis/checks/mod.rs",
+                            "check!(Read: testdb_knowledge::READ, kit = run);")
+        library = self.root / "crates/engines/testdb/knowledge/src/lib.rs"
+        library.write_text(library.read_text() + "\nmod own_checks;")
+        entry = "OwnCheck { declaration: &WRITE, place: CheckPlace::First, observed: None, bind: |evidence| run(evidence) },"
+        own = self.write("crates/engines/testdb/knowledge/src/own_checks.rs", f"""
+            use crate::WRITE;
+            impl OwnChecks for Fact {{ const CHECKS: &'static [OwnCheck<Self>] = &[{entry}]; }}
+        """)
+
+        def owners():
+            return BOUNDARIES.check_owners(self.root / "crates", BOUNDARIES.RustSources(self.root, strict=True))
+
+        self.assertEqual(owners(), {"catalog-read": {shared}, "catalog-write": {own}})
+        original = own.read_text()
+        for replacement, message in (
+            ("", r"TestCheck::WRITE \(catalog-write\) is listed, but neither Core nor its engine"),
+            (entry * 2, "duplicate registered check WRITE"),
+            (entry.replace("&WRITE", "&crate::READ"), "duplicate registered check catalog-read"),
+            (entry.replace("&WRITE", "&OTHER"), "cannot identify the registered CheckDecl OTHER"),
+            (entry.replace("None", "Some(|facts| facts.seen())"), "observation binding disagrees with WRITE"),
+            (entry.replace("declaration: &WRITE, ", ""), "unrecognized check in an engine's own list"),
+        ):
+            with self.subTest(message=message):
+                own.write_text(original.replace(entry, replacement))
+                with self.assertRaisesRegex(RuntimeError, message):
+                    owners()
 
     def test_same_alias_in_inline_modules_selects_only_its_registered_owner(self):
         self.native_declarations(READ="catalog-read", WRITE="catalog-write")

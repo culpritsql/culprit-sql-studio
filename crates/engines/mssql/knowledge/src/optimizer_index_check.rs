@@ -1,7 +1,7 @@
 //! Evaluate the optimizer's recorded index requests against the admitted scan.
 use crate::MssqlCheck;
 use crate::included_columns::LargeIncludes;
-use crate::optimizer_requests::{Candidate, observations::OptimizerInputs, workload::RequestWorkload};
+use crate::optimizer_requests::{Candidate, observations::OptimizerInputs};
 use crate::workload_advice::TuningAdvice;
 use assessment::{Assessment, Omissions, trim_includes};
 use culprit_check_kit::IndexTarget;
@@ -45,7 +45,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     decl
 });
 
-pub mod advisor;
+pub(crate) mod advisor;
 pub(crate) mod assessment;
 
 pub struct OptimizerIndexes<'a> {
@@ -76,9 +76,7 @@ impl<'a> Diagnosis for OptimizerIndexes<'a> {
         if self.inputs.candidates.is_empty() {
             return Ok(Vec::new());
         }
-        let workload = RequestWorkload::observe(&base.fields().server.database, base.queries(), |position, _| {
-            Some(self.inputs.local_plan(position)?.index_hints.as_slice())
-        });
+        let workload = self.inputs.asking();
         Ok(self
             .inputs
             .candidates

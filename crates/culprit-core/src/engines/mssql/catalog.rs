@@ -3,20 +3,7 @@
 use super::Mssql;
 use crate::engines::{NativeCatalogPolicy, NativeRetainedSettings, NativeSettings, PlainSettingProjection};
 
-impl NativeCatalogPolicy for Mssql {
-    fn permits_table_index_advice(&self, snapshot: &crate::SnapshotDraft, schema: &str, table: &str) -> bool {
-        crate::analysis::checks::mssql::missing_index::candidates::permits_table_advice(snapshot, schema, table)
-    }
-
-    fn optimizer_candidates(
-        &self,
-        source: crate::ResolvedSnapshot<'_>,
-        plans: culprit_model::engine_access::CheckPlans<'_>,
-        findings: &culprit_check_kit::index_findings::links::CatalogLinks<'_>,
-    ) -> Vec<culprit_model::reports::advice::IndexCandidate> {
-        crate::analysis::checks::mssql::missing_index::advisor::candidates(source, plans, findings)
-    }
-}
+impl NativeCatalogPolicy for Mssql {}
 
 impl NativeSettings for Mssql {
     fn project(

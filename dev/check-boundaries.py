@@ -1353,6 +1353,9 @@ MACRO_DELIMITERS = {"(": PARENTHESES, "[": BRACKETS, "{": BRACES}
 CHECK_DECLARATION = re.compile(r"\bstatic\s+(\w+)\s*:\s*LazyLock\s*<\s*CheckDecl\s*>")
 CHECK_LIST = re.compile(r"\bcheck_list\s*!\s*\{")
 LISTED_CHECK = re.compile(r"\b(\w+)\s*::\s*(\w+)\s*,")
+OWN_CHECK = re.compile(r"\bOwnCheck\s*\{")
+OWN_CHECK_FIELDS = re.compile(
+    rf"\s*declaration\s*:\s*&\s*(?P<path>{PATH.pattern})\s*,.*\bobserved\s*:\s*(?P<observed>None|Some)\b", re.S)
 
 
 CHECK_REQUIREMENTS = re.compile(r",\s*&\s*\[\s*Requirement\s*::\s*\w+")
@@ -1399,6 +1402,36 @@ def check_registrations(path, syntax, *, source=None, offset=0):
             raise RuntimeError(location(path, source or syntax, position, f"duplicate registered check {owner}"))
         registered[owner] = position, declaration[2] is not None
     return registered
+
+
+def own_check_registrations(path, syntax, *, source, offset=0):
+    """An engine's own list registers a check with the declaration and the observation that `check!` would take."""
+    registered = {}
+    for entry in OWN_CHECK.finditer(syntax):
+        position = offset + entry.start()
+        fields = OWN_CHECK_FIELDS.match(syntax[entry.end():after_balanced(syntax, entry.end(), BRACES, "{") - 1])
+        if not fields:
+            raise RuntimeError(location(path, source, position, "unrecognized check in an engine's own list"))
+        if fields["path"] in registered:
+            raise RuntimeError(location(path, source, position, f"duplicate registered check {fields['path']}"))
+        registered[fields["path"]] = position, fields["observed"] == "Some"
+    return registered
+
+
+def registrations(crates, rust, declarations):
+    """Each module that registers checks, with the declarations that its paths can name."""
+    for source in analysis_sources(crates):
+        for path, body in rust.under(source / "checks"):
+            for module in rust.modules[path]:
+                if found := check_registrations(path, module.syntax, source=body, offset=module.offset):
+                    yield path, body, found, imported_check_values(module, declarations)
+    for manifest in sorted((crates / "engines").glob("*/knowledge/Cargo.toml")):
+        package = declaration_crate(manifest)
+        own = {("crate", *item[1:]): value for item, value in declarations.items() if item[0] == package}
+        for path, body in rust.under(manifest.parent / "src"):
+            for module in rust.modules[path]:
+                if found := own_check_registrations(path, module.syntax, source=body, offset=module.offset):
+                    yield path, body, found, imported_check_values(module, own)
 
 
 def declaration_crate(manifest):
@@ -1476,28 +1509,22 @@ def check_owners(crates, rust):
     """Follow each registered path to its unique declaration in the actual import scope."""
     owners = {}
     declarations, identities = check_declarations(crates, rust)
-    for source in analysis_sources(crates):
-        for path, body in rust.under(source / "checks"):
-            for module in rust.modules[path]:
-                registrations = check_registrations(path, module.syntax, source=body, offset=module.offset)
-                if not registrations:
-                    continue
-                imported = imported_check_values(module, declarations)
-                for name, (position, observed) in registrations.items():
-                    declared = imported.get(path_parts(name))
-                    if not declared:
-                        raise RuntimeError(location(path, body, position, f"cannot identify the registered CheckDecl {name}"))
-                    if declared.observation != observed:
-                        raise RuntimeError(location(path, body, position, f"observation binding disagrees with {name}"))
-                    if declared.identity in owners:
-                        raise RuntimeError(location(path, body, position, f"duplicate registered check {declared.identity}"))
-                    owners[declared.identity] = {path}
+    for path, body, registered, imported in registrations(crates, rust, declarations):
+        for name, (position, observed) in registered.items():
+            declared = imported.get(path_parts(name))
+            if not declared:
+                raise RuntimeError(location(path, body, position, f"cannot identify the registered CheckDecl {name}"))
+            if declared.observation != observed:
+                raise RuntimeError(location(path, body, position, f"observation binding disagrees with {name}"))
+            if declared.identity in owners:
+                raise RuntimeError(location(path, body, position, f"duplicate registered check {declared.identity}"))
+            owners[declared.identity] = {path}
     if rust.strict and not owners:
         raise RuntimeError("no production check IDs found in analysis checks")
     # The compiler proves this for the lists that Core's table names, but not for the list of a new engine.
     for (owner, entry), identity in identities.items() if rust.strict else ():
         if identity not in owners:
-            raise RuntimeError(f"{owner}::{entry} ({identity}) is listed, but Core doesn't register it")
+            raise RuntimeError(f"{owner}::{entry} ({identity}) is listed, but neither Core nor its engine registers it")
     return owners
 
 

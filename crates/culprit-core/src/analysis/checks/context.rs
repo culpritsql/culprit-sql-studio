@@ -21,6 +21,7 @@ pub(crate) struct CheckContext<'s> {
     scans: OnceCell<Result<PreparedScans<'s>>>,
     posture: OnceCell<PostureInput<'s>>,
     pub(super) mssql: mssql::prepared::Inputs<'s>,
+    pub(super) own: crate::engines::place::EnginePrepared<'s>,
     unlisted: RefCell<Vec<FindingId>>,
 }
 
@@ -36,6 +37,7 @@ impl<'s> CheckContext<'s> {
             scans: OnceCell::new(),
             posture: OnceCell::new(),
             mssql: mssql::prepared::Inputs::default(),
+            own: crate::engines::place::EnginePrepared::default(),
             unlisted: RefCell::default(),
         })
     }

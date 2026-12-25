@@ -6,7 +6,10 @@ use culprit_checks::views::advisor::{self as portable, Advisor, CandidateSources
 use culprit_model::engine_access::EngineAccess;
 use culprit_model::reports::advice::IndexAdvice;
 
-use crate::analysis::indexes::{diagnosis, foreign_key_coverage, scan_groups_in};
+use crate::analysis::{
+    checks::own::requested_indexes,
+    indexes::{diagnosis, foreign_key_coverage, scan_groups_in},
+};
 
 pub fn index_advice_in(report: &crate::ResolvedReport<'_>) -> IndexAdvice {
     index_advice_with(report, report.snapshot().plans())
@@ -21,8 +24,11 @@ pub(super) fn index_advice_with(
     let s = source.wire();
     let engine = source.access();
     let profile = engine.profile();
+    let incomplete = |reason| {
+        portable::catalog_incomplete(s.connection.clone(), s.server.engine.clone(), s.taken_at.clone(), reason)
+    };
     if let Some(reason) = crate::analysis::evidence::index_catalog_in(s, engine) {
-        return portable::catalog_incomplete(s.connection.clone(), s.server.engine.clone(), s.taken_at.clone(), reason);
+        return incomplete(reason);
     }
     let catalog = diagnosis::catalog_review(s, profile);
     let candidates = || CandidateSources {
@@ -42,8 +48,17 @@ pub(super) fn index_advice_with(
         sources: &s.sources,
         reading: diagnosis::index_usage_reading(s, engine),
     };
-    let native = crate::native_spec(engine.resolved()).catalog();
-    IndexAdvice::worded(|| advisor().compose(candidates(), |links| native.optimizer_candidates(source, plans, links)))
+    let refused = std::cell::Cell::new(false);
+    let advice = IndexAdvice::worded(|| {
+        advisor().compose(candidates(), |links| {
+            requested_indexes(source, plans, links).unwrap_or_else(|_| {
+                refused.set(true);
+                Vec::new()
+            })
+        })
+    });
+    // Rows that don't belong together give no advice, and never a shorter list without a word.
+    if refused.get() { incomplete(culprit_model::message!("evidence.unmeasured").into()) } else { advice }
 }
 
 /// Whether a statement on the child table goes through the foreign key.

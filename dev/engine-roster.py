@@ -38,6 +38,7 @@ class Knowledge:
     answers: tuple[str, ...]
     features: tuple[str, ...]
     reports: str | None
+    prepared: str | None
 
 
 @dataclass(frozen=True)
@@ -114,12 +115,13 @@ def parse_codecs(field: str, rows: object) -> tuple[Codec, ...]:
 
 def parse_knowledge(tag: str, row: object) -> Knowledge:
     fields = {"package", "fact", "over", "answers"}
-    if not isinstance(row, dict) or not fields <= row.keys() <= fields | {"features", "reports"}:
+    if not isinstance(row, dict) or not fields <= row.keys() <= fields | {"features", "reports", "prepared"}:
         raise ValueError(f"{tag}: knowledge must declare {', '.join(sorted(fields))}")
     package, fact, reports = row["package"], row["fact"], row.get("reports")
+    prepared = row.get("prepared")
     if package not in (f"culprit-{tag}-knowledge", f"culprit-{tag}"):
         raise ValueError(f"{tag}: knowledge must name the engine's own package")
-    for field, path in (("fact", fact), ("reports", reports)):
+    for field, path in (("fact", fact), ("reports", reports), ("prepared", prepared)):
         if field in row and (not isinstance(path, str) or not re.fullmatch(r"(?:[a-z][a-z0-9_]*::)*[A-Z][A-Za-z0-9]*", path)):
             raise ValueError(f"{tag}: {field} must be the path of a Rust type")
     for field in ("over", "answers", "features"):
@@ -129,7 +131,7 @@ def parse_knowledge(tag: str, row: object) -> Knowledge:
         require_unique(f"{tag} {field}", values)
     if any(not re.fullmatch(r"[A-Z][A-Za-z0-9]*", name) for name in row["over"]):
         raise ValueError(f"{tag}: over must name types of the host")
-    return Knowledge(package, fact, tuple(row["over"]), tuple(row["answers"]), tuple(row.get("features", ())), reports)
+    return Knowledge(package, fact, tuple(row["over"]), tuple(row["answers"]), tuple(row.get("features", ())), reports, prepared)
 
 
 def parse_owner(row: object) -> Owner:
@@ -674,6 +676,42 @@ def render_knowledge_union(manifest: Manifest) -> str:
             ])
         return [*rows, "                reports", "            }", "        }", "    };", "}"]
 
+    def places() -> list[str]:
+        """What the checks of one engine share, and where its facts stand in the unions of its host."""
+        checking = [(owner.variant, owner.tag.replace("-", "_"), owner.knowledge.prepared)
+                    for owner in owners if owner.knowledge.prepared]
+
+        def view(union: str, variant: str) -> str:
+            return f"|fact: &{union}| match fact {{ {union}::{variant}(own) => Some(own), _ => None }}"
+
+        rows = [
+            "",
+            "/// Declare what one scan prepares for the checks that only its engine has, and hand each engine's place in the",
+            "/// host's unions to the host's own `$place`.",
+            "#[macro_export]",
+            "macro_rules! engine_places {",
+            "    ($vis:vis struct $prepared:ident of $facts:ident and $recorded:ident, placed by $place:ident) => {",
+            "        #[derive(Default)]",
+            "        $vis struct $prepared<'s> {",
+            *(f"            {module}: $crate::{module}::{path}<'s>," for _, module, path in checking),
+            "        }",
+            "",
+            "        #[allow(unreachable_patterns, reason = \"One engine alone may record such facts\")]",
+            "        impl $prepared<'_> {",
+            "            $vis fn engines() -> Vec<Box<dyn $place>> {",
+            "                vec![",
+        ]
+        for variant, module, _ in checking:
+            rows.extend([
+                "                    Box::new(Place {",
+                f"                        engine: $crate::{module}::ID,",
+                f"                        fact: {view('$facts', variant)},",
+                f"                        recorded: {view('$recorded', variant)},",
+                f"                        prepared: |prepared| &prepared.{module},",
+                "                    }),",
+            ])
+        return [*rows, "                ]", "            }", "        }", "    };", "}"]
+
     arm(EVERY, owners, False)
     for group, doc in manifest.answer_groups.items():
         lines.append(f"    // {doc}")
@@ -681,6 +719,8 @@ def render_knowledge_union(manifest: Manifest) -> str:
     lines.append("}")
     if any(owner.knowledge.reports for owner in owners):
         lines.extend(own_reports())
+    if any(owner.knowledge.prepared for owner in owners):
+        lines.extend(places())
     return "\n".join([*lines, ""])
 
 

@@ -1,0 +1,106 @@
+//! The checks that only SQL Server has, and what each reads. Their host goes through this list and names none of them.
+
+use crate::{
+    catalog::indexes::MssqlIndexedViewCatalog,
+    facts::MssqlFact,
+    optimizer_index_check::{self, OptimizerIndexes, advisor},
+    optimizer_requests::{observations::OptimizerInputs, permits_table_advice},
+    snapshot_facts::MssqlSnapshotFacts,
+    workload_advice::tuning::{self, TuningCheck},
+};
+use culprit_check_kit::{
+    Check, SharedCheck,
+    index_findings::links::CatalogLinks,
+    own_checks::{CatalogRead, CheckPlace, OwnCheck, OwnChecks, OwnEvidence, OwnFacts, OwnIndexAdvice},
+};
+use culprit_model::{Result, reports::advice::IndexCandidate};
+use culprit_protocol::activity::{ActivityLock, RequestPoint, RequestSession};
+use std::{cell::OnceCell, sync::Arc};
+
+/// What the checks of one scan share. Nothing is read before a check asks for it.
+#[derive(Default)]
+pub struct MssqlPrepared<'s> {
+    optimizer: OnceCell<Result<Arc<OptimizerInputs<'s>>>>,
+}
+
+type Fact<Session, Lock, Source, Row> = MssqlFact<RequestPoint<Session, Lock>, Source, Row>;
+
+impl<Session, Lock, Source, Row> OwnChecks for Fact<Session, Lock, Source, Row>
+where
+    Session: RequestSession + 'static,
+    Lock: ActivityLock + 'static,
+    Source: 'static,
+    Row: 'static,
+{
+    type Recorded = MssqlSnapshotFacts;
+    type Prepared<'s> = MssqlPrepared<'s>;
+    const CHECKS: &'static [OwnCheck<Self>] = &[
+        OwnCheck {
+            declaration: &optimizer_index_check::DECLARATION,
+            place: CheckPlace::First,
+            observed: None,
+            bind: |evidence| {
+                Ok(Box::new(OptimizerIndexes::bind(optimizer(evidence)?, evidence.server(), evidence.policies())))
+            },
+        },
+        OwnCheck {
+            declaration: &tuning::DECLARATION,
+            place: CheckPlace::After(SharedCheck::ScanHeavy),
+            observed: Some(|facts| facts.recorded.is_some_and(|recorded| recorded.tuning.is_some())),
+            bind: |evidence| Ok(Box::new(TuningCheck::bind(optimizer(evidence)?)) as Box<dyn Check>),
+        },
+    ];
+}
+
+impl<Session, Lock, Source, Row> OwnIndexAdvice for Fact<Session, Lock, Source, Row>
+where
+    Session: RequestSession + 'static,
+    Lock: ActivityLock + 'static,
+    Source: 'static,
+    Row: 'static,
+{
+    fn permits_index_on(facts: &OwnFacts<'_, Self>, catalog: CatalogRead<'_>, schema: &str, table: &str) -> bool {
+        permits_table_advice(catalog.sources, indexed_views(facts), catalog.tables, schema, table)
+    }
+
+    fn requested_indexes(
+        evidence: &dyn OwnEvidence<'_, Self>,
+        findings: &CatalogLinks<'_>,
+    ) -> Result<Vec<IndexCandidate>> {
+        let tuning = evidence.facts().recorded.and_then(|recorded| recorded.tuning.as_ref());
+        let inputs = optimizer(evidence)?;
+        Ok(advisor::candidates(&inputs, evidence.server(), evidence.policies(), tuning, findings))
+    }
+}
+
+/// Both optimizer checks and the advisor read the same requests, plans and catalog.
+fn optimizer<'s, Session, Lock, Source, Row>(
+    evidence: &dyn OwnEvidence<'s, Fact<Session, Lock, Source, Row>>,
+) -> Result<Arc<OptimizerInputs<'s>>>
+where
+    Session: RequestSession + 'static,
+    Lock: ActivityLock + 'static,
+    Source: 'static,
+    Row: 'static,
+{
+    let bind = || {
+        let facts = evidence.facts();
+        let tuning = facts.recorded.and_then(|recorded| recorded.tuning.as_ref());
+        OptimizerInputs::bind(evidence.catalog()?, evidence.origin(), indexed_views(&facts), tuning, || {
+            evidence.plans()
+        })
+    };
+    evidence.prepared().optimizer.get_or_init(bind).clone()
+}
+
+fn indexed_views<'s, Session, Lock, Source, Row>(
+    facts: &OwnFacts<'s, Fact<Session, Lock, Source, Row>>,
+) -> Option<&'s MssqlIndexedViewCatalog>
+where
+    Session: RequestSession + 'static,
+    Lock: ActivityLock + 'static,
+    Source: 'static,
+    Row: 'static,
+{
+    facts.observed.iter().find_map(|fact| if let MssqlFact::IndexedViews(views) = fact { Some(&**views) } else { None })
+}

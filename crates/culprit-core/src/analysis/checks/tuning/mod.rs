@@ -3,5 +3,4 @@
 
 pub(crate) mod query_family;
 
-pub(crate) use crate::analysis::checks::mssql::tuning_advice::TuningAdviceCheck;
 pub(crate) use query_family::QueryFamilyCheck;

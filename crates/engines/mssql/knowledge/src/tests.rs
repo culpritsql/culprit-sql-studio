@@ -7,6 +7,7 @@ use culprit_check_kit::{
 
 mod pressure;
 mod queries;
+mod requests;
 mod storage;
 
 /// An empty SQL Server scan with nothing wrong.

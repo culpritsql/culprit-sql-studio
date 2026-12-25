@@ -336,7 +336,18 @@ fn original_mixed_population_refuses_duplicate_foreign_generation_key_and_wrong_
 
 #[test]
 fn missing_index_candidates_share_current_parent_admission_with_the_advisor() {
-    use crate::analysis::checks::mssql::missing_index::candidates::merge_candidates;
+    use crate::analysis::checks::own::{permits_index_on, requested_indexes};
+    /// Whether the request gets past the catalog. The advisor never goes further than that.
+    fn permitted(snapshot: &Snapshot) -> bool {
+        let request = &snapshot.missing_indexes[0];
+        let permitted = permits_index_on(snapshot, &request.schema, &request.table);
+        let roster = culprit_portable_roster::builtin_roster();
+        let source = crate::ResolvedSnapshot::resolve(snapshot, &roster).unwrap();
+        let links = culprit_check_kit::index_findings::links::CatalogLinks::new([]);
+        let advised = requested_indexes(source, source.plans(), &links).unwrap();
+        assert!(permitted || advised.is_empty());
+        permitted
+    }
     let mut snapshot = current();
     let mut request = snapshot.missing_indexes.first().expect("native fixture request").clone();
     request.schema = "reporting".into();
@@ -344,21 +355,21 @@ fn missing_index_candidates_share_current_parent_admission_with_the_advisor() {
     request.seeks = 100.0;
     request.avg_impact_pct = 90.0;
     snapshot.missing_indexes = vec![request];
-    assert!(merge_candidates(&snapshot).is_empty());
+    assert!(!permitted(&snapshot));
     let mut table = snapshot.tables[0].clone();
     table.schema = "dbo".into();
     table.name = "Revenue".into();
     snapshot.tables = vec![table];
     snapshot.missing_indexes[0].schema = "dbo".into();
-    assert_eq!(merge_candidates(&snapshot).len(), 1);
+    assert!(permitted(&snapshot));
     snapshot.missing_indexes[0].schema = "missing".into();
-    assert!(merge_candidates(&snapshot).is_empty());
+    assert!(!permitted(&snapshot));
     // A retained original is not current catalog admission, even if its names match a removed subject.
     crate::facts::mssql::INDEXED_VIEW_ORIGINALS.replace_for_test(
         &mut snapshot,
         vec![RecordedOperationalRead::Unavailable { reason: culprit_model::message!("view.indexed_views.invalid") }],
     );
-    assert!(merge_candidates(&snapshot).is_empty());
+    assert!(!permitted(&snapshot));
 }
 
 #[test]

@@ -323,3 +323,29 @@ macro_rules! engine_reports {
         }
     };
 }
+
+/// Declare what one scan prepares for the checks that only its engine has, and hand each engine's place in the
+/// host's unions to the host's own `$place`.
+#[macro_export]
+macro_rules! engine_places {
+    ($vis:vis struct $prepared:ident of $facts:ident and $recorded:ident, placed by $place:ident) => {
+        #[derive(Default)]
+        $vis struct $prepared<'s> {
+            mssql: $crate::mssql::own_checks::MssqlPrepared<'s>,
+        }
+
+        #[allow(unreachable_patterns, reason = "One engine alone may record such facts")]
+        impl $prepared<'_> {
+            $vis fn engines() -> Vec<Box<dyn $place>> {
+                vec![
+                    Box::new(Place {
+                        engine: $crate::mssql::ID,
+                        fact: |fact: &$facts| match fact { $facts::Mssql(own) => Some(own), _ => None },
+                        recorded: |fact: &$recorded| match fact { $recorded::Mssql(own) => Some(own), _ => None },
+                        prepared: |prepared| &prepared.mssql,
+                    }),
+                ]
+            }
+        }
+    };
+}

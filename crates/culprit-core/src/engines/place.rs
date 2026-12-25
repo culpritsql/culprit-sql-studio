@@ -1,0 +1,91 @@
+//! Each engine behind the types of its own facts.
+//!
+//! The generated list has a place for every engine that checks something of its own. Core goes through the list, lends
+//! each engine the scan that it opened, and names none of them.
+use crate::{
+    NativeSnapshotFacts, SnapshotDraft,
+    analysis::checks::{KitCheck, context::CheckContext, own},
+    facts::EngineFact,
+};
+use culprit_check_kit::{
+    index_findings::links::CatalogLinks,
+    own_checks::{CheckPlace, OwnFacts, OwnIndexAdvice},
+};
+use culprit_model::{CheckPlans, EngineId, Result, reports::advice::IndexCandidate};
+use std::sync::LazyLock;
+
+culprit_knowledge_roster::engine_places! {
+    pub(crate) struct EnginePrepared of EngineFact and NativeSnapshotFacts, placed by EnginePlace
+}
+
+static ENGINES: LazyLock<Vec<Box<dyn EnginePlace>>> = LazyLock::new(EnginePrepared::engines);
+
+pub(crate) fn engines() -> impl Iterator<Item = &'static dyn EnginePlace> {
+    ENGINES.iter().map(|engine| &**engine)
+}
+
+/// `None` is an engine that has nothing of its own.
+pub(crate) fn engine_of(id: &EngineId) -> Option<&'static dyn EnginePlace> {
+    engines().find(|engine| engine.id() == id)
+}
+
+pub(crate) trait EnginePlace: Send + Sync {
+    fn id(&self) -> &EngineId;
+    /// The checks that only this engine has, with their place in the order.
+    fn checks(&'static self) -> Vec<(CheckPlace, Box<dyn KitCheck>)>;
+    fn permits_index_on(&self, snapshot: &SnapshotDraft, schema: &str, table: &str) -> bool;
+    fn requested_indexes(
+        &self,
+        context: &CheckContext<'_>,
+        plans: CheckPlans<'_>,
+        findings: &CatalogLinks<'_>,
+    ) -> Result<Vec<IndexCandidate>>;
+    /// The engine's own checks, bound to one scan but not run.
+    #[cfg(test)]
+    fn bound<'s>(&'static self, context: &CheckContext<'s>) -> Result<Vec<Box<dyn culprit_check_kit::Check + 's>>>;
+}
+
+/// Where one engine's facts stand in Core's unions.
+pub(crate) struct Place<Own: OwnIndexAdvice> {
+    engine: EngineId,
+    fact: fn(&EngineFact) -> Option<&Own>,
+    recorded: fn(&NativeSnapshotFacts) -> Option<&Own::Recorded>,
+    pub(crate) prepared: for<'p, 's> fn(&'p EnginePrepared<'s>) -> &'p Own::Prepared<'s>,
+}
+
+impl<Own: OwnIndexAdvice> Place<Own> {
+    pub(crate) fn facts<'s>(&self, snapshot: &'s SnapshotDraft) -> OwnFacts<'s, Own> {
+        OwnFacts {
+            observed: snapshot.observations.iter().filter_map(|row| (self.fact)(row.body.engine_fact()?)).collect(),
+            recorded: snapshot.native.as_ref().and_then(self.recorded),
+        }
+    }
+}
+
+impl<Own: OwnIndexAdvice> EnginePlace for Place<Own> {
+    fn id(&self) -> &EngineId {
+        &self.engine
+    }
+
+    fn checks(&'static self) -> Vec<(CheckPlace, Box<dyn KitCheck>)> {
+        own::checks(self)
+    }
+
+    fn permits_index_on(&self, snapshot: &SnapshotDraft, schema: &str, table: &str) -> bool {
+        own::engine_permits_index_on(self, snapshot, schema, table)
+    }
+
+    fn requested_indexes(
+        &self,
+        context: &CheckContext<'_>,
+        plans: CheckPlans<'_>,
+        findings: &CatalogLinks<'_>,
+    ) -> Result<Vec<IndexCandidate>> {
+        own::engine_requests(self, context, plans, findings)
+    }
+
+    #[cfg(test)]
+    fn bound<'s>(&'static self, context: &CheckContext<'s>) -> Result<Vec<Box<dyn culprit_check_kit::Check + 's>>> {
+        own::engine_bound(self, context)
+    }
+}

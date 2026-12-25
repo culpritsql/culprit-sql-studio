@@ -25,24 +25,14 @@ pub trait NativeCatalogPolicy: Send + Sync {
         true
     }
 
-    fn permits_table_index_advice(&self, _snapshot: &crate::SnapshotDraft, _schema: &str, _table: &str) -> bool {
-        true
+    fn permits_table_index_advice(&self, snapshot: &crate::SnapshotDraft, schema: &str, table: &str) -> bool {
+        crate::analysis::checks::own::permits_index_on(snapshot, schema, table)
     }
 
     /// Engine-declared message key (`since`, `key`) explaining why an unread index backing a foreign
     /// key cannot be dropped when the storage engine requires a backing index.
     fn required_foreign_key_index_note(&self) -> Option<culprit_model::i18n::CatalogKey<'static>> {
         None
-    }
-
-    /// Only owners with a native optimizer request source contribute these candidates.
-    fn optimizer_candidates(
-        &self,
-        _source: crate::ResolvedSnapshot<'_>,
-        _plans: culprit_model::engine_access::CheckPlans<'_>,
-        _findings: &culprit_check_kit::index_findings::links::CatalogLinks<'_>,
-    ) -> Vec<culprit_model::reports::advice::IndexCandidate> {
-        Vec::new()
     }
 }
 

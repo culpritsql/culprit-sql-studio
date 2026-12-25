@@ -86,6 +86,20 @@ impl<'a> IndexCatalog<'a> for AdmittedCatalog<'a> {
         })
     }
 
+    fn remedy_costing(
+        &self,
+        shape: IndexShape<'_>,
+        linked: &[&QueryStat],
+        policies: &AnalysisPolicies,
+        writes: Option<IndexWriteCost>,
+    ) -> IndexFix {
+        choose(self, self.server, policies, shape, linked, || Some((self.target(shape.schema, shape.table), writes)))
+    }
+
+    fn covers_week(&self) -> bool {
+        self.usage().covers_week()
+    }
+
     fn new_index_cost(&self, schema: &str, table: &str) -> Option<String> {
         self.write_cost(schema, table).as_ref().map(IndexWriteCost::for_new_index)
     }

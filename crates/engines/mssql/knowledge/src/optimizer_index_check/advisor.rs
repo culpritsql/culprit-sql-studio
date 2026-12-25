@@ -2,45 +2,79 @@
 //! and measured writes with the corresponding optimizer finding.
 use super::assessment::{Assessment, Omissions, trim_includes};
 use super::{DECLARATION, FilteredIndex, Remainder};
-use crate::optimizer_requests::Candidate;
+use crate::optimizer_requests::{Candidate, observations::OptimizerInputs};
 use crate::workload_advice::TuningAdvice;
 use culprit_check_kit::{
     counter_period::CounterWindow,
     engine_policy::AnalysisPolicies,
     index_findings::{advice_query, links::CatalogLinks, write_cost::IndexWriteCost},
-    index_remedy::{IndexFix, IndexShape},
+    index_remedy::IndexFix,
 };
 use culprit_model::catalog::{ColumnInfo, IndexStat, TableStat};
 use culprit_model::reports::advice::{AdviceQuery, CandidateSource, IndexCandidate, MergedRequest};
 use culprit_model::workload::{QueryStat, Workload};
 use culprit_model::{FindingId, ResolvedServer, SuggestedSql, format, t};
 
-pub struct Advisor<'a, P, C, V, W> {
-    pub server: ResolvedServer<'a>,
-    pub policies: &'a AnalysisPolicies,
-    pub workload: Option<&'a Workload<P, C, V, W>>,
-    pub uptime_hours: Option<f64>,
-    pub tuning: Option<&'a TuningAdvice>,
-    pub columns: &'a [ColumnInfo],
-    pub reading: CounterWindow,
-    pub covers_week: bool,
-    pub findings: &'a CatalogLinks<'a>,
+/// The requested indexes that are worth advising, linked to the statements that ask for them.
+pub(crate) fn candidates(
+    inputs: &OptimizerInputs<'_>,
+    server: ResolvedServer<'_>,
+    policies: &AnalysisPolicies,
+    tuning: Option<&TuningAdvice>,
+    findings: &CatalogLinks<'_>,
+) -> Vec<IndexCandidate> {
+    if inputs.candidates.is_empty() {
+        return Vec::new();
+    }
+    let base = inputs.catalog.base();
+    let fields = base.fields();
+    let workload = fields.workload.as_ref();
+    let uptime_hours = fields.pressure.as_ref().and_then(|pressure| pressure.uptime_hours);
+    let asking = inputs.asking();
+    let advisor = Advisor {
+        inputs,
+        server,
+        policies,
+        workload,
+        uptime_hours,
+        tuning,
+        columns: &fields.columns,
+        reading: CounterWindow::observed(
+            &fields.server,
+            workload,
+            uptime_hours,
+            fields.taken_at.as_str(),
+            server.engine().spec(),
+        ),
+        findings,
+    };
+    let advise = |candidate: &Candidate| {
+        let table = base.table(&candidate.schema, &candidate.table)?;
+        advisor.candidate(candidate.clone(), &asking.asking(candidate), table, fields.indexes.iter())
+    };
+    inputs.candidates.iter().filter_map(advise).collect()
 }
 
-impl<P, C, V, W> Advisor<'_, P, C, V, W> {
-    /// The caller binds the exact table and preserves original catalog positions.
-    /// The remedy callback runs only when a filtered definition cannot serve this request.
-    pub fn candidate<'s>(
+struct Advisor<'a, 'i> {
+    inputs: &'a OptimizerInputs<'i>,
+    server: ResolvedServer<'a>,
+    policies: &'a AnalysisPolicies,
+    workload: Option<&'a Workload>,
+    uptime_hours: Option<f64>,
+    tuning: Option<&'a TuningAdvice>,
+    columns: &'a [ColumnInfo],
+    reading: CounterWindow,
+    findings: &'a CatalogLinks<'a>,
+}
+
+impl Advisor<'_, '_> {
+    fn candidate<'s>(
         &self,
         mut candidate: Candidate,
-        linked: &[&QueryStat<P, C, V, W>],
+        linked: &[&QueryStat],
         table: &'s TableStat,
         mut indexes: impl Iterator<Item = &'s IndexStat> + Clone,
-        catalog_fix: impl FnOnce(IndexShape<'_>, Option<IndexWriteCost>) -> IndexFix,
     ) -> Option<IndexCandidate> {
-        if self.server.engine().id() != crate::ID || !candidate.shape().targets(&table.schema, &table.name) {
-            return None;
-        }
         let assessment = Assessment::measure(&candidate, self.workload, linked, self.uptime_hours, self.tuning);
         let filter = FilteredIndex::for_request(&candidate, indexes.clone(), table.kind.as_deref(), linked);
         if !assessment.permits_advice(table.rows, filter.as_ref()) {
@@ -51,7 +85,7 @@ impl<P, C, V, W> Advisor<'_, P, C, V, W> {
             &candidate.schema,
             &candidate.table,
             self.reading,
-            self.covers_week,
+            self.inputs.catalog.covers_week(),
             Some(table),
             indexes.clone(),
         );
@@ -63,7 +97,7 @@ impl<P, C, V, W> Advisor<'_, P, C, V, W> {
                 Remedy::Filtered { filter, remainder, sql }
             }
             None => {
-                let fix = catalog_fix(candidate.shape(), writes);
+                let fix = self.inputs.catalog.remedy_costing(candidate.shape(), linked, self.policies, writes);
                 let rebuilt = match fix.rebuilt_row {
                     Some(row) => {
                         let index = indexes.nth(row)?;

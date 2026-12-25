@@ -1,0 +1,163 @@
+//! The checks that only one engine has, run over Core's own rows. Each engine's list says which there are and where they
+//! come in the order.
+use super::{BuiltinCheck, KitCheck, context::CheckContext};
+use crate::{
+    Finding, ResolvedSnapshot, SnapshotDraft,
+    engines::place::{Place, engine_of, engines},
+};
+use culprit_check_kit::{
+    Check, CheckDecl, Contributions, Scan, SharedCheck,
+    engine_policy::AnalysisPolicies,
+    index_findings::links::CatalogLinks,
+    index_remedy::IndexCatalog,
+    own_checks::{CatalogRead, CheckPlace, OwnCheck, OwnEvidence, OwnFacts, OwnIndexAdvice},
+    statement_handle::admitted_plans,
+};
+use culprit_model::{
+    CheckPlans, ResolvedServer, Result, SectionProvenance, plan::PortablePlan, reports::advice::IndexCandidate,
+};
+use std::sync::LazyLock;
+
+static CHECKS: LazyLock<Vec<(CheckPlace, Box<dyn KitCheck>)>> =
+    LazyLock::new(|| engines().flat_map(|engine| engine.checks()).collect());
+
+/// Put each engine's own checks among the shared ones, where their engine wants them.
+pub(super) fn ordered(shared: impl Iterator<Item = BuiltinCheck>) -> Vec<BuiltinCheck> {
+    let at = |place: CheckPlace| CHECKS.iter().filter(move |(own, _)| *own == place).map(|(_, check)| &**check);
+    let mut order: Vec<BuiltinCheck> = at(CheckPlace::First).collect();
+    for check in shared {
+        order.push(check);
+        let name = check.declaration().id.as_str();
+        let listed = SharedCheck::ALL.iter().find(|listed| listed.name() == name);
+        order.extend(listed.into_iter().flat_map(|&listed| at(CheckPlace::After(listed))));
+    }
+    order
+}
+
+/// Whether the engine's own catalog lets an index on this table be advised. An engine that recorded nothing about it
+/// has no objection.
+pub(crate) fn permits_index_on(snapshot: &SnapshotDraft, schema: &str, table: &str) -> bool {
+    engine_of(&snapshot.server.engine).is_none_or(|engine| engine.permits_index_on(snapshot, schema, table))
+}
+
+/// The indexes that the engine's optimizer asked for.
+pub(crate) fn requested_indexes(
+    source: ResolvedSnapshot<'_>,
+    plans: CheckPlans<'_>,
+    findings: &CatalogLinks<'_>,
+) -> Result<Vec<IndexCandidate>> {
+    let Some(engine) = engine_of(&source.wire().server.engine) else { return Ok(Vec::new()) };
+    if source.wire().missing_indexes.is_empty() {
+        return Ok(Vec::new());
+    }
+    let inputs = crate::analysis::portable::ScanInputs::new(source)?;
+    let supplied = Contributions::default();
+    let scan = inputs.scan(&supplied)?;
+    engine.requested_indexes(&CheckContext::new(source, &scan)?, plans, findings)
+}
+
+pub(crate) fn checks<Own: OwnIndexAdvice>(place: &'static Place<Own>) -> Vec<(CheckPlace, Box<dyn KitCheck>)> {
+    Own::CHECKS.iter().map(|check| (check.place, Box::new(Bound { place, check }) as Box<dyn KitCheck>)).collect()
+}
+
+pub(crate) fn engine_permits_index_on<Own: OwnIndexAdvice>(
+    place: &Place<Own>,
+    snapshot: &SnapshotDraft,
+    schema: &str,
+    table: &str,
+) -> bool {
+    let tables = Box::new(snapshot.tables.iter().map(|row| (row.schema.as_str(), row.name.as_str())));
+    Own::permits_index_on(&place.facts(snapshot), CatalogRead { sources: &snapshot.sources, tables }, schema, table)
+}
+
+pub(crate) fn engine_requests<Own: OwnIndexAdvice>(
+    place: &Place<Own>,
+    context: &CheckContext<'_>,
+    plans: CheckPlans<'_>,
+    findings: &CatalogLinks<'_>,
+) -> Result<Vec<IndexCandidate>> {
+    Own::requested_indexes(&Evidence { place, context, plans }, findings)
+}
+
+/// The engine's own checks, bound to one scan but not run.
+#[cfg(test)]
+pub(crate) fn bound<'s>(context: &CheckContext<'s>) -> Result<Vec<Box<dyn Check + 's>>> {
+    engine_of(&context.source.wire().server.engine).unwrap().bound(context)
+}
+
+#[cfg(test)]
+pub(crate) fn engine_bound<'s, Own: OwnIndexAdvice>(
+    place: &'static Place<Own>,
+    context: &CheckContext<'s>,
+) -> Result<Vec<Box<dyn Check + 's>>> {
+    Own::CHECKS.iter().map(|check| Bound { place, check }.bind(context)).collect()
+}
+
+struct Bound<Own: OwnIndexAdvice> {
+    place: &'static Place<Own>,
+    check: &'static OwnCheck<Own>,
+}
+
+impl<Own: OwnIndexAdvice> KitCheck for Bound<Own> {
+    fn declaration(&self) -> &'static CheckDecl {
+        self.check.declaration
+    }
+
+    fn observed(&self, snapshot: &SnapshotDraft) -> Option<bool> {
+        self.check.observed.map(|observed| observed(&self.place.facts(snapshot)))
+    }
+
+    fn diagnose(&self, context: &CheckContext<'_>) -> Result<Vec<Finding>> {
+        context.evaluate(&*self.bind(context)?)
+    }
+}
+
+impl<Own: OwnIndexAdvice> Bound<Own> {
+    fn bind<'s>(&self, context: &CheckContext<'s>) -> Result<Box<dyn Check + 's>> {
+        (self.check.bind)(&Evidence { place: self.place, context, plans: context.source.plans() })
+    }
+}
+
+/// What the scan lends, seen from one engine's place.
+struct Evidence<'c, 's, Own: OwnIndexAdvice> {
+    place: &'c Place<Own>,
+    context: &'c CheckContext<'s>,
+    plans: CheckPlans<'c>,
+}
+
+impl<'s, Own: OwnIndexAdvice> OwnEvidence<'s, Own> for Evidence<'_, 's, Own> {
+    fn scan(&self) -> &'s Scan<'s> {
+        self.context.scan()
+    }
+
+    fn origin(&self) -> SectionProvenance {
+        crate::analysis::portable::scan_origin(self.context.source, self.context.base())
+    }
+
+    fn server(&self) -> ResolvedServer<'s> {
+        self.context.source.server()
+    }
+
+    fn policies(&self) -> &'s AnalysisPolicies {
+        self.context.source.policies()
+    }
+
+    fn facts(&self) -> OwnFacts<'s, Own> {
+        self.place.facts(self.context.source.wire())
+    }
+
+    fn plans(&self) -> Result<Vec<Option<&'s PortablePlan>>> {
+        admitted_plans(self.context.base(), self.context.source.wire().queries(), self.plans)
+    }
+
+    fn catalog(&self) -> Result<Box<dyn IndexCatalog<'s> + 's>> {
+        Ok(Box::new(self.context.catalog()?))
+    }
+
+    fn prepared(&self) -> &Own::Prepared<'s> {
+        (self.place.prepared)(&self.context.own)
+    }
+}
+
+#[cfg(test)]
+mod tests;
