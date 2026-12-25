@@ -10,7 +10,7 @@ use crate::{
 use culprit_model::{
     ActivityScopeBasis, NativeIdentity, NativePlanIdentity, NativeQueryIdentity,
     derived_diagnosis::{DerivedPartKind, DerivedPlanLink},
-    error::SourceRefusal,
+    error::{DeclaredRight, SourceRefusal},
     error_detail::CollectionStop,
     identity::{CaptureIdentity, CaptureRevision, SessionLifecycle},
     plan::{DefinitionPayload, PayloadUnavailable, digest},
@@ -596,8 +596,9 @@ fn a_missing_proof_has_a_reason_that_can_be_stored() {
     assert!(read(DerivedUnproven::UntestedSituation { native_kind: "TWO REQUESTS".into() }).is_ok());
     assert!(read(DerivedUnproven::UntestedSituation { native_kind: String::new() }).is_err());
     let refused = |refusal| read(DerivedUnproven::Refused { refusal });
-    assert!(refused(SourceRefusal::missing_right("SEE LOCKS")).is_ok());
-    assert!(refused(SourceRefusal::missing_right("")).is_err());
+    assert!(refused(SourceRefusal::missing_right(&[DeclaredRight::everywhere("SEE LOCKS")])).is_ok());
+    assert!(refused(SourceRefusal::missing_right(&[DeclaredRight::everywhere("")])).is_err());
+    assert!(refused(SourceRefusal::missing_right(&[])).is_err());
     assert!(refused(SourceRefusal::switched_off("lock_history")).is_ok());
     assert!(refused(SourceRefusal::switched_off("")).is_err());
     assert!(refused(SourceRefusal::ReadOnly).is_ok());

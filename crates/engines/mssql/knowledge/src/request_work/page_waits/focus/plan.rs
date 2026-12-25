@@ -1,8 +1,9 @@
 //! A mapped page can nominate an explicit parallel task or a possible writer roster.
 //! The caller authenticates the page receipt and the original frame independently.
 use super::{PageCapture, holders::PageTaskHolderFocus, writers::PageWaitWriterFocus};
+use crate::capture_recipes::rights;
 use crate::request_work::page_waits::{PageWaitObservation, invalid, writers::PageWaitWriterRequest};
-use culprit_model::{ActivityScopeBasis, ErrorCode, ObservationBounds, Result};
+use culprit_model::{ActivityScopeBasis, ObservationBounds, Result, error::SourceRefusal};
 use culprit_protocol::{
     DiagnosticEvidenceRef, SourcePartition,
     activity::{
@@ -26,7 +27,7 @@ where
         let Some(task) = &page.task_wait else { return Ok(FocusPlan::NotRequired) };
         if !page.supports_task_holders(source.target_partition().0) {
             return Ok(FocusPlan::Unavailable(if page.hides_task_page() {
-                Issue::SourceUnavailable { code: Some(ErrorCode::PermissionDenied), stopped: None }
+                Issue::Refused { refusal: SourceRefusal::missing_right(rights::PAGE_OWNER) }
             } else {
                 Issue::Unsupported
             }));

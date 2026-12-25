@@ -1,5 +1,6 @@
 //! Every row runs against servers that answer by the text of a statement, so a row and its reader must agree on that text.
 use super::*;
+use crate::family::rights;
 use crate::{
     backend_activity, family,
     fixtures::{
@@ -408,4 +409,21 @@ fn only_the_approved_release_is_read_and_another_one_is_named() {
     let refused = check_release(Some(18), 170_002).unwrap_err();
     let expected = SourceRefusal::unapproved_release("PostgreSQL 17", &["PostgreSQL 18"]);
     assert_eq!(refused.diagnostic().unwrap().refusal, Some(expected));
+}
+
+#[test]
+fn a_row_names_the_right_that_opens_what_its_statements_read() {
+    let mut wrong = vec![];
+    for read in REGISTRATIONS {
+        let own: BTreeSet<_> = read.rights.iter().map(|right| right.right).collect();
+        let sent: Vec<_> = VERSIONS.iter().filter_map(|version| read.statements(*version).ok()).flatten().collect();
+        let timescale = sent.iter().any(|sql| sql.contains("timescaledb_information."));
+        let of_views = sent.iter().flat_map(|sql| rights::of_statement(sql).unwrap());
+        let needed: BTreeSet<_> =
+            of_views.chain(timescale.then_some(jobs::RIGHTS)).flatten().map(|right| right.right).collect();
+        if own != needed {
+            wrong.push((read.id, own, needed));
+        }
+    }
+    assert!(wrong.is_empty(), "read, rights of its row, rights of its statements: {wrong:#?}");
 }

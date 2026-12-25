@@ -366,7 +366,9 @@ impl MssqlProvider {
         request: &culprit_protocol::query_definitions::hydration::BodyRequest,
         profile: Option<culprit_read::NativeProfileGuard>,
     ) -> Result<culprit_protocol::query_definitions::hydration::BodyBatch> {
-        telemetry::read_bodies(self.pool.clone(), &self.endpoint_host, self.endpoint_port, request, profile).await
+        telemetry::read_bodies(self.pool.clone(), &self.endpoint_host, self.endpoint_port, request, profile)
+            .await
+            .map_err(query_store_right)
     }
 
     pub async fn telemetry_intervals(
@@ -374,8 +376,15 @@ impl MssqlProvider {
         request: &culprit_protocol::collector_fleet::IntervalDiscoveryRequest,
         profile: Option<culprit_read::NativeProfileGuard>,
     ) -> Result<culprit_protocol::collector_fleet::IntervalDiscoveryPage> {
-        telemetry::discover(self.pool.clone(), &self.endpoint_host, self.endpoint_port, request, profile).await
+        telemetry::discover(self.pool.clone(), &self.endpoint_host, self.endpoint_port, request, profile)
+            .await
+            .map_err(query_store_right)
     }
+}
+
+/// Neither of the two is a recipe, so nobody else names what they lack.
+fn query_store_right(error: culprit_model::Error) -> culprit_model::Error {
+    culprit_read::name_missing_right(error, capture_recipes::rights::QUERY_STORE)
 }
 
 impl MssqlProvider {

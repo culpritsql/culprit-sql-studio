@@ -324,7 +324,12 @@ async fn a_poll_that_the_server_can_not_answer_says_why_and_reads_no_session() {
     // The reply of the server that says it, and what it says there.
     for (index, field, value, reason) in [
         (0, "performance_schema", 0u64, SourceRefusal::switched_off("performance_schema")),
-        (2, "process_wide", 0, SourceRefusal::missing_right("PROCESS")),
+        (
+            2,
+            "process_wide",
+            0,
+            SourceRefusal::missing_right(&[culprit_model::error::DeclaredRight::everywhere("PROCESS")]),
+        ),
         (0, "read_only", 1, SourceRefusal::ReadOnly),
     ] {
         let mut reader = reader(context("2020-01-01T06:00:00.200000Z", 1));

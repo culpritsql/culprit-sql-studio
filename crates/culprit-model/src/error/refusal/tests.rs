@@ -27,7 +27,7 @@ fn a_release_from_the_server_stays_one_short_line() {
 fn a_missing_right_a_setting_and_a_read_only_server_rest_one_read_and_not_its_server() {
     for (refusal, code, sentence) in [
         (
-            SourceRefusal::missing_right("PROCESS"),
+            SourceRefusal::missing_right(&[DeclaredRight::everywhere("PROCESS")]),
             ErrorCode::PermissionDenied,
             "The login doesn't have the right PROCESS, which this read needs.",
         ),
@@ -47,4 +47,17 @@ fn a_missing_right_a_setting_and_a_read_only_server_rest_one_read_and_not_its_se
         assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceUnavailable);
         assert_eq!(error.diagnostic().unwrap().refusal, Some(refusal));
     }
+}
+
+#[test]
+fn a_right_with_another_name_on_each_platform_is_told_with_these_platforms() {
+    let rights = [
+        DeclaredRight { right: "VIEW SERVER STATE", on: &["SQL Server", "Azure SQL Managed Instance"] },
+        DeclaredRight { right: "VIEW DATABASE STATE", on: &["Azure SQL Database"] },
+    ];
+    assert_eq!(
+        SourceRefusal::missing_right(&rights).message().render(),
+        "The login doesn't have the right VIEW SERVER STATE (SQL Server, Azure SQL Managed Instance) or VIEW DATABASE \
+         STATE (Azure SQL Database), which this read needs."
+    );
 }

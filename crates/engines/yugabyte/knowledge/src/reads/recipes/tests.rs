@@ -1,5 +1,6 @@
 //! Every row runs against servers that answer by the text of a statement, so a row and its reader must agree on that text.
 use super::*;
+use crate::family::rights;
 use crate::{
     activity::local,
     docdb::clock_sql,
@@ -189,4 +190,20 @@ fn only_activity_and_progress_use_short_telemetry_deadlines() {
         assert_eq!(read.limit.max_queries, queries);
         assert_eq!((read.limit.statement_timeout_ms, read.limit.total_timeout_ms), (1_000, 5_000));
     }
+}
+
+#[test]
+fn a_row_names_the_right_that_opens_what_its_statements_read() {
+    let mut wrong = vec![];
+    for read in REGISTRATIONS {
+        let own: BTreeSet<_> = read.rights.iter().map(|right| right.right).collect();
+        let probes = servers().map(|server| decode_probe(&server, Some(NODE.into())).unwrap());
+        let sent: Vec<_> = probes.iter().filter_map(|probe| read.statements(probe).ok()).flatten().collect();
+        let needed: BTreeSet<_> =
+            sent.iter().flat_map(|sql| rights::of_statement(sql).unwrap()).flatten().map(|right| right.right).collect();
+        if own != needed {
+            wrong.push((read.id, own, needed));
+        }
+    }
+    assert!(wrong.is_empty(), "read, rights of its row, rights of its statements: {wrong:#?}");
 }

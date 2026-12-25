@@ -432,3 +432,67 @@ fn guarded_lock_templates_budget_the_root_separately_and_use_the_correct_project
         assert_eq!(templates.contains(&metadata), tickets);
     }
 }
+
+/// They list only the objects that the login may use.
+const OBJECTS: &[&str] = &[
+    "information_schema.check_constraints",
+    "information_schema.column_statistics",
+    "information_schema.columns",
+    "information_schema.key_column_usage",
+    "information_schema.partitions",
+    "information_schema.referential_constraints",
+    "information_schema.routines",
+    "information_schema.statistics",
+    "information_schema.table_constraints",
+    "information_schema.tables",
+    "information_schema.triggers",
+];
+
+/// What a statement needs, from the tables that it names.
+fn needed(sql: &str, flavor: Flavor) -> Vec<&'static str> {
+    let sql = sql.to_ascii_lowercase();
+    let replication = match flavor {
+        Flavor::Mysql => "REPLICATION CLIENT",
+        Flavor::Mariadb => "REPLICA MONITOR",
+    };
+    [
+        ("performance_schema.", "SELECT ON performance_schema.*"),
+        ("information_schema.innodb_", "PROCESS"),
+        ("information_schema.processlist", "PROCESS"),
+        ("information_schema.thread_pool", "PROCESS"),
+        ("show engine", "PROCESS"),
+        (" replica", replication),
+        (" slave", replication),
+        ("information_schema.events", "EVENT"),
+    ]
+    .into_iter()
+    .chain(OBJECTS.iter().map(|name| (*name, "SELECT")))
+    .filter_map(|(name, right)| sql.contains(name).then_some(right))
+    .collect()
+}
+
+#[test]
+fn a_row_names_the_right_that_opens_what_its_statements_read() {
+    let mut wrong = vec![];
+    for read in DECLARED {
+        for version in VERSIONS {
+            let server = Server { flavor: Flavor::of_version(version), version, profiled: read.guarded };
+            let platform = match server.flavor {
+                Flavor::Mysql => rights::MYSQL,
+                Flavor::Mariadb => rights::MARIADB,
+            };
+            let own: BTreeSet<_> = read
+                .rights
+                .iter()
+                .filter(|right| right.on.is_empty() || right.on.contains(&platform))
+                .flat_map(|right| right.right.split(" + "))
+                .collect();
+            let sent = read.statements(server).unwrap();
+            let needed: BTreeSet<_> = sent.iter().flat_map(|sql| needed(sql, server.flavor)).collect();
+            if own != needed {
+                wrong.push((read.id, version, own, needed));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "read, server, rights of its row, rights of its statements: {wrong:#?}");
+}

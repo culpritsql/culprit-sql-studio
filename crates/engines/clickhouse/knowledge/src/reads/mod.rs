@@ -29,7 +29,7 @@ pub use parameters::{
 pub use query_log::{ComparedPeriods, FamilyPeriods, HISTORY_WORDING};
 pub use recipes::{
     Availability, HISTORY_MINUTES, IDENTITY_READS, MAX_ROWS_PER_SOURCE, Recipe, RecipeKind, SCAN_SOURCES, recipes,
-    scan_health_reads,
+    rights_of, scan_health_reads,
 };
 pub use recorded::{
     MAX_RETENTION_PARTS, MAX_SAMPLE_PLAN_BYTES, compare_terminal_plans, keeps_retention_context,

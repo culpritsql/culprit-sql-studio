@@ -328,7 +328,9 @@ async fn a_question_that_the_server_refused_can_be_asked_again_in_the_same_words
     let intent = investigation_fixture().intent;
     let stage = intent.episode_stage_key().unwrap();
     let reason = DiagnosticAnalysisIssue::Refused {
-        refusal: culprit_model::error::SourceRefusal::missing_right("VIEW DATABASE STATE"),
+        refusal: culprit_model::error::SourceRefusal::missing_right(&[
+            culprit_model::error::DeclaredRight::everywhere("VIEW DATABASE STATE"),
+        ]),
     };
     for _ in 0..2 {
         let job = enqueue(&fixture, &journal, &mut scheduler, &intent).await;

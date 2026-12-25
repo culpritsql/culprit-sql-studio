@@ -117,6 +117,7 @@ pub async fn local_secondary<R: SqlServerSession>(
     reader: &mut R,
     owner: &crate::local_source::Context,
 ) -> Result<(AvailabilityReplicaSample, String)> {
+    owner.require_server()?;
     if !crate::replication::permits_local_recovery(
         owner.activity.edition,
         owner.activity.major,

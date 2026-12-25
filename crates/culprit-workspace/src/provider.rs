@@ -8,7 +8,7 @@ use culprit_model::{
     changes::{Period, PeriodData},
     deadlock::DeadlockReport,
     engine_access::EngineAccess,
-    error::{Error, ErrorCode, Result},
+    error::{DeclaredRight, Error, ErrorCode, Result},
     identity::{DatabaseIdentity, NativeIdentity},
     interactive::{ExplainMode, ResultSet},
     message,
@@ -68,6 +68,10 @@ impl<'a> TelemetryRequest<'a> {
 /// Construction must not start database work; async source methods own their native work until `close` settles it.
 #[async_trait]
 pub trait TelemetryProvider: Send + Sync {
+    /// What the login needs for the read with this recipe ID, from the declaration that the read has with its engine. A
+    /// refusal names it. A read that any login may make declares nothing.
+    fn telemetry_rights(&self, recipe: &str) -> &'static [DeclaredRight];
+
     /// Open an independent, bounded telemetry observation. This opt-in source is separate from report scans.
     /// Construction must not start database work. Async source methods own their native work until `close` settles it.
     /// The request selects a logical collection, independently of this provider's engine and any export destination.

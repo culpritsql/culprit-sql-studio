@@ -1,6 +1,7 @@
 //! A page wait that only the activity poll has seen.
 use crate::{
     activity::MssqlActivityPoint,
+    capture_recipes::rights,
     diagnostic_signal::MssqlDiagnosticSignal,
     request_work::page_waits::report::incident::unexplained,
     test_support::{
@@ -9,7 +10,9 @@ use crate::{
         request_memory::context,
     },
 };
-use culprit_model::{Counter, ErrorCode, NativeIdentity, message, t, wait_resources::WaitResourceKind};
+use culprit_model::{
+    Counter, ErrorCode, NativeIdentity, error::SourceRefusal, message, t, wait_resources::WaitResourceKind,
+};
 use culprit_protocol::{
     DiagnosticLifecycle, collector_fleet::DiagnosticAnalysisIssue, derived_diagnosis::explanation::IncidentExplanation,
 };
@@ -60,7 +63,10 @@ fn a_task_without_an_answer_says_what_it_waited_for_and_which_permission_is_miss
     assert_eq!(open, "The cause of this wait is not known yet.");
     let (_, gone) = told(Some(DiagnosticAnalysisIssue::NativeContextGone));
     assert_eq!(gone, "The wait had ended before a follow-up could look at it, so its cause is unknown.");
-    assert!(told(Some(refused(ErrorCode::PermissionDenied))).1.contains(&right));
+    let refusal = SourceRefusal::missing_right(rights::PAGE_OWNER);
+    let named = refusal.message().render();
+    assert_eq!(told(Some(DiagnosticAnalysisIssue::Refused { refusal })).1, format!("{open} {named} {right}"));
+    assert!(named.contains("VIEW DATABASE STATE") && !named.contains("SERVER"), "{named}");
     assert_eq!(told(Some(refused(ErrorCode::Timeout))).1, open);
 }
 

@@ -16,7 +16,7 @@ use crate::timescale::jobs::{
         TimescaleJobRunWindow, TimescaleJobViewKind, TimescaleJobViewState, TimescaleMaterializationObjective,
     },
 };
-use culprit_model::{ErrorCode, Result, StateSourceCoverage};
+use culprit_model::{ErrorCode, Result, StateSourceCoverage, error::DeclaredRight};
 use culprit_protocol::{CollectionBudget, CollectionStop, NativeReadContext, SourcePartition};
 
 #[cfg(test)]
@@ -41,6 +41,11 @@ pub(in crate::reads) const LIMIT: CollectionBudget = CollectionBudget {
     max_queries: 9,
     ..TELEMETRY
 };
+
+/// Every login has it until somebody takes it away.
+pub(in crate::reads) const RIGHTS: &[DeclaredRight] = &[DeclaredRight::everywhere(
+    "SELECT ON timescaledb_information.jobs + job_stats + job_history + job_errors + continuous_aggregates",
+)];
 
 pub async fn capture_with_objectives<R: QueryRead>(
     reader: &mut R,

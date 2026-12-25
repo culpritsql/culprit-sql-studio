@@ -235,6 +235,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
         if !context.database_wide {
             return Err(ActivityContext::visibility_error(&row, &context.activity)?);
         }
+        context.require_server()?;
         if !context.is_qualified() {
             return Err(CollectionStop::SourceUnavailable.error());
         }

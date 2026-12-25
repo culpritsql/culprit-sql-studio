@@ -38,7 +38,8 @@ pub struct ReadPolicy {
     pub source: ReadSource,
     pub needs_live_episode: bool,
     pub prompt: Option<fn() -> Message>,
-    /// What the login needs, for a source that asks for more than the other reads of the database.
+    /// What stays unknown when the login lacks the right that the read declares, and what is known all the same. For a
+    /// source that needs more than the other reads of the database.
     pub missing_right: Option<fn() -> Message>,
 }
 

@@ -551,6 +551,9 @@ impl CaptureSource<BuiltinCaptureFiles> for TestSource {
 struct TestProvider(Arc<State>, culprit_model::EngineId);
 #[async_trait]
 impl TelemetryProvider for TestProvider {
+    fn telemetry_rights(&self, _: &str) -> &'static [culprit_model::error::DeclaredRight] {
+        &[]
+    }
     async fn check_lost_read(
         &self,
         _: &culprit_protocol::lost_read::RecordedSessions,

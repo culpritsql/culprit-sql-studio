@@ -67,6 +67,7 @@ impl DatabaseAcquisition {
     }
     fn observed(context: Context, connection_generation: Option<u64>) -> Result<Self> {
         let profile = Profile::for_edition(context.activity.edition, context.activity.major)?;
+        context.require_server()?;
         if !context.is_qualified() {
             return Err(CollectionStop::SourceUnavailable.error());
         }

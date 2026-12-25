@@ -45,6 +45,8 @@ pub struct ReadDeclaration {
     /// Whether the built-in safety policy signs the statements of this read.
     pub guarded: bool,
     pub(crate) limit: fn(&CollectionBudget) -> CollectionBudget,
+    /// What the login needs. A refusal names it.
+    pub rights: &'static [culprit_model::error::DeclaredRight],
     pub(crate) statements: fn(&Self, Server<'_>) -> Result<Vec<String>>,
 }
 

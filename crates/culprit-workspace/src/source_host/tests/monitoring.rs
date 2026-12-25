@@ -77,6 +77,9 @@ struct NativeProvider {
 }
 #[async_trait::async_trait]
 impl TelemetryProvider for NativeProvider {
+    fn telemetry_rights(&self, _: &str) -> &'static [culprit_model::error::DeclaredRight] {
+        &[]
+    }
     async fn check_lost_read(
         &self,
         _: &culprit_protocol::lost_read::RecordedSessions,

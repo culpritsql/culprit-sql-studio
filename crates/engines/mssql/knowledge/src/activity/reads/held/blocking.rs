@@ -196,6 +196,7 @@ impl BlockingScope {
                 culprit_model::t!("collection.unsupported"),
             ));
         }
+        authority.require_server()?;
         if !authority.is_qualified() || !authority.database_wide {
             return Err(CollectionStop::SourceUnavailable.error());
         }

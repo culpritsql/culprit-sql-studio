@@ -44,6 +44,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
         }
         self.observed = true;
         let owner = super::database_context::initial(self).await?;
+        owner.require_server()?;
         if !owner.is_qualified() || owner.connection_generation().is_none_or(|generation| generation == 0) {
             return Err(CollectionStop::SourceUnavailable.error());
         }

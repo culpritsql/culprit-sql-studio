@@ -75,7 +75,7 @@ pub const READ: DeclaredRead<SuspectPages, SuspectPagesSection> = DeclaredRead {
         delivers: &[],
     },
     query: QUERY,
-    permissions: &["SELECT msdb.dbo.suspect_pages"],
+    rights: crate::capture_recipes::rights::SUSPECT_PAGES,
     scan: ScanPolicy::Always,
     available,
     recipe: CaptureRecipe {

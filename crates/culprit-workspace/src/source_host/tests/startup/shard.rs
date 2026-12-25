@@ -668,7 +668,8 @@ impl ServiceReporter for Samples {
             return Ok(());
         }
         if let (Some(rights), Some(refused)) = (&mut *self.missing_rights.lock().unwrap(), &event.refused_followup) {
-            rights.push(refused.missing_right.clone().unwrap());
+            assert!(refused.missing_right.is_some());
+            rights.push(event.diagnostic.as_ref().unwrap().refusal.as_ref().unwrap().message().render());
             return Ok(());
         }
         assert_eq!(event.status, CollectionStatus::Complete, "{}: {:?}", event.schedule, event.diagnostic);

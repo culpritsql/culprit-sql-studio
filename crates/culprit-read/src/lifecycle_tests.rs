@@ -4,6 +4,7 @@ use crate::{
     FrozenBinding, FrozenDomain, FrozenObservation, FrozenSource, HistoryBinding, HistorySource, NativeFrozenCapture,
     NativeHistoryCapture, NativePagedCapture, NativeProfileApproval, NativeProfileGuard, PageBinding, ProfileDomain,
     ReadBatch, SettledSession, SnapshotDomain, SnapshotSource, bind_profiled_source, confirm_shutdown, invalid_source,
+    with_declared_rights,
 };
 use culprit_model::{
     CaptureIdentity, DatabaseIdentity, Engine, EngineId, EngineOwners, ErrorDetail, OwnerVisitor, OwnerWalkResult,
@@ -1047,5 +1048,69 @@ async fn every_source_hands_on_where_its_reader_stopped() {
         let binding = FrozenBinding::new(TestRequest::default(), bind_frozen_pair);
         let source = FrozenSource::from_binding(Box::new(reader), binding).unwrap();
         assert_eq!(source.stopped_read(), account);
+    }
+}
+
+/// A source that the server refuses at one step.
+struct Refused(&'static str);
+
+impl Refused {
+    fn answer<T>(&self, step: &str) -> Result<T> {
+        use culprit_model::{Error, ErrorCode, error::DatabaseFailure};
+        Err(if self.0 == step {
+            Error::database(ErrorCode::PermissionDenied, DatabaseFailure::Permission, None)
+        } else {
+            CollectionStop::TimedOut.error()
+        })
+    }
+}
+
+#[async_trait::async_trait]
+impl CaptureSource<TestDomain> for Refused {
+    async fn describe(&mut self) -> Result<TestDescription> {
+        self.answer("describe")
+    }
+    async fn read_page(
+        &mut self,
+        _: TelemetryStream,
+        _: Option<&str>,
+    ) -> Result<CollectionReadFields<TestRow, String>> {
+        self.answer("read")
+    }
+    async fn finish(&mut self) -> Result<TestCompletion> {
+        self.answer("finish")
+    }
+    async fn close(&mut self) -> SourceShutdown {
+        SourceShutdown::Unconfirmed
+    }
+    fn read_metrics(&self) -> Option<u32> {
+        Some(7)
+    }
+    fn stopped_read(&self) -> Option<culprit_model::error::StoppedRead> {
+        Some(culprit_model::error::StoppedRead { page: Some(3), ..culprit_model::error::StoppedRead::ended() })
+    }
+    fn query_count(&self) -> u32 {
+        5
+    }
+}
+
+#[tokio::test]
+async fn a_refusal_at_any_step_of_a_read_names_the_rights_that_the_read_declares() {
+    use culprit_model::error::{DeclaredRight, SourceRefusal};
+    const RIGHTS: &[DeclaredRight] = &[DeclaredRight::everywhere("SEE EVERYTHING")];
+    for step in ["describe", "read", "finish"] {
+        let mut source = with_declared_rights(Box::new(Refused(step)), RIGHTS);
+        let answers = [
+            ("describe", source.describe().await.unwrap_err()),
+            ("read", source.read_page(STREAM_A, None).await.unwrap_err()),
+            ("finish", source.finish().await.unwrap_err()),
+        ];
+        for (at, error) in answers {
+            let named = error.diagnostic().and_then(|diagnostic| diagnostic.refusal.clone());
+            assert_eq!(named, (at == step).then(|| SourceRefusal::missing_right(RIGHTS)), "{step} {at}");
+        }
+        assert_eq!(source.close().await, SourceShutdown::Unconfirmed);
+        assert_eq!((source.read_metrics(), source.query_count()), (Some(7), 5));
+        assert_eq!(source.stopped_read().unwrap().page, Some(3));
     }
 }

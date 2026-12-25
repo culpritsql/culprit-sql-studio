@@ -27,10 +27,13 @@ pub enum CacheAuthority {
 impl CacheAuthority {
     fn admit(self, owner: &Context) -> Result<()> {
         match self {
-            Self::StatementFrame if !owner.is_qualified() || !owner.source_partition()?.is_qualified() => {
-                Err(CollectionStop::SourceUnavailable.error())
+            Self::StatementFrame => {
+                owner.require_server()?;
+                if !owner.is_qualified() || !owner.source_partition()?.is_qualified() {
+                    return Err(CollectionStop::SourceUnavailable.error());
+                }
+                Ok(())
             }
-            Self::StatementFrame => Ok(()),
             Self::AzurePrimary => owner.require_azure_primary(),
         }
     }

@@ -55,7 +55,7 @@ impl Metadata {
         if self.process_wide {
             return Ok(());
         }
-        Err(SourceRefusal::missing_right("PROCESS").into_error())
+        Err(SourceRefusal::missing_right(crate::reads::capture::recipes::rights::PROCESS).into_error())
     }
     pub fn same_activity_source(&self, other: &Self) -> bool {
         self.connection.same_source(&other.connection)

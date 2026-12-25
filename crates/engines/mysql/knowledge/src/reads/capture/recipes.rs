@@ -21,9 +21,10 @@ use crate::read_request::{
 };
 use crate::reads::{Flavor, native, native::catalog::Kind};
 use crate::resource_discovery::InstanceRead;
-use culprit_model::Result;
+use culprit_model::{Result, error::DeclaredRight};
 use culprit_protocol::{CollectionBudget, RecipePurpose};
 
+pub mod rights;
 mod statements;
 #[cfg(test)]
 mod tests;
@@ -38,22 +39,22 @@ pub struct Server<'a> {
 }
 
 macro_rules! reads {
-    (@row $id:literal, $version:literal, $purpose:ident, [$($kind:tt)+], $guarded:literal, $limit:expr, $statements:expr) => {
+    (@row $id:literal, $version:literal, $purpose:ident, [$($kind:tt)+], $guarded:literal, $limit:expr, $rights:expr, $statements:expr) => {
         ReadDeclaration {
             id: $id, version: $version, purpose: RecipePurpose::$purpose, kind: $($kind)+,
-            guarded: $guarded, limit: $limit, statements: $statements,
+            guarded: $guarded, limit: $limit, rights: $rights, statements: $statements,
         }
     };
-    ($($id:literal, $version:literal, $purpose:ident, [$($kind:tt)+] $(or [$($also:tt)+])?, $guarded:literal, $limit:expr, $statements:expr;)+) => {
+    ($($id:literal, $version:literal, $purpose:ident, [$($kind:tt)+] $(or [$($also:tt)+])?, $guarded:literal, $limit:expr, $rights:expr, $statements:expr;)+) => {
         pub const DECLARED: &[ReadDeclaration] =
-            &[$(reads!(@row $id, $version, $purpose, [$($kind)+], $guarded, $limit, $statements)),+];
+            &[$(reads!(@row $id, $version, $purpose, [$($kind)+], $guarded, $limit, $rights, $statements)),+];
 
         impl ReadKind {
             /// The row of this read. A kind without one does not compile.
             pub(crate) fn declared(self) -> &'static ReadDeclaration {
                 match self {
                     $($($kind)+ $(| $($also)+)? => const {
-                        &reads!(@row $id, $version, $purpose, [$($kind)+], $guarded, $limit, $statements)
+                        &reads!(@row $id, $version, $purpose, [$($kind)+], $guarded, $limit, $rights, $statements)
                     }),+
                 }
             }
@@ -61,36 +62,36 @@ macro_rules! reads {
     };
 }
 
-// Recipe ID and version, purpose, read, whether the built-in safety policy covers it, budget, statements.
+// Recipe ID and version, purpose, read, whether the built-in safety policy covers it, budget, rights, statements.
 reads! {
-    "mysql.activity", 3, Baseline, [ReadKind::Activity], true, activity::bounded_budget, statements::activity;
-    "mysql.blocking", 1, Investigation, [ReadKind::Blocking], true, blocking::bounded_budget, statements::blocking;
-    "mysql.metadata-lock-context", 1, Investigation, [ReadKind::MetadataLocks], true, blocking::metadata_budget, statements::metadata_locks;
-    "mysql.deadlock-history", 3, Baseline, [ReadKind::DeadlockHistory], true, DeadlockHistory::budget, statements::deadlocks;
-    "mysql.statement-counters", 2, Baseline, [Snapshot(StatementCounters)], false, CollectionBudget::clone, paged::statements::declared;
-    "mysql.operational", 6, Baseline, [Snapshot(Operational)], false, CollectionBudget::clone, paged::statements::declared;
-    "mysql.replication", 2, Baseline, [Snapshot(Replication)], false, CollectionBudget::clone, paged::statements::declared;
-    "mysql.settings", 2, Baseline, [Snapshot(Settings)], true, settings_profile::bounded_budget, paged::statements::declared;
-    "mysql.native-failures", 1, Baseline, [Instance(InstanceRead::NativeFailures)], false, NativeFailures::budget, statements::error_log;
-    "mysql.runtime-distributions", 1, Investigation, [ReadKind::RuntimeDistributions], false, RuntimeDistributions::budget, statements::runtime_distributions;
-    "mysql.session-memory", 1, Investigation, [Instance(InstanceRead::SessionMemory)], false, SessionMemory::budget, statements::session_memory;
-    "mysql.group-replication", 1, Investigation, [Instance(InstanceRead::GroupReplication)], false, GroupReplication::budget, statements::group_replication;
-    "mariadb.galera", 1, Investigation, [Instance(InstanceRead::Galera)], false, Galera::budget, statements::galera;
-    "mariadb.thread-pool", 1, Investigation, [Instance(InstanceRead::ThreadPool)], false, ThreadPool::budget, statements::thread_pool;
-    "mysql.jobs", 1, Investigation, [ReadKind::Jobs], false, ScheduledEvents::budget, statements::jobs;
-    "mysql.current-request-work", 2, Investigation, [ReadKind::CurrentRequestWork], true, progress::bounded_budget, statements::current_request;
-    "mysql.statement-definitions", 2, Investigation, [Snapshot(StatementDefinitions)], false, CollectionBudget::clone, paged::statements::declared;
-    "mysql.cleanup", 2, Investigation, [Snapshot(Cleanup)], false, CollectionBudget::clone, paged::statements::declared;
-    "mysql.tables", 1, Investigation, [Snapshot(Catalog(Kind::Tables))], false, CollectionBudget::clone, paged::statements::declared;
-    "mysql.indexes", 1, Investigation, [Snapshot(Catalog(Kind::Indexes))], false, CollectionBudget::clone, paged::statements::declared;
-    "mysql.columns", 1, Investigation, [Snapshot(Catalog(Kind::Columns))], false, CollectionBudget::clone, paged::statements::declared;
-    "mysql.foreign-keys", 1, Investigation, [Snapshot(Catalog(Kind::ForeignKeys))], false, CollectionBudget::clone, paged::statements::declared;
-    "mysql.check-constraints", 1, Investigation, [Snapshot(Catalog(Kind::Checks))], false, CollectionBudget::clone, paged::statements::declared;
-    "mysql.objects", 1, Investigation, [Snapshot(Catalog(Kind::Objects))], false, CollectionBudget::clone, paged::statements::declared;
-    "mysql.triggers", 1, Investigation, [Snapshot(Catalog(Kind::Triggers))], false, CollectionBudget::clone, paged::statements::declared;
-    "mysql.partitions", 1, Investigation, [Snapshot(Catalog(Kind::Partitions))], false, CollectionBudget::clone, paged::statements::declared;
-    "mysql.statistics", 1, Investigation, [Snapshot(Catalog(Kind::Statistics))] or [Snapshot(Catalog(Kind::Histograms))], false, CollectionBudget::clone, paged::statements::declared;
-    "mysql.sequences", 1, Investigation, [Snapshot(Catalog(Kind::Sequences))], false, CollectionBudget::clone, paged::statements::declared;
+    "mysql.activity", 3, Baseline, [ReadKind::Activity], true, activity::bounded_budget, rights::EVERY_SESSION, statements::activity;
+    "mysql.blocking", 1, Investigation, [ReadKind::Blocking], true, blocking::bounded_budget, rights::EVERY_SESSION, statements::blocking;
+    "mysql.metadata-lock-context", 1, Investigation, [ReadKind::MetadataLocks], true, blocking::metadata_budget, rights::EVERY_SESSION, statements::metadata_locks;
+    "mysql.deadlock-history", 3, Baseline, [ReadKind::DeadlockHistory], true, DeadlockHistory::budget, rights::PROCESS, statements::deadlocks;
+    "mysql.statement-counters", 2, Baseline, [Snapshot(StatementCounters)], false, CollectionBudget::clone, rights::INSTRUMENTS, paged::statements::declared;
+    "mysql.operational", 6, Baseline, [Snapshot(Operational)], false, CollectionBudget::clone, rights::COUNTERS, paged::statements::declared;
+    "mysql.replication", 2, Baseline, [Snapshot(Replication)], false, CollectionBudget::clone, rights::REPLICATION, paged::statements::declared;
+    "mysql.settings", 2, Baseline, [Snapshot(Settings)], true, settings_profile::bounded_budget, rights::OPEN, paged::statements::declared;
+    "mysql.native-failures", 1, Baseline, [Instance(InstanceRead::NativeFailures)], false, NativeFailures::budget, rights::INSTRUMENTS, statements::error_log;
+    "mysql.runtime-distributions", 1, Investigation, [ReadKind::RuntimeDistributions], false, RuntimeDistributions::budget, rights::INSTRUMENTS, statements::runtime_distributions;
+    "mysql.session-memory", 1, Investigation, [Instance(InstanceRead::SessionMemory)], false, SessionMemory::budget, rights::INSTRUMENTS, statements::session_memory;
+    "mysql.group-replication", 1, Investigation, [Instance(InstanceRead::GroupReplication)], false, GroupReplication::budget, rights::INSTRUMENTS, statements::group_replication;
+    "mariadb.galera", 1, Investigation, [Instance(InstanceRead::Galera)], false, Galera::budget, rights::OPEN, statements::galera;
+    "mariadb.thread-pool", 1, Investigation, [Instance(InstanceRead::ThreadPool)], false, ThreadPool::budget, rights::PROCESS, statements::thread_pool;
+    "mysql.jobs", 1, Investigation, [ReadKind::Jobs], false, ScheduledEvents::budget, rights::EVENTS, statements::jobs;
+    "mysql.current-request-work", 2, Investigation, [ReadKind::CurrentRequestWork], true, progress::bounded_budget, rights::INSTRUMENTS, statements::current_request;
+    "mysql.statement-definitions", 2, Investigation, [Snapshot(StatementDefinitions)], false, CollectionBudget::clone, rights::INSTRUMENTS, paged::statements::declared;
+    "mysql.cleanup", 2, Investigation, [Snapshot(Cleanup)], false, CollectionBudget::clone, rights::PROCESS, paged::statements::declared;
+    "mysql.tables", 1, Investigation, [Snapshot(Catalog(Kind::Tables))], false, CollectionBudget::clone, rights::TABLES, paged::statements::declared;
+    "mysql.indexes", 1, Investigation, [Snapshot(Catalog(Kind::Indexes))], false, CollectionBudget::clone, rights::TABLES, paged::statements::declared;
+    "mysql.columns", 1, Investigation, [Snapshot(Catalog(Kind::Columns))], false, CollectionBudget::clone, rights::TABLES, paged::statements::declared;
+    "mysql.foreign-keys", 1, Investigation, [Snapshot(Catalog(Kind::ForeignKeys))], false, CollectionBudget::clone, rights::TABLES, paged::statements::declared;
+    "mysql.check-constraints", 1, Investigation, [Snapshot(Catalog(Kind::Checks))], false, CollectionBudget::clone, rights::TABLES, paged::statements::declared;
+    "mysql.objects", 1, Investigation, [Snapshot(Catalog(Kind::Objects))], false, CollectionBudget::clone, rights::TABLES, paged::statements::declared;
+    "mysql.triggers", 1, Investigation, [Snapshot(Catalog(Kind::Triggers))], false, CollectionBudget::clone, rights::TABLES, paged::statements::declared;
+    "mysql.partitions", 1, Investigation, [Snapshot(Catalog(Kind::Partitions))], false, CollectionBudget::clone, rights::TABLES, paged::statements::declared;
+    "mysql.statistics", 1, Investigation, [Snapshot(Catalog(Kind::Statistics))] or [Snapshot(Catalog(Kind::Histograms))], false, CollectionBudget::clone, rights::TABLES, paged::statements::declared;
+    "mysql.sequences", 1, Investigation, [Snapshot(Catalog(Kind::Sequences))], false, CollectionBudget::clone, rights::TABLES, paged::statements::declared;
 }
 
 /// The two releases that the built-in safety policy covers.
@@ -140,4 +141,9 @@ pub fn instance_reads(platform: &native::instance::Platform) -> Vec<InstanceRead
         _ => None,
     });
     shared.filter(|read| answers(*read, platform)).collect()
+}
+
+/// What the login needs for the read with this ID.
+pub fn rights_of(recipe: &str) -> &'static [DeclaredRight] {
+    DECLARED.iter().find(|read| read.id == recipe).map_or(&[], |read| read.rights)
 }

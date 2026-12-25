@@ -32,7 +32,10 @@ fn only_a_refused_login_lacks_permission() {
     let stopped = |code| DiagnosticAnalysisIssue::SourceUnavailable { code: Some(code), stopped: None };
     let refused = |refusal| DiagnosticAnalysisIssue::Refused { refusal };
     assert!(stopped(ErrorCode::PermissionDenied).lacks_permission());
-    assert!(refused(SourceRefusal::missing_right("PROCESS")).lacks_permission());
+    assert!(
+        refused(SourceRefusal::missing_right(&[culprit_model::error::DeclaredRight::everywhere("PROCESS")]))
+            .lacks_permission()
+    );
     for other in [
         stopped(ErrorCode::AuthFailed),
         refused(SourceRefusal::switched_off("performance_schema")),

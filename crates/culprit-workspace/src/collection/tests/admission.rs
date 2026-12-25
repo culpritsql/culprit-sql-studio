@@ -99,6 +99,7 @@ struct Boundaries {
     active_authentication: std::sync::atomic::AtomicBool,
     authentication_failure: std::sync::atomic::AtomicBool,
     unconfirmed_shutdown: std::sync::atomic::AtomicBool,
+    refused: std::sync::atomic::AtomicBool,
     obstruct_manifest_on_close: Mutex<Option<std::path::PathBuf>>,
     entered: Notify,
     release: Notify,
@@ -158,9 +159,16 @@ impl UnusedSecrets {
         Err(Error::internal("the admission fixture must not touch a secret store"))
     }
 }
+const PROBE_RECIPE: &str = "fixture.operational";
+const PROBE_RIGHTS: &[culprit_model::error::DeclaredRight] =
+    &[culprit_model::error::DeclaredRight::everywhere("pg_read_all_stats")];
 struct ProviderProbe(Arc<Boundaries>);
 #[async_trait::async_trait]
 impl TelemetryProvider for ProviderProbe {
+    fn telemetry_rights(&self, recipe: &str) -> &'static [culprit_model::error::DeclaredRight] {
+        assert_eq!(recipe, PROBE_RECIPE);
+        PROBE_RIGHTS
+    }
     async fn check_lost_read(
         &self,
         _: &culprit_protocol::lost_read::RecordedSessions,
@@ -209,6 +217,10 @@ struct SourceProbe(Arc<Boundaries>);
 impl CaptureSource<BuiltinCaptureFiles> for SourceProbe {
     async fn describe(&mut self) -> Result<CollectionDescription> {
         self.0.descriptions.fetch_add(1, Ordering::SeqCst);
+        if self.0.refused.load(Ordering::SeqCst) {
+            let class = culprit_model::error::DatabaseFailure::Permission;
+            return Err(Error::database(ErrorCode::PermissionDenied, class, None));
+        }
         Err(unused())
     }
     fn query_count(&self) -> u32 {
@@ -241,6 +253,17 @@ impl CaptureSource<BuiltinCaptureFiles> for SourceProbe {
 fn unused() -> Error {
     Error::new(ErrorCode::Unsupported, "unused admission fixture operation")
 }
+fn probe_recipe() -> culprit_core::telemetry::RecipeDescriptor {
+    culprit_core::telemetry::RecipeDescriptor {
+        id: PROBE_RECIPE.into(),
+        version: 1,
+        purpose: culprit_protocol::RecipePurpose::Baseline,
+        selector: culprit_core::telemetry::RecipeSelector::Collection(baseline_request().selection.collection()),
+        subjects: vec![culprit_protocol::recipes::RecipeSubject::Database],
+        budget: CollectionBudget::default(),
+        admission: culprit_core::telemetry::RecipeAdmission::Unqualified,
+    }
+}
 fn configured(path: &Path, state: &Arc<Boundaries>) -> Workspace {
     let factories = state.clone();
     let workspace = Workspace::open_empty_in(path, std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
@@ -257,7 +280,7 @@ fn configured(path: &Path, state: &Arc<Boundaries>) -> Workspace {
                     Ok(Box::new(ProviderProbe(factories.clone())))
                 }),
                 crate::ProviderConstructionPolicy::DeferredNativeWork,
-                vec![],
+                vec![probe_recipe()],
             )
             .unwrap(),
         )
@@ -638,6 +661,23 @@ async fn an_unchanged_admitted_route_can_reach_the_source_and_settle_its_confirm
     assert_eq!(state.closes.load(Ordering::SeqCst), 1);
     assert_eq!(state.secret_accesses.load(Ordering::SeqCst), 0);
     assert!(!workspace.collection_admission_status().await.unwrap().source_quiescence_required);
+}
+
+#[tokio::test]
+async fn a_read_that_the_server_refuses_names_the_right_that_the_provider_declares_for_it() {
+    let directory = tempfile::tempdir().unwrap();
+    let state = Arc::new(Boundaries::default());
+    state.refused.store(true, Ordering::SeqCst);
+    let workspace = configured(directory.path(), &state);
+    let output = directory.path().join("refused");
+    let error =
+        workspace.collect_once("pilot", baseline_request(), &output, &CancellationToken::new()).await.unwrap_err();
+    assert_eq!(state.descriptions.load(Ordering::SeqCst), 1);
+    assert_eq!(error.code, ErrorCode::PermissionDenied);
+    assert_eq!(
+        error.diagnostic().unwrap().refusal,
+        Some(culprit_model::error::SourceRefusal::missing_right(PROBE_RIGHTS))
+    );
 }
 
 #[tokio::test]

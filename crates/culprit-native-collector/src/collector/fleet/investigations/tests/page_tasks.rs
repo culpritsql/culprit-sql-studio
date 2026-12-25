@@ -193,8 +193,9 @@ async fn a_question_about_the_tasks_that_fails_makes_room_for_the_general_one() 
         assert_eq!(tasks.focus.selector(), RecipeSelector::Focused(TASKS));
         let job = runtime.take_focus().await;
         let result = runtime.execute(&job).await;
-        let missing = result.event.refused_followup.as_ref().and_then(|refused| refused.missing_right.clone());
-        assert_eq!(missing.is_some_and(|right| right.contains("VIEW SERVER STATE")), lacks_permission, "{code:?}");
+        let told = result.event.refused_followup.as_ref().and_then(|refused| refused.missing_right.clone());
+        let expected = lacks_permission.then(|| culprit_model::t!("view.page_tasks.missing_right"));
+        assert_eq!(told, expected, "{code:?}");
         runtime.finish(result.outcome).await;
         runtime.follow_read().await;
         let general = intent(&runtime).await;
@@ -244,7 +245,9 @@ async fn a_new_incident_after_a_refusal(code: ErrorCode) -> DiagnosticAnalysisIs
 }
 #[tokio::test]
 async fn a_new_incident_says_which_right_the_question_about_its_tasks_needs() {
-    assert!(a_new_incident_after_a_refusal(ErrorCode::PermissionDenied).await.lacks_permission());
+    let refusal = super::support::missing_right();
+    let issue = a_new_incident_after_a_refusal(ErrorCode::PermissionDenied).await;
+    assert_eq!(issue, DiagnosticAnalysisIssue::Refused { refusal });
 }
 #[tokio::test]
 async fn a_new_incident_says_why_the_server_does_not_support_the_question_about_its_tasks() {

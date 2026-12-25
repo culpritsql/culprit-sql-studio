@@ -28,6 +28,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
             return Err(CollectionStop::SourceUnavailable.error());
         }
         let owner = database_context::initial(self).await?;
+        owner.require_server()?;
         if !owner.is_qualified() {
             return Err(CollectionStop::SourceUnavailable.error());
         }

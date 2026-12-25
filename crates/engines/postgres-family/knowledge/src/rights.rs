@@ -1,0 +1,60 @@
+//! What a login needs before a server of the PostgreSQL family answers a read.
+//! The names come from the documentation. No read has run yet with a login that has exactly its declared right.
+use culprit_model::error::DeclaredRight;
+
+/// A login without this right isn't let into the database, whatever other rights it has.
+pub const DATABASE_ACCESS: &[DeclaredRight] = &[DeclaredRight::everywhere("CONNECT")];
+/// What other logins do and have done. Any login sees only its own sessions and statements.
+pub const ALL_STATS: &[DeclaredRight] = &[DeclaredRight::everywhere("pg_read_all_stats")];
+/// What the tables of the database hold.
+pub const TABLES: &[DeclaredRight] = &[DeclaredRight::everywhere("SELECT")];
+/// Catalogs and counters that every login may read.
+pub const OPEN: &[DeclaredRight] = &[];
+
+/// Views that show the work of other logins to a login with `pg_read_all_stats` alone.
+const OF_ALL_STATS: &[&str] = &[
+    "pg_shmem_allocations",
+    "pg_stat_activity",
+    "pg_stat_get_activity",
+    "pg_stat_gssapi",
+    "pg_stat_progress_",
+    "pg_stat_replication",
+    "pg_stat_ssl",
+    "pg_stat_statements",
+    "pg_stat_wal_receiver",
+];
+const OF_TABLES: &[&str] = &["pg_sequences", "pg_stats"];
+const OF_ALL: &[&str] = &[
+    "pg_stat_archiver",
+    "pg_stat_bgwriter",
+    "pg_stat_checkpointer",
+    "pg_stat_database",
+    "pg_stat_database_conflicts",
+    "pg_stat_get_db_stat_reset_time",
+    "pg_stat_io",
+    "pg_stat_replication_slots",
+    "pg_stat_slru",
+    "pg_stat_statements_info",
+    "pg_stat_subscription",
+    "pg_stat_subscription_stats",
+    "pg_stat_user_indexes",
+    "pg_stat_user_tables",
+    "pg_stat_wal",
+];
+
+/// What a statement needs, from the views that it names. A view that isn't sorted yet is the error, so a new read
+/// can't go without its right.
+pub fn of_statement(sql: &str) -> Result<Vec<&'static [DeclaredRight]>, String> {
+    let named = |views: &[&str], name: &str| {
+        views.iter().any(|view| *view == name || view.ends_with('_') && name.starts_with(view))
+    };
+    sql.split(|letter: char| !(letter.is_ascii_alphanumeric() || letter == '_'))
+        .filter(|name| name.starts_with("pg_stat") || named(OF_ALL_STATS, name) || named(OF_TABLES, name))
+        .map(|name| match name {
+            _ if named(OF_ALL_STATS, name) => Ok(ALL_STATS),
+            _ if named(OF_TABLES, name) => Ok(TABLES),
+            _ if named(OF_ALL, name) => Ok(OPEN),
+            _ => Err(name.to_owned()),
+        })
+        .collect()
+}

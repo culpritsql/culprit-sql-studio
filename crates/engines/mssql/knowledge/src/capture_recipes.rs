@@ -4,7 +4,8 @@ use culprit_protocol::CollectionBudget;
 
 mod declared;
 pub mod limits;
-pub use declared::{CaptureRead, DECLARED, Reader, Selects};
+pub mod rights;
+pub use declared::{CaptureRead, DECLARED, Reader, Selects, rights_of};
 
 /// Source limits count the native queries before session setup. Inclusive limits
 /// already constrain the complete request, including the driver's session batch.

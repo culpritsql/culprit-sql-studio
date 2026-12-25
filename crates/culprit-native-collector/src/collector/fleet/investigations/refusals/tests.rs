@@ -1,4 +1,5 @@
 use super::*;
+use culprit_model::error::DeclaredRight;
 use culprit_model::error_detail::CollectionStop;
 
 const SECOND: Duration = Duration::from_secs(1);
@@ -34,7 +35,7 @@ fn a_missing_right_rests_on_one_saved_connection_also_after_a_restart_of_the_ser
 fn what_an_operator_can_change_rests_for_an_hour_and_everything_else_for_a_day() {
     for (issue, hours) in [
         (LACKS_PERMISSION, 1),
-        (refused(SourceRefusal::missing_right("PROCESS")), 1),
+        (refused(SourceRefusal::missing_right(&[DeclaredRight::everywhere("PROCESS")])), 1),
         (refused(SourceRefusal::switched_off("performance_schema")), 1),
         (unsupported(), 24),
         (refused(SourceRefusal::ReadOnly), 24),

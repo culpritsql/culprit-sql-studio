@@ -114,6 +114,9 @@ impl TaskPoint<'_> {
         let end = MessageValue::keyword(if gone { "unseen" } else { "open" });
         let mut details: Vec<_> = space_page_words(&self.task.resource.native.id).into_iter().collect();
         details.push(message!("view.page_waits.unexplained.cause", end = end));
+        if let Some(DiagnosticAnalysisIssue::Refused { refusal }) = issue {
+            details.push(refusal.message());
+        }
         details.extend(self.missing_right(issue));
         IncidentExplanation {
             victim_summary: waited(self.task),

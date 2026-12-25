@@ -69,7 +69,7 @@ pub const fn definition(question: MssqlQuestion) -> SnapshotQuestion<QuestionDat
                 source: ReadSource::Collection,
                 needs_live_episode: true,
                 prompt: Some(|| message!("view.tempdb_question.question")),
-                missing_right: None,
+                missing_right: Some(|| message!("view.tempdb_question.missing_right")),
             },
         },
         MssqlQuestion::WorkerStarvation => SnapshotQuestion {
@@ -93,7 +93,7 @@ pub const fn definition(question: MssqlQuestion) -> SnapshotQuestion<QuestionDat
                 source: ReadSource::Collection,
                 needs_live_episode: false,
                 prompt: Some(|| message!("view.relational_input_question.question")),
-                missing_right: None,
+                missing_right: Some(|| message!("view.relational_input_question.missing_right")),
             },
         },
         MssqlQuestion::CurrentExecutionProfile => SnapshotQuestion {
@@ -105,7 +105,7 @@ pub const fn definition(question: MssqlQuestion) -> SnapshotQuestion<QuestionDat
                 source: ReadSource::Fixed(crate::request_work::execution_profile::CURRENT_EXECUTION_PROFILE_SOURCE),
                 needs_live_episode: true,
                 prompt: Some(|| message!("view.execution_profile.question")),
-                missing_right: None,
+                missing_right: Some(|| message!("view.execution_profile.missing_right")),
             },
         },
         MssqlQuestion::OutputGrantRetention => SnapshotQuestion {

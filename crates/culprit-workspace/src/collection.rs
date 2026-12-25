@@ -160,7 +160,7 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Authenticat
             admitted.start.window()?.check_start()?;
         }
         connections.require_current_route(route)?;
-        if let (Some(registration), Some(profile)) =
+        let source = if let (Some(registration), Some(profile)) =
             (profile_registration, admitted.and_then(|value| value.profile.as_ref()))
         {
             let bound = connections.bound_profile_in(&route.name, request, profile, self.workspace.roster())?;
@@ -173,7 +173,15 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Authenticat
             provider.telemetry()?.telemetry_source(TelemetryRequest::Profiled { request, profile: &profile })
         } else {
             provider.telemetry()?.telemetry_source(TelemetryRequest::Ordinary(request))
-        }
+        }?;
+        // Only a registered read has declared what its login needs, and only an engine that it can answer to knows it.
+        let registration = connections.connection_registration_at(&route.name, &route.stored)?;
+        let recipe = registration.telemetry_recipes().iter().find(|recipe| recipe.accepts(request));
+        let rights = match (recipe, provider.telemetry()) {
+            (Some(recipe), Ok(telemetry)) => telemetry.telemetry_rights(&recipe.id),
+            _ => &[],
+        };
+        Ok(culprit_read::with_declared_rights(source, rights))
     }
 }
 

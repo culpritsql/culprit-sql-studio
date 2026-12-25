@@ -192,6 +192,19 @@ fn scan_opt_ins_do_not_switch_to_background_reads() {
 }
 
 #[test]
+fn a_recipe_names_the_tables_that_its_statements_read() {
+    for recipe in recipes() {
+        let words = recipe
+            .templates()
+            .flat_map(|sql| sql.split(|letter: char| !(letter.is_alphanumeric() || "._".contains(letter))));
+        let tables: BTreeSet<_> = words.filter_map(|word| word.strip_prefix("system.")).collect();
+        let [right] = recipe.rights else { panic!("{} names {:?}", recipe.id, recipe.rights) };
+        let tables = tables.into_iter().collect::<Vec<_>>().join(" + ");
+        assert_eq!(right.right, format!("SELECT ON system.{tables}"), "{}", recipe.id);
+    }
+}
+
+#[test]
 fn coverage_distinguishes_permission_denied_partial_and_completed_zero() {
     let denied = Error::new(ErrorCode::PermissionDenied, culprit_model::message!("provider.clickhouse.response"));
     let failure = Availability::settled_failure(culprit_protocol::SourceShutdown::Quiescent, &denied).unwrap();

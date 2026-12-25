@@ -12,7 +12,10 @@ use crate::collector::fleet::scheduler::Outcome;
 use culprit_core::telemetry::MssqlDiagnosticSignal;
 use culprit_core::telemetry::NativeDiagnosticReport;
 use culprit_core::telemetry::*;
-use culprit_protocol::{CollectionSubject, DiagnosticLifecycle, collector_fleet::ActivityPolicy};
+use culprit_protocol::{
+    CollectionSubject, DiagnosticLifecycle,
+    collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue},
+};
 use tokio_util::sync::CancellationToken;
 
 pub(in crate::collector::fleet::investigations) fn focused_frame(focus: &PageTaskHolderFocus) -> Frame {
@@ -162,11 +165,12 @@ async fn a_login_that_may_not_see_the_holder_leaves_a_task_whose_incident_names_
     let job = runtime.take_focus().await;
     let result = runtime.execute(&job).await;
     let refused = result.event.refused_followup.as_ref().unwrap();
-    assert!(refused.missing_right.as_ref().unwrap().contains("VIEW DATABASE STATE"));
+    assert_eq!(refused.missing_right, Some(culprit_model::t!("view.page_holders.missing_right")));
     runtime.finish(result.outcome).await;
     runtime.follow_read().await;
     let episode = task_episode(&runtime.fixture).await;
-    assert!(episode.issue.as_ref().unwrap().lacks_permission(), "{:?}", episode.issue);
+    let refusal = super::support::missing_right();
+    assert_eq!(episode.issue, Some(DiagnosticAnalysisIssue::Refused { refusal }));
     assert!(episode.report.is_none());
     assert!(runtime.fixture.journal.focused_intents().await.unwrap().is_empty());
     let before = runtime.native_calls();

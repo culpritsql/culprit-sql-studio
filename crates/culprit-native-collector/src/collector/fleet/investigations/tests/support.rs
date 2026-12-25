@@ -118,7 +118,8 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory<'_>
             return Err(unapproved_release().into_error());
         }
         if let Some(code) = self.refusal {
-            return Err(culprit_model::Error::new(code, "fixture refusal"));
+            let refused = culprit_model::Error::new(code, "fixture refusal");
+            return Err(culprit_read::name_missing_right(refused, FIXTURE_RIGHTS));
         }
         Ok(Box::new(FrozenSource::new(
             Reader { frame: self.frame.clone(), queries: 0, calls: self.calls.clone(), failure: self.failure },
@@ -1045,6 +1046,14 @@ async fn capture_artifact(outbox: &mut Outbox, frame: Frame) -> (CollectionManif
     assert_eq!(manifest.status, CollectionStatus::Complete);
     lease.finish().await.unwrap();
     (manifest, directory)
+}
+
+/// What the read of a fixture declares, for a server that answers with a missing right.
+const FIXTURE_RIGHTS: &[culprit_model::error::DeclaredRight] =
+    &[culprit_model::error::DeclaredRight::everywhere("VIEW FIXTURE STATE")];
+
+pub(in crate::collector::fleet::investigations) fn missing_right() -> culprit_model::error::SourceRefusal {
+    culprit_model::error::SourceRefusal::missing_right(FIXTURE_RIGHTS)
 }
 
 /// What a server answers with [`culprit_model::ErrorCode::Unsupported`] as its refusal.

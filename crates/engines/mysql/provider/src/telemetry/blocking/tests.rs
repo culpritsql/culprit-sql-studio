@@ -392,7 +392,11 @@ async fn a_blocking_read_that_the_server_can_not_answer_names_the_right_or_the_s
     let off = Ok(vec![Rec::from_values(vec![("enabled", "NO".into())])]);
     for (index, reply, reason) in [
         (0, field(context(at, 1), "performance_schema"), SourceRefusal::switched_off("performance_schema")),
-        (2, field(visibility(), "process_wide"), SourceRefusal::missing_right("PROCESS")),
+        (
+            2,
+            field(visibility(), "process_wide"),
+            SourceRefusal::missing_right(&[culprit_model::error::DeclaredRight::everywhere("PROCESS")]),
+        ),
         (3, Ok(actor::consumers(false)), SourceRefusal::switched_off(STATEMENT_CONSUMERS)),
         (4, off, SourceRefusal::switched_off(METADATA_INSTRUMENT)),
     ] {

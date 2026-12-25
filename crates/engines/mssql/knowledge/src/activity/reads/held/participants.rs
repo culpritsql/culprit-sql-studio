@@ -307,6 +307,7 @@ pub fn matches_owner(
     epoch: &str,
     owner: &crate::local_source::Context,
 ) -> Result<()> {
+    owner.require_server()?;
     if focus.database_writable.is_none() || !owner.is_qualified() {
         return Err(CollectionStop::SourceUnavailable.error());
     }

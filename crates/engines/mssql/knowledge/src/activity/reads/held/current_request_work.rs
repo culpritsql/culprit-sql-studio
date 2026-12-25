@@ -415,6 +415,7 @@ pub fn admit(context: &Context, origin: RequestOrigin<'_>) -> Result<()> {
     if !supported {
         return Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")));
     }
+    context.require_server()?;
     if !context.is_qualified() || context.connection_generation().is_none_or(|n| n == 0) {
         return Err(CollectionStop::SourceUnavailable.error());
     }

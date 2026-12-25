@@ -24,7 +24,7 @@ pub struct FocusedRules {
     pub shared_execution: bool,
     /// Whether the question covers the original capture's whole population, which can be asked about only once.
     pub original_population: bool,
-    /// What the login needs before the source answers, if a refusal can name it.
+    /// What stays unknown when the login lacks the right that the read declares, and what is known all the same.
     pub missing_right: Option<fn() -> Message>,
 }
 
@@ -55,7 +55,7 @@ pub const fn rules(kind: MssqlFocusedRecipeKind) -> FocusedRules {
             cost_receipt: true,
             shared_execution: false,
             original_population: true,
-            missing_right: Some(crate::activity::reads::visibility::missing_right),
+            missing_right: Some(|| message!("view.page_tasks.missing_right")),
         },
         MssqlFocusedRecipeKind::PageWaitWriters => FocusedRules {
             dataset: MssqlDataset::PageWaitWriters,
@@ -90,7 +90,7 @@ pub const fn rules(kind: MssqlFocusedRecipeKind) -> FocusedRules {
             cost_receipt: false,
             shared_execution: false,
             original_population: false,
-            missing_right: None,
+            missing_right: Some(|| message!("view.cache_entry_memory.missing_right")),
         },
         MssqlFocusedRecipeKind::TableMemory => FocusedRules {
             dataset: MssqlDataset::TableMemory,
@@ -113,19 +113,5 @@ pub const fn rules(kind: MssqlFocusedRecipeKind) -> FocusedRules {
             original_population: false,
             missing_right: None,
         },
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{MssqlFocusedRecipeKind as Kind, missing_right};
-
-    /// A person who may not see something reads which right it takes.
-    #[test]
-    fn the_tasks_and_the_holders_of_a_page_name_the_right_that_they_need() {
-        let right = |kind| missing_right(kind).map(|right| right.render());
-        assert!(right(Kind::PageWaitTasks).unwrap().contains("VIEW SERVER STATE"));
-        assert!(right(Kind::PageTaskHolders).unwrap().contains("VIEW DATABASE STATE"));
-        assert_eq!(right(Kind::RequestMemory), None);
     }
 }

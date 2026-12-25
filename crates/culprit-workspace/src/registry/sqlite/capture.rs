@@ -8,6 +8,10 @@ use culprit_read::SnapshotSource;
 
 #[async_trait::async_trait]
 impl TelemetryProvider for SqliteBinding {
+    /// A file has no logins, so no read of it needs a right that a server could name.
+    fn telemetry_rights(&self, _: &str) -> &'static [culprit_model::error::DeclaredRight] {
+        &[]
+    }
     fn journal_sessions(&self, journal: std::sync::Arc<dyn culprit_protocol::lost_read::SessionJournal>) {
         self.0.journal_reads(journal);
     }

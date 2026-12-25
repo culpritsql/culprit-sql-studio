@@ -5,6 +5,8 @@ mod capture;
 mod capture_buffer;
 mod connection_accounting;
 pub use connection_accounting::{ReadConnectionAttemptRecorder, ReadConnectionPhaseGuard, ReadConnectionRecorder};
+mod declared_rights;
+pub use declared_rights::{name_missing_right, with_declared_rights};
 mod driver_profile;
 pub use driver_profile::DriverProfile;
 mod fence;

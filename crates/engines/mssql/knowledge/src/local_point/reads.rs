@@ -30,6 +30,7 @@ async fn suspect_pages<R: SqlServerSession>(
     owner: &crate::local_source::Context,
 ) -> Result<SuspectPageSample> {
     let generation = reader.connection_generation();
+    owner.require_server()?;
     if !owner.is_qualified()
         || owner.activity.writable != Some(true)
         || generation.is_none_or(|generation| generation == 0)

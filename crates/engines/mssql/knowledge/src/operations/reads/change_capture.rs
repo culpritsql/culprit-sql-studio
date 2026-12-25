@@ -242,6 +242,7 @@ impl crate::session::FrozenDeclaration for Capture {
     }
 }
 fn require_owner(context: &Context) -> Result<()> {
+    context.require_server()?;
     if !context.is_qualified()
         || !context.source_partition()?.is_qualified()
         || context.connection_generation().is_none_or(|generation| generation == 0)

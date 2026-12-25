@@ -1,5 +1,6 @@
 //! Real planner/scheduler/Outbox answer ownership over controlled native-shaped inputs; no native approval.
 
+use super::super::support::missing_right;
 use super::*;
 use crate::capture_fixtures::worker_starvation::worker_starvation_basis;
 use crate::capture_fixtures::worker_starvation::worker_starvation_result;
@@ -209,9 +210,8 @@ async fn a_refused_worker_read_says_permission_and_the_pool_goes_on_with_its_oth
     let question = SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation);
     assert!(matches!(
         &episode.source_reads.get(question).unwrap().state,
-        SourceReadStageState::Refused {
-            issue: DiagnosticAnalysisIssue::SourceUnavailable { code: Some(ErrorCode::PermissionDenied), .. }
-        }
+        SourceReadStageState::Refused { issue: DiagnosticAnalysisIssue::Refused { refusal } }
+            if *refusal == missing_right()
     ));
     runtime.complete_empty_baseline().await;
 }
@@ -249,13 +249,11 @@ async fn reasons(runtime: &Runtime) -> Vec<DiagnosticAnalysisIssue> {
         })
         .collect()
 }
-fn names_right_of(refusal: ErrorCode) -> bool {
-    refusal == ErrorCode::PermissionDenied
-}
 /// Two incidents wait for their worker question when the source refuses the first one.
 async fn two_waiting_incidents(refusal: ErrorCode, asked_again: bool) {
     let expected = match refusal {
         ErrorCode::Unsupported => DiagnosticAnalysisIssue::Refused { refusal: unapproved_release() },
+        ErrorCode::PermissionDenied => DiagnosticAnalysisIssue::Refused { refusal: missing_right() },
         code => {
             let stopped = Some(CollectionStop::SourceUnavailable);
             DiagnosticAnalysisIssue::SourceUnavailable { code: Some(code), stopped }
@@ -279,9 +277,10 @@ async fn two_waiting_incidents(refusal: ErrorCode, asked_again: bool) {
         let rest = result.event.refused_followup;
         assert_eq!(rest.is_some(), !asked_again, "the log says it once: {rest:?}");
         if let Some(rest) = rest {
-            assert_eq!((rest.rest_hours, rest.repeated), (if names_right_of(refusal) { 1 } else { 24 }, false));
-            let names_right = rest.missing_right.is_some_and(|right| right.contains("##MS_ServerStateReader##"));
-            assert_eq!(names_right, names_right_of(refusal));
+            let lacks_right = refusal == ErrorCode::PermissionDenied;
+            assert_eq!((rest.rest_hours, rest.repeated), (if lacks_right { 1 } else { 24 }, false));
+            let told = lacks_right.then(|| culprit_model::t!("view.worker_starvation.missing_right"));
+            assert_eq!(rest.missing_right, told);
         }
         runtime.finish(result.outcome).await;
         runtime.reconcile().await;

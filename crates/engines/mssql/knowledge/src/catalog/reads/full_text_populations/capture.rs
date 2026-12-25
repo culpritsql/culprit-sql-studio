@@ -50,6 +50,7 @@ pub fn require_owner(context: &Context, target: &MssqlFullTextPopulationTarget) 
     {
         return Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")));
     }
+    context.require_server()?;
     if !context.is_qualified()
         || !context.source_partition()?.is_qualified()
         || context.connection_generation().is_none_or(|value| value == 0)

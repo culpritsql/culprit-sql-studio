@@ -73,6 +73,9 @@ impl FixtureProvider {
 }
 #[async_trait]
 impl TelemetryProvider for FixtureProvider {
+    fn telemetry_rights(&self, _: &str) -> &'static [culprit_model::error::DeclaredRight] {
+        &[]
+    }
     async fn check_lost_read(
         &self,
         _: &culprit_protocol::lost_read::RecordedSessions,

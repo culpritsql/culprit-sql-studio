@@ -318,3 +318,24 @@ async fn pressure_between_statements_blocks_the_next_dispatch_and_withholds_part
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::Pressure);
     assert_eq!(session.calls.iter().filter(|call| call.sql.contains(" AS payload")).count(), 1);
 }
+
+#[tokio::test]
+async fn a_background_read_of_query_store_names_the_right_that_the_server_refused_it_for() {
+    use culprit_mssql_knowledge::{capture_recipes::rights::QUERY_STORE, query_store::reads::history::fixture};
+    let refused = || {
+        let mut replies = description(3, true);
+        replies.truncate(2);
+        replies.push(Err(ReadError::Source(crate::conn::server_error(229, "private object".into()))));
+        crate::read::scripted::provider(HOST, 1433, Some(1), replies).unwrap().0
+    };
+    let index = HistoryDefinitions::new(Arc::new(Index::default()));
+    let (header, _) = counters(&index, query(), plan(1)).await;
+    let bodies = request(&header, index.take_missing().unwrap().remove(0).version);
+    let named = Some(culprit_model::error::SourceRefusal::missing_right(QUERY_STORE));
+    for error in [
+        refused().telemetry_intervals(&fixture::request(), None).await.unwrap_err(),
+        refused().telemetry_definitions(&bodies, None).await.map(drop).unwrap_err(),
+    ] {
+        assert_eq!(error.diagnostic().unwrap().refusal, named);
+    }
+}
