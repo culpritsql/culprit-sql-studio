@@ -9,6 +9,14 @@ use culprit_model::Counter;
 use culprit_protocol::activity::NativeBlockingOwnerContext;
 pub const MAX_COHORT_SESSIONS: usize = MAX_BLOCKING_LOOKUPS as usize + 1;
 
+/// SQL Server prices an XML list so high that the whole statement would queue for memory behind the victims of a memory
+/// incident. Unpacked on its own the list needs no grant, and the rest stays cheap enough for the queue of small queries.
+const COHORT_SESSIONS: &str = r#"DECLARE @output_sessions TABLE(session_id int,login_time datetime);
+INSERT @output_sessions SELECT oc.x.value('@id[1]','int'),
+ CAST(CONVERT(datetime2,oc.x.value('@login[1]','varchar(40)'),126) AS datetime)
+ FROM @output_cohort.nodes('/cohort/session') oc(x);
+"#;
+
 pub fn query(
     focus: &BlockingLookup,
     identity: super::super::IdentityDetail,
@@ -28,8 +36,9 @@ pub(crate) fn statement(
         BLOCKING_OUTPUT_RELATION,
     );
     format!(
-        "{}DECLARE /* culprit */ @output_cohort xml=CONVERT(xml,@P3), @output_population_visible bit=CASE WHEN HAS_PERMS_BY_NAME(NULL,NULL,'VIEW SERVER PERFORMANCE STATE')=1 THEN 1 ELSE 0 END;\n{}",
+        "{}DECLARE /* culprit */ @output_cohort xml=CONVERT(xml,@P3), @output_population_visible bit=CASE WHEN HAS_PERMS_BY_NAME(NULL,NULL,'VIEW SERVER PERFORMANCE STATE')=1 THEN 1 ELSE 0 END;\n{}{}",
         super::super::sql::FRAME_CLOCK,
+        COHORT_SESSIONS,
         super::super::sql::request_frame_select_with_context(
             &rows,
             identity,

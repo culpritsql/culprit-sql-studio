@@ -1402,8 +1402,8 @@ that read was refused because the login lacks a right. Such a refusal doesn't sh
 
 SQL Server lets small, cheap statements take their memory from a queue of their own. A statement that asks for more, or
 that the optimizer prices higher, waits in the other queue, together with the requests of a memory incident, and reaches
-its time limit there. The questions about page waits look up their pages without asking for memory, so they still get an
-answer then.
+its time limit there. The questions about page waits look up their pages without asking for memory, and the question
+about blocking keeps to the queue for small statements, so they still get an answer then.
 
 Inspect missed-work metrics and qualify the combined workload before adding targets or shortening periods. For a single
 Azure SQL database the example targets 60 seconds between activity and deadlock polls. The same 60 seconds apply to

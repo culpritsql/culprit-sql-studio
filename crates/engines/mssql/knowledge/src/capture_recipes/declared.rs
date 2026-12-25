@@ -1056,7 +1056,7 @@ pub const DECLARED: &[CaptureRead] = &[
     },
     CaptureRead {
         id: "mssql.blocking",
-        version: 4,
+        version: 5,
         purpose: RecipePurpose::Investigation,
         selects: Selects::Blocking,
         subjects: &[RecipeSubject::Database],

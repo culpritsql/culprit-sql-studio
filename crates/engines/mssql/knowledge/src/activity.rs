@@ -229,9 +229,8 @@ pub const BLOCKING_OUTPUT_RELATION: &str = r#" LEFT JOIN (
   CASE WHEN COUNT_BIG(*)=1 THEN MAX(orr.statement_start_offset) END AS statement_start,
   CASE WHEN COUNT_BIG(*)=1 THEN MAX(orr.statement_end_offset) END AS statement_end,
   CASE WHEN COUNT_BIG(*)=1 THEN MAX(orr.database_id) END AS request_database_id
- FROM @output_cohort.nodes('/cohort/session') oc(x)
- JOIN sys.dm_exec_sessions os ON os.session_id=oc.x.value('@id[1]','int')
-  AND os.login_time=CAST(CONVERT(datetime2,oc.x.value('@login[1]','varchar(40)'),126) AS datetime)
+ FROM @output_sessions oc
+ JOIN sys.dm_exec_sessions os ON os.session_id=oc.session_id AND os.login_time=oc.login_time
  JOIN sys.dm_exec_requests orr ON orr.session_id=os.session_id AND @output_population_visible=1
  GROUP BY os.session_id,os.login_time) output_roster
  ON output_roster.session_id=b.session_id AND output_roster.login_time=b.login_time"#;

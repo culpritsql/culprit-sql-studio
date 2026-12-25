@@ -64,9 +64,12 @@ async fn one_batched_original_cohort_precedes_count_and_preserves_the_ordinary_m
     let (sql, cohort) = query(&lookup, IdentityDetail::Endpoint, Availability::NotApplicable).unwrap();
     assert_eq!(sql.matches("JOIN sys.dm_exec_requests orr").count(), 1);
     assert_eq!(sql.matches("@output_cohort.nodes('/cohort/session')").count(), 1);
-    let group = sql.split("FROM @output_cohort.nodes").nth(1).unwrap().split(") output_roster").next().unwrap();
-    assert!(group.contains("os.session_id=oc.x.value('@id[1]','int')"));
-    assert!(group.contains("os.login_time="));
+    let (unpacking, metadata) = sql.split_once("oc(x);\n").unwrap();
+    assert!(unpacking.contains("oc.x.value('@id[1]','int')") && unpacking.contains("oc.x.value('@login[1]'"));
+    // With the XML list inside, SQL Server prices the statement so high that in a memory incident it never gets its memory.
+    assert!(!metadata.contains(".nodes("), "{metadata}");
+    let group = metadata.split("FROM @output_sessions oc").nth(1).unwrap().split(") output_roster").next().unwrap();
+    assert!(group.contains("os.session_id=oc.session_id AND os.login_time=oc.login_time"));
     assert!(!group.contains("database_id=DB_ID()"));
     assert!(!group.contains("TOP"));
     assert!(!group.contains("OVER("));
