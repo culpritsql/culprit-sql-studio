@@ -37,16 +37,6 @@ impl culprit_postgres_knowledge::redact::SharedSchedulerRow for crate::Observati
     }
 }
 
-pub(crate) fn timescale_metadata_accepts(
-    metadata: &TimescaleJobsMetadata,
-    snapshot: &StateSnapshotDescription,
-    row: &crate::Observation,
-) -> bool {
-    timescale_row_point(row).is_some_and(|point| {
-        metadata.accepts(&snapshot.observed_from, &snapshot.observed_until, row.source.as_str(), point)
-    })
-}
-
 pub(crate) fn timescale_metadata_matches_snapshot(
     metadata: &TimescaleJobsMetadata,
     snapshot: &StateSnapshotDescription,

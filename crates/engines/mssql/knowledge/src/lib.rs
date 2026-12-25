@@ -49,6 +49,7 @@ pub mod operational_sections;
 pub mod operations;
 pub mod own_checks;
 pub mod own_reports;
+pub mod own_rows;
 pub mod own_scans;
 pub mod page_wait_blocking;
 pub mod plan_cache;

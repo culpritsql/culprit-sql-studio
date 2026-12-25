@@ -43,7 +43,6 @@ use mysql::MysqlRecords;
 pub use postgres::PostgresFact;
 use postgres::PostgresRecords;
 use required::RequiredAnswers;
-use yugabyte::YugabyteEnvelope;
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -327,45 +326,6 @@ impl EngineFact {
             Self::Clickhouse(fact) => fact.selection_recipe_kind(dataset),
             // A refusal: without a recipe the request isn't read.
             _ => None,
-        }
-    }
-
-    pub(crate) fn accepts_scoped_operational_row(
-        &self,
-        source: &crate::telemetry::CollectionDescription,
-        snapshot: &crate::telemetry::StateSnapshotDescription,
-        row: &crate::Observation,
-    ) -> culprit_model::error::Result<Option<bool>> {
-        match self {
-            Self::Mssql(fact) => fact.accepts_scoped_operational_row(source, row).map(Some),
-            Self::Postgres(fact) => fact.accepts_scoped_operational_row(source, snapshot, row),
-            Self::Mysql(fact) => fact.accepts_scoped_operational_row(source, snapshot, row),
-            // The rule for rows without a scope decides instead, and it refuses a source that it doesn't know.
-            _ => Ok(None),
-        }
-    }
-
-    pub(crate) fn fits_restricted_source_read(
-        &self,
-        source: &crate::telemetry::CollectionDescription,
-        dataset: crate::telemetry::SnapshotDataset,
-    ) -> bool {
-        match self {
-            Self::Mssql(fact) => fact.fits_restricted_source_read(source, dataset),
-            Self::Postgres(fact) => fact.fits_restricted_source_read(source, dataset),
-            // A refusal: the row isn't admitted.
-            _ => false,
-        }
-    }
-
-    pub(crate) fn fits_unscoped_operational_source(&self, source: &crate::telemetry::CollectionDescription) -> bool {
-        match self {
-            Self::Mssql(fact) => fact.fits_unscoped_operational_source(source),
-            Self::Postgres(fact) => fact.fits_unscoped_operational_source(source),
-            Self::Yugabyte(fact) => fact.fits_unscoped_operational_source(source),
-            Self::Clickhouse(fact) => fact.fits_unscoped_operational_source(source),
-            // A refusal: the row isn't admitted.
-            _ => false,
         }
     }
 

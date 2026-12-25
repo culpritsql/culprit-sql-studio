@@ -85,7 +85,9 @@ fn yugabyte_history_loses_its_recorded_wording_and_gets_it_back_in_the_reader_la
 
 #[test]
 fn a_retention_reading_belongs_to_its_own_database_and_a_termination_to_its_own_node() {
-    use crate::telemetry::{CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription};
+    use crate::telemetry::{
+        CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription, capture_holds,
+    };
     use culprit_protocol::redact::FactShareDisposition;
 
     let source = |engine, name: &str, dataset| CollectionDescription {
@@ -103,12 +105,8 @@ fn a_retention_reading_belongs_to_its_own_database_and_a_termination_to_its_own_
     };
     let coverage = fact("postgres", "retention-coverage", json!({"native_sources": [], "qualified_horizons": []}));
     let cleanup = source(engine_ids::POSTGRES, "cleanup", SnapshotDataset::Cleanup);
-    assert!(coverage.fits_unscoped_operational_source(&cleanup));
-    assert!(!coverage.fits_unscoped_operational_source(&source(
-        engine_ids::YUGABYTE,
-        "cleanup",
-        SnapshotDataset::Cleanup
-    )));
+    assert!(capture_holds(coverage.clone(), &cleanup));
+    assert!(!capture_holds(coverage, &source(engine_ids::YUGABYTE, "cleanup", SnapshotDataset::Cleanup)));
 
     let node = "0123456789abcdef0123456789abcdef";
     let mut ended = fact(
@@ -118,12 +116,8 @@ fn a_retention_reading_belongs_to_its_own_database_and_a_termination_to_its_own_
                "ended_at": "2026-01-02T03:04:05Z", "reason": "temp-file-limit", "history_complete": false}),
     );
     let read = culprit_yugabyte_knowledge::evidence::ysql_operational_source(node);
-    assert!(ended.fits_unscoped_operational_source(&source(engine_ids::YUGABYTE, &read, SnapshotDataset::Operational)));
-    assert!(!ended.fits_unscoped_operational_source(&source(
-        engine_ids::YUGABYTE,
-        "another-node",
-        SnapshotDataset::Operational
-    )));
+    assert!(capture_holds(ended.clone(), &source(engine_ids::YUGABYTE, &read, SnapshotDataset::Operational)));
+    assert!(!capture_holds(ended.clone(), &source(engine_ids::YUGABYTE, "another-node", SnapshotDataset::Operational)));
     assert!(
         matches!(ended.withdraw_for_sharing(&mut Default::default()), FactShareDisposition::OutsideSnapshot),
         "a saved row of the collector never enters a shared report"

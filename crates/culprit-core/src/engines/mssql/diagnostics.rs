@@ -147,20 +147,6 @@ impl NativeSamples for Mssql {
         culprit_mssql::resources::counter_samples::CounterReadBinding::from_observation(sample, observed).is_some()
     }
 
-    fn unscoped_verdict(
-        &self,
-        source: &crate::telemetry::CollectionDescription,
-        row: &crate::Observation,
-    ) -> culprit_model::Result<Option<bool>> {
-        Ok(match &row.body {
-            crate::ObservationBody::CounterSet(sample) => {
-                Some(source.accepts_unscoped_counter_set(sample, &row.observed_sample())?)
-            }
-            crate::ObservationBody::OperationalSpace(point) => Some(point.fits_source(source)),
-            _ => None,
-        })
-    }
-
     fn wait_counter_fits_source(
         &self,
         row: &culprit_protocol::wait_semantics::WaitCounterObservation,

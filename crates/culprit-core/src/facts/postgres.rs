@@ -3,7 +3,6 @@
 use crate::facts::required::RequiredAnswers;
 use crate::facts::singleton::{is_maintenance, snapshot_field};
 use crate::redact::SourceLabels;
-use crate::telemetry::NativeDataset;
 use crate::telemetry::publication::PreparedNative;
 use culprit_model::MeasurementScope;
 use culprit_model::Result;
@@ -16,8 +15,6 @@ use culprit_protocol::{DefinitionFields, ObservedSourceId, redact::FactShareDisp
 
 use culprit_postgres_knowledge::native_failures::log::{PostgresLogFailureObservation, PostgresLogFailuresSnapshot};
 
-use culprit_postgres_portable::capture::PostgresDataset;
-
 use culprit_model::{native_counters::NativeCounterSet, replication::NativeReplicationSample};
 use culprit_protocol::ActivitySnapshotDescription;
 
@@ -26,7 +23,7 @@ use crate::telemetry::*;
 use crate::{Observation, ObservationBody, SnapshotDraft as Snapshot};
 use culprit_postgres_knowledge::maintenance::FreezeAge;
 use culprit_postgres_knowledge::request_work::copy::PostgresCopyWorkObservation;
-use culprit_postgres_knowledge::retention::cleanup::{CleanupRow, holder_database};
+use culprit_postgres_knowledge::retention::cleanup::CleanupRow;
 
 /// Compose the owner's native tags with the host's checked activity and receipt carriers.
 pub type PostgresFact = culprit_postgres_knowledge::facts::PostgresFact<
@@ -117,16 +114,8 @@ impl RequiredAnswers for PostgresFact {
 
 /// Connects the owner's facts to host captures, receipts, and public report envelopes.
 pub(super) trait PostgresRecords {
-    fn accepts_scoped_operational_row(
-        &self,
-        _source: &CollectionDescription,
-        snapshot: &StateSnapshotDescription,
-        row: &Observation,
-    ) -> culprit_model::error::Result<Option<bool>>;
     fn captured_question(&self) -> Option<crate::telemetry::SourceReadQuestion>;
     fn cleanup_observation(&self) -> Option<crate::facts::CleanupObservation<'_>>;
-    fn fits_restricted_source_read(&self, source: &CollectionDescription, dataset: SnapshotDataset) -> bool;
-    fn fits_unscoped_operational_source(&self, source: &CollectionDescription) -> bool;
     fn is_valid_focused_blocking_scope(
         &self,
         snapshot: &ActivitySnapshotDescription,
@@ -146,20 +135,6 @@ pub(super) trait PostgresRecords {
 }
 
 impl PostgresRecords for PostgresFact {
-    fn accepts_scoped_operational_row(
-        &self,
-        _source: &CollectionDescription,
-        snapshot: &StateSnapshotDescription,
-        row: &Observation,
-    ) -> culprit_model::error::Result<Option<bool>> {
-        match self {
-            PostgresFact::TimescaleJobsScope { metadata } => {
-                Ok(Some(timescale_metadata_accepts(metadata, snapshot, row)))
-            }
-            _ => Ok(None),
-        }
-    }
-
     fn captured_question(&self) -> Option<crate::telemetry::SourceReadQuestion> {
         match self {
             PostgresFact::SourceQuestion(question) => Some(SourceReadQuestion::Postgres(*question)),
@@ -175,27 +150,6 @@ impl PostgresRecords for PostgresFact {
             PostgresFact::RetentionCoverage(row) => Some(CleanupObservation::Coverage(row)),
             _ => None,
         }
-    }
-
-    fn fits_restricted_source_read(&self, source: &CollectionDescription, dataset: SnapshotDataset) -> bool {
-        match (dataset, self) {
-            (SnapshotDataset::ReadableSecondaryRecovery, PostgresFact::ReadableSecondaryRecovery(point)) => {
-                point.verified_window().is_some_and(|window| source.matches_recovery(&window))
-            }
-            (
-                SnapshotDataset::Native(NativeDataset::Postgres(PostgresDataset::TransactionMetadata)),
-                PostgresFact::PostgresTransactionMetadata(point),
-            ) => transaction_metadata_fits_source(point, source),
-            _ => false,
-        }
-    }
-
-    fn fits_unscoped_operational_source(&self, source: &CollectionDescription) -> bool {
-        matches!(self, PostgresFact::Retention(_) | PostgresFact::RetentionCoverage(_))
-            && source
-                .observation
-                .snapshot_dataset()
-                .is_some_and(|dataset| holder_database(&source.target, &source.partition, &dataset).is_some())
     }
 
     fn is_valid_focused_blocking_scope(

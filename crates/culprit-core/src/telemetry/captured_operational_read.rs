@@ -42,7 +42,8 @@ impl CapturedPopulation<crate::Observation> for CollectionDescription {
             return Err(culprit_model::locate_error!(invalid()));
         }
         let engine = self.target.engine();
-        let samples = crate::engines::native_spec_for_id(&engine).samples();
+        let spec = crate::engines::native_spec_for_id(&engine);
+        let (samples, rules) = (spec.samples(), spec.saved_captures());
         let rows = observations.into_iter().map(|row| {
             if !row.is_valid_sample_for(&engine, samples) {
                 return Err(culprit_model::locate_error!(invalid()));
@@ -50,7 +51,7 @@ impl CapturedPopulation<crate::Observation> for CollectionDescription {
             if matches!(row.body, crate::ObservationBody::DeclaredSample(_)) {
                 crate::retained_synthesis::collected_evidence::native_operations::check_declared_sample(self, row)?;
             } else {
-                super::export::validate_operational(row, self, samples)?;
+                super::export::validate_operational(row, self, rules)?;
             }
             Ok((row.source.as_str(), row.key.as_str()))
         });

@@ -23,7 +23,7 @@ pub use crate::derived_diagnosis::{
 };
 pub use crate::observation::{Observation, ObservationBody};
 use culprit_model::error::{Error, Result};
-use culprit_protocol::{CollectionReadFields, SourceCompletionFields, TelemetryStream};
+use culprit_protocol::{CollectionReadFields, SourceCompletionFields, TelemetryStream, own_rows::RowFits};
 
 #[doc(hidden)]
 pub mod publication;
@@ -110,6 +110,10 @@ mod native_read_context;
 #[cfg(test)]
 pub(crate) use native_read_context::tests::read_context;
 mod observation;
+mod own_rows;
+pub(crate) use own_rows::RowRules;
+#[cfg(test)]
+pub(crate) use own_rows::capture_holds;
 mod parallel_workers;
 mod payloads;
 mod performance_counters;
@@ -234,7 +238,7 @@ pub use jobs::{
     check_mysql_event_wire_size,
 };
 pub(crate) use jobs::{
-    agent_metadata_matches_source, timescale_metadata_accepts, timescale_metadata_matches_snapshot,
+    agent_metadata_matches_source, timescale_metadata_matches_snapshot,
     timescale_metadata_matches_source,
 };
 pub use maintenance_progress::{MaintenanceProgressSnapshot, bind_postgres_maintenance, bind_yugabyte_maintenance};
@@ -511,7 +515,7 @@ pub type CollectionRead = CollectionReadFields<TelemetryRecord, String>;
 fn unscoped_operational_row_fits(
     row: &crate::Observation,
     source: &CollectionDescription,
-    samples: &dyn crate::NativeSamples,
+    rules: &dyn RowRules,
 ) -> Result<bool> {
     use crate::ObservationBody;
     let dataset = source.observation.snapshot_dataset();
@@ -522,25 +526,21 @@ fn unscoped_operational_row_fits(
         return Ok(matches!(&row.body, ObservationBody::StatementCounters(point)
             if SourceObservation::accepts_statement_counter(source, point)));
     }
-    if let Some(SnapshotDataset::Native(dataset)) = dataset
-        && let Some(valid) = dataset.unscoped_row_verdict(row, source)
-    {
-        require_rule(valid, || {
-            culprit_model::locate_error!(invalid_page(), "telemetry.export.mssql_operational_row_matches_dataset")
-        })?;
-        return Ok(true);
-    }
     if let ObservationBody::CounterSet(sample) = &row.body
         && !<dyn crate::NativeSamples>::counter_set_fits_owner(sample, row.source.as_str(), &source.target.engine())
     {
         return Ok(false);
     }
-    if let Some(accepted) = samples.unscoped_verdict(source, row)? {
-        return Ok(accepted);
+    if let Some(dataset) = dataset {
+        match rules.plain_read_holds(dataset, source, row)? {
+            RowFits::Yes => return Ok(true),
+            RowFits::No => return Ok(false),
+            RowFits::NoRule => {}
+        }
     }
+    // An engine's own row without a rule of its engine falls through to the refusal.
     Ok(match &row.body {
         ObservationBody::CounterSet(sample) => sample.is_valid(),
-        ObservationBody::OperationalSpace(_) => false,
         ObservationBody::Sequence(_) => {
             matches!(dataset, Some(SnapshotDataset::Operational | SnapshotDataset::Sequences))
         }
@@ -556,7 +556,6 @@ fn unscoped_operational_row_fits(
                     | SnapshotDataset::Statistics
             )
         ),
-        ObservationBody::Engine(fact) => fact.fits_unscoped_operational_source(source),
         _ => false,
     })
 }

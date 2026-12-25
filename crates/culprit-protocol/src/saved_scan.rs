@@ -5,6 +5,7 @@
 
 use crate::{
     DatasetFields, TelemetryCollection,
+    own_rows::FactOwner,
     wait_semantics::{WaitCounterObservation, counters::WaitCounterRead},
 };
 use culprit_model::{
@@ -158,8 +159,7 @@ pub enum ScanRead<Own, Source, Row, Recorded> {
 pub type ScanAnswer<Own, Source, Row> = ScanUse<ScanRead<Own, Source, Row, <Own as SavedScans<Source, Row>>::Recorded>>;
 
 /// An engine's facts, and what a scan does with each kind of capture that they come from.
-pub trait SavedScans<Source, Row>: Sized + 'static {
-    type Dataset;
+pub trait SavedScans<Source, Row>: FactOwner + 'static {
     type Recorded;
     fn use_in_scan(source: SavedSource<Self::Dataset>) -> ScanAnswer<Self, Source, Row>;
 }

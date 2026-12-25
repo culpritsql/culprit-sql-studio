@@ -6,6 +6,7 @@ use culprit_protocol::recipes::DeclaredReads;
 use culprit_protocol::scan_sources::{ArchiveSources, OptionalSources, ScanSources};
 
 pub mod facts;
+mod own_rows;
 
 pub use culprit_seventh_portable::ID;
 

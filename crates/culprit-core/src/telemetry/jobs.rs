@@ -14,9 +14,7 @@ pub use mssql::MssqlAgentJobsSnapshot;
 pub(crate) use mssql::agent_metadata_matches_source;
 pub use mysql::{MysqlEventsSnapshot, bind_event_acquisition, check_mysql_event_wire_size};
 pub use postgres::TimescaleJobsSnapshot;
-pub(crate) use postgres::{
-    timescale_metadata_accepts, timescale_metadata_matches_snapshot, timescale_metadata_matches_source,
-};
+pub(crate) use postgres::{timescale_metadata_matches_snapshot, timescale_metadata_matches_source};
 
 pub(in crate::telemetry::jobs) fn invalid() -> Error {
     CollectionStop::InvalidPage.error()

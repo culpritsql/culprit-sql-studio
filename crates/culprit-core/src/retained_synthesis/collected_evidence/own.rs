@@ -6,8 +6,8 @@ use crate::{
     evidence::NativeProjection,
     facts::EngineFact,
     telemetry::{
-        CollectionDescription, NativeDataset, SnapshotDataset, SourceObservation, TelemetryRecord,
-        checked_wait_counters,
+        CollectionDescription, NativeDataset, RowRules, SnapshotDataset, SourceObservation, SourceReadQuestion,
+        TelemetryRecord, checked_wait_counters,
     },
 };
 use culprit_evidence::original_projection::{
@@ -29,7 +29,7 @@ use culprit_protocol::{
 };
 
 /// An engine's saved captures, without the type of its facts.
-pub trait SavedCaptures: Send + Sync {
+pub trait SavedCaptures: RowRules {
     /// What the checks do with this kind of capture.
     fn use_in_scan(&self, source: SavedSource<NativeDataset>) -> ScanUse<()>;
     /// Only for a dataset that the engine reads for a scan.
@@ -46,6 +46,7 @@ pub trait SavedCaptures: Send + Sync {
 pub(crate) struct Host<Own: SavedScans<CollectionDescription, Observation>> {
     pub fact: fn(&EngineFact) -> Option<&Own>,
     pub dataset: fn(NativeDataset) -> Option<Own::Dataset>,
+    pub question: fn(SourceReadQuestion) -> Option<Own::Question>,
 }
 
 type Recorded<Own> = <Own as SavedScans<CollectionDescription, Observation>>::Recorded;
@@ -107,6 +108,7 @@ pub(crate) fn without_findings<Finding>(source: &CollectionDescription) -> Proje
 impl<Own> SavedCaptures for Host<Own>
 where
     Own: SavedScans<CollectionDescription, Observation>,
+    Self: RowRules,
     EngineFact: From<Own>,
     NativeSnapshotFacts: From<Recorded<Own>>,
 {

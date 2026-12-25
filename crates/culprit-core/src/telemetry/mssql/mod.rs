@@ -16,7 +16,6 @@ pub(in crate::telemetry) mod compiler_admission;
 mod configured_log_rates {
     mod tests;
 }
-mod counter_read;
 mod current_execution_profile;
 #[cfg(test)]
 mod database_properties {

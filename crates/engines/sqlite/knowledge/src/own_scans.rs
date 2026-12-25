@@ -10,7 +10,6 @@ use std::convert::Infallible;
 use crate::evidence::SqliteFact;
 
 impl<Source: 'static, Row: 'static> SavedScans<Source, Row> for SqliteFact {
-    type Dataset = Infallible;
     type Recorded = Infallible;
 
     fn use_in_scan(source: SavedSource<Infallible>) -> ScanAnswer<Self, Source, Row> {

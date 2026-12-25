@@ -91,7 +91,6 @@ pub(super) trait CaptureEnvelope {
     fn is_valid_snapshot_selection(&self, subject: &CollectionSubject, dataset: SnapshotDataset) -> bool;
     fn is_recorded_execution_selection(&self, dataset: SnapshotDataset) -> bool;
     fn matches_recorded_execution_scope(&self, dataset: SnapshotDataset, scope: &DiagnosticScope) -> bool;
-    fn fits_unscoped_operational_source(&self, source: &CollectionDescription) -> bool;
 }
 
 impl CaptureEnvelope for ClickhouseFact {
@@ -153,13 +152,6 @@ impl CaptureEnvelope for ClickhouseFact {
         self.matches_operational_target(dataset == SnapshotDataset::Operational, &scope.target)
             && RecordedExecutionFocus::selector_for_scope(scope)
                 == Some(RecipeSelector::Focused(FocusedRecipeKind::RecordedExecution))
-    }
-
-    fn fits_unscoped_operational_source(&self, source: &CollectionDescription) -> bool {
-        match self {
-            ClickhouseFact::Observation(point) => validation::point_fits(point, source),
-            ClickhouseFact::CurrentRequestWork(_) | ClickhouseFact::ClickHouseInvestigationScope { .. } => false,
-        }
     }
 }
 

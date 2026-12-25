@@ -15,7 +15,6 @@ impl<Observed, Focus, Actor, Original, Conflicts, Replay, Source: 'static, Row: 
 where
     Self: 'static,
 {
-    type Dataset = PostgresDataset;
     type Recorded = Infallible;
 
     fn use_in_scan(source: SavedSource<PostgresDataset>) -> ScanAnswer<Self, Source, Row> {

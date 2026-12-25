@@ -104,15 +104,16 @@ impl SourceReadQuestion {
         self,
         source: &CollectionDescription,
         row: &crate::Observation,
-        samples: &dyn crate::NativeSamples,
+        rules: &dyn crate::telemetry::RowRules,
     ) -> Result<bool> {
         let QuestionDefinition::Snapshot(question) = self.definition() else { return Ok(false) };
         match question.rows {
-            SnapshotRows::Restricted => Ok(row
-                .body
-                .engine_fact()
-                .is_some_and(|fact| fact.fits_restricted_source_read(source, question.dataset))),
-            SnapshotRows::Unscoped => super::super::unscoped_operational_row_fits(row, source, samples),
+            // Two engines ask this question, and it has one rule.
+            SnapshotRows::Restricted if self == Self::ReadableSecondaryRecovery => {
+                Ok(row.body.engine_fact().is_some_and(|fact| fact.recovery_reader(source).is_some()))
+            }
+            SnapshotRows::Restricted => rules.answer_holds(self, source, row),
+            SnapshotRows::Unscoped => super::super::unscoped_operational_row_fits(row, source, rules),
         }
     }
     pub(in crate::telemetry) fn reserves_source(collection: TelemetryCollection, source: &str) -> bool {

@@ -76,24 +76,34 @@ impl<Row, Read, Focus> MysqlFact<Row, Read, Focus> {
         source: &impl CollectionSource,
         snapshot: &Snapshot<D>,
         row: Option<&Self>,
-    ) -> Option<bool> {
+    ) -> bool {
         match self {
             Self::MysqlEventsScope { metadata } => {
-                let Some(Self::MysqlScheduledEvent(event)) = row else { return Some(false) };
-                Some(
-                    metadata
-                        .source_context(source, snapshot)
-                        .is_some_and(|context| metadata.admits_event(&context, event)),
-                )
+                let Some(Self::MysqlScheduledEvent(event)) = row else { return false };
+                metadata.source_context(source, snapshot).is_some_and(|context| metadata.admits_event(&context, event))
             }
             Self::GroupReplicationScope { .. } | Self::GaleraScope { .. } => {
-                Some(self.replication_capture(source, snapshot).is_some_and(|(scope, context)| match row {
+                self.replication_capture(source, snapshot).is_some_and(|(scope, context)| match row {
                     Some(Self::MysqlGroupReplication(point)) => scope.accepts_group_point(&context, point),
                     Some(Self::MariadbGalera(point)) => scope.accepts_galera_point(&context, point),
                     _ => false,
-                }))
+                })
             }
-            _ => None,
+            // Its rows are requests and locks, which have a stream of their own.
+            Self::MetadataLockContextScope(_) => false,
+            // Rows and parts of a scan, which no read records about itself. A new scope doesn't compile without a rule.
+            Self::ClusterHealth(_)
+            | Self::SessionMemorySnapshot(_)
+            | Self::GroupReplication(_)
+            | Self::Galera(_)
+            | Self::ScheduledEvents { .. }
+            | Self::ErrorLog(_)
+            | Self::MysqlErrorLog(_)
+            | Self::MysqlScheduledEvent(_)
+            | Self::MysqlGroupReplication(_)
+            | Self::MariadbGalera(_)
+            | Self::SessionMemory(_)
+            | Self::CurrentRequestWork(_) => false,
         }
     }
 }

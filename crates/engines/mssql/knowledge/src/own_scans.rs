@@ -56,7 +56,6 @@ where
     Source: ScanSource<Row> + 'static,
     Row: ScanRow<Self> + 'static,
 {
-    type Dataset = MssqlDataset;
     type Recorded = MssqlSnapshotFacts;
 
     fn use_in_scan(source: SavedSource<MssqlDataset>) -> ScanAnswer<Self, Source, Row> {

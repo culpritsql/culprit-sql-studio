@@ -13,7 +13,6 @@ impl<Observed, Read, Focus, Source: 'static, Row: 'static> SavedScans<Source, Ro
 where
     Self: 'static,
 {
-    type Dataset = MysqlCaptureDataset;
     type Recorded = Infallible;
 
     fn use_in_scan(source: SavedSource<MysqlCaptureDataset>) -> ScanAnswer<Self, Source, Row> {

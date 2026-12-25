@@ -21,7 +21,7 @@ use crate::facts::{
     recorded::{RecordedReads, recorded_reads},
 };
 use crate::telemetry::*;
-use crate::{Observation, ObservationBody, SnapshotDraft as Snapshot, source_id};
+use crate::{Observation, SnapshotDraft as Snapshot, source_id};
 use culprit_model::error::Result;
 use culprit_mysql_knowledge::galera::ClusterHealth;
 
@@ -85,12 +85,6 @@ impl RequiredAnswers for MysqlFact {
 pub(super) trait MysqlRecords: Sized {
     fn captured_question(&self) -> Option<crate::telemetry::SourceReadQuestion>;
     fn scope_activity_focus(&self) -> Option<&ActivityRequestFocus>;
-    fn accepts_scoped_operational_row(
-        &self,
-        source: &CollectionDescription,
-        snapshot: &StateSnapshotDescription,
-        row: &Observation,
-    ) -> Result<Option<bool>>;
     fn native_schedule(&self) -> Option<(&dyn crate::analysis::jobs::NativeSchedule, bool)>;
 }
 
@@ -104,19 +98,6 @@ impl MysqlRecords for MysqlFact {
 
     fn scope_activity_focus(&self) -> Option<&ActivityRequestFocus> {
         self.metadata_lock_context().map(|context| &context.request.focus)
-    }
-
-    fn accepts_scoped_operational_row(
-        &self,
-        source: &CollectionDescription,
-        snapshot: &StateSnapshotDescription,
-        row: &Observation,
-    ) -> Result<Option<bool>> {
-        let fact = match &row.body {
-            ObservationBody::Engine(EngineFact::Mysql(fact)) => Some(fact),
-            _ => None,
-        };
-        Ok(self.accepts_scoped_sample(source, snapshot, fact))
     }
 
     fn native_schedule(&self) -> Option<(&dyn crate::analysis::jobs::NativeSchedule, bool)> {

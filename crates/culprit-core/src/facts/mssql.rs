@@ -117,24 +117,6 @@ impl EngineFact {
             .then_some(crate::telemetry::DiagnosticOriginalCondition::Mssql(condition))
     }
 
-    /// The physical stream alone cannot distinguish tables from indexes or columns from keys.
-    pub(crate) fn require_catalog_dataset(
-        &self,
-        observed: Option<crate::telemetry::SnapshotDataset>,
-    ) -> culprit_model::Result<()> {
-        if let Self::Mssql(fact) = self
-            && let Some(required) = fact.catalog_dataset()
-            && observed.and_then(|dataset| dataset.try_map_native(crate::telemetry::NativeDataset::mssql))
-                != Some(required)
-        {
-            return Err(culprit_model::locate_error!(
-                culprit_model::error_detail::CollectionStop::InvalidPage.error(),
-                "telemetry.replay.catalog_dataset_matches"
-            ));
-        }
-        Ok(())
-    }
-
     pub(crate) fn scope_diagnostic_focus(&self) -> Option<crate::telemetry::DiagnosticFocus> {
         let Self::Mssql(fact) = self else { return None };
         fact.scope_diagnostic_focus().map(crate::telemetry::DiagnosticFocus::Mssql)

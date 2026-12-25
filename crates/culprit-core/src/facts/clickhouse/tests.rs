@@ -140,7 +140,7 @@ fn a_focused_receipt_accepts_only_its_request_and_its_named_table_and_time() {
     };
     let fits = |row, source: &CollectionDescription| {
         let point = ClickhouseFact::Observation(Box::new(ClickHouseObservation::PartEvent(row)));
-        crate::facts::EngineFact::from(point).fits_unscoped_operational_source(source)
+        crate::telemetry::capture_holds(point.into(), source)
     };
     assert!(fits(event.clone(), &source));
     assert!(!fits(ClickHousePartEvent { table: "other".into(), ..event.clone() }, &source));

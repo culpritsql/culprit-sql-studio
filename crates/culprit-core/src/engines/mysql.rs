@@ -109,28 +109,6 @@ impl super::NativeSamples for Mysql {
     fn claims_counter_set(&self, sample: &culprit_model::native_counters::NativeCounterSet, source: &str) -> bool {
         culprit_mysql_knowledge::reads::native::operational::claims_mysql_counter_set(sample, source)
     }
-
-    fn unscoped_verdict(
-        &self,
-        source: &crate::telemetry::CollectionDescription,
-        row: &crate::Observation,
-    ) -> culprit_model::Result<Option<bool>> {
-        if let Some(accepted) = source.mysql_sample_verdict(row) {
-            return Ok(Some(accepted));
-        }
-        Ok(match &row.body {
-            crate::ObservationBody::CounterSet(sample) => {
-                Some(culprit_mysql_knowledge::reads::native::operational::counter_set_fits(
-                    &source.target,
-                    source.observation.collection(),
-                    row.source.as_str(),
-                    sample,
-                ))
-            }
-            crate::ObservationBody::OperationalSpace(_) => Some(false),
-            _ => None,
-        })
-    }
 }
 
 impl super::NativeIncidentReports for Mysql {

@@ -9,7 +9,7 @@ use culprit_mssql::{
 
 use culprit_mssql_portable::reports::{columnstore::MssqlColumnstoreTarget, full_text::MssqlFullTextPopulationTarget};
 
-use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
+use culprit_mssql_portable::capture::MssqlDataset;
 
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
 use culprit_protocol::{CollectionSubject, DiagnosticCaptureRef, NativeReadContext};
@@ -41,8 +41,6 @@ pub(crate) trait MssqlCaptureFact {
         subject: &CollectionSubject,
         input: Option<&SnapshotInput>,
     ) -> bool;
-    fn fits_restricted_source_read(&self, source: &CollectionDescription, dataset: SnapshotDataset) -> bool;
-    fn fits_unscoped_operational_source(&self, source: &CollectionDescription) -> bool;
 }
 
 impl MssqlCaptureFact for MssqlFact {
@@ -95,39 +93,6 @@ impl MssqlCaptureFact for MssqlFact {
             // Only a catalog is read in parts, and a catalog has no scope of its own.
             Some(SnapshotInput::After(_)) => false,
         }
-    }
-
-    fn fits_restricted_source_read(&self, source: &CollectionDescription, dataset: SnapshotDataset) -> bool {
-        match (dataset, self) {
-            (
-                SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CurrentRequestMemory)),
-                Self::ExecutionGrant(grant),
-            ) => crate::telemetry::SourceObservation::bound_read_snapshot(
-                source,
-                SourceReadQuestion::Mssql(MssqlQuestion::OutputGrantRetention),
-            )
-            .is_some_and(|(_, header)| grant.fits_output_read(&header.execution, &source.target)),
-            (SnapshotDataset::ReadableSecondaryRecovery, Self::ReadableSecondaryRecovery(point)) => {
-                point.verified_window().is_some_and(|window| source.matches_recovery(&window))
-            }
-            (
-                SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::WorkerStarvation)),
-                Self::MssqlWorkerStarvation(point),
-            ) => crate::telemetry::worker_point_fits_source(point, source),
-            (
-                SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CurrentExecutionProfile)),
-                Self::MssqlCurrentExecutionProfile(point),
-            ) => crate::telemetry::execution_profile_fits_source(point, source),
-            _ => false,
-        }
-    }
-
-    fn fits_unscoped_operational_source(&self, source: &CollectionDescription) -> bool {
-        source
-            .observation
-            .snapshot_dataset()
-            .and_then(|dataset| dataset.try_map_native(NativeDataset::mssql))
-            .is_some_and(|dataset| self.fits_ordinary_snapshot(dataset, source))
     }
 }
 

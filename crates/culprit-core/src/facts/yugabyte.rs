@@ -74,22 +74,6 @@ impl RequiredAnswers for YugabyteFact<MaintenanceProgressSnapshot> {
     }
 }
 
-// The shared host owns the authenticated description and retained row population.
-pub(super) trait YugabyteEnvelope {
-    fn fits_unscoped_operational_source(&self, source: &CollectionDescription) -> bool;
-}
-
-impl YugabyteEnvelope for YugabyteFact<MaintenanceProgressSnapshot> {
-    fn fits_unscoped_operational_source(&self, source: &CollectionDescription) -> bool {
-        match self {
-            Self::Termination(point) => source.observation.snapshot().is_some_and(|snapshot| {
-                point.fits_capture(&source.target, &source.partition, &source.source, snapshot)
-            }),
-            _ => false,
-        }
-    }
-}
-
 impl Snapshot {
     pub(crate) fn activity_history(&self) -> Option<&ActivityHistory> {
         activity_history(self)

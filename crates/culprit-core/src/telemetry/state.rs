@@ -63,6 +63,19 @@ impl From<MssqlDataset> for NativeDataset {
     }
 }
 
+impl From<PostgresDataset> for NativeDataset {
+    fn from(dataset: PostgresDataset) -> Self {
+        Self::Postgres(dataset)
+    }
+}
+
+/// An engine without datasets of its own.
+impl From<std::convert::Infallible> for NativeDataset {
+    fn from(none: std::convert::Infallible) -> Self {
+        match none {}
+    }
+}
+
 impl NativeDataset {
     pub fn mssql(self) -> Option<MssqlDataset> {
         match self {
@@ -88,31 +101,6 @@ impl NativeDataset {
             Self::Mysql(dataset) => dataset.partition_verdict(),
             Self::Postgres(_) => None,
         }
-    }
-
-    pub(super) fn unscoped_row_verdict(self, row: &crate::Observation, source: &CollectionDescription) -> Option<bool> {
-        use culprit_mssql::{facts::snapshot::SnapshotSample, operations::change_capture::ChangeCaptureSample};
-
-        let Self::Mssql(dataset) = self else { return None };
-        let accepted = match dataset.unscoped_read(&source.target, true) {
-            UnscopedRead::Refused => false,
-            UnscopedRead::Processor(read) => source.accepts_processor_row(read, row),
-            UnscopedRead::ChangeCapture(family) => row
-                .change_capture_point()
-                .is_some_and(|point| point.family() == family && source.accepts_change_capture_point(point)),
-            UnscopedRead::RequestMeasurement => row.native_fact().is_some_and(|point| {
-                source.source_read_context().is_ok_and(|context| point.matches_request_measurement(dataset, &context))
-            }),
-            UnscopedRead::NativeMeasurement => row
-                .native_fact()
-                .is_some_and(|point| point.matches_native_measurement(dataset, &source.target, &row.sample_identity())),
-            UnscopedRead::PlanCacheSummary => {
-                source.target.database().is_some()
-                    && culprit_mssql::plan_cache::summary::PlanCacheSummary::accepts_row(row)
-            }
-            UnscopedRead::Standard => return None,
-        };
-        Some(accepted)
     }
 
     fn admission_owner(&self) -> Option<culprit_model::EngineId> {
