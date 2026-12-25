@@ -311,7 +311,7 @@ impl Timeline<'_> {
 
     pub fn marks(&self, name: &str) -> Result<Vec<marks::Mark>> {
         let route = self.connections.saved_route(name)?;
-        self.edit_marks(&route, |directory| marks::list(directory))
+        self.edit_marks(&route, marks::list)
     }
 
     pub fn unmark(&self, connection: &SelectedConnection<'_>, id: &str) -> Result<marks::Mark> {
