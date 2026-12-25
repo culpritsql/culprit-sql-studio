@@ -1,7 +1,7 @@
 //! Where a session stands among those who wait for each other. `culprit-checks` decides who belongs together and where a
 //! chain ends.
 use crate::activity::{ActivityPoint, ActivityWaitOwner};
-use culprit_model::identity::valid_activity_label;
+use culprit_model::{derived_diagnosis::DerivedTransactionStart, identity::valid_activity_label};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -77,10 +77,12 @@ pub struct WaitPlace<'a, Row> {
     pub waiters: u32,
     /// Of these, the request with the longest measured wait.
     pub longest: Option<&'a Row>,
+    /// Whether `root` took the lock in what it runs, or ran last. It follows from two times and is never proven.
+    pub lock_start: Option<DerivedTransactionStart>,
 }
 
 impl<Row> Default for WaitPlace<'_, Row> {
     fn default() -> Self {
-        Self { blocker: None, behind: None, root: None, waiters: 0, longest: None }
+        Self { blocker: None, behind: None, root: None, waiters: 0, longest: None, lock_start: None }
     }
 }

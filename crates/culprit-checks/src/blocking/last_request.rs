@@ -4,20 +4,21 @@
 //! only show in the server's list of locks.
 use culprit_model::derived_diagnosis::DerivedTransactionStart;
 use culprit_protocol::{
-    activity::{ActivityIndex, ActivityLock, ActivityPoint, ActivitySession, ActivityWait},
+    activity::{ActivityLock, ActivityPoint, ActivitySession, ActivityWait},
     blocking::BlockingClassifier,
 };
 
 /// Whether the holder's transaction is older than what it runs, or than what it ran last if it runs nothing. `None` if
-/// that isn't known, or if somebody waits for a lock that the session can hold without a transaction.
-pub(crate) fn lock_start<S: ActivitySession, L: ActivityLock>(
-    index: &ActivityIndex<'_, ActivityPoint<S, L>>,
+/// that isn't known, or if somebody waits for a lock that the session can hold without a transaction. `rows` are all of
+/// the read.
+pub(crate) fn lock_start<'r, S: ActivitySession + 'r, L: ActivityLock + 'r>(
+    rows: impl IntoIterator<Item = &'r ActivityPoint<S, L>>,
     holder: &ActivityPoint<S, L>,
     classifier: &(impl BlockingClassifier + ?Sized),
 ) -> Option<DerivedTransactionStart> {
     let named =
         |wait: &ActivityWait<L>| wait.owners.iter().any(|owner| owner.session().as_ref() == Some(&holder.key.session));
-    let mut waits = index.by_key().values().filter_map(|row| row.wait.as_ref()).filter(|wait| named(wait));
+    let mut waits = rows.into_iter().filter_map(|row| row.wait.as_ref()).filter(|wait| named(wait));
     if waits.any(|wait| is_for_a_session_lock(wait, classifier)) {
         return None;
     }
@@ -51,7 +52,7 @@ pub(super) fn transaction_start<S, L>(
 #[cfg(test)]
 mod tests {
     use super::{lock_start, transaction_start};
-    use crate::blocking::made_up_engine::{ENGINE, Point, idle_session, index, request, session_owner, waits_on};
+    use crate::blocking::made_up_engine::{ENGINE, Point, idle_session, request, session_owner, waits_on};
     use culprit_model::{
         Counter, NativeIdentity,
         derived_diagnosis::DerivedTransactionStart::{BeforeRequest, DuringRequest},
@@ -97,7 +98,7 @@ mod tests {
             waits_on(&mut first, vec![session_owner(&holder)]);
             waits_on(&mut second, vec![session_owner(owner)]);
             change(&mut second);
-            lock_start(&index(&[holder.clone(), other.clone(), first, second]), &holder, &ENGINE)
+            lock_start(&[holder.clone(), other.clone(), first, second], &holder, &ENGINE)
         };
         let named = |row: &mut Point| row.wait.as_mut().unwrap().native_type = Some("NAMED_LOCK".into());
         let identified = |row: &mut Point| {

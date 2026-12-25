@@ -201,7 +201,7 @@ impl super::IncidentExplanations<'_> {
             shared => unanswered::Trouble::Condition(shared.request_condition()),
         };
         let frame = activity.frame()?;
-        let place = crate::blocking::place_in(&frame, &request.key);
+        let place = crate::blocking::place_in(&frame, &request.key, owner);
         unanswered::explain(trouble, episode.lifecycle, episode.issue.as_ref(), &frame, &place, request, answers)
     }
 }

@@ -10,7 +10,7 @@ use crate::{
 };
 use culprit_model::{
     Counter, NativeIdentity,
-    derived_diagnosis::DerivedLockBasis,
+    derived_diagnosis::{DerivedLockBasis, DerivedTransactionStart},
     identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership, SessionLifecycle},
     wait_resources::{ObservedWaitResource, WaitResourceKind},
 };
@@ -18,7 +18,7 @@ use culprit_protocol::{
     UnknownWaitOwner,
     activity::{
         ActivitySessionContext, ActivityWait, BlockingClosureDescription, BlockingClosureStatus, ChainAnswer,
-        ChainMember, HeldLock, LockedObject,
+        ChainMember, CodeContent, CodeIdentity, CodePhase, HeldLock, LockedObject, RequestCode,
     },
     derived_diagnosis::participants::DerivedUnproven,
 };
@@ -357,6 +357,42 @@ fn an_idle_blocker_says_how_long_it_was_idle_and_who_waited_for_it() {
     assert!(said.mechanism.unwrap().starts_with(
         "Session 52 had run nothing for 4 min, but it still had an open transaction, which had begun 5 min earlier."
     ));
+
+    // The shared rule compares the two times. These are only its words.
+    let place = Found { lock_start: Some(DerivedTransactionStart::BeforeRequest), ..place };
+    let said = words(IDLE_BLOCKER, &timed, &place).mechanism.unwrap();
+    assert!(
+        said.ends_with(
+            "Its transaction is older than what it ran last, so an earlier statement may have taken the lock."
+        )
+    );
+}
+
+#[test]
+fn a_lock_wait_says_whether_the_last_request_of_an_idle_blocker_took_the_lock() {
+    let mut blocker = idle("52", "7001");
+    blocker.previous = Some(PreviousRequest::Code {
+        code: RequestCode {
+            identity: CodeIdentity::new(NativeIdentity::new("02AB")),
+            content: CodeContent::module(NativeIdentity::new("7"), Some("dbo.close_day".into()), None),
+            phase: CodePhase::Ended,
+        },
+    });
+    let waiter = waits("61", "LCK_M_X", Some(12_000), vec![blocked_by(&blocker)]);
+    let said = |trouble, head: &MssqlActivityPoint, lock_start| {
+        let place = Found { lock_start, ..behind(node(head, WaitPosition::End)) };
+        words(trouble, &waiter, &place).mechanism.unwrap()
+    };
+    let start = Some(DerivedTransactionStart::DuringRequest);
+    let sentence = "It last ran dbo.close_day. Its transaction began during what it ran last. Going by the two start \
+                    times, that most likely took the lock. ";
+    let unknown = "It isn't known yet which table or row is locked and which statement locked it.";
+    assert!(said(BLOCKED, &blocker, start).ends_with(&format!("{sentence}{unknown}")));
+    assert!(!said(BLOCKED, &blocker, None).contains("It last ran"));
+    assert!(!said(LONG_RUNNING, &blocker, start).contains("took the lock"), "nobody says that it waits for a lock");
+    let mut busy = request("52");
+    busy.open_transactions = Some(1);
+    assert!(!said(BLOCKED, &busy, start).contains("ran last"), "its request is still running");
 }
 
 /// Session 61 waits for session 60, and session 60 waits for session 71, which has left its transaction open.
@@ -375,7 +411,7 @@ fn in_line<'a>(
 ) -> Found<'a> {
     let waiters = if root.is_some() { 2 } else { 0 };
     let longest = root.is_some().then_some(middle);
-    Found { blocker: Some(node(middle, WaitPosition::Waits)), behind, root, waiters, longest }
+    Found { blocker: Some(node(middle, WaitPosition::Waits)), behind, root, waiters, longest, lock_start: None }
 }
 
 #[test]
@@ -499,7 +535,9 @@ fn a_lock_wait_that_is_over_says_what_the_follow_up_still_found() {
                 max_participants: 2,
             },
         };
-        let (state, place) = ((DiagnosticLifecycle::Resolved, None), behind(node(&blocker, WaitPosition::End)));
+        let state = (DiagnosticLifecycle::Resolved, None);
+        let lock_start = Some(DerivedTransactionStart::DuringRequest);
+        let place = Found { lock_start, ..behind(node(&blocker, WaitPosition::End)) };
         let said = explained_with(BLOCKED, &waiter, state, &place, true, Some(&answers));
         (said.mechanism.unwrap().strip_suffix(&said.unknown).unwrap().trim_end().to_owned(), said.unknown)
     };
@@ -512,8 +550,11 @@ fn a_lock_wait_that_is_over_says_what_the_follow_up_still_found() {
     assert!(known.ends_with(whole) && unknown.is_empty(), "{known} / {unknown}");
     // The object is known, and only the rest is called unknown.
     let open = said(key, unclear());
-    assert!(open.0.ends_with(whole) && open.1 == "It isn't known which statement took that lock.", "{open:?}");
+    assert!(open.0.contains(whole) && open.1 == "It isn't known which statement took that lock.", "{open:?}");
     assert_eq!(said_of("OBJECT: 5:42:0", key, taken()), open, "the session at the end took another lock");
+    // The two start times are only a hint, so nobody needs them once SQL Server has named the statement.
+    let hint = "Going by the two start times";
+    assert!(open.0.contains(hint) && !known.contains(hint), "{open:?}");
     let (known, unknown) = said(None, taken());
     assert!(!known.contains("waited for a lock on") && unknown == "It isn't known which table or row was locked.");
     let nothing = "It isn't known which table or row was locked and which statement had locked it.";

@@ -3,7 +3,7 @@
 use culprit_model::{
     Profile, ServerInfo,
     catalog::Setting,
-    derived_diagnosis::DerivedTransactionStart,
+    derived_diagnosis::{DerivedClaimKind, DerivedTransactionStart},
     format,
     i18n::{Message, MessageValue},
     message, t,
@@ -26,8 +26,13 @@ pub struct LockHolder {
 pub type CaptureWords = fn(&ServerInfo, &[Setting], Option<f64>, &Profile) -> LockHolder;
 
 /// What the last request of an idle session says about the statement that took the lock others wait for. The start of the
-/// transaction is a hint. It proves nothing, so nobody may name a statement because of it.
-pub fn last_request_of_holder(began: Option<DerivedTransactionStart>, module: Option<&str>) -> Message {
+/// transaction is a hint. It proves nothing, so nobody may name a statement because of it. Without the start, it says only
+/// what isn't known, and that is no claim.
+pub fn last_request_of_holder(
+    began: Option<DerivedTransactionStart>,
+    module: Option<&str>,
+) -> (Option<DerivedClaimKind>, Message) {
+    let kind = began.map(|_| DerivedClaimKind::Hypothesis);
     let began = match began {
         Some(DerivedTransactionStart::BeforeRequest) => "before",
         Some(DerivedTransactionStart::DuringRequest) => "during",
@@ -38,7 +43,7 @@ pub fn last_request_of_holder(began: Option<DerivedTransactionStart>, module: Op
     });
     let statement =
         message!("view.blocking.synthesis.idle_transaction.statement", began = MessageValue::keyword(began));
-    Message::paragraph(ran.into_iter().chain([statement]).collect())
+    (kind, Message::paragraph(ran.into_iter().chain([statement]).collect()))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -90,7 +95,7 @@ mod tests {
 
     #[test]
     fn the_start_of_a_transaction_says_where_its_lock_can_come_from() {
-        let said = |began, module| last_request_of_holder(began, module).render();
+        let said = |began, module| last_request_of_holder(began, module).1.render();
         let unknown = "It isn't known which of its statements made the others wait.";
         assert_eq!(said(None, None), unknown);
         assert_eq!(said(None, Some("shop.close_day")), format!("It last ran shop.close_day. {unknown}"));
@@ -103,5 +108,9 @@ mod tests {
             "It last ran shop.close_day. Its transaction began during what it ran last. Going by the two start times, \
              that most likely took the lock."
         );
+        let kind = |began| last_request_of_holder(began, Some("shop.close_day")).0;
+        let (before, during) = (DerivedTransactionStart::BeforeRequest, DerivedTransactionStart::DuringRequest);
+        assert_eq!([Some(before), Some(during)].map(kind), [Some(DerivedClaimKind::Hypothesis); 2]);
+        assert_eq!(kind(None), None, "it says only what isn't known");
     }
 }

@@ -117,13 +117,10 @@ fn add_last_request<S: ActivitySession, L: ActivityLock>(
     classifier: &impl BlockingClassifier,
     explanation: &mut IncidentExplanation,
 ) {
-    let began = head.and_then(|head| lock_start(index, head, classifier));
+    let began = head.and_then(|head| lock_start(index.by_key().values().copied(), head, classifier));
     let previous = head.and_then(|head| head.previous.as_ref());
-    let words = last_request_of_holder(began, previous.and_then(PreviousRequest::module));
-    match began {
-        Some(_) => explanation.claim(DerivedClaimKind::Hypothesis, words),
-        None => explanation.add_limitation(words),
-    }
+    let (kind, words) = last_request_of_holder(began, previous.and_then(PreviousRequest::module));
+    explanation.say(kind, words);
 }
 
 fn explain_idle_transaction<L>(chain: &BlockingChain<L>, profile: &Profile, explanation: &mut IncidentExplanation) {

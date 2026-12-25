@@ -15031,7 +15031,6 @@
   "view.unanswered.current_wait": "At that moment it was waiting ({wait}{timed, select, yes {, {time} so far} other {}}).",
   "view.unanswered.cut_off": "The poll shows {shown} of {all} sessions. Blocked sessions and their blockers come first.",
   "view.unanswered.idle_blocker": "{idle, select, yes {Session {session} had run nothing for {idle_time}} other {Session {session} ran nothing at that moment}}, but it still had an open transaction{begun, select, yes {, which had begun {age} earlier} other {}}.",
-  "view.unanswered.idle_blocker_cause": "It isn't known which of its statements made the others wait.",
   "view.unanswered.idle_longest": "The longest measured wait was {time}, by session {session}.",
   "view.unanswered.idle_waiters": "{whole, select, yes {{n, plural, one {One session waited for session {session}.} other {{count} sessions waited for session {session}, directly or behind others.}}} other {{n, plural, one {At least one session waited for session {session}.} other {At least {count} sessions waited for session {session}, directly or behind others.}}}}",
   "view.unanswered.lock": "Session {session} waited{timed, select, yes { {time}} other {}} for a lock ({wait}).",

@@ -94,6 +94,14 @@ impl IncidentExplanation {
         }
     }
 
+    /// Without a kind, the sentence says only what isn't known.
+    pub fn say(&mut self, kind: Option<DerivedClaimKind>, message: Message) {
+        match kind {
+            Some(kind) => self.claim(kind, message),
+            None => self.add_limitation(message),
+        }
+    }
+
     pub fn append_action_message(&mut self, message: Message) {
         append_paragraph(&mut self.action, message);
     }

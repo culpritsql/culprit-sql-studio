@@ -11,8 +11,12 @@ pub fn analyze_activity_in(frame: &ActivityFrameEvidence<'_>, engine: Engine) ->
 }
 
 /// Whom this request or session kept waiting in the read, and who made it wait.
-pub fn place_in<'a>(frame: &ActivityFrameEvidence<'a>, key: &ActivityKey) -> WaitPlace<'a, ActivityObservation> {
-    Waits::for_anything(frame.index(), frame.sees_every_session()).place(key)
+pub fn place_in<'a>(
+    frame: &ActivityFrameEvidence<'a>,
+    key: &ActivityKey,
+    engine: Engine,
+) -> WaitPlace<'a, ActivityObservation> {
+    Waits::for_anything(frame.index(), frame.sees_every_session()).place(key, engine.spec())
 }
 
 #[cfg(test)]

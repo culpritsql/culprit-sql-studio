@@ -2,11 +2,12 @@
 //!
 //! The rows of one read are enough for it. It blames nobody: the end of a chain is whoever others wait for and who
 //! waits for nobody itself.
+use super::last_request::lock_start;
 use culprit_model::{ActivityKey, ActivityScopeBasis, NativeIdentity, wait_resources::WaitResourceKind};
 use culprit_protocol::{
     ActivityBlockingStatus, ActivityWaitOwner, TransactionWaitOwner,
     activity::{ActivityFrameEntry, ActivityIndex, ActivityLock, ActivityPoint, ActivitySession},
-    blocking::{WaitHead, WaitNode, WaitPlace, WaitPosition},
+    blocking::{BlockingClassifier, WaitHead, WaitNode, WaitPlace, WaitPosition},
 };
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
@@ -55,7 +56,11 @@ impl<'a, S: ActivitySession, L: ActivityLock> Waits<'a, ActivityPoint<S, L>> {
     }
 
     /// Where this request or session stands. A session that neither waits nor is waited for has no place.
-    pub fn place(&self, key: &ActivityKey) -> WaitPlace<'a, ActivityPoint<S, L>> {
+    pub fn place(
+        &self,
+        key: &ActivityKey,
+        classifier: &(impl BlockingClassifier + ?Sized),
+    ) -> WaitPlace<'a, ActivityPoint<S, L>> {
         let party = session_party(&key.session);
         let Some(group) = self.groups.iter().find(|group| group.node(&party).is_some()) else {
             return WaitPlace::default();
@@ -71,7 +76,10 @@ impl<'a, S: ActivitySession, L: ActivityLock> Waits<'a, ActivityPoint<S, L>> {
         };
         let timed = group.edges.iter().filter(waited).filter_map(|edge| Some((waited_ms(edge.waiter)?, edge.waiter)));
         let longest = timed.max_by_key(|(elapsed, _)| *elapsed).map(|(_, row)| row);
-        WaitPlace { blocker, behind, waiters: queue.len() as u32, longest, root }
+        let waiting = || group.edges.iter().map(|edge| edge.waiter);
+        let lock_start =
+            root.as_ref().and_then(WaitNode::row).and_then(|holder| lock_start(waiting(), holder, classifier));
+        WaitPlace { blocker, behind, waiters: queue.len() as u32, longest, root, lock_start }
     }
 }
 

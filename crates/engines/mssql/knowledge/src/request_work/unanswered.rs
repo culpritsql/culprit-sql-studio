@@ -2,17 +2,20 @@
 //! how long and for what, and the session that SQL Server named as the blocker. It never guesses a cause.
 use super::page_waits::report::incident::{observed, unexplained, wait_end};
 use crate::diagnostic_signal::MssqlDiagnosticSignal;
+use culprit_check_kit::lock_advice::last_request_of_holder;
 use culprit_model::{
     Result,
     derived_diagnosis::DerivedClaimKind,
     i18n::{Message, MessageValue},
     key, message,
     plan::ActivityClient,
+    wait_resources::ObservedWaitResource,
 };
 use culprit_protocol::{
     ActivityCondition, ActivityWaitOwner, DiagnosticLifecycle, TransactionWaitOwner,
     activity::{
-        ActivityBlockingFocusResult, ActivityFrameEvidence, ActivityLock, LockTaker, NativeSessionDetails, RequestPoint,
+        ActivityBlockingFocusResult, ActivityFrameEvidence, ActivityLock, LockTaker, NativeSessionDetails,
+        PreviousRequest, RequestPoint,
     },
     blocking::{WaitNode, WaitPlace, WaitPosition},
     collector_fleet::DiagnosticAnalysisIssue,
@@ -51,11 +54,16 @@ pub fn explain<N: NativeSessionDetails, L: ActivityLock, Source>(
     };
     // The incident of a lock wait stands for everybody behind the same session.
     let others = (sought == Sought::Lock && place.waiters > 1).then(|| waiting_for(frame, place)).flatten();
-    let lock = match (sought, answers) {
-        (Sought::Lock, Some(answers)) => about_lock(request, answers),
-        _ => None,
-    };
+    let answers = answers.filter(|_| sought == Sought::Lock);
+    let taken = answers.is_some_and(|answers| knows_taker(request, answers));
+    let lock = answers.and_then(|answers| about_lock(request, answers, taken));
     let mut words = sought.words(wait_end(issue, lifecycle), place, request, others, lock);
+    if sought == Sought::Lock
+        && !taken
+        && let Some((kind, last)) = last_of_head(place)
+    {
+        words.say(kind, last);
+    }
     if place.blocker.is_some()
         && let Some(missing) = cut_off(frame)
     {
@@ -84,14 +92,8 @@ struct AboutLock {
 }
 
 /// `None` if the answers say nothing about the lock.
-fn about_lock<N, L>(request: &RequestPoint<N, L>, answers: &Answers<N, L>) -> Option<AboutLock> {
-    let wanted = request.wait.iter().flat_map(|wait| &wait.identified_resources).collect::<Vec<_>>();
-    let object = wanted.iter().find_map(|resource| answers.object_behind(resource));
-    // Somebody further down the chain can have taken another lock.
-    let taken = answers.answers.iter().any(|answer| {
-        let is_known = !matches!(answer.lock, None | Some(LockTaker::Unknown { .. }));
-        is_known && answer.held.as_ref().is_some_and(|held| wanted.contains(&&held.resource))
-    });
+fn about_lock<N, L>(request: &RequestPoint<N, L>, answers: &Answers<N, L>, taken: bool) -> Option<AboutLock> {
+    let object = wanted(request).find_map(|resource| answers.object_behind(resource));
     let unknown = match (object, taken) {
         (None, false) => return None,
         (None, true) => Some(message!("view.unanswered.lock_object_unknown")),
@@ -110,6 +112,18 @@ fn about_lock<N, L>(request: &RequestPoint<N, L>, answers: &Answers<N, L>) -> Op
     Some(AboutLock { object, unknown })
 }
 
+/// Somebody further down the chain can have taken another lock.
+fn knows_taker<N, L>(request: &RequestPoint<N, L>, answers: &Answers<N, L>) -> bool {
+    answers.answers.iter().any(|answer| {
+        let is_known = !matches!(answer.lock, None | Some(LockTaker::Unknown { .. }));
+        is_known && answer.held.as_ref().is_some_and(|held| wanted(request).any(|resource| *resource == held.resource))
+    })
+}
+
+fn wanted<N, L>(request: &RequestPoint<N, L>) -> impl Iterator<Item = &ObservedWaitResource> {
+    request.wait.iter().flat_map(|wait| &wait.identified_resources)
+}
+
 /// The session needed nothing. Others waited for it, because it left a transaction open and ran nothing.
 fn idle_blocker<N: NativeSessionDetails, L: ActivityLock, Source>(
     frame: &ActivityFrameEvidence<'_, RequestPoint<N, L>, Source>,
@@ -118,13 +132,27 @@ fn idle_blocker<N: NativeSessionDetails, L: ActivityLock, Source>(
 ) -> IncidentExplanation {
     let session = blocker.key.session.id.as_str();
     let details = std::iter::once(open_transaction(blocker)).chain(client(session, blocker.client.as_ref()));
-    IncidentExplanation {
+    let mut words = IncidentExplanation {
         victim_summary: waiting_for(frame, place),
         claims: vec![(DerivedClaimKind::Observed, Message::paragraph(details.collect()))],
-        limitations: std::iter::once(message!("view.unanswered.idle_blocker_cause")).chain(cut_off(frame)).collect(),
         action: Some(message!("view.unanswered.action.idle_blocker", session = session)),
         ..IncidentExplanation::default()
-    }
+    };
+    let (kind, last) = ran_last(blocker, place);
+    words.say(kind, last);
+    cut_off(frame).into_iter().for_each(|missing| words.add_limitation(missing));
+    words
+}
+
+/// What the two start times say about the idle session at the end of the chain. They say nothing without both.
+fn last_of_head<N, L>(place: &Place<'_, N, L>) -> Option<(Option<DerivedClaimKind>, Message)> {
+    let head = place.root.as_ref().and_then(WaitNode::row).filter(|head| left_open(head))?;
+    place.lock_start.is_some().then(|| ran_last(head, place))
+}
+
+/// What an idle session ran last, and whether that can have taken the lock.
+fn ran_last<N, L>(blocker: &RequestPoint<N, L>, place: &Place<'_, N, L>) -> (Option<DerivedClaimKind>, Message) {
+    last_request_of_holder(place.lock_start, blocker.previous.as_ref().and_then(PreviousRequest::module))
 }
 
 /// How many sessions waited behind the same one, directly or through others, and which of them waited longest.

@@ -1,8 +1,8 @@
 use super::*;
 use crate::blocking::made_up_engine::{
-    Point, idle_session, in_transaction, index, request, session_owner as owner, waits_on,
+    ENGINE, Point, idle_session, in_transaction, index, request, session_owner as owner, waits_on,
 };
-use culprit_model::{Counter, wait_resources::ObservedWaitResource};
+use culprit_model::{Counter, derived_diagnosis::DerivedTransactionStart, wait_resources::ObservedWaitResource};
 use culprit_protocol::UnknownWaitOwner;
 
 fn waiting(id: &str, elapsed_ms: u64, owners: Vec<ActivityWaitOwner>) -> Point {
@@ -228,7 +228,7 @@ fn only_chains_that_are_known_to_end_elsewhere_exclude_a_head() {
 }
 
 fn place(rows: &[Point], complete: bool) -> WaitPlace<'_, Point> {
-    Waits::for_anything(&index(rows), complete).place(&rows[0].key)
+    Waits::for_anything(&index(rows), complete).place(&rows[0].key, &ENGINE)
 }
 
 /// The blocker, whom it waited for, and the end of the chain.
@@ -264,10 +264,26 @@ fn a_request_learns_who_blocks_it_and_where_its_chain_ends() {
 
     // The one that everybody waits for sees the same queue.
     let waits = Waits::for_anything(&index(&rows), true);
-    let end = waits.place(&rows[4].key);
+    let end = waits.place(&rows[4].key, &ENGINE);
     assert_eq!((told(&end), end.waiters), ([None, None, Some("51")], 3));
-    let nobody = waits.place(&request::<std::convert::Infallible>("70").key);
+    let nobody = waits.place(&request::<std::convert::Infallible>("70").key, &ENGINE);
     assert!(told(&nobody) == [None; 3] && nobody.waiters == 0 && nobody.longest.is_none());
+    assert_eq!((found.lock_start, nobody.lock_start), (None, None), "nobody measured when session 51 began");
+}
+
+#[test]
+fn the_end_of_a_chain_says_whether_its_transaction_is_older_than_what_it_ran_last() {
+    let start = |transaction: u64, lock: &str| {
+        let mut rows =
+            [waiting("61", 5_000, vec![session("60")]), waiting("60", 20_000, vec![session("51")]), idle("51", "9001")];
+        rows[1].wait.as_mut().unwrap().native_type = Some(lock.into());
+        rows[2].transaction_age_ms = Some(Counter::new(transaction));
+        rows[2].last_request_age_ms = Some(Counter::new(30_000));
+        place(&rows, true).lock_start
+    };
+    assert_eq!(start(60_000, "CUSTOM_LOCK"), Some(DerivedTransactionStart::BeforeRequest));
+    assert_eq!(start(25_000, "CUSTOM_LOCK"), Some(DerivedTransactionStart::DuringRequest));
+    assert_eq!(start(25_000, "NAMED_LOCK"), None, "a session can hold this lock without a transaction");
 }
 
 #[test]
