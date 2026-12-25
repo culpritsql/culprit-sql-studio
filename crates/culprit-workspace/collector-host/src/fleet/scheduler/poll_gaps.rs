@@ -1,0 +1,124 @@
+//! A poll that starts late doesn't see what began and ended before it. All reads share one slot, so a read that may
+//! start although a poll comes soon asks here whether every poll behind it would still be in time.
+use super::{
+    CollectionBudget, Duration, FleetSchedule, FocusedJob, Outcome, OutcomeKind, ScheduleClass, ScheduledCollection,
+    ScheduledJob, Scheduler, native_reservation,
+};
+
+/// How long a read that finds no such place goes on looking for one. Then it starts anyway, or it never would beside
+/// costly polls. Query history can't wait that long: it names the costliest queries of the hour that has just closed.
+/// Chosen, not measured.
+const LOOKS_FOR: Duration = Duration::from_secs(600);
+/// Its pool has already waited for eight minutes, and a read that was due all the time has looked for the last two.
+pub(super) const POOL_LOOKS_FOR: Duration = Duration::from_secs(120);
+const HISTORY_LOOKS_FOR: Duration = Duration::from_secs(120);
+/// A read may hold up a question about a live request for as long as a poll of each minute.
+pub(super) const HOLDS_UP: Duration = lateness(60);
+
+/// How much later than its period a poll may start after its last start: 15 seconds for a poll of each minute.
+const fn lateness(every_seconds: u32) -> Duration {
+    Duration::from_millis(every_seconds as u64 * 250)
+}
+
+/// The next one can take longer than all before it, so a quarter is added.
+fn likely(longest: Option<Duration>, budget: &CollectionBudget) -> Duration {
+    let most = native_reservation(budget);
+    longest.map_or(most, |longest| (longest * 5 / 4).min(most))
+}
+
+pub(super) fn looks_for<N>(schedule: &FleetSchedule<N>) -> Duration {
+    match schedule.collection {
+        ScheduledCollection::QueryHistory { .. } => HISTORY_LOOKS_FOR,
+        _ => LOOKS_FOR,
+    }
+}
+
+impl<N> ScheduledJob<N> {
+    /// A refused read held nobody up, but a refused poll has had its turn.
+    pub(super) fn had_turn(&mut self, kind: OutcomeKind, started: Duration, elapsed: Duration) {
+        let is_poll = ScheduleClass::for_schedule(&self.job.schedule) == ScheduleClass::Incident;
+        let ran = match kind {
+            OutcomeKind::NoRoom | OutcomeKind::NotStarted | OutcomeKind::Skipped { .. } => return,
+            OutcomeKind::Pressure => false,
+            _ => true,
+        };
+        if ran || is_poll {
+            self.last_start = Some(started);
+        }
+        if ran {
+            self.longest = self.longest.max(elapsed);
+            self.is_measured |= matches!(kind, OutcomeKind::Complete);
+        }
+    }
+
+    /// How long it holds the slot, as far as this run knows. Right after a start nobody knows that, so it counts as the
+    /// longest that it may take.
+    pub(super) fn expected(&self) -> Duration {
+        likely(self.longest(), &self.job.schedule.budget)
+    }
+
+    fn longest(&self) -> Option<Duration> {
+        self.is_measured.then_some(self.longest)
+    }
+
+    /// The latest start that leaves no gap. A poll that is ready only after that waits for its pool, not for the slot.
+    pub(super) fn latest_start(&self, ready: Duration) -> Duration {
+        let every = self.job.schedule.every_seconds;
+        // Before its first start in this run, only the next one is known.
+        let next = self.last_start.map_or(self.due, |last| last.saturating_add(Duration::from_secs(u64::from(every))));
+        next.saturating_add(lateness(every)).max(ready)
+    }
+}
+
+impl<N: Clone + Eq> Scheduler<N> {
+    /// Like `expected`, for a question.
+    pub(super) fn question_takes(&self, job: &FocusedJob) -> Duration {
+        likely(self.questions.get(&job.recipe_id).copied(), &job.budget)
+    }
+
+    pub(super) fn asked_for(&mut self, key: &str, outcome: &Outcome, elapsed: Duration) {
+        let asked = !matches!(outcome.kind(), OutcomeKind::NoRoom | OutcomeKind::NotStarted | OutcomeKind::Withheld);
+        if let Some(pending) = self.focused.get(key).filter(|_| asked) {
+            let longest = self.questions.entry(pending.job.recipe_id.clone()).or_default();
+            *longest = (*longest).max(elapsed);
+        }
+    }
+
+    /// Whether a poll that is due hasn't had a turn since the last read of another kind started.
+    pub(super) fn a_poll_is_waiting(&self, now: Duration) -> bool {
+        let is_poll =
+            |pending: &&ScheduledJob<N>| ScheduleClass::for_schedule(&pending.job.schedule) == ScheduleClass::Incident;
+        let other = self.jobs.iter().filter(|pending| !is_poll(pending)).filter_map(|pending| pending.last_start).max();
+        self.jobs
+            .iter()
+            .filter(is_poll)
+            .filter(|pending| !self.is_held(&pending.job) && self.periodic_ready_at(pending) <= now)
+            .any(|pending| other.is_some() && pending.last_start < other)
+    }
+
+    /// When the slot has to be free again, so that no poll starts too late. The polls run one after the other, so each
+    /// one also has to leave the time that the next ones need.
+    pub(super) fn free_by(&self) -> Option<Duration> {
+        let mut polls = self
+            .jobs
+            .iter()
+            .filter(|pending| ScheduleClass::for_schedule(&pending.job.schedule) == ScheduleClass::Incident)
+            .filter(|pending| !self.is_held(&pending.job))
+            .map(|pending| (self.periodic_ready_at(pending), pending))
+            .collect::<Vec<_>>();
+        polls.sort_by_key(|(ready, pending)| (*ready, pending.turn));
+        let mut following: Option<(Duration, &str)> = None;
+        for (ready, pending) in polls.into_iter().rev() {
+            let resource = pending.job.resource.as_str();
+            let mut latest = pending.latest_start(ready);
+            if let Some((next, its_resource)) = following {
+                let takes = pending.longest().unwrap_or_else(|| ScheduleClass::healthy_step(&pending.job.schedule));
+                let rest = if its_resource == resource { ScheduleClass::poll_gap() } else { Duration::ZERO };
+                latest = latest.min(next.saturating_sub(takes + rest));
+            }
+            following = Some((latest.max(ready), resource));
+        }
+        // The pool of the read rests before its next poll.
+        following.map(|(latest, _)| latest.saturating_sub(ScheduleClass::poll_gap()))
+    }
+}

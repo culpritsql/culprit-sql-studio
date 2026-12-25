@@ -115,7 +115,8 @@ fn an_investigation_and_another_read_do_not_both_go_before_the_poll_of_a_resting
     enqueue(&mut scheduler, &mut state, job(&fleet, "waits", "page-target"), now.get());
     // From now on the pool rests for 15 minutes after each refusal.
     scheduler.resources.get_mut("shared").unwrap().pressure_failures = 10;
-    // The poll isn't due before the third turn. The other read is due then as well, and has waited longer than it may.
-    let full = turns(5, || Outcome::Pressure, &mut scheduler, &mut state);
-    assert_eq!(full, ["investigation", "investigation", "poll", "other", "poll"]);
+    // The poll isn't due before the third turn. The other read is due then as well, but a question goes before it.
+    let full = turns(9, || Outcome::Pressure, &mut scheduler, &mut state);
+    assert_eq!(full[..3], ["investigation", "investigation", "poll"]);
+    assert_eq!(full[3..], ["investigation", "poll"].repeat(3));
 }

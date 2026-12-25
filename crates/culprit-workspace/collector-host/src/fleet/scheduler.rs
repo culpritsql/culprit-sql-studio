@@ -17,6 +17,7 @@ mod checkpoint;
 mod deadlines;
 mod early_retry;
 mod focus;
+mod poll_gaps;
 mod restore;
 use super::admission_state::{
     Delay, FocusFamilyMutation, FocusFamilyState, FocusMutation, FocusState, FocusStatus, FocusedJob, IntentIdentity,
@@ -75,6 +76,11 @@ struct ScheduledJob<N> {
     /// How much sooner than usual this read comes back after a failure. Zero for any other wait.
     early_by: Duration,
     turn: u64,
+    /// When it last started in this run, how long it held the slot at most, and whether that includes a complete read.
+    /// The batches of one hour of query history take very different times.
+    last_start: Option<Duration>,
+    longest: Duration,
+    is_measured: bool,
 }
 pub enum Outcome {
     Complete,
@@ -274,6 +280,8 @@ pub struct Scheduler<N> {
     /// Targets that aren't what their progress belongs to. Each waits alone.
     held_targets: BTreeSet<String>,
     families: BTreeMap<String, Duration>,
+    /// How long each kind of question held the slot at most in this run, by its recipe.
+    questions: BTreeMap<String, Duration>,
     sequence: u64,
     active: Option<Admission>,
     completed: Option<WorkKey>,
@@ -349,6 +357,9 @@ impl<N: Clone + Eq> Scheduler<N> {
                             failures: 0,
                             early_by: Duration::ZERO,
                             turn,
+                            last_start: None,
+                            longest: Duration::ZERO,
+                            is_measured: false,
                         });
                     }
                 }
@@ -367,6 +378,7 @@ impl<N: Clone + Eq> Scheduler<N> {
             held: BTreeSet::new(),
             held_targets: BTreeSet::new(),
             families,
+            questions: BTreeMap::new(),
             sequence,
             active: None,
             completed: None,
@@ -423,16 +435,6 @@ impl<N: Clone + Eq> Scheduler<N> {
             return Err(locate_error!(state_failed()));
         }
         let deadlines = self.deadlines(now, &allowed);
-        let scheduled = self
-            .jobs
-            .iter()
-            .enumerate()
-            .filter(|(_, pending)| {
-                self.periodic_admission_at(pending, now, &deadlines) == Some(now)
-                    && fits(Due::Scheduled(&pending.job.schedule))
-            })
-            .max_by(|(_, left), (_, right)| deadlines.urgency(left, right, now))
-            .map(|(index, pending)| (deadlines.rank(pending, now), index));
         let follow_up = self
             .focused
             .iter()
@@ -441,8 +443,20 @@ impl<N: Clone + Eq> Scheduler<N> {
                     && fits(Due::Focused(&pending.job))
             })
             .max_by_key(|(key, pending)| (pending.precedence(), Reverse(*key)))
-            .map(|(key, _)| key.clone())
-            .filter(|_| scheduled.is_none_or(|(rank, _)| rank < Rank::FollowUp));
+            .map(|(key, _)| key.clone());
+        // Only a poll goes before a question about an incident.
+        let scheduled = self
+            .jobs
+            .iter()
+            .enumerate()
+            .filter(|(_, pending)| {
+                (follow_up.is_none() || deadlines.rank(pending, now) == Rank::Poll)
+                    && self.periodic_admission_at(pending, now, &deadlines) == Some(now)
+                    && fits(Due::Scheduled(&pending.job.schedule))
+            })
+            .max_by(|(_, left), (_, right)| deadlines.urgency(left, right, now))
+            .map(|(index, _)| index);
+        let follow_up = follow_up.filter(|_| scheduled.is_none());
         let next_sequence = self.sequence.checked_add(1).ok_or_else(|| locate_error!(state_failed()))?;
         let work = if let Some(key) = follow_up {
             let pending = self.focused.get_mut(&key).ok_or_else(|| locate_error!(state_failed()))?;
@@ -450,7 +464,7 @@ impl<N: Clone + Eq> Scheduler<N> {
             pending.status = FocusStatus::Admitted;
             Work::Focused(pending.job.clone())
         } else {
-            let Some((_, index)) = scheduled else { return Ok(None) };
+            let Some(index) = scheduled else { return Ok(None) };
             self.jobs[index].turn = self.sequence;
             Work::Scheduled(self.jobs[index].job.clone())
         };
@@ -495,7 +509,11 @@ impl<N: Clone + Eq> Scheduler<N> {
                 }
                 self.jobs[index] = completion.job;
             }
-            WorkKey::Focused { key } => self.finish_focus(key, now, &outcome, cost)?,
+            WorkKey::Focused { key } => {
+                let elapsed = self.elapsed(now)?;
+                self.finish_focus(key, now, &outcome, cost)?;
+                self.asked_for(key, &outcome, elapsed);
+            }
         }
         self.active = None;
         self.completed = Some(active);
@@ -520,6 +538,7 @@ impl<N: Clone + Eq> Scheduler<N> {
         pending.attempts = pending.attempts.checked_add(1).ok_or_else(|| locate_error!(state_failed()))?;
         let kind = outcome.kind();
         pending.awaiting_first_attempt &= matches!(kind, OutcomeKind::NoRoom);
+        pending.had_turn(kind, now.saturating_sub(elapsed), elapsed);
         pending.failures = kind.failures_after(pending.failures)?;
         pending.continuation = pending.continuation_after(outcome)?;
         let usual = pending.next_delay(outcome);
@@ -607,7 +626,9 @@ impl<N: Clone + Eq> Scheduler<N> {
             return None;
         }
         let at = self.focus_ready_at(pending).max(now);
-        deadlines.permits(&pending.job, at).then_some(at)
+        // The first question about a live request can't wait for an opening that costly polls may never leave.
+        let in_time = pending.hurries() && deadlines.leaves_polls(at, self.question_takes(&pending.job));
+        (in_time || deadlines.permits(&pending.job, at)).then_some(at)
     }
     fn static_index(&self, key: &str) -> Result<usize> {
         self.jobs.iter().position(|pending| pending.job.key == key).ok_or_else(|| locate_error!(state_failed()))

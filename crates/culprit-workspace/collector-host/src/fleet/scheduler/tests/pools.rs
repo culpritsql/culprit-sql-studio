@@ -582,12 +582,19 @@ fn query_history_and_the_other_reads_each_have_a_turn_every_ten_minutes_behind_p
             let kind = match schedule.as_str() {
                 "live" | "deadlocks" => {
                     let gap = longest_gap(times);
-                    assert!(gap <= seconds(90), "{case}: {gap:?} without {schedule} of {id}");
+                    assert!(gap <= seconds(75), "{case}: {gap:?} without {schedule} of {id}");
                     continue;
                 }
                 "history" => "query history",
                 _ => "another read",
             };
+            // Nobody sees the costliest queries of an hour before its first read. Polls of 500 ms leave a single pool
+            // one turn for query history every ten minutes, so the last of its five databases waits most of an hour.
+            if schedule == "history" && (pools, poll_cpu_ms) != (1, 500) {
+                for hour in times.chunk_by(|left, right| left.as_secs() / 3600 == right.as_secs() / 3600) {
+                    assert!(hour[0].as_secs() % 3600 <= 420, "{case}: {hour:?} of {id}");
+                }
+            }
             // The polls of three pools have to stay close together, or there is no time for the rest of an hour.
             if schedule == "history" && pools == 3 && poll_cpu_ms == 40 {
                 for hour in times.chunk_by(|left, right| left.as_secs() / 3600 == right.as_secs() / 3600) {
@@ -601,7 +608,8 @@ fn query_history_and_the_other_reads_each_have_a_turn_every_ten_minutes_behind_p
         assert_eq!(turns.len(), 2 * pools, "{case}: a pool never read {turns:?}");
         for ((pool, kind), times) in turns {
             let gap = longest_gap(times);
-            assert!(gap <= seconds(660), "{case}: {gap:?} without {kind} in {pool}");
+            // Such a read waits until each poll that is due has had its turn since the last one.
+            assert!(gap <= seconds(690), "{case}: {gap:?} without {kind} in {pool}");
         }
     }
 }

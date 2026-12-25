@@ -968,6 +968,7 @@ mod catalogs;
 mod early_retries;
 mod first_followups;
 mod full_pool;
+mod poll_gaps;
 
 #[test]
 fn three_bounded_followups_fit_the_five_database_shard_beside_polls_and_cold_history() {
