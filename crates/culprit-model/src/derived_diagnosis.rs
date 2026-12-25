@@ -95,6 +95,17 @@ pub enum CollectedQueryPopulation {
     Population { identity: crate::NativeIdentity },
 }
 
+impl CollectedQueryPopulation {
+    /// Only then the numbers of two hours belong to the same history.
+    pub fn is_known(&self) -> bool {
+        match self {
+            Self::Unknown => false,
+            Self::Unpartitioned => true,
+            Self::Population { identity } => identity.is_valid(),
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[derive(crate::EngineOwners)]

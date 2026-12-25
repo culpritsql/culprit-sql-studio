@@ -114,6 +114,8 @@ pub enum RecoveryBasis<'a, Gauge> {
     Population,
     Subject(&'a NativeRecordIdentity),
     Replication(&'a ReplicationPressureTrigger<Gauge>),
+    /// It's over when it has been quiet for several hours. The hours in between don't have to be known.
+    QuietHours,
 }
 
 impl<Source: DiagnosticSource, Signal: RevisionSignal, Report, Stages: Default>
@@ -327,6 +329,9 @@ impl<Source, Signal: RevisionSignal, Report, Stages> EpisodeHistory<Source, Sign
                 DiagnosticRecoveryProof::ReplicationGaugeReturned { point, observed_at, .. },
             ) => has_epoch && self.last_seen_at <= *observed_at && trigger.accepts_recovery(point),
             (RecoveryBasis::Population, DiagnosticRecoveryProof::CompleteScope { .. }) => has_epoch,
+            (RecoveryBasis::QuietHours, DiagnosticRecoveryProof::QuietHours { since, .. }) => {
+                self.last_seen_at <= *since
+            }
             _ => false,
         }
     }

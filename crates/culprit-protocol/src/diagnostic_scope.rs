@@ -3,7 +3,7 @@ use crate::{
     ActivityPopulation, CollectionTarget, DiagnosticScopeKey, SourcePartition, TelemetryRange, capture_digest,
     invalid_page, valid_key,
 };
-use culprit_model::{Result, time::ObservationBounds};
+use culprit_model::{Result, derived_diagnosis::CollectedQueryPopulation, time::ObservationBounds};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -21,13 +21,26 @@ pub trait DiagnosticSource: Serialize + PartialEq {
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
 pub enum DiagnosticPopulation<Source> {
-    Activity { population: ActivityPopulation },
-    Source { source: Source, range: TelemetryRange },
+    Activity {
+        population: ActivityPopulation,
+    },
+    Source {
+        source: Source,
+        range: TelemetryRange,
+    },
+    /// Every hour of one query history. Unlike an interval of it, it can have an incident that lasts for hours.
+    QueryHistory {
+        history: CollectedQueryPopulation,
+    },
 }
 
 impl<Source: DiagnosticSource> DiagnosticPopulation<Source> {
     pub fn is_valid(&self) -> bool {
-        let Self::Source { source, range } = self else { return true };
+        let (source, range) = match self {
+            Self::Activity { .. } => return true,
+            Self::QueryHistory { history } => return history.is_known(),
+            Self::Source { source, range } => (source, range),
+        };
         match (source.period(), range) {
             (DiagnosticPeriod::Current, TelemetryRange::Current) => true,
             (DiagnosticPeriod::NativeInterval, TelemetryRange::NativeInterval { interval }) => {
@@ -109,7 +122,7 @@ impl<Source: DiagnosticSource> DiagnosticScope<Source> {
                 &self.source,
                 &population.receipt_identity(&self.native_epoch, self.measurement_scope, &()),
             ),
-            DiagnosticPopulation::Source { .. } => {
+            DiagnosticPopulation::Source { .. } | DiagnosticPopulation::QueryHistory { .. } => {
                 self.partition.scoped_id(crate::CAPTURE_SCOPE_DOMAIN, &self.target, &self.source, &())
             }
         }
@@ -145,7 +158,10 @@ impl<Source: DiagnosticSource> DiagnosticScopeKey for DiagnosticScope<Source> {
 mod tests {
     use super::{DiagnosticPeriod, DiagnosticPopulation, DiagnosticScope, DiagnosticSource};
     use crate::{SourcePartition, TelemetryRange};
-    use culprit_model::{DatabaseIdentity, EngineId, MeasurementScope, TelemetryInterval};
+    use culprit_model::{
+        DatabaseIdentity, EngineId, MeasurementScope, NativeIdentity, TelemetryInterval,
+        derived_diagnosis::CollectedQueryPopulation,
+    };
     use serde::Serialize;
 
     #[derive(Serialize, PartialEq, Clone, Debug)]
@@ -184,6 +200,29 @@ mod tests {
                 assert_eq!(population.is_valid(), expected == range, "{population:?}");
             }
         }
+    }
+
+    #[test]
+    fn an_incident_needs_to_know_which_history_its_hours_are_from() {
+        let identity = |id: &str| NativeIdentity { id: id.into(), qualifiers: Default::default() };
+        let is_valid = |history| DiagnosticPopulation::<Kind>::QueryHistory { history }.is_valid();
+        assert!(is_valid(CollectedQueryPopulation::Unpartitioned));
+        assert!(is_valid(CollectedQueryPopulation::Population { identity: identity("primary") }));
+        assert!(!is_valid(CollectedQueryPopulation::Population { identity: identity("") }));
+        assert!(!is_valid(CollectedQueryPopulation::Unknown));
+    }
+
+    /// The receipts of an hour are the same, whatever they're used for.
+    #[test]
+    fn the_hours_of_a_history_share_a_scope_but_two_histories_do_not() {
+        let history = |id: &str| {
+            let identity = NativeIdentity { id: id.into(), qualifiers: Default::default() };
+            let history = CollectedQueryPopulation::Population { identity };
+            DiagnosticScope { population: DiagnosticPopulation::QueryHistory { history }, ..database_scope() }
+        };
+        assert!(history("primary").same_scope(&history("primary")));
+        assert!(!history("primary").same_scope(&history("replica")));
+        assert_eq!(history("primary").receipt_scope_id().unwrap(), database_scope().receipt_scope_id().unwrap());
     }
 
     fn database_scope() -> DiagnosticScope<Kind> {

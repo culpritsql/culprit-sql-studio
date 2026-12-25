@@ -136,6 +136,8 @@ impl RecoveryInventory {
             DiagnosticRecoveryProof::ReplicationGaugeReturned { observed_at, .. } => {
                 self.complete.len() == self.declared && observed_at == &self.until && last_seen <= self.from.datetime()
             }
+            // Hours come from a history, never from what a source has now.
+            DiagnosticRecoveryProof::QuietHours { .. } => false,
         }
     }
 }

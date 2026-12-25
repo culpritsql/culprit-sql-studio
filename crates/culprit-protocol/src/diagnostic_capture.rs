@@ -117,13 +117,22 @@ pub enum DiagnosticRecoveryProof {
         observed_at: culprit_model::UtcInstant,
         point: Box<ReplicationPressurePoint>,
     },
+    /// The statement needed little of several complete hours. The capture is the one of the last hour.
+    QuietHours {
+        capture: DiagnosticCaptureRef,
+        /// When the first of them started.
+        since: culprit_model::UtcInstant,
+        /// When the last of them ended.
+        until: culprit_model::UtcInstant,
+    },
 }
 impl DiagnosticRecoveryProof {
     pub fn capture(&self) -> &DiagnosticCaptureRef {
         match self {
             Self::CompleteScope { capture }
             | Self::ObservedHealthySubject { capture, .. }
-            | Self::ReplicationGaugeReturned { capture, .. } => capture,
+            | Self::ReplicationGaugeReturned { capture, .. }
+            | Self::QuietHours { capture, .. } => capture,
         }
     }
     pub fn observation(&self) -> Option<&DiagnosticEvidenceRef> {
@@ -141,6 +150,9 @@ impl DiagnosticRecoveryProof {
         }
         match self {
             Self::CompleteScope { .. } => capture.source_scope_id == original.source_scope_id,
+            Self::QuietHours { since, until, .. } => {
+                capture.source_scope_id == original.source_scope_id && since < until
+            }
             Self::ObservedHealthySubject { observation, .. } => {
                 capture.source_scope_id == original.source_scope_id
                     && observation.is_valid()
