@@ -744,6 +744,7 @@ async fn competing_prepared_slot_and_xmin_session_retainers_select_the_actual_ol
                 controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
                 target: answered.scope.target.clone(),
                 input: answered.latest.capture_ref(),
+                watch: None,
                 episodes: vec![answered],
             };
             let rec_update = observe_diagnostic_activity(

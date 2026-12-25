@@ -681,24 +681,30 @@ async fn parent_pin_survives_checkpoint_eviction_race_and_transfers_until_result
     let current = files.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).unwrap().unwrap();
     let mut episode = current.checkpoint.as_ref().unwrap().episodes[0].clone();
     episode.revision = "2".parse().unwrap();
-    episode.lifecycle = DiagnosticLifecycle::Resolved;
     episode.analysis = DiagnosticAnalysisStatus::Unresolved;
     episode.issue = Some(DiagnosticAnalysisIssue::NativeContextGone);
-    episode.recovery = Some(DiagnosticRecoveryProof::FocusedParticipantGone {
-        capture: current.parent.clone(),
-        parent: Box::new(input.rows[0].reference.clone()),
-    });
-    let final_capture =
+    let answered =
         files.commit_diagnostics(current.clone(), update(&current, vec![episode], "focused-gone")).unwrap();
     assert!(!pin(&files, &focus_owner));
+    let later = baseline(&mut files, vec![], true, 20);
+    let current = files.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).unwrap().unwrap();
+    let mut episode = current.checkpoint.as_ref().unwrap().episodes[0].clone();
+    episode.revision = "3".parse().unwrap();
+    episode.lifecycle = DiagnosticLifecycle::Resolved;
+    episode.recovery = Some(DiagnosticRecoveryProof::CompleteScope { capture: current.parent.clone() });
+    let final_capture = files.commit_diagnostics(current.clone(), update(&current, vec![episode], "over")).unwrap();
     assert!(pin(&files, &format!("derived:{}", final_capture.observation_id)));
     assert!(!files.evict(&native_commit).unwrap());
-    let prepared = files.prepare_delivery(&capture.observation_id, contract.clone(), vec![]).unwrap();
-    let focus_commit =
-        stage_and_commit(&store, &owner, Some(&initial_commit.manifest().range_id), &prepared).await.unwrap();
+    let mut before = initial_commit;
+    for range in [&capture, &answered, &later] {
+        let prepared = files.prepare_delivery(&range.observation_id, contract.clone(), vec![]).unwrap();
+        before = stage_and_commit(&store, &owner, Some(&before.manifest().range_id), &prepared).await.unwrap();
+        files.mark_archived(&before).unwrap();
+    }
+    assert!(!files.evict(&native_commit).unwrap(), "the last analysis still refers to it");
     let prepared = files.prepare_delivery(&final_capture.observation_id, contract, vec![]).unwrap();
     let final_commit =
-        stage_and_commit(&store, &owner, Some(&focus_commit.manifest().range_id), &prepared).await.unwrap();
+        stage_and_commit(&store, &owner, Some(&before.manifest().range_id), &prepared).await.unwrap();
     files.mark_archived(&final_commit).unwrap();
     assert!(files.evict(&native_commit).unwrap());
     assert_eq!(files.journal.debts().unwrap(), 0);

@@ -345,6 +345,7 @@ async fn topology_failover_writable_promotion_and_member_mismatch_refuse_mixed_r
             controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
             target: episode.scope.target.clone(),
             input: episode.latest.capture_ref(),
+            watch: None,
             episodes: vec![episode.clone()],
         };
         let update = observe_diagnostic_activity(

@@ -438,15 +438,6 @@ impl Files {
                 if !verified {
                     return Err(locate_error!(integrity()));
                 }
-                if let DiagnosticRecoveryProof::FocusedParticipantGone { parent, .. } = proof {
-                    let Some(participant) = current.source.focused_wait_participant() else {
-                        return Err(locate_error!(integrity()));
-                    };
-                    self.verify_focus_parent(participant)?;
-                    if !revision.inputs.contains(parent) {
-                        return Err(locate_error!(integrity()));
-                    }
-                }
             }
         }
         diagnostic_originals(update, &transition)
@@ -626,6 +617,7 @@ pub(super) fn checkpoint_parts(
         input: checkpoint.input.clone(),
         part: 0,
         parts: MAX_DIAGNOSTIC_EPISODES as u32,
+        watch: checkpoint.watch.clone(),
         episodes: vec![],
     };
     let limit =
@@ -645,6 +637,7 @@ pub(super) fn checkpoint_parts(
                 input: checkpoint.input.clone(),
                 part: output.len() as u32,
                 parts: MAX_DIAGNOSTIC_EPISODES as u32,
+                watch: checkpoint.watch.clone(),
                 episodes: vec![last],
             };
             if serde_json::to_vec(&part).map_err(|_| locate_error!(integrity()))?.len() > limit {

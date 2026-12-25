@@ -53,6 +53,7 @@ async fn scenario(case: Case, sequence: u64) -> (EvidenceCapture, EvidenceCaptur
         controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
         target: basis.source().target.clone(),
         input: basis.verified_original().unwrap().original().clone(),
+        watch: None,
         episodes: vec![episode],
     };
     let answered = analyze_diagnostic_blocking(
@@ -249,6 +250,7 @@ async fn resolution_retires_work_but_preserves_the_exact_historical_output_depen
         controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
         target: basis.source().target.clone(),
         input: episode.latest.capture_ref(),
+        watch: None,
         episodes: vec![episode.clone()],
     };
     let update = observe_diagnostic_activity(

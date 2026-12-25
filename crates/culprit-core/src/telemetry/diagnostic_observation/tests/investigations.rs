@@ -3,7 +3,8 @@ use super::{
     DiagnosticAnalysisIssue, DiagnosticAnalysisStatus, DiagnosticEpisode, DiagnosticEvidenceRef, DiagnosticFocus,
     DiagnosticLifecycle, DiagnosticPopulation, ExportedRecord, MeasurementScope, NativeIdentity, PageWaitRelation,
     PageWaitRequestState, PayloadUnavailable, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition,
-    StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, actor, digest, frame, observe,
+    StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, actor, after_fifteen_quiet_minutes, digest, frame,
+    observe,
 };
 use crate::telemetry::NativeDataset;
 use crate::telemetry::SnapshotInput;
@@ -414,7 +415,7 @@ fn a_newer_sighting_preserves_owed_work_but_an_ended_request_and_a_rollback_do_n
         &scenario.component,
         &CollectionBudget::default()
     ));
-    let ended = observe(&frame(3, vec![], true), Some(&newer.checkpoint));
+    let ended = observe(&frame(3, vec![], true), Some(&after_fifteen_quiet_minutes(&newer.checkpoint)));
     let terminal = &ended.revisions[0].episode;
     assert_eq!(terminal.lifecycle, DiagnosticLifecycle::Resolved);
     assert_eq!(terminal.issue, Some(DiagnosticAnalysisIssue::NativeContextGone));

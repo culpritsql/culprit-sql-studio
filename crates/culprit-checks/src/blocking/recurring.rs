@@ -1,0 +1,158 @@
+//! One case for a wait that comes and goes.
+//!
+//! Requests that contend for the same page wait milliseconds each, thousands of times an hour. A poll sees one of these
+//! waits by chance, and the next one sees none. So one poll without it says nothing, and only a quiet time ends the case.
+use culprit_model::{
+    Counter, UtcInstant,
+    i18n::{Message, MessageValue},
+    message,
+    wait_resources::ObservedWaitResource,
+};
+use culprit_protocol::{
+    activity::{ActivityIndex, ActivityLock, ActivityPoint, ActivitySession},
+    blocking::{PollWatch, Recurrence, WatchMark},
+    collector_fleet::DiagnosticAnalysisIssue,
+};
+use std::cmp::Reverse;
+
+/// Nobody was seen to wait for so long, so the trouble is over.
+const QUIET_MS: u64 = 15 * 60 * 1_000;
+/// A poll says this much at most about the time before it. The time between two polls that lie further apart, because
+/// others failed, isn't quiet.
+const POLL_COVERS_MS: u64 = 2 * 60 * 1_000;
+
+/// Everybody whom one poll saw wait for the same thing.
+pub struct SharedWait<'a, Wait, Row> {
+    /// Of the request that shows it.
+    pub wait: Wait,
+    /// The request that waited longest.
+    pub shown_by: &'a Row,
+    pub waiters: u32,
+}
+
+/// What the polls have covered with this one, which is at `at`.
+pub fn watched(
+    previous: Option<&PollWatch>,
+    scope_id: &str,
+    at: &UtcInstant,
+    sees_every_session: bool,
+) -> PollWatch {
+    let previous = previous.filter(|watch| watch.scope_id == scope_id);
+    let before = previous.map_or(NOTHING, |watch| watch.reached);
+    let gap = previous.filter(|_| sees_every_session).map(|watch| at.datetime() - watch.at.datetime());
+    let covered = gap.and_then(|gap| u64::try_from(gap.num_milliseconds()).ok()).unwrap_or_default();
+    PollWatch {
+        scope_id: scope_id.into(),
+        at: at.clone(),
+        reached: WatchMark {
+            polls: before.polls.saturating_add(1),
+            covered_ms: Counter::new(before.covered_ms.get().saturating_add(covered.min(POLL_COVERS_MS))),
+        },
+        ended: previous.map(|watch| watch.ended.clone()).unwrap_or_default(),
+    }
+}
+
+/// Joins the requests that wait for the same thing.
+pub fn shared_waits<'a, Wait, S, L>(
+    waits: impl IntoIterator<Item = (Wait, &'a ActivityPoint<S, L>)>,
+    resource: impl Fn(&Wait) -> Option<&ObservedWaitResource>,
+) -> Vec<SharedWait<'a, Wait, ActivityPoint<S, L>>> {
+    let waited = |row: &ActivityPoint<S, L>| row.wait.as_ref().and_then(|wait| wait.elapsed_ms);
+    let mut waits: Vec<_> = waits.into_iter().collect();
+    waits.sort_by_key(|(_, row)| (Reverse(waited(row)), &row.key));
+    let mut shared: Vec<SharedWait<'a, Wait, ActivityPoint<S, L>>> = Vec::new();
+    for (wait, row) in waits {
+        match shared.iter_mut().find(|one| resource(&one.wait) == resource(&wait)) {
+            Some(one) => one.waiters = one.waiters.saturating_add(1),
+            None => shared.push(SharedWait { wait, shown_by: row, waiters: 1 }),
+        }
+    }
+    shared
+}
+
+/// Whether a read shows that nobody waits for `resource` at that moment.
+pub fn nobody_waits_for<S: ActivitySession, L: ActivityLock>(
+    index: &ActivityIndex<'_, ActivityPoint<S, L>>,
+    sees_every_session: bool,
+    resource: &ObservedWaitResource,
+) -> bool {
+    let waits = |row: &&ActivityPoint<S, L>| {
+        row.request_wait().is_some_and(|wait| wait.identified_resources.contains(resource))
+    };
+    sees_every_session && !index.by_key().values().any(waits)
+}
+
+/// Whether a wait for `resource` belongs to this case.
+pub fn is_same_trouble(case: &Recurrence, resource: &ObservedWaitResource) -> bool {
+    case.resource == *resource
+}
+
+/// The case with one more poll that saw the wait. Without a case it is the first poll of a new one.
+pub fn seen_again(
+    case: Option<&Recurrence>,
+    resource: &ObservedWaitResource,
+    waiters: u32,
+    watch: &PollWatch,
+) -> Recurrence {
+    match case {
+        Some(case) => Recurrence {
+            samples: case.samples.saturating_add(1),
+            polls: case.polls.saturating_add(since(case, watch).polls),
+            most_waiting: case.most_waiting.max(waiters),
+            last: watch.reached,
+            ..case.clone()
+        },
+        None => Recurrence {
+            resource: resource.clone(),
+            samples: 1,
+            polls: 1,
+            most_waiting: waiters,
+            last: watch.reached,
+            earlier: watch.ended.iter().rev().find(|ended| ended.resource == *resource).cloned(),
+        },
+    }
+}
+
+/// Whether the polls covered a quiet time since they last saw the wait.
+pub fn is_over(case: &Recurrence, watch: &PollWatch) -> bool {
+    since(case, watch).covered_ms.get() >= QUIET_MS
+}
+
+/// Whether to ask once more what an earlier question came too late for, when this poll saw the wait again. A page that is
+/// contended for hours gets only a few more questions.
+pub fn asks_again(case: &Recurrence, has_answer: bool, issue: Option<&DiagnosticAnalysisIssue>) -> bool {
+    let came_too_late = matches!(issue, Some(DiagnosticAnalysisIssue::NativeContextGone));
+    !has_answer && came_too_late && case.samples.is_power_of_two()
+}
+
+/// How often the polls saw it. They don't see what happens between them.
+pub fn how_often(case: &Recurrence) -> Vec<Message> {
+    let count = |number: u32| MessageValue::Count(f64::from(number));
+    let mut said = vec![message!(
+        "view.recurring.samples",
+        samples = count(case.samples),
+        polls = count(case.polls),
+        waiting = count(case.most_waiting)
+    )];
+    if let Some(earlier) = &case.earlier {
+        let time = MessageValue::Timestamp(earlier.last_seen_at.as_str().into());
+        said.push(message!("view.recurring.earlier", time = time));
+    }
+    said
+}
+
+const NOTHING: WatchMark = WatchMark { polls: 0, covered_ms: Counter::new(0) };
+
+/// What the polls covered since the last one that saw the wait. They count anew when another server took over between
+/// them, and then all of it came later.
+fn since(case: &Recurrence, watch: &PollWatch) -> WatchMark {
+    let (last, now) = (&case.last, &watch.reached);
+    let last = if last.polls < now.polls && last.covered_ms <= now.covered_ms { last } else { &NOTHING };
+    WatchMark {
+        polls: now.polls - last.polls,
+        covered_ms: Counter::new(now.covered_ms.get() - last.covered_ms.get()),
+    }
+}
+
+#[cfg(test)]
+mod tests;

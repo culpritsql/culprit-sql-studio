@@ -36,13 +36,9 @@ impl MssqlDiagnosticSignal {
         }
     }
 
+    /// Anybody who waits for the page can be asked about it.
     pub fn identifies_page_wait<N, L>(&self, focus: &ActivityWaitFocus<RequestPoint<N, L>>) -> bool {
-        let request = focus.participant();
-        matches!(self, Self::PageWait { key, resource, .. }
-            if request.target.engine() == crate::ID
-                && key == &request.original.key
-                && self.work().goes_on_as(request.original.work())
-                && resource == &focus.resource)
+        focus.participant().target.engine() == crate::ID && self.contended_resource() == Some(&focus.resource)
     }
 
     pub fn matches_request_memory<N: RequestSession, L: ActivityLock>(

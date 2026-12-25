@@ -1,8 +1,8 @@
 use super::{
     ActivityPopulation, CaptureIdentity, CaptureRevision, CollectionBudget, CollectionStop, DiagnosticAnalysisIssue,
     DiagnosticAnalysisStatus, DiagnosticInvestigationIntent, DiagnosticLifecycle, DiagnosticPopulation,
-    MeasurementScope, NativeIdentity, Scenario, activity_scope, actor, completed_result, digest, frame, observe,
-    result_source, scenario,
+    MeasurementScope, NativeIdentity, Scenario, activity_scope, actor, after_fifteen_quiet_minutes, completed_result,
+    digest, frame, observe, result_source, scenario,
 };
 use crate::telemetry::{
     DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticCheckpoint, DiagnosticInvestigationEvent, DiagnosticInvestigationOutcome,
@@ -160,7 +160,8 @@ fn event_relation_requires_the_original_native_focus_scope_and_monotonic_episode
     let mut newer = scenario.episode.clone();
     newer.revision = "3".parse().unwrap();
     assert!(current.matches_episode(&newer));
-    for changed in ["episode", "future-revision", "epoch", "source", "population", "scope", "statement", "resource"] {
+    // Every request that waits for the page belongs to the incident, so the statement can be another one.
+    for changed in ["episode", "future-revision", "epoch", "source", "population", "scope", "resource"] {
         let mut other = current.clone();
         match changed {
             "episode" => other.intent.episode_id = digest(b"other-episode"),
@@ -182,12 +183,6 @@ fn event_relation_requires_the_original_native_focus_scope_and_monotonic_episode
             "scope" => {
                 activity_scope(other.intent.qualification.measured_mut().unwrap()).measurement_scope =
                     MeasurementScope::Server
-            }
-            "statement" => {
-                other.intent.focus.activity_participant_mut().unwrap().statement_identity =
-                    Some(NativeIdentity::new("different-statement"));
-                other.intent.focus.activity_participant_mut().unwrap().original.statement_identity =
-                    other.intent.focus.activity_participant().unwrap().statement_identity.clone();
             }
             _ => {
                 other.intent.focus.page_wait_mut().unwrap().resource.native = NativeIdentity::new("5:1:100");
@@ -322,10 +317,11 @@ fn recovered_lifecycle_and_first_native_recovery_proof_survive_owner_events() {
         controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
         target: scenario.episode.scope.target.clone(),
         input: scenario.episode.first.capture_ref(),
+        watch: observe(&frame(1, vec![actor()], true), None).checkpoint.watch,
         episodes: vec![collecting],
     };
     let empty = frame(2, vec![], true);
-    let recovered = observe(&empty, Some(&previous)).checkpoint.episodes.remove(0);
+    let recovered = observe(&empty, Some(&after_fifteen_quiet_minutes(&previous))).checkpoint.episodes.remove(0);
     assert_eq!(recovered.lifecycle, DiagnosticLifecycle::Resolved);
     assert!(recovered.analysis.needs_work());
     assert!(event(&scenario).matches_episode(&recovered));

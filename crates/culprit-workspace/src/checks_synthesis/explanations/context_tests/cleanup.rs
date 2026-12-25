@@ -222,6 +222,7 @@ async fn cleanup_original_retains_sibling_pvs_skip_mechanisms_and_resolved_histo
         controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
         target: basis.source().target.clone(),
         input: basis_original.original().clone(),
+        watch: None,
         episodes: vec![active_episode.clone()],
     };
 

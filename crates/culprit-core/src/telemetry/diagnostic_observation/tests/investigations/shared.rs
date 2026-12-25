@@ -6,7 +6,7 @@ use super::{
     MeasurementScope, NativeCounterSample, NativeCounterSet, NativeIdentity, PageWaitRelation, PageWaitRequestState,
     RecipeAdmission, RecipeCostScope, Scenario, SharedResourceIdentity, SharedResourceKind, SnapshotDataset,
     SourceContinuity, SourceObservation, SourcePartition, StateSnapshotDescription, StateSourceCoverage,
-    TelemetryRecord, actor, digest, frame, observe, scenario,
+    TelemetryRecord, actor, after_fifteen_quiet_minutes, digest, frame, observe, scenario,
 };
 use crate::telemetry::NativeDataset;
 use crate::telemetry::SnapshotInput;
@@ -429,17 +429,15 @@ fn shared_result_cannot_change_the_database_incident_without_exact_admitted_inte
     )
     .unwrap();
     assert_eq!(update.checkpoint.target, shared.scenario.focus.participant().target);
-    assert!(update.checkpoint.episodes.is_empty());
+    assert_eq!(update.checkpoint.episodes.len(), 1);
     assert_eq!(update.revisions.len(), 1);
     let revision = &update.revisions[0];
-    assert_eq!(revision.episode.lifecycle, DiagnosticLifecycle::Resolved);
+    assert_eq!(revision.episode.lifecycle, DiagnosticLifecycle::Active, "only the polls see who waits for the page");
+    assert!(revision.episode.recovery.is_none());
     assert_eq!(revision.episode.analysis, DiagnosticAnalysisStatus::Unresolved);
     assert!(revision.inputs.contains(intent.focus.parent()) && revision.inputs.contains(&shared.owner));
     assert_eq!(revision.episode.first, shared.scenario.episode.first);
     assert_eq!(revision.episode.latest, shared.scenario.episode.latest);
-    let proof = revision.episode.recovery.as_ref().unwrap();
-    assert!(!revision.episode.matches_recovery_header(proof, &source, &capture, None));
-    assert!(revision.episode.matches_recovery_header(proof, &source, &capture, Some(&intent)));
     for mutation in ["epoch", "focus", "episode"] {
         let mut changed_source = source.clone();
         let mut changed_intent = intent.clone();
@@ -511,7 +509,7 @@ fn the_analysis_entry_point_refuses_an_unrelated_intent_on_an_ordinary_activity_
 }
 
 #[test]
-fn shared_focus_interpreter_cannot_resolve_a_wait_after_the_admitted_server_restarted() {
+fn a_shared_answer_does_not_count_after_the_admitted_server_restarted() {
     let shared = shared_scenario();
     let intent = shared.intent();
     let (mut source, mut capture) = result(&shared, &intent);
@@ -522,7 +520,7 @@ fn shared_focus_interpreter_cannot_resolve_a_wait_after_the_admitted_server_rest
     let update = interpret(&source, &capture).unwrap();
     assert_eq!(update.revisions.len(), 1);
     let revision = &update.revisions[0];
-    assert_eq!(revision.episode.lifecycle, DiagnosticLifecycle::Resolved);
+    assert_eq!(revision.episode.analysis, DiagnosticAnalysisStatus::Unresolved);
     assert!(revision.inputs.contains(&shared.owner));
     assert!(revision.inputs.contains(intent.focus.parent()));
 
@@ -534,10 +532,11 @@ fn shared_focus_interpreter_cannot_resolve_a_wait_after_the_admitted_server_rest
 }
 
 #[test]
-fn a_poll_that_saw_the_request_end_closes_a_shared_question_that_nobody_has_read() {
+fn the_poll_that_ends_an_incident_closes_a_shared_question_that_nobody_has_read() {
     let shared = shared_scenario();
     let intent = shared.intent();
-    let ended = observe(&baseline(2, false, &shared.member), Some(&shared.checkpoint));
+    let quiet = after_fifteen_quiet_minutes(&shared.checkpoint);
+    let ended = observe(&baseline(2, false, &shared.member), Some(&quiet));
     let [revision] = ended.revisions.as_slice() else { panic!("the poll ends one incident") };
     let episode = &revision.episode;
     assert_eq!(episode.lifecycle, DiagnosticLifecycle::Resolved);
@@ -624,44 +623,17 @@ fn delayed_middle_parent_keeps_exact_evidence_without_clearing_a_newer_positive_
 }
 
 #[test]
-fn admitted_shared_recovery_proof_rejects_delayed_and_malformed_native_upper_bounds() {
+fn an_answer_about_another_resource_never_ends_the_incident() {
     let shared = shared_scenario();
     let intent = shared.intent();
-    let newer = observe(&baseline(3, true, &shared.member), Some(&shared.checkpoint));
-    let episode = &newer.checkpoint.episodes[0];
-    let (mut source, capture) = result(&shared, &intent);
-    let proof = DiagnosticRecoveryProof::FocusedParticipantGone {
-        capture: capture.clone(),
-        parent: Box::new(intent.focus.parent().clone()),
-    };
-    assert!(intent.matches_result_source(&source), "a valid admitted result is still too early to establish recovery");
-    assert!(!episode.matches_recovery_header(&proof, &source, &capture, Some(&intent)));
-    for upper_bound in [episode.last_seen_at.as_str(), "2020-01-01T00:04:02Z"] {
-        let SourceObservation::Snapshot {
-            snapshot,
-            header: None,
-            scope: Some(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedPageWaitScope { result })),
-        } = &mut source.observation
-        else {
-            panic!()
-        };
-        result.observed_until = upper_bound.into();
-        snapshot.observed_until = result.observed_until.clone();
-        assert!(episode.matches_recovery_header(&proof, &source, &capture, Some(&intent)));
-    }
-    let mut malformed = serde_json::to_value(episode).unwrap();
-    malformed["last_seen_at"] = serde_json::json!("unrecorded-native-clock");
-    assert!(serde_json::from_value::<crate::telemetry::DiagnosticEpisode>(malformed).is_err());
-    let SourceObservation::Snapshot {
-        header: None,
-        scope: Some(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedPageWaitScope { result, .. })),
-        ..
-    } = &mut source.observation
-    else {
-        panic!()
-    };
-    result.observed_until = "unrecorded-native-clock".into();
-    assert!(!episode.matches_recovery_header(&proof, &source, &capture, Some(&intent)));
+    let episode = &shared.scenario.episode;
+    let poll = baseline(2, false, &shared.member);
+    let proof = DiagnosticRecoveryProof::CompleteScope { capture: poll.1.clone() };
+    assert!(episode.matches_recovery_header(&proof, &poll.0, &poll.1, None));
+    assert!(!episode.matches_recovery_header(&proof, &poll.0, &poll.1, Some(&intent)));
+    let (source, capture) = result(&shared, &intent);
+    let proof = DiagnosticRecoveryProof::CompleteScope { capture: capture.clone() };
+    assert!(!episode.matches_recovery_header(&proof, &source, &capture, None));
 }
 
 #[test]

@@ -271,6 +271,7 @@ fn answer(basis: &Captured, result: &Captured, episode: &DiagnosticEpisode) -> D
         controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
         target: basis.source().unwrap().target.clone(),
         input: basis.capture_ref().unwrap(),
+        watch: None,
         episodes: vec![episode.clone()],
     };
     with_diagnostic_rows(result, |rows| {
@@ -294,6 +295,7 @@ fn resolve(basis: &Captured, recovered: &Captured, answered: &DiagnosticRevision
         controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
         target: basis.source().unwrap().target.clone(),
         input: answered.episode.latest.capture_ref(),
+        watch: None,
         episodes: vec![answered.episode.clone()],
     };
     with_diagnostic_rows(recovered, |rows| {

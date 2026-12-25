@@ -6,7 +6,7 @@ use crate::{
     DiagnosticCaptureRef, DiagnosticEvidenceRef, MAX_DIAGNOSTIC_ANCESTRY_LINKS,
     custody::original_receipts::OriginalReceipts, invalid_page,
 };
-use crate::{DiagnosticRecoveryProof, source_read::SourceReadStageState};
+use crate::source_read::SourceReadStageState;
 use culprit_model::{Result, error_detail::DeliveryProblem};
 use std::collections::BTreeSet;
 
@@ -70,9 +70,6 @@ impl<'a> RevisionEvidence<'a> {
             self.capture(Role::Recovery, proof.capture())?;
             if let Some(reference) = proof.observation() {
                 self.input(Role::Recovery, reference)?;
-            }
-            if let DiagnosticRecoveryProof::FocusedParticipantGone { parent, .. } = proof {
-                self.related(Role::Recovery, parent)?;
             }
         }
         if let Some(event) = event {

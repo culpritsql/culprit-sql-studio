@@ -395,6 +395,7 @@ fn refuse(input: &DiagnosticInput, refusal: DiagnosisRefusal, at: &str) -> Resul
         controller_version: input.controller_version,
         target: input.controller_target()?.clone(),
         input: input.parent.clone(),
+        watch: input.checkpoint.as_ref().and_then(|checkpoint| checkpoint.watch.clone()),
         episodes: input.checkpoint.as_ref().map(|checkpoint| checkpoint.episodes.clone()).unwrap_or_default(),
     };
     let mut revisions = Vec::new();

@@ -1,5 +1,4 @@
-//! A checked page may justify a later writer or holder question. Only a separate,
-//! newer participant guard can establish recovery from the original wait.
+//! A checked page may justify a later writer or holder question. It says nothing about whether others still wait for it.
 use super::MssqlDiagnosticReport;
 use crate::request_work::page_waits::{
     PageWaitObservation, PageWaitRelation, PageWaitRequestState, PageWaitResolution,
@@ -7,7 +6,6 @@ use crate::request_work::page_waits::{
     holders::{PageTaskHolderObservation, PageTaskHolderRelation},
     writers::{PageWaitWriterObservation, PageWriterTargetState},
 };
-use culprit_model::ObservationBounds;
 use culprit_mssql_portable::reports::{focus::FocusSourceState, page_writers::PageWriterRelation};
 use culprit_protocol::{
     DiagnosticEvidenceRef, StateSnapshotDescription,
@@ -34,20 +32,11 @@ impl<N: RequestSession, L: ActivityLock> ActivityWaitFocusResult<RequestPoint<N,
         &self,
         source: &impl ActivityFocusSource,
         row: Option<(&DiagnosticEvidenceRef, &PageWaitObservation<RequestPoint<N, L>>)>,
-        last_seen_at: &str,
         blocking_contexts: Vec<DiagnosticEvidenceRef>,
     ) -> FocusResult<MssqlDiagnosticReport> {
-        let outcome = match row {
+        match row {
             Some((receipt, page)) => self.mapped_page(source, receipt, page, blocking_contexts),
             None => FocusResult::unresolved(None, self.missing_page_issue()),
-        };
-        let parent = &self.focus.participant().parent;
-        if self.confirms_disappearance(parent, last_seen_at) {
-            outcome.participant_gone(parent)
-        } else if !self.permits_page_lookup() && ObservationBounds::new(last_seen_at, &self.observed_until).is_some() {
-            outcome.uncertain_participant()
-        } else {
-            outcome
         }
     }
 

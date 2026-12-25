@@ -178,6 +178,7 @@ impl CapturedInvestigation {
             input: self.original.capture_ref(),
             part: 0,
             parts: 1,
+            watch: None,
             episodes: vec![revision.episode.clone()],
         };
         checkpoint.id = checkpoint.expected_id().unwrap();

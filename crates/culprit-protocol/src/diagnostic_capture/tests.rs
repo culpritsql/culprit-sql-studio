@@ -116,6 +116,7 @@ fn part(index: u32) -> DiagnosticCheckpointPart<Episode> {
         input: parent(),
         part: index,
         parts: 2,
+        watch: None,
         episodes: vec![Episode { id: index.to_string(), target, retained: true }],
     };
     part.id = part.expected_id().unwrap();

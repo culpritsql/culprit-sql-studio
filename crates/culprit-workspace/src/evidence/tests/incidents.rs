@@ -201,6 +201,7 @@ async fn append_revision(
         input: parent.clone(),
         part: 0,
         parts: 1,
+        watch: None,
         episodes: revision.episode.retained_in_checkpoint().then(|| revision.episode.clone()).into_iter().collect(),
     };
     checkpoint.id = checkpoint.expected_id().unwrap();

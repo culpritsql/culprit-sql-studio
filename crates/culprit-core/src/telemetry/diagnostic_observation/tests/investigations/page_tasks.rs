@@ -323,6 +323,7 @@ fn only_the_first_receipt_can_authorize_the_population_even_when_a_later_point_h
             controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
             target: case.source.target.clone(),
             input: case.rows[0].0.capture_ref(),
+            watch: None,
             episodes: case.episodes.clone(),
         };
         let later = case.later(!first_token);

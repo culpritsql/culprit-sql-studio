@@ -9,6 +9,7 @@ pub(crate) mod made_up_engine;
 mod output;
 mod participants;
 mod queue;
+mod recurring;
 mod status;
 mod waits;
 mod wording;
@@ -19,6 +20,9 @@ pub use graph::analyze_graph_in;
 pub use output::output_blocking;
 pub(crate) use participants::with_blocking_roles;
 pub use queue::metadata_queue;
+pub use recurring::{
+    SharedWait, asks_again, how_often, is_over, is_same_trouble, nobody_waits_for, seen_again, shared_waits, watched,
+};
 pub(crate) use status::blocking_status;
 pub use waits::{Waits, longest_of_each, waits_for_lock};
 pub use wording::{code_label, statement_label};

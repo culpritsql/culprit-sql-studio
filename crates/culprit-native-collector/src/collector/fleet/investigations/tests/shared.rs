@@ -137,19 +137,11 @@ async fn shared_owner_executes_exact_question_and_updates_only_its_original_data
     assert_eq!(episode.scope.target, intent.focus.target().clone());
     assert_eq!(episode.scope.partition, intent.focus.activity_participant().unwrap().partition);
     assert_eq!(episode.latest, intent.focus.parent().clone());
-    assert_eq!(episode.lifecycle, DiagnosticLifecycle::Resolved);
+    assert_eq!((episode.lifecycle, &episode.recovery), (DiagnosticLifecycle::Active, &None), "others may wait soon");
     assert_eq!(episode.analysis, DiagnosticAnalysisStatus::Unresolved);
     assert_eq!(episode.issue, Some(DiagnosticAnalysisIssue::NativeContextGone));
-    assert_eq!(
-        episode.recovery,
-        Some(DiagnosticRecoveryProof::FocusedParticipantGone {
-            capture: capture.clone(),
-            parent: Box::new(intent.focus.parent().clone()),
-        })
-    );
     assert!(episode.report.is_none());
     assert!(!episode.has_owed_question());
-    assert!(!episode.retained_in_checkpoint());
     let checkpoints =
         runtime.fixture.outbox.diagnostic_checkpoints(DIAGNOSTIC_CONTROLLER_VERSION, None, 10).await.unwrap();
     assert!(checkpoints.next_cursor.is_none());
@@ -172,8 +164,12 @@ async fn shared_owner_executes_exact_question_and_updates_only_its_original_data
     assert_eq!(database.input, capture);
     assert_eq!(
         database.episodes,
-        database_before.episodes.iter().filter(|prior| prior.id != episode.id).cloned().collect::<Vec<_>>(),
-        "only the completed non-owed episode leaves the working head; its exact revision remains in history"
+        database_before
+            .episodes
+            .iter()
+            .map(|prior| if prior.id == episode.id { episode.clone() } else { prior.clone() })
+            .collect::<Vec<_>>(),
+        "the answer changes no other incident"
     );
     assert_eq!(runtime.fixture.outbox.diagnostic_evidence(intent.focus.parent()).await.unwrap(), original);
     assert_eq!(runtime.fixture.outbox.diagnostic_evidence(owner).await.unwrap(), owner_before);
@@ -333,20 +329,24 @@ async fn shared_receipt_cannot_exceed_the_selected_baseline_budget() {
 }
 
 /// A poll of the database that saw every session, and the request was gone.
+/// Nobody waits for the page for more than fifteen minutes. The last of these polls ends its incident.
 async fn poll_after_the_end(runtime: &mut Runtime) -> CaptureIdentity {
-    let mut recovered = runtime.fixture.backend.activity.clone();
-    let SourceObservation::Activity { snapshot: frame, .. } = &mut recovered.source.observation else { panic!() };
-    frame.observed_from = "2020-01-01T12:00:00.100Z".into();
-    frame.at = "2020-01-01T12:00:00.200Z".into();
-    frame.observed_until = "2020-01-01T12:00:00.300Z".into();
-    frame.native_rows = 0;
-    frame.observations = 0;
-    frame.coverage = StateSourceCoverage::collected(recovered.source.source.clone(), 0);
-    recovered.records.clear();
-    let poll = capture_frame(&mut runtime.fixture.outbox, recovered).await;
     let policies = runtime.policies();
-    drain_pending(&mut runtime.fixture.outbox, &policies, &CancellationToken::new(), None).await.unwrap();
-    poll
+    let mut last = None;
+    for minute in (2..=16).step_by(2) {
+        let mut recovered = runtime.fixture.backend.activity.clone();
+        let SourceObservation::Activity { snapshot: frame, .. } = &mut recovered.source.observation else { panic!() };
+        frame.observed_from = format!("2020-01-01T12:{minute:02}:00.100Z");
+        frame.at = format!("2020-01-01T12:{minute:02}:00.200Z");
+        frame.observed_until = format!("2020-01-01T12:{minute:02}:00.300Z");
+        frame.native_rows = 0;
+        frame.observations = 0;
+        frame.coverage = StateSourceCoverage::collected(recovered.source.source.clone(), 0);
+        recovered.records.clear();
+        last = Some(capture_frame(&mut runtime.fixture.outbox, recovered).await);
+        drain_pending(&mut runtime.fixture.outbox, &policies, &CancellationToken::new(), None).await.unwrap();
+    }
+    last.unwrap()
 }
 
 #[tokio::test]

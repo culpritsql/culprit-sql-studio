@@ -5,8 +5,11 @@ use super::{
 };
 use crate::{
     DiagnosisRefusal, DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticCheckpoint, DiagnosticEvidenceRef,
-    DiagnosticLifecycle, DiagnosticRecoveryProof, collector_fleet::DiagnosticAnalysisIssue,
-    diagnostic_scope::DiagnosticScope, invalid_page,
+    DiagnosticLifecycle, DiagnosticRecoveryProof,
+    blocking::{EndedCase, PollWatch},
+    collector_fleet::DiagnosticAnalysisIssue,
+    diagnostic_scope::DiagnosticScope,
+    invalid_page,
 };
 use culprit_model::{Result, UtcInstant};
 use std::collections::{BTreeMap, BTreeSet};
@@ -29,6 +32,8 @@ pub struct ObservationBatch<'a, Episode: RevisionEpisode> {
     prior: BTreeMap<&'a str, &'a Episode>,
     active: BTreeMap<String, &'a Episode>,
     observed: BTreeSet<String>,
+    /// What the polls have covered so far. Other evidence leaves it as it was.
+    watch: Option<PollWatch>,
     revisions: Vec<DiagnosticRevision<Episode, Episode::Intent>>,
 }
 
@@ -78,8 +83,15 @@ where
             prior,
             active,
             observed: BTreeSet::new(),
+            watch: previous.and_then(|checkpoint| checkpoint.watch.clone()),
             revisions: Vec::new(),
         })
+    }
+
+    /// The observation is a poll, and `watch` is what the polls have covered with it.
+    pub fn watched(mut self, watch: PollWatch) -> Self {
+        self.watch = Some(watch);
+        self
     }
 
     /// The incidents of this scope that haven't ended.
@@ -222,7 +234,7 @@ where
     /// The first sample after the clock went back only makes the ongoing incidents uncertain that have a later time. The
     /// samples after it are diagnosed again. These incidents then end when they are gone, and go on when the clock has
     /// caught up.
-    fn clock_went_back(&self) -> bool {
+    pub fn clock_went_back(&self) -> bool {
         self.active.values().any(|episode| {
             let history = episode.history();
             history.lifecycle == DiagnosticLifecycle::Active && history.was_seen_after(self.at)
@@ -239,13 +251,26 @@ where
                     .is_some_and(|before| before.history().was_seen_after(at))
             });
         }
+        for revision in &self.revisions {
+            let history = revision.episode.history();
+            if let Some(watch) = &mut self.watch
+                && let Some(recurrence) = &history.recurrence
+                && history.lifecycle == DiagnosticLifecycle::Resolved
+            {
+                watch.remember(EndedCase {
+                    id: history.id.clone(),
+                    resource: recurrence.resource.clone(),
+                    last_seen_at: history.last_seen_at.clone(),
+                });
+            }
+        }
         let mut current = self.prior;
         for revision in &self.revisions {
             current.insert(revision.episode.history().id.as_str(), &revision.episode);
         }
         let episodes: Vec<_> =
             current.into_values().filter(|episode| episode.checkpoint_identity().is_some()).cloned().collect();
-        let commit = DiagnosticCommit::publish(&self.scope.target, self.input, episodes, self.revisions)?;
+        let commit = DiagnosticCommit::publish(&self.scope.target, self.input, self.watch, episodes, self.revisions)?;
         Ok(DiagnosticCommit { refusal, ..commit })
     }
 }

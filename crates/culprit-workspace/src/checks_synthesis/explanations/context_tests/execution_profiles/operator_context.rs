@@ -127,6 +127,7 @@ async fn parallel_operator_context_survives_resolution_and_never_claims_live_dop
         controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
         target: active_rev.episode.scope.target.clone(),
         input: active_rev.episode.latest.capture_ref(),
+        watch: None,
         episodes: vec![active_rev.episode.clone()],
     };
     let resolved_rev = observe_diagnostic_activity(

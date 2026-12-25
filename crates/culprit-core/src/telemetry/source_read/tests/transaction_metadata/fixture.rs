@@ -339,6 +339,7 @@ pub(super) fn recover(episode: DiagnosticEpisode, at: &str) -> DiagnosticEpisode
         controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
         target: episode.scope.target.clone(),
         input: episode.latest.capture_ref(),
+        watch: None,
         episodes: vec![episode.clone()],
     };
     let input = DiagnosticCaptureRef {

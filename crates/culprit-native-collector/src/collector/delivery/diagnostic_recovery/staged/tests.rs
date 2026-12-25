@@ -45,6 +45,7 @@ fn staged_refusals_distinguish_manifest_checkpoint_intent_and_transition_rules()
         input: description.parent.clone(),
         part: 0,
         parts: 1,
+        watch: None,
         episodes: vec![],
     };
     part.id = part.expected_id().unwrap();
@@ -72,11 +73,6 @@ fn staged_refusals_distinguish_manifest_checkpoint_intent_and_transition_rules()
             ManifestUse::Recovery,
             "delivery.staged_diagnostics.recovery_manifest_capacity",
             "delivery.staged_diagnostics.recovery_manifest_present",
-        ),
-        (
-            ManifestUse::RecoveryParent,
-            "delivery.staged_diagnostics.recovery_parent_manifest_capacity",
-            "delivery.staged_diagnostics.recovery_parent_manifest_present",
         ),
         (
             ManifestUse::Reference,
@@ -232,18 +228,13 @@ fn original_history_cannot_advance_without_a_baseline_or_erase_an_enrolled_read(
 }
 
 #[test]
-fn shared_recovery_requires_its_episode_and_cross_target_references_require_every_owner() {
+fn cross_target_references_require_every_owner() {
     use crate::capture_fixtures::investigations::shared::shared_investigation_fixture;
 
     let fixture = shared_investigation_fixture();
     let (intent, episode) = (&fixture.investigation.intent, &fixture.investigation.episode);
-    assert!(validate_shared_recovery_intent(Some(intent), episode).is_ok());
     let mut other = episode.clone();
     other.id = digest(b"unrelated episode");
-    assert_rule(
-        validate_shared_recovery_intent(Some(intent), &other).err().unwrap(),
-        "delivery.staged_diagnostics.shared_recovery_intent_matches_episode",
-    );
 
     let reference = intent.focus.parent().key().unwrap();
     let episodes = BTreeSet::from([episode.id.as_str(), other.id.as_str()]);
@@ -272,6 +263,7 @@ async fn recovery_proof_validation_returns_the_store_error_before_refusing_the_p
         controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
         target: episode.scope.target.clone(),
         input: episode.first.capture_ref(),
+        watch: None,
         episodes: vec![episode],
     };
     let references = ObservationReferences::default();

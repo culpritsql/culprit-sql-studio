@@ -2332,6 +2332,7 @@ prefixes = [
   "view.native_failures.summary.",
   "view.output_blocking.",
   "view.provider_acquisition.",
+  "view.recurring.",
   "view.replication.condition.",
   "view.replication.limit.",
   "view.replication.unknown.",

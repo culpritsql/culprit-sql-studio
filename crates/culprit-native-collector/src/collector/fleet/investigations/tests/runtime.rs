@@ -131,11 +131,23 @@ impl Runtime {
         self.next_baseline(vec![]).await;
     }
 
+    /// A page that many wait for is quiet between two waits. So its incident ends only when polls saw nobody wait for it
+    /// for fifteen minutes.
+    async fn fifteen_quiet_minutes(&mut self) {
+        for _ in 0..8 {
+            self.baseline_after(chrono::Duration::minutes(2), vec![]).await;
+        }
+    }
+
     /// The next poll, a second later by the clock of the database, sees exactly these sessions.
     pub(super) async fn next_baseline(&mut self, records: Vec<TelemetryRecord>) {
+        self.baseline_after(chrono::Duration::seconds(1), records).await;
+    }
+
+    async fn baseline_after(&mut self, pause: chrono::Duration, records: Vec<TelemetryRecord>) {
         let activity = &mut self.fixture.backend.activity;
         let SourceObservation::Activity { snapshot: frame, .. } = &mut activity.source.observation else { panic!() };
-        let at = chrono::DateTime::parse_from_rfc3339(&frame.at).unwrap() + chrono::Duration::seconds(1);
+        let at = chrono::DateTime::parse_from_rfc3339(&frame.at).unwrap() + pause;
         frame.at = at.to_rfc3339();
         frame.observed_from = frame.at.clone();
         frame.observed_until = (at + chrono::Duration::seconds(1)).to_rfc3339();
@@ -399,7 +411,7 @@ async fn admitted_missing_focus_keeps_lineage_and_original_after_terminal_retire
     let episode = &revisions[0].episode;
     assert_eq!(episode.id, intent.episode_id);
     assert_eq!(episode.latest, intent.focus.parent().clone());
-    assert_eq!(episode.lifecycle, DiagnosticLifecycle::Resolved);
+    assert_eq!(episode.lifecycle, DiagnosticLifecycle::Active, "others can still wait for the page");
     assert_eq!(episode.analysis, DiagnosticAnalysisStatus::Unresolved);
     assert_eq!(episode.issue, Some(DiagnosticAnalysisIssue::NativeContextGone));
     assert!(episode.report.is_none(), "a missing participant never supplies a mapped target or causal report");
@@ -409,9 +421,10 @@ async fn admitted_missing_focus_keeps_lineage_and_original_after_terminal_retire
     assert!(runtime.fixture.journal.focused_intent(&key).await.unwrap().is_none());
     assert!(runtime.scheduler.focused_keys().is_empty());
     assert!(runtime.fixture.outbox.investigation_parent_keys().await.unwrap().is_empty());
+    let stage = intent.episode_stage_key().unwrap();
     assert!(
-        runtime.fixture.journal.focused_stage(&intent.episode_stage_key().unwrap()).await.unwrap().is_none(),
-        "terminal episodes retire current replay receipts after immutable result consumption"
+        matches!(runtime.fixture.journal.focused_stage(&stage).await.unwrap(), Some(FocusedStage::Completed)),
+        "the incident is still open, so it remembers what was asked"
     );
 
     let Harness { _directory: directory, inventory, outbox, journal, backend, .. } = runtime.fixture;
@@ -447,7 +460,7 @@ async fn admitted_missing_focus_keeps_lineage_and_original_after_terminal_retire
     let journal =
         crate::collector::fleet::FleetJournal::open(&directory.path().join("fleet"), &inventory, "one").await.unwrap();
     assert!(journal.focused_intents().await.unwrap().is_empty());
-    assert!(journal.focused_stage(&intent.episode_stage_key().unwrap()).await.unwrap().is_none());
+    assert!(matches!(journal.focused_stage(&stage).await.unwrap(), Some(FocusedStage::Completed)));
     assert_eq!(backend.calls.captured.load(Ordering::SeqCst), 2);
 }
 
@@ -457,12 +470,11 @@ async fn a_wait_that_a_complete_poll_saw_end_is_not_asked_about_any_more() {
     assert!(runtime.enroll().await);
     let [key] = runtime.scheduler.focused_keys().try_into().unwrap();
     let intent = runtime.fixture.journal.focused_intent(&key).await.unwrap().unwrap();
-    runtime.complete_empty_baseline().await;
+    runtime.fifteen_quiet_minutes().await;
     let status = runtime.fixture.outbox.status(100, None).await.unwrap();
-    let last_poll = status.entries.iter().find(|entry| {
-        matches!(entry.request.selection, CollectionSelection::Activity { .. })
-            && entry.capture != intent.focus.parent().capture
-    });
+    let polls =
+        status.entries.iter().filter(|entry| matches!(entry.request.selection, CollectionSelection::Activity { .. }));
+    let last_poll = polls.max_by_key(|entry| entry.capture.revision.as_ref().unwrap().sequence.parse::<u64>().unwrap());
     let ended = runtime.revisions(&last_poll.unwrap().capture).await;
     let [ended] = ended.as_slice() else { panic!("one incident ended") };
     assert_eq!(ended.episode.id, intent.episode_id);
@@ -476,14 +488,15 @@ async fn a_wait_that_a_complete_poll_saw_end_is_not_asked_about_any_more() {
     assert_eq!(receipt.settlement, FocusedSettlement::Cancelled { reason: DiagnosticAnalysisIssue::NativeContextGone });
     assert!(runtime.fixture.outbox.investigation_parent_keys().await.unwrap().is_empty());
     assert!(!runtime.enroll().await);
-    assert_eq!(runtime.native_calls(), [2; 5], "two polls and no follow-up");
+    assert_eq!(runtime.native_calls(), [9; 5], "nine polls and no follow-up");
 }
 
 #[tokio::test]
 async fn a_follow_up_that_finds_no_gap_between_the_polls_says_so_from_the_second_poll_on() {
     let mut runtime = Runtime::initialize(Harness::new(1).await).await;
-    // The fixture has already polled its own wait once, so this is another one.
     let mut waiting = runtime.fixture.backend.activity.records.clone();
+    // The fixture has already polled its own wait once, so this is another one.
+    runtime.fifteen_quiet_minutes().await;
     let TelemetryRecord::Activity(request) = &mut waiting[0] else { panic!() };
     request.key.session.id = "200".into();
     for (crowded, reason) in [
@@ -517,7 +530,7 @@ async fn uncertain_result_retires_the_full_intent_but_keeps_a_compact_replay_rec
 
     let revisions = runtime.revisions(&captured.capture).await;
     assert_eq!(revisions.len(), 1);
-    assert_eq!(revisions[0].episode.lifecycle, DiagnosticLifecycle::Uncertain);
+    assert_eq!(revisions[0].episode.lifecycle, DiagnosticLifecycle::Active, "one request says nothing about the page");
     assert_eq!(revisions[0].episode.analysis, DiagnosticAnalysisStatus::Unresolved);
     assert_eq!(revisions[0].episode.issue, Some(DiagnosticAnalysisIssue::EvidenceUnavailable));
     assert!(revisions[0].episode.recovery.is_none(), "an unverified request proves no recovery");

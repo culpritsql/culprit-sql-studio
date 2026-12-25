@@ -167,6 +167,7 @@ fn active_checkpoint(revision: &DiagnosticRevision) -> DiagnosticCheckpointPart 
         input: revision.episode.latest.capture_ref(),
         part: 0,
         parts: 1,
+        watch: None,
         episodes: std::iter::once(revision.episode.clone()).filter(DiagnosticEpisode::retained_in_checkpoint).collect(),
     };
     checkpoint.id = checkpoint.expected_id().unwrap();

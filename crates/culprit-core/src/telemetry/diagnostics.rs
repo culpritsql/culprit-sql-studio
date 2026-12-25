@@ -8,10 +8,12 @@ use super::{
     FocusedSnapshotHeader, PageTaskHolderFocus, PageWaitWriterFocus, Result, Serialize, SnapshotCaptureHeader,
     SourceObservation, SourceReadStages, TS, TelemetryRecord,
 };
+use culprit_checks::blocking::nobody_waits_for;
 use culprit_model::{
     ActivityKey, UtcInstant,
     error_detail::CollectionStop,
     identity::{FocusedRequestBinding, NativeIdentity},
+    wait_resources::ObservedWaitResource,
 };
 
 pub type NativeDiagnosticReport = culprit_mssql::diagnostic_report::MssqlDiagnosticReport;
@@ -38,7 +40,7 @@ pub use originals::{
 
 pub use culprit_protocol::DiagnosticRecoveryProof;
 pub use culprit_protocol::MAX_DIAGNOSTIC_INPUTS;
-pub const DIAGNOSTIC_CONTROLLER_VERSION: u32 = 23;
+pub const DIAGNOSTIC_CONTROLLER_VERSION: u32 = 24;
 pub use culprit_protocol::source_observation::DIAGNOSTICS_SOURCE;
 
 use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef};
@@ -63,6 +65,11 @@ pub type PageFocusPrerequisite<'a> = culprit_protocol::PagePrerequisite<
 
 pub type DiagnosticScope = culprit_protocol::diagnostic_scope::DiagnosticScope<DiagnosticSourceKind>;
 impl CollectionDescription {
+    /// The request that a follow-up read asked about, because it waited.
+    pub fn focused_wait_participant(&self) -> Option<&ActivityRequestFocus> {
+        self.focused_page_wait().map(|result| &result.focus.participant)
+    }
+
     pub fn diagnostic_scope(&self) -> Result<DiagnosticScope> {
         if !self.partition_is_consistent() {
             return Err(culprit_model::locate_error!(invalid()));
@@ -142,10 +149,10 @@ impl DiagnosticEpisode {
         if !self.accepts_recovery_receipt(proof) {
             return false;
         }
-        if let Some(intent) = intent.filter(|intent| intent.shared_owner.is_some()) {
-            return self.accepts_shared_recovery(proof, source, intent);
-        }
-        if !source.target.same_resource(&self.scope.target) {
+        // An answer about another resource says nothing about whether the trouble goes on.
+        if intent.is_some_and(|intent| intent.shared_owner.is_some())
+            || !source.target.same_resource(&self.scope.target)
+        {
             return false;
         }
         match proof {
@@ -157,29 +164,7 @@ impl DiagnosticEpisode {
                     && source.diagnostic_scope().is_ok_and(|scope| scope.same_scope(&self.scope))
                     && self.scope.can_resolve_activity(&snapshot.coverage)
             }),
-            DiagnosticRecoveryProof::FocusedParticipantGone { parent, .. } => {
-                source.focused_page_wait().is_some_and(|result| {
-                    result.is_valid()
-                        && result.confirms_disappearance(parent, self.last_seen_at.as_str())
-                        && self.matches_page_wait_focus(&result.focus)
-                })
-            }
         }
-    }
-
-    /// A shared capture can prove disappearance only for the participant and execution that authorized it.
-    fn accepts_shared_recovery(
-        &self,
-        proof: &DiagnosticRecoveryProof,
-        source: &CollectionDescription,
-        intent: &DiagnosticInvestigationIntent,
-    ) -> bool {
-        let DiagnosticRecoveryProof::FocusedParticipantGone { parent, .. } = proof else { return false };
-        intent.matches_episode(self)
-            && intent.matches_result_source(source)
-            && source
-                .focused_page_wait()
-                .is_some_and(|result| result.confirms_disappearance(parent, self.last_seen_at.as_str()))
     }
 }
 
@@ -272,15 +257,27 @@ impl DiagnosticSignal {
             Self::Postgres(signal) => Some(signal.activity_key()),
         }
     }
-    /// Whether a request can show that the trouble goes on. Behind a known session it can be any that waits.
+    /// What many requests wait for at once, each only for a moment.
+    pub(crate) fn contended_resource(&self) -> Option<&ObservedWaitResource> {
+        match self {
+            Self::Mssql(signal) => signal.contended_resource(),
+            _ => None,
+        }
+    }
+    /// Whether a request can show that the trouble goes on. Behind a known session, or for something that many wait for,
+    /// it can be any that waits.
     pub(crate) fn can_be_shown_by(&self, request: &ActivityKey) -> bool {
         match self {
             Self::LockWait { head: Some(_), .. } => request.request.is_some(),
+            _ if self.contended_resource().is_some() => request.request.is_some(),
             _ => self.activity_key() == Some(request),
         }
     }
     /// Only a complete poll can show that nobody waits behind the session any more, or that the request is gone.
     pub(super) fn has_ended(&self, frame: &super::ActivityFrameEvidence<'_>, waits: &LockWaits<'_>) -> bool {
+        if let Some(resource) = self.contended_resource() {
+            return nobody_waits_for(frame.index(), frame.sees_every_session(), resource);
+        }
         match self {
             Self::LockWait { head: Some(head), .. } => waits.exclude(head),
             _ => self.activity_key().is_some_and(|key| frame.proves_absence(key)),

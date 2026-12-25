@@ -75,6 +75,7 @@ fn checkpoints_and_parts_reconcile_original_roles_before_restoring_an_episode() 
         controller_version: 1,
         target: episode.scope.target.clone(),
         input: episode.latest.capture_ref(),
+        watch: None,
         episodes: vec![episode],
     };
     let part = |checkpoint: &DiagnosticCheckpoint| {
@@ -85,6 +86,7 @@ fn checkpoints_and_parts_reconcile_original_roles_before_restoring_an_episode() 
             input: checkpoint.input.clone(),
             part: 0,
             parts: 1,
+            watch: None,
             episodes: checkpoint.episodes.clone(),
         };
         part.id = part.expected_id().unwrap();

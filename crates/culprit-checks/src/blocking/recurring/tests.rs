@@ -1,0 +1,189 @@
+use super::*;
+use crate::blocking::made_up_engine::{Point, request, waits_on};
+use culprit_model::{NativeIdentity, wait_resources::WaitResourceKind};
+use culprit_protocol::blocking::EndedCase;
+
+fn page(id: &str) -> ObservedWaitResource {
+    ObservedWaitResource { kind: WaitResourceKind::MemoryPage, native: NativeIdentity::new(id) }
+}
+
+fn waiter(id: &str, waited_ms: u64) -> Point {
+    let mut row = request(id);
+    waits_on(&mut row, vec![]);
+    row.wait.as_mut().unwrap().elapsed_ms = Some(Counter::new(waited_ms));
+    row
+}
+
+/// What a poll at some second of the day found.
+enum Poll {
+    /// So many requests waited for the page.
+    Seen(u32),
+    Quiet,
+    /// It didn't see every session, and nobody waited among those that it saw.
+    Incomplete,
+}
+use Poll::{Incomplete, Quiet, Seen};
+
+/// The case that is open, and those that ended before it.
+#[derive(Default)]
+struct Polls {
+    watch: Option<PollWatch>,
+    open: Option<(u32, Recurrence)>,
+    last_seen: Option<UtcInstant>,
+    ended: Vec<(u32, Recurrence)>,
+}
+
+impl Polls {
+    fn take(&mut self, second: i64, poll: &Poll) {
+        let (hour, minute) = (16 + second / 3_600, second / 60 % 60);
+        let at = UtcInstant::parse(&format!("2026-08-01T{hour:02}:{minute:02}:{:02}Z", second % 60)).unwrap();
+        let mut watch = watched(self.watch.as_ref(), "scope", &at, !matches!(poll, Incomplete));
+        if let Seen(waiters) = poll {
+            let id = self.open.as_ref().map_or(self.ended.len() as u32 + 1, |(id, _)| *id);
+            let case = self.open.as_ref().map(|(_, case)| case);
+            self.open = Some((id, seen_again(case, &page("7:1:4144"), *waiters, &watch)));
+            self.last_seen = Some(at);
+        } else if let Some((id, case)) = self.open.take_if(|(_, case)| is_over(case, &watch)) {
+            let last_seen_at = self.last_seen.clone().unwrap();
+            watch.remember(EndedCase { id: id.to_string(), resource: case.resource.clone(), last_seen_at });
+            self.ended.push((id, case));
+        }
+        self.watch = Some(watch);
+    }
+
+    /// One poll a minute, from `minutes.start` on.
+    fn every_minute(&mut self, minutes: std::ops::Range<i64>, poll: impl Fn(i64) -> Poll) {
+        minutes.for_each(|minute| self.take(minute * 60, &poll(minute)));
+    }
+
+    fn open(&self) -> (u32, u32, u32) {
+        let (id, case) = self.open.as_ref().expect("an open case");
+        (*id, case.samples, case.polls)
+    }
+}
+#[test]
+fn a_burst_over_the_full_hour_is_one_case() {
+    let mut polls = Polls::default();
+    polls.every_minute(55..66, |_| Seen(3));
+    assert_eq!(polls.open(), (1, 11, 11));
+}
+
+#[test]
+fn a_page_that_is_contended_for_three_hours_is_one_case_that_says_how_often_it_was_seen() {
+    let mut polls = Polls::default();
+    polls.every_minute(0..180, |minute| if minute % 14 == 0 { Seen(1 + minute as u32 / 14) } else { Quiet });
+    assert_eq!(polls.open(), (1, 13, 169), "the last sample was in minute 168");
+    assert_eq!(polls.open.unwrap().1.most_waiting, 13);
+    assert!(polls.ended.is_empty());
+}
+
+#[test]
+fn a_case_ends_after_fifteen_quiet_minutes_and_a_later_one_names_it() {
+    let mut polls = Polls::default();
+    polls.every_minute(0..15, |minute| if minute == 0 { Seen(5) } else { Quiet });
+    assert_eq!(polls.open(), (1, 1, 1), "fourteen quiet minutes");
+    polls.every_minute(15..16, |_| Quiet);
+    assert!(polls.open.is_none());
+    polls.every_minute(16..17, |_| Seen(2));
+    let (id, later) = polls.open.as_ref().unwrap();
+    assert_eq!((*id, later.samples, later.polls, later.most_waiting), (2, 1, 1, 2));
+    assert_eq!(later.earlier.as_ref().map(|earlier| earlier.id.as_str()), Some("1"));
+}
+
+#[test]
+fn time_without_a_complete_poll_is_not_quiet() {
+    let mut polls = Polls::default();
+    polls.take(0, &Seen(5));
+    // Every poll of the next sixteen minutes failed.
+    polls.take(17 * 60, &Quiet);
+    assert_eq!(polls.open(), (1, 1, 1));
+    polls.every_minute(18..40, |_| Incomplete);
+    assert_eq!(polls.open(), (1, 1, 1), "a poll that misses sessions can miss the wait too");
+    polls.every_minute(40..41, |_| Seen(1));
+    assert_eq!(polls.open(), (1, 2, 25), "24 more polls, however much they saw");
+}
+
+#[test]
+fn slow_polls_need_more_time_to_be_sure() {
+    let mut polls = Polls::default();
+    polls.take(0, &Seen(5));
+    for round in 1..8 {
+        polls.take(round * 600, &Quiet);
+        assert!(polls.open.is_some(), "poll {round} says something about two minutes only");
+    }
+    polls.take(4_800, &Quiet);
+    assert!(polls.open.is_none());
+}
+
+#[test]
+fn a_clock_that_goes_back_covers_nothing() {
+    let mut polls = Polls::default();
+    polls.take(3_600, &Seen(5));
+    let before = polls.watch.as_ref().unwrap().reached;
+    polls.take(0, &Quiet);
+    let after = polls.watch.as_ref().unwrap().reached;
+    assert_eq!((after.polls, after.covered_ms), (before.polls + 1, before.covered_ms));
+}
+
+#[test]
+fn another_server_counts_its_own_polls() {
+    let mut polls = Polls::default();
+    polls.every_minute(0..30, |_| Seen(1));
+    let at = polls.watch.as_ref().unwrap().at.clone();
+    let other = watched(polls.watch.as_ref(), "other", &at, true);
+    assert_eq!((other.reached.polls, other.reached.covered_ms.get(), other.ended.len()), (1, 0, 0));
+    let (_, case) = polls.open.unwrap();
+    let again = seen_again(Some(&case), &case.resource, 1, &other);
+    assert_eq!((again.samples, again.polls), (31, 31));
+    assert!(!is_over(&case, &other));
+}
+
+#[test]
+fn everybody_who_waits_for_one_page_is_one_group_and_the_longest_wait_shows_it() {
+    let rows = [waiter("61", 5), waiter("62", 40), waiter("63", 9), waiter("64", 7)];
+    let pages = [page("7:1:4144"), page("7:1:4144"), page("7:1:4144"), page("7:1:9")];
+    let shared = shared_waits(pages.iter().zip(&rows), |page| Some(*page));
+    let told = shared.iter().map(|one| (one.wait.native.id.as_str(), one.shown_by.key.session.id.as_str(), one.waiters));
+    assert_eq!(told.collect::<Vec<_>>(), [("7:1:4144", "62", 3), ("7:1:9", "64", 1)]);
+}
+
+#[test]
+fn a_question_that_came_too_late_is_asked_again_less_and_less_often() {
+    let late = Some(&DiagnosticAnalysisIssue::NativeContextGone);
+    let mut polls = Polls::default();
+    let mut asked = vec![];
+    for minute in 0..60 {
+        polls.take(minute * 60, &Seen(1));
+        let (_, case) = polls.open.as_ref().unwrap();
+        asked.extend(asks_again(case, false, late).then_some(minute + 1));
+        assert!(!asks_again(case, true, late), "it has an answer");
+        assert!(!asks_again(case, false, None), "the first question is still open");
+        assert!(!asks_again(case, false, Some(&DiagnosticAnalysisIssue::Unsupported)), "it would fail again");
+    }
+    assert_eq!(asked, [1, 2, 4, 8, 16, 32]);
+}
+
+#[test]
+fn the_words_count_samples_and_claim_nothing_about_the_time_between_them() {
+    let mut polls = Polls::default();
+    polls.every_minute(0..40, |minute| if minute % 13 == 0 { Seen(2) } else { Quiet });
+    let words = |case: &Recurrence| how_often(case).iter().map(Message::render).collect::<Vec<_>>();
+    let (_, case) = polls.open.as_ref().unwrap();
+    assert_eq!(
+        words(case),
+        [
+            "The activity poll saw this wait in 4 of 40 samples. The largest number of requests that waited for it at the \
+             same moment was 2."
+        ]
+    );
+    polls.every_minute(40..60, |minute| if minute == 59 { Seen(1) } else { Quiet });
+    let (_, case) = polls.open.as_ref().unwrap();
+    assert_eq!(
+        words(case),
+        [
+            "The activity poll saw this wait in 1 of 1 samples. The largest number of requests that waited for it at the \
+             same moment was 1.",
+            "The same wait was last seen at 2026-08-01T16:39:00Z, in an incident that had ended before this one began.",
+        ]
+    );
+}

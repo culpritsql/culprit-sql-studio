@@ -351,7 +351,7 @@ mod original_statement_controls {
         let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MYSQL]).unwrap();
         let original = metadata_lock_original();
         assert!(
-            matches!(&original.episode.signal,DiagnosticSignal::LockWait {key} if key==&original.focus.metadata_lock_request().unwrap().original.key)
+            matches!(&original.episode.signal,DiagnosticSignal::LockWait {key, ..} if key==&original.focus.metadata_lock_request().unwrap().original.key)
         );
         let mut focus = original.focus.clone();
         let SourceReadPrerequisite::Mysql(MysqlPrerequisite::ObservedMetadataLockWait { request }) =

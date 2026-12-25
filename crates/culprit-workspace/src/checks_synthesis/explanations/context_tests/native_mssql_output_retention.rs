@@ -147,6 +147,7 @@ async fn prove(fixture: &mut OutputRetentionFixture<'_>, cancellation: &Cancella
         controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
         target: basis_original.source().target.clone(),
         input: basis_original.original().clone(),
+        watch: None,
         episodes: vec![lock_ep],
     };
     let answered_lock_rev = analyze_diagnostic_blocking(
@@ -365,6 +366,7 @@ fn resolve_episode(
         controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
         target: episode.scope.target.clone(),
         input: episode.latest.capture_ref(),
+        watch: None,
         episodes: vec![episode.clone()],
     };
     let update = observe_diagnostic_activity(

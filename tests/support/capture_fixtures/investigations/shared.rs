@@ -48,6 +48,7 @@ pub fn shared_investigation_evidence() -> (CollectionDescription, Vec<TelemetryR
         input: parent.clone(),
         part: 0,
         parts: 1,
+        watch: None,
         episodes: vec![revision.episode.clone()],
     };
     part.id = part.expected_id().unwrap();

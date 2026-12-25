@@ -136,7 +136,6 @@ impl RecoveryInventory {
             DiagnosticRecoveryProof::ReplicationGaugeReturned { observed_at, .. } => {
                 self.complete.len() == self.declared && observed_at == &self.until && last_seen <= self.from.datetime()
             }
-            DiagnosticRecoveryProof::FocusedParticipantGone { .. } => false,
         }
     }
 }

@@ -1,10 +1,10 @@
 use super::{
     ActivityCondition, ActivityObservation, CaptureIdentity, CaptureRevision, CollectionDescription, DatabaseIdentity,
     DefinitionPayload, DiagnosticAnalysisIssue, DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticCheckpoint,
-    DiagnosticEpisode, DiagnosticEvidenceRef, DiagnosticLifecycle, DiagnosticObservationUpdate,
-    DiagnosticRecoveryProof, DiagnosticSignal, ExportedRecord, NativeActivityIdentity, NativeIdentity,
-    PayloadUnavailable, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition,
-    StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, actor, digest, frame, observe,
+    DiagnosticEpisode, DiagnosticEvidenceRef, DiagnosticLifecycle, DiagnosticObservationUpdate, DiagnosticSignal,
+    ExportedRecord, NativeActivityIdentity, NativeIdentity, PayloadUnavailable, SnapshotDataset, SourceContinuity,
+    SourceObservation, SourcePartition, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, actor, digest,
+    frame, observe,
 };
 use crate::telemetry::RequestFocusPolicy;
 use crate::telemetry::{
@@ -363,11 +363,6 @@ fn missing_changed_unverified_and_partial_points_preserve_the_incident_and_analy
         assert_eq!(next.lifecycle, DiagnosticLifecycle::Active);
         assert!(next.recovery.is_none() && next.analysis.needs_work());
         assert_eq!(next.first, first.checkpoint.episodes[0].first);
-        let proof = DiagnosticRecoveryProof::FocusedParticipantGone {
-            capture: captured.1.clone(),
-            parent: Box::new(focus.parent.clone()),
-        };
-        assert!(!next.matches_recovery_header(&proof, &captured.0, &captured.1, None));
     }
 }
 

@@ -64,6 +64,7 @@ impl<Episode: crate::CheckpointEpisode, Intent> DiagnosticCommit<Episode, Intent
     pub fn publish(
         target: &crate::CollectionTarget,
         input: &crate::DiagnosticCaptureRef,
+        watch: Option<crate::blocking::PollWatch>,
         mut episodes: Vec<Episode>,
         revisions: Vec<DiagnosticRevision<Episode, Intent>>,
     ) -> Result<Self>
@@ -80,6 +81,7 @@ impl<Episode: crate::CheckpointEpisode, Intent> DiagnosticCommit<Episode, Intent
             controller_version: Episode::CONTROLLER_VERSION,
             target: target.clone(),
             input: input.clone(),
+            watch,
             episodes,
         };
         if !checkpoint.is_valid() {

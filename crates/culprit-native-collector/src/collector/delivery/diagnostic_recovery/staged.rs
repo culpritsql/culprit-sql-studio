@@ -120,7 +120,6 @@ enum ManifestUse {
     Investigation,
     Report,
     Recovery,
-    RecoveryParent,
     Reference,
 }
 
@@ -136,9 +135,6 @@ impl ManifestUse {
             }
             Self::Report => locate_error!(problem.error(), "delivery.staged_diagnostics.report_manifest_capacity"),
             Self::Recovery => locate_error!(problem.error(), "delivery.staged_diagnostics.recovery_manifest_capacity"),
-            Self::RecoveryParent => {
-                locate_error!(problem.error(), "delivery.staged_diagnostics.recovery_parent_manifest_capacity")
-            }
             Self::Reference => {
                 locate_error!(problem.error(), "delivery.staged_diagnostics.reference_manifest_capacity")
             }
@@ -152,9 +148,6 @@ impl ManifestUse {
             }
             Self::Report => locate_error!(invalid(), "delivery.staged_diagnostics.report_manifest_present"),
             Self::Recovery => locate_error!(invalid(), "delivery.staged_diagnostics.recovery_manifest_present"),
-            Self::RecoveryParent => {
-                locate_error!(invalid(), "delivery.staged_diagnostics.recovery_parent_manifest_present")
-            }
             Self::Reference => locate_error!(invalid(), "delivery.staged_diagnostics.reference_manifest_present"),
         })
     }
@@ -299,9 +292,7 @@ impl<'a> StagedDiagnostics<'a> {
         let store = self.store;
         let manifest = self.manifest;
         let manifests = &mut self.manifests;
-        let authenticated = &mut self.authenticated_intents;
         let original_sources = &mut self.original_sources;
-        let shared_references = &mut self.shared_references;
         let accepted = self.accepted.as_ref();
         let mut activity = BTreeMap::<String, Vec<(&DiagnosticEpisode, &DiagnosticRecoveryProof)>>::new();
         for episode in
@@ -341,25 +332,10 @@ impl<'a> StagedDiagnostics<'a> {
             if !episode.matches_recovery_header(proof, &capture.source, proof.capture(), intent) {
                 return Err(locate_error!(invalid(), "delivery.staged_diagnostics.recovery_proof_matches_source"));
             }
-            if matches!(proof, DiagnosticRecoveryProof::CompleteScope { .. }) && intent.is_none() {
-                activity.entry(key).or_default().push((episode, proof));
-                continue;
+            if !matches!(proof, DiagnosticRecoveryProof::CompleteScope { .. }) || intent.is_some() {
+                return Err(locate_error!(invalid(), "delivery.staged_diagnostics.recovery_proof_is_complete_scope"));
             }
-            let DiagnosticRecoveryProof::FocusedParticipantGone { parent, .. } = proof else {
-                return Err(locate_error!(invalid(), "delivery.staged_diagnostics.recovery_proof_is_focused"));
-            };
-            if matches!(capture.source.target, CollectionTarget::Shared(_)) {
-                reopen_recovery(store, capture).await?;
-                let intent = validate_shared_recovery_intent(intent, episode)?;
-                authenticate_investigation_intent(store, &capture.contract, intent, authenticated).await?;
-                authorize_shared_owner(shared_references, intent)?;
-            }
-            let parent_key = range_id_for(&manifest.contract, &parent.capture)?;
-            if !manifests.contains_key(&parent_key) {
-                ManifestUse::RecoveryParent.check_capacity(manifests.len())?;
-                manifests.insert(parent_key.clone(), store.load(&parent_key).await?);
-            }
-            verify_reference(ManifestUse::RecoveryParent.cached(manifests, &parent_key)?, parent)?;
+            activity.entry(key).or_default().push((episode, proof));
         }
         // A single complete roster can close many episodes. Authenticate and release one at a time.
         for (key, claims) in activity {
@@ -549,18 +525,6 @@ async fn reopen_recovery(
     Ok(recovered)
 }
 
-fn validate_shared_recovery_intent<'a>(
-    intent: Option<&'a DiagnosticInvestigationIntent>,
-    episode: &DiagnosticEpisode,
-) -> Result<&'a DiagnosticInvestigationIntent> {
-    let intent =
-        intent.ok_or_else(|| locate_error!(invalid(), "delivery.staged_diagnostics.shared_recovery_intent_present"))?;
-    if !intent.matches_episode(episode) {
-        return Err(locate_error!(invalid(), "delivery.staged_diagnostics.shared_recovery_intent_matches_episode"));
-    }
-    Ok(intent)
-}
-
 /// Keep the owners of each exact row, including unchanged checkpoint episodes.
 /// An authorization for one shared owner cannot authorize the other consumers.
 struct ReferencedRow<'a> {
@@ -676,6 +640,9 @@ fn validate_original_transition(before: &DiagnosticEpisode, current: &Diagnostic
         }
         TransitionViolation::Recovery => {
             locate_error!(invalid(), "delivery.staged_diagnostics.original_recovery_preserved")
+        }
+        TransitionViolation::Recurrence => {
+            locate_error!(invalid(), "delivery.staged_diagnostics.original_recurrence_goes_on")
         }
         TransitionViolation::SourceRead => {
             locate_error!(invalid(), "delivery.staged_diagnostics.original_source_read_transition_valid")

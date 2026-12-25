@@ -338,6 +338,7 @@ fn resolve_episode(
         controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
         target: episode.scope.target.clone(),
         input: episode.latest.capture_ref(),
+        watch: None,
         episodes: vec![episode.clone()],
     };
     let update = observe_diagnostic_activity(

@@ -446,6 +446,7 @@ async fn synthesize_scalar_episode(case: ScalarCase, seq_base: u64) -> DerivedDi
         input: basis.capture_ref(),
         part: 0,
         parts: 1,
+        watch: None,
         episodes: vec![revision.episode.clone()],
     };
     checkpoint.id = checkpoint.expected_id().unwrap();
@@ -773,6 +774,7 @@ async fn recycled_incarnations_vanished_plans_and_compilation_followups_preserve
             input: basis.capture_ref(),
             part: 0,
             parts: 1,
+            watch: None,
             episodes: if revision.episode.retained_in_checkpoint() { vec![revision.episode.clone()] } else { vec![] },
         };
         checkpoint.id = checkpoint.expected_id().unwrap();

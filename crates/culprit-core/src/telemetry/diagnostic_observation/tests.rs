@@ -227,6 +227,96 @@ fn the_observation_batch_rejects_a_valid_row_from_another_capture_before_plannin
     }
 }
 
+/// Another request of its own session that waits for the page of [`actor`].
+fn page_waiter(session: &str, waited_ms: u64) -> ActivityObservation {
+    let mut row = actor();
+    row.key.session.id = session.into();
+    row.statement_identity = Some(NativeIdentity::new(format!("statement of {session}")));
+    row.wait.as_mut().unwrap().elapsed_ms = Some(culprit_model::Counter::new(waited_ms));
+    row
+}
+
+/// The next poll is the one that finds the page quiet for long enough.
+fn after_fifteen_quiet_minutes(checkpoint: &DiagnosticCheckpoint) -> DiagnosticCheckpoint {
+    let mut later = checkpoint.clone();
+    let reached = &mut later.watch.as_mut().unwrap().reached;
+    reached.polls += 15;
+    reached.covered_ms = culprit_model::Counter::new(reached.covered_ms.get() + 15 * 60_000);
+    later
+}
+
+#[test]
+fn a_poll_that_cannot_tell_whether_a_page_is_quiet_leaves_its_incident_uncertain() {
+    let first = observe(&frame(1, vec![actor()], true), None);
+    let unsure = observe(&frame(2, vec![], false), Some(&first.checkpoint));
+    assert_eq!(unsure.checkpoint.episodes[0].lifecycle, DiagnosticLifecycle::Uncertain);
+    let quiet = observe(&frame(3, vec![], true), Some(&unsure.checkpoint));
+    assert_eq!(quiet.checkpoint.episodes[0].lifecycle, DiagnosticLifecycle::Uncertain, "one poll without it");
+    let again = observe(&frame(4, vec![page_waiter("70", 5)], true), Some(&quiet.checkpoint));
+    assert_eq!(again.checkpoint.episodes[0].lifecycle, DiagnosticLifecycle::Active);
+    let clock_went_back = observe(
+        &frame_at(2, 5, vec![], true, culprit_portable_roster::engine_ids::MSSQL, 1433),
+        Some(&again.checkpoint),
+    );
+    assert_eq!(clock_went_back.checkpoint.episodes[0].lifecycle, DiagnosticLifecycle::Uncertain);
+}
+
+#[test]
+fn everybody_who_waits_for_one_page_is_one_incident_until_it_was_quiet_for_fifteen_minutes() {
+    let first = observe(&frame(1, vec![page_waiter("51", 3), page_waiter("52", 40), page_waiter("53", 9)], true), None);
+    let [opened] = first.checkpoint.episodes.as_slice() else { panic!("one page, one incident") };
+    let request = |reference: &DiagnosticEvidenceRef| match &reference.native_key {
+        culprit_protocol::NativeRecordIdentity::Activity(key) => key.session.id.clone(),
+        _ => panic!("a request shows it"),
+    };
+    let seen = |episode: &DiagnosticEpisode| {
+        let case = episode.recurrence.as_ref().unwrap();
+        (case.samples, case.polls, case.most_waiting)
+    };
+    assert_eq!((request(&opened.first).as_str(), seen(opened)), ("52", (1, 1, 3)));
+
+    let quiet = observe(&frame(2, vec![], true), Some(&first.checkpoint));
+    assert!(quiet.revisions.is_empty(), "one poll without the wait says nothing");
+    let later = observe(&frame(3, vec![page_waiter("70", 5)], true), Some(&quiet.checkpoint));
+    let [goes_on] = later.checkpoint.episodes.as_slice() else { panic!("the same incident goes on") };
+    assert_eq!((&goes_on.id, goes_on.lifecycle), (&opened.id, DiagnosticLifecycle::Active));
+    assert_eq!((request(&goes_on.latest).as_str(), seen(goes_on)), ("70", (2, 3, 3)));
+
+    let last_seen = goes_on.last_seen_at.clone();
+
+    let mut checkpoint = later.checkpoint;
+    for minute in 4..18 {
+        let poll = observe(&frame(minute, vec![], true), Some(&checkpoint));
+        assert!(poll.revisions.is_empty(), "minute {minute}");
+        checkpoint = poll.checkpoint;
+    }
+    let over = observe(&frame(18, vec![], true), Some(&checkpoint));
+    let [ended] = over.revisions.as_slice() else { panic!("fifteen quiet minutes end it") };
+    assert_eq!((&ended.episode.id, ended.episode.lifecycle), (&opened.id, DiagnosticLifecycle::Resolved));
+    let again = observe(&frame(19, vec![page_waiter("80", 5)], true), Some(&over.checkpoint));
+    let [new] = again.checkpoint.episodes.as_slice() else { panic!("a new incident") };
+    let earlier = new.recurrence.as_ref().and_then(|case| case.earlier.as_ref()).unwrap();
+    assert_ne!(new.id, opened.id);
+    assert_eq!((&earlier.id, &earlier.last_seen_at), (&opened.id, &last_seen));
+}
+
+#[test]
+fn a_question_that_came_too_late_is_asked_again_about_the_next_request_that_waits() {
+    let first = observe(&frame(1, vec![actor()], true), None);
+    let mut late = first.checkpoint;
+    late.episodes[0].analysis = DiagnosticAnalysisStatus::Unresolved;
+    late.episodes[0].issue = Some(DiagnosticAnalysisIssue::NativeContextGone);
+    let second = observe(&frame(2, vec![page_waiter("70", 5)], true), Some(&late));
+    let [(id, focus)] = second.focuses.as_slice() else { panic!("the second sample asks again") };
+    assert_eq!(id, &late.episodes[0].id);
+    assert_eq!(focus.page_wait().unwrap().participant.original.key.session.id, "70");
+    let mut late = second.checkpoint;
+    late.episodes[0].analysis = DiagnosticAnalysisStatus::Unresolved;
+    late.episodes[0].issue = Some(DiagnosticAnalysisIssue::NativeContextGone);
+    let third = observe(&frame(3, vec![page_waiter("71", 5)], true), Some(&late));
+    assert!(third.focuses.is_empty(), "the third one doesn't, the fourth one will");
+}
+
 #[test]
 fn an_empty_baseline_still_requires_an_analysis_clock() {
     let (source, input, _) = frame(1, vec![], true);
@@ -551,7 +641,7 @@ fn a_native_lock_point_is_independent_of_threshold_policy_changes() {
 
 #[test]
 fn a_wait_that_ended_keeps_its_evidence_and_closes_its_question_and_recurrence_is_a_new_episode() {
-    let first = observe(&frame(1, vec![actor()], true), None);
+    let first = observe(&frame(1, vec![lock_wait_actor()], true), None);
     let recovered = observe(&frame(2, vec![], true), Some(&first.checkpoint));
     let episode = &recovered.revisions[0].episode;
     assert_eq!(episode.lifecycle, DiagnosticLifecycle::Resolved);
@@ -560,7 +650,7 @@ fn a_wait_that_ended_keeps_its_evidence_and_closes_its_question_and_recurrence_i
     assert!(!episode.has_owed_question() && recovered.checkpoint.episodes.is_empty());
     assert_eq!(episode.first, first.checkpoint.episodes[0].first);
     assert!(episode.recovery.is_some());
-    let recurrence = observe(&frame(3, vec![actor()], true), Some(&recovered.checkpoint));
+    let recurrence = observe(&frame(3, vec![lock_wait_actor()], true), Some(&recovered.checkpoint));
     let [active] = recurrence.checkpoint.episodes.as_slice() else { panic!("one new incident") };
     assert_eq!(active.lifecycle, DiagnosticLifecycle::Active);
     assert_ne!(active.id, episode.id);
@@ -573,7 +663,7 @@ fn sample_at(
     sessions: &[&str],
 ) -> (CollectionDescription, DiagnosticCaptureRef, Vec<(DiagnosticEvidenceRef, ActivityObservation)>) {
     let rows = sessions.iter().map(|session| {
-        let mut row = actor();
+        let mut row = lock_wait_actor();
         row.key.session.id = (*session).into();
         row
     });
@@ -623,8 +713,8 @@ fn an_incident_that_is_gone_ends_although_the_clock_never_catches_up() {
 
 #[test]
 fn revision_construction_cannot_rewrite_the_start_regress_the_clock_or_reopen_a_resolved_episode() {
-    let first = observe(&frame(1, vec![actor()], true), None);
-    let later = observe(&frame(3, vec![actor()], true), Some(&first.checkpoint));
+    let first = observe(&frame(1, vec![lock_wait_actor()], true), None);
+    let later = observe(&frame(3, vec![lock_wait_actor()], true), Some(&first.checkpoint));
     let before = &later.checkpoint.episodes[0];
     assert!(super::DiagnosticRevision::between(Some(before), before.clone(), "not-a-clock").is_err());
     let rejected = |original: &DiagnosticEpisode, changed: DiagnosticEpisode| {
@@ -655,7 +745,7 @@ fn revision_construction_cannot_rewrite_the_start_regress_the_clock_or_reopen_a_
 
 #[test]
 fn a_declared_complete_activity_frame_cannot_prove_absence_after_a_stop_or_source_error() {
-    let first = observe(&frame(1, vec![actor()], true), None);
+    let first = observe(&frame(1, vec![lock_wait_actor()], true), None);
     let active = &first.checkpoint.episodes[0];
     for (error, stop) in [
         (Some(culprit_model::ErrorCode::PermissionDenied), None),
@@ -681,7 +771,7 @@ fn a_declared_complete_activity_frame_cannot_prove_absence_after_a_stop_or_sourc
 
 #[test]
 fn partial_absence_never_resolves_and_later_qualified_evidence_can_finish_recovery() {
-    let first = observe(&frame(1, vec![actor()], true), None);
+    let first = observe(&frame(1, vec![lock_wait_actor()], true), None);
     let partial = observe(&frame(2, vec![], false), Some(&first.checkpoint));
     let episode = &partial.checkpoint.episodes[0];
     assert_eq!(episode.lifecycle, DiagnosticLifecycle::Uncertain);
@@ -897,7 +987,7 @@ fn an_empty_focused_checkpoint_requires_a_valid_clock_and_the_current_controller
 }
 
 #[test]
-fn a_focused_missing_actor_preserves_the_original_incident_and_records_an_unresolved_history() {
+fn a_request_that_a_question_missed_leaves_the_incident_open_without_an_answer() {
     let first = observe(&frame(1, vec![actor()], true), None);
     let focused = focus_frame(
         first.focuses[0].1.page_wait().unwrap().clone(),
@@ -915,15 +1005,15 @@ fn a_focused_missing_actor_preserves_the_original_incident_and_records_an_unreso
         None,
     )
     .unwrap();
-    assert!(update.checkpoint.episodes.is_empty(), "terminal historical evidence remains in its immutable revision");
     assert_eq!(update.revisions.len(), 1);
+    assert_eq!(update.checkpoint.episodes, [update.revisions[0].episode.clone()], "others may wait for the page soon");
     let episode = &update.revisions[0].episode;
     assert_eq!(episode.first, first.checkpoint.episodes[0].first);
     assert_eq!(episode.last_seen_at, first.checkpoint.episodes[0].last_seen_at);
-    assert_eq!(episode.lifecycle, DiagnosticLifecycle::Resolved);
+    assert_eq!(episode.lifecycle, DiagnosticLifecycle::Active);
+    assert_eq!(episode.recovery, None);
     assert_eq!(episode.analysis, DiagnosticAnalysisStatus::Unresolved);
     assert_eq!(episode.issue, Some(DiagnosticAnalysisIssue::NativeContextGone));
-    assert!(episode.matches_recovery_header(episode.recovery.as_ref().unwrap(), &focused.0, &focused.1, None));
     assert!(episode.report.is_none());
 }
 
@@ -946,51 +1036,6 @@ fn complete_scope_recovery_proof_cannot_clear_a_newer_positive_observation_or_a_
     let SourceObservation::Activity { snapshot, header: None, scope: None } = &mut source.observation else { panic!() };
     snapshot.at = "unrecorded-native-clock".into();
     assert!(!episode.matches_recovery_header(&proof, &source, &fresh.1, None));
-}
-
-#[test]
-fn focused_database_recovery_proof_checks_native_upper_bound_against_the_last_positive_point() {
-    let first = observe(&frame(1, vec![actor()], true), None);
-    let newer = observe(&frame(3, vec![actor()], true), Some(&first.checkpoint));
-    let episode = &newer.checkpoint.episodes[0];
-    let focused = focus_frame(
-        first.focuses[0].1.page_wait().unwrap().clone(),
-        PageWaitRequestState::Missing,
-        PageWaitRelation::Unqualified,
-        vec![],
-    );
-    let proof = DiagnosticRecoveryProof::FocusedParticipantGone {
-        capture: focused.1.clone(),
-        parent: Box::new(first.focuses[0].1.page_wait().unwrap().clone().participant.parent.clone()),
-    };
-    assert!(!episode.matches_recovery_header(&proof, &focused.0, &focused.1, None));
-    let mut source = focused.0;
-    for upper_bound in [episode.last_seen_at.as_str(), "2020-01-01T00:04:02Z"] {
-        let SourceObservation::Snapshot {
-            snapshot,
-            header: None,
-            scope: Some(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedPageWaitScope { result })),
-        } = &mut source.observation
-        else {
-            panic!()
-        };
-        result.observed_until = upper_bound.into();
-        snapshot.observed_until = result.observed_until.clone();
-        assert!(episode.matches_recovery_header(&proof, &source, &focused.1, None));
-    }
-    let mut malformed = serde_json::to_value(episode).unwrap();
-    malformed["last_seen_at"] = serde_json::json!("unrecorded-native-clock");
-    assert!(serde_json::from_value::<crate::telemetry::DiagnosticEpisode>(malformed).is_err());
-    let SourceObservation::Snapshot {
-        header: None,
-        scope: Some(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedPageWaitScope { result, .. })),
-        ..
-    } = &mut source.observation
-    else {
-        panic!()
-    };
-    result.observed_until = "unrecorded-native-clock".into();
-    assert!(!episode.matches_recovery_header(&proof, &source, &focused.1, None));
 }
 
 #[test]
@@ -1072,6 +1117,7 @@ fn export_refuses_checkpoint_and_revision_bindings_before_normalized_shape() {
         input: checkpoint.input,
         part: 0,
         parts: 1,
+        watch: None,
         episodes: checkpoint.episodes,
     };
     part.id = part.expected_id().unwrap();

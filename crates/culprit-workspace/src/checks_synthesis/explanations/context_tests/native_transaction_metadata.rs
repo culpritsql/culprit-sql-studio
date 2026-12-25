@@ -341,6 +341,7 @@ async fn prove(fixture: &mut TransactionMetadataInterventionFixture) {
         controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
         target: mx_answered_ep.scope.target.clone(),
         input: mx_answered_ep.latest.capture_ref(),
+        watch: None,
         episodes: vec![mx_answered_ep.clone()],
     };
     let resolved_update = observe_diagnostic_activity(

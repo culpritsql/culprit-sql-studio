@@ -1557,7 +1557,9 @@ to 17 seconds after the poll, because other polls that are due at the same momen
 its start, with two exceptions. One that has waited 8 minutes for its turn, or that is late, may hold it up for 15
 seconds at most. After its pool has refused a follow-up, one read can go first, as described above. A first follow-up
 that was refused because the server is at its limit stays a first one. A repeated one waits 60 seconds. When a complete
-poll shows that the request has ended, its open question is closed as gone and nothing is read for it.
+poll shows that the request has ended, its open question is closed as gone and nothing is read for it. A page that many
+requests wait for is different: one poll easily misses such a wait, so its question stays open until the page was quiet
+for 15 minutes.
 
 The first follow-up about a lock wait also goes before the polls that are due, because the statement that took the lock
 can be gone in seconds. It does that once after each activity poll of its database, and only if every poll still starts

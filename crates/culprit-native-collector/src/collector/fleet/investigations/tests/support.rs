@@ -704,9 +704,10 @@ impl Harness {
             let mut row = fixture.baseline_record.record.clone();
             let TelemetryRecord::Activity(original) = &mut row else { panic!() };
             original.key.session.id = (100 + index).to_string();
-            if shared.is_some() {
-                original.wait.as_mut().unwrap().identified_resources[0].native.id = "2:1:4144".into();
-            }
+            // Everybody who waits for the same page is in one incident, so each waits for a page of its own.
+            let database = if shared.is_some() { 2 } else { 7 };
+            original.wait.as_mut().unwrap().identified_resources[0].native.id =
+                format!("{database}:1:{}", 4144 + index);
             records.push(row);
         }
         let SourceObservation::Activity { snapshot: frame, .. } = &mut source.observation else { panic!() };

@@ -933,6 +933,7 @@ async fn fresh_context_checks_verified_row_links_before_disclosing_the_primary_o
         input: parent.clone(),
         part: 0,
         parts: 1,
+        watch: None,
         episodes: vec![revision.episode.clone()],
     };
     checkpoint.id = checkpoint.expected_id().unwrap();
@@ -961,6 +962,7 @@ async fn fresh_context_checks_verified_row_links_before_disclosing_the_primary_o
             controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
             target: checkpoint.target.clone(),
             input: checkpoint.input.clone(),
+            watch: None,
             episodes: checkpoint.episodes.clone(),
         },
     };

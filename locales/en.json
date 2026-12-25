@@ -13553,6 +13553,8 @@
   "view.query_wait_fragments.title": "Waits per query",
   "view.query_wait_fragments.unknown": "Not reported",
   "view.query_wait_fragments.window": "Original history interval: {from} to {until}.",
+  "view.recurring.earlier": "The same wait was last seen at {time}, in an incident that had ended before this one began.",
+  "view.recurring.samples": "The activity poll saw this wait in {samples} of {polls} samples. The largest number of requests that waited for it at the same moment was {waiting}.",
   "view.relational_input_question.action": "Compare actual input, access and output rows, parameters and work for this statement under comparable executions. Inspect independent waits and grants before choosing a change.",
   "view.relational_input_question.bounds": "Cache metadata was observed from {from} to {until}; retained evidence was acquired from {result_from} to {result_until}. These are acquisition bounds, not execution times.",
   "view.relational_input_question.changed": "The selected cache context changed. The later row cannot replace the original point.",

@@ -3,7 +3,7 @@ use super::{DiagnosticRevision, FocusIntent, RevisionEpisode};
 use crate::{DiagnosticAnalysisStatus, collector_fleet::DiagnosticAnalysisIssue};
 use crate::{
     DiagnosticEvidenceRef, DiagnosticLifecycle, DiagnosticRecoveryProof, activity::ActivityRequestFocus,
-    diagnostic_scope::DiagnosticScope,
+    blocking::Recurrence, diagnostic_scope::DiagnosticScope,
 };
 use crate::{
     NativeRecordIdentity, capture_digest,
@@ -24,6 +24,7 @@ pub enum TransitionViolation {
     FirstSeen,
     LastSeen,
     Recovery,
+    Recurrence,
     SourceRead,
     Investigation,
 }
@@ -52,6 +53,10 @@ pub struct EpisodeHistory<Source, Signal, Report, Stages> {
     pub latest: DiagnosticEvidenceRef,
     /// Recovery is a qualified complete capture; absence does not have a native row receipt.
     pub recovery: Option<DiagnosticRecoveryProof>,
+    /// How often the polls saw a wait that comes and goes. Every other incident lasts until a poll misses it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub recurrence: Option<Recurrence>,
     /// Compact reference only; the complete event belongs to immutable revision history.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -93,7 +98,6 @@ pub trait RevisionReport<Signal>: PartialEq + super::DiagnosticReferences {
 pub enum RecoveryBasis<'a, Gauge> {
     PointOnly,
     Population,
-    Participant,
     Subject(&'a NativeRecordIdentity),
     Replication(&'a ReplicationPressureTrigger<Gauge>),
 }
@@ -125,6 +129,7 @@ impl<Source: DiagnosticSource, Signal: RevisionSignal, Report, Stages: Default>
             peak: None,
             latest: evidence,
             recovery: None,
+            recurrence: None,
             investigation_event: None,
         })
     }
@@ -205,6 +210,7 @@ impl<Source: DiagnosticSource, Signal: Serialize, Report, Stages> EpisodeHistory
         valid_digest(&self.id)
             && self.signal.original_span().is_none_or(|span| span.accepts(self))
             && self.investigation_event.as_deref().is_none_or(valid_digest)
+            && self.recurrence.as_ref().is_none_or(Recurrence::is_valid)
             && self.first_seen_at <= self.last_seen_at
             && (self.first != self.latest || self.first_seen_at == self.last_seen_at)
             && self.scope.receipt_scope_id().is_ok_and(|id| id == origin.source_scope_id)
@@ -298,8 +304,7 @@ impl<Source, Signal: RevisionSignal, Report, Stages> EpisodeHistory<Source, Sign
                 RecoveryBasis::Replication(trigger),
                 DiagnosticRecoveryProof::ReplicationGaugeReturned { point, observed_at, .. },
             ) => has_epoch && self.last_seen_at <= *observed_at && trigger.accepts_recovery(point),
-            (RecoveryBasis::Population | RecoveryBasis::Participant, DiagnosticRecoveryProof::CompleteScope { .. })
-            | (RecoveryBasis::Participant, DiagnosticRecoveryProof::FocusedParticipantGone { .. }) => has_epoch,
+            (RecoveryBasis::Population, DiagnosticRecoveryProof::CompleteScope { .. }) => has_epoch,
             _ => false,
         }
     }
@@ -331,6 +336,15 @@ impl<Source: PartialEq, Signal: PartialEq, Report, Stages> EpisodeHistory<Source
         if self.last_seen_at > next.last_seen_at || self.latest == next.latest && self.last_seen_at != next.last_seen_at
         {
             return Err(TransitionViolation::LastSeen);
+        }
+        let seen_again = self.latest != next.latest;
+        let recurrence_follows = match (&self.recurrence, &next.recurrence) {
+            (Some(before), Some(after)) => before.may_become(after, seen_again),
+            (None, None) => true,
+            _ => false,
+        };
+        if !recurrence_follows {
+            return Err(TransitionViolation::Recurrence);
         }
         // Later analysis can settle a pending question. A recurrence needs its own opening receipt.
         if self.lifecycle == DiagnosticLifecycle::Resolved
@@ -418,6 +432,7 @@ mod tests {
             peak: None,
             latest: evidence.clone(),
             recovery: None,
+            recurrence: None,
             investigation_event: None,
         };
         assert!(history.is_single_point(&evidence, "2026-10-01T10:00:00.120000000Z"));

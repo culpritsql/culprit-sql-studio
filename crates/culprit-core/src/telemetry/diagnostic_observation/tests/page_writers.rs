@@ -940,7 +940,7 @@ fn an_earlier_native_recovery_stays_intact_when_historical_writer_analysis_finis
     };
     native.database_writable = Some(true);
     rebind(&mut empty);
-    let recovered = observe(&empty, Some(&pending));
+    let recovered = observe(&empty, Some(&super::after_fifteen_quiet_minutes(&pending)));
     assert!(recovered.focuses.is_empty(), "recovery does not nominate any new native question");
     let [original] = recovered.checkpoint.episodes.as_slice() else {
         panic!("only admitted captured analysis is owed")

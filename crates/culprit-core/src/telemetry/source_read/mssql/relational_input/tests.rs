@@ -631,6 +631,7 @@ fn readonly_long_running_primary_completion_preserves_its_exact_independent_chil
         controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
         target: f.basis_source.target.clone(),
         input: before.first.capture_ref(),
+        watch: None,
         episodes: vec![before.clone()],
     };
     let update = analyze_diagnostic_current_request_work(
@@ -698,6 +699,7 @@ fn readonly_original_can_nominate_recovery_context_before_any_primary_result_wit
         controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
         target: f.basis_source.target.clone(),
         input: original.first.capture_ref(),
+        watch: None,
         episodes: vec![enrolled.clone()],
     };
     let update = analyze_diagnostic_current_request_work(

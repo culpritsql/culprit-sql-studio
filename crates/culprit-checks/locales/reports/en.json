@@ -1055,6 +1055,8 @@
   "view.provider_acquisition.summary": "Client acquisition took {elapsed} across {readers, plural, one {# recorded reader} other {# recorded readers}}.",
   "view.provider_acquisition.title": "Culprit acquisition",
   "view.provider_acquisition.total": "Total recorded query admissions, including separate setup: {count}.",
+  "view.recurring.earlier": "The same wait was last seen at {time}, in an incident that had ended before this one began.",
+  "view.recurring.samples": "The activity poll saw this wait in {samples} of {polls} samples. The largest number of requests that waited for it at the same moment was {waiting}.",
   "view.replication.condition.applying_stopped": "Applier stopped",
   "view.replication.condition.connecting": "Connecting",
   "view.replication.condition.disconnected": "Disconnected",

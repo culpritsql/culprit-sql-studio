@@ -102,12 +102,6 @@ pub use culprit_mssql_portable::reports::page_holders::{PageWaitRelation, PageWa
 pub trait RequestPageEvidence: Sized {
     fn admits_wait_relation(self, wait: PageWaitRelation) -> bool;
     fn permits_page_lookup(self, wait: PageWaitRelation) -> bool;
-    fn confirms_disappearance(
-        self,
-        wait: PageWaitRelation,
-        last_positive_at: &str,
-        matched_source_until: Option<&str>,
-    ) -> bool;
 }
 
 impl RequestPageEvidence for PageWaitRequestState {
@@ -117,18 +111,6 @@ impl RequestPageEvidence for PageWaitRequestState {
 
     fn permits_page_lookup(self, wait: PageWaitRelation) -> bool {
         self == Self::SameStatement && wait == PageWaitRelation::OriginalObserved
-    }
-
-    /// Only a newer point from the same source can prove that the original participant disappeared.
-    fn confirms_disappearance(
-        self,
-        wait: PageWaitRelation,
-        last_positive_at: &str,
-        matched_source_until: Option<&str>,
-    ) -> bool {
-        self == Self::Missing
-            && wait == PageWaitRelation::Unqualified
-            && matched_source_until.is_some_and(|until| ObservationBounds::new(last_positive_at, until).is_some())
     }
 }
 

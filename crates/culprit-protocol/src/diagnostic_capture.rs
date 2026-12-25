@@ -6,8 +6,8 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::{
-    CollectionTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef, MAX_DIAGNOSTIC_EPISODES, NativeRecordIdentity,
-    SourcePartition, capture_digest, diagnostic_revision::RevisionEvidence, invalid_page,
+    CollectionTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef, MAX_DIAGNOSTIC_EPISODES, SourcePartition,
+    blocking::PollWatch, capture_digest, diagnostic_revision::RevisionEvidence, invalid_page,
     replication_pressure::ReplicationPressurePoint,
 };
 
@@ -117,18 +117,13 @@ pub enum DiagnosticRecoveryProof {
         observed_at: culprit_model::UtcInstant,
         point: Box<ReplicationPressurePoint>,
     },
-    FocusedParticipantGone {
-        capture: DiagnosticCaptureRef,
-        parent: Box<DiagnosticEvidenceRef>,
-    },
 }
 impl DiagnosticRecoveryProof {
     pub fn capture(&self) -> &DiagnosticCaptureRef {
         match self {
             Self::CompleteScope { capture }
             | Self::ObservedHealthySubject { capture, .. }
-            | Self::ReplicationGaugeReturned { capture, .. }
-            | Self::FocusedParticipantGone { capture, .. } => capture,
+            | Self::ReplicationGaugeReturned { capture, .. } => capture,
         }
     }
     pub fn observation(&self) -> Option<&DiagnosticEvidenceRef> {
@@ -156,13 +151,6 @@ impl DiagnosticRecoveryProof {
                 capture.source_scope_id == original.source_scope_id
                     && point.reference.is_valid()
                     && point.reference.belongs_to(capture)
-            }
-            Self::FocusedParticipantGone { parent, .. } => {
-                parent.is_valid()
-                    && parent.capture != capture.capture
-                    && parent.source_scope_id == original.source_scope_id
-                    && matches!(&parent.native_key, NativeRecordIdentity::Activity(_))
-                    && parent.native_key == original.native_key
             }
         }
     }
@@ -369,6 +357,8 @@ pub struct DiagnosticCheckpoint<Episode> {
     pub controller_version: u32,
     pub target: CollectionTarget,
     pub input: DiagnosticCaptureRef,
+    /// `None` before the first activity poll.
+    pub watch: Option<PollWatch>,
     pub episodes: Vec<Episode>,
 }
 impl<Episode: CheckpointEpisode> DiagnosticCheckpoint<Episode> {
@@ -412,7 +402,8 @@ impl<Episode: CheckpointEpisode> DiagnosticCheckpoint<Episode> {
     }
 
     pub fn is_valid(&self) -> bool {
-        valid_checkpoint(self.controller_version, &self.target, &self.input, &self.episodes)
+        self.watch.as_ref().is_none_or(PollWatch::is_valid)
+            && valid_checkpoint(self.controller_version, &self.target, &self.input, &self.episodes)
     }
     pub fn key(&self) -> Result<String> {
         if !self.is_valid() {
@@ -439,6 +430,8 @@ pub struct DiagnosticCheckpointPart<Episode> {
     pub input: DiagnosticCaptureRef,
     pub part: u32,
     pub parts: u32,
+    /// The same in every part.
+    pub watch: Option<PollWatch>,
     pub episodes: Vec<Episode>,
 }
 impl<Episode: CheckpointEpisode> DiagnosticCheckpointPart<Episode> {
@@ -448,6 +441,7 @@ impl<Episode: CheckpointEpisode> DiagnosticCheckpointPart<Episode> {
             && self.parts <= MAX_DIAGNOSTIC_EPISODES as u32
             && self.part < self.parts
             && (self.parts == 1 || !self.episodes.is_empty())
+            && self.watch.as_ref().is_none_or(PollWatch::is_valid)
             && valid_checkpoint(self.controller_version, &self.target, &self.input, &self.episodes)
     }
     pub fn key(&self) -> Result<String> {
@@ -474,6 +468,7 @@ impl<Episode: CheckpointEpisode> DiagnosticCheckpointPart<Episode> {
             controller_version: first.controller_version,
             target: first.target.clone(),
             input: first.input.clone(),
+            watch: first.watch.clone(),
             episodes: Vec::new(),
         };
         let count = parts.len() as u32;
@@ -484,6 +479,7 @@ impl<Episode: CheckpointEpisode> DiagnosticCheckpointPart<Episode> {
                 || part.controller_version != checkpoint.controller_version
                 || part.target != checkpoint.target
                 || part.input != checkpoint.input
+                || part.watch != checkpoint.watch
             {
                 return Err(culprit_model::locate_error!(invalid_page()));
             }

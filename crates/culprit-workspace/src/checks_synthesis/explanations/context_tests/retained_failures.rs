@@ -39,6 +39,7 @@ async fn history_many(episodes: Vec<DiagnosticEpisode>, sequence: u64) -> Eviden
         input: parent.clone(),
         part: 0,
         parts: 1,
+        watch: None,
         episodes: revisions
             .iter()
             .map(|revision| revision.episode.clone())

@@ -6,7 +6,7 @@ use super::{
 };
 #[cfg(test)]
 use crate::telemetry::DiagnosticRevision;
-use culprit_checks::blocking::{longest_of_each, waits_for_lock};
+use culprit_checks::blocking::{is_over, longest_of_each, waits_for_lock, watched};
 use culprit_model::{ActivityKey, ActivityScopeBasis, error_detail::CollectionStop, waits::WaitMechanism};
 use culprit_protocol::diagnostic_revision::RevisionSignal;
 use culprit_protocol::{
@@ -67,7 +67,9 @@ pub fn observe_diagnostic_activity(
     let native = frame.native();
     let at = culprit_model::UtcInstant::parse(&native.at).map_err(|_| culprit_model::locate_error!(invalid()))?;
     let scope = source.diagnostic_scope()?;
-    let mut batch = Baseline::admit(previous, &[], &scope, input, &at, analyzed_at)?;
+    let before = previous.and_then(|checkpoint| checkpoint.watch.as_ref());
+    let watch = watched(before, &input.source_scope_id, &at, frame.sees_every_session());
+    let mut batch = Baseline::admit(previous, &[], &scope, input, &at, analyzed_at)?.watched(watch.clone());
     let mut focuses = Vec::new();
     let classified = ActivityEvidence::select_frame(&frame, policy)?;
     let uncertain_blocking = ActivityEvidence::context_for_frame(&frame, &classified.uncertain);
@@ -75,7 +77,8 @@ pub fn observe_diagnostic_activity(
     // Without an actual native member/generation, these are private capture-local points only. Keeping one
     // unresolvable durable episode per poll would exhaust the working set without establishing continuity.
     if scope.partition.continuity_gap().is_none() {
-        let mut cases = waits::signals(&waits, batch.ongoing());
+        let mut cases = waits::behind_sessions(&waits, batch.ongoing());
+        let mut of_requests = Vec::new();
         let blocked = |key: &ActivityKey| DiagnosticSignal::Activity {
             key: key.clone(),
             condition: ActivityCondition::Blocked,
@@ -101,12 +104,14 @@ pub fn observe_diagnostic_activity(
                     if waits.cover(*condition, row, policy.running_after_ms));
                 batch.is_ongoing(signal) || speaks_for_others && !covered
             });
-            cases.extend(signals.into_iter().map(|signal| (signal, row)));
+            of_requests.extend(signals.into_iter().map(|signal| (signal, row)));
         }
-        for (signal, row) in cases {
+        cases.extend(waits::of_requests(of_requests, &batch.ongoing().collect::<Vec<_>>()));
+        for waits::Seen { wait: signal, shown_by: row, waiters } in cases {
             let reference = frame.references().get(&row.key).copied();
             let reference = reference.ok_or_else(|| culprit_model::locate_error!(invalid()))?;
             batch.observe(&signal, reference, |episode, before| {
+                episode.count_sample(waiters, &watch);
                 match episode.plan_focus(source, row, reference)? {
                     DiagnosticFocusPlan::Ready(focus) => focuses.push((episode.id.clone(), *focus)),
                     DiagnosticFocusPlan::Unavailable(issue) if before.is_none() => {
@@ -122,12 +127,17 @@ pub fn observe_diagnostic_activity(
             })?;
         }
     }
+    let clock_went_back = batch.clock_went_back();
     batch.review_absences(|episode| {
         if !scope.partition.is_qualified() || episode.signal.is_capture_point() || !episode.scope.same_member(&scope) {
             return None;
         }
         // Only a missing actor in a complete native inventory can prove recovery.
         let gone = episode.scope.same_scope(&scope) && episode.signal.has_ended(&frame, &waits);
+        // A wait that comes and goes isn't over because one poll missed it.
+        if gone && !clock_went_back && episode.recurrence.as_ref().is_some_and(|case| !is_over(case, &watch)) {
+            return None;
+        }
         let issue = if gone {
             // A request that ended can't be read any more. What an earlier read found or brought back still counts.
             let read = episode.analysis == DiagnosticAnalysisStatus::Collecting

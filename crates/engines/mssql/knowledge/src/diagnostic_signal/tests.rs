@@ -75,7 +75,7 @@ fn only_a_worker_wait_is_asked_about_without_an_enrolled_request() {
         let signal = Signal::request(&waiting(Some(class), RequestDatabase)).unwrap();
         let expected = (class == Class::WorkerQueue).then_some(MssqlQuestion::WorkerStarvation);
         assert_eq!(signal.unenrolled_wait_question(), expected, "{class:?}");
-        assert!(!signal.accepts_participant_recovery(), "{class:?}");
+        assert_eq!(signal.contended_resource(), None, "{class:?}");
     }
 }
 
@@ -95,7 +95,7 @@ fn every_page_a_request_waits_for_is_followed() {
     });
     assert_eq!(named.collect::<Vec<_>>(), ["5:1:42", "5:1:44"]);
     for signal in &followed {
-        assert!(signal.is_valid() && signal.accepts_participant_recovery());
+        assert!(signal.is_valid() && signal.contended_resource().is_some());
         assert_eq!((signal.activity_key(), question(signal).as_str()), (&request.key, "page"));
         assert_eq!(signal.unenrolled_wait_question(), None);
     }
@@ -144,7 +144,7 @@ fn a_waiting_task_is_known_by_the_page_that_was_read_with_it() {
         task: Box::new(focus.task.clone()),
         database_writable: true,
     };
-    assert!(signal.is_valid() && !signal.accepts_participant_recovery());
+    assert!(signal.is_valid() && signal.contended_resource().is_none());
     assert_eq!(question(&signal), "task-page");
     type Change = fn(&mut Signal);
     let changed: [(&str, Change); 8] = [

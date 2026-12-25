@@ -61,10 +61,24 @@ async fn enqueue(harness: &mut Harness, scheduler: &mut Scheduler) -> Diagnostic
 }
 /// The next poll doesn't see the request any more. Only one that saw every session shows that it ended.
 async fn poll_without_the_request(harness: &mut Harness, manager: &mut Investigations, saw_every_session: bool) {
+    poll_without_the_request_at("2020-01-01T12:01:00Z", harness, manager, saw_every_session).await;
+}
+/// Nobody waits for the page any more, and these polls show it for more than fifteen minutes.
+async fn the_page_stays_quiet(harness: &mut Harness, manager: &mut Investigations) {
+    for minute in (2..=16).step_by(2) {
+        poll_without_the_request_at(&format!("2020-01-01T12:{minute:02}:00Z"), harness, manager, true).await;
+    }
+}
+async fn poll_without_the_request_at(
+    at: &str,
+    harness: &mut Harness,
+    manager: &mut Investigations,
+    saw_every_session: bool,
+) {
     let mut recovered = harness.backend.activity.clone();
     recovered.records.clear();
     let SourceObservation::Activity { snapshot: frame, .. } = &mut recovered.source.observation else { panic!() };
-    frame.at = "2020-01-01T12:01:00Z".into();
+    frame.at = at.into();
     frame.observed_from = frame.at.clone();
     frame.observed_until = frame.at.clone();
     frame.native_rows = 0;
@@ -104,13 +118,17 @@ async fn startup_reconciles_orphan_owners_without_removing_or_reopening_canonica
 }
 
 #[tokio::test]
-async fn a_queued_question_stays_until_a_poll_that_saw_every_session_misses_its_request() {
+async fn a_queued_question_stays_until_polls_that_saw_every_session_show_that_its_wait_is_over() {
     for saw_every_session in [false, true] {
         let mut harness = Harness::new(1).await;
         let mut scheduler = scheduler(&harness).await;
         let intent = enqueue(&mut harness, &mut scheduler).await;
         let mut manager = investigations(&mut harness);
-        poll_without_the_request(&mut harness, &mut manager, saw_every_session).await;
+        if saw_every_session {
+            the_page_stays_quiet(&mut harness, &mut manager).await;
+        } else {
+            poll_without_the_request(&mut harness, &mut manager, false).await;
+        }
         manager
             .reconcile(
                 &harness.backend,
@@ -349,7 +367,7 @@ async fn an_interrupted_receipt_inventory_walk_never_turns_an_unvisited_head_int
         .await
         .unwrap();
     assert_eq!(harness.journal.focused_receipt_episode_ids().await.unwrap(), [intent.episode_id.clone()].into());
-    poll_without_the_request(&mut harness, &mut manager, true).await;
+    the_page_stays_quiet(&mut harness, &mut manager).await;
     set_analysis(
         &mut harness.outbox,
         intent.focus.parent(),
@@ -505,10 +523,6 @@ async fn remote_retirement_waits_for_exact_result_and_analysis_archive_then_acce
         "native archival does not undo durable consumption",
     );
     let archived_result = archived_result.expect("the focused result reached the archive");
-    assert!(
-        !harness.outbox.delivery().evict(&archived_result).await.unwrap(),
-        "the pending investigation still pins its result"
-    );
     let result =
         harness.outbox.diagnostic_input(&capture.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap();
     assert_eq!(result.parent, capture);

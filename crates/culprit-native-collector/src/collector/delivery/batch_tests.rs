@@ -273,6 +273,7 @@ pub(super) fn empty_diagnostics_for_version(
         input: parent,
         part: 0,
         parts: 1,
+        watch: None,
         episodes: vec![],
     };
     part.id = part.expected_id().unwrap();

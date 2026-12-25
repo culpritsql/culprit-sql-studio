@@ -108,7 +108,7 @@ impl<'a, Episode: RevisionEpisode + Clone> FocusedCheckpoint<'a, Episode> {
                 episodes.push(next);
                 continue;
             }
-            analyze(before)?.install(next.history_mut(), self.input);
+            analyze(before)?.install(next.history_mut());
             let Some(revision) = DiagnosticRevision::with_inputs(Some(before), next, self.analyzed_at, &inputs)? else {
                 episodes.push(before.clone());
                 continue;
@@ -119,6 +119,12 @@ impl<'a, Episode: RevisionEpisode + Clone> FocusedCheckpoint<'a, Episode> {
             }
             revisions.push(revision);
         }
-        DiagnosticCommit::publish(&self.previous.target, self.input, episodes, revisions)
+        DiagnosticCommit::publish(
+            &self.previous.target,
+            self.input,
+            self.previous.watch.clone(),
+            episodes,
+            revisions,
+        )
     }
 }

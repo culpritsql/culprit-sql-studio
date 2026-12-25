@@ -248,6 +248,7 @@ fn a_checkpoint_preserves_distinct_pending_episodes_and_rejects_other_targets_or
         controller_version: 1,
         target: first.scope.target.clone(),
         input: first.first.capture_ref(),
+        watch: None,
         episodes: vec![first.clone(), second],
     };
     assert!(checkpoint.is_valid());
@@ -290,6 +291,7 @@ fn segmented_checkpoint_requires_every_part_exactly_once_and_never_drops_an_epis
         input: first.first.capture_ref(),
         part: 0,
         parts: 2,
+        watch: None,
         episodes: vec![first],
     };
     first.id = first.expected_id().unwrap();
@@ -401,10 +403,14 @@ fn an_activity_receipt_cannot_be_substituted_or_redated_inside_the_same_episode(
 }
 
 #[test]
-fn an_episode_focus_binding_requires_the_same_native_actor_statement_resource_scope_and_clock() {
-    let (episode, focus) = focused_episode();
+fn a_question_about_a_page_belongs_to_the_incident_of_its_resource_scope_and_clock() {
+    let (mut episode, focus) = focused_episode();
+    episode.latest = reference("later");
+    episode.last_seen_at = culprit_model::UtcInstant::parse("2026-11-14T08:01:00Z").unwrap();
     assert!(episode.matches_page_wait_focus(&focus));
     let mut other_actor = focus.clone();
+    other_actor.participant.parent = reference("another waiter of a poll in between");
+    other_actor.participant.original_observed_at = "2026-11-14T08:00:15Z".into();
     other_actor.participant.original.key.session.id = "43".into();
     other_actor.participant.parent.native_key =
         NativeRecordIdentity::Activity(other_actor.participant.original.key.clone());
@@ -422,17 +428,19 @@ fn an_episode_focus_binding_requires_the_same_native_actor_statement_resource_sc
     let mut other_source = focus.clone();
     other_source.participant.source = "another-native-source".into();
     let mut outside_episode = focus;
-    outside_episode.participant.original_observed_at = "2026-11-14T08:00:01Z".into();
-    for changed in
-        [other_actor, other_statement, other_resource, other_scope, other_epoch, other_source, outside_episode]
-    {
+    outside_episode.participant.parent = reference("a poll after the last one");
+    outside_episode.participant.original_observed_at = "2026-11-14T08:01:01Z".into();
+    for another_waiter in [other_actor, other_statement] {
+        assert!(episode.matches_page_wait_focus(&another_waiter), "everybody who waits for the page belongs to it");
+    }
+    for changed in [other_resource, other_scope, other_epoch, other_source, outside_episode] {
         assert!(changed.is_valid(), "the other native question remains independently valid");
         assert!(!episode.matches_page_wait_focus(&changed));
     }
 }
 
-fn recorded_disappearance()
--> (DiagnosticEpisode, CollectionDescription, culprit_protocol::DiagnosticCaptureRef, DiagnosticRecoveryProof) {
+#[test]
+fn a_focused_page_wait_requires_the_original_page_dataset_and_its_exact_window() {
     let (episode, focus) = focused_episode();
     let result = ActivityWaitFocusResult {
         focus,
@@ -458,21 +466,8 @@ fn recorded_disappearance()
             crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedPageWaitScope { result: Box::new(result) }),
         ),
     };
-    let mut capture = reference("focused-gone").capture_ref();
-    capture.source_scope_id = source.captured_range().unwrap().scope_id;
-    let proof = DiagnosticRecoveryProof::FocusedParticipantGone {
-        capture: capture.clone(),
-        parent: Box::new(episode.first.clone()),
-    };
-    (episode, source, capture, proof)
-}
-
-#[test]
-fn focused_recovery_requires_the_original_page_dataset_and_exact_native_window() {
-    let (episode, source, capture, proof) = recorded_disappearance();
     assert!(source.observation.covers_request());
     assert!(source.focused_page_wait().is_some());
-    assert!(episode.matches_recovery_header(&proof, &source, &capture, None));
     // A coordinator can disappear during the second check, leaving its one recorded point.
     let mut rechecked = source.clone();
     let SourceObservation::Snapshot { snapshot, .. } = &mut rechecked.observation else { panic!() };
@@ -495,42 +490,7 @@ fn focused_recovery_requires_the_original_page_dataset_and_exact_native_window()
         assert!(snapshot.is_valid(), "{field}");
         assert!(!changed.observation.covers_request(), "{field}");
         assert!(changed.focused_page_wait().is_none(), "{field}");
-        assert!(!episode.matches_recovery_header(&proof, &changed, &capture, None), "{field}");
     }
-}
-
-#[test]
-fn only_matched_exact_focused_missing_can_resolve_a_participant_without_complete_inventory() {
-    let (mut episode, source, capture, proof) = recorded_disappearance();
-    assert!(episode.matches_recovery_header(&proof, &source, &capture, None));
-    episode.lifecycle = DiagnosticLifecycle::Resolved;
-    episode.recovery = Some(proof.clone());
-    assert!(episode.is_valid());
-    for state in [FocusSourceState::Changed, FocusSourceState::Unverified] {
-        let mut changed = source.clone();
-        let SourceObservation::Snapshot {
-            header: None,
-            scope: Some(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedPageWaitScope { result, .. })),
-            ..
-        } = &mut changed.observation
-        else {
-            panic!()
-        };
-        result.source = state;
-        result.request = PageWaitRequestState::Unverified;
-        assert!(!episode.matches_recovery_header(&proof, &changed, &capture, None));
-    }
-    let mut changed = source.clone();
-    let SourceObservation::Snapshot {
-        header: None,
-        scope: Some(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedPageWaitScope { result, .. })),
-        ..
-    } = &mut changed.observation
-    else {
-        panic!()
-    };
-    result.focus.participant_mut().epoch = "restarted".into();
-    assert!(!episode.matches_recovery_header(&proof, &changed, &capture, None));
 }
 
 mod ancestry;

@@ -30,8 +30,6 @@ impl RevisionSignal for DiagnosticSignal {
             RecoveryBasis::Subject(subject)
         } else if let Some(trigger) = self.replication_pressure() {
             RecoveryBasis::Replication(trigger)
-        } else if matches!(self, Self::Mssql(signal) if signal.accepts_participant_recovery()) {
-            RecoveryBasis::Participant
         } else {
             RecoveryBasis::Population
         }
@@ -95,7 +93,9 @@ impl DiagnosticEpisode {
     }
 
     fn envelope_is_valid(&self) -> bool {
+        let resource = self.recurrence.as_ref().map(|case| &case.resource);
         self.signal.is_valid()
+            && (resource.is_none() || resource == self.signal.contended_resource())
             && self.observations_are_consistent()
             && self.analysis_is_consistent()
             && self.history().recovery_is_consistent()

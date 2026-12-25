@@ -50,7 +50,7 @@ pub fn analyze_diagnostic_page_wait(
     checkpoint.apply(
         [&result.focus.participant().parent],
         |before| before.analysis.needs_work() && before.matches_page_wait_focus(&result.focus),
-        |before| {
+        |_| {
             let contexts = match (row, original_activity) {
                 (Some((_, point)), Some(frame)) => {
                     crate::page_wait_blocking_participation(source, point, result.focus.participant(), frame)?
@@ -60,7 +60,7 @@ pub fn analyze_diagnostic_page_wait(
                 }
                 _ => Vec::new(),
             };
-            Ok(result.page_analysis(source, row, before.last_seen_at.as_str(), contexts))
+            Ok(result.page_analysis(source, row, contexts))
         },
     )
 }

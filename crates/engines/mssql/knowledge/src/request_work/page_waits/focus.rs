@@ -162,15 +162,6 @@ pub struct ActivityWaitFocusResult<Row> {
 }
 
 impl<N: RequestSession, L: ActivityLock> ActivityWaitFocusResult<RequestPoint<N, L>> {
-    pub fn confirms_disappearance(&self, parent: &DiagnosticEvidenceRef, last_positive_at: &str) -> bool {
-        &self.focus.participant().parent == parent
-            && self.request.confirms_disappearance(
-                self.wait,
-                last_positive_at,
-                (self.source == FocusSourceState::Matched).then_some(self.observed_until.as_str()),
-            )
-    }
-
     /// A later frame keeps its own counters and SQL availability. Only exact native binding links it to the parent.
     pub fn accepts_observation(&self, page: &PageWaitObservation<RequestPoint<N, L>>) -> bool {
         let Some(bounds) = ObservationBounds::new(&self.observed_from, &self.observed_until) else {

@@ -92,6 +92,7 @@ fn terminal_transition_protects_the_empty_inventory_after_removing_the_last_epis
         controller_version: row.controller_version,
         target: prior.scope.target.clone(),
         input: prior.latest.capture_ref(),
+        watch: None,
         episodes: vec![prior],
     };
     assert!(!row.episode.retained_in_checkpoint());
@@ -102,6 +103,7 @@ fn terminal_transition_protects_the_empty_inventory_after_removing_the_last_epis
             controller_version: row.controller_version,
             target: row.episode.scope.target.clone(),
             input: reference("qualified-empty-original").capture_ref(),
+            watch: None,
             episodes: vec![],
         },
         revisions: vec![row],
@@ -131,6 +133,7 @@ fn transition_requires_a_matching_checkpoint_history_membership_and_analysis_clo
             controller_version: row.controller_version,
             target: row.episode.scope.target.clone(),
             input: row.episode.latest.capture_ref(),
+            watch: None,
             episodes: vec![],
         },
         revisions: vec![row],
@@ -168,6 +171,7 @@ fn only_the_oldest_uncertain_incidents_can_leave_a_checkpoint_without_a_revision
             controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
             target: incidents[0].scope.target.clone(),
             input: reference("baseline").capture_ref(),
+            watch: None,
             episodes: kept.iter().map(|index| incidents[*index].clone()).collect(),
         },
         revisions: vec![],
@@ -209,7 +213,8 @@ fn a_new_incident_finds_room_among_as_many_uncertain_ones_as_a_checkpoint_holds(
         .collect::<Vec<_>>();
     let (target, input) = (incidents[0].scope.target.clone(), reference("baseline").capture_ref());
     let publish = |incidents: &[DiagnosticEpisode]| {
-        DiagnosticFocusUpdate::publish(&target, &input, incidents.to_vec(), vec![]).map(|commit| commit.checkpoint)
+        DiagnosticFocusUpdate::publish(&target, &input, None, incidents.to_vec(), vec![])
+            .map(|commit| commit.checkpoint)
     };
     let kept = publish(&incidents).unwrap().episodes;
     assert_eq!(kept[0], incidents[0]);

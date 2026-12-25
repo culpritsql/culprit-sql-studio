@@ -360,6 +360,7 @@ fn original_checkpoint(focus: &ActivityRequestFocus) -> (CollectionDescription, 
         controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
         target: original.target.clone(),
         input: focus.parent.capture_ref(),
+        watch: None,
         episodes: vec![episode],
     };
     assert!(checkpoint.is_valid());

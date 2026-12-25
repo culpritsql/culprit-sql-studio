@@ -132,8 +132,12 @@ impl MssqlDiagnosticSignal {
         }
     }
 
-    pub fn accepts_participant_recovery(&self) -> bool {
-        matches!(self, Self::PageWait { .. })
+    /// What many requests wait for at once, each of them only for a moment.
+    pub fn contended_resource(&self) -> Option<&ObservedWaitResource> {
+        match self {
+            Self::PageWait { resource, .. } => Some(resource),
+            _ => None,
+        }
     }
 
     pub fn unenrolled_wait_question(&self) -> Option<crate::source_read::MssqlQuestion> {

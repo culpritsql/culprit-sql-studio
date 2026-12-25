@@ -159,6 +159,9 @@ impl<'a> IncidentExplanations<'a> {
                 }
             }
         }
+        for sentence in episode.recurrence.iter().flat_map(culprit_checks::blocking::how_often) {
+            explanation.append_mechanism_message(sentence);
+        }
         deduplicate(&mut explanation.candidates)?;
         Ok(explanation)
     }
