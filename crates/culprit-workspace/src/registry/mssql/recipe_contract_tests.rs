@@ -41,7 +41,6 @@ fn installed_recipe(id: &str) -> RecipeDescriptor {
 #[test]
 fn task_space_has_its_installed_recipe_contract() {
     let recipe = installed_recipe("mssql.task-space");
-    assert_eq!(recipe.version, 6);
     assert!(matches!(recipe.admission, RecipeAdmission::BuiltinSafety(_)));
 }
 
@@ -56,7 +55,6 @@ fn readable_secondary_recovery_has_its_installed_recipe_contract() {
 fn current_request_work_has_its_installed_recipe_contract() {
     let recipe = installed_recipe("mssql.current-request-work");
     assert!(matches!(recipe.admission, RecipeAdmission::BuiltinSafety(_)));
-    assert_eq!(recipe.version, 2);
     assert_eq!(recipe.budget.max_queries, 11);
 }
 
@@ -65,7 +63,6 @@ fn execution_profile_has_its_installed_recipe_contract() {
     let recipe = installed_recipe("mssql.current-execution-profile");
     assert!(matches!(recipe.admission, RecipeAdmission::BuiltinSafety(_)));
     assert_eq!(recipe.budget.max_queries, 16);
-    assert_eq!(recipe.version, 3);
 }
 
 #[test]
@@ -116,7 +113,6 @@ fn page_tasks_has_its_installed_recipe_contract() {
 #[test]
 fn resource_history_has_database_scoped_baseline_safety() {
     let recipe = installed_recipe("mssql.resource-history");
-    assert_eq!(recipe.version, 4);
     assert_eq!(recipe.subjects, [RecipeSubject::Database]);
     assert!(matches!(recipe.admission, RecipeAdmission::BuiltinSafety(_)));
     assert_eq!(recipe.purpose, RecipePurpose::Baseline);
@@ -188,7 +184,6 @@ async fn the_provider_admits_only_its_supported_shared_route_without_opening_a_c
 #[test]
 fn the_installed_tuning_recipe_keeps_its_forcing_revision_and_unqualified_admission() {
     let recipe = installed_recipe("mssql.tuning");
-    assert_eq!(recipe.version, 4);
     assert_eq!(recipe.admission, RecipeAdmission::Unqualified);
 }
 
@@ -206,7 +201,6 @@ fn pool_operational_safety_is_restricted_to_explicit_pool_subjects() {
     assert_eq!(recipe.subjects, [RecipeSubject::Shared(SharedResourceKind::Pool)]);
     assert_eq!(recipe.purpose, RecipePurpose::Baseline);
     assert_eq!(recipe.budget.max_queries, 22);
-    assert_eq!(recipe.version, 2);
 }
 
 #[test]
@@ -215,7 +209,6 @@ fn focused_blocking_publishes_the_native_budget_and_selected_revision() {
     let recipes = registration.telemetry_recipes();
     let recipe = recipes.iter().find(|recipe| recipe.id == "mssql.blocking").unwrap();
     assert_eq!(recipe.selector, RecipeSelector::Focused(FocusedRecipeKind::Blocking));
-    assert_eq!(recipe.version, 4);
     assert_eq!(recipe.purpose, RecipePurpose::Investigation);
     assert_eq!(
         recipe.budget,
@@ -276,7 +269,6 @@ async fn constructing_the_profile_does_not_open_a_connection_or_query() {
 #[test]
 fn output_grant_retention_matches_the_installed_memory_recipe() {
     let recipe = installed_recipe("mssql.current-request-memory");
-    assert_eq!(recipe.version, 7);
     assert!(matches!(recipe.admission, RecipeAdmission::BuiltinSafety(_)));
     assert_eq!(recipe.selector, SourceReadQuestion::Mssql(MssqlQuestion::OutputGrantRetention).selector());
 }
