@@ -492,6 +492,7 @@ def binding_owners():
 
             QueueKind QueueSample
 
+            MssqlReport MssqlReportKind
             MssqlRequestExecution MssqlSessionTransaction MssqlSessionContext MssqlSessionTimeTokens MssqlIdleSessionConnection
             MssqlBlockingSessionPoint MssqlLockTransaction MssqlObjectLockAvailability MssqlObjectLockBlocker MssqlObjectLockMode MssqlObjectLockPoint MssqlObjectLockResource MssqlObjectLockWaitEdge
             IndexContention IndexEscalationCounts IndexLockCounts MssqlIndexExt MssqlTableExt
