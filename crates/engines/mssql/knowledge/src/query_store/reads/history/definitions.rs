@@ -3,7 +3,7 @@ mod headers;
 mod priority;
 mod versions;
 use crate::query_store::definitions::{
-    BATCH_HANDLE, ReferencedPlan, STATEMENT_HANDLE, StoredDefinition, StoredPlan, StoredQuery,
+    BATCH_HANDLE, OBJECT_NAME, ReferencedPlan, STATEMENT_HANDLE, StoredDefinition, StoredPlan, StoredQuery,
 };
 use crate::query_store::fragment::QueryStoreFragment;
 use crate::query_store::history::{HistoryPage, HistoryRow};
@@ -306,6 +306,7 @@ fn compilation_context(row: &NativeRow) -> BTreeMap<String, String> {
     [
         STATEMENT_HANDLE,
         BATCH_HANDLE,
+        OBJECT_NAME,
         "set_options",
         "language_id",
         "date_format",
@@ -431,18 +432,22 @@ mod tests {
     }
 
     #[test]
-    fn a_definition_names_the_handles_that_a_running_statement_is_matched_by() {
+    fn a_definition_names_its_procedure_and_the_handles_that_a_running_statement_is_matched_by() {
         let row = NativeRow::of(&[
             (STATEMENT_HANDLE, Val::Text("0900AB".into())),
             (BATCH_HANDLE, Val::Text("0200CD".into())),
+            (OBJECT_NAME, Val::Text("sales.add_order".into())),
             ("language_id", Val::Int(0)),
         ]);
         let expected = |fields: &[(&str, &str)]| {
             fields.iter().map(|(name, value)| ((*name).to_owned(), (*value).to_owned())).collect::<BTreeMap<_, _>>()
         };
+        let (batch, object) = (("batch_sql_handle", "0200CD"), ("object_name", "sales.add_order"));
         let shared = [("statement_sql_handle", "0900AB"), ("language_id", "0")];
-        assert_eq!(compilation_context(&row), expected(&[shared[0], ("batch_sql_handle", "0200CD"), shared[1]]));
-        assert_eq!(compilation_context(&replace(&row, &[(BATCH_HANDLE, Val::Null)])), expected(&shared));
+        let without = |name| compilation_context(&replace(&row, &[(name, Val::Null)]));
+        assert_eq!(compilation_context(&row), expected(&[shared[0], batch, object, shared[1]]));
+        assert_eq!(without(BATCH_HANDLE), expected(&[shared[0], object, shared[1]]));
+        assert_eq!(without(OBJECT_NAME), expected(&[shared[0], batch, shared[1]]));
     }
 
     #[test]
