@@ -162,9 +162,8 @@ static CONNECTION: ConnectionProfile = ConnectionProfile {
         compatible_wire_engines: &[],
         inferred_host_suffixes: &[".database.windows.net"],
         inferred_host_tokens: &[],
-        passwordless_cloud_host_promotes_to_entra: true,
-        ads_default_provider: true,
-        ads_providers: &["MSSQL"],
+        cloud_sign_in: Some(culprit_model::AuthKind::ENTRA),
+        ads_matches_provider: |provider| provider.is_none_or(|name| name.eq_ignore_ascii_case("MSSQL")),
         dbeaver_matches_driver: |driver| {
             driver.contains("sqlserver") || driver.contains("mssql") || driver.contains("azure")
         },

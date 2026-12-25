@@ -127,9 +127,12 @@ pub(crate) static CONNECTION: ConnectionProfile = ConnectionProfile {
         compatible_wire_engines: &[],
         inferred_host_suffixes: &[],
         inferred_host_tokens: &["postgres"],
-        passwordless_cloud_host_promotes_to_entra: false,
-        ads_default_provider: false,
-        ads_providers: &["PGSQL", "POSTGRES", "POSTGRESQL"],
+        cloud_sign_in: None,
+        ads_matches_provider: |provider| {
+            provider.is_some_and(|name| {
+                ["PGSQL", "POSTGRES", "POSTGRESQL"].iter().any(|own| own.eq_ignore_ascii_case(name))
+            })
+        },
         dbeaver_matches_driver: |driver| driver.contains("postgres"),
         datagrip_matches_driver: |driver| driver.contains("postgres"),
         parse_server_endpoint: None,

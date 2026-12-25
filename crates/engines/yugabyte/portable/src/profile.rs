@@ -105,9 +105,11 @@ pub(crate) static CONNECTION: ConnectionProfile = ConnectionProfile {
         compatible_wire_engines: &["postgres"],
         inferred_host_suffixes: &[],
         inferred_host_tokens: &[],
-        passwordless_cloud_host_promotes_to_entra: false,
-        ads_default_provider: false,
-        ads_providers: &["YSQL", "YUGABYTE", "YUGABYTEDB"],
+        cloud_sign_in: None,
+        ads_matches_provider: |provider| {
+            provider
+                .is_some_and(|name| ["YSQL", "YUGABYTE", "YUGABYTEDB"].iter().any(|own| own.eq_ignore_ascii_case(name)))
+        },
         dbeaver_matches_driver: matches_yugabyte_driver,
         datagrip_matches_driver: matches_yugabyte_driver,
         parse_server_endpoint: None,

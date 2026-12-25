@@ -295,12 +295,12 @@ impl ConnectionDraft {
             if let Some(security) = security.as_ref() {
                 self.spec.options.entry(security.mode_option.clone()).or_insert_with(|| security.default_mode.clone());
             }
-            if cloud_owner.is_some_and(|p| p.connection_display().passwordless_cloud_host_promotes_to_entra)
+            if let Some(sign_in) = cloud_owner.and_then(|p| p.connection_display().cloud_sign_in.as_ref())
                 && self.spec.auth == AuthKind::PASSWORD
                 && self.spec.user.is_none()
                 && self.spec.password.is_none()
             {
-                self.spec.auth = AuthKind::ENTRA;
+                self.spec.auth = sign_in.clone();
             }
         }
         Ok((self.spec, self.ignored_options))

@@ -579,11 +579,8 @@ fn ads_profile(
     roster: &Roster,
     skipped: &mut Vec<SkippedImport>,
 ) -> Option<SourceCandidate> {
-    let profile = match provider {
-        Some(name) => connstr::candidate_profiles(Some(roster))
-            .find(|p| p.connection_display().ads_providers.iter().any(|known| known.eq_ignore_ascii_case(name)))?,
-        None => connstr::candidate_profiles(Some(roster)).find(|p| p.connection_display().ads_default_provider)?,
-    };
+    let profile = connstr::candidate_profiles(Some(roster))
+        .find(|profile| (profile.connection_display().ads_matches_provider)(provider))?;
     let engine = profile.id.clone();
     let origin = first_str(o, &["connectionName", "profileName", "databaseDisplayName"]);
     let (mut spec, mut classifier, admitted) = match str_at(o, "connectionString") {

@@ -53,6 +53,10 @@ pub fn no_driver_match(_: &str) -> bool {
     false
 }
 
+pub fn no_provider_match(_: Option<&str>) -> bool {
+    false
+}
+
 pub fn no_public_progress_text(_: &str) -> bool {
     false
 }
@@ -74,12 +78,11 @@ pub struct ConnectionDisplay {
     pub inferred_host_suffixes: &'static [&'static str],
     /// Hostname substrings that identify this engine when no URL scheme or cloud suffix matched.
     pub inferred_host_tokens: &'static [&'static str],
-    /// Whether passwordless connections to `inferred_host_suffixes` default TLS on and promote `password` to `entra`.
-    pub passwordless_cloud_host_promotes_to_entra: bool,
-    /// Whether this engine is the default provider for ADS entries without `providerName` and VS Code `mssql.connections`.
-    pub ads_default_provider: bool,
-    /// Uppercase `providerName` tokens recognized in Azure Data Studio / VS Code connection profiles.
-    pub ads_providers: &'static [&'static str],
+    /// How a connection to `inferred_host_suffixes` signs in if it names neither a user nor a password.
+    pub cloud_sign_in: Option<crate::AuthKind>,
+    /// Whether this engine's extension saved a connection of Azure Data Studio or VS Code. `None` is a connection
+    /// without a `providerName`.
+    pub ads_matches_provider: fn(Option<&str>) -> bool,
     /// Whether a DBeaver `provider` + `driver` lowercase string identifies this engine.
     pub dbeaver_matches_driver: fn(&str) -> bool,
     /// Whether a DataGrip `driver-ref` lowercase string identifies this engine.
@@ -99,9 +102,8 @@ impl ConnectionDisplay {
         compatible_wire_engines: &[],
         inferred_host_suffixes: &[],
         inferred_host_tokens: &[],
-        passwordless_cloud_host_promotes_to_entra: false,
-        ads_default_provider: false,
-        ads_providers: &[],
+        cloud_sign_in: None,
+        ads_matches_provider: no_provider_match,
         dbeaver_matches_driver: no_driver_match,
         datagrip_matches_driver: no_driver_match,
         parse_server_endpoint: None,

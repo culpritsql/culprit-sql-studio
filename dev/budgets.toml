@@ -70,7 +70,7 @@ one-engine-questions = 65
 # - EvidencePolicy: the one source or counter that a shared evidence rule must not overlook. Only SQL Server judges its
 #   plan cache and counts cancelled runs apart, and only YugabyteDB counts the use of an index on each node.
 # - ReportingProfile and the structs with one or two fields: a word or a limit of one engine in a shared sentence.
-one-engine-settings = 152
+one-engine-settings = 151
 
 # Lines of code of a single engine, for each package that all engines share, without comments and tests. A line counts if
 # it names an engine or sits in a file named after one. The goal is 0. A package that isn't listed has none.
