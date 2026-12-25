@@ -48,6 +48,7 @@ pub fn is_blanked(requires: &[Requirement<'_>]) -> bool {
         Requirement::Separate(questions) => is_blanked(questions),
         Requirement::Additional(_)
         | Requirement::RepeatedWaits
+        | Requirement::SampledHours
         | Requirement::Posture(_)
         | Requirement::ConfigurationApplicability
         | Requirement::Unknown

@@ -10,7 +10,7 @@ use crate::{
     wait_semantics::{WaitCounterObservation, counters::WaitCounterRead},
 };
 use culprit_model::{
-    Capability, CaptureIdentity, CheckId, Result, SourceOutcome,
+    Capability, CaptureIdentity, CheckId, Result, SourceOutcome, UtcInstant,
     catalog::{IndexStat, MissingIndex, Setting, TableStat},
     derived_diagnosis::EvidenceUse,
     finding::FindingCause,
@@ -21,6 +21,7 @@ use culprit_model::{
     resources::{DataIoAccounting, Pressure, Replica, ResourceMetricSample, SequenceCapacity, SpaceUsage},
     wait_resources::{ObservedWaitResource, SharedThing},
     waits::NamedWait,
+    workload::{family::StatementId, sampled::SampledTime},
 };
 use std::convert::Infallible;
 
@@ -220,6 +221,29 @@ pub struct ScanParts<Own, Recorded: OwnParts> {
     pub about: Vec<(String, usize)>,
     /// The rows that a finding about the server itself rests on, for a capture of a whole server.
     pub about_the_server: Vec<usize>,
+    /// The host keeps these for the hours to come.
+    pub sampled: Option<ActiveSamples>,
+}
+
+/// What a server saw of the active sessions of one database when it looked at them again and again.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ActiveSamples {
+    /// Between these moments, no sample is missing.
+    pub from: UtcInstant,
+    pub until: UtcInstant,
+    /// Of all statements together.
+    pub whole: SampledTime,
+    pub statements: Vec<SampledStatement>,
+    /// Its position in the capture. It stands for the whole read.
+    pub row: usize,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct SampledStatement {
+    pub id: StatementId,
+    pub time: SampledTime,
+    /// Where it is in the capture.
+    pub rows: Vec<usize>,
 }
 
 /// The row that a finding with this cause rests on, by its position in the capture.
@@ -244,6 +268,7 @@ impl<Own, Recorded: OwnParts> ScanParts<Own, Recorded> {
             measured: Vec::new(),
             about: Vec::new(),
             about_the_server: Vec::new(),
+            sampled: None,
         }
     }
 }

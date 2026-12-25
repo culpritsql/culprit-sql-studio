@@ -71,7 +71,12 @@ fn subject<Facts: PortableFacts>(finding: &Finding<Facts>, query: Option<QueryNa
         })
     };
     match finding.subject.kind {
-        SubjectKind::Query => query.and_then(|query| query.statement.cloned()).map(|id| CauseSubject::Statement { id }),
+        SubjectKind::Query => {
+            // The samples of a server name a statement also where no query of the report has it.
+            let sampled = finding.facts.portable().sampled_hour.as_ref().map(|hour| hour.statement.clone());
+            let named = query.and_then(|query| query.statement.cloned());
+            named.or(sampled).map(|id| CauseSubject::Statement { id })
+        }
         SubjectKind::Table => table(),
         SubjectKind::Index => index().or_else(table),
         SubjectKind::Setting => Some(CauseSubject::Setting { name: finding.subject.name.clone() }),

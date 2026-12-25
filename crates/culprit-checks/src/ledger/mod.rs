@@ -29,6 +29,7 @@ mod past;
 mod ranked;
 mod reading;
 mod room;
+mod sampled;
 mod schedule;
 mod seen_run;
 
@@ -49,6 +50,7 @@ pub use older::read_earlier;
 pub use pages::{Taken, day, take};
 pub use ranked::{ReadInterval, hour_of, is_history_of, next_page_of, page_of, scope};
 pub use room::{PageSize, Saving, next_saving, subjects, thin};
+pub use sampled::{SeenSamples, see_samples};
 pub use seen_run::{began_in, scope_of_polls, with_run};
 
 /// A day is closed when its hours are older than this many days. Today is one of them.

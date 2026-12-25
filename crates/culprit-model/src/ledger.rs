@@ -195,6 +195,10 @@ pub enum LedgerMeasure {
     /// limit, nobody knows.
     SecondsNearLimit,
     SecondsAtLimit,
+    /// How long sessions were active, in milliseconds, estimated from samples. It's never added to measured time.
+    ActiveEstimate,
+    /// The samples behind the estimate.
+    ActiveSamples,
 }
 
 /// How the numbers of two parts of an hour become one.
@@ -208,9 +212,13 @@ pub enum Combined {
 impl LedgerMeasure {
     pub fn combined(self) -> Combined {
         match self {
-            Self::Work(_) | Self::Failures | Self::SecondsRead | Self::SecondsNearLimit | Self::SecondsAtLimit => {
-                Combined::Sum
-            }
+            Self::Work(_)
+            | Self::Failures
+            | Self::SecondsRead
+            | Self::SecondsNearLimit
+            | Self::SecondsAtLimit
+            | Self::ActiveEstimate
+            | Self::ActiveSamples => Combined::Sum,
             Self::LongestRun | Self::WaitingAtOnce => Combined::Highest,
             Self::Used => Combined::Level,
         }

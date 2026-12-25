@@ -395,6 +395,7 @@ const ENGINES_OF_EACH_CHECK: &str = "
     work-share                 mssql mysql
     contention-share           mssql mysql
     repeated-wait              mssql
+    sampled-share              yugabyte
     big-result                 mssql postgres yugabyte mysql
     hot-rows                   mssql
     lock-escalations           mssql

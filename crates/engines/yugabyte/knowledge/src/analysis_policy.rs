@@ -23,6 +23,7 @@ pub static ANALYSIS_POLICY: EngineAnalysisPolicy = EngineAnalysisPolicy {
         SharedCheck::PublicEndpoint,
         SharedCheck::Regression,
         SharedCheck::RepeatedRequest,
+        SharedCheck::SampledShare,
         SharedCheck::UnencryptedConnections,
         SharedCheck::UnindexedForeignKey,
         SharedCheck::UnusedIndex,

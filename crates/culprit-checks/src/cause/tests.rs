@@ -122,6 +122,36 @@ fn words_and_severity_change_nothing() {
 }
 
 #[test]
+fn a_statement_that_only_samples_name_is_the_subject() {
+    use culprit_model::workload::{
+        sampled::{SampledHour, SampledTime},
+        share::{EarlierHours, HourCompared},
+    };
+    let statement = StatementId::HashOnly { hash: "42".into(), schema: None };
+    let time = SampledTime { estimated_ms: 1.0, samples: 1 };
+    let mut found = finding("sampled-share", "42", SubjectKind::Query, "42", &[]);
+    found.facts.sampled_hour = Some(Box::new(SampledHour {
+        statement: statement.clone(),
+        from: culprit_model::UtcInstant::parse("2026-10-01T12:00:00Z").unwrap(),
+        watched_seconds: 3_600,
+        own: time,
+        whole: time,
+        earlier: EarlierHours {
+            compared: HourCompared::Unusual,
+            hours: 24,
+            read: 24,
+            in_incident: 0,
+            so_far: None,
+            highest: 0.0,
+            last: None,
+        },
+    }));
+    let identity = identify(at("shop"), &found, |_| None).unwrap();
+    let expected = SubjectId::of("shop", &CauseSubject::Statement { id: statement }).unwrap();
+    assert_eq!(identity.subject, expected);
+}
+
+#[test]
 fn what_a_server_shares_is_one_subject_for_all_its_databases() {
     let of = |own: &str, server: Option<&str>, of_the_server: bool| {
         let mut found = finding("repeated-wait", "2:1:122", SubjectKind::Database, "", &[]);

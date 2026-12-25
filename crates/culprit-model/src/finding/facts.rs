@@ -38,6 +38,10 @@ pub struct FindingFacts {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub recorded_statement: Option<Box<FindingStatement>>,
+    /// The hour that the finding is about, if only samples say how long the statement was active.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub sampled_hour: Option<Box<crate::workload::sampled::SampledHour>>,
     /// Set only when the finding is an early warning.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]

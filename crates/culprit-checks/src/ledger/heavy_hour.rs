@@ -81,13 +81,16 @@ impl HeavyHour {
 
     /// The hour is the last one of the ledger's window.
     pub fn judge(self, ledger: &Ledger, statement: &StatementId, measure: WorkMeasure) -> HeavyHourState {
-        let work = match self.weigh_last(ledger, statement, measure) {
-            Weight::Heavy(work) => work,
-            Weight::Light => return HeavyHourState::Light,
-            Weight::Unknown => return HeavyHourState::Unknown,
-        };
-        let earlier = Past::of(self, ledger, &own_key(statement, measure), &whole_key(measure)).earlier();
-        earlier.map_or(HeavyHourState::Unknown, |earlier| HeavyHourState::Heavy { work, earlier })
+        let last = self.weigh_last(ledger, statement, measure);
+        last.compared(|| Past::of(self, ledger, &own_key(statement, measure), &whole_key(measure)))
+    }
+
+    /// The last of these hours, by the same limits, for a number that isn't recorded work. Each hour has the number of
+    /// the statement and the one of all statements, and the oldest hour comes first.
+    pub(super) fn judge_hours(self, hours: Vec<(UtcHour, Reading, Reading)>) -> HeavyHourState {
+        let last = hours.last().map_or(Weight::Unknown, |&(_, own, whole)| self.weigh(own, whole));
+        let hours = hours.into_iter().map(|(hour, own, whole)| WorkedHour::new(hour, own, whole));
+        last.compared(|| Past::of_hours(self, hours.collect(), []).with_its_incidents())
     }
 
     /// Whether so much is normal for the statement. That can be said of every kind of work, also of one that never
@@ -250,6 +253,19 @@ pub(super) enum Weight {
     Light,
     /// Not everything was read, or nobody knows whose a part of the work is.
     Unknown,
+}
+
+impl Weight {
+    pub fn compared(self, past: impl FnOnce() -> Past) -> HeavyHourState {
+        match self {
+            Self::Heavy(work) => {
+                let earlier = past().earlier();
+                earlier.map_or(HeavyHourState::Unknown, |earlier| HeavyHourState::Heavy { work, earlier })
+            }
+            Self::Light => HeavyHourState::Light,
+            Self::Unknown => HeavyHourState::Unknown,
+        }
+    }
 }
 
 /// One kind of work that is still high is enough, and an hour is only quiet if all of them are known to be low.

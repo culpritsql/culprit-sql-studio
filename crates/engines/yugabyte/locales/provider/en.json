@@ -47,6 +47,7 @@
   "provider.yugabyte.coverage.resources_partial": "Shared resource observations are partial: a node failed, inventory changed, values were missing/invalid, or the 1,000-node/8 MiB budget was reached.",
   "provider.yugabyte.coverage.role_scope": "This login lacks pg_read_all_stats. Statement totals include current role {role} only; other roles' hidden identities are excluded before aggregation.",
   "provider.yugabyte.coverage.row_unreadable": "A YSQL statement row could not be normalized.",
+  "provider.yugabyte.coverage.sampling_interval": "This node doesn't say how often it samples its sessions, so Culprit can't estimate how long they were active.",
   "provider.yugabyte.coverage.statements_budget": "Statement text and counters reached the shared 8 MiB retention budget. Only a contiguous prefix is retained; source totals still cover every statement when a retained row supplies them.",
   "provider.yugabyte.coverage.statements_unavailable": "YSQL pg_stat_statements is not installed or visible.",
   "provider.yugabyte.coverage.terminations_partial": "Termination records reached the 1,000-row/8 MiB retention limit, a contributor warned or changed, or some records could not be decoded.",

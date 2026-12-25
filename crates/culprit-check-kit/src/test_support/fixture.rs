@@ -13,6 +13,7 @@ use culprit_model::{
     workload::{
         QueryStat, Workload,
         family::{FamilyBasis, FamilyMember, FollowedAs, RecordedPeriod, RecordedWork, StatementFamily, StatementId},
+        sampled::SampledHour,
         share::{
             CallPattern, ComparedStatement, ContendedTime, ContendedWait, EarlierHours, FollowedStatement,
             RankedStatements, RecordedShare, WorkMeasure,
@@ -353,6 +354,11 @@ impl FixtureScan {
 
     pub fn with_repeated_waits(mut self, waits: impl IntoIterator<Item = RepeatedWait>) -> Self {
         self.contributions.repeated_waits = Some(waits.into_iter().collect());
+        self
+    }
+
+    pub fn with_sampled_hours(mut self, hours: impl IntoIterator<Item = SampledHour>) -> Self {
+        self.contributions.sampled_hours = Some(hours.into_iter().collect());
         self
     }
 

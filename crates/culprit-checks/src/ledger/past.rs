@@ -22,12 +22,20 @@ pub(super) struct Past {
     amounts: BTreeMap<UtcHour, f64>,
 }
 
-struct WorkedHour {
+/// The number of the statement in one hour, and the one of all statements.
+pub(super) struct WorkedHour {
     hour: UtcHour,
     own: Reading,
     whole: Reading,
     was_large: bool,
     in_incident: bool,
+}
+
+impl WorkedHour {
+    /// Of a number whose hours are only judged once they are over.
+    pub fn new(hour: UtcHour, own: Reading, whole: Reading) -> Self {
+        Self { hour, own, whole, was_large: false, in_incident: false }
+    }
 }
 
 impl Past {
@@ -36,22 +44,23 @@ impl Past {
         let read = ledger.hours_with_older(own).zip(ledger.hours_with_older(whole));
         let hours = read.map(|((hour, amount), (_, whole))| {
             let was_large = ledger.was_large_in(own, hour);
-            WorkedHour { hour, own: amount, whole, was_large, in_incident: false }
+            WorkedHour { was_large, ..WorkedHour::new(hour, amount, whole) }
         });
-        let hours: Vec<_> = hours.collect();
         let older = ledger.older.amounts.get(own).into_iter().flatten().copied();
+        let past = Self::of_hours(limit, hours.collect(), older);
+        if opens_incidents(own.measure) { past.with_its_incidents() } else { past }
+    }
+
+    /// `older` has the statement's number in hours before the first of these.
+    pub fn of_hours(limit: HeavyHour, hours: Vec<WorkedHour>, older: impl IntoIterator<Item = (UtcHour, f64)>) -> Self {
         let proven = hours.iter().filter_map(|worked| Some((worked.hour, worked.own.proven()?)));
-        let amounts = older.chain(proven).filter(|(_, amount)| *amount > 0.0).collect();
-        let mut past = Self { limit, hours, amounts };
-        if opens_incidents(own.measure) {
-            past.find_incidents();
-        }
-        past
+        let amounts = older.into_iter().chain(proven).filter(|(_, amount)| *amount > 0.0).collect();
+        Self { limit, hours, amounts }
     }
 
     /// From the hour that opened an incident to the last one with that much of the work. The quiet hours that end it are
     /// normal again.
-    fn find_incidents(&mut self) {
+    pub fn with_its_incidents(mut self) -> Self {
         let mut open: Option<(usize, QuietHours)> = None;
         for index in 0..self.hours.len().saturating_sub(1) {
             let WorkedHour { hour, own, whole, was_large, .. } = self.hours[index];
@@ -72,6 +81,7 @@ impl Past {
                 (None, _) => {}
             }
         }
+        self
     }
 
     fn opens(&self, index: usize) -> bool {
@@ -139,6 +149,8 @@ fn opens_incidents(measure: LedgerMeasure) -> bool {
         | LedgerMeasure::Used
         | LedgerMeasure::SecondsRead
         | LedgerMeasure::SecondsNearLimit
-        | LedgerMeasure::SecondsAtLimit => false,
+        | LedgerMeasure::SecondsAtLimit
+        | LedgerMeasure::ActiveEstimate
+        | LedgerMeasure::ActiveSamples => false,
     }
 }

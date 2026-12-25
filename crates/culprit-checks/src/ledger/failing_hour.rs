@@ -26,13 +26,7 @@ pub fn judge_failures(ledger: &Ledger, statement: &StatementId) -> HeavyHourStat
     let (failed, runs) = failed_and_runs(statement);
     let last = |key: &LedgerKey| ledger.hours(key).next_back().map(|(_, reading)| reading);
     let weight = last(&failed).zip(last(&runs)).map_or(Weight::Unknown, |(failed, runs)| LIMIT.weigh(failed, runs));
-    match weight {
-        Weight::Heavy(work) => Past::of(LIMIT, ledger, &failed, &runs)
-            .earlier()
-            .map_or(HeavyHourState::Unknown, |earlier| HeavyHourState::Heavy { work, earlier }),
-        Weight::Light => HeavyHourState::Light,
-        Weight::Unknown => HeavyHourState::Unknown,
-    }
+    weight.compared(|| Past::of(LIMIT, ledger, &failed, &runs))
 }
 
 /// The first of the hours that ended an incident with these failures. `hours` starts after the hour that opened it.

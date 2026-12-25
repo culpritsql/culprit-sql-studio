@@ -76,6 +76,8 @@ pub enum SavedHours {
     ContendedTime,
     /// What many sessions waited for at once.
     RepeatedWaits,
+    /// How long statements were active, estimated from samples.
+    SampledHours,
 }
 
 /// Static semantics for registration, evidence assessment, refinement, and views.

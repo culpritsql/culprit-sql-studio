@@ -2,7 +2,9 @@
 use super::{metadata::Metadata, *};
 use crate::{
     docdb::database_counters_sql,
-    operational::{OperationalRead as Kind, OperationalRow, decode_ash_event_counters, decode_database_counters},
+    operational::{
+        OperationalRead as Kind, OperationalRow, decode_ash_event_counters, decode_database_counters, sampled_window,
+    },
 };
 use culprit_model::{native_counters::NativeCounterSet, snapshot_options::SnapshotOptions};
 use culprit_protocol::CollectionBudget;
@@ -50,6 +52,7 @@ pub async fn read(
             records.extend(reading.storage_waits.into_iter().map(OperationalRow::Counters));
             let history = reading.history;
             complete = !history.period.partial;
+            records.push(sampled_window(&meta.node, meta.probe.oid, &history.period, reading.window)?);
             for event in history.events {
                 records.push(decode_ash_event_counters(
                     &meta.node,

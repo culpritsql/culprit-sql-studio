@@ -24,6 +24,7 @@ mod measurement;
 pub use map::QueryEvidence;
 mod population;
 mod ranking;
+pub mod sampled;
 mod selection;
 pub mod share;
 mod statement_distribution;

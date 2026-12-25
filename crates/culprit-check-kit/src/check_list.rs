@@ -79,6 +79,7 @@ check_list! {
         RepeatedRequest = "repeated-request",
         RepeatedWait = "repeated-wait",
         ReplicaLag = "replica-lag",
+        SampledShare = "sampled-share",
         ScanHeavy = "scan-heavy",
         SequenceCapacity = "sequence-capacity",
         SlowStorage = "slow-storage",

@@ -85,6 +85,7 @@ impl Captured {
             | Requirement::Pressure { .. }
             | Requirement::Replicas
             | Requirement::RepeatedWaits
+            | Requirement::SampledHours
             // The capture's kind says more than a name here, because several sources can supply it.
             | Requirement::TimeAtLimits => own(self.measured),
             Requirement::Unknown | Requirement::Incomplete(_) => None,

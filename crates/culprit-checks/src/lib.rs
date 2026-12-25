@@ -39,6 +39,7 @@ pub mod repeated_request;
 pub mod repeated_wait;
 pub mod replica_lag;
 pub mod runtime_variation;
+pub mod sampled_share;
 pub mod sequence_capacity;
 pub mod slow_storage;
 pub mod sql_lint;

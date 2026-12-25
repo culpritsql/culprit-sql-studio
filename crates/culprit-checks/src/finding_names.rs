@@ -76,6 +76,7 @@ fn share_facts(facts: &mut FindingFacts, grammar: &GrammarProfile) {
         deadlock_group,
         lock_wait,
         recorded_statement,
+        sampled_hour,
         plan_change,
         plan_timeline,
         recommended_plan,
@@ -113,6 +114,7 @@ fn share_facts(facts: &mut FindingFacts, grammar: &GrammarProfile) {
         catalog_refs,
         lock_wait,
         recorded_statement, // Its text is only here as a digest without values.
+        sampled_hour,       // The same.
         plan_change,
         recommended_plan,
         runtime_variation,

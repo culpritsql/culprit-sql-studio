@@ -43,6 +43,14 @@ fn every_fact() -> FindingFacts {
         "call_pattern": null,
         "omitted_plans": 2,
     });
+    let sampled_hour = json!({
+        "statement": {"kind": "hash-only", "hash": "0A", "schema": null},
+        "from": "2030-05-06T04:00:00Z",
+        "watched_seconds": 3_600,
+        "own": {"estimated_ms": 600_000.0, "samples": 40},
+        "whole": {"estimated_ms": 900_000.0, "samples": 60},
+        "earlier": {"compared": "unusual", "hours": 24, "read": 24, "in_incident": 0, "highest": 9.0, "last": null},
+    });
     let base = portable::FindingFacts {
         advice: AdviceFacts { diagnostic_cleanup: true, ..Default::default() },
         cause: Some(FindingCause::Sort),
@@ -57,6 +65,7 @@ fn every_fact() -> FindingFacts {
         }),
         lock_wait: Some(FindingLockWait { ms: 1.0, versioning_candidate: true }),
         recorded_statement: Some(serde_json::from_value(recorded_statement).unwrap()),
+        sampled_hour: Some(serde_json::from_value(sampled_hour).unwrap()),
         outlook: Some(culprit_model::outlook::Outlook::WaitsForEachOther {
             waited_ms: 7.0,
             elapsed_ms: 20.0,

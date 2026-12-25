@@ -7,7 +7,7 @@ use crate::{
 use culprit_model::finding::DashboardSignalSlot;
 use culprit_model::outlook::LimitReading;
 use culprit_model::wait_resources::RepeatedWait;
-use culprit_model::workload::{QueryStat, share::ContendedTime};
+use culprit_model::workload::{QueryStat, sampled::SampledHour, share::ContendedTime};
 use culprit_model::{
     CheckPlans, Engine, EngineOwners, EngineRefusal, Environment, GenericSection, JobEntryRow, JobsSection, Metric,
     OwnerVisitor, Profile, Result, SectionProvenance, ServerInfo, SharedResourceIdentity, SnapshotBase, UtcInstant,
@@ -130,6 +130,9 @@ pub struct Contributions {
     pub earlier_levels: Option<EarlierLevels>,
     /// What many sessions waited for at once, if this hour is the first to show it. `None` where nobody keeps the hours.
     pub repeated_waits: Option<Vec<RepeatedWait>>,
+    /// The statements that were active for much longer than before, in an hour that has just ended. `None` where nobody
+    /// keeps the hours.
+    pub sampled_hours: Option<Vec<SampledHour>>,
 }
 
 impl Contributions {
@@ -138,7 +141,7 @@ impl Contributions {
             slot.value.iter().all(ConfigCase::is_valid) && ConfigCase::cases_are_ordered_and_consistent(&slot.value)
         }) && self.dashboard.as_ref().is_none_or(|slot| {
             slot.value.iter().flat_map(|signal| &signal.metrics).all(|metric| metric.value.is_finite())
-        })
+        }) && self.sampled_hours.iter().flatten().all(SampledHour::is_valid)
     }
 }
 
@@ -198,6 +201,7 @@ impl<'s> Scan<'s> {
         match hours {
             SavedHours::ContendedTime => self.contended().is_some(),
             SavedHours::RepeatedWaits => self.contributions.repeated_waits.is_some(),
+            SavedHours::SampledHours => self.contributions.sampled_hours.is_some(),
         }
     }
 
@@ -215,6 +219,11 @@ impl<'s> Scan<'s> {
     /// hours.
     pub fn repeated_waits(&self) -> &'s [RepeatedWait] {
         self.contributions.repeated_waits.as_deref().unwrap_or_default()
+    }
+
+    /// The statements that were active for much longer than before, as far as samples say.
+    pub fn sampled_hours(&self) -> &'s [SampledHour] {
+        self.contributions.sampled_hours.as_deref().unwrap_or_default()
     }
 
     /// Whether this limit is reached soon. `None` also where nobody keeps the hours.

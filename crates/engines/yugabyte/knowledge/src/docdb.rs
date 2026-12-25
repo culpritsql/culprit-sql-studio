@@ -412,10 +412,12 @@ pub fn clock_sql() -> String {
     format!("SELECT {} AS at", timestamp("clock_timestamp()"))
 }
 
-/// Binds `[start, end]` via `$1::text[]`.
+/// Binds `[start, end]` via `$1::text[]`. The node takes a sample every `sampled_every` milliseconds. That is empty if
+/// it has no such setting or doesn't show it to this login.
 pub fn activity_bounds_sql(window: &Window) -> (String, Vec<String>) {
     let sql = format!(
-        "SELECT {} AS start,{} AS end,{ALL_STATS} AS all_stats",
+        "SELECT {} AS start,{} AS end,{ALL_STATS} AS all_stats,
+        (SELECT setting FROM pg_catalog.pg_settings WHERE name='yb_ash_sampling_interval_ms') AS sampled_every",
         timestamp("to_timestamp((($1::text[])[1])::float8)"),
         timestamp("to_timestamp((($1::text[])[2])::float8)"),
     );

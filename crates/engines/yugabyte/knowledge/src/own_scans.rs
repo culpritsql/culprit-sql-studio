@@ -2,18 +2,22 @@
 
 use crate::{
     evidence::{TerminationSample, YB_TERMINATED_QUERIES_SOURCE, YugabyteFact, ysql_operational_node},
+    operational::{Unsampled, active_samples},
     reads::terminations,
-    scan_sources::TERMINATIONS,
+    scan_sources::{ACTIVITY_HISTORY, TERMINATIONS},
+    storage_wait::YSQL_ASH_SOURCE,
     terminated_queries::subject_key,
 };
 use culprit_model::{
-    Error, ErrorCode, Result, SourceState, StateSourceCoverage, coverage::read_outcome, derived_diagnosis::EvidenceUse,
-    error_detail::DeliveryProblem, locate_error,
+    Error, ErrorCode, LocalizedText, Result, SourceOutcome, SourceState, StateSourceCoverage, coverage::read_outcome,
+    derived_diagnosis::EvidenceUse, error_detail::DeliveryProblem, locate_error, message,
 };
 use culprit_protocol::{
     DatasetFields::*,
     own_rows::RowSource,
-    saved_scan::{SavedCapture, SavedScans, SavedSource, ScanAnswer, ScanParts, ScanRead, ScanSources, ScanUse},
+    saved_scan::{
+        SavedCapture, SavedRow, SavedScans, SavedSource, ScanAnswer, ScanParts, ScanRead, ScanSources, ScanUse,
+    },
 };
 use std::convert::Infallible;
 
@@ -21,7 +25,7 @@ impl<Read, Source, Row> SavedScans<Source, Row> for YugabyteFact<Read>
 where
     Read: 'static,
     Source: RowSource<Row> + 'static,
-    Row: TerminationSample + 'static,
+    Row: TerminationSample + SavedRow + 'static,
 {
     type Recorded = Infallible;
 
@@ -54,15 +58,33 @@ where
     }
 }
 
-/// The queries that this node ended in the minutes before the capture.
-fn operational<Read, Source: RowSource<Row>, Row: TerminationSample>(
+/// What this node saw in the minutes before the capture.
+fn operational<Read, Source: RowSource<Row>, Row: TerminationSample + SavedRow>(
     capture: &SavedCapture<'_, YugabyteFact<Read>, Source, Row>,
 ) -> Result<ScanParts<YugabyteFact<Read>, Infallible>> {
     let header = capture.source.operational_header().ok_or_else(|| locate_error!(invalid()))?;
     let node = ysql_operational_node(capture.source.source_name()).ok_or_else(|| locate_error!(invalid()))?;
-    let Some(read) = header.sources.iter().find(|read| read.source == YB_TERMINATED_QUERIES_SOURCE) else {
-        return Ok(ScanParts::new(ScanSources::Explained(Vec::new())));
-    };
+    let source = |name: &str| header.sources.iter().find(|read| read.source == name);
+    let mut parts = ScanParts::new(ScanSources::Explained(Vec::new()));
+    let mut outcomes = Vec::new();
+    if let Some(read) = source(YB_TERMINATED_QUERIES_SOURCE) {
+        outcomes.push(ended_queries(capture, node, &header.observed_from, read, &mut parts)?);
+    }
+    if let Some(read) = source(YSQL_ASH_SOURCE) {
+        outcomes.push(sampled_sessions(capture, read, &mut parts)?);
+    }
+    parts.sources = ScanSources::Explained(outcomes);
+    Ok(parts)
+}
+
+/// The queries that the node ended.
+fn ended_queries<Read, Source, Row: TerminationSample>(
+    capture: &SavedCapture<'_, YugabyteFact<Read>, Source, Row>,
+    node: &str,
+    observed_from: &str,
+    read: &StateSourceCoverage,
+    parts: &mut ScanParts<YugabyteFact<Read>, Infallible>,
+) -> Result<SourceOutcome> {
     let rows = || capture.rows.iter().filter_map(|&(position, row)| Some((position, row.terminated_query()?)));
     let events: Vec<_> = rows().map(|(_, ended)| ended.event()).collect();
     // A scan reads them under another name.
@@ -70,15 +92,42 @@ fn operational<Read, Source: RowSource<Row>, Row: TerminationSample>(
     let outcome = read_outcome(&read, events.len(), capture.complete)?;
     let whole = outcome.state != SourceState::Partial;
     let answered = !matches!(outcome.state, SourceState::Unavailable | SourceState::NotApplicable);
-    let mut parts = ScanParts::new(ScanSources::Explained(vec![outcome]));
     if answered {
         let login_sees_all = read.error_code != Some(ErrorCode::PermissionDenied);
-        let history = terminations::saved(node, &header.observed_from, login_sees_all, !whole, events)?;
+        let history = terminations::saved(node, observed_from, login_sees_all, !whole, events)?;
         parts.facts.push(YugabyteFact::TerminationHistory(Box::new(history)));
         parts.about =
             rows().map(|(position, ended)| (subject_key(ended.reason, ended.query_id.as_deref()), position)).collect();
     }
-    Ok(parts)
+    Ok(outcome)
+}
+
+/// How long the sessions of each statement were active, for the hours that the host keeps.
+fn sampled_sessions<Read, Source, Row: SavedRow>(
+    capture: &SavedCapture<'_, YugabyteFact<Read>, Source, Row>,
+    read: &StateSourceCoverage,
+    parts: &mut ScanParts<YugabyteFact<Read>, Infallible>,
+) -> Result<SourceOutcome> {
+    let rows = capture.rows.iter().filter(|(_, row)| row.sample().source.as_str() == YSQL_ASH_SOURCE);
+    let rows: Vec<_> = rows.filter_map(|&(position, row)| Some((position, row.counters()?))).collect();
+    let is_all_there = rows.len() == read.records as usize;
+    // A scan reads them under another name.
+    let read = StateSourceCoverage { source: ACTIVITY_HISTORY.name.into(), ..read.clone() };
+    let mut outcome = read_outcome(&read, rows.len(), capture.complete)?;
+    let answered = !matches!(outcome.state, SourceState::Unavailable | SourceState::NotApplicable);
+    // Without the right to see all sessions, a login gets its own samples only. No share can be made from those.
+    if !answered || !is_all_there || read.error_code == Some(ErrorCode::PermissionDenied) {
+        return Ok(outcome);
+    }
+    match active_samples(rows) {
+        Ok(sampled) => parts.sampled = Some(sampled),
+        Err(Unsampled::Gaps) => outcome.state = SourceState::Partial,
+        Err(Unsampled::Interval) => {
+            outcome.state = SourceState::Partial;
+            outcome.reason = Some(LocalizedText::new(message!("provider.yugabyte.coverage.sampling_interval")));
+        }
+    }
+    Ok(outcome)
 }
 
 fn invalid() -> Error {

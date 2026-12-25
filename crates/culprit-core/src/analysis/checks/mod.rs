@@ -228,6 +228,7 @@ check_table! {
         Shared::WorkShare => signals::WorkShareCheck,
         Shared::ContentionShare => signals::ContentionShareCheck,
         Shared::RepeatedWait => signals::RepeatedWaitCheck,
+        Shared::SampledShare => signals::SampledShareCheck,
         Shared::BigResult => signals::BigResultCheck,
         Mssql::HotRows => signals::HotRowsCheck,
         Mssql::LockEscalations => signals::LockEscalationsCheck,

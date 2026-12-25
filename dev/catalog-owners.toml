@@ -1487,6 +1487,7 @@ prefixes = [
   "check.unused_index.verify.",
   "check.contention_share.",
   "check.repeated_wait.",
+  "check.sampled_share.",
   "check.work_share.",
   "check.worker_pressure.impact.",
   "check.worker_pressure.info.",

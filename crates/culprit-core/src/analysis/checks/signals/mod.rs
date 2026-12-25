@@ -26,6 +26,7 @@ pub(crate) mod operational_errors;
 pub(crate) mod planning_time;
 pub(crate) mod repeated_wait;
 pub(crate) mod replica_lag;
+pub(crate) mod sampled_share;
 pub(crate) mod sequence_capacity;
 pub(crate) mod slow_storage;
 #[cfg(test)]
@@ -52,6 +53,7 @@ pub(crate) use log_volume::LogVolumeCheck;
 pub(crate) use planning_time::PlanningTimeCheck;
 pub(crate) use repeated_wait::RepeatedWaitCheck;
 pub(crate) use replica_lag::ReplicaLagCheck;
+pub(crate) use sampled_share::SampledShareCheck;
 pub(crate) use slow_storage::SlowStorageCheck;
 pub(crate) use untrusted_constraint::UntrustedConstraintCheck;
 pub(crate) use work_share::WorkShareCheck;

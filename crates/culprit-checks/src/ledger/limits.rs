@@ -155,7 +155,7 @@ fn start_of(before: Option<i64>, until: i64, seconds: Option<u32>) -> Option<i64
 }
 
 /// The seconds of each hour, counted from its start.
-fn parts_by_hour(from: i64, until: i64) -> impl Iterator<Item = (UtcHour, u16, u16)> {
+pub(super) fn parts_by_hour(from: i64, until: i64) -> impl Iterator<Item = (UtcHour, u16, u16)> {
     (from.div_euclid(3_600)..=(until - 1).div_euclid(3_600)).map(move |hour| {
         let second = |at: i64| (at - hour * 3_600).clamp(0, 3_600) as u16;
         (UtcHour(hour), second(from), second(until))
@@ -163,7 +163,7 @@ fn parts_by_hour(from: i64, until: i64) -> impl Iterator<Item = (UtcHour, u16, u
 }
 
 /// The first part that isn't covered yet.
-fn not_in(covered: Option<&Covered>, mut from: u16, mut until: u16) -> Option<(u16, u16)> {
+pub(super) fn not_in(covered: Option<&Covered>, mut from: u16, mut until: u16) -> Option<(u16, u16)> {
     for &(start, end) in covered.into_iter().flat_map(Covered::parts) {
         if start <= from && from < end {
             from = end;

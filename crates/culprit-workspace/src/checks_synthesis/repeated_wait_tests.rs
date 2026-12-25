@@ -6,7 +6,7 @@ use culprit_model::{
     Counter, MeasurementScope, NativeIdentity, SharedResourceIdentity, SharedResourceKind, StateSourceCoverage,
     cause::CauseIdentity,
     derived_diagnosis::DerivedOutputCoverage,
-    ledger::EarlierPages,
+    ledger::{EarlierPages, HourPage},
     plan::ActivityClient,
     wait_resources::{ObservedWaitResource, WaitResourceKind},
 };
@@ -80,6 +80,20 @@ fn saved(poll: &Poll<'_>, member: Option<SharedResourceIdentity>) -> (Collection
     (source, rows.collect())
 }
 
+/// Saves the pages as the collector does.
+pub(super) fn keep(kept: &mut EarlierPages, hours: Vec<AnalyzedHour>) {
+    for AnalyzedHour { page, .. } in hours {
+        let same =
+            |known: &&mut HourPage| (&known.scope, &known.source, known.hour) == (&page.scope, &page.source, page.hour);
+        match kept.hours.iter_mut().find(same) {
+            Some(known) => {
+                take(known, page);
+            }
+            None => kept.hours.push(page),
+        }
+    }
+}
+
 struct Published {
     title: String,
     summary: String,
@@ -97,17 +111,7 @@ async fn published(member: Option<SharedResourceIdentity>, polls: &[Poll<'_>]) -
         let capture = seal_operational(source, rows).await;
         let original = capture.verified_original().unwrap();
         let replayed = policy.replay(&[&original], RECORDED_AT, &display(), vec![], after(&kept)).unwrap();
-        for page in replayed.hours.into_iter().map(|hour| hour.page) {
-            let same = |known: &&mut culprit_model::ledger::HourPage| {
-                (&known.scope, &known.source, known.hour) == (&page.scope, &page.source, page.hour)
-            };
-            match kept.hours.iter_mut().find(same) {
-                Some(known) => {
-                    take(known, page);
-                }
-                None => kept.hours.push(page),
-            }
-        }
+        keep(&mut kept, replayed.hours);
         let output = replayed.diagnosis;
         output.validate().unwrap();
         assert_eq!(output.description.output_coverage.findings, DerivedOutputCoverage::Evaluated);

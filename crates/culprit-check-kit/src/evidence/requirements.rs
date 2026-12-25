@@ -194,6 +194,8 @@ pub enum Requirement<'a> {
     /// In how many hours sessions waited for the same thing. A check asks for these hours too, so it runs only where the
     /// host has counted them.
     RepeatedWaits,
+    /// How long each statement was active in the last hour that is over, and in those before. It's the same with these.
+    SampledHours,
     Settings,
     /// Settings that all come from this group of the list, where the engine reads the list in groups.
     SettingsGroup(&'a str),
@@ -935,7 +937,7 @@ impl Requirement<'_> {
                 }
                 Some(Some(_)) => insufficient(message!("evidence.limits_too_short")),
             },
-            Self::RepeatedWaits => Available,
+            Self::RepeatedWaits | Self::SampledHours => Available,
             Self::Deadlocks if s.deadlocks().is_none() => insufficient(message!("evidence.no_deadlocks")),
             Self::ConfigurationApplicability => match contribution.configuration_applicability_problem(s) {
                 Some(problem) => Insufficient(problem),

@@ -132,7 +132,10 @@ pub(crate) fn analyze_operational_original_registered(
         }
         contributions = projection.contributions(read)?;
     } else if let Some(header) = source.observation.snapshot() {
-        captures.write(header.dataset, original, beside, &mut snapshot, &mut measured)?;
+        if let Some(seen) = captures.write(header.dataset, original, beside, &mut snapshot, &mut measured)? {
+            hours = seen.pages;
+            contributions.sampled_hours = Some(seen.unusual);
+        }
     } else if source.observation.samples().is_some() {
         hours = write_limits(original, captures, beside, &mut snapshot, &mut measured)?;
     } else if source.observation.activity().is_some() {

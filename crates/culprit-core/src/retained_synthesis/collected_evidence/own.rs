@@ -14,8 +14,9 @@ use crate::{
 };
 use culprit_check_kit::{evidence::limit_is_reached, outlook::EarlierLevels};
 use culprit_checks::{
-    ledger::{ReadInterval, SeenLimits, levels_before, see_limits},
+    ledger::{ReadInterval, SeenLimits, SeenSamples, levels_before, see_limits, see_samples},
     replica_lag::{Lasting, missing_confirmation},
+    sampled_share::subject_key,
 };
 use culprit_evidence::original_projection::{
     SelectedOriginals,
@@ -39,9 +40,9 @@ use culprit_model::{
 use culprit_protocol::{
     CollectionTarget, IntervalRecording, ObservedSample, ProjectedFindings, QueryIdGeneration, SourcePartition,
     saved_scan::{
-        CaptureSubject, CopyFact, DatabaseWaits, EarlierCapture, MeasuredRow, NameShared, OwnParts, ReadLimits,
-        SampledUse, SavedCapture, SavedRow, SavedScans, SavedSource, ScanAnswer, ScanCatalog, ScanParts, ScanRead,
-        ScanSources, ScanUse,
+        ActiveSamples, CaptureSubject, CopyFact, DatabaseWaits, EarlierCapture, MeasuredRow, NameShared, OwnParts,
+        ReadLimits, SampledUse, SavedCapture, SavedRow, SavedScans, SavedSource, ScanAnswer, ScanCatalog, ScanParts,
+        ScanRead, ScanSources, ScanUse,
     },
     wait_semantics::{WaitCounterObservation, counters::WaitCounterRead},
 };
@@ -140,7 +141,7 @@ pub trait SavedCaptures: RowRules {
         beside: Beside<'_>,
         snapshot: &mut SnapshotDraft,
         measured: &mut OperationalEvidence,
-    ) -> Result<()>;
+    ) -> Result<Option<SeenSamples>>;
 }
 
 /// Where an engine's facts and datasets stand in the unions of this package.
@@ -219,7 +220,7 @@ impl SavedCaptures for SharedCaptures {
         _beside: Beside<'_>,
         _snapshot: &mut SnapshotDraft,
         _measured: &mut OperationalEvidence,
-    ) -> Result<()> {
+    ) -> Result<Option<SeenSamples>> {
         Err(locate_error!(invalid()))
     }
 }
@@ -298,7 +299,7 @@ where
         beside: Beside<'_>,
         snapshot: &mut SnapshotDraft,
         measured: &mut OperationalEvidence,
-    ) -> Result<()> {
+    ) -> Result<Option<SeenSamples>> {
         let subject = CaptureSubject::of(&original.source().target).ok_or_else(|| locate_error!(invalid()))?;
         let ScanUse::Read(read) = self.answer(SavedSource::Snapshot(dataset), subject) else {
             return Err(locate_error!(invalid()));
@@ -328,10 +329,11 @@ where
                     rows,
                     complete,
                 };
-                let parts = explain(&capture)?;
+                let mut parts = explain(&capture)?;
+                let sampled = parts.sampled.take();
                 write_parts(parts, source, &capture.rows, complete, snapshot, measured)?;
                 snapshot.settings = settings;
-                Ok(())
+                sampled.map(|sampled| add_up_samples(original, beside, &sampled, measured)).transpose()
             }
             ScanRead::Facts(explain) => {
                 let source = original.source();
@@ -350,17 +352,42 @@ where
                     complete,
                 };
                 let parts = explain(&capture)?;
-                write_parts(parts, source, &[], complete, snapshot, measured)
+                write_parts(parts, source, &[], complete, snapshot, measured)?;
+                Ok(None)
             }
-            ScanRead::Waits(explain) => write_waits(explain, original, snapshot, measured),
+            ScanRead::Waits(explain) => {
+                write_waits(explain, original, snapshot, measured)?;
+                Ok(None)
+            }
             ScanRead::Copies(explain) => {
                 let copies = |original| copies(original, self.fact, explain);
-                write_copies(copies(original)?, beside.before.map(copies).transpose()?, original, snapshot, measured)
+                write_copies(copies(original)?, beside.before.map(copies).transpose()?, original, snapshot, measured)?;
+                Ok(None)
             }
             // Neither is a snapshot of something. See `write_limits` and `crowds::read`.
             ScanRead::Limits(_) | ScanRead::SharedWaits(_) => Err(locate_error!(invalid())),
         }
     }
+}
+
+/// Adds what the samples of this capture say to the hours before. A finding is about an hour that is over, so the capture
+/// can have no sample of its statement any more. Its reading then stands for it.
+fn add_up_samples(
+    original: &NativeProjection<'_>,
+    beside: Beside<'_>,
+    sampled: &ActiveSamples,
+    measured: &mut OperationalEvidence,
+) -> Result<SeenSamples> {
+    let saved = beside.earlier.map_or(&[][..], |earlier| &earlier.hours);
+    let seen = see_samples(&read_of(original)?, sampled, saved)?;
+    for hour in &seen.unusual {
+        let of_it = sampled.statements.iter().find(|statement| statement.id == hour.statement);
+        let rows = of_it.map_or(std::slice::from_ref(&sampled.row), |statement| &statement.rows);
+        for &position in rows {
+            measured.record_subject(subject_key(&hour.statement).to_owned(), position);
+        }
+    }
+    Ok(seen)
 }
 
 /// The rows of a capture that keeps nothing but the engine's own facts.
@@ -417,6 +444,7 @@ where
         measured: selected,
         about,
         about_the_server,
+        sampled: _, // See `add_up_samples`.
     } = parts;
     match sources {
         ScanSources::Explained(outcomes) => {
