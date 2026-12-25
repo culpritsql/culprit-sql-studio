@@ -92,11 +92,6 @@ impl FileReader {
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn is_busy(&self) -> bool {
-        self.worker.available_permits() == 0
-    }
-
     pub(crate) fn shutdown(&self) -> SourceShutdown {
         self.fence.shutdown()
     }

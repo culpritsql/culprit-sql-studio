@@ -1,12 +1,18 @@
 //! A statement a person started has finished only when SQLite has let go of it.
 use crate::{
-    SqliteProvider,
+    FileReadObservation, FileReadObserver, SqliteProvider,
     interruptions::{Behavior, Engine, Event, TABLE, interruptions},
 };
 use culprit_model::{Result, interactive::ExplainMode};
 use culprit_protocol::{SourceShutdown, connection::ConnectionSpec};
 use rusqlite::Connection;
-use std::{sync::Mutex, time::Duration};
+use std::{
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::Duration,
+};
 
 #[derive(Clone, Copy, Debug)]
 enum Call {
@@ -15,8 +21,28 @@ enum Call {
     Explain,
 }
 
+/// How many statements run right now. One that still waits for its turn isn't among them.
+#[derive(Clone, Default)]
+struct Running(Arc<AtomicUsize>);
+
+impl FileReadObserver for Running {
+    fn partial_coverage(&self) {}
+
+    fn reader_started(&self) -> FileReadObservation {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        let running = self.0.clone();
+        FileReadObservation {
+            checkpoint: Arc::new(|_, _| {}),
+            settle: Box::new(move |_| {
+                running.fetch_sub(1, Ordering::SeqCst);
+            }),
+        }
+    }
+}
+
 struct Scripted {
     provider: SqliteProvider,
+    running: Running,
     /// Deleted with this value.
     _file: tempfile::NamedTempFile,
     /// Holds the file's lock for as long as the test needs it.
@@ -57,7 +83,9 @@ impl Engine for Scripted {
             database: Some(file.path().display().to_string()),
             ..Default::default()
         };
-        Self { provider: SqliteProvider::new(&spec).unwrap(), _file: file, _writer: Mutex::new(writer) }
+        let running = Running::default();
+        let provider = SqliteProvider::new_in(&spec, crate::DRIVER.owner(), Some(Arc::new(running.clone()))).unwrap();
+        Self { provider, running, _file: file, _writer: Mutex::new(writer) }
     }
 
     async fn call(&self, call: Call) -> Result<()> {
@@ -75,14 +103,13 @@ impl Engine for Scripted {
         self.provider.source_shutdown()
     }
 
-    /// One worker runs every statement on a file, so it is busy exactly while a statement runs.
     /// There is no server to ask. A plan or a row is the proof, and `call` checks those.
     fn received(&self) -> bool {
         true
     }
 
     async fn reached(&self, event: Event) {
-        while self.provider.reader.is_busy() != (event == Event::StatementStarted) {
+        while (self.running.0.load(Ordering::SeqCst) > 0) != (event == Event::StatementStarted) {
             tokio::time::sleep(Duration::from_millis(2)).await;
         }
     }
