@@ -58,6 +58,13 @@ fn only_a_proven_pre_dispatch_stop_can_leave_resource_clocks_unchanged() {
     assert!(matches!(Outcome::after_stop(CollectionStop::PressureUnavailable, None, before_start), Outcome::Pressure));
     let unavailable = Outcome::after_stop(CollectionStop::SourceUnavailable, None, before_start);
     assert!(matches!(unavailable, Outcome::ReadStopped));
+    // A wrong saved connection is known before anything is sent. An answer that says the same is the server's.
+    let wrong = |work| Outcome::after_stop(CollectionStop::SourceUnavailable, Some(ErrorCode::InvalidInput), work);
+    assert!(matches!(wrong(before_start), Outcome::NotStarted));
+    assert!(matches!(wrong(ended), Outcome::ReadStopped));
+    let failed =
+        Outcome::after_stop(CollectionStop::SourceUnavailable, Some(ErrorCode::ConnectionFailed), before_start);
+    assert!(matches!(failed, Outcome::ReadStopped));
 }
 
 #[test]

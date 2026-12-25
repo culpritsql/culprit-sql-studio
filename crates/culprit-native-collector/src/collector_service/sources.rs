@@ -1,43 +1,53 @@
 //! Source profiles and native allocation are available only after successful recovery.
 
-use super::{CollectorConfig, ServiceRun, SourceHost, SourceMode, file_feeds, monitoring, restore::RecoveredOutbox};
+use super::{
+    CollectorConfig, ServiceRun, SourceHost, SourceMode, SourceWorkers, file_feeds, monitoring,
+    restore::RecoveredOutbox,
+};
 use crate::collector::{
     delivery::{object_store::ObjectRecoveryStore, recovery::RecoveryStore},
-    fleet::{FleetJournal, FleetRunner},
+    fleet::{FleetJournal, FleetRunner, saved_inventory},
     outbox::Outbox,
     service::ServiceReporter,
 };
 use culprit_auth::CredentialResolver;
 use culprit_core::{evidence::NativeRange, telemetry::FleetInventory};
-use culprit_model::{Result, error_detail::CollectionStop};
+use culprit_model::{Error, Result, error_detail::CollectionStop};
 use culprit_protocol::FleetHealthInventory;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
+/// The folder of the fleet's journal inside the state directory.
+const FLEET_STATE: &str = "fleet";
+
+/// Give each connection its own credentials. The ones that can't be used are returned with the reason.
 pub(super) fn bind<H: SourceHost>(
-    mut host: H,
+    host: &mut H,
     config: &CollectorConfig,
     credentials: &dyn CredentialResolver,
-) -> Result<H> {
-    let routes: BTreeSet<_> = config
-        .inventory
-        .targets
-        .iter()
-        .filter(|target| target.shard == config.shard)
-        .map(|target| target.connection.as_str())
-        .collect();
-    for connection in routes {
-        let auth = host.checked_auth(connection)?;
-        if file_feeds::file_only_route(config, connection) {
-            continue;
-        }
-        if auth.uses_token_provider()
-            && let Some(profile) = config.source_credentials.get(connection)
-        {
-            host = host.with_tokens(connection, credentials.database(profile)?)?;
-        }
-        host.validate_target(connection)?;
+) -> BTreeMap<String, Error> {
+    let assigned = config.inventory.targets.iter().filter(|target| target.shard == config.shard);
+    let connections: BTreeSet<_> = assigned.map(|target| target.connection.as_str()).collect();
+    let refusal =
+        |connection: &str| Some((connection.to_owned(), bind_one(host, config, credentials, connection).err()?));
+    connections.into_iter().filter_map(refusal).collect()
+}
+
+fn bind_one<H: SourceHost>(
+    host: &mut H,
+    config: &CollectorConfig,
+    credentials: &dyn CredentialResolver,
+    connection: &str,
+) -> Result<()> {
+    let auth = host.checked_auth(connection)?;
+    if file_feeds::file_only_route(config, connection) {
+        return Ok(());
     }
-    Ok(host)
+    if auth.uses_token_provider()
+        && let Some(profile) = config.source_credentials.get(connection)
+    {
+        host.bind_tokens(connection, credentials.database(profile)?)?;
+    }
+    host.validate_target(connection)
 }
 
 pub(super) enum Sources<H> {
@@ -52,7 +62,7 @@ pub(super) struct Collection<H> {
 
 pub(super) async fn activate<H: SourceHost>(
     run: &ServiceRun<'_>,
-    host: H,
+    mut host: H,
     credentials: &dyn CredentialResolver,
     store: &ObjectRecoveryStore,
     recovered: &mut RecoveredOutbox,
@@ -63,12 +73,14 @@ pub(super) async fn activate<H: SourceHost>(
     if run.mode == SourceMode::DeliveryOnly {
         return Ok(Some(Sources::DeliveryOnly));
     }
-    let host = bind(host, run.config, credentials)?;
+    let unusable = bind(&mut host, run.config, credentials);
     host.restore_approvals(&recovered.outbox.delivery(), Default::default(), run.cancellation).await?;
     if run.cancellation.is_cancelled() {
         return Ok(None);
     }
-    let enrollment = monitoring::Enrollment::resolve(&host, run.config)?;
+    let (state, shard) = (run.config.state.join(FLEET_STATE), run.config.shard.clone());
+    let saved = host.workers().run(move || saved_inventory(&state, &shard)).await?;
+    let enrollment = monitoring::Enrollment::resolve_knowing(&host, run.config, monitoring::Known { unusable, saved })?;
     enrollment.file_feeds.restore(&mut recovered.outbox, store, run.cancellation).await?;
     enable_collection(run, &enrollment, recovered).await?;
     if run.cancellation.is_cancelled() {
@@ -112,7 +124,7 @@ impl<H: SourceHost> Sources<H> {
         let config = run.config;
         let shard = &config.shard;
         let backend = collection.enrollment.backend(&collection.host);
-        let journal = FleetJournal::open(&config.state.join("fleet"), inventory, shard).await?;
+        let journal = FleetJournal::open(&config.state.join(FLEET_STATE), inventory, shard).await?;
         Ok(Some(Fleet { backend, inventory, shard, journal }))
     }
 }

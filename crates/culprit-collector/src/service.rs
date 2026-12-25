@@ -115,6 +115,11 @@ pub trait ServiceReporter: Sync {
 pub enum SourceNotice {
     Wait(GroupWait),
     Unreadable(UnreadableRecord),
+    /// Its saved settings are wrong, so no server is asked. The other connections go on.
+    Unusable {
+        connection: String,
+        cause: String,
+    },
     /// Only this database waits, and only a person can end the wait.
     Changed(DatabaseChange),
     /// Somebody accepted the new database, so it is read from the beginning.

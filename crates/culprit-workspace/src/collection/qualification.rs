@@ -103,13 +103,16 @@ impl Workspace {
             #[cfg(test)]
             crate::connection::route_change_test::after_snapshot();
             let connections = self.connections();
-            let saved = crate::connection::native_revision_for(&stored)?;
-            let current = connections.native_route_revision(binding.connection())?;
-            if saved != binding.route_revision() || current != saved {
+            let provider = || -> Result<_> {
+                let saved = crate::connection::native_revision_for(&stored)?;
+                let current = connections.native_route_revision(binding.connection())?;
+                let approved = saved == binding.route_revision() && current == saved;
+                Ok((approved, connections.registration_in(self.roster().require(&stored.engine)?)?))
+            };
+            // A connection that can't be used gets no approval. The other ones keep theirs.
+            let Ok((true, registration)) = provider() else {
                 continue;
-            }
-            let engine = self.roster().require(&stored.engine)?;
-            let registration = connections.registration_in(engine)?;
+            };
             if registration.qualification_component() != Some(&binding.receipt().component)
                 || registration.native_issuer().is_none()
             {

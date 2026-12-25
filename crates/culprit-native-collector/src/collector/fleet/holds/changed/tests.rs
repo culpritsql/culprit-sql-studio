@@ -1,4 +1,4 @@
-use crate::collector::fleet::{FleetJournal, FleetRunner, accept_database, holds::tests::servers, test_support::*};
+use crate::collector::fleet::{FleetJournal, FleetRunner, accept_database, test_support::*};
 use culprit_collector::service::SourceNotice;
 use culprit_core::telemetry::{FleetInventory, ScheduledCollection, SnapshotDataset};
 use culprit_model::{DatabaseIdentity, ErrorDetail, error_detail::CollectionStop};
@@ -24,7 +24,9 @@ fn kind(notice: &SourceNotice) -> (&'static str, String, Option<String>) {
         SourceNotice::Accepted(change) => {
             ("accepted", change.database.connection.clone(), change.database.found.incarnation.clone())
         }
-        SourceNotice::Wait(_) | SourceNotice::Unreadable(_) => panic!("no read was lost"),
+        SourceNotice::Wait(_) | SourceNotice::Unreadable(_) | SourceNotice::Unusable { .. } => {
+            panic!("no read was lost")
+        }
     }
 }
 

@@ -1,22 +1,11 @@
 use super::*;
 use crate::collector::fleet::{FleetJournal, FleetRunner, test_support::*};
-use culprit_core::telemetry::{FleetInventory, ScheduledCollection, SnapshotDataset};
+use culprit_core::telemetry::{ScheduledCollection, SnapshotDataset};
 use culprit_model::error_detail::CollectionStop;
 use culprit_protocol::{CollectionStatus, FleetCollectionEvent};
 use tokio_util::sync::CancellationToken;
 
 /// "first" and "second" share a pool, and "other" is a server of its own.
-pub(super) fn servers(collection: ScheduledCollection) -> FleetInventory {
-    let mut inventory = inventory(collection);
-    let target = inventory.targets.remove(0);
-    for (name, group) in [("first", "pool"), ("second", "pool"), ("other", "server")] {
-        let mut target = target.clone();
-        (target.id, target.connection, target.admission_group) = (name.into(), name.into(), group.into());
-        inventory.targets.push(target);
-    }
-    inventory
-}
-
 #[tokio::test(start_paused = true)]
 async fn a_read_that_may_still_run_holds_its_pool_and_no_other_server() {
     for collection in [

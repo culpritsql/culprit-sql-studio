@@ -170,6 +170,8 @@ pub struct FleetSummary {
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
 pub enum MonitoringGapReason {
+    /// Nothing of the target is read until somebody corrects its saved connection.
+    ConnectionUnusable,
     Undeclared,
     Unqualified,
     MissingApproval,
@@ -184,7 +186,8 @@ pub enum MonitoringGapReason {
     Capacity,
 }
 
-/// Configured logical labels only. Native proof, identifiers, SQL and credentials never enter enrollment output.
+/// Configured names, and why a connection can't be used. Native proof, SQL and credentials never enter enrollment
+/// output.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
@@ -192,6 +195,10 @@ pub struct MonitoringGap {
     pub target: String,
     pub recipe_id: Option<String>,
     pub reason: MonitoringGapReason,
+    /// What is wrong with the saved connection.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub cause: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]

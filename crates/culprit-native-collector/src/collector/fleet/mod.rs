@@ -22,7 +22,7 @@ mod windows;
 mod work;
 pub use admission_state::MIN_RESOURCE_GAP_SECONDS;
 pub use holds::{UnsettledRead, UnsettledReads, settle_outbox};
-pub use journal::{FleetJournal, accept_database, recorded_gaps};
+pub use journal::{FleetJournal, accept_database, recorded_gaps, saved_inventory};
 
 use crate::collector::capture::CollectionAdmissionWindow;
 use crate::collector::outbox::{Outbox, UnsettledCapture};
@@ -36,6 +36,7 @@ use culprit_model::{
 };
 use culprit_protocol::{CaptureFileDomain, CaptureFileManifest, FleetScheduleRetry};
 use schedule::{Scheduler, Work};
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 use storage::CaptureStorage;
 use tokio::sync::watch;
@@ -179,6 +180,8 @@ pub struct FleetRunner<'a> {
     diagnostics: crate::collector::diagnostics::DiagnosticPolicies,
     investigations: investigations::Investigations,
     holds: holds::Holds,
+    /// By connection, what is wrong with it. Each is named once.
+    unusable: BTreeMap<String, String>,
 }
 impl<'a> FleetRunner<'a> {
     pub fn new(
@@ -190,12 +193,17 @@ impl<'a> FleetRunner<'a> {
     ) -> Result<Self> {
         let scheduler = Scheduler::new(inventory, shard)?;
         journal.validate_assignment(inventory, shard)?;
-        for target in inventory.targets.iter().filter(|target| target.shard == shard) {
-            backend.validate_target(&target.connection)?;
+        let connections = inventory.targets.iter().filter(|target| target.shard == shard);
+        let connections = connections.map(|target| target.connection.as_str()).collect::<BTreeSet<_>>();
+        let refusal = |connection: &&str| Some((connection.to_string(), backend.validate_target(connection).err()?));
+        let unusable = connections.iter().filter_map(refusal).collect::<BTreeMap<_, _>>();
+        // The backend refuses each of their reads before it starts. Without any other connection there is nothing to do.
+        if let Some((_, error)) = unusable.first_key_value().filter(|_| unusable.len() == connections.len()) {
+            return Err(error.clone());
         }
         let mut diagnostics = crate::collector::diagnostics::DiagnosticPolicies::from_inventory(inventory, shard)?;
         let connections = diagnostics.connections().into_iter().map(str::to_owned).collect::<Vec<_>>();
-        for connection in connections {
+        for connection in connections.into_iter().filter(|connection| !unusable.contains_key(connection)) {
             diagnostics = diagnostics.with_recipes(&connection, backend.telemetry_recipes(&connection)?)?;
         }
         Ok(Self {
@@ -209,6 +217,7 @@ impl<'a> FleetRunner<'a> {
             diagnostics,
             investigations: investigations::Investigations::new(inventory, shard),
             holds: holds::Holds::default(),
+            unusable: unusable.into_iter().map(|(connection, error)| (connection, error.message)).collect(),
         })
     }
     pub fn with_recovery(
@@ -302,6 +311,9 @@ impl<'a> FleetRunner<'a> {
         let mut summary = FleetSummary::default();
         if cancellation.is_cancelled() {
             return Ok(summary);
+        }
+        for (connection, cause) in std::mem::take(&mut self.unusable) {
+            notice(&SourceNotice::Unusable { connection, cause })?;
         }
         self.initialize(cancellation, |retry| planned(PlannedWait::Retry(retry))).await?;
         self.check_holds(max_work, None, &mut notice).await?;

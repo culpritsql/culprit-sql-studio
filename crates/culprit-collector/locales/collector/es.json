@@ -1,6 +1,7 @@
 {
   "_meta": {
     "source_hashes": {
+      "collector.file_feed.other_engine": "0594217eec4040999e4847334e272878bfc85db6bdda50c108fd5dce2bed737d",
       "collector.quarantine.archive": "47b87535a91103b50efa4cd130133a5aadbf4048beae22ca3ccb3d7f7c416f5f",
       "collector.quarantine.capture": "4020ede0efbd4a409c01c5614f8be8990147cb342791daa7a8eac885e1d9053a",
       "collector.quarantine.count": "baf1f9d211371c662c38b144e03c997ac592924c4c9554fd02cc1edd1fc74db1",
@@ -34,11 +35,13 @@
       "collector.ready.reads_stopped": "92b2f09e7c73ff565591c3a951665564687feabc809a562586188537b099a08b",
       "collector.ready.starting": "9684c7e8e580b2d709baa54e05278e6e118c37552eb41bf2d5b6a0ce7bbf2e5d",
       "collector.ready.warehouse_sign_in": "4e95b5d1bac3778e0a2b971387db668531783baae1c5bab932c86fddb37e7e81",
+      "collector.source.connection_unusable": "6c7814292a5b9898034cf91526133ca211d794bdbed14666228aeb68f96a50a6",
       "collector.source.database_accepted": "57104dc07b4571c31becc69adb3de8d7040e15e557853fee1874ba7fda9ca67a",
       "collector.source.database_changed": "e326c3eb04955e9d579c256ede303661f6315c72f7747a47bf80596bf071ce12",
       "collector.source.database_not_held": "8c247c0e8a790bcecf9f3f8b196abf6960bdeb11a1d711fb8da9235633bdad00",
       "collector.source.held": "18430e457eefb34bedeb0acf114035e474c7bef49cd4a3bfced741f15f6548b7",
       "collector.source.held_unreadable": "37a40dfff257aa57890e48b4f3c7a239bea328824f2995be0d5e94995470d28b",
+      "collector.source.invalid_reads": "fd87b811a7ab770c8200375f9ec8b2988a1722cf3a76ac4614ed62a104d695ee",
       "collector.source.operator": "b7f9612fdf72153b04ba0d3b54aef0586349e6306fe867e7c1e292161179c52b",
       "collector.source.operator_record": "76e2f8f3a61c5ad2a65bd0da874b920db83ae4db703fc6b688702f51ec04b64a",
       "collector.source.reason.ended": "f1a33849e610aa911dc97646e2259935327f82f1fe49417deedcfd81b574cec5",
@@ -114,6 +117,7 @@
       "outbox.unsupported_format": "1f776173ab0e5bd6d3377aa56e8f5b5e7432a856a261ca2eda348c35a9a6c1c3"
     }
   },
+  "collector.file_feed.other_engine": "Los archivos de registro son de {expected}, pero esta conexión guardada lleva a {found}.",
   "collector.quarantine.archive": "Cuarentenas en el registro de archivado",
   "collector.quarantine.capture": "La captura {observation} está en cuarentena. Regla: {rule}.",
   "collector.quarantine.count": "Cuarentenas para {rule}: {count}.",
@@ -147,11 +151,13 @@
   "collector.ready.reads_stopped": "El recopilador ha dejado de leer. Programaciones atrasadas: {count}.",
   "collector.ready.starting": "El recopilador todavía se está iniciando.",
   "collector.ready.warehouse_sign_in": "El recopilador no puede iniciar sesión en {store}, así que no se envía nada. El archivo conserva las capturas. Motivo: {reason}",
+  "collector.source.connection_unusable": "No se lee nada a través de {connection}, porque esta conexión guardada no se puede usar. Corríjala y reinicie el recopilador. Todas las demás conexiones continúan. Motivo: {cause}",
   "collector.source.database_accepted": "Se aceptó la nueva base de datos de {connection}. El recopilador la lee desde el principio.",
   "collector.source.database_changed": "{connection} lleva a otra base de datos que antes, así que el recopilador ya no la lee. Las demás bases de datos continúan. Esperada: {expected}. Encontrada: {found}. Si la conexión es incorrecta, corrígela y reinicia el recopilador. Si la nueva base de datos es la correcta, ejecuta 'culprit collect admission accept-database {connection} --state \"{state}\"'. El recopilador la lee entonces desde el principio.",
   "collector.source.database_not_held": "El recopilador cuyo estado está en {state} no espera ninguna decisión sobre {connection}, así que no hay ninguna base de datos que aceptar.",
   "collector.source.held": "El grupo {group} espera: es posible que una lectura anterior de {connection} siga ejecutándose en su servidor. {reason} Lleva esperando {held} y la próxima comprobación será en {next_check}. Si has verificado que la lectura ha terminado, ejecuta 'culprit collect admission acknowledge {observation} --source-quiescent'.",
   "collector.source.held_unreadable": "El grupo {group} espera: es posible que una lectura anterior de {connection} siga ejecutándose en su servidor. Lleva esperando {held} y la próxima comprobación será en {next_check}. El registro de esa lectura no se puede leer ni escribir, así que ningún comando puede terminar la espera todavía. Verifica que la lectura ha terminado y elimina {file}. La próxima comprobación escribirá un registro nuevo y aquí aparecerá el comando.",
+  "collector.source.invalid_reads": "El proveedor instalado de este motor declara una lista de lecturas no válida, por lo que el recopilador no lo usa. Instale un proveedor corregido.",
   "collector.source.operator": "Alguien debe verificar que la lectura ha terminado y después ejecutar 'culprit collect admission acknowledge'. El comando completo está en el registro del recopilador.",
   "collector.source.operator_record": "Alguien debe verificar que la lectura ha terminado y después eliminar su registro de lectura. El recopilador indica el archivo en su propio registro.",
   "collector.source.reason.ended": "El servidor confirmó que la lectura ha terminado.",

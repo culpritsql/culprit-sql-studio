@@ -42,6 +42,8 @@ pub(super) struct Backend {
     /// The next read of this connection is lost, and nobody knows whether it still runs.
     pub(super) loses: Mutex<Option<String>>,
     pub(super) unsettled: Mutex<Vec<UnsettledRead>>,
+    /// These saved connections can't be used.
+    pub(super) wrong: Mutex<Vec<&'static str>>,
     /// The queue refuses this connection, because it remembers a lost read.
     pub(super) refused: Mutex<Option<String>>,
     /// What the server says about the lost read, one answer for each question. Nothing more to say means no answer.
@@ -93,6 +95,7 @@ impl Backend {
             reads: Mutex::default(),
             loses: Mutex::default(),
             unsettled: Mutex::default(),
+            wrong: Mutex::default(),
             refused: Mutex::default(),
             answers: Mutex::default(),
             questions: Mutex::default(),
@@ -101,7 +104,10 @@ impl Backend {
 }
 #[async_trait]
 impl FleetBackend<BuiltinCaptureFiles> for Backend {
-    fn validate_target(&self, _: &str) -> Result<()> {
+    fn validate_target(&self, connection: &str) -> Result<()> {
+        if self.wrong.lock().unwrap().contains(&connection) {
+            return Err(culprit_model::Error::invalid(format!("{connection} is wrong")));
+        }
         Ok(())
     }
     async fn unsettled_reads(&self, _: &[UnsettledCapture]) -> Result<UnsettledReads> {
@@ -146,6 +152,10 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
         _: &CancellationToken,
         admission: FleetSourceAdmission,
     ) -> FleetCaptureOutcome<BuiltinCaptureFiles> {
+        if let Err(error) = self.validate_target(connection) {
+            let source_work = SourceWorkState::NotStarted;
+            return FleetCaptureOutcome { result: Err(error), diagnostic: None, source_work, attempt: None };
+        }
         let result = async {
             admission.window.check_start()?;
             self.start(connection)?;
@@ -269,6 +279,17 @@ pub(super) fn inventory(collection: ScheduledCollection) -> FleetInventory {
             }],
         }],
     }
+}
+#[cfg(test)]
+pub(super) fn servers(collection: ScheduledCollection) -> FleetInventory {
+    let mut inventory = inventory(collection);
+    let target = inventory.targets.remove(0);
+    for (name, group) in [("first", "pool"), ("second", "pool"), ("other", "server")] {
+        let mut target = target.clone();
+        (target.id, target.connection, target.admission_group) = (name.into(), name.into(), group.into());
+        inventory.targets.push(target);
+    }
+    inventory
 }
 pub(super) fn periodic_job(work: Work) -> Job {
     let Work::Scheduled(job) = work else { panic!("expected a configured periodic job") };

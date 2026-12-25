@@ -424,12 +424,20 @@ impl Workspace {
         connection: &str,
         provider: Arc<dyn culprit_auth::DatabaseTokenProvider>,
     ) -> Result<Workspace> {
+        self.bind_connection_tokens(connection, provider)?;
+        Ok(self)
+    }
+    fn bind_connection_tokens(
+        &mut self,
+        connection: &str,
+        provider: Arc<dyn culprit_auth::DatabaseTokenProvider>,
+    ) -> Result<()> {
         if self.connection_tokens.contains_key(connection) {
             return Err(Error::invalid(culprit_model::t!("engine.credentials.invalid_profile")));
         }
         let registered = RegisteredTokenProvider::new(provider)?;
         self.connection_tokens.insert(connection.into(), registered);
-        Ok(self)
+        Ok(())
     }
     #[cfg(feature = "collector")]
     fn tokens_for(&self, connection: &str) -> Option<&RegisteredTokenProvider> {

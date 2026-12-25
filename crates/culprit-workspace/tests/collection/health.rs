@@ -46,6 +46,7 @@ fn withheld_standard_sources_are_machine_visible_without_blocking_pod_readiness(
             target: "configured-target".into(),
             recipe_id: Some("native.baseline".into()),
             reason: MonitoringGapReason::Unqualified,
+            cause: None,
         }],
         omitted_gaps: 0,
     };

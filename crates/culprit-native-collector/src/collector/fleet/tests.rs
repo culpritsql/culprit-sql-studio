@@ -10,6 +10,7 @@ mod readiness;
 mod remote_receipts;
 mod scheduler_persistence;
 mod top_queries;
+mod unusable;
 
 #[tokio::test]
 async fn complete_snapshot_operations_keep_unavailable_partial_and_empty_native_coverage_distinct() {

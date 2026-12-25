@@ -305,6 +305,7 @@
   "service.monitoring.cadence": "{target} / {recipe}: no feasible standard cadence fits the existing shared-resource allowance.",
   "service.monitoring.capacity": "{target} / {recipe}: the intersected capture allowance cannot fit the archive contract.",
   "service.monitoring.conflicting_schedule": "{target} / {recipe}: an explicit schedule already uses this schedule identity.",
+  "service.monitoring.connection_unusable": "{target}: nothing is read, because its saved connection can't be used. Correct it and restart the collector. All other targets go on. Reason: {cause}",
   "service.monitoring.missing_approval": "{target} / {recipe}: the original issued approval is missing, retired or does not match this route.",
   "service.monitoring.more_gaps": "{count, plural, one {# additional gap is available in JSON output.} other {# additional gaps are available in JSON output.}}",
   "service.monitoring.schedule_capacity": "{target} / {recipe}: the bounded schedule capacity is full; this source remains unscheduled.",

@@ -27,7 +27,7 @@ use crate::collector::{
 };
 use culprit_core::telemetry::BuiltinCaptureFiles;
 use culprit_core::telemetry::*;
-use culprit_model::{EngineId, error::Result, plan::NativeLogLimits};
+use culprit_model::{EngineId, Error, error::Result, plan::NativeLogLimits};
 use culprit_protocol::connection_control::AttemptPurpose;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -138,6 +138,14 @@ pub(super) fn file_only_route(config: &CollectorConfig, connection: &str) -> boo
             })
         })
 }
+/// The files say nothing about a connection to another engine.
+fn of_engine(route: SavedSource, resource: &SharedResourceIdentity) -> Result<SavedSource> {
+    if route.engine == resource.engine {
+        return Ok(route);
+    }
+    let (expected, found) = (resource.engine.as_str(), route.engine.as_str());
+    Err(Error::invalid(culprit_model::t!("collector.file_feed.other_engine", expected = expected, found = found)))
+}
 fn label(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 128
@@ -162,17 +170,25 @@ pub struct BoundFeed {
 }
 
 impl Assignments {
-    pub fn resolve(config: &CollectorConfig, host: &impl SourceHost) -> Result<Self> {
+    /// A feed whose saved connection can't be read, or is another engine's, joins the `unusable` ones.
+    pub fn resolve(
+        config: &CollectorConfig,
+        host: &impl SourceHost,
+        unusable: &mut BTreeMap<String, Error>,
+    ) -> Result<Self> {
         let mut assignments = Self::default();
         for feed in &config.file_feeds {
             let (target, resource) = feed.target(config)?;
-            if target.shard != config.shard {
+            if target.shard != config.shard || unusable.contains_key(&target.connection) {
                 continue;
             }
-            let route = host.saved_source(&target.connection)?;
-            if route.engine != resource.engine {
-                return Err(invalid());
-            }
+            let route = match host.saved_source(&target.connection).and_then(|route| of_engine(route, resource)) {
+                Ok(route) => route,
+                Err(error) => {
+                    unusable.insert(target.connection.clone(), error);
+                    continue;
+                }
+            };
             let id = feed.id(resource)?;
             if file_only_route(config, &target.connection) {
                 assignments.file_only.insert(target.connection.clone());

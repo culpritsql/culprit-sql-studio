@@ -15,6 +15,7 @@ use culprit_native_collector::collector::{
 use culprit_protocol::{
     SourceWorkState,
     collector_fleet::{IntervalDiscoveryPage, IntervalDiscoveryRequest},
+    recipes::recipe_catalog_is_valid,
 };
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
@@ -29,13 +30,15 @@ impl Workspace {
         self.validate_target(connection)
     }
 
-    /// Validate connection existence, roster admission, installed driver, and `(engine, auth)` compatibility
-    /// before resolving any background source credential profile.
+    /// Validate connection existence, roster admission, installed driver, its declared reads, and `(engine, auth)`
+    /// compatibility before resolving any background source credential profile.
     pub(crate) fn validate_target_route(&self, connection: &str) -> Result<crate::store::StoredConnection> {
         let stored = self.store.get_declared(connection)?;
         let engine = self.roster.require(&stored.engine)?;
         let connections = self.connections();
-        connections.registration_in(engine)?;
+        if !recipe_catalog_is_valid(connections.registration_in(engine)?.telemetry_recipes()) {
+            return Err(Error::invalid(culprit_model::t!("collector.source.invalid_reads")));
+        }
         connections.validate_supported_auth(engine, &stored.auth)?;
         Ok(stored)
     }

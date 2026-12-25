@@ -339,7 +339,8 @@ impl CollectorHealth {
                 }
             }),
             // Only the log names a record.
-            SourceNotice::Unreadable(_) => Ok(()),
+            // The reads of an unusable connection fail, and that counts here.
+            SourceNotice::Unreadable(_) | SourceNotice::Unusable { .. } => Ok(()),
         }
     }
     pub fn source_disabled(&self) -> Result<()> {

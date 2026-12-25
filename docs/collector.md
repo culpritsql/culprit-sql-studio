@@ -1120,6 +1120,12 @@ text details and the metric `culprit_collector_monitoring_gaps`. Missing standar
 unready. When nothing is admitted, archive delivery and retained analysis can continue. Interval-discovery work for Query
 Store history requires separate qualification; an approval for its capture alone does not authorize that work.
 
+A saved connection that can't be used stops only its own targets. That can be a missing connection, one of an engine
+that this build lacks, or a sign-in that can't work unattended. The start names each such target in a gap
+`connection-unusable` with the cause, sends nothing to its server and goes on with all others. Correct the connection
+and restart the collector. If no connection can be used, the start ends with the first cause.
+`culprit collect service validate` still fails on the first connection that is wrong.
+
 An inventory may add targets and schedules to a saved state. The new ones start like those of a new collector, and the
 others keep their progress. Automatic periods can grow, because more targets share the same time. An inventory that
 leaves out or changes a saved target or schedule is refused, so no checkpoint and no pending work is lost.

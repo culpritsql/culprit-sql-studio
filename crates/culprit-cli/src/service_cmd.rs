@@ -202,6 +202,17 @@ pub(crate) fn print_notice(notice: &SourceNotice, out: &Out) -> Result<()> {
     match notice {
         SourceNotice::Wait(wait) => print_wait(wait, out),
         SourceNotice::Unreadable(record) => print_unreadable(record, out),
+        SourceNotice::Unusable { connection, cause } if out.format() == Format::Json => {
+            out.event(serde_json::json!({"kind": "connection-unusable", "connection": connection, "cause": cause}))
+        }
+        SourceNotice::Unusable { connection, cause } => {
+            out.warning(&culprit_model::t!(
+                "collector.source.connection_unusable",
+                connection = connection,
+                cause = cause
+            ));
+            Ok(())
+        }
         SourceNotice::Changed(change) if out.format() == Format::Json => {
             print_database("database-changed", change, out)
         }
@@ -543,6 +554,10 @@ fn enrollment_gap(gap: &MonitoringGap) -> culprit_model::i18n::Message {
     let target = &gap.target;
     let recipe = gap.recipe_id.as_deref().unwrap_or("");
     match gap.reason {
+        MonitoringGapReason::ConnectionUnusable => {
+            let cause = gap.cause.as_deref().unwrap_or("");
+            culprit_model::message!("service.monitoring.connection_unusable", target = target, cause = cause)
+        }
         MonitoringGapReason::Undeclared => {
             culprit_model::message!("service.monitoring.undeclared", target = target)
         }
@@ -1025,6 +1040,7 @@ mod tests {
             target: "configured-target".into(),
             recipe_id: Some("native.baseline".into()),
             reason: MonitoringGapReason::Unqualified,
+            cause: None,
         };
         assert_eq!(
             enrollment_gap(&gap),
@@ -1044,6 +1060,28 @@ mod tests {
             enrollment_gap(&no_catalog),
             culprit_model::message!("service.monitoring.undeclared", target = "configured-target")
         );
+        let unusable = MonitoringGap {
+            reason: MonitoringGapReason::ConnectionUnusable,
+            cause: Some("No connection named 'orders'".into()),
+            ..no_catalog
+        };
+        assert_eq!(
+            enrollment_gap(&unusable).render(),
+            "configured-target: nothing is read, because its saved connection can't be used. Correct it and restart the \
+             collector. All other targets go on. Reason: No connection named 'orders'"
+        );
+    }
+
+    #[test]
+    fn a_connection_that_cannot_be_used_is_named_with_its_cause() {
+        use super::*;
+        let notice = SourceNotice::Unusable { connection: "orders".into(), cause: "Its password is missing.".into() };
+        let output = tempfile::tempfile().unwrap();
+        print_notice(&notice, &Out::plain(Format::Json, Some(output.try_clone().unwrap()))).unwrap();
+        let expected = serde_json::json!({
+            "kind": "connection-unusable", "connection": "orders", "cause": "Its password is missing.",
+        });
+        assert_eq!(read_events(output), [expected]);
     }
     #[test]
     fn standard_monitoring_count_messages_cover_zero_one_and_many_through_the_actual_catalog() {

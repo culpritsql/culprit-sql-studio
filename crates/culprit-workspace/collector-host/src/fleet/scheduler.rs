@@ -84,7 +84,8 @@ pub enum Outcome {
     ReadUnavailable,
     /// The read has ended, and what failed is its own: its page, its size or its reach. Its next try may work.
     ReadFailed,
-    /// Admission expired or was canceled before any native work. Only this job owes a retry.
+    /// Admission expired or was canceled before any native work, or the saved connection can't be used. Only this job
+    /// owes a retry.
     NotStarted,
     /// The outbox was full, so nothing was attempted. The job keeps its turn and its source owes no rest.
     NoRoom,
@@ -175,6 +176,8 @@ impl Outcome {
             | CollectionStop::RowLimit
             | CollectionStop::MissingDefinitions
             | CollectionStop::RetentionGap => Self::ReadFailed,
+            // The saved connection is wrong, so its server wasn't asked.
+            CollectionStop::SourceUnavailable if never_ran && code == Some(ErrorCode::InvalidInput) => Self::NotStarted,
             CollectionStop::SourceUnavailable => Self::after_error(code),
             // The server may be slow or another one by now. A long read also runs into its time limit on a healthy one,
             // and finds a table that somebody has just changed.

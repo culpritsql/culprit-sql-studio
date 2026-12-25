@@ -18,6 +18,8 @@ pub use host::{EnrollableSource, SavedSource, SourceHost, SourceProvider, Source
 pub use runtime::CollectorRuntime;
 #[cfg(test)]
 mod startup_tests;
+#[cfg(test)]
+mod unusable_tests;
 /// Parts of the service that a host's own tests run against its real sources.
 #[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]
@@ -101,7 +103,10 @@ impl<H: SourceHost> ConfiguredAdapters<H> {
         config.validate()?;
         let mut host = runtime.host(&config.workspace);
         if mode == SourceMode::Collect {
-            host = sources::bind(host, config, credentials.as_ref())?;
+            // Somebody who checks the configuration wants every connection to work.
+            if let Some(error) = sources::bind(&mut host, config, credentials.as_ref()).into_values().next() {
+                return Err(error);
+            }
         }
         let recovery = runtime.recovery.configure(&config.recovery, credentials.as_ref())?;
         let transport = recovery.transport;
@@ -144,7 +149,7 @@ async fn run_with_runtime<H: SourceHost>(
     reporter: &dyn ServiceReporter,
 ) -> Result<FleetSummary> {
     // Startup must inspect durable source debt and restore native evidence before resolving source profiles.
-    // Explicit validate() still checks every configured source offline.
+    // Explicit validate() still checks every configured source offline. A start sets the unusable ones aside.
     let delivery = ConfiguredAdapters::new(config, SourceMode::DeliveryOnly, runtime)?;
     if mode == SourceMode::DeliveryOnly && max_work.is_some() {
         return Err(DeliveryProblem::InvalidContract.error());
