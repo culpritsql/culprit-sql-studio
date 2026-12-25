@@ -75,7 +75,7 @@ fn registered_source_versions_include_native_acquisition_policy_revisions() {
             ("mssql.memory-failures", 3),
             ("mssql.plan-cache-summary", 2),
             ("mssql.missing-indexes", 3),
-            ("mssql.tuning", 4),
+            ("mssql.tuning", 5),
             ("mssql.wait-counters", 3),
             ("mssql.instance-wait-counters", 2),
             ("mssql.replication", 4),

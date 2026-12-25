@@ -120,13 +120,18 @@ pub async fn read_kind<R: SqlServerSession>(
     }
     let mut keys = std::collections::BTreeSet::new();
     let mut unread_counts = Vec::new();
-    let rows = decode_rows(&rows, &mut unread_counts, |row| {
+    let mut rows = decode_rows(&rows, &mut unread_counts, |row| {
         let fact = decode(row, kind, layout)?;
         if !fact.evidence().is_valid() || !keys.insert(fact.evidence().key()) {
             return Err(invalid_data().into());
         }
         Ok(fact)
     })?;
+    // SQL Server would reserve memory to sort these, and more rows than the limit are refused, not cut.
+    rows.sort_by(|left, right| match (left, right) {
+        (TuningRow::Recommendation(left), TuningRow::Recommendation(right)) => left.name.cmp(&right.name),
+        _ => std::cmp::Ordering::Equal,
+    });
     Ok(Some(TuningRows { rows, unread_counts }))
 }
 pub use crate::query_store::sql::{forced_plans_sql, recommendations_sql};
