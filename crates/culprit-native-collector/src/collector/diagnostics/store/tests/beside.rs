@@ -5,7 +5,7 @@ use crate::collector::{
     diagnostics::{DiagnosticPolicies, Inputs, NativeQueue, analyze_pending},
     outbox::Outbox,
 };
-use culprit_collector::diagnostics::{DiagnosticQueue, DiagnosticTurn, analyze_pending_in, drain_pending_in};
+use culprit_collector::diagnostics::{DiagnosticQueue, DiagnosticTurn, analyze_next_in, drain_pending_in};
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_protocol::{CollectionTarget, collector_fleet::ActivityPolicy};
 use std::path::Path;
@@ -100,10 +100,10 @@ async fn a_database_whose_history_keeps_moving_leaves_the_others_their_diagnoses
     let mut outbox = reopened(&path).await;
     // The runner does one piece at a time, each through a queue of its own.
     let mut tried = vec![];
-    for committed in [0, 1] {
+    for _ in 0..2 {
         let queue = NativeQueue::new(&mut outbox, &policies, None, &cancellation);
         let mut queue = OneMoves { queue, moving: moving.clone(), tried: vec![] };
-        assert_eq!(analyze_pending_in(&mut queue, &cancellation, 1).await.unwrap(), committed);
+        assert!(analyze_next_in(&mut queue, &cancellation).await.unwrap());
         tried.append(&mut queue.tried);
     }
     assert_eq!(tried[..RELOADS_AND_FIRST], [&first; RELOADS_AND_FIRST].map(String::clone));

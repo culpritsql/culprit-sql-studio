@@ -35,12 +35,14 @@ pub trait DiagnosticQueue: Send {
     /// Otherwise the next one would wait for the same input again, and never reach the others.
     fn set_aside(&mut self, error: Error);
 
-    /// Everything else that could be settled is, so everything that was set aside is pending again.
+    /// Everything that was set aside is pending again. A call that settles several inputs is a turn of its own and ends
+    /// it when it returns, unless it was cancelled. Only `analyze_next_in` leaves the turn open for the next call, until
+    /// nothing is left that it could try.
     fn turn_ended(&mut self);
 }
 
-/// Settles the next input. False when this turn has none left. The host's reads wait meanwhile, so a host that has some
-/// takes one input at a time.
+/// Settles the next input. False when this turn has none left, and only then it ends. The host's reads wait meanwhile, so
+/// a host that has some takes one input at a time.
 pub async fn analyze_next_in<Q: DiagnosticQueue>(queue: &mut Q, cancellation: &CancellationToken) -> Result<bool> {
     Ok(!matches!(step(queue, cancellation).await?, Step::Over))
 }
@@ -76,14 +78,18 @@ async fn step<Q: DiagnosticQueue>(queue: &mut Q, cancellation: &CancellationToke
     Ok(Step::Over)
 }
 
-/// Settles up to so many inputs and returns how many of them were committed. One that is set aside uses up its place, so
-/// the work stays bounded.
+/// Settles up to so many inputs in one turn and returns how many of them were committed. One that is set aside uses up its
+/// place, so the work stays bounded. The next turn tries it again.
 pub async fn analyze_pending_in<Q: DiagnosticQueue>(
     queue: &mut Q,
     cancellation: &CancellationToken,
     limit: u32,
 ) -> Result<u32> {
-    Ok(settle_up_to(queue, cancellation, limit).await?.0)
+    let (committed, is_over) = settle_up_to(queue, cancellation, limit).await?;
+    if !is_over && !cancellation.is_cancelled() {
+        queue.turn_ended();
+    }
+    Ok(committed)
 }
 
 /// How many were committed, and whether the turn is over.
