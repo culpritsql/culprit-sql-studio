@@ -209,7 +209,7 @@ pub fn current_execution_profile_result(
     );
     let DefinitionPayload::Available { sha256, .. } = plan else { panic!() };
     let operators = MssqlExecutionOperators::Observed {
-        context: cache.clone(),
+        context: Some(cache.clone()),
         plan_sha256: sha256.as_str().to_owned(),
         nodes: vec![MssqlExecutionOperator {
             node_id: 0,

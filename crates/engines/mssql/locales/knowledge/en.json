@@ -1245,6 +1245,7 @@
   "view.current_request_work.mssql.metric.rows": "Request DMV rows returned",
   "view.current_request_work.mssql.metric.writes": "Request DMV writes",
   "view.current_request_work.mssql.negative_time": "A signed native time is negative and cannot be interpreted as a duration. Other observed fields remain available.",
+  "view.current_request_work.mssql.no_finished_run": "SQL Server hasn’t recorded a finished run of this plan yet. These numbers are from a run that’s still going, so there’s no average to compare them with.",
   "view.current_request_work.mssql.not_observed": "No row was observed for the selected native request. Visibility can be limited; this does not establish that the actor ended or recovered.",
   "view.current_request_work.mssql.observed": "SQL Server reported these counters for the request so far. They can include earlier statements in the request; row-mode parallel I/O and row counts describe the coordinator. They do not establish spill cost or a cause.",
   "view.current_request_work.mssql.plan": "The selected cache identity agreed at {from} and {until}; its compile-time plan is {payload, select, available {available} other {unavailable}}. This later cache observation does not identify the plan used at the original observation.",

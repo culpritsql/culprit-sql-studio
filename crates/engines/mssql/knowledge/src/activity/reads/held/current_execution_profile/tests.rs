@@ -1,6 +1,6 @@
 //! What SQL Server refuses to show costs only that part of the answer about a running plan.
 use super::super::current_execution_profile_fixture::{native_focus, replies};
-use super::super::current_request_work_fixture::{Io, io};
+use super::super::current_request_work_fixture::{Io, io, without_finished_run};
 use super::super::{ActivityReader, IdentityDetail, ReadOptions};
 use crate::request_work::execution_profile::{
     CurrentExecutionProfileEvidence, ExecutionTaskContext, MssqlExecutionOperators, MssqlExecutionProfiles,
@@ -153,4 +153,45 @@ async fn a_profile_needs_workers_around_it_or_the_reason_why_there_are_none() {
     assert!(!read_at(&after.observed_at, &after.observed_at));
     assert!(!read_at(&before.observed_at, &before.observed_at));
     assert!(!read_at("2020-01-01T05:59:59Z", &after.observed_at), "the workers were read before the request");
+}
+
+/// The live numbers of a first run are there before SQL Server has counted a run of this plan.
+#[tokio::test]
+async fn a_first_run_gets_its_operators_and_says_that_nothing_can_be_compared() {
+    let mut native = replies();
+    for index in [CACHE_BEFORE, CACHE_AFTER] {
+        let row = native[index].as_ref().unwrap()[0].clone();
+        native[index] = Ok(vec![without_finished_run(&row)]);
+    }
+    // Without a finished run, nothing asks where the parameters came from.
+    assert!(native.remove(MODULE).is_ok());
+    let mut reader = reader(io(native));
+    let point = *reader.read_current_execution_profile(&native_focus().await).await.unwrap();
+    assert_eq!(reader.query_count(), 14);
+    assert!(matches!(point.work.as_ref().unwrap().current_plan, MssqlCurrentRequestPlan::NoFinishedRun { .. }));
+    assert_eq!(profiled_rows(&point), 2);
+    let MssqlExecutionProfiles::Observed {
+        operators: MssqlExecutionOperators::Observed { context, nodes, .. }, ..
+    } = &point.profiles
+    else {
+        panic!()
+    };
+    assert!(context.is_none());
+    assert_eq!(nodes[0].object.as_deref(), Some("dbo.items"));
+    assert_eq!(point.relational_inputs, None);
+
+    let evidence = CurrentExecutionProfileEvidence::from_point(&point).unwrap();
+    assert!(evidence.is_valid() && evidence.no_finished_run);
+    let (counted, _) = read(&[], &[]).await;
+    assert!(!CurrentExecutionProfileEvidence::from_point(&counted).unwrap().no_finished_run);
+
+    let MssqlCurrentRequestPlan::Observed { context, .. } = counted.work.unwrap().current_plan else { panic!() };
+    let mut claimed = point.clone();
+    let MssqlExecutionProfiles::Observed { operators: MssqlExecutionOperators::Observed { context: said, .. }, .. } =
+        &mut claimed.profiles
+    else {
+        panic!()
+    };
+    *said = Some(context);
+    assert!(!claimed.is_valid(), "its operators can't name a run that the plan doesn't have");
 }

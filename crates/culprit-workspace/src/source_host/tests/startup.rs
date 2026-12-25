@@ -17,6 +17,8 @@ mod full_queue;
 #[cfg(all(feature = "mssql", debug_assertions))]
 mod investigation_case;
 mod late_rows;
+#[cfg(all(feature = "mssql", debug_assertions))]
+mod live_plan;
 mod lost_history;
 #[cfg(all(feature = "mssql", debug_assertions))]
 mod parallel_tasks;

@@ -165,6 +165,20 @@ pub fn cache(at: &str, generation: i64) -> NativeRow {
     ])
 }
 
+/// The same plan during its first run. sys.dm_exec_query_stats gets its row only when a run has ended.
+pub fn without_finished_run(row: &NativeRow) -> NativeRow {
+    let counted = [
+        "plan_handle",
+        "sql_handle",
+        "statement_start_offset",
+        "statement_end_offset",
+        "creation_time",
+        "plan_generation_num",
+        "query_hash",
+    ];
+    replace(row, &counted.map(|column| (column, Val::Null)))
+}
+
 pub fn replies() -> Vec<ReadResult<Vec<NativeRow>>> {
     vec![
         Ok(vec![metadata()]),

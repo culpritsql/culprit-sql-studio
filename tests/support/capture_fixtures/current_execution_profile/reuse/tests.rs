@@ -126,8 +126,10 @@ fn a_genuinely_different_current_cache_incarnation_is_complementary_instead_of_r
         panic!()
     };
     context.identity.plan_generation = "2".into();
-    let MssqlExecutionProfiles::Observed { operators: MssqlExecutionOperators::Observed { context, .. }, .. } =
-        &mut point.profiles
+    let MssqlExecutionProfiles::Observed {
+        operators: MssqlExecutionOperators::Observed { context: Some(context), .. },
+        ..
+    } = &mut point.profiles
     else {
         panic!()
     };

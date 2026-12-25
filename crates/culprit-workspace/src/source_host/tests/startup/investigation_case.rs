@@ -19,15 +19,19 @@ pub(super) const NEIGHBOR: i64 = 61;
 pub(super) const GENERAL: &str = "mssql.current-request-work";
 pub(super) const GENERAL_ANSWER: &str = "SQL Server reported these counters for the request so far.";
 /// The page wait is asked about at the first poll, and is a long-running request by the second one.
-const POLLS: usize = 3;
+pub(super) const POLLS: usize = 3;
 /// Two for the source, one for the requests and one more for the source.
 const STATEMENTS_OF_A_POLL: usize = 4;
 
 pub(super) struct Case {
     /// What each poll shows beside the neighbors.
     pub(super) trigger: Wait,
+    /// The first poll that doesn't find it any more. None if it goes on.
+    pub(super) ends_after: Option<usize>,
     /// The answers to every question but the general one.
     pub(super) scripts: Vec<Script>,
+    /// What the cache holds for the statement of the trigger. None if its plan is gone.
+    pub(super) plan: Option<NativeRow>,
     pub(super) lacks: Option<Right>,
     /// The collector's log names this right once, because the server refused a read.
     pub(super) names_right: Option<&'static str>,
@@ -56,7 +60,8 @@ pub(super) fn columns(row: &NativeRow) -> Vec<(&str, Val)> {
     row.columns().map(|(name, value)| (name, value.clone())).collect()
 }
 
-fn general(server: &Server, parameters: &[SqlParameter], now: DateTime<Utc>) -> Vec<Reply> {
+/// The counters of a request that is still running its statement, with the session that was asked for.
+pub(super) fn running(server: &Server, parameters: &[SqlParameter], now: DateTime<Utc>) -> (i64, NativeRow) {
     let [SqlParameter::Text(selected)] = parameters else { panic!("{parameters:?}") };
     let session = selected.split("session=\"").nth(1).unwrap().split('"').next().unwrap().parse().unwrap();
     let request = server.found(session, now).unwrap();
@@ -75,9 +80,21 @@ fn general(server: &Server, parameters: &[SqlParameter], now: DateTime<Utc>) -> 
         let value = columns(&request).into_iter().find(|(name, _)| *name == own).unwrap().1;
         point.iter_mut().find(|(name, _)| name == checked).unwrap().1 = value;
     }
-    let point = NativeRow::of(&point.iter().map(|(name, value)| (name.as_str(), value.clone())).collect::<Vec<_>>());
-    // The plan isn't in the cache any more.
-    vec![Ok(vec![point.clone()]), Ok(vec![]), Ok(vec![point])]
+    let point = point.iter().map(|(name, value)| (name.as_str(), value.clone())).collect::<Vec<_>>();
+    (session, NativeRow::of(&point))
+}
+
+/// This and the profile start with the same statement. The profile also asks which counters the server has.
+pub(super) fn after_the_counters_of_requests(before: &str) -> bool {
+    before.contains("AS request_page_server_read_capability")
+}
+
+fn general(server: &Server, parameters: &[SqlParameter], now: DateTime<Utc>) -> Vec<Reply> {
+    let (session, point) = running(server, parameters, now);
+    match server.plans.get(&session) {
+        Some(plan) => vec![Ok(vec![point.clone()]), Ok(vec![plan.clone()]), Ok(vec![plan.clone()]), Ok(vec![point])],
+        None => vec![Ok(vec![point.clone()]), Ok(vec![]), Ok(vec![point])],
+    }
 }
 
 /// What a person reads about one incident in the warehouse, on the command line and in the app.
@@ -114,11 +131,16 @@ impl Case {
             Wait { session: NEIGHBOR, kind: "OLEDB", page: "", ms: 65_000, has_statement: true, owner: Owner::Nobody };
         // It becomes a long-running request too, so it also gets the general question.
         let page_wait = Wait { session: 101, kind: "PAGELATCH_EX", page: "7:1:4144", ms: 10_000, ..neighbor.clone() };
-        let mut shop = Server::new(SHOP, vec![vec![self.trigger, neighbor]; POLLS]);
+        let lasts = self.ends_after.unwrap_or(POLLS);
+        let session = self.trigger.session;
+        let mut shop = Server::new(SHOP, vec![vec![self.trigger, neighbor.clone()]; lasts]);
+        shop.waits.resize(POLLS, vec![neighbor]);
         (shop.scripts, shop.lacks) = (self.scripts, self.lacks);
+        shop.plans.extend(self.plan.map(|plan| (session, plan)));
         let mut store = Server::new(STORE, vec![vec![page_wait]; POLLS]);
         for server in [&mut shop, &mut store] {
-            let asks = |sql: &str| sql.contains("work_elapsed_ms");
+            let asks =
+                |before: &str, sql: &str| sql.contains("work_elapsed_ms") && !after_the_counters_of_requests(before);
             server.scripts.push(Script { recipe: GENERAL, asks, answers: general });
         }
         let collector = Collector::with(vec![(shop, "west"), (store, "east")], None).await;

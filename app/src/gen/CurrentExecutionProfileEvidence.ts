@@ -6,4 +6,8 @@ export type CurrentExecutionProfileEvidence = { profile_rows: number, profile_no
 /**
  * SQL Server refused to show the request's workers. Their waits are unknown, not absent.
  */
-workers_hidden: boolean, nodes: Array<ExecutionProfileNodeEvidence>, relational_inputs: MssqlExecutionRelationalInputs | null, };
+workers_hidden: boolean, 
+/**
+ * SQL Server has recorded no finished run of this plan, so nothing here can be compared with an average.
+ */
+no_finished_run: boolean, nodes: Array<ExecutionProfileNodeEvidence>, relational_inputs: MssqlExecutionRelationalInputs | null, };

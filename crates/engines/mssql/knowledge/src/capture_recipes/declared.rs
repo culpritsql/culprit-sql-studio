@@ -1073,7 +1073,7 @@ pub const DECLARED: &[CaptureRead] = &[
     },
     CaptureRead {
         id: "mssql.current-request-work",
-        version: 2,
+        version: 3,
         purpose: RecipePurpose::Investigation,
         selects: Selects::CurrentRequestWork,
         subjects: &[RecipeSubject::Database],
@@ -1090,7 +1090,7 @@ pub const DECLARED: &[CaptureRead] = &[
     },
     CaptureRead {
         id: "mssql.current-execution-profile",
-        version: 4,
+        version: 5,
         purpose: RecipePurpose::Investigation,
         selects: Selects::Question(MssqlQuestion::CurrentExecutionProfile),
         subjects: &[RecipeSubject::Database],

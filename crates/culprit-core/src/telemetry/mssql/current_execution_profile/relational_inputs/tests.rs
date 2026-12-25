@@ -60,7 +60,7 @@ fn bound_point(known: bool) -> MssqlCurrentExecutionProfilePoint {
         panic!()
     };
     *operators = MssqlExecutionOperators::Observed {
-        context: context.clone(),
+        context: Some(context.clone()),
         plan_sha256: sha256.as_str().to_owned(),
         nodes: vec![MssqlExecutionOperator {
             node_id: 0,

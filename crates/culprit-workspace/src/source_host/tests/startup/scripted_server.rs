@@ -82,8 +82,8 @@ pub(super) type Reply = std::result::Result<Vec<NativeRow>, ScriptError>;
 pub(super) struct Script {
     /// The recipe. A test counts by it how often somebody asked.
     pub(super) recipe: &'static str,
-    /// Tells the statement that looks for the subject from every other one.
-    pub(super) asks: fn(&str) -> bool,
+    /// Tells the statement that looks for the subject from every other one, by the one before it and its own text.
+    pub(super) asks: fn(&str, &str) -> bool,
     /// The answer to that statement, and then one for each further statement of the same read.
     pub(super) answers: fn(&Server, &[SqlParameter], DateTime<Utc>) -> Vec<Reply>,
 }
@@ -93,7 +93,7 @@ pub(super) struct Server {
     database: String,
     since: DateTime<Utc>,
     /// One census each. Later ones find nobody waiting.
-    waits: Vec<Vec<Wait>>,
+    pub(super) waits: Vec<Vec<Wait>>,
     first_census: Option<DateTime<Utc>>,
     pub(super) censuses: usize,
     /// With it, every census finds requests that have only just begun to wait.
@@ -102,6 +102,8 @@ pub(super) struct Server {
     followup: VecDeque<Reply>,
     pub(super) scripts: Vec<Script>,
     pub(super) lacks: Option<Right>,
+    /// What the cache holds for the running statement of a session. The plan of any other one is gone.
+    pub(super) plans: BTreeMap<i64, NativeRow>,
     /// Each scripted investigation that somebody asked, and when.
     pub(super) investigated: Vec<(&'static str, DateTime<Utc>)>,
     pub(super) statements: Vec<(String, usize)>,
@@ -121,6 +123,7 @@ impl Server {
             followup,
             scripts: vec![],
             lacks: None,
+            plans: BTreeMap::new(),
             investigated: vec![],
             statements,
         }
@@ -140,8 +143,10 @@ impl Server {
                 changed.push((name, text(self.database.as_str())));
             }
         }
-        if has("sample_at") {
-            changed.push(("sample_at", text(now.format("%Y-%m-%dT%H:%M:%S%.6fZ").to_string())));
+        for name in ["sample_at", "profiles_observed_from"] {
+            if has(name) {
+                changed.push((name, text(now.format("%Y-%m-%dT%H:%M:%S%.6fZ").to_string())));
+            }
         }
         for name in ["incarnation", "physical_incarnation", "database_file_guid"] {
             if has(name) {
@@ -196,9 +201,11 @@ impl Server {
 
     fn answer(&mut self, sql: &str, parameters: &[SqlParameter]) -> Reply {
         let now = clock::now();
+        let before = self.statements.last().map_or("", |(sql, _)| sql.as_str());
+        let script = self.scripts.iter().copied().find(|script| (script.asks)(before, sql));
         self.statements.push((sql.into(), parameters.len()));
         if self.followup.is_empty()
-            && let Some(script) = self.scripts.iter().copied().find(|script| (script.asks)(sql))
+            && let Some(script) = script
         {
             self.investigated.push((script.recipe, now));
             self.followup = (script.answers)(self, parameters, now).into();

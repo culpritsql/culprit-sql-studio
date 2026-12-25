@@ -7,10 +7,7 @@ use crate::{
         runtime::CachedStatementContext,
     },
     request_work::{
-        original::{
-            MAX_CURRENT_REQUEST_WORK_PLAN_BYTES, MssqlCurrentRequestPlan, MssqlCurrentRequestWork,
-            redact_showplan_payload,
-        },
+        original::{MAX_CURRENT_REQUEST_WORK_PLAN_BYTES, MssqlCurrentRequestPlan, MssqlCurrentRequestWork},
         workers::{MAX_WORKER_TASKS, MssqlWorkerTask, MssqlWorkerWait},
     },
 };
@@ -545,11 +542,8 @@ impl<Focus: ExecutionFocus> MssqlCurrentExecutionProfilePoint<Focus> {
         public(relational_inputs);
         focus.redact_original(culprit_mssql_portable::PROFILE.grammar());
         redact_sql(statement);
-        if let Some(work) = &mut *work
-            && let MssqlCurrentRequestPlan::Observed { plan, .. } = &mut work.current_plan
-            && let DefinitionPayload::Available { text, .. } = plan
-        {
-            *plan = redact_showplan_payload(text);
+        if let Some(work) = &mut *work {
+            work.redact();
         }
         if let MssqlExecutionProfiles::Observed {
             operators: MssqlExecutionOperators::Observed { nodes, plan_sha256, .. },
@@ -561,8 +555,8 @@ impl<Focus: ExecutionFocus> MssqlCurrentExecutionProfilePoint<Focus> {
                 redact_expr(&mut node.seek_predicate);
             }
             if let Some(work) = work
-                && let MssqlCurrentRequestPlan::Observed { plan: DefinitionPayload::Available { sha256, .. }, .. } =
-                    &work.current_plan
+                && let Some(DefinitionPayload::Available { sha256, .. }) =
+                    work.current_plan.shown().map(|shown| shown.plan)
             {
                 *plan_sha256 = sha256.as_str().to_owned();
             }

@@ -163,13 +163,17 @@ fn limitations(
     profiles: ExecutionProfileAvailability,
     source_state: SourceState,
 ) -> Vec<Message> {
-    let mut reasons = vec![
+    let mut reasons = Vec::new();
+    if evidence.no_finished_run {
+        reasons.push(crate::request_work::no_finished_run());
+    }
+    reasons.extend([
         message!("view.execution_profile.population"),
         message!("view.execution_profile.clocks"),
         message!("view.execution_profile.plan_context"),
         message!("view.execution_profile.caller"),
         message!("view.execution_profile.units"),
-    ];
+    ]);
     reasons.extend(relational_inputs::limitations(evidence));
     if evidence.profiles_limited || evidence.tasks_limited {
         reasons.push(message!("view.execution_profile.limited"));

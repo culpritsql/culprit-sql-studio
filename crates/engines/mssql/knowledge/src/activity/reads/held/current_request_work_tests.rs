@@ -1,5 +1,5 @@
 use super::current_request_work_fixture::{
-    Io, MAX_REQUEST_CAPTURE_FUTURE_BYTES, authority, cache, io, native_origin, point, replies,
+    Io, MAX_REQUEST_CAPTURE_FUTURE_BYTES, authority, cache, io, native_origin, point, replies, without_finished_run,
 };
 use super::*;
 use crate::activity::reads::held::{IdentityDetail, ReadOptions};
@@ -11,7 +11,7 @@ use crate::request_work::original::{
 use crate::row::{Val, replace};
 use crate::session::ReadResult;
 use culprit_model::identity::{FocusedRequestBinding, FocusedRequestMembership};
-use culprit_model::{Counter, SourceState};
+use culprit_model::{Counter, SourceState, workload::StatementOrigin};
 use culprit_protocol::SourceShutdown;
 use culprit_protocol::request_work::NativeRequestOrigin;
 use std::sync::atomic::Ordering;
@@ -286,8 +286,7 @@ async fn current_request_capture_future_retains_large_native_contexts_on_their_h
 async fn a_missing_plan_is_explained_by_the_first_look_that_missed_it() {
     use crate::request_work::MssqlCurrentPlanUnavailable::{NotObserved, Unsupported};
     let origin = native_origin().await;
-    let (kept, gone, foreign) =
-        (("ordinal", Val::Int(0)), ("plan_generation_num", Val::Null), ("database_id", Val::Int(8)));
+    let (kept, gone, foreign) = (("ordinal", Val::Int(0)), ("database_id", Val::Null), ("database_id", Val::Int(8)));
     for (first, second, reason) in [
         (&gone, &gone, NotObserved),
         (&gone, &foreign, NotObserved),
@@ -301,4 +300,81 @@ async fn a_missing_plan_is_explained_by_the_first_look_that_missed_it() {
         assert_eq!(work(&read.unwrap()).current_plan, MssqlCurrentRequestPlan::Unavailable { reason });
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
+}
+
+/// A new query that hasn't finished once is the usual incident. The request names its plan all the same.
+#[tokio::test]
+async fn a_plan_without_a_finished_run_is_kept_while_both_looks_show_the_same_one() {
+    use crate::request_work::MssqlCurrentPlanUnavailable::ChangedDuringRead;
+    let origin = native_origin().await;
+    let first = without_finished_run(&cache("2020-01-01T06:00:00.2Z", 4));
+    let last = without_finished_run(&cache("2020-01-01T06:00:00.3Z", 4));
+    let read = async |looks: [&NativeRow; 2], request_plan: &str| {
+        let mut rows = replies();
+        rows[4] = Ok(vec![looks[0].clone()]);
+        rows[5] = Ok(vec![looks[1].clone()]);
+        rows[6] = Ok(vec![replace(
+            &point("2020-01-01T06:00:00.4Z"),
+            &[("checked_plan_handle", Val::Text(request_plan.into()))],
+        )]);
+        let (read, mut reader) = read_native(rows, &origin).await;
+        assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+        work(&read.unwrap()).clone()
+    };
+    let found = read([&first, &last], "CCDD").await;
+    let MssqlCurrentRequestPlan::NoFinishedRun { observed_from, observed_until, origin, plan } = &found.current_plan
+    else {
+        panic!("{:?}", found.current_plan)
+    };
+    assert_eq!(
+        (observed_from.as_str(), observed_until.as_str()),
+        ("2020-01-01T06:00:00.200000000Z", "2020-01-01T06:00:00.300000000Z")
+    );
+    assert_eq!(*origin, StatementOrigin::Application);
+    assert!(plan.is_available() && found.request_plan.is_some());
+    assert!(!serde_json::to_string(&found).unwrap().contains("private-current-request-secret"));
+
+    let another_plan = replace(&last, &[("plan", Val::Text("<ShowPlanXML />".into())), ("plan_bytes", Val::Int(30))]);
+    let another_origin = replace(&last, &[("cloud_internal", Val::Null)]);
+    let finished = cache("2020-01-01T06:00:00.3Z", 4);
+    let finished_before = cache("2020-01-01T06:00:00.2Z", 4);
+    for (looks, request_plan) in [
+        ([&first, &another_plan], "CCDD"),
+        ([&first, &another_origin], "CCDD"),
+        ([&first, &finished], "CCDD"),
+        ([&finished_before, &last], "CCDD"),
+        ([&first, &last], "EEEE"),
+    ] {
+        let changed = MssqlCurrentRequestPlan::Unavailable { reason: ChangedDuringRead };
+        assert_eq!(read(looks, request_plan).await.current_plan, changed);
+    }
+}
+
+#[tokio::test]
+async fn a_plan_without_a_finished_run_belongs_to_a_request_that_names_it() {
+    let origin = native_origin().await;
+    let mut rows = replies();
+    rows[4] = Ok(vec![without_finished_run(&cache("2020-01-01T06:00:00.2Z", 4))]);
+    rows[5] = Ok(vec![without_finished_run(&cache("2020-01-01T06:00:00.3Z", 4))]);
+    let (read, _) = read_native(rows, &origin).await;
+    let valid = work_point(&read.unwrap()).clone();
+    assert!(valid.is_valid());
+    let with = |change: fn(&mut MssqlCurrentRequestWork)| {
+        let mut point = valid.clone();
+        change(&mut point.work);
+        point.is_valid()
+    };
+    assert!(!with(|work| work.request_plan = None));
+    let at = |work: &mut MssqlCurrentRequestWork, from: &str, until: &str| {
+        let MssqlCurrentRequestPlan::NoFinishedRun { observed_from, observed_until, .. } = &mut work.current_plan
+        else {
+            panic!()
+        };
+        (*observed_from, *observed_until) = (from.into(), until.into());
+    };
+    let mut point = valid.clone();
+    at(&mut point.work, "2020-01-01T06:00:00.300Z", "2020-01-01T06:00:00.200Z");
+    assert!(!point.is_valid(), "the second look came after the first");
+    at(&mut point.work, "2020-01-01T06:00:00Z", "2020-01-01T06:00:00.300Z");
+    assert!(!point.is_valid(), "the cache was asked after the request");
 }

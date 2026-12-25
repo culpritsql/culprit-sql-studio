@@ -1477,6 +1477,11 @@ is still a first follow-up. On a PostgreSQL standby the collector first asks wha
 cancels a query that does, by default after 30 seconds (`max_standby_streaming_delay`). The general question follows at
 least 60 seconds later. If the server has cancelled the query by then, that answer is missing.
 
+When SQL Server still has the plan of the running statement, the collector then asks which operators of it are at work,
+and keeps the plan with the answer. A statement whose first run hasn't ended gets this question too. SQL Server adds a
+plan to `sys.dm_exec_query_stats` only when a run ends, so the answer says that there is no average to compare its numbers
+with. The question about the plan's table-valued inputs still needs a finished run.
+
 A wait can be over in seconds. So after each activity poll the collector plans the follow-ups of that database at once,
 the newest incident first. A follow-up about a request that a poll saw is a first one until its incident has an answer.
 A first follow-up waits only for the measured rest of its pool, and for 15 seconds after the last follow-up of the same

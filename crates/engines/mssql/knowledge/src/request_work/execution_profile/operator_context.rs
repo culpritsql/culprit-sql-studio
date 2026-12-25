@@ -264,7 +264,7 @@ mod tests {
         let unread = DefinitionPayload::Unavailable { reason: culprit_model::plan::PayloadUnavailable::NotCollected };
         let operator = "Clustered Index Scan";
         let operators = MssqlExecutionOperators::Observed {
-            context: Box::new(reads::cached_statements::context(&reads::grants::fixture::row()).unwrap()),
+            context: Some(Box::new(reads::cached_statements::context(&reads::grants::fixture::row()).unwrap())),
             plan_sha256: digest(b"plan"),
             nodes: vec![MssqlExecutionOperator {
                 node_id: 3,

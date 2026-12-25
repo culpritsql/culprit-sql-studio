@@ -102,6 +102,8 @@ pub struct CurrentExecutionProfileEvidence {
     pub tasks_limited: bool,
     /// SQL Server refused to show the request's workers. Their waits are unknown, not absent.
     pub workers_hidden: bool,
+    /// SQL Server has recorded no finished run of this plan, so nothing here can be compared with an average.
+    pub no_finished_run: bool,
     pub nodes: Vec<ExecutionProfileNodeEvidence>,
     #[serde(deserialize_with = "Option::deserialize")]
     pub relational_inputs: Option<Box<MssqlExecutionRelationalInputs>>,
@@ -118,6 +120,7 @@ impl CurrentExecutionProfileEvidence {
             && self.nodes.len() == (self.profile_nodes as usize).min(MAX_PRESENTED_EXECUTION_NODES)
             && self.nodes_limited == (self.profile_nodes as usize > MAX_PRESENTED_EXECUTION_NODES)
             && !(self.workers_hidden && self.tasks_limited)
+            && !(self.no_finished_run && self.relational_inputs.is_some())
             && self.nodes.iter().all(|node| {
                 count += node.threads.len();
                 let mut threads = BTreeSet::new();
@@ -163,6 +166,10 @@ impl CurrentExecutionProfileEvidence {
             return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
         }
         let workers_hidden = point.workers == MssqlSelectedWorkers::PermissionDenied;
+        let no_finished_run = point
+            .work
+            .as_ref()
+            .is_some_and(|work| matches!(work.current_plan, MssqlCurrentRequestPlan::NoFinishedRun { .. }));
         let MssqlExecutionProfiles::Observed { rows, limited, operators, .. } = &point.profiles else {
             return Ok(Self {
                 profile_rows: 0,
@@ -171,6 +178,7 @@ impl CurrentExecutionProfileEvidence {
                 nodes_limited: false,
                 tasks_limited: false,
                 workers_hidden,
+                no_finished_run,
                 nodes: vec![],
                 relational_inputs: point.relational_inputs.clone(),
             });
@@ -215,6 +223,7 @@ impl CurrentExecutionProfileEvidence {
             profiles_limited: *limited,
             tasks_limited: point.workers.points().is_some_and(|(before, after)| before.limited || after.limited),
             workers_hidden,
+            no_finished_run,
             nodes,
             relational_inputs: point.relational_inputs.clone(),
         })

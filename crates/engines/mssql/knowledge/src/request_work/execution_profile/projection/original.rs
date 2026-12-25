@@ -53,7 +53,7 @@ pub fn from_point<Focus: ExecutionFocus>(
         plan_native_sha256: digest(original.plan.as_bytes()),
         proof: None,
     };
-    let projected = project(&plan, context, sha256, rows, grammar);
+    let projected = project(&plan, Some(context), sha256, rows, grammar);
     let MssqlExecutionOperators::Observed { nodes, .. } = &projected else { return (projected, None) };
     let bindings = nodes.iter().filter_map(MssqlExecutionOperator::variable_input_binding).collect::<Vec<_>>();
     if !bindings.is_empty() {

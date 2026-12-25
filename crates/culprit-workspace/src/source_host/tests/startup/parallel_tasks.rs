@@ -55,10 +55,10 @@ fn holders(server: &Server, _: &[SqlParameter], now: DateTime<Utc>) -> Vec<Reply
 const SCRIPTS: [Script; 2] = [
     Script {
         recipe: TASKS,
-        asks: |sql| sql.contains("sys.dm_os_waiting_tasks") && !sql.contains("holder_task_address"),
+        asks: |_, sql| sql.contains("sys.dm_os_waiting_tasks") && !sql.contains("holder_task_address"),
         answers: tasks,
     },
-    Script { recipe: HOLDERS, asks: |sql| sql.contains("holder_task_address"), answers: holders },
+    Script { recipe: HOLDERS, asks: |_, sql| sql.contains("holder_task_address"), answers: holders },
 ];
 
 const LONG_RUNNING: &str = "Long-running request";
@@ -85,7 +85,9 @@ fn case() -> Case {
     ];
     Case {
         trigger,
+        ends_after: None,
         scripts: SCRIPTS.to_vec(),
+        plan: None,
         lacks: None,
         names_right: None,
         stops_after: None,

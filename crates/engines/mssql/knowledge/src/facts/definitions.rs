@@ -4,7 +4,7 @@ use super::{
 };
 use crate::request_work::{
     execution_profile::{MssqlExecutionOperators, MssqlExecutionProfiles},
-    original::{MssqlCurrentRequestPlan, MssqlCurrentRequestWork},
+    original::MssqlCurrentRequestWork,
 };
 use culprit_model::plan::DefinitionPayload;
 use culprit_protocol::{
@@ -57,9 +57,9 @@ pub(super) fn current_work<'a>(
 ) {
     fields.add(Sql, "statement", statement);
     if let Some(work) = work
-        && let MssqlCurrentRequestPlan::Observed { plan, .. } = &work.current_plan
+        && let Some(shown) = work.current_plan.shown()
     {
-        fields.add(Plan, "work/current_plan/plan", plan);
+        fields.add(Plan, "work/current_plan/plan", shown.plan);
     }
 }
 

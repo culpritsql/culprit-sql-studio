@@ -11,6 +11,7 @@ fn no_observations() -> CurrentExecutionProfileEvidence {
         profiles_limited: false,
         tasks_limited: false,
         workers_hidden: false,
+        no_finished_run: false,
         nodes_limited: false,
         nodes: vec![],
         relational_inputs: None,
@@ -178,4 +179,17 @@ fn a_refused_profile_says_so_and_names_the_right() {
     let hidden = words(MssqlExecutionProfilesUnavailable::MetadataHidden);
     assert_eq!(hidden[0], message!("view.execution_profile.unavailable"));
     assert!(!hidden.contains(&right));
+}
+
+#[test]
+fn only_a_plan_without_a_finished_run_says_that_there_is_no_average() {
+    let words = crate::request_work::no_finished_run();
+    for no_finished_run in [false, true] {
+        let evidence = CurrentExecutionProfileEvidence { no_finished_run, ..unchecked_thread() };
+        assert!(evidence.is_valid());
+        let said: Vec<_> =
+            evidence.incident_history_words(ExecutionProfileAvailability::Observed, SourceState::Collected).collect();
+        assert_eq!(said.contains(&words), no_finished_run);
+        assert_eq!(said[1] == words, no_finished_run, "it comes first, before how the numbers were read");
+    }
 }

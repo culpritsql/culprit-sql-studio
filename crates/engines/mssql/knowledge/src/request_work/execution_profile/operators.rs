@@ -70,8 +70,16 @@ pub enum MssqlExecutionOperatorsUnavailable {
 #[derive(culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, fixed = crate::ID)]
 pub enum MssqlExecutionOperators {
-    Observed { context: Box<CachedStatementContext>, plan_sha256: String, nodes: Vec<MssqlExecutionOperator> },
-    Unavailable { reason: MssqlExecutionOperatorsUnavailable },
+    Observed {
+        /// None if SQL Server hasn't recorded a finished run of this plan. The request itself names it then.
+        #[serde(deserialize_with = "Option::deserialize")]
+        context: Option<Box<CachedStatementContext>>,
+        plan_sha256: String,
+        nodes: Vec<MssqlExecutionOperator>,
+    },
+    Unavailable {
+        reason: MssqlExecutionOperatorsUnavailable,
+    },
 }
 impl MssqlExecutionOperators {
     pub(super) fn fits_point<Focus>(
@@ -81,23 +89,15 @@ impl MssqlExecutionOperators {
     ) -> bool {
         let Self::Observed { context, plan_sha256, nodes } = self else { return true };
         let Some(work) = &point.work else { return false };
-        let MssqlCurrentRequestPlan::Observed {
-            context: actual,
-            plan: DefinitionPayload::Available { sha256, .. },
-            observed_from: cache_from,
-            observed_until: cache_until,
-        } = &work.current_plan
-        else {
-            return false;
-        };
+        let Some(shown) = work.current_plan.shown() else { return false };
+        let DefinitionPayload::Available { sha256, .. } = shown.plan else { return false };
         let MssqlExecutionProfiles::Observed { observed_from, observed_until, .. } = &point.profiles else {
             return false;
         };
         let mut ids = BTreeSet::new();
-        context.is_valid()
-            && ObservationBounds::new(cache_from, observed_from).is_some()
-            && ObservationBounds::new(observed_until, cache_until).is_some()
-            && context == actual
+        ObservationBounds::new(shown.observed_from, observed_from).is_some()
+            && ObservationBounds::new(observed_until, shown.observed_until).is_some()
+            && context.as_deref() == work.current_plan.context()
             && valid_digest(plan_sha256)
             && plan_sha256 == sha256
             && nodes.len() <= MAX_EXECUTION_PROFILE_ROWS
