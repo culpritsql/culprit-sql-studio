@@ -22,7 +22,15 @@ const MS: fn(u64) -> Duration = Duration::from_millis;
 #[derive(Default)]
 struct Log {
     polls: Mutex<Vec<CollectionStatus>>,
+    /// The name of every question that has ended.
+    asked: Mutex<Vec<String>>,
     questions: Mutex<Vec<(CollectionStatus, Option<String>)>>,
+}
+
+impl Log {
+    fn asked(&self) -> Vec<String> {
+        self.asked.lock().unwrap().clone()
+    }
 }
 
 impl ServiceReporter for Log {
@@ -30,6 +38,7 @@ impl ServiceReporter for Log {
         if event.schedule == "mssql.activity" {
             self.polls.lock().unwrap().push(event.status.clone());
         } else {
+            self.asked.lock().unwrap().push(event.schedule.clone());
             let rule = event.diagnostic.as_ref().and_then(|diagnostic| diagnostic.code_rule());
             let rule = rule.map(|rule| rule.as_str().to_owned());
             self.questions.lock().unwrap().push((event.status.clone(), rule));
@@ -146,15 +155,14 @@ const AWAY: Duration = Duration::from_secs(3_600);
 const ASKED_AGAIN: Duration = Duration::from_secs(420);
 
 /// The first process ends right after its first polls, before it asks. The next one only delivers, and then the disk is
-/// lost. So only the archive has what the question is about.
+/// lost. By then the request goes on without the page. So no later poll sees the wait, and only the archive has what the
+/// question is about.
 #[tokio::test(start_paused = true)]
 async fn a_question_waits_for_a_silent_archive_and_no_poll_waits_with_it() {
     let shop = Server::new(SHOP, vec![wait(101, "7:1:4144"); 100]);
     let collector = Collector::with(vec![(shop, "west"), (Server::new(STORE, vec![]), "east")], None).await;
     let log = Log::default();
-    let count = |database: &str, of: fn(&Server) -> usize| of(&collector.servers.lock().unwrap()[database]);
-    let asked = || count(SHOP, |server| server.asked(3));
-    let polled = |database: &str| count(database, |server| server.censuses);
+    let polled = |database: &str| collector.servers.lock().unwrap()[database].censuses;
     let polled_once = async {
         while log.polls.lock().unwrap().len() < 2 {
             tokio::time::sleep(MS(20)).await;
@@ -162,11 +170,14 @@ async fn a_question_waits_for_a_silent_archive_and_no_poll_waits_with_it() {
     };
     super::shard::during(&collector.runtime, &collector.config, &log, polled_once).await;
     collector.delivers_the_rest().await;
-    assert_eq!(asked(), 0, "the first process has asked already");
+    assert_eq!(log.asked(), [""; 0], "the first process has asked already");
     assert!(!collector.delivered().await.incidents(SHOP).is_empty(), "the archive has nothing to ask about");
     std::fs::remove_dir_all(&collector.config.state).unwrap();
 
     let polls = [polled(SHOP), polled(STORE)];
+    for later in collector.servers.lock().unwrap().get_mut(SHOP).unwrap().waits.iter_mut().skip(polls[0]).flatten() {
+        *later = Wait { kind: "SOS_SCHEDULER_YIELD", page: "", owner: Owner::Nobody, ..later.clone() };
+    }
     let script = async {
         while [polled(SHOP), polled(STORE)] == polls {
             tokio::time::sleep(MS(20)).await;
@@ -184,11 +195,11 @@ async fn a_question_waits_for_a_silent_archive_and_no_poll_waits_with_it() {
                 }
             }
             if back.is_none() && gone.elapsed() >= AWAY {
-                assert_eq!(asked(), 0, "it doesn't need the archive, so this proves nothing");
+                assert_eq!(log.asked(), [""; 0], "it doesn't need the archive, so this proves nothing");
                 collector.archive.answers(true);
                 back = Some(Instant::now());
             }
-            if answered.is_none() && asked() > 0 {
+            if answered.is_none() && !log.asked().is_empty() {
                 answered = back.map(|back| back.elapsed());
                 until = polled(SHOP) + LATER_POLLS;
             }
@@ -199,7 +210,7 @@ async fn a_question_waits_for_a_silent_archive_and_no_poll_waits_with_it() {
     println!("asked {answered:?} after the archive was back, longest gaps {gaps:?}");
     assert!(gaps.iter().all(|(_, gap)| *gap <= ON_TIME), "{gaps:?}");
     assert!(answered.is_some_and(|after| after <= ASKED_AGAIN), "asked after {answered:?}");
-    assert_eq!(asked(), 1);
+    assert_eq!(log.asked(), ["mssql.focused-page-wait"]);
     let questions = log.questions.lock().unwrap();
     assert!(questions.iter().all(|(status, _)| *status == CollectionStatus::Complete), "{questions:?}");
 }

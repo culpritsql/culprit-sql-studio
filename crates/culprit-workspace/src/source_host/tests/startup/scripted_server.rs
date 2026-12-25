@@ -287,6 +287,10 @@ impl Server {
                 let waiting = self.waiting(wait, now);
                 let columns = waiting.columns().map(|(name, value)| (name, value.clone())).collect::<Vec<_>>();
                 let row = with(&page_targets::page_wait(wait.session, wait.kind, wait.page), &columns);
+                if wait.page.is_empty() {
+                    // The request goes on without the page, so nobody asks what the page is.
+                    return vec![row];
+                }
                 let mut replies = page_targets::coordinator_replies(vec![row]).into_iter();
                 let focused = replies.nth(2).unwrap().unwrap();
                 self.followup = replies.collect();
