@@ -11,6 +11,7 @@ use tokio::{
 };
 
 const TEXT: u32 = 25;
+const TEXT_LIST: u32 = 1009;
 const CANCEL_REQUEST: u32 = 80_877_102;
 const TLS_REQUEST: u32 = 80_877_103;
 
@@ -205,7 +206,11 @@ impl Session {
                     self.send(b'1', &[]).await?;
                 }
                 b'D' => {
-                    self.send(b't', &[0, 0]).await?;
+                    // Culprit binds at most one parameter: a list of names.
+                    let parameters: &[u32] = if prepared.contains("$1") { &[TEXT_LIST] } else { &[] };
+                    let mut body = (parameters.len() as u16).to_be_bytes().to_vec();
+                    body.extend(parameters.iter().flat_map(|parameter| parameter.to_be_bytes()));
+                    self.send(b't', &body).await?;
                     self.send(b'T', &columns("value")).await?;
                 }
                 b'B' => self.send(b'2', &[]).await?,

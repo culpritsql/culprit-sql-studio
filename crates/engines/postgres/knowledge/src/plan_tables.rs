@@ -27,20 +27,30 @@ pub const TABLE_SIZES_SQL: &str =
  WHERE c.relkind IN ('r', 'm', 'p')
    AND ((n.nspname || '.' || c.relname) = ANY($1) OR (c.relname = ANY($1) AND pg_table_is_visible(c.oid)))";
 
+/// The plan prop on each scan whose table's size couldn't be read.
+pub const TABLE_SIZE: &str = "Table Size";
+
 /// Fill `table_rows` on the plan's scans, and `rows_read` on sequential scans an estimated plan left without one.
-/// Best effort: a failed lookup leaves the plan as it was.
-pub async fn fill(client: &mut impl culprit_protocol::text_query::QueryRead, plan: &mut PostgresPlan) {
+/// False where the sizes couldn't be read. The plan's scans then say so.
+pub async fn fill(client: &mut impl culprit_protocol::text_query::QueryRead, plan: &mut PostgresPlan) -> bool {
     use culprit_protocol::text_query::ArrayParameter;
     let names = table_names(plan);
     if names.is_empty() {
-        return;
+        return true;
     }
     // The names are bound as one text[] parameter, never spliced into the SQL.
-    let Ok(rows) = client
-        .query_array_rows(TABLE_SIZES_SQL, ArrayParameter::Text(names), culprit_model::limits::MAX_RESULT_ROWS)
-        .await
-    else {
-        return;
+    let read =
+        client.query_array_rows(TABLE_SIZES_SQL, ArrayParameter::Text(names), culprit_model::limits::MAX_RESULT_ROWS);
+    let rows = match read.await {
+        Ok(rows) => rows,
+        Err(_) => {
+            plan.edit_portable(|plan| {
+                mark_unread_sizes(&mut plan.root);
+                Ok(())
+            })
+            .expect("a remark preserves the plan shape");
+            return false;
+        }
     };
     let mut collected: HashMap<TableKey, Option<TableSize>> = HashMap::new();
     for row in rows {
@@ -57,6 +67,16 @@ pub async fn fill(client: &mut impl culprit_protocol::text_query::QueryRead, pla
     }
     let sizes = collected.into_iter().filter_map(|(key, size)| Some((key, size?))).collect();
     apply_table_sizes(plan, &sizes);
+    true
+}
+
+fn mark_unread_sizes(node: &mut PlanNode) {
+    if matches!(node.kind, NodeKind::Scan | NodeKind::Seek) && table_key(node).is_some() {
+        node.props.insert(TABLE_SIZE.into(), t!("provider.postgres.plan.table_size_unread"));
+    }
+    for child in &mut node.children {
+        mark_unread_sizes(child);
+    }
 }
 
 /// What the catalog says about a scanned table.

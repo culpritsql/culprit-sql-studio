@@ -2,7 +2,7 @@
 use crate::probe::Probe;
 use culprit_model::catalog::{IndexStat, TableStat};
 use culprit_model::{
-    Result,
+    Error, Result,
     catalog::{ColumnInfo, ForeignKey, Setting},
 };
 use culprit_protocol::text_query::QueryRead;
@@ -11,22 +11,28 @@ use culprit_protocol::text_query::{query, query_one};
 use crate::family::catalog::{self as family_catalog, DefinitionKind, DefinitionRead, DefinitionText};
 use crate::family::row_helpers::invalid;
 
-pub async fn tables(client: &mut impl QueryRead, version_num: u32) -> Result<Vec<TableStat>> {
+/// The rows, and why their sizes are only the page counts of the last VACUUM or ANALYZE, where they are. Reading an exact
+/// size takes a lock on the table, which another session can hold up.
+pub type Sized<T> = (Vec<T>, Option<Error>);
+
+pub async fn tables(client: &mut impl QueryRead, version_num: u32) -> Result<Sized<TableStat>> {
     use crate::catalog_scan::{SizeRead, table_query};
-    let rows = match query(client, &table_query(version_num, SizeRead::Physical, None)).await {
-        Ok(rows) => rows,
+    let (rows, estimated) = match query(client, &table_query(version_num, SizeRead::Physical, None)).await {
+        Ok(rows) => (rows, None),
         Err(error) if error.code == culprit_model::ErrorCode::Timeout => {
-            query(client, &table_query(version_num, SizeRead::CatalogEstimate, None)).await?
+            (query(client, &table_query(version_num, SizeRead::CatalogEstimate, None)).await?, Some(error))
         }
         Err(error) => return Err(error),
     };
-    rows.iter()
+    let tables = rows
+        .iter()
         .map(|row| crate::reads::native::relations::table(row, &row.string("database_oid")))
         .map(|result| result.map(|table| crate::reads::native::relations::project(&table)))
-        .collect()
+        .collect::<Result<_>>()?;
+    Ok((tables, estimated))
 }
 
-pub async fn indexes(client: &mut impl QueryRead, probe: &Probe) -> Result<Vec<IndexStat>> {
+pub async fn indexes(client: &mut impl QueryRead, probe: &Probe) -> Result<Sized<IndexStat>> {
     let sql = crate::catalog_scan::index_query(probe.version_num, probe.timescale_version.is_some(), true, None);
     let rows = query(client, &sql).await?;
     let mut indexes = rows
@@ -35,17 +41,17 @@ pub async fn indexes(client: &mut impl QueryRead, probe: &Probe) -> Result<Vec<I
         .map(|result| result.map(|reading| reading.portable))
         .collect::<Result<Vec<_>>>()?;
 
-    // Exact sizes take a lock per index; fall back to the page-count estimate if any is held up.
-    let sizes = query(client, crate::catalog_scan::INDEX_SIZES_SQL).await;
-    if let Ok(sizes) = sizes {
-        for row in sizes {
-            let (schema, name) = (row.string("schema_name"), row.string("index_name"));
-            if let Some(index) = indexes.iter_mut().find(|i| i.schema == schema && i.name == name) {
-                index.size_bytes = row.number("bytes").or(index.size_bytes);
-            }
+    let sizes = match query(client, crate::catalog_scan::INDEX_SIZES_SQL).await {
+        Ok(sizes) => sizes,
+        Err(error) => return Ok((indexes, Some(error))),
+    };
+    for row in sizes {
+        let (schema, name) = (row.string("schema_name"), row.string("index_name"));
+        if let Some(index) = indexes.iter_mut().find(|i| i.schema == schema && i.name == name) {
+            index.size_bytes = row.number("bytes").or(index.size_bytes);
         }
     }
-    Ok(indexes)
+    Ok((indexes, None))
 }
 
 pub async fn columns(client: &mut impl QueryRead, version: u32) -> Result<Vec<ColumnInfo>> {

@@ -255,6 +255,7 @@ PostgreSQL
   workload                  pg_stat_statements · pg_stat_statements
   tables                    table statistics · Table statistics, Optimizer statistics
   indexes                   index statistics · Index usage statistics
+  sizes                     exact sizes of tables and indexes · adds detail
   columns                   columns · adds detail
   foreign_keys              foreign keys · adds detail
   settings                  settings · adds detail

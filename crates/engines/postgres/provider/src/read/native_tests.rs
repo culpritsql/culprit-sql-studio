@@ -278,7 +278,7 @@ async fn native_index_counters_are_dated_by_their_last_reset() {
         let mut reader = session(CollectionBudget::default());
         let row = reader.query(&probe::probe_sql(), 1).await.unwrap().remove(0);
         let probe = probe::decode_probe(&row, "127.0.0.1", owner).probe;
-        let indexes = catalog::indexes(&mut reader, &probe).await.unwrap();
+        let (indexes, _) = catalog::indexes(&mut reader, &probe).await.unwrap();
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
         let index = |name: &str| indexes.iter().find(|index| index.name == name).unwrap();
         assert_eq!(index("counted_note").opclasses, None);

@@ -464,6 +464,8 @@ pub const POSTGRES_FACT_CATALOG_KEYS: &[(&str, &[CatalogKey<'static>])] = &[
     ),
     #[cfg(not(feature = "native-profile"))]
     ("Selectivity", &[catalog_key!("provider.postgres.plan.guessed")]),
+    #[cfg(feature = "native-profile")]
+    ("Table Size", &[catalog_key!("provider.postgres.plan.table_size_unread")]),
     ("generic_plan_reason", &[catalog_key!("provider.postgres.plan.generic")]),
     #[cfg(feature = "native-profile")]
     ("partition_pruning", &[catalog_key!("provider.postgres.plan.unpruned")]),

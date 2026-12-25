@@ -34,6 +34,12 @@ pub const STATEMENTS: Source = FamilyRead::StatementCounters.source();
 pub const TABLES: Source = FamilyRead::Tables.source();
 /// pg_index with pg_stat_user_indexes: keys, kinds, sizes and reads per index.
 pub const INDEXES: Source = Source { delivers: &[Capability::IndexUsage], ..FamilyRead::Indexes.source() };
+/// pg_total_relation_size and pg_relation_size: what tables and indexes take on disk.
+pub const SIZES: Source = Source {
+    name: culprit_model::coverage::sources::SIZES,
+    reads: culprit_model::key!("provider.postgres.source.sizes"),
+    delivers: &[],
+};
 pub const COLUMNS: Source = FamilyRead::Columns.source();
 pub const FOREIGN_KEYS: Source = FamilyRead::ForeignKeys.source();
 /// pg_settings: the settings checks read, and what changed them.
@@ -163,6 +169,7 @@ pub const ALL: &[Source] = &[
     STATEMENTS,
     TABLES,
     INDEXES,
+    SIZES,
     COLUMNS,
     FOREIGN_KEYS,
     SETTINGS,

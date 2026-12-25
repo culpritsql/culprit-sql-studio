@@ -272,7 +272,7 @@ mod postgres {
         let probe = decode_probe(&answer, "", owner).probe;
         let replies = [Ok(rows), Err(CollectionStop::TimedOut.error())].into();
         let mut session = Reader { replies, ..Reader::default() };
-        let indexes = reads::catalog::indexes(&mut session, &probe).await.unwrap();
+        let (indexes, _) = reads::catalog::indexes(&mut session, &probe).await.unwrap();
         (scan(DEMO, 0, indexes), session.calls.remove(0))
     }
 

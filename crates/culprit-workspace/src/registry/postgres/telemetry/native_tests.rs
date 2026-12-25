@@ -229,6 +229,7 @@ async fn native_streamed_statements_definitions_and_health_pass_through_common_c
         culprit_postgres_provider::native_test_support::inspection::indexes(&mut read, &probe)
             .await
             .unwrap()
+            .0
             .iter()
             .any(|index| index.schema == "culprit_native" && index.is_primary_key)
     );
@@ -236,6 +237,7 @@ async fn native_streamed_statements_definitions_and_health_pass_through_common_c
         culprit_postgres_provider::native_test_support::inspection::tables(&mut read, probe.version_num)
             .await
             .unwrap()
+            .0
             .iter()
             .any(|table| table.schema == "culprit_native" && table.name == "child")
     );

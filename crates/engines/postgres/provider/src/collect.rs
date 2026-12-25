@@ -11,6 +11,7 @@ use culprit_postgres_knowledge::{
     reads::snapshot::{Observations, Scan},
     scan::PostgresScan,
 };
+use culprit_protocol::SettledSession;
 use std::time::Instant;
 
 pub async fn snapshot(
@@ -20,8 +21,19 @@ pub async fn snapshot(
     options: &SnapshotOptions,
     freshness: &crate::jobs::FreshnessObjectives,
 ) -> Result<PostgresScan> {
+    snapshot_within(connector, environment, connection, options, freshness, ApplicationReadScope::new()).await
+}
+
+/// A read that starts too late says so itself. What the others found stays, also when the time of the scan is over.
+async fn snapshot_within(
+    connector: &Connector,
+    environment: Environment,
+    connection: &str,
+    options: &SnapshotOptions,
+    freshness: &crate::jobs::FreshnessObjectives,
+    scope: ApplicationReadScope,
+) -> Result<PostgresScan> {
     let started = Instant::now();
-    let scope = ApplicationReadScope::new();
     let session = || ReadSession::application(connector.clone(), COLLECTOR, scope.clone());
     let mut primary = session();
     let probe = match probe(&mut primary, &connector.host, connector.owner()).await {
@@ -34,17 +46,20 @@ pub async fn snapshot(
         async {
             let mut reader = session();
             let reads = scan.catalog(&mut reader).await;
-            reader.finish(Ok(reads)).await
+            SettledSession::finish(reader, Ok(reads)).await
         },
         async {
             let mut reader = session();
             let reads = scan.server(&mut reader).await;
-            reader.finish(Ok(reads)).await
+            SettledSession::finish(reader, Ok(reads)).await
         },
         scan.allocations(crate::memory::collect(connector, scope.clone())),
     );
     let observations = Observations { workload, schema, server, allocations };
     let jobs = crate::jobs::collect(connector, scope, freshness);
     let result = scan.finish(&mut primary, observations, jobs).await;
-    primary.finish(result).await
+    SettledSession::finish(primary, result).await
 }
+
+#[cfg(test)]
+mod tests;

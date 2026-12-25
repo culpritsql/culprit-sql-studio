@@ -1017,11 +1017,14 @@ keys = [
   "provider.postgres.error.yugabyte",
   "provider.postgres.error.yugabyte_hint",
   "provider.postgres.plan.guessed_index",
+  "provider.postgres.plan.table_size_unread",
   "provider.postgres.plan.unpruned",
   "provider.postgres.plans.others_unplanned",
+  "provider.postgres.plans.out_of_time",
   "provider.postgres.plans.some_failed",
   "provider.postgres.plans.track_all",
   "provider.postgres.plans.track_all_hint",
+  "provider.postgres.plans.without_table_sizes",
   "provider.postgres.session.own",
 ]
 
