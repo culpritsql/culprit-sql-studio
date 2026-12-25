@@ -18,15 +18,28 @@ fn absent(reference: &DiagnosticEvidenceRef) -> DiagnosticEvidenceRef {
     reference
 }
 
+async fn only_incident(harness: &Harness) -> DiagnosticEpisode {
+    let page = harness.outbox.diagnostic_checkpoints(DIAGNOSTIC_CONTROLLER_VERSION, None, 10).await.unwrap();
+    let [checkpoint] = page.checkpoints.as_slice() else { panic!("one database") };
+    let [episode] = checkpoint.episodes.as_slice() else { panic!("one incident") };
+    episode.clone()
+}
+
 #[tokio::test]
-async fn a_missing_optional_cost_capture_withholds_planning_without_source_work_or_new_history() {
+async fn an_incident_says_once_that_the_measured_cost_of_its_question_is_missing_and_the_server_is_not_asked() {
     let mut harness = Harness::new(1).await;
     let RecipeAdmission::Measured(receipt) = &mut harness.backend.recipe.admission else { panic!() };
     receipt.evidence = absent(&receipt.evidence);
-    let before = harness.outbox.diagnostic_checkpoints(DIAGNOSTIC_CONTROLLER_VERSION, None, 10).await.unwrap();
-    assert!(harness.prepare(&CancellationToken::new()).await.unwrap().is_empty());
-    let after = harness.outbox.diagnostic_checkpoints(DIAGNOSTIC_CONTROLLER_VERSION, None, 10).await.unwrap();
-    assert_eq!(after.checkpoints, before.checkpoints);
+    let before = only_incident(&harness).await;
+    let mut told = vec![];
+    for _ in 0..2 {
+        assert!(harness.prepare(&CancellationToken::new()).await.unwrap().is_empty());
+        told.push(only_incident(&harness).await);
+    }
+    assert_eq!(told[0].issue, Some(DiagnosticAnalysisIssue::EvidenceUnavailable));
+    assert!(told[0].analysis.needs_work());
+    assert_eq!((told[0].revision, &told[0].latest), (before.revision.checked_next().unwrap(), &before.latest));
+    assert_eq!(told[1], told[0], "the next round has nothing to add");
     assert!(harness.journal.focused_intents().await.unwrap().is_empty());
     assert_eq!(harness.backend.verified.load(Ordering::SeqCst), 0);
     assert_eq!(harness.backend.calls.opened.load(Ordering::SeqCst), 0);
