@@ -1,9 +1,9 @@
 //! Holds many sessions, for a measurement that needs more of them than `sqlcmd` can open.
 //!
 //! `mssql_workload sessions APPLICATION COUNT idle|once|loop SQL` opens COUNT sessions. Each sends SQL once and stays open
-//! (`idle`, `once`) or sends it until the end (`loop`). `@n` in the SQL becomes the number of the session, `@i` of the
-//! repetition. It prints `ready` when all are open, ends when its input ends, and then prints how often the server answered
-//! and how often it refused.
+//! (`idle`, `once`) or sends it until the end (`loop`). A line `GO` separates batches, as in `sqlcmd`. `@n` in the SQL
+//! becomes the number of the session, `@i` of the repetition. It prints `ready` when all are open, ends when its input
+//! ends, and then prints how often the server answered and how often it refused.
 
 use std::sync::{
     Arc,
@@ -25,10 +25,12 @@ async fn session(config: Config, sql: String, number: u64, repeats: bool, counts
     let mut repetition = 0u64;
     loop {
         let sql = sql.replace("@n", &number.to_string()).replace("@i", &repetition.to_string());
-        let answer = async { client.simple_query(sql).await?.into_results().await }.await;
-        // A refusal is part of a busy server: a deadlock, or a grant that took too long.
-        let count = if answer.is_ok() { &counts.answered } else { &counts.refused };
-        count.fetch_add(1, Ordering::Relaxed);
+        for batch in sql.split("\nGO\n") {
+            let answer = async { client.simple_query(batch).await?.into_results().await }.await;
+            // A refusal is part of a busy server: a deadlock, or a grant that took too long.
+            let count = if answer.is_ok() { &counts.answered } else { &counts.refused };
+            count.fetch_add(1, Ordering::Relaxed);
+        }
         if !repeats {
             std::future::pending::<()>().await;
         }

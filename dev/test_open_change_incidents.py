@@ -12,7 +12,7 @@ from open_change_incidents import judge
 
 CHANGING, WAITING = "64", ["66", "67"]
 HEAD = {"key": {"session": {"id": CHANGING}}, "statement": {"state": "unavailable", "reason": "missing"},
-        "code": {"content": {"kind": "batch", "text": {"state": "available", "text": "BEGIN …; EXEC …"}}},
+        "code": {"content": {"kind": "batch", "text": {"state": "available", "text": "ALTER PROCEDURE dbo.PlaceOrder …"}}},
         "held": {"mode": {"native": "Sch-M", "changes_object": True}}}
 WAITER = {"key": {"session": {"id": "67"}}, "statement": {"state": "available", "text": "EXEC …"},
           "waited_for": {"name": "dbo.PlaceOrder", "kind": "procedure"}}
@@ -26,7 +26,7 @@ def version(revision, analysis, *, session="66", at="06", issue=None):
 
 
 class OpenChange(unittest.TestCase):
-    def judged(self, written, answers=(HEAD, WAITER), blocking=None):
+    def judged(self, written, answers=(HEAD, WAITER), blocking=None, left_out=1):
         with tempfile.TemporaryDirectory() as folder, contextlib.redirect_stdout(io.StringIO()) as said:
             captures = Path(folder, "outbox/captures")
             for name, records in (("one", written[:1]), ("two", written[1:])):
@@ -34,8 +34,9 @@ class OpenChange(unittest.TestCase):
                 bodies = [{"record": {"data": {"body": {"kind": "diagnostic-revision", "data": body}}}} for body in records]
                 (captures / name / "operations.ndjson").write_text("".join(json.dumps(body) + "\n" for body in bodies))
             (captures / "answer").mkdir()
+            result = {"answers": answers, "left_out": left_out}
             (captures / "answer/manifest.json").write_text(json.dumps(
-                {"description": {"observation": {"data": {"header": {"data": {"result": {"answers": answers}}}}}}}))
+                {"description": {"observation": {"data": {"header": {"data": {"result": result}}}}}}))
             status = {"state": "incomplete", "reason": blocking} if blocking else {"state": "complete"}
             Path(folder, "events").write_text(json.dumps({"schedule": "mssql.blocking", "status": status}) + "\n")
             wrong = judge(Path(folder), CHANGING, WAITING)
@@ -61,6 +62,9 @@ class OpenChange(unittest.TestCase):
         self.assertEqual(wrong, ["the first answer came after 10.9 s, and 10 s are allowed"])
 
     def test_the_answer_names_who_changes_what(self):
+        def showing(text):
+            return {**HEAD, "code": {"content": {"kind": "batch", "text": {"state": "available", "text": text}}}}
+
         def without(answer, *path):
             answer = copy.deepcopy(answer)
             inner = answer
@@ -68,15 +72,23 @@ class OpenChange(unittest.TestCase):
                 inner = inner[name]
             del inner[path[-1]]
             return answer
+
         for answers, problem in (
                 ((WAITER,), "session 64, which holds the change"),
-                ((without(HEAD, "code"), WAITER), "what the session with the change ran"),
+                ((without(HEAD, "code"), WAITER), "shows 'nothing' and not 'ALTER PROCEDURE dbo.PlaceOrder'"),
+                ((showing("ALTER PROCEDURE …"), WAITER), "shows 'ALTER PROCEDURE …' and not"),
+                ((showing("ALTER PROCEDURE dbo.PlaceOrder @order int AS SELECT 4711"), WAITER), "shows a value"),
                 ((without(HEAD, "held"), WAITER), "changes an object"),
                 ((without(HEAD, "held", "mode", "changes_object"), WAITER), "changes an object"),
                 ((HEAD, without(WAITER, "waited_for")), "name the procedure")):
             with self.subTest(problem):
                 [wrong] = self.judged([version(1, "analyzed")], answers)[1]
                 self.assertIn(problem, wrong)
+
+
+    def test_every_session_is_named_or_counted(self):
+        [wrong] = self.judged([version(1, "analyzed")], left_out=0)[1]
+        self.assertEqual(wrong, "the first answer names 2 sessions and counts 0 more, but 3 take part")
 
 
 if __name__ == "__main__":

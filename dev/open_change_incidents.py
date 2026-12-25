@@ -28,8 +28,10 @@ SETUP = [
     "DROP TABLE IF EXISTS dbo.PlacedOrders; CREATE TABLE dbo.PlacedOrders(id int PRIMARY KEY, changes int NOT NULL); "
     "INSERT dbo.PlacedOrders SELECT TOP (64) ROW_NUMBER() OVER (ORDER BY object_id) - 1, 0 FROM sys.all_objects;",
 ]
-CHANGE = ("BEGIN TRAN; EXEC('ALTER PROCEDURE dbo.PlaceOrder @order int AS "
-          "UPDATE dbo.PlacedOrders SET changes += 2 WHERE id = @order')")
+STATEMENT = "ALTER PROCEDURE dbo.PlaceOrder"
+VALUE = "4711"
+# The change is a batch of its own, as a deployment tool sends it.
+CHANGE = f"BEGIN TRAN\nGO\n{STATEMENT} @order int AS UPDATE dbo.PlacedOrders SET changes += {VALUE} WHERE id = @order"
 
 
 def collect(program, server, folder, seconds):
@@ -72,7 +74,7 @@ def versions(folder):
     return [sorted(written, key=lambda version: int(version["episode"]["revision"])) for written in incidents.values()]
 
 
-def unanswered(folder, incident, changing):
+def unanswered(folder, incident, changing, waiting):
     """Why the first answer about the change isn't good enough, or nothing."""
     answered = next((version for version in incident if version["episode"]["analysis"] == "analyzed"), None)
     if answered is None:
@@ -82,17 +84,22 @@ def unanswered(folder, incident, changing):
     took = datetime.fromisoformat(answered["analyzed_at"]) - datetime.fromisoformat(answered["episode"]["first_seen_at"])
     capture = answered["episode"]["report"]["observation"]["capture"]["observation_id"]
     manifest = json.loads((folder / "outbox/captures" / capture / "manifest.json").read_text())
-    answers = manifest["description"]["observation"]["data"]["header"]["data"]["result"]["answers"]
+    result = manifest["description"]["observation"]["data"]["header"]["data"]["result"]
+    answers, left_out = result["answers"], result.get("left_out", 0)
     head = next((answer for answer in answers if answer["key"]["session"]["id"] == changing), None)
     if head is None:
         return f"the first answer doesn't say anything about session {changing}, which holds the change"
-    code = [head["statement"], (head.get("code") or {}).get("content", {}).get("text", {})]
-    if not any(text.get("state") == "available" for text in code):
-        return "the first answer doesn't show what the session with the change ran"
+    shown = [head["statement"].get("text", ""), (head.get("code") or {}).get("content", {}).get("text", {}).get("text", "")]
+    if not any(STATEMENT in text for text in shown):
+        return f"the first answer shows {max(shown, key=len) or 'nothing'!r} and not {STATEMENT!r}"
+    if any(VALUE in text for text in shown):
+        return "the first answer shows a value of the statement"
     if not ((head.get("held") or {}).get("mode") or {}).get("changes_object"):
         return "the first answer doesn't say that the session changes an object"
     if not any((answer.get("waited_for") or {}).get("name") == "dbo.PlaceOrder" for answer in answers):
         return "the first answer doesn't name the procedure"
+    if len(answers) + left_out != 1 + len(waiting):
+        return f"the first answer names {len(answers)} sessions and counts {left_out} more, but {1 + len(waiting)} take part"
     if took.total_seconds() > SECONDS_TO_THE_ANSWER:
         return f"the first answer came after {took.total_seconds():.1f} s, and {SECONDS_TO_THE_ANSWER} s are allowed"
     return None
@@ -107,7 +114,7 @@ def judge(folder, changing, waiting):
     wrong = []
     if len(about) != 1:
         wrong.append(f"one change opened {len(about)} incidents")
-    wrong += filter(None, (unanswered(folder, incident, changing) for incident in about))
+    wrong += filter(None, (unanswered(folder, incident, changing, waiting) for incident in about))
     for event in map(json.loads, (folder / "events").read_text().splitlines()):
         if event["status"]["state"] != "complete":
             wrong.append(f"{event['schedule']} ended with {event['status'].get('reason')}")
