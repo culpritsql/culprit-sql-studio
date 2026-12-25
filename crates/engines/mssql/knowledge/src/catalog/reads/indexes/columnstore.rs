@@ -31,11 +31,8 @@ pub(super) fn query(parts: QueryParts, window: CatalogWindow) -> String {
         capability("clustering", "sys.index_columns", "data_clustering_ordinal", "tinyint", 17, false),
     ]
     .join("\n");
-    let before = crate::sql_parameter::nested_sql(&format!(
-        "{}\n{}",
-        crate::statement_origin::OWN_QUERY_MARKER,
-        parts.before_configuration
-    ));
+    let before =
+        crate::sql_parameter::nested_sql(&crate::statement_origin::nested_beginning(&parts.before_configuration));
     let columns = crate::sql_parameter::nested_sql(&parts.before_ordinals);
     let after = crate::sql_parameter::nested_sql(&parts.after_ordinals);
     format!(

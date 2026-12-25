@@ -68,15 +68,7 @@ pub(super) fn declarations() -> String {
 "))
 }
 pub(super) fn expression(parts: QueryParts) -> String {
-    // The final statement is dynamically composed: retain monitoring provenance without claiming that a prefix
-    // hash is the identity of its fully evaluated native statement.
-    let before = format!(
-        "{} {}
-{}",
-        crate::statement_origin::OWN_QUERY_MARKER,
-        crate::statement_origin::MONITORING_QUERY_MARKER,
-        parts.before_temporal
-    );
+    let before = crate::statement_origin::nested_beginning(&parts.before_temporal);
     let companion = parts.companion_expression;
     let fields = COLUMNS.into_iter().map(Column::expression).collect::<Vec<_>>().join("+N','+");
     // Promote before concatenation: the catalog-only query exceeds nvarchar(4000), even when the assignment
