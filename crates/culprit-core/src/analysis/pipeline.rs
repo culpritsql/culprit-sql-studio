@@ -810,6 +810,7 @@ mod tests {
     fn task_space_replay_keeps_empty_custom_source_coverage_and_withholds_invalid_clocks() {
         use crate::telemetry::TaskSpaceSnapshot;
         use culprit_model::coverage::{SourceOutcome, SourceState};
+        use culprit_mssql::own_reports::MssqlReport;
         let mut snapshot: Snapshot =
             serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
         let source = "embedded.task-observations";
@@ -832,7 +833,11 @@ mod tests {
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
-        let explanation = report.sections.task_space().unwrap();
+        let [crate::EngineReport::Mssql(MssqlReport::TaskSpace(explanation))] =
+            report.sections.engine_reports().collect::<Vec<_>>()[..]
+        else {
+            panic!("one report of the scan's own engine")
+        };
         assert_eq!(explanation.source_state, Some(SourceState::Empty));
         assert_eq!(explanation.source_reason.as_deref(), Some("native task read was empty"));
         assert!(explanation.entries.is_empty());
@@ -846,7 +851,7 @@ mod tests {
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
-        assert!(report.sections.task_space().is_none());
+        assert_eq!(report.sections.engine_reports().count(), 0);
         let unavailable = report.snapshot.sources.iter().find(|outcome| outcome.source == source).unwrap();
         assert_eq!(unavailable.state, SourceState::Unavailable);
         assert_eq!(unavailable.reason_text(), Some(t!("view.task_space.invalid_capture").as_str()));

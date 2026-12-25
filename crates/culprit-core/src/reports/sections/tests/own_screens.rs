@@ -1,5 +1,6 @@
 //! A section that is only labels and values is declared as a `GenericDecl` and needs nothing else. One that shows more
-//! has a type, a text and a screen of its own, and is listed here with what labels and values can't show.
+//! has a type, a text and a screen of its own, and is listed here with what labels and values can't show. An engine's
+//! own reports say it where they are declared.
 use super::super::{NativeDetail, SharedDetail};
 
 const OWN_SCREENS: &[(&str, &str)] = &[
@@ -34,7 +35,6 @@ const OWN_SCREENS: &[(&str, &str)] = &[
     ("request_memory", "each entry is joined to its recorded request"),
     ("session_memory", "each entry is joined to its recorded session"),
     ("page_waits", "each entry is joined to its recorded request and page"),
-    ("task_space", "each entry is joined to its recorded task and shows the statement"),
     ("query_compilation", "the statement of each entry, and what changed since the read before"),
     ("compiler_admission", "each entry is joined to its recorded request or gateway"),
     ("cdc", "a list of reads, each with its own entries"),

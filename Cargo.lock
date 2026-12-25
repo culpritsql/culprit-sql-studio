@@ -1139,6 +1139,7 @@ dependencies = [
  "culprit-http",
  "culprit-mcp",
  "culprit-model",
+ "culprit-mssql",
  "culprit-mssql-portable",
  "culprit-native-collector",
  "culprit-notify",

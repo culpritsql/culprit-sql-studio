@@ -17,6 +17,7 @@ use serde_json::{Value, json};
 use super::statement::statement_json;
 mod blocking;
 mod context;
+mod engine_report;
 mod incident_history;
 mod mssql;
 mod mysql;
@@ -66,6 +67,7 @@ pub fn allows_analysis(analysis: crate::LocalCaptureAnalysisKind, policy: SqlDis
         | Kind::SessionCensus => false,
         Kind::Mssql(kind) => mssql::allows_analysis(kind),
         Kind::Mysql(kind) => mysql::allows_analysis(kind),
+        Kind::Engine(kind) => engine_report::allows_analysis(kind),
     }
 }
 
@@ -141,6 +143,7 @@ pub(crate) fn native_snapshot_with(analysis: &LocalSnapshotAnalysis, policy: Opt
     match analysis.report() {
         LocalSnapshotReport::Mssql(report) => mssql::snapshot_with(analysis, report, policy),
         LocalSnapshotReport::Mysql(report) => Ok(mysql::snapshot_with(analysis, report, policy)),
+        LocalSnapshotReport::Engine(report) => engine_report::snapshot_with(analysis, report, policy),
         _ => Err(DeliveryProblem::InvalidContract.error()),
     }
 }

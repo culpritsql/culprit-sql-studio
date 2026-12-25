@@ -41,6 +41,8 @@ mod counter_ratios;
 pub use counter_ratios::{counter_ratios, counter_ratios_in};
 pub use mssql::compiler_admission::{compiler_admission, compiler_admission_in};
 pub use mssql::wait_counters::{wait_counters, wait_counters_in};
+mod engine_report;
+pub use engine_report::engine_report_in;
 mod focused_requests;
 pub use focused_requests::{
     current_request_work, current_request_work_in, maintenance_progress, maintenance_progress_in,
@@ -66,7 +68,6 @@ pub use query_wait_fragments::{query_wait_fragments, query_wait_fragments_in};
 mod query_runtime_fragments;
 pub use mssql::page_followup::{page_task_holders, page_task_holders_in, page_wait_writers};
 pub use mssql::statement_grants::{statement_grants, statement_grants_in};
-pub use mssql::task_space::task_space_in;
 pub use mysql::runtime_distributions::{runtime_distributions, runtime_distributions_in};
 pub use query_runtime_fragments::{query_runtime_fragments, query_runtime_fragments_in};
 

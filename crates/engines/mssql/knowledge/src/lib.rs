@@ -46,6 +46,7 @@ pub mod native_failures;
 mod native_time;
 pub mod operational_sections;
 pub mod operations;
+pub mod own_reports;
 pub mod page_wait_blocking;
 pub mod plan_cache;
 pub mod plan_capture;

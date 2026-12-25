@@ -13,15 +13,15 @@ pub use culprit_warehouse::replay::{
     EvidenceReadPermit, EvidenceRequest, IncidentRequest, NamedWindowQuery, ReadFence, WindowArtifactChoice,
 };
 pub use sections::archive_analyses;
-pub(crate) use sections::archived_section;
+pub(crate) use sections::{archived_report, archived_section};
 
 pub type BuiltinWarehouseReplay = culprit_warehouse::replay::ArchiveReplay<NativeRange>;
 pub type EvidenceService = culprit_warehouse::replay::EvidenceService<NativeRange>;
 pub type EvidenceSession<'a> = culprit_warehouse::replay::EvidenceSession<'a, NativeRange>;
 pub type EvidenceMetadataLookup = culprit_warehouse::replay::EvidenceMetadataLookup<NativeRange>;
 pub use culprit_warehouse::evidence::{
-    Analysis, ArchivedSection, EvidenceConfig, EvidenceRecoveryProvider, EvidenceStoreConfig, EvidenceStoreProvider,
-    recovery, stores,
+    Analysis, ArchivedReport, ArchivedSection, EvidenceConfig, EvidenceRecoveryProvider, EvidenceStoreConfig,
+    EvidenceStoreProvider, recovery, stores,
 };
 
 pub use culprit_warehouse::evidence::{RetainedBaseline, RetainedDefinition};

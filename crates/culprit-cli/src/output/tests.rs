@@ -883,7 +883,7 @@ fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_opera
     let mut r = report();
     // Tier 1: raw SQL & ActivityClient PII in task_space, page_waits, completed_spills,
     // query_compilation, page_server_reads.
-    r.put_native_fixture(culprit_core::NativeDetail::TaskSpace(Box::new(TaskSpaceReport {
+    r.put_engine_fixture(culprit_mssql::own_reports::MssqlReport::TaskSpace(Box::new(TaskSpaceReport {
         source_state: Some(SourceState::Collected),
         source_reason: None,
         title: culprit_model::message!("view.task_space.title").into(),
@@ -1302,7 +1302,7 @@ fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_opera
     let md_out = markdown_report(&published);
     let text_out = culprit_workspace::presentation::native::scan_text(&published.sections, true).join("\n");
 
-    assert!(published.sections.task_space().is_none(), "a section that the shared scan has no evidence for");
+    assert!(published.sections.section("task_space").is_none(), "a section that the shared scan has no evidence for");
     let names = ["canary-baseline-host.invalid", "canary-baseline-db"];
     assert_eq!(names.into_iter().filter(|name| !json_out.contains(name)).collect::<Vec<_>>(), [""; 0]);
     // Raw words and the evidence behind a report stay out.
@@ -1637,9 +1637,11 @@ fn a_shared_report_names_what_a_finding_is_about_and_hides_untyped_words() {
 fn assert_rejected_detail_title(report: &Report, id: &str, title: &str) {
     let source = report.sections.iter().find(|section| section.header().id == id).unwrap();
     let mut wire = serde_json::to_value(source).unwrap();
-    let body = &mut wire["detail"]["body"];
+    // A report that only one engine has says whose it is, and then holds the same.
+    let place = if wire["detail"].get("report").is_some() { "/detail/report/body" } else { "/detail/body" };
+    let body = wire.pointer_mut(place).expect("a report has a body");
     let item = if body.is_array() { &mut body[0] } else { body };
-    item["title"] = serde_json::json!(title);
+    *item.get_mut("title").expect("its body has a title") = serde_json::json!(title);
     wire["header"]["title"] = serde_json::json!({"text": title});
     let forged: culprit_core::ReportSection = serde_json::from_value(wire).unwrap();
     assert!(culprit_core::SectionSet::default().insert(forged).is_err());
@@ -1768,7 +1770,7 @@ fn redacted_report_masks_summary_identities_nested_operational_fields_and_snapsh
     }];
 
     // Nested task_space canaries.
-    r.put_native_fixture(culprit_core::NativeDetail::TaskSpace(Box::new(TaskSpaceReport {
+    r.put_engine_fixture(culprit_mssql::own_reports::MssqlReport::TaskSpace(Box::new(TaskSpaceReport {
         source_state: Some(SourceState::Collected),
         source_reason: Some(culprit_model::i18n::ReportText::display_only("CANARY_TS_SOURCE_REASON")),
         title: culprit_model::message!("view.task_space.title").into(),

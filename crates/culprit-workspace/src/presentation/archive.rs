@@ -70,7 +70,6 @@ fn present_selected(
         Some(Analysis::PageWaits) => view.page_waits(captures.activity.as_ref()),
         Some(Analysis::PageWaitWriters) => view.page_wait_writers(),
         Some(Analysis::PageTaskHolders) => view.page_task_holders(),
-        Some(Analysis::TaskSpace) => view.task_space(),
         Some(Analysis::CurrentRequestWork) => view.current_request_work(),
         Some(Analysis::SessionCensus) => view.session_census(),
         Some(Analysis::Maintenance) => view.maintenance(),
@@ -116,6 +115,7 @@ fn present_selected(
         Some(Analysis::ChangeFeed) => view.change_feed(),
         Some(Analysis::Cdc) => view.cdc(),
         Some(Analysis::Section(asked)) => view.section(asked),
+        Some(Analysis::Report(asked)) => view.engine_report(asked),
     }
 }
 

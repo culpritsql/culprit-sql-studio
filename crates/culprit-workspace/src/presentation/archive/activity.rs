@@ -1,5 +1,7 @@
 use super::{CaptureView, EvidencePresenter, Result, native, resources, wire};
 use super::{DeliveryProblem, EvidenceCapture};
+use crate::evidence::{ArchivedReport, archived_report};
+use culprit_check_kit::own_reports::OwnReport;
 
 impl<P: EvidencePresenter> CaptureView<'_, P> {
     pub(super) fn blocking(&mut self) -> Result<()> {
@@ -36,13 +38,11 @@ impl<P: EvidencePresenter> CaptureView<'_, P> {
         self.output.emit(&analysis, || native::page_task_holders(&analysis.report))
     }
 
-    pub(super) fn task_space(&mut self) -> Result<()> {
-        let analysis = resources::task_space_in(self.capture, self.roster)?;
-        self.redacted_section(
-            &analysis.context,
-            |policy| wire::task_space_value(&analysis.report, policy),
-            || native::task_space(&analysis.report),
-        )
+    /// A report that only its own engine has, which words it as text and as JSON.
+    pub(super) fn engine_report(&mut self, asked: ArchivedReport) -> Result<()> {
+        let kind = archived_report(asked).ok_or_else(|| DeliveryProblem::UnsupportedSchema.error())?;
+        let analysis = resources::engine_report_in(self.capture, self.roster, kind)?;
+        self.redacted_section(&analysis.context, |policy| analysis.report.shown(policy), || analysis.report.text())
     }
 
     pub(super) fn current_request_work(&mut self) -> Result<()> {

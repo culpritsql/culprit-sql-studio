@@ -1,14 +1,15 @@
 use super::*;
-use crate::disclosure_probe::{SHOWN_CLIENT, stored_client};
-use crate::reports::fixtures::ReportFixture;
-use culprit_model::coverage::SourceState;
+#[path = "../../../../../../../tests/support/disclosure.rs"]
+#[allow(dead_code, reason = "Other packages use the rest of this shared file")]
+mod disclosure;
 use culprit_model::i18n::ReportText;
 use culprit_model::{
     ActivityKey, NativeActivityIdentity,
     plan::{ActivityClient, DefinitionPayload, PayloadUnavailable},
 };
-use culprit_mssql_portable::reports::task_space::{TaskAllocationActivity, TaskSpaceReport};
+use culprit_mssql_portable::reports::task_space::TaskAllocationActivity;
 use culprit_mssql_portable::reports::task_space::{TaskSpaceCurrentRequest, TaskSpaceExplanation, TaskSpaceIdentity};
+use disclosure::{SHOWN_CLIENT, stored_client};
 
 fn current(statement: DefinitionPayload) -> TaskSpaceCurrentRequest {
     TaskSpaceCurrentRequest {
@@ -37,15 +38,17 @@ fn explanation(current_request: Option<TaskSpaceCurrentRequest>) -> TaskSpaceExp
 }
 
 fn granted_policy() -> SqlDisclosure {
-    let engine =
-        culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
-    super::super::granted_policy_for(engine)
+    struct Granted;
+    impl culprit_model::disclosure::QueryAccess for Granted {
+        fn allows_original_sql(&self, _: &culprit_model::EngineId) -> bool {
+            true
+        }
+    }
+    SqlDisclosure::at_publication(crate::test_support::engine(), &Granted)
 }
 
 fn redacted_policy() -> SqlDisclosure {
-    let engine =
-        culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
-    SqlDisclosure::redacted(engine)
+    SqlDisclosure::redacted(crate::test_support::engine())
 }
 
 fn long_current_request() -> (TaskSpaceCurrentRequest, String) {
@@ -59,7 +62,7 @@ fn long_current_request() -> (TaskSpaceCurrentRequest, String) {
 #[test]
 fn compact_current_request_keeps_its_interval_and_bounded_redacted_sql_without_private_payload_metadata() {
     let (context, prefix) = long_current_request();
-    let value = entry(&explanation(Some(context.clone())), granted_policy());
+    let value = shown_entry(&explanation(Some(context.clone())), granted_policy());
     let current = &value["current_request"];
     assert_eq!(current["request"], json!(context.request));
     assert_eq!(current["request_check_bounds"], json!({"from":context.observed_from,"until":context.observed_until}));
@@ -84,13 +87,13 @@ fn compact_current_request_keeps_its_interval_and_bounded_redacted_sql_without_p
         assert!(current.get(field).is_none(), "{field}");
     }
     assert!(!value.to_string().contains("current-mcp-secret-canary"));
-    assert!(entry(&explanation(None), granted_policy())["current_request"].is_null());
+    assert!(shown_entry(&explanation(None), granted_policy())["current_request"].is_null());
 }
 
 #[test]
 fn shared_task_space_names_the_client_and_its_request_and_withholds_the_value() {
     let (context, prefix) = long_current_request();
-    let value = entry(&explanation(Some(context.clone())), redacted_policy());
+    let value = shown_entry(&explanation(Some(context.clone())), redacted_policy());
     let current = &value["current_request"];
     assert_eq!(current["client"], json!(context.client));
     assert_eq!(current["request_check_bounds"], json!({"from":context.observed_from,"until":context.observed_until}));
@@ -114,44 +117,10 @@ fn compact_unavailable_current_sql_preserves_every_reason_without_an_alternate_b
         PayloadUnavailable::NotCollected,
         PayloadUnavailable::SourceUnavailable,
     ] {
-        let value = entry(&explanation(Some(current(DefinitionPayload::Unavailable { reason }))), granted_policy());
+        let value =
+            shown_entry(&explanation(Some(current(DefinitionPayload::Unavailable { reason }))), granted_policy());
         assert_eq!(value["current_request"]["statement"], json!({"availability":"unavailable","reason":reason}));
     }
-}
-
-#[test]
-fn regular_waits_uses_the_same_projection_and_its_existing_entry_limit() {
-    let mut report: culprit_core::Report = serde_json::from_str(include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../fixtures/mssql-demo.report.json"
-    )))
-    .unwrap();
-    report.put_native_fixture(culprit_core::NativeDetail::TaskSpace(Box::new(TaskSpaceReport {
-        source_state: Some(SourceState::Partial),
-        source_reason: None,
-        title: culprit_model::message!("view.task_space.title").into(),
-        summary: ReportText::display_only("Bounded observations"),
-        limitations: vec![],
-        entries: (0..super::super::PARTICIPANT_ENTRIES + 1)
-            .map(|_| {
-                explanation(Some(current(DefinitionPayload::sql_with_grammar(
-                    "SELECT canonical_task_context WHERE id=9264",
-                    culprit_portable_roster::builtin_roster()
-                        .require(&culprit_portable_roster::engine_ids::MSSQL)
-                        .unwrap()
-                        .grammar(),
-                ))))
-            })
-            .collect(),
-    })));
-    let value = crate::presentation::waits::wire::render_granted_fixture_report(&report).unwrap()["task_space"].clone();
-    assert_eq!(value["entries_retained"], super::super::PARTICIPANT_ENTRIES + 1);
-    assert_eq!(value["entries"].as_array().unwrap().len(), super::super::PARTICIPANT_ENTRIES);
-    assert_eq!(value["entries"][0], entry(&report.sections.task_space().unwrap().entries[0], granted_policy()));
-    assert!(!value.to_string().contains("9264"));
-    let redacted = super::super::redacted_sections(&report)["task_space"].clone();
-    assert_eq!(redacted["entries"][0], entry(&report.sections.task_space().unwrap().entries[0], redacted_policy()));
-    assert!(redacted.to_string().contains("reported-client"));
 }
 
 #[test]
@@ -159,7 +128,7 @@ fn nobody_sees_the_password_in_a_stored_clients_name() {
     let mut request = current(DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected });
     request.client.as_mut().unwrap().application = Some(stored_client());
     for policy in [granted_policy(), redacted_policy()] {
-        let value = entry(&explanation(Some(request.clone())), policy);
+        let value = shown_entry(&explanation(Some(request.clone())), policy);
         assert_eq!(value["current_request"]["client"]["application"], SHOWN_CLIENT);
     }
 }

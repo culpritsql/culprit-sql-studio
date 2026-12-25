@@ -150,6 +150,9 @@ pub enum LocalCaptureAnalysisKind {
     Mssql(MssqlCaptureAnalysis),
     #[serde(untagged)]
     Mysql(MysqlCaptureAnalysis),
+    /// A report that only its own engine has.
+    #[serde(untagged)]
+    Engine(EngineReportKind),
 }
 
 impl LocalCaptureAnalysisKind {
@@ -174,6 +177,7 @@ impl LocalCaptureAnalysisKind {
         .into_iter()
         .chain(MssqlCaptureAnalysis::all().map(Self::Mssql))
         .chain(MysqlCaptureAnalysis::all().map(Self::Mysql))
+        .chain(EngineReportKind::all().map(Self::Engine))
     }
     pub fn read_plan(self) -> LocalCaptureReadPlan {
         use crate::telemetry::SnapshotDataset as Dataset;
@@ -196,6 +200,7 @@ impl LocalCaptureAnalysisKind {
             Self::SessionCensus => Plan::Activity,
             Self::Mssql(kind) => kind.read_plan(),
             Self::Mysql(kind) => kind.read_plan(),
+            Self::Engine(kind) => Plan::Snapshot(kind.datasets()),
         }
     }
     pub fn accepts_snapshot_dataset(self, dataset: crate::telemetry::SnapshotDataset) -> bool {
@@ -227,6 +232,7 @@ pub enum LocalSnapshotReport {
     Storage(Box<StorageReport>),
     Mssql(MssqlSnapshotReport),
     Mysql(MysqlSnapshotReport),
+    Engine(EngineReport),
 }
 impl LocalSnapshotReport {
     pub fn kind(&self) -> LocalCaptureAnalysisKind {
@@ -239,6 +245,7 @@ impl LocalSnapshotReport {
             Self::Storage(_) => LocalCaptureAnalysisKind::Storage,
             Self::Mssql(report) => LocalCaptureAnalysisKind::Mssql(report.kind()),
             Self::Mysql(report) => LocalCaptureAnalysisKind::Mysql(report.kind()),
+            Self::Engine(report) => LocalCaptureAnalysisKind::Engine(report.kind()),
         }
     }
 }

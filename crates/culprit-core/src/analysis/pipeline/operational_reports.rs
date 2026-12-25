@@ -1,8 +1,11 @@
 //! Assemble concrete sections in admitted evidence order, before checks read the snapshot.
 
+use crate::facts::EngineFact;
 use crate::{
-    JobsReport, NativeDetail, ReportSection, ResolvedSnapshot, SectionSet, SharedDetail, SnapshotDraft as Snapshot,
+    EngineReport, JobsReport, NativeDetail, ReportSection, ResolvedSnapshot, SectionSet, SharedDetail,
+    SnapshotDraft as Snapshot,
 };
+use culprit_check_kit::own_reports::{ReportContext, ReportRun};
 use culprit_check_kit::preparation::{PreparationSlot, PreparationStep, ordered};
 use culprit_check_kit::sections::GenericDecl;
 use culprit_model::engine_access::EngineAccess;
@@ -46,6 +49,23 @@ impl ReportPreparation<'_> {
             && let Some(value) = interpret(self.snapshot, self.access)
         {
             self.sections.push(detail(value.into()).section(self.origin.clone()));
+        }
+    }
+
+    /// A report that only this engine has. The engine computes it from its own facts, and the result is written here.
+    fn own(&mut self, explain: &ReportRun<EngineFact, EngineReport>) {
+        let snapshot = &*self.snapshot;
+        let context = ReportContext {
+            server: &snapshot.server,
+            identity: snapshot.identity.as_ref(),
+            taken_at: &snapshot.taken_at,
+            sources: &snapshot.sources,
+        };
+        let facts: Vec<_> = snapshot.observations.iter().filter_map(|row| row.body.engine_fact()).collect();
+        match explain(&context, &facts) {
+            Some(Ok(report)) => self.sections.push(report.bind(self.origin.clone())),
+            Some(Err(refused)) => self.snapshot.record_unavailable_evidence(&refused.source, refused.reason),
+            None => {}
         }
     }
 
@@ -126,22 +146,30 @@ const SHARED: &[Step] = &[
     }),
 ];
 
-static STEPS: LazyLock<std::result::Result<Vec<Contribute>, EngineRefusal>> = LazyLock::new(|| {
-    ordered(
-        SHARED
-            .iter()
-            .chain(super::mssql::operational_sections::STEPS)
-            .chain(super::mysql::operational_sections::STEPS)
-            .map(|step| step.map(|run| Arc::new(run) as Contribute))
-            .chain(super::mssql::operational_sections::LABELLED.iter().cloned()),
-    )
+static STEPS: LazyLock<Vec<PreparationStep<Contribute>>> = LazyLock::new(|| {
+    SHARED
+        .iter()
+        .chain(super::mssql::operational_sections::STEPS)
+        .chain(super::mysql::operational_sections::STEPS)
+        .map(|step| step.map(|run| Arc::new(run) as Contribute))
+        .chain(super::mssql::operational_sections::LABELLED.iter().cloned())
+        .collect()
 });
+
+/// The shared sections and the engine's own ones, each in the place that its owner chose.
+fn steps(engine: &EngineId) -> std::result::Result<Vec<Contribute>, EngineRefusal> {
+    let own = EngineReport::scanned(engine).into_iter().map(|step| {
+        step.map(|explain| Arc::new(move |report: &mut ReportPreparation<'_>| report.own(&explain)) as Contribute)
+    });
+    ordered(STEPS.iter().cloned().chain(own))
+}
 
 pub(super) fn explain(snapshot: &mut Snapshot, access: EngineAccess) -> Result<SectionSet> {
     let engine = snapshot.server.engine.clone();
+    let steps = steps(&engine)?;
     let origin = snapshot.section_origin()?;
     let mut preparation = ReportPreparation { snapshot, engine, access, origin, sections: Vec::new() };
-    for step in STEPS.as_ref().map_err(Clone::clone)? {
+    for step in steps {
         step(&mut preparation);
     }
     SectionSet::collect(preparation.sections)

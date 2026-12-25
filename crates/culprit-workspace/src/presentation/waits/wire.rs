@@ -7,6 +7,7 @@ use crate::presentation::{
     sections::ReportSections,
     waits::{self, WaitDetail, overview::RetainedOverview},
 };
+use culprit_check_kit::own_reports::OwnReport;
 #[cfg(test)]
 use culprit_core::Report;
 use culprit_core::{ResolvedReport, SnapshotDraft, WaitSample};
@@ -40,11 +41,12 @@ mod section_tests;
 pub mod source_acquisitions;
 pub mod statement_work;
 pub mod table_memory;
-pub mod task_space;
 pub mod wait_counters;
 
 #[cfg(test)]
 mod compiler_admission_tests;
+#[cfg(test)]
+mod engine_report_tests;
 #[cfg(test)]
 mod replication_tests;
 
@@ -274,7 +276,7 @@ pub(crate) fn redacted_sections(report: &Report) -> Value {
     response["compiler_admission"] =
         json!(sections.compiler_admission().map(|report| compiler_admission_value(report, policy)));
     response["page_waits"] = json!(sections.page_waits().map(|report| page_waits_value(report, policy)));
-    response["task_space"] = json!(sections.task_space().map(|report| task_space_value(report, policy)));
+    write_engine_reports(&mut response, sections, policy);
     response["cleanup"] = json!(sections.cleanup().map(|report| cleanup_value(report, policy)));
     response
 }
@@ -342,10 +344,10 @@ impl RetainedWaits<'_> {
                     response[key] = compiler_admission_value_with(admission, policy)
                 }
                 WaitDetail::PageWaits(pages) => response[key] = page_waits_value_with(pages, policy),
-                WaitDetail::TaskSpace(tasks) => response[key] = task_space_value_with(tasks, policy),
                 WaitDetail::Cleanup(cleanup) => response[key] = cleanup_value_with(cleanup, policy),
             }
         }
+        write_engine_reports(response, &report.sections, policy);
         self.overview.write_cluster_json(response);
         Ok(())
     }
@@ -469,26 +471,11 @@ pub fn page_waits_value_with(pages: &crate::reports::mssql::PageWaitReport, poli
     })
 }
 
-pub fn task_space_value(
-    tasks: &culprit_mssql_portable::reports::task_space::TaskSpaceReport,
-    policy: SqlDisclosure,
-) -> Value {
-    task_space_value_with(tasks, policy)
-}
-
-pub fn task_space_value_with(
-    tasks: &culprit_mssql_portable::reports::task_space::TaskSpaceReport,
-    policy: SqlDisclosure,
-) -> Value {
-    json!({
-        "title": tasks.title,
-        "summary": tasks.summary,
-        "source_state": tasks.source_state,
-        "source_reason": shown_reason(tasks.source_reason.as_ref(), policy),
-        "entries_retained": tasks.entries.len(),
-        "entries": tasks.entries.iter().take(PARTICIPANT_ENTRIES).map(|entry| task_space::entry_in(entry, policy)).collect::<Vec<_>>(),
-        "limitations": tasks.limitations,
-    })
+/// The reports that only the scan's own engine has. Their engine words each of them.
+fn write_engine_reports(response: &mut Value, sections: &culprit_core::SectionSet, policy: SqlDisclosure) {
+    for report in sections.engine_reports() {
+        response[report.id()] = report.shown(policy);
+    }
 }
 
 fn mask_cleanup_reference(

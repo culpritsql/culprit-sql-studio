@@ -228,3 +228,91 @@ macro_rules! ask_engines {
         }
     };
 }
+
+/// Declare the closed union of the reports that only their own engine has, and what they answer.
+#[macro_export]
+macro_rules! engine_reports {
+    ($(#[$meta:meta])* $vis:vis enum $union:ident of $facts:ident on $datasets:ident,
+     $(#[$kinds_meta:meta])* kinds $kinds:ident) => {
+        $(#[$meta])*
+        $vis enum $union {
+            Mssql($crate::mssql::own_reports::MssqlReport),
+        }
+
+        $(#[$kinds_meta])*
+        $vis enum $kinds {
+            Mssql($crate::mssql::own_reports::MssqlReportKind),
+        }
+
+        impl ::culprit_check_kit::own_reports::OwnReport for $union {
+            fn declares(id: &str) -> bool {
+                <$crate::mssql::own_reports::MssqlReport as ::culprit_check_kit::own_reports::OwnReport>::declares(id)
+            }
+
+            fn id(&self) -> &'static str {
+                match self { Self::Mssql(own) => ::culprit_check_kit::own_reports::OwnReport::id(own), }
+            }
+
+            fn header(
+                &self,
+                section: ::culprit_check_kit::sections::DetailSection<'_>,
+            ) -> ::culprit_model::Result<::culprit_model::SectionHeader> {
+                match self { Self::Mssql(own) => ::culprit_check_kit::own_reports::OwnReport::header(own, section), }
+            }
+
+            fn serialize_body<S: ::serde::Serializer>(&self, serializer: S) -> ::std::result::Result<S::Ok, S::Error> {
+                match self { Self::Mssql(own) => ::culprit_check_kit::own_reports::OwnReport::serialize_body(own, serializer), }
+            }
+
+            fn text(&self) -> String {
+                match self { Self::Mssql(own) => ::culprit_check_kit::own_reports::OwnReport::text(own), }
+            }
+
+            fn shown(&self, policy: ::culprit_model::disclosure::SqlDisclosure) -> ::serde_json::Value {
+                match self { Self::Mssql(own) => ::culprit_check_kit::own_reports::OwnReport::shown(own, policy), }
+            }
+        }
+
+        impl From<$crate::mssql::own_reports::MssqlReport> for $union {
+            fn from(own: $crate::mssql::own_reports::MssqlReport) -> Self {
+                Self::Mssql(own)
+            }
+        }
+
+        #[allow(unreachable_patterns, reason = "One engine alone may have such reports")]
+        impl $union {
+            $vis fn kind(&self) -> $kinds {
+                match self { Self::Mssql(own) => $kinds::Mssql(own.kind()), }
+            }
+
+            /// What a scan of this engine makes of its own facts, in the places its owner chose.
+            $vis fn scanned(
+                engine: &::culprit_model::EngineId,
+            ) -> Vec<::culprit_check_kit::preparation::PreparationStep<::culprit_check_kit::own_reports::ReportRun<$facts, Self>>> {
+                let mut steps = Vec::new();
+                if *engine == $crate::mssql::ID {
+                    steps.extend(::culprit_check_kit::own_reports::bind_reports(
+                        |fact: &$facts| match fact { $facts::Mssql(own) => Some(own), _ => None },
+                        Self::Mssql,
+                    ));
+                }
+                steps
+            }
+
+            /// What every engine makes of one saved capture.
+            $vis fn saved() -> Vec<::culprit_protocol::saved_report::SavedReport<$facts, $kinds, $datasets, Self>> {
+                let mut reports = Vec::new();
+                reports.extend(::culprit_protocol::saved_report::bind_saved_reports(
+                    ::culprit_protocol::saved_report::Place {
+                        engine: $crate::mssql::ID,
+                        fact: |fact: &$facts| match fact { $facts::Mssql(own) => Some(own), _ => None },
+                        kind: $kinds::Mssql,
+                        report: Self::Mssql,
+                        own_report: |made: &Self| match made { Self::Mssql(own) => Some(own), _ => None },
+                    },
+                ));
+                reports
+            }
+        }
+    };
+}

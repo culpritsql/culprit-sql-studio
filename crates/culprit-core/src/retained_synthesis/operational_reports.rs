@@ -3,7 +3,7 @@
 mod mssql;
 use crate::evidence::NativeProjection;
 use crate::retained_synthesis::collected_evidence::native_operations::{DeclaredCapture, declared_meaning};
-use crate::{LocalCaptureAnalysisKind, LocalSnapshotReport, telemetry::*};
+use crate::{EngineReport, EngineReportKind, LocalCaptureAnalysisKind, LocalSnapshotReport, telemetry::*};
 use culprit_core::analysis::compilation::CompilationEvidence;
 use culprit_evidence::original_projection::{
     admit_originals_in,
@@ -11,6 +11,7 @@ use culprit_evidence::original_projection::{
 };
 use culprit_model::{Engine, OwnerVisitor, engine_access::EngineAccess, error::Error, locate_error};
 use culprit_model::{Result, Roster, error_detail::DeliveryProblem};
+use culprit_protocol::saved_report::SavedRead;
 
 pub fn explain_in(
     kind: LocalCaptureAnalysisKind,
@@ -85,6 +86,9 @@ pub fn explain_in(
         | LocalCaptureAnalysisKind::CatalogObjects
         | LocalCaptureAnalysisKind::CatalogMeasurements
         | LocalCaptureAnalysisKind::Blocking => Err(DeliveryProblem::UnsupportedSchema.error()),
+        LocalCaptureAnalysisKind::Engine(own) => {
+            SingleSource::local(verified, access)?.engine_report(own).map(LocalSnapshotReport::Engine)
+        }
         other => crate::native_spec(owner).operational().explain_local_report(other, verified, context, access),
     }
 }
@@ -109,6 +113,26 @@ impl<'a> SingleSource<'a> {
             .map_err(|cause| super::remap_integrity(&cause, |error| locate_error!(error)))?;
         let access = Self::admit_original(original, owner, roster)?;
         Ok(Self { description: original.source(), input, access })
+    }
+
+    /// What the engine that owns the capture makes of it.
+    pub(super) fn engine_report(self, kind: EngineReportKind) -> Result<EngineReport> {
+        let header = self.description.observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
+        let saved = kind
+            .saved()
+            .filter(|saved| saved.dataset == header.dataset)
+            .ok_or_else(|| DeliveryProblem::UnsupportedSchema.error())?;
+        self.access.require_owner(saved.engine.clone())?;
+        let context = self.description.snapshot_read_context()?;
+        let facts = self
+            .input
+            .rows()
+            .iter()
+            .map(|row| row.body.engine_fact().ok_or_else(|| locate_error!(invalid())))
+            .collect::<Result<Vec<_>>>()?;
+        saved
+            .explain(SavedRead { context, source: self.input.outcome()?, facts, access: self.access })
+            .map_err(|cause| super::remap_integrity(&cause, |error| locate_error!(error)))
     }
 
     pub(super) fn admit_original(

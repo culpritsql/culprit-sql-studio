@@ -14,7 +14,7 @@ pub(super) fn originals(analysis: Analysis) -> (Original, Option<Original>) {
             cases::incident_history::incident_history_evidence(cases::incident_history::IncidentHistoryCase::Ongoing)
         }
         Analysis::Queries => cases::queries::query_evidence(),
-        Analysis::SourceOverhead | Analysis::TaskSpace => task_space_evidence_cases().remove(0),
+        Analysis::SourceOverhead => task_space_evidence_cases().remove(0),
         Analysis::Blocking => blocking_evidence(BlockingCase::Matched),
         Analysis::SessionCensus => session_census_evidence(SessionCensusCase::Idle),
         Analysis::MemoryFailures => memory_failure_evidence(),
@@ -84,6 +84,10 @@ pub(super) fn originals(analysis: Analysis) -> (Original, Option<Original>) {
         Analysis::Galera => galera_evidence(GaleraCase::Queued),
         Analysis::BackupHistory => backup_history_evidence(BackupHistoryCase::AzureNative),
         Analysis::Tuning => cases::tuning::tuning_evidence(cases::tuning::TuningCase::Complete),
+        Analysis::Report(report) => match report.name {
+            "task-space" => task_space_evidence_cases().remove(0),
+            other => panic!("choose an original for {other}"),
+        },
         Analysis::Section(section) => match section.name {
             "configured-log-rates" => configured_log_rate_original(),
             "hyperscale-log-components" => hyperscale_log_component_evidence_cases().remove(0),

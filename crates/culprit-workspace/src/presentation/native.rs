@@ -14,11 +14,9 @@ mod completed_spills;
 mod maintenance_tests;
 #[cfg(test)]
 mod participants_tests;
-mod task_space;
 #[cfg(test)]
 mod task_space_tests;
 pub use completed_spills::completed_spills;
-pub use task_space::task_space;
 mod page_server_reads;
 mod query_wait_fragments;
 mod runtime_fragments;
@@ -706,6 +704,7 @@ pub fn runtime_distributions(report: &RuntimeDistributionReport) -> String {
 
 #[cfg(test)]
 mod tests {
+    use culprit_check_kit::own_reports::OwnReport;
     use culprit_mssql_portable::reports::task_space::TaskSpaceReport;
 
     use crate::reports::mssql::CompilationReport;
@@ -1211,7 +1210,7 @@ mod tests {
                 })
                 .collect(),
         };
-        let text = task_space(&report);
+        let text = culprit_mssql::own_reports::MssqlReport::TaskSpace(Box::new(report.clone())).text();
         assert!(text.contains(&t!("evidence.cli.source_partial")));
         assert!(text.contains(report.source_reason.as_deref().unwrap()));
         assert!(text.contains(report.limitations[0].as_str()));

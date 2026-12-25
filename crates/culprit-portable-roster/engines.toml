@@ -85,6 +85,7 @@ fact = "facts::MssqlFact"
 over = ["Activity", "Source", "Row"]
 answers = ["samples", "request_work", "jobs", "failures", "questions", "recovery", "failure_files", "wording", "definitions", "investigations", "replication"]
 features = ["plan-codecs"]
+reports = "own_reports::MssqlReport"
 
 [[engines]]
 package = "culprit-postgres-portable"

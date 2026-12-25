@@ -1,6 +1,6 @@
 //! Build report cases with the same coverage and provenance rules as a scan.
 //! Tests of stale presentation can also change an already bound detail in place.
-use culprit_core::{NativeDetail, Report, ReportSection, SharedDetail};
+use culprit_core::{EngineReport, NativeDetail, Report, ReportSection, SharedDetail};
 use culprit_model::{GenericSection, JobEntryRow, JobsSection};
 
 // An absent optional section must also clear any copy from the loaded demo.
@@ -28,6 +28,7 @@ pub(crate) use set_section;
 pub trait ReportFixture {
     fn put_native_fixture(&mut self, detail: NativeDetail);
     fn put_shared_fixture(&mut self, detail: SharedDetail);
+    fn put_engine_fixture(&mut self, detail: impl Into<EngineReport>);
     fn set_generic(&mut self, values: Vec<GenericSection>);
     fn set_jobs(&mut self, value: Option<Box<JobsSection<JobEntryRow>>>);
     fn rebind_section_provenance(&mut self);
@@ -54,6 +55,11 @@ impl ReportFixture for Report {
         replace(self, section);
     }
 
+    fn put_engine_fixture(&mut self, detail: impl Into<EngineReport>) {
+        let section = detail.into().bind(self.snapshot.section_origin().unwrap()).unwrap();
+        replace(self, section);
+    }
+
     fn set_generic(&mut self, values: Vec<GenericSection>) {
         self.sections.retain_mut(|section| !matches!(section, ReportSection::Generic(_)));
         for value in values {
@@ -74,7 +80,9 @@ impl ReportFixture for Report {
             let header = match section {
                 ReportSection::Generic(section) => &mut section.header,
                 ReportSection::Jobs(section) => &mut section.header,
-                ReportSection::Shared { header, .. } | ReportSection::Native { header, .. } => header.as_mut(),
+                ReportSection::Shared { header, .. }
+                | ReportSection::Native { header, .. }
+                | ReportSection::Engine { header, .. } => header.as_mut(),
             };
             header.provenance.clone_from(&origin);
             true

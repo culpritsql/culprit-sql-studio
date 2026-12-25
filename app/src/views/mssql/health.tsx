@@ -1,4 +1,4 @@
-import { sectionBody } from "../../lib/report-sections";
+import { ownReport, sectionBody } from "../../lib/report-sections";
 import type { ReactNode } from "react";
 import { CDC_HISTORY_SOURCES, CHANGE_FEED_HISTORY_SOURCES, changeCaptureHistoryState } from "./ChangeCaptureHistory";
 import { NativeReference, NativeValue } from "../../components/NativeObservationFields";
@@ -38,7 +38,7 @@ export function mssqlHealthState(report: Report) {
   const pageReport = sectionBody(report, "native", "page_waits");
   const pageIssue = observationReadIssue(pageWaits?.source ?? SOURCE_IDS.PAGE_WAIT_TARGETS, sources, report.snapshot.scan_request?.collect_page_wait_targets === true);
   const tasks = taskSpaceRead(report.snapshot);
-  const taskReport = sectionBody(report, "native", "task_space");
+  const taskReport = ownReport(report, "mssql", "task_space");
   const taskIssue = observationReadIssue(tasks?.source ?? SOURCE_IDS.TASK_SPACE, sources, report.snapshot.scan_request?.collect_task_space === true);
   const compilerAdmission = compilerAdmissionRead(report.snapshot);
   const compilerAdmissionReport = sectionBody(report, "native", "compiler_admission");

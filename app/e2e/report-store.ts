@@ -1,5 +1,6 @@
 /** Playwright loads this module in the browser so fixture updates use the running demo's store. */
 import type { Dashboard } from "../src/gen/Dashboard";
+import type { EngineReport } from "../src/gen/EngineReport";
 import type { JobsReport } from "../src/gen/JobsReport";
 import type { NativeDetail } from "../src/gen/NativeDetail";
 import type { Report } from "../src/gen/Report";
@@ -8,7 +9,7 @@ import type { SectionProvenance } from "../src/gen/SectionProvenance";
 import type { SharedDetail } from "../src/gen/SharedDetail";
 import type { WaitsReport } from "../src/gen/WaitsReport";
 import { type Api, api } from "../src/lib/api";
-import { nativeSection, removeDetail, sharedSection } from "../src/test/health-report";
+import { nativeSection, ownSection, removeDetail, sharedSection } from "../src/test/health-report";
 
 export { changeRequest, getState, setState } from "../src/lib/store";
 export { openEditor, openSchema, openView } from "../src/lib/navigation";
@@ -89,12 +90,16 @@ export function setNative(report: Report, detail: NativeDetail) {
   replaceSection(report, nativeSection(detail));
 }
 
+export function setOwn(report: Report, detail: EngineReport) {
+  replaceSection(report, ownSection(detail));
+}
+
 export function setShared(report: Report, detail: SharedDetail) {
   replaceSection(report, sharedSection(detail));
 }
 
 export function copyDetail(report: Report, fixture: Report, kind: NativeDetail["kind"] | SharedDetail["kind"]) {
-  const detail = fixture.sections.find((section) => "detail" in section && section.detail.kind === kind);
+  const detail = fixture.sections.find((section) => (section.kind === "native" || section.kind === "shared") && section.detail.kind === kind);
   if (detail) replaceSection(report, detail);
   else removeDetail(report, kind);
 }

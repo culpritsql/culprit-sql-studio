@@ -80,6 +80,7 @@ mod provider_observation;
 mod published_resources;
 mod recipe_qualification;
 pub mod reports;
+pub use reports::own::{EngineReport, EngineReportKind};
 pub use reports::sections::{NativeDetail, ReportSection, SectionSet, SharedDetail, is_declared_section};
 pub mod runtime_population;
 mod snapshot_opt_in;

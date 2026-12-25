@@ -1,5 +1,6 @@
 //! Keep the storage and client contract typed. The CLI's version-one JSON
 //! field layout is an output projection of the same disclosed payloads.
+use culprit_check_kit::own_reports::{OwnReport, ReportBody};
 use culprit_core::{NativeDetail, Report, ReportSection, SectionSet, SharedDetail};
 use serde::ser::{Serialize, SerializeMap, Serializer};
 
@@ -79,6 +80,7 @@ impl Serialize for CliSections<'_> {
                     | NativeDetail::PerformanceCounters(_) => {}
                     other => map.serialize_entry(other.id(), &other.body())?,
                 },
+                ReportSection::Engine { detail, .. } => map.serialize_entry(detail.id(), &ReportBody(detail))?,
             }
         }
         map.end()

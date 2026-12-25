@@ -9,7 +9,6 @@ pub(super) mod page_followup;
 pub(super) mod page_waits;
 pub(super) mod request_memory;
 pub(super) mod statement_grants;
-pub(super) mod task_space;
 pub(super) mod tuning;
 pub(super) mod wait_counters;
 

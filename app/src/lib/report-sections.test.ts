@@ -5,8 +5,9 @@ import mysqlJson from "../../../fixtures/demo/report-sections/mysql-events.repor
 import coverage from "../../../fixtures/report-sections/mysql-events-coverage.json";
 import type { Report } from "../gen/Report";
 import { fromRust } from "../test/fixtures";
-import { healthReportFixture, nativeSection, sharedSection } from "../test/health-report";
-import { sectionBody } from "./report-sections";
+import { healthReportFixture, nativeSection, ownSection, sharedSection } from "../test/health-report";
+import { taskSpaceReport } from "../test/task-space";
+import { ownReport, sectionBody } from "./report-sections";
 
 const mssql = fromRust<Report>(mssqlJson);
 const mysql = fromRust<Report>(mysqlJson);
@@ -80,10 +81,17 @@ test("section lookup keeps measured empty details separate from missing and gene
     { kind: "generic", header: { id: "change_feed" } },
   ] });
   for (const section of report.sections) {
-    if ("detail" in section) expect(section.header.id).toBe(section.detail.kind);
+    if (section.kind === "native" || section.kind === "shared") expect(section.header.id).toBe(section.detail.kind);
   }
   expect(sectionBody(report, "native", "cdc")).toEqual([]);
   expect(sectionBody(report, "shared", "source_acquisitions")).toEqual([]);
   expect(sectionBody(report, "native", "change_feed")).toBeUndefined();
   expect(sectionBody(report, "shared", "provider_acquisition")).toBeUndefined();
+});
+
+test("a report that only one engine has is found beside the shared ones, and only once it is there", () => {
+  const body = taskSpaceReport();
+  const own = ownSection({ engine: "mssql", report: { kind: "task_space", body } });
+  expect(ownReport(healthReportFixture({ sections: [nativeSection({ kind: "cdc", body: [] }), own] }), "mssql", "task_space")).toEqual(body);
+  expect(ownReport(healthReportFixture({ sections: [nativeSection({ kind: "cdc", body: [] })] }), "mssql", "task_space")).toBeUndefined();
 });

@@ -27,7 +27,6 @@ pub(in crate::analysis::pipeline) const STEPS: &[Step] = &[
     }),
     slot::REQUEST_MEMORY.bind(|report| report.project(explained_request_memory, NativeDetail::RequestMemory)),
     slot::PAGE_WAITS.bind(|report| report.project(super::explained_page_waits, NativeDetail::PageWaits)),
-    slot::TASK_SPACE.bind(|report| report.project(super::explained_task_space, NativeDetail::TaskSpace)),
     slot::QUERY_COMPILATION.bind(|report| report.project(super::compilation::explain, NativeDetail::QueryCompilation)),
     slot::COMPILER_ADMISSION.bind(|report| {
         report.project(|snapshot, _| super::compiler_admission::explain(snapshot), NativeDetail::CompilerAdmission)

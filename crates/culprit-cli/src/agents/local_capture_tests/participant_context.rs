@@ -195,7 +195,7 @@ async fn task_participant_context_requires_both_original_checks_and_preserves_ex
         let (error, value) = analyze(
             &server,
             &fixture.manifest.capture.observation_id,
-            LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::TaskSpace),
+            serde_json::from_value(json!("task_space")).unwrap(),
         )
         .await;
         assert!(!error, "{value}");

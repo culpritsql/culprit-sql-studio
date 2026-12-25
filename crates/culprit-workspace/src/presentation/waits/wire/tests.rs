@@ -348,7 +348,7 @@ fn participant_views_bound_entries_and_retain_task_identity_without_raw_payloads
             })
             .collect(),
     })));
-    data.put_native_fixture(culprit_core::NativeDetail::TaskSpace(Box::new(TaskSpaceReport {
+    data.put_engine_fixture(culprit_mssql::own_reports::MssqlReport::TaskSpace(Box::new(TaskSpaceReport {
         source_state: None,
         source_reason: Some(culprit_model::i18n::ReportText::display_only("Source completeness is unknown.")),
         title: culprit_model::message!("view.task_space.title").into(),
@@ -433,7 +433,7 @@ fn empty_participant_views_preserve_unknown_partial_and_unavailable_coverage() {
             limitations: vec![ReportText::display_only("Missing task visibility is not zero.")],
             entries: vec![],
         })));
-        data.put_native_fixture(culprit_core::NativeDetail::TaskSpace(Box::new(TaskSpaceReport {
+        data.put_engine_fixture(culprit_mssql::own_reports::MssqlReport::TaskSpace(Box::new(TaskSpaceReport {
             source_state: state,
             source_reason: Some(culprit_model::i18n::ReportText::display_only("Native counter qualification.")),
             title: culprit_model::message!("view.task_space.title").into(),
@@ -1235,7 +1235,7 @@ fn redacted_waits_wire_masks_identities_and_withholds_free_text_while_keeping_me
             verify: ReportText::display_only("Compare."),
         }],
     })));
-    data.put_native_fixture(culprit_core::NativeDetail::TaskSpace(Box::new(TaskSpaceReport {
+    data.put_engine_fixture(culprit_mssql::own_reports::MssqlReport::TaskSpace(Box::new(TaskSpaceReport {
         source_state: Some(SourceState::Partial),
         source_reason: Some(culprit_model::i18n::ReportText::display_only("CANARY_TASK_SOURCE_REASON")),
         title: culprit_model::message!("view.task_space.title").into(),

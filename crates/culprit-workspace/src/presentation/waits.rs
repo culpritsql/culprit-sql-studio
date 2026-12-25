@@ -9,7 +9,6 @@ use culprit_core::{
 };
 use culprit_model::{cleanup_report::CleanupReport, coverage::SourceOutcome, t};
 use culprit_mssql_portable::reports::admission::CompilerAdmissionReport;
-use culprit_mssql_portable::reports::task_space::TaskSpaceReport;
 use culprit_protocol::reports::{
     connection_outcome_report::ConnectionOutcomeReport, wait_counter_report::WaitCounterReport,
 };
@@ -19,7 +18,6 @@ enum WaitDetail<'a> {
     Compilation(&'a CompilationReport),
     CompilerAdmission(&'a CompilerAdmissionReport),
     PageWaits(&'a PageWaitReport),
-    TaskSpace(&'a TaskSpaceReport),
     Cleanup(&'a CleanupReport),
 }
 
@@ -29,7 +27,6 @@ impl WaitDetail<'_> {
             Self::Compilation(_) => "query_compilation",
             Self::CompilerAdmission(_) => "compiler_admission",
             Self::PageWaits(_) => "page_waits",
-            Self::TaskSpace(_) => "task_space",
             Self::Cleanup(_) => "cleanup",
         }
     }
@@ -41,7 +38,6 @@ fn details<'a>(report: &ResolvedReport<'a>) -> impl Iterator<Item = WaitDetail<'
         report.sections.query_compilation().map(WaitDetail::Compilation),
         report.sections.compiler_admission().map(WaitDetail::CompilerAdmission),
         report.sections.page_waits().map(WaitDetail::PageWaits),
-        report.sections.task_space().map(WaitDetail::TaskSpace),
         report.sections.cleanup().map(WaitDetail::Cleanup),
     ]
     .into_iter()

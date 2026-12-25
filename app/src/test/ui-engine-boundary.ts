@@ -15,7 +15,7 @@ const formats = new Set(
 );
 // Only the detail payload belongs to its engine. Its generic parameters can be
 // shared contracts, such as a collection target or a diagnostic reference.
-function detailPayloads(file: "NativeDetail" | "SharedDetail") {
+function detailPayloads(file: string) {
   const path = join(root, `app/src/gen/${file}.ts`);
   const parsed = parseSync(path, readFileSync(path, "utf8"));
   if (parsed.errors.length) throw new Error(parsed.errors[0]?.message);
@@ -36,7 +36,10 @@ function detailPayloads(file: "NativeDetail" | "SharedDetail") {
   if (!names.size) throw new Error(`No payloads in ${file}`);
   return names;
 }
-const nativeReports = detailPayloads("NativeDetail");
+// Each engine's own reports stand in a file of their own, which the generated union names.
+const ownReports = [...readFileSync(join(root, "app/src/gen/EngineReport.ts"), "utf8").matchAll(/"report": (\w+)/g)].map((match) => match[1]!);
+if (!ownReports.length) throw new Error("No engine has a report of its own");
+const nativeReports = new Set(["NativeDetail", ...ownReports].flatMap((file) => [...detailPayloads(file)]));
 for (const name of detailPayloads("SharedDetail")) nativeReports.delete(name);
 const aliases = new Set(["sql server", "postgresql", "timescaledb", "hypertable", "yugabytedb", "azure sql", "mariasql", "tsql", "ysql", "docdb", "showplanxml", "sqlplan"]);
 const nativeSources = new Set(["docdb-activity-history", "query-store", "performance-schema"]);
