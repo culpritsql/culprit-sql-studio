@@ -7,7 +7,7 @@ use culprit_evidence::analytical::{
     semantics::{EligibilityScope, NAMESPACE_QUERY_STREAMS},
 };
 use culprit_model::Result;
-fn string(value: &str) -> Result<String> {
+pub(crate) fn string(value: &str) -> Result<String> {
     serde_json::to_string(value).map_err(|_| culprit_model::error_detail::DeliveryProblem::InvalidContract.error())
 }
 fn split(text: &str) -> impl Iterator<Item = String> {

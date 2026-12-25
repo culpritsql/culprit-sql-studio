@@ -14,9 +14,10 @@ pub(super) async fn discover<D: ArchiveDomain>(
     request: &WarehouseWindowQuery,
     gaps: &mut Vec<WarehouseWindowGap>,
 ) -> Result<(bool, Option<PublishedResourceCursor>)> {
-    let published = request.view == WarehouseWindowView::PublishedAnswers;
+    let published = request.view.is_paged();
     let content = match request.view {
         WarehouseWindowView::PublishedAnswers => PublishedResourceContent::DerivedDiagnosis,
+        WarehouseWindowView::EarlyWarnings => PublishedResourceContent::EarlyWarnings,
         WarehouseWindowView::CompatibleWorkload => PublishedResourceContent::All,
         WarehouseWindowView::QueryHistory => PublishedResourceContent::QueryHistory,
     };
@@ -72,7 +73,7 @@ pub(super) async fn discover<D: ArchiveDomain>(
             if report.next.is_some() {
                 gaps.push(WarehouseWindowGap::MorePublishedAnalyses);
             }
-            if assembly.metadata.is_empty() {
+            if assembly.metadata.is_empty() && !was_analyzed(assembly, request, content, &selection).await? {
                 gaps.push(WarehouseWindowGap::NoPublishedAnalyses);
             }
             return Ok((complete && report.next.is_none(), report.next));
@@ -87,6 +88,28 @@ pub(super) async fn discover<D: ArchiveDomain>(
         gaps.push(WarehouseWindowGap::NoPublishedOriginals);
     }
     Ok((complete, None))
+}
+
+/// Whether a window without a result was looked at. No warning is good news only if somebody analyzed the window.
+async fn was_analyzed<D: ArchiveDomain>(
+    assembly: &mut Assembly<'_, D>,
+    request: &WarehouseWindowQuery,
+    content: PublishedResourceContent,
+    selection: &PublishedResourceRequest,
+) -> Result<bool> {
+    if content != PublishedResourceContent::EarlyWarnings || selection.after.is_some() {
+        return Ok(content == PublishedResourceContent::EarlyWarnings);
+    }
+    let any = assembly
+        .session
+        .selected_resources(
+            &PublishedResourceRequest { page_rows: 1, ..selection.clone() },
+            Some(request.resource.database.clone()),
+            PublishedResourceClock::NativeWindowCandidates,
+            PublishedResourceContent::DerivedDiagnosis,
+        )
+        .await?;
+    Ok(!any.metadata.is_empty())
 }
 
 pub(super) fn select_history_revisions<D: ArchiveDomain>(

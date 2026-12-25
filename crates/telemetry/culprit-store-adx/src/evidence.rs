@@ -108,6 +108,7 @@ mod incidents;
 mod resources;
 #[cfg(feature = "write")]
 pub(crate) mod tables;
+mod warnings;
 
 #[cfg(test)]
 mod tests {

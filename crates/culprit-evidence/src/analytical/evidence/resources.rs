@@ -37,13 +37,15 @@ pub enum PublishedResourceClock {
 pub enum PublishedResourceContent {
     All,
     DerivedDiagnosis,
+    /// The analyses with the newest finding of each early warning that still stands at the end of the window.
+    EarlyWarnings,
     QueryHistory,
 }
 impl PublishedResourceContent {
     pub fn observation_kind(self) -> Option<&'static str> {
         match self {
             Self::All => None,
-            Self::DerivedDiagnosis => Some("derived-diagnosis"),
+            Self::DerivedDiagnosis | Self::EarlyWarnings => Some("derived-diagnosis"),
             Self::QueryHistory => Some("query-history"),
         }
     }
@@ -54,7 +56,7 @@ impl PublishedResourceContent {
 
         match self {
             Self::All => true,
-            Self::DerivedDiagnosis => source.observation_envelope().diagnosis().is_some(),
+            Self::DerivedDiagnosis | Self::EarlyWarnings => source.observation_envelope().diagnosis().is_some(),
             Self::QueryHistory => matches!(source.observation_envelope(), SourceObservationEnvelope::QueryHistory(_)),
         }
     }
@@ -96,8 +98,9 @@ impl PublishedResourceQuery {
     pub fn validate(&self, contract: &Contract) -> Result<()> {
         contract.validate()?;
         self.selection.validate()?;
-        if self.clock == PublishedResourceClock::NativeWindowCandidates
-            && (self.database.is_none() || self.selection.window.is_none())
+        let needs_a_window = self.clock == PublishedResourceClock::NativeWindowCandidates
+            || self.content == PublishedResourceContent::EarlyWarnings;
+        if needs_a_window && (self.database.is_none() || self.selection.window.is_none())
             || !valid_digest(&self.recovery_store_id)
             || self
                 .selection

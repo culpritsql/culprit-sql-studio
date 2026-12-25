@@ -264,6 +264,7 @@ async fn cpu_interpretation_awaits_its_one_owner_and_withholds_a_result_after_ca
 #[derive(Clone, Copy)]
 enum PublishedCase {
     Genuine,
+    Warning,
     ForgedPosition,
     ConflictingBody,
 }
@@ -302,6 +303,15 @@ async fn publish_current_findings(fixture: &Fixture, sequence: u64, case: Publis
         reference.row_ordinal = reference.row_ordinal.checked_add(1).unwrap();
         assert!(reference.is_valid(), "the forged row pointer is structurally valid, but not authenticated");
     }
+    if matches!(case, PublishedCase::Warning) {
+        assert!(diagnosis.findings.len() > 1, "only one of them is the warning");
+        diagnosis.findings[0].finding.facts.outlook = Some(culprit_model::outlook::Outlook::WaitsForEachOther {
+            waited_ms: 429_000.0,
+            elapsed_ms: 1_373_000.0,
+            hours: 24,
+            read: 23,
+        });
+    }
     if matches!(case, PublishedCase::ConflictingBody) {
         diagnosis.findings[0].finding.caveats.push("Conflicting imported interpretation.".into());
     }
@@ -336,6 +346,39 @@ async fn a_window_of_published_answers_says_how_much_collected_history_nobody_an
     assert_eq!(unanalyzed(&request).await, (1, Some(1)), "the analysis covers one hour of two");
     request.window = crate::capture_fixtures::window::window(6, 7);
     assert_eq!(unanalyzed(&request).await, (1, None));
+}
+
+#[tokio::test]
+async fn early_warnings_are_read_without_the_other_findings_and_none_is_only_said_if_somebody_looked() {
+    let read = async |fixture: &Fixture, request: &WarehouseWindowQuery| {
+        let budget = IncidentRequest::default_budget();
+        fixture.service.window(request, budget, &CancellationToken::new()).await.unwrap()
+    };
+    let none = culprit_model::t!("window.reader.no_warnings");
+    let nobody_looked = |report: &WarehouseWindowReport| {
+        report.gaps.iter().any(|gap| matches!(gap, WarehouseWindowGap::NoPublishedAnalyses))
+    };
+    let (healthy, mut request) = fixture().await;
+    request.view = WarehouseWindowView::EarlyWarnings;
+    let report = read(&healthy, &request).await;
+    assert!(nobody_looked(&report) && !report.qualifications.contains(&none));
+
+    publish_current_findings(&healthy, 100_001, PublishedCase::Genuine).await;
+    let report = read(&healthy, &request).await;
+    assert!(report.published.is_empty() && !nobody_looked(&report));
+    assert!(report.qualifications.contains(&none), "{:?}", report.qualifications);
+
+    let (warned, mut request) = fixture().await;
+    publish_current_findings(&warned, 100_001, PublishedCase::Warning).await;
+    request.view = WarehouseWindowView::EarlyWarnings;
+    let report = read(&warned, &request).await;
+    let [analysis] = &report.published[..] else { panic!("{} analyses", report.published.len()) };
+    let [warning] = &analysis.findings[..] else { panic!("{} findings", analysis.findings.len()) };
+    assert!(warning.finding.finding.facts.outlook.is_some() && analysis.changes.is_empty());
+    assert!(!report.qualifications.contains(&none));
+    request.view = WarehouseWindowView::PublishedAnswers;
+    let all = read(&warned, &request).await;
+    assert!(all.published[0].findings.len() > 1, "the answers still show everything");
 }
 
 #[tokio::test]

@@ -25,6 +25,8 @@ pub(crate) struct WindowArgs {
     config: PathBuf,
     #[arg(long,help=culprit_model::t!("window.cli.workload"),conflicts_with="cursor")]
     workload: bool,
+    #[arg(long,help=culprit_model::t!("window.cli.warnings"),conflicts_with="workload")]
+    warnings: bool,
     #[arg(long,value_name="UTC",help=culprit_model::t!("resources.cli.as_of"))]
     as_of: Option<String>,
     #[arg(long,default_value_t=culprit_protocol::DEFAULT_WAREHOUSE_WINDOW_PAGE_ROWS,
@@ -54,10 +56,10 @@ pub(crate) async fn run(args: WindowArgs, out: &Out, roster: std::sync::Arc<culp
         resource_name: &args.resource,
         window: &window,
         as_of: &as_of,
-        view: if args.workload {
-            WarehouseWindowView::CompatibleWorkload
-        } else {
-            WarehouseWindowView::PublishedAnswers
+        view: match (args.workload, args.warnings) {
+            (true, _) => WarehouseWindowView::CompatibleWorkload,
+            (false, true) => WarehouseWindowView::EarlyWarnings,
+            (false, false) => WarehouseWindowView::PublishedAnswers,
         },
         page_rows: args.page_rows,
         after: args.cursor.as_ref(),

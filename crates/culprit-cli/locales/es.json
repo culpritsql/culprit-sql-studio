@@ -503,6 +503,7 @@
       "window.cli.scope": "2e27869bfe42f1a8a5bfad47cd3510bf4328eaa42d1389c172d332f1d9e042d1",
       "window.cli.until": "52df776ba2a2d52b3949675f4c52ea15d9f0dcc532d4350330f44ef4198e341e",
       "window.cli.verify": "7c8eef8c13a5f5407e87acebb0fcd553284f42e583288823bdd757ffc80613fd",
+      "window.cli.warnings": "b480efea70fba014f656403a5d6fcac8f96ad4bd57da973d24dc33f96a93d218",
       "window.cli.workload": "7ef31e6417268957c20578c7c5f1ca38b3b2f4be0644103c889cf582f985f2bc"
     }
   },
@@ -1008,5 +1009,6 @@
   "window.cli.scope": "Periodo del archivo de {from} a {until}; límite de publicación {as_of}.",
   "window.cli.until": "Fin del periodo nativo UTC solicitado (excluido)",
   "window.cli.verify": "Verificación: {verify}",
+  "window.cli.warnings": "Leer solo lo que puede causar problemas más adelante y sigue vigente al final del periodo, como un archivo que pronto estará lleno",
   "window.cli.workload": "Reconstruir explícitamente la carga nativa compatible dentro de los límites existentes de toda la operación"
 }

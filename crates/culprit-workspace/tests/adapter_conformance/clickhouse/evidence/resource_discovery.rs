@@ -125,6 +125,38 @@ async fn selected_native_window_uses_the_same_publication_owner_and_preserves_la
     assert!(!call.text.contains("AND CollectedFrom<fromUnixTimestamp64Nano({until:Int64})"));
 }
 
+/// A database can have thousands of analyses in a week, and one warning is in many of them.
+#[tokio::test]
+async fn early_warnings_are_looked_up_where_they_were_found_last_and_only_if_they_still_stand() {
+    use culprit_evidence::analytical::evidence::{PublishedResourceClock, PublishedResourceContent};
+    let query = Arc::new(Queries::default());
+    let store = Arc::new(ClickHouseReadStore::new(query.clone()).unwrap());
+    let contract =
+        Contract::new("pipeline".into(), "shard".into(), store.destination().into(), store.catalog().digest().into())
+            .unwrap();
+    let reader = EvidenceReader::new(store, Arc::new(ProjectionIndexes::new(Arc::new(Blobs::default()))));
+    let mut request = request();
+    request.content = PublishedResourceContent::EarlyWarnings;
+    let budget = EvidenceReadBudget::default();
+    assert!(reader.resource_candidates(&contract, &request, budget).await.is_err(), "of one database");
+    let database = culprit_protocol::IncidentDatabaseSelector::from_key(&digest(b"selected database route")).unwrap();
+    request.database = Some(database.clone());
+    request.clock = PublishedResourceClock::NativeWindowCandidates;
+    query.replies.lock().unwrap().push_back(vec![]);
+    reader.resource_candidates(&contract, &request, budget).await.unwrap();
+    let calls = query.requests.lock().unwrap();
+    let [call] = calls.as_slice() else { panic!() };
+    assert!(!call.text.contains(database.key()) && !call.text.contains("derived-diagnosis"));
+    for part in [
+        " AND RangeId IN (WITH Found AS (",
+        "JSONExtractString(ifNull(Outlook,''),'kind')!=''",
+        "FoundAt>=LastJudgedAt",
+        "'findings','assessed','not-applicable'",
+    ] {
+        assert!(call.text.contains(part), "{part}\n{}", call.text);
+    }
+}
+
 #[tokio::test]
 async fn window_headers_use_the_existing_clickhouse_query_with_bound_observation_kind() {
     use culprit_evidence::analytical::evidence::PublishedResourceContent;

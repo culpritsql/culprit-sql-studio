@@ -35,6 +35,12 @@ pub(super) async fn read(
     } else {
         ""
     };
+    let standing = match request.content {
+        PublishedResourceContent::EarlyWarnings => format!(" AND RangeId IN ({})", super::warnings::standing(store)?),
+        PublishedResourceContent::All
+        | PublishedResourceContent::DerivedDiagnosis
+        | PublishedResourceContent::QueryHistory => String::new(),
+    };
     let window = if let Some(window) = &request.selection.window {
         parameters.extend([("from".into(), nanos(&window.from)?), ("until".into(), nanos(&window.until)?)]);
         match request.clock {
@@ -59,7 +65,7 @@ pub(super) async fn read(
         ""
     };
     let text = format!(
-        "SELECT DISTINCT {} FROM {} WHERE ContractId={{contract:String}} AND SchemaDigest={{schema:String}} AND RecoveryStoreId={{recovery:String}} AND ResourceKind='database' AND CollectedUntil<=fromUnixTimestamp64Nano({{as_of:Int64}}){database}{content}{window}{after} ORDER BY ResourceId,SourceId,RangeId LIMIT {}",
+        "SELECT DISTINCT {} FROM {} WHERE ContractId={{contract:String}} AND SchemaDigest={{schema:String}} AND RecoveryStoreId={{recovery:String}} AND ResourceKind='database' AND CollectedUntil<=fromUnixTimestamp64Nano({{as_of:Int64}}){database}{content}{standing}{window}{after} ORDER BY ResourceId,SourceId,RangeId LIMIT {}",
         schema.verification_projection(),
         quote(schema.table()),
         request.selection.page_rows + 1,

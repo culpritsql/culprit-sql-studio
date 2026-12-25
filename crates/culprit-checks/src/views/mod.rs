@@ -13,6 +13,7 @@ pub mod dashboard;
 mod database_time;
 pub mod digest;
 pub mod drift;
+pub mod early_warnings;
 pub mod focused_blocking;
 mod focused_request;
 pub mod history_diff;

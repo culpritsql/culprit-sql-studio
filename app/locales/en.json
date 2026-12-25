@@ -3037,6 +3037,7 @@
   "ui.window.query_cost": "Runs: {runs}. Mean per execution: {mean}.",
   "ui.window.title": "Archive window",
   "ui.window.until": "Window until (UTC, exclusive)",
+  "ui.window.warnings": "Read early warnings",
   "ui.window.workload": "Analyze compatible workload",
   "ui.window_picker.default_source": "Query Store",
   "ui.window_picker.effective": "Last {held} (all kept)",

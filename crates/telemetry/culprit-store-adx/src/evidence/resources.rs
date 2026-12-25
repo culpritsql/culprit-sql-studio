@@ -42,6 +42,14 @@ pub(super) async fn read(
     } else {
         String::new()
     };
+    let (before, content) = match request.content {
+        PublishedResourceContent::EarlyWarnings => {
+            (super::warnings::standing(store)?, format!("{content}| where RangeId in (Standing)\n"))
+        }
+        PublishedResourceContent::All
+        | PublishedResourceContent::DerivedDiagnosis
+        | PublishedResourceContent::QueryHistory => (String::new(), content),
+    };
     let window = if let Some(window) = &request.selection.window {
         declarations.extend(["pFrom:datetime", "pUntil:datetime"]);
         parameters.extend([("pFrom".into(), json!(window.from)), ("pUntil".into(), json!(window.until))]);
@@ -71,7 +79,7 @@ pub(super) async fn read(
     };
     let columns = schema.columns().iter().map(|column| column.name.as_str()).collect::<Vec<_>>().join(", ");
     let text = format!(
-        "declare query_parameters({});\n{}\n| where ContractId == pContract and SchemaDigest == pSchema and RecoveryStoreId == pRecovery and ResourceKind == 'database'\n| where CollectedUntil <= pAsOf\n{database}{content}{window}{after}| project {}\n| distinct {columns}\n| order by ResourceId asc, SourceId asc, RangeId asc\n| take {}",
+        "declare query_parameters({});\n{before}{}\n| where ContractId == pContract and SchemaDigest == pSchema and RecoveryStoreId == pRecovery and ResourceKind == 'database'\n| where CollectedUntil <= pAsOf\n{database}{content}{window}{after}| project {}\n| distinct {columns}\n| order by ResourceId asc, SourceId asc, RangeId asc\n| take {}",
         declarations.join(","),
         schema.table(),
         schema.verification_projection(),

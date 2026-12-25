@@ -1,0 +1,21 @@
+let Analyses=materialize({analyses}
+| project RangeId,Header=parse_json(SourceDescription).observation.data);
+let Found=materialize({findings}
+| where ContractId == pContract and SchemaDigest == pSchema and DatabaseSelector == pDatabase
+| where OriginalObservedUntil >= pFrom and OriginalObservedUntil <= pUntil and not(Inactive)
+| where isnotempty(tostring(parse_json(Outlook).kind))
+| where RangeId in ((Analyses | project RangeId))
+| summarize arg_max(OriginalObservedUntil,RangeId,CheckId) by CaseId);
+let Checks=Found | distinct CheckId;
+let Judged=Analyses
+| extend JudgedAt=todatetime(Header.observed_until)
+| where JudgedAt between (pFrom .. pUntil)
+| mv-expand State=Header.finding_evaluations.checks
+| extend CheckId=tostring(State.check),Status=tostring(State.status)
+| where CheckId in (Checks) and toint(State.unlisted) == 0
+| where iff(isempty(tostring(State.reason)),Status in ({conclusive}),Status in ({conclusive_if_limited}))
+| summarize LastJudgedAt=max(JudgedAt) by CheckId;
+let Standing=Found
+| join kind=leftouter Judged on CheckId
+| where isnull(LastJudgedAt) or OriginalObservedUntil >= LastJudgedAt
+| distinct RangeId;

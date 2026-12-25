@@ -218,9 +218,9 @@ impl<'a, D: ArchiveDomain> SelectedWindow<'a, D> {
                 self.gaps.extend(unexplained);
                 (WindowWorkload::Evaluated { analysis: Box::new(analysis) }, telemetry)
             }
-            WarehouseWindowView::PublishedAnswers => {
+            WarehouseWindowView::PublishedAnswers | WarehouseWindowView::EarlyWarnings => {
                 // The first page speaks for the whole window. The others belong to the same answer.
-                if self.request.after.is_none() {
+                if self.request.view == WarehouseWindowView::PublishedAnswers && self.request.after.is_none() {
                     let intervals = self.assembly.session.unanalyzed_intervals(&self.request).await?;
                     if intervals > 0 {
                         self.gaps.push(WarehouseWindowGap::UnanalyzedIntervals { intervals });

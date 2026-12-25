@@ -7,7 +7,7 @@ use culprit_evidence::analytical::{
     semantics::{EligibilityScope, NAMESPACE_QUERY_STREAMS},
 };
 use culprit_model::{Result, error_detail::DeliveryProblem};
-fn literal(value: &str) -> String {
+pub(crate) fn literal(value: &str) -> String {
     format!("'{}'", value.replace('\\', "\\\\").replace('\'', "\\'"))
 }
 fn split(text: &str) -> impl Iterator<Item = String> {

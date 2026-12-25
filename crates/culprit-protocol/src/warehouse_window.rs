@@ -21,11 +21,24 @@ pub const MAX_WAREHOUSE_WINDOW_PAGE_ROWS: u32 = 8;
 pub enum WarehouseWindowView {
     /// Already-published answers with exact authenticated lineage; raw workload is not implicitly reconstructed.
     PublishedAnswers,
+    /// Of those only the findings about what may cause trouble later, and only if the newest analysis that could look
+    /// still found them.
+    EarlyWarnings,
     /// Full compatible native workload interpretation, within the SAME unchanged action limits.
     CompatibleWorkload,
     /// Interpret only published query history intervals. Activity and other sources
     /// are outside the requested population and must not consume this read's budget.
     QueryHistory,
+}
+
+impl WarehouseWindowView {
+    /// Whether it reads stored analyses, page by page.
+    pub fn is_paged(self) -> bool {
+        match self {
+            Self::PublishedAnswers | Self::EarlyWarnings => true,
+            Self::CompatibleWorkload | Self::QueryHistory => false,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, TS, PartialEq, Eq)]
@@ -46,7 +59,7 @@ impl WarehouseWindowQuery {
     pub fn validate(&self) -> Result<()> {
         self.resource.validate()?;
         field("page_rows", (1..=MAX_WAREHOUSE_WINDOW_PAGE_ROWS).contains(&self.page_rows))?;
-        field("after", self.view == WarehouseWindowView::PublishedAnswers || self.after.is_none())?;
+        field("after", self.view.is_paged() || self.after.is_none())?;
         PublishedResourceRequest {
             as_of: self.as_of.clone(),
             window: Some(self.window.clone()),

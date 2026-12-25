@@ -526,5 +526,6 @@
   "window.cli.scope": "Archive window {from} to {until}; publication cutoff {as_of}.",
   "window.cli.until": "End of the requested native UTC window (exclusive)",
   "window.cli.verify": "Verification: {verify}",
+  "window.cli.warnings": "Read only what may cause trouble later and still applies at the end of the window, such as a file that will soon be full",
   "window.cli.workload": "Explicitly reconstruct compatible native workload within the existing whole-action limits"
 }

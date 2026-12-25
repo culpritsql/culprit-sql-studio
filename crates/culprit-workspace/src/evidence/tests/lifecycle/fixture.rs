@@ -207,8 +207,18 @@ impl AnalyticalReadStore for Store {
                 range_id: fields["RangeId"].as_str().unwrap().into(),
             }
         };
+        // A real store also leaves out the warnings that a newer analysis no longer found.
+        let findings = self.catalog.get(TelemetryStream::DerivedFindings)?;
+        let column = |name: &str| findings.columns().iter().position(|column| column.name == name).unwrap();
+        let (outlook, range) = (column("Outlook"), column("RangeId"));
+        let saved = self.rows.lock().unwrap();
+        let found = saved.values().flatten().filter(|row| row.len() == findings.columns().len());
+        let warned: Vec<_> = found.filter(|row| !row[outlook].is_null()).map(|row| row[range].clone()).collect();
         rows.retain(|row| {
             let fields = values(row);
+            if request.content == PublishedResourceContent::EarlyWarnings && !warned.contains(&fields["RangeId"]) {
+                return false;
+            }
             let mut acquisition = request.selection.clone();
             if request.clock == PublishedResourceClock::NativeWindowCandidates {
                 acquisition.window = None;

@@ -14,7 +14,7 @@ import {
   archiveBounds, investigate, readArtifacts, readWindow,
 } from "../../lib/archive-reads";
 import { ARCHIVE_WINDOW_PRESETS, archivePresetWindowInputs, archiveUtcInput } from "../../lib/archive-time";
-import { nextWindowPage } from "../../lib/archive-window";
+import { WARNINGS_PER_PAGE, nextWindowPage } from "../../lib/archive-window";
 import { admitEngine } from "../../lib/engines";
 import { t } from "../../lib/i18n";
 import { useResource } from "../../lib/use-resource";
@@ -68,11 +68,11 @@ export function ArchiveInvestigation({ source, target, page }: Scope) {
     if (next) setRange(next);
   }
 
-  function browseWindow(view: WarehouseWindowView) {
+  function browseWindow(view: WarehouseWindowView, page_rows = 1) {
     const window = archiveBounds(range);
     setInvalid(!window);
     setRequest(window ? { kind: "window", query: {
-      resource: target.selector, window, as_of: new Date().toISOString(), view, page_rows: 1, after: null,
+      resource: target.selector, window, as_of: new Date().toISOString(), view, page_rows, after: null,
     } } : null);
   }
 
@@ -104,6 +104,9 @@ export function ArchiveInvestigation({ source, target, page }: Scope) {
           <div className="actions">
             <button type="button" className="btn primary" disabled={busy} onClick={() => browseWindow("published-answers")}>
               {t("ui.window.answers")}
+            </button>
+            <button type="button" className="btn" disabled={busy} onClick={() => browseWindow("early-warnings", WARNINGS_PER_PAGE)}>
+              {t("ui.window.warnings")}
             </button>
             <button type="button" className="btn" disabled={busy} onClick={() => browseWindow("compatible-workload")}>
               {t("ui.window.workload")}

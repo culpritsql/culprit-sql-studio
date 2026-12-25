@@ -98,6 +98,18 @@ ten-minute window and resolves published incident revisions and their exact orig
 limits remain explicit; incomplete discovery returns exit code 2. The lower-level per-capture commands below
 remain available for inspecting individual evidence families.
 
+To see what may cause trouble later, ask for several days:
+
+```sh
+culprit window orders --from 2026-11-14T00:00:00Z --until 2026-11-21T00:00:00Z --warnings --config evidence.json
+```
+
+An early warning is a finding about something that works today, such as a file that will be full in three weeks. This
+view lists each one once, from the analysis that found it last. A warning is left out when a newer analysis ran the
+same check with everything it needs and didn't find it again. If nobody analyzed the window, the answer says so and
+doesn't call the database healthy. The archive page has the same list under **Read early warnings**, and agents get it
+with `view: "early-warnings"` of the `window` tool.
+
 ### Desktop archive connections
 
 Open **Archives** in the sidebar without opening a database connection. Add an ADX or ClickHouse

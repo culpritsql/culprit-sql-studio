@@ -16,6 +16,7 @@ pub(crate) const WINDOW_TOOL: &str = "window";
 #[serde(rename_all = "kebab-case")]
 enum View {
     PublishedAnswers,
+    EarlyWarnings,
     CompatibleWorkload,
 }
 #[derive(Deserialize, JsonSchema)]
@@ -67,6 +68,7 @@ impl CulpritMcp {
             as_of: args.as_of.unwrap_or_else(|| chrono::Utc::now().to_rfc3339()),
             view: match args.view.unwrap_or(View::PublishedAnswers) {
                 View::PublishedAnswers => WarehouseWindowView::PublishedAnswers,
+                View::EarlyWarnings => WarehouseWindowView::EarlyWarnings,
                 View::CompatibleWorkload => WarehouseWindowView::CompatibleWorkload,
             },
             page_rows: args.page_rows.unwrap_or(culprit_protocol::DEFAULT_WAREHOUSE_WINDOW_PAGE_ROWS),
@@ -80,8 +82,7 @@ impl CulpritMcp {
         check(&cancellation)?;
         delegation.check()?;
         if report.request != request
-            || report.published.len() > request.page_rows as usize
-                && request.view == WarehouseWindowView::PublishedAnswers
+            || report.published.len() > request.page_rows as usize && request.view.is_paged()
             || report.incidents.database != request.resource.database
         {
             return Err(DeliveryProblem::DestinationChanged.error().into());

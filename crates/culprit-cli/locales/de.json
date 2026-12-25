@@ -503,6 +503,7 @@
       "window.cli.scope": "2e27869bfe42f1a8a5bfad47cd3510bf4328eaa42d1389c172d332f1d9e042d1",
       "window.cli.until": "52df776ba2a2d52b3949675f4c52ea15d9f0dcc532d4350330f44ef4198e341e",
       "window.cli.verify": "7c8eef8c13a5f5407e87acebb0fcd553284f42e583288823bdd757ffc80613fd",
+      "window.cli.warnings": "b480efea70fba014f656403a5d6fcac8f96ad4bd57da973d24dc33f96a93d218",
       "window.cli.workload": "7ef31e6417268957c20578c7c5f1ca38b3b2f4be0644103c889cf582f985f2bc"
     }
   },
@@ -1008,5 +1009,6 @@
   "window.cli.scope": "Archivzeitraum von {from} bis {until}; Veröffentlichungsgrenze {as_of}.",
   "window.cli.until": "Ende des angeforderten nativen UTC-Zeitraums (ausschließlich)",
   "window.cli.verify": "Überprüfung: {verify}",
+  "window.cli.warnings": "Nur lesen, was später Probleme machen kann und am Ende des Zeitraums noch gilt, zum Beispiel eine Datei, die bald voll ist",
   "window.cli.workload": "Kompatible native Last ausdrücklich innerhalb der bestehenden Grenzen der gesamten Aktion rekonstruieren"
 }

@@ -17,6 +17,12 @@ test("copied continuation fixes resource namespace native window policy and cuto
   const last = warehouseWindowCase(next); expect(nextWindowPage(last)).toBeNull();
   expect(matchesWindowRequest(last, next)).toBe(true);
 });
+test("early warnings have pages like the other stored analyses", () => {
+  const warnings = warehouseWindowCase({ ...structuredClone(request), view: "early-warnings" });
+  expect(nextWindowPage(warnings)?.view).toBe("early-warnings");
+  expect(matchesWindowRequest(warnings, { ...request, view: "early-warnings" })).toBe(true);
+  expect(matchesWindowRequest(warnings, request)).toBe(false);
+});
 test("foreign namespaces changed windows cutoffs policies and incident resource responses cannot replace a selected page", () => {
   for (const mutate of [
     (value: ReturnType<typeof warehouseWindowCase>) => { value.request.resource.namespace_id = "f".repeat(64); },
