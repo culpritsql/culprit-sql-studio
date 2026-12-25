@@ -1,5 +1,7 @@
 //! Supply one held native reader to a test provider. Only its query results cross this boundary.
-use super::{NativeRead, NativeStreamRead, Output, Parameter, ReadError, ReadOutcome, ReadResult, ReadSession};
+use super::{
+    NativeRead, NativeStreamRead, Output, Parameter, ReadBatch, ReadError, ReadOutcome, ReadResult, ReadSession,
+};
 use crate::{MssqlProvider, value::Rec};
 use culprit_model::{Environment, Result};
 use culprit_mssql_knowledge::row::NativeRow;
@@ -118,11 +120,12 @@ impl Slot {
         let measured = matches!(self.0, SlotKind::Scan(_));
         let reader = match &self.0 {
             SlotKind::Single(slot) => slot.lock().unwrap().take(),
-            SlotKind::Scan(handler) => Some(Reader::Query(Box::new(RoutedRead {
+            SlotKind::Scan(handler) => Some(Reader::Stream(Box::new(RoutedRead {
                 handler: handler.clone(),
                 queries: 0,
                 shutdown: SourceShutdown::Quiescent,
                 held: Held::new(1),
+                streamed: vec![],
             }))),
         };
         Session {
@@ -142,6 +145,8 @@ struct RoutedRead {
     queries: u32,
     shutdown: SourceShutdown,
     held: Held,
+    /// The answer to a statement whose rows are read as they arrive. They all arrive at once.
+    streamed: Vec<Rec>,
 }
 
 #[async_trait::async_trait]
@@ -175,6 +180,18 @@ impl SqlServerSession for RoutedRead {
 }
 
 impl NativeRead for RoutedRead {}
+
+#[async_trait::async_trait]
+impl NativeStreamRead for RoutedRead {
+    async fn begin_stream(&mut self, sql: &str, parameters: Vec<Parameter>, row_limit: usize) -> ReadResult<()> {
+        self.streamed = self.query(sql, parameters, row_limit).await?;
+        Ok(())
+    }
+
+    async fn next_batch(&mut self) -> ReadResult<ReadBatch> {
+        Ok(ReadBatch { rows: std::mem::take(&mut self.streamed), complete: true })
+    }
+}
 
 type ScriptedActive = tokio::task::JoinHandle<(Reader, ReadResult<Vec<Rec>>)>;
 

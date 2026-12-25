@@ -11,7 +11,7 @@ use culprit_core::evidence::NativeRange;
 use culprit_core::telemetry::{ExportedRecord, RecipeSelector};
 use culprit_evidence::analytical::{catalog::LogicalCatalog, envelope::Envelope};
 use culprit_evidence::delivery::recovery::{TypedRecoveryRecords, reopen};
-use culprit_mssql::activity::reads::held::fixture::{awaiting_command, census_row};
+use culprit_mssql::activity::reads::held::fixture::{awaiting_command, census_row, without_statement};
 use culprit_mssql::row::{NativeRow, Val};
 use culprit_mssql::sql_parameter::SqlParameter;
 use culprit_mssql_provider::native_test_support::scripted::{self, ScriptError, page_targets};
@@ -21,6 +21,8 @@ use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Mutex;
 
+/// A request that waits here has a text, but SQL Server names no statement of it until it is compiled.
+pub(super) const COMPILE_QUEUE: &str = "RESOURCE_SEMAPHORE_QUERY_COMPILE";
 /// The session that every waiting request names.
 pub(super) const NAMED: i64 = 55;
 /// A request that already waited this long still waits when a follow-up asks for it. The others have ended.
@@ -189,7 +191,9 @@ impl Server {
 
     fn waiting(&self, wait: &Wait, now: DateTime<Utc>) -> NativeRow {
         let request = census_row(wait.session, Some(0), "Running");
-        let request = if wait.has_statement {
+        let request = if wait.kind == COMPILE_QUEUE {
+            with(&without_statement(&request), &[("sql_handle", text("02AB"))])
+        } else if wait.has_statement {
             with(&request, &[("query_hash", text(format!("{:016X}", wait.session)))])
         } else {
             awaiting_command(&request)
