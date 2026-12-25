@@ -78,8 +78,8 @@ impl Session {
 /// The amounts are whole numbers, so only digits differ from the statement that the row declares.
 fn survey(crowded: bool) -> Row {
     let statements = if crowded { "5001" } else { "500" };
-    let smallest = ["w0", "w1", "w2", "w3", "w4"].map(|kind| (kind, Some("1")));
-    row(&[&smallest[..], &[("statements", Some(statements)), ("observed_at", Some(NOW))]].concat())
+    let work = ["w0", "w1", "w2", "w3", "w4", "calls", "rows", "total_exec_time"].map(|name| (name, Some("1")));
+    row(&[&work[..], &[("statements", Some(statements)), ("observed_at", Some(NOW))]].concat())
 }
 
 fn actor() -> Row {

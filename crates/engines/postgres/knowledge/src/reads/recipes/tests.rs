@@ -88,8 +88,8 @@ impl Host {
     fn survey(&self) -> Row {
         let listed = CollectionBudget::default().max_snapshot_rows;
         let statements = (listed + u32::from(self.second)).to_string();
-        let smallest = ["w0", "w1", "w2", "w3", "w4"].map(|kind| (kind, Some("1")));
-        row(&[&smallest[..], &[("statements", Some(statements.as_str())), ("observed_at", Some(AT))]].concat())
+        let work = ["w0", "w1", "w2", "w3", "w4", "calls"].map(|name| (name, Some("1")));
+        row(&[&work[..], &[("statements", Some(statements.as_str())), ("observed_at", Some(AT))]].concat())
     }
 
     /// The first state gives the aggregates their newest column. The second hides the older views and the catalog.
