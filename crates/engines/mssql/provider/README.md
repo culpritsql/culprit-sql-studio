@@ -31,9 +31,9 @@ caller limits; they are not measured production-cost claims.
 | Azure SQL elastic pool: `operational` | Native pool-scoped clerks, schedulers, performance counters, member file I/O and shared tempdb allocation; topology/compiler admission remain unavailable | 22 |
 
 Pool tempdb belongs to the observed pool replica, not the selected member database or query. Missing member,
-process, role or permission evidence remains unavailable. All MSSQL recipes remain `Unqualified` for automatic
-admission pending the released upstream Tiberius cancellation prerequisite and native revalidation. Local SQL
-Server 16 correctness passes do not qualify Azure/MI/Hyperscale support, production cost or active cancellation.
+process, role or permission evidence remains unavailable. A recipe with a built-in safety profile can run
+automatically, and the others stay `Unqualified`. The profile bounds the read and doesn't measure its cost. Local
+SQL Server 16 correctness passes do not qualify Azure/MI/Hyperscale support, production cost or active cancellation.
 
 ## Main entry points
 

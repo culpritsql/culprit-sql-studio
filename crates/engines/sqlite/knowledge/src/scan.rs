@@ -1,5 +1,7 @@
 //! Assemble a portable scan and the native sample from one held read-only file session.
 mod pragmas;
+#[cfg(test)]
+mod tests;
 mod triggers;
 
 use culprit_model::catalog::options;
@@ -195,7 +197,7 @@ pub fn acquire(
             Err(error) => return Err(error),
         };
         let has_pk = table_columns.iter().any(|column| column.primary_key_position > 0);
-        let mut index_bytes = 0.0;
+        let own_indexes = indexes.len();
         if !row.virtual_table {
             let table_indexes = catalog::indexes(session, name)?;
             let mut local_index_counts = HashMap::<String, usize>::new();
@@ -212,13 +214,12 @@ pub fn acquire(
                 projected.has_statistics = unique_index
                     .then(|| analyzed_indexes.as_ref().map(|names| names.contains(&folded_index)))
                     .flatten();
-                index_bytes += projected.size_bytes.unwrap_or_default();
                 indexes.push(projected);
             }
         }
         let table_rows = unique_table.then(|| rows.get(&folded_table).copied()).flatten();
         let table_bytes = (unique_table && unique_object).then(|| sizes.get(&folded_table).copied()).flatten();
-        tables.push(table(row, table_rows, table_bytes, index_bytes, has_pk));
+        tables.push(table(row, table_rows, table_bytes, size_of(&indexes[own_indexes..]), has_pk));
         for column in table_columns.iter().filter(|column| column.hidden != 1).cloned() {
             columns.push(project_column(column)?);
         }
@@ -401,16 +402,27 @@ pub fn record_capabilities(coverage: &mut Coverage, stat1: bool, rows: std::resu
     coverage.lacking(Capability::Sessions, culprit_model::message!("provider.sqlite.capability.no_sessions"), None);
 }
 
-pub(crate) fn table(t: &SchemaRow, rows: Option<f64>, data: Option<f64>, index_bytes: f64, has_pk: bool) -> TableStat {
+/// What a table's indexes take together, when each of them was measured. A clustered key is the table itself.
+fn size_of(indexes: &[IndexStat]) -> Option<f64> {
+    indexes.iter().filter(|index| !index.is_clustered).map(|index| index.size_bytes).sum()
+}
+
+pub(crate) fn table(
+    t: &SchemaRow,
+    rows: Option<f64>,
+    data: Option<f64>,
+    index_bytes: Option<f64>,
+    has_pk: bool,
+) -> TableStat {
     TableStat {
         schema: "main".into(),
         name: t.name.clone(),
         kind: Some(if t.virtual_table { "virtual" } else { "table" }.into()),
         definition: t.definition.clone(),
         rows,
-        total_bytes: data.map(|d| d + index_bytes),
+        total_bytes: data.zip(index_bytes).map(|(data, indexes)| data + indexes),
         data_bytes: data,
-        index_bytes: data.map(|_| index_bytes),
+        index_bytes: data.and(index_bytes),
         has_primary_key: has_pk,
         is_heap: None,
         // SQLite keeps no activity counters for a table: unknown, never zero.

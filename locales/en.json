@@ -707,7 +707,7 @@
   "check.backup_retention_short.summary.no_record": "The server's backup history has no usable full backup of {database}, which is {days} days old. The history may have been cleaned up or be kept on another replica, so there may still be a backup.",
   "check.backup_retention_short.summary.retention": "Automated backup retention for {database} is {days} days, leaving less than a week of point-in-time recovery coverage.",
   "check.backup_retention_short.summary.stale_backup": "The last recorded full backup of {database} finished {days} days ago.",
-  "check.backup_retention_short.title.no_record": "The server's backup history has no full backup of {database}",
+  "check.backup_retention_short.title.no_record": "The server's backup history has no usable full backup of {database}",
   "check.backup_retention_short.title.retention": "{database} retains automated backups for only {days} days",
   "check.backup_retention_short.title.stale_backup": "{database} has not completed a full backup in {days} days",
   "check.backup_retention_short.verify": "Confirm backup retention days and latest full backup timestamp meet recovery policy.",

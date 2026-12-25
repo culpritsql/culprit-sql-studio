@@ -124,6 +124,14 @@ fn measured_zero_and_missing_posture_remain_distinct_in_the_registered_pipeline(
         CheckStatus::Assessed
     );
 
+    // A history without a usable full backup doesn't show that nobody ever took one.
+    snapshot
+        .set_posture(Some(Box::new(PostureSnapshot { days_without_full_backup: Some(30.0), ..Default::default() })));
+    let unrecorded = run(snapshot.clone());
+    let finding = unrecorded.findings.iter().find(|finding| finding.check == "backup-retention-short").unwrap();
+    let said = format!("The server's backup history has no usable full backup of {}", snapshot.server.database);
+    assert_eq!(finding.title, said);
+
     snapshot.set_posture(None);
     let absent = run(snapshot.clone());
     assert!(posture_findings(&absent).is_empty());

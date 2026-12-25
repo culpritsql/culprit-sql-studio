@@ -417,7 +417,7 @@ fn index_statistics_config_decisions_record_canonical_catalog_refs_and_skip_coll
         },
         Some(50_000.0),
         None,
-        0.0,
+        None,
         true,
     );
     let mut index = crate::scan::project_index(

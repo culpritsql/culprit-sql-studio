@@ -283,6 +283,27 @@ mod tests {
     }
 
     #[test]
+    fn a_table_without_rowid_has_a_total_though_its_key_has_no_size_of_its_own() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE orders (code TEXT PRIMARY KEY, state TEXT) WITHOUT ROWID;
+             CREATE INDEX by_state ON orders(state);
+             INSERT INTO orders VALUES ('a', 'open');",
+        )
+        .unwrap();
+        let s = snapshot(&mut conn, Path::new("demo.db"), "demo", Environment::Local, Instant::now())
+            .unwrap()
+            .into_fields();
+        let table = &s.tables[0];
+        let index = s.indexes.iter().find(|index| index.name == "by_state").unwrap();
+        assert!(s.indexes.iter().any(|index| index.is_clustered && index.size_bytes.is_none()));
+        assert!(index.size_bytes.is_some());
+        assert_eq!(table.index_bytes, index.size_bytes);
+        assert_eq!(table.total_bytes, table.data_bytes.zip(index.size_bytes).map(|(data, index)| data + index));
+        assert!(table.total_bytes.is_some());
+    }
+
+    #[test]
     fn statistics_on_an_older_index_do_not_cover_an_index_added_later() {
         let mut conn = Connection::open_in_memory().unwrap();
         conn.execute_batch("CREATE TABLE items(id INTEGER PRIMARY KEY, a TEXT, b TEXT); CREATE INDEX old_index ON items(a); INSERT INTO items(a,b) VALUES ('a','b'); ANALYZE; CREATE INDEX new_index ON items(b);").unwrap();
