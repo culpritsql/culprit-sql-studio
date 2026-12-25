@@ -7,14 +7,19 @@ use culprit_core::{
     facts::{EngineFact, mssql as binding},
     telemetry::MssqlDiagnosticFocus,
 };
-use culprit_model::{ActivityScopeBasis, error::Error, identity::SharedResourceKind, wait_resources::WaitResourceKind};
+use culprit_model::{
+    ActivityScopeBasis,
+    error::{DeclaredRight, Error},
+    identity::{SharedResourceIdentity, SharedResourceKind},
+    wait_resources::WaitResourceKind,
+};
 use culprit_mssql::{
     focused_recipe::MssqlFocusedRecipeKind as Focused,
     request_work::{original::MssqlCurrentRequestPlan, participant::MssqlRequestFocus},
     source_read::{MssqlQuestion, current_work::CurrentWorkSelection},
 };
 use culprit_mssql_portable::capture::MssqlDataset;
-use culprit_mssql_provider::native_test_support::read;
+use culprit_mssql_provider::{capture_recipes::DECLARED, native_test_support::read};
 use culprit_protocol::{
     NativeReadContext, RecipePurpose, SourcePartition,
     connection::{AuthKind, ConnectionSpec},
@@ -78,14 +83,16 @@ async fn every_declared_investigation_is_sent_through_its_installed_source() {
     let marks = settings.provider("marker");
     let reader = MssqlBinding(settings.provider(login));
     let rounds = settings.0["rounds"].as_u64().unwrap();
+    let server = Box::pin(this_server(&settings)).await.unwrap();
     for recipe in investigations().filter(|recipe| settings.0["reads"][&recipe.id] == true) {
+        let rights = DECLARED.iter().find(|read| read.id == recipe.id).unwrap().rights;
         for round in 0..rounds {
             // A question about a request is asked about one that still runs, so each try looks for its own. The captures of
             // a try that ran out of time can't be used again.
             let mut asked = Err(missing("never tried"));
-            for _ in 0..5 {
+            for _ in 0..TRIES {
                 let mut incident = OwnedCaptures::new(settings.provider("sa")).unwrap();
-                asked = Box::pin(question(&mut incident, &recipe, &settings)).await;
+                asked = Box::pin(question(&mut incident, &recipe, &server, &settings)).await;
                 if asked.is_ok() {
                     break;
                 }
@@ -105,7 +112,7 @@ async fn every_declared_investigation_is_sent_through_its_installed_source() {
             };
             let mark = |edge: &str| format!("SELECT /* culprit cost {edge} {} {round} */ 1 AS mark", recipe.id);
             read(&marks, &mark("start")).await.unwrap();
-            let answer = Box::pin(answer(&reader, &asked)).await;
+            let answer = Box::pin(answer(&reader, &asked, rights)).await;
             read(&marks, &mark("end")).await.unwrap();
             report(&recipe.id, round, answer);
         }
@@ -116,9 +123,10 @@ fn report(id: &str, round: u64, answer: Value) {
     println!("COST {}", json!({"read": id, "round": round, "answer": answer}));
 }
 
-async fn answer(provider: &MssqlBinding, request: &CollectionRequest) -> Value {
+/// Workspace adds the declared right to a refusal in the same way.
+async fn answer(provider: &MssqlBinding, request: &CollectionRequest, rights: &'static [DeclaredRight]) -> Value {
     let mut source = match provider.telemetry_source(TelemetryRequest::Ordinary(request)) {
-        Ok(source) => source,
+        Ok(source) => culprit_read::with_declared_rights(source, rights),
         Err(error) => return json!({"error": {"code": error.code, "message": error.message}}),
     };
     let mut rows = 0;
@@ -169,23 +177,66 @@ async fn answer(provider: &MssqlBinding, request: &CollectionRequest) -> Value {
 
 type Question = (CollectionSubject, CollectionSelection);
 
-/// The incident that a read looks into, taken from an activity capture as the collector does.
-async fn question(captures: &mut OwnedCaptures, recipe: &RecipeDescriptor, settings: &Settings) -> Result<Question> {
+/// A busy server can miss an activity capture that a question starts from.
+const TRIES: usize = 10;
+
+/// The server and its own partition. That of a database is another one. Both stay the same while the server runs.
+struct ThisServer {
+    resource: SharedResourceIdentity,
+    partition: SourcePartition,
+}
+
+async fn this_server(settings: &Settings) -> Result<ThisServer> {
     let cancellation = CancellationToken::new();
-    let activity = Box::pin(captures.capture(CollectionSelection::plain_activity(), &cancellation)).await?;
-    let context = activity.activity_context()?;
-    let instance = match &context.partition {
-        SourcePartition::InstanceLocal { member: Some(member), .. } => member.clone(),
-        _ => return Err(missing("no instance identity")),
-    };
+    let activity = CollectionSelection::plain_activity;
+    let mut last = missing("never tried");
+    for _ in 0..TRIES {
+        let mut captures = OwnedCaptures::new(settings.provider("sa"))?;
+        let found = async {
+            let database = Box::pin(captures.capture(activity(), &cancellation)).await?;
+            let resource = match database.activity_context()?.partition {
+                SourcePartition::InstanceLocal { member: Some(member), .. }
+                    if member.kind == SharedResourceKind::Instance =>
+                {
+                    member
+                }
+                _ => return Err(missing("not a server of its own")),
+            };
+            let subject = CollectionSubject::Shared { resource: resource.clone() };
+            let whole = Box::pin(captures.capture_on_subject(activity(), subject, &cancellation)).await?;
+            Ok(ThisServer { resource, partition: whole.activity_context()?.partition })
+        };
+        match Box::pin(found).await {
+            Ok(server) => return Ok(server),
+            Err(error) => last = error,
+        }
+    }
+    Err(last)
+}
+
+/// The incident that a read looks into, taken from an activity capture as the collector does.
+async fn question(
+    captures: &mut OwnedCaptures,
+    recipe: &RecipeDescriptor,
+    server: &ThisServer,
+    settings: &Settings,
+) -> Result<Question> {
+    let cancellation = CancellationToken::new();
     // A server of its own answers about its jobs as a whole. Only a cloud database is asked by itself.
     let shared = recipe.id == "mssql.agent-jobs"
         || !recipe.subjects.iter().any(|subject| subject.accepts(&CollectionSubject::Database));
     let subject = match shared {
-        true if instance.kind == SharedResourceKind::Instance => CollectionSubject::Shared { resource: instance },
-        true => return Err(missing("no shared instance")),
+        true => CollectionSubject::Shared { resource: server.resource.clone() },
         false => CollectionSubject::Database,
     };
+    // These ask about the database or the server, whatever runs there now.
+    if let RecipeSelector::Collection(TelemetryCollection::Snapshot(dataset)) = &recipe.selector
+        && *dataset != SnapshotDataset::RetainedPlans
+    {
+        return Ok((subject, CollectionSelection::plain_snapshot(*dataset)));
+    }
+    let activity = Box::pin(captures.capture(CollectionSelection::plain_activity(), &cancellation)).await?;
+    let context = activity.activity_context()?;
     let target = |name: &str| {
         let target = &settings.0["targets"][name];
         if target.is_null() { Err(missing("this server has no such object")) } else { Ok(target.clone()) }
@@ -208,9 +259,6 @@ async fn question(captures: &mut OwnedCaptures, recipe: &RecipeDescriptor, setti
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::RetainedPlans)) => {
             Box::pin(followup(captures, &activity, MssqlQuestion::RelationalInputContext)).await?
         }
-        RecipeSelector::Collection(TelemetryCollection::Snapshot(dataset)) => {
-            CollectionSelection::plain_snapshot(*dataset)
-        }
         RecipeSelector::Focused(FocusedRecipeKind::Blocking) => {
             CollectionSelection::focused_blocking(request(&activity, |focus| {
                 focus.original.waiting_on_lock == Some(true)
@@ -228,7 +276,7 @@ async fn question(captures: &mut OwnedCaptures, recipe: &RecipeDescriptor, setti
                 let focus = request(&activity, |focus| focus.is_compilation_admission_focus())?;
                 let dataset = dataset(MssqlDataset::CompilerAdmission);
                 match shared {
-                    true => CollectionSelection::shared_request_snapshot(dataset, focus, context.partition.clone()),
+                    true => CollectionSelection::shared_request_snapshot(dataset, focus, server.partition.clone()),
                     false => CollectionSelection::focused_request_snapshot(dataset, focus),
                 }
             }
@@ -236,7 +284,7 @@ async fn question(captures: &mut OwnedCaptures, recipe: &RecipeDescriptor, setti
                 let focus = page_wait(&activity, shared)?;
                 let dataset = dataset(MssqlDataset::PageWaitTargets);
                 match shared {
-                    true => CollectionSelection::shared_wait_snapshot(dataset, focus, context.partition.clone()),
+                    true => CollectionSelection::shared_wait_snapshot(dataset, focus, server.partition.clone()),
                     false => CollectionSelection::focused_wait_snapshot(dataset, focus),
                 }
             }
@@ -292,7 +340,7 @@ fn request(activity: &Captured, fits: impl Fn(&ActivityRequestFocus) -> bool) ->
     let context = activity.activity_context()?;
     for (ordinal, record) in activity.records.iter().enumerate().rev() {
         let TelemetryRecord::Activity(row) = &record.record else { continue };
-        if row.scope != ActivityScopeBasis::RequestDatabase || row.statement_identity.is_none() {
+        if row.scope != ActivityScopeBasis::RequestDatabase {
             continue;
         }
         let focus = ActivityRequestFocus {

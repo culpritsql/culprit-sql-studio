@@ -30,11 +30,11 @@ BUDGET = {name: int(value) for name, value in re.findall(
     if name in ("page_rows", "max_snapshot_rows", "page_bytes", "total_bytes", "max_sql_bytes", "max_plan_bytes",
                 "max_pages", "max_queries", "statement_timeout_ms", "total_timeout_ms")}
 SIZES = {
-    "small": dict(tables=100, partitions=10, rowgroups=10, captured=1, searched=5, jobs=5, outcomes=100, backups=500, suspects=10,
+    "small": dict(tables=100, partitions=10, rowgroups=10, in_memory=5, captured=1, searched=5, jobs=5, outcomes=100, backups=500, suspects=10,
                   databases=5, pools=2, plans=300, sessions=20, waiting=4, health_mb=1),
-    "medium": dict(tables=2000, partitions=1000, rowgroups=500, captured=10, searched=50, jobs=50, outcomes=10000, backups=20000,
+    "medium": dict(tables=2000, partitions=1000, rowgroups=500, in_memory=25, captured=10, searched=50, jobs=50, outcomes=10000, backups=20000,
                    suspects=100, databases=25, pools=10, plans=5000, sessions=200, waiting=40, health_mb=50),
-    "large": dict(tables=10000, partitions=10000, rowgroups=5000, captured=50, searched=300, jobs=500, outcomes=100000,
+    "large": dict(tables=10000, partitions=10000, rowgroups=5000, in_memory=100, captured=50, searched=300, jobs=500, outcomes=100000,
                   backups=300000, suspects=1000, databases=100, pools=40, plans=30000, sessions=1000, waiting=200,
                   health_mb=500),
 }
@@ -143,10 +143,11 @@ GRANT VIEW DATABASE STATE{smaller}, VIEW DEFINITION, SHOWPLAN TO {login};""", da
 
     def grow(self, size):
         """Bring the server to a size. Statements for the plan cache and Query Store are all different."""
-        variables = {name: size[name] for name in ("tables", "partitions", "rowgroups", "captured", "searched", "jobs", "outcomes",
+        variables = {name: size[name] for name in ("tables", "partitions", "rowgroups", "in_memory", "captured", "searched", "jobs", "outcomes",
                                                    "backups", "suspects", "databases", "pools")}
         self.sql((ROOT / "dev/mssql/investigation-size.sql").read_text(), database="measured", variables=variables)
         self.sql(f"""SET NOCOUNT ON; DECLARE @i int = 0, @sql nvarchar(400);
+IF (SELECT COUNT(*) FROM sys.dm_exec_cached_plans) >= {size['plans']} SET @i = {size['plans']};
 WHILE @i < {size['plans']} BEGIN SET @i += 1;
  SET @sql = CONCAT(N'DECLARE @note varchar(200); SELECT @note = note FROM app.table_', @i % {size['tables']} + 1,
    N' AS t', @i, N' WHERE customer = 1 AND state IN (1, 2)'); EXEC (@sql); END;
@@ -154,18 +155,31 @@ EXEC sys.sp_query_store_flush_db;""", database="measured")
         self.fill_system_health(size["health_mb"])
 
     def fill_system_health(self, megabytes):
-        have = "SELECT CONVERT(int, SUM(size_in_bytes) / 1048576) FROM sys.dm_os_enumerate_filesystem(N'/var/opt/mssql/log', N'system_health*.xel')"
-        if int(self.value(have)) >= megabytes:
+        """Events that nobody asks for, and one failure for every 5 of them."""
+        files = "N'/var/opt/mssql/log', N'system_health*.xel'"
+        have = f"SELECT CONVERT(int, SUM(size_in_bytes) / 1048576) FROM sys.dm_os_enumerate_filesystem({files})"
+        failures = "SELECT COUNT(*) FROM sys.fn_xe_file_target_read_file(N'system_health*.xel', NULL, NULL, NULL) WHERE object_name = N'error_reported'"
+        if int(self.value(have)) >= megabytes and int(self.value(failures)) > 0:
             return
-        event = "sqlserver.sql_statement_completed"
-        self.sql(f"ALTER EVENT SESSION system_health ON SERVER ADD EVENT {event}(WHERE sqlserver.client_hostname = N'measured');")
+        event, failed = "sqlserver.sql_statement_completed", "sqlserver.error_reported"
+        change = "ALTER EVENT SESSION system_health ON SERVER"
+        self.sql(f"""{change} ADD EVENT {event}(WHERE sqlserver.client_hostname = N'measured');
+IF EXISTS (SELECT 1 FROM sys.server_event_session_events WHERE name = N'error_reported' AND predicate NOT LIKE N'%measured%')
+BEGIN
+    {change} DROP EVENT {failed};
+    {change} ADD EVENT {failed}(ACTION(package0.callstack, sqlserver.session_id, sqlserver.database_id, sqlserver.sql_text, sqlserver.tsql_stack)
+      WHERE severity >= 20 OR error_number = 701 OR sqlserver.client_hostname = N'measured');
+END;""")
         try:
             # An event holds the text of its statement, about 8 KB with its padding. A busy session drops some of them.
-            padded = f"SET NOCOUNT ON; DECLARE @i int = 0; WHILE @i < 3000 SET @i += /*{'x' * 7800}*/ 1;"
+            count = 3000 if megabytes > 10 else 120
+            padded = (f"SET NOCOUNT ON; DECLARE @i int = 0; WHILE @i < {count} BEGIN SET @i += /*{'x' * 7800}*/ 1; "
+                      "IF @i % 5 = 0 BEGIN TRY RAISERROR(N'measured %d', 16, 1, @i) END TRY BEGIN CATCH SET @i += 0 END CATCH; END;")
+            self.sql(padded, host="measured")
             while int(self.value(have)) < megabytes:
                 self.sql(padded, host="measured")
         finally:
-            self.sql(f"ALTER EVENT SESSION system_health ON SERVER DROP EVENT {event};")
+            self.sql(f"{change} DROP EVENT {event};")
 
     def record(self, name, detail):
         """Start to write down each statement of Culprit."""
@@ -234,10 +248,7 @@ def incident():
            "IF @k % 1000 = 1 BEGIN TRAN; UPDATE {} SET changes += 1 WHERE id = @n; IF @k % 1000 = 0 COMMIT; END")
     return [
         # SQL Server knows the plan of a statement only after its first complete run, so a short one comes first.
-        ("measured parallel", 1, "loop", "DECLARE @q nvarchar(max) = N'SELECT COUNT_BIG(*) FROM app.big a JOIN app.big b ON a.grp = b.grp "
-                                         "JOIN app.big c ON c.grp = a.grp WHERE a.id + b.id <> c.id AND a.id <= @upto OPTION (MAXDOP 4, "
-                                         "OPTIMIZE FOR (@upto = 2147483647), USE HINT(''ENABLE_PARALLEL_PLAN_PREFERENCE''))'; "
-                                         "EXEC sp_executesql @q, N'@upto int', 1; EXEC sp_executesql @q, N'@upto int', 2147483647"),
+        ("measured parallel", 1, "loop", "EXEC app.parallel_work 1; EXEC app.parallel_work 2147483647"),
         ("measured grant", 8, "once", "SELECT b.id, l.value FROM app.big b JOIN app.locked l WITH (ROWLOCK) ON l.id = b.grp + 1 "
                                       "ORDER BY b.filler, b.id OPTION (MIN_GRANT_PERCENT = 100, MAXDOP 1)"),
         ("measured pages", 8, "loop", hot.format("app.hot")),
@@ -248,15 +259,16 @@ def incident():
 def compilations():
     """Statements that take so much memory to compile that SQL Server lets only one of them go on at a time."""
     joins = " ".join(f"JOIN app.table_{n} t{n} ON t{n}.customer = t1.customer AND t{n}.state = t{n - 1}.state" for n in range(2, 60))
-    # A statement that is compiled for the first time has no position in its batch yet, and then Culprit doesn't ask about it.
-    return [("measured compiler", 16, "loop", f"SELECT COUNT(*) FROM app.table_1 t1 {joins} WHERE t1.id = @n AND t1.customer = @i + 1 OPTION (RECOMPILE)")]
+    text = f"SELECT COUNT(*) FROM app.table_1 t1 {joins} WHERE t1.id = @n AND t1.customer = @i + 1"
+    # SQL Server names no statement of a text that it compiles for the first time, so both kinds are there.
+    return [("measured compiler", 4, "loop", f"{text} OPTION (RECOMPILE)"), ("measured new text", 4, "loop", text)]
 
 
 def targets(server):
     identity = """(SELECT DB_ID() AS database_id, t.object_id, CONVERT(varchar(40), t.create_date, 126) AS created_without_offset
       FOR JSON PATH, WITHOUT_ARRAY_WRAPPER)"""
     found = server.value(f"""SET QUOTED_IDENTIFIER ON; SELECT CONCAT(N'{{"table":', (SELECT {identity} FROM sys.tables t
-WHERE t.object_id = OBJECT_ID(N'app.big')), N',"rowgroups":', (SELECT CONCAT(N'{{"table":', {identity}, N',"index_id":1,"partition_number":null,"table_modified_without_offset":"',
+WHERE t.object_id = OBJECT_ID(N'app.in_memory_1')), N',"rowgroups":', (SELECT CONCAT(N'{{"table":', {identity}, N',"index_id":1,"partition_number":null,"table_modified_without_offset":"',
  CONVERT(varchar(40), t.modify_date, 126), N'"}}') FROM sys.tables t WHERE t.object_id = OBJECT_ID(N'app.rowgroups')), N'}}')""",
                         database="measured")
     searched = server.value(f"""SET QUOTED_IDENTIFIER ON; SELECT TOP (1) CONCAT(N'{{"table":', {identity}, N',"table_modified_without_offset":"',
@@ -403,8 +415,8 @@ JOIN sys.query_store_plan p ON p.query_id = q.query_id JOIN sys.query_store_runt
     return int(most) if most.isdigit() else None
 
 
-def measure(server, harness, program, size, reads, rounds, measured_rights):
-    """All stages of one size."""
+def measure(server, harness, program, size, reads, rounds, measured_rights, keep):
+    """All stages of one size. `keep` gets what is known after each of them, for a run that is stopped."""
     ordinary = {read: read not in COMPILATION for read in reads}
     compiling = {read: read in COMPILATION for read in reads}
     found, sent = {}, {}
@@ -424,6 +436,7 @@ def measure(server, harness, program, size, reads, rounds, measured_rights):
         for read in (read for read, wanted in chosen.items() if wanted):
             own = [events[key] for key in sorted(events) if key[0] == read]
             found.setdefault(read, {})[name] = summary(own, [row["answer"] for row in answers if row["read"] == read], server.tables, grants)
+        keep({"reads": found})
         print(f"  {name}: {sum(len(events[key]) for key in events)} events of {len(events)} runs", flush=True)
 
     with Load(server, program, [("measured idle", size["sessions"], "idle", "SELECT 1")]):
@@ -494,12 +507,15 @@ def main():
         result = {"server": server.value("SELECT CONCAT(CONVERT(varchar(40), SERVERPROPERTY('ProductVersion')), ' ', CONVERT(varchar(60), SERVERPROPERTY('Edition')))"),
                   "measured_on": time.strftime("%Y-%m-%d"), "emulated_cpu": platform.machine() != "x86_64", "budget": BUDGET, "sizes": {}}
         for name in chosen.sizes.split(","):
+            def keep(measured):
+                result["sizes"][name] = {"size": SIZES[name], **measured}
+                chosen.output.write_text(json.dumps(result, indent=1) + "\n")
+
             started = time.monotonic()
             print(f"{name}: growing", flush=True)
             server.grow(SIZES[name])
             print(f"{name}: grown in {time.monotonic() - started:.0f} s", flush=True)
-            result["sizes"][name] = {"size": SIZES[name], **measure(server, harness, program, SIZES[name], reads, chosen.rounds, name == "small")}
-            chosen.output.write_text(json.dumps(result, indent=1) + "\n")
+            keep(measure(server, harness, program, SIZES[name], reads, chosen.rounds, name == "small", keep))
             print(f"{name}: measured after {time.monotonic() - started:.0f} s", flush=True)
         if chosen.record:
             record(result)

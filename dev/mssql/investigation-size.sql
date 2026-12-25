@@ -66,6 +66,30 @@ BEGIN
     INSERT app.locked SELECT value, 0 FROM app.series(1, 1000);
     CREATE TABLE app.big(id int IDENTITY PRIMARY KEY, grp int NOT NULL, filler char(200) NOT NULL DEFAULT 'y');
     INSERT app.big(grp) SELECT value % 1000 FROM app.series(1, 200000);
+    -- Culprit reads the plan that SQL Server kept only of a statement that it knows to be the application's own, and it
+    -- knows that of one in a procedure of this database.
+    EXEC (N'CREATE PROCEDURE app.parallel_work @upto int AS
+SELECT COUNT_BIG(*) FROM app.big a JOIN app.big b ON a.grp = b.grp JOIN app.big c ON c.grp = a.grp
+WHERE a.id + b.id <> c.id AND a.id <= @upto
+OPTION (MAXDOP 4, OPTIMIZE FOR (@upto = 2147483647), USE HINT (''ENABLE_PARALLEL_PLAN_PREFERENCE''))');
+END;
+
+-- Tables that live in memory. SQL Server compiles each into a library of its own.
+IF NOT EXISTS (SELECT 1 FROM sys.filegroups WHERE type = 'FX')
+BEGIN
+    ALTER DATABASE CURRENT ADD FILEGROUP in_memory CONTAINS MEMORY_OPTIMIZED_DATA;
+    SET @sql = CONCAT(N'ALTER DATABASE CURRENT ADD FILE (NAME = in_memory, FILENAME = ',
+      QUOTENAME(CONCAT(CONVERT(nvarchar(260), SERVERPROPERTY('InstanceDefaultDataPath')), DB_NAME(), N'_in_memory'), ''''), N') TO FILEGROUP in_memory');
+    EXEC (@sql);
+END;
+SELECT @n = COUNT(*) FROM sys.tables WHERE is_memory_optimized = 1;
+WHILE @n < $(in_memory)
+BEGIN
+    SET @n += 1;
+    SET @sql = CONCAT(N'CREATE TABLE app.in_memory_', @n, N'(id int NOT NULL PRIMARY KEY NONCLUSTERED, customer int NOT NULL, note char(100) NOT NULL,
+      INDEX by_customer HASH (customer) WITH (BUCKET_COUNT = 4096)) WITH (MEMORY_OPTIMIZED = ON, DURABILITY = SCHEMA_ONLY);
+      INSERT app.in_memory_', @n, N' SELECT value, value % 100, ''n'' FROM app.series(1, 1000);');
+    EXEC (@sql);
 END;
 
 -- Change data capture, one instance per table.
