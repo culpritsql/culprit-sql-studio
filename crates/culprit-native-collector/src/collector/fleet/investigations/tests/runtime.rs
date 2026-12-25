@@ -271,14 +271,15 @@ impl Runtime {
     pub(super) async fn transitions(&self, parent: &CaptureIdentity) -> Vec<Vec<DiagnosticRevision>> {
         let status = self.fixture.outbox.status(100, None).await.unwrap();
         let mut transitions = Vec::new();
+        let copies = tempfile::tempdir().unwrap();
         for entry in &status.entries {
             if !matches!(&entry.request.selection, CollectionSelection::Diagnostics { parent: input, .. } if input.capture == *parent)
             {
                 continue;
             }
-            let root = self.fixture._directory.path();
-            let directory = root.join(format!("offline-revision-{}", entry.capture.observation_id));
-            let rows = replay(&root.join("outbox"), &entry.capture, &directory).await.into_iter();
+            let directory = copies.path().join(&entry.capture.observation_id);
+            let outbox = self.fixture._directory.path().join("outbox");
+            let rows = replay(&outbox, &entry.capture, &directory).await.into_iter();
             transitions.push(
                 rows.filter_map(|row| match row.record {
                     TelemetryRecord::Operational(culprit_core::Observation {

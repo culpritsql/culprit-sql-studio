@@ -78,6 +78,8 @@ async fn a_general_question_beside_a_follow_up_says_why_it_has_no_answer() {
 
     runtime.fixture.backend.accept = true;
     runtime.fixture.backend.focus_refusal = Some(culprit_model::ErrorCode::PermissionDenied);
+    // The server refuses before it answers, so any frame will do.
+    runtime.fixture.backend.current_work = Some(runtime.fixture.backend.activity.clone());
     assert!(runtime.enroll().await);
     let job = runtime.take_focus().await;
     let result = runtime.execute(&job).await;

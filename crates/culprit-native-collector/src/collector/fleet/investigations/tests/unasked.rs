@@ -8,7 +8,7 @@ use crate::capture_fixtures::investigations::investigation_fixture;
 use culprit_core::telemetry::*;
 use culprit_model::identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
 use culprit_mssql_portable::capture::MssqlFocusedRecipeKind;
-use culprit_protocol::{SourcePartition, collector_fleet::DiagnosticAnalysisIssue};
+use culprit_protocol::{CollectionBudget, SourcePartition, collector_fleet::DiagnosticAnalysisIssue};
 use std::sync::atomic::Ordering;
 
 #[tokio::test]
@@ -21,7 +21,9 @@ async fn a_question_that_can_not_be_asked_tells_its_incident_why() {
         ("measured in another build", |fixture| fixture.backend.component.revision = None, CostUnqualified),
         (
             "measured for higher limits",
-            |fixture| fixture.inventory.targets[0].schedules[0].budget.max_queries = 1,
+            |fixture| {
+                fixture.backend.followup_budget = Some(CollectionBudget { max_queries: 1, ..Default::default() });
+            },
             CostUnqualified,
         ),
         (
@@ -65,7 +67,7 @@ async fn the_reason_stays_until_the_question_can_be_asked() {
     assert_eq!(runtime.only_issue().await, Some(Queued));
 }
 
-fn server(name: &str) -> SourcePartition {
+fn server(name: &str, start: Option<String>) -> SourcePartition {
     SourcePartition::InstanceLocal {
         member: Some(SharedResourceIdentity {
             engine: culprit_model::EngineId::from_static("mssql"),
@@ -73,7 +75,7 @@ fn server(name: &str) -> SourcePartition {
             namespace: NativeIdentity::new("fixture-replica-set"),
             native: NativeIdentity::new(name),
         }),
-        epoch: Some("fixture-start".into()),
+        epoch: start,
     }
 }
 
@@ -86,7 +88,8 @@ async fn a_question_for_a_server_that_does_not_answer_any_more_says_so_and_asks_
     {
         let fixture = investigation_fixture();
         let mut source = fixture.baseline_source;
-        source.partition = server("first");
+        let start = source.observation.activity().unwrap().epoch.clone();
+        source.partition = server("first", start.clone());
         let activity = Frame { source, records: vec![fixture.baseline_record.record] };
         let mut runtime = Runtime::from_fixture(Harness::with_activity(activity).await).await;
         assert_eq!(runtime.only_issue().await, Some(Queued));
@@ -96,8 +99,9 @@ async fn a_question_for_a_server_that_does_not_answer_any_more_says_so_and_asks_
         if restarted {
             let SourceObservation::Activity { snapshot, .. } = &mut source.observation else { panic!() };
             snapshot.epoch = Some("another-start".into());
+            source.partition = server("first", snapshot.epoch.clone());
         } else {
-            source.partition = server("second");
+            source.partition = server("second", start);
         }
         runtime.next_baseline(vec![]).await;
         if known_elsewhere {
