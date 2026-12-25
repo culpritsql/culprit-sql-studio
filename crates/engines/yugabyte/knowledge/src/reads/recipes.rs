@@ -79,7 +79,7 @@ reads! {
     "yugabyte.activity", 4, Baseline, [Route::Activity], activity::LIMIT, ALL_STATS, activity::statements;
     "yugabyte.maintenance-progress", 2, Investigation, [Route::MaintenanceProgress], progress::LIMIT, ALL_STATS, progress::statements;
     "yugabyte.operational", 2, Baseline, [Route::Operational], PAGES, HISTORY_AND_HOSTS, operational::statements;
-    "yugabyte.statement-counters", 1, Baseline, [Route::Snapshot(Statements)], PAGES, ALL_STATS, paged::statements;
+    "yugabyte.statement-counters", 2, Baseline, [Route::Snapshot(Statements)], paged::STATEMENTS_LIMIT, ALL_STATS, paged::statements;
     "yugabyte.statement-definitions", 1, Investigation, [Route::Snapshot(Definitions)], PAGES, ALL_STATS, paged::statements;
     "yugabyte.retained-plans", 1, Investigation, [Route::Snapshot(Plans)], PAGES, ALL_STATS, paged::statements;
     "yugabyte.settings", 1, Baseline, [Route::Snapshot(Schema(Settings))], PAGES, OPEN, paged::statements;

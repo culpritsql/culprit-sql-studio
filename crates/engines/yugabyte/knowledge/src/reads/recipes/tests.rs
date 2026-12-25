@@ -4,10 +4,14 @@ use crate::family::rights;
 use crate::{
     activity::local,
     docdb::clock_sql,
-    family::{activity::ActivityRow, activity_point::BackendPoint, catalog::statistics_visibility_sql},
+    family::{
+        activity::ActivityRow, activity_point::BackendPoint, catalog::statistics_visibility_sql,
+        statement_selection::MAX_LISTED,
+    },
+    paged_capture::PageRead,
     probe::{decode_probe, nodes_sql},
     reads::{
-        fixture::{BACKEND, NODE, NOW, REQUEST, probe, row},
+        fixture::{BACKEND, NODE, NOW, REQUEST, probe, row, survey},
         fixture_owner,
         operational::OperationalCapture,
         paged::PageCapture,
@@ -27,6 +31,8 @@ const PORT: u16 = 5433;
 
 struct Session {
     probe: Row,
+    /// Whether the node has more statements than a read lists.
+    crowded: bool,
     sent: Vec<String>,
 }
 
@@ -55,6 +61,7 @@ impl Session {
             TRUSTED_EXTENSION_FUNCTION_SQL => one("trusted", "t"),
             RELATION_COLUMNS_SQL => known_columns().iter().map(|name| row(&[("attname", Some(name))])).collect(),
             _ if sql == probe_sql() => vec![self.probe.clone()],
+            _ if sql.starts_with("WITH k AS ") => vec![survey(if self.crowded { "5001" } else { "500" })],
             _ if sql == nodes_sql() => one("node", NODE),
             _ if sql == clock_sql() => one("at", NOW),
             _ if sql == statistics_visibility_sql() => one("visible", "t"),
@@ -152,8 +159,13 @@ async fn every_read_sends_exactly_the_statements_of_its_row() {
         let mut stopped = vec![];
         for server in servers() {
             let known = decode_probe(&server, Some(NODE.into())).unwrap();
-            let mut session = Session { probe: server, sent: vec![] };
-            let outcome = run(read.route, &mut session, CollectionBudget::default().intersection(&read.limit)).await;
+            let mut session = Session { probe: server, crowded: false, sent: vec![] };
+            let budget = CollectionBudget::default().intersection(&read.limit);
+            let mut outcome = run(read.route, &mut session, budget.clone()).await;
+            if matches!(read.route, Route::Snapshot(PageRead::Statements)) && outcome.is_ok() {
+                session.crowded = true;
+                outcome = run(read.route, &mut session, budget).await;
+            }
             let declared: BTreeSet<_> = match read.statements(&known) {
                 Ok(row) => row.iter().map(|sql| shape(sql)).collect(),
                 Err(refused) => {
@@ -185,7 +197,14 @@ fn only_activity_and_progress_use_short_telemetry_deadlines() {
             Route::Activity => 8,
             Route::MaintenanceProgress => 10,
             Route::Operational | Route::Snapshot(_) => {
-                assert_eq!(read.limit, CollectionBudget::upper_limits());
+                let rows = match read.route {
+                    Route::Snapshot(PageRead::Statements) => MAX_LISTED,
+                    _ => CollectionBudget::upper_limits().max_snapshot_rows,
+                };
+                assert_eq!(
+                    read.limit,
+                    CollectionBudget { max_snapshot_rows: rows, ..CollectionBudget::upper_limits() }
+                );
                 continue;
             }
         };

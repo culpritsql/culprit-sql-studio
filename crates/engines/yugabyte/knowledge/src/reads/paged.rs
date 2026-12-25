@@ -6,7 +6,10 @@ use super::native::{
 };
 use super::recipes::{Registration, Route};
 use crate::{
-    family::statement_roster::StatementRoster,
+    family::{
+        statement_roster::StatementRoster,
+        statement_selection::MAX_LISTED,
+    },
     paged_capture::{PageHeader, PageRead as Recipe, PageRow},
     probe::Probe,
     statements::{RELATION_COLUMNS_SQL, TRUSTED_EXTENSION_FUNCTION_SQL},
@@ -14,9 +17,15 @@ use crate::{
 use culprit_model::{Engine, Error, ErrorCode, Result, t};
 use culprit_protocol::{
     CatalogDefinitionKind, CollectionBudget, CollectionStop, SnapshotRecheck, SnapshotScope, SourcePartition,
+    StatementPopulation,
     text_query::{ArrayParameter, NoticeRead, Row, check_declaration_limit},
 };
 use std::convert::Infallible;
+
+/// Every node keeps its own statements, and only the most expensive ones of a full node fit into a capture.
+pub(super) const STATEMENTS_LIMIT: CollectionBudget =
+    CollectionBudget { max_snapshot_rows: MAX_LISTED, ..CollectionBudget::upper_limits() };
+
 fn partition(recipe: Recipe, meta: &Metadata) -> Result<SourcePartition> {
     if counts_statements(recipe) {
         return meta
@@ -50,7 +59,13 @@ pub(super) fn statements(read: &Registration, server: &Probe) -> Result<Vec<Stri
         None
     };
     let grammar = culprit_yugabyte_portable::PROFILE.grammar();
-    statements.push(query(recipe, server, layout.as_ref(), &read.limit, grammar)?);
+    if let Some(layout) = layout.as_ref().filter(|_| recipe == Recipe::Statements) {
+        statements.push(layout.survey(server, read.limit.max_snapshot_rows));
+        // The amounts in the condition come from the survey.
+        let condition = Some("(s.calls::float8>0::float8)");
+        statements.push(query(recipe, server, Some(layout), condition, &read.limit, grammar)?);
+    }
+    statements.push(query(recipe, server, layout.as_ref(), None, &read.limit, grammar)?);
     Ok(statements)
 }
 
@@ -58,14 +73,17 @@ fn query(
     recipe: Recipe,
     probe: &Probe,
     layout: Option<&counters::Layout>,
+    listed: Option<&str>,
     budget: &CollectionBudget,
     grammar: &culprit_model::GrammarProfile,
 ) -> Result<String> {
-    let limit = budget.max_snapshot_rows as usize + 1;
+    // Between the survey and the read another statement can exceed it. It mustn't end a read that is full.
+    let limit = budget.max_snapshot_rows as usize + usize::from(listed.is_none());
     match recipe {
         Recipe::Statements | Recipe::Definitions => layout.ok_or_else(native::invalid)?.query(
             probe,
             matches!(recipe, Recipe::Definitions),
+            listed,
             limit,
             budget.max_sql_bytes as usize,
             grammar,
@@ -96,6 +114,8 @@ pub struct PageQuery {
 struct Baseline {
     metadata: Metadata,
     layout: Option<counters::Layout>,
+    /// The condition for a place in the read, if the node has more statements than it lists.
+    listed: Option<String>,
     notices: u64,
 }
 
@@ -108,10 +128,22 @@ pub struct PageCapture {
     baseline: Option<Baseline>,
     rows_read: usize,
     roster: StatementRoster,
+    /// Not yet handed out.
+    population: Option<Box<StatementPopulation>>,
 }
 impl PageCapture {
     pub fn new(host: String, port: u16, owner: Engine, recipe: Recipe, budget: CollectionBudget) -> Self {
-        Self { host, port, owner, recipe, budget, baseline: None, rows_read: 0, roster: StatementRoster::default() }
+        Self {
+            host,
+            port,
+            owner,
+            recipe,
+            budget,
+            baseline: None,
+            rows_read: 0,
+            roster: StatementRoster::default(),
+            population: None,
+        }
     }
 
     async fn visible(&self, reader: &mut impl NoticeRead) -> Result<bool> {
@@ -135,6 +167,12 @@ impl PageCapture {
         } else {
             None
         };
+        let selection = match &layout {
+            Some(layout) if self.recipe == Recipe::Statements => {
+                layout.selection(reader, &meta.probe, self.budget.max_snapshot_rows).await?
+            }
+            _ => None,
+        };
         let notices = reader.notices();
         if notices != 0 {
             return Err(CollectionStop::SourceUnavailable.error());
@@ -151,14 +189,22 @@ impl PageCapture {
             max_sql_bytes: self.budget.max_sql_bytes as usize,
         };
 
-        self.baseline = Some(Baseline { metadata: meta, layout, notices });
+        let (listed, population) = selection.map(|chosen| (chosen.condition, Box::new(chosen.population))).unzip();
+        self.population = population;
+        self.baseline = Some(Baseline { metadata: meta, layout, listed, notices });
         Ok(description)
     }
 
     pub fn request(&self) -> Result<PageQuery> {
         let before = self.baseline.as_ref().ok_or_else(native::invalid)?;
-        let sql =
-            query(self.recipe, &before.metadata.probe, before.layout.as_ref(), &self.budget, self.owner.grammar())?;
+        let sql = query(
+            self.recipe,
+            &before.metadata.probe,
+            before.layout.as_ref(),
+            before.listed.as_deref(),
+            &self.budget,
+            self.owner.grammar(),
+        )?;
         let parameter = matches!(self.recipe, Recipe::Schema(schema::Kind::Settings)).then(|| {
             let names = crate::settings::READ.names();
             ArrayParameter::Text(names.map(str::to_owned).collect())
@@ -176,13 +222,8 @@ impl PageCapture {
             let layout = before.layout.as_ref().ok_or_else(native::invalid)?;
             let samples =
                 rows.iter().map(|row| counters::counters(row, layout, &before.metadata)).collect::<Result<_>>()?;
-            return Ok(self
-                .roster
-                .records(samples)
-                .into_iter()
-                .map(Box::new)
-                .map(PageRow::StatementCounters)
-                .collect());
+            let blocks = self.roster.records(samples).into_iter().map(Box::new).map(PageRow::StatementCounters);
+            return Ok(blocks.chain(self.population.take().map(PageRow::StatementPopulation)).collect());
         }
         rows.iter().map(|row| decode(self.recipe, row, &before.metadata, &self.budget)).collect()
     }

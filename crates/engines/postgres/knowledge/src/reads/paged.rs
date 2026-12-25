@@ -10,7 +10,10 @@ use super::{
     },
     recipes::{Releases, Route, TELEMETRY, check_release},
 };
-use crate::family::{statement_roster::StatementRoster, statement_selection::MAX_LISTED};
+use crate::family::{
+    statement_roster::StatementRoster,
+    statement_selection::{MAX_LISTED, Selection},
+};
 use crate::paged_capture::{PageHeader, PageRead as Recipe, PageRow};
 use crate::settings::cohort::PostgresSettingsContext;
 use culprit_model::{Engine, Error, ErrorCode, Result, SharedResourceIdentity};
@@ -157,11 +160,7 @@ impl PageRequest {
         }
     }
 
-    async fn selection(
-        &self,
-        io: &mut impl QueryRead,
-        meta: &Metadata,
-    ) -> Result<Option<native::statements::Selection>> {
+    async fn selection(&self, io: &mut impl QueryRead, meta: &Metadata) -> Result<Option<Selection>> {
         let listed = self.budget.max_snapshot_rows;
         if !matches!(self.recipe, Recipe::Statements) || !native::statements::may_exceed(meta, listed)? {
             return Ok(None);

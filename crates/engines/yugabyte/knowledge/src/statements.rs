@@ -3,7 +3,11 @@
 use std::collections::BTreeSet;
 
 use crate::{
-    family::{QuotedRelation, statements as family},
+    family::{
+        QuotedRelation,
+        statement_selection::{Selection, Work},
+        statements as family,
+    },
     row::{Columns, invalid},
     statement_metrics::{Instruments, METRICS},
 };
@@ -268,6 +272,7 @@ impl StatementLayout {
         statement_role: Option<u32>,
         instruments: Instruments,
         definitions: bool,
+        listed: Option<&str>,
         limit: usize,
         sql_bytes: usize,
         grammar: &GrammarProfile,
@@ -292,7 +297,36 @@ impl StatementLayout {
             (self.function.clone(), None, limit)
         };
         // This capture retains cumulative native counters from one node.
-        Ok(family::point_sql(&function, database_oid, user_oid, definitions, &fields, None, limit))
+        Ok(family::point_sql(&function, database_oid, user_oid, definitions, &fields, listed, limit))
+    }
+}
+
+impl StatementLayout {
+    /// The work by which a statement gets into a read. DocDB counts rows and requests where PostgreSQL counts blocks.
+    fn selected_work(&self) -> Work {
+        let sum = |names: &[&str]| {
+            let present = names.iter().filter(|name| self.columns.contains(**name));
+            let columns: Vec<_> = present.map(|name| format!("s.{name}")).collect();
+            if columns.is_empty() { "0".into() } else { columns.join("+") }
+        };
+        let others = [&["calls"][..], &["docdb_rows_scanned"], &["docdb_write_rpcs"], &[READ_BLOCKS, WRITTEN_BLOCKS]];
+        Work { time: sum(&[self.total]), others: others.map(sum) }
+    }
+
+    /// The counters whose sums a read gives for all statements, if it lists only some of them.
+    fn sums(&self) -> [&str; 3] {
+        ["calls", "rows", self.total]
+    }
+
+    pub fn survey_sql(&self, database_oid: u32, listed: u32) -> String {
+        self.selected_work().survey_sql(&self.function, database_oid, listed, &self.sums())
+    }
+
+    /// None if the node has no more statements than the read may list.
+    pub fn selection(&self, survey: &impl NativeRow, listed: u32) -> Result<Option<Selection>> {
+        let mut metrics = point_metrics(self, Instruments::default());
+        metrics.retain(|metric| self.sums().contains(&metric.column));
+        self.selected_work().selection(survey, listed, MeasurementScope::Node, totals(survey, metrics)?)
     }
 }
 
@@ -411,6 +445,18 @@ pub fn decode_temporary_counters(row: &impl NativeRow) -> Result<Vec<StatementCo
     Ok(counters)
 }
 
+fn totals(row: &impl NativeRow, metrics: Vec<PointMetric>) -> Result<Vec<StatementCounter>> {
+    let total = |spec: PointMetric| {
+        let total = if spec.integer {
+            MeasurementValue::Integer(family::integer(row, spec.column)?.ok_or_else(invalid)?)
+        } else {
+            MeasurementValue::Real(family::nonnegative(row, spec.column)?.ok_or_else(invalid)?)
+        };
+        Ok(StatementCounter { key: spec.key, unit: spec.unit, total })
+    };
+    metrics.into_iter().map(total).collect()
+}
+
 pub fn decode_statement_counters(
     row: &impl NativeRow,
     layout: &StatementLayout,
@@ -418,20 +464,7 @@ pub fn decode_statement_counters(
     database_oid: u32,
     instruments: Instruments,
 ) -> Result<StatementCounterSample> {
-    let mut totals = point_metrics(layout, instruments)
-        .into_iter()
-        .map(|spec| {
-            Ok(StatementCounter {
-                key: spec.key,
-                unit: spec.unit,
-                total: if spec.integer {
-                    MeasurementValue::Integer(family::integer(row, spec.column)?.ok_or_else(invalid)?)
-                } else {
-                    MeasurementValue::Real(family::nonnegative(row, spec.column)?.ok_or_else(invalid)?)
-                },
-            })
-        })
-        .collect::<Result<Vec<_>>>()?;
+    let mut totals = totals(row, point_metrics(layout, instruments))?;
     totals.extend(decode_temporary_counters(row)?);
     let sample = StatementCounterSample {
         member: Some(node_member(node).ok_or_else(invalid)?),

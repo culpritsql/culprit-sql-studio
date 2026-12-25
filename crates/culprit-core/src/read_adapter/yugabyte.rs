@@ -29,6 +29,9 @@ impl PageBinding<BuiltinCaptureFiles, PageHeader, PageRow> for YugabytePageBindi
             PageRow::StatementCounters(block) => {
                 TelemetryRecord::Operational(Observation::statements(source, header.counters(block)?)?)
             }
+            PageRow::StatementPopulation(all) => {
+                TelemetryRecord::Operational(Observation::all_statements(source, header.population(all)?))
+            }
             PageRow::StatementDefinition(row) => {
                 object(source, ObjectDefinitionFact::Statement(Box::new(header.statement(row, description)?)))?
             }

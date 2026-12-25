@@ -1,6 +1,6 @@
 //! Exercise native declarations with bounded evidence before any transport or Core union conversion.
 use super::{
-    fixture::{BACKEND, NODE, OTHER_NODE, Reader, context, row},
+    fixture::{BACKEND, NODE, OTHER_NODE, Reader, context, row, survey},
     fixture_owner,
     history::StoredPlan,
     operational::OperationalCapture,
@@ -63,6 +63,38 @@ async fn page_header_and_settings_request_share_the_owner_budget_and_native_sour
     assert!(!check.unchanged);
     assert!(matches!(check.scopes.as_slice(), [SnapshotScope::Available { complete: false, .. }]));
     assert!(reader.replies.is_empty());
+}
+
+#[tokio::test]
+async fn a_node_with_more_statements_than_a_read_lists_gives_the_most_expensive_ones_and_the_sums_of_all() {
+    use crate::{paged_capture::PageRow, statements::known_columns};
+    use culprit_model::{MeasurementScope, runtime_measurement::MeasurementValue};
+    for (statements, chosen) in [("20048", true), ("5001", true), ("5000", false)] {
+        let budget = CollectionBudget { max_snapshot_rows: 5_000, ..Default::default() };
+        let mut capture = PageCapture::new(HOST.into(), PORT, fixture_owner(), PageRead::Statements, budget);
+        let mut replies = context(NODE, STARTED);
+        replies[0] =
+            Ok(vec![super::fixture::probe(&[("started", Some(STARTED)), ("statement_schema", Some("public"))])]);
+        replies.push(Ok(vec![row(&[("trusted", Some("t"))])]));
+        replies.push(Ok(known_columns().iter().map(|name| row(&[("attname", Some(name))])).collect()));
+        replies.push(Ok(vec![survey(statements)]));
+        let mut reader = scripted(replies);
+        let header = capture.describe(&mut reader).await.unwrap();
+        assert!(reader.replies.is_empty());
+        let request = capture.request().unwrap();
+        assert_eq!(request.sql.contains("(s.total_exec_time)::float8>0.25::float8 OR (s.calls)::float8>40"), chosen);
+        assert_eq!(request.sql.ends_with("LIMIT 5000"), chosen, "{}", request.sql);
+        let mut rows = capture.decode(&[]).unwrap();
+        assert_eq!(rows.len(), usize::from(chosen));
+        if let Some(PageRow::StatementPopulation(all)) = rows.pop() {
+            let all = header.population(all).unwrap();
+            assert_eq!((all.statements, all.scope), (statements.parse().unwrap(), MeasurementScope::Node));
+            let totals: Vec<_> = all.totals.iter().map(|total| total.total.clone()).collect();
+            let [calls, returned] = [9_007_199_254_740_993, 12].map(MeasurementValue::count);
+            assert_eq!(totals, [calls, returned, MeasurementValue::Real(250.5)]);
+        }
+        assert!(capture.decode(&[]).unwrap().is_empty(), "the sums come once");
+    }
 }
 
 #[tokio::test]

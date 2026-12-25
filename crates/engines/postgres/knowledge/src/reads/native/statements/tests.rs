@@ -5,7 +5,7 @@ use culprit_model::{
 };
 use culprit_protocol::text_query::Row;
 
-use crate::{fixtures::statement_rows::*, statements::guarded_catalog};
+use crate::{family::statement_selection::Selection, fixtures::statement_rows::*, statements::guarded_catalog};
 #[test]
 fn native_and_scan_projection_share_exact_temporary_counts_units_and_timers() {
     let native = counters(&row(), &metadata(170_000)).unwrap();

@@ -15,7 +15,7 @@ use culprit_model::{
 };
 use culprit_protocol::{
     CatalogDefinitionKind, DatasetFields, PagedSnapshotDescription, SourcePartition, StatementCounterBlock,
-    StatementCounterSample,
+    StatementCounterSample, StatementPopulation,
     query_definitions::{
         DefinitionSource, NativeDefinitionIdentity, NativeRetainedPlan, PlanDefinition, QueryDefinition,
     },
@@ -67,6 +67,13 @@ impl PageHeader {
             return Err(invalid());
         }
         Ok(block)
+    }
+
+    pub fn population(&self, all: Box<StatementPopulation>) -> Result<Box<StatementPopulation>> {
+        if self.read != PageRead::Statements || all.scope != MeasurementScope::Node {
+            return Err(invalid());
+        }
+        Ok(all)
     }
 
     pub fn statement(&self, original: CapturedStatement, source: &impl DefinitionSource) -> Result<QueryDefinition> {

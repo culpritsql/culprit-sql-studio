@@ -5,7 +5,7 @@ use super::*;
 use crate::statements::SOURCE;
 pub(crate) use crate::statements::decode_temporary_work as temporary_work;
 use crate::{
-    family::statements as family,
+    family::{statement_selection::Selection, statements as family},
     probe::Probe,
     statement_metrics::Instruments,
     statements::{
@@ -66,10 +66,27 @@ impl Layout {
         Ok(Self(StatementLayout::from_columns(function, crate::statements::known_columns())?))
     }
 
+    /// Asks for the statements that get a place in the read. None if every one of them does.
+    pub async fn selection(
+        &self,
+        reader: &mut impl QueryRead,
+        probe: &Probe,
+        listed: u32,
+    ) -> Result<Option<Selection>> {
+        let rows = reader.query(&self.survey(probe, listed), 1).await?;
+        let [survey] = <[Row; 1]>::try_from(rows).map_err(|_| invalid())?;
+        self.0.selection(&survey, listed)
+    }
+
+    pub fn survey(&self, probe: &Probe, listed: u32) -> String {
+        self.0.survey_sql(probe.oid, listed)
+    }
+
     pub fn query(
         &self,
         probe: &Probe,
         definitions: bool,
+        listed: Option<&str>,
         limit: usize,
         sql_bytes: usize,
         grammar: &culprit_model::GrammarProfile,
@@ -81,6 +98,7 @@ impl Layout {
             probe.statement_role,
             instruments,
             definitions,
+            listed,
             limit,
             sql_bytes,
             grammar,

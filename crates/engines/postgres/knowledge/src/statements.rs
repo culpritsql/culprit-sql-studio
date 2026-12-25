@@ -2,7 +2,11 @@
 pub mod recorded;
 pub mod workload;
 
-use crate::family::{CULPRIT_TAG, QuotedRelation, iso_micros, statement_selection::Work, statements as family};
+use crate::family::{
+    CULPRIT_TAG, QuotedRelation, iso_micros,
+    statement_selection::{Selection, Work},
+    statements as family,
+};
 use crate::instance::{Metadata, StatementCatalog};
 use crate::row_helpers::{integer, invalid, number as opt_number, opt_text, text};
 use crate::scan::pressure::statements_io_column;
@@ -14,7 +18,7 @@ use culprit_model::{
     time::canonical_time,
     workload::{ParallelWorkerCounts, QueryCosts, StatementTemporaryWork},
 };
-use culprit_protocol::{CollectionStop, NativeRow, StatementCounterSample, StatementDistribution, StatementPopulation};
+use culprit_protocol::{CollectionStop, NativeRow, StatementCounterSample, StatementDistribution};
 
 pub const PG_WORKERS_REQUESTED: &str = "postgres.parallel-workers-requested";
 pub const PG_WORKERS_LAUNCHED: &str = "postgres.parallel-workers-launched";
@@ -389,12 +393,6 @@ pub fn query(
     )
 }
 
-/// The statements that a read of this many lists on a server with more of them, and what all of them did.
-pub struct Selection {
-    pub condition: String,
-    pub population: StatementPopulation,
-}
-
 /// The work by which a statement gets into a read, and the counters whose sums the read gives for all statements.
 fn selected_work(catalog: &StatementCatalog, layout: &Layout) -> (Work, Vec<&'static str>) {
     let present = |names: &[&'static str]| -> Vec<&'static str> {
@@ -429,22 +427,10 @@ pub fn survey_sql(meta: &Metadata, listed: u32, profile: &Profile) -> Result<Str
 
 /// None if the server has no more statements than the read may list.
 pub fn selection(survey: &impl NativeRow, meta: &Metadata, listed: u32) -> Result<Option<Selection>> {
-    let statements = u32::try_from(integer(survey, "statements")?).map_err(|_| invalid())?;
-    if statements <= listed {
-        return Ok(None);
-    }
     let catalog = catalog(meta)?;
     let layout = Layout::detect(catalog, meta.version)?;
-    let population = StatementPopulation {
-        scope: MeasurementScope::Database,
-        observed_at: observed_at(survey)?,
-        statements,
-        totals: totals(survey, meta.block_bytes, &layout)?,
-    };
-    if !population.is_valid() {
-        return Err(invalid());
-    }
-    Ok(Some(Selection { condition: selected_work(catalog, &layout).0.condition(survey)?, population }))
+    let (work, _) = selected_work(catalog, &layout);
+    work.selection(survey, listed, MeasurementScope::Database, totals(survey, meta.block_bytes, &layout)?)
 }
 
 struct PointRead<'a> {

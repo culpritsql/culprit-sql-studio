@@ -15,10 +15,10 @@
 //! | 98,000 | 261 ms | 86 ms |
 use crate::{
     QuotedRelation,
-    statements::{clock_column, nonnegative},
+    statements::{clock_column, integer, nonnegative},
 };
-use culprit_model::Result;
-use culprit_protocol::NativeRow;
+use culprit_model::{MeasurementScope, Result, UtcInstant};
+use culprit_protocol::{CollectionStop, NativeRow, StatementCounter, StatementPopulation};
 
 /// The most statements that one read lists.
 pub const MAX_LISTED: u32 = 5_000;
@@ -29,6 +29,12 @@ pub const OTHER_WORK: usize = 4;
 pub struct Work {
     pub time: String,
     pub others: [String; OTHER_WORK],
+}
+
+/// The statements that a read lists on a server with more of them, and what all of them did.
+pub struct Selection {
+    pub condition: String,
+    pub population: StatementPopulation,
 }
 
 impl Work {
@@ -63,8 +69,31 @@ impl Work {
         )
     }
 
+    /// None if the server has no more statements than the read may list.
+    pub fn selection(
+        &self,
+        survey: &impl NativeRow,
+        listed: u32,
+        scope: MeasurementScope,
+        totals: Vec<StatementCounter>,
+    ) -> Result<Option<Selection>> {
+        let invalid = || CollectionStop::InvalidPage.error();
+        let statements = integer(survey, "statements")?.ok_or_else(invalid)?;
+        let statements = u32::try_from(statements.get()).map_err(|_| invalid())?;
+        if statements <= listed {
+            return Ok(None);
+        }
+        let observed_at = survey.value("observed_at").flatten().ok_or_else(invalid)?;
+        let observed_at = UtcInstant::parse(observed_at).map_err(|_| invalid())?;
+        let population = StatementPopulation { scope, observed_at, statements, totals };
+        if !population.is_valid() {
+            return Err(invalid());
+        }
+        Ok(Some(Selection { condition: self.condition(survey)?, population }))
+    }
+
     /// The condition for a place, from the row of the survey.
-    pub fn condition(&self, survey: &impl NativeRow) -> Result<String> {
+    fn condition(&self, survey: &impl NativeRow) -> Result<String> {
         let mut conditions = vec![];
         for (at, amount, _) in self.places(MAX_LISTED) {
             conditions.push(match nonnegative(survey, &format!("w{at}"))? {
