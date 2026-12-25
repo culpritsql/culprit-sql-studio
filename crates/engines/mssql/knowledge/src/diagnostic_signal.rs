@@ -1,6 +1,9 @@
 //! Native request diagnostics and parallel task evidence for SQL Server.
 use crate::request_work::page_waits::MssqlPageTaskWait;
-use culprit_check_kit::incident_limit::{IncidentLimit, Trouble, WaitLimit};
+use culprit_check_kit::{
+    incident_limit::{IncidentLimit, Trouble, WaitLimit},
+    own_signals::{OwnSignal, SignalName},
+};
 use culprit_model::wait_resources::{ObservedWaitResource, WaitResourceKind};
 use culprit_model::{ActivityKey, ActivityScopeBasis, NativeIdentity};
 use culprit_protocol::activity::{ActivityPoint, CodeIdentity, RequestWork};
@@ -107,20 +110,6 @@ impl MssqlDiagnosticSignal {
             })
     }
 
-    /// The request already had this trouble when SQL Server named no statement of it, and now it runs one. Then this is
-    /// the same incident, not another one.
-    pub fn continues(&self, ongoing: &Self) -> bool {
-        let same_trouble = match (self, ongoing) {
-            (Self::PageWait { resource, .. }, Self::PageWait { resource: before, .. }) => resource == before,
-            _ => std::mem::discriminant(self) == std::mem::discriminant(ongoing),
-        };
-        let before = ongoing.work();
-        same_trouble
-            && self.activity_key() == ongoing.activity_key()
-            && matches!(before, RequestWork::Code(_))
-            && before.goes_on_as(self.work())
-    }
-
     pub fn work(&self) -> RequestWork<'_> {
         match self {
             Self::PageTaskWait { statement_identity, .. } => RequestWork::Statement(statement_identity),
@@ -142,30 +131,10 @@ impl MssqlDiagnosticSignal {
             _ => None,
         }
     }
+}
 
-    pub fn activity_key(&self) -> &ActivityKey {
-        match self {
-            Self::PageWait { key, .. }
-            | Self::PageTaskWait { key, .. }
-            | Self::RequestMemory { key, .. }
-            | Self::LogRateGovernance { key, .. }
-            | Self::CompilationAdmission { key, .. }
-            | Self::WorkerStarvation { key, .. } => key,
-        }
-    }
-
-    pub fn history_question(&self) -> Result<culprit_model::i18n::Message, &'static str> {
-        match self {
-            Self::WorkerStarvation { .. } => Ok(culprit_model::message!("view.worker_starvation.question")),
-            Self::RequestMemory { .. } => Err("memory"),
-            Self::CompilationAdmission { .. } => Err("compilation"),
-            Self::LogRateGovernance { .. } => Err("log"),
-            Self::PageWait { .. } => Err("page"),
-            Self::PageTaskWait { .. } => Err("task-page"),
-        }
-    }
-
-    pub fn is_valid(&self) -> bool {
+impl OwnSignal for MssqlDiagnosticSignal {
+    fn is_valid(&self) -> bool {
         let key = self.activity_key();
         if !key.is_valid() || key.request.is_none() {
             return false;
@@ -197,6 +166,44 @@ impl MssqlDiagnosticSignal {
             | Self::WorkerStarvation { statement_identity, code, .. } => {
                 valid_work(statement_identity.as_ref(), code.as_ref())
             }
+        }
+    }
+
+    fn activity_key(&self) -> &ActivityKey {
+        match self {
+            Self::PageWait { key, .. }
+            | Self::PageTaskWait { key, .. }
+            | Self::RequestMemory { key, .. }
+            | Self::LogRateGovernance { key, .. }
+            | Self::CompilationAdmission { key, .. }
+            | Self::WorkerStarvation { key, .. } => key,
+        }
+    }
+
+    /// The request already had this trouble when SQL Server named no statement of it, and now it runs one. Then this is
+    /// the same incident, not another one.
+    fn continues(&self, ongoing: &Self) -> bool {
+        let same_trouble = match (self, ongoing) {
+            (Self::PageWait { resource, .. }, Self::PageWait { resource: before, .. }) => resource == before,
+            _ => std::mem::discriminant(self) == std::mem::discriminant(ongoing),
+        };
+        let before = ongoing.work();
+        same_trouble
+            && self.activity_key() == ongoing.activity_key()
+            && matches!(before, RequestWork::Code(_))
+            && before.goes_on_as(self.work())
+    }
+
+    fn name(&self) -> SignalName {
+        match self {
+            Self::WorkerStarvation { .. } => {
+                SignalName::Own(culprit_model::message!("view.worker_starvation.question"))
+            }
+            Self::RequestMemory { .. } => SignalName::Kind("memory"),
+            Self::CompilationAdmission { .. } => SignalName::Kind("compilation"),
+            Self::LogRateGovernance { .. } => SignalName::Kind("log"),
+            Self::PageWait { .. } => SignalName::Kind("page"),
+            Self::PageTaskWait { .. } => SignalName::Kind("task-page"),
         }
     }
 }

@@ -2,9 +2,9 @@ use super::*;
 use crate::capture_fixtures::page_writers::PageWriterCase;
 use crate::capture_fixtures::page_writers::page_writer_fixture;
 use culprit_core::evidence::RangeManifest;
-use culprit_core::telemetry::MssqlDiagnosticSignal;
 use culprit_core::telemetry::NativeDataset;
 use culprit_core::telemetry::NativeDiagnosticReport;
+use culprit_core::telemetry::{EngineSignal, MssqlDiagnosticSignal};
 use culprit_model::{error_detail::DeliveryProblem, plan::digest};
 use culprit_mssql::request_work::page_waits::writers::MssqlPageWritePlanProof;
 use culprit_mssql_portable::capture::MssqlDataset;
@@ -161,12 +161,12 @@ impl WriterArchive {
         .unwrap();
         let mut episode = DiagnosticEpisode::start(
             fixture.activity_source.diagnostic_scope().unwrap(),
-            DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageWait {
+            DiagnosticSignal::Engine(EngineSignal::Mssql(MssqlDiagnosticSignal::PageWait {
                 key: focus.waiter.participant.original.key.clone(),
                 statement_identity: focus.waiter.participant.statement_identity.clone(),
                 code: None,
                 resource: focus.waiter.resource.clone(),
-            }),
+            })),
             culprit_model::UtcInstant::parse(&focus.waiter.participant.original_observed_at).unwrap(),
             original_refs[0].clone(),
         )

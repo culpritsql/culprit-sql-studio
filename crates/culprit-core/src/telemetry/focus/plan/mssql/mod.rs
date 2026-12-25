@@ -4,9 +4,9 @@ use super::{
     DiagnosticEvidenceRef, DiagnosticFocus, DiagnosticFocusPlan, DiagnosticSignal, PageWaitFocusPlan, Result, invalid,
 };
 use crate::telemetry::{
-    ActivityFrameEvidence, ActivityWaitFocus, DiagnosticActivityRow, DiagnosticReport, MssqlDiagnosticFocus,
-    MssqlDiagnosticSignal, NativeDiagnosticReport, PageTaskHolderFocus, PageWaitObservation, PageWaitWriterFocus,
-    TelemetryRecord,
+    ActivityFrameEvidence, ActivityWaitFocus, DiagnosticActivityRow, DiagnosticReport, EngineSignal,
+    MssqlDiagnosticFocus, MssqlDiagnosticSignal, NativeDiagnosticReport, PageTaskHolderFocus, PageWaitObservation,
+    PageWaitWriterFocus, TelemetryRecord,
 };
 use culprit_protocol::activity::RequestWork;
 use culprit_protocol::collector_fleet::{DiagnosticAnalysisIssue, MissingIdentity};
@@ -37,14 +37,17 @@ impl DiagnosticEpisode {
         original: &ActivityObservation,
         reference: &DiagnosticEvidenceRef,
     ) -> Result<DiagnosticFocusPlan> {
-        if matches!(self.signal, DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageWait { .. })) {
+        let Some(EngineSignal::Mssql(signal)) = self.signal.of_its_engine() else {
+            return Ok(DiagnosticFocusPlan::NotRequired);
+        };
+        if matches!(signal, MssqlDiagnosticSignal::PageWait { .. }) {
             return Ok(self
                 .plan_page_wait_focus(source, original, reference)?
                 .bind(|focus| DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageWait { focus })));
         }
-        let (signal, compilation) = match &self.signal {
-            DiagnosticSignal::Mssql(signal @ MssqlDiagnosticSignal::RequestMemory { .. }) => (signal, false),
-            DiagnosticSignal::Mssql(signal @ MssqlDiagnosticSignal::CompilationAdmission { .. }) => (signal, true),
+        let compilation = match signal {
+            MssqlDiagnosticSignal::RequestMemory { .. } => false,
+            MssqlDiagnosticSignal::CompilationAdmission { .. } => true,
             _ => return Ok(DiagnosticFocusPlan::NotRequired),
         };
         let focus = match self.original_request_focus(source, original, reference)? {
@@ -83,7 +86,8 @@ impl DiagnosticEpisode {
         if !self.is_valid() {
             return Err(culprit_model::locate_error!(invalid()));
         }
-        let DiagnosticSignal::Mssql(signal @ MssqlDiagnosticSignal::PageWait { .. }) = &self.signal else {
+        let Some(EngineSignal::Mssql(signal @ MssqlDiagnosticSignal::PageWait { .. })) = self.signal.of_its_engine()
+        else {
             return Ok(PageWaitFocusPlan::NotRequired);
         };
         if !self.owes_primary_analysis() {
@@ -130,7 +134,7 @@ pub(crate) fn page_task_signal(
     frame: &ActivityFrameEvidence<'_>,
 ) -> Result<Option<DiagnosticSignal>> {
     let page = original_page(page_source, record, reference)?;
-    Ok(MssqlDiagnosticSignal::from_page(page_source, page, reference, frame)?.map(DiagnosticSignal::Mssql))
+    Ok(MssqlDiagnosticSignal::from_page(page_source, page, reference, frame)?.map(DiagnosticSignal::own))
 }
 
 /// Reconstruct bounded candidates from a caller-authenticated original frame. The original page and every

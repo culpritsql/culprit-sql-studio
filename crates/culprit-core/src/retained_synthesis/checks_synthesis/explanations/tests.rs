@@ -1,5 +1,5 @@
 use super::{DiagnosticEpisode, DiagnosticSignal, IncidentExplanations, NativeProjection, TelemetryRecord};
-use crate::telemetry::{SessionNativeContext, SourceObservation};
+use crate::telemetry::{EngineSignal, SessionNativeContext, SourceObservation};
 use crate::test_support::captures::{self, ReadOnlyFixture};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_model::NativeActivityIdentity;
@@ -222,12 +222,12 @@ async fn a_page_wait_without_a_report_is_told_from_its_poll() {
     let TelemetryRecord::Activity(waiter) = &mut rows[0] else { panic!("expected activity") };
     let wait = waiter.wait.as_mut().unwrap();
     (wait.native_type, wait.identified_resources) = (Some("PAGELATCH_EX".into()), vec![page.clone()]);
-    let signal = DiagnosticSignal::Mssql(crate::telemetry::MssqlDiagnosticSignal::PageWait {
+    let signal = DiagnosticSignal::Engine(EngineSignal::Mssql(crate::telemetry::MssqlDiagnosticSignal::PageWait {
         key: waiter.key.clone(),
         statement_identity: waiter.statement_identity.clone(),
         code: None,
         resource: page,
-    });
+    }));
     let at = source.observation.activity().unwrap().at.clone();
     let poll = ReadOnlyFixture::capture_selected(source, rows, 1, &at, &[EvidenceFamily::ActivityObservations]).await;
     let poll = poll.verified_original().unwrap();

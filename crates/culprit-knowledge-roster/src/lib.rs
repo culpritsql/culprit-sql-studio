@@ -403,3 +403,59 @@ macro_rules! engine_captures {
         }
     };
 }
+
+/// Declare the closed union of the signals that only their own engine has, and what they answer.
+#[macro_export]
+macro_rules! engine_signals {
+    ($(#[$meta:meta])* $vis:vis enum $union:ident) => {
+        $(#[$meta])*
+        $vis enum $union {
+            Mssql($crate::mssql::diagnostic_signal::MssqlDiagnosticSignal),
+            Postgres($crate::postgres::diagnostic_signal::PostgresDiagnosticSignal),
+        }
+
+        impl ::culprit_check_kit::own_signals::OwnSignal for $union {
+            fn is_valid(&self) -> bool {
+                match self { Self::Mssql(own) => ::culprit_check_kit::own_signals::OwnSignal::is_valid(own), Self::Postgres(own) => ::culprit_check_kit::own_signals::OwnSignal::is_valid(own), }
+            }
+            fn activity_key(&self) -> &::culprit_model::ActivityKey {
+                match self { Self::Mssql(own) => ::culprit_check_kit::own_signals::OwnSignal::activity_key(own), Self::Postgres(own) => ::culprit_check_kit::own_signals::OwnSignal::activity_key(own), }
+            }
+            fn name(&self) -> ::culprit_check_kit::own_signals::SignalName {
+                match self { Self::Mssql(own) => ::culprit_check_kit::own_signals::OwnSignal::name(own), Self::Postgres(own) => ::culprit_check_kit::own_signals::OwnSignal::name(own), }
+            }
+            #[allow(unreachable_patterns, reason = "One engine alone may have such signals")]
+            fn continues(&self, ongoing: &Self) -> bool {
+                match (self, ongoing) {
+                    (Self::Mssql(own), Self::Mssql(ongoing)) => ::culprit_check_kit::own_signals::OwnSignal::continues(own, ongoing),
+                    (Self::Postgres(own), Self::Postgres(ongoing)) => ::culprit_check_kit::own_signals::OwnSignal::continues(own, ongoing),
+                    _ => false,
+                }
+            }
+        }
+
+        impl ::culprit_check_kit::incident_limit::Trouble for $union {
+            fn incident_limit(&self) -> ::std::option::Option<::culprit_check_kit::incident_limit::IncidentLimit> {
+                match self { Self::Mssql(own) => ::culprit_check_kit::incident_limit::Trouble::incident_limit(own), Self::Postgres(own) => ::culprit_check_kit::incident_limit::Trouble::incident_limit(own), }
+            }
+            fn shared_trouble(&self) -> ::std::option::Option<::std::borrow::Cow<'_, str>> {
+                match self { Self::Mssql(own) => ::culprit_check_kit::incident_limit::Trouble::shared_trouble(own), Self::Postgres(own) => ::culprit_check_kit::incident_limit::Trouble::shared_trouble(own), }
+            }
+            fn contended_resource(&self) -> ::std::option::Option<&::culprit_model::wait_resources::ObservedWaitResource> {
+                match self { Self::Mssql(own) => ::culprit_check_kit::incident_limit::Trouble::contended_resource(own), Self::Postgres(own) => ::culprit_check_kit::incident_limit::Trouble::contended_resource(own), }
+            }
+        }
+
+        impl From<$crate::mssql::diagnostic_signal::MssqlDiagnosticSignal> for $union {
+            fn from(own: $crate::mssql::diagnostic_signal::MssqlDiagnosticSignal) -> Self {
+                Self::Mssql(own)
+            }
+        }
+
+        impl From<$crate::postgres::diagnostic_signal::PostgresDiagnosticSignal> for $union {
+            fn from(own: $crate::postgres::diagnostic_signal::PostgresDiagnosticSignal) -> Self {
+                Self::Postgres(own)
+            }
+        }
+    };
+}

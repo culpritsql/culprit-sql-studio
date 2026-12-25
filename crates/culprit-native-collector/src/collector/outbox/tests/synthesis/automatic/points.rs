@@ -1,6 +1,6 @@
 //! Real canonical capture/Ready/queue paths; controlled native bodies are not source-cost qualification.
 
-use culprit_core::telemetry::PostgresDiagnosticSignal;
+use culprit_core::telemetry::{EngineSignal, PostgresDiagnosticSignal};
 use culprit_postgres_knowledge::transaction_metadata::TransactionMetadataWait;
 
 use super::*;
@@ -373,11 +373,11 @@ async fn metadata_point(
         actor.wait.as_ref().and_then(|wait| wait.class).and_then(TransactionMetadataWait::from_class).unwrap();
     let episode = DiagnosticEpisode::start(
         original_case.source.diagnostic_scope().unwrap(),
-        DiagnosticSignal::Postgres(PostgresDiagnosticSignal::TransactionMetadataWait {
+        DiagnosticSignal::Engine(EngineSignal::Postgres(PostgresDiagnosticSignal::TransactionMetadataWait {
             key: actor.key.clone(),
             statement_identity: actor.statement_identity.clone(),
             mechanism,
-        }),
+        })),
         culprit_model::UtcInstant::parse(&original_case.source.observation.activity().unwrap().at).unwrap(),
         reference,
     )

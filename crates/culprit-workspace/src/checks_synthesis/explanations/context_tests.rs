@@ -1,5 +1,5 @@
 use culprit_core::evidence::NativeProjection;
-use culprit_core::telemetry::MssqlDiagnosticSignal;
+use culprit_core::telemetry::{EngineSignal, MssqlDiagnosticSignal};
 use culprit_evidence::original_projection::state::CapturedRows;
 use culprit_model::Counter;
 use culprit_model::plan::digest;
@@ -246,14 +246,14 @@ fn task_episode(original: &NativeProjection<'_>, page: &NativeProjection<'_>) ->
     let page_reference = page.reference(0).unwrap();
     DiagnosticEpisode::start(
         original.source().diagnostic_scope().unwrap(),
-        DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageTaskWait {
+        DiagnosticSignal::Engine(EngineSignal::Mssql(MssqlDiagnosticSignal::PageTaskWait {
             key: waiter.key.clone(),
             statement_identity: waiter.statement_identity.clone().unwrap(),
             parent: Box::new(parent),
             page: Box::new(page_reference.clone()),
             task: Box::new(task.clone()),
             database_writable: true,
-        }),
+        })),
         culprit_model::UtcInstant::parse(&task.observed_at).unwrap(),
         page_reference,
     )
@@ -270,7 +270,9 @@ async fn each_reopened_task_prerequisite_checks_the_native_role_before_a_holder_
     let authentic = task_episode(&original, &page);
     assert!(authentic.report.is_none());
     let mut substituted = authentic.signal.clone();
-    let DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageTaskWait { database_writable, .. }) = &mut substituted
+    let DiagnosticSignal::Engine(EngineSignal::Mssql(MssqlDiagnosticSignal::PageTaskWait {
+        database_writable, ..
+    })) = &mut substituted
     else {
         panic!()
     };
@@ -314,7 +316,9 @@ async fn task_point_incident_uses_its_authenticated_activity_parent_for_the_vict
     let parent = original.reference(0).unwrap();
     let episode = task_episode(&original, &page);
     let mut wrong_statement = episode.signal.clone();
-    let DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageTaskWait { statement_identity, .. }) = &mut wrong_statement
+    let DiagnosticSignal::Engine(EngineSignal::Mssql(MssqlDiagnosticSignal::PageTaskWait {
+        statement_identity, ..
+    })) = &mut wrong_statement
     else {
         panic!()
     };

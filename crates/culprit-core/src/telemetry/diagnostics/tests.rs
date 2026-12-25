@@ -4,10 +4,10 @@ use super::{
     DiagnosticRevision, DiagnosticScope, DiagnosticSignal, NativeIdentity, NativeRecordIdentity, SourceObservation,
 };
 use crate::telemetry::ActivityWaitFocusResult;
-use crate::telemetry::MssqlDiagnosticSignal;
 use crate::telemetry::NativeDataset;
 use crate::telemetry::NativeDiagnosticReport;
 use crate::telemetry::{ActivityWait, SnapshotDataset, StateSnapshotDescription};
+use crate::telemetry::{EngineSignal, MssqlDiagnosticSignal};
 use culprit_model::plan::digest;
 use culprit_model::{CaptureIdentity, CaptureRevision, NativeActivityIdentity, SourceContinuity, StateSourceCoverage};
 use culprit_mssql::request_work::page_waits::{PageWaitRelation, PageWaitRequestState};
@@ -44,7 +44,7 @@ fn reference(id: &str) -> DiagnosticEvidenceRef {
 }
 fn page_signal(reference: &DiagnosticEvidenceRef, resource: &str) -> DiagnosticSignal {
     let NativeRecordIdentity::Activity(key) = &reference.native_key else { panic!() };
-    DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageWait {
+    DiagnosticSignal::Engine(EngineSignal::Mssql(MssqlDiagnosticSignal::PageWait {
         key: key.clone(),
         statement_identity: None,
         code: None,
@@ -52,7 +52,7 @@ fn page_signal(reference: &DiagnosticEvidenceRef, resource: &str) -> DiagnosticS
             kind: culprit_model::wait_resources::WaitResourceKind::MemoryPage,
             native: NativeIdentity::new(resource),
         },
-    })
+    }))
 }
 fn activity_scope() -> DiagnosticScope {
     DiagnosticScope {
@@ -333,7 +333,8 @@ fn focused_episode() -> (DiagnosticEpisode, ActivityWaitFocus) {
         native: NativeIdentity::new("5:1:42"),
     };
     let token = NativeIdentity::new("exact-native-token");
-    let DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageWait { statement_identity, .. }) = &mut episode.signal
+    let DiagnosticSignal::Engine(EngineSignal::Mssql(MssqlDiagnosticSignal::PageWait { statement_identity, .. })) =
+        &mut episode.signal
     else {
         panic!()
     };

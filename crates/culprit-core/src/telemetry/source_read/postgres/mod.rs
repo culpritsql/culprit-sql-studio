@@ -2,7 +2,9 @@ use super::{
     CollectionDescription, DiagnosticEvidenceRef, ExportedRecord, Result, SourceReadFocus, SourceReadPrerequisite,
     SourceReadQuestion,
 };
-use crate::telemetry::{ActivityObservation, DiagnosticEpisode, DiagnosticSignal, PostgresDiagnosticSignal};
+use crate::telemetry::{
+    ActivityObservation, DiagnosticEpisode, DiagnosticSignal, EngineSignal, PostgresDiagnosticSignal,
+};
 use culprit_postgres_portable::capture::PostgresQuestion;
 
 mod transaction_metadata;
@@ -22,7 +24,7 @@ pub type PostgresPrerequisite =
 impl DiagnosticEpisode {
     fn postgres_wait(&self) -> Option<&PostgresDiagnosticSignal> {
         match (&self.signal, &self.report) {
-            (DiagnosticSignal::Postgres(signal), None) => Some(signal),
+            (DiagnosticSignal::Engine(EngineSignal::Postgres(signal)), None) => Some(signal),
             _ => None,
         }
     }

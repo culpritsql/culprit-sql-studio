@@ -3,6 +3,7 @@ use crate::telemetry::{
     DiagnosticEpisode, DiagnosticFocus, DiagnosticInvestigationIntent, DiagnosticOriginalCondition,
     DiagnosticRecoveryProof, DiagnosticReport, DiagnosticSignal, SourceReadStageState,
 };
+use culprit_check_kit::own_signals::{OwnSignal, SignalName};
 use culprit_checks::{
     views::incident_history::{Guidance, NativeLinks, ReportedEpisode},
     work_share::incident,
@@ -123,11 +124,10 @@ fn question_label(signal: &DiagnosticSignal) -> Message {
         DiagnosticSignal::Activity { condition: ActivityCondition::IdleBlocker, .. } => "idle-blocker",
         DiagnosticSignal::LockWait { .. } => "lock",
         DiagnosticSignal::ClientResultOutput { .. } => return message!("view.output_grant_retention.title"),
-        DiagnosticSignal::Mssql(signal) => match signal.history_question() {
-            Ok(label) => return label,
-            Err(kind) => kind,
+        DiagnosticSignal::Engine(signal) => match signal.name() {
+            SignalName::Own(name) => return name,
+            SignalName::Kind(kind) => kind,
         },
-        DiagnosticSignal::Postgres(signal) => return signal.history_question(),
     };
     message!("view.incident_history.condition", kind = MessageValue::keyword(kind))
 }

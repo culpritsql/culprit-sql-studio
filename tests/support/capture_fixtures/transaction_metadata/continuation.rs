@@ -6,11 +6,11 @@ use super::{
     transaction_metadata_result_at,
 };
 use culprit_core::telemetry::DiagnosticCheckpointPart;
-use culprit_core::telemetry::PostgresDiagnosticSignal;
 use culprit_core::telemetry::{
     DIAGNOSTIC_CONTROLLER_VERSION, DIAGNOSTICS_SOURCE, DiagnosticCaptureDescription, DiagnosticCheckpoint,
     DiagnosticRevision, DiagnosticSignal, PostgresAnswer, SourceReadAnswer, SourceReadStageState,
 };
+use culprit_core::telemetry::{EngineSignal, PostgresDiagnosticSignal};
 use culprit_model::Counter;
 use culprit_model::{CaptureIdentity, CaptureRevision, plan::digest, time::SourceContinuity};
 use culprit_postgres_knowledge::transaction_metadata::TransactionMetadataWait;
@@ -217,7 +217,9 @@ pub fn transaction_metadata_continuation_history(
         .find(|episode| {
             matches!(
                 episode.signal,
-                DiagnosticSignal::Postgres(PostgresDiagnosticSignal::TransactionMetadataWait { .. })
+                DiagnosticSignal::Engine(EngineSignal::Postgres(
+                    PostgresDiagnosticSignal::TransactionMetadataWait { .. }
+                ))
             )
         })
         .unwrap();

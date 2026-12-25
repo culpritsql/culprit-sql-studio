@@ -83,7 +83,7 @@ impl super::NativeRequests for Postgres {
     fn observe_waits(&self, observation: crate::telemetry::RequestWaitObservation<'_>) {
         use crate::telemetry::{DiagnosticSignal, PostgresDiagnosticSignal as Signal};
         let point = observation.point();
-        observation.record(Signal::request(point).map(DiagnosticSignal::Postgres), []);
+        observation.record(Signal::request(point).map(DiagnosticSignal::own), []);
     }
 }
 

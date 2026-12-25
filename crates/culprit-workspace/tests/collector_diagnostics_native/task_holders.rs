@@ -2,8 +2,8 @@ use super::*;
 use crate::capture_fixtures::page_task_holders::PageTaskHolderCase;
 use crate::capture_fixtures::page_task_holders::PageTaskHolderFixture;
 use crate::capture_fixtures::page_task_holders::page_task_holder_fixture;
-use culprit_core::telemetry::MssqlDiagnosticSignal;
 use culprit_core::telemetry::NativeDiagnosticReport;
+use culprit_core::telemetry::{EngineSignal, MssqlDiagnosticSignal};
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::recovery::RecoveryRead;
 use culprit_model::plan::digest;
@@ -103,7 +103,10 @@ impl Scenario {
             .episodes
             .into_iter()
             .find(|episode| {
-                matches!(episode.signal, DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageTaskWait { .. }))
+                matches!(
+                    episode.signal,
+                    DiagnosticSignal::Engine(EngineSignal::Mssql(MssqlDiagnosticSignal::PageTaskWait { .. }))
+                )
             })
             .unwrap()
     }
@@ -119,7 +122,9 @@ async fn paired_intake_uses_the_actual_task_and_both_durable_originals_without_a
     assert_eq!(episode.analysis, DiagnosticAnalysisStatus::Pending);
     assert!(episode.matches_page_task_holder_focus(&scenario.focus));
     assert_eq!(episode.first, scenario.page.rows[0].reference);
-    let DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageTaskWait { parent, page, task, .. }) = &episode.signal
+    let DiagnosticSignal::Engine(EngineSignal::Mssql(MssqlDiagnosticSignal::PageTaskWait {
+        parent, page, task, ..
+    })) = &episode.signal
     else {
         panic!()
     };
@@ -150,12 +155,10 @@ async fn unpaired_task_population_stays_raw_evidence_and_is_not_a_pending_native
         std::fs::read(harness.path.join("captures").join(&capture.observation_id).join("manifest.json")).unwrap();
     let reference = DiagnosticEvidenceRef::from_export(&source, &digest(&bytes), &rows[0], 0).unwrap();
     assert_eq!(harness.outbox.diagnostic_evidence(&reference).await.unwrap().1, rows[0]);
-    assert!(
-        !harness.checkpoint().await.episodes.iter().any(|episode| matches!(
-            episode.signal,
-            DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageTaskWait { .. })
-        ))
-    );
+    assert!(!harness.checkpoint().await.episodes.iter().any(|episode| matches!(
+        episode.signal,
+        DiagnosticSignal::Engine(EngineSignal::Mssql(MssqlDiagnosticSignal::PageTaskWait { .. }))
+    )));
     assert_ne!(capture, original);
 }
 
@@ -305,10 +308,18 @@ async fn cold_pending_population_recovers_its_manifest_named_original_without_a_
     let episode = checkpoint
         .episodes
         .iter()
-        .find(|episode| matches!(episode.signal, DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageTaskWait { .. })))
+        .find(|episode| {
+            matches!(
+                episode.signal,
+                DiagnosticSignal::Engine(EngineSignal::Mssql(MssqlDiagnosticSignal::PageTaskWait { .. }))
+            )
+        })
         .unwrap();
-    let DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageTaskWait { parent: original, page: observed, .. }) =
-        &episode.signal
+    let DiagnosticSignal::Engine(EngineSignal::Mssql(MssqlDiagnosticSignal::PageTaskWait {
+        parent: original,
+        page: observed,
+        ..
+    })) = &episode.signal
     else {
         panic!()
     };

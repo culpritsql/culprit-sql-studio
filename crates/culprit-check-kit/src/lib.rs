@@ -38,6 +38,7 @@ pub mod lock_advice;
 pub mod maintenance;
 pub mod own_checks;
 pub mod own_reports;
+pub mod own_signals;
 pub mod plan_catalog;
 pub mod plan_rule_labels;
 pub mod plan_warnings;

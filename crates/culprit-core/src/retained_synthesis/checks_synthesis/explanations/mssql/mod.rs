@@ -3,7 +3,9 @@ use super::{
     Roster, invalid, operational_point,
 };
 use crate::retained_synthesis::{operational_reports::SingleSource, remap_integrity};
-use crate::telemetry::{ActivityObservation, NativeDataset, NativeDiagnosticReport, TaskSpaceObservation};
+use crate::telemetry::{
+    ActivityObservation, EngineSignal, NativeDataset, NativeDiagnosticReport, TaskSpaceObservation,
+};
 use crate::{PageWaitActivityEvidence, evidence::NativeProjection};
 use culprit_evidence::original_projection::state::{CapturedRows, SnapshotEnvelope};
 use culprit_model::{engine_access::EngineAccess, locate_error};
@@ -209,7 +211,7 @@ impl super::IncidentExplanations<'_> {
     ) -> Result<Explanation> {
         let trouble = match &episode.signal {
             _ if owner.id() != culprit_mssql::ID => return Ok(Explanation::default()),
-            DiagnosticSignal::Mssql(signal) => unanswered::Trouble::Wait(signal),
+            DiagnosticSignal::Engine(EngineSignal::Mssql(signal)) => unanswered::Trouble::Wait(signal),
             shared => unanswered::Trouble::Condition(shared.request_condition()),
         };
         let activity = super::activity::recorded(first)?;

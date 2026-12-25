@@ -1,7 +1,10 @@
 //! Which waits of a request start an investigation, and what the request has to carry for it.
 use super::MssqlDiagnosticSignal as Signal;
 use crate::{activity::MssqlActivityPoint, source_read::MssqlQuestion, test_support::page_waits};
-use culprit_check_kit::incident_limit::Trouble;
+use culprit_check_kit::{
+    incident_limit::Trouble,
+    own_signals::{OwnSignal, SignalName},
+};
 use culprit_model::{
     ActivityScopeBasis::{self, InstanceMember, OtherDatabase, RequestDatabase},
     NativeIdentity,
@@ -24,7 +27,10 @@ fn resource(kind: WaitResourceKind, id: &str) -> ObservedWaitResource {
 
 /// The one question a signal has, or the reason its history has none.
 fn question(signal: &Signal) -> String {
-    signal.history_question().map_or_else(str::to_owned, |_| "workers".into())
+    match signal.name() {
+        SignalName::Own(_) => "workers".into(),
+        SignalName::Kind(kind) => kind.into(),
+    }
 }
 
 /// Only the coordinator's own wait says that worker tasks do the work. Any other wait, or none, says nothing about them.

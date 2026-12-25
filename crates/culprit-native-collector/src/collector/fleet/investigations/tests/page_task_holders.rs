@@ -9,9 +9,9 @@ use crate::capture_fixtures::page_task_holders::page_task_holder_fixture;
 use crate::collector::diagnostics::DiagnosticPolicies;
 use crate::collector::diagnostics::drain_pending;
 use crate::collector::fleet::scheduler::Outcome;
-use culprit_core::telemetry::MssqlDiagnosticSignal;
 use culprit_core::telemetry::NativeDiagnosticReport;
 use culprit_core::telemetry::*;
+use culprit_core::telemetry::{EngineSignal, MssqlDiagnosticSignal};
 use culprit_protocol::{
     CollectionSubject, DiagnosticLifecycle,
     collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue},
@@ -113,7 +113,12 @@ pub(in crate::collector::fleet::investigations) async fn task_episode(harness: &
         .checkpoints
         .into_iter()
         .flat_map(|checkpoint| checkpoint.episodes)
-        .find(|episode| matches!(episode.signal, DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageTaskWait { .. })))
+        .find(|episode| {
+            matches!(
+                episode.signal,
+                DiagnosticSignal::Engine(EngineSignal::Mssql(MssqlDiagnosticSignal::PageTaskWait { .. }))
+            )
+        })
         .unwrap()
 }
 

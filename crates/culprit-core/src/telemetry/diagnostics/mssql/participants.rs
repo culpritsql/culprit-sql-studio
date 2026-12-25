@@ -6,7 +6,7 @@ use crate::telemetry::{ActivityObservation, TelemetryRecord};
 use crate::{
     Observation, ObservationBody,
     facts::EngineFact,
-    telemetry::{DiagnosticEpisode, DiagnosticSignal, NativeDiagnosticReport, SourceObservation},
+    telemetry::{DiagnosticEpisode, DiagnosticSignal, EngineSignal, NativeDiagnosticReport, SourceObservation},
 };
 use culprit_mssql::diagnostic_report::{PageEvidence, ReportObservation};
 use culprit_protocol::DiagnosticEvidenceRef;
@@ -19,7 +19,7 @@ impl DiagnosticEpisode {
         source: &'a CollectionDescription,
         point: &'a Observation,
     ) -> Option<ReportRows<'a>> {
-        let DiagnosticSignal::Mssql(signal) = &self.signal else { return None };
+        let DiagnosticSignal::Engine(EngineSignal::Mssql(signal)) = &self.signal else { return None };
         let SourceObservation::Snapshot { header: None, snapshot, scope: Some(EngineFact::Mssql(scope)) } =
             &source.observation
         else {

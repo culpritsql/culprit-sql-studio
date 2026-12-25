@@ -207,11 +207,11 @@ pub use diagnostics::{
     DIAGNOSTIC_CONTROLLER_VERSION, DIAGNOSTICS_SOURCE, DiagnosticCheckpoint, DiagnosticCheckpointPart,
     DiagnosticEpisode, DiagnosticInputQualification, DiagnosticOriginalCondition, DiagnosticPopulation,
     DiagnosticRecoveryProof, DiagnosticReport, DiagnosticRevision, DiagnosticScope, DiagnosticSignal,
-    DiagnosticSourceKind, MAX_DIAGNOSTIC_INPUTS, MssqlDiagnosticSignal, NativeDiagnosticReport, OriginalIncidentDetail,
-    OriginalObservationVerdict, PageFocusPrerequisite, PageSelectionPrerequisite, PostgresDiagnosticSignal,
-    ProviderIncident, ProviderIncidentSource, ReportActivityEvidence, diagnostic_original_input_qualification,
-    diagnostic_original_observed_until, diagnostic_original_source_kind, mysql_purged_gtids_from_observation,
-    original_revision,
+    DiagnosticSourceKind, EngineSignal, MAX_DIAGNOSTIC_INPUTS, MssqlDiagnosticSignal, NativeDiagnosticReport,
+    OriginalIncidentDetail, OriginalObservationVerdict, PageFocusPrerequisite, PageSelectionPrerequisite,
+    PostgresDiagnosticSignal, ProviderIncident, ProviderIncidentSource, ReportActivityEvidence,
+    diagnostic_original_input_qualification, diagnostic_original_observed_until, diagnostic_original_source_kind,
+    mysql_purged_gtids_from_observation, original_revision,
 };
 pub use fleet::{FleetInventory, FleetSchedule, FleetTarget, ScheduledCollection};
 pub use focus::{

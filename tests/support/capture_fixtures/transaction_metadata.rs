@@ -6,7 +6,7 @@ use super::{
     SourceReadFocus, SourceReadQuestion, StateSnapshotDescription, TelemetryRecord, observe_diagnostic_activity,
 };
 use crate::capture_fixtures::{activity::activity_observation, observations::retention_evidence};
-use culprit_core::telemetry::{DiagnosticSignal, NativeDataset, PostgresAnswer, SourceReadAnswer};
+use culprit_core::telemetry::{DiagnosticSignal, EngineSignal, NativeDataset, PostgresAnswer, SourceReadAnswer};
 use culprit_model::Counter;
 use culprit_model::{
     ActivityKey, ActivityScopeBasis, CaptureIdentity, CaptureRevision, NativeActivityIdentity, UtcInstant,
@@ -147,7 +147,8 @@ pub fn seen_by_the_poll_before(source: &CollectionDescription, actor: &ActivityO
     let rows = [DiagnosticActivityRow { reference: &reference, observation: actor }];
     let (capture, policy) = (reference.capture_ref(), ActivityPolicy::default());
     let update = observe_diagnostic_activity(&source, &capture, &rows, None, &policy, at.as_str()).unwrap();
-    let waits = |episode: &DiagnosticEpisode| matches!(episode.signal, DiagnosticSignal::Postgres(_));
+    let waits =
+        |episode: &DiagnosticEpisode| matches!(episode.signal, DiagnosticSignal::Engine(EngineSignal::Postgres(_)));
     assert!(!update.checkpoint.episodes.iter().any(waits));
     update.checkpoint
 }

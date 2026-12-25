@@ -6,13 +6,13 @@ use super::{
     StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, actor, digest, observe,
 };
 use crate::telemetry::DiagnosticFocusPlan;
-use crate::telemetry::MssqlDiagnosticSignal;
 use crate::telemetry::NativeDataset;
 use crate::telemetry::NativeDiagnosticReport;
 use crate::telemetry::{
     ActivityRequestFocus, ActivityRequestMemoryFocusResult, DiagnosticFocus, DiagnosticOriginalRow, DiagnosticReport,
     ExecutionGrantObservation, MAX_DIAGNOSTIC_INPUTS, analyze_diagnostic_memory,
 };
+use crate::telemetry::{EngineSignal, MssqlDiagnosticSignal};
 use culprit_model::Counter;
 use culprit_model::{SharedResourceIdentity, SharedResourceKind};
 use culprit_mssql::request_work::memory::{ExecutionGrantQueue, ExecutionGrantState, RequestGrantAssociation};
@@ -261,7 +261,7 @@ fn a_typed_execution_grant_wait_creates_a_question_without_parsing_native_wait_n
     assert_eq!(observed.checkpoint.episodes.len(), 1);
     assert!(matches!(
         observed.checkpoint.episodes[0].signal,
-        DiagnosticSignal::Mssql(MssqlDiagnosticSignal::RequestMemory { .. })
+        DiagnosticSignal::Engine(EngineSignal::Mssql(MssqlDiagnosticSignal::RequestMemory { .. }))
     ));
     assert_eq!(focus(&observed).original, baseline.2[0].1);
     let mut unclassified = memory_actor();

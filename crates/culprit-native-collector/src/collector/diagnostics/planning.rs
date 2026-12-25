@@ -3,7 +3,7 @@
 use super::*;
 use crate::collector::outbox::DiagnosticInputRow;
 use culprit_collector_host::fleet::refusals::may_ask_again;
-use culprit_core::telemetry::MssqlDiagnosticSignal;
+use culprit_core::telemetry::{EngineSignal, MssqlDiagnosticSignal};
 use culprit_model::locate_error;
 use culprit_model::{ActivityKey, error_detail::CollectionStop, plan::digest};
 use culprit_protocol::RecipePurpose;
@@ -140,10 +140,10 @@ fn general_question(
 ) -> Result<Option<(DiagnosticAnalysisStatus, DiagnosticAnalysisIssue)>> {
     if !matches!(
         episode.signal,
-        DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageWait { .. })
+        DiagnosticSignal::Engine(EngineSignal::Mssql(MssqlDiagnosticSignal::PageWait { .. }))
             | DiagnosticSignal::LockWait { .. }
-            | DiagnosticSignal::Mssql(MssqlDiagnosticSignal::RequestMemory { .. })
-            | DiagnosticSignal::Mssql(MssqlDiagnosticSignal::CompilationAdmission { .. })
+            | DiagnosticSignal::Engine(EngineSignal::Mssql(MssqlDiagnosticSignal::RequestMemory { .. }))
+            | DiagnosticSignal::Engine(EngineSignal::Mssql(MssqlDiagnosticSignal::CompilationAdmission { .. }))
             | DiagnosticSignal::Activity { condition: ActivityCondition::LongRunning, .. }
     ) || !episode.analysis.needs_work()
         || episode.latest.capture_ref() != input.parent

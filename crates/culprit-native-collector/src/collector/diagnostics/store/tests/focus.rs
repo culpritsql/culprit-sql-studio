@@ -1,7 +1,7 @@
 use super::*;
-use culprit_core::telemetry::MssqlDiagnosticSignal;
 use culprit_core::telemetry::NativeDataset;
 use culprit_core::telemetry::NativeDiagnosticReport;
+use culprit_core::telemetry::{EngineSignal, MssqlDiagnosticSignal};
 use culprit_evidence::delivery::recovery::RecoveryRead;
 use culprit_model::{coverage::StateSourceCoverage, identity::NativeIdentity, plan::digest, time::SourceContinuity};
 use culprit_mssql::request_work::page_waits::{PageWaitRelation, PageWaitRequestState, PageWaitResolution};
@@ -54,12 +54,12 @@ pub(super) fn focus_at(input: &DiagnosticInput, ordinal: usize) -> ActivityWaitF
 pub(super) fn page_episode(input: &DiagnosticInput, focus: &ActivityWaitFocus) -> DiagnosticEpisode {
     DiagnosticEpisode::start(
         input.source.diagnostic_scope().unwrap(),
-        DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageWait {
+        DiagnosticSignal::Engine(EngineSignal::Mssql(MssqlDiagnosticSignal::PageWait {
             key: focus.participant().original.key.clone(),
             statement_identity: focus.participant().statement_identity.clone(),
             code: None,
             resource: focus.resource.clone(),
-        }),
+        })),
         culprit_model::UtcInstant::parse(&focus.participant().original_observed_at).unwrap(),
         focus.participant().parent.clone(),
     )

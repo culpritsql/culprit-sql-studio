@@ -4,8 +4,8 @@ use super::{
     DiagnosticInvestigationIntent, DiagnosticInvestigationLineage, FocusedRecipeKind, RecipeAdmission,
     RecipeDescriptor, RecipeSelector, actor, observe, owner_manifest, scenario,
 };
-use crate::telemetry::MssqlDiagnosticSignal;
 use crate::telemetry::{DiagnosticFocusPlan, DiagnosticSignal};
+use crate::telemetry::{EngineSignal, MssqlDiagnosticSignal};
 use culprit_protocol::ActivityWaitClass;
 
 fn memory_intent() -> (DiagnosticInvestigationIntent, DiagnosticEpisode, RecipeDescriptor, ComponentVersion) {
@@ -20,7 +20,12 @@ fn memory_intent() -> (DiagnosticInvestigationIntent, DiagnosticEpisode, RecipeD
         .checkpoint
         .episodes
         .iter()
-        .find(|episode| matches!(episode.signal, DiagnosticSignal::Mssql(MssqlDiagnosticSignal::RequestMemory { .. })))
+        .find(|episode| {
+            matches!(
+                episode.signal,
+                DiagnosticSignal::Engine(EngineSignal::Mssql(MssqlDiagnosticSignal::RequestMemory { .. }))
+            )
+        })
         .unwrap()
         .clone();
     let DiagnosticFocusPlan::Ready(focus) =

@@ -13,10 +13,8 @@ impl NativeRequests for Mssql {
     fn observe_waits(&self, observation: crate::telemetry::RequestWaitObservation<'_>) {
         use crate::telemetry::{DiagnosticSignal, MssqlDiagnosticSignal as Signal};
         let point = observation.point();
-        observation.record(
-            Signal::request(point).map(DiagnosticSignal::Mssql),
-            Signal::pages(point).map(DiagnosticSignal::Mssql),
-        );
+        observation
+            .record(Signal::request(point).map(DiagnosticSignal::own), Signal::pages(point).map(DiagnosticSignal::own));
     }
 
     fn reports_sql_agent_step(&self) -> bool {

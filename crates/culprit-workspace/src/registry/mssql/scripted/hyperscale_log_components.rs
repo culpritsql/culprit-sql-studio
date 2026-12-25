@@ -1,7 +1,7 @@
 //! Exercise the native Hyperscale log-components reader and its host binding on standalone and source-read scopes.
 
-use culprit_core::telemetry::MssqlDiagnosticSignal;
 use culprit_core::telemetry::NativeDataset;
+use culprit_core::telemetry::{EngineSignal, MssqlDiagnosticSignal};
 use culprit_model::Counter;
 use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
 
@@ -189,11 +189,11 @@ fn log_rate_request() -> CollectionRequest {
         .unwrap();
     let episode = DiagnosticEpisode::start(
         source.diagnostic_scope().unwrap(),
-        DiagnosticSignal::Mssql(MssqlDiagnosticSignal::LogRateGovernance {
+        DiagnosticSignal::Engine(EngineSignal::Mssql(MssqlDiagnosticSignal::LogRateGovernance {
             key: actor.key,
             statement_identity: actor.statement_identity,
             code: None,
-        }),
+        })),
         culprit_model::UtcInstant::try_from(original.original_observed_at).unwrap(),
         basis,
     )

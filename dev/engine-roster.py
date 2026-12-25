@@ -41,6 +41,7 @@ class Knowledge:
     reports: str | None
     prepared: str | None
     datasets: bool
+    signal: str | None
 
 
 @dataclass(frozen=True)
@@ -118,13 +119,13 @@ def parse_codecs(field: str, rows: object) -> tuple[Codec, ...]:
 
 def parse_knowledge(tag: str, row: object) -> Knowledge:
     fields = {"package", "fact", "over", "answers"}
-    if not isinstance(row, dict) or not fields <= row.keys() <= fields | {"features", "reports", "prepared", "datasets"}:
+    if not isinstance(row, dict) or not fields <= row.keys() <= fields | {"features", "reports", "prepared", "datasets", "signal"}:
         raise ValueError(f"{tag}: knowledge must declare {', '.join(sorted(fields))}")
     package, fact, reports = row["package"], row["fact"], row.get("reports")
-    prepared = row.get("prepared")
+    prepared, signal = row.get("prepared"), row.get("signal")
     if package not in (f"culprit-{tag}-knowledge", f"culprit-{tag}"):
         raise ValueError(f"{tag}: knowledge must name the engine's own package")
-    for field, path in (("fact", fact), ("reports", reports), ("prepared", prepared)):
+    for field, path in (("fact", fact), ("reports", reports), ("prepared", prepared), ("signal", signal)):
         if field in row and (not isinstance(path, str) or not re.fullmatch(r"(?:[a-z][a-z0-9_]*::)*[A-Z][A-Za-z0-9]*", path)):
             raise ValueError(f"{tag}: {field} must be the path of a Rust type")
     for field in ("over", "answers", "features"):
@@ -137,7 +138,7 @@ def parse_knowledge(tag: str, row: object) -> Knowledge:
     if type(row.get("datasets", False)) is not bool:
         raise ValueError(f"{tag}: datasets must say whether the engine has datasets and questions of its own")
     return Knowledge(package, fact, tuple(row["over"]), tuple(row["answers"]), tuple(row.get("features", ())), reports, prepared,
-                     row.get("datasets", False))
+                     row.get("datasets", False), signal)
 
 
 def parse_owner(row: object) -> Owner:
@@ -750,6 +751,59 @@ def render_knowledge_union(manifest: Manifest) -> str:
             ])
         return [*rows, "            ]", "        }", "    };", "}"]
 
+    def signals() -> list[str]:
+        """The signals that only one engine has, and the full match over them. What a signal answers is its owner's."""
+        having = [(owner.variant, f"$crate::{owner.tag.replace('-', '_')}::{owner.knowledge.signal}")
+                  for owner in owners if owner.knowledge.signal]
+        contract = "::culprit_check_kit::own_signals"
+        trouble = "::culprit_check_kit::incident_limit"
+
+        def answer(head: str, call: str) -> list[str]:
+            arms = " ".join(f"Self::{variant}(own) => {call}," for variant, _ in having)
+            return [f"            fn {head} {{", f"                match self {{ {arms} }}", "            }"]
+
+        return [
+            "",
+            "/// Declare the closed union of the signals that only their own engine has, and what they answer.",
+            "#[macro_export]",
+            "macro_rules! engine_signals {",
+            "    ($(#[$meta:meta])* $vis:vis enum $union:ident) => {",
+            "        $(#[$meta])*",
+            "        $vis enum $union {",
+            *(f"            {variant}({path})," for variant, path in having),
+            "        }",
+            "",
+            f"        impl {contract}::OwnSignal for $union {{",
+            *answer("is_valid(&self) -> bool", f"{contract}::OwnSignal::is_valid(own)"),
+            *answer("activity_key(&self) -> &::culprit_model::ActivityKey", f"{contract}::OwnSignal::activity_key(own)"),
+            *answer(f"name(&self) -> {contract}::SignalName", f"{contract}::OwnSignal::name(own)"),
+            "            #[allow(unreachable_patterns, reason = \"One engine alone may have such signals\")]",
+            "            fn continues(&self, ongoing: &Self) -> bool {",
+            "                match (self, ongoing) {",
+            *(f"                    (Self::{variant}(own), Self::{variant}(ongoing)) => {contract}::OwnSignal::continues(own, ongoing)," for variant, _ in having),
+            "                    _ => false,",
+            "                }",
+            "            }",
+            "        }",
+            "",
+            f"        impl {trouble}::Trouble for $union {{",
+            *answer(f"incident_limit(&self) -> ::std::option::Option<{trouble}::IncidentLimit>", f"{trouble}::Trouble::incident_limit(own)"),
+            *answer("shared_trouble(&self) -> ::std::option::Option<::std::borrow::Cow<'_, str>>", f"{trouble}::Trouble::shared_trouble(own)"),
+            *answer("contended_resource(&self) -> ::std::option::Option<&::culprit_model::wait_resources::ObservedWaitResource>",
+                    f"{trouble}::Trouble::contended_resource(own)"),
+            "        }",
+            *(line for variant, path in having for line in (
+                "",
+                f"        impl From<{path}> for $union {{",
+                f"            fn from(own: {path}) -> Self {{",
+                f"                Self::{variant}(own)",
+                "            }",
+                "        }",
+            )),
+            "    };",
+            "}",
+        ]
+
     arm(EVERY, owners, False)
     for group, doc in manifest.answer_groups.items():
         lines.append(f"    // {doc}")
@@ -773,6 +827,8 @@ def render_knowledge_union(manifest: Manifest) -> str:
     if any(owner.knowledge.prepared for owner in owners):
         lines.extend(places())
     lines.extend(captures())
+    if any(owner.knowledge.signal for owner in owners):
+        lines.extend(signals())
     return "\n".join([*lines, ""])
 
 

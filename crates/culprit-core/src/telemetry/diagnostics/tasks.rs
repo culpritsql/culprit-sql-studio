@@ -1,5 +1,5 @@
 //! A parallel task address is a point locator, never a generation or a lifecycle/absence proof.
-use super::{DiagnosticEpisode, DiagnosticOriginalCondition, DiagnosticSignal, PageTaskHolderFocus};
+use super::{DiagnosticEpisode, DiagnosticOriginalCondition, DiagnosticSignal, EngineSignal, PageTaskHolderFocus};
 use crate::telemetry::{CounterIncidentInterval, ReplicationPressureTrigger};
 use culprit_model::i18n::Message;
 use culprit_mssql::diagnostic_signal::TaskPoint;
@@ -9,7 +9,7 @@ impl DiagnosticSignal {
     /// A parallel task has two independent prerequisites, even before a holder lookup.
     pub fn task_point(&self) -> Option<TaskPoint<'_>> {
         match self {
-            Self::Mssql(signal) => signal.task_point(),
+            Self::Engine(EngineSignal::Mssql(signal)) => signal.task_point(),
             _ => None,
         }
     }
@@ -113,7 +113,7 @@ impl DiagnosticEpisode {
     /// The task keeps its own original receipt and resource even if its coordinator waited on something else.
     pub fn matches_page_task_holder_focus(&self, focus: &PageTaskHolderFocus) -> bool {
         self.is_valid()
-            && matches!(&self.signal, DiagnosticSignal::Mssql(signal)
+            && matches!(&self.signal, DiagnosticSignal::Engine(EngineSignal::Mssql(signal))
             if signal.matches_task(&self.scope, focus))
     }
 }

@@ -5,6 +5,7 @@ use super::{
 };
 use crate::telemetry::{
     DiagnosticEpisode, DiagnosticFocus, DiagnosticFocusPlan, DiagnosticInvestigationIntent, DiagnosticSignal,
+    EngineSignal,
 };
 use culprit_protocol::DiagnosticCaptureRef;
 use culprit_protocol::source_read::{EpisodeQuestion, ReadProgress};
@@ -40,7 +41,7 @@ impl DiagnosticEpisode {
             DiagnosticSignal::ClientResultOutput { .. } => {
                 self.output_grant_question().map_or(EpisodeQuestion::Unsupported, EpisodeQuestion::Followup)
             }
-            DiagnosticSignal::Mssql(signal) => {
+            DiagnosticSignal::Engine(EngineSignal::Mssql(signal)) => {
                 signal.unenrolled_wait_question().map_or(EpisodeQuestion::Observation, |question| {
                     EpisodeQuestion::Followup(SourceReadQuestion::Mssql(question))
                 })
@@ -188,7 +189,7 @@ impl DiagnosticSignal {
     /// Other signals own only their explicit child questions, even while their aggregate status is pending.
     fn has_primary_question(&self) -> bool {
         self.recorded_execution_selector().is_some()
-            || matches!(self, Self::Mssql(native) if native.has_primary_question())
+            || matches!(self, Self::Engine(EngineSignal::Mssql(native)) if native.has_primary_question())
             || matches!(self, Self::LockWait { .. } | Self::Activity { condition: ActivityCondition::LongRunning, .. })
     }
 }

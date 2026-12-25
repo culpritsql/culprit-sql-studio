@@ -1,6 +1,6 @@
 //! Durable diagnostic state references immutable native evidence. Lifecycle and analysis are independent facts.
 #[cfg(test)]
-export_bindings!(DiagnosticSignal, DiagnosticEpisode,);
+export_bindings!(DiagnosticSignal, EngineSignal, DiagnosticEpisode,);
 
 use super::{
     ActivityCaptureHeader, ActivityRequestFocus, ActivityWaitFocus, CollectionDescription, Deserialize,
@@ -8,7 +8,10 @@ use super::{
     FocusedSnapshotHeader, PageTaskHolderFocus, PageWaitWriterFocus, Result, Serialize, SnapshotCaptureHeader,
     SourceObservation, SourceReadStages, TS, TelemetryRecord,
 };
-use culprit_check_kit::incident_limit::{IncidentLimit, Trouble, WaitLimit};
+use culprit_check_kit::{
+    incident_limit::{IncidentLimit, Trouble, WaitLimit},
+    own_signals::OwnSignal,
+};
 use culprit_checks::blocking::{nobody_waits_for, stopped_waiting};
 use culprit_model::{
     ActivityKey, UtcInstant,
@@ -210,10 +213,16 @@ pub enum DiagnosticSignal {
         statement_identity: Option<NativeIdentity>,
     },
     #[serde(untagged)]
-    Mssql(MssqlDiagnosticSignal),
-    #[serde(untagged)]
-    Postgres(PostgresDiagnosticSignal),
+    Engine(EngineSignal),
 }
+
+culprit_knowledge_roster::engine_signals! {
+    /// A signal that only its own engine has. Its fields already say which one it is.
+    #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+    #[serde(untagged)]
+    pub enum EngineSignal
+}
+
 impl Trouble for DiagnosticSignal {
     fn incident_limit(&self) -> Option<IncidentLimit> {
         match self {
@@ -244,10 +253,13 @@ impl Trouble for DiagnosticSignal {
 }
 
 impl DiagnosticSignal {
-    fn of_its_engine(&self) -> Option<&dyn Trouble> {
+    pub fn own(signal: impl Into<EngineSignal>) -> Self {
+        Self::Engine(signal.into())
+    }
+
+    pub(crate) fn of_its_engine(&self) -> Option<&EngineSignal> {
         match self {
-            Self::Mssql(signal) => Some(signal),
-            Self::Postgres(signal) => Some(signal),
+            Self::Engine(signal) => Some(signal),
             Self::OriginalObservation { .. }
             | Self::Activity { .. }
             | Self::LockWait { .. }
@@ -284,8 +296,7 @@ impl DiagnosticSignal {
                     && key.request.is_some()
                     && statement_identity.as_ref().is_none_or(NativeIdentity::is_valid)
             }
-            Self::Mssql(signal) => signal.is_valid(),
-            Self::Postgres(signal) => signal.is_valid(),
+            Self::Engine(signal) => signal.is_valid(),
         }
     }
 
@@ -304,8 +315,7 @@ impl DiagnosticSignal {
         match self {
             Self::OriginalObservation { .. } => None,
             Self::Activity { key, .. } | Self::LockWait { key, .. } | Self::ClientResultOutput { key, .. } => Some(key),
-            Self::Mssql(signal) => Some(signal.activity_key()),
-            Self::Postgres(signal) => Some(signal.activity_key()),
+            Self::Engine(signal) => Some(signal.activity_key()),
         }
     }
     /// Whether a request can show that the trouble goes on. Behind a known session, or for something that many wait for,

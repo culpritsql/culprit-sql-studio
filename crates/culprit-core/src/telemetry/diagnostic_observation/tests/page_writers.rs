@@ -621,12 +621,14 @@ fn a_focused_page_report_requires_its_single_exact_reopened_observation() {
 
 #[test]
 fn a_page_report_cannot_answer_a_grant_question_for_the_same_request() {
-    use crate::telemetry::{DiagnosticSignal, MssqlDiagnosticSignal};
+    use crate::telemetry::{DiagnosticSignal, EngineSignal, MssqlDiagnosticSignal};
     let scenario = scenario(2);
     let mut episode = scenario.mapped.checkpoint.episodes[0].clone();
     assert!(episode.is_valid());
     let Some(DiagnosticReport::Native(answer)) = &episode.report else { panic!("expected a mapped page") };
-    let DiagnosticSignal::Mssql(signal) = &episode.signal else { panic!("expected a native wait") };
+    let DiagnosticSignal::Engine(EngineSignal::Mssql(signal)) = &episode.signal else {
+        panic!("expected a native wait")
+    };
     assert!(answer.answers(signal));
     let MssqlDiagnosticSignal::PageWait { key, statement_identity, .. } = signal else {
         panic!("expected a page wait")
@@ -637,7 +639,7 @@ fn a_page_report_cannot_answer_a_grant_question_for_the_same_request() {
         code: None,
     };
     assert!(!answer.answers(&grant));
-    episode.signal = DiagnosticSignal::Mssql(grant);
+    episode.signal = DiagnosticSignal::Engine(EngineSignal::Mssql(grant));
     assert!(!episode.is_valid());
 }
 

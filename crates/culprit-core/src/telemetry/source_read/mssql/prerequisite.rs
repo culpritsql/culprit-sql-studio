@@ -2,8 +2,8 @@
 use super::{MssqlPrerequisite, TelemetryRecord};
 use crate::telemetry::{
     CollectionDescription, DiagnosticEpisode, DiagnosticOriginalCondition, DiagnosticReport, DiagnosticSignal,
-    ExportedRecord, NativeDiagnosticReport, SourceReadExecutionScope, SourceReadFocus, SourceReadPrerequisite,
-    SourceReadQuestion,
+    EngineSignal, ExportedRecord, NativeDiagnosticReport, SourceReadExecutionScope, SourceReadFocus,
+    SourceReadPrerequisite, SourceReadQuestion,
 };
 use culprit_model::error::Result;
 use culprit_mssql::source_read::prerequisite::selection::ReadTrigger;
@@ -45,9 +45,9 @@ impl DiagnosticEpisode {
 
     pub(in crate::telemetry::source_read) fn mssql_read_trigger(&self) -> Option<ReadTrigger<'_>> {
         match (&self.signal, &self.report) {
-            (DiagnosticSignal::Mssql(wait), None) => ReadTrigger::from_wait(wait, None),
+            (DiagnosticSignal::Engine(EngineSignal::Mssql(wait)), None) => ReadTrigger::from_wait(wait, None),
             (
-                DiagnosticSignal::Mssql(wait),
+                DiagnosticSignal::Engine(EngineSignal::Mssql(wait)),
                 Some(DiagnosticReport::Native(NativeDiagnosticReport::CompilationAdmission { report })),
             ) => ReadTrigger::from_wait(wait, Some(report)),
             (

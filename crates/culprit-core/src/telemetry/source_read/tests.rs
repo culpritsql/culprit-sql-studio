@@ -5,7 +5,6 @@ use super::{
 };
 use crate::telemetry::DiagnosticFocusPlan;
 use crate::telemetry::DiagnosticOriginalRow;
-use crate::telemetry::MssqlDiagnosticSignal;
 use crate::telemetry::NativeDataset;
 use crate::telemetry::NativeDiagnosticReport;
 use crate::telemetry::{
@@ -16,6 +15,7 @@ use crate::telemetry::{
     RecipeSelector, SnapshotCaptureHeader, SnapshotDataset, SourceCompletion, SourceObservation,
     StateSnapshotDescription, TelemetryCollection,
 };
+use crate::telemetry::{EngineSignal, MssqlDiagnosticSignal};
 use culprit_model::plan::digest;
 use culprit_model::{CaptureIdentity, CaptureRevision, NativeIdentity, SourceContinuity, StateSourceCoverage};
 use culprit_model::{MeasurementScope, identity::DatabaseIdentity};
@@ -116,11 +116,11 @@ fn original_in_epoch(epoch: Option<&str>) -> Original {
     let basis = DiagnosticEvidenceRef::from_export(&source, &digest(b"original-sealed-manifest"), &row, 0).unwrap();
     let mut episode = DiagnosticEpisode::start(
         source.diagnostic_scope().unwrap(),
-        DiagnosticSignal::Mssql(MssqlDiagnosticSignal::CompilationAdmission {
+        DiagnosticSignal::Engine(EngineSignal::Mssql(MssqlDiagnosticSignal::CompilationAdmission {
             key: actor.key,
             statement_identity: actor.statement_identity,
             code: None,
-        }),
+        })),
         culprit_model::UtcInstant::parse(&context.observed_until).unwrap(),
         basis.clone(),
     )

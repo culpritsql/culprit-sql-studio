@@ -5,7 +5,7 @@ use crate::{
     evidence::EvidenceCapture,
     facts::{EngineFact, MssqlFact},
     telemetry::{
-        CollectionDescription, DiagnosticEpisode, DiagnosticSignal, MssqlDiagnosticSignal, NativeDataset,
+        CollectionDescription, DiagnosticEpisode, DiagnosticSignal, EngineSignal, MssqlDiagnosticSignal, NativeDataset,
         SnapshotDataset, SourceObservation, SourceReadQuestion, SourceReadStageState, StateSnapshotDescription,
         TelemetryRecord,
     },
@@ -67,11 +67,11 @@ async fn a_throttled_log_write_names_the_component_that_allowed_the_least() {
     let poll = throttled_write().await;
     let poll = poll.verified_original().unwrap();
     let TelemetryRecord::Activity(waiter) = &poll.records()[0].row().record else { panic!("expected activity") };
-    let signal = DiagnosticSignal::Mssql(MssqlDiagnosticSignal::LogRateGovernance {
+    let signal = DiagnosticSignal::Engine(EngineSignal::Mssql(MssqlDiagnosticSignal::LogRateGovernance {
         key: waiter.key.clone(),
         statement_identity: waiter.statement_identity.clone(),
         code: None,
-    });
+    }));
     let opened = culprit_model::UtcInstant::parse(&poll.source().observation.activity().unwrap().at).unwrap();
     let episode =
         DiagnosticEpisode::start(poll.source().diagnostic_scope().unwrap(), signal, opened, poll.reference(0).unwrap())

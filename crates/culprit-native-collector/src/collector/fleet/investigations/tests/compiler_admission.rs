@@ -1,8 +1,8 @@
 //! Real durable admission and offline consumption over synthetic compiler evidence; never production qualification.
 
-use culprit_core::telemetry::MssqlDiagnosticSignal;
 use culprit_core::telemetry::NativeDataset;
 use culprit_core::telemetry::NativeDiagnosticReport;
+use culprit_core::telemetry::{EngineSignal, MssqlDiagnosticSignal};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::focus::{CompilationAdmissionMembership, FocusSourceState};
 
@@ -180,7 +180,7 @@ async fn unqualified_cost_never_dispatches_the_compiler_followup() {
         runtime.fixture.outbox.diagnostic_checkpoints(DIAGNOSTIC_CONTROLLER_VERSION, None, 8).await.unwrap();
     assert!(checkpoints.checkpoints.iter().flat_map(|checkpoint| &checkpoint.episodes).any(|episode| matches!(
         episode.signal,
-        DiagnosticSignal::Mssql(MssqlDiagnosticSignal::CompilationAdmission { .. })
+        DiagnosticSignal::Engine(EngineSignal::Mssql(MssqlDiagnosticSignal::CompilationAdmission { .. }))
     ) && episode.issue
         == Some(DiagnosticAnalysisIssue::CostUnqualified)));
 }

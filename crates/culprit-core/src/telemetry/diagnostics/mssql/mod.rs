@@ -1,5 +1,8 @@
 //! SQL Server diagnostic state, recovery proof, and report input checks.
-use super::{CollectionDescription, DiagnosticEpisode, DiagnosticFocus, DiagnosticSignal, Result, SourceObservation};
+use super::{
+    CollectionDescription, DiagnosticEpisode, DiagnosticFocus, DiagnosticSignal, EngineSignal, Result,
+    SourceObservation,
+};
 use crate::telemetry::{ActivityFrameEvidence, FocusedRecipeKind, MssqlDiagnosticFocus, RecipeSelector};
 use culprit_model::{error_detail::DeliveryProblem, i18n::Message};
 use culprit_mssql::diagnostic_signal::BEFORE_CURRENT_WORK;
@@ -21,7 +24,7 @@ impl DiagnosticEpisode {
             let kinds = [first.map(FocusedRecipeKind::Mssql), Some(FocusedRecipeKind::CurrentRequestWork)];
             return kinds.map(|kind| kind.map(RecipeSelector::Focused));
         }
-        let DiagnosticSignal::Mssql(signal) = &self.signal else { return [None, None] };
+        let DiagnosticSignal::Engine(EngineSignal::Mssql(signal)) = &self.signal else { return [None, None] };
         signal
             .primary_questions(self.native_report())
             .map(|question| question.map(|recipe| RecipeSelector::Focused(FocusedRecipeKind::Mssql(recipe))))

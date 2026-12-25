@@ -4,12 +4,12 @@ use super::{
     TransactionMetadataAnswer, cache, digest, slru,
 };
 use crate::telemetry::NativeDataset;
-use crate::telemetry::PostgresDiagnosticSignal;
 use crate::telemetry::{
     ActivityObservation, ActivityWait, CollectionDescription, DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticActivityRow,
     DiagnosticCheckpoint, DiagnosticSignal, ExportedRecord, PostgresTransactionMetadata, SnapshotDataset,
     StateSnapshotDescription, observe_diagnostic_activity,
 };
+use crate::telemetry::{EngineSignal, PostgresDiagnosticSignal};
 use culprit_model::MeasurementScope;
 use culprit_model::{
     CaptureIdentity, CaptureRevision, SharedResourceIdentity, SharedResourceKind, SourceContinuity, StateSourceCoverage,
@@ -195,7 +195,8 @@ fn seen_by_the_poll_before(at: &str) -> DiagnosticCheckpoint {
     let rows = [DiagnosticActivityRow { reference: &reference, observation: &actor }];
     let capture = reference.capture_ref();
     let update = observe_diagnostic_activity(&source, &capture, &rows, None, &ActivityPolicy::default(), at).unwrap();
-    let waits = |episode: &DiagnosticEpisode| matches!(episode.signal, DiagnosticSignal::Postgres(_));
+    let waits =
+        |episode: &DiagnosticEpisode| matches!(episode.signal, DiagnosticSignal::Engine(EngineSignal::Postgres(_)));
     assert!(!update.checkpoint.episodes.iter().any(waits));
     update.checkpoint
 }
@@ -221,7 +222,9 @@ pub(super) fn trial_with_end(end: BlockingRequestState) -> Trial {
         .position(|episode| {
             matches!(
                 episode.signal,
-                DiagnosticSignal::Postgres(PostgresDiagnosticSignal::TransactionMetadataWait { .. })
+                DiagnosticSignal::Engine(EngineSignal::Postgres(
+                    PostgresDiagnosticSignal::TransactionMetadataWait { .. }
+                ))
             )
         })
         .unwrap();
@@ -292,7 +295,9 @@ pub(super) fn recorded(
         .find(|episode| {
             matches!(
                 episode.signal,
-                DiagnosticSignal::Postgres(PostgresDiagnosticSignal::TransactionMetadataWait { .. })
+                DiagnosticSignal::Engine(EngineSignal::Postgres(
+                    PostgresDiagnosticSignal::TransactionMetadataWait { .. }
+                ))
             )
         })
         .unwrap()

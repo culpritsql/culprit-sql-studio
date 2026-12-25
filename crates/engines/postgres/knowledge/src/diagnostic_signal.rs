@@ -1,6 +1,9 @@
 //! The transaction metadata mechanism is recorded by the PostgreSQL activity reader.
 use crate::transaction_metadata::TransactionMetadataWait;
-use culprit_check_kit::incident_limit::{IncidentLimit, Trouble, WaitLimit};
+use culprit_check_kit::{
+    incident_limit::{IncidentLimit, Trouble, WaitLimit},
+    own_signals::{OwnSignal, SignalName},
+};
 use culprit_model::{ActivityKey, ActivityScopeBasis, NativeIdentity, wait_resources::ObservedWaitResource};
 use culprit_protocol::activity::ActivityPoint;
 use serde::{Deserialize, Serialize};
@@ -39,21 +42,30 @@ impl PostgresDiagnosticSignal {
         let Self::TransactionMetadataWait { key, statement_identity, mechanism } = self;
         Some((key, statement_identity.as_ref()?, *mechanism))
     }
+}
 
-    pub fn activity_key(&self) -> &ActivityKey {
+impl OwnSignal for PostgresDiagnosticSignal {
+    fn is_valid(&self) -> bool {
+        let Self::TransactionMetadataWait { key, statement_identity, .. } = self;
+        key.is_valid() && key.request.is_some() && statement_identity.as_ref().is_none_or(NativeIdentity::is_valid)
+    }
+
+    fn activity_key(&self) -> &ActivityKey {
         let Self::TransactionMetadataWait { key, .. } = self;
         key
     }
 
-    pub fn history_question(&self) -> culprit_model::i18n::Message {
-        match self {
-            Self::TransactionMetadataWait { .. } => culprit_model::message!("view.transaction_metadata.title"),
-        }
+    /// Only the same signal carries a case on.
+    fn continues(&self, _: &Self) -> bool {
+        false
     }
 
-    pub fn is_valid(&self) -> bool {
-        let Self::TransactionMetadataWait { key, statement_identity, .. } = self;
-        key.is_valid() && key.request.is_some() && statement_identity.as_ref().is_none_or(NativeIdentity::is_valid)
+    fn name(&self) -> SignalName {
+        match self {
+            Self::TransactionMetadataWait { .. } => {
+                SignalName::Own(culprit_model::message!("view.transaction_metadata.title"))
+            }
+        }
     }
 }
 

@@ -1,6 +1,6 @@
 //! Existing scheduler/Outbox owners run sealed synthetic native facts. These are not native cost approvals.
 
-use culprit_core::telemetry::MssqlDiagnosticSignal;
+use culprit_core::telemetry::{EngineSignal, MssqlDiagnosticSignal};
 use culprit_mssql::request_work::mssql_request_statement_identity;
 
 use super::{
@@ -327,7 +327,10 @@ async fn incident_uses_its_first_authenticated_frame_and_existing_queue_then_ret
     let task = revisions
         .iter()
         .find(|revision| {
-            matches!(revision.episode.signal, DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageTaskWait { .. }))
+            matches!(
+                revision.episode.signal,
+                DiagnosticSignal::Engine(EngineSignal::Mssql(MssqlDiagnosticSignal::PageTaskWait { .. }))
+            )
         })
         .unwrap();
     assert_eq!(task.episode.lifecycle, DiagnosticLifecycle::Uncertain);

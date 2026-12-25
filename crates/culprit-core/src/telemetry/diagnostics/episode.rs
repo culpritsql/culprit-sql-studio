@@ -3,10 +3,10 @@ use super::{
     ActivityCondition, ActivityRequestFocus, ActivityWaitFocus, CollectionTarget, DiagnosticEpisode, DiagnosticFocus,
     DiagnosticRecoveryProof, DiagnosticReport, DiagnosticScope, DiagnosticSignal, PageWaitWriterFocus, Result,
 };
-use crate::telemetry::MssqlDiagnosticSignal;
 use crate::telemetry::NativeDiagnosticReport;
 use crate::telemetry::ReplicationGauge;
-use culprit_check_kit::incident_limit::Trouble;
+use crate::telemetry::{EngineSignal, MssqlDiagnosticSignal};
+use culprit_check_kit::{incident_limit::Trouble, own_signals::OwnSignal};
 use culprit_protocol::DiagnosticEvidenceRef;
 use culprit_protocol::NativeRecordIdentity;
 use culprit_protocol::diagnostic_revision::{
@@ -56,7 +56,7 @@ impl RevisionSignal for DiagnosticSignal {
     }
 
     fn continues(&self, ongoing: &Self) -> bool {
-        matches!((self, ongoing), (Self::Mssql(signal), Self::Mssql(ongoing)) if signal.continues(ongoing))
+        matches!((self, ongoing), (Self::Engine(signal), Self::Engine(ongoing)) if signal.continues(ongoing))
     }
 }
 
@@ -75,7 +75,7 @@ impl RevisionReport<DiagnosticSignal> for DiagnosticReport {
             {
                 Some(ReportOrigin::Original)
             }
-            (DiagnosticSignal::Mssql(signal), Self::Native(answer)) if answer.answers(signal) => {
+            (DiagnosticSignal::Engine(EngineSignal::Mssql(signal)), Self::Native(answer)) if answer.answers(signal) => {
                 Some(ReportOrigin::Analysis)
             }
             (DiagnosticSignal::LockWait { .. }, Self::Blocking { .. })
@@ -119,7 +119,7 @@ impl DiagnosticEpisode {
     }
     /// The caller separately authenticates the original row through its exact evidence receipt.
     fn mssql_request(&self, focus: &ActivityRequestFocus) -> Option<&MssqlDiagnosticSignal> {
-        let DiagnosticSignal::Mssql(signal) = &self.signal else { return None };
+        let DiagnosticSignal::Engine(EngineSignal::Mssql(signal)) = &self.signal else { return None };
         (self.history().matches_request_source(focus) && self.is_valid()).then_some(signal)
     }
 

@@ -1,5 +1,4 @@
 use super::{CollectionDescription, Result, Scenario, SnapshotDataset, WaitResourceKind, fixture};
-use crate::telemetry::MssqlDiagnosticSignal;
 use crate::telemetry::MssqlPageTaskHolder;
 use crate::telemetry::NativeDataset;
 use crate::telemetry::NativeDiagnosticReport;
@@ -9,6 +8,7 @@ use crate::telemetry::{
     StateSnapshotDescription, TelemetryRecord, analyze_diagnostic_page_task_holders, observe_diagnostic_activity,
     observe_diagnostic_page_tasks,
 };
+use crate::telemetry::{EngineSignal, MssqlDiagnosticSignal};
 use culprit_model::plan::digest;
 use culprit_model::wait_resources::ObservedWaitResource;
 use culprit_model::{CaptureIdentity, CaptureRevision, NativeIdentity, SourceContinuity, StateSourceCoverage};
@@ -157,12 +157,12 @@ fn exact_replay_is_idempotent_but_reused_task_address_in_a_new_capture_never_ext
     assert_eq!(next.checkpoint.episodes.len(), 2);
     assert_eq!(next.checkpoint.episodes[0], first.checkpoint.episodes[0]);
     assert_ne!(next.checkpoint.episodes[1].id, first.checkpoint.episodes[0].id);
-    let DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageTaskWait { task: original, .. }) =
+    let DiagnosticSignal::Engine(EngineSignal::Mssql(MssqlDiagnosticSignal::PageTaskWait { task: original, .. })) =
         &first.checkpoint.episodes[0].signal
     else {
         panic!()
     };
-    let DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageTaskWait { task: next, .. }) =
+    let DiagnosticSignal::Engine(EngineSignal::Mssql(MssqlDiagnosticSignal::PageTaskWait { task: next, .. })) =
         &next.checkpoint.episodes[1].signal
     else {
         panic!()
@@ -240,7 +240,8 @@ fn a_task_point_needs_the_original_activity_scope_and_an_independent_page_captur
 
     for same_capture in [false, true] {
         let mut changed = original.clone();
-        let DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageTaskWait { parent, page, .. }) = &mut changed.signal
+        let DiagnosticSignal::Engine(EngineSignal::Mssql(MssqlDiagnosticSignal::PageTaskWait { parent, page, .. })) =
+            &mut changed.signal
         else {
             panic!()
         };
@@ -381,13 +382,10 @@ fn task_admission_preserves_the_independent_coordinator_question_and_never_reuse
         "2026-11-13T10:02:00Z",
     )
     .unwrap();
-    assert!(
-        coordinator
-            .checkpoint
-            .episodes
-            .iter()
-            .any(|episode| matches!(episode.signal, DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageWait { .. })))
-    );
+    assert!(coordinator.checkpoint.episodes.iter().any(|episode| matches!(
+        episode.signal,
+        DiagnosticSignal::Engine(EngineSignal::Mssql(MssqlDiagnosticSignal::PageWait { .. }))
+    )));
     let next = observe(&scenario, Some(&coordinator.checkpoint)).unwrap();
     assert_eq!(next.checkpoint.episodes.len(), coordinator.checkpoint.episodes.len() + 1);
     assert!(coordinator.checkpoint.episodes.iter().all(|episode| next.checkpoint.episodes.contains(episode)));
@@ -395,7 +393,12 @@ fn task_admission_preserves_the_independent_coordinator_question_and_never_reuse
         .checkpoint
         .episodes
         .iter()
-        .find(|episode| matches!(episode.signal, DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageTaskWait { .. })))
+        .find(|episode| {
+            matches!(
+                episode.signal,
+                DiagnosticSignal::Engine(EngineSignal::Mssql(MssqlDiagnosticSignal::PageTaskWait { .. }))
+            )
+        })
         .unwrap();
     assert_eq!(task.analysis, DiagnosticAnalysisStatus::Pending);
     assert!(task.report.is_none());
@@ -579,7 +582,11 @@ fn a_task_whose_page_the_login_may_not_see_opens_an_incident_that_names_the_miss
     };
     assert!(admits(episode));
     let mut other = episode.clone();
-    let DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageTaskWait { task, .. }) = &mut other.signal else { panic!() };
+    let DiagnosticSignal::Engine(EngineSignal::Mssql(MssqlDiagnosticSignal::PageTaskWait { task, .. })) =
+        &mut other.signal
+    else {
+        panic!()
+    };
     task.execution_context_id += 1;
     assert!(!admits(&other), "another task");
     assert!(update.checkpoint.episodes.is_empty(), "nothing is left to ask, so it doesn't fill the working set");
