@@ -21,7 +21,7 @@ use culprit_protocol::query_definitions::{NativeDefinitionIdentity, QueryDefinit
 use culprit_protocol::{
     EarlierTotals, StatementCounter, StatementCounterBlock, StatementCounterSample, StatementPopulation,
     StatementsSince, UnlistedStatements,
-    derived_diagnosis::{DerivedFindingAssessment, DerivedFindingScope},
+    derived_diagnosis::{DerivedFindingAssessment, DerivedFindingScope, participants::DerivedStatementIdentity},
 };
 
 use crate::capture_fixtures::ReadOnlyFixture;
@@ -586,9 +586,13 @@ async fn same_owner_pg_definitions_and_counters_emit_performance_findings_withou
     assert!(!serialized.contains("pg_stat_activity"), "culprit-tagged queries never enter application findings");
     assert!(!serialized.contains("audit_log"), "nested statements do not duplicate top-level database work");
     let heavy = output.findings.iter().find(|finding| finding.finding.check == "heavy-query").expect("heavy-query");
-    let derived_query = heavy.query.as_ref().expect("bound original query definition");
-    assert_eq!(derived_query.identity, heavy_id);
-    assert_eq!(derived_query.reference.capture_ref(), defs.verified_original().unwrap().original().clone());
+    let [named] = &heavy.case.participants.entries[..] else { panic!("{:?}", heavy.case.participants) };
+    let [known] = &named.statements[..] else { panic!("{named:?}") };
+    assert_eq!(known.statement().identity, Some(DerivedStatementIdentity::StatementCounters(heavy_id.clone())));
+    assert!(known.statement().history.is_none(), "it was measured with counters, and nothing searched a query history");
+    assert!(matches!(known.statement().sql, DefinitionPayload::Available { .. }));
+    let definitions = defs.verified_original().unwrap().original().clone();
+    assert!(named.evidence.iter().any(|row| row.capture_ref() == definitions), "the row that has its text");
     assert_eq!(heavy.inputs.len(), 2, "both counter point and statement definition row are referenced");
     assert!(heavy.finding.fix.as_ref().is_none_or(|fix| fix.sql.is_none()), "no executable DDL without schema");
 

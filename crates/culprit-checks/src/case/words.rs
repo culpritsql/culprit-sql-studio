@@ -4,7 +4,7 @@ use crate::{blocking::transaction_name, work_share::kind};
 use culprit_model::{
     Counter, LocalizedText, NativeQueryIdentity, Unit,
     derived_diagnosis::{
-        DerivedAttributionStatus as Status, DerivedClaimKind, DerivedLockBasis, DerivedPartKind,
+        DerivedAttributionStatus as Status, DerivedClaimKind, DerivedLockBasis, DerivedObjectKind, DerivedPartKind,
         DerivedParticipantRole as Role, DerivedPlanLink, DerivedSessionState, DerivedUnseen,
     },
     finding::Confidence,
@@ -224,7 +224,9 @@ pub fn statement(known: &Statement, of: &DerivedParticipant) -> Vec<Message> {
         }
     };
     let when = (!relations.is_empty()).then(|| seen_at(relations.into_iter().map(|relation| &relation.when)));
-    why(known, of).into_iter().chain(when).collect()
+    let read_at = known.statement().text_from.as_ref().map(|text| MessageValue::Timestamp(text.read_at.clone()));
+    let read_at = read_at.map(|at| message!("view.case.statement.text_from", at = at));
+    why(known, of).into_iter().chain(when).chain(read_at).collect()
 }
 
 pub(super) fn why(known: &Statement, of: &DerivedParticipant) -> Vec<Message> {
@@ -320,11 +322,13 @@ pub fn in_history(found: &DerivedHistoryMatch) -> Vec<Message> {
     };
     match found {
         DerivedHistoryMatch::NoMatch { .. } => vec![message!("view.case.history.none")],
-        DerivedHistoryMatch::Ambiguous { queries, .. } => {
-            vec![message!("view.case.history.ambiguous", queries = list(queries))]
+        DerivedHistoryMatch::Ambiguous { queries, omitted_queries, .. } => {
+            let fit = message!("view.case.history.ambiguous", queries = list(queries));
+            std::iter::once(fit).chain(more_queries(*omitted_queries)).collect()
         }
-        DerivedHistoryMatch::Family { queries, .. } => {
-            vec![message!("view.case.history.family", queries = list(queries))]
+        DerivedHistoryMatch::Family { queries, omitted_queries, .. } => {
+            let same = message!("view.case.history.family", queries = list(queries));
+            std::iter::once(same).chain(more_queries(*omitted_queries)).collect()
         }
         DerivedHistoryMatch::Recorded { family, .. } => recorded_as(family),
         DerivedHistoryMatch::Exact { query, plans, .. } => {
@@ -339,6 +343,11 @@ pub fn in_history(found: &DerivedHistoryMatch) -> Vec<Message> {
             std::iter::once(query).chain(plans).collect()
         }
     }
+}
+
+fn more_queries(omitted: u32) -> Option<Message> {
+    let count = MessageValue::Count(f64::from(omitted));
+    (omitted > 0).then(|| message!("view.case.history.more", n = omitted, count = count))
 }
 
 /// Each of its queries with the plans that it had.
@@ -425,7 +434,8 @@ pub fn wait(edge: &DerivedWaitEdge, case: &DerivedParticipants) -> Vec<Message> 
     if let Some(wait_type) = &edge.wait_type {
         words.push(message!("view.case.wait.type", wait_type = MessageValue::state_word(wait_type)));
     }
-    if let Some(object) = edge.object.as_deref().map(MessageValue::name) {
+    if let Some(object) = &edge.object {
+        let object = object_of(edge.object_kind, object);
         words.push(match &edge.index {
             Some(index) => message!("view.case.wait.index", object = object, index = MessageValue::name(index)),
             None => message!("view.case.wait.object", object = object),
@@ -438,7 +448,26 @@ pub fn wait(edge: &DerivedWaitEdge, case: &DerivedParticipants) -> Vec<Message> 
         (None, Some(held)) => words.push(message!("view.case.wait.held", held = held)),
         (None, None) => {}
     }
+    words.extend(being_changed(edge.being_changed));
     words
+}
+
+/// Its name, and what it is if the server said so.
+fn object_of(kind: Option<DerivedObjectKind>, name: &str) -> Message {
+    let kind = MessageValue::keyword(match kind {
+        Some(DerivedObjectKind::Table) => "table",
+        Some(DerivedObjectKind::View) => "view",
+        Some(DerivedObjectKind::Procedure) => "procedure",
+        Some(DerivedObjectKind::Function) => "function",
+        Some(DerivedObjectKind::Trigger) => "trigger",
+        Some(DerivedObjectKind::Other) | None => "other",
+    });
+    message!("view.case.wait.object_of", kind = kind, name = MessageValue::name(name))
+}
+
+/// Only what the locks show. If nobody could list them, nothing is said, because it can be true all the same.
+fn being_changed(changed: Option<bool>) -> Option<Message> {
+    (changed == Some(true)).then(|| message!("view.case.wait.being_changed"))
 }
 
 /// How many waited for one thing at one moment.
@@ -446,9 +475,9 @@ pub fn shared_wait(wait: &DerivedSharedWait) -> Message {
     let waiters = wait.by_type.iter().map(|kind| kind.waiters).fold(0, u32::saturating_add);
     let (count, at) = (MessageValue::Count(f64::from(waiters)), MessageValue::name(&wait.observed_at));
     let resource = MessageValue::name(&wait.resource.native.id);
-    match &wait.object {
+    let waited = match &wait.object {
         Some(object) => {
-            let object = MessageValue::name(object);
+            let object = object_of(wait.object_kind, object);
             message!(
                 "view.case.shared_wait.object",
                 n = waiters,
@@ -459,6 +488,10 @@ pub fn shared_wait(wait: &DerivedSharedWait) -> Message {
             )
         }
         None => message!("view.case.shared_wait.resource", n = waiters, count = count, resource = resource, at = at),
+    };
+    match being_changed(wait.being_changed) {
+        Some(changed) => Message::paragraph(vec![waited, changed]),
+        None => waited,
     }
 }
 

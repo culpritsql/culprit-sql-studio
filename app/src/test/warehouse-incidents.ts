@@ -46,7 +46,7 @@ export function warehouseIncidentCase(marker = "", database = "b".repeat(64)): W
     batch_id: "fcf4d6de94c8385d4cef7b7cb213cc920c212f5000eefe0ca3b9a3655a8799ec", record_id: "68627f1be71fbfbd257c980a680cfb2a758ba8e4fb0c15175e6318f8e5fb2a69", payload_sha256: "7792978565a050495e0b8e6f76f2fe96e9fc67fac81de4aaab621c51322c5acd", representation_version: 3, row_ordinal: 0,
   };
   const statement = (text: string, sha256: string) => ({
-    identity: null, code: null, query_hash: null, object: null, sql: { state: "available" as const, text, sha256, redaction_version: 1 }, observed_at: "2026-11-22T10:00:00Z", history: null,
+    identity: null, code: null, query_hash: null, history_name: null, object: null, sql: { state: "available" as const, text, sha256, redaction_version: 1 }, observed_at: "2026-11-22T10:00:00Z", history: null,
   });
   const when = { kind: "look" as const, at: "2026-11-22T10:00:00Z" };
   const session = (id: string): Participant => ({
@@ -64,7 +64,7 @@ export function warehouseIncidentCase(marker = "", database = "b".repeat(64)): W
   const candidate: Participant = { ...session("presentation-candidate"), roles: [{ when, roles: ["contributor"] }], statements: [{ kind: "supported", support: [{ why: { kind: "held-scarce-resource" }, relations: [{ when, request: null, transaction: null, held: null }] }], statement: statement("SELECT candidate; SELECT '<script>candidate</script>'", "ff91d12a58e74583b20a6dc5834063a22a3ef6b42afd16ac6acc22405f4c38eb") }] };
   const participants: Participants = {
     entries: [waiter, blocker, candidate],
-    edges: [{ waiter: waiter.id, blocker: { kind: "participant", id: blocker.id }, observed_at: "2026-11-22T10:00:00Z", wait_type: "LCK_M_U", mode: "U", held_mode: null, resource: null, object: "shop.orders", index: null, elapsed_ms: "4200", basis: "engine-reported", evidence: [activityReference] }],
+    edges: [{ waiter: waiter.id, blocker: { kind: "participant", id: blocker.id }, observed_at: "2026-11-22T10:00:00Z", wait_type: "LCK_M_U", mode: "U", held_mode: null, resource: null, object: "shop.orders", index: null, object_kind: null, being_changed: null, elapsed_ms: "4200", basis: "engine-reported", evidence: [activityReference] }],
     shared_waits: [], parts: [], omitted_entries: 0, omitted_edges: 0, omitted_shared_waits: 0, omits_looks: false,
   };
   const said = (text: string) => ({ text, source: displayOnly(text) });
@@ -78,7 +78,7 @@ export function warehouseIncidentCase(marker = "", database = "b".repeat(64)): W
   return { analysis_limitations: [{ observed_from: "2026-11-22T10:00:00Z", observed_until: "2026-11-22T10:00:01Z", reasons: ["Original schema context unavailable"] }], report: {
     database, from: "2026-11-22T09:55:00Z", until: "2026-11-22T10:05:00Z", recorded_before: "2026-11-22T12:00:00Z", discovery_complete: false,
     incidents: [{ analysis_id: "c".repeat(64), database, display: { connection_alias: "historical", environment: null, database_name: "db" }, entry, original_interval: null, revision_reference: revisionReference,
-      messages, victim_summary, engine: "mssql", case: known, developer_action, verification }],
+      messages, victim_summary, engine: "mssql", case: known, earlier: null, developer_action, verification }],
     analyses: [], history, relationships: [], gaps: [], archive_work: { selected_rows: 0, queries: 1, pages: 1, returned_rows: 0, response_bytes: 2n, expanded_bytes: 0n, proof_bytes: 3n, recovery_objects: 0, recovery_bytes: 0n }, candidate_rows: 1,
   } };
 }

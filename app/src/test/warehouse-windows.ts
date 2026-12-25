@@ -29,7 +29,7 @@ export function foundByCheck(reference: DiagnosticEvidenceRef, sql: DefinitionPa
         client: null, client_library: null, client_process_id: null, evidence: [reference],
         statements: [{ kind: "supported", support: [{ why: { kind: "found-by-check" }, relations: [{ when, request: null, transaction: null, held: null }] }], statement: {
           identity: { kind: "statement-counters", data: { query_id: "17", qualifiers: {} } },
-          code: null, query_hash: null, object: null, sql, observed_at: null, history: null,
+          code: null, query_hash: null, history_name: null, object: null, sql, observed_at: null, history: null,
         } }],
       }],
       edges: [], shared_waits: [], parts: [], omitted_entries: 0, omitted_edges: 0, omitted_shared_waits: 0, omits_looks: false,

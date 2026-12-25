@@ -16,12 +16,12 @@ use culprit_protocol::{
     derived_diagnosis::{
         explanation::IncidentExplanation,
         participants::{
-            DerivedActor, DerivedHistoryMatch, DerivedHistoryPlan, DerivedNarrowing, DerivedPartProof,
-            DerivedParticipant, DerivedParticipants, DerivedReason, DerivedRelation, DerivedRolesAt, DerivedSharedWait,
-            DerivedSighting, DerivedSightingWait, DerivedStatement, DerivedStatementIdentity, DerivedStatementProof,
-            DerivedStatementSupport, DerivedTransaction, DerivedUnproven, DerivedUnprovenAt, DerivedWaitBlocker,
-            DerivedWaitCount, DerivedWaitEdge, DerivedWaitResource, DerivedWhen, MAX_PARTICIPANTS, ResponsiblePart,
-            ResponsibleStatement,
+            DerivedActor, DerivedEarlierText, DerivedHistoryMatch, DerivedHistoryPlan, DerivedNarrowing,
+            DerivedPartProof, DerivedParticipant, DerivedParticipants, DerivedReason, DerivedRelation, DerivedRolesAt,
+            DerivedSharedWait, DerivedSighting, DerivedSightingWait, DerivedStatement, DerivedStatementIdentity,
+            DerivedStatementProof, DerivedStatementSupport, DerivedTransaction, DerivedUnproven, DerivedUnprovenAt,
+            DerivedWaitBlocker, DerivedWaitCount, DerivedWaitEdge, DerivedWaitResource, DerivedWhen, MAX_PARTICIPANTS,
+            ResponsiblePart, ResponsibleStatement,
         },
     },
 };
@@ -800,6 +800,36 @@ fn a_statement_keeps_the_strongest_match_and_every_reason() {
     assert_eq!(known.participants.entries[0].statements.len(), 3);
 }
 
+#[test]
+fn a_text_that_was_read_for_this_case_takes_the_place_of_the_same_one_from_before() {
+    let ran = |text: Option<&str>, is_earlier: bool| {
+        let sql = text.map_or(DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected }, sql);
+        let mut statement = DerivedStatement { identity: Some(native("s")), ..DerivedStatement::new(sql) };
+        let capture = receipt("61").capture_ref();
+        statement.text_from = is_earlier.then(|| DerivedEarlierText { read_at: FIRST.into(), capture });
+        case([with(affected("61"), Statement::Suffered { statement })])
+    };
+    let text = Some("SELECT 1");
+    let (own, earlier, none) = (ran(text, false), ran(text, true), ran(None, false));
+    for [first, second, kept] in [
+        [&own, &earlier, &own],
+        [&earlier, &own, &own],
+        [&none, &earlier, &earlier],
+        [&earlier, &none, &earlier],
+        [&none, &own, &own],
+    ] {
+        let mut known = first.clone();
+        merged(&mut known, second.clone());
+        let shown = |case: &Case| {
+            let [entry] = case.participants.entries.as_slice() else { panic!("one participant") };
+            let [_, statement] = entry.statements.as_slice() else { panic!("{:?}", entry.statements) };
+            let statement = statement.statement();
+            (statement.sql.clone(), statement.text_from.clone())
+        };
+        assert_eq!(shown(&known), shown(kept));
+    }
+}
+
 fn narrowed(mut entry: DerivedParticipant, ids: &[&str], checked: u32) -> DerivedParticipant {
     let known = |id: &&str| DerivedStatement { identity: Some(native(id)), ..DerivedStatement::new(sql("UPDATE a")) };
     entry.narrowed.push(DerivedNarrowing {
@@ -1079,6 +1109,7 @@ fn an_explanation_joins_the_words_and_the_participants_of_its_answers() {
         limitations: vec![say("Shared limit"), say(&format!("Limit {words}"))],
         context_evidence: Vec::new(),
         participants: taken.participants,
+        shares: Vec::new(),
     };
     let mut told = CaseExplanation::default();
     assert!(!told.has_claims());

@@ -316,7 +316,7 @@ pub(super) fn scope(source: &CollectionDescription) -> Result<DiagnosticScope> {
 }
 impl CollectionDescription {
     /// Every hour of one query history shares this scope, so an incident can last longer than one of them.
-    pub(in crate::telemetry) fn history_scope(&self, history: CollectedQueryPopulation) -> Result<DiagnosticScope> {
+    pub(crate) fn history_scope(&self, history: CollectedQueryPopulation) -> Result<DiagnosticScope> {
         let DiagnosticScope { target, partition, source, measurement_scope, native_epoch, .. } = scope(self)?;
         let population = DiagnosticPopulation::QueryHistory { history };
         let scope = DiagnosticScope { target, partition, source, population, measurement_scope, native_epoch };

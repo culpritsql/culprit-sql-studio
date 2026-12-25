@@ -5,6 +5,7 @@ import type { DerivedHistoryMatch } from "../gen/DerivedHistoryMatch";
 import type { DerivedImpact } from "../gen/DerivedImpact";
 import type { DerivedLockBasis } from "../gen/DerivedLockBasis";
 import type { DerivedNarrowing } from "../gen/DerivedNarrowing";
+import type { DerivedObjectKind } from "../gen/DerivedObjectKind";
 import type { DerivedParticipant } from "../gen/DerivedParticipant";
 import type { DerivedParticipantRole } from "../gen/DerivedParticipantRole";
 import type { DerivedParticipants } from "../gen/DerivedParticipants";
@@ -278,18 +279,21 @@ export function statementWords(known: DerivedParticipantStatement, participant: 
     const { proof, relations } = known.statement;
     words.push(t(proof.kind === "statement-transaction" ? LOCK[proof.basis] : PROOF[proof.kind]), seenAt(timesOf(relations)));
   }
+  const { text_from } = statementOf(known);
+  if (text_from != null) words.push(t("view.case.statement.text_from", { at: text_from.read_at }));
   return words.join(" ");
 }
 
 export function historyWords(found: DerivedHistoryMatch): string {
   const listed = (queries: { query_id: string }[]) => queries.map((query) => name(query.query_id)).join(", ");
+  const more = (n: number) => (n > 0 ? ` ${t("view.case.history.more", { n, count: count(n) })}` : "");
   switch (found.kind) {
     case "no-match":
       return t("view.case.history.none");
     case "ambiguous":
-      return t("view.case.history.ambiguous", { queries: listed(found.queries) });
+      return t("view.case.history.ambiguous", { queries: listed(found.queries) }) + more(found.omitted_queries);
     case "family":
-      return t("view.case.history.family", { queries: listed(found.queries) });
+      return t("view.case.history.family", { queries: listed(found.queries) }) + more(found.omitted_queries);
     case "exact":
       return [
         t("view.case.history.query", { query: name(found.query.query_id) }),
@@ -369,20 +373,26 @@ export function waitWords(edge: DerivedWaitEdge, participants: DerivedParticipan
   }
   if (edge.wait_type != null) words.push(t("view.case.wait.type", { wait_type: name(edge.wait_type) }));
   if (edge.object != null) {
-    const object = name(edge.object);
+    const object = objectOf(edge.object_kind, edge.object);
     words.push(edge.index == null ? t("view.case.wait.object", { object }) : t("view.case.wait.index", { object, index: name(edge.index) }));
   }
   const mode = edge.mode == null ? null : name(edge.mode);
   const held = edge.held_mode == null ? null : name(edge.held_mode);
   if (mode != null) words.push(held == null ? t("view.case.wait.mode", { mode }) : t("view.case.wait.modes", { mode, held }));
   else if (held != null) words.push(t("view.case.wait.held", { held }));
+  if (edge.being_changed) words.push(t("view.case.wait.being_changed"));
   return words.join(" ");
 }
+
+/** Its name, and what it is if the server said so. */
+const objectOf = (kind: DerivedObjectKind | null, object: string) => t("view.case.wait.object_of", { kind: kind ?? "other", name: name(object) });
 
 export function sharedWaitWords(wait: DerivedSharedWait): string {
   const n = wait.by_type.reduce((sum, type) => sum + type.waiters, 0);
   const args = { n, count: count(n), resource: name(wait.resource.native.id), at: wait.observed_at };
-  return wait.object == null ? t("view.case.shared_wait.resource", args) : t("view.case.shared_wait.object", { ...args, object: name(wait.object) });
+  const told = wait.object == null ? t("view.case.shared_wait.resource", args)
+    : t("view.case.shared_wait.object", { ...args, object: objectOf(wait.object_kind, wait.object) });
+  return wait.being_changed ? `${told} ${t("view.case.wait.being_changed")}` : told;
 }
 
 export function partWords(part: ResponsiblePart, participants: DerivedParticipants): string {

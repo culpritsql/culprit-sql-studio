@@ -13,8 +13,8 @@ use culprit_model::{
 use culprit_protocol::{
     DiagnosticEvidenceRef, TransactionWaitOwner, UnknownWaitOwner,
     derived_diagnosis::participants::{
-        DerivedHistoryPlan, DerivedReason, DerivedSightingWait, DerivedStatement, DerivedStatementIdentity,
-        DerivedTransaction, DerivedWaitCount, ResponsibleStatement,
+        DerivedEarlierText, DerivedHistoryPlan, DerivedReason, DerivedSightingWait, DerivedStatement,
+        DerivedStatementIdentity, DerivedTransaction, DerivedWaitCount, ResponsibleStatement,
     },
 };
 use std::collections::BTreeSet;
@@ -295,6 +295,18 @@ fn the_query_history_says_how_sure_a_match_is() {
         },
         DerivedHistoryMatch::Exact { query: query("812"), plans, evidence },
     ];
+    for (more, expected) in [(1, "1 more query fits and isn't listed."), (12, "12 more queries fit and aren't listed.")]
+    {
+        for mut found in found[1..3].iter().cloned() {
+            if let DerivedHistoryMatch::Ambiguous { omitted_queries, .. }
+            | DerivedHistoryMatch::Family { omitted_queries, .. } = &mut found
+            {
+                *omitted_queries = more;
+            }
+            let words = in_history(&found);
+            assert_eq!((words.len(), words[1].render().as_str()), (2, expected));
+        }
+    }
     let said = all_differ(found.iter().map(|found| Message::from(said(&in_history(found)))));
     assert!(said[1].contains("811 and 812") && said[2].contains("811 and 812"), "{said:#?}");
     assert!(said[3].starts_with("It is query 812 of the query history. It was running with plan 31. "), "{}", said[3]);
@@ -406,6 +418,24 @@ fn a_wait_names_both_ends_and_says_if_the_server_does_not_know_one() {
         ]
         .map(Message::from),
     );
+    let kinds = [
+        DerivedObjectKind::Table,
+        DerivedObjectKind::View,
+        DerivedObjectKind::Procedure,
+        DerivedObjectKind::Function,
+        DerivedObjectKind::Trigger,
+        DerivedObjectKind::Other,
+    ];
+    let kinds = all_differ(kinds.map(|kind| {
+        let mut edge = known.clone();
+        (edge.object, edge.object_kind) = (Some("sales.orders".into()), Some(kind));
+        text(&edge).into()
+    }));
+    assert!(kinds[2].ends_with("The wait was for procedure sales.orders."), "{}", kinds[2]);
+    assert_eq!(kinds[5], details[0], "a kind without a name of its own");
+    let changed = with(|edge| edge.being_changed = Some(true));
+    assert!(changed.ends_with("It was being changed at that moment."), "{changed}");
+    assert_eq!(with(|edge| edge.being_changed = Some(false)), with(|_| {}));
     assert!(details[1].contains("index by_day of sales.orders"), "{}", details[1]);
     assert!(details[5].contains("asked for U while X was held"), "{}", details[5]);
 }
@@ -430,6 +460,24 @@ fn many_waits_for_one_thing_are_counted_together() {
     assert!(shared_wait(&wait).render().contains("sales.orders"));
     wait.by_type = vec![count("SHARED", 1)];
     assert!(shared_wait(&wait).render().contains("1 request waited"));
+    (wait.object_kind, wait.being_changed) = (Some(DerivedObjectKind::Procedure), Some(true));
+    let text = shared_wait(&wait).render();
+    assert!(
+        text.contains("procedure sales.orders") && text.ends_with("It was being changed at that moment."),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_text_from_an_earlier_look_says_when_it_was_read() {
+    let entry = seen(None, [Role::Affected]);
+    let mut shown = DerivedStatement::new(DefinitionPayload::from_redacted_text("SELECT 1".into()));
+    let own = statement(&Statement::Suffered { statement: shown.clone() }, &entry);
+    shown.text_from = Some(DerivedEarlierText { read_at: LATER.into(), capture: receipt().capture_ref() });
+    let earlier = statement(&Statement::Suffered { statement: shown }, &entry);
+    assert_eq!(earlier[..own.len()], own);
+    let [read] = &earlier[own.len()..] else { panic!("{earlier:?}") };
+    assert_eq!(read.render(), format!("Its text comes from an earlier look, at {LATER}."));
 }
 
 #[test]
