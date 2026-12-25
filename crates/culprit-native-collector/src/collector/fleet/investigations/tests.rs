@@ -4,6 +4,7 @@ mod compiler_admission;
 mod current_request_work;
 pub(in crate::collector::fleet::investigations) mod page_tasks;
 pub(in crate::collector::fleet::investigations) mod page_writers;
+mod receipts;
 mod recorded;
 mod request_memory;
 mod runtime;

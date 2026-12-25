@@ -387,8 +387,10 @@ impl Files {
     pub fn unsettled(&self) -> Result<Vec<UnsettledCapture>> {
         self.journal.unsettled()
     }
+    /// Whoever asked for this read has written down its result by now, or never will.
     pub fn settle_source(&mut self, observation_id: &str) -> Result<()> {
-        self.journal.acknowledge(observation_id)
+        self.journal.acknowledge(observation_id)?;
+        self.journal.with_tx(|tx| records::connection_control::release_result(tx, observation_id))
     }
     pub fn verify(&mut self, observation_id: &str) -> Result<CollectionManifest> {
         self.validated(observation_id).map(|validated| validated.manifest)

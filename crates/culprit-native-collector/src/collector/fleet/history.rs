@@ -563,6 +563,7 @@ fn metadata_result(job: &Job, work: FleetWork, more: bool) -> WorkResult {
         },
         refused: None,
         changed: None,
+        is_doubted: false,
     }
 }
 

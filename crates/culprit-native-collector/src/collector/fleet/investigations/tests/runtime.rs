@@ -773,6 +773,7 @@ fn sibling_read(
         outcome: Outcome::More,
         refused: None,
         changed: None,
+        is_doubted: false,
     };
     (job, result)
 }

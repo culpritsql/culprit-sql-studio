@@ -192,6 +192,28 @@ async fn a_failed_read_that_is_still_referred_to_leaves_on_the_turn_after_its_re
 }
 
 #[tokio::test]
+async fn a_failed_read_that_its_incident_does_not_know_stays_until_its_source_is_settled() {
+    let (mut archive, mut outbox) = Archive::new().await;
+    let original = failed_for(&mut outbox, AttemptPurpose::Investigation).await;
+    archive.turn(&outbox).await.unwrap();
+    assert!(outbox.doubt_attempt(&original).await.unwrap());
+    assert!(outbox.delivery().next_eviction(1).await.unwrap().is_empty());
+    let status = outbox.status(10, None).await.unwrap();
+    assert_eq!((status.captures, status.unconfirmed_sources), (1, 1));
+    outbox.settle_source(&original.observation_id).await.unwrap();
+    assert!(outbox.delivery().next_eviction(1).await.unwrap().is_empty());
+    assert_eq!(outbox.status(10, None).await.unwrap().captures, 0);
+
+    let mut lease = reserve_for(&mut outbox, AttemptPurpose::Investigation).await;
+    let finished = lease.identity().clone();
+    super::super::super::tests::sealed(&mut lease).await;
+    lease.finish_observed(CollectorCaptureOutcome::Returned, 1.0).await.unwrap();
+    assert!(!outbox.doubt_attempt(&finished).await.unwrap());
+    let status = outbox.status(10, None).await.unwrap();
+    assert_eq!((status.captures, status.unconfirmed_sources), (1, 0), "a sealed capture has ended");
+}
+
+#[tokio::test]
 async fn only_a_failure_is_recorded_for_a_read_that_is_no_baseline() {
     let (mut archive, mut outbox) = Archive::new().await;
     for purpose in [AttemptPurpose::Investigation, AttemptPurpose::FileFeed] {

@@ -383,8 +383,9 @@ impl<'a> FleetRunner<'a> {
             };
             let finished = self.started.elapsed();
             let settled = CollectionStatus::Incomplete(CollectionStop::CancellationUnconfirmed) != result.event.status;
-            // After contact was lost a new hold decides, and a read that was never sent says nothing about its server.
-            let decides = settled && !result.outcome.sent_nothing();
+            // After contact was lost, or without a receipt, a new hold decides. A read that was never sent says nothing about
+            // its server.
+            let decides = settled && !result.is_doubted && !result.outcome.sent_nothing();
             let load = result.load_check();
             self.scheduler.settle(finished, result.outcome, result.cost, &load)?;
             let paused = decides.then(|| {
@@ -432,7 +433,7 @@ impl<'a> FleetRunner<'a> {
             if let Some(paused) = paused.flatten() {
                 notice(&paused)?;
             }
-            if result.event.status == CollectionStatus::Incomplete(CollectionStop::CancellationUnconfirmed) {
+            if !settled || result.is_doubted {
                 self.check_holds(max_work, Some(&result.event.connection), &mut notice).await?;
             }
             if let Some(database) = result.changed {

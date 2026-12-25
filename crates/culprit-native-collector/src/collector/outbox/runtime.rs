@@ -390,6 +390,12 @@ impl Outbox {
         let id = capture.observation_id.clone();
         self.files.run(|| move |files| files.journal.with_tx(|tx| record::release_result(tx, &id))).await
     }
+    /// The investigation couldn't write down what became of this capture. If its read failed, the read counts as
+    /// unconfirmed until its connection is settled, and the capture stays until then. False if it has ended for sure.
+    pub(crate) async fn doubt_attempt(&self, capture: &CaptureIdentity) -> Result<bool> {
+        let id = capture.observation_id.clone();
+        self.files.run(|| move |files| files.journal.with_tx(|tx| record::doubt(tx, &id))).await
+    }
     /// Observe an already-scheduled baseline attempt using frozen configured metadata, without native work.
     /// Without a saved connection nobody could settle a lost read, so only tests may leave it out.
     #[cfg(any(test, feature = "test-support"))]

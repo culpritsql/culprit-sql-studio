@@ -94,7 +94,7 @@ impl Investigations {
                             SourceWorkState::NotStarted,
                             without_answer(issue.clone()),
                         )
-                        .await?
+                        .await?;
                     }
                     None if cancellation.is_cancelled() => {
                         return failed(
@@ -158,7 +158,7 @@ impl Investigations {
                 let issue =
                     refused.clone().unwrap_or_else(|| capture_failure_issue(&error, attempt.as_ref(), source_work));
                 // Persist the owner receipt before failure classification can stop the fleet for uncertain closure.
-                record_attempt(
+                let is_doubted = record_attempt(
                     storage,
                     cancellation,
                     &intent,
@@ -168,10 +168,10 @@ impl Investigations {
                 )
                 .await?;
                 if refused.is_some() || issue == DiagnosticAnalysisIssue::EvidenceUnavailable {
-                    return withheld(job, &issue);
+                    return Ok(WorkResult { is_doubted, ..withheld(job, &issue)? });
                 }
                 let failure = failed(job, error, attempt.map(|attempt| attempt.capture), source_work)?;
-                return Ok(WorkResult { cost: admitted.cost(), ..failure });
+                return Ok(WorkResult { cost: admitted.cost(), is_doubted, ..failure });
             }
         };
         let manifest = &capture.manifest;
@@ -234,7 +234,7 @@ impl Investigations {
             None => {
                 let issue =
                     event_issue(&completed.event).ok_or_else(|| locate_error!(CollectionStop::InvalidPage.error()))?;
-                record_attempt(
+                completed.is_doubted = record_attempt(
                     storage,
                     cancellation,
                     &intent,
@@ -368,6 +368,9 @@ fn missing_evidence(cancellation: &CancellationToken) -> Revalidation<'static> {
 
 /// A question that never reached its capture gives its turn back when the queue is full. The receipt of a
 /// capture has to be kept, so it waits for the archive beside this fleet to make room.
+///
+/// Only what is written down is released. If the incident can't take the receipt of a read that failed, the read counts
+/// as unconfirmed work of its source until the source's own record shows that it has ended. True if that is so.
 async fn record_attempt(
     storage: &mut CaptureStorage<'_, NativeRange>,
     cancellation: &CancellationToken,
@@ -375,7 +378,7 @@ async fn record_attempt(
     attempt: Option<DiagnosticAttemptReceipt>,
     source_work: SourceWorkState,
     outcome: DiagnosticInvestigationOutcome,
-) -> Result<()> {
+) -> Result<bool> {
     let waits = attempt.is_some() && storage.recovery.is_some();
     let event = intent.record_attempt(attempt, source_work, outcome)?;
     let mut freed = storage.outbox.room_freed();
@@ -386,10 +389,11 @@ async fn record_attempt(
                 tokio::select! { biased; _ = cancellation.cancelled() => {}, _ = freed.changed() => {} }
             }
             result => {
-                result?;
-                return match captured {
-                    Some(capture) => storage.outbox.release_attempt(&capture).await,
-                    None => Ok(()),
+                let recorded = result?;
+                return match &captured {
+                    Some(capture) if recorded => storage.outbox.release_attempt(capture).await.map(|()| false),
+                    Some(capture) => storage.outbox.doubt_attempt(capture).await,
+                    None => Ok(false),
                 };
             }
         }

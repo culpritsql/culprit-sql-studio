@@ -20,10 +20,12 @@ pub(crate) async fn set_analysis(
     status: DiagnosticAnalysisStatus,
     issue: Option<DiagnosticAnalysisIssue>,
 ) -> Result<()> {
-    update_analysis(outbox, parent, episode_id, AnalysisChange::Unfocused { status, issue }).await
+    update_analysis(outbox, parent, episode_id, AnalysisChange::Unfocused { status, issue }).await.map(drop)
 }
 
-pub(crate) async fn record_investigation(outbox: &mut Outbox, event: DiagnosticInvestigationEvent) -> Result<()> {
+/// Write down in its incident what became of a question. False if the incident can't take it. Then the refusal is
+/// counted, and nothing says any more that this happened, so whoever has more to lose than the note has to act on it.
+pub(crate) async fn record_investigation(outbox: &mut Outbox, event: DiagnosticInvestigationEvent) -> Result<bool> {
     let parent = event.intent.focus.parent().clone();
     let episode_id = event.intent.episode_id.clone();
     update_analysis(outbox, &parent, &episode_id, AnalysisChange::Investigation(Box::new(event))).await
@@ -41,6 +43,7 @@ pub(crate) async fn defer_question(
         AnalysisChange::Deferred { question: Box::new(intent.focus.clone()), issue },
     )
     .await
+    .map(drop)
 }
 
 /// Say in its incident why nobody asks this question, once. None is the incident's general question. `sample` is the
@@ -77,7 +80,7 @@ pub(crate) async fn leave_unasked(
                 let changed = commit_revision(files, &input, &episode_id, |episode| {
                     episode.leave_unasked(followup.as_ref(), issue, &at)
                 });
-                lose_only_the_note(&input, &episode_id, changed)
+                lose_only_the_change(&input, &episode_id, changed)
             }
         })
         .await?;
@@ -118,16 +121,6 @@ enum AnalysisChange {
 }
 
 impl AnalysisChange {
-    /// It only says what happens to a question. The receipt of a read is more, because it has to be kept.
-    fn is_note(&self) -> bool {
-        match self {
-            Self::Investigation(event) => event.attempt.is_none(),
-            Self::Deferred { .. } => true,
-            #[cfg(any(test, feature = "test-support"))]
-            Self::Unfocused { .. } => false,
-        }
-    }
-
     fn revision(self, episode: &DiagnosticEpisode, at: &str) -> Result<Option<DiagnosticRevision>> {
         match self {
             Self::Investigation(event) => episode.record_investigation(*event, at),
@@ -147,13 +140,13 @@ impl AnalysisChange {
 }
 
 /// The read, the change and the commit share one lock. An archive acknowledgement between them would drop pointers
-/// that the commit compares.
+/// that the commit compares. False if the incident can't take the change.
 async fn update_analysis(
     outbox: &mut Outbox,
     parent: &DiagnosticEvidenceRef,
     episode_id: &str,
     change: AnalysisChange,
-) -> Result<()> {
+) -> Result<bool> {
     let refused = outbox
         .files
         .run(|| {
@@ -162,8 +155,9 @@ async fn update_analysis(
             move |files| change_incident(files, &parent, &episode_id, change)
         })
         .await?;
+    let saved = refused.is_none();
     report(outbox, refused);
-    Ok(())
+    Ok(saved)
 }
 
 pub(super) fn report(outbox: &mut Outbox, refused: Option<Refused>) {
@@ -175,9 +169,9 @@ pub(super) fn report(outbox: &mut Outbox, refused: Option<Refused>) {
 /// The connection, its database and why nothing was saved.
 pub(super) type Refused = (String, CollectionTarget, DiagnosisRefusal);
 
-/// A note that breaks a rule is lost and counted. Its incident stays as it was, and everything else goes on. Damage to
+/// A change that breaks a rule is lost and counted. Its incident stays as it was, and everything else goes on. Damage to
 /// what is saved still ends the run.
-fn lose_only_the_note(
+fn lose_only_the_change(
     input: &DiagnosticInput,
     incident: &str,
     changed: Judged<Option<Refused>>,
@@ -199,9 +193,13 @@ fn change_incident(
 ) -> Result<Option<Refused>> {
     files.finish_leftovers()?;
     let input = files.diagnostic_input(&parent.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION)?;
-    let is_note = change.is_note();
+    #[cfg(any(test, feature = "test-support"))]
+    if matches!(change, AnalysisChange::Unfocused { .. }) {
+        // A test wants to see the rule itself.
+        return Ok(apply(files, &input, parent, episode_id, change)?);
+    }
     let changed = apply(files, &input, parent, episode_id, change);
-    if is_note { lose_only_the_note(&input, episode_id, changed) } else { Ok(changed?) }
+    lose_only_the_change(&input, episode_id, changed)
 }
 
 fn apply(
