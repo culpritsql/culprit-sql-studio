@@ -390,7 +390,7 @@ fn what_becomes_of_the_tasks_question_never_changes_the_state_of_its_incident() 
     let episode = case.episodes.iter().find(|episode| intent.matches_episode(episode)).unwrap();
     assert!(episode.analysis.needs_work());
     let refused = DiagnosticAnalysisIssue::SourceUnavailable { code: Some(ErrorCode::PermissionDenied), stopped: None };
-    let stopped = DiagnosticInvestigationOutcome::Stopped { issue: refused.clone() };
+    let stopped = DiagnosticInvestigationOutcome::Refused { issue: refused.clone() };
     let event = intent.record_attempt(None, SourceWorkState::NotStarted, stopped).unwrap();
     let at = "2020-01-01T00:02:00Z";
     let next = episode.record_investigation(event, at).unwrap().unwrap().episode;

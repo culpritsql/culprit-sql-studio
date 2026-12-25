@@ -72,7 +72,7 @@ impl DiagnosticEpisode {
         let next = if let DiagnosticFocus::SourceRead { focus } = question {
             let stage = self.source_reads.get_focus(focus).ok_or_else(|| culprit_model::locate_error!(invalid()))?;
             // The attempt has recorded this refusal already.
-            let is_recorded = matches!(&stage.state, SourceReadStageState::Stopped { issue: known } if *known == issue);
+            let is_recorded = matches!(&stage.state, SourceReadStageState::Refused { issue: known } if *known == issue);
             if is_recorded || !stage.needs_admission() {
                 return Ok(None);
             }

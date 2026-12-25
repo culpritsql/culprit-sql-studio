@@ -235,7 +235,7 @@ async fn a_new_incident_after_a_refusal(code: ErrorCode) -> DiagnosticAnalysisIs
     let own = transitions.iter().flatten().filter(|revision| revision.episode.id == episode.id);
     let [event] = own.filter_map(|revision| revision.investigation.as_ref()).collect::<Vec<_>>().try_into().unwrap();
     assert_eq!(event.intent.focus.selector(), RecipeSelector::Focused(TASKS));
-    let DiagnosticInvestigationOutcome::Stopped { issue } = &event.outcome else { panic!("{:?}", event.outcome) };
+    let DiagnosticInvestigationOutcome::Refused { issue } = &event.outcome else { panic!("{:?}", event.outcome) };
     assert!(episode.analysis.needs_work());
     let intents = runtime.fixture.journal.focused_intents().await.unwrap();
     let general = intents.iter().find(|intent| intent.episode_id == episode.id).unwrap();

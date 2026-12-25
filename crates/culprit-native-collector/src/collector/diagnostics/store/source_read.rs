@@ -101,7 +101,9 @@ impl CaptureStore {
                     return Err(locate_error!(integrity()));
                 }
             }
-            SourceReadStageState::Collecting | SourceReadStageState::Stopped { .. } => {
+            SourceReadStageState::Collecting
+            | SourceReadStageState::Stopped { .. }
+            | SourceReadStageState::Refused { .. } => {
                 // An event would name the evidence that the archive lost.
                 if !history_missing || revision.investigation.is_some() {
                     stage_event(revision, stage)?;

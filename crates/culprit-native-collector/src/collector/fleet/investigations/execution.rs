@@ -3,6 +3,7 @@
 use super::evidence::{
     Authority, ExecutionAdmissionStatus, resolve_optional_evidence, resolve_question, verify_execution_admission,
 };
+use super::refusals::without_answer;
 use super::routes::RouteBinding;
 use super::*;
 use crate::collector::diagnostics::record_investigation;
@@ -91,7 +92,7 @@ impl Investigations {
                             &intent,
                             None,
                             SourceWorkState::NotStarted,
-                            DiagnosticInvestigationOutcome::Stopped { issue: issue.clone() },
+                            without_answer(issue.clone()),
                         )
                         .await?
                     }
@@ -165,7 +166,7 @@ impl Investigations {
                     &intent,
                     attempt.clone(),
                     source_work,
-                    DiagnosticInvestigationOutcome::Stopped { issue: issue.clone() },
+                    without_answer(issue.clone()),
                 )
                 .await?;
                 if refused.is_some() || issue == DiagnosticAnalysisIssue::EvidenceUnavailable {
@@ -241,7 +242,7 @@ impl Investigations {
                     &intent,
                     Some(attempt.clone()),
                     admitted.source_work(),
-                    DiagnosticInvestigationOutcome::Stopped { issue },
+                    without_answer(issue),
                 )
                 .await?;
                 retry(completed.outcome, Some(attempt.capture), admitted.source_work())?

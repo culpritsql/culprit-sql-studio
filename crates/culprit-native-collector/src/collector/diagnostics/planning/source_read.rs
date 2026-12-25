@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::collector::outbox::DiagnosticInputRow;
+use culprit_collector_host::fleet::refusals::may_ask_again;
 use culprit_model::locate_error;
 use culprit_model::{error_detail::CollectionStop, plan::digest};
 use culprit_protocol::DiagnosticCaptureRef;
@@ -87,7 +88,12 @@ fn with_question(
         DiagnosticAnalysisIssue::SourceUnavailable { code: None, stopped: None }
     };
     // What the server refused stays the reason until the question is asked again. A poll says nothing new about it.
-    if issue == DiagnosticAnalysisIssue::Queued && existing.is_some_and(|stage| stage.state.is_refused()) {
+    let refused = existing.is_some_and(|stage| match &stage.state {
+        SourceReadStageState::Refused { .. } => true,
+        SourceReadStageState::Deferred { issue } => may_ask_again(issue),
+        _ => false,
+    });
+    if issue == DiagnosticAnalysisIssue::Queued && refused {
         return Ok(None);
     }
     let asked = episode.enroll_source_read(focus.clone())?;

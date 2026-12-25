@@ -81,7 +81,7 @@ pub(super) fn analyze(input: &DiagnosticInput, original: &OriginalBasis, at: &st
     match &stage.state {
         SourceReadStageState::Answered { answer } if answer.result() == &input.parent => (),
         SourceReadStageState::Recovered => (),
-        SourceReadStageState::Stopped { .. } => (),
+        SourceReadStageState::Stopped { .. } | SourceReadStageState::Refused { .. } => (),
         SourceReadStageState::Collecting => {
             let rows = input.rows.iter().map(|row| (&row.reference, &row.row)).collect::<Vec<_>>();
             let next = before.complete_source_read_from_originals(

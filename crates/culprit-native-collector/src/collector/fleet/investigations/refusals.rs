@@ -9,7 +9,8 @@ use crate::collector::fleet::{
     scheduler::{FocusRetry, Outcome},
     work::WorkResult,
 };
-use culprit_core::telemetry::CollectionDescription;
+use culprit_collector_host::fleet::refusals::may_ask_again;
+use culprit_core::telemetry::{CollectionDescription, DiagnosticInvestigationOutcome};
 use culprit_model::{ErrorCode, error::SourceRefusal};
 use culprit_protocol::{SourceWorkState, collector_fleet::DiagnosticAnalysisIssue};
 use std::{collections::BTreeMap, time::Duration};
@@ -24,6 +25,15 @@ pub(super) fn rest(issue: &DiagnosticAnalysisIssue) -> Duration {
         _ if issue.lacks_permission() => HOUR,
         Refused { refusal: SourceRefusal::SwitchedOff { .. } } => HOUR,
         _ => HOUR * 24,
+    }
+}
+
+/// How an attempt without an answer goes into its incident.
+pub(super) fn without_answer(issue: DiagnosticAnalysisIssue) -> DiagnosticInvestigationOutcome {
+    if may_ask_again(&issue) {
+        DiagnosticInvestigationOutcome::Refused { issue }
+    } else {
+        DiagnosticInvestigationOutcome::Stopped { issue }
     }
 }
 

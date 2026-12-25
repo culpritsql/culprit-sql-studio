@@ -110,7 +110,7 @@ pub fn source_stage(episode: &DiagnosticEpisode, stage: &SourceReadStage) -> Res
             SourceReadStageState::Collecting => "collecting",
             SourceReadStageState::Answered { .. } => "answered",
             SourceReadStageState::Recovered => "recovered",
-            SourceReadStageState::Stopped { .. } => "stopped",
+            SourceReadStageState::Stopped { .. } | SourceReadStageState::Refused { .. } => "stopped",
         },
         result: stage.result(),
         context_reuse: episode.source_read_context_reuse(&stage.focus),

@@ -56,12 +56,15 @@ impl Guidance {
                 SourceReadStageState::Collecting => "collecting",
                 SourceReadStageState::Answered { .. } => "answered",
                 SourceReadStageState::Recovered => "recovered",
-                SourceReadStageState::Stopped { .. } => "stopped",
+                SourceReadStageState::Stopped { .. } | SourceReadStageState::Refused { .. } => "stopped",
             })
         ));
 
         reasons.extend(details);
-        if let SourceReadStageState::Deferred { issue } | SourceReadStageState::Stopped { issue } = state {
+        if let SourceReadStageState::Deferred { issue }
+        | SourceReadStageState::Stopped { issue }
+        | SourceReadStageState::Refused { issue } = state
+        {
             reasons.push(issue_message(issue));
         }
     }
@@ -335,7 +338,9 @@ fn recorded_reasons<E: ReportedEpisode>(
             "view.incident_history.investigation",
             outcome = MessageValue::keyword(match &event.outcome {
                 DiagnosticInvestigationOutcome::Admitted => "admitted",
-                DiagnosticInvestigationOutcome::Stopped { .. } => "stopped",
+                DiagnosticInvestigationOutcome::Stopped { .. } | DiagnosticInvestigationOutcome::Refused { .. } => {
+                    "stopped"
+                }
                 DiagnosticInvestigationOutcome::Captured { .. } => "captured",
             }),
             settlement = MessageValue::keyword(match event.source_work {
@@ -350,7 +355,7 @@ fn recorded_reasons<E: ReportedEpisode>(
             DiagnosticInvestigationOutcome::Captured { found, .. } => {
                 reasons.extend(E::finding(&event.intent, *found));
             }
-            DiagnosticInvestigationOutcome::Stopped { issue } => {
+            DiagnosticInvestigationOutcome::Stopped { issue } | DiagnosticInvestigationOutcome::Refused { issue } => {
                 reasons.push(issue_message(issue));
                 let right = issue.lacks_permission().then(|| E::missing_right(&event.intent)).flatten();
                 reasons.extend(right.filter(|right| !reasons.contains(right)));

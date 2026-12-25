@@ -98,15 +98,18 @@ fn owner_events_keep_admission_allocation_and_explicit_native_settlement_distinc
             for outcome in [
                 DiagnosticInvestigationOutcome::Admitted,
                 DiagnosticInvestigationOutcome::Stopped { issue: DiagnosticAnalysisIssue::Interrupted },
+                DiagnosticInvestigationOutcome::Refused { issue: DiagnosticAnalysisIssue::Unsupported },
                 captured.outcome.clone(),
             ] {
                 let expected = match outcome {
                     DiagnosticInvestigationOutcome::Admitted => state == SourceWorkState::NotStarted && !allocated,
-                    DiagnosticInvestigationOutcome::Stopped { .. } => match state {
-                        SourceWorkState::NotStarted | SourceWorkState::Unconfirmed => true,
-                        SourceWorkState::Quiescent => allocated,
-                        SourceWorkState::Active => false,
-                    },
+                    DiagnosticInvestigationOutcome::Stopped { .. } | DiagnosticInvestigationOutcome::Refused { .. } => {
+                        match state {
+                            SourceWorkState::NotStarted | SourceWorkState::Unconfirmed => true,
+                            SourceWorkState::Quiescent => allocated,
+                            SourceWorkState::Active => false,
+                        }
+                    }
                     DiagnosticInvestigationOutcome::Captured { .. } => state == SourceWorkState::Quiescent && allocated,
                 };
                 let current = DiagnosticInvestigationEvent {

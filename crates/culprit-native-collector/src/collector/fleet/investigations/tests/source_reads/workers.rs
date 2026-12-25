@@ -209,7 +209,7 @@ async fn a_refused_worker_read_says_permission_and_the_pool_goes_on_with_its_oth
     let question = SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation);
     assert!(matches!(
         &episode.source_reads.get(question).unwrap().state,
-        SourceReadStageState::Stopped {
+        SourceReadStageState::Refused {
             issue: DiagnosticAnalysisIssue::SourceUnavailable { code: Some(ErrorCode::PermissionDenied), .. }
         }
     ));
@@ -241,9 +241,9 @@ async fn reasons(runtime: &Runtime) -> Vec<DiagnosticAnalysisIssue> {
         .iter()
         .filter_map(|episode| {
             match &episode.source_reads.get(SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation)).unwrap().state {
-                SourceReadStageState::Stopped { issue } | SourceReadStageState::Deferred { issue } => {
-                    Some(issue.clone())
-                }
+                SourceReadStageState::Stopped { issue }
+                | SourceReadStageState::Refused { issue }
+                | SourceReadStageState::Deferred { issue } => Some(issue.clone()),
                 _ => None,
             }
         })
@@ -371,7 +371,7 @@ async fn a_refusal_stays_the_reason_through_the_next_poll_and_the_end_of_its_inc
     };
     let [refused] = owed(&runtime).await.try_into().unwrap();
     let reason = state(&refused);
-    assert!(matches!(reason, SourceReadStageState::Stopped { .. }) && reason.lacks_permission(), "{reason:?}");
+    assert!(matches!(reason, SourceReadStageState::Refused { .. }) && reason.lacks_permission(), "{reason:?}");
     let same = runtime.fixture.backend.activity.records.clone();
     runtime.next_baseline(same).await;
     let [still_waiting] = owed(&runtime).await.try_into().unwrap();

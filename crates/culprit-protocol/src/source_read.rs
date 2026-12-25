@@ -120,6 +120,7 @@ pub struct SourceReadStage<Focus, Answer> {
     pub state: SourceReadStageState<Answer>,
 }
 
+/// A refused question may be asked again while its incident goes on. A stopped one isn't.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
@@ -130,6 +131,7 @@ pub enum SourceReadStageState<Answer> {
     Answered { answer: Box<Answer> },
     Recovered,
     Stopped { issue: DiagnosticAnalysisIssue },
+    Refused { issue: DiagnosticAnalysisIssue },
 }
 
 impl<Answer> SourceReadStageState<Answer> {
@@ -150,16 +152,8 @@ fn belongs_to_episode<Focus: ReadFocus<Answer>, Answer>(focus: &Focus, episode: 
 
 impl<Answer> SourceReadStageState<Answer> {
     pub fn lacks_permission(&self) -> bool {
-        matches!(self, Self::Deferred { issue } | Self::Stopped { issue } if issue.lacks_permission())
-    }
-
-    pub fn is_refused(&self) -> bool {
-        matches!(self, Self::Deferred { issue } | Self::Stopped { issue } if issue.refused())
-    }
-
-    /// Whether the question may still be asked. What a server refused can be granted while its incident goes on.
-    fn is_open(&self) -> bool {
-        matches!(self, Self::Pending | Self::Deferred { .. }) || self.is_refused()
+        matches!(self, Self::Deferred { issue } | Self::Stopped { issue } | Self::Refused { issue }
+            if issue.lacks_permission())
     }
 }
 
@@ -167,17 +161,18 @@ impl<Answer: PartialEq> SourceReadStageState<Answer> {
     fn permits(&self, next: &Self) -> bool {
         self == next
             || match self {
-                _ if self.is_open() => {
-                    matches!(next, Self::Deferred { .. } | Self::Collecting | Self::Recovered | Self::Stopped { .. })
-                }
+                Self::Pending | Self::Deferred { .. } | Self::Refused { .. } => matches!(
+                    next,
+                    Self::Deferred { .. }
+                        | Self::Collecting
+                        | Self::Recovered
+                        | Self::Stopped { .. }
+                        | Self::Refused { .. }
+                ),
                 Self::Collecting => {
-                    matches!(next, Self::Answered { .. } | Self::Stopped { .. })
+                    matches!(next, Self::Answered { .. } | Self::Stopped { .. } | Self::Refused { .. })
                 }
-                Self::Pending
-                | Self::Deferred { .. }
-                | Self::Answered { .. }
-                | Self::Recovered
-                | Self::Stopped { .. } => false,
+                Self::Answered { .. } | Self::Recovered | Self::Stopped { .. } => false,
             }
     }
 }
@@ -208,12 +203,17 @@ impl<Focus: ReadFocus<Answer>, Answer> SourceReadStage<Focus, Answer> {
 
     /// An admitted owner remains owed without granting a replacement admission after a cold restore.
     pub fn needs_admission(&self) -> bool {
-        self.state.is_open()
+        matches!(
+            self.state,
+            SourceReadStageState::Pending
+                | SourceReadStageState::Deferred { .. }
+                | SourceReadStageState::Refused { .. }
+        )
     }
 
     /// A refused question isn't asked again once its incident is over, so that this incident doesn't stay open for it.
     fn cannot_start(&self, lifecycle: DiagnosticLifecycle) -> bool {
-        let was_asked = matches!(self.state, SourceReadStageState::Stopped { .. });
+        let was_asked = matches!(self.state, SourceReadStageState::Refused { .. });
         self.needs_admission()
             && (!self.focus.question().can_start_during(lifecycle)
                 || was_asked && lifecycle == DiagnosticLifecycle::Resolved)
@@ -221,7 +221,7 @@ impl<Focus: ReadFocus<Answer>, Answer> SourceReadStage<Focus, Answer> {
 
     /// One that the server has refused keeps this as its reason.
     fn awaits_recovery(&self, lifecycle: DiagnosticLifecycle) -> bool {
-        self.cannot_start(lifecycle) && !matches!(self.state, SourceReadStageState::Stopped { .. })
+        self.cannot_start(lifecycle) && !matches!(self.state, SourceReadStageState::Refused { .. })
     }
 
     pub fn owes_work(&self, lifecycle: DiagnosticLifecycle) -> bool {
@@ -239,6 +239,9 @@ impl<Focus: ReadFocus<Answer>, Answer> SourceReadStage<Focus, Answer> {
             Outcome::Admitted => matches!(self.state, SourceReadStageState::Collecting),
             Outcome::Stopped { issue } => {
                 matches!(&self.state,SourceReadStageState::Stopped{issue:actual} if issue==actual)
+            }
+            Outcome::Refused { issue } => {
+                matches!(&self.state, SourceReadStageState::Refused { issue: actual } if issue == actual)
             }
         }
     }

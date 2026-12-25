@@ -3,6 +3,7 @@
 use super::{
     FOCUSED_COOLDOWN_SECONDS, RouteBindings,
     evidence::resolve_optional_evidence,
+    refusals::without_answer,
     round_time::Round,
     routes::{PlanningPosition, PlanningQuestionCursor, RouteBinding},
 };
@@ -344,7 +345,7 @@ impl<'a> Questions<'a> {
                 defer_question(outbox, &candidate.intent, issue).await?;
             } else if episode.investigation_event.is_none() {
                 // The incident's state belongs to its general question, so its history says once what is missing.
-                let outcome = DiagnosticInvestigationOutcome::Stopped { issue };
+                let outcome = without_answer(issue);
                 let event = candidate.intent.record_attempt(None, SourceWorkState::NotStarted, outcome)?;
                 record_investigation(outbox, event).await?;
             }
