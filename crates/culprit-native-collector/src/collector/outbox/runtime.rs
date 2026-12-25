@@ -658,6 +658,12 @@ impl CaptureLease<'_> {
         self.reservation.entry.source_work = work;
         Ok(())
     }
+    /// Gives the reservation back, with its files and its room. Only for a read that sent nothing.
+    pub async fn withdraw(self) -> Result<()> {
+        self.outbox.files.run(|| move |files| files.withdraw(&self.reservation)).await?;
+        self.outbox.room.free();
+        Ok(())
+    }
     /// Retain the real collector API result separately from actual SourceWorkState/finalization.
     pub async fn finish_observed(self, outcome: CollectorCaptureOutcome, elapsed_ms: f64) -> Result<()> {
         let completion = super::connection_control::Completion::new(outcome, elapsed_ms)?;

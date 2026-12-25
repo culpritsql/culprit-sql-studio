@@ -23,6 +23,7 @@ use std::sync::{
 use tokio_util::sync::CancellationToken;
 
 mod failed_reads;
+mod withdrawn;
 
 #[derive(Clone, PartialEq, Eq)]
 enum Case {

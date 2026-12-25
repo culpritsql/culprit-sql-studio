@@ -1340,6 +1340,35 @@ impl<D: CaptureDomain> CaptureJournal<D> {
         Ok(())
     }
 
+    /// Forgets a reservation for which nothing was sent. Its files are gone already.
+    pub fn withdraw(&mut self, id: &str) -> Result<()> {
+        let tx = self.conn.transaction().map_err(failed_here!())?;
+        let capture_tx = CaptureTx::new(&tx);
+        if connection_control::pending(&JournalRead(&tx), id)?.is_some() {
+            connection_control::withdraw(&capture_tx, id)?;
+        }
+        Self::release_terminal_focus(&tx, id)?;
+        file_feeds::abandon(&capture_tx, id)?;
+        if is_pinned(&capture_tx, id)? {
+            return Err(locate_error!(problem(OutboxProblem::Integrity), "outbox.withdraw.still_referenced"));
+        }
+        let removed = tx
+            .execute(
+                "DELETE FROM captures WHERE observation_id=?1 AND state=?2 AND source_work IN (?3,?4)",
+                params![
+                    id,
+                    encode(&OutboxCaptureState::Capturing)?,
+                    encode(&SourceWorkState::NotStarted)?,
+                    encode(&SourceWorkState::Quiescent)?
+                ],
+            )
+            .map_err(failed_here!())?;
+        if removed != 1 {
+            return Err(locate_error!(problem(OutboxProblem::Integrity)));
+        }
+        tx.commit().map_err(failed_here!())
+    }
+
     /// Quarantined captures that an operator gave up and that no collector has logged yet.
     pub fn discarded_quarantines(&self) -> Result<Vec<DiscardedQuarantine>> {
         let mut query = self

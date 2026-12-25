@@ -234,7 +234,10 @@ async fn an_operator_can_discard_a_failed_read_unless_its_record_is_being_archiv
     assert_eq!(outbox.status(10, None).await.unwrap().captures, 0);
 }
 
-async fn reserve_for(outbox: &mut Outbox, purpose: AttemptPurpose) -> crate::collector::outbox::CaptureLease<'_> {
+pub(super) async fn reserve_for(
+    outbox: &mut Outbox,
+    purpose: AttemptPurpose,
+) -> crate::collector::outbox::CaptureLease<'_> {
     let route = crate::collector::analytical::test_support::fixture_capture_route("fixture");
     let (request, revision) = (original_request(), digest(b"exact-route"));
     outbox
