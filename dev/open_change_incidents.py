@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
-"""One open ALTER PROCEDURE that 20 sessions wait for must be one incident. Runs the whole collector beside it.
+"""One open ALTER PROCEDURE that other sessions wait for is one incident, and its first answer names the change.
 
-usage: python3 -B dev/open_change_incidents.py [--minutes 4] [--culprit PROGRAM] [--sessions PROGRAM] [--attach CONTAINER]
+usage: python3 -B dev/open_change_incidents.py [--waiting 3,8,20] [--minutes 2.2] [--culprit PROGRAM] [--sessions PROGRAM]
+                                               [--attach CONTAINER] [--keep FOLDER]
 
-It starts a disposable SQL Server, holds the change open, runs `culprit collect fleet`, and counts the incidents that the
-collector stored. It fails if there is more than one, or if the one doesn't name the session that holds the change.
+It starts a disposable SQL Server. For each number of waiting sessions it holds the change open, runs `culprit collect
+fleet` beside it, and judges what the collector stored. It says what is wrong with each run, and fails if anything is.
+The collector polls once a minute, so a run has to last longer than that to see a second poll of the same change.
 """
 
 import argparse
-import collections
+from datetime import datetime
 import json
 import os
 from pathlib import Path
@@ -16,23 +18,22 @@ import signal
 import subprocess
 import sys
 import tempfile
-import time
 
 from measure_investigations import BUDGET, IMAGE, Load, Server, built
 
-CALLERS = 20
+SECONDS_TO_THE_ANSWER = 10
 PASSWORD = "CULPRIT_COST_SA_PASSWORD"
 SETUP = [
     "CREATE OR ALTER PROCEDURE dbo.PlaceOrder @order int AS UPDATE dbo.PlacedOrders SET changes += 1 WHERE id = @order;",
     "DROP TABLE IF EXISTS dbo.PlacedOrders; CREATE TABLE dbo.PlacedOrders(id int PRIMARY KEY, changes int NOT NULL); "
-    "INSERT dbo.PlacedOrders SELECT value, 0 FROM STRING_SPLIT('" + ",".join(map(str, range(CALLERS))) + "', ',');",
+    "INSERT dbo.PlacedOrders SELECT TOP (64) ROW_NUMBER() OVER (ORDER BY object_id) - 1, 0 FROM sys.all_objects;",
 ]
 CHANGE = ("BEGIN TRAN; EXEC('ALTER PROCEDURE dbo.PlaceOrder @order int AS "
           "UPDATE dbo.PlacedOrders SET changes += 2 WHERE id = @order')")
 
 
 def collect(program, server, folder, seconds):
-    """The collector with one activity schedule, as a cluster runs it. Returns the last revision of each incident."""
+    """The collector with one activity schedule, as a cluster runs it. It leaves its events and its outbox in the folder."""
     home = folder / "home"
     home.mkdir(mode=0o700)
     connection = home / "connections.toml"
@@ -58,24 +59,81 @@ def collect(program, server, folder, seconds):
         except subprocess.TimeoutExpired:
             fleet.send_signal(signal.SIGINT)
             fleet.wait(timeout=60)
-    last = {}
-    for path in (folder / "outbox").glob("captures/*/operations.ndjson"):
+
+
+def versions(folder):
+    """What the collector wrote about each incident, the oldest version first."""
+    incidents = {}
+    for path in folder.glob("outbox/captures/*/operations.ndjson"):
         for line in path.read_text().splitlines():
             body = json.loads(line)["record"]["data"].get("body", {})
             if body.get("kind") == "diagnostic-revision":
-                episode = body["data"]["episode"]
-                if int(episode["revision"]) >= int(last.get(episode["id"], episode)["revision"]):
-                    last[episode["id"]] = episode
-    return list(last.values())
+                incidents.setdefault(body["data"]["episode"]["id"], []).append(body["data"])
+    return [sorted(written, key=lambda version: int(version["episode"]["revision"])) for written in incidents.values()]
+
+
+def unanswered(folder, incident, changing):
+    """Why the first answer about the change isn't good enough, or nothing."""
+    answered = next((version for version in incident if version["episode"]["analysis"] == "analyzed"), None)
+    if answered is None:
+        issues = [version["episode"]["issue"] for version in incident if version["episode"].get("issue")]
+        reasons = sorted({issue.get("stopped") or issue["kind"] for issue in issues})
+        return f"the incident has no answer after {len(incident)} versions, only {', '.join(reasons) or 'an open question'}"
+    took = datetime.fromisoformat(answered["analyzed_at"]) - datetime.fromisoformat(answered["episode"]["first_seen_at"])
+    capture = answered["episode"]["report"]["observation"]["capture"]["observation_id"]
+    manifest = json.loads((folder / "outbox/captures" / capture / "manifest.json").read_text())
+    answers = manifest["description"]["observation"]["data"]["header"]["data"]["result"]["answers"]
+    head = next((answer for answer in answers if answer["key"]["session"]["id"] == changing), None)
+    if head is None:
+        return f"the first answer doesn't say anything about session {changing}, which holds the change"
+    code = [head["statement"], (head.get("code") or {}).get("content", {}).get("text", {})]
+    if not any(text.get("state") == "available" for text in code):
+        return "the first answer doesn't show what the session with the change ran"
+    if not ((head.get("held") or {}).get("mode") or {}).get("changes_object"):
+        return "the first answer doesn't say that the session changes an object"
+    if not any((answer.get("waited_for") or {}).get("name") == "dbo.PlaceOrder" for answer in answers):
+        return "the first answer doesn't name the procedure"
+    if took.total_seconds() > SECONDS_TO_THE_ANSWER:
+        return f"the first answer came after {took.total_seconds():.1f} s, and {SECONDS_TO_THE_ANSWER} s are allowed"
+    return None
+
+
+def judge(folder, changing, waiting):
+    """What is wrong with one run. `waiting` are the sessions that the change holds up."""
+    involved = {changing, *waiting}
+    incidents = versions(folder)
+    about = [incident for incident in incidents if incident[0]["episode"]["signal"]["key"]["session"]["id"] in involved]
+    print(f"{len(waiting)} waiting sessions: {len(about)} incidents about the change, {len(incidents) - len(about)} about others")
+    wrong = []
+    if len(about) != 1:
+        wrong.append(f"one change opened {len(about)} incidents")
+    wrong += filter(None, (unanswered(folder, incident, changing) for incident in about))
+    for event in map(json.loads, (folder / "events").read_text().splitlines()):
+        if event["status"]["state"] != "complete":
+            wrong.append(f"{event['schedule']} ended with {event['status'].get('reason')}")
+    return wrong
+
+
+def held_open(program, sessions, server, folder, waiting, seconds):
+    with Load(server, sessions, [("release", 1, "once", CHANGE), ("shop", waiting, "once", "EXEC dbo.PlaceOrder @n")]):
+        changing = server.value("SELECT session_id FROM sys.dm_exec_sessions WHERE program_name = 'release'")
+        held = server.value("SELECT r.session_id FROM sys.dm_exec_requests r JOIN sys.dm_exec_sessions s ON s.session_id = r.session_id "
+                            "WHERE s.program_name = 'shop' AND r.wait_type LIKE 'LCK%'").split()
+        if len(held) != waiting:
+            raise RuntimeError(f"{len(held)} of {waiting} sessions wait for the change, so there is nothing to judge")
+        collect(program, server, folder, seconds)
+    return judge(folder, changing, held)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--minutes", type=float, default=4)
+    parser.add_argument("--waiting", default="3,8,20", help="how many sessions wait, one run for each number")
+    parser.add_argument("--minutes", type=float, default=2.2)
     parser.add_argument("--image", default=IMAGE)
     parser.add_argument("--attach", help="a running container, with its password in CULPRIT_COST_SA_PASSWORD")
     parser.add_argument("--culprit", help="the built culprit program")
     parser.add_argument("--sessions", help="the built mssql_workload example")
+    parser.add_argument("--keep", type=Path, help="keep what the collector stored in this folder")
     chosen = parser.parse_args()
     program = chosen.culprit or built(["build", "--locked", "-p", "culprit-cli"])
     sessions = chosen.sessions or built(["build", "--locked", "-p", "culprit-mssql-provider", "--example", "mssql_workload"])
@@ -83,20 +141,14 @@ def main():
         server.sql("IF DB_ID(N'measured') IS NULL CREATE DATABASE measured;")
         for statement in SETUP:
             server.sql(statement, database="measured")
-        with Load(server, sessions, [("release", 1, "once", CHANGE), ("shop", CALLERS, "once", "EXEC dbo.PlaceOrder @n")]):
-            changing = server.value("SELECT session_id FROM sys.dm_exec_sessions WHERE program_name = 'release'")
-            waiting = server.value("SELECT COUNT(*) FROM sys.dm_exec_requests r JOIN sys.dm_exec_sessions s ON s.session_id = r.session_id "
-                                   "WHERE s.program_name = 'shop' AND r.wait_type LIKE 'LCK%'")
-            if waiting != str(CALLERS):
-                raise RuntimeError(f"{waiting} of {CALLERS} sessions wait for the change, so there is nothing to count")
-            incidents = collect(program, server, Path(folder), chosen.minutes * 60)
-    kinds = collections.Counter(incident["signal"].get("condition", incident["signal"]["kind"]) for incident in incidents)
-    print(f"{len(incidents)} incidents: {dict(kinds)}")
-    if len(incidents) != 1:
-        return f"one open change with {CALLERS} waiting sessions opened {len(incidents)} incidents"
-    if f'"id": "{changing}"' not in json.dumps(incidents[0]):
-        return f"the incident doesn't name session {changing}, which holds the change"
-    return 0
+        failed = False
+        for waiting in map(int, chosen.waiting.split(",")):
+            run = (chosen.keep or Path(folder)) / str(waiting)
+            run.mkdir(parents=True, mode=0o700)
+            wrong = held_open(program, sessions, server, run, waiting, chosen.minutes * 60)
+            print("".join(f"  wrong: {problem}\n" for problem in wrong) or "  the first answer names the change\n", end="", flush=True)
+            failed |= bool(wrong)
+    return int(failed)
 
 
 if __name__ == "__main__":

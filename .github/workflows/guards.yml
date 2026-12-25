@@ -48,6 +48,7 @@ jobs:
         run: |
           python3 -B -m unittest discover -s dev -p test_catalog.py
           python3 -B -m unittest discover -s dev -p test_smoke_providers.py
+          python3 -B -m unittest discover -s dev -p test_open_change_incidents.py
           python3 -B -m unittest discover -s dev -p test_mysql_replication_fixture.py
           python3 -B -m unittest discover -s dev -p test_mysql_group_replication_fixture.py
           python3 -B -m unittest discover -s dev -p test_engine_roster.py
