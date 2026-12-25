@@ -632,14 +632,16 @@ fn configured_pattern(path: &str) -> Result<String> {
             && parts.next().is_some_and(|share| !share.is_empty())
             && parts.next().is_some_and(|file| !file.is_empty())
     });
-    if !(windows_drive || unix_absolute || unc_absolute)
+    // A new server has only the name here. SQL Server itself looks for it in its own log folder.
+    let bare_name = !path.contains(['/', '\\', ':']);
+    if !(windows_drive || unix_absolute || unc_absolute || bare_name)
         || path.chars().any(char::is_control)
         || path.contains(['*', '?', '#'])
     {
         return Err(configured_file_unavailable());
     }
     let (stem, extension) = path.rsplit_once('.').ok_or_else(configured_file_unavailable)?;
-    if !extension.eq_ignore_ascii_case("xel") || stem.ends_with(['/', '\\']) {
+    if !extension.eq_ignore_ascii_case("xel") || stem.is_empty() || stem.ends_with(['/', '\\']) {
         return Err(configured_file_unavailable());
     }
     Ok(format!("{stem}_*.{extension}"))

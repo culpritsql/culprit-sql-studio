@@ -72,6 +72,38 @@ async fn same_buffer_file_offset_and_identical_events_stay_distinct_and_mid_buff
 }
 
 #[tokio::test]
+async fn the_files_of_a_new_server_are_found_by_their_bare_name() {
+    for (configured, pattern) in [
+        ("system_health.xel", "system_health_*.xel"),
+        ("/var/opt/mssql/log/system_health.xel", "/var/opt/mssql/log/system_health_*.xel"),
+        (r"D:\Log\system_health.XEL", r"D:\Log\system_health_*.XEL"),
+        (r"\\files\events\system_health.xel", r"\\files\events\system_health_*.xel"),
+    ] {
+        let config = replace(&sys_health_config(), &[("file_path", Val::Text(configured.into()))]);
+        let mut io = FakeRead::new(vec![Ok(vec![config]), Ok(vec![])]);
+        let target = SystemHealthEventTarget::read(&mut io).await.unwrap();
+        target.read_incremental(&mut io, None, 3).await.unwrap();
+        assert!(matches!(&io.calls[1].parameters[2], SqlParameter::Text(sent) if sent == pattern), "{configured}");
+    }
+    for refused in [
+        r"log\system_health.xel",
+        "log/system_health.xel",
+        "D:system_health.xel",
+        "https://files.fixture.invalid/events/system_health.xel",
+        "system_*.xel",
+        "system_health",
+        "system_health.txt",
+        ".xel",
+        "/var/opt/mssql/log/.xel",
+    ] {
+        let config = replace(&sys_health_config(), &[("file_path", Val::Text(refused.into()))]);
+        let mut io = FakeRead::new(vec![Ok(vec![config])]);
+        let error = SystemHealthEventTarget::read(&mut io).await.unwrap_err();
+        assert_eq!(error.code, ErrorCode::Unsupported, "{refused}");
+    }
+}
+
+#[tokio::test]
 async fn missing_config_oversized_targets_permissions_and_database_session_guards_never_touch_azure_dl() {
     // Missing configuration -> Unsupported.
     let mut missing = FakeRead::new(vec![Ok(vec![])]);
