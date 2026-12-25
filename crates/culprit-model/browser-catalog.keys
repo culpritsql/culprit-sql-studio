@@ -793,6 +793,7 @@ insight.note.mysql_cannot_analyze
 insight.note.mysql_estimated
 insight.note.postgres_actual
 insight.note.postgres_estimated
+insight.note.sample_limit
 insight.note.sqlite
 insight.note.statistics_maintenance
 insight.note.yugabyte_actual
