@@ -57,8 +57,7 @@ async fn same_buffer_file_offset_and_identical_events_stay_distinct_and_mid_buff
     assert!(io.calls.iter().all(|call| !call.sql.contains("dm_xe_session_targets")));
 
     // Complete read of all 4 rows advances watermark to 1024 and marks unfiltered full event set complete.
-    let newest_first: Vec<_> = rows.into_iter().rev().collect();
-    let mut io_full = FakeRead::new(vec![Ok(newest_first)]);
+    let mut io_full = FakeRead::new(vec![Ok(rows)]);
     let complete = target.read_incremental(&mut io_full, None, 10).await.unwrap();
     assert_eq!(complete.observations.len(), 4);
     assert!(!complete.truncated && !complete.partial_buffer && !complete.has_row_gap);
@@ -81,15 +80,17 @@ async fn a_full_answer_keeps_the_newest_failures_and_leaves_out_the_oldest() {
         xel_row(file, offset, &at, &error_xml(&at, 701, 17, false))
     };
     let buffer = |file_offset| Some(XelBufferWatermark { file_name: file.into(), file_offset });
-    // The server sends the newest first: here three events in the buffer 1024 and two in the buffer 512.
-    let sent = [row(1024, 5), row(1024, 4), row(1024, 3), row(512, 2), row(512, 1)];
+    // The server sends the newest that fit, in any order: here three events in the buffer 1024 and two in the buffer 512.
+    let events = [row(512, 1), row(512, 2), row(1024, 3), row(1024, 4), row(1024, 5)];
     for (limit, seconds, truncated, partial_buffer, watermark) in [
         (2, vec![4, 5], true, true, None),
         (3, vec![3, 4, 5], true, false, buffer(1024)),
         (4, vec![2, 3, 4, 5], true, true, buffer(1024)),
         (5, vec![1, 2, 3, 4, 5], false, false, buffer(1024)),
     ] {
-        let mut io = FakeRead::new(vec![Ok(vec![sys_health_config()]), Ok(sent[..sent.len().min(limit + 1)].to_vec())]);
+        let mut sent = events[events.len().saturating_sub(limit + 1)..].to_vec();
+        sent.rotate_left(1);
+        let mut io = FakeRead::new(vec![Ok(vec![sys_health_config()]), Ok(sent)]);
         let target = SystemHealthEventTarget::read(&mut io).await.unwrap();
         let batch = target.read_incremental(&mut io, None, limit).await.unwrap();
         let kept: Vec<_> = batch.observations.iter().map(|event| event.timestamp.clone().unwrap()).collect();
@@ -104,12 +105,17 @@ async fn a_full_answer_keeps_the_newest_failures_and_leaves_out_the_oldest() {
 fn each_kind_of_failure_is_asked_for_by_its_own_name() {
     let sql = system_health_events_sql(false);
     for name in ["error_reported", "attention", "xml_deadlock_report"] {
-        assert_eq!(sql.matches(&format!("WHERE object_name=N'{name}'")).count(), 1, "{sql}");
+        assert_eq!(sql.matches(&format!("WHERE object_name=N'{name}'")).count(), 2, "{sql}");
     }
     // For a list of names SQL Server decodes every event of every file, and 50 MB of them already took longer than the
     // second that the read has.
     assert!(!sql.contains(" IN ("), "{sql}");
-    assert!(sql.contains("ORDER BY x.file_name DESC,x.file_offset DESC,x.timestamp_utc DESC"), "{sql}");
+    // Sorting all events with their text would write tens of megabytes to tempdb, so the first pass must not have it.
+    let (times, texts) = sql.split_once("SELECT TOP (@P1) /* culprit */").unwrap();
+    assert!(!times.contains("event_data"), "{sql}");
+    assert_eq!(texts.matches("(@P3,NULL,@file,@offset)").count(), 3, "{sql}");
+    // Events of the same millisecond can be more than fit, and then the newest must stay.
+    assert!(texts.contains("DATEADD(nanosecond,0,x.timestamp_utc)>=@oldest\nORDER BY x.timestamp_utc DESC"), "{sql}");
 }
 
 #[tokio::test]

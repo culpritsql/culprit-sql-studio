@@ -5,7 +5,7 @@ use crate::native_failures::extended_events::{
     ExtendedEventsFrame, MssqlExtendedEventObservation, MssqlExtendedEventsSnapshot,
 };
 use crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE;
-use crate::row::{NativeRow, integer, invalid_data, optional_integer, optional_text, text};
+use crate::row::{integer, invalid_data, optional_integer, optional_text, text};
 use crate::session::FrozenRequest;
 use crate::session::Opening;
 use crate::session::{ReadError, SqlServerSession};
@@ -61,31 +61,53 @@ WHERE c.name=N'system_health' AND target.name=N'event_file' AND target.package=N
 OPTION(MAXDOP 1,LOOP JOIN)"#;
 
 /// SQL Server decodes every event of every file for a list of names, but only the matching ones for a single name: 41 ms
-/// instead of 627 ms of CPU for 61 MB of files. The newest events come first, because a full answer is cut at its end.
+/// instead of 627 ms of CPU for 61 MB of files.
+fn named_events(columns: &str, start: &str) -> String {
+    ["error_reported", "attention", "xml_deadlock_report"]
+        .map(|name| {
+            format!(
+                "SELECT {columns} FROM sys.fn_xe_file_target_read_file(@P3,NULL,{start}) WHERE object_name=N'{name}'"
+            )
+        })
+        .join("\n UNION ALL ")
+}
+
+/// The newest events. Sorting all of them with their text took 70 MB of tempdb for 5,000 errors, so this finds the oldest
+/// event that still fits by its time alone, and then reads and sorts only the text from there on. Many events share one
+/// millisecond, so without that sort the newest could be the ones that don't fit. SQL Server finds nothing when it
+/// compares `timestamp_utc` itself, but compares the result of DATEADD correctly.
+///
 /// A read that goes on after a buffer keeps the order of the files instead, so that it can go on once more.
 pub fn system_health_events_sql(has_watermark: bool) -> String {
-    let events = if has_watermark {
-        "sys.fn_xe_file_target_read_file(@P3,NULL,@P4,@P5) x
-WHERE x.object_name IN (N'error_reported',N'attention',N'xml_deadlock_report')"
-            .to_owned()
+    let (newest, events) = if has_watermark {
+        let events = "sys.fn_xe_file_target_read_file(@P3,NULL,@P4,@P5) x
+WHERE x.object_name IN (N'error_reported',N'attention',N'xml_deadlock_report')";
+        (String::new(), events.to_owned())
     } else {
-        let named = ["error_reported", "attention", "xml_deadlock_report"].map(|name| {
-            format!(
-                "SELECT file_name,file_offset,timestamp_utc,event_data
- FROM sys.fn_xe_file_target_read_file(@P3,NULL,NULL,NULL) WHERE object_name=N'{name}'"
-            )
-        });
-        format!(
-            "({}) x\nORDER BY x.file_name DESC,x.file_offset DESC,x.timestamp_utc DESC",
-            named.join("\n UNION ALL ")
-        )
+        let newest = format!(
+            r#"DECLARE /* culprit */ @events TABLE(file_name nvarchar(260),file_offset bigint,timestamp_utc datetime2(7));
+INSERT @events {} OPTION(MAXDOP 1);
+DECLARE @oldest datetime2(7),@file nvarchar(260),@offset bigint;
+SELECT @oldest=timestamp_utc FROM @events ORDER BY timestamp_utc DESC
+ OFFSET @P1-1 ROWS FETCH NEXT 1 ROWS ONLY OPTION(MAXDOP 1);
+IF @oldest IS NOT NULL SELECT TOP (1) @file=e.file_name,@offset=e.file_offset
+ FROM (SELECT TOP (1) file_name,file_offset FROM @events WHERE timestamp_utc>=@oldest ORDER BY file_name,file_offset) f
+ JOIN @events e ON e.file_name<f.file_name OR (e.file_name=f.file_name AND e.file_offset<f.file_offset)
+ ORDER BY e.file_name DESC,e.file_offset DESC OPTION(MAXDOP 1);
+"#,
+            named_events("file_name,file_offset,timestamp_utc", "NULL,NULL")
+        );
+        let events = format!(
+            "({}) x\nWHERE @oldest IS NULL OR DATEADD(nanosecond,0,x.timestamp_utc)>=@oldest\nORDER BY x.timestamp_utc DESC",
+            named_events("file_name,file_offset,timestamp_utc,event_data", "@file,@offset")
+        );
+        (newest, events)
     };
     format!(
-        r#"SELECT TOP (@P1) /* culprit */
+        r#"{newest}SELECT TOP (@P1) /* culprit */
  x.file_name,x.file_offset,
  CONVERT(varchar(40),CAST(x.timestamp_utc AS datetime2(7)),127)+'Z' AS timestamp_utc,
- DATALENGTH(CAST(x.event_data AS nvarchar(max))) AS event_bytes,
- CASE WHEN DATALENGTH(CAST(x.event_data AS nvarchar(max)))<=@P2 THEN CAST(x.event_data AS nvarchar(max)) END AS event_xml
+ DATALENGTH(x.event_data) AS event_bytes,CASE WHEN DATALENGTH(x.event_data)<=@P2 THEN x.event_data END AS event_xml
 FROM {events}
 OPTION(MAXDOP 1)"#
     )
@@ -118,7 +140,7 @@ pub const PLATFORM_EDITION: &str = "SELECT /* culprit */ CAST(SERVERPROPERTY('En
 
 /// Exact buffer-level checkpoint for `sys.fn_xe_file_target_read_file`. `file_offset` identifies a buffer that
 /// can hold multiple events; `initial_offset` resumes after that entire buffer.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct XelBufferWatermark {
     pub file_name: String,
     pub file_offset: i64,
@@ -255,30 +277,42 @@ impl SystemHealthEventTarget {
             parameters.push(SqlParameter::Text(watermark.file_name.clone()));
             parameters.push(SqlParameter::Integer(watermark.file_offset));
         }
-        let mut rows = io
+        let rows = io
             .query(&system_health_events_sql(watermark.is_some()), parameters, limit + 1)
             .await
             .map_err(source_error)?;
-        let buffer = |row: &NativeRow| {
-            let (file_name, file_offset) = (text(row, "file_name")?, integer(row, "file_offset")?);
-            if file_name.is_empty() || file_offset < 0 {
-                return Err(invalid_data());
-            }
-            Ok(XelBufferWatermark { file_name, file_offset })
-        };
-        let left_out = rows.split_off(rows.len().min(limit)).first().map(buffer).transpose()?;
+        let mut rows = rows
+            .into_iter()
+            .map(|row| {
+                let (file_name, file_offset) = (text(&row, "file_name")?, integer(&row, "file_offset")?);
+                if file_name.is_empty() || file_offset < 0 {
+                    return Err(invalid_data());
+                }
+                let at = canonical_time(&text(&row, "timestamp_utc")?)?;
+                Ok((XelBufferWatermark { file_name, file_offset }, at, row))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        // The newest events come first here, and the one too many is the oldest.
+        if watermark.is_none() {
+            rows.sort_by(|(left, left_at, _), (right, right_at, _)| (right, right_at).cmp(&(left, left_at)));
+        }
+        let left_out = rows.split_off(rows.len().min(limit)).into_iter().next().map(|(buffer, ..)| buffer);
         if watermark.is_none() {
             rows.reverse();
         }
-        let buffers = rows.iter().map(buffer).collect::<Result<Vec<_>>>()?;
         let truncated = left_out.is_some();
-        let partial_buffer = left_out.as_ref().is_some_and(|cut| buffers.contains(cut));
-        let completed_watermark =
-            buffers.into_iter().rev().find(|read| Some(read) != left_out.as_ref()).or_else(|| watermark.cloned());
+        let partial_buffer = rows.iter().any(|(buffer, ..)| Some(buffer) == left_out.as_ref());
+        let completed_watermark = rows
+            .iter()
+            .rev()
+            .map(|(buffer, ..)| buffer)
+            .find(|buffer| Some(*buffer) != left_out.as_ref())
+            .or(watermark)
+            .cloned();
 
         let mut observations = Vec::new();
         let mut has_row_gap = false;
-        for row in &rows {
+        for (_, row_timestamp_utc, row) in &rows {
             let event_bytes = optional_integer(row, "event_bytes")?.ok_or_else(invalid_data)?;
             if event_bytes < 0 {
                 return Err(invalid_data());
@@ -291,9 +325,8 @@ impl SystemHealthEventTarget {
                 has_row_gap = true;
                 continue;
             };
-            let row_timestamp_utc = canonical_time(&text(row, "timestamp_utc")?)?;
             let position = crate::row::narrow::<u32>(observations.len())?;
-            match decode_single_event(&xml, Some(&row_timestamp_utc), position) {
+            match decode_single_event(&xml, Some(row_timestamp_utc), position) {
                 Some(observation) => observations.push(observation),
                 None => has_row_gap = true,
             }
