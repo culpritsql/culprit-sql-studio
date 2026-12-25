@@ -678,11 +678,11 @@ async fn scoped_query_and_operational_replay_require_the_catalogs_exact_target()
     let target = source.target.clone();
     let foreign = foreign_column_catalog().await;
     let same = column_catalog(target.clone(), "observed_column", 412).await;
-    let foreign = foreign.verified_original().unwrap();
+    let foreign_original = foreign.verified_original().unwrap();
     let same = same.verified_original().unwrap();
     let foreign = catalogs::CatalogContext::from_catalog_primary_in(
-        &foreign,
-        &[&foreign],
+        &foreign_original,
+        &[&foreign_original],
         &culprit_portable_roster::builtin_roster(),
     )
     .unwrap();
@@ -779,6 +779,12 @@ async fn scoped_query_and_operational_replay_require_the_catalogs_exact_target()
     };
     assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
 
+    // Checks read the operational capture of SQL Server. Here it owns what was foreign to the query.
+    let mssql = culprit_portable_roster::engine_ids::MSSQL;
+    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&mssql)).unwrap();
+    let owner = roster.require(&mssql).unwrap();
+    let scope = RetainedAccess::resolve(&roster, owner.id()).unwrap();
+    let target = foreign_original.source().target.clone();
     let operation = ReadOnlyFixture::capture_selected(
         snapshot_source(target, "native-operation", SnapshotDataset::Operational, 0),
         vec![],
@@ -788,12 +794,14 @@ async fn scoped_query_and_operational_replay_require_the_catalogs_exact_target()
     )
     .await;
     let operation = operation.verified_original().unwrap();
-    let operation_catalogs = catalogs::CatalogContext::from_originals_with(&operation, &[&same], scope).unwrap();
+    let operation_catalogs =
+        catalogs::CatalogContext::from_originals_with(&operation, &[&foreign_original], scope).unwrap();
     let admitted = analyze_operational_original_in(&operation, &operation_catalogs, &pipeline, &roster, owner).unwrap();
-    assert!(admitted.report.snapshot.columns.iter().any(|column| column.name == "observed_column"));
+    assert!(admitted.report.snapshot.columns.iter().any(|column| column.name == "foreign_only"));
     let other =
         culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::SQLITE).unwrap();
-    for (catalog, owner) in [(&operation_catalogs, other), (&foreign, owner), (&query_catalogs, owner)] {
+    // `standalone` belongs to another engine, and `foreign` to another capture of the same database.
+    for (catalog, owner) in [(&operation_catalogs, other), (&standalone, owner), (&foreign, owner)] {
         let Err(error) = analyze_operational_original_in(&operation, catalog, &pipeline, &roster, owner) else {
             panic!("foreign catalog or handle reached retained operational projection");
         };
@@ -1626,14 +1634,16 @@ async fn an_operational_source_label_cannot_select_another_engines_storage_proje
     let analyze = |input: &NativeProjection<'_>, owner| {
         analyze_operational_original_in(input, &catalogs::CatalogContext::default(), &pipeline, &roster, owner)
     };
-    let target = CollectionTarget::Database(culprit_model::DatabaseIdentity::server(
-        postgres.id(),
-        "orders",
-        "fixture.invalid",
-        5432,
-        None,
-    ));
-    for (sequence, name) in [(470, "native-storage"), (471, source_id::FILE_CAPACITY)] {
+    let target = |engine, port| {
+        let database = culprit_model::DatabaseIdentity::server(engine, "orders", "fixture.invalid", port, None);
+        CollectionTarget::Database(database)
+    };
+    let (postgres_target, mssql_target) = (target(postgres.id(), 5432), target(mssql.id(), 1433));
+    for (sequence, target, name) in [
+        (470, &postgres_target, "native-storage"),
+        (471, &postgres_target, source_id::FILE_CAPACITY),
+        (472, &mssql_target, source_id::FILE_CAPACITY),
+    ] {
         let mut source = snapshot_source(target.clone(), "native-operation", SnapshotDataset::Operational, 0);
         let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { unreachable!() };
         snapshot.sources = vec![StateSourceCoverage::collected(name.into(), 0)];
@@ -1646,14 +1656,19 @@ async fn an_operational_source_label_cannot_select_another_engines_storage_proje
         )
         .await;
         let mut original = capture.verified_original().unwrap();
-        let report = analyze(&original, postgres).unwrap().report;
-        assert_eq!(report.snapshot.server.engine, postgres.id());
-        assert!(report.snapshot.source_outcome(source_id::FILE_CAPACITY).is_none());
-        assert!(report.sections.database_properties().is_none());
-
-        assert_eq!(analyze(&original, mssql).err().unwrap().detail, DeliveryProblem::Integrity.error().detail);
+        let refused = DeliveryProblem::Integrity.error().detail;
+        assert_eq!(analyze(&original, postgres).err().unwrap().detail, refused);
+        if target == &postgres_target {
+            // No check reads a saved operational capture of another engine than SQL Server today. So PostgreSQL's is
+            // refused under either label, and SQL Server as its owner doesn't open it either.
+            assert_eq!(analyze(&original, mssql).err().unwrap().detail, refused);
+            continue;
+        }
+        let report = analyze(&original, mssql).unwrap().report;
+        assert_eq!(report.snapshot.server.engine, mssql.id());
+        assert!(report.snapshot.source_outcome(source_id::FILE_CAPACITY).is_some());
         original.receipt.source_scope_id = digest(b"foreign scope");
-        assert_eq!(analyze(&original, postgres).err().unwrap().detail, DeliveryProblem::Integrity.error().detail);
+        assert_eq!(analyze(&original, mssql).err().unwrap().detail, refused);
     }
 }
 
