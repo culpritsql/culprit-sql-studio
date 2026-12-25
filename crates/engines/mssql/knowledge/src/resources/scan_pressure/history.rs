@@ -76,7 +76,7 @@ fn wait_snapshot(
         Err(error) => (
             StateSourceCoverage::unavailable(
                 sources::WAITS.name.into(),
-                error.code,
+                culprit_model::SourceFailure::of(&error, crate::rights::STATE),
                 Some(CollectionStop::from_error(&error)),
             ),
             Vec::new(),

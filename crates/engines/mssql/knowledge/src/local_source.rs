@@ -8,7 +8,7 @@ use crate::session::{ReadError, SqlServerSession, stops_remaining_reads};
 use crate::sql_parameter::SqlParameter;
 use culprit_model::{
     Error, ErrorCode, NativeIdentity, ObservationBounds, Result, SharedResourceIdentity, SharedResourceKind,
-    UnplacedAnswer, error::DatabaseFailure,
+    SourceFailure, UnplacedAnswer, error::DatabaseFailure,
 };
 use culprit_protocol::{CollectionStop, NativeReadContext, SourcePartition};
 #[cfg(any(test, feature = "native-test-support"))]
@@ -28,7 +28,7 @@ pub struct Context {
     pub recovery_fork_guid: Option<String>,
     pub instance: Option<instance::Context>,
     pub database_wide: bool,
-    pub qualification_error: Option<ErrorCode>,
+    pub qualification_error: Option<SourceFailure>,
     process: Option<process::ProcessEpoch>,
     connection_generation: Option<u64>,
 }
@@ -98,7 +98,7 @@ impl Context {
     /// Without an answer from the views about the running server, nobody knows which server the rows are from. That is
     /// what the server refused, and it doesn't make it another one.
     pub fn require_server(&self) -> Result<()> {
-        match self.qualification_error {
+        match self.qualification_error.as_ref().map(SourceFailure::code) {
             Some(ErrorCode::PermissionDenied) => {
                 Err(Error::database(ErrorCode::PermissionDenied, DatabaseFailure::Permission, None))
             }
@@ -267,13 +267,13 @@ async fn read_initial_context<R: SqlServerSession>(
     let (instance, error) = match observed {
         Ok(context) => (context, None),
         Err(error) if stops_remaining_reads(&error) => return Err(error),
-        Err(error) => (None, Some(error.code)),
+        Err(error) => (None, Some(SourceFailure::of(&error, crate::rights::SERVER_STATE))),
     };
     let identity = IdentityDetail::for_native_edition(platform.edition);
     let mut result = read_projection(reader, Address { host, port }, identity, instance, error, detail).await?;
     if connection_generation != reader.connection_generation() {
         result.0.instance = None;
-        result.0.qualification_error = Some(ErrorCode::ConnectionFailed);
+        result.0.qualification_error = Some(ErrorCode::ConnectionFailed.into());
     }
     if result.0.activity.edition != platform.edition
         || result.0.activity.major != platform.major
@@ -320,7 +320,7 @@ async fn read_projection<R: SqlServerSession>(
     address: Address<'_>,
     identity: IdentityDetail,
     instance: Option<instance::Context>,
-    qualification_error: Option<ErrorCode>,
+    qualification_error: Option<SourceFailure>,
     detail: Detail,
 ) -> Result<(Context, NativeRow)> {
     let rows = reader
@@ -339,7 +339,7 @@ pub fn decode(
     port: u16,
     identity: IdentityDetail,
     instance: Option<instance::Context>,
-    qualification_error: Option<ErrorCode>,
+    qualification_error: Option<SourceFailure>,
 ) -> Result<Context> {
     let (activity, database_wide) = ActivityContext::observed(row, host, port, identity)?;
     let database_id = crate::row::narrow::<u32>(integer(row, "selected_database_id")?)?;

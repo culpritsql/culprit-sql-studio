@@ -11,12 +11,13 @@ use super::{
     recipes::{Releases, Route, TELEMETRY, check_release},
 };
 use crate::family::{
+    rights::ALL_STATS,
     statement_history::{StatementMemory, StatementRead},
     statement_selection::{MAX_LISTED, Selection, listed_within},
 };
 use crate::paged_capture::{PageHeader, PageRead as Recipe, PageRow};
 use crate::settings::cohort::PostgresSettingsContext;
-use culprit_model::{Engine, Error, ErrorCode, MeasurementScope, Result, SharedResourceIdentity};
+use culprit_model::{Engine, Error, ErrorCode, MeasurementScope, Result, SharedResourceIdentity, SourceFailure};
 use culprit_protocol::{
     CollectionBudget, CollectionStop, CollectionSubject, CollectionTarget, NativeReadContext, SnapshotRecheck,
     SnapshotScope, SourcePartition,
@@ -375,13 +376,13 @@ impl PageObservation {
                             native::memory::Access::Available => SnapshotScope::Available {
                                 source,
                                 complete: memory_after == native::memory::Access::Available,
-                                error_code: (memory_after != native::memory::Access::Available)
-                                    .then_some(ErrorCode::PermissionDenied),
+                                failure: (memory_after != native::memory::Access::Available)
+                                    .then(|| SourceFailure::missing(ALL_STATS)),
                                 unread_counts: Vec::new(),
                                 part: None,
                             },
                             native::memory::Access::Restricted => {
-                                SnapshotScope::Unavailable { source, error_code: ErrorCode::PermissionDenied }
+                                SnapshotScope::Unavailable { source, failure: SourceFailure::missing(ALL_STATS) }
                             }
                             native::memory::Access::Unsupported => SnapshotScope::NotApplicable { source },
                         };
@@ -391,10 +392,10 @@ impl PageObservation {
                     SnapshotScope::Available {
                         source,
                         complete: complete_scope && recovery_scope,
-                        error_code: if !recovery_scope {
-                            Some(ErrorCode::Unsupported)
+                        failure: if !recovery_scope {
+                            Some(ErrorCode::Unsupported.into())
                         } else {
-                            (!complete_scope).then_some(ErrorCode::PermissionDenied)
+                            (!complete_scope).then(|| SourceFailure::missing(ALL_STATS))
                         },
                         unread_counts: Vec::new(),
                         part: None,

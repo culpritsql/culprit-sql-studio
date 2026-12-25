@@ -112,7 +112,7 @@ impl CapturedSamples {
     }
 
     fn unavailable(&mut self, client: &impl Session, read: &Read, error: Error) -> Result<()> {
-        let availability = Availability::settled_failure(client.shutdown(), &error).ok_or(error)?;
+        let availability = Availability::settled_failure(client.shutdown(), &error, read).ok_or(error)?;
         self.sources.push(availability.coverage(read));
         Ok(())
     }

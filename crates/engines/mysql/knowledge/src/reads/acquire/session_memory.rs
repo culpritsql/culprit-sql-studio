@@ -2,11 +2,14 @@
 use crate::session_memory::{SessionMemoryContext, SessionMemoryObservation, SessionMemorySnapshot};
 use crate::{
     probe::Probe,
+    reads::capture::recipes::rights::INSTRUMENTS,
     reads::native::{self, session_memory as native_memory},
     reads::session::{QueryRead, SessionHost, confirmed_result},
     reads::sources,
 };
-use culprit_model::{Coverage, Error, ErrorCode, NativeIdentity, Result, SharedResourceIdentity, StateSourceCoverage};
+use culprit_model::{
+    Coverage, Error, ErrorCode, NativeIdentity, Result, SharedResourceIdentity, SourceFailure, StateSourceCoverage,
+};
 use culprit_protocol::SettledSession;
 use culprit_protocol::{CollectionBudget, CollectionStop};
 use std::{collections::BTreeMap, sync::Arc};
@@ -57,13 +60,12 @@ impl Capture {
 
     pub fn source_coverage(&self) -> StateSourceCoverage {
         let complete = !self.truncated && self.contexts_available && !self.tracking_disabled();
-        let mut coverage = StateSourceCoverage::observed(
+        StateSourceCoverage::observed(
             sources::SESSION_MEMORY.name.into(),
             self.snapshot.observations.len() as u32,
             complete,
-        );
-        coverage.error_code = self.context_failure.as_ref().map(|error| error.code);
-        coverage
+        )
+        .with_failure(self.context_failure.as_ref().map(|error| SourceFailure::of(error, INSTRUMENTS)))
     }
 }
 

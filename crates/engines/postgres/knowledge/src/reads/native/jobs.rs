@@ -16,7 +16,7 @@ use crate::timescale::jobs::{
         TimescaleJobRunWindow, TimescaleJobViewKind, TimescaleJobViewState, TimescaleMaterializationObjective,
     },
 };
-use culprit_model::{ErrorCode, Result, StateSourceCoverage, error::DeclaredRight};
+use culprit_model::{Result, StateSourceCoverage, error::DeclaredRight};
 use culprit_protocol::{CollectionBudget, CollectionStop, NativeReadContext, SourcePartition};
 
 #[cfg(test)]
@@ -140,12 +140,7 @@ async fn read_states<R: QueryRead>(
         coverage.stopped = Some(CollectionStop::RowLimit);
     }
     if stats.is_none() {
-        coverage.error_code = Some(
-            catalog
-                .unavailable(TIMESCALE_JOBS_SOURCE, TimescaleJobViewKind::Statistics)
-                .error_code
-                .unwrap_or(ErrorCode::Unsupported),
-        );
+        coverage = coverage.with_failure(Some(catalog.failure(TimescaleJobViewKind::Statistics)));
     }
     Ok(coverage)
 }

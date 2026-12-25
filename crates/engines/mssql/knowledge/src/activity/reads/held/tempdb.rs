@@ -13,13 +13,14 @@ use crate::request_work::task_space::{
     NativeTaskSpace as TaskSpaceObservation, NativeTaskSpaceSnapshot as TaskSpaceSnapshot, TaskRequestCheck,
     TaskRequestContext, TaskRequestState, TaskSpaceIdentity,
 };
+use crate::rights;
 use crate::row::{
     NativeRow, RowError, boolean, decode_rows, integer, invalid_data, optional_count, optional_counter, optional_text,
 };
 use crate::session::{ReadError, SqlServerSession, stops_remaining_reads};
 use crate::sql_parameter::SqlParameter;
 use culprit_model::plan::PayloadUnavailable;
-use culprit_model::{ObservationBounds, Result, coverage::UnreadCount};
+use culprit_model::{ObservationBounds, Result, SourceFailure, coverage::UnreadCount};
 use culprit_protocol::{ActivityDetailStatus, CollectionStop, LocalResourceReadScope};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -34,7 +35,7 @@ pub struct TaskSpaceCapture {
     /// SQL Server answered a login without the documented right, so other tasks may be missing.
     pub partly_visible: bool,
     pub context_complete: bool,
-    pub context_error_code: Option<culprit_model::ErrorCode>,
+    pub failure: Option<SourceFailure>,
 }
 
 #[derive(Clone, Copy)]
@@ -46,7 +47,7 @@ enum TaskSpaceProfile {
 
 struct RequestChecks {
     rows: BTreeMap<usize, Check>,
-    error_code: Option<culprit_model::ErrorCode>,
+    failure: Option<SourceFailure>,
 }
 
 impl<R: SqlServerSession> ActivityReader<R> {
@@ -162,12 +163,12 @@ impl<R: SqlServerSession> ActivityReader<R> {
         {
             return Err(CollectionStop::SourceChanged.error());
         }
-        let detail_error = match details {
-            ActivityDetailStatus::Unavailable { code } => Some(code),
+        let detail_failure = match details {
+            ActivityDetailStatus::Unavailable { code } => Some(SourceFailure::coded(code, rights::STATE)),
             _ => None,
         };
-        let context_error_code = before.error_code.or(after.error_code).or(detail_error);
-        let context_complete = context_error_code.is_none()
+        let context_failure = before.failure.or(after.failure).or(detail_failure);
+        let context_complete = context_failure.is_none()
             && observations.iter().all(|row| row.request_context() == TaskRequestContext::CheckedAtBounds);
         let snapshot = TaskSpaceSnapshot {
             source: crate::sources::TASK_SPACE.name.into(),
@@ -185,13 +186,13 @@ impl<R: SqlServerSession> ActivityReader<R> {
             limited,
             partly_visible: !documented,
             context_complete,
-            context_error_code,
+            failure: context_failure.or_else(|| (!documented).then(|| SourceFailure::missing(rights::SERVER_STATE))),
         })
     }
 
     async fn task_space_checks(&mut self, frame: &ActivityFrame, indices: &[usize]) -> Result<RequestChecks> {
         match self.request_participants(frame, indices).await {
-            Ok(rows) => Ok(RequestChecks { rows, error_code: None }),
+            Ok(rows) => Ok(RequestChecks { rows, failure: None }),
             Err(error) if stops_remaining_reads(&error) => Err(error),
             Err(error)
                 if error.detail.is_none()
@@ -200,7 +201,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
                         culprit_model::ErrorCode::PermissionDenied | culprit_model::ErrorCode::Unsupported
                     ) =>
             {
-                Ok(RequestChecks { rows: BTreeMap::new(), error_code: Some(error.code) })
+                Ok(RequestChecks { rows: BTreeMap::new(), failure: Some(SourceFailure::of(&error, rights::STATE)) })
             }
             Err(error) => Err(error),
         }

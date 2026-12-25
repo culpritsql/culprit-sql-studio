@@ -6,14 +6,16 @@ use crate::{
         self, MysqlEventCatalogLayout, MysqlEventSchedulerSetting, MysqlEventsMetadata,
         SOURCE as MYSQL_SCHEDULED_EVENTS_SOURCE,
     },
-    reads::{Availability, AvailabilityRule, ServerFeatures},
+    reads::{Availability, AvailabilityRule, ServerFeatures, capture::recipes::rights::EVENTS},
 };
 use crate::{
     reads::session::QueryRead,
     reads::session::Rec,
     reads::{Flavor, session::Target},
 };
-use culprit_model::{Error, ErrorCode, ObservationBounds, Result, StateSourceCoverage, time::canonical_time};
+use culprit_model::{
+    Error, ErrorCode, ObservationBounds, Result, SourceFailure, StateSourceCoverage, time::canonical_time,
+};
 use culprit_protocol::{CollectionBudget, CollectionStop, NativeReadContext, SourcePartition};
 use std::collections::BTreeSet;
 
@@ -208,7 +210,7 @@ fn unavailable(error: Error) -> Result<StateSourceCoverage> {
     {
         return Err(error);
     }
-    Ok(StateSourceCoverage::unavailable(MYSQL_SCHEDULED_EVENTS_SOURCE.into(), error.code, None))
+    Ok(StateSourceCoverage::unavailable(MYSQL_SCHEDULED_EVENTS_SOURCE.into(), SourceFailure::of(&error, EVENTS), None))
 }
 async fn layout<R: QueryRead>(reader: &mut R) -> Result<bool> {
     let rows = reader.read(&jobs::layout_query(), vec![], jobs::COLUMNS.len() + 1).await?;

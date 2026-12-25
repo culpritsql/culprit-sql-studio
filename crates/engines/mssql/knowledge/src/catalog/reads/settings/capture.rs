@@ -86,7 +86,7 @@ impl Capture {
         held.confirm_after(io, &result)?;
         let batch = match result {
             Ok(batch) => batch,
-            Err(error) => return source_failure(source, error),
+            Err(error) => return source_failure(source, error, crate::rights::STATE),
         };
         let count = crate::row::narrow::<u32>(batch.len())?;
         rows.extend(batch);

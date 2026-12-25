@@ -7,10 +7,13 @@ use super::{
     recipes::{Releases, TELEMETRY, check_release},
 };
 use crate::{
-    family::activity_point::{BackendPoint, acquire},
+    family::{
+        activity_point::{BackendPoint, acquire},
+        rights::ALL_STATS,
+    },
     transaction_metadata::native_wait_class,
 };
-use culprit_model::{Error, ErrorCode, MeasurementScope, Result, StateSourceCoverage, t};
+use culprit_model::{Error, ErrorCode, MeasurementScope, Result, SourceFailure, StateSourceCoverage, t};
 use culprit_protocol::text_query::{QueryRead, ReadBinding};
 use culprit_protocol::{
     CollectionBudget, CollectionStop,
@@ -77,7 +80,7 @@ pub async fn capture<R: QueryRead>(
         StateSourceCoverage::observed(SOURCE.into(), observations.len() as u32, visible && qualified && !read.limited)
             .with_unread_lock_waits(read.unread_lock_waits);
     if !completion.full_visibility {
-        coverage.error_code = Some(ErrorCode::PermissionDenied);
+        coverage = coverage.with_failure(Some(SourceFailure::missing(ALL_STATS)));
     }
     if read.limited {
         coverage.stopped = Some(CollectionStop::RowLimit);

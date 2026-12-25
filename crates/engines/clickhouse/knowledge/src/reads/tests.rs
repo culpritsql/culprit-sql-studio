@@ -1,7 +1,8 @@
 use std::collections::BTreeSet;
 
 use culprit_model::{
-    EngineId, Error, ErrorCode, Roster, SourceContinuity, SourceOutcome, SourceState, StateSourceCoverage, UtcInstant,
+    EngineId, Error, ErrorCode, MissingRight, Roster, SourceContinuity, SourceOutcome, SourceState,
+    StateSourceCoverage, UtcInstant,
     identity::FocusedRequestBinding,
     plan::{DefinitionPayload, PayloadUnavailable},
 };
@@ -194,25 +195,21 @@ fn scan_opt_ins_do_not_switch_to_background_reads() {
 #[test]
 fn a_recipe_names_the_tables_that_its_statements_read() {
     for recipe in recipes() {
-        let words = recipe
-            .templates()
-            .flat_map(|sql| sql.split(|letter: char| !(letter.is_alphanumeric() || "._".contains(letter))));
-        // A column can follow its table.
-        let tables: BTreeSet<_> = words.filter_map(|word| word.strip_prefix("system.")?.split('.').next()).collect();
         let [right] = recipe.rights else { panic!("{} names {:?}", recipe.id, recipe.rights) };
-        let tables = tables.into_iter().collect::<Vec<_>>().join(" + ");
-        assert_eq!(right.right, format!("SELECT ON system.{tables}"), "{}", recipe.id);
+        assert_eq!(right.right, rights::to_read(&recipe.templates().collect::<Vec<_>>()), "{}", recipe.id);
     }
 }
 
 #[test]
 fn coverage_distinguishes_permission_denied_partial_and_completed_zero() {
     let denied = Error::new(ErrorCode::PermissionDenied, culprit_model::message!("provider.clickhouse.response"));
-    let failure = Availability::settled_failure(culprit_protocol::SourceShutdown::Quiescent, &denied).unwrap();
     let source = &Replicas::READ;
+    let failure = Availability::settled_failure(culprit_protocol::SourceShutdown::Quiescent, &denied, source).unwrap();
     assert_eq!(failure.coverage(source).state, SourceState::Unavailable);
     assert_eq!(failure.coverage(source).error_code, Some(ErrorCode::PermissionDenied));
-    assert!(Availability::settled_failure(culprit_protocol::SourceShutdown::Unconfirmed, &denied).is_none());
+    let right = MissingRight::Named { rights: vec!["SELECT ON system.replicas".into()] };
+    assert_eq!(failure.coverage(source).missing_right, Some(right), "only what this source needs");
+    assert!(Availability::settled_failure(culprit_protocol::SourceShutdown::Unconfirmed, &denied, source).is_none());
     let empty = Availability::Observed { records: 0, complete: true }.coverage(source);
     let partial = Availability::Observed { records: 0, complete: false }.coverage(source);
     assert_eq!(empty.state, SourceState::Empty);

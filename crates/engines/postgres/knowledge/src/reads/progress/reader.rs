@@ -46,8 +46,10 @@ impl NativeProgress {
     }
     fn finish(self, context: NativeReadContext, binding: FocusedRequestBinding) -> PostgresProgressFrame {
         let (source, unavailable, records) = match &self {
-            Self::Maintenance(read) => (read.source, read.unavailable, u32::from(read.observation.is_some())),
-            Self::CurrentWork(read) => (copy::COPY_SOURCE, read.unavailable, u32::from(read.observation.is_some())),
+            Self::Maintenance(read) => (read.source, read.unavailable.clone(), u32::from(read.observation.is_some())),
+            Self::CurrentWork(read) => {
+                (copy::COPY_SOURCE, read.unavailable.clone(), u32::from(read.observation.is_some()))
+            }
         };
         let membership = if records != 0 {
             FocusedRequestMembership::Observed
@@ -57,7 +59,7 @@ impl NativeProgress {
             FocusedRequestMembership::NotObserved
         };
         let coverage = match unavailable {
-            Some(code) => StateSourceCoverage::unavailable(source.into(), code, None),
+            Some(failure) => StateSourceCoverage::unavailable(source.into(), failure, None),
             None => StateSourceCoverage::observed(
                 source.into(),
                 records,

@@ -253,7 +253,7 @@ async fn permission_gaps_stay_unqualified_but_terminal_native_failures_stop_befo
     );
     let authority = initial(&mut partial).await.unwrap();
     assert!(!authority.is_qualified());
-    assert_eq!(authority.qualification_error, Some(ErrorCode::PermissionDenied));
+    assert_eq!(authority.qualification_error.as_ref().map(|failure| failure.code()), Some(ErrorCode::PermissionDenied));
     assert!(authority.capture_context().unwrap().epoch.is_none());
     assert_eq!(partial.query_count(), 3);
     let mut terminal =

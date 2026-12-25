@@ -251,7 +251,7 @@ impl FrozenDeclaration for Capture {
                     coverage
                 }
                 Ok(None) => StateSourceCoverage::not_applicable(source),
-                Err(error) => crate::session::source_failure(source, error)?,
+                Err(error) => crate::session::source_failure(source, error, crate::rights::STATE)?,
             };
             sources.push(coverage);
         }

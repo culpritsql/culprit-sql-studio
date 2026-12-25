@@ -183,8 +183,8 @@ fn qualify(authority: Context, row: &crate::row::NativeRow) -> Result<LookupCont
     let unavailable = if !supports_page_info(authority.activity.edition, authority.activity.major, page_info_available)
     {
         Some(PageWaitResolution::Unsupported)
-    } else if let Some(error) = authority.qualification_error {
-        Some(super::error_resolution(error))
+    } else if let Some(failure) = &authority.qualification_error {
+        Some(super::error_resolution(failure.code()))
     } else if !boolean(row, "page_permission")? {
         Some(PageWaitResolution::PermissionDenied)
     } else {

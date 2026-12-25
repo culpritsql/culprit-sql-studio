@@ -1252,6 +1252,10 @@ refusal that no right of the read explains, for example a login without access t
 `missing-right`, `unapproved-release`, `switched-off` or `read-only`, and `needs` names the right, the approved
 releases or the setting.
 
+Many reads ask several views, and a server can refuse some of them and answer the others. Such a read goes on. In its
+result, each refused source has the right for this one view in `missing_right`, with the kind `named`. The report shows
+its name. If nobody knows which right is missing, the kind is `not-known`.
+
 A saved connection that can't be used stops only its own targets. That can be a missing connection, one of an engine
 that this build lacks, or a sign-in that can't work unattended. The start names each such target in a gap
 `connection-unusable` with the cause, sends nothing to its server and goes on with all others. Correct the connection

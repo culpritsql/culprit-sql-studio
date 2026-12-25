@@ -2,7 +2,7 @@
 use super::*;
 use crate::replication::hyperscale::MSSQL_HYPERSCALE_REPLICAS_SOURCE;
 use crate::replication::samples::MSSQL_AZURE_REPLICA_STATE_SOURCE;
-use culprit_model::{Error, ErrorCode, ErrorDetail, StateSourceCoverage, coverage::UnreadCount};
+use culprit_model::{Error, ErrorCode, ErrorDetail, SourceFailure, StateSourceCoverage, coverage::UnreadCount};
 
 #[cfg(any(test, feature = "native-test-support"))]
 pub mod fixture;
@@ -100,7 +100,7 @@ impl SelectedRead {
     pub fn into_records(
         self,
         qualified: bool,
-        qualification_error: Option<ErrorCode>,
+        qualification_error: Option<SourceFailure>,
     ) -> (Vec<ReplicationPoint>, Vec<StateSourceCoverage>) {
         self.into_observations(ReadAuthority::Native { qualified, qualification_error })
     }
@@ -117,9 +117,11 @@ impl SelectedRead {
             match part {
                 Part::Observed { selection, facts, unread, complete, limited } => {
                     let source = selection.source();
-                    let (qualified, qualification_error) = match authority {
+                    let (qualified, qualification_error) = match &authority {
                         ReadAuthority::Collector => (true, None),
-                        ReadAuthority::Native { qualified, qualification_error } => (qualified, qualification_error),
+                        ReadAuthority::Native { qualified, qualification_error } => {
+                            (*qualified, qualification_error.clone())
+                        }
                     };
                     let mut coverage =
                         StateSourceCoverage::observed(source.into(), facts.len() as u32, complete && qualified)
@@ -128,7 +130,7 @@ impl SelectedRead {
                         coverage.stopped = Some(CollectionStop::RowLimit);
                     }
                     if !qualified {
-                        coverage.error_code = qualification_error;
+                        coverage = coverage.with_failure(qualification_error);
                     }
                     sources.push(coverage);
                     records.extend(facts.into_iter().map(|fact| ReplicationPoint { source: source.into(), fact }));
@@ -141,7 +143,11 @@ impl SelectedRead {
                         Some(ErrorDetail::CollectionStopped(reason)) => Some(reason),
                         _ => None,
                     };
-                    let source = StateSourceCoverage::unavailable(selection.source().into(), error.code, stopped);
+                    let source = StateSourceCoverage::unavailable(
+                        selection.source().into(),
+                        SourceFailure::of(&error, crate::rights::STATE),
+                        stopped,
+                    );
                     sources.push(source.with_refused_answer(&error));
                 }
             }
@@ -150,9 +156,8 @@ impl SelectedRead {
     }
 }
 
-#[derive(Clone, Copy)]
 enum ReadAuthority {
-    Native { qualified: bool, qualification_error: Option<ErrorCode> },
+    Native { qualified: bool, qualification_error: Option<SourceFailure> },
     Collector,
 }
 

@@ -48,7 +48,7 @@ impl crate::session::FrozenDeclaration for Capture {
             Ok(read) => {
                 (StateSourceCoverage::collected(source, read.values.len() as u32), read.values, Some(read.point))
             }
-            Err(error) => (source_failure(source, error)?, vec![], None),
+            Err(error) => (source_failure(source, error, crate::rights::AZURE_STATE)?, vec![], None),
         };
         let (until, _) = native_clock(io).await?;
         let frame = PoolSettingsFrame {

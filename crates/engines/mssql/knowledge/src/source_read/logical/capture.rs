@@ -12,7 +12,7 @@ use crate::session::{
     Opening, ReadError, SqlServerSession, StreamHolder, StreamQuery, StreamRequest, clock as native_clock,
 };
 use crate::sql_parameter::limit_parameter;
-use culprit_model::{DatabaseIdentity, Error, ErrorCode, Result, t};
+use culprit_model::{DatabaseIdentity, Error, ErrorCode, Result, SourceFailure, t};
 use culprit_protocol::{
     CollectionBudget, CollectionStop, LocalResourceReadScope, SnapshotRecheck, SnapshotScope, SourcePartition,
 };
@@ -249,12 +249,12 @@ impl crate::session::StreamDeclaration for LogicalCapture {
         };
         let source = self.read.source().into();
         let scope = if self.rows == 0 && !recorded {
-            SnapshotScope::Unavailable { source, error_code: ErrorCode::Unsupported }
+            SnapshotScope::Unavailable { source, failure: ErrorCode::Unsupported.into() }
         } else {
             SnapshotScope::Available {
                 source,
                 complete: complete && recorded && all_kept,
-                error_code: (!visible).then_some(ErrorCode::PermissionDenied),
+                failure: (!visible).then(|| SourceFailure::missing(crate::rights::DEFINITION)),
                 unread_counts: Vec::new(),
                 part: None,
             }

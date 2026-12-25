@@ -3,12 +3,15 @@ use crate::activity::profile::ActivityBinding;
 use crate::database_identity::{GovernanceProjection, profile};
 use crate::resources::counter_capture::{CounterFrame, CounterRead, CounterRows};
 use crate::resources::pool::{MssqlPoolCurrentAuthority, MssqlPoolScopeQualification};
+use crate::rights;
 use crate::row::invalid_data;
 use crate::session::{FrozenRequest, MAX_BUFFERED_FAMILY_ROWS, Opening, SqlServerSession, source_failure};
 use crate::subject;
 use crate::subject::observation::HeldSubject;
 use crate::subject::{DatabaseAuthority, Identity};
-use culprit_model::{Error, ErrorCode, ObservationBounds, Result, SharedResourceKind, StateSourceCoverage};
+use culprit_model::{
+    Error, ErrorCode, ObservationBounds, Result, SharedResourceKind, StateSourceCoverage, error::DeclaredRight,
+};
 use culprit_protocol::{CollectionStop, CollectionSubject, NativeReadContext};
 struct Original {
     owner: Identity,
@@ -59,6 +62,15 @@ impl Capture {
         .await?
         .identity)
     }
+    /// What a login needs for this one source of this owner.
+    fn rights(&self, owner: &Identity) -> &'static [DeclaredRight] {
+        match (self.point, owner) {
+            (CounterRead::MemoryFailures, _) => rights::MEMORY_FAILURES,
+            (CounterRead::Waits, Identity::PoolCurrent(_)) => rights::POOL_STATE,
+            (CounterRead::Waits, Identity::Instance(_)) => rights::INSTANCE_STATE,
+            (CounterRead::Waits, _) => rights::AZURE_STATE,
+        }
+    }
     async fn family(
         &self,
         io: &mut impl SqlServerSession,
@@ -77,10 +89,8 @@ impl Capture {
                 MssqlPoolScopeQualification::VisibilityUnavailable => Some(ErrorCode::PermissionDenied),
             };
             if let Some(code) = code {
-                return Ok((
-                    source_failure(source, Error::new(code, culprit_model::t!("collection.unsupported")))?,
-                    None,
-                ));
+                let error = Error::new(code, culprit_model::t!("collection.unsupported"));
+                return Ok((source_failure(source, error, rights::POOL_STATE)?, None));
             }
         }
         if self.max_rows == 0 {
@@ -117,7 +127,7 @@ impl Capture {
                 Ok((StateSourceCoverage::collected(source, crate::row::narrow(count)?), Some(rows)))
             }
             Ok(None) => Ok((StateSourceCoverage::not_applicable(source), None)),
-            Err(error) => Ok((source_failure(source, error)?, None)),
+            Err(error) => Ok((source_failure(source, error, self.rights(owner))?, None)),
         }
     }
 }

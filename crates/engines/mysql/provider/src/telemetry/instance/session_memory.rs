@@ -117,6 +117,10 @@ async fn a_known_context_permission_gap_is_published_as_partial_with_its_native_
     assert_eq!(snapshot.observations.len(), 1);
     assert_eq!(coverage.state, SourceState::Partial);
     assert_eq!(coverage.error_code, Some(ErrorCode::PermissionDenied));
+    assert_eq!(
+        coverage.missing_right,
+        Some(culprit_model::MissingRight::Named { rights: vec!["SELECT ON performance_schema.*".into()] })
+    );
     assert!(!coverage.complete_scope);
     assert!(source.verify().await.unwrap());
     assert_eq!(source.close().await, SourceShutdown::Quiescent);

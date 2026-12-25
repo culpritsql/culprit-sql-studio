@@ -5,7 +5,7 @@ use crate::reads::{
     native::{self, metadata::Metadata},
     session::Rec,
 };
-use culprit_model::{GrammarProfile, Result};
+use culprit_model::{GrammarProfile, Result, SourceFailure};
 use culprit_protocol::{SnapshotRecord, SnapshotScope};
 use std::collections::VecDeque;
 
@@ -42,7 +42,8 @@ impl NativeStreams {
             }
             let scope =
                 self.scopes.iter_mut().find(|scope| scope.source() == recipe.source()).ok_or_else(native::invalid)?;
-            *scope = SnapshotScope::Unavailable { source: recipe.source().into(), error_code: error.code };
+            let failure = SourceFailure::of(&error, recipe.rights());
+            *scope = SnapshotScope::Unavailable { source: recipe.source().into(), failure };
         }
         self.current = None;
         Ok(self.pending.is_empty())
@@ -94,5 +95,38 @@ impl PagedRead {
             return Err(native::invalid());
         }
         Ok(std::mem::take(&mut streams.scopes))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use culprit_model::{Error, ErrorCode, MissingRight, StateSourceCoverage};
+    use native::{catalog::Kind, operational::Kind as Operational};
+
+    #[test]
+    fn a_denied_source_names_the_right_that_it_needs_and_not_those_of_the_whole_read() {
+        let meta = native::activity::test_support::metadata();
+        let after = |recipe: Recipe, error: Error| {
+            let mut streams = NativeStreams::new(&[recipe], &meta);
+            streams.current = streams.pending.pop_front();
+            assert!(streams.finish(Err(error)).unwrap());
+            let [SnapshotScope::Unavailable { failure, .. }] = streams.scopes.as_slice() else {
+                panic!("one unread source")
+            };
+            failure.clone()
+        };
+        let denied = || Error::new(ErrorCode::PermissionDenied, "native permission denied");
+        for (recipe, right) in [
+            (Recipe::Operational(Operational::InnoDb), "PROCESS"),
+            (Recipe::Operational(Operational::Files), "SELECT ON performance_schema.*"),
+            (Recipe::Catalog(Kind::Histograms), "SELECT"),
+        ] {
+            assert_eq!(after(recipe, denied()), SourceFailure::missing(&[right]), "{}", recipe.source());
+        }
+        // Every login may read the server's own counters, so nobody can say what this one lacks.
+        let unnamed = after(Recipe::Operational(Operational::Status), denied());
+        let coverage = StateSourceCoverage::unavailable("status".into(), unnamed, None);
+        assert_eq!(coverage.missing_right, Some(MissingRight::NotKnown));
     }
 }

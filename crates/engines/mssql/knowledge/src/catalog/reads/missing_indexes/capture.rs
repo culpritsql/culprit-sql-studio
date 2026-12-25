@@ -5,14 +5,14 @@ use crate::{
     row::invalid_data,
 };
 use crate::{
+    rights,
     session::{FrozenRequest, Opening, SqlServerSession, source_failure},
     subject::{
         DatabaseAuthority, Identity,
         observation::{DatabaseObservation, DatabasePoint, ObservedDatabase, PointCapture},
     },
 };
-use culprit_model::{ErrorCode, SourceState};
-use culprit_model::{Result, StateSourceCoverage};
+use culprit_model::{Result, SourceFailure, SourceState, StateSourceCoverage};
 use culprit_protocol::CollectionStop;
 
 /// The recommendations for the selected database.
@@ -40,7 +40,10 @@ impl DatabasePoint for Recommendations {
     async fn read<S: SqlServerSession>(&self, io: &mut S, database: &DatabaseObservation) -> Result<Self::Rows> {
         let source = MISSING_INDEXES.id.to_owned();
         if !database.metadata_visible {
-            return Ok((StateSourceCoverage::unavailable(source, ErrorCode::PermissionDenied, None), vec![]));
+            return Ok((
+                StateSourceCoverage::unavailable(source, SourceFailure::missing(rights::DEFINITION), None),
+                vec![],
+            ));
         }
         if self.max_rows == 0 {
             return Err(CollectionStop::RowLimit.error());
@@ -53,20 +56,20 @@ impl DatabasePoint for Recommendations {
         };
         match super::read_for_database(io, self.max_rows, database_id).await {
             Ok(read) => {
-                let code = read.query_link_failure.map(|error| error.code);
-                let mut coverage = StateSourceCoverage::observed(source, read.indexes.len() as u32, code.is_none())
-                    .with_unread_counts(read.unread_counts);
-                coverage.error_code = code;
+                let failure = read.query_link_failure.map(|error| SourceFailure::of(&error, rights::SERVER_STATE));
+                let coverage = StateSourceCoverage::observed(source, read.indexes.len() as u32, failure.is_none())
+                    .with_unread_counts(read.unread_counts)
+                    .with_failure(failure);
                 Ok((coverage, read.indexes))
             }
-            Err(error) => Ok((source_failure(source, error)?, vec![])),
+            Err(error) => Ok((source_failure(source, error, rights::SERVER_STATE)?, vec![])),
         }
     }
     fn frame(&self, observed: &ObservedDatabase, (mut coverage, indexes): Self::Rows) -> Result<Self::Frame> {
         if !observed.metadata_visible && matches!(coverage.state, SourceState::Empty | SourceState::Collected) {
+            coverage = coverage.with_failure(Some(SourceFailure::missing(rights::DEFINITION)));
             coverage.state = SourceState::Partial;
             coverage.complete_scope = false;
-            coverage.error_code = Some(ErrorCode::PermissionDenied);
         }
         let local = matches!(observed.owner, Identity::CatalogDatabase(_));
         let frame = MissingIndexFrame {

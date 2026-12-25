@@ -1,6 +1,7 @@
 use super::test_support::{consumers, in_transaction, metadata, row, row_with};
 use super::*;
 use crate::reads::{Flavor, testing::Read};
+use culprit_model::ErrorCode;
 use culprit_protocol::ActivityBlockingStatus;
 
 fn decode_point(row: &Rec, database: &str) -> MysqlActivityPoint {
@@ -148,6 +149,10 @@ fn witness_and_native_visibility_restrictions_preserve_rows_without_complete_abs
         let frame = observe(&mut reader, &meta, &CollectionBudget::default()).await.unwrap();
         assert_eq!(frame.observations.len(), 1);
         assert_eq!(frame.coverage.error_code, Some(ErrorCode::PermissionDenied));
+        assert_eq!(
+            frame.coverage.missing_right,
+            Some(culprit_model::MissingRight::Named { rights: vec!["PROCESS".into()] })
+        );
         assert!(!frame.coverage.complete_scope);
     });
 }

@@ -57,7 +57,7 @@ fn a_source_without_some_of_its_rows_is_partial_and_says_which_column_cost_them(
         let scope = SnapshotScope::Available {
             source: "fixture".into(),
             complete: true,
-            error_code: None,
+            failure: None,
             unread_counts: vec![unread.clone()],
             part: None,
         };

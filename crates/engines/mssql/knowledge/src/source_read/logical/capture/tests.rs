@@ -126,8 +126,8 @@ async fn read(edition: i64, asked: Asked, recorded: usize, state: &str, max_snap
     let complete = match capture.recheck(&mut io).await {
         Err(error) => Err(Some(error.diagnostic().and_then(|cause| cause.refusal.clone()).expect("a setting"))),
         Ok(recheck) => match recheck.scopes.as_slice() {
-            [SnapshotScope::Available { complete, error_code: None, .. }] if recheck.unchanged => Ok(*complete),
-            [SnapshotScope::Unavailable { error_code: ErrorCode::Unsupported, .. }] => Err(None),
+            [SnapshotScope::Available { complete, failure: None, .. }] if recheck.unchanged => Ok(*complete),
+            [SnapshotScope::Unavailable { failure, .. }] if failure.code() == ErrorCode::Unsupported => Err(None),
             _ => panic!("one source"),
         },
     };

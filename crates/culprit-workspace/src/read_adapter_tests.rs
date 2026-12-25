@@ -532,7 +532,7 @@ mod snapshot_tests {
     async fn unavailable_sources_are_explicit_and_cannot_hide_observed_rows() {
         let mut reader = Reader::new([batch(&[], true)]);
         reader.scopes =
-            vec![SnapshotScope::Unavailable { source: "fixture".into(), error_code: ErrorCode::PermissionDenied }];
+            vec![SnapshotScope::Unavailable { source: "fixture".into(), failure: ErrorCode::PermissionDenied.into() }];
         let mut empty = source(reader);
         read_empty(&mut empty).await;
         let SourceCompletion::Snapshot { snapshot: completion, header: None } = empty.finish().await.unwrap() else {
@@ -544,7 +544,7 @@ mod snapshot_tests {
 
         let mut reader = Reader::new([batch(&[1], true)]);
         reader.scopes =
-            vec![SnapshotScope::Unavailable { source: "fixture".into(), error_code: ErrorCode::PermissionDenied }];
+            vec![SnapshotScope::Unavailable { source: "fixture".into(), failure: ErrorCode::PermissionDenied.into() }];
         let mut observed = source(reader);
         read_empty(&mut observed).await;
         assert!(observed.finish().await.is_err());

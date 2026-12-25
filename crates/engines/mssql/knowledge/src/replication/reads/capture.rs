@@ -93,7 +93,7 @@ impl crate::session::FrozenDeclaration for Capture {
         let context = before.completed(&after)?;
         let (rows, sources) = observed.into_records(
             before.is_qualified() && after.is_qualified(),
-            before.qualification_error.or(after.qualification_error),
+            before.qualification_error.clone().or(after.qualification_error),
         );
         if authority
             .as_ref()

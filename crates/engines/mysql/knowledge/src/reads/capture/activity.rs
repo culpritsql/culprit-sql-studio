@@ -14,12 +14,12 @@ pub fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
     budget
 }
 
-use super::profile::CaptureHost;
+use super::{profile::CaptureHost, recipes::rights::PROCESS};
 use crate::reads::{
     native::{self, metadata},
     session::{QueryRead, SameConnection},
 };
-use culprit_model::{ErrorCode, MeasurementScope, Result};
+use culprit_model::{MeasurementScope, Result, SourceFailure};
 use culprit_protocol::{
     CollectionStop,
     activity::{ActivityFrame, ActivityPopulation, ActivitySnapshotDescription},
@@ -54,9 +54,9 @@ pub async fn capture<R: QueryRead>(
     }
     let mut coverage = frame.coverage;
     if !after.process_wide {
+        coverage = coverage.with_failure(Some(SourceFailure::missing(PROCESS)));
         coverage.state = culprit_model::SourceState::Partial;
         coverage.complete_scope = false;
-        coverage.error_code = Some(ErrorCode::PermissionDenied);
         coverage.stopped.get_or_insert(CollectionStop::SourceUnavailable);
     }
     let epoch = context.partition.native_epoch().ok_or_else(native::invalid)?.to_owned();

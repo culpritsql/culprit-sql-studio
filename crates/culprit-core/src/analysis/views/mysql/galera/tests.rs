@@ -163,6 +163,7 @@ fn disabled_or_denied_preserves_native_metadata_without_a_healthy_empty_or_rows(
                 records: 0,
                 complete_scope: false,
                 error_code: None,
+                missing_right: None,
                 stopped: None,
                 unread_counts: Vec::new(),
                 part: None,

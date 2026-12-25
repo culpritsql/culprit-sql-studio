@@ -356,6 +356,7 @@ async fn a_login_without_process_keeps_its_poll_and_is_told_that_row_locks_are_u
     assert!(frame.rows.iter().all(|row| row.waiting_on_lock.is_none() && row.open_transactions.is_none()));
     let coverage = &frame.snapshot.coverage;
     assert_eq!(coverage.error_code, Some(culprit_model::ErrorCode::PermissionDenied));
+    assert_eq!(coverage.missing_right, Some(culprit_model::MissingRight::Named { rights: vec!["PROCESS".into()] }));
     assert!(!coverage.complete_scope);
     assert!(reader.io.queries.iter().all(|(sql, _, _)| !sql.contains("INNODB_TRX")), "the server refuses it");
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);

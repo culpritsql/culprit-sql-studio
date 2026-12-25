@@ -28,6 +28,7 @@ pub mod readable_secondary_recovery_fixture;
 pub mod statement_identity;
 pub mod tempdb;
 
+use crate::rights;
 use crate::row::{NativeRow, invalid_data};
 use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
@@ -35,7 +36,7 @@ use crate::sql_parameter::SqlParameter;
 use crate::activity::MssqlActivityPoint;
 use crate::statement_texts::{StatementText, WantedText, statement_texts};
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
-use culprit_model::{ActivityKey, Error, ErrorCode, Result, StateSourceCoverage};
+use culprit_model::{ActivityKey, Error, ErrorCode, Result, SourceFailure, StateSourceCoverage};
 use culprit_protocol::activity::{ActivityDetailStatus, ActivityWaitOwner, CodeContent, MissingReason, RequestCode};
 use culprit_protocol::activity::{ActivityFrameParticipant, ActivityIndex as NativeActivityIndex};
 use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
@@ -390,7 +391,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
         )
         .with_unread_counts(unread_counts);
         if !database_wide {
-            coverage.error_code = Some(ErrorCode::PermissionDenied);
+            coverage = coverage.with_failure(Some(SourceFailure::missing(rights::STATE)));
         }
         if limited {
             coverage.stopped = Some(CollectionStop::RowLimit);

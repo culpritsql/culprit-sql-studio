@@ -7,12 +7,13 @@ use crate::operations::change_capture::{
     ChangeCaptureFrame, ChangeCaptureRecord, ChangeCaptureSource, MssqlChangeCaptureFamily,
 };
 use crate::operations::change_feed::{MssqlChangeFeedAvailability, MssqlChangeFeedData};
+use crate::rights;
 use crate::row::invalid_data;
 use crate::session::FrozenRequest;
 use crate::session::Opening;
 use crate::session::{ReadError, SqlServerSession, clock as native_clock};
 use culprit_model::time::ObservationBounds;
-use culprit_model::{ErrorCode, Result, StateSourceCoverage};
+use culprit_model::{ErrorCode, Result, SourceFailure, StateSourceCoverage};
 use culprit_protocol::{CollectionBudget, CollectionStop, NativeReadContext};
 pub use fields::TimedChange;
 pub(super) use fields::{layout, local_time, native_id, native_lsn};
@@ -177,7 +178,7 @@ impl crate::session::FrozenDeclaration for Capture {
                 Some(status)
             }
             Err(error) => {
-                sources.push(crate::session::source_failure(self.family.sources()[0].into(), error)?);
+                sources.push(crate::session::source_failure(self.family.sources()[0].into(), error, rights::STATE)?);
                 None
             }
         };
@@ -213,7 +214,7 @@ impl crate::session::FrozenDeclaration for Capture {
                     sources.push(coverage);
                     points.extend(rows.into_iter().enumerate().map(|(index, row)| (row, index as u32 + 1)));
                 }
-                Err(error) => sources.push(crate::session::source_failure(name.into(), error)?),
+                Err(error) => sources.push(crate::session::source_failure(name.into(), error, rights::STATE)?),
             }
         }
         let (until, _) = native_clock(io).await?;
@@ -261,7 +262,7 @@ fn unavailable(
     let Some(status) = status else {
         return Some(StateSourceCoverage::unavailable(
             population.source(family).into(),
-            status_source.and_then(|source| source.error_code).unwrap_or(ErrorCode::QueryFailed),
+            status_source.and_then(StateSourceCoverage::failure).unwrap_or(ErrorCode::QueryFailed.into()),
             status_source.and_then(|source| source.stopped),
         ));
     };
@@ -293,7 +294,7 @@ fn cdc_unavailable(
     } else {
         None
     };
-    code.map(|code| StateSourceCoverage::unavailable(name.into(), code, None))
+    code.map(|code| StateSourceCoverage::unavailable(name.into(), SourceFailure::coded(code, rights::STATE), None))
 }
 fn change_feed_unavailable(
     population: Population,
@@ -321,5 +322,5 @@ fn change_feed_unavailable(
     } else {
         None
     };
-    code.map(|code| StateSourceCoverage::unavailable(name.into(), code, None))
+    code.map(|code| StateSourceCoverage::unavailable(name.into(), SourceFailure::coded(code, rights::STATE), None))
 }

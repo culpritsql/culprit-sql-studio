@@ -59,6 +59,16 @@ impl FrozenRequest for LocalPoint {
     }
 }
 
+impl LocalPoint {
+    /// What a login needs for this one source.
+    fn rights(self) -> &'static [culprit_model::error::DeclaredRight] {
+        match self {
+            Self::SuspectPages => crate::rights::SUSPECT_PAGES,
+            Self::DatabasePerformanceCounters => crate::rights::BOXED_STATE,
+        }
+    }
+}
+
 #[async_trait::async_trait]
 impl DatabasePoint for LocalPoint {
     type Frame = LocalPointFrame;
@@ -87,7 +97,7 @@ impl DatabasePoint for LocalPoint {
         let source = self.source().into();
         let (coverage, sample) = match sample {
             Ok((sample, complete)) => (StateSourceCoverage::observed(source, 1, complete), Some(sample)),
-            Err(error) => (source_failure(source, error)?, None),
+            Err(error) => (source_failure(source, error, self.rights())?, None),
         };
         let native_database = local.native_identity()?;
         Ok((native_database, coverage, sample))

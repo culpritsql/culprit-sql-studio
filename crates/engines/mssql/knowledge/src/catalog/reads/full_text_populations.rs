@@ -11,7 +11,7 @@ use crate::row::{
 use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
 use culprit_model::time::canonical_time;
-use culprit_model::{Error, ErrorCode, Result, StateSourceCoverage};
+use culprit_model::{Error, ErrorCode, Result, SourceFailure, StateSourceCoverage};
 use culprit_protocol::{CollectionStop, NativeReadContext};
 #[cfg(any(test, feature = "native-test-support"))]
 pub mod fixture;
@@ -166,7 +166,7 @@ pub async fn read(
     let mut coverage = match (permission, layout) {
         (Some(false), _) => StateSourceCoverage::unavailable(
             MSSQL_FULL_TEXT_POPULATIONS_SOURCE.into(),
-            ErrorCode::PermissionDenied,
+            SourceFailure::missing(crate::rights::STATE),
             None,
         ),
         (_, Some(false)) => {

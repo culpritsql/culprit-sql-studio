@@ -117,7 +117,7 @@ fn settled_suspect_pages(
             (
                 StateSourceCoverage::unavailable(
                     READ.source.name.into(),
-                    error.code,
+                    culprit_model::SourceFailure::of(error, READ.rights),
                     Some(CollectionStop::from_error(error)),
                 ),
                 Vec::new(),

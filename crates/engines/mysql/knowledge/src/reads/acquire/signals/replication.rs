@@ -1,7 +1,7 @@
 //! Provisional scan projection of the same bounded SHOW rows used by retained collection.
+use crate::reads::{Flavor, capture::recipes::rights::REPLICATION, native, session::QueryRead, sources};
 use crate::scan::ChannelRead;
-use crate::{reads::Flavor, reads::native, reads::session::QueryRead, reads::sources};
-use culprit_model::{Coverage, Error, Result, StateSourceCoverage};
+use culprit_model::{Coverage, Error, Result, SourceFailure, StateSourceCoverage};
 use culprit_protocol::{CollectionStop, ObservationReadContext, SourceShutdown};
 use std::time::SystemTime;
 
@@ -25,7 +25,8 @@ pub(super) async fn read(reader: &mut impl QueryRead, flavor: Flavor, version: &
                 Some(culprit_model::ErrorDetail::CollectionStopped(stop)) => Some(stop),
                 _ => Some(CollectionStop::SourceUnavailable),
             };
-            let coverage = StateSourceCoverage::unavailable(native::replication::SOURCE.into(), error.code, stopped);
+            let failure = SourceFailure::of(&error, REPLICATION);
+            let coverage = StateSourceCoverage::unavailable(native::replication::SOURCE.into(), failure, stopped);
             (vec![], coverage, Some(error))
         }
     };

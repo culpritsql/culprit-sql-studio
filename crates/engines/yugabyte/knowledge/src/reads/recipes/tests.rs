@@ -18,7 +18,7 @@ use crate::{
     },
     statements::{RELATION_COLUMNS_SQL, TRUSTED_EXTENSION_FUNCTION_SQL, known_columns},
 };
-use culprit_model::{DatabaseIdentity, ErrorCode};
+use culprit_model::{DatabaseIdentity, SourceFailure};
 use culprit_protocol::{
     SnapshotScope, SourcePartition,
     request_work::RequestOrigin,
@@ -232,14 +232,15 @@ async fn a_history_that_shows_only_the_login_s_own_work_says_so() {
         let scopes = capture.recheck(&mut session).await.unwrap().scopes;
         let state = |name: &str| {
             scopes.iter().find_map(|scope| match scope {
-                SnapshotScope::Available { source, complete, error_code, .. } if source == name => {
-                    Some((*complete, *error_code))
+                SnapshotScope::Available { source, complete, failure, .. } if source == name => {
+                    Some((*complete, failure.clone()))
                 }
                 _ => None,
             })
         };
         let whole = Some((true, None));
-        let expected = if sees_all { whole } else { Some((false, Some(ErrorCode::PermissionDenied))) };
+        let expected =
+            if sees_all { whole.clone() } else { Some((false, Some(SourceFailure::missing(rights::ALL_STATS)))) };
         assert_eq!(state("yb_active_session_history"), expected);
         assert_eq!(state("yb_terminated_queries"), expected);
         assert_eq!(state("pg_stat_database"), whole);

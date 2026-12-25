@@ -2,7 +2,7 @@
 use super::{NativePageWaitSnapshot, PageWaitObservation, PageWaitRelation, PageWaitRequestState, RequestPageEvidence};
 use crate::read_sources::activity::PAGE_WAIT_TARGETS;
 use crate::row::invalid_data;
-use culprit_model::{ActivityKey, Result, SharedResourceIdentity, StateSourceCoverage, locate_error};
+use culprit_model::{ActivityKey, Result, SharedResourceIdentity, SourceFailure, StateSourceCoverage, locate_error};
 use culprit_protocol::activity::{
     ACTIVITY_SESSIONS_SOURCE, ActivityLock, ActivityWaitFocus, RequestPoint, RequestSession,
 };
@@ -143,7 +143,8 @@ impl PagePopulationRead {
             return Err(invalid_data());
         }
         let count = u32::try_from(snapshot.observations.len()).map_err(|_| invalid_data())?;
-        let mut coverage = page_coverage(count);
+        let hidden = self.task_visibility_unavailable.then(|| SourceFailure::missing(crate::rights::SERVER_STATE));
+        let mut coverage = page_coverage(count).with_failure(hidden);
         coverage.stopped = self.stopped();
         Ok(coverage)
     }

@@ -24,15 +24,18 @@ pub struct HolderRead {
     pub context: culprit_protocol::NativeReadContext,
     pub observation: NativeHolderObservation,
     pub task_visibility_unavailable: bool,
-    pub optional_sql_error: Option<culprit_model::ErrorCode>,
+    pub optional_sql_failure: Option<culprit_model::SourceFailure>,
 }
 
 impl HolderRead {
     pub fn coverage(&self) -> culprit_model::StateSourceCoverage {
         let mut fields = culprit_protocol::DefinitionFields::new("");
         self.observation.record_definitions(&mut fields);
-        let mut coverage = super::capture::page_coverage(1);
-        coverage.error_code = self.optional_sql_error;
+        let hidden = || {
+            self.task_visibility_unavailable.then(|| culprit_model::SourceFailure::missing(crate::rights::SERVER_STATE))
+        };
+        let mut coverage =
+            super::capture::page_coverage(1).with_failure(self.optional_sql_failure.clone().or_else(hidden));
         coverage.stopped = Self::stopped(
             self.task_visibility_unavailable,
             fields.into_references().into_iter().map(|field| field.payload),

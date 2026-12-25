@@ -2539,11 +2539,11 @@ DISALLOWED_PROCESS_ALLOW_ATTR = re.compile(r"\bclippy\s*::\s*disallowed_(types|m
 READING = ("crates/engines/", "crates/culprit-cloud/")
 FOR_READING_TESTS = re.compile(r"/src/.*(?:test|fixture|scripted)")
 # A read whose error is dropped: taken for one that found nothing, or for a value nobody asked for. An error put in place
-# of another isn't dropped.
+# of another isn't dropped. A code alone drops the right that the login lacks.
 DROPPED_READ = re.compile(
     r"\.await\s*\.(?!unwrap_or_else\(\|\w+\|\s*Err\()(?:unwrap_or\w*|map_or\w*|ok|is_ok\w*|iter|into_iter)\("
     # `let Ok(..) = read.await`, also after `if` or `&&`.
-    r"|\blet\s+Ok\((?:[^=;{}]|=>|==)*=(?![=>])[^;{}]*?\.await\b(?!\s*\?)")
+    r"|\blet\s+Ok\((?:[^=;{}]|=>|==)*=(?![=>])[^;{}]*?\.await\b(?!\s*\?)|\.\s*error_code\s*=(?!=)")
 AWAITED_MATCH = re.compile(r"\bmatch\b[^;{}]*?\.await\s*\{")
 # An arm for the error that only says "nothing" or a fixed value. One that names the gap has more to it.
 SILENT_ARM = re.compile(r"\bErr\(_\w*\)\s*=>\s*(?:\{\s*\}|\{?\s*(?:return\s+)?(?:(?:Ok|Some)\()*(?:None|\(\)|true|false|\d[\w.]*"
@@ -2854,7 +2854,7 @@ def verify_dropped_reads(root, rust):
             raise RuntimeError(f"{relative} drops fewer errors than its {allowed} in DROPPED_READS: {len(found)}. Lower the number")
         if len(found) > allowed:
             raise RuntimeError("\n".join(location(relative, syntax, at, "this read drops its error. Return it, or say in the "
-                                                  "report what is missing (Coverage::read_rows)") for at in sorted(found)))
+                                                  "report what is missing (Coverage::read_rows, SourceFailure)") for at in sorted(found)))
 
 
 def verify_instant_reader(root, rust):

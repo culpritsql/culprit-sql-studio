@@ -233,7 +233,7 @@ impl<D: CacheRecipe> crate::session::StreamDeclaration for CacheCapture<D> {
                     && before.database_wide
                     && after.database_wide
                     && self.recipe.is_whole(layout),
-                error_code: None,
+                failure: None,
                 unread_counts: original.unread_counts.clone(),
                 part: self.recipe.part(layout).map(SourcePart::Costliest),
             },

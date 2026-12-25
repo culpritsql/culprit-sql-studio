@@ -163,6 +163,10 @@ fn denied_event_rows_and_nullable_configuration_keep_independent_native_context_
         assert!(captured.snapshot.observations.is_empty());
         assert_eq!(captured.snapshot.metadata.scheduler_setting, Some(MysqlEventSchedulerSetting::Off));
         assert_eq!(captured.snapshot.sources[0].error_code, Some(ErrorCode::PermissionDenied));
+        assert_eq!(
+            captured.snapshot.sources[0].missing_right,
+            Some(culprit_model::MissingRight::Named { rights: vec!["EVENT".into()] })
+        );
         assert_eq!(io.queries.len(), 8);
         let _ = io.finish();
         let mut rows = replies(vec![event("known").with_fields(&[("source_scheduler", Value::Null)])]);

@@ -320,7 +320,7 @@ async fn live_copy_retains_native_current_work_without_a_fake_phase_or_completio
     .await
     .unwrap();
     assert!(unavailable.observation.is_none());
-    assert_eq!(unavailable.unavailable, Some(culprit_model::ErrorCode::Unsupported));
+    assert_eq!(unavailable.unavailable, Some(culprit_model::ErrorCode::Unsupported.into()));
     assert!(no_io.calls.is_empty());
     let progress = project("42", captured);
     assert!(progress.phase.is_none());

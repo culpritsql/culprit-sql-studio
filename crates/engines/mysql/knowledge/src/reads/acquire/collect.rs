@@ -7,13 +7,14 @@ use super::{
 };
 use crate::probe::{GrantSource, Probe};
 use crate::reads::{
+    capture::recipes::rights::INSTRUMENTS,
     session::{QueryRead, Scope, SessionHost},
     sources,
 };
 use crate::scan::{MysqlAcquisition, statement_outcomes::StatementOutcomeRead};
 use culprit_model::{
-    Capability, Coverage, DatabaseIdentity, Error, ErrorCode, ErrorDetail, MissingCapability, Result, SourceState,
-    UtcInstant,
+    Capability, Coverage, DatabaseIdentity, Error, ErrorCode, ErrorDetail, MissingCapability, Result, SourceFailure,
+    SourceState, UtcInstant,
     catalog::Setting,
     snapshot::{Environment, SnapshotBase, SnapshotBaseFields},
 };
@@ -309,7 +310,7 @@ fn record_statement_failure(
             Some(ErrorDetail::CollectionStopped(stop)) => Some(*stop),
             _ => None,
         };
-        *counters = StatementOutcomeRead::unavailable(error.code, stopped);
+        *counters = StatementOutcomeRead::unavailable(SourceFailure::of(error, INSTRUMENTS), stopped);
         GrantSource::PerformanceSchema
     } else {
         GrantSource::SlowLog
@@ -326,7 +327,7 @@ mod tests {
 
     use super::scan_fixture::{ScanReader, fixture_route};
     use crate::reads::{Flavor, acquire::probe::fixture};
-    use culprit_model::AdviceDisclosure;
+    use culprit_model::{AdviceDisclosure, MissingRight};
     use culprit_mysql_portable::PROFILE;
 
     #[test]
@@ -555,6 +556,8 @@ mod tests {
                 source.error_code,
                 Some(if instrumented { ErrorCode::PermissionDenied } else { ErrorCode::Unsupported })
             );
+            let right = MissingRight::Named { rights: vec!["SELECT ON performance_schema.*".into()] };
+            assert_eq!(source.missing_right, instrumented.then_some(right));
             assert!(source.is_valid() && context.is_none() && points.is_empty());
             let (_, missing, _) = coverage.finish();
             assert!(missing[0].fix.is_none());

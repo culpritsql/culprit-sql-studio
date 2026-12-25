@@ -1,11 +1,14 @@
 //! Source outcomes, capabilities, and absence evidence shared by capture and snapshots.
 
 use serde::{Deserialize, Serialize};
+use std::fmt::Display;
 use ts_rs::TS;
 
 use crate::{
-    Capability, Error, ErrorCode, LocalizedText, MissingCapability, ServerInfo, error::RefusedAnswer,
-    error_detail::CollectionStop, ids::SourceId,
+    Capability, Error, ErrorCode, LocalizedText, MissingCapability, ServerInfo,
+    error::{RefusedAnswer, SourceRefusal},
+    error_detail::CollectionStop,
+    ids::SourceId,
 };
 
 pub const CATALOG_SOURCE: &str = "catalog";
@@ -775,6 +778,87 @@ impl UnreadLockWaits {
     }
 }
 
+/// What the login lacks where a source, or a part of it, stayed closed to it.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+#[engine_owners(api = crate)]
+pub enum MissingRight {
+    Named {
+        /// As the server calls it. One for each kind of platform on which it has another name, with these platforms.
+        rights: Vec<String>,
+    },
+    /// The server refused, and the owner of the read has no right to name for it.
+    NotKnown,
+}
+
+impl MissingRight {
+    fn named(rights: &[impl Display]) -> Self {
+        match rights {
+            [] => Self::NotKnown,
+            rights => Self::Named { rights: rights.iter().map(ToString::to_string).collect() },
+        }
+    }
+
+    /// `None` if the right isn't known. Whoever shows the source has words for that.
+    fn message(&self) -> Option<crate::i18n::Message> {
+        match self {
+            Self::Named { rights } => Some(SourceRefusal::MissingRight { rights: rights.clone() }.message()),
+            Self::NotKnown => None,
+        }
+    }
+
+    fn is_valid(&self) -> bool {
+        match self {
+            Self::Named { rights } => !rights.is_empty() && rights.iter().all(|right| !right.is_empty()),
+            Self::NotKnown => true,
+        }
+    }
+}
+
+/// What kept a source, or a part of it, from being read. A code alone names no right, so carry this instead of the code
+/// from the read to its coverage.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SourceFailure {
+    code: ErrorCode,
+    missing_right: Option<MissingRight>,
+}
+
+impl SourceFailure {
+    /// The owner of the read knows that the login may not see everything. `rights` are those that it declares for this one
+    /// source, not for its whole read, each a `DeclaredRight` or its name.
+    pub fn missing(rights: &[impl Display]) -> Self {
+        Self { code: ErrorCode::PermissionDenied, missing_right: Some(MissingRight::named(rights)) }
+    }
+
+    /// An error that names its right knows better than the declaration of the source. One that isn't about a right gets
+    /// none.
+    pub fn of(error: &Error, rights: &[impl Display]) -> Self {
+        let refusal = error.diagnostic().and_then(|diagnostic| diagnostic.refusal.as_ref());
+        match refusal {
+            Some(SourceRefusal::MissingRight { rights }) => {
+                Self { code: error.code, missing_right: Some(MissingRight::Named { rights: rights.clone() }) }
+            }
+            None if error.is_about_a_right() => Self::missing(rights),
+            _ => error.code.into(),
+        }
+    }
+
+    /// For an owner that has only the code, and knows that the server refuses this source for want of a right alone.
+    pub fn coded(code: ErrorCode, rights: &[impl Display]) -> Self {
+        if code == ErrorCode::PermissionDenied { Self::missing(rights) } else { code.into() }
+    }
+
+    pub fn code(&self) -> ErrorCode {
+        self.code
+    }
+}
+
+impl From<ErrorCode> for SourceFailure {
+    fn from(code: ErrorCode) -> Self {
+        Self { code, missing_right: (code == ErrorCode::PermissionDenied).then_some(MissingRight::NotKnown) }
+    }
+}
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
 #[engine_owners(api = crate)]
 pub struct StateSourceCoverage {
@@ -783,6 +867,10 @@ pub struct StateSourceCoverage {
     pub records: u32,
     pub complete_scope: bool,
     pub error_code: Option<ErrorCode>,
+    /// Set whenever `error_code` is `PermissionDenied`, also if nobody knows which right it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub missing_right: Option<MissingRight>,
     pub stopped: Option<CollectionStop>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(as = "Option<Vec<UnreadCount>>", optional)]
@@ -813,6 +901,17 @@ pub struct StateSourceCoverage {
     pub unplaced: Option<UnplacedAnswer>,
 }
 impl StateSourceCoverage {
+    /// What the source did deliver stays.
+    pub fn failure(&self) -> Option<SourceFailure> {
+        self.error_code.map(|code| SourceFailure { code, missing_right: self.missing_right.clone() })
+    }
+
+    pub fn with_failure(mut self, failure: Option<SourceFailure>) -> Self {
+        let (code, right) = failure.map(|failure| (failure.code, failure.missing_right)).unzip();
+        (self.error_code, self.missing_right) = (code, right.flatten());
+        self
+    }
+
     /// Every session is there, only the start of its wait isn't.
     pub fn with_unread_lock_waits(mut self, unread: Option<UnreadLockWaits>) -> Self {
         self.unread_lock_waits = unread;
@@ -872,18 +971,26 @@ impl StateSourceCoverage {
         let refused = self.refused.as_ref().map(RefusedAnswer::message);
         let waits = self.unread_lock_waits.as_ref().map(UnreadLockWaits::message);
         let unplaced = self.unplaced.as_ref().map(UnplacedAnswer::message);
-        let known = [part, costliest, log, self.unread_counts_message(), refused, waits, unplaced];
+        let placed = self.unplaced.as_ref().is_none_or(|answer| answer.right.is_none());
+        // Rows of an unknown server already say which right would show it.
+        let right = self.missing_right.as_ref().filter(|_| placed).and_then(MissingRight::message);
+        let known = [part, costliest, log, self.unread_counts_message(), refused, right, waits, unplaced];
         let messages = known.into_iter().flatten().collect::<Vec<_>>();
         (!messages.is_empty()).then(|| crate::i18n::Message::paragraph(messages))
     }
 
-    /// The refused answer says the most, and a recorded stop is more specific than the error accompanying it.
+    /// The refused answer says the most, then the right that somebody can grant. A recorded stop is more specific than the
+    /// error accompanying it.
     pub fn failure_message(
         &self,
         on_error: impl FnOnce(ErrorCode) -> crate::i18n::Message,
     ) -> Option<crate::i18n::Message> {
         let refused = self.refused.as_ref().map(RefusedAnswer::message);
-        refused.or_else(|| self.stopped.map(CollectionStop::message)).or_else(|| self.error_code.map(on_error))
+        let right = || self.missing_right.as_ref().and_then(MissingRight::message);
+        refused
+            .or_else(right)
+            .or_else(|| self.stopped.map(CollectionStop::message))
+            .or_else(|| self.error_code.map(on_error))
     }
 
     pub fn source_id(&self) -> crate::Result<SourceId> {
@@ -906,6 +1013,7 @@ impl StateSourceCoverage {
             records,
             complete_scope,
             error_code: None,
+            missing_right: None,
             stopped: None,
             unread_counts: Vec::new(),
             part: None,
@@ -916,13 +1024,15 @@ impl StateSourceCoverage {
             unplaced: None,
         }
     }
-    pub fn unavailable(source: String, error_code: ErrorCode, stopped: Option<CollectionStop>) -> Self {
+    pub fn unavailable(source: String, failure: impl Into<SourceFailure>, stopped: Option<CollectionStop>) -> Self {
+        let SourceFailure { code, missing_right } = failure.into();
         Self {
             source,
             state: SourceState::Unavailable,
             records: 0,
             complete_scope: false,
-            error_code: Some(error_code),
+            error_code: Some(code),
+            missing_right,
             stopped,
             unread_counts: Vec::new(),
             part: None,
@@ -940,6 +1050,7 @@ impl StateSourceCoverage {
             records: 0,
             complete_scope: false,
             error_code: None,
+            missing_right: None,
             stopped: None,
             unread_counts: Vec::new(),
             part: None,
@@ -972,6 +1083,10 @@ impl StateSourceCoverage {
             && observed
             && self.records <= 100_000
             && self.unread_counts_are_valid()
+            && self
+                .missing_right
+                .as_ref()
+                .is_none_or(|right| self.error_code == Some(ErrorCode::PermissionDenied) && right.is_valid())
             && self.part.as_ref().is_none_or(|part| self.state == SourceState::Partial && part.is_valid())
             && self.costliest.is_none_or(|part| self.state == SourceState::Partial && part.read < part.of)
             && (self.refused.is_none() || self.state == SourceState::Unavailable)
@@ -1112,6 +1227,66 @@ mod tests {
             ..StateSourceCoverage::observed("sessions".into(), 1, false)
         };
         assert!(!nameless.is_valid());
+    }
+
+    #[test]
+    fn only_a_refusal_for_want_of_a_right_names_what_the_login_lacks() {
+        use crate::error::{DatabaseFailure, DeclaredRight, FailureClass};
+        const DECLARED: &[DeclaredRight] = &[DeclaredRight::everywhere("SEE STATE")];
+        const NONE: &[DeclaredRight] = &[];
+        let named = |right: &str| Some(MissingRight::Named { rights: vec![right.into()] });
+        let right = |failure| StateSourceCoverage::unavailable("sessions".into(), failure, None).missing_right;
+        let denied = || Error::new(ErrorCode::PermissionDenied, "fixture denied");
+        assert_eq!(right(SourceFailure::of(&denied(), DECLARED)), named("SEE STATE"));
+        // The reader that was refused knows better than the declaration of its source.
+        let exact = SourceRefusal::missing_right(&[DeclaredRight::everywhere("SEE LOCKS")]).into_error();
+        assert_eq!(right(SourceFailure::of(&exact, DECLARED)), named("SEE LOCKS"));
+        // It says that nobody knows the right instead of saying nothing.
+        assert_eq!(right(SourceFailure::of(&denied(), NONE)), Some(MissingRight::NotKnown));
+        assert_eq!(right(ErrorCode::PermissionDenied.into()), Some(MissingRight::NotKnown));
+        let read_only = denied().with_class(FailureClass::Database { kind: DatabaseFailure::Contention, code: None });
+        assert_eq!(right(SourceFailure::of(&read_only, DECLARED)), Some(MissingRight::NotKnown));
+        // Another failure is no question of rights.
+        let slow = Error::new(ErrorCode::Timeout, "fixture timeout");
+        assert_eq!(right(SourceFailure::of(&slow, DECLARED)), None);
+        assert_eq!(right(SourceFailure::coded(ErrorCode::Timeout, DECLARED)), None);
+        assert_eq!(right(SourceFailure::coded(ErrorCode::PermissionDenied, DECLARED)), named("SEE STATE"));
+    }
+
+    #[test]
+    fn a_source_says_which_right_its_reader_lacks_with_rows_and_without() {
+        let hidden = SourceFailure::missing(&["SEE STATE"]);
+        let words = SourceRefusal::MissingRight { rights: vec!["SEE STATE".into()] }.message();
+        let stopped = Some(CollectionStop::SourceUnavailable);
+        let unread = StateSourceCoverage::unavailable("sessions".into(), hidden.clone(), stopped);
+        let partial = StateSourceCoverage::observed("sessions".into(), 1, false).with_failure(Some(hidden.clone()));
+        for source in [&unread, &partial] {
+            assert!(source.is_valid());
+            assert_eq!(source.failure(), Some(hidden.clone()));
+            assert_eq!(source.failure_message(|_| unreachable!()), Some(words.clone()));
+            let saved = serde_json::to_string(source).unwrap();
+            assert_eq!(&serde_json::from_str::<StateSourceCoverage>(&saved).unwrap(), source);
+        }
+        assert_eq!(partial.missing_rows_message().unwrap().render(), words.render());
+        // The words for rows of an unknown server name the same right once.
+        let unplaced = UnplacedAnswer::new("ReplicaID", None).needs("SEE STATE");
+        let twice = StateSourceCoverage { unplaced: Some(unplaced.clone()), ..partial.clone() };
+        assert_eq!(twice.missing_rows_message().unwrap().render(), unplaced.message().render());
+        // Without a name the words for the error stay.
+        let nameless = StateSourceCoverage::unavailable("sessions".into(), ErrorCode::PermissionDenied, None);
+        assert!(nameless.is_valid() && nameless.missing_rows_message().is_none());
+        let on_error = |_| CollectionStop::SourceNotReady.message();
+        assert_eq!(nameless.failure_message(on_error), Some(CollectionStop::SourceNotReady.message()));
+        // A right belongs to a refusal, and it has a name or says that it has none.
+        assert!(!StateSourceCoverage { error_code: Some(ErrorCode::Timeout), ..unread.clone() }.is_valid());
+        assert!(!StateSourceCoverage { error_code: None, ..partial.clone() }.is_valid());
+        for rights in [vec![], vec![String::new()]] {
+            assert!(
+                !StateSourceCoverage { missing_right: Some(MissingRight::Named { rights }), ..unread.clone() }
+                    .is_valid()
+            );
+        }
+        assert!(partial.with_failure(None).missing_right.is_none());
     }
 
     #[test]

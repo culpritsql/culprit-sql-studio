@@ -1,7 +1,8 @@
 //! One held authority sequence surrounds the same census frame and any explicitly eligible SQL enrichment.
 use super::database_context::Context;
 use super::{ActivityBaseline, ActivityFrame, ActivityReader, database_context};
-use culprit_model::{ErrorCode, MeasurementScope, Result};
+use crate::rights;
+use culprit_model::{ErrorCode, MeasurementScope, Result, SourceFailure};
 use culprit_protocol::activity::ActivityPopulation;
 use culprit_protocol::{ActivitySnapshotDescription, CollectionStop, NativeReadContext, SourcePartition};
 
@@ -204,10 +205,12 @@ impl PendingActivityFrame {
         if !database_wide || !qualified {
             baseline.coverage.state = culprit_model::SourceState::Partial;
             baseline.coverage.complete_scope = false;
-            baseline.coverage.error_code = before.error_code.or(after.error_code).or(baseline.coverage.error_code);
-            if !database_wide {
-                baseline.coverage.error_code = Some(ErrorCode::PermissionDenied);
-            }
+            let failure = if database_wide {
+                before.failure.or(after.failure).or_else(|| baseline.coverage.failure())
+            } else {
+                Some(SourceFailure::missing(rights::STATE))
+            };
+            baseline.coverage = baseline.coverage.with_failure(failure);
             baseline.coverage.stopped.get_or_insert(CollectionStop::SourceUnavailable);
         }
         if !qualified {
@@ -282,14 +285,14 @@ impl PendingActivityFrame {
 /// ownership/budget failures still stop all follow-up work and require the enclosing source to close.
 struct AuthorityRead {
     context: Option<Context>,
-    error_code: Option<ErrorCode>,
+    failure: Option<SourceFailure>,
 }
 impl AuthorityRead {
     fn observed(context: Context) -> Self {
-        Self { error_code: context.qualification_error, context: Some(context) }
+        Self { failure: context.qualification_error.clone(), context: Some(context) }
     }
     fn unobserved() -> Self {
-        Self { context: None, error_code: None }
+        Self { context: None, failure: None }
     }
     fn admit(result: Result<Context>, policy: ActivityAuthorityPolicy) -> Result<Self> {
         match result {
@@ -305,7 +308,7 @@ impl AuthorityRead {
             {
                 Err(error)
             }
-            Err(error) => Ok(Self { context: None, error_code: Some(error.code) }),
+            Err(error) => Ok(Self { context: None, failure: Some(SourceFailure::of(&error, rights::SERVER_STATE)) }),
         }
     }
 }
@@ -321,7 +324,7 @@ mod tests {
         {
             let retained = AuthorityRead::admit(Err(denied.clone()), policy).unwrap();
             assert!(retained.context.is_none());
-            assert_eq!(retained.error_code, Some(ErrorCode::PermissionDenied));
+            assert_eq!(retained.failure, Some(SourceFailure::missing(rights::SERVER_STATE)));
         }
         let malformed = CollectionStop::InvalidPage.error();
         assert!(AuthorityRead::admit(Err(malformed.clone()), ActivityAuthorityPolicy::RetainPartialBaseline).is_ok());

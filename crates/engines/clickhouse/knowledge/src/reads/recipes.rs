@@ -1,4 +1,4 @@
-use culprit_model::{Error, ErrorCode, StateSourceCoverage, error::DeclaredRight};
+use culprit_model::{Error, ErrorCode, SourceFailure, StateSourceCoverage, error::DeclaredRight};
 use culprit_protocol::recipes::{DeclaredReads, rights_among};
 use culprit_protocol::scan_sources::{ArchiveSources, OptionalSources, ScanSources};
 use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
@@ -121,7 +121,7 @@ pub fn recipes() -> impl ExactSizeIterator<Item = Recipe> {
     })
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Availability {
     Observed {
         records: u32,
@@ -129,27 +129,27 @@ pub enum Availability {
     },
     Skipped(CollectionStop),
     /// The transport has already confirmed that no native operation is still running.
-    Refused(ErrorCode),
+    Refused(SourceFailure),
 }
 
 impl Availability {
-    pub fn settled_failure(shutdown: SourceShutdown, error: &Error) -> Option<Self> {
+    pub fn settled_failure(shutdown: SourceShutdown, error: &Error, read: &Read) -> Option<Self> {
         (shutdown == SourceShutdown::Quiescent
             && error.detail.is_none()
             && matches!(error.code, ErrorCode::PermissionDenied | ErrorCode::QueryFailed | ErrorCode::Unsupported))
-        .then_some(Self::Refused(error.code))
+        .then(|| Self::Refused(SourceFailure::of(error, &[rights::to_read(read.statements)])))
     }
 
-    pub fn coverage(self, read: &Read) -> StateSourceCoverage {
+    pub fn coverage(&self, read: &Read) -> StateSourceCoverage {
         let source = read.source.name.into();
         match self {
-            Self::Observed { records, complete } => StateSourceCoverage::observed(source, records, complete),
-            Self::Skipped(stop) => StateSourceCoverage::unavailable(source, stop.error().code, Some(stop)),
-            Self::Refused(code) => StateSourceCoverage::unavailable(source, code, None),
+            Self::Observed { records, complete } => StateSourceCoverage::observed(source, *records, *complete),
+            Self::Skipped(stop) => StateSourceCoverage::unavailable(source, stop.error().code, Some(*stop)),
+            Self::Refused(failure) => StateSourceCoverage::unavailable(source, failure.clone(), None),
         }
     }
 
-    pub fn is_complete(self) -> bool {
+    pub fn is_complete(&self) -> bool {
         matches!(self, Self::Observed { complete: true, .. })
     }
 }

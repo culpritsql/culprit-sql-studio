@@ -310,7 +310,7 @@ async fn a_catalog_over_the_row_limit_hands_over_its_rows_and_checks_the_source_
     let [
         culprit_protocol::SnapshotScope::Available {
             complete: false,
-            error_code: None,
+            failure: None,
             part: Some(SourcePart::Catalog(part)),
             ..
         },

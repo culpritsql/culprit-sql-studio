@@ -34,7 +34,7 @@ pub(super) async fn read(
     before: &Context,
     budget: &CollectionBudget,
 ) -> Result<OperationalFrame> {
-    let mut rows = Populations::new(budget.max_snapshot_rows);
+    let mut rows = Populations::new(budget.max_snapshot_rows, rights::POOL_STATE);
     let mut sources = Vec::new();
     for family in FAMILIES {
         let Some(_) = before.scope.observed() else {
@@ -44,7 +44,8 @@ pub(super) async fn read(
                 }
                 _ => ErrorCode::Unsupported,
             };
-            sources.push(StateSourceCoverage::unavailable(family.source().name.into(), code, None));
+            let failure = SourceFailure::coded(code, rights::POOL_STATE);
+            sources.push(StateSourceCoverage::unavailable(family.source().name.into(), failure, None));
             continue;
         };
         let remaining = rows.remaining()?;

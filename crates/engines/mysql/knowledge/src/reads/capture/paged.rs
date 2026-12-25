@@ -1,5 +1,5 @@
 //! Every paged native source is selected and decoded from the same declaration.
-use super::profile::CaptureHost;
+use super::{profile::CaptureHost, recipes::rights};
 use crate::{
     paged_capture::{MysqlPagedHeader, MysqlSettingsFrame, MysqlSnapshotKind, MysqlSnapshotRow},
     reads::{
@@ -9,7 +9,7 @@ use crate::{
         variables::VariableSet,
     },
 };
-use culprit_model::{ErrorCode, Result};
+use culprit_model::{ErrorCode, Result, error::DeclaredRight};
 use culprit_protocol::{CollectionBudget, SnapshotScope};
 
 mod context;
@@ -176,6 +176,17 @@ impl Recipe {
         }
     }
 
+    /// What a login needs for this one source.
+    fn rights(self) -> &'static [DeclaredRight] {
+        match self {
+            Self::Operational(kind) => kind.rights(),
+            Self::Settings => rights::OPEN,
+            Self::Statements | Self::Definitions => rights::INSTRUMENTS,
+            Self::Replication => rights::REPLICATION,
+            Self::Catalog(_) => rights::TABLES,
+        }
+    }
+
     fn accepts_partial(self, code: ErrorCode) -> bool {
         matches!(self, Self::Operational(_) | Self::Catalog(native::catalog::Kind::Histograms))
             && code == ErrorCode::PermissionDenied
@@ -198,12 +209,12 @@ impl Recipe {
             SnapshotScope::NotApplicable { source }
         } else if matches!(self, Self::Operational(kind) if kind.requires_instrumentation() && !meta.connection.performance_schema)
         {
-            SnapshotScope::Unavailable { source, error_code: ErrorCode::Unsupported }
+            SnapshotScope::Unavailable { source, failure: ErrorCode::Unsupported.into() }
         } else {
             SnapshotScope::Available {
                 source,
                 complete: self.complete_scope(meta),
-                error_code: None,
+                failure: None,
                 unread_counts: Vec::new(),
                 part: None,
             }

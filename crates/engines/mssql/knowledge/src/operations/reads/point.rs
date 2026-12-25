@@ -117,7 +117,7 @@ impl Family {
                     source,
                     population: Population::Counters(read.counters),
                     complete_scope: read.complete_scope,
-                    error_code: read.error_code,
+                    failure: read.failure,
                 }));
             }
             Self::ProcessorTopology => {

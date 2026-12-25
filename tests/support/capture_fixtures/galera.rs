@@ -98,6 +98,7 @@ pub fn galera_evidence(case: GaleraCase) -> (CollectionDescription, Vec<Telemetr
             records: 0,
             complete_scope: false,
             error_code: None,
+            missing_right: None,
             stopped: None,
             unread_counts: Vec::new(),
             part: None,

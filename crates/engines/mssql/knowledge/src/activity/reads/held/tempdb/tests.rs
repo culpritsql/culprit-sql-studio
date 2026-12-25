@@ -60,7 +60,7 @@ async fn a_negative_page_count_is_missing_from_its_task_and_named_in_the_coverag
         snapshot: captured.snapshot,
         unread_counts: captured.unread_counts,
         complete_scope: true,
-        error_code: None,
+        failure: None,
     };
     let coverage = read.coverage().unwrap();
     assert!(coverage.fully_observed());
@@ -179,7 +179,7 @@ async fn a_request_detail_permission_gap_retains_native_counts_but_malformed_evi
     assert!(sequence.remove(3).is_ok()); // A failed before check admits no guarded SQL query.
     sequence[2] = Err(refusal(culprit_model::ErrorCode::PermissionDenied, 300));
     let captured = reader(sequence).capture_task_space().await.unwrap();
-    assert_eq!(captured.context_error_code, Some(culprit_model::ErrorCode::PermissionDenied));
+    assert_eq!(captured.failure, Some(culprit_model::SourceFailure::missing(crate::rights::STATE)));
     assert!(!captured.context_complete);
     let row = &captured.snapshot.observations[0];
     assert_eq!(row.user_allocated_pages, Some(Counter::new(9_223_372_036_854_775_807)));

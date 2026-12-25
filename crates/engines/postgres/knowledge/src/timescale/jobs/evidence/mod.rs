@@ -66,6 +66,11 @@ pub enum TimescaleJobViewKind {
     ContinuousAggregates,
 }
 impl TimescaleJobViewKind {
+    /// Every login has it until somebody takes it away.
+    pub fn right(self) -> String {
+        format!("SELECT ON timescaledb_information.{}", self.native_name())
+    }
+
     pub fn native_name(self) -> &'static str {
         match self {
             Self::Jobs => "jobs",

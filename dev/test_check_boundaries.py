@@ -2689,8 +2689,8 @@ class ArchitectureCeilingTests(unittest.TestCase):
                    "match query(conn).await { Ok(n) => n, Err(e) if stops(&e) => return Err(e), Err(_) => 60 };",
                    "match query(conn).await { Ok(row) => Some(row), Err(_) => { None } };",
                    "match query(conn).await { Ok(rows) => rows, Err(_error) => Vec::new(), };",
-                   "match query(conn).await { Ok(rows) => keep(rows), Err(_) => {} }")
-        kept = ("let Ok(rows) = query(conn, SQL).await? else { return };", "query(conn, SQL).await.map(Some)?;",
+                   "match query(conn).await { Ok(rows) => keep(rows), Err(_) => {} }", "source.error_code = Some(error.code);")
+        kept = ("let Ok(rows) = query(conn, SQL).await? else { return };", "query(conn, SQL).await.map(Some)?;", "a.error_code == b;",
                 "timeout(budget, work).await.unwrap_or_else(|_| Err(timed_out()));", "let Ok(number) = text.parse() else { return };",
                 "let Ok(number) = text.parse() else { return }; query(conn, SQL).await?;", "// query(conn, SQL).await.ok()\n",
                 "match query(conn).await { Ok(row) => row, Err(_) => { coverage.partial(&SOURCE); None } };",

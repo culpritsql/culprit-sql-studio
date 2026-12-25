@@ -6,7 +6,9 @@ use crate::{
     facts::snapshot::SnapshotSample, read_sources::query_store::COMPILATION_GATEWAYS,
     request_work::participant::RequestObservation,
 };
-use culprit_model::{NativeIdentity, Result, coverage::StateSourceCoverage, identity::FocusedRequestMembership};
+use culprit_model::{
+    NativeIdentity, Result, SourceFailure, coverage::StateSourceCoverage, identity::FocusedRequestMembership,
+};
 use culprit_mssql_portable::reports::focus::{CompilationAdmissionMembership, FocusSourceState};
 use culprit_protocol::StateSnapshotDescription;
 use culprit_protocol::activity::{
@@ -67,7 +69,7 @@ impl CompilerRead {
         let mut coverage =
             StateSourceCoverage::observed(COMPILATION_GATEWAYS.id.into(), count, self.is_complete_scope());
         if let Some(error) = &self.gateway_failure {
-            coverage.error_code = Some(error.code);
+            coverage = coverage.with_failure(Some(SourceFailure::of(error, crate::rights::STATE)));
             coverage.stopped = Some(CollectionStop::from_error(error));
         }
         Ok(coverage)

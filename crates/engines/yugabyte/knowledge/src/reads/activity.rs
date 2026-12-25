@@ -3,14 +3,18 @@ use super::{
     native::{self, metadata},
     recipes::Registration,
 };
-use culprit_model::{ErrorCode, MeasurementScope, Result, StateSourceCoverage, time::canonical_time};
+use culprit_model::{MeasurementScope, Result, SourceFailure, StateSourceCoverage, time::canonical_time};
 use culprit_protocol::text_query::NoticeRead;
 use culprit_protocol::{
     CollectionBudget, CollectionStop, NativeReadContext, SourcePartition,
     activity::{ActivityFrame, ActivityPopulation, ActivitySnapshotDescription},
 };
 
-use crate::{activity::local, family::activity_point::BackendPoint, probe::Probe};
+use crate::{
+    activity::local,
+    family::{activity_point::BackendPoint, rights::ALL_STATS},
+    probe::Probe,
+};
 
 /// Three metadata reads at either bound, one local frame and the session's own setup, within a short deadline.
 pub(super) const LIMIT: CollectionBudget = CollectionBudget {
@@ -53,7 +57,7 @@ pub async fn capture<R: NoticeRead>(
     let observations: Vec<_> = read.rows.into_iter().flatten().collect();
     let mut coverage = StateSourceCoverage::observed(source.clone(), observations.len() as u32, complete);
     if before.probe.statement_role.is_some() || after.probe.statement_role.is_some() {
-        coverage.error_code = Some(ErrorCode::PermissionDenied);
+        coverage = coverage.with_failure(Some(SourceFailure::missing(ALL_STATS)));
     }
     if read.limited {
         coverage.stopped = Some(CollectionStop::RowLimit);

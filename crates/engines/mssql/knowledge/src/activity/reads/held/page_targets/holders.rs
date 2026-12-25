@@ -10,6 +10,8 @@ use crate::activity::reads::held::{ActivityRecord, NativeStatement, RequestLocat
 use crate::request_work::page_waits::holders::{
     HolderLookup, HolderRead as NativeHolderRead, HolderWireSize, NativeHolderObservation,
 };
+use crate::rights;
+use culprit_model::SourceFailure;
 use decode::HolderRead;
 
 const HOLDER_POINT_ROWS: usize = (MAX_PAGE_TASK_HOLDER_ROWS as usize) * 2 + 1;
@@ -98,12 +100,12 @@ impl<R: SqlServerSession> ActivityReader<R> {
             after_task: before.task.clone(),
             after: first,
         };
-        let mut optional_sql_error = None;
+        let mut optional_sql_failure = None;
         if target_state == PageWriterTargetState::CurrentMapped
             && provisional.before.holder.relation == PageTaskHolderRelation::QualifiedRequest
         {
             let cap = statement_allowance(&provisional, &self.options.budget, wire_size)?;
-            optional_sql_error = self.enrich_holder(&mut before, cap).await?;
+            optional_sql_failure = self.enrich_holder(&mut before, cap).await?;
         }
         let final_target = if target_state == PageWriterTargetState::CurrentMapped {
             Some(self.recheck_holder_target(focus, &captured.guard).await?)
@@ -168,7 +170,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
                 context,
                 observation: provisional,
                 task_visibility_unavailable: !before.shows_holder(),
-                optional_sql_error,
+                optional_sql_failure,
             },
             guard: captured.guard,
         })
@@ -194,7 +196,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
         HolderRead::decode(&rows, focus, &self.host, self.port, self.options.identity)
     }
 
-    async fn enrich_holder(&mut self, point: &mut HolderRead, cap: u32) -> Result<Option<ErrorCode>> {
+    async fn enrich_holder(&mut self, point: &mut HolderRead, cap: u32) -> Result<Option<SourceFailure>> {
         let Some(record) = point.owner.as_ref() else { return Ok(None) };
         if cap == 0 {
             point.owner.as_mut().ok_or_else(invalid_data)?.current_sql =
@@ -206,7 +208,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
         let status = self.enrich(&mut frame, &BTreeSet::from([key]), false, cap).await?;
         point.owner = frame.records.into_iter().next();
         Ok(match status {
-            ActivityDetailStatus::Unavailable { code } => Some(code),
+            ActivityDetailStatus::Unavailable { code } => Some(SourceFailure::coded(code, rights::STATE)),
             _ => None,
         })
     }

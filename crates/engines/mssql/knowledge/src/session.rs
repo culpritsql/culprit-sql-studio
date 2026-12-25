@@ -6,7 +6,11 @@ use crate::{
     row::{NativeRow, integer, invalid_data, text},
     sql_parameter::SqlParameter,
 };
-use culprit_model::{Error, ErrorCode, ErrorDetail, Result, error::ReadStep, time::canonical_time};
+use culprit_model::{
+    Error, ErrorCode, ErrorDetail, Result, SourceFailure,
+    error::{DeclaredRight, ReadStep},
+    time::canonical_time,
+};
 use culprit_protocol::{CollectionBudget, CollectionStop, CollectionSubject, activity::MissingReason};
 use std::time::Duration;
 
@@ -191,12 +195,18 @@ pub fn missing_reason(error: Error) -> Result<MissingReason> {
     MissingReason::of(error, |error| !stops_remaining_reads(error))
 }
 
-pub fn source_failure(source: String, error: Error) -> Result<culprit_model::StateSourceCoverage> {
+/// `rights` are those that a login needs for this one source.
+pub fn source_failure(
+    source: String,
+    error: Error,
+    rights: &[DeclaredRight],
+) -> Result<culprit_model::StateSourceCoverage> {
     let stopped = CollectionStop::from_error(&error);
     if stops_remaining_reads(&error) {
         return Err(error);
     }
-    let coverage = culprit_model::StateSourceCoverage::unavailable(source, error.code, Some(stopped));
+    let failure = SourceFailure::of(&error, rights);
+    let coverage = culprit_model::StateSourceCoverage::unavailable(source, failure, Some(stopped));
     Ok(coverage.with_refused_answer(&error))
 }
 

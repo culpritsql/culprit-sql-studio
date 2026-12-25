@@ -6,8 +6,9 @@ use super::native::{
 };
 use super::recipes::Registration;
 use crate::docdb::{self, Population, Visibility, Window};
+use crate::family::rights::{ALL_STATS, OPEN};
 use crate::operational::{OperationalHeader, OperationalRead as Kind, OperationalRow};
-use culprit_model::{ErrorCode, Result};
+use culprit_model::{ErrorCode, Result, SourceFailure};
 use culprit_protocol::{
     CollectionBudget, CollectionStop, SnapshotRecheck, SnapshotRecord, SnapshotScope, text_query::NoticeRead,
 };
@@ -83,7 +84,7 @@ impl OperationalCapture {
                     self.scopes.push(SnapshotScope::Available {
                         source: source.into(),
                         complete,
-                        error_code: own_only.then_some(ErrorCode::PermissionDenied),
+                        failure: own_only.then(|| SourceFailure::missing(ALL_STATS)),
                         unread_counts: Vec::new(),
                         part: None,
                     });
@@ -94,7 +95,9 @@ impl OperationalCapture {
                         ErrorCode::PermissionDenied | ErrorCode::Unsupported | ErrorCode::QueryFailed
                     ) && error.detail.is_none() =>
                 {
-                    self.scopes.push(SnapshotScope::Unavailable { source: source.into(), error_code: error.code });
+                    let rights = if kind.needs_all_stats() { ALL_STATS } else { OPEN };
+                    let failure = SourceFailure::of(&error, rights);
+                    self.scopes.push(SnapshotScope::Unavailable { source: source.into(), failure });
                 }
                 Err(error) => return Err(error),
             }

@@ -1,4 +1,8 @@
 use super::*;
+use culprit_model::{
+    ErrorCode,
+    error::{DatabaseFailure, FailureClass},
+};
 
 const STATE: &[DeclaredRight] = &[
     DeclaredRight { right: "VIEW SERVER STATE", on: &["SQL Server", "Azure SQL Managed Instance"] },

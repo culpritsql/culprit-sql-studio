@@ -1,7 +1,9 @@
 //! Connection outcomes reuse one native status read and remain provisional until the shared reader settles.
 use crate::scan::ConnectionStatusRead;
 use crate::{reads::native, reads::session::QueryRead, reads::sources};
-use culprit_model::{Coverage, Error, Result, SnapshotBaseFields, StateSourceCoverage, coverage::same_source};
+use culprit_model::{
+    Coverage, Error, Result, SnapshotBaseFields, SourceFailure, StateSourceCoverage, coverage::same_source,
+};
 use culprit_protocol::{CollectionStop, CollectionTarget, ObservationReadContext, SourceShutdown};
 use std::time::SystemTime;
 
@@ -31,7 +33,7 @@ pub(super) async fn read(reader: &mut impl QueryRead, target: CollectionTarget) 
             };
             let source = StateSourceCoverage::unavailable(
                 native::operational::Kind::Status.source().into(),
-                error.code,
+                SourceFailure::of(&error, native::operational::Kind::Status.rights()),
                 stopped,
             );
             (vec![], source, Some(error))

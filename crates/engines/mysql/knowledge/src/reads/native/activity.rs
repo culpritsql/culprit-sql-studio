@@ -1,14 +1,14 @@
 //! Current foreground metadata and who has a transaction open or waits for a row. No SQL text and no walk over the locks
 //! precedes baseline persistence.
 use super::*;
-use crate::reads::session::Value;
+use crate::reads::{capture::recipes::rights::PROCESS, session::Value};
 use crate::{
     activity::{ActivityRow, OWN_PAUSE_STATE},
     innodb_transactions::{LOCK_WAIT, OpenTransaction},
     session_context::MysqlSessionContext,
 };
 use culprit_model::{
-    ActivityKey, ActivityScopeBasis, ClientName, Counter, ErrorCode, NativeActivityIdentity, StateSourceCoverage,
+    ActivityKey, ActivityScopeBasis, ClientName, Counter, NativeActivityIdentity, SourceFailure, StateSourceCoverage,
     UtcInstant,
     plan::{ActivityClient, DefinitionPayload, PayloadUnavailable},
     time::canonical_time,
@@ -78,7 +78,7 @@ pub async fn observe<R: QueryRead>(
     let complete = meta.process_wide && instrumented && fully_represented && !limited;
     let mut coverage = StateSourceCoverage::observed(SOURCE.into(), observations.len() as u32, complete);
     if !meta.process_wide {
-        coverage.error_code = Some(ErrorCode::PermissionDenied);
+        coverage = coverage.with_failure(Some(SourceFailure::missing(PROCESS)));
     }
     if limited {
         coverage.stopped = Some(CollectionStop::RowLimit);

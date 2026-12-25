@@ -2,9 +2,12 @@
 use super::index;
 use crate::maintenance_progress::YsqlMaintenanceProgressObservation;
 use crate::reads::native::{self, metadata};
-use crate::{activity::local, family::activity_point::BackendPoint};
+use crate::{
+    activity::local,
+    family::{activity_point::BackendPoint, rights::ALL_STATS},
+};
 use culprit_model::{
-    Error, ErrorCode, Result, StateSourceCoverage,
+    Error, ErrorCode, Result, SourceFailure, StateSourceCoverage,
     identity::{FocusedRequestBinding, FocusedRequestMembership},
 };
 use culprit_protocol::text_query::NoticeRead;
@@ -63,7 +66,7 @@ pub async fn capture(
             }
             Ok(None) => {}
             Err(error) if optional(&error) => {
-                unavailable = Some(error.code);
+                unavailable = Some(SourceFailure::of(&error, ALL_STATS));
                 membership = FocusedRequestMembership::Unavailable;
             }
             Err(error) => return Err(error),
@@ -79,7 +82,7 @@ pub async fn capture(
         return Err(CollectionStop::SourceUnavailable.error());
     }
     let coverage = match unavailable {
-        Some(code) => StateSourceCoverage::unavailable(index::SOURCE.into(), code, None),
+        Some(failure) => StateSourceCoverage::unavailable(index::SOURCE.into(), failure, None),
         None => StateSourceCoverage::observed(index::SOURCE.into(), observations.len() as u32, false),
     };
     Ok(FocusedRequestRead { coverage, outcome: FocusedRequestOutcome { binding, membership }, context, observations })

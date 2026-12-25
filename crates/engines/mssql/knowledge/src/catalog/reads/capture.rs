@@ -8,7 +8,7 @@ use crate::{
     session::{Opening, ReadError, SqlServerSession, StreamHolder, StreamQuery, StreamRequest, StreamTime, clock},
 };
 use culprit_model::{
-    DatabaseIdentity, ErrorCode, Result,
+    DatabaseIdentity, Result, SourceFailure,
     coverage::{SourcePart, UnreadCount},
     serialization::json_size,
 };
@@ -205,7 +205,7 @@ impl<D: CatalogRecipe> crate::session::StreamDeclaration for CatalogCapture<D> {
             scopes: vec![SnapshotScope::Available {
                 source: D::READ.source().into(),
                 complete: complete && !cursor.is_cut_short(),
-                error_code: (!visible).then_some(ErrorCode::PermissionDenied),
+                failure: (!visible).then(|| SourceFailure::missing(crate::rights::DEFINITION)),
                 unread_counts: unread_counts.clone(),
                 part: cursor.part().map(SourcePart::Catalog),
             }],

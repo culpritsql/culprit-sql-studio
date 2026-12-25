@@ -121,6 +121,7 @@ impl JobExecutionAssessment {
                     complete_scope: source.complete_scope,
                     stopped: source.stopped,
                     error_code: source.error_code,
+                    missing_right: None,
                     unread_counts: Vec::new(),
                     part: None,
                     costliest: None,

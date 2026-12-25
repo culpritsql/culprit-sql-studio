@@ -1,9 +1,10 @@
 //! Server totals, InnoDB trouble and native I/O. Shared scope and reset uncertainty remain explicit.
 use super::*;
 use crate::operations as owner;
-use crate::reads::Flavor;
+use crate::reads::{Flavor, capture::recipes::rights};
 use culprit_model::{
     Counter, MeasurementScope, NativeIdentity, ObservationBounds, ResetMarker, SharedResourceIdentity,
+    error::DeclaredRight,
     native_counters::{CounterNature, CounterUnit, NativeCounterSample, NativeCounterSet},
     time::canonical_time,
 };
@@ -37,6 +38,14 @@ impl Kind {
     }
     pub fn requires_instrumentation(self) -> bool {
         matches!(self, Self::Waits | Self::Files | Self::Tables)
+    }
+    /// What a login needs for this one source.
+    pub fn rights(self) -> &'static [DeclaredRight] {
+        match self {
+            Self::Status => rights::OPEN,
+            Self::InnoDb | Self::Transactions => rights::PROCESS,
+            Self::Waits | Self::Files | Self::Tables => rights::INSTRUMENTS,
+        }
     }
     pub fn database_scoped(self) -> bool {
         matches!(self, Self::Tables)

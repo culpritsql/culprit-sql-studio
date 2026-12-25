@@ -40,6 +40,10 @@ macro_rules! rights {
     };
 }
 
+/// What every login may read. Nobody can say what one lacks that the server refuses it.
+pub const OPEN: &[DeclaredRight] = &[];
+/// Objects and columns of the database. The catalog leaves out what the login may not see.
+pub const DEFINITION: &[DeclaredRight] = &[DeclaredRight::everywhere("VIEW DEFINITION")];
 /// A login without this right isn't let into the database, whatever other rights it has.
 pub const DATABASE_ACCESS: &[DeclaredRight] = &[DeclaredRight::everywhere("CONNECT")];
 /// Sessions, requests and their locks, and what one database has used.

@@ -1,5 +1,6 @@
 //! A focused original request selects exactly one bounded closure on its held PostgreSQL session.
 use crate::backend_activity::{BLOCKING_SOURCE as SOURCE, BlockingRead};
+use crate::family::rights::ALL_STATS;
 use crate::reads::native::{
     self, activity as native_activity,
     local_context::{self, Context},
@@ -7,7 +8,7 @@ use crate::reads::native::{
 };
 use crate::reads::recipes::{Releases, TELEMETRY, check_release};
 use culprit_model::{
-    Error, ErrorCode, GrammarProfile, MeasurementScope, Result, StateSourceCoverage,
+    Error, ErrorCode, GrammarProfile, MeasurementScope, Result, SourceFailure, StateSourceCoverage,
     identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership},
     time::canonical_time,
 };
@@ -120,7 +121,7 @@ pub async fn capture<R: culprit_protocol::text_query::MeteredQuery>(
     let count = observations.len().try_into().map_err(|_| native::invalid())?;
     let mut coverage = StateSourceCoverage::observed(SOURCE.into(), count, false);
     if !completion.full_visibility {
-        coverage.error_code = Some(ErrorCode::PermissionDenied);
+        coverage = coverage.with_failure(Some(SourceFailure::missing(ALL_STATS)));
     }
     if status.is_limited() {
         coverage.stopped = Some(CollectionStop::RowLimit);

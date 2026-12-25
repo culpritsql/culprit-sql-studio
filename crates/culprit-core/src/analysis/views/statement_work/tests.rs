@@ -303,6 +303,7 @@ fn report_for(
             records: observations.len() as u32,
             complete_scope: matches!(state, SourceState::Collected | SourceState::Empty),
             error_code: None,
+            missing_right: None,
             stopped: None,
             unread_counts: Vec::new(),
             part: None,

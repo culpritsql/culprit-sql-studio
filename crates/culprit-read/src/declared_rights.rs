@@ -1,6 +1,6 @@
 //! A read that the server refuses names the rights that its owner declared for it, wherever in the read it happened.
-use culprit_model::error::{DatabaseFailure, DeclaredRight, FailureClass, SourceRefusal, StoppedRead};
-use culprit_model::{Error, ErrorCode, Result};
+use culprit_model::error::{DeclaredRight, SourceRefusal, StoppedRead};
+use culprit_model::{Error, Result};
 use culprit_protocol::{CaptureSource, CollectionReadFields, SourceDomain, SourceShutdown, TelemetryStream};
 
 #[cfg(test)]
@@ -9,12 +9,8 @@ mod tests;
 /// Name what the login lacks, from the declaration of the read that the server refused. A reader that already said why
 /// it was refused knows better, and what is no question of rights stays as it is.
 pub fn name_missing_right(error: Error, rights: &[DeclaredRight]) -> Error {
-    let class = error.diagnostic().and_then(|diagnostic| diagnostic.class);
-    let refused = error.code == ErrorCode::PermissionDenied
-        && error.detail.is_none()
-        && error.diagnostic().is_none_or(|diagnostic| diagnostic.refusal.is_none())
-        && matches!(class, None | Some(FailureClass::Database { kind: DatabaseFailure::Permission, .. }));
-    if !refused || rights.is_empty() {
+    let explained = error.diagnostic().is_some_and(|diagnostic| diagnostic.refusal.is_some());
+    if explained || !error.is_about_a_right() || rights.is_empty() {
         return error;
     }
     let refusal = SourceRefusal::missing_right(rights);

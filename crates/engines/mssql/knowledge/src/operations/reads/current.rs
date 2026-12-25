@@ -8,13 +8,14 @@ use crate::catalog::database_properties::DATABASE_PROPERTIES_SOURCE;
 use crate::database_identity::GovernanceProjection;
 use crate::operations::current::{OperationalBatch, OperationalFrame, OperationalPopulation};
 use crate::resources::log_rates::CONFIGURED_LOG_RATES_SOURCE;
+use crate::rights;
 use crate::row::invalid_data;
 use crate::session::{
     FrozenDeclaration, FrozenRequest, MAX_BUFFERED_FAMILY_ROWS, Opening, SqlServerSession, source_failure,
 };
 use crate::subject::{self, observation::HeldSubject};
 use culprit_model::time::canonical_time;
-use culprit_model::{ErrorCode, Result, StateSourceCoverage, UtcInstant};
+use culprit_model::{ErrorCode, Result, SourceFailure, StateSourceCoverage, UtcInstant, error::DeclaredRight};
 use culprit_protocol::{CollectionBudget, CollectionStop, CollectionSubject, NativeReadContext};
 struct Observed {
     owner: subject::Identity,
@@ -50,9 +51,13 @@ impl Capture {
         family: point::Family,
         visible: bool,
     ) -> Result<(StateSourceCoverage, Vec<OperationalBatch>)> {
-        let mut rows = Populations::new(self.budget.max_snapshot_rows);
+        let mut rows = self.populations()?;
         let coverage = self.family(io, owner, family, visible, &mut rows).await?;
         Ok((coverage, rows.batches))
+    }
+    fn populations(&self) -> Result<Populations> {
+        let rights = if subject::is_shared(&self.subject)? { rights::INSTANCE_STATE } else { rights::STATE };
+        Ok(Populations::new(self.budget.max_snapshot_rows, rights))
     }
     fn admit_profile(&self, owner: &subject::Identity) -> Result<()> {
         let Some(profile @ ActivityBinding::Builtin(_)) = &self.profile else {
@@ -96,7 +101,7 @@ impl Capture {
         match family.availability(visible) {
             point::Availability::NotApplicable => return Ok(StateSourceCoverage::not_applicable(source)),
             point::Availability::MissingMetadata => {
-                return Ok(StateSourceCoverage::unavailable(source, ErrorCode::PermissionDenied, None));
+                return Ok(StateSourceCoverage::unavailable(source, SourceFailure::missing(rights::DEFINITION), None));
             }
             point::Availability::Available => {}
         }
@@ -131,7 +136,7 @@ impl Capture {
                         true,
                     ))?
                 }
-                Err(error) => source_failure(DATABASE_PROPERTIES_SOURCE.into(), error)?,
+                Err(error) => source_failure(DATABASE_PROPERTIES_SOURCE.into(), error, rights::OPEN)?,
             };
             return Ok((canonical_time(&read.observed_at)?, read.metadata_visible, Some(coverage)));
         }
@@ -159,10 +164,12 @@ impl Capture {
 struct Populations {
     batches: Vec<OperationalBatch>,
     remaining: usize,
+    /// What a login needs for the state of this owner.
+    rights: &'static [DeclaredRight],
 }
 impl Populations {
-    fn new(limit: u32) -> Self {
-        Self { batches: vec![], remaining: limit as usize }
+    fn new(limit: u32, rights: &'static [DeclaredRight]) -> Self {
+        Self { batches: vec![], remaining: limit as usize, rights }
     }
     fn remaining(&self) -> Result<usize> {
         if self.remaining == 0 { Err(CollectionStop::RowLimit.error()) } else { Ok(self.remaining) }
@@ -177,18 +184,18 @@ impl Populations {
             Ok(None) => Ok(StateSourceCoverage::not_applicable(source)),
             Ok(Some(batch)) => match batch.validate() {
                 Ok(()) => self.push(batch),
-                Err(error) => source_failure(source, error),
+                Err(error) => source_failure(source, error, self.rights),
             },
-            Err(error) => source_failure(source, error),
+            Err(error) => source_failure(source, error, self.rights),
         }
     }
     fn push(&mut self, batch: OperationalBatch) -> Result<StateSourceCoverage> {
         let count = batch.population.record_count();
         self.remaining = self.remaining.checked_sub(count).ok_or_else(|| CollectionStop::RowLimit.error())?;
-        let mut coverage =
+        let coverage =
             StateSourceCoverage::observed(batch.source.into(), crate::row::narrow(count)?, batch.complete_scope)
-                .with_unread_counts(batch.population.unread_counts().to_vec());
-        coverage.error_code = batch.error_code;
+                .with_unread_counts(batch.population.unread_counts().to_vec())
+                .with_failure(batch.failure.clone());
         self.batches.push(batch);
         Ok(coverage)
     }
@@ -220,7 +227,7 @@ impl FrozenDeclaration for Capture {
         let read = subject::read_detail(io, &self.subject, &self.host, self.port, detail, authority).await?;
         let owner = read.identity;
         self.admit_profile(&owner)?;
-        let mut rows = Populations::new(self.budget.max_snapshot_rows);
+        let mut rows = self.populations()?;
         let (mut from, visible, properties) = self.opening(io, &owner, &mut rows).await?;
         let profile_from = self.bind_profile(io, &owner, &from, &from)?;
         let mut sources = Vec::new();
@@ -247,7 +254,7 @@ impl FrozenDeclaration for Capture {
                 Ok(None) => {
                     StateSourceCoverage::unavailable(CONFIGURED_LOG_RATES_SOURCE.into(), ErrorCode::Unsupported, None)
                 }
-                Err(error) => source_failure(CONFIGURED_LOG_RATES_SOURCE.into(), error)?,
+                Err(error) => source_failure(CONFIGURED_LOG_RATES_SOURCE.into(), error, rights::STATE)?,
             });
         }
         let (until, final_visible) = HeldSubject::new(&owner, self.profile.as_ref()).clock(io).await?;
@@ -259,9 +266,10 @@ impl FrozenDeclaration for Capture {
                         culprit_model::SourceState::Collected | culprit_model::SourceState::Empty
                     )
                 {
+                    let hidden = Some(SourceFailure::missing(rights::DEFINITION));
+                    *outcome = outcome.clone().with_failure(hidden);
                     outcome.state = culprit_model::SourceState::Partial;
                     outcome.complete_scope = false;
-                    outcome.error_code = Some(ErrorCode::PermissionDenied);
                 }
             }
         }

@@ -11,7 +11,8 @@ use crate::{
     },
 };
 use culprit_model::{
-    ErrorCode, StateSourceCoverage, coverage::UnreadCount, native_counters::NativeCounterSet, resources::FileIoCounters,
+    SourceFailure, StateSourceCoverage, coverage::UnreadCount, native_counters::NativeCounterSet,
+    resources::FileIoCounters,
 };
 use culprit_protocol::NativeReadContext;
 
@@ -55,7 +56,7 @@ pub struct OperationalBatch {
     pub source: &'static str,
     pub population: OperationalPopulation,
     pub complete_scope: bool,
-    pub error_code: Option<ErrorCode>,
+    pub failure: Option<SourceFailure>,
 }
 impl OperationalBatch {
     /// Recheck fallible native keys and source semantics before a family spends more of the caller's budget.
@@ -112,7 +113,7 @@ impl OperationalBatch {
         Ok(())
     }
     pub fn new(source: &'static str, population: OperationalPopulation, complete_scope: bool) -> Self {
-        Self { source, population, complete_scope, error_code: None }
+        Self { source, population, complete_scope, failure: None }
     }
 }
 const SHARED_OPERATIONAL_CAPTURE_SOURCE: &str = "shared-operational-state";

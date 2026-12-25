@@ -97,7 +97,8 @@ async fn optional_sql_permission_and_size_failures_preserve_native_actor_and_dis
         };
         let mut source = Reader::new(reader(replies), HolderRequest { lookup, wire_size });
         let captured = source.observe().await.unwrap();
-        assert_eq!(captured.optional_sql_error, (!oversized).then_some(ErrorCode::PermissionDenied));
+        let denied = culprit_model::SourceFailure::missing(culprit_mssql_knowledge::rights::STATE);
+        assert_eq!(captured.optional_sql_failure, (!oversized).then_some(denied));
         let point = &captured.observation;
         assert_eq!(point.before.wait, PageWaitRelation::OriginalObserved);
         assert_eq!(point.before.holder.relation, PageTaskHolderRelation::QualifiedRequest);
@@ -146,7 +147,7 @@ async fn denied_task_visibility_is_unavailable_not_disappearance_and_performs_no
     );
     let captured = source.observe().await.unwrap();
     assert!(captured.task_visibility_unavailable);
-    assert_eq!(captured.optional_sql_error, None);
+    assert_eq!(captured.optional_sql_failure, None);
     assert_eq!(source.query_count(), 5);
     let point = &captured.observation;
     assert_eq!(point.target_state, PageWriterTargetState::Unavailable);

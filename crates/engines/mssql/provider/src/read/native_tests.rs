@@ -316,7 +316,7 @@ async fn a_refused_epoch_leaves_the_database_identified_on_the_same_connection()
     let original_error = original_error.expect("the actual native epoch query must fail");
     let context = result.expect("only the epoch is missing");
     assert!(context.instance.is_none());
-    assert_eq!(context.qualification_error, Some(original_error.code));
+    assert_eq!(context.qualification_error.map(|failure| failure.code()), Some(original_error.code));
     assert_eq!(held, original_generation);
     assert_eq!(calls, 3, "the platform, the refused epoch and the database");
     assert_eq!(shutdown, SourceShutdown::Quiescent);

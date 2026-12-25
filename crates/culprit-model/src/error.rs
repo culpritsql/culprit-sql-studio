@@ -316,6 +316,15 @@ impl Error {
         self.diagnostic.as_deref()
     }
 
+    /// Whether the server refused because the login lacks a right. Where it had another reason, the detail or the class
+    /// says so.
+    pub fn is_about_a_right(&self) -> bool {
+        let class = self.diagnostic().and_then(|diagnostic| diagnostic.class);
+        self.code == ErrorCode::PermissionDenied
+            && self.detail.is_none()
+            && matches!(class, None | Some(FailureClass::Database { kind: DatabaseFailure::Permission, .. }))
+    }
+
     /// Word a native failure from code-owned facts. A driver-supplied code must have a known code shape.
     pub fn database(code: ErrorCode, kind: DatabaseFailure, native_code: Option<DatabaseCode>) -> Self {
         let class = kind.message();
