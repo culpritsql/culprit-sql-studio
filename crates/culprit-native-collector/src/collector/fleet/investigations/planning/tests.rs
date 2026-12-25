@@ -172,7 +172,7 @@ async fn bounded_scans_resume_after_a_withheld_prefix_instead_of_starving_later_
 async fn rounds_that_only_write_reasons_do_not_keep_the_reads_waiting_longer_each_time() {
     let mut harness = Harness::new(MAX_QUESTIONS_PER_PASS).await;
     harness.backend.recipe.admission = RecipeAdmission::Unqualified;
-    slow::becomes(Disk { piece: Duration::from_millis(200), write: Duration::ZERO });
+    slow::becomes(Disk { piece: Duration::from_millis(400), write: Duration::ZERO });
     let mut rounds = vec![];
     while rounds.is_empty() || harness.bindings.planning_position() != PlanningPosition::default() {
         let began = tokio::time::Instant::now();
