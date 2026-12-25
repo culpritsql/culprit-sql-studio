@@ -66,8 +66,12 @@ pub const LAST_STATEMENTS_SQLS: [&str; 2] = [
 ];
 
 /// Bind `(local_datetime_string,)`.
-pub const CONVERT_TZ_UTC_SQL: &str =
-    "SELECT DATE_FORMAT(CONVERT_TZ(?, 'SYSTEM', '+00:00'), '%Y-%m-%dT%H:%i:%sZ') AS at";
+pub fn printed_time_sql() -> String {
+    format!(
+        "SELECT DATE_FORMAT({}, '%Y-%m-%dT%H:%i:%sZ') AS at FROM (SELECT CAST(? AS DATETIME) AS printed) d",
+        crate::server_clock::utc("d.printed")
+    )
+}
 
 /// Bind `(since_seconds_i64,)`.
 pub const CUTOFF_SQL: &str = "SELECT DATE_FORMAT(UTC_TIMESTAMP() - INTERVAL ? SECOND, '%Y-%m-%dT%H:%i:%sZ') AS cutoff";

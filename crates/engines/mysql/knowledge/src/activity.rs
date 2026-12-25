@@ -273,12 +273,13 @@ pub fn live_query(flavor: crate::reads::Flavor, actions: bool) -> String {
     format!(
         "SELECT p.ID AS id, p.USER AS user_name, p.HOST AS host, p.DB AS db, p.COMMAND AS command, p.TIME AS seconds,
              p.STATE AS state, p.INFO AS info, {extra},
-             TIMESTAMPDIFF(MICROSECOND,tx.trx_started,NOW(6))/1000 AS trx_ms{generations}
+             {age}/1000 AS trx_ms{generations}
              FROM information_schema.PROCESSLIST p
              LEFT JOIN information_schema.INNODB_TRX tx ON tx.trx_mysql_thread_id=p.ID
              {joins}
              WHERE p.ID<>CONNECTION_ID() AND p.COMMAND NOT IN ('Daemon','Binlog Dump','Binlog Dump GTID')
-               AND p.USER<>'system user'"
+               AND p.USER<>'system user'",
+        age = crate::server_clock::age("MICROSECOND", "tx.trx_started")
     )
 }
 

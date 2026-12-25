@@ -5,8 +5,8 @@ use std::collections::HashMap;
 
 pub use crate::lock_capture::LATEST_INNODB_STATUS_SQL as LATEST_SQL;
 use crate::lock_capture::{
-    CONVERT_TZ_UTC_SQL, CUTOFF_SQL, LAST_STATEMENTS_SQLS, LatestDeadlock, METADATA_INSTRUMENT_SQL, VERSION_SQL,
-    cutoff_seconds, direct_blockers, metadata_instrument_off, needs_process_privilege, only_the_latest,
+    CUTOFF_SQL, LAST_STATEMENTS_SQLS, LatestDeadlock, METADATA_INSTRUMENT_SQL, VERSION_SQL, cutoff_seconds,
+    direct_blockers, metadata_instrument_off, needs_process_privilege, only_the_latest, printed_time_sql,
 };
 use crate::reads::session::Value;
 use culprit_model::{
@@ -142,7 +142,7 @@ pub async fn recent(conn: &mut impl crate::reads::session::QueryRead, since_hour
     // InnoDB prints the time in the server's own (system) time zone; the server converts it to UTC, daylight saving
     // included. When it can't, the deadlock stays undated: never guessed, and never counted in a window.
     let at = match local_time(&status) {
-        Some(local) => match query_with(conn, CONVERT_TZ_UTC_SQL, vec![Value::from(local)]).await {
+        Some(local) => match query_with(conn, &printed_time_sql(), vec![Value::from(local)]).await {
             Ok(rows) => rows.first().and_then(|r| r.text("at")),
             Err(_) => None,
         },

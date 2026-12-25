@@ -22,11 +22,16 @@ async fn operational_capture_owns_the_innodb_wait_counters_and_the_native_window
         Flavor::Mysql => "STATUS='enabled'",
         Flavor::Mariadb => "ENABLED=1",
     };
+    // The server's clock isn't in UTC here. In a session of the same zone UNIX_TIMESTAMP reads its times correctly.
+    connection.query_drop("SET time_zone='SYSTEM'").await.unwrap();
+    let utc =
+        |time: &str| format!("DATE_FORMAT('1970-01-01'+INTERVAL UNIX_TIMESTAMP({time}) SECOND,'%Y-%m-%dT%H:%i:%sZ')");
     let native: Vec<(String, bool, Option<String>, Option<String>)> = connection
         .query(format!(
-            "/* culprit */ SELECT NAME,{enabled},DATE_FORMAT(TIME_ENABLED,'%Y-%m-%dT%H:%i:%sZ'),
-         DATE_FORMAT(TIME_RESET,'%Y-%m-%dT%H:%i:%sZ') FROM information_schema.INNODB_METRICS
-         WHERE NAME IN ('log_waits','buffer_pool_wait_free','lock_timeouts')"
+            "/* culprit */ SELECT NAME,{enabled},{},{} FROM information_schema.INNODB_METRICS
+         WHERE NAME IN ('log_waits','buffer_pool_wait_free','lock_timeouts')",
+            utc("TIME_ENABLED"),
+            utc("TIME_RESET")
         ))
         .await
         .unwrap();

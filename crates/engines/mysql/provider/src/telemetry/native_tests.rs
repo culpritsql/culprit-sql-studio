@@ -640,6 +640,47 @@ async fn a_populated_replication_channel_and_open_transaction_preserve_scope_wit
     );
 }
 
+/// The owned servers run hours ahead of UTC and behind it.
+#[tokio::test]
+#[ignore = "requires the owned MySQL/MariaDB fixture"]
+async fn an_open_transaction_is_as_old_as_it_is_in_the_scan_the_live_view_and_the_capture() {
+    use mysql_async::prelude::Queryable;
+    let provider = fixture();
+    let mut holder = provider.connector.connect_unconfigured().await.unwrap();
+    let id: u32 = holder.query_first("SELECT CONNECTION_ID()").await.unwrap().unwrap();
+    holder.query_drop("USE culprit_smoke").await.unwrap();
+    holder.query_drop("START TRANSACTION").await.unwrap();
+    holder.query_drop("UPDATE smoke_rows SET value=value WHERE id=1").await.unwrap();
+    let began = std::time::Instant::now();
+    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+
+    let live = provider.live().await.unwrap();
+    let (_, _, records) = capture(&provider, MysqlSnapshotKind::Cleanup).await;
+    let scan = provider
+        .acquire("owned-native-fixture", &SnapshotOptions::default(), |_, _| unreachable!("a plain scan"))
+        .await
+        .unwrap();
+    // InnoDB notes the start in whole seconds.
+    let possible = 1.0..=began.elapsed().as_secs_f64() + 2.0;
+    holder.query_drop("ROLLBACK").await.unwrap();
+    holder.disconnect().await.unwrap();
+
+    let session = live.sessions.iter().find(|session| session.id == id.to_string()).unwrap();
+    assert!(session.transaction_ms.is_some_and(|ms| possible.contains(&(ms / 1e3))), "{:?}", session.transaction_ms);
+    let age = records
+        .iter()
+        .find_map(|row| {
+            let MysqlSnapshotRow::Operational(set) = &row.record else { return None };
+            (set.properties.get("session_id") == Some(&id.to_string()))
+                .then(|| set.counters.iter().find(|counter| counter.key == "age_ms")?.value.integer())
+        })
+        .unwrap();
+    assert!(age.is_some_and(|ms| possible.contains(&(ms as f64 / 1e3))), "{age:?}");
+    let oldest = scan.base().fields().pressure.as_ref().unwrap().oldest_transaction.as_ref().unwrap();
+    assert_eq!(oldest.session, id.to_string());
+    assert!(possible.contains(&oldest.seconds), "{}", oldest.seconds);
+}
+
 #[tokio::test]
 #[ignore = "requires the owned MySQL/MariaDB fixture"]
 async fn retained_error_log_metadata_is_shared_bounded_and_message_free() {

@@ -484,8 +484,10 @@ SELECT 1;"""
             explicit_options = {option.partition("=")[0] for option in self.options}
             defaults = [option for option in ("--performance-schema=ON", "--server-id=1")
                         if option.partition("=")[0] not in explicit_options]
-            return ({"MYSQL_ROOT_PASSWORD": self.password, "MYSQL_ROOT_HOST": "%", "MYSQL_DATABASE": fixture.database},
-                    defaults)
+            # InnoDB tells the time in the server's own zone, so one product runs ahead of UTC and the other behind it.
+            zone = "BEHIND8" if fixture.name.startswith("mariadb") else "AHEAD-9"
+            return ({"MYSQL_ROOT_PASSWORD": self.password, "MYSQL_ROOT_HOST": "%", "MYSQL_DATABASE": fixture.database,
+                     "TZ": zone}, defaults)
         if fixture.engine == "mssql":
             return ({"ACCEPT_EULA": "Y", "MSSQL_PID": "Developer", "MSSQL_SA_PASSWORD": self.password}, [])
         return ({}, ["bin/yugabyted", "start", "--background=false", "--callhome=false", "--ui=false",

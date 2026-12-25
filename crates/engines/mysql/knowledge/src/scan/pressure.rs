@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use crate::{activity::wait_category, instance::PROCESS_WIDE, reads::ScanRow};
 use culprit_model::{
-    ClientName, SignalScope,
+    ClientName, Result, SignalScope,
     i18n::{MessageValue, ReportText},
     message,
     resources::{CleanupHolder, OpenTransaction, Signal, SignalUnit, TransactionActivity, signal_id},
@@ -100,10 +100,11 @@ pub fn fold(items: impl IntoIterator<Item = (String, f64, f64)>) -> Vec<WaitRead
     out
 }
 
-pub fn decode_oldest_transaction(row: &impl ScanRow) -> OpenTransaction {
-    OpenTransaction {
+/// Without an age it can't be told whether the transaction is a problem, so the read has no answer.
+pub fn decode_oldest_transaction(row: &impl ScanRow) -> Result<OpenTransaction> {
+    Ok(OpenTransaction {
         session: row.string("session"),
-        seconds: row.number("seconds").unwrap_or(0.0),
+        seconds: row.number("seconds").ok_or_else(crate::invalid)?,
         program: row.text("program").filter(|s| !s.is_empty()).map(ClientName::from),
         activity: if row.text("command").as_deref() == Some("Sleep") {
             TransactionActivity::IdleInTransaction
@@ -114,7 +115,7 @@ pub fn decode_oldest_transaction(row: &impl ScanRow) -> OpenTransaction {
         wrote: row.number("modified").map(|m| m > 0.0),
         database: row.text("db").filter(|d| !d.is_empty()),
         ..OpenTransaction::default()
-    }
+    })
 }
 
 /// The shared category for a process-list state (`Waiting for table metadata lock`, `Sending to client`, …).
@@ -283,14 +284,15 @@ pub fn oldest_sql(with_program: bool) -> String {
         false => ("NULL AS program", ""),
     };
     format!(
-        "SELECT CAST(t.trx_mysql_thread_id AS CHAR) AS session, TIMESTAMPDIFF(SECOND, t.trx_started, NOW()) AS seconds,
+        "SELECT CAST(t.trx_mysql_thread_id AS CHAR) AS session, {age} AS seconds,
                 p.COMMAND AS command, p.DB AS db, t.trx_rows_modified AS modified, {column}
            FROM information_schema.INNODB_TRX t
            LEFT JOIN information_schema.PROCESSLIST p ON p.ID = t.trx_mysql_thread_id
            {join}
           WHERE t.trx_mysql_thread_id <> CONNECTION_ID()
             AND (t.trx_isolation_level IN ('REPEATABLE READ', 'SERIALIZABLE') OR p.COMMAND <> 'Sleep')
-          ORDER BY t.trx_started LIMIT 1"
+          ORDER BY t.trx_started LIMIT 1",
+        age = crate::server_clock::age("SECOND", "t.trx_started")
     )
 }
 
@@ -328,6 +330,14 @@ impl From<WaitReading> for culprit_model::waits::NamedWait {
 mod tests {
     use super::readings::{ConnectionLimit, PressureReadings};
     use super::*;
+
+    #[test]
+    fn an_open_transaction_of_unknown_age_is_no_answer_and_never_a_new_one() {
+        use crate::reads::session::{Rec, Value};
+        let row = |seconds| Rec::from_values(vec![("session", Value::from("42")), ("seconds", seconds)]);
+        assert_eq!(decode_oldest_transaction(&row(Value::Int(7_200))).unwrap().seconds, 7_200.0);
+        assert!(decode_oldest_transaction(&row(Value::Null)).is_err());
+    }
 
     fn map(pairs: &[(&str, f64)]) -> HashMap<String, f64> {
         pairs.iter().map(|(k, v)| (k.to_string(), *v)).collect()

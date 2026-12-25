@@ -1,4 +1,4 @@
-//! Metric windows come from the same InnoDB row as the value. The session uses UTC.
+//! Metric windows come from the same InnoDB row as the value. The query converts their start to UTC.
 use super::*;
 use crate::reads::native::instance;
 use crate::{

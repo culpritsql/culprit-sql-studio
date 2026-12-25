@@ -108,7 +108,7 @@ async fn oldest_transaction(conn: &mut impl QueryRead) -> Result<Option<OpenTran
         Ok(found) => found,
         Err(_) => query_one(conn, &oldest_sql(false)).await?,
     };
-    Ok(row.as_ref().map(decode_oldest_transaction))
+    row.as_ref().map(decode_oldest_transaction).transpose()
 }
 
 pub async fn observed_at(conn: &mut impl QueryRead) -> Result<String> {

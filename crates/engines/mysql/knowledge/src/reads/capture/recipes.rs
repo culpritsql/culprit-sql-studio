@@ -68,7 +68,7 @@ reads! {
     "mysql.metadata-lock-context", 1, Investigation, [ReadKind::MetadataLocks], true, blocking::metadata_budget, statements::metadata_locks;
     "mysql.deadlock-history", 2, Baseline, [ReadKind::DeadlockHistory], true, DeadlockHistory::budget, statements::deadlocks;
     "mysql.statement-counters", 2, Baseline, [Snapshot(StatementCounters)], false, CollectionBudget::clone, paged::statements::declared;
-    "mysql.operational", 5, Baseline, [Snapshot(Operational)], false, CollectionBudget::clone, paged::statements::declared;
+    "mysql.operational", 6, Baseline, [Snapshot(Operational)], false, CollectionBudget::clone, paged::statements::declared;
     "mysql.replication", 2, Baseline, [Snapshot(Replication)], false, CollectionBudget::clone, paged::statements::declared;
     "mysql.settings", 2, Baseline, [Snapshot(Settings)], true, settings_profile::bounded_budget, paged::statements::declared;
     "mysql.native-failures", 1, Baseline, [Instance(InstanceRead::NativeFailures)], false, NativeFailures::budget, statements::error_log;
@@ -80,7 +80,7 @@ reads! {
     "mysql.jobs", 1, Investigation, [ReadKind::Jobs], false, ScheduledEvents::budget, statements::jobs;
     "mysql.current-request-work", 2, Investigation, [ReadKind::CurrentRequestWork], true, progress::bounded_budget, statements::current_request;
     "mysql.statement-definitions", 2, Investigation, [Snapshot(StatementDefinitions)], false, CollectionBudget::clone, paged::statements::declared;
-    "mysql.cleanup", 1, Investigation, [Snapshot(Cleanup)], false, CollectionBudget::clone, paged::statements::declared;
+    "mysql.cleanup", 2, Investigation, [Snapshot(Cleanup)], false, CollectionBudget::clone, paged::statements::declared;
     "mysql.tables", 1, Investigation, [Snapshot(Catalog(Kind::Tables))], false, CollectionBudget::clone, paged::statements::declared;
     "mysql.indexes", 1, Investigation, [Snapshot(Catalog(Kind::Indexes))], false, CollectionBudget::clone, paged::statements::declared;
     "mysql.columns", 1, Investigation, [Snapshot(Catalog(Kind::Columns))], false, CollectionBudget::clone, paged::statements::declared;
