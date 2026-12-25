@@ -67,6 +67,12 @@ pub async fn collect(
     let mariadb = probe.flavor == crate::reads::Flavor::Mariadb;
     let (operations, operations_coverage) = crate::reads::acquire::operations::collect(conn, probe).await;
     super::collect::record_coverage(base, operations_coverage);
+    if !probe.performance_schema {
+        for source in [&sources::QUERY_ERRORS, &sources::FILE_LATENCY] {
+            let off = culprit_model::message!("provider.mysql.probe.performance_schema_off");
+            coverage.recorded(source, culprit_model::SourceState::Unavailable, off);
+        }
+    }
     if probe.performance_schema
         && let Some(workload) = workload
     {

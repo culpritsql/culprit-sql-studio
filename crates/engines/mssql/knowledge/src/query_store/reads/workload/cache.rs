@@ -9,6 +9,9 @@ pub async fn from_plan_cache(
     let mut unread_counts = Vec::new();
     let rows = crate::plan_cache::reads::cached_runtime::summary(client, &mut unread_counts).await?;
     let mut coverage = Coverage::default();
+    for source in [&crate::sources::QUERY_WAITS, &crate::sources::QUERY_COSTS] {
+        coverage.not_applicable(source, culprit_model::message!("provider.mssql.plan_cache.no_query_details"));
+    }
     coverage.unread_counts(&crate::sources::PLAN_CACHE, &unread_counts);
     if rows.iter().any(|summary| summary.counts.is_none()) {
         coverage.partial(
@@ -163,4 +166,25 @@ pub async fn from_plan_cache(
         plan_errors,
         coverage,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::session::scripted::FakeRead;
+    use culprit_model::{SourceState, coverage::source_outcome};
+
+    /// The waits of the whole server still show what is gone. Only Query Store keeps them for each statement.
+    #[tokio::test]
+    async fn a_plan_cache_says_that_it_keeps_no_waits_or_costs_of_a_statement() {
+        let mut reader = FakeRead::new(vec![Ok(vec![]), Ok(vec![]), Ok(vec![])]);
+        let budget = crate::scan::application_budget();
+        let read = from_plan_cache(&mut reader, &SnapshotOptions::default(), true, &budget).await.unwrap();
+        let outcomes = read.coverage.outcomes();
+        for source in [crate::sources::QUERY_WAITS, crate::sources::QUERY_COSTS] {
+            let outcome = source_outcome(&outcomes, source.name).unwrap();
+            assert_eq!(outcome.state, SourceState::NotApplicable, "{}", source.name);
+            assert!(outcome.reason_text().unwrap().contains("plan cache"));
+        }
+    }
 }

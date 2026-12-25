@@ -156,6 +156,14 @@ fn inventory_and_recipes_are_derived_from_the_same_reads() {
 }
 
 #[test]
+fn a_scan_reads_every_source_that_the_health_check_needs() {
+    let read: Vec<_> = scan_health_reads().map(|read| read.source.name).collect();
+    for source in crate::evidence::CLICKHOUSE_INCIDENT_SOURCES {
+        assert!(read.contains(source), "{source}");
+    }
+}
+
+#[test]
 fn scan_opt_ins_do_not_switch_to_background_reads() {
     // The host accounts for each optional request when the engine declares no satisfying read.
     assert_eq!(SCAN_SOURCES.optional, culprit_protocol::scan_sources::OptionalSources::NONE);

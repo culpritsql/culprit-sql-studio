@@ -87,6 +87,7 @@ async fn recorded(edition: i64, server_state: Val) -> Recorded {
     let (server, resources) = (scan.server().await.unwrap(), scan.resources().await.unwrap());
     let read = scan.finish(workloads, schema, server, resources).await.unwrap();
     let mut coverage = read.workloads.requested.coverage;
+    coverage.merge(read.originals.storage.coverage);
     read.followup_coverage.into_iter().for_each(|part| coverage.merge(part));
     let sources = coverage.outcomes().into_iter().chain(read.base.sources);
     sources.map(|read| (read.source.to_string(), (read.state, read.reason.map(|why| why.to_string())))).collect()

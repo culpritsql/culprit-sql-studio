@@ -264,9 +264,6 @@ pub async fn attach_table_metadata(
     tables: &mut [ProjectedTable],
     coverage: &mut Coverage,
 ) {
-    if tables.is_empty() {
-        return;
-    }
     let positions: HashMap<_, _> = tables
         .iter()
         .enumerate()

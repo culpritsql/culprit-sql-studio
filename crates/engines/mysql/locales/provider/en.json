@@ -127,6 +127,7 @@
   "provider.mysql.probe.no_statements.mariadb": "performance_schema is off (MariaDB's default), so the server keeps no statement statistics.",
   "provider.mysql.probe.no_statements.mysql": "performance_schema is off, so MySQL keeps no statement statistics.",
   "provider.mysql.probe.no_such_database": "Database `{database}` does not exist or is not visible to this login",
+  "provider.mysql.probe.performance_schema_off": "performance_schema is off, so the server didn't measure this.",
   "provider.mysql.probe.performance_schema_restart": "For statistics on every statement (not only slow ones) and waits, set performance_schema = ON in the server configuration and restart {server}.",
   "provider.mysql.probe.slow_log_detail": "{server} then logs statements slower than long_query_time to mysql.slow_log, which Culprit reads: no restart needed. Connections opened earlier keep the old threshold until they reconnect, and the settings last until the next restart unless they are also added to the server configuration.",
   "provider.mysql.probe.slow_log_now": "Run {sql} {server} then logs statements slower than long_query_time to mysql.slow_log, which Culprit reads: no restart needed. Connections opened earlier keep the old threshold until they reconnect, and the settings last until the next restart unless they are also added to the server configuration.",

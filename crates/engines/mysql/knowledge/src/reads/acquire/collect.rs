@@ -471,6 +471,44 @@ mod tests {
         assert!(usage(&unread));
     }
 
+    /// The fixture's server has the Performance Schema off.
+    #[test]
+    fn a_scan_says_something_about_every_source_that_a_rule_asks_for() {
+        let read = crate::reads::testing::complete(scan_fixture::acquire_scan_fixture(
+            &SnapshotOptions { plans: 0, ..Default::default() },
+            SourceShutdown::Quiescent,
+            false,
+        ));
+        let (base, _, _) = read.unwrap().into_parts();
+        let policy = crate::analysis_policy::EVIDENCE_POLICY;
+        let settings = policy.settings_sources.iter().map(|(source, _)| *source);
+        let shared = [
+            sources::TABLES,
+            sources::INDEXES,
+            sources::COLUMNS,
+            sources::FOREIGN_KEYS,
+            sources::SETTINGS,
+            sources::STATEMENTS,
+            sources::PARTITIONS,
+            sources::HISTOGRAMS,
+            sources::SEQUENCE_CAPACITY,
+            sources::CLUSTER_HEALTH,
+        ];
+        for name in shared
+            .map(|source| source.name)
+            .into_iter()
+            .chain(settings)
+            .chain(policy.operational_sources.iter().copied())
+        {
+            assert!(base.source_outcome(name).is_some(), "{name}");
+        }
+        for source in [sources::QUERY_ERRORS, sources::FILE_LATENCY] {
+            let outcome = base.source_outcome(source.name).unwrap();
+            assert_eq!(outcome.state, SourceState::Unavailable);
+            assert!(outcome.reason_text().unwrap().starts_with("performance_schema is off"), "{}", source.name);
+        }
+    }
+
     #[test]
     fn portable_scan_preserves_the_native_table_wait_label_for_host_binding() {
         crate::reads::testing::complete(async {

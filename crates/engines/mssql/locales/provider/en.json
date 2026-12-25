@@ -116,6 +116,7 @@
   "provider.mssql.page_wait_targets.task_visibility_unavailable": "Native task visibility was not positively verified. Readable coordinator waits are retained, but missing parallel-task waits are unknown rather than an empty population.",
   "provider.mssql.persistent_version_store.not_applicable": "Persistent version-store statistics do not apply to this database.",
   "provider.mssql.persistent_version_store.off_row": "Persistent version store (off-row)",
+  "provider.mssql.plan_cache.no_query_details": "This workload comes from the plan cache, which keeps no waits, failures or log volume for each statement.",
   "provider.mssql.plan_cache.partial_payloads": "Some cached SQL text or requested plans are unavailable; workload statistics are retained.",
   "provider.mssql.plan_cache.partial_statistics": "Some cached statements have counters the database cannot measure; they are excluded from workload totals.",
   "provider.mssql.product.version": "SQL Server (version {version})",
