@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::telemetry::SourceCompletion;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::recovery::RecoveryRead as _;
 use culprit_model::Error;
@@ -218,13 +219,20 @@ async fn seal_source_records(
     )
     .unwrap();
     lease.source_started().await.unwrap();
+    // A history that names its server is confirmed with what was read of it at the end.
+    let completion = match description.query_history() {
+        Some(history) if description.observation.requires_completion() => {
+            SourceCompletion::QueryHistory(Box::new(history.clone()))
+        }
+        _ => SourceCompletion::Verified,
+    };
     files.describe(description).unwrap();
     for (index, stream) in request().collection().streams().iter().copied().enumerate() {
         files.begin_page(index).unwrap();
         assert!(files.write_page(index, &page(stream)).unwrap().is_none());
         files.seal(index).unwrap();
     }
-    files.confirm_source(culprit_core::telemetry::SourceCompletion::Verified).unwrap();
+    files.confirm_source(completion).unwrap();
     lease.source_closed(SourceShutdown::Quiescent).await.unwrap();
     files.finish(0).unwrap()
 }
