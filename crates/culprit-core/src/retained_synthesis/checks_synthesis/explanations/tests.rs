@@ -6,6 +6,7 @@ use culprit_model::NativeActivityIdentity;
 use culprit_mysql_knowledge::session_context::MysqlSessionContext;
 use culprit_protocol::{ActivityCondition, collector_fleet::ActivityPolicy};
 
+mod blocking;
 mod log_rate;
 
 fn opening(first: &NativeProjection<'_>) -> DiagnosticEpisode {

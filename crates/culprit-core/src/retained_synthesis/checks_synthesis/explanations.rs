@@ -142,7 +142,7 @@ impl<'a> IncidentExplanations<'a> {
             let owner = roster.require(&basis.source().target.engine())?;
             if let TelemetryRecord::Activity(actor) = &basis.records()[position].row().record {
                 if unexplained {
-                    let mut recorded = Self::recorded_request(basis, actor, episode)?;
+                    let mut recorded = Self::recorded_request(basis, actor, episode, owner)?;
                     if explanation.mechanism.is_some() {
                         // An answer about the whole database gave the cause. It doesn't name the request that waited.
                         recorded = Explanation { victim_summary: recorded.victim_summary, ..Explanation::default() };

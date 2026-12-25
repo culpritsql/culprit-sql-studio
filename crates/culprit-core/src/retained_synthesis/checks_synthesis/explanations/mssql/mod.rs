@@ -193,14 +193,17 @@ impl super::IncidentExplanations<'_> {
         first: &NativeProjection<'_>,
         request: &ActivityObservation,
         episode: &DiagnosticEpisode,
+        owner: super::Engine,
     ) -> Result<Explanation> {
         let trouble = match &episode.signal {
-            _ if first.source().target.engine() != culprit_mssql::ID => return Ok(Explanation::default()),
+            _ if owner.id() != culprit_mssql::ID => return Ok(Explanation::default()),
             DiagnosticSignal::Mssql(signal) => unanswered::Trouble::Wait(signal),
             shared => unanswered::Trouble::Condition(shared.request_condition()),
         };
         let activity = super::activity::recorded(first)?;
-        unanswered::explain(trouble, episode.lifecycle, episode.issue.as_ref(), &activity.frame()?, request)
+        let frame = activity.frame()?;
+        let chains = crate::blocking::analyze_activity_in(&frame, owner)?;
+        unanswered::explain(trouble, episode.lifecycle, episode.issue.as_ref(), &frame, chains.as_ref(), request)
     }
 }
 

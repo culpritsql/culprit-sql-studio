@@ -7,8 +7,14 @@ use crate::{
         request_memory::context,
     },
 };
-use culprit_model::{Counter, wait_resources::WaitResourceKind};
-use culprit_protocol::{UnknownWaitOwner, activity::ActivityWait};
+use culprit_model::{
+    Counter, identity::SessionLifecycle, reports::dashboard::TileStatus, wait_resources::WaitResourceKind,
+};
+use culprit_protocol::{
+    UnknownWaitOwner,
+    activity::{ActivitySessionContext, ActivityWait},
+    blocking::{BlockNode, BlockingChain, HeadKind},
+};
 
 fn waits(session: &str, native: &str, elapsed: Option<u64>, owners: Vec<ActivityWaitOwner>) -> MssqlActivityPoint {
     let mut point = request(session);
@@ -34,8 +40,42 @@ fn blocked_by(owner: &MssqlActivityPoint) -> ActivityWaitOwner {
     ActivityWaitOwner::Session { id: session.id, generation: Some(session.generation) }
 }
 
+/// A session of a blocking chain with those who wait behind it.
+fn node(owner: &MssqlActivityPoint, children: Vec<BlockNode<()>>) -> BlockNode<()> {
+    BlockNode {
+        key: owner.key.session.id.clone(),
+        session: owner.key.session.id.clone(),
+        owner: Some(blocked_by(owner)),
+        transaction: None,
+        context: None,
+        lock: None,
+        waits_for: None,
+        children,
+    }
+}
+
+fn chains(heads: Vec<BlockNode<()>>) -> Blocking<()> {
+    let chain = |tree: BlockNode<()>| BlockingChain {
+        head: tree.session.clone(),
+        head_kind: HeadKind::Unknown,
+        head_ms: None,
+        transaction_ms: None,
+        waiters: tree.descendants().len() as u32,
+        longest_wait_ms: None,
+        status: TileStatus::Watch,
+        wait_type: None,
+        lock: None,
+        headline: String::new().into(),
+        advice: String::new().into(),
+        tree,
+    };
+    let chains: Vec<_> = heads.into_iter().map(chain).collect();
+    Blocking { waiting: chains.iter().map(|chain| chain.waiters).sum(), chains }
+}
+
 const BLOCKED: Trouble = Trouble::Condition(Some(ActivityCondition::Blocked));
 const LONG_RUNNING: Trouble = Trouble::Condition(Some(ActivityCondition::LongRunning));
+const IDLE_BLOCKER: Trouble = Trouble::Condition(Some(ActivityCondition::IdleBlocker));
 
 struct Words {
     victim: String,
@@ -47,17 +87,31 @@ fn words(trouble: Trouble<'_>, rows: &[MssqlActivityPoint]) -> Words {
     words_when(trouble, rows, DiagnosticLifecycle::Active, None)
 }
 
+fn words_of_chain(trouble: Trouble<'_>, rows: &[MssqlActivityPoint], chains: &Blocking<()>, complete: bool) -> Words {
+    explained(trouble, rows, (DiagnosticLifecycle::Active, None), Some(chains), complete)
+}
+
 fn words_when(
     trouble: Trouble<'_>,
     rows: &[MssqlActivityPoint],
     lifecycle: DiagnosticLifecycle,
     issue: Option<&DiagnosticAnalysisIssue>,
 ) -> Words {
+    explained(trouble, rows, (lifecycle, issue), None, true)
+}
+
+fn explained(
+    trouble: Trouble<'_>,
+    rows: &[MssqlActivityPoint],
+    (lifecycle, issue): (DiagnosticLifecycle, Option<&DiagnosticAnalysisIssue>),
+    chains: Option<&Blocking<()>>,
+    complete: bool,
+) -> Words {
     let context = context();
     let source = ActivitySource::read(&context, &context.observed_from, rows.len());
     let receipts = receipts(&source, rows);
-    let frame = frame(&source, rows, &receipts, true);
-    let explanation: IncidentExplanation<()> = explain(trouble, lifecycle, issue, &frame, &rows[0]).unwrap();
+    let frame = frame(&source, rows, &receipts, complete);
+    let explanation: IncidentExplanation<()> = explain(trouble, lifecycle, issue, &frame, chains, &rows[0]).unwrap();
     let text = |message: Option<Message>| message.map(|message| message.render());
     Words {
         victim: text(explanation.victim_summary).unwrap_or_default(),
@@ -211,9 +265,72 @@ fn the_wait_for_a_page_keeps_the_words_that_name_the_page() {
 }
 
 #[test]
-fn an_idle_session_that_blocks_others_waited_for_nothing() {
-    for condition in [None, Some(ActivityCondition::IdleBlocker)] {
-        let said = words(Trouble::Condition(condition), &[idle("52", "7001")]);
-        assert!(said.victim.is_empty() && said.mechanism.is_none() && said.action.is_none());
+fn an_idle_blocker_says_how_long_it_was_idle_and_who_waited_for_it() {
+    let mut blocker = idle("52", "7001");
+    blocker.client = Some(ActivityClient { application: Some("Reports".into()), user: None, host: None });
+    let first = waits("61", "LCK_M_X", Some(4_000), vec![blocked_by(&blocker)]);
+    let mut second = waits("62", "LCK_M_S", Some(12_000), vec![blocked_by(&first)]);
+    second.client = None;
+    let third = waits("63", "LCK_M_S", None, vec![blocked_by(&blocker)]);
+    // The chain also knows session 62, and this wait of it is not for another session.
+    let mut parallel = waits("62", "CXPACKET", Some(90_000), vec![blocked_by(&second)]);
+    parallel.key.request.as_mut().unwrap().id = "1".into();
+    let waiting = chains(vec![node(&blocker, vec![node(&first, vec![node(&second, vec![])]), node(&third, vec![])])]);
+
+    let rows = [blocker.clone(), first.clone(), second, third, parallel];
+    let said = words_of_chain(IDLE_BLOCKER, &rows, &waiting, true);
+    assert_eq!(
+        said.victim,
+        "3 sessions waited for session 52, directly or behind others. The longest measured wait was 12.0 s, by \
+         session 62."
+    );
+    assert_eq!(
+        said.mechanism.unwrap(),
+        "Session 52 ran nothing at that moment, but it still had an open transaction. Session 52 came from \
+         application Reports, an unknown login and an unknown host. It isn't known which of its statements made the \
+         others wait."
+    );
+    assert!(said.action.unwrap().contains("why it left its transaction open"));
+    let partly = words_of_chain(IDLE_BLOCKER, &rows, &waiting, false).victim;
+    assert!(partly.starts_with("At least 3 sessions waited for session 52"), "{partly}");
+
+    blocker.transaction_age_ms = Some(Counter::new(300_000));
+    blocker.session_context = Some(Box::new(ActivitySessionContext {
+        lifecycle: SessionLifecycle::Unknown,
+        login_age_ms: None,
+        last_request_end_age_ms: Some(Counter::new(240_000)),
+        client_library: None,
+        client_process_id: None,
+        native: None,
+    }));
+    let one = chains(vec![node(&blocker, vec![node(&first, vec![])])]);
+    let said = words_of_chain(IDLE_BLOCKER, &[blocker, first], &one, true);
+    assert_eq!(
+        said.victim,
+        "One session waited for session 52. The longest measured wait was 4.0 s, by session 61. Session 61 came from \
+         application Orders, login shop_app and host web-1."
+    );
+    assert!(said.mechanism.unwrap().starts_with(
+        "Session 52 had run nothing for 4 min, but it still had an open transaction, which had begun 5 min earlier."
+    ));
+}
+
+#[test]
+fn an_idle_blocker_without_its_own_chain_names_nobody_else() {
+    let blocker = idle("52", "7001");
+    let other = idle("53", "7002");
+    let waiter = waits("61", "LCK_M_X", Some(4_000), vec![blocked_by(&other)]);
+    let foreign = chains(vec![node(&other, vec![node(&waiter, vec![])])]);
+    for chains in [None, Some(&foreign)] {
+        let rows = [blocker.clone(), other.clone(), waiter.clone()];
+        let said = explained(IDLE_BLOCKER, &rows, (DiagnosticLifecycle::Active, None), chains, true);
+        assert!(said.victim.is_empty(), "{}", said.victim);
+        assert!(said.mechanism.unwrap().contains("Session 52 ran nothing at that moment"));
     }
+}
+
+#[test]
+fn an_incident_without_a_condition_says_nothing() {
+    let said = words(Trouble::Condition(None), &[idle("52", "7001")]);
+    assert!(said.victim.is_empty() && said.mechanism.is_none() && said.action.is_none());
 }
