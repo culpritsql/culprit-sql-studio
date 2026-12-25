@@ -1177,6 +1177,7 @@
   "check.work_comparison.blocks": "Temporary blocks written per call",
   "check.work_comparison.measured": "From {from} to {until}, {old_calls} calls averaged {old_ms}. In the following interval, {new_calls} calls averaged {new_ms}. {measure} rose from {old_rate} to {new_rate}. The comparison covers all calls in each interval.",
   "check.work_share.caveat.hash_only": "These queries have the same hash, but it isn't known whether they have the same text and mean the same tables. They can be different statements.",
+  "check.work_share.caveat.one_of_several": "There can be more than one statement with this hash, and this hour doesn't say which of them these queries are. So they count for none of them.",
   "check.work_share.differs": "{what, select, batch {the batch that sends it} object {the procedure that has it} parameters {the declared parameters} settings {the connection settings} user {the user} other {whether another statement calls it}}",
   "check.work_share.fix": "{of, select, lock {Find out which statements change the same rows at the same time, and keep their transactions short. This total doesn't say who held the locks.} other {Start with the time of one run. If each run is cheap, find out what runs it so often. If each run is expensive, look for the step of its plan that does this work.}}",
   "check.work_share.impact": "{share} {of}",

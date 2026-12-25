@@ -8,7 +8,10 @@ use culprit_model::{
         TextRules, UtcDay, UtcHour,
     },
     locate_error,
-    workload::{family::WorkExtent, share::WorkMeasure},
+    workload::{
+        family::{FollowedAs, StatementId, WorkExtent},
+        share::WorkMeasure,
+    },
 };
 use std::collections::BTreeMap;
 
@@ -44,6 +47,7 @@ pub fn write_hour(page: &HourPage, mut number: impl FnMut(&CauseSubject) -> Resu
             out.number(calls, false);
         }
     }
+    out.followed(&page.followed, number)?;
     Ok(out.0)
 }
 
@@ -62,12 +66,11 @@ pub fn read_hour(place: Place, saved: &[u8], subjects: &BTreeMap<u64, CauseSubje
     let (entries, left_out) = from.numbers(subjects)?;
     let mut matching_calls = BTreeMap::new();
     for _ in 0..from.whole()? {
-        let Some(CauseSubject::Statement { id }) = subjects.get(&from.whole()?) else {
-            return Err(locate_error!(super::integrity()));
-        };
+        let id = from.statement(subjects)?;
         let queries = (0..from.whole()?).map(|_| Ok((Digest::parse(from.text()?)?, from.number()?.0)));
-        matching_calls.insert(id.clone(), queries.collect::<Result<_>>()?);
+        matching_calls.insert(id, queries.collect::<Result<_>>()?);
     }
+    let followed = from.followed(subjects)?;
     let Place { scope, source, at } = place;
     let hour = UtcHour(at);
     let page = HourPage {
@@ -84,6 +87,7 @@ pub fn read_hour(place: Place, saved: &[u8], subjects: &BTreeMap<u64, CauseSubje
         entries,
         left_out,
         matching_calls,
+        followed,
     };
     if !from.0.is_empty() || !page.is_valid() {
         return Err(locate_error!(super::integrity()));
@@ -91,7 +95,7 @@ pub fn read_hour(place: Place, saved: &[u8], subjects: &BTreeMap<u64, CauseSubje
     Ok(page)
 }
 
-pub fn write_day(page: &DayPage, number: impl FnMut(&CauseSubject) -> Result<u64>) -> Result<Vec<u8>> {
+pub fn write_day(page: &DayPage, mut number: impl FnMut(&CauseSubject) -> Result<u64>) -> Result<Vec<u8>> {
     let mut out = Writer(Vec::new());
     out.text(&page.epoch);
     out.text_rules(page.text_rules);
@@ -100,12 +104,13 @@ pub fn write_day(page: &DayPage, number: impl FnMut(&CauseSubject) -> Result<u64
         out.whole(code(measure));
         out.whole(hours.bits().into());
     }
-    out.numbers(&page.entries, &page.left_out, number)?;
+    out.numbers(&page.entries, &page.left_out, &mut number)?;
     for key in page.entries.keys().filter(|key| key.has_busiest_hours()) {
         let busiest = page.busiest.get(key).ok_or_else(|| locate_error!(super::integrity()))?;
         out.whole(busiest.hours.bits().into());
         out.number(busiest.amount, false);
     }
+    out.followed(&page.followed, number)?;
     Ok(out.0)
 }
 
@@ -123,11 +128,12 @@ pub fn read_day(place: Place, saved: &[u8], subjects: &BTreeMap<u64, CauseSubjec
         let hours = HoursOfDay::from_bits(from.small()?);
         busiest.insert(key.clone(), BusiestHours { hours, amount: from.number()?.0 });
     }
+    let followed = from.followed(subjects)?;
     if !from.0.is_empty() {
         return Err(locate_error!(super::integrity()));
     }
     let Place { scope, source, at } = place;
-    Ok(DayPage { scope, source, day: UtcDay(at), epoch, text_rules, measured, entries, busiest, left_out })
+    Ok(DayPage { scope, source, day: UtcDay(at), epoch, text_rules, measured, entries, busiest, left_out, followed })
 }
 
 const WAITS: u64 = 32;
@@ -268,9 +274,33 @@ impl Writer {
         }
         Ok(())
     }
+
+    fn followed(
+        &mut self,
+        followed: &BTreeMap<StatementId, FollowedAs>,
+        mut number: impl FnMut(&CauseSubject) -> Result<u64>,
+    ) -> Result<()> {
+        let mut statement = |id: &StatementId| number(&CauseSubject::Statement { id: id.clone() });
+        self.count(followed.len());
+        for (id, followed) in followed {
+            self.whole(statement(id)?);
+            self.whole(match followed {
+                FollowedAs::OneOfSeveral => 0,
+                FollowedAs::Statement { id } => statement(id)? + 1,
+            });
+        }
+        Ok(())
+    }
 }
 
 type Numbers = (BTreeMap<LedgerKey, LedgerValue>, BTreeMap<LedgerMeasure, LeftOut>);
+
+fn statement(subjects: &BTreeMap<u64, CauseSubject>, number: u64) -> Result<StatementId> {
+    match subjects.get(&number) {
+        Some(CauseSubject::Statement { id }) => Ok(id.clone()),
+        _ => Err(locate_error!(super::integrity())),
+    }
+}
 
 struct Reader<'a>(&'a [u8]);
 
@@ -291,6 +321,24 @@ impl<'a> Reader<'a> {
             }
         }
         Err(locate_error!(super::integrity()))
+    }
+
+    fn statement(&mut self, subjects: &BTreeMap<u64, CauseSubject>) -> Result<StatementId> {
+        let number = self.whole()?;
+        statement(subjects, number)
+    }
+
+    fn followed(&mut self, subjects: &BTreeMap<u64, CauseSubject>) -> Result<BTreeMap<StatementId, FollowedAs>> {
+        let mut followed = BTreeMap::new();
+        for _ in 0..self.whole()? {
+            let id = self.statement(subjects)?;
+            let goes_on = match self.whole()? {
+                0 => FollowedAs::OneOfSeveral,
+                other => FollowedAs::Statement { id: statement(subjects, other - 1)? },
+            };
+            followed.insert(id, goes_on);
+        }
+        Ok(followed)
     }
 
     fn small<T: TryFrom<u64>>(&mut self) -> Result<T> {

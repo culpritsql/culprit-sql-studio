@@ -460,6 +460,7 @@ fn ranked(workload: &mut Workload) -> &mut RankedStatements {
         omitted: None,
         compared: Vec::new(),
         call_patterns: Vec::new(),
+        followed: Vec::new(),
     })
 }
 

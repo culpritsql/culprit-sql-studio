@@ -1,10 +1,12 @@
 //! What an hour is compared with: the hours right before it one by one, and of the weeks before them how much each hour had.
 use super::{DAYS_KEPT, DAYS_WITH_HOURS, DaysBefore, HeavyHour, HoursBefore, LedgerPages};
+use crate::query_family::recorded::TEXT_RULES;
 use culprit_model::{
     Result, TelemetryInterval, UtcInstant,
-    ledger::{EarlierPages, LedgerKey, OlderHours, UtcHour},
+    ledger::{EarlierPages, LedgerKey, OlderHours, TextRules, UtcHour},
+    workload::family::{FollowedAs, StatementId},
 };
-use std::collections::BTreeMap;
+use std::{cmp::Reverse, collections::BTreeMap};
 
 /// Everything that is saved about these scopes and that [`compare`](super::compare) needs for an interval.
 pub fn read_earlier<'a>(
@@ -19,38 +21,68 @@ pub fn read_earlier<'a>(
     let older_than = window.before.earlier(window.hours.into());
     for scope in scopes {
         earlier.hours.extend(saved.hours(scope, window)?);
-        let mut older = Older::default();
+        let mut older = Older { scope, hours: BTreeMap::new() };
         // One day at a time, because the pages of all of them together need a lot of memory.
         for days in 0..i64::from(DAYS_WITH_HOURS) {
-            for page in saved.hours(scope, HoursBefore { before: older_than.earlier(days * 24), hours: 24 })? {
-                let amounts = page.entries.into_iter().map(|(key, value)| (key, page.hour, value.size()));
-                older.add(page.source, page.epoch, amounts);
+            let mut pages = saved.hours(scope, HoursBefore { before: older_than.earlier(days * 24), hours: 24 })?;
+            pages.sort_by_key(|page| Reverse(page.hour));
+            for page in pages {
+                let amounts = page
+                    .entries
+                    .iter()
+                    .filter_map(|(key, value)| Some((page.followed_key(key)?, page.hour, value.size())));
+                older.add(&page.source, &page.epoch, amounts, known(page.text_rules, page.statements()));
             }
         }
-        for page in saved.days(scope, DaysBefore { before: hour.in_day().0, days: DAYS_KEPT })? {
-            let amounts = page.busiest.into_iter().flat_map(|(key, busiest)| {
-                let hours = page.day.hours().zip(0..).filter(move |(_, of_day)| busiest.hours.contains(*of_day));
-                hours.map(move |(hour, _)| (key.clone(), hour, busiest.amount))
+        let mut days = saved.days(scope, DaysBefore { before: hour.in_day().0, days: DAYS_KEPT })?;
+        days.sort_by_key(|page| Reverse(page.day));
+        for page in days {
+            let amounts = page.busiest.iter().flat_map(|(key, busiest)| {
+                let hours = page.day.hours().zip(0..).filter(|(_, of_day)| busiest.hours.contains(*of_day));
+                hours.map(|(hour, _)| (key.clone(), hour, busiest.amount))
             });
-            older.add(page.source, page.epoch, amounts);
+            older.add(&page.source, &page.epoch, amounts, known(page.text_rules, page.statements()));
         }
-        earlier.older.extend(older.0.into_iter().map(|((source, epoch), amounts)| {
-            let scope = scope.to_owned();
-            OlderHours { scope, source, epoch, amounts }
-        }));
+        earlier.older.extend(older.hours.into_values());
     }
     Ok(earlier)
 }
 
-/// By source and epoch.
-#[derive(Default)]
-struct Older(BTreeMap<(String, String), BTreeMap<LedgerKey, Vec<(UtcHour, f64)>>>);
+/// Under other rules, a text had another digest.
+pub(super) fn known(
+    rules: Option<TextRules>,
+    statements: BTreeMap<StatementId, FollowedAs>,
+) -> impl Iterator<Item = (StatementId, FollowedAs)> {
+    statements.into_iter().filter(move |_| rules == Some(TEXT_RULES))
+}
 
-impl Older {
-    fn add(&mut self, source: String, epoch: String, amounts: impl Iterator<Item = (LedgerKey, UtcHour, f64)>) {
-        let known = self.0.entry((source, epoch)).or_default();
+struct Older<'a> {
+    scope: &'a str,
+    /// By source and epoch.
+    hours: BTreeMap<(String, String), OlderHours>,
+}
+
+impl Older<'_> {
+    /// The newest hours come first.
+    fn add(
+        &mut self,
+        source: &str,
+        epoch: &str,
+        amounts: impl Iterator<Item = (LedgerKey, UtcHour, f64)>,
+        statements: impl Iterator<Item = (StatementId, FollowedAs)>,
+    ) {
+        let known = self.hours.entry((source.into(), epoch.into())).or_insert_with(|| OlderHours {
+            scope: self.scope.into(),
+            source: source.into(),
+            epoch: epoch.into(),
+            amounts: BTreeMap::new(),
+            statements: BTreeMap::new(),
+        });
         for (key, hour, amount) in amounts.filter(|(key, _, amount)| key.has_busiest_hours() && *amount > 0.0) {
-            known.entry(key).or_default().push((hour, amount));
+            known.amounts.entry(key).or_default().push((hour, amount));
+        }
+        for (id, followed) in statements {
+            known.statements.entry(id).or_insert(followed);
         }
     }
 }

@@ -59,6 +59,7 @@ pub fn page_of(read: ReadInterval, ranked: &RankedStatements) -> Result<Option<H
         entries: BTreeMap::new(),
         left_out: BTreeMap::new(),
         matching_calls: BTreeMap::new(),
+        followed: BTreeMap::new(),
     };
     if let Some(rest) = &ranked.omitted {
         for &measure in &measured {

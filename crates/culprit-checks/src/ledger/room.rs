@@ -67,7 +67,7 @@ pub fn thin(page: &mut HourPage, keep: usize) {
     keep_counted_matches(page);
 }
 
-fn leave_out(left_out: &mut BTreeMap<LedgerMeasure, LeftOut>, key: &LedgerKey, value: LedgerValue) {
+pub(super) fn leave_out(left_out: &mut BTreeMap<LedgerMeasure, LeftOut>, key: &LedgerKey, value: LedgerValue) {
     let left = left_out.entry(key.measure).or_insert_with(|| LeftOut {
         subjects: 0,
         value: nothing(value),

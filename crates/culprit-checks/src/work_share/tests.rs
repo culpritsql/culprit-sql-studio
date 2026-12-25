@@ -31,7 +31,9 @@ fn found(scan: ScanFixture) -> Vec<Finding> {
 fn a_statement_with_nearly_all_lock_waits_is_named_with_how_little_time_it_is() {
     let findings = found(locks());
     let [finding] = findings.as_slice() else { panic!("{findings:#?}") };
-    assert_reports("work-share:update", Severity::Low, findings.clone());
+    // The ID says which statement it is, and not which of its queries the hour lists. It must never change.
+    assert_reports("work-share:0A-e41a19cf5f8b9755", Severity::Low, findings.clone());
+    assert_eq!(finding.subject.name, "update");
     assert!(finding.title.contains("98% of all recorded lock waits (4.8 s of 5.0 s)"), "{}", finding.title);
     for said in ["1.0K times", "4.8 ms for each run", "6.0 s, <1% of all recorded run time"] {
         assert!(finding.summary.contains(said), "{said}: {}", finding.summary);
@@ -89,8 +91,8 @@ fn a_hash_without_a_text_is_named_after_a_proven_statement_with_the_same_share()
     };
     let scan = half("0A", "gone", ScanFixture::healthy().query("update", UPDATE, |_| {}), false);
     let findings = found(half("0B", "update", scan, true));
-    let ids: Vec<_> = findings.iter().map(|finding| finding.id.as_str()).collect();
-    assert_eq!(ids, ["work-share:update", "work-share:0A"]);
+    let named: Vec<_> = findings.iter().map(|finding| finding.subject.name.as_str()).collect();
+    assert_eq!(named, ["update", "0A"]);
     assert_eq!((findings[0].confidence, findings[1].confidence), (Confidence::High, Confidence::Medium));
     assert!(findings[1].title.starts_with("The statement with the hash 0A"), "{}", findings[1].title);
     assert!(findings[0].caveats.is_empty() && findings[1].caveats[0].contains("can be different statements"));

@@ -41,8 +41,8 @@ fn compared(minutes: f64, saved: &[HourPage]) -> RankedStatements {
 
 fn compared_with(minutes: f64, saved: &EarlierPages) -> RankedStatements {
     let mut ranked = waited(minutes);
-    let page = page(&ranked).unwrap();
-    compare(&mut ranked, &page, saved).unwrap();
+    let mut page = page(&ranked).unwrap();
+    compare(&mut ranked, &mut page, saved).unwrap();
     assert!(ranked.is_valid());
     ranked
 }
@@ -64,8 +64,8 @@ fn only_a_large_part_is_compared() {
     let part = |own: f64| {
         let mut ranked = waited(6.0);
         ranked.whole[0].work.elapsed_ms = Some(500.0 / own);
-        let page = page(&ranked).unwrap();
-        compare(&mut ranked, &page, &earlier(&[])).unwrap();
+        let mut page = page(&ranked).unwrap();
+        compare(&mut ranked, &mut page, &earlier(&[])).unwrap();
         verdict(&ranked, WorkMeasure::Elapsed).is_some()
     };
     assert!(part(0.25) && !part(0.24));
@@ -100,12 +100,12 @@ fn a_part_of_an_hour_is_compared_once_the_rest_was_read() {
     let (first, mut second) = halves("2030-05-06T04:30:00Z", "2030-05-06T04:30:00Z");
     let three = vec![before(1), before(2), before(3)];
     let mut early = first.clone();
-    compare(&mut early, &page(&first).unwrap(), &earlier(&three)).unwrap();
+    compare(&mut early, &mut page(&first).unwrap(), &earlier(&three)).unwrap();
     assert_eq!(early.compared, []);
     let mut saved = three;
     saved.push(HourPage { input: culprit_model::Digest::sha256(b"first half"), ..page(&first).unwrap() });
-    let late = page(&second).unwrap();
-    compare(&mut second, &late, &earlier(&saved)).unwrap();
+    let mut late = page(&second).unwrap();
+    compare(&mut second, &mut late, &earlier(&saved)).unwrap();
     assert_eq!(verdict(&second, WAIT), Some((HourCompared::Unusual, 3, true)), "six minutes in the whole hour");
 }
 
@@ -115,7 +115,9 @@ fn only_the_weeks_of_the_same_history_say_when_it_was_last_like_this() {
     let older = |change: fn(&mut OlderHours)| {
         let page = before(7 * 24);
         let amounts = page.entries.keys().map(|key| (key.clone(), vec![(page.hour, 6.0 * MINUTE)])).collect();
-        let mut older = OlderHours { scope: page.scope, source: page.source, epoch: page.epoch, amounts };
+        let statements = page.statements();
+        let HourPage { scope, source, epoch, .. } = page;
+        let mut older = OlderHours { scope, source, epoch, amounts, statements };
         change(&mut older);
         let saved = EarlierPages { older: vec![older], ..earlier(&three) };
         verdict(&compared_with(6.0, &saved), WAIT)
@@ -158,8 +160,8 @@ fn hours_with_equal_calls(ranked: &RankedStatements, change: impl FnOnce(&mut Ve
         (1..=3).map(|hours| HourPage { hour: whole.hour.earlier(hours), ..whole.clone() }).collect();
     change(&mut saved);
     let mut ranked = ranked.clone();
-    let page = page(&ranked).unwrap();
-    compare(&mut ranked, &page, &earlier(&saved)).unwrap();
+    let mut page = page(&ranked).unwrap();
+    compare(&mut ranked, &mut page, &earlier(&saved)).unwrap();
     assert!(ranked.is_valid());
     ranked.call_patterns.first().map(|pattern| pattern.hours)
 }
@@ -192,8 +194,8 @@ fn a_statement_with_a_large_part_of_the_hour_is_named_with_its_queries() {
     let three = [before(1), before(2), before(3)];
     let heavy = |minutes| {
         let mut ranked = waited(minutes);
-        let page = page(&ranked).unwrap();
-        compare(&mut ranked, &page, &earlier(&three)).unwrap()
+        let mut page = page(&ranked).unwrap();
+        compare(&mut ranked, &mut page, &earlier(&three)).unwrap()
     };
     let [statement] = &heavy(6.0)[..] else { panic!("one statement") };
     let queries: Vec<_> = statement.queries.iter().map(|query| query.query_id.as_str()).collect();

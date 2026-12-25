@@ -175,6 +175,7 @@ fn quiet_since_two(last: UtcHour) -> Ledger {
         entries: [(whole.clone(), LedgerValue::Sum { amount: 1_000_000.0, extent: WorkExtent::Exact })].into(),
         left_out: BTreeMap::new(),
         matching_calls: BTreeMap::new(),
+        followed: BTreeMap::new(),
     };
     Ledger::of((hour_of_day(2).0..=last.0).map(page), hours_to_follow(last))
 }

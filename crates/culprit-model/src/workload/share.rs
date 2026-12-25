@@ -1,6 +1,8 @@
 //! How much of all recorded work one statement has, with both amounts. The percentage alone would hide a large part of
 //! very little.
-use super::family::{MAX_FAMILY_PERIODS, RecordedPeriod, RecordedWork, StatementFamily, StatementId, WorkExtent};
+use super::family::{
+    FollowedAs, MAX_FAMILY_PERIODS, RecordedPeriod, RecordedWork, StatementFamily, StatementId, WorkExtent,
+};
 use crate::{NativeQueryIdentity, TelemetryInterval, Unit, UtcInstant, WaitClass, time::ObservationBounds};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -135,6 +137,15 @@ pub struct ComparedStatement {
     pub is_incident: bool,
 }
 
+/// A listed statement that goes on under another ID than its own.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = crate)]
+pub struct FollowedStatement {
+    pub statement: StatementId,
+    pub followed: FollowedAs,
+}
+
 /// One query of a statement ran as often as all its other queries together, hour after hour. One request may then do
 /// the same work twice, but equal counts don't prove it.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
@@ -186,6 +197,8 @@ pub struct RankedStatements {
     /// Empty when nobody compared this hour with the hours before.
     pub compared: Vec<ComparedStatement>,
     pub call_patterns: Vec<CallPattern>,
+    /// Every other listed statement goes on under its own ID.
+    pub followed: Vec<FollowedStatement>,
 }
 
 /// What was found in one closed interval.
@@ -205,6 +218,8 @@ pub struct OmittedStatements {
     pub work: RecordedWork,
     /// The part of this work that can belong to a listed statement, because nobody knows whose it is.
     pub unidentified: RecordedWork,
+    /// Of these statements, some with the hash of a listed one. A later hour can have the hash alone.
+    pub same_hash: Vec<StatementId>,
 }
 
 impl OmittedStatements {
@@ -225,6 +240,7 @@ impl RankedStatements {
             omitted: None,
             compared: Vec::new(),
             call_patterns: Vec::new(),
+            followed: Vec::new(),
         }
     }
 
@@ -260,6 +276,11 @@ impl RankedStatements {
     pub fn knows(&self, measure: WorkMeasure) -> bool {
         let listed = self.statements.iter().flat_map(StatementFamily::periods);
         self.whole.iter().chain(listed).all(|period| period.work.amount(measure).is_some())
+    }
+
+    pub fn followed_as(&self, statement: &StatementId) -> FollowedAs {
+        let other = self.followed.iter().find(|one| one.statement == *statement).map(|one| one.followed.clone());
+        other.unwrap_or_else(|| FollowedAs::Statement { id: statement.clone() })
     }
 
     pub fn call_pattern(&self, statement: &StatementFamily) -> Option<&CallPattern> {
@@ -300,10 +321,13 @@ impl RankedStatements {
             && self.statements.iter().all(|statement| {
                 statement.is_valid() && statement.periods().all(|period| intervals.contains(&period.interval.native_id))
             })
-            && self.omitted.as_ref().is_none_or(|rest| rest.is_valid())
+            && self.omitted.as_ref().is_none_or(|rest| {
+                rest.is_valid() && rest.same_hash.iter().all(|statement| !listed.contains(statement))
+            })
             && compared.len() == self.compared.len()
             && self.compared.iter().all(|one| listed.contains(&one.statement) && one.earlier.is_valid())
             && self.call_patterns.iter().all(|pattern| self.is_of_listed(pattern))
+            && self.followed.iter().all(|one| listed.contains(&one.statement) && !one.followed.is(&one.statement))
     }
 }
 

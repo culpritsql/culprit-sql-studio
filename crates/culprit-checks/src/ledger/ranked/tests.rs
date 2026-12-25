@@ -48,6 +48,7 @@ pub(in crate::ledger) fn ranked(from: &str, until: &str, omitted: Option<Omitted
         omitted,
         compared: vec![],
         call_patterns: vec![],
+        followed: vec![],
     }
 }
 
@@ -99,6 +100,7 @@ fn what_the_ranking_left_out_is_an_upper_limit_for_every_other_statement() {
         statements: 7,
         work: RecordedWork { extent: WorkExtent::AtLeast, ..work(9.0, 4.0) },
         unidentified: RecordedWork { elapsed_ms: None, ..work(0.0, 1.0) },
+        same_hash: vec![],
     };
     let page = page(&ranked(FROM, UNTIL, Some(rest))).unwrap();
     assert!(page.is_valid());

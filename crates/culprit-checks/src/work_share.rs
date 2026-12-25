@@ -2,6 +2,7 @@
 //! show that, because it can have needed very little time.
 pub mod incident;
 
+use crate::query_family::followed::subject_key;
 use std::sync::LazyLock;
 
 use culprit_check_kit::{
@@ -20,7 +21,7 @@ use culprit_model::{
     waits::WaitClass,
     workload::{
         QueryStat, Workload,
-        family::{FamilyBasis, FamilyDifference, FamilyMember, StatementFamily, StatementId},
+        family::{FamilyBasis, FamilyDifference, FamilyMember, FollowedAs, StatementFamily, StatementId},
         share::{CallPattern, HourCompared, RankedStatements, RecordedShare, WorkMeasure},
     },
 };
@@ -101,6 +102,7 @@ pub struct WorkShare<'s> {
     time: Option<RecordedShare>,
     /// Of its queries, the one that took most time. `None` when no text is known.
     query: Option<&'s QueryStat>,
+    followed: FollowedAs,
 }
 
 impl WorkShare<'_> {
@@ -145,14 +147,15 @@ impl Diagnosis for WorkShareDiagnosis {
                 continue;
             };
             let time = ranked.share(statement, WorkMeasure::Elapsed);
-            cases.push(WorkShare { workload, recorded, time, query });
+            let followed = ranked.followed_as(&statement.id);
+            cases.push(WorkShare { workload, recorded, time, query, followed });
         }
         // Between two with the same share, the one that is proven to be one statement comes first.
         cases.sort_by(|one, other| {
             let share = |case: &WorkShare<'_>| case.main().ratio();
             share(other).total_cmp(&share(one)).then_with(|| other.is_proven().cmp(&one.is_proven()))
         });
-        Ok(cases.into_iter().map(decision).collect())
+        cases.into_iter().map(decision).collect()
     }
 
     /// A share says who did it and nothing about how much it was, so it's never more than a hint.
@@ -176,7 +179,7 @@ impl Diagnosis for WorkShareDiagnosis {
 
 culprit_check_kit::diagnose!(WorkShareDiagnosis);
 
-fn decision(case: WorkShare<'_>) -> Decision<WorkShare<'_>> {
+fn decision(case: WorkShare<'_>) -> Result<Decision<WorkShare<'_>>> {
     let share = case.main();
     let unit = share.measure.unit();
     let mut metrics = vec![
@@ -186,8 +189,9 @@ fn decision(case: WorkShare<'_>) -> Decision<WorkShare<'_>> {
     ];
     metrics.extend(share.calls.map(|calls| number(key!("common.metric.runs"), calls, Unit::Count)));
     let subject = case.query.map_or_else(|| id_text(&case.recorded.statement.id).to_owned(), |query| query.id.clone());
-    Decision {
-        subject_key: subject.clone(),
+    Ok(Decision {
+        // The next hour can list another of its queries, or none.
+        subject_key: subject_key(&case.recorded.statement.id, &case.followed)?,
         subject: Subject { kind: SubjectKind::Query, name: subject },
         evidence: Evidence {
             metrics,
@@ -199,7 +203,7 @@ fn decision(case: WorkShare<'_>) -> Decision<WorkShare<'_>> {
         rate_basis: Default::default(),
         tense: Default::default(),
         case,
-    }
+    })
 }
 
 /// The queries of the report that are this statement, the one with most time first.
@@ -253,7 +257,9 @@ fn words(case: &WorkShare<'_>, handle: String) -> Words {
         summary.push(t!("check.work_share.summary.not_compared"));
     }
     let mut caveats = Vec::new();
-    if !case.is_proven() {
+    if case.followed == FollowedAs::OneOfSeveral {
+        caveats.push(t!("check.work_share.caveat.one_of_several"));
+    } else if !case.is_proven() {
         caveats.push(t!("check.work_share.caveat.hash_only"));
     }
     Words {

@@ -10,6 +10,8 @@ use culprit_model::{
     },
 };
 
+mod one_statement;
+
 pub(super) const LOCKS: LedgerMeasure = LedgerMeasure::Work(WorkMeasure::Wait { class: WaitClass::Lock });
 pub(super) const AT_ONCE: LedgerMeasure = LedgerMeasure::WaitingAtOnce;
 pub(super) const USED: LedgerMeasure = LedgerMeasure::Used;
@@ -50,6 +52,7 @@ pub(super) fn page(minute: u32, covered: Covered, entries: &[(LedgerKey, LedgerV
         entries: entries.iter().cloned().collect(),
         left_out: BTreeMap::new(),
         matching_calls: BTreeMap::new(),
+        followed: BTreeMap::new(),
     }
 }
 

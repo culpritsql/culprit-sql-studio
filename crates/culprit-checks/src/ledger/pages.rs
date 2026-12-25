@@ -1,15 +1,15 @@
 //! How the parts of an hour become one page, so that nothing counts twice.
-use super::HeavyHour;
+use super::{HeavyHour, room::leave_out};
 use culprit_model::{
     Digest,
     cause::CauseSubject,
     ledger::{BusiestHours, Combined, DayPage, HourPage, HoursOfDay, LedgerKey, LedgerMeasure, LedgerValue, LeftOut},
     workload::{
-        family::{StatementId, WorkExtent},
+        family::{FollowedAs, StatementId, WorkExtent},
         share::WorkMeasure,
     },
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, btree_map::Entry};
 
 /// How many of those who caused a number are kept.
 const MOST_CAUSES: usize = 3;
@@ -54,7 +54,9 @@ pub fn take(page: &mut HourPage, part: HourPage) -> Taken {
 
 fn add(page: &mut HourPage, part: HourPage, later: bool) {
     page.matching_calls = matching_in_both(page, &part);
+    let followed = followed_in_both(page, &part);
     merge((&mut page.entries, &mut page.left_out), (part.entries, part.left_out), later);
+    page.follow(followed);
     // What only one of them measured isn't known for both.
     page.measured = page.measured.intersection(&part.measured).copied().collect();
     page.entries.retain(|key, _| page.measured.contains(&key.measure));
@@ -91,6 +93,23 @@ fn matching_in_both(page: &HourPage, part: &HourPage) -> BTreeMap<StatementId, B
     both
 }
 
+/// If the parts disagree about a statement, nobody knows whose work the sum of both is.
+fn followed_in_both(page: &HourPage, part: &HourPage) -> BTreeMap<StatementId, FollowedAs> {
+    let mut both = page.statements();
+    for (id, followed) in part.statements() {
+        match both.entry(id) {
+            Entry::Vacant(place) => {
+                place.insert(followed);
+            }
+            Entry::Occupied(mut known) if *known.get() != followed => {
+                known.insert(FollowedAs::OneOfSeveral);
+            }
+            Entry::Occupied(_) => {}
+        }
+    }
+    both
+}
+
 const CALLS: LedgerMeasure = LedgerMeasure::Work(WorkMeasure::Calls);
 
 /// Without the number of its runs, nobody can use what matched.
@@ -99,7 +118,8 @@ pub(super) fn keep_counted_matches(page: &mut HourPage) {
     page.matching_calls.retain(|id, _| entries.contains_key(&LedgerKey::calls_of(id.clone())));
 }
 
-/// The day of these hours, which are all from one source. Numbers from before something started over don't count.
+/// The day of these hours, which are all from one source. Numbers from before something started over don't count. A
+/// statement has the ID under which it goes on, because a day doesn't keep who was who in each hour.
 pub fn day(hours: impl IntoIterator<Item = HourPage>) -> Option<DayPage> {
     let mut hours: Vec<_> = hours.into_iter().collect();
     hours.sort_by_key(|page| page.hour);
@@ -114,7 +134,9 @@ pub fn day(hours: impl IntoIterator<Item = HourPage>) -> Option<DayPage> {
         entries: BTreeMap::new(),
         busiest: BTreeMap::new(),
         left_out: BTreeMap::new(),
+        followed: BTreeMap::new(),
     };
+    let mut followed = BTreeMap::new();
     let mut amounts = BTreeMap::<LedgerKey, Vec<(u32, f64)>>::new();
     for page in hours {
         let (of_day, hour) = page.hour.in_day();
@@ -128,11 +150,24 @@ pub fn day(hours: impl IntoIterator<Item = HourPage>) -> Option<DayPage> {
                 read.insert(hour);
             }
         }
-        for (key, value) in page.entries.iter().filter(|(key, _)| key.has_busiest_hours()) {
-            amounts.entry(key.clone()).or_default().push((hour, value.size()));
+        let (mut entries, mut left_out) = (BTreeMap::new(), page.left_out.clone());
+        for (key, &value) in &page.entries {
+            let Some(followed) = page.followed_key(key) else {
+                // It can be work of several statements, so it's of none of them.
+                if key.by.is_none() {
+                    leave_out(&mut left_out, key, value);
+                }
+                continue;
+            };
+            if followed.has_busiest_hours() {
+                amounts.entry(followed.clone()).or_default().push((hour, value.size()));
+            }
+            entries.entry(followed).and_modify(|known| *known = combine(*known, value, true)).or_insert(value);
         }
-        merge((&mut day.entries, &mut day.left_out), (page.entries, page.left_out), true);
+        followed.extend(page.statements());
+        merge((&mut day.entries, &mut day.left_out), (entries, left_out), true);
     }
+    day.follow(followed);
     day.busiest = amounts.into_iter().map(|(key, amounts)| (key, busiest(&amounts))).collect();
     Some(day)
 }
@@ -199,7 +234,7 @@ fn at_least(value: &mut LedgerValue) {
     }
 }
 
-fn combine(known: LedgerValue, new: LedgerValue, later: bool) -> LedgerValue {
+pub(super) fn combine(known: LedgerValue, new: LedgerValue, later: bool) -> LedgerValue {
     match (known, new) {
         (LedgerValue::Sum { amount, extent }, LedgerValue::Sum { amount: more, extent: other }) => {
             LedgerValue::Sum { amount: amount + more, extent: extent.max(other) }

@@ -46,6 +46,7 @@ fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::workload::family::RecordedWork::export(&config)?;
     crate::workload::family::StatementFamily::export(&config)?;
     crate::workload::family::StatementId::export(&config)?;
+    crate::workload::family::FollowedAs::export(&config)?;
     crate::workload::family::WorkExtent::export(&config)?;
     crate::ledger::TextRules::export(&config)?;
     crate::workload::heavy::HeavyStatement::export(&config)?;
@@ -54,6 +55,7 @@ fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::workload::share::RankedStatements::export(&config)?;
     crate::workload::share::CallPattern::export(&config)?;
     crate::workload::share::ComparedStatement::export(&config)?;
+    crate::workload::share::FollowedStatement::export(&config)?;
     crate::workload::share::EarlierHours::export(&config)?;
     crate::workload::share::HourCompared::export(&config)?;
     crate::workload::share::RecordedShare::export(&config)?;

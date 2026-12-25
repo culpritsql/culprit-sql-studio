@@ -1,5 +1,4 @@
 use super::*;
-use culprit_model::workload::family::StatementId;
 
 fn work(measure: WorkMeasure) -> LedgerMeasure {
     LedgerMeasure::Work(measure)
@@ -39,6 +38,10 @@ fn statement() -> StatementId {
     StatementId::HashOnly { hash: "0A".into(), schema: None }
 }
 
+fn text(digest: &str) -> StatementId {
+    StatementId::HashAndText { hash: "0A".into(), schema: Some("sales".into()), text_digest: digest.into() }
+}
+
 fn hour() -> HourPage {
     let key =
         |name, by: Option<&str>, measure| LedgerKey { subject: application(name), by: by.map(application), measure };
@@ -74,6 +77,9 @@ fn hour() -> HourPage {
         .into(),
         matching_calls: [(statement(), [(Digest::sha256(b"one"), 9_391.0), (Digest::sha256(b"two"), 9_389.0)].into())]
             .into(),
+        // Neither of the other two has a number here.
+        followed: [(statement(), FollowedAs::Statement { id: text("one") }), (text("two"), FollowedAs::OneOfSeveral)]
+            .into(),
     }
 }
 
@@ -88,7 +94,7 @@ fn an_hour_comes_back_as_it_was_saved() {
 
 #[test]
 fn a_day_comes_back_as_it_was_saved() {
-    let HourPage { scope, source, epoch, text_rules, entries, left_out, .. } = hour();
+    let HourPage { scope, source, epoch, text_rules, entries, left_out, followed, .. } = hour();
     let hours = |bits| HoursOfDay::from_bits(bits);
     let measured = measures().zip([hours(0), hours(1 << 23), HoursOfDay::ALL].into_iter().cycle()).collect();
     let numbered = entries.keys().filter(|key| key.has_busiest_hours()).cloned().zip(1..);
@@ -96,7 +102,8 @@ fn a_day_comes_back_as_it_was_saved() {
         .map(|(key, number)| (key, BusiestHours { hours: hours(1 << 23 | number), amount: number.into() }))
         .collect();
     assert!(busiest.len() > 1 && busiest.len() < entries.len());
-    let mut page = DayPage { scope, source, day: UtcDay(-3), epoch, text_rules, measured, entries, busiest, left_out };
+    let day = UtcDay(-3);
+    let mut page = DayPage { scope, source, day, epoch, text_rules, measured, entries, busiest, left_out, followed };
     let mut dictionary = Dictionary::default();
     let saved = write_day(&page, |subject| dictionary.number(subject)).unwrap();
     assert_eq!(read_day(place(-3), &saved, &dictionary.subjects()).unwrap(), page);

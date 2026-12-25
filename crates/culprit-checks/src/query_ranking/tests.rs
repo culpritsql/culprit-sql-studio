@@ -171,8 +171,26 @@ fn a_query_that_nobody_can_identify_still_counts_as_left_out() {
     let expected = RecordedWork { extent: WorkExtent::AtLeast, ..work(3.0, 30.0) };
     assert_eq!(
         ranked.omitted,
-        Some(OmittedStatements { statements: 1, work: expected.clone(), unidentified: expected })
+        Some(OmittedStatements { statements: 1, work: expected.clone(), unidentified: expected, same_hash: vec![] })
     );
+}
+
+#[test]
+fn a_left_out_statement_with_the_hash_of_a_listed_one_is_named() {
+    let same = |id, text, elapsed_ms| Query {
+        text,
+        context: [("fingerprint".into(), "same".into())].into(),
+        ..query(id, work(1.0, elapsed_ms))
+    };
+    let small = [("a", None), ("b", Some("SELECT 2")), ("c", Some("SELECT 3"))];
+    let small = small.map(|(id, text)| same(id, text, 1.0));
+    let mut queries: Vec<_> = busy(20).into_iter().chain(small).collect();
+    let named = |queries: &[Query]| ranked(queries).omitted.unwrap().same_hash;
+    assert_eq!(named(&queries), [], "none of them is like a listed one");
+    queries[0] = same("busy 1", Some("SELECT 1"), 1_000_000.0);
+    let named = named(&queries);
+    assert_eq!(named.len(), SAME_HASH, "more of them don't say more");
+    assert!(named.iter().all(|id| shares_hash(id, &ranked(&queries).statements[0].id)));
 }
 
 #[test]
@@ -180,7 +198,10 @@ fn work_that_the_source_did_not_describe_counts_as_left_out() {
     let ranked = ranked_with(&[query("1", work(1.0, 10.0))], vec![work(3.0, 30.0), work(4.0, 40.0)]);
     assert_eq!(ids(&ranked), ["1"]);
     let both = work(7.0, 70.0);
-    assert_eq!(ranked.omitted, Some(OmittedStatements { statements: 2, work: both.clone(), unidentified: both }));
+    assert_eq!(
+        ranked.omitted,
+        Some(OmittedStatements { statements: 2, work: both.clone(), unidentified: both, same_hash: vec![] })
+    );
 }
 
 #[test]

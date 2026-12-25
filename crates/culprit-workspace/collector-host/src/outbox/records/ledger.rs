@@ -4,6 +4,7 @@ use super::*;
 use culprit_model::{
     cause::CauseSubject,
     ledger::{DayPage, HourPage, UtcDay, UtcHour},
+    workload::family::FollowedAs,
 };
 use culprit_protocol::OutboxLimits;
 use std::{
@@ -111,10 +112,18 @@ pub fn forget_before(tx: &CaptureTx<'_>, scope: &str, day: UtcDay) -> Result<()>
     let hours = hours(tx, scope, UtcHour(i64::MIN)..UtcHour(i64::MAX))?;
     let days = days(tx, scope, UtcDay(i64::MIN)..UtcDay(i64::MAX))?;
     let keys = hours.iter().flat_map(|page| page.entries.keys());
-    let named: BTreeSet<_> = keys
+    let mut named: BTreeSet<_> = keys
         .chain(days.iter().flat_map(|page| page.entries.keys()))
-        .flat_map(|key| std::iter::once(&key.subject).chain(&key.by))
+        .flat_map(|key| std::iter::once(&key.subject).chain(&key.by).cloned())
         .collect();
+    let followed = hours.iter().map(|page| &page.followed).chain(days.iter().map(|page| &page.followed));
+    for (id, followed) in followed.flatten() {
+        let goes_on_as = match followed {
+            FollowedAs::Statement { id } => Some(id),
+            FollowedAs::OneOfSeveral => None,
+        };
+        named.extend([id].into_iter().chain(goes_on_as).map(|id| CauseSubject::Statement { id: id.clone() }));
+    }
     for (subject, saved) in subjects(tx, number)? {
         if !named.contains(&saved) {
             tx.db()

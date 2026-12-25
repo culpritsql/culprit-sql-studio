@@ -1,8 +1,9 @@
 //! What the hours before say about the main statements of an hour.
-use super::{HeavyHour, HoursBefore, Ledger, ReadInterval, page_of, take};
+use super::{HeavyHour, HoursBefore, Ledger, ReadInterval, older::known, page_of, take};
 use crate::{
     query_family::{
         call_pattern::{self, CountedHour},
+        followed::{KnownStatements, follow},
         recorded::TEXT_RULES,
     },
     work_share,
@@ -10,28 +11,36 @@ use crate::{
 use culprit_model::{
     Digest, Result, TelemetryInterval, UtcInstant,
     cause::CauseSubject,
-    ledger::{EarlierPages, HourPage, LedgerKey, Reading, UtcHour},
+    ledger::{EarlierPages, HourPage, LedgerKey, OlderHours, Reading, UtcHour},
     workload::{
-        family::StatementFamily,
+        family::{FollowedAs, StatementFamily, StatementId},
         heavy::HeavyStatement,
-        share::{CallPattern, RankedStatements},
+        share::{CallPattern, ComparedStatement, FollowedStatement, RankedStatements},
     },
 };
-use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
+use std::{
+    cmp::Reverse,
+    collections::{BTreeMap, BTreeSet, btree_map::Entry},
+};
 
 /// Whether the queries of a statement ran equally often, hour after hour. An hour in which some runs weren't counted
-/// says nothing about that.
-pub(crate) fn call_pattern_of(ledger: &Ledger, statement: &StatementFamily) -> Result<Option<CallPattern>> {
-    let key = LedgerKey::calls_of(statement.id.clone());
-    // In an hour with other IDs, nobody knows which queries were this statement.
+/// says nothing about that. `goes_on_as` is the ID that the ledger knows it by.
+pub(crate) fn call_pattern_of(
+    ledger: &Ledger,
+    statement: &StatementFamily,
+    goes_on_as: &StatementId,
+) -> Result<Option<CallPattern>> {
+    let key = LedgerKey::calls_of(goes_on_as.clone());
+    // In an hour with other IDs or without its text, nobody knows which queries were this statement.
     let of_hour = |(hour, calls): (UtcHour, Reading)| {
-        calls.exact().filter(|_| ledger.has_current_ids(hour)).map(|calls| (hour, calls.size()))
+        let is_certain = ledger.has_current_ids(hour) && ledger.has_text(goes_on_as, hour);
+        calls.exact().filter(|_| is_certain).map(|calls| (hour, calls.size()))
     };
     let mut counted = ledger.hours(&key).rev().map(of_hour).peekable();
     if counted.peek().is_none_or(Option::is_none) {
         return Ok(None);
     }
-    let matching = |hour| ledger.matching_calls(&statement.id, hour);
+    let matching = |hour| ledger.matching_calls(goes_on_as, hour);
     call_pattern::pattern(
         statement,
         counted.flatten().map(|(hour, calls)| CountedHour { calls, matching: matching(hour) }),
@@ -68,15 +77,29 @@ pub(crate) fn of_window(intervals: &[RankedStatements]) -> Result<Ledger> {
     Ok(Ledger::of(pages.into_values(), hours.unwrap_or(HoursBefore { before: UtcHour(0), hours: 0 })))
 }
 
-/// `page` has the numbers of these statements. The result has the statements that needed a large part of the hour.
-pub fn compare(ranked: &mut RankedStatements, page: &HourPage, saved: &EarlierPages) -> Result<Vec<HeavyStatement>> {
+/// `page` has the numbers of these statements. Afterwards both also say how each statement goes on from the hours before.
+/// The result has the statements that needed a large part of the hour.
+pub fn compare(
+    ranked: &mut RankedStatements,
+    page: &mut HourPage,
+    saved: &EarlierPages,
+) -> Result<Vec<HeavyStatement>> {
     let limit = HeavyHour::LIMIT;
     let is_same = |scope: &str, source: &str| *scope == page.scope && *source == page.source;
     let mut pages: Vec<_> = saved.hours.iter().filter(|other| is_same(&other.scope, &other.source)).cloned().collect();
-    let subject = |statement: &StatementFamily| CauseSubject::Statement { id: statement.id.clone() };
-    let subjects: BTreeSet<_> = ranked.statements.iter().map(subject).collect();
     let older = saved.older.iter().filter(|other| is_same(&other.scope, &other.source) && other.epoch == page.epoch);
-    let older = older.flat_map(|other| &other.amounts).filter(|(key, _)| subjects.contains(&key.subject));
+    let older: Vec<_> = older.collect();
+    let not_listed = ranked.omitted.iter().flat_map(|rest| &rest.same_hash);
+    let read: Vec<_> = ranked.statements.iter().map(|statement| &statement.id).chain(not_listed).collect();
+    page.follow(follow(&read, &known_before(&pages, &older)));
+    let goes_on = ranked.statements.iter().filter_map(|statement| match page.followed_as(&statement.id) {
+        FollowedAs::Statement { id } => Some((statement, id)),
+        // Nobody knows which hours before were this one.
+        FollowedAs::OneOfSeveral => None,
+    });
+    let goes_on: Vec<_> = goes_on.collect();
+    let subjects: BTreeSet<_> = goes_on.iter().map(|(_, id)| CauseSubject::Statement { id: id.clone() }).collect();
+    let older = older.iter().flat_map(|other| &other.amounts).filter(|(key, _)| subjects.contains(&key.subject));
     let older = older.map(|(key, amounts)| (key.clone(), amounts.clone())).collect();
     match pages.iter_mut().find(|other| other.hour == page.hour) {
         Some(part) => {
@@ -86,26 +109,42 @@ pub fn compare(ranked: &mut RankedStatements, page: &HourPage, saved: &EarlierPa
     }
     let ledger = Ledger::of(pages, limit.window(page.hour)).with_older(older);
     let (mut compared, mut call_patterns, mut heavy) = (Vec::new(), Vec::new(), Vec::new());
-    for statement in &ranked.statements {
+    for (statement, id) in &goes_on {
         let is_large = |measure| ranked.share(statement, measure).is_some_and(|share| share.ratio() >= limit.share);
         for &measure in work_share::MEASURES.iter().filter(|&&measure| is_large(measure)) {
-            compared.extend(limit.compare(&ledger, &statement.id, measure));
+            let hours_before = limit.compare(&ledger, id, measure);
+            compared.extend(hours_before.map(|one| ComparedStatement { statement: statement.id.clone(), ..one }));
         }
-        call_patterns.extend(call_pattern_of(&ledger, statement)?);
-        heavy.extend(heavy_statement(&ledger, statement, page.hour));
+        call_patterns.extend(call_pattern_of(&ledger, statement, id)?);
+        heavy.extend(heavy_statement(&ledger, statement, id, page.hour));
     }
     (ranked.compared, ranked.call_patterns) = (compared, call_patterns);
+    let followed = ranked.statements.iter().map(|StatementFamily { id, .. }| (id.clone(), page.followed_as(id)));
+    let followed = followed.filter(|(id, followed)| !followed.is(id));
+    ranked.followed = followed.map(|(statement, followed)| FollowedStatement { statement, followed }).collect();
     Ok(heavy)
 }
 
+fn known_before(hours: &[HourPage], older: &[&OlderHours]) -> KnownStatements {
+    let mut hours: Vec<_> = hours.iter().collect();
+    hours.sort_by_key(|page| Reverse(page.hour));
+    let hours = hours.into_iter().flat_map(|page| known(page.text_rules, page.statements()));
+    KnownStatements::of(hours.chain(older.iter().flat_map(|other| other.statements.clone())))
+}
+
 /// `None` if none of its work was a large part of the ledger's last hour.
-fn heavy_statement(ledger: &Ledger, statement: &StatementFamily, hour: UtcHour) -> Option<HeavyStatement> {
+fn heavy_statement(
+    ledger: &Ledger,
+    statement: &StatementFamily,
+    goes_on_as: &StatementId,
+    hour: UtcHour,
+) -> Option<HeavyStatement> {
     let heavy = HeavyStatement {
-        statement: statement.id.clone(),
+        statement: goes_on_as.clone(),
         text_rules: TEXT_RULES,
         hour: hour.start()?,
         queries: statement.members.iter().map(|member| member.query.clone()).collect(),
-        work: HeavyHour::LIMIT.heavy_work(ledger, &statement.id),
+        work: HeavyHour::LIMIT.heavy_work(ledger, goes_on_as),
     };
     heavy.is_valid().then_some(heavy)
 }

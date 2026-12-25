@@ -54,6 +54,7 @@ impl Synthesizer for HourAnalysis {
             entries: [(database(), LedgerValue::Sum { amount: 300.0, extent: WorkExtent::Exact })].into(),
             left_out: BTreeMap::new(),
             matching_calls: BTreeMap::new(),
+            followed: BTreeMap::new(),
         };
         let recorded = RecordedHour {
             history: CollectedQueryPopulation::Unpartitioned,

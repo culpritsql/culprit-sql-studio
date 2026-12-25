@@ -197,7 +197,7 @@ fn finish_population(
     let mut hour = hour_of(capture, &population, workload.as_ref())?;
     let ranked = workload.as_mut().and_then(|workload| workload.contributors.as_mut());
     if let (Some(ranked), Some(hour), Some(earlier)) = (ranked, &mut hour, policy.earlier) {
-        hour.recorded.heavy = ledger::compare(ranked, &hour.page, earlier)?;
+        hour.recorded.heavy = ledger::compare(ranked, &mut hour.page, earlier)?;
     }
     let mut snapshot = snapshot(capture, database.clone(), workload, partial, policy, engine)?;
     policy.catalogs.apply(&mut snapshot);

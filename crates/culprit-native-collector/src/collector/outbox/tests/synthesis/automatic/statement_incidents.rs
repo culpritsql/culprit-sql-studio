@@ -101,6 +101,7 @@ impl Synthesizer for HeavyAnalysis {
             entries: Default::default(),
             left_out: Default::default(),
             matching_calls: Default::default(),
+            followed: Default::default(),
         };
         Ok(Synthesis { hours: vec![AnalyzedHour { page, recorded }], ..self.queue.synthesize(input)? })
     }

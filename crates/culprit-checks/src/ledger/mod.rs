@@ -1,6 +1,6 @@
 //! Numbers of earlier hours, so that a rule can compare. The caller saves the pages. How the parts of an hour become one
 //! page, what a page proves, and when a number has grown is decided here.
-use crate::query_family::recorded::TEXT_RULES;
+use crate::query_family::{followed::has_text, recorded::TEXT_RULES};
 use culprit_model::{
     Digest, Result,
     ledger::{Combined, Covered, DayPage, HourPage, HoursOfDay, LedgerKey, LedgerMeasure, Reading, UtcDay, UtcHour},
@@ -128,8 +128,17 @@ impl Ledger {
     }
 
     /// The queries of a statement that ran as often as all its others in this hour.
-    pub fn matching_calls(&self, statement: &StatementId, hour: UtcHour) -> Option<&BTreeMap<Digest, f64>> {
-        self.pages.values().filter_map(|pages| pages.get(&hour)).find_map(|page| page.matching_calls.get(statement))
+    pub fn matching_calls(&self, goes_on_as: &StatementId, hour: UtcHour) -> Option<&BTreeMap<Digest, f64>> {
+        let is_it = |page: &HourPage, id: &StatementId| page.followed_as(id).is(goes_on_as);
+        let mut pages = self.pages.values().filter_map(|pages| pages.get(&hour));
+        pages.find_map(|page| page.matching_calls.iter().find(|(id, _)| is_it(page, id)).map(|(_, matching)| matching))
+    }
+
+    /// False if the statement ran in this hour and its text was missing.
+    pub fn has_text(&self, goes_on_as: &StatementId, hour: UtcHour) -> bool {
+        let pages = self.pages.values().filter_map(|pages| pages.get(&hour));
+        let mut named = pages.flat_map(HourPage::statements).filter(|(_, followed)| followed.is(goes_on_as));
+        named.all(|(id, _)| has_text(&id))
     }
 
     /// Whether the statements of this hour have the IDs that they would have now.

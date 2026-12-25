@@ -41,6 +41,7 @@ fn page(scope: &str, hour: i64, entries: Vec<(LedgerKey, f64)>) -> HourPage {
         entries: entries.into_iter().map(|(key, amount)| (key, sum(amount))).collect(),
         left_out: BTreeMap::new(),
         matching_calls: BTreeMap::new(),
+        followed: BTreeMap::new(),
     }
 }
 
@@ -59,6 +60,7 @@ fn day_of(page: &HourPage) -> DayPage {
         entries: page.entries.clone(),
         busiest: page.entries.iter().map(|(key, value)| (key.clone(), busiest(value.size()))).collect(),
         left_out: BTreeMap::new(),
+        followed: page.followed.clone(),
     }
 }
 
@@ -139,6 +141,27 @@ fn a_closed_day_takes_the_place_of_its_hours_and_is_forgotten_with_its_subjects(
     assert_eq!((days(&journal, 0), named(&journal)), (vec![], [1, 4].map(statement).into()));
     journal.with_tx(|tx| remove_hour(tx, "database-1", "history", UtcHour(47))).unwrap();
     assert_eq!(hours_of(&journal, "database-1").len(), 1);
+}
+
+#[test]
+fn an_hour_can_be_read_as_long_as_it_stays_whatever_its_statements_go_on_as() {
+    let root = tempfile::tempdir().unwrap();
+    let mut journal = journal(root.path(), 1 << 30);
+    let id = |number| match statement(number) {
+        CauseSubject::Statement { id } => id,
+        other => panic!("{other:?}"),
+    };
+    let mut hour = page("database-1", 72, vec![(elapsed(statement(1)), 5.0)]);
+    // Only this names the statements 2 and 3.
+    hour.followed = [(id(1), FollowedAs::Statement { id: id(2) }), (id(3), FollowedAs::OneOfSeveral)].into();
+    journal
+        .with_tx(|tx| {
+            save_hour(tx, &hour)?;
+            save_hour(tx, &page("database-1", 24, vec![(elapsed(statement(4)), 5.0)]))?;
+            forget_before(tx, "database-1", UtcDay(3))
+        })
+        .unwrap();
+    assert!(hours_of(&journal, "database-1").contains(&hour));
 }
 
 #[test]

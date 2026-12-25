@@ -162,6 +162,25 @@ impl StatementId {
     }
 }
 
+/// The ID under which a statement goes on from hour to hour. It's another one than its own if an hour before didn't know
+/// its text, or if this one doesn't.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, crate::EngineOwners)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+#[engine_owners(api = crate)]
+pub enum FollowedAs {
+    Statement {
+        id: StatementId,
+    },
+    /// More than one statement can have this hash, and nobody knows which of them it is. So it's none of them.
+    OneOfSeveral,
+}
+
+impl FollowedAs {
+    pub fn is(&self, id: &StatementId) -> bool {
+        matches!(self, Self::Statement { id: own } if own == id)
+    }
+}
+
 /// A statement with one query is a family of one.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
 #[serde(deny_unknown_fields)]

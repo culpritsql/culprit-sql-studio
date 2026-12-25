@@ -1,11 +1,12 @@
 //! What a page proves about one number.
+use super::pages::combine;
 use crate::query_family::recorded::{TEXT_RULES, can_be_one_statement};
 use culprit_model::{
     cause::CauseSubject,
     ledger::{
         Combined, DayPage, HourPage, HoursOfDay, LedgerKey, LedgerMeasure, LedgerValue, LeftOut, NotRead, Reading,
     },
-    workload::family::WorkExtent,
+    workload::family::{FollowedAs, StatementId, WorkExtent},
 };
 use std::collections::BTreeMap;
 
@@ -18,6 +19,8 @@ pub(super) struct Page<'a> {
     whole: Option<bool>,
     entries: &'a BTreeMap<LedgerKey, LedgerValue>,
     left_out: &'a BTreeMap<LedgerMeasure, LeftOut>,
+    /// A day has none, because its statements have the IDs under which they go on.
+    followed: Option<&'a BTreeMap<StatementId, FollowedAs>>,
 }
 
 impl<'a> Page<'a> {
@@ -28,6 +31,7 @@ impl<'a> Page<'a> {
             whole: page.measured.contains(&measure).then(|| page.is_whole()),
             entries: &page.entries,
             left_out: &page.left_out,
+            followed: Some(&page.followed).filter(|followed| !followed.is_empty()),
         }
     }
 
@@ -38,22 +42,55 @@ impl<'a> Page<'a> {
             whole: page.measured.get(&measure).map(|&hours| hours == HoursOfDay::ALL),
             entries: &page.entries,
             left_out: &page.left_out,
+            followed: None,
         }
+    }
+
+    /// The number of a key. Its statement is named by the ID under which it goes on, and this hour can have others.
+    fn own(&self, key: &LedgerKey) -> Option<LedgerValue> {
+        if self.followed.is_none() {
+            return self.entries.get(key).copied();
+        }
+        let own = self.entries.iter().filter(|(other, _)| self.is_own(key, other));
+        own.map(|(_, value)| *value).reduce(|one, other| combine(one, other, true))
+    }
+
+    fn is_own(&self, key: &LedgerKey, named: &LedgerKey) -> bool {
+        self.both_are(key, named, |one, other| self.goes_on(one, other))
     }
 
     /// What of the other numbers can belong to this key too.
     fn doubtful(&self, key: &LedgerKey) -> impl Iterator<Item = f64> {
         let listed = self.entries.iter().filter(move |(other, _)| {
-            *other != key
-                && other.measure == key.measure
-                && self.can_be(&key.subject, &other.subject)
-                && match (&key.by, &other.by) {
-                    (None, None) => true,
-                    (Some(by), Some(other)) => self.can_be(by, other),
-                    _ => false,
-                }
+            self.both_are(key, other, |one, other| self.can_be(one, other)) && !self.is_own(key, other)
         });
         listed.map(|(_, value)| value.size())
+    }
+
+    fn both_are(&self, key: &LedgerKey, other: &LedgerKey, is: impl Fn(&CauseSubject, &CauseSubject) -> bool) -> bool {
+        other.measure == key.measure
+            && is(&key.subject, &other.subject)
+            && match (&key.by, &other.by) {
+                (None, None) => true,
+                (Some(by), Some(other)) => is(by, other),
+                _ => false,
+            }
+    }
+
+    /// Whether this hour's name of a statement, or of an error of it, goes on under that ID.
+    fn goes_on(&self, wanted: &CauseSubject, named: &CauseSubject) -> bool {
+        use CauseSubject::{Error, Statement};
+        let is = |id: &StatementId, wanted: &StatementId| match self.followed.and_then(|followed| followed.get(id)) {
+            Some(followed) => followed.is(wanted),
+            None => id == wanted,
+        };
+        match (named, wanted) {
+            (Statement { id }, Statement { id: wanted }) => is(id, wanted),
+            (Error { code, statement: Some(id) }, Error { code: other, statement: Some(wanted) }) => {
+                code == other && is(id, wanted)
+            }
+            _ => named == wanted,
+        }
     }
 
     fn can_be(&self, one: &CauseSubject, other: &CauseSubject) -> bool {
@@ -71,7 +108,7 @@ impl<'a> Page<'a> {
     /// How much of what there was no room for can belong to a key.
     fn left_out(&self, key: &LedgerKey, is_listed: bool) -> f64 {
         // Who else caused a number isn't kept, but it can't be more than the number itself.
-        let whole = key.by.is_some().then(|| self.entries.get(&LedgerKey { by: None, ..key.clone() })).flatten();
+        let whole = key.by.is_some().then(|| self.own(&LedgerKey { by: None, ..key.clone() })).flatten();
         match (whole, self.left_out.get(&key.measure)) {
             (Some(_), _) if is_listed => 0.0,
             (Some(whole), _) => whole.size(),
@@ -97,7 +134,7 @@ pub(super) fn read(page: Option<Page<'_>>, epoch: Option<&str>, key: &LedgerKey)
     {
         return Reading::NotRead(NotRead::NotMeasured);
     }
-    let own = page.entries.get(key).copied();
+    let own = page.own(key);
     let combined = key.measure.combined();
     let Some(least) = own.or_else(|| nothing(combined)) else { return Reading::NotRead(NotRead::NotMeasured) };
     let others = page.doubtful(key).chain([page.left_out(key, own.is_some())]);

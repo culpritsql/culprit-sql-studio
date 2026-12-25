@@ -1,7 +1,10 @@
 //! Which statements did most of the work of a period. A reader can order a list by one kind of work
 //! ([`QueryOrder`]). A recorded period is ranked by every kind at once, because the statement that waits for most locks
 //! can need very little time.
-use crate::query_family::recorded::{Recognized, families, list_main_members};
+use crate::query_family::{
+    followed::{has_text, shares_hash},
+    recorded::{Recognized, families, list_main_members},
+};
 use culprit_check_kit::recorded_statement::RecordedStatements;
 use culprit_model::workload::{
     family::{RecordedInterval, RecordedWork, StatementFamily, StatementId},
@@ -15,6 +18,9 @@ pub use window::rank_window;
 
 /// How many statements each kind of work brings into the list, as long as there's room.
 const PER_MEASURE: usize = 5;
+
+/// How many statements that aren't listed are named for one that has the same hash. More of them don't say more.
+const SAME_HASH: usize = 2;
 
 /// The main statements of one interval.
 pub fn rank_statements(engine: &dyn RecordedStatements, recorded: RecordedInterval<'_>) -> RecognizedStatements {
@@ -40,12 +46,18 @@ pub fn recognize_statements(engine: &dyn RecordedStatements, recorded: RecordedI
         omitted: (omitted.statements > 0).then_some(omitted),
         compared: Vec::new(),
         call_patterns: Vec::new(),
+        followed: Vec::new(),
     };
     RecognizedStatements { ranked, ids }
 }
 
 fn nothing_omitted() -> OmittedStatements {
-    OmittedStatements { statements: 0, work: RecordedWork::nothing(), unidentified: RecordedWork::nothing() }
+    OmittedStatements {
+        statements: 0,
+        work: RecordedWork::nothing(),
+        unidentified: RecordedWork::nothing(),
+        same_hash: Vec::new(),
+    }
 }
 
 fn leave_out(omitted: &mut OmittedStatements, work: &RecordedWork, identified: bool) {
@@ -62,6 +74,10 @@ fn keep(mut interval: RankedStatements, listed: &BTreeSet<StatementId>) -> Ranke
     let (kept, rest): (Vec<_>, Vec<_>) =
         interval.statements.into_iter().partition(|statement| listed.contains(&statement.id));
     rest.iter().for_each(|statement| leave_out(&mut omitted, &statement.work(), is_proven(&statement.id)));
+    let of_same_hash = kept.iter().flat_map(|listed| {
+        rest.iter().map(|other| &other.id).filter(|other| shares_hash(&listed.id, other)).take(SAME_HASH)
+    });
+    omitted.same_hash = of_same_hash.collect::<BTreeSet<_>>().into_iter().cloned().collect();
     interval.statements = kept;
     interval.omitted = (omitted.statements > 0).then_some(omitted);
     interval
@@ -76,7 +92,7 @@ fn put_in_order(statements: &mut [StatementFamily]) {
 
 /// Queries that only share a hash may be several statements, or a part of another one.
 fn is_proven(id: &StatementId) -> bool {
-    !matches!(id, StatementId::HashOnly { .. })
+    has_text(id)
 }
 
 struct Candidate<'a> {

@@ -2,10 +2,16 @@ use super::*;
 use crate::collector::outbox::repository::Journal;
 use culprit_checks::ledger::{DailyLedger, Ledger};
 use culprit_model::{
-    Digest, UtcInstant,
+    Digest, NativeQueryIdentity, TelemetryInterval, UtcInstant,
     cause::CauseSubject,
     ledger::{Covered, LedgerKey, LedgerMeasure, LedgerValue, NotRead, Reading},
-    workload::family::WorkExtent,
+    workload::{
+        family::{
+            FamilyBasis, FamilyMember, FollowedAs, RecordedPeriod, RecordedWork, StatementFamily, StatementId,
+            WorkExtent,
+        },
+        share::RankedStatements,
+    },
 };
 use culprit_protocol::OutboxLimits;
 
@@ -38,6 +44,7 @@ fn part(hour: i64, covered: Covered, failed: &[(&str, f64)]) -> HourPage {
         entries: failed.iter().map(|&(name, amount)| (failures(name), sum(amount))).collect(),
         left_out: BTreeMap::new(),
         matching_calls: BTreeMap::new(),
+        followed: BTreeMap::new(),
     }
 }
 
@@ -150,4 +157,72 @@ fn an_interval_is_compared_with_every_history_of_its_own_database() {
     assert_eq!(older, scopes[..2].iter().collect::<Vec<_>>());
     let amounts = pages.older.iter().flat_map(|older| older.amounts.values().flatten());
     assert!(amounts.clone().count() > 0 && amounts.into_iter().all(|(hour, _)| *hour == own.earlier(25)));
+}
+
+/// One read of the interval that `source` describes: a statement that needed half of it.
+fn read_of(
+    source: &CollectionDescription,
+    id: StatementId,
+    interval: &TelemetryInterval,
+) -> (RankedStatements, HourPage) {
+    let of = |elapsed_ms| RecordedWork { calls: 10.0, elapsed_ms: Some(elapsed_ms), ..RecordedWork::nothing() };
+    let mut ranked = RankedStatements::without_work(interval.clone());
+    ranked.whole[0].work.add(&of(2_000_000.0));
+    let has_text = matches!(id, StatementId::HashAndText { .. });
+    ranked.statements.push(StatementFamily {
+        basis: if has_text { FamilyBasis::VerifiedDefinition } else { FamilyBasis::QueryHashOnly },
+        text_digest: has_text.then(|| "text".into()),
+        id,
+        differs_in: BTreeSet::new(),
+        also_in_callers: false,
+        members: vec![FamilyMember {
+            query: NativeQueryIdentity { query_id: "42".into(), qualifiers: BTreeMap::new() },
+            object: None,
+            plans: vec![],
+            periods: vec![RecordedPeriod::one(interval.clone(), of(1_000_000.0))],
+        }],
+        omitted: None,
+    });
+    let read = rules::ReadInterval {
+        scope: source.target.telemetry_id().unwrap(),
+        source: "history".into(),
+        read_at: UtcInstant::parse(&interval.until).unwrap(),
+        input: Digest::sha256(interval.native_id.as_bytes()),
+    };
+    let page = rules::page_of(read, &ranked).unwrap().unwrap();
+    (ranked, page)
+}
+
+#[test]
+fn a_statement_is_still_the_same_one_after_a_restart() {
+    let by_hash = StatementId::HashOnly { hash: "0A".into(), schema: None };
+    let with_text = StatementId::HashAndText { hash: "0A".into(), schema: None, text_digest: "text".into() };
+    for [before, after] in [[&by_hash, &with_text], [&with_text, &by_hash]] {
+        let root = tempfile::tempdir().unwrap();
+        let mut first = journal(root.path());
+        let source = crate::collector::outbox::tests::source();
+        let interval = source.query_history().unwrap().interval.clone();
+        let hour_before = |at: &str| {
+            let at = UtcInstant::parse(at).unwrap().datetime() - chrono::Duration::hours(1);
+            at.to_rfc3339()
+        };
+        let earlier = TelemetryInterval {
+            native_id: "7".into(),
+            from: hour_before(&interval.from),
+            until: hour_before(&interval.until),
+        };
+        let (mut ranked, mut page) = read_of(&source, before.clone(), &earlier);
+        rules::compare(&mut ranked, &mut page, &EarlierPages::default()).unwrap();
+        write(&mut first, vec![page]);
+        drop(first);
+
+        let reopened = Journal::open(&root.path().join("journal.sqlite3"), &"a".repeat(32), true).unwrap();
+        let saved = reopened.with_conn(|conn| to_compare(conn, &source)).unwrap();
+        let (mut ranked, mut page) = read_of(&source, after.clone(), &interval);
+        rules::compare(&mut ranked, &mut page, &saved).unwrap();
+        assert_eq!(ranked.followed_as(after), FollowedAs::Statement { id: before.clone() });
+        // Without what was saved, it would be another one.
+        rules::compare(&mut ranked, &mut page, &EarlierPages::default()).unwrap();
+        assert_eq!(ranked.followed_as(after), FollowedAs::Statement { id: after.clone() });
+    }
 }

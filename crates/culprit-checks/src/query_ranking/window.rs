@@ -37,7 +37,7 @@ pub fn rank_window(intervals: Vec<RankedStatements>) -> Result<Option<RankedStat
     put_in_order(&mut statements);
     let mut call_patterns = Vec::new();
     for statement in &mut statements {
-        call_patterns.extend(ledger::call_pattern_of(&hours, statement)?);
+        call_patterns.extend(ledger::call_pattern_of(&hours, statement, &statement.id)?);
         statement.members.iter_mut().for_each(|member| periods.shorten(&mut member.periods));
         statement.omitted.iter_mut().for_each(|rest| periods.shorten(&mut rest.periods));
     }
@@ -49,6 +49,7 @@ pub fn rank_window(intervals: Vec<RankedStatements>) -> Result<Option<RankedStat
         omitted: (left_out > 0).then_some(omitted),
         compared: Vec::new(),
         call_patterns,
+        followed: Vec::new(),
     }))
 }
 

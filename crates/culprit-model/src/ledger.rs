@@ -5,7 +5,7 @@ use crate::{
     error::Error,
     t,
     workload::{
-        family::{StatementId, WorkExtent},
+        family::{FollowedAs, StatementId, WorkExtent},
         heavy::RecordedHour,
         share::WorkMeasure,
     },
@@ -313,9 +313,48 @@ pub struct HourPage {
     /// For a statement with several queries, the ones that ran as often as all the others together, and how often. A
     /// query is named by [`crate::NativeQueryIdentity::digest`].
     pub matching_calls: BTreeMap<StatementId, BTreeMap<Digest, f64>>,
+    /// The statements that go on under another ID than their own, and those that have no number here.
+    pub followed: BTreeMap<StatementId, FollowedAs>,
 }
 
 impl HourPage {
+    /// Every statement that this hour names, and how it goes on.
+    pub fn statements(&self) -> BTreeMap<StatementId, FollowedAs> {
+        statements(&self.entries, &self.followed)
+    }
+
+    /// Keeps of these what the numbers don't say already.
+    pub fn follow(&mut self, followed: BTreeMap<StatementId, FollowedAs>) {
+        self.followed = unsaid(&self.entries, followed);
+    }
+
+    pub fn followed_as(&self, id: &StatementId) -> FollowedAs {
+        self.followed.get(id).cloned().unwrap_or_else(|| FollowedAs::Statement { id: id.clone() })
+    }
+
+    /// The number with the ID under which its statement goes on. `None` if it can be a number of several statements.
+    pub fn followed_key(&self, key: &LedgerKey) -> Option<LedgerKey> {
+        let by = match &key.by {
+            Some(by) => Some(self.followed_subject(by)?),
+            None => None,
+        };
+        Some(LedgerKey { subject: self.followed_subject(&key.subject)?, by, measure: key.measure })
+    }
+
+    fn followed_subject(&self, subject: &CauseSubject) -> Option<CauseSubject> {
+        let goes_on = |id: &StatementId| match self.followed_as(id) {
+            FollowedAs::Statement { id } => Some(id),
+            FollowedAs::OneOfSeveral => None,
+        };
+        Some(match subject {
+            CauseSubject::Statement { id } => CauseSubject::Statement { id: goes_on(id)? },
+            CauseSubject::Error { code, statement: Some(id) } => {
+                CauseSubject::Error { code: code.clone(), statement: Some(goes_on(id)?) }
+            }
+            other => other.clone(),
+        })
+    }
+
     /// Nothing about this hour is missing.
     pub fn is_whole(&self) -> bool {
         self.covered.is_whole() && !self.skipped
@@ -339,6 +378,7 @@ impl HourPage {
                 let calls = self.entries.get(&LedgerKey::calls_of(id.clone())).map(|calls| calls.size());
                 !queries.is_empty() && queries.values().all(|&own| calls.is_some_and(|all| (0.0..=all).contains(&own)))
             })
+            && unsaid(&self.entries, self.followed.clone()) == self.followed
     }
 }
 
@@ -360,10 +400,55 @@ pub struct DayPage {
     pub text_rules: Option<TextRules>,
     /// The hours that were read as a whole. A measure without any was read in parts only.
     pub measured: BTreeMap<LedgerMeasure, HoursOfDay>,
+    /// A statement has the ID under which it goes on.
     pub entries: BTreeMap<LedgerKey, LedgerValue>,
     /// Of each entry that [has them](LedgerKey::has_busiest_hours).
     pub busiest: BTreeMap<LedgerKey, BusiestHours>,
     pub left_out: BTreeMap<LedgerMeasure, LeftOut>,
+    /// How the last hour that named a statement followed it, if the entries don't say that.
+    pub followed: BTreeMap<StatementId, FollowedAs>,
+}
+
+impl DayPage {
+    /// Every statement that this day names, and how it goes on.
+    pub fn statements(&self) -> BTreeMap<StatementId, FollowedAs> {
+        statements(&self.entries, &self.followed)
+    }
+
+    /// Keeps of these what the numbers don't say already.
+    pub fn follow(&mut self, followed: BTreeMap<StatementId, FollowedAs>) {
+        self.followed = unsaid(&self.entries, followed);
+    }
+}
+
+/// Without anything else said, a statement with a number goes on under its own ID.
+fn statements(
+    entries: &BTreeMap<LedgerKey, LedgerValue>,
+    followed: &BTreeMap<StatementId, FollowedAs>,
+) -> BTreeMap<StatementId, FollowedAs> {
+    let named = with_number(entries).into_iter();
+    let mut all: BTreeMap<_, _> = named.map(|id| (id.clone(), FollowedAs::Statement { id: id.clone() })).collect();
+    all.extend(followed.clone());
+    all
+}
+
+fn unsaid(
+    entries: &BTreeMap<LedgerKey, LedgerValue>,
+    mut followed: BTreeMap<StatementId, FollowedAs>,
+) -> BTreeMap<StatementId, FollowedAs> {
+    let named = with_number(entries);
+    followed.retain(|id, followed| !followed.is(id) || !named.contains(id));
+    followed
+}
+
+fn with_number(entries: &BTreeMap<LedgerKey, LedgerValue>) -> BTreeSet<&StatementId> {
+    let subjects = entries.keys().map(|key| &key.subject);
+    subjects
+        .filter_map(|subject| match subject {
+            CauseSubject::Statement { id } => Some(id),
+            _ => None,
+        })
+        .collect()
 }
 
 /// When a day had most of something.
@@ -390,7 +475,10 @@ pub struct OlderHours {
     pub scope: String,
     pub source: String,
     pub epoch: String,
+    /// A statement has the ID under which it goes on.
     pub amounts: BTreeMap<LedgerKey, Vec<(UtcHour, f64)>>,
+    /// The statements that these hours named, and how the last of them followed each one.
+    pub statements: BTreeMap<StatementId, FollowedAs>,
 }
 
 /// What is known about one number in one hour or day. An unknown number is never zero.

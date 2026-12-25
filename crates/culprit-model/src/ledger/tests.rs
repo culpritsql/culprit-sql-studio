@@ -86,6 +86,7 @@ fn valid(change: impl FnOnce(&mut HourPage)) -> bool {
         entries: [(key("shop", None), sum(8.0)), (key("shop", Some("web")), sum(5.0))].into(),
         left_out: [(LOCKS, LeftOut { subjects: 2, value: sum(1.0), unidentified: 1.0 })].into(),
         matching_calls: BTreeMap::new(),
+        followed: BTreeMap::new(),
     };
     change(&mut page);
     page.is_valid()

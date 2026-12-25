@@ -161,6 +161,10 @@ There is one incident for each statement for as long as it goes on. It is over a
 statement was below the share or the 6 minutes. An hour that wasn't read says nothing. For the comparison, the collector
 keeps the numbers of each hour for 11 days and those of each day for 35 days, without any statement text.
 
+Query Store can have only a statement's hash in one hour and its text in the next. That's still one statement, with one
+finding and one incident. If two statements can have the hash, nobody knows whose hour it was. Its finding says so, and
+the hour counts for neither of them.
+
 ### Sustained replication pressure
 
 Culprit compares three consecutive scheduled replication captures from the same native owner. It opens one incident for the affected PostgreSQL slot or sender, MySQL or MariaDB channel, Group Replication member queue, or Galera member queue when both later measurements exceed the baseline by at least 64 MiB of WAL, 30 seconds of unconfigured channel lag, or 100 queued transactions, respectively. A plateau above that threshold keeps the incident active. Each comparison requires complete coverage, consistent roles and nonoverlapping capture windows at most an hour apart.

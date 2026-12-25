@@ -51,7 +51,14 @@ fn hours(hours: &[(u32, f64, f64, f64)]) -> RankedStatements {
         omitted: None,
     };
     let whole = hours.iter().map(|&(hour, calls, _, all)| period(hour, calls + 1.0, all)).collect();
-    RankedStatements { whole, statements: vec![update], omitted: None, compared: vec![], call_patterns: vec![] }
+    RankedStatements {
+        whole,
+        statements: vec![update],
+        omitted: None,
+        compared: vec![],
+        call_patterns: vec![],
+        followed: vec![],
+    }
 }
 
 fn share(ranked: &RankedStatements, measure: WorkMeasure) -> Option<RecordedShare> {
@@ -152,7 +159,7 @@ fn a_ranking_is_complete_and_within_its_limits() {
     assert!(!full.is_valid());
     let runs = |calls| RecordedWork { calls, ..RecordedWork::nothing() };
     let rest = |statements, unidentified| {
-        let omitted = Some(OmittedStatements { statements, work: runs(2.0), unidentified });
+        let omitted = Some(OmittedStatements { statements, work: runs(2.0), unidentified, same_hash: vec![] });
         RankedStatements { omitted, ..hours(&HOURS) }.is_valid()
     };
     assert!(rest(1, runs(0.0)) && rest(1, runs(2.0)));
