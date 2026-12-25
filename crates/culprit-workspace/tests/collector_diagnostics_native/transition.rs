@@ -72,6 +72,9 @@ async fn another_actor_in_the_same_capture_cannot_supply_an_episodes_admission_e
     let mut second = first.clone();
     second.key.session.id = "other-session".into();
     second.key.request.as_mut().unwrap().id = "other-request".into();
+    // Everybody who waits for the same page shares one incident, so this one waits for another.
+    second.wait.as_mut().unwrap().identified_resources[0].native =
+        NativeIdentity::new("7:1:4145").qualified("source", "native-wait-resource");
     assert!(second.is_valid());
     harness.capture(baseline(0, vec![first, second])).await;
     harness.work(1).await;

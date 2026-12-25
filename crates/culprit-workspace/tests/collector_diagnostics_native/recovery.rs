@@ -370,9 +370,10 @@ async fn an_archived_already_analyzed_parent_is_hydrated_exactly_without_requeue
     assert_eq!(processed, 1);
     assert_eq!(cold.harness.calls.counts(), calls);
     assert_eq!(cold.harness.outbox.diagnostic_evidence(&cold.focus.participant().parent).await.unwrap(), cold.original);
-    assert!(cold.harness.checkpoint().await.episodes.is_empty());
     let revisions = cold.harness.revisions(&cold.input).await;
     assert_eq!(revisions.len(), 1);
+    // The incident of a page goes on for a while after its last request, in case the page is wanted again.
+    assert_eq!(cold.harness.checkpoint().await.episodes, std::slice::from_ref(&revisions[0].episode));
     assert_eq!(revisions[0].episode.analysis, DiagnosticAnalysisStatus::Unresolved);
     assert_eq!(revisions[0].episode.first, cold.focus.participant().parent);
     assert!(
