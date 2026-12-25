@@ -242,6 +242,7 @@ pub struct RecognizedStatements {
 #[engine_owners(api = crate)]
 pub struct OmittedStatements {
     pub statements: u32,
+    /// Without the ones that other statements called, because the source counts their work in their callers too.
     pub work: RecordedWork,
     /// The part of this work that can belong to a listed statement, because nobody knows whose it is.
     pub unidentified: RecordedWork,

@@ -66,7 +66,7 @@ pub(super) fn recorded<'a, Pages: 'a>(
             Measurement::Wait(wait) => query.waits.push(wait),
         }
     }
-    let mut recorded = RecordedInterval { whole, queries: vec![], undescribed: vec![] };
+    let mut recorded = RecordedInterval { whole, queries: vec![], undescribed: vec![], unlisted: None };
     for query in queries.into_values() {
         let totals = CapturedTotals::from_measurements(&recorded.whole.interval, query.runtime, reads, |_| Ok(None))?;
         let Some(work) = totals.and_then(|totals| totals.with_waits(waits(query.waits)).work()) else {

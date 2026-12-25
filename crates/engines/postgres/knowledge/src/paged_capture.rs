@@ -103,6 +103,7 @@ pub struct PageHeader {
     pub(crate) sources: Vec<String>,
     pub(crate) owner: Engine,
     pub(crate) max_sql_bytes: usize,
+    pub(crate) version: u32,
 }
 
 impl PageHeader {
@@ -191,7 +192,9 @@ impl PageHeader {
         if self.read != PageRead::Definitions || !self.owns_statement(original.identity()) {
             return Err(CollectionStop::InvalidPage.error());
         }
-        original.bind(source, self.max_sql_bytes, self.owner.grammar())
+        let mut definition = original.bind(source, self.max_sql_bytes, self.owner.grammar())?;
+        crate::recorded_statement::record_tables_in_id(&mut definition.context, self.version);
+        Ok(definition)
     }
 }
 

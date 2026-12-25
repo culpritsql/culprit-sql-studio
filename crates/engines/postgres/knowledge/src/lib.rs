@@ -40,6 +40,7 @@ mod own_logs;
 pub mod own_rows;
 pub mod own_scans;
 pub mod paged_capture;
+pub mod recorded_statement;
 pub mod redact;
 pub mod relation_locks;
 pub mod replication;

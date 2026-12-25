@@ -1,17 +1,21 @@
 use std::collections::BTreeMap;
 
 use super::window::{Definition, Definitions, Intervals};
-use super::{CounterPoint, exact_calls, postgres_sample_metrics, projection::project_population};
+use super::{CounterPoint, exact_calls, postgres_sample_metrics, projection::project_population, recorded::recorded};
 use crate::paged_capture::STATEMENTS;
 use crate::statements::{guarded_sample_owner, is_top_level};
 use culprit_model::{
-    Counter, DatabaseIdentity, MeasurementScope, NativeIdentity, NativeQueryIdentity, ResetMarker,
+    Counter, DatabaseIdentity, MeasurementScope, NativeIdentity, NativeQueryIdentity, ResetMarker, Result,
     SharedResourceIdentity, SharedResourceKind, UtcInstant, WaitClass,
     derived_diagnosis::CollectedAnalysisLimit,
     plan::DefinitionPayload,
     runtime_measurement::{MeasurementValue, RuntimeMetricKey, RuntimeMetricUnit, StatementCounter},
     time::canonical_time,
-    workload::{StatementOrigin, family::WorkExtent},
+    workload::{
+        StatementOrigin,
+        family::{RecordedInterval, StatementId, WorkExtent},
+        share::{RankedStatements, RecognizedStatements},
+    },
 };
 use culprit_protocol::{
     EarlierTotals, NativeReadContext, SourcePartition, StatementCapture, StatementCounterRow, StatementCounterSample,
@@ -73,7 +77,7 @@ fn a_statement_gives_its_calls_blocks_and_waits_for_data_files() {
     assert!(is_top_level(&before.identity));
     assert_eq!(exact_calls(&before), Some(10));
 
-    let metrics = postgres_sample_metrics(&before);
+    let metrics = postgres_sample_metrics(&before.totals);
     assert_eq!(metrics.physical_reads, Some(30.0));
     assert_eq!(metrics.logical_reads, Some(100.0));
     assert_eq!(metrics.io_wait_ms, Some(12.5));
@@ -189,21 +193,11 @@ fn unknown_work_stays_in_the_denominator_and_only_application_rows_get_evidence(
     let sql =
         DefinitionPayload::sql_with_grammar("SELECT * FROM invoices", culprit_postgres_portable::PROFILE.grammar());
     let mut definitions = Definitions::default();
-    let application =
-        Definition { position: 3, identity: &app.identity, origin: StatementOrigin::Application, sql: &sql };
+    let application = defined(3, &app, StatementOrigin::Application, &sql);
     definitions.record(application).unwrap();
     assert!(definitions.record(application).is_err());
-    definitions
-        .record(Definition {
-            position: 2,
-            identity: &internal.identity,
-            origin: StatementOrigin::EngineInternal,
-            sql: &sql,
-        })
-        .unwrap();
-    let projection =
-        project_population(point, &definitions, &Intervals::default(), |identity| Ok(identity.query_id.clone()))
-            .unwrap();
+    definitions.record(defined(2, &internal, StatementOrigin::EngineInternal, &sql)).unwrap();
+    let projection = project_population(point, &definitions, &Intervals::default(), scoped, |_| None).unwrap();
     assert!(projection.partial);
     assert!(projection.limitations.iter().any(|limit| limit.reason == CollectedAnalysisLimit::MissingQueryDefinition
         && limit.record_id.as_deref() == Some("1")));
@@ -216,6 +210,21 @@ fn unknown_work_stays_in_the_denominator_and_only_application_rows_get_evidence(
     assert_eq!(projection.evidence.len(), 1);
     assert_eq!(projection.evidence[0].definition, 3);
     assert_eq!(projection.evidence[0].counter, 0);
+}
+
+static NO_CONTEXT: BTreeMap<String, String> = BTreeMap::new();
+
+fn defined<'a>(
+    position: usize,
+    sample: &'a StatementCounterSample,
+    origin: StatementOrigin,
+    sql: &'a DefinitionPayload,
+) -> Definition<'a> {
+    Definition { position, identity: &sample.identity, origin, sql, context: &NO_CONTEXT }
+}
+
+fn scoped(identity: &NativeQueryIdentity) -> Result<String> {
+    Ok(identity.query_id.clone())
 }
 
 const START: &str = "2026-10-01T00:00:00.000000000Z";
@@ -284,16 +293,80 @@ fn one_read_answers_for_the_time_since_the_one_before_and_counts_the_others_too(
         DefinitionPayload::sql_with_grammar("SELECT * FROM invoices", culprit_postgres_portable::PROFILE.grammar());
     let mut definitions = Definitions::default();
     for (position, (sample, _)) in listed.iter().enumerate() {
-        let origin = StatementOrigin::Application;
-        definitions.record(Definition { position, identity: &sample.identity, origin, sql: &sql }).unwrap();
+        definitions.record(defined(position, sample, StatementOrigin::Application, &sql)).unwrap();
     }
-    let read = project_population(point, &definitions, &intervals, |identity| Ok(identity.query_id.clone())).unwrap();
+    let read = project_population(point, &definitions, &intervals, scoped, |_| None).unwrap();
     assert!(!read.partial && read.limitations.is_empty());
     let workload = read.workload.unwrap();
     assert!(workload.windowed);
     assert_eq!(workload.window_start.as_deref(), Some(canonical_time("2026-10-01T01:30:00Z").unwrap().as_str()));
     assert_eq!((workload.total_executions, workload.total_time_ms, workload.query_count), (23.0, 230.0, 3.0));
     assert_eq!(workload.queries.iter().map(|query| query.executions).collect::<Vec<_>>(), [15.0, 3.0]);
+}
+
+#[test]
+fn all_work_of_an_interval_is_ranked_and_a_nested_statement_is_no_part_of_the_whole() {
+    let (context, population) = (context(3, 4), all(time(1, 30), time(3, 30)));
+    let mut listed = Vec::from(listed(&population.observed_at));
+    for (id, calls) in [("44", 5), ("45", 100)] {
+        listed.push((measured(id, calls, population.observed_at.as_str()), EarlierTotals::Absent));
+    }
+    listed[2].0.identity.qualifiers.insert("toplevel".into(), "false".into());
+    let rows = rows(&listed);
+    let point = guarded(STATEMENTS, &context, &rows, Some(&population)).unwrap();
+    let sql =
+        DefinitionPayload::sql_with_grammar("SELECT * FROM invoices", culprit_postgres_portable::PROFILE.grammar());
+    let mut definitions = Definitions::default();
+    // Nobody knows the text of 43, and 45 is a read of the collector.
+    for (at, origin) in
+        [(0, StatementOrigin::Application), (2, StatementOrigin::Application), (3, StatementOrigin::Culprit)]
+    {
+        definitions.record(defined(at, &listed[at].0, origin, &sql)).unwrap();
+    }
+    let id = |hash: &str| StatementId::HashOnly { hash: hash.into(), schema: None };
+    let rank = |recorded: RecordedInterval<'_>| {
+        let whole = &recorded.whole.work;
+        assert_eq!((whole.calls, whole.elapsed_ms, whole.extent), (23.0, Some(230.0), WorkExtent::Exact));
+        assert_eq!((whole.totals.logical_reads, whole.totals.physical_reads), (Some(200.0), Some(60.0)));
+        assert_eq!((whole.totals.io_ms, whole.totals.log_bytes), (Some(25.0), None));
+        let ran: Vec<_> =
+            recorded.queries.iter().map(|query| (query.query.query_id.as_str(), query.work.calls)).collect();
+        assert_eq!(ran, [("42", 15.0), ("44", 5.0)]);
+        assert!(recorded.queries.iter().all(|query| query.text == Some("SELECT * FROM invoices")));
+        assert_eq!(recorded.undescribed.iter().map(|work| work.calls).collect::<Vec<_>>(), [3.0]);
+        let rest = recorded.unlisted.unwrap();
+        assert_eq!((rest.statements, rest.work.calls), (1, 5.0));
+        let ranked = RankedStatements {
+            whole: vec![recorded.whole],
+            statements: vec![],
+            omitted: None,
+            compared: vec![],
+            call_patterns: vec![],
+            followed: vec![],
+        };
+        Some(RecognizedStatements { ranked, ids: vec![Some(id("first")), Some(id("second"))] })
+    };
+    let workload = project_population(point, &definitions, &point.intervals(None), scoped, rank).unwrap().workload;
+    let workload = workload.unwrap();
+    let [query] = &workload.queries[..] else { panic!("one statement of the application") };
+    assert_eq!(query.statement, Some(id("first")));
+    assert_eq!(workload.recorded_totals.unwrap().physical_reads, Some(60.0));
+    assert!(workload.contributors.unwrap().is_valid());
+}
+
+#[test]
+fn the_work_of_statements_that_nobody_can_compare_is_never_nothing() {
+    let (context, mut population) = (context(3, 4), all(time(1, 30), time(3, 30)));
+    let unlisted = &mut population.since.as_mut().unwrap().unlisted;
+    (unlisted.totals, unlisted.without_earlier, unlisted.extent) = (vec![], 1, WorkExtent::AtLeast);
+    let listed = listed(&population.observed_at);
+    let rows = rows(&listed);
+    let point = guarded(STATEMENTS, &context, &rows, Some(&population)).unwrap();
+    let intervals = point.intervals(None);
+    let recorded = recorded(intervals.current.as_ref().unwrap(), &Definitions::default()).unwrap().unwrap();
+    let rest = recorded.unlisted.unwrap();
+    assert_eq!((rest.statements, rest.work.extent), (1, WorkExtent::AtLeast));
+    assert_eq!((recorded.whole.work.extent, recorded.whole.work.calls), (WorkExtent::AtLeast, 18.0));
 }
 
 #[test]
@@ -319,7 +392,7 @@ fn work_that_the_server_may_have_lost_is_at_least_that_much() {
         let rows = rows(&listed);
         let point = guarded(STATEMENTS, &context, &rows, Some(&population)).unwrap();
         let intervals = point.intervals(None);
-        let read = project_population(point, &Definitions::default(), &intervals, |_| panic!("no text")).unwrap();
+        let read = project_population(point, &Definitions::default(), &intervals, scoped, |_| None).unwrap();
         let lost = read.limitations.iter().any(|limit| limit.reason == CollectedAnalysisLimit::CountersLost);
         let interval = intervals.current.unwrap();
         assert_eq!(lost, interval.extent == WorkExtent::AtLeast);

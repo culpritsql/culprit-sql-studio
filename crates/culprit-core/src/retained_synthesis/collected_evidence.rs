@@ -15,7 +15,7 @@ use culprit_model::{
     analysis_provenance::AnalysisOrigin,
     ledger::{AnalyzedHour, EarlierPages},
     locate_error,
-    workload::{family::RecordedInterval, heavy::RecordedHour},
+    workload::{family::RecordedInterval, heavy::RecordedHour, share::RecognizedStatements},
 };
 use culprit_model::{Result, Roster, derived_diagnosis::runtime::CapturedTotals, error_detail::DeliveryProblem};
 use culprit_protocol::derived_diagnosis::DerivedFindingScope;
@@ -174,11 +174,20 @@ fn analyze_populations(
     policy.catalogs.require_primary(capture)?;
     let engine = RetainedAccess::resolve(roster, capture.source().target.engine())?;
     let parse = RetainedAccess::plan_parser(roster);
-    let statements = policy.pipeline.recorded_statements(engine.owner());
-    let rank = move |interval: RecordedInterval<'_>| Some(rank_statements(statements?, interval));
+    let rank = ranking(policy.pipeline, engine);
     Ok(history
         .prepare(engine.owner(), move |text| parse(engine.owner(), text), rank)?
         .map(move |prepared| finish_population(capture, history.database(), prepared?, &policy, engine, &mut inspect)))
+}
+
+/// The rule that finds the statements behind the work of one interval. `None` if the engine can't say which queries are one
+/// statement.
+fn ranking(
+    pipeline: &dyn crate::retained_synthesis::report_parts::ReportPartsBuilder,
+    engine: RetainedAccess<'_>,
+) -> impl Fn(RecordedInterval<'_>) -> Option<RecognizedStatements> + use<> {
+    let statements = pipeline.recorded_statements(engine.owner());
+    move |interval| Some(rank_statements(statements?, interval))
 }
 
 type PreparedPopulation = culprit_evidence::original_projection::window::PreparedPopulation<Workload>;

@@ -2,6 +2,7 @@
 //! The caller owns receipt validation and binding to its concrete snapshot and report.
 use super::{
     MAX_EXACT_COUNT, exact_calls, postgres_sample_metrics,
+    recorded::recorded,
     window::{CounterPoint, Definition, Definitions, Interval, Intervals, entry_key},
 };
 use crate::paged_capture::STATEMENTS;
@@ -13,9 +14,14 @@ use culprit_model::{
     runtime_measurement::RuntimeMetricKey,
     time::canonical_time,
     waits::WaitStat,
-    workload::{QueryStat, StatementOrigin, Workload, family::WorkExtent},
+    workload::{
+        QueryStat, StatementOrigin, Workload,
+        family::{RecordedInterval, WorkExtent},
+        share::RecognizedStatements,
+    },
 };
 use culprit_protocol::{StatementContribution, StatementCounterSample, StatementQueryMetrics, UnlistedStatements};
+use std::collections::HashMap;
 
 pub struct Population {
     pub workload: Option<Workload>,
@@ -29,6 +35,7 @@ pub(super) fn project_population(
     definitions: &Definitions<'_>,
     intervals: &Intervals<'_>,
     scoped_id: impl Fn(&NativeQueryIdentity) -> Result<String>,
+    rank: impl Fn(RecordedInterval<'_>) -> Option<RecognizedStatements>,
 ) -> Result<Population> {
     let mut limitations = Vec::new();
     let mut partial = false;
@@ -95,7 +102,7 @@ pub(super) fn project_population(
         queries.push(query);
     }
 
-    let workload = if queries.is_empty() {
+    let mut workload = if queries.is_empty() {
         None
     } else if let Some(totals) = denominator.filter(|totals| totals.time_ms > 0.0) {
         let (windowed, window_start, window_end, window_hours) = match &intervals.current {
@@ -135,6 +142,20 @@ pub(super) fn project_population(
         None
     };
 
+    if let Some(workload) = &mut workload
+        && let Some(interval) = &intervals.current
+        && let Some(recorded) = recorded(interval, definitions)?
+    {
+        workload.recorded_totals = Some(recorded.whole.work.totals.clone());
+        let identities: Vec<_> = recorded.queries.iter().map(|query| query.query).collect();
+        if let Some(found) = rank(recorded) {
+            let ids: HashMap<_, _> = identities.into_iter().zip(found.ids).collect();
+            for query in &mut workload.queries {
+                query.statement = query.native_identity.as_ref().and_then(|native| ids.get(native)?.clone());
+            }
+            workload.contributors = Some(found.ranked);
+        }
+    }
     Ok(Population { workload, limitations, partial, evidence })
 }
 
@@ -219,7 +240,7 @@ fn build_query_stat(
     let mut query = metrics.into_query(id, text, costs);
     query.native_identity = Some(sample.identity.clone());
     query.temporary_work = sample.temporary_work(STATEMENTS)?.into_iter().next();
-    let pg = postgres_sample_metrics(sample);
+    let pg = postgres_sample_metrics(&sample.totals);
     query.physical_reads = pg.physical_reads;
     query.logical_reads = pg.logical_reads;
     if let Some(wait_ms) = pg.io_wait_ms {

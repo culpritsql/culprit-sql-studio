@@ -68,7 +68,7 @@ pub fn analyze_statement_counters_in<'a>(
         return Ok(StatementCounterOutcome::CounterOnly { limitations: counter_only });
     };
     let statements = crate::native_spec(engine.owner()).statements();
-    let Some(projected) = statements.project_retained(&counters, originals)? else {
+    let Some(projected) = statements.project_retained(&counters, originals, &super::ranking(pipeline, engine))? else {
         return Ok(StatementCounterOutcome::CounterOnly { limitations: counter_only });
     };
     let analysis_key = primary.original().key()?;

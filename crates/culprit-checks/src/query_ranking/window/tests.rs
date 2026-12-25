@@ -61,7 +61,8 @@ fn interval(from: u32, minutes: u32, queries: &[Query]) -> RankedStatements {
             work: query.work.clone(),
         })
         .collect();
-    let recorded = RecordedInterval { whole: RecordedPeriod::one(interval, whole), queries, undescribed: vec![] };
+    let recorded =
+        RecordedInterval { whole: RecordedPeriod::one(interval, whole), queries, undescribed: vec![], unlisted: None };
     recognize_statements(&OneQueryPerStatement, recorded).ranked
 }
 

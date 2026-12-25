@@ -10,7 +10,11 @@ use culprit_model::{
     error_detail::DeliveryProblem,
     locate_error,
     plan::DefinitionPayload,
-    workload::{QueryStat, StatementOrigin, StatementWorkBaseline, family::WorkExtent},
+    workload::{
+        QueryStat, StatementOrigin, StatementWorkBaseline,
+        family::{RecordedInterval, WorkExtent},
+        share::RecognizedStatements,
+    },
 };
 use culprit_protocol::{
     NativeReadContext, StatementCapture, StatementCounterRow, StatementCounterSample, StatementPopulation,
@@ -30,6 +34,7 @@ pub struct Definition<'a> {
     pub identity: &'a NativeQueryIdentity,
     pub origin: StatementOrigin,
     pub sql: &'a DefinitionPayload,
+    pub context: &'a BTreeMap<String, String>,
 }
 
 #[derive(Default)]
@@ -46,6 +51,7 @@ impl<'a> Definitions<'a> {
                 identity: &entry.identity,
                 origin: entry.origin,
                 sql: &entry.sql,
+                context: &entry.context,
             })?;
         }
         Ok(definitions)
@@ -74,6 +80,7 @@ pub(super) struct Work {
     pub(super) position: usize,
     /// The statement with the counters of the interval alone.
     pub(super) sample: StatementCounterSample,
+    pub(super) extent: WorkExtent,
 }
 
 /// What ran between a read and the one before it.
@@ -129,9 +136,10 @@ impl<'a> CounterPoint<'a> {
         entries: impl IntoIterator<Item = &'definition QueryDefinition>,
         preceding: Option<CounterPoint<'_>>,
         scoped_id: impl Fn(&NativeQueryIdentity) -> Result<String>,
+        rank: impl Fn(RecordedInterval<'_>) -> Option<RecognizedStatements>,
     ) -> Result<super::Population> {
         let definitions = Definitions::from_entries(entries)?;
-        super::projection::project_population(self, &definitions, &self.intervals(preceding), scoped_id)
+        super::projection::project_population(self, &definitions, &self.intervals(preceding), scoped_id, rank)
     }
 
     pub(super) fn intervals<'both>(self, preceding: Option<CounterPoint<'both>>) -> Intervals<'both>
@@ -162,14 +170,18 @@ impl<'a> CounterPoint<'a> {
         let complete = !removed && known >= u64::from(all.statements);
         let mut extent = since.unlisted.extent.max(if complete { WorkExtent::Exact } else { WorkExtent::AtLeast });
         let mut statements = BTreeMap::new();
-        for row in self.rows.iter().filter(|row| is_top_level(&row.sample.identity)) {
+        for row in self.rows {
             let growth = earlier_reading(row.earlier?, row.sample, removed).growth(&row.sample.totals);
-            extent = extent.max(growth.as_ref().map_or(WorkExtent::AtLeast, |growth| growth.extent));
+            let own_extent = growth.as_ref().map_or(WorkExtent::AtLeast, |growth| growth.extent);
+            if is_top_level(&row.sample.identity) {
+                extent = extent.max(own_extent);
+            }
             let Some(CounterGrowth { continues, totals, .. }) = growth else { continue };
             // The shortest and the longest run can be from before, unless the server counts the statement only since then.
             let distributions = if continues { vec![] } else { row.sample.distributions.clone() };
             let sample = StatementCounterSample { totals, distributions, ..row.sample.clone() };
-            statements.insert(entry_key(&row.sample.identity), Work { position: row.position, sample });
+            statements
+                .insert(entry_key(&row.sample.identity), Work { position: row.position, sample, extent: own_extent });
         }
         Some(Interval {
             from: &since.observed_at,
@@ -184,7 +196,7 @@ impl<'a> CounterPoint<'a> {
 
 impl Interval<'_> {
     pub(super) fn attach_baseline(&self, key: &EntryKey, query: &mut QueryStat) -> Result<Option<usize>> {
-        let Some(Work { position, sample: prior }) = self.statements.get(key) else { return Ok(None) };
+        let Some(Work { position, sample: prior, .. }) = self.statements.get(key) else { return Ok(None) };
         let Some(metrics) = StatementQueryMetrics::from_sample(prior)? else { return Ok(None) };
         let temporary_work = prior.temporary_work(STATEMENTS)?.into_iter().next();
         let parallel_workers = crate::statements::parallel_workers(&prior.totals);

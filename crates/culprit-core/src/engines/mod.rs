@@ -54,7 +54,7 @@ pub use native::{
     NativePageSummarizer, NativePressure, NativeQueryHistory, NativeReplication, NativeRequests,
     NativeRetainedSettings, NativeSamples, NativeScan, NativeSections, NativeSettings, NativeSnapshotRedaction,
     NativeSourceScope, NativeSourceVocabulary, NativeStatementCounters, PreparedSettings, QualifiedDiagnosticInput,
-    ReplicationDetails, RetainedJobContext, RetainedStatements, SharingGap, native_spec,
+    RankStatements, ReplicationDetails, RetainedJobContext, RetainedStatements, SavedCounters, SharingGap, native_spec,
 };
 pub(crate) use native::{native_spec_for_id, recorded_capability_label};
 

@@ -6,7 +6,7 @@
 //!
 //! These types only hold what was found. `culprit-checks` decides which queries are one statement, and asks the engine
 //! what its hashes and keys mean.
-use super::RecordedTotals;
+use super::{RecordedTotals, share::OmittedStatements};
 use crate::{
     TelemetryInterval,
     identity::{NativePlanIdentity, NativeQueryIdentity},
@@ -41,6 +41,8 @@ pub struct RecordedInterval<'a> {
     pub queries: Vec<RecordedQuery<'a>>,
     /// The work of each query that the source counted without saying what it is.
     pub undescribed: Vec<RecordedWork>,
+    /// The statements of which the read has only the sum.
+    pub unlisted: Option<OmittedStatements>,
 }
 
 /// What a source recorded of one or more statements in a period.

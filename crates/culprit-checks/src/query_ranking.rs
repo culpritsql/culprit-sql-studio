@@ -7,7 +7,7 @@ use crate::query_family::{
 };
 use culprit_check_kit::recorded_statement::RecordedStatements;
 use culprit_model::workload::{
-    family::{RecordedInterval, RecordedWork, StatementFamily, StatementId},
+    family::{FamilyDifference, RecordedInterval, RecordedWork, StatementFamily, StatementId, WorkExtent},
     share::{MAX_RANKED_STATEMENTS, OmittedStatements, RankedStatements, RecognizedStatements, WorkMeasure},
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -34,11 +34,11 @@ pub fn rank_statements(engine: &dyn RecordedStatements, recorded: RecordedInterv
 /// Every statement of one interval, in no order. [`rank_window`] needs all of them, because a statement that did little
 /// in each interval can have done most of them all.
 pub fn recognize_statements(engine: &dyn RecordedStatements, recorded: RecordedInterval<'_>) -> RecognizedStatements {
-    let RecordedInterval { whole, queries, undescribed } = recorded;
+    let RecordedInterval { whole, queries, undescribed, unlisted } = recorded;
     let Recognized { families, ids } = families(engine, &whole.interval, &queries);
     // Nobody can say which statement such a query is, but its work still counts.
     let unknown = queries.iter().zip(&ids).filter(|(_, id)| id.is_none()).map(|(query, _)| &query.work);
-    let mut omitted = nothing_omitted();
+    let mut omitted = unlisted.unwrap_or_else(nothing_omitted);
     unknown.chain(&undescribed).for_each(|work| leave_out(&mut omitted, work, false));
     let ranked = RankedStatements {
         whole: vec![whole],
@@ -73,7 +73,8 @@ fn keep(mut interval: RankedStatements, listed: &BTreeSet<StatementId>) -> Ranke
     let mut omitted = interval.omitted.take().unwrap_or_else(nothing_omitted);
     let (kept, rest): (Vec<_>, Vec<_>) =
         interval.statements.into_iter().partition(|statement| listed.contains(&statement.id));
-    rest.iter().for_each(|statement| leave_out(&mut omitted, &statement.work(), is_proven(&statement.id)));
+    rest.iter()
+        .for_each(|statement| leave_out(&mut omitted, &work_outside_callers(statement), is_proven(&statement.id)));
     let of_same_hash = kept.iter().flat_map(|listed| {
         rest.iter().map(|other| &other.id).filter(|other| shares_hash(&listed.id, other)).take(SAME_HASH)
     });
@@ -81,6 +82,17 @@ fn keep(mut interval: RankedStatements, listed: &BTreeSet<StatementId>) -> Ranke
     interval.statements = kept;
     interval.omitted = (omitted.statements > 0).then_some(omitted);
     interval
+}
+
+/// The callers already have the work of a statement that others called. If it also ran by itself, its family doesn't say
+/// which part that was.
+fn work_outside_callers(statement: &StatementFamily) -> RecordedWork {
+    if !statement.also_in_callers {
+        return statement.work();
+    }
+    let by_itself = statement.differs_in.contains(&FamilyDifference::Nesting);
+    let extent = if by_itself { WorkExtent::AtLeast } else { WorkExtent::Exact };
+    RecordedWork { extent, ..RecordedWork::nothing() }
 }
 
 /// The ones with the most time come first, and so do the queries of each.

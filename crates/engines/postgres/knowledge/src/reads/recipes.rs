@@ -166,7 +166,7 @@ recipes! {
     "postgres.current-request-work", 2, Investigation, Database, [Route::CurrentRequestWork], measured::EVERY, progress::CURRENT_WORK_LIMIT, ALL_STATS, statements::current_work;
     "postgres.blocking", 6, Investigation, Database, [Route::Blocking], measured::EVERY, native::activity::blocking::capture::LIMIT, ALL_STATS, statements::blocking;
     "postgres.statement-counters", 5, Baseline, Database, [Route::Snapshot(Statements)], measured::EVERY, paged::STATEMENTS_LIMIT, ALL_STATS, paged::statements;
-    "postgres.statement-definitions", 2, Investigation, Database, [Route::Snapshot(Definitions)], measured::NONE, paged::DEFINITIONS_LIMIT, ALL_STATS, paged::statements;
+    "postgres.statement-definitions", 3, Investigation, Database, [Route::Snapshot(Definitions)], measured::NONE, paged::DEFINITIONS_LIMIT, ALL_STATS, paged::statements;
     "postgres.operational", 2, Baseline, Database, [Route::Snapshot(Operational)], measured::NONE, PAGES, OPEN, paged::statements;
     "postgres.instance-operational", 1, Baseline, Shared(Instance), [Route::Snapshot(InstanceOperational)], measured::NONE, PAGES, ALL_STATS, paged::statements;
     "postgres.settings", 2, Baseline, Database, [Route::Snapshot(Settings)], measured::EVERY, paged::SETTINGS_LIMIT, OPEN, paged::statements;

@@ -217,6 +217,7 @@ impl PageRequest {
             observed_from: meta.at.clone(),
             owner: self.owner,
             max_sql_bytes: self.budget.max_sql_bytes as usize,
+            version: meta.version,
         })
     }
 

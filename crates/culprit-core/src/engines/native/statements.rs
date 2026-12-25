@@ -1,4 +1,12 @@
 //! Keep statement counter identities, workload projection and internal retries under the same owner.
+use culprit_model::workload::{family::RecordedInterval, share::RecognizedStatements};
+
+/// The counters of one saved read.
+pub type SavedCounters<'a> =
+    culprit_evidence::original_projection::statements::CounterRoster<'a, crate::telemetry::TelemetryRecord>;
+
+/// Finds the statements behind the work of one interval.
+pub type RankStatements<'a> = &'a dyn Fn(RecordedInterval<'_>) -> Option<RecognizedStatements>;
 
 /// The workload, its coverage and the original measurements form one projection.
 pub struct RetainedStatements {
@@ -29,11 +37,9 @@ pub trait NativeStatementCounters: Send + Sync {
     /// Project guarded retained statement-counter points joined with same-owner SQL definitions.
     fn project_retained<'a>(
         &self,
-        _counters: &'a culprit_evidence::original_projection::statements::CounterRoster<
-            'a,
-            crate::telemetry::TelemetryRecord,
-        >,
+        _counters: &'a SavedCounters<'a>,
         _originals: &[&'a crate::evidence::NativeProjection<'a>],
+        _rank: RankStatements<'_>,
     ) -> culprit_model::Result<Option<RetainedStatements>> {
         Ok(None)
     }

@@ -136,6 +136,12 @@ fn postgres_sql_text_cannot_follow_a_substituted_statement_key() {
     let bind = |identity| original.clone().capture("dbid", identity).and_then(|row| page.statement(row, &Capture));
     assert!(positive.is_valid() && positive.matches_source(&Capture).unwrap());
     assert_eq!(positive.source_text_bytes.as_deref(), Some("8"));
+    for (version, tables) in [(170_010, "numbers"), (180_000, "names")] {
+        let page = header(Recipe::Definitions, &metadata(version));
+        let captured = crate::statements::definition(&statement, &meta).unwrap();
+        let saved = page.statement(captured, &Capture).unwrap();
+        assert_eq!(saved.context, [("queryid-tables".into(), tables.into())].into(), "{version}");
+    }
     for (field, foreign) in
         [("userid", "11"), ("dbid", "16385"), ("toplevel", "true"), ("postmaster_started_at", "2021-01-01T04:00:00Z")]
     {

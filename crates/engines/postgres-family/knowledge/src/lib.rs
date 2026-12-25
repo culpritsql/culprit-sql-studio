@@ -19,6 +19,7 @@ pub mod invalid_index;
 pub mod lost_read;
 pub mod maintenance_command;
 pub mod maintenance_progress;
+pub mod recorded_statement;
 pub mod replica_view;
 pub mod retained_catalog;
 pub mod rights;

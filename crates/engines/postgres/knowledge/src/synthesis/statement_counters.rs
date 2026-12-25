@@ -1,11 +1,12 @@
 //! PostgreSQL `pg_stat_statements` retained counter guards, intervals, and page/I/O projections.
 mod projection;
+mod recorded;
 mod window;
 pub use projection::Population;
 pub use window::CounterPoint;
 
 use culprit_model::{
-    runtime_measurement::{MeasurementValue, RuntimeMetricKey, RuntimeMetricUnit},
+    runtime_measurement::{MeasurementValue, RuntimeMetricKey, RuntimeMetricUnit, StatementCounter},
     t,
 };
 use culprit_protocol::StatementCounterSample;
@@ -28,11 +29,11 @@ pub fn exact_calls(sample: &StatementCounterSample) -> Option<u64> {
     value.exact_count()
 }
 
-/// Extract PostgreSQL shared-block hit/read counters and data-file I/O wait time from `sample`.
-pub fn postgres_sample_metrics(sample: &StatementCounterSample) -> PostgresSampleMetrics {
+/// Extract PostgreSQL shared-block hit/read counters and data-file I/O wait time from the counters of a statement.
+pub fn postgres_sample_metrics(totals: &[StatementCounter]) -> PostgresSampleMetrics {
     let mut out = PostgresSampleMetrics::default();
-    let hits = page_counter(sample, "postgres.shared-block-hits");
-    let reads = page_counter(sample, "postgres.shared-block-reads");
+    let hits = page_counter(totals, "postgres.shared-block-hits");
+    let reads = page_counter(totals, "postgres.shared-block-reads");
     if let Some(reads) = reads {
         out.physical_reads = Some(reads as f64);
         if let Some(hits) = hits
@@ -41,16 +42,16 @@ pub fn postgres_sample_metrics(sample: &StatementCounterSample) -> PostgresSampl
             out.logical_reads = Some(logical as f64);
         }
     }
-    if let Some(wait_ms) = io_wait_ms(sample).filter(|ms| *ms > 0.0) {
+    if let Some(wait_ms) = io_wait_ms(totals).filter(|ms| *ms > 0.0) {
         out.io_wait_ms = Some(wait_ms);
         out.io_wait_type = Some(t!("provider.postgres.wait.data_files"));
     }
     out
 }
 
-fn page_counter(sample: &StatementCounterSample, name: &str) -> Option<u64> {
+fn page_counter(totals: &[StatementCounter], name: &str) -> Option<u64> {
     let key = RuntimeMetricKey::Native(name.into());
-    let counter = sample.totals.iter().find(|counter| counter.key == key)?;
+    let counter = totals.iter().find(|counter| counter.key == key)?;
     if !matches!(counter.unit, RuntimeMetricUnit::Pages { .. }) {
         return None;
     }
@@ -58,10 +59,10 @@ fn page_counter(sample: &StatementCounterSample, name: &str) -> Option<u64> {
     value.exact_count()
 }
 
-fn io_wait_ms(sample: &StatementCounterSample) -> Option<f64> {
+fn io_wait_ms(totals: &[StatementCounter]) -> Option<f64> {
     let ms = |name: &str| -> Option<f64> {
         let key = RuntimeMetricKey::Native(name.into());
-        let counter = sample.totals.iter().find(|counter| counter.key == key)?;
+        let counter = totals.iter().find(|counter| counter.key == key)?;
         counter.total.exact_real().and_then(|value| counter.unit.milliseconds(value))
     };
     let shared = match (ms("postgres.shared-io-read-time"), ms("postgres.shared-io-write-time")) {

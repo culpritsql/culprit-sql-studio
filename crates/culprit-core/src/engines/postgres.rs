@@ -129,11 +129,9 @@ impl super::NativeIncidentReports for Postgres {
 impl super::NativeStatementCounters for Postgres {
     fn project_retained<'a>(
         &self,
-        counters: &'a culprit_evidence::original_projection::statements::CounterRoster<
-            'a,
-            crate::telemetry::TelemetryRecord,
-        >,
+        counters: &'a super::SavedCounters<'a>,
         originals: &[&'a crate::evidence::NativeProjection<'a>],
+        rank: super::RankStatements<'_>,
     ) -> culprit_model::Result<Option<crate::RetainedStatements>> {
         use culprit_postgres_knowledge::synthesis::statement_counters::{CounterPoint, Population};
         let Some(point) = counters.capture().and_then(CounterPoint::guarded) else { return Ok(None) };
@@ -142,7 +140,7 @@ impl super::NativeStatementCounters for Postgres {
         };
         let preceding = selected.preceding().and_then(|roster| roster.capture()).and_then(CounterPoint::guarded);
         let Population { workload, limitations, partial, evidence } =
-            point.project(selected.entries(), preceding, |identity| counters.entry_id(identity))?;
+            point.project(selected.entries(), preceding, |identity| counters.entry_id(identity), rank)?;
         let query_evidence = selected.bind(evidence)?;
         let workload = crate::WorkloadNative::default().join(workload)?;
         Ok(Some(crate::RetainedStatements { workload, limitations, partial, query_evidence }))

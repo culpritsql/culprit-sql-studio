@@ -4,7 +4,7 @@ use culprit_model::{
     NativeQueryIdentity, TelemetryInterval, WaitClass,
     workload::{
         RecordedTotals, RecordedWaits,
-        family::{RecordedPeriod, RecordedQuery, WorkExtent},
+        family::{RecordedPeriod, RecordedQuery},
     },
 };
 use std::collections::BTreeMap;
@@ -20,7 +20,7 @@ impl RecordedStatements for OneQueryPerStatement {
             text: query.text,
             told_apart_by: BTreeMap::new(),
             object: None,
-            level: CallLevel::NotRecorded,
+            level: if query.context.contains_key("called") { CallLevel::Nested } else { CallLevel::TopLevel },
         })
     }
 }
@@ -51,12 +51,18 @@ fn waited(class: WaitClass, ms: f64, work: RecordedWork) -> RecordedWork {
 }
 
 fn ranked(queries: &[Query]) -> RankedStatements {
-    ranked_with(queries, vec![])
+    ranked_with(queries, vec![], None)
 }
 
-fn ranked_with(queries: &[Query], undescribed: Vec<RecordedWork>) -> RankedStatements {
+fn ranked_with(
+    queries: &[Query],
+    undescribed: Vec<RecordedWork>,
+    unlisted: Option<OmittedStatements>,
+) -> RankedStatements {
     let mut whole = RecordedWork::nothing();
-    queries.iter().map(|query| &query.work).chain(&undescribed).for_each(|work| whole.add(work));
+    let rest = unlisted.iter().map(|rest| &rest.work);
+    let own = queries.iter().filter(|query| !query.context.contains_key("called")).map(|query| &query.work);
+    own.chain(&undescribed).chain(rest).for_each(|work| whole.add(work));
     let interval = TelemetryInterval {
         native_id: "71".into(),
         from: "2030-05-06T04:00:00Z".into(),
@@ -73,7 +79,7 @@ fn ranked_with(queries: &[Query], undescribed: Vec<RecordedWork>) -> RankedState
         })
         .collect();
     let whole = RecordedPeriod::one(interval, whole);
-    let recorded = RecordedInterval { whole, queries, undescribed };
+    let recorded = RecordedInterval { whole, queries, undescribed, unlisted };
     let RecognizedStatements { ranked, .. } = rank_statements(&OneQueryPerStatement, recorded);
     assert!(ranked.is_valid());
     ranked
@@ -212,13 +218,53 @@ fn a_left_out_statement_with_the_hash_of_a_listed_one_is_named() {
 
 #[test]
 fn work_that_the_source_did_not_describe_counts_as_left_out() {
-    let ranked = ranked_with(&[query("1", work(1.0, 10.0))], vec![work(3.0, 30.0), work(4.0, 40.0)]);
+    let ranked = ranked_with(&[query("1", work(1.0, 10.0))], vec![work(3.0, 30.0), work(4.0, 40.0)], None);
     assert_eq!(ids(&ranked), ["1"]);
     let both = work(7.0, 70.0);
     assert_eq!(
         ranked.omitted,
         Some(OmittedStatements { statements: 2, work: both.clone(), unidentified: both, same_hash: vec![] })
     );
+}
+
+#[test]
+fn a_sum_of_many_statements_counts_all_of_them_as_left_out() {
+    let at_least = |calls, elapsed_ms| RecordedWork { extent: WorkExtent::AtLeast, ..work(calls, elapsed_ms) };
+    let sum = |statements, work: RecordedWork| OmittedStatements {
+        statements,
+        unidentified: work.clone(),
+        work,
+        same_hash: vec![],
+    };
+    let ranked =
+        ranked_with(&[query("1", work(1.0, 10.0))], vec![work(3.0, 30.0)], Some(sum(40, at_least(50.0, 500.0))));
+    assert_eq!(ranked.omitted, Some(sum(41, at_least(53.0, 530.0))));
+}
+
+#[test]
+fn a_statement_that_others_called_does_not_count_twice_when_it_is_left_out() {
+    // Others have more of each kind of work.
+    let mut called = query("inner", work(1.0, 1.0));
+    called.context.insert("called".into(), String::new());
+    let mut queries: Vec<_> = busy(5).into_iter().map(|query| Query { work: work(2.0, 1000.0), ..query }).collect();
+    queries.push(called);
+    let left_out = |ranked: RankedStatements| {
+        assert_eq!(ranked.statements.len(), 5);
+        let rest = ranked.omitted.unwrap();
+        let mut sum = rest.work.clone();
+        ranked.statements.iter().for_each(|statement| sum.add(&statement.work()));
+        let whole = &ranked.whole[0].work;
+        assert!(sum.calls <= whole.calls && sum.elapsed_ms <= whole.elapsed_ms, "{sum:?} of {whole:?}");
+        (rest.statements, rest.work)
+    };
+    assert_eq!(left_out(ranked(&queries)), (1, RecordedWork::nothing()));
+
+    // It also ran once by itself, so something is missing from the sum.
+    let mut alone = query("inner", work(1.0, 2.0));
+    alone.query.query_id = "inner alone".into();
+    queries.push(alone);
+    let at_least = RecordedWork { extent: WorkExtent::AtLeast, ..RecordedWork::nothing() };
+    assert_eq!(left_out(ranked(&queries)), (1, at_least));
 }
 
 #[test]
