@@ -25,6 +25,7 @@ pub(in super::super) fn pool_memory_failure_replies(after: NativeRow) -> Replies
     ]
 }
 
+#[cfg(feature = "collector")]
 pub(in super::super) fn instance_memory_failure_replies() -> Replies {
     let managed = |at: &str| replace(&scripted::metadata_of(8), &[("observed_at", Val::Text(at.into()))]);
     vec![
