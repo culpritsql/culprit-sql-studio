@@ -333,6 +333,7 @@ fn a_read_only_query_store_says_why() {
         ("262144", Some("1000")),
         ("196608", Some("1000")),
         ("16", Some("1000")),
+        ("0", Some("1000")),
     ] {
         let mut s = fixture("mssql-demo.json");
         set(&mut s, "query_store_options.actual_state_desc", "READ_ONLY");
@@ -400,6 +401,14 @@ title: Query Store stopped recording
 summary: Query Store is read-only because reason code 16. New queries and plan changes aren't being captured.
 impact: Setting
 fix: It usually returns to recording once the data is written; if it stays read-only, turn recording back on.
+sql: ALTER DATABASE [culprit_demo] SET QUERY_STORE (OPERATION_MODE = READ_WRITE);
+verify: Re-scan once the change has taken effect: this finding is gone.
+
+id: config:query-store · Low · Medium · score 6.4 · share None
+title: Query Store stopped recording
+summary: Query Store is set to read-only, so it records no queries, plans or run times any more. Its last recorded hour shows since when. Somebody may have set this on purpose.
+impact: Setting
+fix: If nobody needs it this way, turn recording back on.
 sql: ALTER DATABASE [culprit_demo] SET QUERY_STORE (OPERATION_MODE = READ_WRITE);
 verify: Re-scan once the change has taken effect: this finding is gone."#,
     );

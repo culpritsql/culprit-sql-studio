@@ -66,6 +66,8 @@ pub enum CaptureModeRemedy {
     AutomaticCapture,
     Disk,
     Wait,
+    /// Somebody set it, perhaps on purpose.
+    Resume,
 }
 
 #[derive(Clone, Debug, PartialEq, EngineOwners)]

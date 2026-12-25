@@ -25,6 +25,8 @@ const DATABASE_READ_ONLY: u64 = 1;
 const SINGLE_USER: u64 = 2;
 const EMERGENCY: u64 = 4;
 const SECONDARY: u64 = 8;
+/// It's read-only because its own setting says so.
+const SET: u64 = 0;
 const SIZE_LIMIT: u64 = 65_536;
 const STATEMENT_LIMIT: u64 = 131_072;
 const FLUSH_MEMORY: u64 = 262_144;
@@ -59,6 +61,7 @@ pub enum ReadOnlyFix {
     Capture,
     Disk,
     Wait,
+    Resume,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -97,7 +100,7 @@ pub fn evaluate(input: QueryStoreInput<'_>) -> Vec<QueryStoreCase> {
         return vec![QueryStoreCase::Off];
     };
     if mode == QueryStoreReadMode::ReadOnly
-        && let Some(reason) = input.read_only_reason.filter(|reason| *reason != 0 && *reason & BY_DESIGN == 0)
+        && let Some(reason) = input.read_only_reason.filter(|reason| *reason & BY_DESIGN == 0)
     {
         cases.push(QueryStoreCase::ReadOnly { reason, fix: read_only_fix(reason), max_mb: input.max_mb });
     }
@@ -125,7 +128,9 @@ pub(crate) fn has_stopped(mode: QueryStoreReadMode, read_only_reason: Option<u64
 }
 
 fn read_only_fix(reason: u64) -> ReadOnlyFix {
-    if reason & SIZE_LIMIT != 0 {
+    if reason == SET {
+        ReadOnlyFix::Resume
+    } else if reason & SIZE_LIMIT != 0 {
         ReadOnlyFix::Room
     } else if reason & STATEMENT_LIMIT != 0 {
         ReadOnlyFix::Capture
@@ -163,6 +168,17 @@ mod tests {
         let intentional = QueryStoreInput { read_only_reason: Some(SIZE_LIMIT | SECONDARY), ..input("READ_ONLY") };
         assert!(!evaluate(intentional).iter().any(|case| matches!(case, QueryStoreCase::ReadOnly { .. })));
         assert_eq!(evaluate(input("OFF")), vec![QueryStoreCase::Off]);
+        let read_only = |reason| evaluate(QueryStoreInput { read_only_reason: reason, ..input("READ_ONLY") });
+        assert_eq!(
+            read_only(Some(SET))[0],
+            QueryStoreCase::ReadOnly { reason: SET, fix: ReadOnlyFix::Resume, max_mb: Some(100.0) }
+        );
+        for silent in [None, Some(SECONDARY), Some(DATABASE_READ_ONLY)] {
+            assert!(
+                !read_only(silent).iter().any(|case| matches!(case, QueryStoreCase::ReadOnly { .. })),
+                "{silent:?}"
+            );
+        }
     }
 
     #[test]

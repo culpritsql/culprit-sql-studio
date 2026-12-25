@@ -390,6 +390,11 @@ fn query_store_read_only_says_why() {
     set(&mut s, "query_store_options.readonly_reason", "131072");
     let f = found(&check_config(&s), "config:query-store").cloned().unwrap();
     assert!(granted_fix(&s, f.fix.as_ref().unwrap()).unwrap().contains("QUERY_CAPTURE_MODE = AUTO"));
+    // Its own setting. That can be on purpose, but nothing is recorded all the same.
+    set(&mut s, "query_store_options.readonly_reason", "0");
+    let f = found(&check_config(&s), "config:query-store").cloned().unwrap();
+    assert_eq!(f.severity, Severity::Low);
+    assert!(f.summary.contains("on purpose") && !f.summary.contains("reason code"), "{}", f.summary);
 }
 
 #[test]

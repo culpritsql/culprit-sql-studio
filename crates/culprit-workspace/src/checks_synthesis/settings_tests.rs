@@ -9,7 +9,7 @@ use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::ObjectRecoveryReader;
 use culprit_model::plan::digest;
 use culprit_model::{
-    MeasurementScope,
+    MeasurementScope, Severity,
     check_evidence::CheckStatus,
     coverage::StateSourceCoverage,
     derived_diagnosis::{
@@ -470,6 +470,33 @@ async fn retained_mssql_receipts_cannot_be_claimed_by_an_unrelated_field_named_a
     output.validate().unwrap();
     let finding = output.findings.iter().find(|row| row.finding.id == "config:query-store").unwrap();
     assert_eq!(finding.inputs, vec![original.reference(3).unwrap()]);
+}
+
+/// The collector reads these settings on its own. So a report says it without anybody running a scan.
+#[tokio::test]
+async fn a_query_store_that_stopped_recording_is_a_finding_of_the_collector() {
+    for (reason, severity, because) in [
+        ("65536", Some(Severity::Medium), "it reached its size limit"),
+        ("0", Some(Severity::Low), "Somebody may have set this on purpose"),
+        ("8", None, "a readable secondary shows the history of its primary"),
+        ("1", None, "the database itself is read-only"),
+    ] {
+        let (mut source, mut records) = mssql_settings(NativeSettingsFormat::MssqlSettings, "16");
+        let TelemetryRecord::Setting(state) = &mut records[3] else { panic!() };
+        state.value = Some("READ_ONLY".into());
+        let mut why = state.clone();
+        (why.name, why.value) = ("readonly_reason".into(), Some(reason.into()));
+        records.push(TelemetryRecord::Setting(why));
+        let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { panic!() };
+        snapshot.records = 5;
+        snapshot.sources[2] = StateSourceCoverage::collected(culprit_core::source_id::QUERY_STORE_SETTINGS.into(), 2);
+        let capture = read(source, records, EvidenceFamily::SettingObservations).await;
+        let output = policy().synthesize_captures(&capture, &[], RECORDED_AT, &display()).unwrap();
+        output.validate().unwrap();
+        let found = output.findings.iter().find(|row| row.finding.id == "config:query-store").map(|row| &row.finding);
+        assert_eq!(found.map(|finding| finding.severity), severity, "{reason}");
+        assert!(found.is_none_or(|finding| finding.summary.contains(because)), "{reason}: {found:#?}");
+    }
 }
 
 #[tokio::test]
