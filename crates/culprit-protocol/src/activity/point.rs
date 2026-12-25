@@ -43,6 +43,8 @@ pub trait ActivitySession {
     }
     /// What the server's query history calls the current statement, if the server said so while it ran.
     fn history_name(&self) -> Option<NativeIdentity>;
+    /// Whether the server can still say what a statement was after the request that ran it is over.
+    fn remembers_ended_work(&self) -> bool;
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
@@ -139,6 +141,15 @@ impl<Session, Lock> ActivityPoint<Session, Lock> {
         Session: ActivitySession,
     {
         if self.idle { self.session_context.last_request() } else { None }
+    }
+
+    /// Whether the server can still say what this session ran when somebody asks later.
+    pub fn can_be_named_later(&self) -> bool
+    where
+        Session: ActivitySession,
+    {
+        let is_named = self.work() != RequestWork::Unnamed || self.last_request().is_some();
+        is_named && self.session_context.remembers_ended_work()
     }
 
     /// Whether both rows show the same session with the same statement, or idle after the same request.
@@ -316,6 +327,10 @@ impl<S: ActivitySession> ActivitySession for Option<Box<S>> {
     fn history_name(&self) -> Option<NativeIdentity> {
         self.as_deref().and_then(S::history_name)
     }
+
+    fn remembers_ended_work(&self) -> bool {
+        self.as_deref().is_some_and(S::remembers_ended_work)
+    }
 }
 
 impl<Session: ActivitySession, Lock: ActivityLock> ActivityFrameEntry for ActivityPoint<Session, Lock> {
@@ -417,6 +432,9 @@ mod tests {
         fn history_name(&self) -> Option<NativeIdentity> {
             None
         }
+        fn remembers_ended_work(&self) -> bool {
+            false
+        }
     }
 
     struct StrictNative(bool);
@@ -437,6 +455,9 @@ mod tests {
         fn history_name(&self) -> Option<NativeIdentity> {
             None
         }
+        fn remembers_ended_work(&self) -> bool {
+            false
+        }
     }
 
     struct DefaultNative;
@@ -453,6 +474,9 @@ mod tests {
         }
         fn history_name(&self) -> Option<NativeIdentity> {
             None
+        }
+        fn remembers_ended_work(&self) -> bool {
+            false
         }
     }
 

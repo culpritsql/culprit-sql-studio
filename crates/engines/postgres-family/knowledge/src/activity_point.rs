@@ -152,6 +152,11 @@ impl ActivitySession for BackendSample {
     fn history_name(&self) -> Option<culprit_model::NativeIdentity> {
         None
     }
+
+    /// The question about a wait reads only the sessions that are still there.
+    fn remembers_ended_work(&self) -> bool {
+        false
+    }
 }
 
 impl ActivityRow {

@@ -38,6 +38,9 @@ impl NativeSessionDetails for Details {
     fn history_name(&self) -> Option<NativeIdentity> {
         Some(NativeIdentity::new(self.0))
     }
+    fn remembers_ended_work(&self) -> bool {
+        false
+    }
 }
 
 const FIRST: &str = "2027-01-10T08:00:00Z";

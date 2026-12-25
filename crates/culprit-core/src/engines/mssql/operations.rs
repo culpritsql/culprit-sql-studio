@@ -23,10 +23,6 @@ impl NativeRequests for Mssql {
         true
     }
 
-    fn knows_statements_by_name(&self) -> bool {
-        true
-    }
-
     fn waits_between_statements(&self) -> bool {
         true
     }

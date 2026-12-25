@@ -42,6 +42,8 @@ pub trait NativeSessionDetails: Sized {
     }
     /// What the server's query history calls the current statement, if the server said so while it ran.
     fn history_name(&self) -> Option<NativeIdentity>;
+    /// Whether the server can still say what a statement was after the request that ran it is over.
+    fn remembers_ended_work(&self) -> bool;
 }
 
 impl<Native> ActivitySessionContext<Native> {
@@ -129,5 +131,9 @@ impl<Native: NativeSessionDetails> ActivitySession for ActivitySessionContext<Na
 
     fn history_name(&self) -> Option<NativeIdentity> {
         self.native.as_deref().and_then(Native::history_name)
+    }
+
+    fn remembers_ended_work(&self) -> bool {
+        self.native.as_deref().is_some_and(Native::remembers_ended_work)
     }
 }

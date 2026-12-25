@@ -228,6 +228,11 @@ impl NativeSessionDetails for MssqlSessionContext {
     fn history_name(&self) -> Option<culprit_model::NativeIdentity> {
         crate::query_store::matching::history_name(self.request.as_ref()?)
     }
+
+    /// The handle that the poll recorded stands for the same batch or procedure as long as its plan is cached.
+    fn remembers_ended_work(&self) -> bool {
+        true
+    }
 }
 
 impl MssqlSessionTimeTokens {

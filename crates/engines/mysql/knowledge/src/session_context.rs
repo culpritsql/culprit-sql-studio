@@ -144,6 +144,11 @@ impl culprit_protocol::activity::ActivitySession for MysqlSessionContext {
     fn history_name(&self) -> Option<culprit_model::NativeIdentity> {
         None
     }
+
+    /// The question about a wait reads only the sessions that are still there.
+    fn remembers_ended_work(&self) -> bool {
+        false
+    }
 }
 
 fn positive(value: &str) -> bool {

@@ -114,8 +114,11 @@ pub fn observe_diagnostic_activity(
             let reference = reference.ok_or_else(|| culprit_model::locate_error!(invalid()))?;
             batch.observe(&signal, reference, |episode, before| {
                 episode.count_sample(waiting.len(), &watch);
-                if before.is_none() && matches!(episode.signal, DiagnosticSignal::LockWait { .. }) {
-                    episode.earlier_texts = earlier_texts(&watch, &(&frame).into(), &row.key)?;
+                if matches!(episode.signal, DiagnosticSignal::LockWait { .. }) {
+                    episode.can_be_named_later = waiting.iter().any(|row| row.can_be_named_later());
+                    if before.is_none() {
+                        episode.earlier_texts = earlier_texts(&watch, &(&frame).into(), &row.key)?;
+                    }
                 }
                 match episode.plan_focus(source, row, reference)? {
                     DiagnosticFocusPlan::Ready(focus) => focuses.push((episode.id.clone(), *focus)),
@@ -162,14 +165,11 @@ pub fn observe_diagnostic_activity(
     Ok(batch.finish()?.with_focuses(focuses))
 }
 
-/// Who blocked whom is in the poll. The question about it also brings the statements, and a server that knows them by
-/// name answers that after the wait is over.
+/// Who blocked whom is in the poll. The question about it also brings the statements, and a server that remembers them
+/// answers that after the wait is over.
 fn can_still_ask(episode: &DiagnosticEpisode) -> bool {
     let not_asked = matches!(episode.analysis, DiagnosticAnalysisStatus::Pending | DiagnosticAnalysisStatus::Deferred);
-    let engine = episode.scope.target.engine();
-    not_asked
-        && matches!(episode.signal, DiagnosticSignal::LockWait { .. })
-        && crate::engines::native_spec_for_id(&engine).requests().knows_statements_by_name()
+    not_asked && episode.can_be_named_later
 }
 
 fn signals(

@@ -48,6 +48,9 @@ impl NativeSessionDetails for Session {
     fn history_name(&self) -> Option<NativeIdentity> {
         None
     }
+    fn remembers_ended_work(&self) -> bool {
+        false
+    }
 }
 
 impl RequestSession for Session {

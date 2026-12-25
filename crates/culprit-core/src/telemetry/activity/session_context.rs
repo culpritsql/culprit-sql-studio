@@ -126,6 +126,10 @@ impl NativeSessionDetails for SessionNativeContext {
     fn history_name(&self) -> Option<culprit_model::NativeIdentity> {
         ask_the_engine!(self, native => native.history_name())
     }
+
+    fn remembers_ended_work(&self) -> bool {
+        ask_the_engine!(self, native => native.remembers_ended_work())
+    }
 }
 
 #[cfg(test)]

@@ -98,6 +98,10 @@ impl NativeSessionDetails for Details {
     fn history_name(&self) -> Option<NativeIdentity> {
         None
     }
+
+    fn remembers_ended_work(&self) -> bool {
+        true
+    }
 }
 
 /// A captured session. Its lock has no native detail unless a test supplies its own kind of lock.

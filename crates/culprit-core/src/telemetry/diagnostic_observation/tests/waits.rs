@@ -2,7 +2,7 @@ use super::{
     ActivityBlockingStatus, ActivityCondition, ActivityObservation, ActivityScopeBasis, DiagnosticEpisode,
     DiagnosticFocus, DiagnosticLifecycle, DiagnosticSignal, actor, frame, frame_for, lock_wait_actor, observe,
 };
-use crate::telemetry::ActivityBlockingFocusResult;
+use crate::telemetry::{ActivityBlockingFocusResult, activity::tests::native_session_context};
 use culprit_checks::blocking::EarlierRead;
 use culprit_model::{Counter, EngineId, plan::DefinitionPayload};
 use culprit_portable_roster::engine_ids::{MYSQL, POSTGRES, YUGABYTE};
@@ -203,12 +203,13 @@ fn engines_whose_poll_names_no_blocker_keep_a_case_for_each_waiter() {
     }
 }
 
-/// SQL Server still knows the statements by the names that the poll recorded.
 #[test]
-fn a_question_that_nobody_asked_yet_outlives_the_wait() {
-    let first = observe(&frame(1, vec![behind("60", "51"), idle("51", "9001")], true), None);
-    let [(_, DiagnosticFocus::Blocking { chain, .. })] = first.focuses.as_slice() else { panic!("one question") };
-    assert_eq!(chain.iter().map(|member| member.original.key.session.id.as_str()).collect::<Vec<_>>(), ["51"]);
+fn a_question_that_nobody_asked_yet_outlives_the_wait_if_the_server_remembers_the_statement() {
+    let opened = |row: ActivityObservation| observe(&frame(1, vec![row, idle("51", "9001")], true), None);
+    let mut named = behind("60", "51");
+    let login = named.key.session.generation.clone();
+    native_session_context(&mut named, "Running", &login);
+    let first = opened(named);
     let over = observe(&frame(2, vec![], true), Some(&first.checkpoint));
     let case = only(&over.checkpoint.episodes);
     assert_eq!((case.lifecycle, case.issue.as_ref()), (DiagnosticLifecycle::Resolved, None));
@@ -218,10 +219,13 @@ fn a_question_that_nobody_asked_yet_outlives_the_wait() {
     let mut asked = first.checkpoint.clone();
     asked.episodes[0].analysis = DiagnosticAnalysisStatus::Partial;
     asked.episodes[0].issue = Some(DiagnosticAnalysisIssue::NativeContextGone);
-    let over = observe(&frame(2, vec![], true), Some(&asked));
-    assert!(over.checkpoint.episodes.is_empty());
-    let [ended] = over.revisions.as_slice() else { panic!("one revision") };
-    assert_eq!(ended.episode.analysis, DiagnosticAnalysisStatus::Unresolved);
+    let forgotten = opened(behind("60", "51"));
+    for checkpoint in [&asked, &forgotten.checkpoint] {
+        let over = observe(&frame(2, vec![], true), Some(checkpoint));
+        assert!(over.checkpoint.episodes.is_empty());
+        let [ended] = over.revisions.as_slice() else { panic!("one revision") };
+        assert_eq!(ended.episode.analysis, DiagnosticAnalysisStatus::Unresolved);
+    }
 }
 
 /// The read for the first incident brought back the text. The next one with the same statement has it when it opens.
