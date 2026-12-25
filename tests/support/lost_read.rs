@@ -79,6 +79,9 @@ pub(crate) async fn a_cut_read_runs_until_its_server_says_that_it_ended(
 ) {
     let (sessions, started) = cut(server, read).await;
     assert_eq!(ask(&sessions).await, ReadCheck { end: ReadEnd::Running, lost: Default::default() });
+    // The login of a lost connection has no name, so it waits for whatever the server shows as Culprit's own.
+    let opening = RecordedSessions { opening: 1, ..Default::default() };
+    assert_eq!(ask(&opening).await.end, ReadEnd::Running, "the statement carries Culprit's tag");
     let ended = async {
         loop {
             match ask(&sessions).await.end {
@@ -90,10 +93,7 @@ pub(crate) async fn a_cut_read_runs_until_its_server_says_that_it_ended(
     let end = tokio::time::timeout(STATEMENT * 3, ended).await.expect("the statement ends");
     assert_eq!(end, ReadEnd::Ended);
     assert!(started.elapsed() >= STATEMENT, "the statement was still running");
-
-    // The login of a lost connection has no name, and nothing of Culprit runs any more.
-    let opening = RecordedSessions { opening: 1, ..Default::default() };
-    assert_eq!(ask(&opening).await.end, ReadEnd::Ended);
+    assert_eq!(ask(&opening).await.end, ReadEnd::Ended, "nothing of Culprit runs any more");
 }
 
 pub(crate) async fn a_login_that_cant_see_the_read_doesnt_end_it(

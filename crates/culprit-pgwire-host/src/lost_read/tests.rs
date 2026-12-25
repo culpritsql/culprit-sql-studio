@@ -56,7 +56,9 @@ async fn a_session_is_written_down_before_its_first_read() {
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
         let expected = [("opening".to_owned(), 0), (written.to_owned(), 1)];
         assert_eq!(*journal.written.lock().unwrap(), expected);
-        assert_eq!(server.log().len(), 3, "who, the settings and the read");
+        let sent = server.log();
+        assert_eq!(sent.len(), 3, "who, the settings and the read");
+        assert!(sent.iter().all(|sql| sql.contains(culprit_pgwire::rows::TAG)), "{sent:?}");
     }
 }
 
