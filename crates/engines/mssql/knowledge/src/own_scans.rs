@@ -3,7 +3,10 @@
 use crate::{
     activity::waits::{database_waits, supports_synchronous_refresh},
     backup_history,
-    catalog::database_properties::{DATABASE_PROPERTIES_SOURCE, DatabasePropertiesRead},
+    catalog::{
+        database_properties::{DATABASE_PROPERTIES_SOURCE, DatabasePropertiesRead},
+        index_operations::summary::{self, Summary},
+    },
     check_list::MssqlCheck,
     dataset::{DatabaseAnalysis, DatasetRules, MssqlDataset},
     facts::{MssqlFact, selected::SelectedRead, snapshot::SnapshotSample},
@@ -17,8 +20,9 @@ use crate::{
 };
 use culprit_check_kit::{ListedCheck, SharedCheck};
 use culprit_model::{
-    Error, Result, catalog::MissingIndex, derived_diagnosis::EvidenceUse, error_detail::DeliveryProblem,
-    finding::FindingCause, locate_error, resources::Pressure,
+    Error, Result, SourceState, StateSourceCoverage, catalog::MissingIndex, coverage::read_outcome,
+    derived_diagnosis::EvidenceUse, error_detail::DeliveryProblem, finding::FindingCause, locate_error,
+    resources::Pressure,
 };
 use culprit_protocol::{
     DatasetFields, StateSnapshotDescription,
@@ -32,7 +36,14 @@ use culprit_protocol::{
 };
 
 type Fact<Session, Lock, Source, Row> = MssqlFact<RequestPoint<Session, Lock>, Source, Row>;
-type Parts<Session, Lock, Source, Row> = Result<ScanParts<Fact<Session, Lock, Source, Row>, MssqlSnapshotFacts>>;
+type Parts<Session, Lock, Source, Row> = Result<ScanParts<Fact<Session, Lock, Source, Row>, SavedFacts>>;
+
+/// What only a scan of SQL Server has a place for.
+#[derive(Default)]
+pub struct SavedFacts {
+    pub scan: Option<MssqlSnapshotFacts>,
+    pub index_counters: Option<Summary>,
+}
 
 /// A host's capture, as these reads take it.
 pub trait ScanSource<Row>:
@@ -57,7 +68,7 @@ where
     Source: ScanSource<Row> + 'static,
     Row: ScanRow<Self> + 'static,
 {
-    type Recorded = MssqlSnapshotFacts;
+    type Recorded = SavedFacts;
 
     fn use_in_scan(source: SavedSource<MssqlDataset>) -> ScanAnswer<Self, Source, Row> {
         use DatasetFields::*;
@@ -82,6 +93,7 @@ where
                     DatabaseAnalysis::Waits => ScanRead::Waits(waits),
                     DatabaseAnalysis::LastFullBackup => ScanRead::Rows(last_full_backup),
                     DatabaseAnalysis::SuggestedIndexes => ScanRead::Rows(suggested_indexes),
+                    DatabaseAnalysis::IndexCounters => ScanRead::Rows(index_counters),
                 }),
             },
         }
@@ -160,7 +172,8 @@ where
     let advised = read.iter().flat_map(|read| &read.advice_positions);
     parts.measured = advised.map(|&position| (FindingCause::PlanCache, position)).collect();
     let plan_cache = read.map(|read| read.application);
-    parts.recorded = Some(MssqlSnapshotFacts { plan_cache, ..Default::default() });
+    let scan = Some(MssqlSnapshotFacts { plan_cache, ..Default::default() });
+    parts.recorded = Some(SavedFacts { scan, ..Default::default() });
     Ok(parts)
 }
 
@@ -206,6 +219,39 @@ where
     let mut parts = ScanParts::new(ScanSources::AsRead);
     parts.delivers = crate::sources::MISSING_INDEXES.delivers;
     parts.suggested_indexes = Some(requests.collect::<Result<_>>()?);
+    Ok(parts)
+}
+
+/// The waits on each index since its metadata was loaded. The host puts them on the saved indexes of the same database.
+fn index_counters<Session, Lock, Source, Row>(
+    capture: &SavedCapture<'_, Fact<Session, Lock, Source, Row>, Source, Row>,
+) -> Parts<Session, Lock, Source, Row>
+where
+    Session: RequestSession + 'static,
+    Lock: ActivityLock + 'static,
+    Source: ScanSource<Row> + 'static,
+    Row: ScanRow<Fact<Session, Lock, Source, Row>> + 'static,
+{
+    let rows = capture.rows().map(|row| match row.native_fact() {
+        Some(MssqlFact::MssqlIndexOperations(row)) => Ok(row.as_ref()),
+        _ => Err(locate_error!(invalid())),
+    });
+    let summary = summary::summarize(rows.collect::<Result<Vec<_>>>()?)?;
+    let [read] = header(capture.source)?.sources.as_slice() else { return Err(locate_error!(invalid())) };
+    let outcomes = summary.sources().into_iter().map(|counted| {
+        let read = StateSourceCoverage { source: counted.source.name.into(), ..read.clone() };
+        let mut outcome = read_outcome(&read, capture.rows.len(), capture.complete)?;
+        if outcome.state == SourceState::Collected {
+            match counted.gap {
+                Some(gap) => (outcome.state, outcome.reason) = (SourceState::Partial, Some(gap.into())),
+                None if counted.rows == 0 => outcome.state = SourceState::Empty,
+                None => {}
+            }
+        }
+        Ok(outcome)
+    });
+    let mut parts = ScanParts::new(ScanSources::Explained(outcomes.collect::<Result<_>>()?));
+    parts.recorded = Some(SavedFacts { index_counters: Some(summary), ..Default::default() });
     Ok(parts)
 }
 

@@ -127,6 +127,7 @@ pub enum DatabaseAnalysis {
     Waits,
     LastFullBackup,
     SuggestedIndexes,
+    IndexCounters,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -201,6 +202,7 @@ mod tests {
         assert_eq!(MssqlDataset::PlanCacheSummary.scan_use(), ScanUse::Read(DatabaseAnalysis::PlanCache));
         assert_eq!(MssqlDataset::WaitCounters.scan_use(), ScanUse::Read(DatabaseAnalysis::Waits));
         assert_eq!(MssqlDataset::BackupHistory.scan_use(), ScanUse::Read(DatabaseAnalysis::LastFullBackup));
+        assert_eq!(MssqlDataset::IndexOperations.scan_use(), ScanUse::Read(DatabaseAnalysis::IndexCounters));
         assert_eq!(MssqlDataset::MissingIndexes.scan_use(), ScanUse::Read(DatabaseAnalysis::SuggestedIndexes));
         assert_eq!(MssqlDataset::TaskSpace.scan_use(), ScanUse::EvidenceOnly(EvidenceUse::Incidents));
         assert_eq!(MssqlDataset::MemoryFailures.scan_use(), ScanUse::EvidenceOnly(EvidenceUse::Incidents));

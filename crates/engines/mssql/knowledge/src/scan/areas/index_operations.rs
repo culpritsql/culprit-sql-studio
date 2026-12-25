@@ -1,4 +1,5 @@
 //! Only confirmed catalogue reads can contribute forwarded fetches or contention.
+use crate::catalog::index_operations::summary::CounterSource;
 use crate::catalog::projection::{ProjectedIndex, ProjectedTable};
 use crate::catalog::reads::index_operations::application;
 use culprit_model::Coverage;
@@ -22,22 +23,17 @@ pub async fn collect(
         }
         Ok(summary) => {
             for table in tables {
-                table.row.forwarded_fetches =
-                    summary.forwarded.get(&(table.row.schema.clone(), table.row.name.clone())).copied();
+                table.row.forwarded_fetches = summary.forwarded_fetches(&table.row.schema, &table.row.name);
             }
             for index in indexes {
-                let key = (index.row.schema.clone(), index.row.table.clone(), index.row.name.clone());
-                if let Some(contention) = summary.contention.get(&key) {
+                if let Some(contention) = summary.contention(&index.row.schema, &index.row.table, &index.row.name) {
                     index.native.get_or_insert_default().contention = Some(contention.clone());
                 }
             }
-            for (source, complete, rows) in [
-                (&crate::sources::FORWARDED_FETCHES, summary.forwarded_complete, summary.forwarded.len()),
-                (&crate::sources::INDEX_CONTENTION, summary.contention_complete, summary.contention.len()),
-            ] {
+            for CounterSource { source, rows, gap } in summary.sources() {
                 coverage.completed(source, rows);
-                if !complete {
-                    coverage.partial(source, culprit_model::message!("provider.mssql.index_operations.partial"));
+                if let Some(gap) = gap {
+                    coverage.partial(source, gap);
                 }
             }
         }

@@ -18,16 +18,39 @@ use crate::facts::{
     EngineFact,
     recorded::{RecordedReads, recorded_reads},
 };
+use crate::retained_synthesis::collected_evidence::own::RecordInScan;
 use crate::telemetry::*;
 use crate::{Observation, ObservationBody, SnapshotDraft as Snapshot};
 use culprit_model::{MeasurementScope, error::Result, error_detail::DeliveryProblem};
-use culprit_mssql::memory_failures::MemoryFailureSnapshot;
+use culprit_mssql::{memory_failures::MemoryFailureSnapshot, own_scans::SavedFacts};
 
 fn mssql_facts(snapshot: &Snapshot) -> impl Iterator<Item = &MssqlFact> {
     snapshot.observations.iter().filter_map(|obs| match &obs.body {
         ObservationBody::Engine(EngineFact::Mssql(fact)) => Some(fact),
         _ => None,
     })
+}
+
+/// What a saved capture says about the whole scan, and its place there.
+impl RecordInScan for SavedFacts {
+    fn record(self, snapshot: &mut Snapshot) {
+        if let Some(facts) = self.scan {
+            snapshot.native = Some(facts.into());
+        }
+        let Some(counters) = self.index_counters else { return };
+        for table in &mut snapshot.tables {
+            table.forwarded_fetches = counters.forwarded_fetches(&table.schema, &table.name);
+        }
+        for index in &mut snapshot.indexes {
+            let Some(contention) = counters.contention(&index.schema, &index.table, &index.name).cloned() else {
+                continue;
+            };
+            match index.mssql_mut() {
+                Some(own) => own.contention = Some(contention),
+                None => index.native = Some(contention.into()),
+            }
+        }
+    }
 }
 
 snapshot_field!(Mssql, MssqlFact::IndexedViews(MssqlIndexedViewCatalog) => indexed_views,

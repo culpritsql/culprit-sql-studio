@@ -125,12 +125,7 @@ pub(super) fn row(dataset: MssqlDataset) -> Row {
             commit_point: false,
             local: Some(LocalResourceRead::Catalog),
             incident: None,
-            scan: ScanUse::awaits([
-                MssqlCheck::HeapTable.id(),
-                MssqlCheck::HotRows.id(),
-                MssqlCheck::LastPageInsert.id(),
-                MssqlCheck::LockEscalations.id(),
-            ]),
+            scan: ScanUse::Read(DatabaseAnalysis::IndexCounters),
         },
         MssqlDataset::QueryCompilation => Row {
             streams: SAMPLES,
