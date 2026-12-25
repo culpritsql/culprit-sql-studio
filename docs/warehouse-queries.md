@@ -28,6 +28,46 @@ the existing resource-scoped views. Existing scalar-resource queries keep their 
 preserve logical eligibility; the EvidenceService remains the owner of cryptographic original/EOF authentication
 when a person or agent opens an incident.
 
+## What is wrong here, and who is responsible
+
+One query answers this for a database and a window. It returns incidents and findings alike, the worst first:
+
+```kusto
+PilotAnswers("Orders production", ago(1d), now())
+| project Rank, Kind, Title, Headline, Sql, QueryIds, PlanIds, Confidence, Shares, Waiting, Action
+```
+
+```sql
+SELECT Rank,Kind,Title,Headline,Sql,QueryIds,PlanIds,Confidence,Shares,Waiting,Action
+FROM PilotAnswers(resource='Orders production', window_from=now64(9,'UTC')-INTERVAL 1 DAY, window_until=now64(9,'UTC'));
+```
+
+`Kind` says whether the row is an incident or a finding. All other columns mean the same in both:
+
+| Columns | What they say |
+|---|---|
+| `Title`, `Summary` | What happened, and to whom |
+| `Headline`, `ResponsibleParts`, `AttributionStatus` | Who or what is responsible, and how far that is known |
+| `Sql`, `SqlKind`, `QueryIds`, `PlanIds` | The statement to look at first, without its values, and what it is in this case: `responsible`, `supported`, `possible`, `suffered`, `current` or `previous` |
+| `Confidence`, `ConfidenceReasons`, `Caveats` | How sure the answer is, why, and what isn't known |
+| `Shares`, `Waiting`, `Score` | What it cost. A share has both numbers that it comes from |
+| `Claims` | The sentences about the cause. Each says whether it was observed, is supported or is only a hypothesis |
+| `Action`, `Fix`, `Verification` | What to do, and how to see that it helped |
+| `Participants`, `WaitEdges`, `SharedWaits` | Everybody who took part, with and without SQL, and who waited for whom |
+| `SeenFrom`, `SeenUntil`, `Readings`, `IsOpen` | When it was seen, in how many readings, and whether it goes on |
+| `Rank`, `Cases` | The place of the case, and how many there are in all |
+
+A case is returned once, with its last revision. The function returns the worst 50 cases, so `Cases` can be larger than
+the number of rows. An incident that began before the window belongs to it as long as it goes on. If nothing new was
+saved about it for 7 days, it is no longer found.
+
+A text that isn't known, such as `Sql`, is empty in ADX and `NULL` in ClickHouse.
+
+`State` is `rows-missing` if a case is known and its row isn't complete. No rows at all mean that nothing was found only
+if `PilotStatusNow` says `observed` for this database.
+
+`PilotAnswersAt` takes the clock as a fourth argument, `asof`, for a read that can be repeated.
+
 ## Routine resource-and-window queries
 
 After the operator installs the namespace-bound script, normal diagnosis reads use an approved human label and a

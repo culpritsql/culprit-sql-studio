@@ -105,6 +105,7 @@ fn adx_and_clickhouse_operator_packs_share_gold_views_freshness_stages_and_pause
     // nothing is installed.
     let adx_only = BTreeSet::from([
         "activity-freshness-standalone",
+        "answer-standalone",
         "incident-freshness-standalone",
         "long-poll-gaps-standalone",
         "opt-in-adx-queued-batching",

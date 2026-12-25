@@ -2,7 +2,13 @@
 //! `query_assets` and says in `STORE` how its own dashboards and language write things.
 use super::{STORE, configured};
 use crate::catalog::SchemaCatalog;
-use culprit_evidence::{analytical::query_helpers::QueryHelperBinding, delivery::contract::Contract};
+use culprit_evidence::{
+    analytical::{
+        query_helpers::QueryHelperBinding,
+        ranked_answers::{MOST_ANSWERS, OPEN_WITHOUT_NEWS_DAYS},
+    },
+    delivery::contract::Contract,
+};
 use culprit_model::ComponentVersion;
 
 pub(super) struct Store {
@@ -272,6 +278,98 @@ fn operator_queries_have_one_numeric_alert_value_stable_native_labels_and_explic
         let query = rule["data"][0]["model"][STORE.query].as_str().unwrap();
         assert!(query.contains("10000") && query.contains("8388608"));
     }
+}
+
+/// What one row of the common read says, in this order, whether an incident or a finding tells it.
+const ANSWER: [&str; 38] = [
+    "Rank",
+    "Cases",
+    "Kind",
+    "CaseId",
+    "State",
+    "IsOpen",
+    "Title",
+    "Headline",
+    "Summary",
+    "Sql",
+    "SqlKind",
+    "QueryIds",
+    "PlanIds",
+    "AttributionStatus",
+    "Confidence",
+    "ConfidenceReasons",
+    "Score",
+    "Shares",
+    "Waiting",
+    "Claims",
+    "Action",
+    "Fix",
+    "Verification",
+    "Caveats",
+    "Participants",
+    "WaitEdges",
+    "SharedWaits",
+    "ResponsibleParts",
+    "SeenFrom",
+    "SeenUntil",
+    "Readings",
+    "ConnectionAlias",
+    "DatabaseName",
+    "ObservedFrom",
+    "ObservedUntil",
+    "InputReadComplete",
+    "ContextIssues",
+];
+
+/// The names that the last list of columns gives, whichever way the store writes them.
+fn given_columns(definition: &str) -> Vec<&str> {
+    let list = match definition.rsplit_once("| project ") {
+        Some((_, list)) => list.split("\n| order by").next().unwrap(),
+        None => definition.rsplit_once("SELECT C.").unwrap().1.split("\nFROM").next().unwrap(),
+    };
+    let (mut depth, mut start, mut columns) = (0, 0, Vec::new());
+    for (at, letter) in list.char_indices() {
+        match letter {
+            '(' => depth += 1,
+            ')' => depth -= 1,
+            ',' if depth == 0 => {
+                columns.push(&list[start..at]);
+                start = at + 1;
+            }
+            _ => {}
+        }
+    }
+    columns.push(&list[start..]);
+    columns.into_iter().map(|column| column_name(column.trim())).collect()
+}
+
+fn column_name(column: &str) -> &str {
+    match column.rsplit_once(" AS ") {
+        Some((_, name)) => name,
+        None => column.split('=').next().unwrap(),
+    }
+}
+
+#[test]
+fn one_question_gives_incidents_and_findings_with_the_same_columns_and_the_worst_first() {
+    let assets = configured(binding()).unwrap();
+    let whole = definition(&assets.commands, "PilotAnswersAt");
+    let given = given_columns(whole);
+    assert_eq!(given[..ANSWER.len()], ANSWER);
+    assert_eq!(given[ANSWER.len()..], ["AnalysisId", "RangeId"]);
+    assert!(definition(&assets.commands, "PilotAnswers").contains("PilotAnswersAt("));
+
+    let chosen = definition(&assets.commands, "PilotAnswerCases");
+    for table in ["CulpritIncidentsV1", "CulpritFindingsV1"] {
+        assert_eq!(chosen.matches(table).count(), 1, "{table} is read once to choose the cases");
+    }
+    assert!(!whole.contains("NamespaceRows"), "only the rows of the chosen cases are read whole");
+    for large in ["Participants", "Claims", "Sql", "RowContent"] {
+        assert!(!chosen.contains(large), "{large} isn't needed to choose the cases");
+    }
+    assert!(chosen.replace(' ', "").contains(&format!("Rank<={MOST_ANSWERS}")));
+    let reads = definition(&assets.commands, "PilotAnswerReads");
+    assert!(reads.contains(&OPEN_WITHOUT_NEWS_DAYS.to_string()) && reads.contains("rules-2"));
 }
 
 #[test]

@@ -54,10 +54,12 @@ pub fn configured(binding: QueryHelperBinding) -> Result<QueryHelperAssets> {
     )?;
     commands.extend(split(&text));
     commands.extend(query_store::commands(&catalog, &binding)?);
+    commands.extend(answers::commands(&catalog, &binding, analyzer("Header.analyzer")?)?);
     let name = &binding.policy.name;
     let mut examples = vec![
         QueryExample { name: "resources", query: format!("{name}Resources(now())") },
         QueryExample { name: "status", query: format!("{name}Status(\"orders\",now(),30m)") },
+        QueryExample { name: "answers", query: format!("{name}Answers(\"orders\",ago(1d),now())") },
         QueryExample { name: "incidents", query: format!("{name}Incidents(\"orders\",ago(1h),now(),now())") },
         QueryExample { name: "history", query: format!("{name}IncidentHistory(\"orders\",ago(1d),now(),now())") },
         QueryExample { name: "findings", query: format!("{name}Findings(\"orders\",ago(1h),now(),now())") },
@@ -75,6 +77,7 @@ pub fn configured(binding: QueryHelperBinding) -> Result<QueryHelperAssets> {
     ];
     let window = "declare query_parameters(resource:string,window_from:datetime,window_until:datetime);\n";
     for (label, function) in [
+        ("answer-window", "Answers"),
         ("incident-window", "IncidentsDuring"),
         ("finding-window", "FindingsDuring"),
         ("change-window", "ChangesDuring"),
@@ -119,6 +122,7 @@ pub fn configured(binding: QueryHelperBinding) -> Result<QueryHelperAssets> {
     let operator = operators::assets(&binding)?;
     Ok(QueryHelperAssets { binding, commands, script, examples, operator })
 }
+mod answers;
 mod freshness;
 mod operators;
 mod query_store;

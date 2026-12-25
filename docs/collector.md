@@ -3703,6 +3703,99 @@ docker run --rm ghcr.io/culpritsql/culprit-collector:v0.7.3 collect schema --sto
   jq -r '.commands[] | sub("^CREATE VIEW IF NOT EXISTS"; "CREATE OR REPLACE VIEW") + ";\n"' >> clickhouse-upgrade.sql
 ```
 
+### Move a collector to 0.7.4
+
+Drain delivery and set up the collector again as for 0.7.2, with an unused `persistence.generation` and a fresh recovery
+prefix.
+
+**Update the warehouse before the first start.** `CulpritIncidentsV1` and `CulpritFindingsV1` have new columns: who took
+part, who is responsible, how sure that is and what it cost. Without them the collector sends nothing, and `/ready` names
+them as `columns-missing`.
+
+For ADX, turn the printed commands into an upgrade as described for 0.7.2.
+
+For ClickHouse, add the columns and replace the views:
+
+```sh
+cat > clickhouse-upgrade.sql <<'SQL'
+ALTER TABLE CulpritIncidentsV1
+    ADD COLUMN IF NOT EXISTS CaseId String,
+    ADD COLUMN IF NOT EXISTS Headline Nullable(String),
+    ADD COLUMN IF NOT EXISTS Score Float64,
+    ADD COLUMN IF NOT EXISTS Confidence String,
+    ADD COLUMN IF NOT EXISTS ConfidenceReasons String,
+    ADD COLUMN IF NOT EXISTS Sql Nullable(String),
+    ADD COLUMN IF NOT EXISTS SqlKind Nullable(String),
+    ADD COLUMN IF NOT EXISTS QueryIds String,
+    ADD COLUMN IF NOT EXISTS PlanIds String,
+    ADD COLUMN IF NOT EXISTS Shares String,
+    ADD COLUMN IF NOT EXISTS Waiting Nullable(String),
+    ADD COLUMN IF NOT EXISTS Claims String,
+    ADD COLUMN IF NOT EXISTS Participants String,
+    ADD COLUMN IF NOT EXISTS WaitEdges String,
+    ADD COLUMN IF NOT EXISTS SharedWaits String,
+    ADD COLUMN IF NOT EXISTS ResponsibleParts String,
+    ADD COLUMN IF NOT EXISTS Caveats String;
+ALTER TABLE CulpritFindingsV1
+    ADD COLUMN IF NOT EXISTS CaseId String,
+    ADD COLUMN IF NOT EXISTS Headline Nullable(String),
+    ADD COLUMN IF NOT EXISTS Score Float64,
+    ADD COLUMN IF NOT EXISTS AttributionStatus String,
+    ADD COLUMN IF NOT EXISTS ConfidenceReasons String,
+    ADD COLUMN IF NOT EXISTS Sql Nullable(String),
+    ADD COLUMN IF NOT EXISTS SqlKind Nullable(String),
+    ADD COLUMN IF NOT EXISTS QueryIds String,
+    ADD COLUMN IF NOT EXISTS PlanIds String,
+    ADD COLUMN IF NOT EXISTS Shares String,
+    ADD COLUMN IF NOT EXISTS Waiting Nullable(String),
+    ADD COLUMN IF NOT EXISTS Claims String,
+    ADD COLUMN IF NOT EXISTS Participants String,
+    ADD COLUMN IF NOT EXISTS WaitEdges String,
+    ADD COLUMN IF NOT EXISTS SharedWaits String,
+    ADD COLUMN IF NOT EXISTS ResponsibleParts String;
+SQL
+docker run --rm ghcr.io/culpritsql/culprit-collector:v0.7.4 collect schema --store clickhouse --format json |
+  jq -r '.commands[] | sub("^CREATE VIEW IF NOT EXISTS"; "CREATE OR REPLACE VIEW") + ";\n"' >> clickhouse-upgrade.sql
+```
+
+Then generate the [query helpers](warehouse-queries.md) again and install them: `PilotAnswers` is new, and the others
+return the new columns.
+
+To see that everything is there, ask for the new columns. In ADX:
+
+```kusto
+CulpritIncidentsV1 | getschema | where ColumnName in ("CaseId", "Participants", "ResponsibleParts", "Sql", "Claims")
+CulpritFindingsV1 | getschema | where ColumnName in ("CaseId", "Participants", "ResponsibleParts", "Sql", "Claims")
+```
+
+In ClickHouse:
+
+```sql
+SELECT table, name, type FROM system.columns
+WHERE database=currentDatabase() AND table IN ('CulpritIncidentsV1','CulpritFindingsV1')
+    AND name IN ('CaseId','Participants','ResponsibleParts','Sql','Claims');
+```
+
+Each table has to return five names.
+
+Some columns are no longer written: `AffectedQueries`, `CulpritQueries`, `CandidateQueries`, `Mechanism` and `Caller` in
+`CulpritIncidentsV1`, and `OriginalQuery` and `EstablishedCause` in `CulpritFindingsV1`. They may stay. The collector
+ignores columns that it doesn't know. Dropping them also deletes what older versions wrote there. If nobody needs that
+any more, drop them after the update. In ADX:
+
+```kusto
+.drop table CulpritIncidentsV1 columns (AffectedQueries, CulpritQueries, CandidateQueries, HasMechanism, Mechanism, Caller)
+.drop table CulpritFindingsV1 columns (OriginalQuery, EstablishedCause)
+```
+
+In ClickHouse:
+
+```sql
+ALTER TABLE CulpritIncidentsV1 DROP COLUMN IF EXISTS AffectedQueries, DROP COLUMN IF EXISTS CulpritQueries,
+    DROP COLUMN IF EXISTS CandidateQueries, DROP COLUMN IF EXISTS Mechanism, DROP COLUMN IF EXISTS Caller;
+ALTER TABLE CulpritFindingsV1 DROP COLUMN IF EXISTS OriginalQuery, DROP COLUMN IF EXISTS EstablishedCause;
+```
+
 ### Check the image and the chart
 
 To run the offline container and Helm contract checks locally on a glibc-compatible Linux builder:

@@ -15,6 +15,19 @@ async fn assert_first_unavailable(server: &Server, label: &str, asof: i64) {
         server.values(query, BTreeMap::new(), &[("State", "String"), ("UnavailableFirstObservations", "UInt64")]).await;
     assert_eq!(state, vec![vec![json!("first-observation-unavailable"), json!(1)]]);
 }
+/// One question gives incidents and findings alike, with their whole rows: the kind, the state of the row, how many there
+/// are in all, whether it goes on, and whether it has a title.
+async fn answers(server: &Server, label: &str, until: i64) -> Vec<Vec<Value>> {
+    let call = format!(
+        "FriendlySmokeAnswers(resource='{label}',window_from=toDateTime64('2019-01-01',9,'UTC'),window_until=fromUnixTimestamp64Nano({until}))"
+    );
+    let query = format!(
+        "SELECT Kind,State,toUInt64(Cases) AS Cases,IsOpen,toBool(notEmpty(ifNull(Title,''))) AS Titled FROM {call} ORDER BY Kind"
+    );
+    let columns =
+        [("Kind", "String"), ("State", "String"), ("Cases", "UInt64"), ("IsOpen", "Bool"), ("Titled", "Bool")];
+    server.values(query, BTreeMap::new(), &columns).await
+}
 pub(super) async fn run(server: &Server, catalog: &SchemaCatalog) {
     let (source, output) = crate::capture_fixtures::derived_diagnoses::derived_diagnosis_output(false, false);
     assert_eq!(output.incidents[0].entry.revision.get(), 1);
@@ -57,7 +70,10 @@ pub(super) async fn run(server: &Server, catalog: &SchemaCatalog) {
     assert_eq!(count(server, &format!("FriendlySmokeIncidentsDuring(resource='{label}',window_from=fromUnixTimestamp64Nano({from}),window_until=fromUnixTimestamp64Nano({until}))")).await, 0,
         "a convenience wrapper cannot expose an unpublished Gold row or resource label");
     assert_eq!(count(server, &format!("FriendlySmokeResources(asof=fromUnixTimestamp64Nano({after}))")).await, 0);
+    assert!(answers(server, &label, after).await.is_empty(), "nothing is told before it is published");
     first.publish().await;
+    let both = [json!(["finding", "complete", 2, true, true]), json!(["incident", "complete", 2, true, true])];
+    assert_eq!(json!(answers(server, &label, after).await), json!(both));
     let window = format!(
         "resource='{label}',window_from=fromUnixTimestamp64Nano({from}),window_until=fromUnixTimestamp64Nano({until})"
     );
@@ -177,6 +193,9 @@ pub(super) async fn run(server: &Server, catalog: &SchemaCatalog) {
         1
     );
 
+    let told = answers(server, &label, after).await;
+    let incident = told.iter().find(|row| row[0] == "incident").unwrap();
+    assert_eq!(incident[1..4], [json!("complete"), json!(told.len()), json!(false)], "the last revision counts");
     assert_eq!(count(server, &format!("FriendlySmokeRecordedIncidentAlertsDuring({window})")).await, 0);
     assert_eq!(count(server, &format!("FriendlySmokeIncidentsDuring({window}) WHERE Lifecycle='resolved'")).await, 1);
     let broad = format!(

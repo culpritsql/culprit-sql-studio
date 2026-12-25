@@ -124,10 +124,16 @@ columns! {
 }
 
 pub fn incidents(common: &[Field]) -> Result<LogicalSchema> {
-    LogicalSchema::new("CulpritIncidentsV1", common.iter().chain(Diagnosis::FIELDS).chain(Incident::FIELDS).chain(Answer::FIELDS).copied())
+    LogicalSchema::new(
+        "CulpritIncidentsV1",
+        common.iter().chain(Diagnosis::FIELDS).chain(Incident::FIELDS).chain(Answer::FIELDS).copied(),
+    )
 }
 pub fn findings(common: &[Field]) -> Result<LogicalSchema> {
-    LogicalSchema::new("CulpritFindingsV1", common.iter().chain(Diagnosis::FIELDS).chain(Finding::FIELDS).chain(Answer::FIELDS).copied())
+    LogicalSchema::new(
+        "CulpritFindingsV1",
+        common.iter().chain(Diagnosis::FIELDS).chain(Finding::FIELDS).chain(Answer::FIELDS).copied(),
+    )
 }
 pub fn changes(common: &[Field]) -> Result<LogicalSchema> {
     LogicalSchema::new("CulpritChangesV1", common.iter().chain(Diagnosis::FIELDS).chain(Change::FIELDS).copied())

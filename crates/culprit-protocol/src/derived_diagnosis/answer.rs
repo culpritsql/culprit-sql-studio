@@ -4,7 +4,7 @@ use super::{
     DerivedCase, DerivedFinding, DerivedIncident, RecordedFinding,
     participants::{DerivedHistoryMatch, DerivedParticipantStatement, DerivedStatement},
 };
-use culprit_model::{NativePlanIdentity, NativeQueryIdentity};
+use culprit_model::{NativePlanIdentity, NativeQueryIdentity, derived_diagnosis::DerivedAttributionStatus};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -19,14 +19,16 @@ pub enum DerivedAnswerKind {
 }
 
 /// What the statement of an answer is in its case. The first ones say most.
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, culprit_model::EngineOwners)]
+#[derive(
+    Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, culprit_model::EngineOwners,
+)]
 #[serde(rename_all = "kebab-case")]
 #[engine_owners(api = culprit_model)]
 pub enum AnsweredStatementKind {
     Responsible,
     /// There is a reason why it may be responsible, and no proof.
     Supported,
-    /// One of a few statements is responsible, and nothing says which.
+    /// One of a few statements is responsible, and nothing says which. Or two proofs name different ones.
     Possible,
     /// It waited or failed.
     Suffered,
@@ -68,10 +70,19 @@ pub struct DerivedAnswer {
 }
 
 impl AnsweredStatementKind {
-    fn of(known: &DerivedParticipantStatement) -> Self {
+    /// A proof is about one wait. Whether it settles the case is what the status of the case says, and nothing here may
+    /// say more than that.
+    fn of(known: &DerivedParticipantStatement, status: DerivedAttributionStatus) -> Self {
         match known {
-            DerivedParticipantStatement::Responsible { .. } => Self::Responsible,
-            DerivedParticipantStatement::Supported { .. } => Self::Supported,
+            DerivedParticipantStatement::Responsible { .. }
+                if status == DerivedAttributionStatus::StatementConfirmed =>
+            {
+                Self::Responsible
+            }
+            DerivedParticipantStatement::Responsible { .. } | DerivedParticipantStatement::Supported { .. } => {
+                Self::Supported
+            }
+            DerivedParticipantStatement::Disputed { .. } => Self::Possible,
             DerivedParticipantStatement::Suffered { .. } => Self::Suffered,
             DerivedParticipantStatement::Current { .. } => Self::Current,
             DerivedParticipantStatement::Previous { .. } => Self::Previous,
@@ -84,7 +95,8 @@ impl DerivedCase {
     /// participants are saved in the order of their importance, and so are their statements.
     pub(super) fn first_statement(&self) -> Option<(AnsweredStatementKind, &DerivedStatement)> {
         let known = self.participants.entries.iter().flat_map(|participant| {
-            let own = participant.statements.iter().map(|known| (AnsweredStatementKind::of(known), known.statement()));
+            let own = participant.statements.iter();
+            let own = own.map(|known| (AnsweredStatementKind::of(known, self.status), known.statement()));
             let few = participant.narrowed.iter().flat_map(|narrowing| &narrowing.statements);
             own.chain(few.map(|statement| (AnsweredStatementKind::Possible, statement)))
         });

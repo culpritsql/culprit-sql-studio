@@ -1,0 +1,62 @@
+.create-or-alter function $NAnswerReads($PARAMETERS) {
+let Matched=toscalar($NResourceSelection(resource,asof) | project ResourceId);
+CulpritPublishedV1($CONTRACT,$STORE,Matched,max_of($FROM,window_from-$OPEN_FOR),asof)
+| where window_from >= $FROM and window_from < window_until and window_until <= asof
+| where tostring(SourceDescription.observation.kind) == "derived-diagnosis"
+| extend Header=SourceDescription.observation.data
+| where ($HEADER_ANALYZER_MATCH) and tostring(Header.rules_version) == $RULES
+| project-away Header
+}
+
+.create-or-alter function $NAnswerCases($PARAMETERS) {
+let Reads=materialize($NAnswerReads($ARGS) | project RangeId);
+let Incidents=CulpritIncidentsV1
+    | where ContractId == $CONTRACT and CollectedUntil <= asof and RangeId in (Reads)
+    | project Kind="incident",CaseId,Score,Revision=todecimal(Revision),RecordedAt,SeenFrom=todatetime(NativeFirstSeenAt),SeenUntil=todatetime(NativeLastSeenAt),IsOpen=Lifecycle != "resolved",RangeId,BatchId,RowOrdinal
+    | where SeenFrom < window_until;
+let Findings=CulpritFindingsV1
+    | where ContractId == $CONTRACT and CollectedUntil <= asof and RangeId in (Reads)
+    | project Kind="finding",CaseId,Score,Revision=todecimal(0),RecordedAt,SeenFrom=OriginalObservedFrom,SeenUntil=OriginalObservedUntil,IsOpen=not(Inactive),RangeId,BatchId,RowOrdinal
+    | where SeenFrom < window_until and SeenUntil >= window_from;
+let Found=materialize(union Incidents,Findings);
+let Seen=Found
+    | summarize SeenFrom=min(SeenFrom),SeenUntil=max(SeenUntil) by Kind,CaseId,RangeId
+    | summarize SeenFrom=min(SeenFrom),SeenUntil=max(SeenUntil),Readings=count() by Kind,CaseId;
+let Ranked=materialize(Found
+    | project-away SeenFrom,SeenUntil
+    | order by Kind asc,CaseId asc,Revision desc,Score desc,RecordedAt desc,RangeId asc,RowOrdinal asc
+    | extend Place=row_number(1,Kind != prev(Kind) or CaseId != prev(CaseId))
+    | where Place == 1
+    | join kind=inner Seen on Kind,CaseId
+    | where Kind == "finding" or IsOpen or SeenUntil >= window_from
+    | order by Score desc,SeenUntil desc,Kind asc,CaseId asc
+    | extend Rank=row_number());
+Ranked
+| extend Cases=toscalar(Ranked | count)
+| where Rank <= $MOST
+| project Rank,Cases,Kind,CaseId,IsOpen,Score,SeenFrom,SeenUntil,Readings,RangeId,BatchId,RowOrdinal
+}
+
+$INCIDENT_ROWS
+
+$FINDING_ROWS
+
+.create-or-alter function $NAnswersAt($PARAMETERS) {
+let Listed=materialize($NAnswerCases($ARGS));
+let Incidents=$NAnswerIncidentRows((Listed | where Kind == "incident" | distinct RangeId),$ARGS)
+    | extend Kind="incident",Summary=VictimSummary,Action=DeveloperAction,Fix=dynamic(null),Verification=pack_array(Verification)
+    | project Kind,Summary,Action,Fix,Verification,$SHARED;
+let Findings=$NAnswerFindingRows((Listed | where Kind == "finding" | distinct RangeId),$ARGS)
+    | extend Kind="finding",Action=tostring(DeveloperAction.summary),Fix=DeveloperAction
+    | project Kind,Summary,Action,Fix,Verification,$SHARED;
+Listed
+| join kind=leftouter (union Incidents,Findings) on Kind,RangeId,BatchId,RowOrdinal
+| project Rank,Cases,Kind,CaseId,State=iff(isempty(AnalysisId),"rows-missing","complete"),IsOpen,Title,Headline,Summary,Sql,SqlKind,QueryIds,PlanIds,
+    AttributionStatus,Confidence,ConfidenceReasons,Score,Shares,Waiting,Claims,Action,Fix,Verification,Caveats,Participants,WaitEdges,SharedWaits,ResponsibleParts,
+    SeenFrom,SeenUntil,Readings,ConnectionAlias,DatabaseName,ObservedFrom=OriginalObservedFrom,ObservedUntil=OriginalObservedUntil,InputReadComplete,ContextIssues,AnalysisId,RangeId
+| order by Rank asc
+}
+
+.create-or-alter function $NAnswers(resource:string,window_from:datetime,window_until:datetime) {
+$NAnswersAt(resource,window_from,window_until,now())
+}

@@ -53,6 +53,7 @@ pub fn configured(binding: QueryHelperBinding) -> Result<QueryHelperAssets> {
     )?;
     commands.extend(split(&text));
     commands.extend(query_store::commands(&catalog, &binding, &history)?);
+    commands.extend(answers::commands(&catalog, &binding, &history, analyzer)?);
     let n = &binding.policy.name;
     let args = "resource='orders',from=now64(9)-INTERVAL 1 HOUR,until=now64(9),asof=now64(9)";
     let mut examples = vec![
@@ -60,6 +61,12 @@ pub fn configured(binding: QueryHelperBinding) -> Result<QueryHelperAssets> {
         QueryExample {
             name: "status",
             query: format!("SELECT * FROM {n}Status(resource='orders',asof=now64(9),max_age_seconds=1800)"),
+        },
+        QueryExample {
+            name: "answers",
+            query: format!(
+                "SELECT * FROM {n}Answers(resource='orders',window_from=now64(9)-INTERVAL 1 DAY,window_until=now64(9))"
+            ),
         },
         QueryExample { name: "incidents", query: format!("SELECT * FROM {n}Incidents({args})") },
         QueryExample { name: "history", query: format!("SELECT * FROM {n}IncidentHistory({args})") },
@@ -80,6 +87,7 @@ pub fn configured(binding: QueryHelperBinding) -> Result<QueryHelperAssets> {
     ];
     let window = "resource={resource:String},window_from={window_from:DateTime64(9, 'UTC')},window_until={window_until:DateTime64(9, 'UTC')}";
     for (label, function) in [
+        ("answer-window", "Answers"),
         ("incident-window", "IncidentsDuring"),
         ("finding-window", "FindingsDuring"),
         ("change-window", "ChangesDuring"),
@@ -116,6 +124,7 @@ pub fn configured(binding: QueryHelperBinding) -> Result<QueryHelperAssets> {
     let operator = operators::assets(&binding)?;
     Ok(QueryHelperAssets { binding, commands, script, examples, operator })
 }
+mod answers;
 mod operators;
 mod query_store;
 #[cfg(test)]
