@@ -41,7 +41,7 @@ pub const fn definition(question: MssqlQuestion) -> SnapshotQuestion<QuestionDat
             rows: SnapshotRows::Unscoped,
             policy: ReadPolicy {
                 order: 0,
-                authority: ReadAuthority::Logical,
+                authority: ReadAuthority::Local,
                 source: ReadSource::Collection,
                 needs_live_episode: false,
                 prompt: None,
@@ -53,7 +53,7 @@ pub const fn definition(question: MssqlQuestion) -> SnapshotQuestion<QuestionDat
             rows: SnapshotRows::Unscoped,
             policy: ReadPolicy {
                 order: 1,
-                authority: ReadAuthority::Logical,
+                authority: ReadAuthority::Local,
                 source: ReadSource::Collection,
                 needs_live_episode: false,
                 prompt: None,
@@ -251,7 +251,7 @@ mod tests {
         assert_eq!(worker.rows, SnapshotRows::Restricted);
 
         let components = definition(MssqlQuestion::HyperscaleLogComponents);
-        assert!(matches!(components.policy.authority, ReadAuthority::Logical));
+        assert!(matches!(components.policy.authority, ReadAuthority::Local));
         assert!(matches!(components.dataset, QuestionDataset::Native(MssqlDataset::HyperscaleLogComponents)));
         assert!(!components.policy.needs_live_episode);
         assert_eq!(components.rows, SnapshotRows::Unscoped);

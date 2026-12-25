@@ -6,9 +6,7 @@ use crate::row::{Val, replace};
 use crate::session::scripted::FakeRead;
 use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
-use culprit_protocol::{
-    CollectionStop, LocalResourceReadScope, NativeSourceReadScope, SourcePartition, SourceShutdown,
-};
+use culprit_protocol::{CollectionStop, LocalResourceReadScope, SourcePartition, SourceShutdown};
 
 #[tokio::test]
 async fn shared_owner_uses_the_callers_reader_and_keeps_source_scope_separate_from_execution_history() {
@@ -214,7 +212,7 @@ async fn boxed_local_comparison_uses_the_original_recovery_and_process_epoch_wit
     assert!(original.target.database().unwrap().incarnation.is_none());
     assert!(original.same_local_database_owner(&original));
     assert!(LocalResourceReadScope::from_context(&original).is_ok());
-    assert!(NativeSourceReadScope::from_context(&original).is_err());
+    assert!(!SourcePartition::Target.identifies_database(&original.target));
     assert_eq!(first.queries(), 3);
     assert_eq!(first.close().await, SourceShutdown::Quiescent);
     for changed in ["database_guid", "recovery_fork_guid", "database_file_guid", "process", "member", "unknown"] {

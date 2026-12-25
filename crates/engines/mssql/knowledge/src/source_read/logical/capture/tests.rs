@@ -1,10 +1,10 @@
 //! What the question after a compile wait keeps of the rows that SQL Server sends, and what it says about the others.
 use super::*;
 use crate::{
-    activity::reads::{IdentityDetail, held::database_context},
-    local_source,
+    activity::reads::held::database_context,
+    instance::fixture::{epoch, metadata},
     query_store::reads::fixture::compilation_row,
-    resources::reads::history::fixture::latest_row,
+    resources::reads::history::fixture::{instance_pressure_row, latest_row},
     row::{Val, replace},
     session::{StreamDeclaration, scripted::FakeRead},
 };
@@ -12,14 +12,46 @@ use crate::{
 const HOST: &str = "fixture.invalid";
 const PORT: u16 = 1433;
 
-fn authority(at: &str) -> NativeRow {
-    replace(&database_context::fixture::row(5), &[("observed_at", Val::Text(at.into()))])
+const BEFORE: &str = "2020-01-01T08:01:00Z";
+const AFTER: &str = "2020-01-01T08:01:01Z";
+const ENTERPRISE: i64 = 3;
+const AZURE: i64 = 5;
+
+type Answers = Vec<crate::session::ReadResult<Vec<NativeRow>>>;
+
+fn one(name: &str, value: Val) -> Vec<NativeRow> {
+    vec![NativeRow::of(&[(name, value)])]
 }
 
-fn owner() -> NativeSourceReadScope {
-    let row = authority("2020-01-01T08:01:00Z");
-    let context = local_source::decode(&row, HOST, PORT, IdentityDetail::AzureDatabase, None, None).unwrap();
-    NativeSourceReadScope::from_context(&context.completed(&context).unwrap()).unwrap()
+fn clock(at: &str) -> Vec<NativeRow> {
+    vec![NativeRow::of(&[("observed_at", Val::Text(at.into())), ("metadata_visibility", Val::Int(1))])]
+}
+
+/// What a server says about itself and its database.
+fn authority(edition: i64, at: &str) -> Answers {
+    let at = [("observed_at", Val::Text(at.into()))];
+    let database = vec![replace(&database_context::fixture::row(edition), &at)];
+    if edition == AZURE {
+        return vec![Ok(database)];
+    }
+    vec![Ok(vec![replace(&metadata(), &at)]), Ok(vec![epoch(100)]), Ok(database)]
+}
+
+fn calm(edition: i64) -> Vec<NativeRow> {
+    if edition != AZURE {
+        return vec![instance_pressure_row()];
+    }
+    let idle = ["avg_instance_cpu_percent", "max_worker_percent", "avg_data_io_percent", "avg_log_write_percent"];
+    vec![replace(&latest_row("2020-01-01T06:01:30Z"), &idle.map(|name| (name, Val::Float(10.0))))]
+}
+
+async fn owner(edition: i64) -> LocalResourceReadScope {
+    let mut answers = authority(edition, BEFORE);
+    if edition == AZURE {
+        answers.insert(0, Ok(vec![crate::local_source::fixture::azure_platform()]));
+    }
+    let context = Context::read(&mut FakeRead::new(answers), HOST, PORT).await.unwrap();
+    LocalResourceReadScope::from_context(&context.completed(&context).unwrap()).unwrap()
 }
 
 struct Kept {
@@ -30,26 +62,20 @@ struct Kept {
 }
 
 /// Query Store recorded so many queries in the last hour, and reports this state after the read.
-async fn after_a_compile_wait(recorded: usize, state: &str, max_snapshot_rows: u32) -> Kept {
-    let one = |name, value| vec![NativeRow::of(&[(name, value)])];
-    let clock =
-        |at: &str| vec![NativeRow::of(&[("observed_at", Val::Text(at.into())), ("metadata_visibility", Val::Int(1))])];
-    let calm = || {
-        let idle = ["avg_instance_cpu_percent", "max_worker_percent", "avg_data_io_percent", "avg_log_write_percent"];
-        vec![replace(&latest_row("2020-01-01T06:01:30Z"), &idle.map(|name| (name, Val::Float(10.0))))]
-    };
-    let mut io = FakeRead::new(vec![
-        Ok(one("edition", Val::Int(5))),
-        Ok(vec![authority("2020-01-01T08:01:00Z")]),
-        Ok(clock("2020-01-01T08:01:00Z")),
-        Ok(calm()),
-        Ok(calm()),
+async fn after_a_compile_wait(edition: i64, recorded: usize, state: &str, max_snapshot_rows: u32) -> Kept {
+    let mut answers = vec![Ok(one("edition", Val::Int(edition)))];
+    answers.extend(authority(edition, BEFORE));
+    answers.extend([
+        Ok(clock(BEFORE)),
+        Ok(calm(edition)),
+        Ok(calm(edition)),
         Ok(one("actual_state_desc", Val::Text(state.into()))),
-        Ok(clock("2020-01-01T08:01:01Z")),
-        Ok(vec![authority("2020-01-01T08:01:01Z")]),
+        Ok(clock(AFTER)),
     ]);
+    answers.extend(authority(edition, AFTER));
+    let mut io = FakeRead::new(answers);
     let budget = CollectionBudget { max_snapshot_rows, ..CollectionBudget::default() };
-    let focus = Some(LogicalFocus { owner: owner(), query_id: None });
+    let focus = Some(LogicalFocus { owner: owner(edition).await, query_id: None });
     let read = LogicalRead::QueryCompilation;
     let mut capture = LogicalCapture::new(read, &budget, focus, HOST.into(), PORT, SnapshotPurpose::Dataset);
     capture.describe(&mut io).await.unwrap();
@@ -70,18 +96,53 @@ async fn after_a_compile_wait(recorded: usize, state: &str, max_snapshot_rows: u
     Kept { rows, limit: query.row_limit, complete }
 }
 
+/// On a server of its own as on Azure SQL Database.
 #[tokio::test]
 async fn a_busy_query_store_answers_with_the_first_twenty_queries() {
-    for (recorded, rows, complete) in [(3, 3, true), (20, 20, true), (21, 20, false), (257, 20, false)] {
-        let kept = after_a_compile_wait(recorded, "READ_WRITE", 256).await;
-        assert_eq!((kept.rows, kept.limit, kept.complete), (rows, 21, Some(complete)), "{recorded}");
+    for edition in [ENTERPRISE, AZURE] {
+        for (recorded, rows, complete) in [(3, 3, true), (20, 20, true), (21, 20, false), (257, 20, false)] {
+            let kept = after_a_compile_wait(edition, recorded, "READ_WRITE", 256).await;
+            assert_eq!((kept.rows, kept.limit, kept.complete), (rows, 21, Some(complete)), "{edition} {recorded}");
+        }
     }
+}
+
+/// Only Azure SQL Database has these components. Other servers aren't asked for them.
+#[tokio::test]
+async fn a_server_of_its_own_has_no_log_components() {
+    let read = LogicalRead::HyperscaleLogComponents;
+    let budget = CollectionBudget::default();
+    let mut capture = LogicalCapture::new(read, &budget, None, HOST.into(), PORT, SnapshotPurpose::Dataset);
+    let mut io = FakeRead::new(vec![Ok(one("edition", Val::Int(ENTERPRISE)))]);
+    assert_eq!(capture.describe(&mut io).await.err().unwrap().code, ErrorCode::Unsupported);
+    assert_eq!(io.queries(), 1);
+}
+
+/// Without the start of the server, nobody knows which run of it an answer is from. The right is what's missing.
+#[tokio::test]
+async fn an_answer_without_the_right_to_see_the_server_names_the_right_and_no_changed_server() {
+    let refused = crate::session::ReadError::Source(Error::database(
+        ErrorCode::PermissionDenied,
+        culprit_model::error::DatabaseFailure::Permission,
+        None,
+    ));
+    let database = replace(&database_context::fixture::row(ENTERPRISE), &[("observed_at", Val::Text(BEFORE.into()))]);
+    let mut io = FakeRead::new(vec![
+        Ok(one("edition", Val::Int(ENTERPRISE))),
+        Ok(vec![replace(&metadata(), &[("observed_at", Val::Text(BEFORE.into()))])]),
+        Err(refused),
+        Ok(vec![database]),
+    ]);
+    let focus = Some(LogicalFocus { owner: owner(ENTERPRISE).await, query_id: None });
+    let (read, budget) = (LogicalRead::QueryCompilation, CollectionBudget::default());
+    let mut capture = LogicalCapture::new(read, &budget, focus, HOST.into(), PORT, SnapshotPurpose::Dataset);
+    assert_eq!(capture.describe(&mut io).await.err().unwrap().code, ErrorCode::PermissionDenied);
 }
 
 #[tokio::test]
 async fn a_smaller_budget_keeps_fewer_queries_and_says_that_there_are_more() {
     for (recorded, rows, complete) in [(5, 5, true), (6, 5, false)] {
-        let kept = after_a_compile_wait(recorded, "READ_WRITE", 5).await;
+        let kept = after_a_compile_wait(AZURE, recorded, "READ_WRITE", 5).await;
         assert_eq!((kept.rows, kept.complete), (rows, Some(complete)), "{recorded}");
     }
 }
@@ -95,12 +156,12 @@ async fn an_hour_without_a_query_is_an_answer_only_while_query_store_records() {
         ("OFF", None),
         ("ERROR", None),
     ] {
-        assert_eq!(after_a_compile_wait(0, state, 256).await.complete, complete, "{state}");
+        assert_eq!(after_a_compile_wait(AZURE, 0, state, 256).await.complete, complete, "{state}");
     }
 }
 
 #[tokio::test]
 async fn queries_from_before_query_store_stopped_are_kept_as_a_part() {
-    let kept = after_a_compile_wait(3, "READ_ONLY", 256).await;
+    let kept = after_a_compile_wait(AZURE, 3, "READ_ONLY", 256).await;
     assert_eq!((kept.rows, kept.complete), (3, Some(false)));
 }

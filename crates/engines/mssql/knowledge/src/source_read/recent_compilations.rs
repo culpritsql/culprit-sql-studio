@@ -9,8 +9,8 @@ use crate::{
 };
 use culprit_model::{Result, SourceState, locate_error, resources::CompilationMemory};
 use culprit_protocol::{
-    CollectionStop, DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext, NativeRecordIdentity,
-    NativeSourceReadScope, source_read::SnapshotReceipts,
+    CollectionStop, DiagnosticCaptureRef, DiagnosticEvidenceRef, LocalResourceReadScope, NativeReadContext,
+    NativeRecordIdentity, source_read::SnapshotReceipts,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -67,7 +67,7 @@ impl RecentCompilationsAnswer {
 
     pub fn is_valid(&self) -> bool {
         self.result.follows_native_read(crate::ID, &self.basis, &self.basis_context, &self.result_context)
-            && NativeSourceReadScope::from_context(&self.result_context)
+            && LocalResourceReadScope::from_context(&self.result_context)
                 .is_ok_and(|scope| scope.matches_context(&self.basis_context))
             && self.queries as usize <= HEAVIEST_COMPILATIONS
             && self.heaviest.len() == MAX_HEAVIEST.min(self.queries as usize)

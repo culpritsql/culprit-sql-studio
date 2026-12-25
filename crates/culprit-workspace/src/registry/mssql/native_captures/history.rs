@@ -14,7 +14,7 @@ use culprit_mssql_provider::native_test_support::{
     OwnedSourceFixture, finish_case, receipt_directory, save_cost_receipt, seed_closed_interval,
 };
 use culprit_protocol::query_definitions::NativeDefinitionIdentity;
-use culprit_protocol::{CollectionStatus, NativeSourceReadScope, SourcePartition, SourceShutdown};
+use culprit_protocol::{CollectionStatus, SourcePartition, SourceShutdown};
 use futures_util::FutureExt;
 use serde_json::json;
 use std::{panic::AssertUnwindSafe, path::Path, time::Duration};
@@ -71,7 +71,7 @@ async fn run(fixture: &OwnedSourceFixture, directory: &Path, cancellation: &Canc
         || owner.database_writable != Some(true)
         || !ObservationBounds::new(&owner.observed_from, &owner.observed_until)
             .is_some_and(|bounds| bounds.has_positive_duration())
-        || NativeSourceReadScope::from_context(owner).is_ok()
+        || SourcePartition::Target.identifies_database(&owner.target)
         || !matches!(capture.manifest.status, CollectionStatus::Complete)
     {
         return Err(invalid_data());

@@ -3,8 +3,8 @@
 use crate::resources::hyperscale_log_components::{HYPERSCALE_LOG_COMPONENTS_SOURCE, HyperscaleLogComponent};
 use culprit_model::{Result, SourceState, locate_error};
 use culprit_protocol::{
-    CollectionStop, DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext, NativeRecordIdentity,
-    NativeSourceReadScope, source_read::SnapshotReceipts,
+    CollectionStop, DiagnosticCaptureRef, DiagnosticEvidenceRef, LocalResourceReadScope, NativeReadContext,
+    NativeRecordIdentity, source_read::SnapshotReceipts,
 };
 use serde::{Deserialize, Serialize};
 use std::cmp::Reverse;
@@ -59,7 +59,7 @@ impl LogRateAnswer {
 
     pub fn is_valid(&self) -> bool {
         self.result.follows_native_read(crate::ID, &self.basis, &self.basis_context, &self.result_context)
-            && NativeSourceReadScope::from_context(&self.result_context)
+            && LocalResourceReadScope::from_context(&self.result_context)
                 .is_ok_and(|scope| scope.matches_context(&self.basis_context))
             && match &self.limit {
                 LogRateLimit::NotReported => self.source_state != SourceState::Collected,

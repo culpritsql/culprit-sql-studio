@@ -1,17 +1,16 @@
 //! The scope admitted for a read is independent of historical execution populations.
 use super::ReadQuestion;
 use crate::{
-    CollectionSubject, CollectionTarget, LocalResourceReadScope, NativeReadContext, NativeSourceReadScope,
-    SourcePartition, capture_digest, collector_fleet::DiagnosticAnalysisIssue, invalid_page,
+    CollectionSubject, CollectionTarget, LocalResourceReadScope, NativeReadContext, SourcePartition, capture_digest,
+    collector_fleet::DiagnosticAnalysisIssue, invalid_page,
 };
 use culprit_model::{Result, SharedResourceIdentity};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-/// A logical identity, a local physical owner, or a separately qualified shared resource.
+/// A local physical owner or a separately qualified shared resource.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReadAuthority {
-    Logical,
     Local,
     LocalOrShared,
     ReadableSecondary,
@@ -36,13 +35,12 @@ pub trait SharedReadAuthority: Sized + PartialEq {
 #[derive(culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
 pub enum SourceReadExecutionScope<Shared> {
-    Logical(NativeSourceReadScope),
     Local(LocalResourceReadScope),
     Shared(Shared),
 }
-impl<Shared> From<NativeSourceReadScope> for SourceReadExecutionScope<Shared> {
-    fn from(scope: NativeSourceReadScope) -> Self {
-        Self::Logical(scope)
+impl<Shared> From<LocalResourceReadScope> for SourceReadExecutionScope<Shared> {
+    fn from(scope: LocalResourceReadScope) -> Self {
+        Self::Local(scope)
     }
 }
 impl<Shared: SharedReadAuthority> SourceReadExecutionScope<Shared> {
@@ -57,18 +55,13 @@ impl<Shared: SharedReadAuthority> SourceReadExecutionScope<Shared> {
             }
     }
 
-    /// Why [`Self::from_context`] refuses: a part that isn't recorded, a database without an identity of its own, or a
-    /// server in a state the question excludes.
+    /// Why [`Self::from_context`] refuses: a part that isn't recorded, or a server in a state the question excludes.
     pub fn refusal(question: impl ReadQuestion, context: &NativeReadContext) -> DiagnosticAnalysisIssue {
         if !Self::supports_target(question, &context.target) {
             return DiagnosticAnalysisIssue::Unsupported;
         }
-        let without_identity = context.target.database().is_some_and(|database| database.incarnation.is_none());
         match context.missing_part() {
             Some(part) => DiagnosticAnalysisIssue::MissingNativeIdentity { part },
-            None if without_identity && question.policy().authority == ReadAuthority::Logical => {
-                DiagnosticAnalysisIssue::Unsupported
-            }
             None => DiagnosticAnalysisIssue::SourceChanged,
         }
     }
@@ -78,7 +71,6 @@ impl<Shared: SharedReadAuthority> SourceReadExecutionScope<Shared> {
             return Err(culprit_model::locate_error!(invalid_page()));
         }
         match question.policy().authority {
-            ReadAuthority::Logical => NativeSourceReadScope::from_context(context).map(Self::Logical),
             ReadAuthority::LocalOrShared if matches!(context.target, CollectionTarget::Shared(_)) => {
                 Shared::from_context(context).map(Self::Shared)
             }
@@ -92,7 +84,6 @@ impl<Shared: SharedReadAuthority> SourceReadExecutionScope<Shared> {
     }
     pub fn is_valid(&self) -> bool {
         match self {
-            Self::Logical(scope) => scope.is_valid(),
             Self::Local(scope) => scope.is_valid(),
             Self::Shared(scope) => scope.is_valid(),
         }
@@ -100,47 +91,42 @@ impl<Shared: SharedReadAuthority> SourceReadExecutionScope<Shared> {
     pub fn accepts_question(&self, question: impl ReadQuestion) -> bool {
         self.is_valid()
             && question.accepts_engine(match self {
-                Self::Logical(scope) => &scope.target.engine,
                 Self::Local(scope) => &scope.target.engine,
                 Self::Shared(scope) => &scope.target().engine,
             })
             && match (self, question.policy().authority) {
                 (Self::Local(_), ReadAuthority::ReadableSecondary) => self.database_writable() == Some(false),
-                (Self::Logical(_), ReadAuthority::Logical)
-                | (Self::Local(_), ReadAuthority::Local | ReadAuthority::LocalOrShared)
+                (Self::Local(_), ReadAuthority::Local | ReadAuthority::LocalOrShared)
                 | (Self::Shared(_), ReadAuthority::LocalOrShared) => true,
                 _ => false,
             }
     }
-    pub fn logical(&self) -> Option<&NativeSourceReadScope> {
+    pub fn local(&self) -> Option<&LocalResourceReadScope> {
         match self {
-            Self::Logical(scope) => Some(scope),
-            Self::Local(_) | Self::Shared(_) => None,
+            Self::Local(scope) => Some(scope),
+            Self::Shared(_) => None,
         }
     }
     pub fn target(&self) -> CollectionTarget {
         match self {
-            Self::Logical(scope) => CollectionTarget::Database(scope.target.clone()),
             Self::Local(scope) => CollectionTarget::Database(scope.target.clone()),
             Self::Shared(scope) => CollectionTarget::Shared(scope.target().clone()),
         }
     }
     pub fn subject(&self) -> CollectionSubject {
         match self {
-            Self::Logical(_) | Self::Local(_) => CollectionSubject::Database,
+            Self::Local(_) => CollectionSubject::Database,
             Self::Shared(scope) => CollectionSubject::Shared { resource: scope.target().clone() },
         }
     }
     pub fn partition(&self) -> &SourcePartition {
         match self {
-            Self::Logical(scope) => &scope.partition,
             Self::Local(scope) => &scope.partition,
             Self::Shared(scope) => scope.partition(),
         }
     }
     pub fn database_writable(&self) -> Option<bool> {
         match self {
-            Self::Logical(scope) => Some(scope.database_writable),
             Self::Local(scope) => Some(scope.database_writable),
             Self::Shared(_) => None,
         }
@@ -156,14 +142,12 @@ impl<Shared: SharedReadAuthority> SourceReadExecutionScope<Shared> {
     }
     pub fn matches_context(&self, context: &NativeReadContext) -> bool {
         match self {
-            Self::Logical(scope) => scope.matches_context(context),
             Self::Local(scope) => scope.matches_context(context),
             Self::Shared(scope) => scope.matches_context(context),
         }
     }
     pub fn matches_original_context(&self, context: &NativeReadContext) -> bool {
         match self {
-            Self::Logical(scope) => scope.matches_context(context),
             Self::Local(scope) => scope.matches_original_context(context),
             Self::Shared(scope) => scope.matches_context(context),
         }
@@ -244,18 +228,16 @@ mod tests {
         }
     }
 
-    /// The database of an ordinary server has no identity of its own. That was always so, and nothing changed there.
+    /// The database of an ordinary server has no identity of its own. The server and its start identify it.
     #[test]
-    fn a_question_that_a_server_can_never_answer_is_unsupported_and_not_a_changed_server() {
+    fn a_question_goes_to_a_database_with_and_without_an_identity_of_its_own() {
         use crate::collector_fleet::MissingIdentity::Epoch;
-        let (logical, secondary) = (Question(ReadAuthority::Logical), Question(ReadAuthority::ReadableSecondary));
-        let ordinary = server(None, Some("started"), true);
-        assert!(Scope::from_context(logical, &ordinary).is_err());
-        assert_eq!(Scope::refusal(logical, &ordinary), DiagnosticAnalysisIssue::Unsupported);
-        assert!(Scope::from_context(logical, &server(Some("id"), Some("started"), true)).is_ok());
+        let (local, secondary) = (Question(ReadAuthority::Local), Question(ReadAuthority::ReadableSecondary));
         let without_start = DiagnosticAnalysisIssue::MissingNativeIdentity { part: Epoch };
-        assert_eq!(Scope::refusal(logical, &server(None, None, true)), without_start);
         for incarnation in [None, Some("id")] {
+            assert!(Scope::from_context(local, &server(incarnation, Some("started"), true)).is_ok());
+            assert!(Scope::from_context(local, &server(incarnation, None, true)).is_err());
+            assert_eq!(Scope::refusal(local, &server(incarnation, None, true)), without_start);
             let writable = server(incarnation, Some("started"), true);
             assert_eq!(Scope::refusal(secondary, &writable), DiagnosticAnalysisIssue::SourceChanged);
         }

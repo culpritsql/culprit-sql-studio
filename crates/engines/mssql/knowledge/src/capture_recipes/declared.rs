@@ -1451,7 +1451,7 @@ pub const DECLARED: &[CaptureRead] = &[
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {
-            admission: Admission::State(&[Owner::AzureDatabase, Owner::AzureEndpoint]),
+            admission: Admission::State(&[Owner::AzureDatabase, Owner::AzureEndpoint, Owner::LocalDatabase]),
             statements: |_, _| Ok(streams::query_compilation()),
         },
         reader: Reader::Logical(LogicalRead::QueryCompilation),

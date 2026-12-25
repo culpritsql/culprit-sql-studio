@@ -9,7 +9,7 @@ use culprit_mssql_knowledge::{
     plan_capture::cache::{CacheFocus, CacheRead},
     safety::{Admission, Owner},
 };
-use culprit_protocol::{CollectionSubject, LocalResourceReadScope, NativeSourceReadScope};
+use culprit_protocol::{CollectionSubject, LocalResourceReadScope};
 use futures_util::future::LocalBoxFuture;
 
 const AT: &str = "2020-01-01T06:02:00Z";
@@ -139,12 +139,23 @@ pub(in crate::telemetry) async fn logical(read: &CaptureRead, kind: LogicalRead)
             in_this_database(&culprit_mssql_knowledge::query_store::reads::history::fixture::native_row())
         }
     };
-    let server = Server::AzureDatabase(Availability::NotApplicable);
+    let Admission::State(owners) = read.sql.admission else { panic!("this read proves its owner by its state") };
+    let mut captured = Vec::new();
+    for server in [Server::AzureDatabase(Availability::NotApplicable), Server::Boxed(16)] {
+        if matches!(server, Server::Boxed(_)) && !owners.iter().any(|owner| matches!(owner, Owner::LocalDatabase)) {
+            continue;
+        }
+        captured.extend(logical_on(server, read, kind, &row).await);
+    }
+    captured
+}
+
+async fn logical_on(server: Server, read: &CaptureRead, kind: LogicalRead, row: &Rec) -> Vec<Captured> {
     let context = owner(server).await;
-    let owner = NativeSourceReadScope::from_context(&context.completed(&context).unwrap()).unwrap();
+    let owner = LocalResourceReadScope::from_context(&context.completed(&context).unwrap()).unwrap();
     let mut focuses = vec![(None, 1)];
     if kind == LogicalRead::QueryCompilation {
-        let query_id = Some(crate::read::text(&row, "query_id").unwrap());
+        let query_id = Some(crate::read::text(row, "query_id").unwrap());
         focuses.push((Some(LogicalFocus { owner: owner.clone(), query_id }), 1));
     }
     // The log components are also read from a server whose configured rate has no readable column.

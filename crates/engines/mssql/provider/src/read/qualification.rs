@@ -11,7 +11,7 @@ use culprit_mssql_knowledge::resources::session_read::{
 use culprit_mssql_knowledge::row::require_primary;
 use culprit_mssql_knowledge::session::SqlServerSession;
 use culprit_protocol::read_metrics::ClientReadMetrics;
-use culprit_protocol::{NativeSourceReadScope, SourceShutdown};
+use culprit_protocol::{LocalResourceReadScope, SourceShutdown};
 use std::sync::Mutex;
 
 /// Shared by both native connections, including their actual session-setup batches.
@@ -306,7 +306,7 @@ impl<R: QualificationSession> QualificationRead<R> {
             return Err(invalid_data());
         }
         require_primary(prepared.context.database_writable)?;
-        NativeSourceReadScope::from_context(&prepared.context)?;
+        LocalResourceReadScope::from_context(&prepared.context)?;
         source.confirmed_phase()?;
         observed_session::observer_scope(&mut self.observer, &prepared.context, &self.host, self.port).await?;
         let before =

@@ -67,8 +67,7 @@ where
 
     pub fn local_read(&self, native: Focus::Question) -> Result<(&Focus, &crate::LocalResourceReadScope)> {
         let (focus, execution) = self.selected_read(native)?;
-        let SourceReadExecutionScope::Local(scope) = execution else { return Err(invalid_page()) };
-        Ok((focus, scope))
+        Ok((focus, execution.local().ok_or_else(invalid_page)?))
     }
 
     /// The frozen result must have been collected on the admitted owner.

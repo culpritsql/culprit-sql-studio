@@ -436,14 +436,14 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
                                 } else {
                                     super::source_reads::frame(
                                         focus,
-                                        execution.logical().expect("logical compilation owner"),
+                                        execution.local().expect("the server that the compiles are from"),
                                     )
                                 }
                             }
                             SourceReadQuestion::Mssql(MssqlQuestion::HyperscaleLogComponents) => {
                                 super::source_reads::log_rates::frame(
                                     focus,
-                                    execution.logical().expect("logical log owner"),
+                                    execution.local().expect("the server that the log is from"),
                                 )
                             }
                             SourceReadQuestion::Mssql(MssqlQuestion::RelationalInputContext)

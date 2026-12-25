@@ -880,8 +880,8 @@ compute generation, stays within its declared budget, and remains cost-unqualifi
 
 After a completed compiler-admission answer, the controller can retain one separate compilation-history question.
 It authenticates the original request and gateway captures before admission, then uses the existing compilation
-reader under an independently qualified native member, process and updateability scope. Dataset identity stays
-logical. A recovered wait keeps this owed context; it does not reopen the gateway question.
+reader on the server that the wait came from: the same member, process and updateability. This works on Azure SQL
+Database and on a SQL Server of its own. A recovered wait keeps this owed context; it does not reopen the gateway question.
 
 A source-classified log-governance request wait can instead owe one Hyperscale component question directly,
 without a fabricated compiler prerequisite. Its original Activity receipt remains the basis after recovery.

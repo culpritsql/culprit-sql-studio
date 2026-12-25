@@ -47,7 +47,7 @@ async fn sealed_source_read(runtime: &mut Runtime) -> (String, String, String) {
     let CollectionSelection::SourceRead { focus, execution } = &request.selection else { panic!() };
     let basis = focus.basis.capture.observation_id.clone();
     let prerequisite = focus.prerequisite.observation().unwrap().capture.observation_id.clone();
-    let result = frame(focus, execution.logical().unwrap());
+    let result = frame(focus, execution.local().unwrap());
     let mut lease = runtime
         .fixture
         .outbox

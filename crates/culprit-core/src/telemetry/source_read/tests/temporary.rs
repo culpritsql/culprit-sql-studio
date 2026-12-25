@@ -3,10 +3,10 @@ use super::{
     CollectionRequest, CollectionSelection, CollectionSubject, DatabaseIdentity, DiagnosticAnalysisIssue,
     DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticEpisode, DiagnosticEvidenceRef, DiagnosticFocus,
     DiagnosticLifecycle, DiagnosticRecoveryProof, DiagnosticReport, DiagnosticRevision, DiagnosticSignal,
-    ExportedRecord, MssqlPrerequisite, NativeIdentity, NativeReadContext, NativeSourceReadScope, SessionLifecycle,
-    SnapshotCaptureHeader, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition,
-    SourceReadExecutionScope, SourceReadFocus, SourceReadHeader, SourceReadPrerequisite, SourceReadQuestion,
-    SourceReadStageState, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, digest,
+    ExportedRecord, MssqlPrerequisite, NativeIdentity, NativeReadContext, SessionLifecycle, SnapshotCaptureHeader,
+    SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition, SourceReadExecutionScope, SourceReadFocus,
+    SourceReadHeader, SourceReadPrerequisite, SourceReadQuestion, SourceReadStageState, StateSnapshotDescription,
+    StateSourceCoverage, TelemetryRecord, digest,
 };
 use crate::telemetry::DiagnosticFocusPlan;
 use crate::telemetry::NativeDataset;
@@ -281,7 +281,7 @@ fn local_scope_uses_original_native_generation_without_inventing_global_history_
     let original = fixture(true);
     assert!(original.source.target.database().unwrap().incarnation.is_none());
     let context = original.source.snapshot_read_context().unwrap();
-    assert!(NativeSourceReadScope::from_context(&context).is_err());
+    assert!(!SourcePartition::Target.identifies_database(&context.target));
     assert!(original.execution.matches_context(&context));
     assert!(original.focus.matches_basis(&original.source, &original.original, &original.execution));
     assert!(DiagnosticFocus::SourceRead { focus: Box::new(original.focus) }.activity_participant().is_none());

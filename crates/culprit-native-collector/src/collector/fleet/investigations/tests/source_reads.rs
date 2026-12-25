@@ -17,7 +17,7 @@ use crate::collector::outbox::DiagnosticInputState;
 use culprit_core::telemetry::*;
 use culprit_model::{coverage::StateSourceCoverage, time::SourceContinuity};
 use culprit_protocol::{
-    CollectionStatus, CollectionTarget, DiagnosticAnalysisStatus, NativeReadContext, NativeSourceReadScope,
+    CollectionStatus, CollectionTarget, DiagnosticAnalysisStatus, LocalResourceReadScope, NativeReadContext,
     SourcePartition,
 };
 use tokio_util::sync::CancellationToken;
@@ -34,7 +34,7 @@ pub(super) mod temporary;
 mod transaction_metadata;
 pub(super) mod workers;
 
-pub(super) fn frame(focus: &SourceReadFocus, execution: &NativeSourceReadScope) -> Frame {
+pub(super) fn frame(focus: &SourceReadFocus, execution: &LocalResourceReadScope) -> Frame {
     let (_, records) = query_compilation_evidence();
     let source = culprit_core::source_id::QUERY_COMPILATION;
     Frame {
@@ -102,7 +102,7 @@ async fn configured_fixture(activity: Frame, fence: Option<&culprit_evidence::de
     receipt.recipe_id = history.id.clone();
     receipt.selector = history.selector.clone();
     receipt.scope = RecipeCostScope::NativeRead(
-        NativeSourceReadScope::from_context(&fixture.backend.activity.source.activity_read_context().unwrap())
+        LocalResourceReadScope::from_context(&fixture.backend.activity.source.activity_read_context().unwrap())
             .unwrap()
             .into(),
     );

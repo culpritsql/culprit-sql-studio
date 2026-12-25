@@ -16,7 +16,7 @@ use culprit_native_collector::collector::capture;
 use culprit_native_collector::collector::capture::SourceFactory;
 use culprit_native_collector::collector::outbox::Outbox;
 use culprit_protocol::{
-    CollectionBudget, CollectionStatus, CollectionSubject, CollectionTarget, NativeReadContext, NativeSourceReadScope,
+    CollectionBudget, CollectionStatus, CollectionSubject, CollectionTarget, LocalResourceReadScope, NativeReadContext,
     OutboxLimits, SourcePartition, SourceShutdown, collector_fleet::DiagnosticAttemptReceipt,
 };
 use culprit_read::{FrozenSource, ObservationReader};
@@ -95,7 +95,7 @@ impl Fixture {
         let [original] = input.rows.as_slice() else { panic!() };
         let TelemetryRecord::Activity(actor) = &original.row.record else { panic!() };
         let read = input.source.activity_read_context().unwrap();
-        let execution = NativeSourceReadScope::from_context(&read).unwrap();
+        let execution = LocalResourceReadScope::from_context(&read).unwrap();
         let participant = ActivityRequestFocus {
             parent: original.reference.clone(),
             target: input.source.target.clone(),

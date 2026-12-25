@@ -13,7 +13,7 @@ use culprit_model::{
 use culprit_mssql_provider::{LogicalCapture, LogicalRead::HyperscaleLogComponents};
 use culprit_protocol::{
     ActivityPopulation, ActivitySnapshotDescription, ActivityWaitClass, CollectionBudget, CollectionSubject,
-    DiagnosticEvidenceRef, NativeSourceReadScope, SourcePartition, SourceShutdown,
+    DiagnosticEvidenceRef, LocalResourceReadScope, SourcePartition, SourceShutdown,
 };
 use culprit_read::{ReadBatch, SnapshotSource};
 use scripted::{StreamScript, cache as cache_rows};
@@ -200,7 +200,7 @@ fn log_rate_request() -> CollectionRequest {
     .unwrap();
     let focus =
         episode.source_read_focus(SourceReadQuestion::Mssql(MssqlQuestion::HyperscaleLogComponents)).unwrap().unwrap();
-    let execution = NativeSourceReadScope::from_context(&source.activity_read_context().unwrap()).unwrap();
+    let execution = LocalResourceReadScope::from_context(&source.activity_read_context().unwrap()).unwrap();
     assert!(focus.matches_basis(&source, &row, &execution.clone().into()));
     CollectionRequest {
         subject: CollectionSubject::Database,

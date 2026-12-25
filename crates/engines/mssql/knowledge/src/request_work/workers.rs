@@ -42,7 +42,6 @@ impl WorkerReadScope {
         let scope = match execution {
             SourceReadExecutionScope::Local(local) => Self::Local(local.clone()),
             SourceReadExecutionScope::Shared(shared) => Self::Shared(shared.clone()),
-            SourceReadExecutionScope::Logical(_) => return Err(CollectionStop::InvalidPage.error()),
         };
         if !scope.is_valid() || execution.target() != *target {
             return Err(CollectionStop::InvalidPage.error());

@@ -1,11 +1,11 @@
-//! Rows and authority from streamed SQL Server reads of a logical database.
+//! Rows and authority from streamed SQL Server reads that belong to one database.
 #[cfg(feature = "plan-codecs")]
 pub mod capture;
 use crate::{
     dataset::MssqlDataset, query_store::compilation::MssqlQueryCompilation, read_sources,
     resources::hyperscale_log_components::HyperscaleLogComponent, source_read::MssqlQuestion,
 };
-use culprit_protocol::{CollectionTarget, NativeReadContext, NativeSourceReadScope, SourcePartition};
+use culprit_protocol::{CollectionTarget, LocalResourceReadScope, NativeReadContext, SourcePartition};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum LogicalRead {
@@ -39,7 +39,7 @@ impl LogicalRead {
     }
 }
 pub struct LogicalFocus {
-    pub owner: NativeSourceReadScope,
+    pub owner: LocalResourceReadScope,
     pub query_id: Option<String>,
 }
 pub struct LogicalHeader {

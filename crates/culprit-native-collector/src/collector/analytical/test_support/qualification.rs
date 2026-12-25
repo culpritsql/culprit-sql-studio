@@ -18,7 +18,7 @@ use culprit_protocol::RecipePurpose;
 use culprit_protocol::RecipeQualificationGap;
 use culprit_protocol::recipes::RecipeSubject;
 use culprit_protocol::{
-    CollectionBudget, CollectionSubject, CollectionTarget, NativeSourceReadScope, SourceShutdown, TelemetryStream,
+    CollectionBudget, CollectionSubject, CollectionTarget, LocalResourceReadScope, SourceShutdown, TelemetryStream,
 };
 use std::sync::{
     Arc,
@@ -42,7 +42,7 @@ pub struct QualificationFixture {
     pub recipe: RecipeDescriptor,
     pub source: CollectionDescription,
     pub component: ComponentVersion,
-    pub scope: NativeSourceReadScope,
+    pub scope: LocalResourceReadScope,
     pub case: QualificationFixtureCase,
     records: Vec<TelemetryRecord>,
     metrics: ReadWorkMetrics,
@@ -64,7 +64,7 @@ impl QualificationFixture {
         let (mut source, records) = query_compilation_evidence();
         let CollectionTarget::Database(database) = &mut source.target else { panic!() };
         database.incarnation = Some("controlled-qualification-database-incarnation".into());
-        let scope = NativeSourceReadScope {
+        let scope = LocalResourceReadScope {
             target: database.clone(),
             partition: replica_activity_original().0.partition,
             database_writable: true,
@@ -152,7 +152,7 @@ impl QualificationFixture {
 }
 fn compilation_session_work(
     source: &CollectionDescription,
-    scope: &NativeSourceReadScope,
+    scope: &LocalResourceReadScope,
     tasks: u32,
 ) -> Box<NativeSessionReadWork> {
     let mut work = native_source_overhead_read_metrics().native_session_work.unwrap();

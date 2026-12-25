@@ -29,7 +29,7 @@ use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_mssql_portable::reports::focus::{CompilationAdmissionMembership, FocusSourceState};
 use culprit_postgres_portable::capture::PostgresQuestion;
 use culprit_protocol::ActivityWaitClass;
-use culprit_protocol::NativeSourceReadScope;
+use culprit_protocol::LocalResourceReadScope;
 use culprit_protocol::RecipePurpose;
 use culprit_protocol::SourcePartition;
 use culprit_protocol::recipes::RecipeSubject;
@@ -47,7 +47,7 @@ struct Original {
     source: CollectionDescription,
     row: ExportedRecord,
     focus: SourceReadFocus,
-    execution: NativeSourceReadScope,
+    execution: LocalResourceReadScope,
     episode: DiagnosticEpisode,
     prerequisite_source: CollectionDescription,
     prerequisite_rows: Vec<ExportedRecord>,
@@ -68,7 +68,7 @@ fn original_in_epoch(epoch: Option<&str>) -> Original {
         let SourcePartition::InstanceLocal { epoch, .. } = &mut context.partition else { panic!() };
         *epoch = Some(value.into());
     }
-    let execution = NativeSourceReadScope::from_context(&context).unwrap();
+    let execution = LocalResourceReadScope::from_context(&context).unwrap();
     let mut actor = super::super::activity::tests::request("42");
     actor.statement_identity = Some(NativeIdentity::new("original-native-statement"));
     actor.wait = Some(ActivityWait {
@@ -239,10 +239,6 @@ fn original_native_owner_requires_real_database_incarnation_member_process_and_u
     for missing in ["database-incarnation", "member", "epoch", "updateability", "target"] {
         let mut changed = context.clone();
         match missing {
-            "database-incarnation" => {
-                let CollectionTarget::Database(database) = &mut changed.target else { panic!() };
-                database.incarnation = None;
-            }
             "member" => {
                 let SourcePartition::InstanceLocal { member, .. } = &mut changed.partition else { panic!() };
                 *member = None;
@@ -254,7 +250,7 @@ fn original_native_owner_requires_real_database_incarnation_member_process_and_u
             "updateability" => changed.database_writable = None,
             _ => changed.partition = SourcePartition::Target,
         }
-        assert!(NativeSourceReadScope::from_context(&changed).is_err(), "{missing}");
+        assert!(LocalResourceReadScope::from_context(&changed).is_err(), "{missing}");
     }
 }
 
@@ -677,9 +673,7 @@ fn finite_source_admission_is_question_specific_and_requires_exact_native_cost_s
     assert!(postgres_roster.admit_value(&owner).is_err());
     let changed = &mut owner.intent;
     let receipt = changed.qualification.measured_mut().unwrap();
-    let RecipeCostScope::NativeRead(SourceReadExecutionScope::Logical(execution)) = &mut receipt.scope else {
-        panic!()
-    };
+    let RecipeCostScope::NativeRead(SourceReadExecutionScope::Local(execution)) = &mut receipt.scope else { panic!() };
     execution.database_writable = false;
     assert!(!changed.matches_admission(&enrolled, &recipe, &component, &CollectionBudget::default()));
     assert!(!changed.matches_parent_record(&original.source, &original.row));

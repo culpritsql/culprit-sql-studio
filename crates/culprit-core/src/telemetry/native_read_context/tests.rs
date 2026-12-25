@@ -11,7 +11,7 @@ use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::CollectionTarget;
 use culprit_protocol::QueryHistoryPopulationBindingEntry;
 use culprit_protocol::SourcePartition;
-use culprit_protocol::{LocalResourceReadScope, NativeSourceReadScope, QueryHistoryPopulationBinding};
+use culprit_protocol::{LocalResourceReadScope, QueryHistoryPopulationBinding};
 
 pub(crate) fn read_context() -> NativeReadContext {
     NativeReadContext {
@@ -300,7 +300,7 @@ fn local_database_owner_is_not_a_global_namespace_role_or_execution_claim() {
     }
     assert!(LocalResourceReadScope::from_context(&original).is_ok());
     assert!(
-        NativeSourceReadScope::from_context(&original).is_err(),
+        !SourcePartition::Target.identifies_database(&original.target),
         "local recovery identity does not become a global logical history namespace"
     );
     for changed in ["database", "member", "epoch", "unknown", "shared"] {

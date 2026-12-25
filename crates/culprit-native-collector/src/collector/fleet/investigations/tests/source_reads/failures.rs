@@ -84,7 +84,7 @@ async fn an_answer_from_another_database_ends_the_question_and_not_the_run() {
     let intents = runtime.fixture.journal.focused_intents().await.unwrap();
     let intent = intents.iter().find(|intent| matches!(intent.focus, DiagnosticFocus::SourceRead { .. })).unwrap();
     let DiagnosticFocus::SourceRead { focus } = &intent.focus else { panic!() };
-    let mut answer = frame(focus, intent.native_execution().unwrap().logical().unwrap());
+    let mut answer = frame(focus, intent.native_execution().unwrap().local().unwrap());
     let culprit_protocol::CollectionTarget::Database(database) = &mut answer.source.target else { panic!() };
     database.incarnation = Some("created-again".into());
     runtime.fixture.backend.source_read_result = Some(answer);

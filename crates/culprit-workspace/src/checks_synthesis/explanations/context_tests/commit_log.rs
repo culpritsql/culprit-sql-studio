@@ -22,7 +22,7 @@ use culprit_protocol::reports::commit_pipeline::{
 };
 use culprit_protocol::{
     ActivityCondition, ActivityWaitClass, CollectionTarget, DiagnosticLifecycle, LocalResourceReadScope,
-    NativeSourceReadScope, collector_fleet::ActivityPolicy,
+    collector_fleet::ActivityPolicy,
 };
 
 async fn captures(case: Case, sequence: u64) -> Vec<EvidenceCapture> {
@@ -423,7 +423,7 @@ async fn local_recovery_epoch_supports_exact_endpoint_differences_without_a_glob
         let initial = originals[0].source().activity_read_context().unwrap();
         assert!(initial.has_qualified_local_owner());
         assert!(LocalResourceReadScope::from_context(&initial).is_ok());
-        assert!(NativeSourceReadScope::from_context(&initial).is_err());
+        assert!(!SourcePartition::Target.identifies_database(&initial.target));
         let report = explain(&originals);
         assert_eq!(transaction_count(&report), if case == Case::Exact { 1 } else { 0 }, "{case:?}");
         let allocation = matches!(case, Case::Exact | Case::ReusedTransaction | Case::UnknownRole | Case::ChangedRole);

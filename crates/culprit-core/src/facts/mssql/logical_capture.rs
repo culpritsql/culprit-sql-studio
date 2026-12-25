@@ -27,8 +27,7 @@ impl LogicalBinding {
         {
             return Ok((Self { read, focus_key: None }, None));
         }
-        let (focus, execution) = request.selection.selected_read(SourceReadQuestion::Mssql(read.question()))?;
-        let owner = execution.logical().ok_or_else(invalid_data)?;
+        let (focus, owner) = request.selection.local_read(SourceReadQuestion::Mssql(read.question()))?;
         let query_id = match &focus.prerequisite {
             SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedQueryHistoryFailure { query }) => {
                 Some(query.query_id.clone())

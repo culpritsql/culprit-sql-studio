@@ -15,7 +15,7 @@ use culprit_model::{
 use culprit_mssql_provider::LogicalRead::QueryCompilation;
 use culprit_protocol::{
     ActivityPopulation, ActivitySnapshotDescription, CollectionBudget, CollectionSubject, DiagnosticEvidenceRef,
-    NativeReadContext, NativeSourceReadScope, SourcePartition, SourceShutdown, TelemetryStream,
+    LocalResourceReadScope, NativeReadContext, SourcePartition, SourceShutdown, TelemetryStream,
 };
 use scripted::compilation::{self, FIRST, LAST, Script, authority};
 mod after_a_wait;
@@ -116,7 +116,7 @@ fn request() -> CollectionRequest {
                     report: Box::new(prerequisite),
                 }),
             }),
-            execution: Box::new(NativeSourceReadScope::from_context(&context).unwrap().into()),
+            execution: Box::new(LocalResourceReadScope::from_context(&context).unwrap().into()),
         },
     }
 }

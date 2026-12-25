@@ -6,7 +6,7 @@ use culprit_core::telemetry::MssqlDiagnosticSignal;
 use culprit_mssql::source_read::log_rate::LogRateLimit;
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::{
-    ActivityWaitClass, DiagnosticLifecycle, NativeReadContext, NativeSourceReadScope, SourcePartition,
+    ActivityWaitClass, DiagnosticLifecycle, LocalResourceReadScope, NativeReadContext, SourcePartition,
     collector_fleet::DiagnosticAnalysisIssue,
 };
 use std::sync::atomic::Ordering;
@@ -14,7 +14,7 @@ use tokio_util::sync::CancellationToken;
 
 pub(in crate::collector::fleet::investigations) fn frame(
     focus: &SourceReadFocus,
-    execution: &NativeSourceReadScope,
+    execution: &LocalResourceReadScope,
 ) -> Frame {
     let (mut source, records) = hyperscale_log_component_evidence_cases().remove(0);
     source.target = focus.target.clone();
@@ -51,7 +51,7 @@ async fn fixture(cost_qualified: bool) -> Harness {
     receipt.tested_budget.max_snapshot_rows = 64;
     receipt.tested_budget.page_rows = 64;
     receipt.scope = RecipeCostScope::NativeRead(
-        NativeSourceReadScope::from_context(&harness.backend.activity.source.activity_read_context().unwrap())
+        LocalResourceReadScope::from_context(&harness.backend.activity.source.activity_read_context().unwrap())
             .unwrap()
             .into(),
     );

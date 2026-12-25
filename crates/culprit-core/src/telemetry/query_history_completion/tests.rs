@@ -17,7 +17,7 @@ use culprit_protocol::QueryHistoryPopulationBindingEntry;
 use culprit_protocol::query_definitions::{NativeDefinitionIdentity, QueryDefinition};
 use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
 use culprit_protocol::{
-    NativeSourceReadScope, QueryHistoryPopulationBinding,
+    QueryHistoryPopulationBinding,
     wait_semantics::{NativeWaitMeaning, QueryWaitSemantics, WaitCaptureCoverage, WaitCaptureState, WaitDisposition},
 };
 
@@ -112,7 +112,7 @@ fn history_owner_completion_keeps_native_data_namespace_and_independent_clock_do
     assert_eq!(read.database_writable, Some(false), "updateability is not a primary/secondary label");
     assert!(read.completes_read(history(&before).acquisition_owner.as_ref().unwrap()));
     assert!(
-        NativeSourceReadScope::from_context(read).is_err(),
+        !SourcePartition::Target.identifies_database(&read.target),
         "history acquisition grants no global-incarnation cost authority"
     );
     assert_eq!(
