@@ -6,7 +6,7 @@ use crate::{
     row::{NativeRow, integer, invalid_data, text},
     sql_parameter::SqlParameter,
 };
-use culprit_model::{Error, ErrorCode, ErrorDetail, Result, time::canonical_time};
+use culprit_model::{Error, ErrorCode, ErrorDetail, Result, error::ReadStep, time::canonical_time};
 use culprit_protocol::{CollectionBudget, CollectionStop, CollectionSubject};
 use std::time::Duration;
 
@@ -161,7 +161,8 @@ pub fn source_failure(source: String, error: Error) -> Result<culprit_model::Sta
     if stops_remaining_reads(&error) {
         return Err(error);
     }
-    Ok(culprit_model::StateSourceCoverage::unavailable(source, error.code, Some(stopped)))
+    let coverage = culprit_model::StateSourceCoverage::unavailable(source, error.code, Some(stopped));
+    Ok(coverage.with_refused_answer(&error))
 }
 
 #[async_trait::async_trait]
@@ -173,6 +174,8 @@ pub trait SqlServerSession: Send {
 
     /// Report original-socket work to the transport's accounting owner when observation is enabled.
     fn observe_session_work(&mut self, _observation: crate::session_work::Observation) {}
+    /// The next statements belong to this part of the read. An early end then names the part it stopped in.
+    fn begin_step(&mut self, _step: ReadStep) {}
     fn engine(&self) -> culprit_model::Engine;
     async fn query(&mut self, sql: &str, parameters: Vec<SqlParameter>, row_limit: usize)
     -> ReadResult<Vec<NativeRow>>;
@@ -258,11 +261,8 @@ pub async fn bounded_rows(
     Ok(rows)
 }
 pub async fn one<R: SqlServerSession>(reader: &mut R, sql: &str) -> Result<NativeRow> {
-    let mut rows = reader.query(sql, vec![], 2).await.map_err(ReadError::into_error)?;
-    if rows.len() != 1 {
-        return Err(invalid_data());
-    }
-    Ok(rows.remove(0))
+    let rows = reader.query(sql, vec![], 2).await.map_err(ReadError::into_error)?;
+    crate::row::only(&rows).cloned()
 }
 
 pub const CLOCK: &str = r#"SELECT /* culprit */ CONVERT(varchar(40),SYSUTCDATETIME(),127)+'Z' AS observed_at,
@@ -273,3 +273,6 @@ pub async fn clock<R: SqlServerSession>(reader: &mut R) -> Result<(String, bool)
     let row = rows.first().ok_or_else(invalid_data)?;
     Ok((canonical_time(&text(row, "observed_at")?)?, integer(row, "metadata_visibility")? == 1))
 }
+
+#[cfg(test)]
+mod tests;
