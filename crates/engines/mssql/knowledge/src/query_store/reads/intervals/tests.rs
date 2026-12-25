@@ -22,10 +22,20 @@ async fn capture_and_discovery_decode_identical_native_boundaries_without_approx
         },
         budget: CollectionBudget::default(),
     };
-    let mut exact_io = FakeRead::new(vec![Ok(vec![row(17, from, until)])]);
-    let expected = exact(&mut exact_io, request.selection.bounds().unwrap()).await.unwrap();
+    let older = |has_older| {
+        let asked = row(17, from, until);
+        let more = [("has_older", Val::Int(has_older))];
+        NativeRow::of(&asked.columns().map(|(name, value)| (name, value.clone())).chain(more).collect::<Vec<_>>())
+    };
+    let mut exact_io = FakeRead::new(vec![Ok(vec![older(1)]), Ok(vec![older(0)]), Ok(vec![row(17, from, until)])]);
+    let (expected, recording) = exact(&mut exact_io, request.selection.bounds().unwrap()).await.unwrap();
     assert_eq!(exact_io.calls[0].parameters[1], SqlParameter::Text("2026-11-10T06:00:00.1234567Z".into()));
     assert_eq!(exact_io.calls[0].parameters[2], SqlParameter::Text("2026-11-10T07:00:00.7654321Z".into()));
+    assert_eq!(recording, IntervalRecording::Throughout);
+    // Query Store was cleared or switched on in this hour, and gives it the borders of a whole one.
+    let first = exact(&mut exact_io, request.selection.bounds().unwrap()).await.unwrap();
+    assert_eq!(first, (expected.clone(), IntervalRecording::MaybePartly { because: PartlyRecorded::NothingOlder }));
+    assert!(exact(&mut exact_io, request.selection.bounds().unwrap()).await.is_err(), "it has to say so");
     let discovery = IntervalDiscoveryRequest {
         from: from.into(),
         until: until.into(),

@@ -99,6 +99,7 @@ mod history_completion_tests {
                     from: "2020-01-01T06:00:00Z".into(),
                     until: "2020-01-01T07:00:00Z".into(),
                 },
+                recording: culprit_protocol::IntervalRecording::Throughout,
                 query_ids: culprit_protocol::QueryIdGeneration::InTarget,
                 acquisition_owner: owner.then_some(Box::new(context)),
                 population_catalog: None,

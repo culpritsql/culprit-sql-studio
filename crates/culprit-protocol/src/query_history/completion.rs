@@ -9,6 +9,7 @@ impl QueryHistoryDescription {
         self.is_valid()
             && completed.is_valid()
             && self.interval == completed.interval
+            && self.recording == completed.recording
             && self.accepts_waits(completed)
             && self.native_properties == completed.native_properties
             && self.query_ids == completed.query_ids

@@ -171,6 +171,11 @@ On Azure SQL Database, the database's own ID says that. On SQL Server 2022, Culp
 when the server restarts and when the database is renamed, taken offline or attached again. After a restore, the
 comparison starts again, because query 3 may be another one by then. The findings of each hour stay in any case.
 
+An hour in which somebody cleared Query Store or switched it on has the usual borders, but only the runs since then.
+The oldest interval that Query Store has can be such an hour. So Culprit takes its numbers as the least that ran: it's
+no quiet hour, and it doesn't say what is normal. With the usual retention, the oldest interval is weeks old and is
+never read. Culprit doesn't notice yet when Query Store was read-only for a part of an hour.
+
 In an availability group, Culprit expects both IDs to be the same on every replica, so that an incident goes on after a
 failover. If a failover starts a new recovery fork, the comparison starts again as after a restore. Neither has been
 measured yet.

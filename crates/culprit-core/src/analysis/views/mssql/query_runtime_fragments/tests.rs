@@ -32,6 +32,7 @@ fn original() -> CapturedQueryHistoryRead {
         source: "original-query-store".into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::QueryHistory(QueryHistoryDescription {
+            recording: culprit_protocol::IntervalRecording::Throughout,
             query_ids: culprit_protocol::QueryIdGeneration::InTarget,
             acquisition_owner: None,
             interval: TelemetryInterval {

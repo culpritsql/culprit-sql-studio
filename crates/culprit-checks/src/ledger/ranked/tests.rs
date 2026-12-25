@@ -7,6 +7,7 @@ use culprit_model::{
         share::OmittedStatements,
     },
 };
+use culprit_protocol::PartlyRecorded;
 
 fn work(elapsed_ms: f64, lock_ms: f64) -> RecordedWork {
     let waits = RecordedWaits { known_ms: [(WaitClass::Lock, lock_ms)].into(), unassigned_ms: 0.0 };
@@ -65,14 +66,18 @@ pub(in crate::ledger) fn page(ranked: &RankedStatements) -> Option<HourPage> {
 }
 
 fn page_with(ranked: &RankedStatements, query_ids: QueryIdGeneration, input: &[u8]) -> Option<HourPage> {
-    let read = ReadInterval {
+    page_of(read(query_ids, input), ranked).unwrap()
+}
+
+fn read(query_ids: QueryIdGeneration, input: &[u8]) -> ReadInterval {
+    ReadInterval {
         scope: "database-1".into(),
         source: "history".into(),
         query_ids,
+        recording: IntervalRecording::Throughout,
         read_at: UtcInstant::parse("2030-05-06T05:01:00Z").unwrap(),
         input: Digest::sha256(input),
-    };
-    page_of(read, ranked).unwrap()
+    }
 }
 
 pub(in crate::ledger) const FROM: &str = "2030-05-06T04:00:00Z";
@@ -115,6 +120,18 @@ fn what_the_ranking_left_out_is_an_upper_limit_for_every_other_statement() {
     assert_eq!(time.unidentified, 9.0, "nobody knows how much of it, so it can be all");
     let key = LedgerKey { subject: CauseSubject::Statement { id: id() }, by: None, measure: LOCKS };
     assert_eq!(page.entries[&key], sum(0.0), "its zero is known, although others were left out");
+}
+
+/// Its borders are those of a whole hour, and yet something can have run before the source began.
+#[test]
+fn an_hour_that_may_have_begun_late_isnt_whole() {
+    let ranked = ranked(FROM, UNTIL, None);
+    let recording = IntervalRecording::MaybePartly { because: PartlyRecorded::NothingOlder };
+    let late = ReadInterval { recording, ..read(QueryIdGeneration::InTarget, b"read") };
+    let late = page_of(late, &ranked).unwrap().unwrap();
+    let whole = page(&ranked).unwrap();
+    assert!(whole.is_whole() && !late.is_whole() && late.covered.is_whole());
+    assert_eq!((&late.entries, &late.measured), (&whole.entries, &whole.measured), "what it has did run");
 }
 
 /// A restore starts another set of query IDs. A restart doesn't.

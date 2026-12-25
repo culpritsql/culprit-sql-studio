@@ -54,6 +54,7 @@ async fn capture(sequence: u64, sql: DefinitionPayload, plan_compiled_at: &str) 
                 from: "2020-01-01T11:00:00Z".into(),
                 until: "2020-01-01T12:00:00Z".into(),
             },
+            recording: culprit_protocol::IntervalRecording::Throughout,
             query_ids: culprit_protocol::QueryIdGeneration::InTarget,
             acquisition_owner: Some(Box::new(owner)),
             population_catalog: None,

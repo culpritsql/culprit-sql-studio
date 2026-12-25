@@ -102,8 +102,8 @@ pub mod query_definitions;
 mod query_history;
 pub mod query_progress;
 pub use query_history::{
-    QueryExecutionPopulation, QueryHistoryDescription, QueryHistoryPopulationBinding,
-    QueryHistoryPopulationBindingEntry, QueryIdGeneration, QueryIdOwner,
+    IntervalRecording, PartlyRecorded, QueryExecutionPopulation, QueryHistoryDescription,
+    QueryHistoryPopulationBinding, QueryHistoryPopulationBindingEntry, QueryIdGeneration, QueryIdOwner,
 };
 mod dataset;
 pub use dataset::{DatasetFields, DeclaredDataset, NativeDatasetRules};

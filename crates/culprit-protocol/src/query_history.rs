@@ -18,15 +18,18 @@ use crate::{
 mod completion;
 mod owner;
 mod populations;
+mod recording;
 #[cfg(test)]
 mod tests;
 pub use owner::{QueryIdGeneration, QueryIdOwner};
 pub use populations::{QueryExecutionPopulation, QueryHistoryPopulationBinding, QueryHistoryPopulationBindingEntry};
+pub use recording::{IntervalRecording, PartlyRecorded};
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model)]
 pub struct QueryHistoryDescription {
     pub interval: TelemetryInterval,
+    pub recording: IntervalRecording,
     /// Actual native acquisition owner, independent of the data namespace and historical execution populations.
     /// None means the source did not acquire this capability; it never authorizes member-local work.
     #[serde(skip_serializing_if = "Option::is_none")]

@@ -304,7 +304,8 @@ pub struct HourPage {
     /// Of the evidence that the numbers come from. The same evidence never counts twice.
     pub input: Digest,
     pub covered: Covered,
-    /// A part of the hour came twice with different borders, so nobody can say what it adds. It isn't in the numbers.
+    /// A part of the hour isn't in the numbers, and never will be: it came twice with different borders, or its source
+    /// may have begun late.
     pub skipped: bool,
     pub measured: BTreeSet<LedgerMeasure>,
     pub entries: BTreeMap<LedgerKey, LedgerValue>,

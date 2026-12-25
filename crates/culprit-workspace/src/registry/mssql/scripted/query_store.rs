@@ -300,6 +300,7 @@ async fn query_store_history_streams_runtime_and_wait_fragments_through_binding(
         ("id", Val::Int(1)),
         ("starts", Val::Text("2020-01-01T06:00:00Z".into())),
         ("ends", Val::Text("2020-01-01T07:00:00Z".into())),
+        ("has_older", Val::Int(1)),
     ]);
     let replica_row =
         NativeRow::of(&[("replica_group_id", Val::Int(1)), ("role_type", Val::Int(1)), ("replica_name", Val::Null)]);

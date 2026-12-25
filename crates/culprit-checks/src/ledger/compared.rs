@@ -18,7 +18,7 @@ use culprit_model::{
         share::{CallPattern, ComparedStatement, FollowedStatement, RankedStatements},
     },
 };
-use culprit_protocol::QueryIdGeneration;
+use culprit_protocol::{IntervalRecording, QueryIdGeneration};
 use std::{
     cmp::Reverse,
     collections::{BTreeMap, BTreeSet, btree_map::Entry},
@@ -60,8 +60,9 @@ pub(crate) fn of_window(intervals: &[RankedStatements]) -> Result<Ledger> {
         let Ok(read_at) = UtcInstant::parse(until) else { continue };
         let input = Digest::sha256(native_id.as_bytes());
         // They're all from one read, so a query has the same ID in each of them.
-        let query_ids = QueryIdGeneration::InTarget;
-        let read = ReadInterval { scope: String::new(), source: String::new(), query_ids, read_at, input };
+        // If the source began late in an hour, that's the same for all of them.
+        let (query_ids, recording) = (QueryIdGeneration::InTarget, IntervalRecording::Throughout);
+        let read = ReadInterval { scope: String::new(), source: String::new(), query_ids, recording, read_at, input };
         let Some(page) = page_of(read, interval)? else { continue };
         match pages.entry(page.hour) {
             Entry::Occupied(mut hour) => {

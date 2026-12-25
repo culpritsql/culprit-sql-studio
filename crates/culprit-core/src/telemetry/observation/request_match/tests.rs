@@ -73,6 +73,7 @@ fn request_refusals_distinguish_source_snapshot_and_history_rules() {
     snapshot.observed_from.clear();
     let history = source(SourceObservation::QueryHistory(QueryHistoryDescription {
         interval: TelemetryInterval { native_id: "interval".into(), from: FROM.into(), until: UNTIL.into() },
+        recording: culprit_protocol::IntervalRecording::Throughout,
         query_ids: culprit_protocol::QueryIdGeneration::InTarget,
         acquisition_owner: None,
         population_binding: QueryHistoryPopulationBinding::Unknown,

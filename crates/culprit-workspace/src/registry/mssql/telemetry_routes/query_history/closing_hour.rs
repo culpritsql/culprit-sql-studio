@@ -37,7 +37,12 @@ impl ClosingHour {
         let rows = if asks("AS metadata_from") {
             vec![NativeRow::of(&[("observed_at", Val::Text(utc(now))), ("metadata_from", Val::Null)])]
         } else if asks("runtime_stats_interval_id AS id") {
-            let ends = [("id", Val::Int(1)), ("starts", at("2020-01-01T06:00:00Z")), ("ends", at(RECORDED_END))];
+            let ends = [
+                ("id", Val::Int(1)),
+                ("starts", at("2020-01-01T06:00:00Z")),
+                ("ends", at(RECORDED_END)),
+                ("has_older", Val::Int(1)),
+            ];
             if self.ends <= now { vec![NativeRow::of(&ends)] } else { vec![] }
         } else if asks("sys.database_query_store_options") {
             vec![options(5, true)]

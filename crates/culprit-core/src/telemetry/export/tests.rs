@@ -353,6 +353,7 @@ fn non_mssql_targets_reject_mssql_counter_sets_operational_space_page_server_rea
         // Page-server reads must be rejected on non-MSSQL query history.
         let mut history: QueryHistoryDescription = serde_json::from_value(serde_json::json!({
             "interval": { "native_id": "period-1", "from": "2026-01-02T03:00:00Z", "until": "2026-01-02T04:00:00Z" },
+            "recording": { "kind": "throughout" },
             "query_ids": { "kind": "in-target" },
             "population_binding": { "kind": "unknown" },
             "waits": null,

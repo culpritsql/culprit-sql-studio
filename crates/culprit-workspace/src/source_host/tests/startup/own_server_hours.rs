@@ -8,7 +8,7 @@ use crate::registry::mssql::telemetry_routes::query_history::recorded_hours::{Re
 use chrono::{DateTime, TimeDelta, Utc};
 use culprit_collector::clock;
 use culprit_protocol::{CollectionStatus, DiagnosisRefusal};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 const SHOP: &str = "shop";
 const SLOW: i64 = 3;
@@ -85,6 +85,13 @@ fn about(incidents: &BTreeMap<String, Row>, query: i64) -> (&String, &Row) {
     one
 }
 
+async fn with(hours: RecordedHours) -> Collector {
+    let mut server = Server::new(SHOP, vec![]);
+    server.edition = ENTERPRISE;
+    server.hours = Some(hours);
+    Collector::with(vec![(server, "west")], None).await
+}
+
 fn last_seen(incident: &Row) -> DateTime<Utc> {
     culprit_model::parse_utc_instant(string(incident, "NativeLastSeenAt")).unwrap()
 }
@@ -95,10 +102,8 @@ async fn hours_of_a_server_of_its_own_open_incidents_that_outlive_a_restart_and_
     let hour = 3_600 - began.timestamp().rem_euclid(3_600);
     let next_hour = DateTime::from_timestamp(began.timestamp() + hour, 0).unwrap();
     let after = |hours: i64, minutes: i64| next_hour + TimeDelta::minutes(60 * hours + minutes);
-    let mut server = Server::new(SHOP, vec![]);
-    server.edition = ENTERPRISE;
-    server.hours = Some(RecordedHours { first_ends: after(-2, 0), hours: hours(), queries: QUERIES });
-    let collector = Collector::with(vec![(server, "west")], None).await;
+    let collector =
+        with(RecordedHours { first_ends: after(-2, 0), hours: hours(), queries: QUERIES, has_older: true }).await;
     let log = Log::default();
     let until = async |at: DateTime<Utc>| tokio::time::sleep((at - clock::now()).to_std().unwrap()).await;
     let run = async |script: std::pin::Pin<Box<dyn Future<Output = ()> + '_>>| {
@@ -137,6 +142,26 @@ async fn hours_of_a_server_of_its_own_open_incidents_that_outlive_a_restart_and_
     let restored = incidents(&third);
     assert_eq!(restored.keys().collect::<Vec<_>>(), opened.keys().collect::<Vec<_>>(), "nothing to compare yet");
     assert_eq!(last_seen(&restored[slow]), after(2, 0), "query 3 may be another one since the restore");
-    let hours = third.runtime.iter().map(|row| string(row, "IntervalUntil")).collect::<std::collections::BTreeSet<_>>();
+    let hours = third.runtime.iter().map(|row| string(row, "IntervalUntil")).collect::<BTreeSet<_>>();
     assert_eq!(hours.len(), 6, "every hour was read, also the one after the restore: {hours:?}");
+}
+
+/// The first of the hours may have begun before Query Store did. So only two hours before the heavy one were read as a
+/// whole, and that's too little to say that so much isn't normal. With weeks of hours before them, it's an incident, as the
+/// test above says.
+#[tokio::test(start_paused = true)]
+async fn the_first_hour_of_a_query_store_that_has_just_begun_doesnt_say_what_is_normal() {
+    let next_hour = clock::now().timestamp().div_euclid(3_600) * 3_600 + 3_600;
+    let after = |minutes: i64| DateTime::from_timestamp(next_hour + minutes * 60, 0).unwrap();
+    let hours = RecordedHours { first_ends: after(-120), hours: hours(), queries: QUERIES, has_older: false };
+    let collector = with(hours).await;
+    let log = Log::default();
+    let script = Box::pin(async { tokio::time::sleep((after(80) - clock::now()).to_std().unwrap()).await });
+    shard::during(&collector.runtime, &collector.config, &log, script).await;
+    let delivered = collector.delivered().await;
+    let read = delivered.runtime.iter().map(|row| string(row, "IntervalUntil")).collect::<BTreeSet<_>>();
+    assert_eq!(read.len(), 4, "its numbers are there all the same: {read:?}");
+    let opened = incidents(&delivered);
+    about(&opened, FAILS);
+    assert_eq!(opened.len(), 1, "{opened:#?}");
 }

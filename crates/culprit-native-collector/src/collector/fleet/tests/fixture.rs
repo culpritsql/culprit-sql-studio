@@ -185,6 +185,7 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
             let observation = match &request.selection {
                 CollectionSelection::QueryHistory { from, .. } => {
                     SourceObservation::QueryHistory(QueryHistoryDescription {
+                        recording: culprit_protocol::IntervalRecording::Throughout,
                         query_ids: culprit_protocol::QueryIdGeneration::InTarget,
                         acquisition_owner: None,
                         population_binding: culprit_protocol::QueryHistoryPopulationBinding::Unknown,

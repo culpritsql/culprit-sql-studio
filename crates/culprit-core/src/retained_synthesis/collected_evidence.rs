@@ -251,6 +251,7 @@ fn hour_of(
         scope,
         source: source.source.clone(),
         query_ids: history.query_ids.clone(),
+        recording: history.recording,
         read_at: UtcInstant::parse(capture.collected_until()).map_err(|_| locate_error!(invalid()))?,
         input: Digest::json(capture.original()).map_err(|_| locate_error!(invalid()))?,
     };

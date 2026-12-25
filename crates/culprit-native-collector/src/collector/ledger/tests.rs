@@ -187,6 +187,7 @@ fn read_of(
         scope: source.target.telemetry_id().unwrap(),
         source: "history".into(),
         query_ids: culprit_protocol::QueryIdGeneration::InTarget,
+        recording: culprit_protocol::IntervalRecording::Throughout,
         read_at: UtcInstant::parse(&interval.until).unwrap(),
         input: Digest::sha256(interval.native_id.as_bytes()),
     };

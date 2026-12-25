@@ -105,6 +105,7 @@ fn captured_from(
                 from: at(number).to_string(),
                 until: at(number + 1).to_string(),
             },
+            recording: culprit_protocol::IntervalRecording::Throughout,
             query_ids,
             acquisition_owner: Some(Box::new(owner)),
             population_catalog: Some(NativeRuntimePopulationCatalog {

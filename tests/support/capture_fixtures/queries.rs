@@ -29,6 +29,7 @@ fn history_source(engine: culprit_model::EngineId) -> CollectionDescription {
     database.engine = engine;
     manifest.source.source = "native-history-fixture".into();
     manifest.source.observation = SourceObservation::QueryHistory(QueryHistoryDescription {
+        recording: culprit_protocol::IntervalRecording::Throughout,
         query_ids: culprit_protocol::QueryIdGeneration::InTarget,
         acquisition_owner: None,
         population_catalog: Some(culprit_protocol::runtime_population::NativeRuntimePopulationCatalog {

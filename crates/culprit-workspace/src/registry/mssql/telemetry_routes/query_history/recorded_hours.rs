@@ -24,6 +24,8 @@ pub(crate) struct Runs {
 }
 
 pub(crate) struct RecordedHours {
+    /// Query Store has recorded for weeks before these hours. Otherwise somebody has just cleared it or switched it on.
+    pub(crate) has_older: bool,
     pub(crate) first_ends: DateTime<Utc>,
     pub(crate) hours: Vec<Vec<Runs>>,
     /// The text of each query that it has.
@@ -112,6 +114,7 @@ impl RecordedHours {
                 ("id", Val::Int(index as i64 + 1)),
                 ("starts", Val::Text(utc(self.ends(index) - TimeDelta::hours(1)))),
                 ("ends", Val::Text(utc(self.ends(index)))),
+                ("has_older", Val::Int(i64::from(self.has_older || index > 0))),
             ])
         };
         closed.map(row).take(*most as usize).collect()

@@ -5,9 +5,10 @@ use culprit_model::{Result, UtcInstant, parse_utc_instant};
 const COLUMNS: &str = "runtime_stats_interval_id AS id, CONVERT(varchar(40),start_time,127) AS starts, CONVERT(varchar(40),end_time,127) AS ends";
 pub const CLOCK: &str = "SELECT CONVERT(varchar(40),SYSUTCDATETIME(),127)+'Z' AS observed_at, (SELECT CONVERT(varchar(40),MIN(start_time),127) FROM sys.query_store_runtime_stats_interval) AS metadata_from OPTION(MAXDOP 1)";
 
-pub fn select(predicate: &str) -> String {
+/// `more` are columns that only one of the reads needs, each with a comma before it.
+pub fn select(more: &str, predicate: &str) -> String {
     format!(
-        "SELECT TOP (@P1) {COLUMNS} FROM sys.query_store_runtime_stats_interval WHERE {predicate} ORDER BY end_time,runtime_stats_interval_id OPTION(MAXDOP 1)"
+        "SELECT TOP (@P1) {COLUMNS}{more} FROM sys.query_store_runtime_stats_interval i WHERE {predicate} ORDER BY end_time,runtime_stats_interval_id OPTION(MAXDOP 1)"
     )
 }
 

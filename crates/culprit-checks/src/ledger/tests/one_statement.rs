@@ -12,7 +12,7 @@ use culprit_model::{
         share::{OmittedStatements, RankedStatements},
     },
 };
-use culprit_protocol::QueryIdGeneration;
+use culprit_protocol::{IntervalRecording, PartlyRecorded, QueryIdGeneration};
 
 const UPDATE: &str = "UPDATE app.orders SET state = @state WHERE id = @id";
 /// The source gave it the same hash.
@@ -64,12 +64,18 @@ struct Collector {
     incidents: Vec<HeavyStatement>,
     /// What the last hour said about each of them.
     after: Vec<AfterHour>,
+    /// Of the next hour that it reads.
+    recording: IntervalRecording,
 }
 
 impl Collector {
+    fn new() -> Self {
+        Self { pages: vec![], incidents: vec![], after: vec![], recording: IntervalRecording::Throughout }
+    }
+
     /// Nothing ran in the 24 hours before.
     fn after_a_quiet_day() -> Self {
-        let mut collector = Self { pages: vec![], incidents: vec![], after: vec![] };
+        let mut collector = Self::new();
         for hour in -24..0 {
             collector.read(hour, 1, &[]);
         }
@@ -101,6 +107,7 @@ impl Collector {
             scope: "database-1".into(),
             source: "history".into(),
             query_ids: QueryIdGeneration::InTarget,
+            recording: self.recording,
             read_at: UtcInstant::parse(&start(until).replace(":00:00", &format!(":{minute:02}:00"))).unwrap(),
             input: Digest::sha256(format!("{} {minute}", hour.0).as_bytes()),
         };
@@ -333,7 +340,7 @@ fn a_statement_that_the_read_does_not_list_can_have_the_hash_too() {
 #[test]
 fn a_weekly_job_is_known_by_a_week_that_had_another_name_for_it() {
     for texts in [[None, Some(UPDATE)], [Some(UPDATE), None]] {
-        let mut collector = Collector { pages: vec![], incidents: vec![], after: vec![] };
+        let mut collector = Collector::new();
         collector.read(-7 * 24, 1, &[seen(texts[0], "42")]);
         for hour in -24..0 {
             collector.read(hour, 1, &[]);
@@ -372,4 +379,34 @@ fn a_query_number_that_another_statement_has_by_now_brings_nothing_from_the_form
         assert_eq!(hours(UPDATE), [ten_minutes, between, none]);
         assert_eq!(hours(OTHER), [none, between, ten_minutes]);
     }
+}
+
+/// Somebody cleared or switched on the history in the middle of an hour. What it doesn't have can have run before.
+#[test]
+fn an_hour_that_may_have_begun_late_is_no_quiet_hour_and_says_nothing_about_what_is_normal() {
+    let after = |late: Option<i64>| {
+        let mut collector = Collector::after_a_quiet_day();
+        collector.read(0, 1, &[seen(Some(UPDATE), "42")]);
+        let after = [1, 2, 3, 4].map(|hour| {
+            collector.recording = match late {
+                Some(late) if late == hour => IntervalRecording::MaybePartly { because: PartlyRecorded::NothingOlder },
+                _ => IntervalRecording::Throughout,
+            };
+            collector.read(hour, 1, &[]);
+            collector.after[0]
+        });
+        (after, collector)
+    };
+    let (undecided, over) = (AfterHour::Undecided, AfterHour::Over { since: UtcHour(FIRST + 1) });
+    assert_eq!(after(None).0, [undecided, undecided, over, over]);
+    let (late, mut collector) = after(Some(2));
+    assert_eq!(late, [undecided, undecided, undecided, over], "it takes another quiet hour");
+
+    // A statement that is in none of the hours before can have run in the one that began late.
+    collector.recording = IntervalRecording::Throughout;
+    collector.read(5, 1, &[seen(Some(OTHER), "43")]);
+    assert_eq!(collector.incidents.len(), 1, "nobody knows whether it's new");
+    let (_, mut whole) = after(None);
+    whole.read(5, 1, &[seen(Some(OTHER), "43")]);
+    assert_eq!(whole.incidents.len(), 2);
 }

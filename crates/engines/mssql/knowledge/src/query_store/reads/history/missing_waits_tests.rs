@@ -16,7 +16,12 @@ fn hour(options: NativeRow) -> [Reply; 4] {
     let at = |hour: &str| Val::Text(format!("2020-01-01T{hour}:00:00Z"));
     [
         Ok(vec![options]),
-        Ok(vec![NativeRow::of(&[("id", Val::Int(1)), ("starts", at("06")), ("ends", at("07"))])]),
+        Ok(vec![NativeRow::of(&[
+            ("id", Val::Int(1)),
+            ("starts", at("06")),
+            ("ends", at("07")),
+            ("has_older", Val::Int(1)),
+        ])]),
         Ok(vec![replicas::fixture::row(7, 2, None)]),
         Ok(vec![NativeRow::of(&[("plan_id", Val::Int(4))])]),
     ]

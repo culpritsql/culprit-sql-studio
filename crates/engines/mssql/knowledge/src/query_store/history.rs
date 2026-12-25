@@ -6,7 +6,7 @@ use crate::row::{NativeRow, optional_boolean, text};
 use culprit_model::{Result, time::TelemetryInterval};
 use culprit_mssql_portable::reports::page_reads::PageServerReadAvailability;
 use culprit_protocol::{
-    NativeReadContext, QueryIdGeneration, runtime_population::NativeRuntimePopulationCatalog,
+    IntervalRecording, NativeReadContext, QueryIdGeneration, runtime_population::NativeRuntimePopulationCatalog,
     wait_semantics::WaitCaptureState,
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -16,6 +16,7 @@ const REPLICA_GROUP_DIMENSION: &str = "replica_group_id";
 #[derive(Clone)]
 pub struct HistoryMetadata {
     pub interval: TelemetryInterval,
+    pub recording: IntervalRecording,
     pub owner: NativeReadContext,
     pub query_ids: QueryIdGeneration,
     pub settings: HistorySettings,
@@ -56,6 +57,7 @@ impl HistoryMetadata {
         };
         QueryHistoryDescription {
             interval: self.interval.clone(),
+            recording: self.recording,
             acquisition_owner: Some(Box::new(self.owner.clone())),
             query_ids: self.query_ids.clone(),
             population_catalog: self.population_catalog.clone(),
@@ -183,6 +185,7 @@ mod tests {
                 observed_from: "2026-01-01T01:00:00Z".into(),
                 observed_until: "2026-01-01T01:00:01Z".into(),
             },
+            recording: IntervalRecording::Throughout,
             query_ids: QueryIdGeneration::Unknown { refusal: None },
             settings: HistorySettings {
                 layout: NativeLayout {

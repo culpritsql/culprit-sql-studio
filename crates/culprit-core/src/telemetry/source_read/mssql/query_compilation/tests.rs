@@ -142,6 +142,7 @@ fn originals_for(nomination: NativeQueryIdentity) -> Originals {
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::QueryHistory(QueryHistoryDescription {
             interval,
+            recording: culprit_protocol::IntervalRecording::Throughout,
             query_ids: culprit_protocol::QueryIdGeneration::InTarget,
             acquisition_owner: Some(Box::new(context.clone())),
             population_catalog: None,

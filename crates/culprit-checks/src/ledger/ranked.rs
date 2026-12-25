@@ -10,7 +10,7 @@ use culprit_model::{
         share::{RankedStatements, WorkMeasure},
     },
 };
-use culprit_protocol::QueryIdGeneration;
+use culprit_protocol::{IntervalRecording, QueryIdGeneration};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Raise it when an amount means something else than before, so that nobody compares the two.
@@ -46,6 +46,7 @@ pub struct ReadInterval {
     pub scope: String,
     pub source: String,
     pub query_ids: QueryIdGeneration,
+    pub recording: IntervalRecording,
     pub read_at: UtcInstant,
     pub input: Digest,
 }
@@ -66,7 +67,7 @@ pub fn page_of(read: ReadInterval, ranked: &RankedStatements) -> Result<Option<H
         read_at: read.read_at,
         input: read.input,
         covered,
-        skipped: false,
+        skipped: read.recording != IntervalRecording::Throughout,
         measured: measured.iter().map(|&measure| LedgerMeasure::Work(measure)).collect(),
         entries: BTreeMap::new(),
         left_out: BTreeMap::new(),

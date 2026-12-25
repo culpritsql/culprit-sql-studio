@@ -5,6 +5,7 @@ use serde_json::json;
 fn definition_delivery_mode_is_explicit_and_immutable_at_completion() {
     let history: QueryHistoryDescription = serde_json::from_value(json!({
         "interval": { "native_id": "period-4", "from": "2026-01-08T03:04:05Z", "until": "2026-01-08T04:04:05Z" },
+        "recording": { "kind": "throughout" },
         "query_ids": { "kind": "in-target" },
         "population_binding": { "kind": "unknown" },
         "waits": null,
@@ -31,6 +32,7 @@ fn definition_delivery_mode_is_explicit_and_immutable_at_completion() {
 fn round_trip_preserves_unknown_population_and_cannot_invent_membership_at_completion() {
     let wire = json!({
         "interval": { "native_id": "period-4", "from": "2026-01-08T03:04:05Z", "until": "2026-01-08T04:04:05Z" },
+        "recording": { "kind": "throughout" },
         "query_ids": { "kind": "in-target" },
         "population_binding": { "kind": "unknown" },
         "waits": null,
@@ -58,6 +60,7 @@ fn a_read_may_say_at_its_end_only_that_the_waits_are_missing() {
     let meaning = |name: &str| json!({ "native_name": name, "disposition": { "kind": "ignore" } });
     let history: QueryHistoryDescription = serde_json::from_value(json!({
         "interval": { "native_id": "period-4", "from": "2026-01-08T03:04:05Z", "until": "2026-01-08T04:04:05Z" },
+        "recording": { "kind": "throughout" },
         "query_ids": { "kind": "in-target" },
         "population_binding": { "kind": "unknown" },
         "waits": { "capture": "enabled", "coverage": "qualified", "categories": { "3": meaning("Lock") } },

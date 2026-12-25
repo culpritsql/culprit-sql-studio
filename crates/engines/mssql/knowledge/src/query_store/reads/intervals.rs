@@ -1,17 +1,20 @@
 //! Native interval boundaries have one projection and decoder for capture and scheduler discovery.
-use crate::row::{invalid_data, optional_text, text};
+use crate::row::{integer, invalid_data, optional_text, text};
 use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
 use crate::sql_time::UtcPredicate;
 use culprit_model::Result;
 use culprit_model::time::{TelemetryInterval, canonical_time};
-use culprit_protocol::CollectionStop;
-use culprit_protocol::collector_fleet::IntervalDiscoveryRequest;
+use culprit_protocol::{CollectionStop, IntervalRecording, PartlyRecorded, collector_fleet::IntervalDiscoveryRequest};
 
 use crate::query_store::intervals::{CLOCK, select};
 
+/// The interval in which Query Store was cleared or switched on has the borders of a whole one, but nothing from before.
+const HAS_OLDER: &str = ", CASE WHEN EXISTS (SELECT 1 FROM sys.query_store_runtime_stats_interval older WHERE older.start_time<i.start_time) THEN 1 ELSE 0 END AS has_older";
+
 pub(crate) fn exact_sql() -> String {
     select(
+        HAS_OLDER,
         "start_time=CONVERT(datetimeoffset,@P2,127) AND end_time=CONVERT(datetimeoffset,@P3,127) AND end_time<=SYSDATETIMEOFFSET()",
     )
 }
@@ -19,11 +22,14 @@ pub(crate) fn exact_sql() -> String {
 pub(crate) fn page_sql(continuation: bool) -> String {
     let predicate = "end_time>CONVERT(datetimeoffset,@P2,127) AND end_time<=CONVERT(datetimeoffset,@P3,127) AND end_time<=CONVERT(datetimeoffset,@P4,127)";
     if continuation {
-        select(&format!(
-            "{predicate} AND (end_time>CONVERT(datetimeoffset,@P5,127) OR (end_time=CONVERT(datetimeoffset,@P5,127) AND runtime_stats_interval_id>@P6))"
-        ))
+        select(
+            "",
+            &format!(
+                "{predicate} AND (end_time>CONVERT(datetimeoffset,@P5,127) OR (end_time=CONVERT(datetimeoffset,@P5,127) AND runtime_stats_interval_id>@P6))"
+            ),
+        )
     } else {
-        select(predicate)
+        select("", predicate)
     }
 }
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -56,7 +62,7 @@ fn decode(row: &crate::row::NativeRow) -> Result<TelemetryInterval> {
 pub async fn exact<R: SqlServerSession>(
     reader: &mut R,
     bounds: (chrono::DateTime<chrono::Utc>, chrono::DateTime<chrono::Utc>),
-) -> Result<TelemetryInterval> {
+) -> Result<(TelemetryInterval, IntervalRecording)> {
     let (from, until) = bounds;
     let unavailable = || culprit_model::Error::invalid(culprit_model::t!("collection.exact_closed_interval"));
     let endpoint = |at| UtcPredicate::Equal.parameter(at).map_err(|_| unavailable());
@@ -64,7 +70,11 @@ pub async fn exact<R: SqlServerSession>(
     let parameters = vec![SqlParameter::Integer(2), endpoint(from)?, endpoint(until)?];
     let rows = reader.query(&sql, parameters, 2).await.map_err(ReadError::into_error)?;
     let [row] = rows.as_slice() else { return Err(unavailable()) };
-    decode(row)
+    let recording = match integer(row, "has_older")? {
+        0 => IntervalRecording::MaybePartly { because: PartlyRecorded::NothingOlder },
+        _ => IntervalRecording::Throughout,
+    };
+    Ok((decode(row)?, recording))
 }
 pub async fn clock<R: SqlServerSession>(reader: &mut R) -> Result<(String, Option<String>)> {
     let rows = reader.query(CLOCK, vec![], 2).await.map_err(ReadError::into_error)?;

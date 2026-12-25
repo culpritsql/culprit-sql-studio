@@ -85,6 +85,7 @@ fn invalid_or_ambiguous_metrics_cannot_enter_an_export() {
 #[test]
 fn source_dimensions_are_explicit_and_do_not_require_replica_groups() {
     let mut history = QueryHistoryDescription {
+        recording: culprit_protocol::IntervalRecording::Throughout,
         query_ids: culprit_protocol::QueryIdGeneration::InTarget,
         acquisition_owner: None,
         population_binding: culprit_protocol::QueryHistoryPopulationBinding::Unknown,
@@ -139,6 +140,7 @@ fn query_only_records_get_stable_native_ids_but_unresolved_queries_do_not() {
         source: "fixture".into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::QueryHistory(QueryHistoryDescription {
+            recording: culprit_protocol::IntervalRecording::Throughout,
             query_ids: culprit_protocol::QueryIdGeneration::InTarget,
             acquisition_owner: None,
             population_binding: culprit_protocol::QueryHistoryPopulationBinding::Unknown,
@@ -308,6 +310,7 @@ fn export_refusals_distinguish_payload_identity_and_normalized_row() {
                 from: "2020-01-01T00:00:00Z".into(),
                 until: "2020-01-01T01:00:00Z".into(),
             },
+            recording: culprit_protocol::IntervalRecording::Throughout,
             query_ids: culprit_protocol::QueryIdGeneration::InTarget,
             acquisition_owner: None,
             population_binding: QueryHistoryPopulationBinding::Unknown,

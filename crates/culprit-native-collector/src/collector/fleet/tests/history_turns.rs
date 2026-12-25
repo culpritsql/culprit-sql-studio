@@ -333,6 +333,7 @@ impl FleetBackend<BuiltinCaptureFiles> for Shard {
             continuity: SourceContinuity::Unverified,
             observation: SourceObservation::QueryHistory(QueryHistoryDescription {
                 interval: hour,
+                recording: culprit_protocol::IntervalRecording::Throughout,
                 query_ids: culprit_protocol::QueryIdGeneration::InTarget,
                 acquisition_owner: Some(Box::new(owner)),
                 population_catalog: None,

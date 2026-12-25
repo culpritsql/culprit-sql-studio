@@ -121,6 +121,7 @@ fn role_is_observed_state_and_native_restart_changes_scope_without_creating_anot
 fn target_history_has_one_database_namespace_independent_of_native_replica_cohorts() {
     let mut target = source(SourcePartition::Target);
     target.observation = SourceObservation::QueryHistory(QueryHistoryDescription {
+        recording: culprit_protocol::IntervalRecording::Throughout,
         query_ids: culprit_protocol::QueryIdGeneration::InTarget,
         acquisition_owner: None,
         population_binding: culprit_protocol::QueryHistoryPopulationBinding::Unknown,

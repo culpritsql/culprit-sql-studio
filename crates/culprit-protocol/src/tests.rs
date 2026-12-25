@@ -509,6 +509,8 @@ fn export_protocol_declarations() {
     query_definitions::ObjectDefinitionRecord::<()>::export(&config).unwrap();
     QueryHistoryDescription::export(&config).unwrap();
     QueryIdGeneration::export(&config).unwrap();
+    IntervalRecording::export(&config).unwrap();
+    PartlyRecorded::export(&config).unwrap();
     QueryHistoryPopulationBinding::export(&config).unwrap();
     QueryHistoryPopulationBindingEntry::export(&config).unwrap();
     SampleHistoryDescription::export(&config).unwrap();
