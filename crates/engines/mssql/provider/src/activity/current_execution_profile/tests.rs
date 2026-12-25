@@ -65,8 +65,7 @@ async fn exact_held_request_threads_and_selected_parser_context_reuse_native_own
             &point.context,
             &point.work,
             &point.statement,
-            &point.workers_before,
-            &point.workers_after,
+            &point.workers,
             &point.profiles,
             &point.relational_inputs,
         ))

@@ -114,6 +114,7 @@ fn export_engine_declarations() {
     crate::request_work::execution_profile::MssqlOperatorThreadProfile::export(&config).unwrap();
     crate::request_work::execution_profile::MssqlParallelExchangeWait::export(&config).unwrap();
     crate::request_work::execution_profile::MssqlSelectedWorkerPoint::export(&config).unwrap();
+    crate::request_work::execution_profile::MssqlSelectedWorkers::export(&config).unwrap();
     crate::request_work::execution_profile::OutputRowsSoFar::export(&config).unwrap();
     crate::request_work::execution_profile::ParallelOperatorContext::export(&config).unwrap();
     crate::request_work::execution_profile::ParallelOperatorContextGap::export(&config).unwrap();

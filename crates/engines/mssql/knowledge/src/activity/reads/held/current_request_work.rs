@@ -219,9 +219,8 @@ impl<R: SqlServerSession> ActivityReader<R> {
     ) -> Result<CacheReading> {
         let allowance = payload_allowance(&self.options.budget)?;
         let recorded = origin.recorded_statement()?;
-        // An errored native read retires ReadSession's held client. Continuing would need a new
-        // acquisition/setup before the final generation check; it cannot preserve this source owner.
-        let rows = self
+        let connection = self.io.connection_generation();
+        let read = self
             .io
             .query(
                 &payloads::query(projection),
@@ -233,7 +232,10 @@ impl<R: SqlServerSession> ActivityReader<R> {
                 3,
             )
             .await
-            .map_err(ReadError::into_error)?;
+            .map_err(ReadError::into_error);
+        let Some(rows) = self.unless_refused(connection, read)? else {
+            return Ok(CacheReading::Unavailable(MssqlCurrentPlanUnavailable::PermissionDenied));
+        };
         if rows.len() > 2 {
             return Err(CollectionStop::RowLimit.error());
         }

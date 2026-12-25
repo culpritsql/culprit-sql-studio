@@ -22,7 +22,7 @@ use culprit_mssql::request_work::{
     execution_profile::{
         CurrentExecutionProfileEvidence, MssqlExecutionOperator, MssqlExecutionOperators,
         MssqlExecutionOperatorsUnavailable, MssqlExecutionProfiles, MssqlExecutionProfilesUnavailable,
-        MssqlOperatorThreadCounters, MssqlOperatorThreadProfile, MssqlSelectedWorkerPoint,
+        MssqlOperatorThreadCounters, MssqlOperatorThreadProfile, MssqlSelectedWorkerPoint, MssqlSelectedWorkers,
     },
     original::MssqlCurrentRequestPlan,
     workers::{MssqlWorkerBinding, MssqlWorkerTask, MssqlWorkerWait},
@@ -259,16 +259,14 @@ pub fn current_execution_profile_result(
         membership: FocusedRequestMembership::Observed,
         statement: request.original.statement.clone(),
         work: Some(work),
-        workers_before: Some(MssqlSelectedWorkerPoint {
-            observed_at: "2020-01-01T12:00:03.2Z".into(),
-            tasks,
-            limited: false,
-        }),
-        workers_after: Some(MssqlSelectedWorkerPoint {
-            observed_at: "2020-01-01T12:00:03.7Z".into(),
-            tasks: after,
-            limited: false,
-        }),
+        workers: MssqlSelectedWorkers::Observed {
+            before: MssqlSelectedWorkerPoint { observed_at: "2020-01-01T12:00:03.2Z".into(), tasks, limited: false },
+            after: MssqlSelectedWorkerPoint {
+                observed_at: "2020-01-01T12:00:03.7Z".into(),
+                tasks: after,
+                limited: false,
+            },
+        },
         profiles: MssqlExecutionProfiles::Observed {
             observed_from: "2020-01-01T12:00:03.3Z".into(),
             observed_until: "2020-01-01T12:00:03.6Z".into(),
@@ -283,8 +281,7 @@ pub fn current_execution_profile_result(
             point.binding = FocusedRequestBinding::ParticipantChanged;
             point.membership = FocusedRequestMembership::NotObserved;
             point.work = None;
-            point.workers_before = None;
-            point.workers_after = None;
+            point.workers = MssqlSelectedWorkers::NotCollected;
             point.profiles =
                 MssqlExecutionProfiles::Unavailable { reason: MssqlExecutionProfilesUnavailable::ParticipantChanged };
         }
@@ -293,7 +290,8 @@ pub fn current_execution_profile_result(
                 MssqlExecutionProfiles::Unavailable { reason: MssqlExecutionProfilesUnavailable::LayoutUnavailable }
         }
         ExecutionProfileCase::UnknownWorker => {
-            point.workers_after.as_mut().unwrap().tasks[0].worker.as_mut().unwrap().created_ms_ticks = Some("11".into())
+            let MssqlSelectedWorkers::Observed { after, .. } = &mut point.workers else { panic!() };
+            after.tasks[0].worker.as_mut().unwrap().created_ms_ticks = Some("11".into())
         }
         ExecutionProfileCase::Empty => {
             let MssqlExecutionProfiles::Observed { rows, operators, .. } = &mut point.profiles else { panic!() };

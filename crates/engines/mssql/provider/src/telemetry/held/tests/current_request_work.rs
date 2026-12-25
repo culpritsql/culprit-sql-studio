@@ -115,7 +115,7 @@ async fn cancellation_failure_and_unconfirmed_close_keep_the_original_owner_and_
 async fn cache_native_error_stops_before_a_retired_owner_can_require_replacement_setup_or_publish() {
     let origin = culprit_mssql_knowledge::activity::reads::held::current_request_work_fixture::native_origin().await;
     for cache_endpoint in [4, 5] {
-        for code in [ErrorCode::PermissionDenied, ErrorCode::QueryFailed, ErrorCode::Unsupported] {
+        for code in [ErrorCode::QueryFailed, ErrorCode::Unsupported] {
             let mut replies = culprit_mssql_knowledge::activity::reads::held::current_request_work_fixture::replies();
             replies[cache_endpoint] = Err(ReadError::Source(Error::new(code, "controlled native cache failure")));
             let io = culprit_mssql_knowledge::activity::reads::held::current_request_work_fixture::io(replies);

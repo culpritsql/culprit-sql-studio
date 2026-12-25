@@ -88,7 +88,7 @@ impl ParallelOperatorContext {
             result.add_gap(ParallelOperatorContextGap::LimitedProfiles);
             return Ok(result);
         }
-        let Some((before, after)) = point.workers_before.as_ref().zip(point.workers_after.as_ref()) else {
+        let Some((before, after)) = point.workers.points() else {
             result.add_gap(ParallelOperatorContextGap::UnverifiedTask);
             return Ok(result);
         };
@@ -100,7 +100,7 @@ impl ParallelOperatorContext {
             result.add_gap(ParallelOperatorContextGap::PlanUnavailable);
             return Ok(result);
         }
-        let profile = ProfileContext::new(point, rows, operators, after, observed_from, observed_until);
+        let profile = ProfileContext::new(point, rows, operators, (before, after), observed_from, observed_until);
         for row in rows {
             result.observe(row, &profile);
         }
@@ -200,7 +200,7 @@ impl<'a> ProfileContext<'a> {
         point: &'a MssqlCurrentExecutionProfilePoint<Focus>,
         rows: &'a [MssqlOperatorThreadProfile],
         operators: &'a MssqlExecutionOperators,
-        after: &'a MssqlSelectedWorkerPoint,
+        (before, after): (&'a MssqlSelectedWorkerPoint, &'a MssqlSelectedWorkerPoint),
         from: &'a str,
         until: &'a str,
     ) -> Self {
@@ -210,11 +210,7 @@ impl<'a> ProfileContext<'a> {
         for row in rows {
             let Some(address) = row.task_address.as_deref() else { continue };
             task_nodes.entry(address).or_default().insert(row.node_id);
-            let task = point
-                .workers_before
-                .as_ref()
-                .and_then(|before| before.same_assigned_task(after, point.focus.actor(), address));
-            if let Some(task) = task {
+            if let Some(task) = before.same_assigned_task(after, point.focus.actor(), address) {
                 checked_tasks.insert(address, task);
                 node_tasks.entry(row.node_id).or_default().insert(address);
             }

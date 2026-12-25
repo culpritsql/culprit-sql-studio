@@ -186,6 +186,20 @@ impl<R: SqlServerSession> ActivityReader<R> {
     pub fn connection_generation(&self) -> Option<u64> {
         self.io.connection_generation()
     }
+    /// What SQL Server refused to show costs only that part of an answer. The read goes on if the refusal left it its
+    /// connection, and every other error still stops it.
+    fn unless_refused<T>(&self, connection: Option<u64>, read: Result<T>) -> Result<Option<T>> {
+        match read {
+            Err(error)
+                if error.code == ErrorCode::PermissionDenied
+                    && connection.is_some()
+                    && connection == self.io.connection_generation() =>
+            {
+                Ok(None)
+            }
+            read => read.map(Some),
+        }
+    }
     pub fn query_count(&self) -> u32 {
         self.io.queries()
     }

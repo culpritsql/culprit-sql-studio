@@ -4,6 +4,7 @@ use super::current_request_work_fixture::{
 use super::*;
 use crate::activity::reads::held::{IdentityDetail, ReadOptions};
 use crate::instance::fixture::{epoch, metadata};
+use crate::request_work::MssqlCurrentPlanUnavailable;
 use crate::request_work::original::{
     MssqlCurrentRequestPlan, MssqlCurrentRequestWork, MssqlCurrentRequestWorkObservation, NativeCurrentWorkRead,
 };
@@ -184,6 +185,23 @@ async fn independent_cache_change_or_successful_unavailability_preserves_request
         );
     }
 }
+/// The plan cache can be hidden from a login that sees the request itself.
+#[tokio::test]
+async fn a_refused_plan_cache_keeps_the_counters_of_the_request() {
+    let origin = native_origin().await;
+    let mut native = replies();
+    native[4] = Err(crate::session::scripted::refusal(ErrorCode::PermissionDenied, 300));
+    assert!(native.remove(5).is_ok());
+    let (result, reader) = read_native(native, &origin).await;
+    let read = result.unwrap();
+    assert_eq!(reader.query_count(), 9, "the cache isn't asked again after its refusal");
+    assert_eq!(work(&read).reads, Some(Counter::new(9_007_199_254_740_993)));
+    assert_eq!(
+        work(&read).current_plan,
+        MssqlCurrentRequestPlan::Unavailable { reason: MssqlCurrentPlanUnavailable::PermissionDenied }
+    );
+}
+
 #[tokio::test]
 async fn role_member_process_database_or_clock_conflicts_never_publish_borrowed_context() {
     let origin = native_origin().await;

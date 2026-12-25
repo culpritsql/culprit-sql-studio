@@ -10,6 +10,7 @@ fn no_observations() -> CurrentExecutionProfileEvidence {
         profile_nodes: 0,
         profiles_limited: false,
         tasks_limited: false,
+        workers_hidden: false,
         nodes_limited: false,
         nodes: vec![],
         relational_inputs: None,
@@ -108,6 +109,73 @@ fn uneven_output_requires_every_thread_counter_and_preserves_bigint_precision() 
     assert!(evidence.is_valid());
     assert_eq!(mechanisms(&evidence), [message!("view.execution_profile.no_pattern")]);
     assert!(
-        limitations(&evidence, SourceState::Collected).contains(&message!("view.execution_profile.counters_unknown"))
+        limitations(&evidence, ExecutionProfileAvailability::Observed, SourceState::Collected)
+            .contains(&message!("view.execution_profile.counters_unknown"))
     );
+}
+
+/// One thread of one operator whose worker nobody could check.
+fn unchecked_thread() -> CurrentExecutionProfileEvidence {
+    let range = ExecutionThreadRange { observed: 1, interpreted: 0, negative: 0, minimum: None, maximum: None };
+    CurrentExecutionProfileEvidence {
+        profile_rows: 1,
+        profile_nodes: 1,
+        nodes: vec![ExecutionProfileNodeEvidence {
+            node_id: 3,
+            rows_returned: range.clone(),
+            estimated_rows: range.clone(),
+            rows_read: range.clone(),
+            elapsed_ms: range.clone(),
+            physical_reads: range.clone(),
+            spill_write_pages: range,
+            threads: vec![ExecutionProfileThreadEvidence {
+                thread_id: 1,
+                task_context: ExecutionTaskContext::Unavailable,
+                endpoint_wait: None,
+                preemptive: None,
+            }],
+            input_rows: None,
+            output_so_far: None,
+            operator: None,
+        }],
+        ..no_observations()
+    }
+}
+
+#[test]
+fn hidden_workers_are_named_with_the_right_that_shows_them() {
+    let hidden = message!("view.execution_profile.workers_hidden");
+    let unverified = message!("view.execution_profile.task_unverified");
+    let right = crate::activity::reads::visibility::missing_right();
+    let said = |evidence: &CurrentExecutionProfileEvidence| {
+        let messages = limitations(evidence, ExecutionProfileAvailability::Observed, SourceState::Collected);
+        [&hidden, &right, &unverified].map(|message| messages.contains(message))
+    };
+    let mut evidence = unchecked_thread();
+    assert!(evidence.is_valid());
+    assert_eq!(said(&evidence), [false, false, true]);
+    evidence.workers_hidden = true;
+    assert!(evidence.is_valid());
+    assert_eq!(said(&evidence), [true, true, false]);
+
+    evidence.nodes[0].threads[0].task_context = ExecutionTaskContext::CheckedAtBounds;
+    assert!(!evidence.is_valid(), "a hidden worker can't have been checked");
+    let limited = CurrentExecutionProfileEvidence { tasks_limited: true, ..unchecked_thread() };
+    assert!(limited.is_valid());
+    assert!(!CurrentExecutionProfileEvidence { workers_hidden: true, ..limited }.is_valid());
+}
+
+#[test]
+fn a_refused_profile_says_so_and_names_the_right() {
+    let right = crate::activity::reads::visibility::missing_right();
+    let words = |reason| -> Vec<_> {
+        let profiles = ExecutionProfileAvailability::Unavailable { reason };
+        no_observations().incident_history_words(profiles, SourceState::Collected).collect()
+    };
+    let denied = words(MssqlExecutionProfilesUnavailable::PermissionDenied);
+    assert_eq!(denied[0], message!("view.execution_profile.denied"));
+    assert!(denied.contains(&right));
+    let hidden = words(MssqlExecutionProfilesUnavailable::MetadataHidden);
+    assert_eq!(hidden[0], message!("view.execution_profile.unavailable"));
+    assert!(!hidden.contains(&right));
 }

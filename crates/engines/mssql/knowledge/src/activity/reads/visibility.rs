@@ -1,4 +1,11 @@
 //! Positive native permission checks do not infer authority from an endpoint or login label.
+use culprit_model::{i18n::Message, message};
+
+/// The right that shows what belongs to the whole server: its workers, tasks, running plans and their tempdb pages.
+pub fn missing_right() -> Message {
+    message!("view.mssql_rights.server_state")
+}
+
 pub fn server_state() -> &'static str {
     r#"CASE WHEN CAST(SERVERPROPERTY('EngineEdition') AS int)=5 THEN
  CASE WHEN DB_NAME()<>'master' AND IS_SRVROLEMEMBER('##MS_ServerStateReader##')=1

@@ -6,7 +6,7 @@ use culprit_model::identity::{FocusedRequestBinding, FocusedRequestMembership};
 use culprit_mssql::request_work::execution_profile::{
     CurrentExecutionProfileEvidence, ExecutionTaskContext, MAX_EXECUTION_PROFILE_ROWS, MssqlExecutionOperators,
     MssqlExecutionOperatorsUnavailable, MssqlExecutionProfiles, MssqlOperatorThreadCounters,
-    MssqlOperatorThreadProfile, MssqlSelectedWorkerPoint,
+    MssqlOperatorThreadProfile, MssqlSelectedWorkerPoint, MssqlSelectedWorkers,
 };
 use culprit_mssql::request_work::execution_profile::{NativeExecutionFocus, NativeExecutionPoint};
 use culprit_mssql::request_work::workers::{MssqlWorkerBinding, MssqlWorkerTask};
@@ -78,16 +78,14 @@ fn native_point() -> (NativeExecutionPoint, ActivityRequestFocus) {
         membership: FocusedRequestMembership::Observed,
         statement,
         work: Some(work),
-        workers_before: Some(MssqlSelectedWorkerPoint {
-            observed_at: "2020-01-01T12:00:00.55Z".into(),
-            tasks: tasks.clone(),
-            limited: false,
-        }),
-        workers_after: Some(MssqlSelectedWorkerPoint {
-            observed_at: "2020-01-01T12:00:00.8Z".into(),
-            tasks,
-            limited: false,
-        }),
+        workers: MssqlSelectedWorkers::Observed {
+            before: MssqlSelectedWorkerPoint {
+                observed_at: "2020-01-01T12:00:00.55Z".into(),
+                tasks: tasks.clone(),
+                limited: false,
+            },
+            after: MssqlSelectedWorkerPoint { observed_at: "2020-01-01T12:00:00.8Z".into(), tasks, limited: false },
+        },
         profiles: MssqlExecutionProfiles::Observed {
             observed_from: "2020-01-01T12:00:00.6Z".into(),
             observed_until: "2020-01-01T12:00:00.7Z".into(),
@@ -164,16 +162,16 @@ fn native_negative_and_unknown_thread_counts_withhold_only_the_observed_comparis
 fn worker_address_without_reciprocal_generation_and_known_actor_cannot_supply_task_wait_attribution() {
     for defect in ["worker-generation", "task-generation", "actor-generation", "missing-before"] {
         let mut point = point();
+        let MssqlSelectedWorkers::Observed { before, after } = &mut point.workers else { panic!() };
         match defect {
             "missing-before" => {
-                point.workers_before.as_mut().unwrap().tasks.remove(0);
+                before.tasks.remove(0);
             }
             "actor-generation" => {
-                point.workers_after.as_mut().unwrap().tasks[0].request.as_mut().unwrap().session.generation =
-                    "2020-01-01T10:00:01.0030000".into();
+                after.tasks[0].request.as_mut().unwrap().session.generation = "2020-01-01T10:00:01.0030000".into();
             }
             _ => {
-                let worker = point.workers_after.as_mut().unwrap().tasks[0].worker.as_mut().unwrap();
+                let worker = after.tasks[0].worker.as_mut().unwrap();
                 if defect == "worker-generation" {
                     worker.created_ms_ticks = Some("11".into())
                 } else {

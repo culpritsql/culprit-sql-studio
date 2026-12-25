@@ -45,7 +45,7 @@ pub mod queries;
 
 // Advance this policy when retained interpretation changes, including builds sharing a package version.
 // Revision 31 explains a page wait from the poll that recorded it, also when no follow-up could look at it.
-pub const BUILTIN_RULES_VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), "/retained-diagnosis-31");
+pub const BUILTIN_RULES_VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), "/retained-diagnosis-32");
 
 pub struct ChecksSynthesizer {
     pipeline: Arc<culprit_core::analysis::Pipeline>,

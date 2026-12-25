@@ -59,7 +59,7 @@ fn registered_source_versions_include_native_acquisition_policy_revisions() {
             ("mssql.focused-compiler-admission", 4),
             ("mssql.focused-shared-compiler-admission", 4),
             ("mssql.current-request-work", 2),
-            ("mssql.current-execution-profile", 3),
+            ("mssql.current-execution-profile", 4),
             ("mssql.current-request-memory", 7),
             ("mssql.focused-request-memory", 7),
             ("mssql.cache-entry-memory", 3),

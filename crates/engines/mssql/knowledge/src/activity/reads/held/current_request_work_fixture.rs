@@ -2,7 +2,7 @@ use crate::instance::fixture::{epoch, metadata};
 use crate::local_source::Context;
 use crate::request_work::mssql_request_statement_identity;
 use crate::row::{NativeRow, Val, replace};
-use crate::session::scripted::FakeRead;
+use crate::session::scripted::{FakeRead, refused_only_this_statement};
 use crate::session::{ReadError, ReadResult, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
 use culprit_model::{ActivityKey, NativeActivityIdentity, NativeIdentity};
@@ -47,13 +47,13 @@ impl SqlServerSession for Io {
     }
     async fn query(&mut self, sql: &str, parameters: Vec<SqlParameter>, limit: usize) -> ReadResult<Vec<NativeRow>> {
         self.trace.calls.lock().unwrap().push(sql.into());
-        // ReadSession retires its held client on a Source error. Record any later invocation that
-        // would require replacement acquisition; this fake never opens a connection or invents SET work.
+        // ReadSession keeps its client after a refused statement and retires it on any other Source error. Record any
+        // later invocation that would require replacement acquisition; this fake never opens a connection.
         if self.trace.retired_after_error.load(Ordering::SeqCst) {
             self.trace.reads_requiring_replacement.fetch_add(1, Ordering::SeqCst);
         }
         let result = self.inner.query(sql, parameters, limit).await;
-        if matches!(&result, Err(ReadError::Source(_))) {
+        if matches!(&result, Err(error @ ReadError::Source(_)) if !refused_only_this_statement(error)) {
             self.trace.retired_after_error.store(true, Ordering::SeqCst);
         }
         result

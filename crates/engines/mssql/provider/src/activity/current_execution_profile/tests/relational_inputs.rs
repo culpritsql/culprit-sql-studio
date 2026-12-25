@@ -98,8 +98,7 @@ async fn original_module_and_same_request_plan_use_the_shared_parser_and_one_ind
         &point.context,
         &point.work,
         &point.statement,
-        &point.workers_before,
-        &point.workers_after,
+        &point.workers,
         &point.profiles,
         &point.relational_inputs,
     ))

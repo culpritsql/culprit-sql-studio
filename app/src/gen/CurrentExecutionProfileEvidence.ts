@@ -2,4 +2,8 @@
 import type { ExecutionProfileNodeEvidence } from "./ExecutionProfileNodeEvidence";
 import type { MssqlExecutionRelationalInputs } from "./MssqlExecutionRelationalInputs";
 
-export type CurrentExecutionProfileEvidence = { profile_rows: number, profile_nodes: number, profiles_limited: boolean, nodes_limited: boolean, tasks_limited: boolean, nodes: Array<ExecutionProfileNodeEvidence>, relational_inputs: MssqlExecutionRelationalInputs | null, };
+export type CurrentExecutionProfileEvidence = { profile_rows: number, profile_nodes: number, profiles_limited: boolean, nodes_limited: boolean, tasks_limited: boolean, 
+/**
+ * SQL Server refused to show the request's workers. Their waits are unknown, not absent.
+ */
+workers_hidden: boolean, nodes: Array<ExecutionProfileNodeEvidence>, relational_inputs: MssqlExecutionRelationalInputs | null, };

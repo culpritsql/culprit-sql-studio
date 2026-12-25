@@ -3,7 +3,7 @@
 use super::{
     CurrentExecutionProfileEvidence, ExecutionFocus, ExecutionProfileAvailability, ExecutionTaskContext,
     MAX_PRESENTED_EXECUTION_NODES, MssqlCurrentExecutionProfilePoint, MssqlExecutionOperators, MssqlExecutionProfiles,
-    ParallelOperatorContext,
+    MssqlExecutionProfilesUnavailable, ParallelOperatorContext,
 };
 use culprit_model::{
     Result, SourceState,
@@ -31,7 +31,7 @@ impl CurrentExecutionProfileEvidence {
         profiles: ExecutionProfileAvailability,
         source_state: SourceState,
     ) -> impl Iterator<Item = Message> {
-        std::iter::once(summary(self, profiles)).chain(limitations(self, source_state))
+        std::iter::once(summary(self, profiles)).chain(limitations(self, profiles, source_state))
     }
 
     pub(crate) fn explain<Focus: ExecutionFocus>(
@@ -63,7 +63,7 @@ impl CurrentExecutionProfileEvidence {
             mechanisms: mechanisms(self),
             investigation: investigation.into(),
             verify: verify.into(),
-            limitations: limitations(self, source_state),
+            limitations: limitations(self, profiles.availability(), source_state),
         };
         append_availability(profiles, &mut explanation.limitations);
         operator_context::append(self, &mut explanation);
@@ -113,7 +113,7 @@ fn mechanisms(evidence: &CurrentExecutionProfileEvidence) -> Vec<Message> {
 
 fn append_availability(profiles: &MssqlExecutionProfiles, limitations: &mut Vec<Message>) {
     match profiles {
-        MssqlExecutionProfiles::Unavailable { .. } => limitations.push(message!("view.execution_profile.unavailable")),
+        MssqlExecutionProfiles::Unavailable { reason } => limitations.push(unavailable(*reason)),
         MssqlExecutionProfiles::Observed { rows, operators, .. } => {
             if rows.is_empty() {
                 limitations.push(message!("view.execution_profile.not_observed"));
@@ -127,15 +127,21 @@ fn append_availability(profiles: &MssqlExecutionProfiles, limitations: &mut Vec<
 
 fn summary(evidence: &CurrentExecutionProfileEvidence, profiles: ExecutionProfileAvailability) -> Message {
     match profiles {
-        ExecutionProfileAvailability::Unavailable { .. } => {
-            culprit_model::message!("view.execution_profile.unavailable")
-        }
+        ExecutionProfileAvailability::Unavailable { reason } => unavailable(reason),
         ExecutionProfileAvailability::NotObserved => culprit_model::message!("view.execution_profile.not_observed"),
         _ => culprit_model::message!(
             "view.execution_profile.summary",
             threads = evidence.profile_rows,
             nodes = evidence.profile_nodes
         ),
+    }
+}
+
+fn unavailable(reason: MssqlExecutionProfilesUnavailable) -> Message {
+    if reason == MssqlExecutionProfilesUnavailable::PermissionDenied {
+        message!("view.execution_profile.denied")
+    } else {
+        message!("view.execution_profile.unavailable")
     }
 }
 
@@ -152,7 +158,11 @@ fn digits(value: impl ToString) -> MessageValue {
     MessageValue::Digits(value.to_string())
 }
 
-fn limitations(evidence: &CurrentExecutionProfileEvidence, source_state: SourceState) -> Vec<Message> {
+fn limitations(
+    evidence: &CurrentExecutionProfileEvidence,
+    profiles: ExecutionProfileAvailability,
+    source_state: SourceState,
+) -> Vec<Message> {
     let mut reasons = vec![
         message!("view.execution_profile.population"),
         message!("view.execution_profile.clocks"),
@@ -170,11 +180,20 @@ fn limitations(evidence: &CurrentExecutionProfileEvidence, source_state: SourceS
             count = MessageValue::Digits(MAX_PRESENTED_EXECUTION_NODES.to_string())
         ));
     }
-    if evidence
-        .nodes
-        .iter()
-        .flat_map(|node| &node.threads)
-        .any(|thread| thread.task_context != ExecutionTaskContext::CheckedAtBounds)
+    let denied =
+        ExecutionProfileAvailability::Unavailable { reason: MssqlExecutionProfilesUnavailable::PermissionDenied };
+    if evidence.workers_hidden {
+        reasons.push(message!("view.execution_profile.workers_hidden"));
+    }
+    if evidence.workers_hidden || profiles == denied {
+        reasons.push(crate::activity::reads::visibility::missing_right());
+    }
+    if !evidence.workers_hidden
+        && evidence
+            .nodes
+            .iter()
+            .flat_map(|node| &node.threads)
+            .any(|thread| thread.task_context != ExecutionTaskContext::CheckedAtBounds)
     {
         reasons.push(message!("view.execution_profile.task_unverified"));
     }

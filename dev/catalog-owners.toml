@@ -165,6 +165,7 @@ prefixes = [
   "view.metadata_queue.summary.",
   "view.mi_resources.",
   "view.mssql_agent_jobs.",
+  "view.mssql_rights.",
   "view.numa_nodes.",
   "view.output_grant_retention.",
   "view.page_holders.",
