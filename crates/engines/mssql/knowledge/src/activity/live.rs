@@ -273,6 +273,7 @@ mod tests {
             wait: None,
             query_hash: None,
             statement_identity: request_id.map(|_| NativeIdentity::new("stmt-1")),
+            code: None,
             client: Some(ActivityClient {
                 user: Some("app_user".into()),
                 application: Some(app.into()),

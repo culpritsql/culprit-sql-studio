@@ -1,12 +1,14 @@
-use super::fixture::{endpoint, entries, fields, native_lock, replies};
+use super::fixture::{actors, endpoint, entries, fields, native_lock, replies};
 use super::*;
 use crate::activity::MssqlActivityPoint;
 use crate::activity::locks::{
     MssqlActivityLock, MssqlObjectLockAvailability, MssqlObjectLockMode, MssqlObjectLockPoint,
 };
 use crate::activity::reads::held::ActivityReader;
-use crate::activity::reads::held::blocking::fixture::reader;
+use crate::activity::reads::held::blocking::fixture::{lookup_of, reader};
 use crate::activity::reads::held::blocking::metadata_locks::data::NativeEntry;
+use crate::activity::reads::held::fixture::without_statement;
+use crate::activity::reads::held::page_targets::fixture::participant;
 use crate::row::Val;
 use crate::session::ReadError;
 use crate::session::scripted::{FakeRead, refusal};
@@ -80,6 +82,29 @@ async fn selected_schema_wait_pays_two_same_reader_snapshots_and_proves_the_full
     assert!(observed.frame.context.target.database().unwrap().incarnation.is_none());
     assert_eq!(current.close().await, SourceShutdown::Quiescent);
     assert_eq!(current.session().closed, 1);
+}
+
+/// The schema change also keeps a batch from being compiled, and until then SQL Server names no statement of it.
+#[tokio::test]
+async fn a_request_that_waits_before_its_first_statement_still_finds_its_blocker() {
+    let compiling = without_statement(&actors()[0]);
+    let lookup = lookup_of(compiling.clone()).await;
+    for now in [compiling, actors()[0].clone()] {
+        let check = participant(0, &now);
+        let checked = check.columns().map(|(name, value)| (name, value.clone())).collect::<Vec<_>>();
+        let mut locks = endpoint(entries());
+        locks[1] = fields(&locks[1], &checked);
+        let mut values = replies(locks.clone(), locks);
+        values[3].as_mut().unwrap()[0] = now;
+        values[7] = Ok(vec![check]);
+        let mut current = reader(values, CollectionBudget::default());
+        let read = current.capture_focused_blocking_with_profile(&lookup, None).await.unwrap();
+        assert_eq!(read.outcome.binding, FocusedRequestBinding::Matched);
+        assert_eq!(read.request_end, BlockingRequestState::SameStatement);
+        assert_eq!(read.closure.status, BlockingClosureStatus::Observed);
+        assert!(qualified_cascade(&read.frame.rows));
+        assert_eq!(current.close().await, SourceShutdown::Quiescent);
+    }
 }
 
 #[tokio::test]

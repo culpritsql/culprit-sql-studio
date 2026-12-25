@@ -219,6 +219,7 @@ fn every_existing_pointer_stage_is_curated_without_publishing_its_original_targe
             DiagnosticSignal::Mssql(MssqlDiagnosticSignal::LogRateGovernance {
                 key: actor.key.clone(),
                 statement_identity: actor.statement_identity.clone(),
+                code: None,
             }),
             culprit_model::UtcInstant::parse(&source.observation.activity().unwrap().at).unwrap(),
             focus.basis.as_ref().clone(),

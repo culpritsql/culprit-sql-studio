@@ -284,3 +284,35 @@ fn missing_waiter_missing_gateway_duplicate_or_replaced_statement_never_settles_
         );
     }
 }
+
+/// The first poll finds a batch before SQL Server names a statement of it. The next one finds its first statement.
+#[test]
+fn a_batch_that_starts_to_run_stays_the_same_incident() {
+    use culprit_mssql::request_work::{mssql_request_code, mssql_request_statement_identity};
+    let polled = |number, handle: &str, statement: bool| {
+        let (_, _, rows) = baseline();
+        let mut row = rows[0].1.clone();
+        row.statement_identity = statement.then(|| mssql_request_statement_identity(handle, 0, -1, 7).unwrap());
+        row.code = (!statement).then(|| mssql_request_code(handle, 7).unwrap());
+        request_memory::memory_frame(number, vec![row], true)
+    };
+    let compiling = observe(&polled(1, "AB12", false), None);
+    assert_eq!(compiling.checkpoint.episodes.len(), 1);
+    let asked = |update: &super::DiagnosticObservationUpdate| {
+        update.focuses.iter().any(|(_, focus)| {
+            matches!(
+                focus,
+                DiagnosticFocus::Mssql(crate::telemetry::MssqlDiagnosticFocus::CompilationAdmission { focus })
+                    if focus.is_compilation_admission_focus()
+            )
+        })
+    };
+    assert!(asked(&compiling), "SQL Server named the text, so the question can find the request again");
+    let running = observe(&polled(2, "AB12", true), Some(&compiling.checkpoint));
+    let ids = |update: &super::DiagnosticObservationUpdate| {
+        update.checkpoint.episodes.iter().map(|episode| episode.id.clone()).collect::<Vec<_>>()
+    };
+    assert_eq!(ids(&running), ids(&compiling));
+    let another = observe(&polled(2, "CD12", true), Some(&compiling.checkpoint));
+    assert_eq!(ids(&another).len(), 2, "another text is another incident");
+}

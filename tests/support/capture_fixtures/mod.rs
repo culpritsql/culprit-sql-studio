@@ -434,6 +434,7 @@ pub fn activity_sample() -> ActivityObservation {
         request_counters: Some(ActivityCounters::default()),
         wait: None,
         query_hash: None,
+        code: None,
         statement_identity: None,
         client: None,
         statement: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },

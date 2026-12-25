@@ -282,6 +282,7 @@ mod tests {
             wait: None,
             query_hash: None,
             statement_identity: Some(NativeIdentity::new("stmt-1")),
+            code: None,
             client: None,
             statement,
             statement_maintenance: None,

@@ -273,6 +273,7 @@ impl CurrentRequestWork {
         RequestPoint {
             key: self.actor,
             statement_identity: Some(self.statement_identity),
+            code: None,
             session_context: None,
             scope: self.scope.into(),
             state: "running".into(),

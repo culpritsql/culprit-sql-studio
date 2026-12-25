@@ -5,7 +5,7 @@ use culprit_model::{
 
 use culprit_model::ObservationBounds;
 use culprit_protocol::activity::{
-    ActivityLock, ActivityRequestFocus, NativeSessionDetails, RequestPoint, RequestSession,
+    ActivityLock, ActivityRequestFocus, NativeSessionDetails, RequestCode, RequestPoint, RequestSession, RequestWork,
 };
 use culprit_protocol::derived_diagnosis::{
     CachedStatementEvidence, DerivedCaller, DerivedIncidentQuery, DerivedQueryIdentity,
@@ -71,6 +71,10 @@ pub trait RequestObservation {
         self.statement().is_available()
     }
     fn statement_identity(&self) -> Option<&NativeIdentity>;
+    fn code(&self) -> Option<&RequestCode>;
+    fn work(&self) -> RequestWork<'_> {
+        RequestWork::new(self.statement_identity(), self.code().map(|code| &code.identity))
+    }
     fn fits_database(&self, database: &str) -> bool;
     fn redact_for_grammar(&mut self, grammar: &GrammarProfile);
     fn has_established_session(&self) -> bool;
@@ -91,6 +95,9 @@ impl<N: NativeSessionDetails, L: ActivityLock> RequestObservation for RequestPoi
     }
     fn statement_identity(&self) -> Option<&NativeIdentity> {
         self.statement_identity.as_ref()
+    }
+    fn code(&self) -> Option<&RequestCode> {
+        self.code.as_ref()
     }
     fn fits_database(&self, database: &str) -> bool {
         self.database_context_is_consistent(database)
@@ -149,7 +156,7 @@ fn local_wait<N: RequestSession, L: ActivityLock>(
 ) -> Option<&culprit_protocol::activity::ActivityWait<L>> {
     if focus.target.engine() != crate::ID
         || !focus.is_valid()
-        || focus.statement_identity.is_none()
+        || focus.original.work() == RequestWork::Unnamed
         || focus.original.scope != ActivityScopeBasis::RequestDatabase
         || focus.partition.native_epoch().is_none()
     {

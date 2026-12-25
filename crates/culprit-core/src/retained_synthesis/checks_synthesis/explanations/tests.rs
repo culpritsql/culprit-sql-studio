@@ -225,6 +225,7 @@ async fn a_page_wait_without_a_report_is_told_from_its_poll() {
     let signal = DiagnosticSignal::Mssql(crate::telemetry::MssqlDiagnosticSignal::PageWait {
         key: waiter.key.clone(),
         statement_identity: waiter.statement_identity.clone(),
+        code: None,
         resource: page,
     });
     let at = source.observation.activity().unwrap().at.clone();

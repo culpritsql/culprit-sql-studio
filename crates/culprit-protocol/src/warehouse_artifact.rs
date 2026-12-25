@@ -261,10 +261,10 @@ pub struct DefinitionReference<'a> {
     pub payload: &'a DefinitionPayload,
 }
 
-/// A statement carried by a generic activity, focus or recovery record.
-/// The owning engine identifies its location in the serialized evidence.
+/// The text carried by a generic activity, focus or recovery record, and where the record keeps it.
+/// The owning engine identifies the location of the record in the serialized evidence.
 pub trait StatementPayload {
-    fn recorded_statement(&self) -> &DefinitionPayload;
+    fn recorded_text(&self) -> (&'static str, &DefinitionPayload);
 }
 
 /// Native owners supply paths relative to their fact. The caller supplies the
@@ -286,6 +286,12 @@ impl<'record, 'path> DefinitionFields<'record, 'path> {
         payload: &'record DefinitionPayload,
     ) {
         self.entries.push(DefinitionReference { kind, pointer: format!("{}/{path}", self.prefix).into(), payload });
+    }
+
+    /// A request has the text of its statement or of its whole batch.
+    pub fn add_request(&mut self, path: impl std::fmt::Display, request: &'record impl StatementPayload) {
+        let (field, payload) = request.recorded_text();
+        self.add(DefinitionContentKind::Sql, format_args!("{path}/{field}"), payload);
     }
 
     pub fn into_references(self) -> Vec<DefinitionReference<'record>> {

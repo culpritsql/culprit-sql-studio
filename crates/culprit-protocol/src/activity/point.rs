@@ -12,7 +12,7 @@ use ts_rs::TS;
 
 use super::{
     ActivityBlockingStatus, ActivityCounters, ActivityFrameEntry, ActivityFrameParticipant, ActivityLock, ActivityWait,
-    ActivityWaitOwner,
+    ActivityWaitOwner, RequestCode, RequestWork,
 };
 
 /// Only native sessions whose engine is fixed by their type grant unscoped generation authority.
@@ -69,7 +69,12 @@ pub struct ActivityPoint<Session, Lock> {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub statement_identity: Option<NativeIdentity>,
+    /// Present only if the server named the text of the request, but no current statement in it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub code: Option<RequestCode>,
     pub client: Option<ActivityClient>,
+    /// The text of the current statement. A whole batch isn't one, and stays with `code`.
     pub statement: DefinitionPayload,
     /// Typed maintenance classification derived once at ingress from the original statement text
     /// before S5 cuts maintenance statements. Carries only a closed enum, never SQL text or relation names.
@@ -79,8 +84,12 @@ pub struct ActivityPoint<Session, Lock> {
 }
 
 impl<Session, Lock> crate::StatementPayload for ActivityPoint<Session, Lock> {
-    fn recorded_statement(&self) -> &DefinitionPayload {
-        &self.statement
+    fn recorded_text(&self) -> (&'static str, &DefinitionPayload) {
+        let [statement, batch] = super::ACTIVITY_TEXTS;
+        match self.code.as_ref().and_then(RequestCode::batch) {
+            Some(text) => (batch, text),
+            None => (statement, &self.statement),
+        }
     }
 }
 
@@ -92,6 +101,10 @@ impl<Session, Lock> ActivityPoint<Session, Lock> {
             return None;
         }
         self.wait.as_ref()
+    }
+
+    pub fn work(&self) -> RequestWork<'_> {
+        RequestWork::new(self.statement_identity.as_ref(), self.code.as_ref().map(|code| &code.identity))
     }
 
     /// Bind native context and locks without decoding, cloning or reinterpreting a row.
@@ -119,6 +132,7 @@ impl<Session, Lock> ActivityPoint<Session, Lock> {
             wait: self.wait.map(|wait| wait.map_native(lock)),
             query_hash: self.query_hash,
             statement_identity: self.statement_identity,
+            code: self.code,
             client: self.client,
             statement: self.statement,
             statement_maintenance: self.statement_maintenance,
@@ -139,6 +153,7 @@ impl<Session, Lock> ActivityPoint<Session, Lock> {
             elapsed_ms: self.elapsed_ms,
             query_hash: self.query_hash.as_deref(),
             statement_identity: self.statement_identity.as_ref(),
+            code: self.code.as_ref(),
             client: self.client.as_ref(),
             statement: &self.statement,
         }
@@ -172,6 +187,7 @@ impl<Session, Lock> ActivityPoint<Session, Lock> {
             wait,
             query_hash,
             statement_identity,
+            code,
             client,
             statement,
             statement_maintenance,
@@ -179,6 +195,9 @@ impl<Session, Lock> ActivityPoint<Session, Lock> {
         public((session_context, blocking_status, waiting_on_lock, key, idle, scope, state, database, command));
         public((last_request_age_ms, open_transactions, elapsed_ms, transaction_age_ms, session_counters));
         public((request_counters, wait, query_hash, statement_identity));
+        if let Some(code) = code {
+            code.redact_for_grammar(grammar);
+        }
         statement.redact_for_grammar(grammar);
         if !statement.is_available() {
             *statement_maintenance = None;
@@ -279,6 +298,7 @@ pub struct ActivityIdentity<'a> {
     pub elapsed_ms: Option<Counter>,
     pub query_hash: Option<&'a str>,
     pub statement_identity: Option<&'a NativeIdentity>,
+    pub code: Option<&'a RequestCode>,
     pub client: Option<&'a ActivityClient>,
     pub statement: &'a DefinitionPayload,
 }
@@ -295,6 +315,12 @@ impl ActivityIdentity<'_> {
             && (self.request_counters.is_some() == self.key.request.is_some())
             && self.query_hash.is_none_or(valid_activity_label)
             && self.statement_identity.is_none_or(|identity| self.key.request.is_some() && identity.is_valid())
+            && self.code.is_none_or(|code| {
+                self.key.request.is_some()
+                    && self.statement_identity.is_none()
+                    && !self.statement.is_available()
+                    && code.is_valid()
+            })
             && self.client.is_none_or(ActivityClient::is_valid)
             && self.statement.is_valid()
     }
@@ -397,5 +423,77 @@ mod tests {
             native: Some(Box::new(DefaultNative)),
         };
         assert!(!default_ctx.has_session_generation_authority(&key));
+    }
+
+    #[test]
+    fn a_row_has_a_statement_or_only_its_code_and_one_text() {
+        use crate::StatementPayload;
+        use culprit_model::plan::PayloadUnavailable;
+        let text = |sql: &str| DefinitionPayload::from_redacted_text(sql.into());
+        let missing = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Missing };
+        let batch = RequestCode {
+            identity: super::super::CodeIdentity::new(NativeIdentity::new("batch")),
+            content: super::super::CodeContent::Batch { text: text("the whole batch") },
+        };
+        let of_batch = NativeIdentity::new("statement");
+        let counters = ActivityCounters::default();
+        let valid = |running: bool, statement_identity, code, statement: &DefinitionPayload| {
+            let mut key = key("2026-01-01T00:00:00");
+            key.request =
+                running.then(|| NativeActivityIdentity { id: "0".into(), generation: "2026-01-01T00:00:01".into() });
+            ActivityIdentity {
+                key: &key,
+                idle: false,
+                state: "suspended",
+                database: Some("shop"),
+                command: Some("SELECT"),
+                last_request_age_ms: None,
+                transaction_age_ms: None,
+                session_counters: &counters,
+                request_counters: running.then_some(&counters),
+                elapsed_ms: None,
+                query_hash: None,
+                statement_identity,
+                code,
+                client: None,
+                statement,
+            }
+            .is_valid()
+        };
+        assert!(valid(true, None, Some(&batch), &missing));
+        assert!(valid(true, Some(&of_batch), None, &text("one statement")));
+        assert!(!valid(false, None, Some(&batch), &missing), "a session that runs nothing");
+        assert!(!valid(true, Some(&of_batch), Some(&batch), &missing), "a statement and its code");
+        assert!(!valid(true, None, Some(&batch), &text("the whole batch")), "a batch in the place of a statement");
+        let nameless = super::super::CodeIdentity::new(NativeIdentity::new(""));
+        assert!(!valid(true, None, Some(&RequestCode { identity: nameless, ..batch.clone() }), &missing));
+
+        let mut row = ActivityPoint::<Option<Box<StrictSession>>, ()> {
+            session_context: None,
+            blocking_status: ActivityBlockingStatus::Known,
+            waiting_on_lock: None,
+            key: key("2026-01-01T00:00:00"),
+            idle: false,
+            scope: ActivityScopeBasis::RequestDatabase,
+            state: "suspended".into(),
+            database: None,
+            command: None,
+            last_request_age_ms: None,
+            open_transactions: None,
+            elapsed_ms: None,
+            transaction_age_ms: None,
+            session_counters: ActivityCounters::default(),
+            request_counters: None,
+            wait: None,
+            query_hash: None,
+            statement_identity: None,
+            code: Some(batch),
+            client: None,
+            statement: missing.clone(),
+            statement_maintenance: None,
+        };
+        assert_eq!(row.recorded_text(), ("code/content/text", &text("the whole batch")));
+        row.code.as_mut().unwrap().content = super::super::CodeContent::Unknown;
+        assert_eq!(row.recorded_text(), ("statement", &missing));
     }
 }

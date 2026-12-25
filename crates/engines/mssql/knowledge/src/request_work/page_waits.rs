@@ -12,7 +12,7 @@ use culprit_model::{
     time::{ObservationBounds, canonical_time, valid_local_time},
     wait_resources::{ObservedWaitResource, WaitResourceKind},
 };
-use culprit_protocol::{CollectionStop, CollectionTarget, NativeReadContext, SourcePartition};
+use culprit_protocol::{CollectionStop, CollectionTarget, NativeReadContext, SourcePartition, activity::RequestWork};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use ts_rs::TS;
@@ -51,7 +51,7 @@ impl<N: culprit_protocol::activity::NativeSessionDetails, L: culprit_protocol::a
         self.wait.as_ref().map_or(&[], |wait| wait.identified_resources.as_slice())
     }
     fn was_between_statements(&self) -> bool {
-        self.key.request.is_some() && self.statement_identity.is_none() && !self.statement.is_available()
+        self.key.request.is_some() && self.work() == RequestWork::Unnamed && !self.statement.is_available()
     }
 }
 
@@ -544,11 +544,12 @@ fn page_key(
 }
 
 impl<Request: PageWaitRequest> PageWaitObservation<Request> {
-    /// Without a statement in the original row, the page point must have none either. A point that only failed to
-    /// confirm its statement still names one in its request.
-    pub fn matches_statement(&self, original: Option<&NativeIdentity>) -> bool {
-        self.statement_identity.as_ref() == original
-            && (original.is_some() || self.request.statement_identity().is_none())
+    /// The page point shows the work of the original row, or what that has become since. A point that only failed to
+    /// confirm its statement still names one in its request, and proves nothing.
+    pub fn continues(&self, original: RequestWork<'_>) -> bool {
+        let confirmed = self.statement_identity.as_ref().map(RequestWork::Statement);
+        let now = confirmed.unwrap_or_else(|| self.request.work());
+        original.goes_on_as(now) && (confirmed.is_some() || self.request.statement_identity().is_none())
     }
 
     pub fn observed_wait(&self) -> PageWaitObservedWait<'_> {

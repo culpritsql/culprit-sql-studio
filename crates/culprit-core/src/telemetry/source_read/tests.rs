@@ -118,6 +118,7 @@ fn original_in_epoch(epoch: Option<&str>) -> Original {
         DiagnosticSignal::Mssql(MssqlDiagnosticSignal::CompilationAdmission {
             key: actor.key,
             statement_identity: actor.statement_identity,
+            code: None,
         }),
         culprit_model::UtcInstant::parse(&context.observed_until).unwrap(),
         basis.clone(),

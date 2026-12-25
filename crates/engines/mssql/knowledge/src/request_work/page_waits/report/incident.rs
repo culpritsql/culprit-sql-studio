@@ -22,7 +22,7 @@ use culprit_model::{
 use culprit_mssql_portable::reports::page_writers::PageWriterRelation;
 use culprit_protocol::{
     DiagnosticLifecycle, NativeReadContext,
-    activity::{ActivityFrameEvidence, ActivityLock, NativeSessionDetails, RequestPoint, RequestSession},
+    activity::{ActivityFrameEvidence, ActivityLock, NativeSessionDetails, RequestPoint, RequestSession, RequestWork},
     collector_fleet::DiagnosticAnalysisIssue,
     derived_diagnosis::explanation::IncidentExplanation,
 };
@@ -54,7 +54,7 @@ pub fn unexplained<Q, N: NativeSessionDetails, L: ActivityLock, Source>(
     let blocking = participation(frame, &waiter.key, false)?;
     let mut details = vec![];
     super::render_blocking(&blocking, &mut details);
-    if waiter.statement_identity.is_none() {
+    if waiter.work() == RequestWork::Unnamed {
         details.push(message!("view.page_waits.no_statement"));
     }
     details.push(message!("view.page_waits.unexplained.cause", end = wait_end(issue, lifecycle)));

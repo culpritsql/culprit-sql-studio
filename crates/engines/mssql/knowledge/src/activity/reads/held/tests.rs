@@ -365,3 +365,86 @@ fn current_activity_frames_keep_current_dmv_filters_and_select_catalog_context_b
         assert_eq!(native.contains("g.database_id=DB_ID()"), identity == IdentityDetail::AzureDatabase);
     }
 }
+
+/// With -1 SQL Server names no statement, but still the text around it. Without a handle it names nothing.
+#[test]
+fn a_request_without_a_statement_keeps_the_handle_of_its_text_and_never_as_a_statement() {
+    use culprit_protocol::activity::{CodeContent, RequestWork};
+    let facts = |row: &NativeRow| rows::record(row).unwrap().unwrap().facts;
+    let statement = facts(&metadata(42));
+    assert!(statement.code.is_none() && matches!(statement.work(), RequestWork::Statement(_)));
+    let row = facts(&fixture::without_statement(&metadata(42)));
+    let code = row.code.as_ref().unwrap();
+    assert_eq!((code.identity.handle(), &code.content), ("AB".repeat(64).as_str(), &CodeContent::Unknown));
+    assert!(row.statement_identity.is_none() && row.is_valid());
+    assert!(code.identity.contains(statement.statement_identity.as_ref().unwrap()));
+    let begins = replace(&fixture::without_statement(&metadata(42)), &[("sql_handle", Val::Text("0100AB".into()))]);
+    for nothing in [begins, fixture::awaiting_command(&metadata(42))] {
+        assert_eq!(facts(&nothing).work(), RequestWork::Unnamed);
+    }
+    for start in [Val::Int(-2), Val::Text("-1".into())] {
+        assert!(
+            rows::record(&replace(&fixture::without_statement(&metadata(42)), &[("statement_start", start)])).is_err()
+        );
+    }
+}
+
+/// The text of a batch is the text of all its statements, so it isn't stored as one. A procedure has a name.
+#[tokio::test]
+async fn a_request_without_a_statement_gets_its_whole_batch_or_the_name_of_its_module() {
+    use culprit_protocol::activity::CodeContent;
+    let sql = "SELECT * FROM app.orders WHERE card='4111-1111'; DELETE FROM app.orders";
+    let read = async |handle: &str, changes: &[(&str, Val)]| {
+        let row = replace(&fixture::without_statement(&metadata(42)), &[("sql_handle", Val::Text(handle.into()))]);
+        let details = fixture::details(42, sql);
+        let mut columns = details.columns().map(|(name, value)| (name, value.clone())).collect::<Vec<_>>();
+        columns.push(("module_name", Val::Null));
+        let details = replace(&NativeRow::of(&columns), changes);
+        let mut reader = reader(vec![Ok(vec![row]), Ok(vec![details])], IdentityDetail::AzureDatabase);
+        let point = enriched(&mut reader).await.1.remove(0);
+        assert!(!point.statement.is_available() && point.statement_maintenance.is_none() && point.is_valid());
+        point.code.unwrap().content
+    };
+    let (batch, prepared, procedure) = ("0200AB", "0400AB", "0300070010270000AB");
+    let oversized = [("source_bytes", Val::Int(1_000_000)), ("payload", Val::Null)];
+    let another = [("matched", Val::Int(0)), ("module_name", Val::Text("app.close_day".into()))];
+    // A handle of another kind belongs to a batch as soon as its text was read.
+    for handle in [batch, prepared] {
+        let CodeContent::Batch { text: DefinitionPayload::Available { text, .. } } = read(handle, &[]).await else {
+            panic!()
+        };
+        assert!(text.contains("DELETE FROM app.orders") && !text.contains("4111"), "{text}");
+    }
+    for (changes, reason) in [(&oversized, PayloadUnavailable::Oversized), (&another, PayloadUnavailable::Missing)] {
+        let text = DefinitionPayload::Unavailable { reason };
+        assert_eq!(read(batch, changes).await, CodeContent::Batch { text });
+        assert_eq!(read(prepared, changes).await, CodeContent::Unknown);
+    }
+    let name =
+        [("payload", Val::Null), ("source_bytes", Val::Null), ("module_name", Val::Text("app.close_day".into()))];
+    for (changes, expected) in [(&name[..], Some("app.close_day")), (&name[..2], None), (&another, None)] {
+        let CodeContent::Module { object, name } = read(procedure, changes).await else { panic!() };
+        assert_eq!((object.id.as_str(), name.as_deref()), ("10000", expected));
+    }
+}
+
+/// A function that reads the text of a procedure waits while somebody alters it, and then no row gets a text.
+#[test]
+fn the_details_ask_for_the_name_of_a_module_and_for_the_text_of_everything_else() {
+    let record = |handle: &str| {
+        let row = replace(&fixture::without_statement(&metadata(42)), &[("sql_handle", Val::Text(handle.into()))]);
+        rows::record(&row).unwrap().unwrap()
+    };
+    let selected = |record| super::current_selector_attributes(&record).unwrap();
+    assert!(selected(record("0300070010270000AB")).ends_with(r#" database="7" module="10000" module_database="7""#));
+    for other in [record("0200070010270000AB"), rows::record(&metadata(42)).unwrap().unwrap()] {
+        assert!(!selected(other).contains("module"));
+    }
+    let sql = crate::activity::details(false, crate::activity::QueryPolicy::Activity);
+    assert_eq!(sql.matches("sys.dm_exec_sql_text(").count(), 1);
+    assert!(sql.contains("AND i.module_id IS NULL AND(i.statement_start=-1 OR "));
+    for catalog in ["sys.objects o", "sys.schemas c"] {
+        assert_eq!(sql.matches(catalog).count(), sql.matches(&format!("{catalog} WITH(NOLOCK)")).count());
+    }
+    assert!(!sql.contains("OBJECT_NAME") && !sql.contains("SCHEMA_NAME"));
+}

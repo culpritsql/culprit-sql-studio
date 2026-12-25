@@ -147,6 +147,7 @@ impl<N: RequestSession, L: ActivityLock> ActivityRequestFocus<RequestPoint<N, L>
             observed_at: &self.original_observed_at,
             actor: &self.original.key,
             statement_identity: self.statement_identity.as_ref(),
+            code: self.original.code.as_ref().map(|code| &code.identity),
         }
     }
 
@@ -345,8 +346,8 @@ impl<N: RequestSession, L: ActivityLock> ActivityWaitFocus<RequestPoint<N, L>> {
 }
 
 impl<Row: StatementPayload> StatementPayload for ActivityRequestFocus<Row> {
-    fn recorded_statement(&self) -> &DefinitionPayload {
-        self.original.recorded_statement()
+    fn recorded_text(&self) -> (&'static str, &DefinitionPayload) {
+        self.original.recorded_text()
     }
 }
 

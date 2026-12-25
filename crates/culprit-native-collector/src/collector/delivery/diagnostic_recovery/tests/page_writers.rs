@@ -164,6 +164,7 @@ impl WriterArchive {
             DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageWait {
                 key: focus.waiter.participant.original.key.clone(),
                 statement_identity: focus.waiter.participant.statement_identity.clone(),
+                code: None,
                 resource: focus.waiter.resource.clone(),
             }),
             culprit_model::UtcInstant::parse(&focus.waiter.participant.original_observed_at).unwrap(),

@@ -75,6 +75,15 @@ pub fn awaiting_command(row: &NativeRow) -> NativeRow {
     )
 }
 
+/// SQL Server shows a request like this while it still compiles its batch, or after the last statement of a procedure: it
+/// names the text, but no statement in it.
+pub fn without_statement(row: &NativeRow) -> NativeRow {
+    crate::row::replace(
+        row,
+        &[("query_hash", Val::Null), ("statement_start", Val::Int(-1)), ("statement_end", Val::Int(-1))],
+    )
+}
+
 pub fn waiter_row() -> NativeRow {
     crate::row::replace(
         &metadata(42),

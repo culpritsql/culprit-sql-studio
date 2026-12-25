@@ -6,7 +6,7 @@ use culprit_model::identity::{BlockingRequestState, FocusedRequestBinding, Focus
 use culprit_model::{ActivityKey, NativeActivityIdentity, ObservationBounds, Result, StateSourceCoverage};
 use culprit_protocol::activity::{
     ActivityWaitOwner, BlockingClosureDescription, BlockingClosureStatus, BlockingContextSelection,
-    MAX_ACTIVITY_LOCK_RESOURCES, MAX_BLOCKING_DEPTH,
+    MAX_ACTIVITY_LOCK_RESOURCES, MAX_BLOCKING_DEPTH, RequestWork,
 };
 use culprit_protocol::{CollectionBudget, CollectionStop, MAX_BLOCKING_LOOKUPS, MAX_BLOCKING_PARTICIPANTS};
 use std::collections::BTreeSet;
@@ -26,7 +26,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
         focus: &BlockingLookup,
         profile: Option<&super::ActivityApproval>,
     ) -> Result<BlockingRead> {
-        if !RequestLocator::accepts(focus.origin.as_origin().statement_identity) {
+        if !RequestLocator::accepts(focus.origin.as_origin().work()) {
             return Err(invalid());
         }
         let mut pending = match profile {
@@ -43,7 +43,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
         selected.restrict(&mut pending);
         let origin = focus.origin.as_origin();
         let lock_snapshot = if standalone
-            && origin.statement_identity.is_some()
+            && origin.work() != RequestWork::Unnamed
             && selected.observed()
             && selected.context.closure.status == BlockingClosureStatus::Observed
             && metadata_locks::selected(&pending.baseline.frame, origin.actor)
@@ -90,7 +90,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
         let ordinal = frame.records.iter().position(|row| row.facts.key == *origin.actor).ok_or_else(invalid)?;
         let checks = self.request_participants(frame, &[ordinal]).await?;
         let check = checks.get(&ordinal).ok_or_else(invalid)?;
-        let state = match check.verified_state(origin.actor, origin.statement_identity, focus.query_hash.as_deref()) {
+        let state = match check.verified_state(origin.actor, origin.work(), focus.query_hash.as_deref()) {
             RequestState::SameStatement => BlockingRequestState::SameStatement,
             RequestState::Missing => BlockingRequestState::Missing,
             RequestState::Changed => BlockingRequestState::Changed,
@@ -213,9 +213,7 @@ fn binding(focus: &BlockingLookup, rows: &[ActivityRecord]) -> Result<FocusedReq
     }
     Ok(match current {
         None => FocusedRequestBinding::ParticipantMissing,
-        Some(row)
-            if row.facts.key == *origin.actor && row.facts.statement_identity.as_ref() == origin.statement_identity =>
-        {
+        Some(row) if row.facts.key == *origin.actor && origin.work().goes_on_as(row.facts.work()) => {
             FocusedRequestBinding::Matched
         }
         Some(_) => FocusedRequestBinding::ParticipantChanged,

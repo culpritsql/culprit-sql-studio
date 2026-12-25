@@ -82,7 +82,7 @@ impl TaskSelection<'_> {
             && same_sql_server_page(&page.resource, &self.task.resource)
             && page.observed_address == Some(self.wait.address)
             && (row.before.request != PageWaitRequestState::SameStatement
-                || page.request.statement_identity() == self.wait.origin.statement_identity)
+                || self.wait.origin.work().goes_on_as(page.request.work()))
             && self.matches_current_task(page.task_wait.as_ref(), &row.before)
             && (row.target_state != PageWriterTargetState::CurrentMapped
                 || page.resolution == PageWaitResolution::ObservedAtBothBounds

@@ -220,6 +220,7 @@ pub(super) fn request(session: &str, request: &str) -> Point {
         wait: None,
         query_hash: None,
         statement_identity: Some(NativeIdentity::new(format!("statement-{session}-{request}"))),
+        code: None,
         client: None,
         statement: DefinitionPayload::sql_with_grammar("SELECT 1", PROFILE.grammar()),
         statement_maintenance: Some(StatementMaintenance::OtherStatement),

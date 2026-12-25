@@ -242,6 +242,7 @@ async fn synthesize_writers(
     let signal = DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageWait {
         key: focus_clone.waiter.participant.original.key.clone(),
         statement_identity: focus_clone.waiter.participant.statement_identity.clone(),
+        code: None,
         resource: focus_clone.waiter.resource.clone(),
     });
     let mut episode = DiagnosticEpisode::start(
@@ -429,6 +430,7 @@ async fn synthesize_focused_page(
         DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageWait {
             key: focus.participant.original.key.clone(),
             statement_identity: focus.participant.statement_identity.clone(),
+            code: None,
             resource: focus.resource.clone(),
         }),
         culprit_model::UtcInstant::try_from(earlier.as_ref().map_or(original_at.clone(), |_| EARLIER.into())).unwrap(),
@@ -796,6 +798,7 @@ async fn sequential_leaf_inserts_multiple_writers_and_non_rightmost_or_non_leaf_
             DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageWait {
                 key: focus_clone.waiter.participant.original.key.clone(),
                 statement_identity: focus_clone.waiter.participant.statement_identity.clone(),
+                code: None,
                 resource: focus_clone.waiter.resource.clone(),
             }),
             culprit_model::UtcInstant::parse(&focus_clone.waiter.participant.original_observed_at).unwrap(),

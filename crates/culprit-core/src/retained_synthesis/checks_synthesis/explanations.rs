@@ -149,6 +149,9 @@ impl<'a> IncidentExplanations<'a> {
                     }
                     explanation.merge_followup(recorded);
                 }
+                if let Some(note) = crate::engines::native_spec(owner).requests().without_statement(actor) {
+                    explanation.append_mechanism_message(note);
+                }
                 if let Some(commit) =
                     crate::analysis::commit_pipeline::incident_in(self.originals.all(), &episode.first, actor, owner)?
                 {

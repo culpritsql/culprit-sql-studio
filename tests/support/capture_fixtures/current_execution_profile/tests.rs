@@ -89,6 +89,7 @@ fn a_native_parallel_wait_without_an_adverse_original_or_exact_current_work_cann
                 fixture.episode.signal = DiagnosticSignal::Mssql(MssqlDiagnosticSignal::WorkerStarvation {
                     key: fixture.episode.signal.activity_key().unwrap().clone(),
                     statement_identity: None,
+                    code: None,
                 });
             }
             "report" => fixture.episode.report = None,

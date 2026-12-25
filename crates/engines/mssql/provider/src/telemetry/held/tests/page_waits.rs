@@ -47,6 +47,7 @@ fn origin(captured: &PagePopulationRead) -> NativeRequestOrigin {
         observed_at: &captured.context.observed_until,
         actor: &page.request.key,
         statement_identity: page.request.statement_identity.as_ref(),
+        code: page.request.code.as_ref().map(|code| &code.identity),
     }
     .into_owned()
 }

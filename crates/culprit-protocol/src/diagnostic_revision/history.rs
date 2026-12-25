@@ -73,6 +73,8 @@ pub trait RevisionSignal: PartialEq + Serialize + super::DiagnosticReferences {
     }
     fn original_span(&self) -> Option<super::OriginalSpan<'_>>;
     fn key(&self) -> culprit_model::Result<String>;
+    /// Whether this is the trouble of an ongoing incident, and the server only names it more precisely now.
+    fn continues(&self, ongoing: &Self) -> bool;
 }
 
 /// Original reports follow the source row. A separate analysis can have its own receipt.

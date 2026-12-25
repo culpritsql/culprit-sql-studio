@@ -295,6 +295,7 @@ mod tests {
                 observed_at: "2026-01-01T00:00:00Z",
                 actor: &selector.key,
                 statement_identity: Some(&selector.statement_identity),
+                code: None,
             }
             .into_owned(),
             epoch: "2026-01-01T00:00:00Z".into(),

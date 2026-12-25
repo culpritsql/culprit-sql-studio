@@ -60,6 +60,7 @@ pub(in crate::analysis::views) fn current_for_grammar(
         wait: None,
         query_hash: None,
         statement_identity: Some(NativeIdentity::new(format!("statement-{session}"))),
+        code: None,
         client: None,
         statement: culprit_model::plan::DefinitionPayload::sql_with_grammar(sql, grammar),
         statement_maintenance: Some(culprit_model::StatementMaintenance::classify_for_grammar(sql, grammar)),

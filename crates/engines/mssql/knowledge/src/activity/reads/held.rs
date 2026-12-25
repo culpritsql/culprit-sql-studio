@@ -36,7 +36,7 @@ use crate::sql_parameter::SqlParameter;
 use crate::activity::MssqlActivityPoint;
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
 use culprit_model::{ActivityKey, Error, ErrorCode, Result, StateSourceCoverage};
-use culprit_protocol::activity::{ActivityDetailStatus, ActivityWaitOwner};
+use culprit_protocol::activity::{ActivityDetailStatus, ActivityWaitOwner, CodeContent, RequestCode};
 use culprit_protocol::activity::{ActivityFrameParticipant, ActivityIndex as NativeActivityIndex};
 use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
 use std::collections::{BTreeMap, BTreeSet};
@@ -93,6 +93,22 @@ impl ActivityRecord {
     }
     pub fn into_redacted_point(self) -> MssqlActivityPoint {
         let mut observation = self.facts;
+        if let Some(code) = observation.code.take() {
+            // The text is the whole batch. It belongs to the code, and there is no statement.
+            observation.statement = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Missing };
+            let content = match (code.content, self.current_sql) {
+                (module @ CodeContent::Module { .. }, _) => module,
+                (_, NativeStatement::Available(text)) => {
+                    CodeContent::Batch { text: DefinitionPayload::sql_with_grammar(&text, self.grammar) }
+                }
+                (CodeContent::Batch { .. }, NativeStatement::Unavailable(reason)) => {
+                    CodeContent::Batch { text: DefinitionPayload::Unavailable { reason } }
+                }
+                (CodeContent::Unknown, NativeStatement::Unavailable(_)) => CodeContent::Unknown,
+            };
+            observation.code = Some(RequestCode { identity: code.identity, content });
+            return observation;
+        }
         (observation.statement, observation.statement_maintenance) = match self.current_sql {
             NativeStatement::Available(text) => (
                 DefinitionPayload::sql_with_grammar(&text, self.grammar),
@@ -389,8 +405,13 @@ impl<R: SqlServerSession> ActivityReader<R> {
             };
             match decode_details(frame, &targets, &detail_rows, cap, previous) {
                 Ok(prepared) => {
-                    for (index, statement) in prepared {
+                    for (index, statement, module) in prepared {
                         let record = &mut frame.records[index];
+                        if let Some(code) = &mut record.facts.code
+                            && let CodeContent::Module { object, .. } = &code.content
+                        {
+                            code.content = CodeContent::module(object.clone(), module);
+                        }
                         if previous { record.previous_sql = statement } else { record.current_sql = statement }
                     }
                     status = ActivityDetailStatus::Collected;
@@ -420,7 +441,7 @@ fn decode_details(
     rows: &[NativeRow],
     cap: u32,
     previous: bool,
-) -> Result<Vec<(usize, NativeStatement)>> {
+) -> Result<Vec<(usize, NativeStatement, Option<String>)>> {
     if rows.len() != targets.len() {
         return Err(invalid_data());
     }
@@ -437,7 +458,9 @@ fn decode_details(
     rows.iter()
         .map(|row| {
             let index = by_id.remove(&rows::detail_key(row, previous)?).ok_or_else(invalid_data)?;
-            Ok((index, rows::statement(row, &frame.records[index], cap, previous)?))
+            let record = &frame.records[index];
+            let module = if previous { None } else { rows::module_name(row, record)? };
+            Ok((index, rows::statement(row, record, cap, previous)?, module))
         })
         .collect()
 }
@@ -470,10 +493,15 @@ fn current_selector_attributes(record: &ActivityRecord) -> Result<String> {
     let request_id = request.id.parse::<i32>().map_err(|_| invalid_data())?;
     let started = crate::sql_time::native_time(&request.generation)?;
     let locator = record.current_locator.as_ref().ok_or_else(invalid_data)?;
-    Ok(format!(
+    let mut attributes = format!(
         "session=\"{session}\" login=\"{login}\" request=\"{request_id}\" started=\"{started}\" handle=\"{}\" begin=\"{}\" end=\"{}\" database=\"{}\"",
         locator.handle, locator.start, locator.end, locator.database
-    ))
+    );
+    if let Some(CodeContent::Module { object, .. }) = record.facts.code.as_ref().map(|code| &code.content) {
+        let database = object.qualifiers.get("database_id").ok_or_else(invalid_data)?;
+        attributes.push_str(&format!(" module=\"{}\" module_database=\"{database}\"", object.id));
+    }
+    Ok(attributes)
 }
 
 impl RequestLocator {

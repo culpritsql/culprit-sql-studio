@@ -1,6 +1,6 @@
 use super::{
-    DiagnosticEpisode, DiagnosticSignal, Engine, EngineFact, Explanation, Result, RetainedAccess, Roster, invalid,
-    operational_point,
+    DerivedIncidentQuery, DiagnosticEpisode, DiagnosticSignal, Engine, EngineFact, Explanation, Result, RetainedAccess,
+    Roster, invalid, operational_point,
 };
 use crate::retained_synthesis::{operational_reports::SingleSource, remap_integrity};
 use crate::telemetry::{ActivityObservation, NativeDataset, NativeDiagnosticReport, TaskSpaceObservation};
@@ -8,6 +8,8 @@ use crate::{PageWaitActivityEvidence, evidence::NativeProjection};
 use culprit_evidence::original_projection::state::{CapturedRows, SnapshotEnvelope};
 use culprit_model::{engine_access::EngineAccess, locate_error};
 use culprit_mssql::dataset::{DatasetRules, IncidentFamily};
+use culprit_mssql::operations::compiler_receipts::CompilerInput;
+use culprit_mssql::request_work::compiler::focus::CompilerEvidence;
 use culprit_mssql::request_work::memory::receipts::RecordedGrant;
 use culprit_mssql::request_work::page_waits::focus::PageFollowup;
 use culprit_mssql::request_work::participant::RequestParticipant;
@@ -15,7 +17,7 @@ use culprit_mssql::request_work::{compiler::report as compiler, memory, page_wai
 use culprit_mssql::synthesis::agent_steps::FailedSteps;
 use culprit_protocol::NativeReadContext;
 use culprit_protocol::synthesis_output_budget::incident_queries::deduplicate;
-use culprit_protocol::{DiagnosticEvidenceRef, derived_diagnosis::explanation::IncidentExplanation};
+use culprit_protocol::{DiagnosticEvidenceRef, StatementPayload, derived_diagnosis::explanation::IncidentExplanation};
 
 pub fn request_memory(
     original: &NativeProjection<'_>,
@@ -70,7 +72,17 @@ pub fn compilation(original: &NativeProjection<'_>, position: usize) -> Result<E
     let context = original.source().snapshot_read_context()?;
     let report =
         compiler::from_observations(point.source.as_str(), Some(&context), observations.into_iter(), Some(&outcome))?;
-    Ok(compiler::incident(report, &point.key))
+    let mut explanation: Explanation = compiler::incident(report, &point.key);
+    if let Some(CompilerInput::Waiter(waiter)) = point.compiler_sample()
+        && waiter.request.recorded_text().1.is_available()
+    {
+        let reference = original.reference(position)?;
+        explanation.candidates.push(DerivedIncidentQuery::from_qualified_request(&waiter.request, reference));
+        if let Some(note) = waiter.request.code.as_ref().and_then(unanswered::named_code) {
+            explanation.append_mechanism_message(note);
+        }
+    }
+    Ok(explanation)
 }
 
 fn page(selected: &super::SelectedReport<'_, '_>, owner: Engine) -> Result<Explanation> {

@@ -39,6 +39,7 @@ fn current_for_grammar(sql: &str, grammar: &culprit_model::dialect::grammar::Gra
         wait: None,
         query_hash: None,
         statement_identity: Some(NativeIdentity::new("native-current-statement")),
+        code: None,
         client: None,
         statement: culprit_model::plan::DefinitionPayload::sql_with_grammar(sql, grammar),
         statement_maintenance: Some(StatementMaintenance::classify_for_grammar(sql, grammar)),

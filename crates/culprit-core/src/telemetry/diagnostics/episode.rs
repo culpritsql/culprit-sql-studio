@@ -53,6 +53,10 @@ impl RevisionSignal for DiagnosticSignal {
     fn key(&self) -> Result<String> {
         Self::key(self)
     }
+
+    fn continues(&self, ongoing: &Self) -> bool {
+        matches!((self, ongoing), (Self::Mssql(signal), Self::Mssql(ongoing)) if signal.continues(ongoing))
+    }
 }
 
 impl RevisionReport<DiagnosticSignal> for DiagnosticReport {

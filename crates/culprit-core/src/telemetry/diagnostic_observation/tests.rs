@@ -85,6 +85,7 @@ fn actor() -> ActivityObservation {
         }),
         query_hash: None,
         statement_identity: Some(NativeIdentity::new("native-statement")),
+        code: None,
         client: None,
         statement: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
         statement_maintenance: None,

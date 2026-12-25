@@ -186,7 +186,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
             let row = decode::row(row, kind)?;
             if let Some(request) = row.request {
                 if let Some(previous) = requests.get(&request.facts.key) {
-                    if previous.facts.statement_identity != request.facts.statement_identity {
+                    if previous.facts.work() != request.facts.work() {
                         return Err(CollectionStop::SourceChanged.error());
                     }
                 } else {

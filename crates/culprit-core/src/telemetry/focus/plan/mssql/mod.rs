@@ -8,6 +8,7 @@ use crate::telemetry::{
     MssqlDiagnosticSignal, NativeDiagnosticReport, PageTaskHolderFocus, PageWaitObservation, PageWaitWriterFocus,
     TelemetryRecord,
 };
+use culprit_protocol::activity::RequestWork;
 use culprit_protocol::collector_fleet::{DiagnosticAnalysisIssue, MissingIdentity};
 
 /// Receipt consistency over the exact canonical page row. Its caller authenticates the manifest/storage;
@@ -41,13 +42,9 @@ impl DiagnosticEpisode {
                 .plan_page_wait_focus(source, original, reference)?
                 .bind(|focus| DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageWait { focus })));
         }
-        let (statement_identity, compilation) = match &self.signal {
-            DiagnosticSignal::Mssql(MssqlDiagnosticSignal::RequestMemory { statement_identity, .. }) => {
-                (statement_identity, false)
-            }
-            DiagnosticSignal::Mssql(MssqlDiagnosticSignal::CompilationAdmission { statement_identity, .. }) => {
-                (statement_identity, true)
-            }
+        let (signal, compilation) = match &self.signal {
+            DiagnosticSignal::Mssql(signal @ MssqlDiagnosticSignal::RequestMemory { .. }) => (signal, false),
+            DiagnosticSignal::Mssql(signal @ MssqlDiagnosticSignal::CompilationAdmission { .. }) => (signal, true),
             _ => return Ok(DiagnosticFocusPlan::NotRequired),
         };
         let focus = match self.original_request_focus(source, original, reference)? {
@@ -60,7 +57,7 @@ impl DiagnosticEpisode {
         if original.scope != ActivityScopeBasis::RequestDatabase {
             return Ok(MissingIdentity::Database.into());
         }
-        if statement_identity.is_none() {
+        if signal.work() == RequestWork::Unnamed {
             return Ok(MissingIdentity::Statement.into());
         }
         let question = if compilation {

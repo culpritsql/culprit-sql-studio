@@ -13,7 +13,7 @@ use culprit_model::{
 use culprit_protocol::source_read::{SharedReadAuthority, SourceReadExecutionScope};
 use culprit_protocol::{
     CollectionStop, CollectionTarget, NativeReadContext, SourcePartition,
-    activity::{ActivityFrameEntry, ActivityIndex},
+    activity::{ActivityFrameEntry, ActivityIndex, RequestWork},
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -279,7 +279,7 @@ impl<Request: WorkerRequestObservation> MssqlWorkerRequest<Request> {
         self.context() == TaskRequestContext::CheckedAtBounds
             && self.observation.has_established_session()
             && self.observation.key().request.is_some()
-            && self.observation.statement_identity().is_some()
+            && self.observation.work() != RequestWork::Unnamed
     }
 }
 
@@ -441,6 +441,7 @@ mod tests {
                 wait: None,
                 query_hash: None,
                 statement_identity: Some(NativeIdentity::new("stmt-1")),
+                code: None,
                 client: None,
                 statement: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
                 statement_maintenance: None,

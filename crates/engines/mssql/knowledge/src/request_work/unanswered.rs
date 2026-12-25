@@ -1,7 +1,7 @@
 //! What the activity poll saw of a request, for an incident that no follow-up has explained. It names who waited, for
 //! how long and for what, and the session that SQL Server named as the blocker. It never guesses a cause.
 use super::page_waits::report::incident::{unexplained, wait_end};
-use crate::diagnostic_signal::MssqlDiagnosticSignal;
+use crate::{activity::waits::COMPILATION_ADMISSION_WAIT, diagnostic_signal::MssqlDiagnosticSignal};
 use culprit_model::{
     Result,
     i18n::{Message, MessageValue},
@@ -10,7 +10,7 @@ use culprit_model::{
 };
 use culprit_protocol::{
     ActivityBlockingStatus, ActivityCondition, ActivityWaitOwner, DiagnosticLifecycle, TransactionWaitOwner,
-    activity::{ActivityFrameEvidence, ActivityLock, NativeSessionDetails, RequestPoint},
+    activity::{ActivityFrameEvidence, ActivityLock, CodeContent, NativeSessionDetails, RequestCode, RequestPoint},
     blocking::{Blocking, BlockingChain},
     collector_fleet::DiagnosticAnalysisIssue,
     derived_diagnosis::explanation::IncidentExplanation,
@@ -46,6 +46,53 @@ pub fn explain<Q, N: NativeSessionDetails, L: ActivityLock, Source, Lock>(
     };
     let blocker = Blocker::of(frame, chains, request);
     Ok(sought.words(wait_end(issue, lifecycle), blocker, request))
+}
+
+/// What a reader has to know about a request whose text SQL Server named, but no statement in it. Only the wait, the
+/// command and the text say what it was doing.
+pub fn without_statement<N, L>(request: &RequestPoint<N, L>) -> Option<Message> {
+    let code = request.code.as_ref()?;
+    let wait = request.wait.as_ref().and_then(|wait| wait.native_type.as_deref());
+    let doing = if wait == Some(COMPILATION_ADMISSION_WAIT) {
+        message!("view.unanswered.no_statement.compiling")
+    } else if has_ended(request.command.as_deref(), wait, code) {
+        message!("view.unanswered.no_statement.ended")
+    } else {
+        message!("view.unanswered.no_statement.unknown")
+    };
+    Some(Message::paragraph(std::iter::once(doing).chain(named_code(code)).collect()))
+}
+
+/// What a request ran showed its statements before in every measured row like these: a procedure that awaits its next
+/// command, and a text sent with its parameters (its handle begins with 04) that still waits for a page. A batch can
+/// await a command before its first statement too.
+fn has_ended(command: Option<&str>, wait: Option<&str>, code: &RequestCode) -> bool {
+    match command {
+        Some("AWAITING COMMAND") => matches!(code.content, CodeContent::Module { .. }),
+        Some("EXECUTE") => {
+            code.identity.handle().starts_with("04") && wait.is_some_and(|wait| wait.starts_with("PAGELATCH_"))
+        }
+        _ => false,
+    }
+}
+
+/// The procedure that the request ran, or that the SQL shown with it is the whole batch.
+pub fn named_code(code: &RequestCode) -> Option<Message> {
+    match &code.content {
+        CodeContent::Batch { text } if text.is_available() => Some(message!("view.unanswered.no_statement.batch")),
+        CodeContent::Batch { .. } | CodeContent::Unknown => None,
+        CodeContent::Module { name: Some(name), .. } => {
+            Some(message!("view.unanswered.no_statement.module", module = MessageValue::name(name)))
+        }
+        CodeContent::Module { object, name: None } => {
+            let digits = |id: Option<&String>| id.cloned().map(MessageValue::Digits);
+            Some(message!(
+                "view.unanswered.no_statement.unnamed_module",
+                object = digits(Some(&object.id))?,
+                database = digits(object.qualifiers.get("database_id"))?
+            ))
+        }
+    }
 }
 
 /// The session needed nothing. Others waited for it, because it left a transaction open and ran nothing.

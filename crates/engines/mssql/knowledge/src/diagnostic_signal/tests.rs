@@ -109,8 +109,8 @@ fn a_signal_names_its_request_and_its_statement() {
         let mut signals = Signal::pages(&request).chain(Signal::request(&request)).collect::<Vec<_>>();
         change(&mut request);
         for signal in &mut signals {
-            let (Signal::PageWait { key, statement_identity, .. } | Signal::RequestMemory { key, statement_identity }) =
-                signal
+            let (Signal::PageWait { key, statement_identity, .. }
+            | Signal::RequestMemory { key, statement_identity, .. }) = signal
             else {
                 unreachable!()
             };
@@ -126,6 +126,7 @@ fn a_signal_names_its_request_and_its_statement() {
     let lock = Signal::PageWait {
         key: page_waits::request("42").key,
         statement_identity: None,
+        code: None,
         resource: resource(WaitResourceKind::DataLock, "5:1:42"),
     };
     assert!(!lock.is_valid(), "a lock is no page");
@@ -186,4 +187,64 @@ fn a_waiting_task_is_known_by_the_page_that_was_read_with_it() {
         change(&mut other);
         assert!(!other.is_valid(), "another {what}");
     }
+}
+
+/// The poll can find a request before SQL Server names its first statement, and the next one while that statement runs.
+#[test]
+fn an_incident_goes_on_when_the_request_reaches_a_statement_of_its_code() {
+    use crate::request_work::{mssql_request_code, mssql_request_statement_identity};
+    let request = |class, statement: Option<(&str, u32)>| {
+        let mut request = waiting(Some(class), RequestDatabase);
+        request.wait.as_mut().unwrap().identified_resources = vec![resource(WaitResourceKind::MemoryPage, "5:1:42")];
+        let code = mssql_request_code("AB12", 7).unwrap();
+        request.statement_identity =
+            statement.map(|(handle, start)| mssql_request_statement_identity(handle, start, -1, 7).unwrap());
+        request.code = request.statement_identity.is_none().then_some(code);
+        request.statement = culprit_model::plan::DefinitionPayload::Unavailable {
+            reason: culprit_model::plan::PayloadUnavailable::NotCollected,
+        };
+        request
+    };
+    let signals = |request: &MssqlActivityPoint| {
+        Signal::request(request).into_iter().chain(Signal::pages(request)).collect::<Vec<_>>()
+    };
+    for class in [Class::ExecutionGrant, Class::CompilationAdmission, Class::WorkerQueue, Class::LogRateGovernance] {
+        let before = signals(&request(class, None));
+        assert!(before.iter().all(Signal::is_valid));
+        for start in [0, 4] {
+            let now = signals(&request(class, Some(("AB12", start))));
+            for (now, before) in now.iter().zip(&before) {
+                assert!(now.continues(before) && !before.continues(now), "{class:?}");
+                assert!(!now.continues(now), "the key finds an incident of the same statement");
+            }
+            assert!(!now[0].continues(&before[1]) && !now[1].continues(&before[0]), "another trouble");
+        }
+        for foreign in signals(&request(class, Some(("CD12", 0)))).iter().zip(&before) {
+            assert!(!foreign.0.continues(foreign.1), "another text");
+        }
+        let mut later = request(class, Some(("AB12", 0)));
+        later.key.request.as_mut().unwrap().generation = "request-2".into();
+        for later in signals(&later).iter().zip(&before) {
+            assert!(!later.0.continues(later.1), "another request of the session");
+        }
+        let mut page = request(class, Some(("AB12", 0)));
+        page.wait.as_mut().unwrap().identified_resources = vec![resource(WaitResourceKind::MemoryPage, "5:1:43")];
+        assert!(!signals(&page)[1].continues(&before[1]), "another page");
+    }
+}
+
+#[test]
+fn a_signal_has_a_statement_or_its_code() {
+    use crate::request_work::{mssql_request_code_identity, mssql_request_statement_identity};
+    let code = mssql_request_code_identity("AB12", 7);
+    let signal = |statement_identity, code| Signal::RequestMemory {
+        key: page_waits::request("42").key,
+        statement_identity,
+        code,
+    };
+    let statement = || mssql_request_statement_identity("AB12", 0, -1, 7);
+    assert!(signal(None, code.clone()).is_valid() && signal(statement(), None).is_valid());
+    assert!(!signal(statement(), code).is_valid());
+    let nameless = culprit_protocol::activity::CodeIdentity::new(NativeIdentity::new(""));
+    assert!(!signal(None, Some(nameless)).is_valid());
 }

@@ -6,7 +6,7 @@ use crate::row::{RowError, boolean, integer, invalid_data, optional_count, optio
 use crate::sql_time::native_time;
 use culprit_model::plan::{ActivityClient, DefinitionPayload, PayloadUnavailable};
 use culprit_model::{ActivityKey, ActivityScopeBasis, ClientName, Engine, NativeActivityIdentity, Result};
-use culprit_protocol::activity::{ActivityCounters, ActivityWait};
+use culprit_protocol::activity::{ActivityCounters, ActivityWait, CodeContent};
 use culprit_protocol::{ActivityBlockingStatus, ActivityWaitOwner, TransactionWaitOwner, UnknownWaitOwner};
 
 pub use crate::activity::reads::fields::{age, value};
@@ -103,7 +103,8 @@ fn record_using(
         request_counters: if request.is_some() { Some(request_counters(row)?) } else { None },
         wait,
         query_hash: optional_text(row, "query_hash")?,
-        statement_identity: current_locator.as_ref().map(RequestLocator::identity),
+        statement_identity: current_locator.as_ref().and_then(RequestLocator::statement),
+        code: current_locator.as_ref().and_then(RequestLocator::code),
         client: Some(ActivityClient {
             application: optional_text(row, "program_name")?.map(ClientName::from),
             user: optional_text(row, "login_name")?.map(ClientName::from),
@@ -142,10 +143,11 @@ pub fn request_locator_with_prefix(row: &NativeRow, prefix: &str) -> Result<Opti
     let Some(handle) = optional_text(row, &format!("{prefix}sql_handle"))? else {
         return Ok(None);
     };
-    // Native work without an active statement has no SQL locator, even when its request and counters are visible.
+    // Native work can have no SQL at all, even when its request and counters are visible. With -1 SQL Server still names
+    // the text, but no statement in it.
     let start = match value(row, &format!("{prefix}statement_start"))? {
-        Val::Null | Val::Int(-1) => return Ok(None),
-        Val::Int(value) if *value >= 0 => *value,
+        Val::Null => return Ok(None),
+        Val::Int(value) if *value >= -1 => *value,
         _ => return Err(invalid_data()),
     };
     const MAX_HANDLE_BYTES: usize = 64;
@@ -203,6 +205,13 @@ pub fn detail_key(row: &NativeRow, previous: bool) -> Result<(String, Option<Str
         integer(row, "session_id")?.to_string(),
         if previous { None } else { Some(integer(row, "request_id")?.to_string()) },
     ))
+}
+/// The name of the procedure or other module that a request without a current statement ran.
+pub fn module_name(row: &NativeRow, record: &ActivityRecord) -> Result<Option<String>> {
+    match record.facts.code.as_ref().map(|code| &code.content) {
+        Some(CodeContent::Module { .. }) if boolean(row, "matched")? => optional_text(row, "module_name"),
+        _ => Ok(None),
+    }
 }
 pub fn statement(row: &NativeRow, record: &ActivityRecord, cap: u32, previous: bool) -> Result<NativeStatement> {
     if integer(row, "session_id")?.to_string() != record.facts.key.session.id

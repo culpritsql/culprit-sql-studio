@@ -26,6 +26,7 @@ pub(crate) fn native_lookup() -> GrantLookup {
             observed_at: &context.at,
             actor: &original.key,
             statement_identity,
+            code: None,
         }
         .into_owned(),
         epoch: context.epoch.unwrap(),

@@ -90,6 +90,7 @@ pub(super) fn evidence(case: SessionCensusCase) -> (CollectionDescription, Vec<T
                 request_counters: current.then(ActivityCounters::default),
                 wait: None,
                 query_hash: None,
+                code: None,
                 statement_identity: None,
                 client: Some(ActivityClient {
                     application: None,

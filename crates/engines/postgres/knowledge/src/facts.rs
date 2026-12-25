@@ -85,13 +85,11 @@ impl<Row, Focus, Actor, Original, Conflicts, Replay> PostgresFact<Row, Focus, Ac
         match self {
             Self::PostgresTransactionMetadata(value) => {
                 for (index, cache) in value.caches.iter().enumerate() {
-                    fields.add(Sql, format_args!("caches/{index}/actor/statement"), cache.actor.recorded_statement());
+                    fields.add_request(format_args!("caches/{index}/actor"), &cache.actor);
                 }
             }
             Self::PostgresLog(value) => fields.add(Sql, "statement", &value.statement),
-            Self::ReadableSecondaryRecovery(value) => {
-                fields.add(Sql, "focus/original/statement", value.focus.recorded_statement())
-            }
+            Self::ReadableSecondaryRecovery(value) => fields.add_request("focus/original", &*value.focus),
             Self::CurrentRequestWork(value) => fields.add(Sql, "statement", &value.statement),
             // Rows without a statement.
             Self::Retention(_)

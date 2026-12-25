@@ -70,6 +70,7 @@ async fn a_throttled_log_write_names_the_component_that_allowed_the_least() {
     let signal = DiagnosticSignal::Mssql(MssqlDiagnosticSignal::LogRateGovernance {
         key: waiter.key.clone(),
         statement_identity: waiter.statement_identity.clone(),
+        code: None,
     });
     let opened = culprit_model::UtcInstant::parse(&poll.source().observation.activity().unwrap().at).unwrap();
     let episode =

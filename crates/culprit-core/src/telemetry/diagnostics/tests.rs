@@ -47,6 +47,7 @@ fn page_signal(reference: &DiagnosticEvidenceRef, resource: &str) -> DiagnosticS
     DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageWait {
         key: key.clone(),
         statement_identity: None,
+        code: None,
         resource: culprit_model::wait_resources::ObservedWaitResource {
             kind: culprit_model::wait_resources::WaitResourceKind::MemoryPage,
             native: NativeIdentity::new(resource),

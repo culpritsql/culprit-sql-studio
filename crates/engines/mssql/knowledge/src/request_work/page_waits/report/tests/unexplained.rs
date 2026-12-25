@@ -20,6 +20,7 @@ fn explained(waiter: MssqlActivityPoint) -> String {
     let signal = MssqlDiagnosticSignal::PageWait {
         key: waiter.key.clone(),
         statement_identity: waiter.statement_identity.clone(),
+        code: None,
         resource: waiter.wait.as_ref().unwrap().identified_resources[0].clone(),
     };
     let rows = [waiter];

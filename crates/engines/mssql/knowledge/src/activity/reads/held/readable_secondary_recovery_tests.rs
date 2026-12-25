@@ -36,8 +36,10 @@ async fn native_origin_and_scope() -> (NativeRequestOrigin, LocalResourceReadSco
         request: Some(NativeActivityIdentity { id: "0".into(), generation: "2020-01-01T05:59:00.0030000".into() }),
         transaction: None,
     };
-    let statement_identity =
-        crate::activity::reads::held::RequestLocator::from_native("AABB".into(), 0, -1, 7).unwrap().identity();
+    let statement_identity = crate::activity::reads::held::RequestLocator::from_native("AABB".into(), 0, -1, 7)
+        .unwrap()
+        .statement()
+        .unwrap();
     let origin = RequestOrigin {
         target: &target,
         partition: &partition,
@@ -45,6 +47,7 @@ async fn native_origin_and_scope() -> (NativeRequestOrigin, LocalResourceReadSco
         observed_at: "2020-01-01T05:59:59Z",
         actor: &actor,
         statement_identity: Some(&statement_identity),
+        code: None,
     }
     .into_owned();
     let scope = LocalResourceReadScope::from_context(&context).unwrap();

@@ -97,6 +97,7 @@ pub(super) fn shared_labels() -> (CollectionDescription, Vec<TelemetryRecord>) {
                 owners: Vec::new(),
             }),
             query_hash: None,
+            code: None,
             statement_identity: query
                 .map(|query| culprit_postgres_knowledge::family::activity::statement_identity(pid, backend, query)),
             client: Some(ActivityClient {

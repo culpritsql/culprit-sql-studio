@@ -271,6 +271,7 @@ impl Seen {
             observed_at: AT,
             actor: &self.actor,
             statement_identity: Some(&self.statement),
+            code: None,
         }
     }
 }

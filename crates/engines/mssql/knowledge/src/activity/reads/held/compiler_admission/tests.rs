@@ -1,9 +1,9 @@
 use super::fixture::replies;
 use crate::activity::reads::held::IdentityDetail;
-use crate::activity::reads::held::fixture::waiter_row;
+use crate::activity::reads::held::fixture::{waiter_row, without_statement};
 use crate::activity::reads::held::memory::fixture::{context, reader_with_identity};
 use crate::request_work::compiler::CompilerLookup;
-use crate::row::{Val, replace};
+use crate::row::{NativeRow, Val, replace};
 use crate::session::ReadError;
 use crate::session::scripted::refusal;
 use culprit_model::ErrorCode;
@@ -12,10 +12,16 @@ use culprit_protocol::request_work::RequestOrigin;
 use culprit_protocol::{CollectionStop, SourceShutdown};
 
 fn native_lookup(database_writable: Option<bool>) -> (crate::activity::MssqlActivityPoint, CompilerLookup) {
+    native_lookup_of(&waiter_row(), database_writable)
+}
+
+fn native_lookup_of(
+    waiter: &NativeRow,
+    database_writable: Option<bool>,
+) -> (crate::activity::MssqlActivityPoint, CompilerLookup) {
     let authority = crate::local_source::fixture::test_azure_authority(&context()).unwrap();
     let read = authority.completed(&authority).unwrap();
-    let original = crate::activity::reads::held::rows::record(&waiter_row()).unwrap().unwrap().facts;
-    let statement_identity = original.statement_identity.clone().unwrap();
+    let original = crate::activity::reads::held::rows::record(waiter).unwrap().unwrap().facts;
     let epoch = read.partition.native_epoch().unwrap().to_owned();
     let lookup = CompilerLookup {
         origin: RequestOrigin {
@@ -24,7 +30,8 @@ fn native_lookup(database_writable: Option<bool>) -> (crate::activity::MssqlActi
             database_writable,
             observed_at: &read.observed_from,
             actor: &original.key,
-            statement_identity: Some(&statement_identity),
+            statement_identity: original.statement_identity.as_ref(),
+            code: original.code.as_ref().map(|code| &code.identity),
         }
         .into_owned(),
         epoch,
@@ -152,5 +159,18 @@ async fn terminal_native_stops_prevent_followup_and_unconfirmed_shutdown_stays_v
             }
         );
         assert_eq!(reader.session().closed, 1);
+    }
+}
+
+#[tokio::test]
+async fn a_batch_that_waits_to_be_compiled_for_the_first_time_is_asked_about_too() {
+    let compiling = without_statement(&waiter_row());
+    for now in [compiling.clone(), waiter_row()] {
+        let mut reader = reader_with_identity(replies(Some(now), true), IdentityDetail::AzureDatabase);
+        let lookup = native_lookup_of(&compiling, Some(true)).1;
+        let (_, captured) = reader.capture_focused_compiler_admission(&lookup).await.unwrap();
+        assert_eq!(captured.membership, FocusedRequestMembership::Observed);
+        assert_eq!(captured.gateways.len(), 1);
+        assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
 }

@@ -60,6 +60,7 @@ fn unresolved_scope_permissions_and_reuse_preserve_original_waiter_without_a_cur
         }),
         query_hash: None,
         statement_identity: None,
+        code: None,
         client: Some(ActivityClient { application: Some("private-app-label".into()), user: None, host: None }),
         statement,
         statement_maintenance: None,

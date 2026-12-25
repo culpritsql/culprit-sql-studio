@@ -5,7 +5,7 @@ use super::{
 };
 use crate::request_work::participant::RequestObservation;
 use culprit_model::{NativeIdentity, ObservationBounds, Result};
-use culprit_protocol::{CollectionStop, request_work::RequestOrigin};
+use culprit_protocol::{CollectionStop, activity::RequestWork, request_work::RequestOrigin};
 use std::collections::BTreeSet;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -57,8 +57,8 @@ fn original_request<Request: RequestObservation>(
 ) -> bool {
     row.request.as_ref().is_some_and(|request| {
         request.key() == origin.actor
-            && origin.statement_identity.is_some()
-            && request.statement_identity() == origin.statement_identity
+            && origin.work() != RequestWork::Unnamed
+            && origin.work().goes_on_as(request.work())
     })
 }
 

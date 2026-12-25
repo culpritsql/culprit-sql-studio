@@ -21,7 +21,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
         lookup: &CompilerLookup,
     ) -> Result<(crate::local_source::Context, CompilerRead)> {
         let origin = lookup.origin.as_origin();
-        if origin.statement_identity.and_then(RequestLocator::from_identity).is_none() {
+        if RequestLocator::of(origin.work()).is_none() {
             return Err(invalid_data());
         }
         if origin.database_writable.is_none() {
@@ -61,9 +61,10 @@ impl<R: SqlServerSession> ActivityReader<R> {
                 return Err(CollectionStop::SourceChanged.error());
             }
             let current = frame.records.first().map(|record| Check::from_record(record, &frame.context.at));
-            membership = match current.as_ref().map(|check| {
-                check.verified_state(origin.actor, origin.statement_identity, lookup.query_hash.as_deref())
-            }) {
+            membership = match current
+                .as_ref()
+                .map(|check| check.verified_state(origin.actor, origin.work(), lookup.query_hash.as_deref()))
+            {
                 Some(RequestState::SameStatement)
                     if frame.records[0]
                         .facts

@@ -265,7 +265,7 @@ pub const DECLARED: &[CaptureRead] = &[
     },
     CaptureRead {
         id: "mssql.focused-compiler-admission",
-        version: 4,
+        version: 5,
         purpose: RecipePurpose::Investigation,
         selects: Selects::Focused(MssqlFocusedRecipeKind::CompilationAdmission),
         subjects: &[RecipeSubject::Database],
@@ -282,7 +282,7 @@ pub const DECLARED: &[CaptureRead] = &[
     },
     CaptureRead {
         id: "mssql.focused-shared-compiler-admission",
-        version: 4,
+        version: 5,
         purpose: RecipePurpose::Investigation,
         selects: Selects::Focused(MssqlFocusedRecipeKind::CompilationAdmission),
         subjects: &[RecipeSubject::Shared(SharedResourceKind::Instance)],
@@ -418,7 +418,7 @@ pub const DECLARED: &[CaptureRead] = &[
     },
     CaptureRead {
         id: "mssql.current-request-memory",
-        version: 7,
+        version: 8,
         purpose: RecipePurpose::Investigation,
         selects: Selects::Dataset(Native(MssqlDataset::CurrentRequestMemory)),
         subjects: &[RecipeSubject::Database],
@@ -435,7 +435,7 @@ pub const DECLARED: &[CaptureRead] = &[
     },
     CaptureRead {
         id: "mssql.focused-request-memory",
-        version: 7,
+        version: 8,
         purpose: RecipePurpose::Investigation,
         selects: Selects::Focused(MssqlFocusedRecipeKind::RequestMemory),
         subjects: &[RecipeSubject::Database],
@@ -1022,7 +1022,7 @@ pub const DECLARED: &[CaptureRead] = &[
     },
     CaptureRead {
         id: "mssql.activity",
-        version: 8,
+        version: 9,
         purpose: RecipePurpose::Baseline,
         selects: Selects::Activity,
         subjects: &[RecipeSubject::Database],

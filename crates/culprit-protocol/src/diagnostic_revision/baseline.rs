@@ -90,6 +90,8 @@ where
         plan: impl FnOnce(&mut Episode, Option<&Episode>) -> Result<()>,
     ) -> Result<()> {
         let before = self.active.get(&signal.key()?).copied();
+        let before = before
+            .or_else(|| self.active.values().copied().find(|episode| signal.continues(&episode.history().signal)));
         if before.is_some_and(|episode| episode.history().was_seen_after(self.at)) {
             return Ok(());
         }

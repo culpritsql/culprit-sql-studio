@@ -56,6 +56,7 @@ pub(super) fn activity(id: &str) -> ActivityObservation {
         wait: None,
         query_hash: None,
         statement_identity: None,
+        code: None,
         client: None,
         statement: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
         statement_maintenance: None,
@@ -701,6 +702,7 @@ fn a_large_checkpoint_is_packed_as_bounded_complete_parts_instead_of_one_oversiz
         episode.signal = DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageWait {
             key: episode.signal.activity_key().unwrap().clone(),
             statement_identity: None,
+            code: None,
             resource: culprit_model::wait_resources::ObservedWaitResource {
                 kind: culprit_model::wait_resources::WaitResourceKind::MemoryPage,
                 native: NativeIdentity::new(format!("native-resource-{number}")),

@@ -7,12 +7,13 @@ use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
 use culprit_model::time::canonical_time;
 use culprit_model::{ActivityKey, NativeActivityIdentity, NativeIdentity, ObservationBounds, Result};
-use culprit_protocol::CollectionStop;
+use culprit_protocol::{CollectionStop, activity::RequestWork};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RequestState {
-    /// The request still runs the recorded statement, or still has none if none was recorded.
+    /// The request still runs the recorded statement, or still has none if none was recorded. If only its text was
+    /// recorded, it may have reached a statement of it by now.
     SameStatement,
     Missing,
     Changed,
@@ -93,13 +94,13 @@ impl Check {
             request: Some(NativeActivityIdentity { id: self.request.clone()?, generation: self.started.clone()? }),
             transaction: None,
         };
-        let statement = self.statement_locator()?.identity();
+        let statement = self.locator()?.statement()?;
         (key.is_valid() && statement.is_valid()).then_some((key, statement))
     }
 
     pub fn matches_check(&self, original: &Self) -> bool {
         let Some((key, _)) = original.selector() else { return false };
-        self.matches_selector(&key, original.statement_locator().as_ref(), original.query_hash.as_deref())
+        self.matches_selector(&key, original.locator().as_ref(), original.query_hash.as_deref())
             == RequestState::SameStatement
             && self.same_plan(original)
     }
@@ -125,11 +126,11 @@ impl Check {
         let Some(request) = &key.request else { return RequestState::Missing };
         let Some(locator) = locator else { return RequestState::Unverified };
         let expected_hash = recorded_hash(hash);
-        let Some(current) = self.statement_locator() else { return RequestState::Unverified };
+        let Some(current) = self.locator() else { return RequestState::Unverified };
         if self.login.is_none() || self.started.is_none() || expected_hash.is_some() && self.query_hash.is_none() {
             return RequestState::Unverified;
         }
-        if !self.names(key, request) || !current.matches(locator) || self.ran_another_query(expected_hash) {
+        if !self.names(key, request) || !current.continues(locator) || self.ran_another_query(expected_hash) {
             RequestState::Changed
         } else {
             RequestState::SameStatement
@@ -148,9 +149,9 @@ impl Check {
             .is_some_and(|hash| !self.query_hash.as_ref().is_some_and(|current| current.eq_ignore_ascii_case(hash)))
     }
 
-    /// A request can wait after its last statement has ended. It is the same request only while it still has no
-    /// statement: one that appears is new work, even in the same request.
-    fn state_without_statement(&self, key: &ActivityKey, query_hash: Option<&str>) -> RequestState {
+    /// SQL Server named no text at all. It is the same request only while that stays so: a text that appears is new work,
+    /// even in the same request.
+    fn state_without_text(&self, key: &ActivityKey, query_hash: Option<&str>) -> RequestState {
         if self.session.is_none() || self.request.is_none() {
             return RequestState::Missing;
         }
@@ -159,7 +160,7 @@ impl Check {
             return RequestState::Unverified;
         }
         let another_query = self.query_hash.is_some() && self.ran_another_query(recorded_hash(query_hash));
-        if self.names(key, request) && self.statement_locator().is_none() && !another_query {
+        if self.names(key, request) && self.locator().is_none() && !another_query {
             RequestState::SameStatement
         } else {
             RequestState::Changed
@@ -170,11 +171,13 @@ impl Check {
     pub fn verified_state(
         &self,
         key: &ActivityKey,
-        identity: Option<&NativeIdentity>,
+        recorded: RequestWork<'_>,
         query_hash: Option<&str>,
     ) -> RequestState {
-        let Some(identity) = identity else { return self.state_without_statement(key, query_hash) };
-        let Some(locator) = RequestLocator::from_identity(identity) else { return RequestState::Unverified };
+        if recorded == RequestWork::Unnamed {
+            return self.state_without_text(key, query_hash);
+        }
+        let Some(locator) = RequestLocator::of(recorded) else { return RequestState::Unverified };
         self.matches_selector(key, Some(&locator), query_hash)
     }
 
@@ -184,12 +187,12 @@ impl Check {
             && self.query_hash == other.query_hash
     }
 
-    fn statement_locator(&self) -> Option<RequestLocator> {
+    fn locator(&self) -> Option<RequestLocator> {
         RequestLocator::from_native(self.sql_handle.clone()?, self.begin?, self.end?, self.database?)
     }
 
     pub fn identities(&self, other: &Self) -> Option<(NativeIdentity, Option<NativeIdentity>)> {
-        let statement = self.statement_locator()?.identity();
+        let statement = self.locator()?.statement()?;
         let plan = self.plan_handle.as_ref().filter(|_| self.same_plan(other)).map(|handle| {
             let mut identity =
                 NativeIdentity::new(handle).qualified("native_object", "sys.dm_exec_requests.plan_handle");

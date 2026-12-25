@@ -1497,6 +1497,7 @@ fn activity_row() -> culprit_core::telemetry::ActivityObservation {
         waiting_on_lock: None,
         query_hash: Some("query-hash".into()),
         statement_identity: None,
+        code: None,
         client: None,
         statement: DefinitionPayload::Available {
             text: "SELECT N'activity-canary-secret'".into(),

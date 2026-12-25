@@ -107,6 +107,7 @@ pub fn origin_on(owner: &Context, statement: Option<&NativeIdentity>) -> NativeR
         observed_at: "2020-01-01T05:59:59Z",
         actor: &actor,
         statement_identity: Some(&statement_identity),
+        code: None,
     }
     .into_owned()
 }

@@ -7,8 +7,10 @@ use culprit_model::{
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-/// Location of the original statement in a captured activity record.
-pub const ACTIVITY_STATEMENT_POINTER: &str = "/record/data/statement";
+/// Where a captured activity record starts. The record itself says where in it the text is.
+pub const ACTIVITY_RECORD_POINTER: &str = "/record/data";
+/// The text of the current statement, or of the whole batch if the server named no statement.
+pub const ACTIVITY_TEXTS: [&str; 2] = ["statement", "code/content/text"];
 
 /// Source identifier for a native census of active database sessions.
 pub const ACTIVITY_SESSIONS_SOURCE: &str = "sessions";
@@ -20,6 +22,8 @@ mod blocking;
 mod blocking_focus;
 pub use blocking::{LockWait, MAX_ACTIVITY_LOCK_RESOURCES, NativeBlockingOwnerContext, NativeRelationLockEdge};
 pub use blocking_focus::{ActivityBlockingFocusResult, NativeBlockingRead};
+mod code;
+pub use code::{CodeContent, CodeIdentity, RequestCode, RequestWork};
 mod counters;
 pub use counters::{ActivityCounters, RequestResourceCounters};
 mod context;

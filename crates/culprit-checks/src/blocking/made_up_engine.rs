@@ -112,6 +112,7 @@ pub(super) fn request<Lock>(id: &str) -> Point<Lock> {
         wait: None,
         query_hash: None,
         statement_identity: Some(NativeIdentity::new(format!("statement-{id}"))),
+        code: None,
         client: None,
         statement: DefinitionPayload::from_redacted_text(format!("SELECT {id}")),
         statement_maintenance: None,

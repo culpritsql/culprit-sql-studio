@@ -191,6 +191,7 @@ fn log_rate_request() -> CollectionRequest {
         DiagnosticSignal::Mssql(MssqlDiagnosticSignal::LogRateGovernance {
             key: actor.key,
             statement_identity: actor.statement_identity,
+            code: None,
         }),
         culprit_model::UtcInstant::try_from(original.original_observed_at).unwrap(),
         basis,

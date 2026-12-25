@@ -491,7 +491,11 @@ identity, detail selectors and read budgets. Live projects these facts into sess
 previous batches. Background activity first freezes a metadata-only baseline, including ordinary and short-lived
 observed waits, without SQL payload or optional blocker walks. Source-supplied owner references stay in the same
 native row. Later SQL enrichment verifies the session and request generations, database, native SQL handle
-and statement offsets; a previous batch never becomes a current statement. Native local datetime values remain
+and statement offsets; a previous batch never becomes a current statement. While SQL Server compiles a batch for the
+first time, and after the last statement of a procedure, a request has a handle but no current statement. The row then
+keeps the handle as `code`, with the text of the whole batch or the name of the procedure. `RequestWork` keeps it apart
+from a statement, so nothing joins it to a plan or to Query Store. Once the same request names a statement with that
+handle, its incident goes on. Native local datetime values remain
 opaque identity tokens, while observation times are UTC. A joined request takes precedence over a later absence
 probe: DMV reads are not atomic, and ended statements remain unavailable through the enrichment guard.
 [Query Store](../crates/engines/mssql/knowledge/src/query_store) shares native runtime and wait

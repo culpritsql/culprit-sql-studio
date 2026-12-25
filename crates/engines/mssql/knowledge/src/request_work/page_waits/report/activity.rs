@@ -9,7 +9,7 @@ use culprit_model::{
 };
 use culprit_protocol::{
     DiagnosticEvidenceRef,
-    activity::{ActivityFrameEvidence, ActivityIndex, ActivityLock, NativeSessionDetails, RequestPoint},
+    activity::{ActivityFrameEvidence, ActivityIndex, ActivityLock, NativeSessionDetails, RequestPoint, RequestWork},
 };
 use std::collections::BTreeSet;
 
@@ -41,9 +41,9 @@ impl<N: NativeSessionDetails, L: ActivityLock> PageWaitObservation<RequestPoint<
         }
         let (row, receipt) = frame.established_row(&self.request.key)?;
         (row.scope == ActivityScopeBasis::RequestDatabase
-            && row.statement_identity.is_some()
-            && row.statement_identity == self.request.statement_identity)
-            .then_some((row, receipt))
+            && row.work() != RequestWork::Unnamed
+            && row.work().goes_on_as(self.request.work()))
+        .then_some((row, receipt))
     }
 }
 

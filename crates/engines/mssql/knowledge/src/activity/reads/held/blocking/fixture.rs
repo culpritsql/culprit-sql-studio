@@ -81,6 +81,7 @@ pub async fn lookup_of(waiter: NativeRow) -> BlockingLookup {
             observed_at: &frame.snapshot.at,
             actor: &current.key,
             statement_identity,
+            code: current.code.as_ref().map(|code| &code.identity),
         }
         .into_owned(),
         epoch: frame.snapshot.epoch.clone().unwrap(),

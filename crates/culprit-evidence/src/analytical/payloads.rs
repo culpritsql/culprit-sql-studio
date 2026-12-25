@@ -9,7 +9,7 @@ use culprit_model::{Result, error_detail::DeliveryProblem, locate_error, plan::D
 use culprit_protocol::{
     CollectionBudget, DecodedProjection as Decoded, DefinitionReference, EvidenceGapReason, QueryHistoryDescription,
     TelemetryStream,
-    activity::{ACTIVITY_STATEMENT_POINTER, ActivityPoint},
+    activity::{ACTIVITY_RECORD_POINTER, ACTIVITY_TEXTS, ActivityPoint},
 };
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -77,7 +77,7 @@ impl PreparedPayloads {
         }
         Ok(Self { references })
     }
-    /// Only a single prepared SQL reference may replace the original activity statement.
+    /// Only a single prepared SQL reference may replace the original text of the activity row.
     /// The public facts and the separately published inventory must contain the same reference.
     pub(super) fn activity_facts<Session, Lock>(&self, row: &ActivityPoint<Session, Lock>) -> Result<Value>
     where
@@ -86,13 +86,10 @@ impl PreparedPayloads {
         let [reference] = self.references.as_slice() else {
             return Err(locate_error!(invalid(), "evidence.projection.activity.cardinality"));
         };
-        if reference.location != ACTIVITY_STATEMENT_POINTER {
-            return Err(locate_error!(invalid(), "evidence.projection.activity.reference"));
-        }
+        let text = activity_text(&reference.location)
+            .ok_or_else(|| locate_error!(invalid(), "evidence.projection.activity.reference"))?;
         let mut facts = cell(row)?;
-        *facts
-            .get_mut("statement")
-            .ok_or_else(|| locate_error!(invalid(), "evidence.projection.activity.statement"))? =
+        *facts.pointer_mut(text).ok_or_else(|| locate_error!(invalid(), "evidence.projection.activity.statement"))? =
             reference.public.clone();
         Ok(facts)
     }
@@ -199,23 +196,11 @@ impl<'row> PayloadInventory<'row> {
     }
 
     pub(super) fn activity_facts(&self) -> Result<Decoded<Value>> {
-        let mut facts = Activity::read(self.values)
-            .activity_facts
-            .value()?
-            .as_object()
-            .cloned()
-            .ok_or_else(|| locate_error!(invalid()))?;
-        let statement = match self.definition(ACTIVITY_STATEMENT_POINTER)? {
-            Decoded::Record(statement) => statement,
-            Decoded::Unavailable(reason) => return Ok(Decoded::Unavailable(reason)),
-        };
-        let original = self.pointers.get(ACTIVITY_STATEMENT_POINTER).ok_or_else(|| locate_error!(invalid()))?;
-        if facts.get("statement") != Some(*original) {
+        let facts = Activity::read(self.values).activity_facts.value()?;
+        if self.pointers.len() != 1 || self.pointers.keys().any(|pointer| activity_text(pointer).is_none()) {
             return Err(locate_error!(invalid()));
         }
-        facts.insert("statement".into(), serde_json::to_value(statement).map_err(|_| locate_error!(invalid()))?);
-
-        Ok(Decoded::Record(Box::new(Value::Object(facts))))
+        self.restore_details(facts, ACTIVITY_RECORD_POINTER)
     }
     pub fn validate<'a>(&self, fields: impl Iterator<Item = DefinitionReference<'a>>) -> Result<()> {
         let expected = fields.map(|field| field.pointer).collect::<BTreeSet<_>>();
@@ -225,6 +210,13 @@ impl<'row> PayloadInventory<'row> {
         Ok(())
     }
 }
+
+/// The place of a text in an activity row, if a row can have one there.
+fn activity_text(pointer: &str) -> Option<&str> {
+    let place = pointer.strip_prefix(ACTIVITY_RECORD_POINTER)?;
+    ACTIVITY_TEXTS.contains(&place.strip_prefix('/')?).then_some(place)
+}
+
 fn references(values: &Map<String, Value>) -> Result<&[Value]> {
     DefinitionInventory::read(values)
         .definition_payloads

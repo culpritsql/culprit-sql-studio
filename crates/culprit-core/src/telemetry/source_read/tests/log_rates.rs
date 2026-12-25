@@ -38,6 +38,7 @@ pub(super) fn original_log_wait() -> Original {
         DiagnosticSignal::Mssql(MssqlDiagnosticSignal::LogRateGovernance {
             key: actor.key.clone(),
             statement_identity: actor.statement_identity.clone(),
+            code: None,
         }),
         culprit_model::UtcInstant::parse(&value.source.observation.activity().unwrap().at).unwrap(),
         reference,

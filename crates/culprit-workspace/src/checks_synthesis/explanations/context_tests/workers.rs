@@ -52,6 +52,7 @@ async fn basis(shared: bool, sequence: u64) -> (EvidenceCapture, DiagnosticEpiso
             DiagnosticSignal::Mssql(MssqlDiagnosticSignal::WorkerStarvation {
                 key: actor.key.clone(),
                 statement_identity: actor.statement_identity.clone(),
+                code: None,
             }),
             culprit_model::UtcInstant::parse(&original.source().observation.activity().unwrap().at).unwrap(),
             reference,

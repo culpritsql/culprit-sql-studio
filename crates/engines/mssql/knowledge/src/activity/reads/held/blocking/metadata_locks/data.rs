@@ -66,11 +66,8 @@ impl Actor {
             && match (row.facts.key.request.as_ref(), self.requests.map(Counter::get)) {
                 (None, Some(0)) => true,
                 (Some(_), Some(1)) => {
-                    self.check.verified_state(
-                        &row.facts.key,
-                        row.facts.statement_identity.as_ref(),
-                        row.facts.query_hash.as_deref(),
-                    ) == RequestState::SameStatement
+                    self.check.verified_state(&row.facts.key, row.facts.work(), row.facts.query_hash.as_deref())
+                        == RequestState::SameStatement
                 }
                 _ => false,
             }

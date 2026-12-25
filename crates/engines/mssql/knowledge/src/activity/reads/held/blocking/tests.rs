@@ -1,7 +1,7 @@
 use super::fixture::{bound, lookup_of, native_lookup, owner, reader, replies, waiter};
 use super::*;
 use crate::activity::reads::held::database_context::fixture::row as authority;
-use crate::activity::reads::held::fixture::{awaiting_command, details, metadata};
+use crate::activity::reads::held::fixture::{awaiting_command, details, metadata, without_statement};
 use crate::activity::reads::held::page_targets::fixture::participant;
 use crate::instance::fixture::metadata as platform;
 use crate::row::{NativeRow, Val, replace};
@@ -298,4 +298,26 @@ async fn a_blocked_request_between_commands_is_the_same_only_while_nothing_about
     let read = native.capture_focused_blocking_with_profile(&lookup, None).await.unwrap();
     assert_eq!(read.request_end, BlockingRequestState::Changed, "the command started after the lock was read");
     assert_eq!(native.close().await, SourceShutdown::Quiescent);
+}
+
+/// The batch waits for a table that another session is altering, so SQL Server hasn't compiled it yet.
+fn compiling() -> NativeRow {
+    without_statement(&replace(&waiter(), &[("wait_type", Val::Text("LCK_M_SCH_S".into()))]))
+}
+
+#[tokio::test]
+async fn another_text_or_a_later_request_of_the_session_is_not_the_one_that_waited_before_its_first_statement() {
+    let lookup = lookup_of(compiling()).await;
+    for changed in [
+        ("sql_handle", Val::Text("CD".repeat(64))),
+        ("request_generation", Val::Text("2020-01-01T07:58:01".into())),
+        ("session_generation", Val::Text("2020-01-01T07:00:01".into())),
+    ] {
+        let now = replace(&compiling(), std::slice::from_ref(&changed));
+        let mut current = reader(replies(vec![now], false, false), CollectionBudget::default());
+        let read = current.capture_focused_blocking_with_profile(&lookup, None).await.unwrap();
+        assert_eq!(read.outcome.binding, FocusedRequestBinding::ParticipantChanged, "{}", changed.0);
+        assert!(read.frame.rows.is_empty());
+        assert_eq!(current.close().await, SourceShutdown::Quiescent);
+    }
 }

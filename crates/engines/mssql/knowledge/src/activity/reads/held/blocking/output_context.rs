@@ -121,7 +121,7 @@ fn owner_context(row: &NativeRow, owner: ActivityWaitOwner) -> Result<NativeBloc
             });
             point.statement = super::super::rows::request_locator_with_prefix(row, "output_owner_")?
                 .as_ref()
-                .map(RequestLocator::identity);
+                .and_then(RequestLocator::statement);
             point.native_wait = optional_text(row, "output_owner_wait_type")?;
             point.wait_ms = optional_count(row, "output_owner_wait_ms")?;
         }

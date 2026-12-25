@@ -56,6 +56,7 @@ pub fn activity_observation(statement: DefinitionPayload) -> ActivityObservation
             owners: vec![ActivityWaitOwner::Session { id: "62".into(), generation: None }],
         }),
         query_hash: None,
+        code: None,
         statement_identity: Some(
             NativeIdentity::new("AB".repeat(64))
                 .qualified("native_object", "sys.dm_exec_requests.sql_handle")

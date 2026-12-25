@@ -40,7 +40,9 @@ pub async fn read<R: SqlServerSession>(
         .into_iter()
         .map(|record| {
             let statement = if record.facts.key.request.is_some() { &record.current_sql } else { &record.previous_sql };
-            let sql = statement.text().map(str::trim).filter(|sql| !sql.is_empty()).map(String::from);
+            // The text of a request without a current statement is its whole batch. The point has it as such.
+            let statement = statement.text().filter(|_| record.facts.code.is_none());
+            let sql = statement.map(str::trim).filter(|sql| !sql.is_empty()).map(String::from);
             LiveParticipant { point: record.into_redacted_point(), sql }
         })
         .collect();

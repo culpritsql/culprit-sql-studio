@@ -75,7 +75,7 @@ use culprit_model::NativeIdentity;
 use culprit_mssql_portable::capture::LabelledSection;
 use culprit_mssql_portable::plan::{MssqlExtendedEventObservation, MssqlObjectIdentity};
 use culprit_protocol::redact::FactShareDisposition;
-use culprit_protocol::{DefinitionFields, DiagnosticCaptureRef, NativeReadContext, StatementPayload};
+use culprit_protocol::{DefinitionFields, DiagnosticCaptureRef, NativeReadContext};
 
 mod catalog;
 mod definitions;
@@ -462,11 +462,7 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             Self::MssqlCurrentExecutionProfile(profile) => profile.record_definitions(fields),
             Self::MssqlWorkerStarvation(point) => {
                 for (index, request) in point.requests.iter().enumerate() {
-                    fields.add(
-                        Sql,
-                        format_args!("requests/{index}/observation/statement"),
-                        request.observation.recorded_statement(),
-                    );
+                    fields.add_request(format_args!("requests/{index}/observation"), &request.observation);
                 }
             }
             Self::MssqlExtendedEvent(event) => fields.add(Sql, "statement", &event.statement),
@@ -496,9 +492,7 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
                 fields.add(Sql, "statement/payload", &retained.statement.payload);
                 fields.add(Plan, "batch_plan/payload", &retained.batch_plan.payload);
             }
-            Self::ReadableSecondaryRecovery(point) => {
-                fields.add(Sql, "focus/original/statement", point.focus.recorded_statement())
-            }
+            Self::ReadableSecondaryRecovery(point) => fields.add_request("focus/original", &*point.focus),
             Self::CurrentRequestWork(point) => definitions::current_work(fields, &point.statement, Some(&point.work)),
             Self::MssqlTuningRecommendation(advice) => fields.add(Script, "script", &advice.script),
             Self::MssqlTuningQueryHint(advice) => fields.add(Hint, "hint", &advice.hint),

@@ -38,10 +38,10 @@ impl MssqlDiagnosticSignal {
 
     pub fn identifies_page_wait<N, L>(&self, focus: &ActivityWaitFocus<RequestPoint<N, L>>) -> bool {
         let request = focus.participant();
-        matches!(self, Self::PageWait { key, statement_identity, resource }
+        matches!(self, Self::PageWait { key, resource, .. }
             if request.target.engine() == crate::ID
                 && key == &request.original.key
-                && *statement_identity == request.statement_identity
+                && self.work().goes_on_as(request.original.work())
                 && resource == &focus.resource)
     }
 
@@ -49,8 +49,8 @@ impl MssqlDiagnosticSignal {
         &self,
         focus: &ActivityRequestFocus<RequestPoint<N, L>>,
     ) -> bool {
-        matches!(self, Self::RequestMemory { key, statement_identity }
-            if key == &focus.original.key && *statement_identity == focus.statement_identity)
+        matches!(self, Self::RequestMemory { key, .. }
+            if key == &focus.original.key && self.work().goes_on_as(focus.original.work()))
             && focus.is_request_memory_focus()
     }
 
@@ -58,8 +58,8 @@ impl MssqlDiagnosticSignal {
         &self,
         focus: &ActivityRequestFocus<RequestPoint<N, L>>,
     ) -> bool {
-        matches!(self, Self::CompilationAdmission { key, statement_identity }
-            if key == &focus.original.key && *statement_identity == focus.statement_identity)
+        matches!(self, Self::CompilationAdmission { key, .. }
+            if key == &focus.original.key && self.work().goes_on_as(focus.original.work()))
             && focus.is_compilation_admission_focus()
     }
 

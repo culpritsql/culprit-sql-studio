@@ -60,7 +60,7 @@ impl Population {
                     record.facts.statement_identity.as_ref() != Some(*identity)
                         || record.current_locator.as_ref().is_none_or(|locator| {
                             u32::try_from(locator.database).ok() != Some(database_id)
-                                || locator.identity() != **identity
+                                || locator.statement().as_ref() != Some(*identity)
                         })
                 })
             {
@@ -202,6 +202,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
         for record in &mut frame.records {
             if let Some(enriched) = selected.records.iter().find(|selected| selected.facts.key == record.facts.key) {
                 record.current_sql = enriched.current_sql.clone();
+                record.facts.code = enriched.facts.code.clone();
             }
         }
         Ok(())
@@ -212,7 +213,7 @@ pub fn withhold_conflicting_locators(records: &mut [ActivityRecord]) {
     let mut locators = BTreeMap::new();
     let mut conflicting = BTreeSet::new();
     for record in records.iter() {
-        let locator = record.current_locator.as_ref().map(|locator| locator.identity());
+        let locator = record.current_locator.as_ref().map(|locator| (locator.statement(), locator.code()));
         if let Some(previous) = locators.insert(record.facts.key.clone(), locator.clone())
             && previous != locator
         {
@@ -223,6 +224,7 @@ pub fn withhold_conflicting_locators(records: &mut [ActivityRecord]) {
         if conflicting.contains(&record.facts.key) {
             record.current_locator = None;
             record.facts.statement_identity = None;
+            record.facts.code = None;
             record.current_sql = NativeStatement::Unavailable(PayloadUnavailable::Missing);
         }
     }

@@ -26,6 +26,7 @@ fn native_lookup() -> CompilerLookup {
             observed_at: &read.observed_from,
             actor: &actor,
             statement_identity: Some(&statement_identity),
+            code: None,
         }
         .into_owned(),
         epoch,

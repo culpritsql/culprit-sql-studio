@@ -299,6 +299,7 @@ async fn blocked_request(host: &Host, metadata: bool) -> Result<BlockingRequest>
         observed_at: &frame.snapshot.at,
         actor: &waiting.key,
         statement_identity: waiting.statement_identity.as_ref(),
+        code: None,
     };
     let execution = metadata.then(|| LocalResourceReadScope::from_context(&frame.context)).transpose()?;
     BlockingRequest::from_origin(ACTIVITY, origin, execution)

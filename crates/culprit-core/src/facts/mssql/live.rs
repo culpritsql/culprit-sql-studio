@@ -96,6 +96,7 @@ mod tests {
                 wait: None,
                 query_hash: None,
                 statement_identity: Some(NativeIdentity::new("stmt-1")),
+                code: None,
                 client: Some(ActivityClient {
                     user: Some("app_user".into()),
                     application: Some("worker".into()),

@@ -57,6 +57,7 @@ pub(super) fn page_episode(input: &DiagnosticInput, focus: &ActivityWaitFocus) -
         DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageWait {
             key: focus.participant().original.key.clone(),
             statement_identity: focus.participant().statement_identity.clone(),
+            code: None,
             resource: focus.resource.clone(),
         }),
         culprit_model::UtcInstant::parse(&focus.participant().original_observed_at).unwrap(),

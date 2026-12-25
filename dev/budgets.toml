@@ -36,7 +36,7 @@ name-lookups = 36
 # Struct fields, functions, enums, types and constants in the packages all engines share (Model, Protocol, Check Kit,
 # Checks, Plans, Evidence and Core) that name one engine and no other. What only one engine needs belongs to its owner.
 # Files named after an engine don't count here. In Core, one-engine-lines counts them.
-one-engine-code = 315
+one-engine-code = 316
 # Lines of code, without comments and tests, in Core's files named after an engine. Code that only needs its own
 # engine's types belongs in that engine's Knowledge package. What stays needs a type that Core puts together from all
 # engines:
@@ -46,7 +46,7 @@ one-engine-code = 315
 # - retained_synthesis, reports, local_capture_analysis, warehouse_projection: the same from stored rows.
 # - engines: the answers that one-engine-questions counts, and those that several engines give.
 # - model: the parts of a saved scan that only one engine fills in.
-one-engine-lines = 18084
+one-engine-lines = 18099
 # Functions of Core's native traits that one engine answers itself while every other keeps the default. The default is
 # silent, so a new engine isn't told about the question. Why these stay:
 # - NativeSamples, NativeSourceScope, NativeSettings, NativeDiagnosticInputs, NativeOperationalReports,
@@ -61,7 +61,7 @@ one-engine-lines = 18084
 #   or call its code only through a question.
 # - NativeCatalogPolicy, NativeCleanup, NativeRetainedSettings, NativeSourceVocabulary, NativeStatementCounters: one
 #   engine differs from the rule all others share, such as YugabyteDB's hash keys.
-one-engine-questions = 70
+one-engine-questions = 71
 # Fields of the engine profile, its grammar and its check policies where one engine's value differs and all others
 # agree. Such a field asks every engine a question that only one of them has an answer to.
 # Why these stay, by the struct that holds them:
@@ -103,6 +103,9 @@ one-engine-settings = 157
 
 [loosened]
 guard-lines = { to = 18697, reason = "It now counts all guards, the trials and the tests of both. Before, it left out 2,300 lines of guards and 8,400 of tests." }
+one-engine-code = { to = 316, reason = "Only SQL Server names a request before it names a statement of it, so only its incidents go on from one to the other." }
+one-engine-lines = { to = 18099, reason = "Core hands the request of a compile wait to its incident, with its text and what is known about it." }
+one-engine-questions = { to = 71, reason = "Only SQL Server has to say why a request with a text has no statement: NativeRequests.without_statement." }
 one-engine-settings = { to = 157, reason = "It now looks at EvidencePolicy too, which every engine fills in as well: three fields more." }
 swallowed-reads = { reason = "It reached its goal, none. check-boundaries.py now refuses a read in an engine or in culprit-cloud that drops its error." }
 timestamp-files = { reason = "It reached its goal, one file. check-boundaries.py now names that file and refuses any other." }

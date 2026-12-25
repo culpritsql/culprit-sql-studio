@@ -194,6 +194,7 @@ pub fn decode(row: &Rec, database: &str, instrumentation_enabled: bool) -> Resul
         }),
         query_hash: row.native_text("query_hash")?,
         statement_identity,
+        code: None,
         client: Some(ActivityClient {
             application: None,
             user: row.native_text("user_name")?.map(ClientName::from),

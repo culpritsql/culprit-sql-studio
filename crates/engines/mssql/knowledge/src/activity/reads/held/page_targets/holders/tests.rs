@@ -47,6 +47,7 @@ async fn holder_lookup() -> HolderLookup {
             observed_at: base_origin.observed_at,
             actor: &page.request.key,
             statement_identity: base_origin.statement_identity,
+            code: base_origin.code,
         }
         .into_owned(),
         epoch: base.epoch,
@@ -217,6 +218,7 @@ async fn unknown_original_scope_and_invalid_locator_are_zero_io_and_budget_clamp
         observed_at: origin.observed_at,
         actor: origin.actor,
         statement_identity: origin.statement_identity,
+        code: origin.code,
     }
     .into_owned();
     let mut native = reader(Vec::new());
@@ -232,6 +234,7 @@ async fn unknown_original_scope_and_invalid_locator_are_zero_io_and_budget_clamp
         observed_at: origin.observed_at,
         actor: origin.actor,
         statement_identity: Some(&invalid_identity),
+        code: None,
     }
     .into_owned();
     assert!(native.read_page_task_holders(&bad_locator, native_wire_size).await.is_err());

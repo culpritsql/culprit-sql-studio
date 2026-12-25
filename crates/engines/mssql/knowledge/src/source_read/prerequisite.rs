@@ -15,7 +15,7 @@ use culprit_model::{
 };
 use culprit_protocol::{
     ActivityWaitClass, CollectionTarget, DiagnosticEvidenceRef, TelemetryStream,
-    activity::{ActivityFocusSource, ActivityLock, ActivityRequestFocus, RequestPoint, RequestSession},
+    activity::{ActivityFocusSource, ActivityLock, ActivityRequestFocus, RequestPoint, RequestSession, RequestWork},
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -156,7 +156,7 @@ impl<N: RequestSession, L: ActivityLock> MssqlPrerequisite<RequestPoint<N, L>> {
             Self::CompilationAdmission { .. } => observed_wait(ActivityWaitClass::CompilationAdmission),
             Self::ObservedLogRateWait => observed_wait(ActivityWaitClass::LogRateGovernance),
             Self::ObservedWorkerQueue => {
-                original.statement_identity.is_some() && observed_wait(ActivityWaitClass::WorkerQueue)
+                original.work() != RequestWork::Unnamed && observed_wait(ActivityWaitClass::WorkerQueue)
             }
             Self::ObservedQueryHistoryFailure { .. } | Self::ObservedCleanupBoundary { .. } => false,
         }

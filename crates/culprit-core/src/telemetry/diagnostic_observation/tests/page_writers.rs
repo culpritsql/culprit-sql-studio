@@ -631,8 +631,11 @@ fn a_page_report_cannot_answer_a_grant_question_for_the_same_request() {
     let MssqlDiagnosticSignal::PageWait { key, statement_identity, .. } = signal else {
         panic!("expected a page wait")
     };
-    let grant =
-        MssqlDiagnosticSignal::RequestMemory { key: key.clone(), statement_identity: statement_identity.clone() };
+    let grant = MssqlDiagnosticSignal::RequestMemory {
+        key: key.clone(),
+        statement_identity: statement_identity.clone(),
+        code: None,
+    };
     assert!(!answer.answers(&grant));
     episode.signal = DiagnosticSignal::Mssql(grant);
     assert!(!episode.is_valid());

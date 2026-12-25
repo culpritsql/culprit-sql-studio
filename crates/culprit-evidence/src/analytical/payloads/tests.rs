@@ -117,3 +117,30 @@ fn embedded_references_require_the_declared_document_path() {
         PreparedPayloads::prepare(&mut json!({"record":{}}), std::iter::once(statement(&payload)), Preview).is_err()
     );
 }
+
+/// A row keeps the text of a whole batch apart from that of a statement. Only these two places can hold one.
+#[test]
+fn an_activity_row_restores_the_text_of_a_batch_where_the_row_keeps_it() {
+    let payload = DefinitionPayload::from_redacted_text("SELECT ?; SELECT ?".into());
+    let values = |place: &str| {
+        let mut document = json!({"record":{"data":{"code":{"content":{"text": payload, "other": payload}}}}});
+        let field = DefinitionReference {
+            kind: DefinitionContentKind::Sql,
+            pointer: format!("/record/data{place}").into(),
+            payload: &payload,
+        };
+        let prepared = PreparedPayloads::prepare(&mut document, std::iter::once(field), Preview).unwrap();
+        let mut row = ProjectedRow::default();
+        prepared.append_to(&mut row).unwrap();
+        let mut values = serde_json::to_value(row).unwrap().as_object().unwrap().clone();
+        values.insert("ActivityFacts".into(), document["record"]["data"].take());
+        values
+    };
+    let batch = values("/code/content/text");
+    let Decoded::Record(facts) = PayloadInventory::from_row(&batch, Preview).unwrap().activity_facts().unwrap() else {
+        panic!()
+    };
+    assert_eq!(facts["code"]["content"]["text"], serde_json::to_value(&payload).unwrap());
+    let elsewhere = values("/code/content/other");
+    assert!(PayloadInventory::from_row(&elsewhere, Preview).unwrap().activity_facts().is_err());
+}

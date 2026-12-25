@@ -1,18 +1,18 @@
 //! Native request generations and byte-addressed SQL statement identities.
+use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
 use culprit_model::{
     NativeIdentity,
     identity::{ActivityKey, ActivityScopeBasis},
 };
+use culprit_protocol::activity::{CodeContent, CodeIdentity, RequestCode};
 
-pub fn mssql_request_statement_identity(handle: &str, start: u32, end: i32, database: u32) -> Option<NativeIdentity> {
+/// The text of a request, whichever of its statements runs.
+fn code(handle: &str, database: u32) -> Option<NativeIdentity> {
     if handle.is_empty()
         || handle.len() > 128
         || !handle.len().is_multiple_of(2)
         || !handle.bytes().all(|v| v.is_ascii_hexdigit())
         || handle.bytes().all(|v| v == b'0')
-        || !start.is_multiple_of(2)
-        || start > i32::MAX as u32
-        || !(end == -1 || end >= 0 && end % 2 == 0 && end as u32 >= start)
         || !(1..=i16::MAX as u32).contains(&database)
     {
         return None;
@@ -20,9 +20,56 @@ pub fn mssql_request_statement_identity(handle: &str, start: u32, end: i32, data
     Some(
         NativeIdentity::new(handle.to_ascii_uppercase())
             .qualified("native_object", "sys.dm_exec_requests.sql_handle")
-            .qualified("statement_start_offset", start.to_string())
-            .qualified("statement_end_offset", end.to_string())
             .qualified("database_id", database.to_string()),
+    )
+}
+
+/// SQL Server names the text of a request without a statement in it while it compiles a batch for the first time, and
+/// after the last statement of a procedure. While a call begins, it gives a handle that begins with 00 or 01 and stands
+/// for no text yet.
+pub fn mssql_request_code_identity(handle: &str, database: u32) -> Option<CodeIdentity> {
+    let begins = handle.starts_with("00") || handle.starts_with("01");
+    code(handle, database).filter(|_| !begins).map(CodeIdentity::new)
+}
+
+/// The bytes of a handle say what it stands for. Microsoft doesn't document them. On SQL Server 2022 they agreed with
+/// sys.dm_exec_sql_text wherever both were read, and that function waits for a lock while somebody alters the object.
+pub fn mssql_request_code(handle: &str, database: u32) -> Option<RequestCode> {
+    let not_read = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
+    let content = match handle.get(..2)? {
+        "02" => CodeContent::Batch { text: not_read },
+        "03" => module(handle).map_or(CodeContent::Unknown, |object| CodeContent::module(object, None)),
+        _ => CodeContent::Unknown,
+    };
+    Some(RequestCode { identity: mssql_request_code_identity(handle, database)?, content })
+}
+
+/// Two bytes in, the database takes two bytes and the object four, both with the lowest byte first.
+fn module(handle: &str) -> Option<NativeIdentity> {
+    let number = |bytes: std::ops::Range<usize>| {
+        bytes.rev().try_fold(0_u32, |number, byte| {
+            Some(number << 8 | u32::from(u8::from_str_radix(handle.get(2 * byte..2 * byte + 2)?, 16).ok()?))
+        })
+    };
+    let (database, object) = (number(2..4)?, number(4..8)?);
+    (database > 0 && (1..=i32::MAX as u32).contains(&object)).then(|| {
+        NativeIdentity::new(object.to_string())
+            .qualified("native_object", "sys.objects.object_id")
+            .qualified("database_id", database.to_string())
+    })
+}
+
+pub fn mssql_request_statement_identity(handle: &str, start: u32, end: i32, database: u32) -> Option<NativeIdentity> {
+    if !start.is_multiple_of(2)
+        || start > i32::MAX as u32
+        || !(end == -1 || end >= 0 && end % 2 == 0 && end as u32 >= start)
+    {
+        return None;
+    }
+    Some(
+        code(handle, database)?
+            .qualified("statement_start_offset", start.to_string())
+            .qualified("statement_end_offset", end.to_string()),
     )
 }
 pub struct StatementLocator<'a> {
@@ -71,4 +118,36 @@ fn actor_is_valid(actor: &ActivityKey) -> bool {
         && native_time(&actor.session.generation)
         && native_time(&request.generation)
         && actor.transaction.is_none()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn content(handle: &str) -> CodeContent {
+        mssql_request_code(handle, 7).unwrap().content
+    }
+
+    /// Database 258 and object 16909060, both with the lowest byte first.
+    #[test]
+    fn the_handle_of_a_module_names_its_database_and_object() {
+        let CodeContent::Module { object, name: None } = content("03000201040302010000") else { panic!() };
+        assert_eq!((object.id.as_str(), object.qualifiers["database_id"].as_str()), ("16909060", "258"));
+        let largest = content("0300FF7FFFFFFF7F");
+        assert!(matches!(&largest, CodeContent::Module { object, .. } if object.id == "2147483647"), "{largest:?}");
+        for unreadable in ["03", "03000201", "030002010403", "0300000004030201", "0300020100000000", "0300020104030280"]
+        {
+            assert_eq!(content(unreadable), CodeContent::Unknown, "{unreadable}");
+        }
+    }
+
+    #[test]
+    fn only_the_first_byte_of_a_handle_says_what_it_stands_for() {
+        let not_read = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
+        assert_eq!(content("02000201040302010000"), CodeContent::Batch { text: not_read });
+        assert_eq!(content("04000201040302010000"), CodeContent::Unknown);
+        for begins in ["00000201040302010000", "01000201040302010000"] {
+            assert!(mssql_request_code(begins, 7).is_none(), "the request gets another handle");
+        }
+    }
 }

@@ -3,7 +3,7 @@
 mod causal;
 use super::validation::{valid_history_statement, valid_receipts, valid_sql_payload};
 use crate::{
-    ActivityWaitOwner, DiagnosticEvidenceRef, NativeRecordIdentity,
+    ActivityWaitOwner, DiagnosticEvidenceRef, NativeRecordIdentity, StatementPayload,
     activity::{ActivityFrameEvidence, ActivityLock, ActivitySessionContext, NativeSessionDetails, RequestPoint},
 };
 use culprit_model::{
@@ -165,12 +165,14 @@ impl<Session, Cached> DerivedIncidentQuery<Session, Cached> {
 
 impl<Session: Clone, Cached> DerivedIncidentQuery<Session, Cached> {
     /// The native owner selected the participant. A captured statement or label
-    /// alone grants no causal role in this incident.
+    /// alone grants no causal role in this incident. Without a current statement,
+    /// the SQL is the whole batch, and the identity names no statement.
     pub fn from_qualified_request<Lock>(
         request: &RequestPoint<Session, Lock>,
         reference: DiagnosticEvidenceRef,
     ) -> Self {
-        Self::from_qualified_statement(request, request.statement.clone(), reference)
+        let (_, text) = request.recorded_text();
+        Self::from_qualified_statement(request, text.clone(), reference)
     }
 
     pub fn from_qualified_statement<Lock>(

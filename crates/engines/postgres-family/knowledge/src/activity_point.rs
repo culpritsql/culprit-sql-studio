@@ -188,6 +188,7 @@ impl ActivityRow {
             }),
             query_hash: self.query_id,
             statement_identity,
+            code: None,
             client: Some(ActivityClient { application: self.application_name, user: self.username, host: self.host }),
             statement: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
             statement_maintenance: None,

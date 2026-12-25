@@ -274,12 +274,7 @@ fn admit_profile(context: &super::database_context::Context, profile: TaskSpaceP
 
 fn same_statement(before: &ActivityRecord, after: &ActivityRecord) -> bool {
     match (&before.current_locator, &after.current_locator) {
-        (Some(before), Some(after)) => {
-            before.handle == after.handle
-                && before.start == after.start
-                && before.end == after.end
-                && before.database == after.database
-        }
+        (Some(before), Some(after)) => after.continues(before),
         (None, None) => true,
         _ => false,
     }

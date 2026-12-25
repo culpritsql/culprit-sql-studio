@@ -160,6 +160,9 @@ impl RevisionSignal for Waits {
     fn key(&self) -> Result<String> {
         Ok("waits".into())
     }
+    fn continues(&self, _: &Self) -> bool {
+        false
+    }
 }
 
 /// The analysis has its own evidence.
