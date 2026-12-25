@@ -5,7 +5,7 @@ import type { DerivedCase } from "../../gen/DerivedCase";
 import type { DerivedParticipant } from "../../gen/DerivedParticipant";
 import type { DerivedStatement } from "../../gen/DerivedStatement";
 import { type InspectArtifacts, participantOriginals } from "../../lib/archive-artifacts";
-import { claimWords, confidenceWords, historyWords, impactWords, narrowedWords, participantName, partInCase, partWords, sharedWaitWords, sightingWords, statementWords, unprovenWords, waitWords } from "../../lib/case-words";
+import { claimWords, confidenceWords, gapWords, historyWords, impactWords, narrowedWords, participantName, partInCase, partWords, sharedWaitWords, sightingWords, statementOf, statementWords, waitWords } from "../../lib/case-words";
 import { t } from "../../lib/i18n";
 import { ArchiveSql } from "./ArchiveSql";
 
@@ -51,14 +51,14 @@ function Participant({ participant, onArtifacts }: { participant: DerivedPartici
     {participant.actor && <Client participant={participant} />}
     {participant.sightings.map((seen, index) => <p className="muted" key={index}>{sightingWords(seen)}</p>)}
     {participant.statements.map((known, index) => {
-      const statement = known.kind === "responsible" ? known.statement.statement : known.statement;
-      return <div key={index}><p>{statementWords(known)}</p><Statement statement={statement} />{inspect(statement.sql)}</div>;
+      const statement = statementOf(known);
+      return <div key={index}><p>{statementWords(known, participant)}</p><Statement statement={statement} />{inspect(statement.sql)}</div>;
     })}
     {participant.narrowed.map((few, index) => <div key={index}>
       <p>{narrowedWords(few)}</p>
       {few.statements.map((statement, position) => <Statement key={position} statement={statement} />)}
     </div>)}
-    {participant.unproven && <p>{unprovenWords(participant.unproven)}</p>}
+    {participant.unproven.map((gap, index) => <p key={index}>{gapWords(gap, participant)}</p>)}
     {participant.statements.length === 0 && inspect(null)}
   </article>;
 }

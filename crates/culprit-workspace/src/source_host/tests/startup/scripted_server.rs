@@ -375,6 +375,24 @@ pub(super) fn parsed(row: &Row, column: &str) -> Value {
     serde_json::from_str(string(row, column)).unwrap()
 }
 
+/// What a participant was at any time.
+pub(super) fn roles(participant: &Value) -> Vec<&str> {
+    let times = participant["roles"].as_array().unwrap().iter();
+    times.flat_map(|at| at["roles"].as_array().unwrap()).map(|role| role.as_str().unwrap()).collect()
+}
+
+/// All sentences of a revision about its cause.
+pub(super) fn claims(revision: &Row) -> String {
+    let claims = parsed(revision, "Claims");
+    let said = claims.as_array().unwrap().iter().map(|claim| claim["text"].as_str().unwrap());
+    said.collect::<Vec<_>>().join(" ")
+}
+
+/// What the answer says that it doesn't know.
+pub(super) fn unknown(revision: &Row) -> Vec<String> {
+    serde_json::from_value(parsed(revision, "Details")["entry"]["reasons"].clone()).unwrap()
+}
+
 pub(super) struct Collector {
     pub(super) config: CollectorConfig,
     pub(super) runtime: CollectorRuntime,
@@ -549,7 +567,7 @@ impl Delivered {
         let first = parsed(revision, "Details")["entry"]["evidence"][0]["reference"].clone();
         let saw = |one: &&Value| one["sightings"].as_array().unwrap().iter().any(|seen| seen["evidence"] == first);
         let own = participants.iter().find(saw).unwrap_or_else(|| panic!("nobody is behind {first}"));
-        assert!(own["roles"].as_array().unwrap().contains(&"affected".into()), "{own}");
+        assert!(roles(own).contains(&"affected"), "{own}");
         let link = &first;
         assert_eq!(link["stream"], "activity-observations");
         let (capture, manifest) = (&link["capture"], &link["manifest_sha256"]);

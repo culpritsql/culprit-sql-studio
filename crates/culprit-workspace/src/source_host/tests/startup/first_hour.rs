@@ -2,7 +2,7 @@
 //! for a page and are gone before anybody asks, an hour of Query Store that closes while it is still in parts, a warehouse that
 //! shows the rows of one database minutes late, and a restart while all of that is in the queue.
 
-use super::scripted_server::{Collector, Delivered, Owner, Row, Server, Wait, parsed, string};
+use super::scripted_server::{Collector, Delivered, Owner, Row, Server, Wait, claims, parsed, string};
 use super::shard::{self, Accepted, Held, Samples};
 use super::short_waits::{OVER_THE_LIMIT_MS, PAGES, QUIET_POLLS, Recorded, seen_in, settled};
 use super::*;
@@ -185,8 +185,8 @@ async fn an_hour_in_parts_late_rows_and_a_restart_delay_no_poll_and_lose_nothing
         assert_eq!(affected.collect::<BTreeSet<_>>(), ["201".to_owned(), "202".to_owned()].into(), "{database}");
         let seen = seen_in(WAITS as usize / PAGES.len(), WAITS as usize - 1, 1);
         for revisions in incidents.values() {
-            let mechanism = string(revisions.last().unwrap(), "Mechanism");
-            assert!(mechanism.ends_with(&seen), "{mechanism}");
+            let mechanism = claims(revisions.last().unwrap());
+            assert!(mechanism.contains(&seen), "{mechanism}");
         }
         for (id, revisions) in before.incidents(database) {
             assert_eq!(incidents[id][..revisions.len()], revisions);

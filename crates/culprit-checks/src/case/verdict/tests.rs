@@ -1,4 +1,4 @@
-use super::{MOST_NAMES, MOST_REASONS, impact};
+use super::{MOST_NAMES, MOST_REASONS, Waits};
 use crate::{
     blocking::made_up_engine,
     case::{
@@ -23,7 +23,7 @@ fn waited(session: &str, at: &str, elapsed_ms: Option<u64>) -> DerivedParticipan
 
 /// How many waited at once, the longest wait, and the score.
 fn cost(case: &Case) -> (Option<u32>, Option<u64>, f64) {
-    let found = impact(&case.participants);
+    let found = Waits::of(&case.participants).impact;
     let waiting = found.waiting.as_ref();
     (waiting.map(|one| one.requests), waiting.and_then(|one| one.longest_ms).map(Counter::get), found.score.round())
 }
@@ -72,7 +72,7 @@ fn the_moment_with_most_waiters_is_told_and_the_worst_one_is_scored() {
     let mut entry = waited("75", FIRST, Some(1_000));
     entry.sightings.extend(waited("75", LATER, Some(12_000)).sightings);
     let crowd = case([entry, waited("76", FIRST, Some(500))]);
-    let found = impact(&crowd.participants);
+    let found = Waits::of(&crowd.participants).impact;
     let waiting = found.waiting.unwrap();
     assert_eq!((waiting.observed_at.as_str(), waiting.requests), (FIRST, 2));
     assert_eq!((waiting.longest_ms, found.score.round()), (Some(Counter::new(12_000)), 20.0));
@@ -138,9 +138,7 @@ fn the_reasons_name_what_speaks_for_a_statement_and_why_a_proof_is_missing() {
     let reasons = |entry: DerivedParticipant| case([entry]).judge().verdict.confidence.reasons;
     let current = reasons(head("61"));
     assert_eq!(current.len(), 1, "what it runs now is no reason: {current:?}");
-    let mut entry = with(head("61"), supported("s"));
-    entry.unproven = Some(DerivedUnproven::Ended);
-    let said = reasons(entry);
+    let said = reasons(with(head("61"), supported("s")).unproven_because(DerivedUnproven::Ended));
     assert!(said.len() > 2 && said.len() <= MOST_REASONS, "{said:?}");
     let ended = crate::case::words::unproven(&DerivedUnproven::Ended).render();
     assert_eq!(said.last().unwrap().text(), ended);

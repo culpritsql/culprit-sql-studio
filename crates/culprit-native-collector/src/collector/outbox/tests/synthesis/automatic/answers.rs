@@ -88,7 +88,7 @@ fn sql_of(incident: &DerivedIncident) -> Vec<(DerivedParticipantRole, String)> {
     for participant in &incident.case.participants.entries {
         for statement in &participant.statements {
             if let DefinitionPayload::Available { text, .. } = &statement.statement().sql {
-                found.extend(participant.roles.iter().map(|role| (*role, text.clone())));
+                found.extend(participant.all_roles().into_iter().map(|role| (role, text.clone())));
             }
         }
     }

@@ -2,7 +2,7 @@
 //! right, both stay, each with its time.
 use super::{
     Case, DerivedActor, DerivedParticipant, DerivedParticipants, DerivedWaitEdge, ResponsiblePart, Role, Statement,
-    fits_its_roles, invalid, may_be_head, proves,
+    fits_its_roles, heads_waited_for_nobody, invalid, may_be_head, ring, waited_at,
 };
 use culprit_model::{
     Result,
@@ -13,21 +13,22 @@ use culprit_protocol::{
     DiagnosticEvidenceRef,
     activity::{CodeContent, CodePhase, RequestCode},
     derived_diagnosis::participants::{
-        DerivedHistoryMatch as History, DerivedNarrowing, DerivedPartProof, DerivedSighting, DerivedStatement,
-        DerivedStatementProof, DerivedWaitBlocker, ResponsibleStatement,
+        DerivedHistoryMatch as History, DerivedNarrowing, DerivedPartProof, DerivedRelation, DerivedRolesAt,
+        DerivedSighting, DerivedStatement, DerivedStatementProof, DerivedUnprovenAt, DerivedWaitBlocker, DerivedWhen,
+        ResponsibleStatement,
     },
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 impl Case {
     /// Adds what a later reading of the same case found, whoever put it together.
-    pub fn merge(&mut self, later: DerivedParticipants) -> Result<()> {
-        let is_sound = |entry: &DerivedParticipant| {
-            fits_its_roles(entry) && (!entry.is(Role::HeadBlocker) || may_be_head(entry, &later.edges))
-        };
+    pub fn merge(&mut self, mut later: DerivedParticipants) -> Result<()> {
+        let is_sound =
+            |entry: &DerivedParticipant| fits_its_roles(entry) && heads_waited_for_nobody(entry, &later.edges);
         if !later.entries.iter().all(is_sound) {
             return Err(invalid());
         }
+        ring::judge(&mut later);
         let mut ids = BTreeMap::new();
         for entry in later.entries {
             let before = entry.id().to_owned();
@@ -44,18 +45,19 @@ impl Case {
         for wait in later.shared_waits {
             self.share(wait)?;
         }
-        self.turn_waiting_heads();
         for part in later.parts {
-            let part = match part.worker().map(renamed).transpose()? {
-                Some(participant) => with_proof(&part, DerivedPartProof::RanAsParticipant { participant })?,
-                None => part,
+            let part = match part.proof() {
+                DerivedPartProof::RanAsParticipant { participant, when } => {
+                    let proof =
+                        DerivedPartProof::RanAsParticipant { participant: renamed(participant)?, when: when.clone() };
+                    with_proof(&part, proof)?
+                }
+                _ => part,
             };
             self.join_part(part)?;
         }
-        let responsible: Vec<bool> =
-            self.participants.parts.iter().map(|part| self.worker_may_be_responsible(part)).collect();
-        let mut responsible = responsible.into_iter();
-        self.participants.parts.retain(|_| responsible.next().unwrap_or_default());
+        self.settle();
+        self.drop_innocent_parts();
         // Both may have left out the same ones, so their sum could count one twice.
         let case = &mut self.participants;
         case.omitted_entries = case.omitted_entries.max(later.omitted_entries);
@@ -64,19 +66,59 @@ impl Case {
         Ok(())
     }
 
+    /// What a new reading changes about what was known before.
+    pub(super) fn settle(&mut self) {
+        self.turn_waiting_heads();
+        self.close_gaps();
+    }
+
+    pub(super) fn drop_innocent_parts(&mut self) {
+        let responsible: Vec<bool> =
+            self.participants.parts.iter().map(|part| self.worker_may_be_responsible(part)).collect();
+        let mut responsible = responsible.into_iter();
+        self.participants.parts.retain(|_| responsible.next().unwrap_or_default());
+    }
+
     /// One reading saw it wait for nobody, another saw it wait at that same moment. So it isn't known to be the head.
     fn turn_waiting_heads(&mut self) {
+        let edges = &self.participants.edges;
         let mut turned = Vec::new();
-        for entry in &mut self.participants.entries {
-            if entry.is(Role::HeadBlocker) && !may_be_head(entry, &self.participants.edges) {
-                entry.roles.remove(&Role::HeadBlocker);
-                let waited = entry.sightings.iter().any(|sighting| sighting.waited == Some(true))
-                    || self.participants.edges.iter().any(|edge| edge.waiter == entry.id());
-                entry.roles.insert(if waited { Role::IntermediateBlocker } else { Role::LastKnownBlocker });
-                turned.push(entry.id().to_owned());
+        for (entry, participant) in self.participants.entries.iter().enumerate() {
+            for (at, DerivedRolesAt { when, roles }) in participant.roles.iter().enumerate() {
+                let waited = roles.contains(&Role::IntermediateBlocker) || waited_at(participant, when, edges);
+                if roles.contains(&Role::HeadBlocker) && (waited || !may_be_head(participant, when, edges)) {
+                    turned.push((entry, at, if waited { Role::IntermediateBlocker } else { Role::LastKnownBlocker }));
+                }
             }
         }
-        turned.into_iter().for_each(|id| self.disagree_about(id));
+        for (entry, at, role) in turned {
+            let entry = &mut self.participants.entries[entry];
+            entry.roles[at].roles.remove(&Role::HeadBlocker);
+            entry.roles[at].roles.insert(role);
+            let id = entry.id().to_owned();
+            self.disagree_about(id);
+        }
+    }
+
+    /// A proof answers why there was none, and only for the times for which it counts.
+    fn close_gaps(&mut self) {
+        let is_open = |entry: &DerivedParticipant, when: &DerivedWhen| {
+            let known = self.known_at(entry, when, Role::Holder);
+            known.proven.is_empty() && known.disputed.is_empty()
+        };
+        let entries = self.participants.entries.iter();
+        let open: Vec<Vec<DerivedUnprovenAt>> = entries
+            .map(|entry| {
+                let gaps = entry.unproven.iter().map(|gap| {
+                    let when = gap.when.iter().filter(|when| is_open(entry, when)).cloned().collect();
+                    DerivedUnprovenAt { reason: gap.reason.clone(), when }
+                });
+                gaps.filter(|gap| !gap.when.is_empty()).collect()
+            })
+            .collect();
+        for (entry, open) in self.participants.entries.iter_mut().zip(open) {
+            entry.unproven = open;
+        }
     }
 
     fn disagree_about(&mut self, id: String) {
@@ -127,10 +169,10 @@ fn fill<T>(known: &mut Option<T>, later: Option<T>) {
     }
 }
 
-fn add_receipts(known: &mut Vec<DiagnosticEvidenceRef>, later: &[DiagnosticEvidenceRef]) {
-    for receipt in later {
-        if !known.contains(receipt) {
-            known.push(receipt.clone());
+fn add_new<T: Clone + PartialEq>(known: &mut Vec<T>, later: &[T]) {
+    for one in later {
+        if !known.contains(one) {
+            known.push(one.clone());
         }
     }
 }
@@ -172,22 +214,22 @@ fn detail(entry: &DerivedParticipant) -> u8 {
     1 + u8::from(actor.key().is_some()) + 2 * u8::from(actor.request().is_some()) + u8::from(member(actor).is_some())
 }
 
-/// Whether the two readings disagree: about who was the head, or about one and the same moment.
+/// Whether the two readings disagree about one and the same moment. That a session waits now and was the head before is a
+/// change, and both hold.
 fn absorb(known: &mut DerivedParticipant, later: DerivedParticipant) -> Result<bool> {
-    let turned = |one: &DerivedParticipant, other: &DerivedParticipant| {
-        one.is(Role::HeadBlocker) && other.is(Role::IntermediateBlocker)
-    };
-    let turned = turned(known, &later) || turned(&later, known);
     if detail(&later) > detail(known) {
         known.actor = later.actor;
     }
-    known.roles.extend(later.roles);
-    if known.is(Role::HeadBlocker) {
-        known.roles.remove(&Role::LastKnownBlocker);
-    }
     let mut clashes = false;
+    for at in later.roles {
+        match known.roles.iter_mut().find(|known| known.when.is_same(&at.when)) {
+            Some(known) => clashes |= add_roles(&mut known.roles, at.roles),
+            None if known.roles.contains(&at) => {}
+            None => known.roles.push(at),
+        }
+    }
     for sighting in later.sightings {
-        add_receipts(&mut known.evidence, std::slice::from_ref(&sighting.evidence));
+        add_new(&mut known.evidence, std::slice::from_ref(&sighting.evidence));
         match known.sightings.iter_mut().find(|known| fits(known, &sighting)) {
             Some(known) => absorb_sighting(known, sighting),
             None => {
@@ -197,10 +239,7 @@ fn absorb(known: &mut DerivedParticipant, later: DerivedParticipant) -> Result<b
         }
     }
     for statement in later.statements {
-        match known.statements.iter_mut().find(|known| is_same_statement(known, &statement)) {
-            Some(known) => *known = joined(known.clone(), statement)?,
-            None => known.statements.push(statement),
-        }
+        add_statement(&mut known.statements, statement);
     }
     for narrowing in later.narrowed {
         match known.narrowed.iter_mut().find(|known| is_same_narrowing(known, &narrowing)) {
@@ -210,7 +249,8 @@ fn absorb(known: &mut DerivedParticipant, later: DerivedParticipant) -> Result<b
                     (Some(known), Some(later)) => Some(stronger_basis(known, later)),
                     (known, later) => known.or(later),
                 };
-                add_receipts(&mut known.evidence, &narrowing.evidence);
+                add_new(&mut known.relations, &narrowing.relations);
+                add_new(&mut known.evidence, &narrowing.evidence);
             }
             None => known.narrowed.push(narrowing),
         }
@@ -218,26 +258,49 @@ fn absorb(known: &mut DerivedParticipant, later: DerivedParticipant) -> Result<b
     // A reading that shows it answers why no other one did.
     let is_shown = !known.sightings.is_empty() || !matches!(known.actor, Some(DerivedActor::WaitOwner(_)));
     known.unseen = known.unseen.or(later.unseen).filter(|_| !is_shown);
-    known.unproven = later.unproven.or(known.unproven.take()).filter(|_| !is_proven(known));
+    for gap in later.unproven {
+        // A later try for the same time knows more.
+        for known in known.unproven.iter_mut().filter(|known| known.reason != gap.reason) {
+            known.when.retain(|when| !gap.when.contains(when));
+        }
+        known.unproven.retain(|known| !known.when.is_empty());
+        match known.unproven.iter_mut().find(|known| known.reason == gap.reason) {
+            Some(known) => add_new(&mut known.when, &gap.when),
+            None => known.unproven.push(gap),
+        }
+    }
     fill(&mut known.client, later.client);
     fill(&mut known.client_library, later.client_library);
     fill(&mut known.client_process_id, later.client_process_id);
-    add_receipts(&mut known.evidence, &later.evidence);
-    Ok(clashes || turned)
+    add_new(&mut known.evidence, &later.evidence);
+    Ok(clashes)
+}
+
+/// What two readings of one time saw it do. Whether they disagree: somebody who waits isn't the head.
+fn add_roles(known: &mut BTreeSet<Role>, later: BTreeSet<Role>) -> bool {
+    known.extend(later);
+    if known.contains(&Role::HeadBlocker) {
+        known.remove(&Role::LastKnownBlocker);
+    }
+    known.contains(&Role::IntermediateBlocker) && known.remove(&Role::HeadBlocker)
 }
 
 fn is_same_narrowing(one: &DerivedNarrowing, other: &DerivedNarrowing) -> bool {
     let names = |narrowing: &DerivedNarrowing| -> Vec<_> {
         narrowing.statements.iter().map(|statement| statement.identity.clone()).collect()
     };
-    one.object == other.object && names(one) == names(other) && names(one).iter().all(Option::is_some)
+    one.object == other.object
+        && names(one) == names(other)
+        && names(one).iter().all(Option::is_some)
+        && (one.shown_by == other.shown_by || are_of_one_time(&one.relations, &other.relations))
 }
 
-/// Whether one of its statements is known to have what the others waited for.
-fn is_proven(entry: &DerivedParticipant) -> bool {
-    entry.statements.iter().any(|statement| {
-        matches!(statement, Statement::Responsible { statement } if proves(statement.proof(), Role::Holder))
-    })
+/// A stronger proof for one time makes none for another.
+fn are_of_one_time(one: &[DerivedRelation], other: &[DerivedRelation]) -> bool {
+    let covers = |one: &[DerivedRelation], other: &[DerivedRelation]| {
+        other.iter().all(|other| one.iter().any(|relation| relation.when.is_same(&other.when)))
+    };
+    covers(one, other) && covers(other, one)
 }
 
 /// The same moment, and nothing that both readings know differs. How long something took may differ: one of them looked a
@@ -296,7 +359,7 @@ fn strength(statement: &Statement) -> u8 {
     match statement {
         Statement::Suffered { .. } | Statement::Previous { .. } | Statement::Current { .. } => 0,
         Statement::Supported { .. } => 1,
-        Statement::Responsible { .. } => 2,
+        Statement::Disputed { .. } | Statement::Responsible { .. } => 2,
     }
 }
 
@@ -308,8 +371,14 @@ fn is_same_statement(known: &Statement, later: &Statement) -> bool {
     }
     let (one, other) = (known.statement(), later.statement());
     let fits = match (known, later) {
-        (Statement::Responsible { statement }, Statement::Responsible { statement: other }) => {
-            both_proofs(statement.proof(), other.proof()).is_some()
+        // The dispute about one wait doesn't touch what is proven for another.
+        (Statement::Responsible { .. }, Statement::Disputed { .. })
+        | (Statement::Disputed { .. }, Statement::Responsible { .. }) => false,
+        (Statement::Responsible { statement }, Statement::Responsible { statement: other })
+        | (Statement::Disputed { statement, .. }, Statement::Disputed { statement: other, .. }) => {
+            statement.proof() == other.proof()
+                || (both_proofs(statement.proof(), other.proof()).is_some()
+                    && are_of_one_time(statement.relations(), other.relations()))
         }
         (
             Statement::Suffered { .. } | Statement::Current { .. },
@@ -317,6 +386,18 @@ fn is_same_statement(known: &Statement, later: &Statement) -> bool {
         )
         | (Statement::Previous { .. }, Statement::Previous { .. }) => true,
         (Statement::Suffered { .. }, _) | (_, Statement::Suffered { .. }) => false,
+        // A reason for one time and a proof for another are two answers about the same statement, and both stay.
+        (
+            Statement::Supported { support, .. },
+            Statement::Responsible { statement } | Statement::Disputed { statement, .. },
+        )
+        | (
+            Statement::Responsible { statement } | Statement::Disputed { statement, .. },
+            Statement::Supported { support, .. },
+        ) => {
+            let is_proven = |when| statement.relations().iter().any(|relation| relation.when.is_same(when));
+            support.iter().flat_map(|reason| &reason.relations).all(|relation| is_proven(&relation.when))
+        }
         _ => strength(known) + strength(later) > 0,
     };
     let codes = one.code.as_ref().zip(other.code.as_ref());
@@ -358,37 +439,60 @@ fn found_another(one: &History, other: &History) -> bool {
     matches!((one, other), (History::Exact { query, .. }, History::Exact { query: other, .. }) if query != other)
 }
 
+/// What can't be joined stays apart, so nothing gets lost.
+pub(super) fn add_statement(known: &mut Vec<Statement>, later: Statement) {
+    let same = known.iter_mut().find(|known| is_same_statement(known, &later));
+    match same.and_then(|same| Some((joined(same.clone(), later.clone())?, same))) {
+        Some((joined, same)) => *same = joined,
+        None => known.push(later),
+    }
+}
+
 /// The stronger of the two, with everything that the other one knows.
-fn joined(known: Statement, later: Statement) -> Result<Statement> {
+fn joined(known: Statement, later: Statement) -> Option<Statement> {
     // What waited at one moment is more than what ran at another.
     let waited = matches!((&known, &later), (Statement::Current { .. }, Statement::Suffered { .. }));
     let (stronger, weaker) =
         if waited || strength(&later) > strength(&known) { (later, known) } else { (known, later) };
     let more = weaker.statement().clone();
-    Ok(match stronger {
+    Some(match stronger {
         Statement::Suffered { statement } => Statement::Suffered { statement: with_details(statement, more) },
         Statement::Current { statement } => Statement::Current { statement: with_details(statement, more) },
         Statement::Previous { statement } => Statement::Previous { statement: with_details(statement, more) },
         Statement::Supported { statement, mut support } => {
             if let Statement::Supported { support: reasons, .. } = weaker {
-                let new: Vec<_> = reasons.into_iter().filter(|reason| !support.contains(reason)).collect();
-                support.extend(new);
+                for reason in reasons {
+                    match support.iter_mut().find(|known| known.why == reason.why) {
+                        Some(known) => add_new(&mut known.relations, &reason.relations),
+                        None => support.push(reason),
+                    }
+                }
             }
             Statement::Supported { statement: with_details(statement, more), support }
         }
-        Statement::Responsible { statement: proven } => {
-            let mut evidence = proven.evidence().to_vec();
-            let mut proof = proven.proof().clone();
-            if let Statement::Responsible { statement } = &weaker {
-                add_receipts(&mut evidence, statement.evidence());
-                proof = both_proofs(&proof, statement.proof()).ok_or_else(invalid)?;
+        Statement::Disputed { statement: proven, mut against } => {
+            if let Statement::Disputed { against: others, .. } = &weaker {
+                add_new(&mut against, others);
             }
-            let statement = with_details(proven.statement().clone(), more);
-            let identity = statement.identity.clone().ok_or_else(invalid)?;
-            let statement = ResponsibleStatement::new(identity, statement, proof, evidence)?;
-            Statement::Responsible { statement }
+            Statement::Disputed { statement: joined_proofs(&proven, &weaker)?, against }
+        }
+        Statement::Responsible { statement } => {
+            Statement::Responsible { statement: joined_proofs(&statement, &weaker)? }
         }
     })
+}
+
+fn joined_proofs(proven: &ResponsibleStatement, weaker: &Statement) -> Option<ResponsibleStatement> {
+    let mut relations = proven.relations().to_vec();
+    let mut evidence = proven.evidence().to_vec();
+    let mut proof = proven.proof().clone();
+    if let Statement::Responsible { statement } | Statement::Disputed { statement, .. } = weaker {
+        add_new(&mut relations, statement.relations());
+        add_new(&mut evidence, statement.evidence());
+        proof = both_proofs(&proof, statement.proof())?;
+    }
+    let statement = with_details(proven.statement().clone(), weaker.statement().clone());
+    ResponsibleStatement::new(statement.identity.clone()?, statement, relations, proof, evidence).ok()
 }
 
 fn with_details(mut known: DerivedStatement, later: DerivedStatement) -> DerivedStatement {
@@ -444,7 +548,7 @@ fn strengthen(known: &mut History, later: History) {
                 None => plans.push(plan.clone()),
             }
         }
-        add_receipts(evidence, receipts);
+        add_new(evidence, receipts);
     } else if strength(&later) > strength(known) {
         *known = later;
     }
@@ -478,14 +582,15 @@ fn absorb_edge(known: &mut DerivedWaitEdge, later: DerivedWaitEdge) {
     fill(&mut known.object_kind, later.object_kind);
     fill(&mut known.being_changed, later.being_changed);
     known.elapsed_ms = known.elapsed_ms.max(later.elapsed_ms);
-    add_receipts(&mut known.evidence, &later.evidence);
+    add_new(&mut known.evidence, &later.evidence);
 }
 
 /// The same part with the same proof, whatever else each reading knew of it.
 fn is_same_part(one: &ResponsiblePart, other: &ResponsiblePart) -> bool {
     one.kind() == other.kind()
         && one.name() == other.name()
-        && one.proof() == other.proof()
+        && one.worker() == other.worker()
+        && (one.worker().is_some() || one.proof() == other.proof())
         && agree(&one.identity(), &other.identity())
         && agree(&one.object(), &other.object())
         && agree(&one.value(), &other.value())
@@ -493,10 +598,16 @@ fn is_same_part(one: &ResponsiblePart, other: &ResponsiblePart) -> bool {
 
 fn joined_part(known: &ResponsiblePart, later: &ResponsiblePart) -> Result<ResponsiblePart> {
     let mut evidence = known.evidence().to_vec();
-    add_receipts(&mut evidence, later.evidence());
+    add_new(&mut evidence, later.evidence());
     let identity = known.identity().or(later.identity());
     let (object, value) = (known.object().or(later.object()), known.value().or(later.value()));
-    let mut part = ResponsiblePart::new(known.kind(), known.name(), known.proof().clone(), evidence)?;
+    let mut proof = known.proof().clone();
+    if let (DerivedPartProof::RanAsParticipant { when, .. }, DerivedPartProof::RanAsParticipant { when: worked, .. }) =
+        (&mut proof, later.proof())
+    {
+        add_new(when, worked);
+    }
+    let mut part = ResponsiblePart::new(known.kind(), known.name(), proof, evidence)?;
     if let Some(identity) = identity {
         part = part.identified(identity.clone())?;
     }

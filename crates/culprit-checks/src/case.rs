@@ -15,14 +15,15 @@ use culprit_protocol::{
     derived_diagnosis::{
         CaseVerdict,
         participants::{
-            DerivedActor, DerivedParticipant, DerivedParticipantStatement as Statement, DerivedParticipants,
-            DerivedSharedWait, DerivedStatement, DerivedStatementProof, DerivedStatementSupport, DerivedWaitEdge,
-            ResponsiblePart,
+            DerivedActor, DerivedPartProof, DerivedParticipant, DerivedParticipantStatement as Statement,
+            DerivedParticipants, DerivedRelation, DerivedRolesAt, DerivedSharedWait, DerivedStatementProof,
+            DerivedWaitEdge, DerivedWhen, ResponsiblePart,
         },
     },
 };
 
 mod attribution;
+mod disputes;
 mod earlier;
 mod explanation;
 mod finding;
@@ -55,7 +56,7 @@ pub struct JudgedCase {
 impl Case {
     /// Adds a participant, or what is new about one that is already here. The ID is for the edges.
     pub fn add(&mut self, participant: DerivedParticipant) -> Result<String> {
-        if !fits_its_roles(&participant) || (participant.is(Role::HeadBlocker) && !may_be_head(&participant, &[])) {
+        if !fits_its_roles(&participant) || !heads_waited_for_nobody(&participant, &[]) {
             return Err(invalid());
         }
         self.join(participant)
@@ -64,8 +65,7 @@ impl Case {
     /// Whoever waited at the moment for which it is the head is refused.
     pub fn connect(&mut self, edge: DerivedWaitEdge) -> Result<()> {
         let waited = std::slice::from_ref(&edge);
-        let was_head = |waiter: &DerivedParticipant| waiter.is(Role::HeadBlocker) && !may_be_head(waiter, waited);
-        if self.participants.get(&edge.waiter).is_some_and(was_head) {
+        if self.participants.get(&edge.waiter).is_some_and(|waiter| !heads_waited_for_nobody(waiter, waited)) {
             return Err(invalid());
         }
         self.join_edge(edge)
@@ -96,35 +96,88 @@ impl Case {
     /// Everything is decided: what is confirmed, and what had to go so that it can be saved.
     pub fn judge(mut self) -> JudgedCase {
         let mut limitations = Vec::new();
+        self.settle();
+        self.drop_what_counts_for_nothing();
         if !self.disagreements.is_empty() {
             let who = self.disagreements.join(", ");
             limitations.push(message!("view.synthesis.limit.readings_disagree", who = who));
         }
-        self.judge_rings();
+        ring::judge(&mut self.participants);
+        // A wait that has to go can't settle what is in dispute.
+        self.dispute_proofs();
         // What it cost doesn't depend on how much of it can be saved.
-        let impact = verdict::impact(&self.participants);
+        let waits = verdict::Waits::of(&self.participants);
         limitations.extend(self.limit());
-        let verdict = verdict::verdict(&self, impact);
+        // The wait that connected a proof with another look can be one of those that had to go.
+        self.drop_what_counts_for_nothing();
+        limitations.extend(self.disputes());
+        let verdict = verdict::verdict(&self, waits);
         JudgedCase { verdict, participants: self.participants, limitations }
     }
 
-    /// Who worked for a responsible job or for maintenance has to be the one who held up the others.
+    /// Who worked for a responsible job or for maintenance has to be the one who held up the others at that same time.
     fn worker_may_be_responsible(&self, part: &ResponsiblePart) -> bool {
-        part.worker().is_none_or(|id| {
-            self.participants.get(id).is_some_and(|worker| worker.is(Role::HeadBlocker) || worker.is(Role::Holder))
-        })
+        let DerivedPartProof::RanAsParticipant { participant, when } = part.proof() else { return true };
+        let held_up_others = |at: &DerivedRolesAt| {
+            [Role::HeadBlocker, Role::Holder].iter().any(|role| at.roles.contains(role))
+                && when.iter().any(|worked| worked.is_same(&at.when))
+        };
+        self.participants.get(participant).is_some_and(|worker| worker.roles.iter().any(held_up_others))
+    }
+
+    /// A proof or a reason that counts for no time at which its session had a part leaves only what the session ran.
+    fn drop_what_counts_for_nothing(&mut self) {
+        let case = &self.participants;
+        let had_part = |role: Role| !matches!(role, Role::Affected | Role::Context);
+        let stands: Vec<(Vec<bool>, Vec<bool>)> = case
+            .entries
+            .iter()
+            .map(|entry| {
+                let counts = |relations: &[DerivedRelation], shown_for, fits: &dyn Fn(Role) -> bool| {
+                    let at = |at: &DerivedRolesAt| at.roles.iter().any(|role| fits(*role));
+                    case.counts_in(entry, relations, shown_for, at)
+                };
+                let statements = entry.statements.iter().map(|known| match known {
+                    Statement::Suffered { .. } | Statement::Current { .. } | Statement::Previous { .. } => true,
+                    // Whoever doubts a proof has to see both.
+                    Statement::Disputed { .. } => true,
+                    Statement::Supported { support, .. } => {
+                        support.iter().any(|reason| counts(&reason.relations, reason.why.shown_for(), &had_part))
+                    }
+                    Statement::Responsible { statement } => {
+                        let proof = statement.proof();
+                        counts(statement.relations(), proof.shown_for(), &|role| proves(proof, role))
+                    }
+                });
+                let narrowed = entry.narrowed.iter().map(|few| counts(&few.relations, few.shown_for(), &holds));
+                (statements.collect(), narrowed.collect())
+            })
+            .collect();
+        for (entry, (statements, narrowed)) in self.participants.entries.iter_mut().zip(stands) {
+            for (known, stands) in entry.statements.iter_mut().zip(statements) {
+                if !stands {
+                    *known = Statement::Current { statement: known.statement().clone() };
+                }
+            }
+            let mut narrowed = narrowed.into_iter();
+            entry.narrowed.retain(|_| narrowed.next().unwrap_or_default());
+        }
+        self.drop_innocent_parts();
     }
 }
 
-/// A statement can only be the cause, or a candidate, of a participant that had a part in it.
-fn fits_its_roles(participant: &DerivedParticipant) -> bool {
-    let had_part = |fits: fn(Role) -> bool| participant.roles.iter().any(|role| fits(*role));
-    let statements = participant.statements.iter().all(|statement| match statement {
+/// A statement can only be the cause, or a candidate, of a participant that had a part in it. For which time it counts is
+/// decided once everything is read.
+fn fits_its_roles(entry: &DerivedParticipant) -> bool {
+    let had = |fits: &dyn Fn(Role) -> bool| entry.all_roles().into_iter().any(fits);
+    let statements = entry.statements.iter().all(|known| match known {
         Statement::Suffered { .. } | Statement::Current { .. } | Statement::Previous { .. } => true,
-        Statement::Supported { .. } => had_part(|role| !matches!(role, Role::Affected | Role::Context)),
-        Statement::Responsible { statement } => participant.roles.iter().any(|role| proves(statement.proof(), *role)),
+        Statement::Supported { .. } => had(&|role| !matches!(role, Role::Affected | Role::Context)),
+        Statement::Responsible { statement } | Statement::Disputed { statement, .. } => {
+            had(&|role| proves(statement.proof(), role))
+        }
     });
-    statements && (participant.narrowed.is_empty() || had_part(holds))
+    statements && (entry.narrowed.is_empty() || had(&holds))
 }
 
 /// Others waited for what it had.
@@ -143,12 +196,20 @@ fn proves(proof: &DerivedStatementProof, role: Role) -> bool {
 }
 
 /// A session is the head only if a complete reading saw it wait for nobody at that same moment.
-fn may_be_head(entry: &DerivedParticipant, edges: &[DerivedWaitEdge]) -> bool {
+fn heads_waited_for_nobody(entry: &DerivedParticipant, edges: &[DerivedWaitEdge]) -> bool {
+    let is_head = |at: &&DerivedRolesAt| at.roles.contains(&Role::HeadBlocker);
+    entry.roles.iter().filter(is_head).all(|at| may_be_head(entry, &at.when, edges))
+}
+
+fn may_be_head(entry: &DerivedParticipant, when: &DerivedWhen, edges: &[DerivedWaitEdge]) -> bool {
+    let mut seen = entry.sightings.iter().filter(|seen| when.is_look_at(&seen.observed_at));
     entry.actor.as_ref().is_some_and(never_waits)
-        || entry.sightings.iter().any(|sighting| {
-            sighting.waited == Some(false)
-                && !edges.iter().any(|edge| edge.waiter == entry.id() && edge.observed_at == sighting.observed_at)
-        })
+        || (seen.any(|seen| seen.waited == Some(false)) && !waited_at(entry, when, edges))
+}
+
+fn waited_at(entry: &DerivedParticipant, when: &DerivedWhen, edges: &[DerivedWaitEdge]) -> bool {
+    entry.sightings.iter().any(|seen| seen.waited == Some(true) && when.is_look_at(&seen.observed_at))
+        || edges.iter().any(|edge| edge.waiter == entry.id() && when.is_look_at(&edge.observed_at))
 }
 
 /// Nobody works in such a transaction, so it can't wait for another session.

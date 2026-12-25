@@ -640,9 +640,11 @@ fn its_own_plan_is_a_candidate(incident: &DerivedIncident) {
     assert!(request.is(Role::Affected) && request.is(Role::Contributor));
     assert!(request.statements.iter().any(|known| matches!(known, Statement::Suffered { .. })));
     let reasons = request.statements.iter().find_map(|known| match known {
-        Statement::Supported { statement, support } if statement.sql.is_available() => Some(support.as_slice()),
+        Statement::Supported { statement, support } if statement.sql.is_available() => {
+            Some(support.iter().map(|reason| &reason.why).collect::<Vec<_>>())
+        }
         _ => None,
     });
-    assert_eq!(reasons, Some([DerivedStatementSupport::OwnPlan].as_slice()));
+    assert_eq!(reasons, Some(vec![&DerivedStatementSupport::OwnPlan]));
     assert!(!request.is_responsible(), "a plan that was kept later is no proof of the one that ran");
 }

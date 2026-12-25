@@ -289,6 +289,7 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     DerivedParticipants DerivedParticipant DerivedActor DerivedSighting DerivedSightingWait DerivedTransaction
     DerivedWaitEdge DerivedWaitResource DerivedWaitBlocker DerivedSharedWait DerivedWaitCount DerivedParticipantStatement DerivedStatement DerivedEarlierText
     DerivedStatementIdentity DerivedHistoryMatch DerivedHistoryPlan DerivedStatementSupport DerivedStatementProof
+    DerivedWhen DerivedRolesAt DerivedRelation DerivedReason DerivedUnprovenAt
     DerivedNarrowing DerivedUnproven ResponsibleStatement ResponsiblePart DerivedPartProof
     DerivedCase DerivedClaim DerivedConfidence DerivedImpact DerivedWaiting DerivedEarlierAnswer
     DerivedIncident

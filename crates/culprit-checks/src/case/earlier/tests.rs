@@ -1,13 +1,18 @@
 use super::super::{
     CaseExplanation, JudgedExplanation, Role, Status,
-    tests::{FIRST, LATER, OWN_TRANSACTION, affected, case, edge, head, native, responsible, seen, with},
+    tests::{
+        FIRST, LATER, OWN_TRANSACTION, affected, case, edge, head, look, native, proven_for, responsible, seen, with,
+    },
 };
 use culprit_model::{
     derived_diagnosis::DerivedClaimKind as Claim,
     i18n::{Message, MessageValue},
     message,
 };
-use culprit_protocol::derived_diagnosis::{explanation::IncidentExplanation, participants::DerivedParticipants};
+use culprit_protocol::derived_diagnosis::{
+    explanation::IncidentExplanation,
+    participants::{DerivedParticipants, DerivedStatementProof},
+};
 
 fn waited(session: &'static str, ms: f64) -> Message {
     let elapsed = MessageValue::Duration(ms);
@@ -55,6 +60,25 @@ fn an_answer_without_its_originals_still_names_who_is_responsible() {
     assert_eq!(words(&next), words(&first));
     let limit = message!("view.synthesis.limit.earlier_answer");
     assert!(next.explanation.limitations.contains(&limit) && !first.explanation.limitations.contains(&limit));
+}
+
+/// The earlier answer holds what was seen then, and it says nothing about another moment.
+#[test]
+fn a_proof_for_another_moment_confirms_nothing_whichever_of_the_two_the_earlier_answer_had() {
+    let as_head = || case([head("61")]).participants;
+    let proof = || proven_for(look(LATER), native("s"), DerivedStatementProof::RunningTask);
+    let in_the_middle = || case([with(seen("61", Role::IntermediateBlocker, LATER, Some(true)), proof())]).participants;
+    let answer = |participants| IncidentExplanation { participants, ..IncidentExplanation::default() };
+    for (first, later) in [(as_head(), in_the_middle()), (in_the_middle(), as_head())] {
+        let mut before = CaseExplanation::default();
+        before.add(answer(first)).unwrap();
+        let saved = serde_json::to_string(&before.judge().explanation.participants).unwrap();
+        let mut next = CaseExplanation::after(answer(serde_json::from_str(&saved).unwrap())).unwrap();
+        next.add(answer(later)).unwrap();
+        let next = next.judge();
+        assert_eq!(next.verdict.status, Status::ActorOnly);
+        assert!(next.explanation.participants.entries[0].statements.contains(&proof()), "it stays, for its own moment");
+    }
 }
 
 /// Otherwise an incident that goes on for a day would grow with each of its revisions.

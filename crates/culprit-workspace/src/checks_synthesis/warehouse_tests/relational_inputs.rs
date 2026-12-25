@@ -271,7 +271,8 @@ async fn a_reopened_matching_plan_cannot_be_reported_missing_or_replaced_without
     let [DerivedParticipantStatement::Supported { support, .. }] = request.statements.as_slice() else {
         panic!("{request:?}")
     };
-    assert_eq!(support, &[DerivedStatementSupport::OwnPlan]);
+    let [reason] = &support[..] else { panic!("{support:?}") };
+    assert_eq!(reason.why, DerivedStatementSupport::OwnPlan);
     assert_eq!(request.evidence[0], reference(&c.result, 0));
     let mut accepted = Vec::new();
     for changed in [RelationalInputSelection::NotObserved, RelationalInputSelection::IncarnationChanged] {

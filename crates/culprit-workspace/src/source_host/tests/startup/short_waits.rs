@@ -2,7 +2,8 @@
 //! is only recorded. A longer one opens an incident, one for each page.
 
 use super::scripted_server::{
-    CUSTOMER_TEXT, Collector, Delivered, LASTING_MS, NAMED, Owner, Row, Server, Wait, parsed, string,
+    CUSTOMER_TEXT, Collector, Delivered, LASTING_MS, NAMED, Owner, Row, Server, Wait, claims, parsed, roles, string,
+    unknown,
 };
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -73,8 +74,7 @@ fn blames_nothing(revision: &Row) -> bool {
     let participants = parsed(revision, "Participants");
     let blames = |one: &Value| {
         let known = one["statements"].as_array().unwrap().iter().map(|statement| statement["kind"].as_str().unwrap());
-        let mut roles = one["roles"].as_array().unwrap().iter().map(|role| role.as_str().unwrap());
-        roles.any(|role| matches!(role, "head-blocker" | "holder" | "contributor"))
+        roles(one).iter().any(|role| matches!(*role, "head-blocker" | "holder" | "contributor"))
             || known.into_iter().any(|kind| matches!(kind, "supported" | "responsible"))
             || !one["narrowed"].as_array().unwrap().is_empty()
     };
@@ -218,15 +218,18 @@ async fn a_short_page_wait_keeps_its_evidence_until_its_last_revision_is_deliver
                 other => panic!("{other:?}"),
             };
 
-            let claims = parsed(last, "Claims");
-            let said = claims.as_array().unwrap().iter().map(|claim| claim["text"].as_str().unwrap());
-            let mechanism = said.collect::<Vec<_>>().join(" ");
+            let (mechanism, unknown) = (claims(last), unknown(last));
             assert!(mechanism.contains(&seen_in(samples, samples, most)), "{mechanism}");
             assert!(mechanism.contains(&owner_sentence(wait.owner, named)), "{mechanism}");
-            assert_eq!(mechanism.contains("SQL Server showed no active statement"), !wait.has_statement, "{mechanism}");
+            let says = |sentence: &str| unknown.iter().any(|said| said.contains(sentence));
+            // A follow-up says it beside what it saw. Without one, it's among what isn't known.
+            let place = if wait.ms >= LASTING_MS { std::slice::from_ref(&mechanism) } else { unknown.as_slice() };
+            let without_sql = place.iter().any(|said| said.contains("SQL Server showed no active statement"));
+            assert_eq!(without_sql, !wait.has_statement, "{place:?}");
             if wait.ms >= LASTING_MS {
                 assert!(mechanism.contains("The current catalog mapped the page to dbo.orders"), "{mechanism}");
-                assert!(!mechanism.contains("cause is unknown"), "a follow-up has looked at it: {mechanism}");
+                let gives_up = says("cause is unknown") || mechanism.contains("cause is unknown");
+                assert!(!gives_up, "a follow-up has looked at it: {mechanism} {unknown:?}");
                 continue;
             }
             let victim = string(last, "VictimSummary");
@@ -236,15 +239,16 @@ async fn a_short_page_wait_keeps_its_evidence_until_its_last_revision_is_deliver
                 victim,
                 format!("Session {session} waited {waited} s for page {page} in memory ({}).", wait.kind)
             );
-            let unknown = "The wait had ended before a follow-up could look at it, so its cause is unknown.";
-            assert!(mechanism.contains(unknown), "{mechanism}");
+            assert!(
+                says("The wait had ended before a follow-up could look at it, so its cause is unknown."),
+                "{unknown:?}"
+            );
             assert_eq!(
                 string(last, "DeveloperAction"),
                 "There is no known cause to fix. If requests wait for this page again, compare what they run at that time."
             );
-            let reasons = &parsed(last, "Details")["entry"]["reasons"];
             assert_eq!(
-                reasons[0],
+                unknown[0],
                 "What this follow-up asks about was no longer there: it had ended, or the server had dropped its record."
             );
         }

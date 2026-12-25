@@ -31,6 +31,7 @@ use culprit_protocol::{
         DefinedQuery,
         participants::{
             DerivedHistoryMatch, DerivedHistoryPlan, DerivedParticipant, DerivedStatement, DerivedStatementIdentity,
+            DerivedWhen,
         },
     },
     query_definitions::{DefinitionSource, PlanDefinition, QueryDefinition, StatementReferencesExt},
@@ -208,7 +209,8 @@ impl<'a, D: HistoryDomain> QueryHistory<'a, D> {
     /// The statement that a row measured. Only that row says which query and plan it was. A selected definition may add the
     /// text, accompanied by its own receipt.
     pub fn measured_statement(&self, position: usize) -> Result<Option<DerivedParticipant>> {
-        let references = &self.runtime(position)?.key.references;
+        let runtime = self.runtime(position)?;
+        let references = &runtime.key.references;
         let Some(query) = references.query_identity() else { return Ok(None) };
         let measured = self.original().reference(position)?;
         let mut evidence = vec![measured.clone()];
@@ -229,7 +231,9 @@ impl<'a, D: HistoryDomain> QueryHistory<'a, D> {
             history: Some(DerivedHistoryMatch::Exact { query, plans, evidence }),
             ..DerivedStatement::new(sql)
         };
-        Ok(Some(DerivedParticipant::without_session(statement, None, measured)))
+        let ran = runtime.first_execution_at.as_deref().zip(runtime.last_execution_at.as_deref());
+        let when = ran.and_then(|(first, last)| DerivedWhen::measured(first, last)).unwrap_or(DerivedWhen::Unknown);
+        Ok(Some(DerivedParticipant::without_session(statement, when, None, measured)))
     }
 
     pub fn finding(

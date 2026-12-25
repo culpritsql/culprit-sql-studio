@@ -272,13 +272,7 @@ fn from_history(
         analysis_id: description.analysis_id.clone(),
         database,
         display,
-        change: ChangeEvent::new(
-            EventKind::Mark,
-            EventSource::Mark,
-            "controlled-mark",
-            AT,
-            "Deployment marked",
-        ),
+        change: ChangeEvent::new(EventKind::Mark, EventSource::Mark, "controlled-mark", AT, "Deployment marked"),
         inputs: vec![revision.episode.first.clone()],
     };
     let output =

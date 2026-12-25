@@ -13,7 +13,7 @@ use culprit_protocol::{
         DerivedClaim,
         participants::{
             DerivedActor, DerivedPartProof, DerivedParticipant, DerivedParticipants, DerivedSharedWait,
-            DerivedWaitBlocker, DerivedWaitCount, DerivedWaitEdge, DerivedWaitResource, ResponsiblePart,
+            DerivedWaitBlocker, DerivedWaitCount, DerivedWaitEdge, DerivedWaitResource, DerivedWhen, ResponsiblePart,
         },
     },
 };
@@ -140,7 +140,7 @@ fn case(edges: impl IntoIterator<Item = DerivedWaitEdge>, object: &str, value: &
     let mut case = DerivedParticipants::default();
     for (id, role) in [("61", DerivedParticipantRole::HeadBlocker), ("75", DerivedParticipantRole::Affected)] {
         let session = ActivityWaitOwner::Session { id: id.into(), generation: None };
-        let mut entry = DerivedParticipant::new(Some(DerivedActor::WaitOwner(session)), [role]);
+        let mut entry = DerivedParticipant::new(Some(DerivedActor::WaitOwner(session)), DerivedWhen::look(AT), [role]);
         entry.evidence.push(reference("original"));
         case.add(entry).unwrap();
     }

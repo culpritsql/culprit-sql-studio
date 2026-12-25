@@ -250,7 +250,9 @@ where
         let role = if holds { Role::Holder } else { Role::Context };
         let mut seen = DerivedParticipant::from_activity(request, [role], &point.observed_at, None, receipt.clone());
         if is_settled {
-            seen = seen.responsible(&DerivedStatementProof::RunningTask, std::slice::from_ref(receipt))?;
+            let own = seen.own_look();
+            let held = task.map_or(own.clone(), |task| own.holding(task.resource.clone()));
+            seen = seen.responsible(&held, &DerivedStatementProof::RunningTask, std::slice::from_ref(receipt))?;
         }
         let holder = incident.participants.add(seen)?;
         if let Some(task) = task.filter(|_| holds) {

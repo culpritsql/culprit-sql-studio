@@ -23,7 +23,7 @@ use culprit_protocol::{
         DefinedQuery, DerivedCase, MAX_DERIVED_SQL_BYTES,
         participants::{
             DerivedHistoryMatch, DerivedPartProof, DerivedParticipantStatement as Statement, DerivedStatementIdentity,
-            DerivedStatementProof, DerivedStatementSupport,
+            DerivedStatementProof, DerivedStatementSupport, DerivedWhen,
         },
     },
 };
@@ -90,8 +90,13 @@ fn held_up(class: WaitClass, waited_ms: f64, elapsed_ms: f64) -> Finding {
     )
 }
 
+/// The hour that the check looked at.
+fn hour() -> DerivedWhen {
+    DerivedWhen::measured("2026-11-13T10:00:00Z", "2026-11-13T11:00:00Z").unwrap()
+}
+
 fn judged(finding: &Finding, text: Option<DefinedQuery>) -> DerivedCase {
-    of_finding(finding, &finding.facts, text, Some(measured())).unwrap()
+    of_finding(finding, &finding.facts, text, Some(measured()), &hour()).unwrap()
 }
 
 fn only(case: &DerivedCase) -> (Vec<Role>, &Statement) {
@@ -99,7 +104,7 @@ fn only(case: &DerivedCase) -> (Vec<Role>, &Statement) {
     let [participant] = case.participants.entries.as_slice() else { panic!("{case:#?}") };
     let [statement] = participant.statements.as_slice() else { panic!("{case:#?}") };
     assert!(participant.actor.is_none(), "a measurement of many runs names no session");
-    (participant.roles.iter().copied().collect(), statement)
+    (participant.all_roles().into_iter().collect(), statement)
 }
 
 fn said(messages: &[Message]) -> String {
@@ -150,7 +155,7 @@ fn equal_hashes_name_a_likely_statement_and_confirm_none() {
     let (roles, known) = only(&case);
     assert_eq!(roles, [Role::Contributor]);
     let Statement::Supported { support, .. } = known else { panic!("{known:?}") };
-    assert_eq!(support, &[DerivedStatementSupport::MeasuredWork]);
+    assert!(matches!(&support[..], [reason] if reason.why == DerivedStatementSupport::MeasuredWork), "{support:?}");
 }
 
 #[test]
@@ -273,7 +278,9 @@ fn the_query_of_a_source_without_whole_statements_is_what_the_check_found() {
     let (roles, known) = only(&case);
     assert_eq!(roles, [Role::Contributor]);
     let Statement::Supported { statement, support } = known else { panic!("{known:?}") };
-    assert_eq!(support, &[DerivedStatementSupport::FoundByCheck]);
+    let [reason] = &support[..] else { panic!("{support:?}") };
+    assert_eq!(reason.why, DerivedStatementSupport::FoundByCheck);
+    assert_eq!(reason.relations[0].when, hour(), "nothing else tells when it was");
     assert!(matches!(statement.identity, Some(DerivedStatementIdentity::StatementCounters(_))));
     let of_history = judged(&finding, Some(definition("41")));
     let identity = &only(&of_history).1.statement().identity;
@@ -298,7 +305,7 @@ fn a_statement_that_a_finding_about_something_else_names_is_shown_and_not_blamed
 fn a_setting_is_responsible_only_by_its_own_row_and_with_high_confidence() {
     let setting = |confidence, read: DiagnosticEvidenceRef| {
         let finding = Finding { confidence, ..about(SubjectKind::Setting, "work_memory") };
-        of_finding(&finding, &finding.facts, None, Some(read)).unwrap()
+        of_finding(&finding, &finding.facts, None, Some(read), &hour()).unwrap()
     };
     let own = || {
         let key = NativeRecordIdentity::Setting {
@@ -330,7 +337,7 @@ fn a_statement_without_its_text_is_still_named_by_its_hash_and_its_queries() {
         if family.members.len() == 2 && family.id.label() == "0A"));
     // Without any row that measured it, nothing can be shown as evidence.
     let finding = insert(|_| {});
-    let unlinked = of_finding(&finding, &finding.facts, Some(definition("41")), None).unwrap();
+    let unlinked = of_finding(&finding, &finding.facts, Some(definition("41")), None, &hour()).unwrap();
     assert!(unlinked.participants.is_empty() && unlinked.impact.shares.len() == 1);
 }
 

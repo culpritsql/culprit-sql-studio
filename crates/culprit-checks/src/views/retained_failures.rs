@@ -11,7 +11,7 @@ use culprit_protocol::{
     DiagnosticEvidenceRef,
     derived_diagnosis::{
         explanation::IncidentExplanation,
-        participants::{DerivedParticipant, DerivedParticipants, DerivedStatement},
+        participants::{DerivedParticipant, DerivedParticipants, DerivedStatement, DerivedWhen},
     },
 };
 use culprit_protocol::{DiagnosticInputQualification, reports::retained_failure_report::RetainedFailureReport};
@@ -94,6 +94,7 @@ impl<'a> FailurePoint<'a> {
         if let Some(failed) = self.action.and_then(FailureAction::known) {
             let failed = DerivedParticipant::without_session(
                 DerivedStatement::new(failed.statement.clone()),
+                DerivedWhen::Unknown,
                 failed.client.cloned(),
                 receipt.clone(),
             );

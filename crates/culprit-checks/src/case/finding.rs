@@ -11,7 +11,7 @@ use culprit_model::{
     plan::{DefinitionPayload, PayloadUnavailable},
     serialization::json_size,
     workload::{
-        family::{FamilyBasis, RecordedWork},
+        family::{FamilyBasis, RecordedWork, StatementFamily},
         share::{CallPattern, WorkMeasure},
     },
 };
@@ -20,8 +20,9 @@ use culprit_protocol::{
     derived_diagnosis::{
         CaseVerdict, DefinedQuery, DerivedCase, DerivedClaim, DerivedConfidence, DerivedImpact, MAX_DERIVED_SQL_BYTES,
         participants::{
-            DerivedHistoryMatch, DerivedPartProof, DerivedStatement, DerivedStatementIdentity, DerivedStatementProof,
-            DerivedStatementSupport, MAX_PARTICIPANT_BYTES, ResponsiblePart, ResponsibleStatement,
+            DerivedHistoryMatch, DerivedPartProof, DerivedReason, DerivedRelation, DerivedStatement,
+            DerivedStatementIdentity, DerivedStatementProof, DerivedStatementSupport, DerivedWhen,
+            MAX_PARTICIPANT_BYTES, ResponsiblePart, ResponsibleStatement,
         },
     },
 };
@@ -38,40 +39,51 @@ pub fn has_room_for(facts: &FindingFacts) -> bool {
     recorded.is_none_or(|recorded| json_size(&recorded.statement, MAX_STATEMENT_BYTES).is_ok())
 }
 
-/// `text` is the statement's own, and `measured` is the row that says most about it.
+/// `text` is the statement's own, and `measured` is the row that says most about it. `looked_at` is the time from
+/// which the check had its evidence.
 pub fn of_finding<Facts>(
     finding: &Finding<Facts>,
     facts: &FindingFacts,
     text: Option<DefinedQuery>,
     measured: Option<DiagnosticEvidenceRef>,
+    looked_at: &DerivedWhen,
 ) -> Result<DerivedCase> {
     let mut case = Case::default();
     let mut claims = Vec::new();
     let mut shares = Vec::new();
+    let subject = finding.subject.kind;
+    let mut asks_who = facts.recorded_statement.is_some() || subject == SubjectKind::Query;
     match (&facts.recorded_statement, text) {
         (Some(recorded), text) => {
             shares.clone_from(&recorded.shares);
             claims.extend(recorded.call_pattern.as_ref().map(repeated_work));
-            if let Some(measured) = measured {
+            if let Some(measured) = &measured {
                 let waited = facts.lock_wait.is_some() || !did_the_work(recorded);
-                case.add(measured_statement(recorded, waited, text, measured)?)?;
+                case.add(measured_statement(recorded, waited, text, measured.clone(), looked_at)?)?;
             }
         }
-        (None, Some(text)) if finding.subject.kind == SubjectKind::Query => {
-            case.add(found_by_check(text, measured, facts.lock_wait.is_some()))?;
+        (None, Some(text)) if subject == SubjectKind::Query => {
+            case.add(found_by_check(text, measured.clone(), facts.lock_wait.is_some(), looked_at))?;
         }
-        (None, _) if finding.subject.kind == SubjectKind::Setting && finding.confidence == Confidence::High => {
-            // Only the row of the setting itself shows its value.
-            if let Some(read) = measured.filter(|row| matches!(row.native_key, NativeRecordIdentity::Setting { .. })) {
-                let (kind, proof) = (DerivedPartKind::Setting, DerivedPartProof::FoundByCheck);
-                case.blame(ResponsiblePart::new(kind, &finding.subject.name, proof, vec![read])?)?;
-            }
+        // The trouble is with something else, and this statement had it.
+        (None, Some(text)) => {
+            case.add(found_by_check(text, None, true, looked_at))?;
         }
-        (None, _) => {}
+        (None, None) => {}
+    }
+    // Only the row of the setting itself shows its value.
+    let value = measured.filter(|row| matches!(row.native_key, NativeRecordIdentity::Setting { .. }));
+    if subject == SubjectKind::Setting
+        && finding.confidence == Confidence::High
+        && let Some(value) = value
+    {
+        let (kind, proof) = (DerivedPartKind::Setting, DerivedPartProof::FoundByCheck);
+        case.blame(ResponsiblePart::new(kind, &finding.subject.name, proof, vec![value])?)?;
+        asks_who = true;
     }
     let judged = case.judge();
-    let known = !judged.participants.is_empty();
-    let reasons = if known { judged.verdict.confidence.reasons } else { Vec::new() };
+    let reasons =
+        if asks_who && !judged.participants.is_empty() { judged.verdict.confidence.reasons } else { Vec::new() };
     let verdict = CaseVerdict {
         status: judged.verdict.status,
         // The title says it.
@@ -131,8 +143,10 @@ fn measured_statement(
     waited: bool,
     text: Option<DefinedQuery>,
     measured: DiagnosticEvidenceRef,
+    looked_at: &DerivedWhen,
 ) -> Result<DerivedParticipant> {
     let family = &recorded.statement;
+    let when = recorded_time(family).unwrap_or_else(|| looked_at.clone());
     let mut evidence = vec![measured];
     let sql = add_definition(text, &mut evidence);
     let identity = DerivedStatementIdentity::Recorded(family.id.clone());
@@ -147,24 +161,42 @@ fn measured_statement(
                 statement: ResponsibleStatement::new(
                     identity,
                     statement,
+                    vec![DerivedRelation::at(when.clone())],
                     DerivedStatementProof::MeasuredWork,
                     evidence.clone(),
                 )?,
             },
             FamilyBasis::QueryHashOnly => {
-                Statement::Supported { statement, support: vec![DerivedStatementSupport::MeasuredWork] }
+                Statement::Supported { statement, support: reason(DerivedStatementSupport::MeasuredWork, &when) }
             }
         };
         (Role::Contributor, known)
     };
-    let mut participant = DerivedParticipant::new(None, [role]);
+    let mut participant = DerivedParticipant::new(None, when, [role]);
     participant.statements.push(known);
     participant.evidence = evidence;
     Ok(participant)
 }
 
+fn reason(why: DerivedStatementSupport, when: &DerivedWhen) -> Vec<DerivedReason> {
+    vec![DerivedReason { why, relations: vec![DerivedRelation::at(when.clone())] }]
+}
+
+/// From the first interval that its source recorded to the last one.
+fn recorded_time(family: &StatementFamily) -> Option<DerivedWhen> {
+    let intervals = || family.members.iter().flat_map(|member| &member.periods).map(|period| &period.interval);
+    let from = intervals().map(|interval| &interval.from).min()?;
+    let until = intervals().map(|interval| &interval.until).max()?;
+    DerivedWhen::measured(from, until)
+}
+
 /// The query that a check names, for a source that doesn't tell which of its queries are one statement.
-fn found_by_check(text: DefinedQuery, measured: Option<DiagnosticEvidenceRef>, waited: bool) -> DerivedParticipant {
+fn found_by_check(
+    text: DefinedQuery,
+    measured: Option<DiagnosticEvidenceRef>,
+    waited: bool,
+    looked_at: &DerivedWhen,
+) -> DerivedParticipant {
     let mut evidence: Vec<_> = measured.into_iter().collect();
     let identity = known_as(&text);
     let sql = add_definition(Some(text), &mut evidence);
@@ -172,10 +204,10 @@ fn found_by_check(text: DefinedQuery, measured: Option<DiagnosticEvidenceRef>, w
     let (role, known) = if waited {
         (Role::Affected, Statement::Suffered { statement })
     } else {
-        let support = vec![DerivedStatementSupport::FoundByCheck];
+        let support = reason(DerivedStatementSupport::FoundByCheck, looked_at);
         (Role::Contributor, Statement::Supported { statement, support })
     };
-    let mut participant = DerivedParticipant::new(None, [role]);
+    let mut participant = DerivedParticipant::new(None, looked_at.clone(), [role]);
     participant.statements.push(known);
     participant.evidence = evidence;
     participant

@@ -42,12 +42,13 @@ fn session(
 ) -> culprit_protocol::derived_diagnosis::participants::DerivedParticipant {
     use culprit_model::{ActivityKey, NativeActivityIdentity, derived_diagnosis::DerivedParticipantRole as Role};
     use culprit_protocol::derived_diagnosis::participants::{
-        DerivedActor, DerivedParticipant, DerivedParticipantStatement, DerivedStatement,
+        DerivedActor, DerivedParticipant, DerivedParticipantStatement, DerivedStatement, DerivedWhen,
     };
     let session = NativeActivityIdentity { id: id.into(), generation: "native-owner-login-generation".into() };
     let actor = DerivedActor::Activity(ActivityKey { session, request: None, transaction: None });
     let sql = culprit_model::plan::DefinitionPayload::from_redacted_text("SELECT name FROM dbo.orders".into());
-    let mut participant = DerivedParticipant::new(Some(actor), [Role::Holder]);
+    let when = DerivedWhen::look("2020-01-01T12:00:00Z");
+    let mut participant = DerivedParticipant::new(Some(actor), when, [Role::Holder]);
     participant.statements.push(DerivedParticipantStatement::Current { statement: DerivedStatement::new(sql) });
     participant.evidence.push(evidence);
     participant
@@ -136,10 +137,11 @@ fn human_incident_output_never_calls_a_candidate_responsible_and_escapes_databas
     assert!(text.contains("\\u{1b}"));
     let json = serde_json::to_value(&report).unwrap();
     let row = &json["incidents"][0];
-    for key in ["engine", "victim_summary", "participants", "mechanism", "developer_action", "verification"] {
+    for key in ["engine", "victim_summary", "case", "developer_action", "verification"] {
         assert!(row.get(key).is_some(), "{key}");
     }
-    assert_eq!(row["attribution_status"], "candidates-only");
+    assert_eq!(row["case"]["status"], "candidates-only");
+    assert_eq!(row["case"]["participants"]["entries"][0]["client"]["application"], "native-app");
 }
 
 fn analysis_context(report: &culprit_core::IncidentReadReport) -> culprit_core::IncidentAnalysisContext {

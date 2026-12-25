@@ -210,7 +210,7 @@ async fn worker_question_uses_canonical_originals_and_keeps_victim_blocker_paral
     assert!(contributor.sightings.iter().any(|seen| seen.database.as_deref() == Some("foreign-observed-db")));
     assert_eq!(contributor.client.as_ref().unwrap().application.as_deref(), Some("db-client-63"));
     for id in ["62", "64"] {
-        assert_eq!(incident.session(id).roles, [Role::Context].into(), "{id}");
+        assert_eq!(incident.session(id).all_roles(), [Role::Context].into(), "{id}");
     }
     let [wait] = &incident.case.participants.edges[..] else { panic!("{:?}", incident.case.participants.edges) };
     assert_eq!(wait.blocker_id(), Some(contributor.id()));

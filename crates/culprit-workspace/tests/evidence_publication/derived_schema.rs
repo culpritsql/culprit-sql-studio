@@ -10,7 +10,7 @@ use culprit_model::{
     plan::ActivityClient,
 };
 use culprit_protocol::derived_diagnosis::participants::{
-    DerivedActor, DerivedParticipant, DerivedSighting, DerivedSightingWait, DerivedStatement,
+    DerivedActor, DerivedParticipant, DerivedSighting, DerivedSightingWait, DerivedStatement, DerivedWhen,
 };
 use culprit_protocol::{NativeRecordIdentity, TelemetryStream};
 use serde_json::{Value, json};
@@ -170,7 +170,10 @@ fn authenticated_unresolved_revision_exposes_unopened_ancestry_without_claiming_
     let unread = culprit_model::plan::DefinitionPayload::Unavailable {
         reason: culprit_model::plan::PayloadUnavailable::NotCollected,
     };
-    let affected = |receipt| DerivedParticipant::without_session(DerivedStatement::new(unread.clone()), None, receipt);
+    let affected = |receipt| {
+        let statement = DerivedStatement::new(unread.clone());
+        DerivedParticipant::without_session(statement, DerivedWhen::Unknown, None, receipt)
+    };
     let participants = &mut output.incidents[0].case.participants;
     participants.add(affected(revision)).unwrap();
     assert!(output.validate().is_ok());
@@ -187,7 +190,9 @@ async fn a_session_without_sql_reaches_the_row_of_a_store_with_its_client_and_wh
     let named = |id: &str| NativeActivityIdentity { id: id.into(), generation: "g1".into() };
     let key = ActivityKey { session: named("73"), request: Some(named("0")), transaction: None };
     evidence.native_key = NativeRecordIdentity::Activity(key.clone());
-    let mut waiting = DerivedParticipant::new(Some(DerivedActor::Activity(key)), [DerivedParticipantRole::Affected]);
+    let when = DerivedWhen::look("2020-01-01T12:00:00Z");
+    let actor = Some(DerivedActor::Activity(key));
+    let mut waiting = DerivedParticipant::new(actor, when, [DerivedParticipantRole::Affected]);
     waiting.client = Some(ActivityClient {
         application: Some("orders-worker".into()),
         user: Some("orders_app".into()),

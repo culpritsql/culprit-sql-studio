@@ -2,8 +2,8 @@
 //!
 //! Every field is named here. A new one doesn't compile until somebody has decided about it.
 use super::{
-    DerivedParticipant, DerivedParticipants, DerivedSharedWait, DerivedSighting, DerivedSightingWait, DerivedUnproven,
-    DerivedWaitBlocker, DerivedWaitEdge, DerivedWaitResource, resources::close_words,
+    DerivedParticipant, DerivedParticipants, DerivedRelation, DerivedSharedWait, DerivedSighting, DerivedSightingWait,
+    DerivedUnprovenAt, DerivedWaitBlocker, DerivedWaitEdge, DerivedWaitResource, resources::close_words,
 };
 use culprit_model::{
     dialect::grammar::GrammarProfile, plan::deadlock::disclosure, plan::sanitize_deadlock_identifier, redact::public,
@@ -46,7 +46,20 @@ impl DerivedParticipant {
         sightings.iter_mut().for_each(DerivedSighting::redact);
         statements.iter_mut().for_each(|statement| statement.redact(grammar));
         narrowed.iter_mut().for_each(|narrowing| narrowing.redact(grammar));
-        unproven.iter_mut().for_each(DerivedUnproven::redact);
+        for DerivedUnprovenAt { reason, when } in unproven {
+            public(when);
+            reason.redact();
+        }
+    }
+}
+
+impl DerivedRelation {
+    pub(super) fn redact(&mut self) {
+        let Self { when, request, transaction, held } = self;
+        public((when, request, transaction));
+        if let Some(held) = held {
+            held.redact();
+        }
     }
 }
 

@@ -21,8 +21,9 @@ use culprit_protocol::{
         DerivedClaim, DerivedConfidence, DerivedImpact, DerivedWaiting,
         participants::{
             DerivedActor, DerivedHistoryMatch, DerivedNarrowing, DerivedPartProof, DerivedParticipant,
-            DerivedParticipantStatement as Statement, DerivedParticipants, DerivedSharedWait, DerivedSighting,
-            DerivedStatementProof, DerivedStatementSupport, DerivedUnproven, DerivedWaitBlocker, DerivedWaitEdge,
+            DerivedParticipantStatement as Statement, DerivedParticipants, DerivedRelation, DerivedSharedWait,
+            DerivedSighting, DerivedStatement, DerivedStatementIdentity, DerivedStatementProof,
+            DerivedStatementSupport, DerivedUnproven, DerivedWaitBlocker, DerivedWaitEdge, DerivedWhen,
             ResponsiblePart,
         },
     },
@@ -132,13 +133,46 @@ pub fn who(participant: &DerivedParticipant) -> Message {
     }
 }
 
-/// What it did in the case, and why nothing more is known about it.
+/// When something was seen or measured.
+pub(crate) fn when(when: &DerivedWhen) -> Message {
+    let at = |at: &String| MessageValue::Timestamp(at.clone());
+    match when {
+        DerivedWhen::Look { at: moment } => message!("view.case.when.look", at = at(moment)),
+        DerivedWhen::Measured { from, until } => {
+            message!("view.case.when.measured", from = at(from), until = at(until))
+        }
+        DerivedWhen::Unknown => message!("view.case.when.unknown"),
+    }
+}
+
+/// For which times the sentence before it is known.
+fn seen_at<'w>(times: impl IntoIterator<Item = &'w DerivedWhen>) -> Message {
+    let mut told: Vec<&DerivedWhen> = Vec::new();
+    for when in times {
+        if !told.contains(&when) {
+            told.push(when);
+        }
+    }
+    told.sort_by_key(|when| when.until());
+    message!("view.case.when.seen", when = Message::list(told.into_iter().map(when).collect()))
+}
+
+/// What it did in the case, and why nothing more is known about it. If it did something else at another time, each part
+/// has its time.
 pub fn part_in_case(participant: &DerivedParticipant) -> Vec<Message> {
     let unseen = participant.unseen.map(|reason| match reason {
         DerivedUnseen::NotVisible => message!("view.case.unseen.not_visible"),
         DerivedUnseen::NotListed => message!("view.case.unseen.not_listed"),
     });
-    participant.roles.iter().map(|role| role_message(*role)).chain(unseen).collect()
+    let mut roles: Vec<Message> = Vec::new();
+    for role in participant.all_roles() {
+        roles.push(role_message(role));
+        let times: Vec<_> = participant.roles.iter().filter(|at| at.roles.contains(&role)).map(|at| &at.when).collect();
+        if times.len() < participant.roles.len() {
+            roles.push(seen_at(times));
+        }
+    }
+    roles.into_iter().chain(unseen).collect()
 }
 
 fn role_message(role: Role) -> Message {
@@ -180,18 +214,66 @@ pub fn sighting(seen: &DerivedSighting) -> Vec<Message> {
     words
 }
 
-/// What its SQL may be used for, and why.
-pub fn statement(known: &Statement) -> Vec<Message> {
+/// What its SQL may be used for, why, and for which times that is known.
+pub fn statement(known: &Statement, of: &DerivedParticipant) -> Vec<Message> {
+    let relations: Vec<&DerivedRelation> = match known {
+        Statement::Suffered { .. } | Statement::Current { .. } | Statement::Previous { .. } => Vec::new(),
+        Statement::Supported { support, .. } => support.iter().flat_map(|reason| &reason.relations).collect(),
+        Statement::Disputed { statement, .. } | Statement::Responsible { statement } => {
+            statement.relations().iter().collect()
+        }
+    };
+    let when = (!relations.is_empty()).then(|| seen_at(relations.into_iter().map(|relation| &relation.when)));
+    why(known, of).into_iter().chain(when).collect()
+}
+
+pub(super) fn why(known: &Statement, of: &DerivedParticipant) -> Vec<Message> {
     match known {
         Statement::Suffered { .. } => vec![message!("view.case.statement.suffered")],
         Statement::Current { .. } => vec![message!("view.case.statement.current")],
         Statement::Previous { .. } => vec![message!("view.case.statement.previous")],
         Statement::Supported { support, .. } => std::iter::once(message!("view.case.statement.supported"))
-            .chain(support.iter().map(support_message))
+            .chain(support.iter().map(|reason| support_message(&reason.why)))
             .collect(),
+        Statement::Disputed { statement, against } => {
+            let others = Message::list(against.iter().map(|other| named(of, other)).collect());
+            vec![
+                message!("view.case.statement.disputed", this = name_of(statement.statement()), others = others),
+                proof_message(statement.proof()),
+            ]
+        }
         Statement::Responsible { statement } => {
             vec![message!("view.case.statement.responsible"), proof_message(statement.proof())]
         }
+    }
+}
+
+/// What a sentence calls one of its statements, if it has to tell it from another one.
+pub(super) fn named(of: &DerivedParticipant, identity: &DerivedStatementIdentity) -> Message {
+    let is_it = |known: &&Statement| known.statement().identity.as_ref() == Some(identity);
+    let found = of.statements.iter().find(is_it).map(|known| name_of(known.statement()));
+    found.unwrap_or_else(|| message!("view.case.statement.name.unknown"))
+}
+
+/// Its number in the query history if that is known, or else its hash, or the server's own name for it.
+fn name_of(statement: &DerivedStatement) -> Message {
+    let query = statement.history.as_ref().and_then(|found| match found {
+        DerivedHistoryMatch::Exact { query, .. } => Some(query),
+        _ => None,
+    });
+    let query = query.or(match &statement.identity {
+        Some(DerivedStatementIdentity::QueryHistory(query) | DerivedStatementIdentity::StatementCounters(query)) => {
+            Some(query)
+        }
+        _ => None,
+    });
+    match (query, &statement.query_hash, &statement.identity) {
+        (Some(query), _, _) => message!("view.case.statement.name.query", id = MessageValue::name(&query.query_id)),
+        (None, Some(hash), _) => message!("view.case.statement.name.hash", hash = MessageValue::name(hash)),
+        (None, None, Some(DerivedStatementIdentity::Native(native))) => {
+            message!("view.case.statement.name.native", id = MessageValue::name(&native.id))
+        }
+        (None, None, _) => message!("view.case.statement.name.unknown"),
     }
 }
 
@@ -275,8 +357,13 @@ fn recorded_as(family: &StatementFamily) -> Vec<Message> {
     std::iter::once(all).chain(plans).collect()
 }
 
+/// The few statements that come into question, and for which times that is known.
+pub fn narrowing(few: &DerivedNarrowing) -> Vec<Message> {
+    vec![narrowed(few), seen_at(few.relations.iter().map(|relation| &relation.when))]
+}
+
 /// The few statements that come into question, if not one of them is known to be it.
-pub fn narrowed(narrowing: &DerivedNarrowing) -> Message {
+pub(super) fn narrowed(narrowing: &DerivedNarrowing) -> Message {
     message!(
         "view.case.narrowed",
         object = MessageValue::name(&narrowing.object),
@@ -285,8 +372,15 @@ pub fn narrowed(narrowing: &DerivedNarrowing) -> Message {
     )
 }
 
-/// Why none of its statements could be proven.
-pub fn unproven(reason: &DerivedUnproven) -> Message {
+/// Why none of its statements could be proven. With several looks at it, also for which of them.
+pub fn gaps(participant: &DerivedParticipant) -> Vec<Vec<Message>> {
+    let several = participant.roles.len() > 1;
+    let gaps = participant.unproven.iter();
+    gaps.map(|gap| std::iter::once(unproven(&gap.reason)).chain(several.then(|| seen_at(&gap.when))).collect())
+        .collect()
+}
+
+pub(super) fn unproven(reason: &DerivedUnproven) -> Message {
     match reason {
         DerivedUnproven::StatementChanged => message!("view.case.unproven.statement_changed"),
         DerivedUnproven::Ended => message!("view.case.unproven.ended"),
@@ -384,7 +478,7 @@ pub fn responsible_part(part: &ResponsiblePart, case: &DerivedParticipants) -> V
         DerivedPartProof::EngineReported => message!("view.case.part.engine_reported"),
         DerivedPartProof::ReachedLimit => message!("view.case.part.reached_limit"),
         DerivedPartProof::FoundByCheck => message!("view.case.part.found_by_check"),
-        DerivedPartProof::RanAsParticipant { participant } => {
+        DerivedPartProof::RanAsParticipant { participant, .. } => {
             let worker = case.get(participant).map_or_else(|| Message::from(participant.as_str()), who);
             message!("view.case.part.ran_as", who = worker)
         }

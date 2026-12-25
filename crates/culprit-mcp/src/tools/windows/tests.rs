@@ -11,8 +11,8 @@ use culprit_model::{error_detail::DeliveryProblem, t};
 use culprit_protocol::derived_diagnosis::{
     DerivedCase,
     participants::{
-        DerivedParticipant, DerivedParticipantStatement, DerivedStatement, DerivedStatementIdentity,
-        DerivedStatementSupport,
+        DerivedParticipant, DerivedParticipantStatement, DerivedReason, DerivedRelation, DerivedStatement,
+        DerivedStatementIdentity, DerivedStatementSupport, DerivedWhen,
     },
 };
 use culprit_protocol::{
@@ -140,8 +140,10 @@ fn case_of(reference: DiagnosticEvidenceRef, sql: DefinitionPayload) -> DerivedC
         identity: Some(DerivedStatementIdentity::StatementCounters(identity)),
         ..DerivedStatement::new(sql)
     };
-    let mut participant = DerivedParticipant::new(None, [DerivedParticipantRole::Contributor]);
-    let support = vec![DerivedStatementSupport::FoundByCheck];
+    let when = DerivedWhen::look("2020-01-01T12:00:00Z");
+    let mut participant = DerivedParticipant::new(None, when.clone(), [DerivedParticipantRole::Contributor]);
+    let relations = vec![DerivedRelation::at(when)];
+    let support = vec![DerivedReason { why: DerivedStatementSupport::FoundByCheck, relations }];
     participant.statements.push(DerivedParticipantStatement::Supported { statement, support });
     participant.evidence = vec![reference];
     let mut case = Case::default();

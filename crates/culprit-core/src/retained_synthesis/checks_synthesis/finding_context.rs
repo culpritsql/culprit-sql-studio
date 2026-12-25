@@ -10,13 +10,15 @@ use culprit_model::{
 };
 use culprit_protocol::{
     AssessedChecks, DiagnosticEvidenceRef, EvaluationSink,
-    derived_diagnosis::{DefinedQuery, DerivedCase, DerivedFindingScope},
+    derived_diagnosis::{DefinedQuery, DerivedCase, DerivedFindingScope, participants::DerivedWhen},
 };
 
 pub(super) struct FindingContext<'a> {
     pub pipeline: &'a dyn ReportPartsBuilder,
     pub engine: RetainedAccess<'a>,
     pub rows: FindingRows<'a, Finding>,
+    /// The time from which the analysis has its evidence.
+    pub looked_at: DerivedWhen,
     pub evaluated: bool,
     pub evaluations: &'a mut dyn EvaluationSink,
     pub earlier: Option<&'a EarlierPages>,
@@ -46,7 +48,7 @@ impl FindingContext<'_> {
         for finding in &report.findings {
             let FindingEvidence { text, measured, links } = evidence(finding)?;
             let public = crate::redact::redact_finding_in(finding, &snapshot)?;
-            let (projected, case) = with_its_case(public, text, measured)?;
+            let (projected, case) = with_its_case(public, text, measured, &self.looked_at)?;
             self.rows.admit(finding, projected, case, links)?;
         }
         Ok(())
@@ -70,9 +72,10 @@ pub(super) fn with_its_case(
     mut finding: Finding,
     text: Option<DefinedQuery>,
     measured: Option<DiagnosticEvidenceRef>,
+    looked_at: &DerivedWhen,
 ) -> Result<(Finding, DerivedCase)> {
     make_room(&mut finding, &|finding| case::has_room_for(&finding.facts.base));
-    let case = case::of_finding(&finding, &finding.facts.base, text, measured)?;
+    let case = case::of_finding(&finding, &finding.facts.base, text, measured, looked_at)?;
     finding.facts.base.recorded_statement = None;
     Ok((finding, case))
 }

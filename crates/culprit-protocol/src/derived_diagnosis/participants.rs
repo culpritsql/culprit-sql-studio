@@ -34,6 +34,7 @@ use ts_rs::TS;
 mod limits;
 mod parts;
 mod redaction;
+mod relations;
 mod resources;
 mod statements;
 #[cfg(test)]
@@ -41,11 +42,12 @@ mod tests;
 
 pub use limits::{MAX_NARROWED_STATEMENTS, MAX_PARTICIPANT_BYTES, MAX_PARTICIPANTS, MAX_SHARED_WAITS, MAX_WAIT_EDGES};
 pub use parts::{DerivedPartProof, ResponsiblePart};
+pub use relations::{DerivedRelation, DerivedRolesAt, DerivedWhen, ShownFor};
 pub use resources::DerivedWaitResource;
 pub use statements::{
     DerivedEarlierText, DerivedHistoryMatch, DerivedHistoryPlan, DerivedNarrowing, DerivedParticipantStatement,
-    DerivedStatement, DerivedStatementIdentity, DerivedStatementProof, DerivedStatementSupport, DerivedUnproven,
-    ResponsibleStatement,
+    DerivedReason, DerivedStatement, DerivedStatementIdentity, DerivedStatementProof, DerivedStatementSupport,
+    DerivedUnproven, DerivedUnprovenAt, ResponsibleStatement,
 };
 
 /// The description of a resource can have thousands of characters.
@@ -80,7 +82,8 @@ pub struct DerivedParticipant {
     id: String,
     /// `None` for a statement that only the query history knows.
     pub actor: Option<DerivedActor>,
-    pub roles: BTreeSet<Role>,
+    /// What it did at each time. The same session can be the head at one look and wait for somebody at the next.
+    pub roles: Vec<DerivedRolesAt>,
     /// What each reading saw of it. Empty if others only named it.
     pub sightings: Vec<DerivedSighting>,
     /// Why no reading shows it. `None` once one does.
@@ -88,8 +91,9 @@ pub struct DerivedParticipant {
     pub statements: Vec<DerivedParticipantStatement>,
     /// For an object that others waited for, the few statements that can have taken its lock.
     pub narrowed: Vec<DerivedNarrowing>,
-    /// Why none of its statements could be proven, if somebody tried.
-    pub unproven: Option<DerivedUnproven>,
+    /// Why none of its statements could be proven, if somebody tried. Each reason belongs to the times for which it was
+    /// tried.
+    pub unproven: Vec<DerivedUnprovenAt>,
     pub client: Option<ActivityClient>,
     pub client_library: Option<ClientName>,
     pub client_process_id: Option<String>,
@@ -284,16 +288,16 @@ impl DerivedActor {
 
 impl DerivedParticipant {
     /// The case gives it its ID when it is added.
-    pub fn new(actor: Option<DerivedActor>, roles: impl IntoIterator<Item = Role>) -> Self {
+    pub fn new(actor: Option<DerivedActor>, when: DerivedWhen, roles: impl IntoIterator<Item = Role>) -> Self {
         Self {
             id: String::new(),
             actor,
-            roles: roles.into_iter().collect(),
+            roles: vec![DerivedRolesAt { when, roles: roles.into_iter().collect() }],
             sightings: Vec::new(),
             unseen: None,
             statements: Vec::new(),
             narrowed: Vec::new(),
-            unproven: None,
+            unproven: Vec::new(),
             client: None,
             client_library: None,
             client_process_id: None,
@@ -310,7 +314,8 @@ impl DerivedParticipant {
         waited: Option<bool>,
         evidence: DiagnosticEvidenceRef,
     ) -> Self {
-        let mut participant = Self::new(Some(DerivedActor::Activity(row.key.clone())), roles);
+        let when = DerivedWhen::look(observed_at);
+        let mut participant = Self::new(Some(DerivedActor::Activity(row.key.clone())), when, roles);
         let ran = row.query_hash.is_some() || row.code.is_some() || row.statement.is_available();
         if row.key.request.is_some() || ran || row.previous.is_some() {
             let statement = DerivedStatement::from_activity(row, observed_at);
@@ -367,10 +372,11 @@ impl DerivedParticipant {
     /// names a session.
     pub fn without_session(
         statement: DerivedStatement,
+        when: DerivedWhen,
         client: Option<ActivityClient>,
         evidence: DiagnosticEvidenceRef,
     ) -> Self {
-        let mut participant = Self::new(None, [Role::Affected]).reported_by(client, evidence);
+        let mut participant = Self::new(None, when, [Role::Affected]).reported_by(client, evidence);
         participant.statements.push(DerivedParticipantStatement::Suffered { statement });
         participant
     }
@@ -383,54 +389,95 @@ impl DerivedParticipant {
         self
     }
 
-    /// Gives a reason why the statement that it ran at that moment may be responsible. What waited, or ran before, keeps the
-    /// meaning it has.
-    pub fn supported(mut self, support: &DerivedStatementSupport) -> Self {
+    /// Gives a reason why the statement that it ran at that moment may be responsible, seen with the same look. What waited,
+    /// or ran before, keeps the meaning it has.
+    pub fn supported(self, support: &DerivedStatementSupport) -> Self {
+        let own = self.own_look();
+        self.supported_in(own, support)
+    }
+
+    /// The same for a reason that another look showed. It says what it saw, so that it counts only where that is the same.
+    pub fn supported_in(mut self, relation: DerivedRelation, support: &DerivedStatementSupport) -> Self {
+        // Without a time it would count for none.
+        if relation.when == DerivedWhen::Unknown {
+            return self;
+        }
+        let reason = DerivedReason { why: support.clone(), relations: vec![relation] };
         for known in &mut self.statements {
-            if let DerivedParticipantStatement::Current { statement } = known
-                && statement.is_known()
-            {
-                let support = vec![support.clone()];
-                *known = DerivedParticipantStatement::Supported { statement: statement.clone(), support };
+            match known {
+                DerivedParticipantStatement::Current { statement } if statement.is_known() => {
+                    let (statement, support) = (statement.clone(), vec![reason.clone()]);
+                    *known = DerivedParticipantStatement::Supported { statement, support };
+                }
+                DerivedParticipantStatement::Supported { support, .. } if !support.contains(&reason) => {
+                    support.push(reason.clone());
+                }
+                _ => {}
             }
         }
         self
     }
 
     /// The transaction that the others wait for began in the last request of this idle session.
-    pub fn supported_by_its_last_request(mut self, basis: DerivedLockBasis) -> Self {
+    pub fn supported_by_its_last_request(mut self, relation: DerivedRelation, basis: DerivedLockBasis) -> Self {
         for known in &mut self.statements {
             if let DerivedParticipantStatement::Previous { statement } = known
                 && statement.is_known()
             {
-                let support = vec![DerivedStatementSupport::InLastRequest { basis }];
+                let why = DerivedStatementSupport::InLastRequest { basis };
+                let support = vec![DerivedReason { why, relations: vec![relation.clone()] }];
                 *known = DerivedParticipantStatement::Supported { statement: statement.clone(), support };
             }
         }
         self
     }
 
-    /// The statement that it ran at that moment is responsible. If the server has no name of its own for it, nobody can
-    /// tell it from the next one, and it stays what it was.
-    pub fn responsible(mut self, proof: &DerivedStatementProof, evidence: &[DiagnosticEvidenceRef]) -> Result<Self> {
+    /// The statement that it ran at that moment is responsible for the wait that the relation names. If the server has no
+    /// name of its own for the statement, nobody can tell it from the next one, and it stays what it was.
+    pub fn responsible(
+        mut self,
+        relation: &DerivedRelation,
+        proof: &DerivedStatementProof,
+        evidence: &[DiagnosticEvidenceRef],
+    ) -> Result<Self> {
+        if relation.when == DerivedWhen::Unknown {
+            return Ok(self);
+        }
         for known in &mut self.statements {
             if let DerivedParticipantStatement::Current { statement } = known
                 && let Some(identity) = statement.identity.clone()
             {
-                let statement =
-                    ResponsibleStatement::new(identity, statement.clone(), proof.clone(), evidence.to_vec())?;
+                let statement = ResponsibleStatement::new(
+                    identity,
+                    statement.clone(),
+                    vec![relation.clone()],
+                    proof.clone(),
+                    evidence.to_vec(),
+                )?;
                 *known = DerivedParticipantStatement::Responsible { statement };
             }
         }
         Ok(self)
     }
 
+    /// Somebody tried to prove at its own look what it ran, and couldn't.
+    pub fn unproven_because(mut self, reason: DerivedUnproven) -> Self {
+        let when = vec![self.own_look().when];
+        self.unproven.push(DerivedUnprovenAt { reason, when });
+        self
+    }
+
     pub fn id(&self) -> &str {
         &self.id
     }
 
+    /// At any time. What it was at one time is in `roles`.
     pub fn is(&self, role: Role) -> bool {
-        self.roles.contains(&role)
+        self.roles.iter().any(|at| at.roles.contains(&role))
+    }
+
+    pub fn all_roles(&self) -> BTreeSet<Role> {
+        self.roles.iter().flat_map(|at| &at.roles).copied().collect()
     }
 
     pub fn receipts(&self) -> impl Iterator<Item = &DiagnosticEvidenceRef> {
@@ -472,6 +519,15 @@ impl DerivedParticipant {
         })
     }
 
+    /// What a dispute names has to stand there as well.
+    fn has_rivals_of(&self, known: &DerivedParticipantStatement) -> bool {
+        let DerivedParticipantStatement::Disputed { against, .. } = known else { return true };
+        let is_there = |rival: &DerivedStatementIdentity| {
+            self.statements.iter().any(|other| other.statement().identity.as_ref() == Some(rival))
+        };
+        against.iter().all(is_there)
+    }
+
     fn hide_secrets(&mut self) {
         if let Some(client) = &mut self.client {
             client.hide_secrets();
@@ -483,13 +539,18 @@ impl DerivedParticipant {
 
     fn is_valid(&self) -> bool {
         !self.roles.is_empty()
-            && !(self.is(Role::HeadBlocker) && self.is(Role::LastKnownBlocker))
+            && self.roles.iter().all(DerivedRolesAt::is_valid)
+            && self
+                .roles
+                .iter()
+                .enumerate()
+                .all(|(at, one)| self.roles[..at].iter().all(|other| !other.when.is_same(&one.when)))
             && self.actor.as_ref().is_none_or(DerivedActor::is_valid)
             && self.sightings.iter().all(|seen| seen.is_valid() && self.is_in(&seen.evidence))
             && (self.unseen.is_none() || self.is_only_named())
-            && self.statements.iter().all(DerivedParticipantStatement::is_valid)
+            && self.statements.iter().all(|known| known.is_valid() && self.has_rivals_of(known))
             && self.narrowed.iter().all(DerivedNarrowing::is_valid)
-            && self.unproven.as_ref().is_none_or(DerivedUnproven::is_valid)
+            && self.unproven.iter().all(DerivedUnprovenAt::is_valid)
             && self.client.as_ref().is_none_or(ActivityClient::is_valid)
             && self.client_library.as_deref().is_none_or(|library| library.len() <= MAX_TEXT_BYTES)
             && self.client_process_id.as_deref().is_none_or(bounded)
@@ -606,23 +667,42 @@ impl DerivedParticipants {
     }
 
     /// Whether anything here can carry this status. How much is really known is decided where the case is judged. A
-    /// stored row can come from anywhere, so it is refused if it claims more than it holds.
+    /// stored row can come from anywhere, so it is refused if it claims more than it holds, or if it holds a proof of
+    /// another time.
     pub fn allows(&self, status: Status) -> bool {
-        let mut statements = self.entries.iter().flat_map(|entry| &entry.statements);
+        type Known = DerivedParticipantStatement;
+        let had_part =
+            |at: &DerivedRolesAt| at.roles.iter().any(|role| !matches!(role, Role::Affected | Role::Context));
         match status {
             Status::Unestablished => true,
             Status::ActorOnly => self.entries.iter().any(|entry| {
-                entry.actor.as_ref().is_some_and(DerivedActor::is_identified)
-                    && entry.roles.iter().any(|role| !matches!(role, Role::Affected | Role::Context))
+                entry.actor.as_ref().is_some_and(DerivedActor::is_identified) && entry.roles.iter().any(had_part)
             }),
-            Status::CandidatesOnly => {
-                statements.any(|statement| matches!(statement, DerivedParticipantStatement::Supported { .. }))
-            }
-            Status::Narrowed => self.entries.iter().any(|entry| !entry.narrowed.is_empty()),
+            Status::CandidatesOnly => self.entries.iter().any(|entry| {
+                entry.statements.iter().any(|known| match known {
+                    Known::Supported { support, .. } => support
+                        .iter()
+                        .any(|reason| self.counts_in(entry, &reason.relations, reason.why.shown_for(), had_part)),
+                    Known::Responsible { statement } | Known::Disputed { statement, .. } => {
+                        self.counts_in(entry, statement.relations(), statement.proof().shown_for(), had_part)
+                    }
+                    Known::Suffered { .. } | Known::Current { .. } | Known::Previous { .. } => false,
+                })
+            }),
+            Status::Narrowed => self.entries.iter().any(|entry| {
+                entry.narrowed.iter().any(|few| self.counts_in(entry, &few.relations, few.shown_for(), had_part))
+            }),
             Status::PartConfirmed => !self.parts.is_empty(),
-            Status::StatementConfirmed => {
-                statements.any(|statement| matches!(statement, DerivedParticipantStatement::Responsible { .. }))
-            }
+            Status::StatementConfirmed => self.entries.iter().any(|entry| {
+                let ends = |at: &DerivedRolesAt| {
+                    [Role::HeadBlocker, Role::Holder, Role::Contributor].iter().any(|role| at.roles.contains(role))
+                        || (at.roles.contains(&Role::IntermediateBlocker) && self.waits_in_ring(entry.id(), &at.when))
+                };
+                entry.statements.iter().any(|known| {
+                    matches!(known, Known::Responsible { statement }
+                        if self.counts_in(entry, statement.relations(), statement.proof().shown_for(), ends))
+                })
+            }),
         }
     }
 

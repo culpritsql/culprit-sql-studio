@@ -75,7 +75,7 @@ fn a_statement_is_a_candidate_only_if_the_memory_was_reserved_for_it() {
         let [entry] = &incident.participants.entries[..] else { panic!("{incident:?}") };
         let supported = |known: &DerivedParticipantStatement| match known {
             DerivedParticipantStatement::Supported { support, .. } => {
-                support[..] == [DerivedStatementSupport::HeldScarceResource]
+                matches!(&support[..], [only] if only.why == DerivedStatementSupport::HeldScarceResource)
             }
             _ => false,
         };

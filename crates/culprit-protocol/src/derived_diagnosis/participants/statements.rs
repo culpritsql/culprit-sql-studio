@@ -1,6 +1,9 @@
 //! What is known of a participant's statement. Its kind says what the text may be used for: the current SQL of a
 //! session that blocks is context, and only a proof of its own makes a statement responsible.
-use super::{MAX_NARROWED_STATEMENTS, bounded, redaction::keep_name, resources::close_words};
+use super::{
+    DerivedRelation, DerivedWhen, MAX_NARROWED_STATEMENTS, ShownFor, bounded, redaction::keep_name,
+    resources::close_words,
+};
 use crate::{
     DiagnosticCaptureRef, DiagnosticEvidenceRef,
     activity::{ActivitySession, CodeContent, NativeSessionDetails, PreviousRequest, RequestCode, RequestPoint},
@@ -42,11 +45,27 @@ pub enum DerivedParticipantStatement {
     /// It may be responsible, for the reasons given. None of them is a proof.
     Supported {
         statement: DerivedStatement,
-        support: Vec<DerivedStatementSupport>,
+        support: Vec<DerivedReason>,
+    },
+    /// A proof names it, and other proofs name the statements of `against` for the same wait. At most one can be right, and
+    /// no later reading can tell which one: that wait is over.
+    Disputed {
+        statement: ResponsibleStatement,
+        against: Vec<DerivedStatementIdentity>,
     },
     Responsible {
         statement: ResponsibleStatement,
     },
+}
+
+/// Why a statement may be responsible, and what that was seen with. It counts for nothing else.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub struct DerivedReason {
+    pub why: DerivedStatementSupport,
+    pub relations: Vec<DerivedRelation>,
 }
 
 impl DerivedParticipantStatement {
@@ -56,7 +75,7 @@ impl DerivedParticipantStatement {
             | Self::Current { statement }
             | Self::Previous { statement }
             | Self::Supported { statement, .. } => statement,
-            Self::Responsible { statement } => &statement.statement,
+            Self::Disputed { statement, .. } | Self::Responsible { statement } => &statement.statement,
         }
     }
 
@@ -67,14 +86,16 @@ impl DerivedParticipantStatement {
             }
             Self::Supported { statement, support } => {
                 statement.redact(grammar);
-                support.iter_mut().for_each(DerivedStatementSupport::redact);
+                for DerivedReason { why, relations } in support {
+                    why.redact();
+                    relations.iter_mut().for_each(DerivedRelation::redact);
+                }
             }
-            Self::Responsible { statement } => {
-                let ResponsibleStatement { statement, proof, evidence } = statement;
-                public(evidence);
+            Self::Disputed { statement, against } => {
                 statement.redact(grammar);
-                proof.redact();
+                public(against);
             }
+            Self::Responsible { statement } => statement.redact(grammar),
         }
     }
 
@@ -94,7 +115,7 @@ impl DerivedParticipantStatement {
             | Self::Current { statement }
             | Self::Previous { statement }
             | Self::Supported { statement, .. } => statement,
-            Self::Responsible { statement } => &mut statement.statement,
+            Self::Disputed { statement, .. } | Self::Responsible { statement } => &mut statement.statement,
         }
     }
 
@@ -104,10 +125,10 @@ impl DerivedParticipantStatement {
             _ => &[],
         };
         let proof = match self {
-            Self::Responsible { statement } => statement.evidence.as_slice(),
+            Self::Disputed { statement, .. } | Self::Responsible { statement } => statement.evidence.as_slice(),
             _ => &[],
         };
-        let seen = support.iter().filter_map(|reason| match reason {
+        let seen = support.iter().filter_map(|reason| match &reason.why {
             DerivedStatementSupport::SeenOnObject { evidence, .. } => Some(evidence.as_slice()),
             _ => None,
         });
@@ -121,7 +142,16 @@ impl DerivedParticipantStatement {
                 statement.is_valid()
             }
             Self::Supported { statement, support } => {
-                statement.is_valid() && !support.is_empty() && support.iter().all(DerivedStatementSupport::is_valid)
+                statement.is_valid()
+                    && !support.is_empty()
+                    && support.iter().all(|reason| reason.why.is_valid() && are_named(&reason.relations))
+            }
+            Self::Disputed { statement, against } => {
+                statement.is_valid()
+                    && !against.is_empty()
+                    && against
+                        .iter()
+                        .all(|other| other.is_valid() && Some(other) != statement.statement.identity.as_ref())
             }
             Self::Responsible { statement } => statement.is_valid(),
         }
@@ -456,12 +486,20 @@ pub struct DerivedNarrowing {
     pub checked: u32,
     /// How the server shows that the lock came from the request to which these belong. `None` if it doesn't.
     pub shown_by: Option<DerivedLockBasis>,
+    /// When others waited for the object, and in which transaction the statements ran.
+    pub relations: Vec<DerivedRelation>,
     pub evidence: Vec<DiagnosticEvidenceRef>,
 }
 
 impl DerivedNarrowing {
+    /// One of them has the lock for as long as the transaction does.
+    pub fn shown_for(&self) -> ShownFor {
+        ShownFor::TheTransaction
+    }
+
     pub(super) fn redact(&mut self, grammar: &GrammarProfile) {
-        let Self { object, statements, checked, shown_by, evidence } = self;
+        let Self { object, statements, checked, shown_by, relations, evidence } = self;
+        relations.iter_mut().for_each(DerivedRelation::redact);
         public((checked, shown_by, evidence));
         statements.iter_mut().for_each(|statement| statement.redact(grammar));
         // What is no name of an object can be anything.
@@ -480,7 +518,24 @@ impl DerivedNarrowing {
             && (1..=MAX_NARROWED_STATEMENTS).contains(&self.statements.len())
             && self.checked as usize >= self.statements.len()
             && self.statements.iter().all(DerivedStatement::is_valid)
+            && are_named(&self.relations)
             && cited(&self.evidence)
+    }
+}
+
+/// A reason, and the times for which it was tried to name the statement.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub struct DerivedUnprovenAt {
+    pub reason: DerivedUnproven,
+    pub when: Vec<DerivedWhen>,
+}
+
+impl DerivedUnprovenAt {
+    pub(super) fn is_valid(&self) -> bool {
+        self.reason.is_valid() && !self.when.is_empty() && self.when.iter().all(DerivedWhen::is_valid)
     }
 }
 
@@ -559,13 +614,15 @@ impl DerivedUnproven {
     }
 }
 
-/// A statement that evidence links to the cause. Reading a stored one passes the same check as making one.
+/// A statement that evidence links to the cause of a wait, or of work that was measured. Nobody can make one without
+/// saying of which: a proof that names no time would count for every one. Reading a stored one passes the same check.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(try_from = "ResponsibleStatementWire")]
 #[derive(culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model)]
 pub struct ResponsibleStatement {
     statement: DerivedStatement,
+    relations: Vec<DerivedRelation>,
     proof: DerivedStatementProof,
     evidence: Vec<DiagnosticEvidenceRef>,
 }
@@ -574,6 +631,7 @@ pub struct ResponsibleStatement {
 #[serde(deny_unknown_fields)]
 struct ResponsibleStatementWire {
     statement: DerivedStatement,
+    relations: Vec<DerivedRelation>,
     proof: DerivedStatementProof,
     evidence: Vec<DiagnosticEvidenceRef>,
 }
@@ -581,8 +639,8 @@ struct ResponsibleStatementWire {
 impl TryFrom<ResponsibleStatementWire> for ResponsibleStatement {
     type Error = culprit_model::Error;
     fn try_from(wire: ResponsibleStatementWire) -> Result<Self> {
-        let ResponsibleStatementWire { statement, proof, evidence } = wire;
-        Self { statement, proof, evidence }.checked()
+        let ResponsibleStatementWire { statement, relations, proof, evidence } = wire;
+        Self { statement, relations, proof, evidence }.checked()
     }
 }
 
@@ -590,16 +648,21 @@ impl ResponsibleStatement {
     pub fn new(
         identity: DerivedStatementIdentity,
         statement: DerivedStatement,
+        relations: Vec<DerivedRelation>,
         proof: DerivedStatementProof,
         evidence: Vec<DiagnosticEvidenceRef>,
     ) -> Result<Self> {
         let mut statement = DerivedStatement { identity: Some(identity), ..statement };
         statement.texts_mut().for_each(leave_long_sql_in_original);
-        Self { statement, proof, evidence }.checked()
+        Self { statement, relations, proof, evidence }.checked()
     }
 
     pub fn statement(&self) -> &DerivedStatement {
         &self.statement
+    }
+    /// What the proof was seen with. It counts for nothing else.
+    pub fn relations(&self) -> &[DerivedRelation] {
+        &self.relations
     }
     pub fn proof(&self) -> &DerivedStatementProof {
         &self.proof
@@ -608,15 +671,36 @@ impl ResponsibleStatement {
         &self.evidence
     }
 
+    /// The same proof for only these waits. `None` if it explains none of them.
+    pub fn only_for(&self, explains: impl Fn(&DerivedRelation) -> bool) -> Option<Self> {
+        let relations: Vec<_> = self.relations.iter().filter(|relation| explains(relation)).cloned().collect();
+        (!relations.is_empty()).then(|| Self { relations, ..self.clone() })
+    }
+
+    fn redact(&mut self, grammar: &GrammarProfile) {
+        let Self { statement, relations, proof, evidence } = self;
+        relations.iter_mut().for_each(DerivedRelation::redact);
+        public(evidence);
+        statement.redact(grammar);
+        proof.redact();
+    }
+
     fn is_valid(&self) -> bool {
         self.statement.is_valid()
             && self.statement.identity.as_ref().is_some_and(|identity| self.proof.fits_identity(identity))
+            && are_named(&self.relations)
             && cited(&self.evidence)
     }
 
     fn checked(self) -> Result<Self> {
         self.is_valid().then_some(self).ok_or_else(|| locate_error!(DeliveryProblem::InvalidContract.error()))
     }
+}
+
+/// A proof or a reason of an unknown time counts for none, so nobody may give one.
+fn are_named(relations: &[DerivedRelation]) -> bool {
+    !relations.is_empty()
+        && relations.iter().all(|relation| relation.is_valid() && relation.when != DerivedWhen::Unknown)
 }
 
 pub(super) fn cited(evidence: &[DiagnosticEvidenceRef]) -> bool {

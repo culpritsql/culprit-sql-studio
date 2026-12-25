@@ -5,7 +5,7 @@
 //! and a page wait in another pool.
 
 use super::scripted_server::{
-    AZURE, Collector, Delivered, Owner, Reply, Right, Row, Script, Server, Wait, parsed, string,
+    AZURE, Collector, Delivered, Owner, Reply, Right, Row, Script, Server, Wait, parsed, roles, string,
 };
 use chrono::{DateTime, Utc};
 use culprit_mssql::activity::reads::held::current_request_work_fixture as current_work;
@@ -123,7 +123,7 @@ fn incidents<'a>(delivered: &'a Delivered, database: &str) -> Vec<(i64, Vec<&'a 
     }
     let session = |row: &Row| {
         let participants = parsed(row, "Participants");
-        let affected = |one: &&Value| one["roles"].as_array().unwrap().contains(&"affected".into());
+        let affected = |one: &&Value| roles(one).contains(&"affected");
         let affected: Vec<_> = participants.as_array().unwrap().iter().filter(affected).collect();
         let [affected] = affected[..] else { panic!("{participants}") };
         affected["actor"]["data"]["session"]["id"].as_str().unwrap().parse().unwrap()

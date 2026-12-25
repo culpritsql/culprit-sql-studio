@@ -54,13 +54,15 @@ test("a participant offers every row that it rests on: what saw it, who named it
   const row = (row_ordinal: number) => ({ ...participant.evidence[0]!, row_ordinal });
   const known = participant.statements[0]!;
   if (known.kind !== "suffered") throw new Error("Expected the statement that waited");
-  const { statement } = known;
-  participant.sightings = [{ observed_at: "2026-11-22T10:00:00Z", waited: null, state: null, native_state: null, command: null, database: null, elapsed_ms: null, last_request_started_ms: null, last_request_ended_ms: null, logged_in_ms: null, wait: null, transaction: null, evidence: row(1) }];
+  const { statement } = known, at = "2026-11-22T10:00:00Z";
+  const relations = [{ when: { kind: "look" as const, at }, request: null, transaction: null, held: null }];
+  participant.sightings = [{ observed_at: at, waited: null, state: null, native_state: null, command: null, database: null, elapsed_ms: null, last_request_started_ms: null, last_request_ended_ms: null, logged_in_ms: null, wait: null, transaction: null, evidence: row(1) }];
   participant.evidence = [row(2)];
   participant.statements = [
-    { kind: "supported", statement, support: [{ kind: "own-transaction" }, { kind: "seen-on-object", observed_at: "2026-11-22T10:00:00Z", evidence: [row(3)] }] },
-    { kind: "responsible", statement: { statement: { ...statement, history: { kind: "family", queries: [{ query_id: "7", qualifiers: {} }], evidence: [row(5)] } }, proof: { kind: "queued-request" }, evidence: [row(4)] } },
+    { kind: "supported", statement, support: [{ why: { kind: "own-transaction" }, relations }, { why: { kind: "seen-on-object", observed_at: at, evidence: [row(3)] }, relations }] },
+    { kind: "responsible", statement: { statement: { ...statement, history: { kind: "family", queries: [{ query_id: "7", qualifiers: {} }], omitted_queries: 0, evidence: [row(5)] } }, relations, proof: { kind: "queued-request" }, evidence: [row(4)] } },
+    { kind: "disputed", statement: { statement, relations, proof: { kind: "running-task" }, evidence: [row(6)] }, against: [{ kind: "native", data: { id: "0xb", qualifiers: {} } }] },
     { kind: "current", statement: { ...statement, history: { kind: "no-match", captures: [] } } },
   ];
-  expect(participantOriginals(participant).map((reference) => reference.row_ordinal)).toEqual([1, 2, 3, 4, 5]);
+  expect(participantOriginals(participant).map((reference) => reference.row_ordinal)).toEqual([1, 2, 3, 4, 5, 6]);
 });

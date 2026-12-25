@@ -133,7 +133,8 @@ async fn a_throttled_log_write_names_the_component_that_allowed_the_least() {
     let roster = culprit_portable_roster::builtin_roster();
     let explanation =
         IncidentExplanations::new(&[&poll, &read]).for_episode_in(&answered, &roster).unwrap().explanation;
-    let mechanism = explanation.claims[0].1.render();
+    let claims = explanation.claims.iter().map(|(_, claim)| claim.render());
+    let mechanism = claims.collect::<Vec<_>>().join("\n");
     assert!(mechanism.contains("allows 12.0 MB/s of new log") && mechanism.contains("100 MB/s"), "{mechanism}");
     assert!(!mechanism.contains("not known"), "{mechanism}");
     assert!(explanation.action.is_some() && explanation.verify.is_some());
@@ -142,6 +143,8 @@ async fn a_throttled_log_write_names_the_component_that_allowed_the_least() {
 
     let open = IncidentExplanations::new(&[&poll]).for_episode_in(&episode, &roster).unwrap().explanation;
     assert_eq!(open.victim_summary.unwrap().render(), victim);
-    let mechanism = open.claims[0].1.render();
-    assert!(mechanism.starts_with("The cause of this wait is not known yet."), "{mechanism}");
+    let is_unknown =
+        |limit: &culprit_model::i18n::Message| limit.render().starts_with("The cause of this wait is not known yet.");
+    assert!(open.limitations.iter().any(is_unknown), "{:?}", open.limitations);
+    assert!(!explanation.limitations.iter().any(is_unknown), "{:?}", explanation.limitations);
 }

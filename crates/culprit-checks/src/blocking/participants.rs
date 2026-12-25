@@ -28,7 +28,7 @@ pub(crate) fn around_the_waiter<N, L, Source, Resource, Candidate>(
 ) -> Result<DerivedParticipants>
 where
     N: NativeSessionDetails + Clone,
-    L: ActivityLock,
+    L: ActivityLock + Clone,
 {
     if !result.observed_locally(frame.context()) {
         return Ok(DerivedParticipants::default());
@@ -44,7 +44,7 @@ fn came_to_every_end(closure: &BlockingClosureDescription, read_complete: bool) 
     read_complete && closure.status == BlockingClosureStatus::Observed
 }
 
-fn named<N: NativeSessionDetails + Clone, L: ActivityLock, Resource, Candidate>(
+fn named<N: NativeSessionDetails + Clone, L: ActivityLock + Clone, Resource, Candidate>(
     seen: &SeenAt<'_, '_, RequestPoint<N, L>>,
     waiter: &ActivityKey,
     queue: &MetadataQueueEvidence<Resource, Candidate>,
@@ -73,7 +73,8 @@ impl<'a, N: NativeSessionDetails + Clone, L: ActivityLock, Resource> Queue<'_, '
         let proof = [receipt.clone(), self.cited(waiter)?.1.clone()];
         let mut gate = self.participant(first, Role::IntermediateBlocker, Some(true), receipt);
         // It waited itself, and its own request is also what the others stood behind.
-        gate = gate.responsible(&DerivedStatementProof::QueuedRequest, &proof)?;
+        let own = gate.own_look();
+        gate = gate.responsible(&own, &DerivedStatementProof::QueuedRequest, &proof)?;
         let gate = taken.add(gate)?;
         for holder in &self.cascade.holders {
             let (row, held) = self.cited(&holder.actor)?;
@@ -192,7 +193,7 @@ mod tests {
         let mut case = Case::default();
         case.merge(taken).unwrap();
         let judged = case.judge();
-        (judged.participants, judged.status)
+        (judged.participants, judged.verdict.status)
     }
 
     fn session<'a>(taken: &'a DerivedParticipants, id: &str) -> &'a DerivedParticipant {
@@ -228,7 +229,8 @@ mod tests {
             let receipts = rows.each_ref().map(receipt);
             let receipts = rows.iter().zip(&receipts).map(|(row, receipt)| (row.key.clone(), receipt)).collect();
             let sees_every_session = came_to_every_end(&result.closure, read_complete);
-            let seen = SeenAt::new(&index(&rows), &receipts, AT, sees_every_session);
+            let rows_by_key = index(&rows);
+            let seen = SeenAt::new(&rows_by_key, &receipts, AT, sees_every_session);
             let taken = named(&seen, &rows[0].key, &no_queue(), read_complete).unwrap();
             assert!(session(&taken, "43").is(role), "{status:?} {read_complete}");
         }

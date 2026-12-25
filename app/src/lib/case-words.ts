@@ -9,15 +9,20 @@ import type { DerivedParticipant } from "../gen/DerivedParticipant";
 import type { DerivedParticipantRole } from "../gen/DerivedParticipantRole";
 import type { DerivedParticipants } from "../gen/DerivedParticipants";
 import type { DerivedParticipantStatement } from "../gen/DerivedParticipantStatement";
+import type { DerivedRelation } from "../gen/DerivedRelation";
 import type { DerivedPartKind } from "../gen/DerivedPartKind";
 import type { DerivedSessionState } from "../gen/DerivedSessionState";
 import type { DerivedSharedWait } from "../gen/DerivedSharedWait";
 import type { DerivedSighting } from "../gen/DerivedSighting";
+import type { DerivedStatement } from "../gen/DerivedStatement";
+import type { DerivedStatementIdentity } from "../gen/DerivedStatementIdentity";
 import type { DerivedStatementProof } from "../gen/DerivedStatementProof";
 import type { DerivedStatementSupport } from "../gen/DerivedStatementSupport";
 import type { DerivedUnproven } from "../gen/DerivedUnproven";
+import type { DerivedUnprovenAt } from "../gen/DerivedUnprovenAt";
 import type { DerivedWaitEdge } from "../gen/DerivedWaitEdge";
 import type { DerivedWaiting } from "../gen/DerivedWaiting";
+import type { DerivedWhen } from "../gen/DerivedWhen";
 import type { RecordedShare } from "../gen/RecordedShare";
 import type { ResponsiblePart } from "../gen/ResponsiblePart";
 import type { TransactionWaitOwner } from "../gen/TransactionWaitOwner";
@@ -65,6 +70,7 @@ const STATEMENT: Record<DerivedParticipantStatement["kind"], string> = {
   current: key("view.case.statement.current"),
   previous: key("view.case.statement.previous"),
   supported: key("view.case.statement.supported"),
+  disputed: key("view.case.statement.disputed"),
   responsible: key("view.case.statement.responsible"),
 };
 const SUPPORT: Record<Exclude<DerivedStatementSupport["kind"], "in-last-request">, string> = {
@@ -198,8 +204,34 @@ export function participantName({ actor }: DerivedParticipant): string {
   }
 }
 
+function whenWords(when: DerivedWhen): string {
+  switch (when.kind) {
+    case "look":
+      return t("view.case.when.look", { at: when.at });
+    case "measured":
+      return t("view.case.when.measured", { from: when.from, until: when.until });
+    case "unknown":
+      return t("view.case.when.unknown");
+  }
+}
+
+/** For which times the sentence before it is known. */
+function seenAt(times: DerivedWhen[]): string {
+  const until = (when: DerivedWhen) => (when.kind === "look" ? when.at : when.kind === "measured" ? when.until : "");
+  const inOrder = [...times].sort((one, other) => (until(one) < until(other) ? -1 : until(one) > until(other) ? 1 : 0));
+  return t("view.case.when.seen", { when: [...new Set(inOrder.map(whenWords))].join(", ") });
+}
+
+const timesOf = (relations: DerivedRelation[]) => relations.map((relation) => relation.when);
+
+/** If it did something else at another time, each part has its time. */
 export function partInCase({ roles, unseen }: DerivedParticipant): string {
-  return [...roles.map((role) => t(ROLE[role])), ...(unseen ? [t(UNSEEN[unseen])] : [])].join(" ");
+  const parts = (Object.keys(ROLE) as DerivedParticipantRole[]).flatMap((role) => {
+    const times = roles.filter((at) => at.roles.includes(role)).map((at) => at.when);
+    if (times.length === 0) return [];
+    return times.length < roles.length ? [t(ROLE[role]), seenAt(times)] : [t(ROLE[role])];
+  });
+  return [...parts, ...(unseen ? [t(UNSEEN[unseen])] : [])].join(" ");
 }
 
 export function sightingWords(seen: DerivedSighting): string {
@@ -221,13 +253,30 @@ function supportWords(reason: DerivedStatementSupport): string {
   return t(SUPPORT[reason.kind], reason.kind === "seen-on-object" ? { at: reason.observed_at } : {});
 }
 
-export function statementWords(known: DerivedParticipantStatement): string {
-  const words = [t(STATEMENT[known.kind])];
+/** What a sentence calls one of its statements, if it has to tell it from another one. */
+function statementName({ statements }: DerivedParticipant, identity: DerivedStatementIdentity | null): string {
+  const found = statements.map(statementOf).find((statement) => JSON.stringify(statement.identity) === JSON.stringify(identity));
+  const query = found?.history?.kind === "exact" ? found.history.query
+    : identity?.kind === "query-history" || identity?.kind === "statement-counters" ? identity.data : undefined;
+  if (query) return t("view.case.statement.name.query", { id: name(query.query_id) });
+  if (found?.query_hash != null) return t("view.case.statement.name.hash", { hash: name(found.query_hash) });
+  return found && identity?.kind === "native" ? t("view.case.statement.name.native", { id: name(identity.data.id) }) : t("view.case.statement.name.unknown");
+}
+
+export const statementOf = (known: DerivedParticipantStatement): DerivedStatement =>
+  known.kind === "responsible" || known.kind === "disputed" ? known.statement.statement : known.statement;
+
+export function statementWords(known: DerivedParticipantStatement, participant: DerivedParticipant): string {
+  const words = [t(STATEMENT[known.kind], known.kind === "disputed" ? {
+    this: statementName(participant, known.statement.statement.identity),
+    others: known.against.map((other) => statementName(participant, other)).join(", "),
+  } : {})];
   if (known.kind === "supported") {
-    words.push(...known.support.map(supportWords));
-  } else if (known.kind === "responsible") {
-    const { proof } = known.statement;
-    words.push(t(proof.kind === "statement-transaction" ? LOCK[proof.basis] : PROOF[proof.kind]));
+    words.push(...known.support.map(({ why }) => supportWords(why)));
+    words.push(seenAt(known.support.flatMap((reason) => timesOf(reason.relations))));
+  } else if (known.kind === "responsible" || known.kind === "disputed") {
+    const { proof, relations } = known.statement;
+    words.push(t(proof.kind === "statement-transaction" ? LOCK[proof.basis] : PROOF[proof.kind]), seenAt(timesOf(relations)));
   }
   return words.join(" ");
 }
@@ -255,11 +304,16 @@ export function historyWords(found: DerivedHistoryMatch): string {
   }
 }
 
-export function narrowedWords({ object, checked }: DerivedNarrowing): string {
-  return t("view.case.narrowed", { object: name(object), n: checked, count: count(checked) });
+export function narrowedWords({ object, checked, relations }: DerivedNarrowing): string {
+  return `${t("view.case.narrowed", { object: name(object), n: checked, count: count(checked) })} ${seenAt(timesOf(relations))}`;
 }
 
-export function unprovenWords(reason: DerivedUnproven): string {
+/** With several looks at the participant, also for which of them nothing could be proven. */
+export function gapWords({ reason, when }: DerivedUnprovenAt, { roles }: DerivedParticipant): string {
+  return roles.length > 1 ? `${unprovenWords(reason)} ${seenAt(when)}` : unprovenWords(reason);
+}
+
+function unprovenWords(reason: DerivedUnproven): string {
   switch (reason.kind) {
     case "refused":
       return t("view.case.unproven.refused", { reason: refusalWords(reason.refusal) });
@@ -275,7 +329,7 @@ function refusalWords(refusal: Extract<DerivedUnproven, { kind: "refused" }>["re
     case "unapproved-release":
       return t("collection.read_refused.release", { found: name(refusal.found), approved: refusal.approved.map(name).join(", ") });
     case "missing-right":
-      return t("collection.read_refused.right", { right: name(refusal.right) });
+      return t("collection.read_refused.right", { right: refusal.rights.map(name).join(", ") });
     case "switched-off":
       return t("collection.read_refused.switched_off", { setting: name(refusal.setting) });
     case "read-only":

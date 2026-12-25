@@ -48,9 +48,10 @@ export function warehouseIncidentCase(marker = "", database = "b".repeat(64)): W
   const statement = (text: string, sha256: string) => ({
     identity: null, code: null, query_hash: null, object: null, sql: { state: "available" as const, text, sha256, redaction_version: 1 }, observed_at: "2026-11-22T10:00:00Z", history: null,
   });
+  const when = { kind: "look" as const, at: "2026-11-22T10:00:00Z" };
   const session = (id: string): Participant => ({
     id, actor: { kind: "activity", data: { session: { id, generation: "presentation-login" }, request: { id: "presentation-request", generation: "presentation-request-start" }, transaction: null } },
-    roles: ["affected"], sightings: [], unseen: null, statements: [], narrowed: [], unproven: null,
+    roles: [{ when, roles: ["affected"] }], sightings: [], unseen: null, statements: [], narrowed: [], unproven: [],
     client: { application: "<script>native-client</script>", user: "database-user", host: "client-host" }, client_library: null, client_process_id: null, evidence: [activityReference],
   });
   // It waited, and its statement is known.
@@ -58,9 +59,9 @@ export function warehouseIncidentCase(marker = "", database = "b".repeat(64)): W
   // Only the waiter named it. Nothing is known of its SQL.
   const blocker: Participant = {
     ...session("presentation-blocker"), actor: { kind: "wait-owner", data: { kind: "session", id: "presentation-blocker", generation: "presentation-blocker-login" } },
-    roles: ["last-known-blocker"], unseen: "not-visible", client: null,
+    roles: [{ when, roles: ["last-known-blocker"] }], unseen: "not-visible", client: null,
   };
-  const candidate: Participant = { ...session("presentation-candidate"), roles: ["contributor"], statements: [{ kind: "supported", support: [{ kind: "held-scarce-resource" }], statement: statement("SELECT candidate; SELECT '<script>candidate</script>'", "ff91d12a58e74583b20a6dc5834063a22a3ef6b42afd16ac6acc22405f4c38eb") }] };
+  const candidate: Participant = { ...session("presentation-candidate"), roles: [{ when, roles: ["contributor"] }], statements: [{ kind: "supported", support: [{ why: { kind: "held-scarce-resource" }, relations: [{ when, request: null, transaction: null, held: null }] }], statement: statement("SELECT candidate; SELECT '<script>candidate</script>'", "ff91d12a58e74583b20a6dc5834063a22a3ef6b42afd16ac6acc22405f4c38eb") }] };
   const participants: Participants = {
     entries: [waiter, blocker, candidate],
     edges: [{ waiter: waiter.id, blocker: { kind: "participant", id: blocker.id }, observed_at: "2026-11-22T10:00:00Z", wait_type: "LCK_M_U", mode: "U", held_mode: null, resource: null, object: "shop.orders", index: null, elapsed_ms: "4200", basis: "engine-reported", evidence: [activityReference] }],

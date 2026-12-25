@@ -25,7 +25,7 @@ use culprit_protocol::{
         DerivedCase, DerivedClaim,
         participants::{
             DerivedActor, DerivedParticipant, DerivedParticipantStatement, DerivedSighting, DerivedSightingWait,
-            DerivedStatement, DerivedStatementSupport, DerivedWaitBlocker, DerivedWaitEdge,
+            DerivedStatement, DerivedStatementSupport, DerivedWaitBlocker, DerivedWaitEdge, DerivedWhen,
         },
     },
     reports::incident_history_report::IncidentHistoryReport,
@@ -228,7 +228,8 @@ fn session(id: &str, role: Role, evidence: culprit_protocol::DiagnosticEvidenceR
 fn without_sql(id: &str, role: Role, evidence: culprit_protocol::DiagnosticEvidenceRef) -> DerivedParticipant {
     let session = culprit_model::NativeActivityIdentity { id: id.into(), generation: "login".into() };
     let key = culprit_model::ActivityKey { session, request: None, transaction: None };
-    let mut participant = DerivedParticipant::new(Some(DerivedActor::Activity(key)), [role]);
+    let when = DerivedWhen::look("2020-01-01T12:00:00Z");
+    let mut participant = DerivedParticipant::new(Some(DerivedActor::Activity(key)), when, [role]);
     participant.evidence.push(evidence);
     participant
 }
@@ -434,7 +435,7 @@ async fn canonical_roles_history_clocks_and_nulls_are_preserved_without_native_c
     assert_eq!(incident["confidence"]["reasons"][0], culprit_model::t!("view.case.status.candidates_only"));
     let holder = &incident["participants"]["items"][0];
     assert_eq!((&holder["id"], &holder["name"]), (&json!("61"), &json!("Session 61")));
-    assert_eq!(holder["roles"], json!(["holder"]));
+    assert_eq!(holder["roles"][0]["roles"], json!(["holder"]));
     let statement = &holder["statements"]["items"][0];
     assert_eq!((&statement["kind"], &statement["proof"]), (&json!("supported"), &Value::Null));
     assert_eq!(statement["sql"]["text"], "SELECT name FROM dbo.orders");

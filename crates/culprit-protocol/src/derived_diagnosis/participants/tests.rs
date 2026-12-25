@@ -168,14 +168,22 @@ fn native(id: &str) -> DerivedStatementIdentity {
 fn responsible(identity: DerivedStatementIdentity, proof: DerivedStatementProof) -> DerivedParticipantStatement {
     let statement = DerivedStatement::new(sql("INSERT INTO totals SELECT ?"));
     DerivedParticipantStatement::Responsible {
-        statement: ResponsibleStatement::new(identity, statement, proof, vec![receipt("proof")]).unwrap(),
+        statement: ResponsibleStatement::new(identity, statement, at_first(), proof, vec![receipt("proof")]).unwrap(),
     }
+}
+
+fn at_first() -> Vec<DerivedRelation> {
+    vec![DerivedRelation::at(DerivedWhen::look(FIRST))]
+}
+
+fn because(why: DerivedStatementSupport) -> DerivedReason {
+    DerivedReason { why, relations: at_first() }
 }
 
 fn supported(id: &str) -> DerivedParticipantStatement {
     DerivedParticipantStatement::Supported {
         statement: DerivedStatement { identity: Some(native(id)), ..DerivedStatement::new(sql("UPDATE a SET b = ?")) },
-        support: vec![DerivedStatementSupport::WritesBlockedObject],
+        support: vec![because(DerivedStatementSupport::WritesBlockedObject)],
     }
 }
 
@@ -305,7 +313,7 @@ fn each_participant_gets_an_id_of_its_own() {
         entry.actor = Some(DerivedActor::Activity(key));
         entry
     };
-    let mut recorded = DerivedParticipant::new(None, [Role::Contributor]);
+    let mut recorded = DerivedParticipant::new(None, DerivedWhen::look(FIRST), [Role::Contributor]);
     recorded
         .statements
         .push(responsible(DerivedStatementIdentity::QueryHistory(query("41")), DerivedStatementProof::MeasuredWork));
@@ -320,8 +328,8 @@ fn each_participant_gets_an_id_of_its_own() {
 #[test]
 fn a_participant_needs_a_role_and_a_receipt_and_cannot_be_both_ends_of_a_guess() {
     let add = |entry: DerivedParticipant| DerivedParticipants::default().add(entry);
-    let named =
-        |roles: &[Role]| DerivedParticipant::new(Some(DerivedActor::Activity(key("61"))), roles.iter().copied());
+    let actor = || Some(DerivedActor::Activity(key("61")));
+    let named = |roles: &[Role]| DerivedParticipant::new(actor(), DerivedWhen::look(FIRST), roles.iter().copied());
     assert!(add(named(&[Role::Holder])).is_err());
     let cited = |roles: &[Role]| DerivedParticipant { evidence: vec![receipt("75")], ..named(roles) };
     assert!(add(cited(&[])).is_err());
@@ -329,6 +337,29 @@ fn a_participant_needs_a_role_and_a_receipt_and_cannot_be_both_ends_of_a_guess()
     assert!(add(cited(&[Role::HeadBlocker])).is_ok());
     assert!(add(cited(&[Role::LastKnownBlocker])).is_ok());
     assert!(add(cited(&[Role::HeadBlocker, Role::LastKnownBlocker])).is_err());
+    // It can be one of them now and the other one a minute later.
+    let and_at = |when: DerivedWhen| {
+        let mut entry = cited(&[Role::HeadBlocker]);
+        entry.roles.push(DerivedRolesAt { when, roles: [Role::LastKnownBlocker].into() });
+        add(entry)
+    };
+    assert!(and_at(DerivedWhen::look(LATER)).is_ok());
+    assert!(and_at(DerivedWhen::look(FIRST)).is_err(), "a time stands there once");
+    assert!(and_at(DerivedWhen::look("yesterday")).is_err());
+    assert!(add(DerivedParticipant { roles: vec![], ..cited(&[Role::Holder]) }).is_err());
+}
+
+#[test]
+fn a_measured_time_has_a_beginning_before_its_end() {
+    let measured = |from: &str, until: &str| DerivedWhen::measured(from, until);
+    let hour = measured(FIRST, LATER).unwrap();
+    assert!(measured(LATER, FIRST).is_none() && measured("yesterday", LATER).is_none());
+    assert_eq!((hour.until(), DerivedWhen::Unknown.until()), (Some(LATER), None));
+    assert_eq!(DerivedWhen::look(FIRST).until(), Some(FIRST));
+    assert!(hour.is_same(&hour.clone()) && !hour.is_same(&DerivedWhen::look(LATER)));
+    assert!(!DerivedWhen::Unknown.is_same(&DerivedWhen::Unknown), "nobody knows whether it is the same one");
+    assert!(DerivedWhen::look(FIRST).is_look_at(FIRST) && !DerivedWhen::look(FIRST).is_look_at(LATER));
+    assert!(!hour.is_look_at(LATER));
 }
 
 /// Otherwise a saved case could put what one session did on another one.
@@ -373,8 +404,13 @@ fn a_candidate_needs_a_reason_and_running_is_none() {
         statement: DerivedStatement::new(sql("UPDATE a SET b = ?")),
         support,
     };
-    let add = |support| DerivedParticipants::default().add(with(head("61"), with_support(support)));
+    let add = |support: Vec<DerivedStatementSupport>| {
+        let support = support.into_iter().map(because).collect();
+        DerivedParticipants::default().add(with(head("61"), with_support(support)))
+    };
     assert!(add(vec![]).is_err());
+    let of_no_time = DerivedReason { relations: vec![], ..because(DerivedStatementSupport::OwnPlan) };
+    assert!(DerivedParticipants::default().add(with(head("61"), with_support(vec![of_no_time]))).is_err());
     let on_object = |observed_at: &str, evidence| {
         vec![DerivedStatementSupport::SeenOnObject { observed_at: observed_at.into(), evidence }]
     };
@@ -387,16 +423,22 @@ fn a_candidate_needs_a_reason_and_running_is_none() {
 fn a_proof_without_a_statement_identity_or_a_receipt_cannot_be_made_or_read() {
     let statement = || DerivedStatement::new(sql("DELETE FROM a"));
     let proof = DerivedStatementProof::RunningTask;
-    let good = ResponsibleStatement::new(native("s"), statement(), proof.clone(), vec![receipt("61")]).unwrap();
-    assert!(ResponsibleStatement::new(native("s"), statement(), proof.clone(), vec![]).is_err());
+    let prove = |identity, relations, evidence| {
+        ResponsibleStatement::new(identity, statement(), relations, proof.clone(), evidence)
+    };
+    let good = prove(native("s"), at_first(), vec![receipt("61")]).unwrap();
+    assert!(prove(native("s"), at_first(), vec![]).is_err());
+    assert!(prove(native("s"), vec![], vec![receipt("61")]).is_err(), "it would count for every moment");
+    let unknown = vec![DerivedRelation::at(DerivedWhen::Unknown)];
+    assert!(prove(native("s"), unknown, vec![receipt("61")]).is_err(), "and this one for none");
     // Only a statement that ran has a task, a request or a transaction.
     let recorded = DerivedStatementIdentity::QueryHistory(query("41"));
-    assert!(ResponsibleStatement::new(recorded, statement(), proof, vec![receipt("61")]).is_err());
+    assert!(prove(recorded, at_first(), vec![receipt("61")]).is_err());
     let stored = serde_json::to_value(&good).unwrap();
     assert_eq!(serde_json::from_value::<ResponsibleStatement>(stored.clone()).unwrap(), good);
-    for path in ["/statement/identity", "/evidence"] {
+    for path in ["/statement/identity", "/evidence", "/relations"] {
         let mut broken = stored.clone();
-        let empty = if path == "/evidence" { serde_json::json!([]) } else { serde_json::Value::Null };
+        let empty = if path == "/statement/identity" { serde_json::Value::Null } else { serde_json::json!([]) };
         *broken.pointer_mut(path).unwrap() = empty;
         assert!(serde_json::from_value::<ResponsibleStatement>(broken).is_err(), "{path}");
     }
@@ -419,7 +461,8 @@ fn something_else_than_a_statement_can_be_responsible_with_its_own_proof() {
     assert!(ResponsiblePart::new(DerivedPartKind::Job, "a", DerivedPartProof::EngineReported, vec![]).is_err());
 
     let job = |participant: &str| {
-        let proof = DerivedPartProof::RanAsParticipant { participant: participant.into() };
+        let when = vec![DerivedWhen::look(FIRST)];
+        let proof = DerivedPartProof::RanAsParticipant { participant: participant.into(), when };
         part(DerivedPartKind::Job, proof).unwrap()
     };
     let mut blocked = case([head("61"), affected("75")]);
@@ -628,7 +671,7 @@ fn a_text_that_is_too_long_stays_in_its_row_and_costs_nobody_the_case() {
         assert_eq!(ran.entries[0].statements[0].statement().sql, kept);
         let proof = DerivedStatementProof::RunningTask;
         let statement = DerivedStatement::new(text.clone());
-        let proven = ResponsibleStatement::new(native("s"), statement, proof, vec![receipt("61")]).unwrap();
+        let proven = ResponsibleStatement::new(native("s"), statement, at_first(), proof, vec![receipt("61")]).unwrap();
         assert_eq!(DerivedParticipantStatement::Responsible { statement: proven }.statement().sql, kept);
         // A stored row that is longer was never written by this version.
         let mut stored = batch;
@@ -647,6 +690,7 @@ fn narrowing(statements: usize) -> DerivedNarrowing {
         statements: (0..statements).map(statement).collect(),
         checked: 17,
         shown_by: None,
+        relations: at_first(),
         evidence: vec![receipt("61")],
     }
 }
@@ -662,6 +706,7 @@ fn a_narrowing_has_one_to_sixteen_statements_an_object_and_a_receipt() {
     }
     assert!(add(DerivedNarrowing { object: String::new(), ..narrowing(2) }).is_err());
     assert!(add(DerivedNarrowing { evidence: vec![], ..narrowing(2) }).is_err());
+    assert!(add(DerivedNarrowing { relations: vec![], ..narrowing(2) }).is_err());
     assert!(add(DerivedNarrowing { checked: 1, ..narrowing(2) }).is_err());
     assert!(add(DerivedNarrowing { checked: 2, ..narrowing(2) }).is_ok());
     let mut unnamed = narrowing(2);
@@ -687,9 +732,12 @@ fn what_a_narrowing_cites_and_searched_counts_like_that_of_any_other_statement()
 fn a_missing_proof_has_a_reason_that_can_be_stored() {
     let read = |unproven: DerivedUnproven| {
         let mut case = DerivedParticipants::default();
-        case.add(DerivedParticipant { unproven: Some(unproven), ..head("61") })
-            .map(|_| assert_eq!(read_back(&case), case))
+        case.add(head("61").unproven_because(unproven)).map(|_| assert_eq!(read_back(&case), case))
     };
+    assert_eq!(head("61").unproven_because(DerivedUnproven::Ended).unproven[0].when, [DerivedWhen::look(FIRST)]);
+    let of_no_time = DerivedUnprovenAt { reason: DerivedUnproven::Ended, when: vec![] };
+    let of_no_time = DerivedParticipant { unproven: vec![of_no_time], ..head("61") };
+    assert!(DerivedParticipants::default().add(of_no_time).is_err());
     assert!(read(DerivedUnproven::ReadStopped { stop: CollectionStop::Pressure }).is_ok());
     assert!(read(DerivedUnproven::UntestedLock { native_kind: "KEY RANGE".into() }).is_ok());
     assert!(read(DerivedUnproven::UntestedLock { native_kind: String::new() }).is_err());
@@ -725,7 +773,8 @@ fn a_status_needs_somebody_who_can_carry_it() {
     assert_eq!(can_carry(&bystanders), [Status::Unestablished]);
     assert_eq!(can_carry(&case([head("61")])), [Status::Unestablished, Status::ActorOnly]);
     let owner = ActivityWaitOwner::Session { id: "61".into(), generation: None };
-    let mut unknown = DerivedParticipant::new(Some(DerivedActor::WaitOwner(owner)), [Role::HeadBlocker]);
+    let owner = Some(DerivedActor::WaitOwner(owner));
+    let mut unknown = DerivedParticipant::new(owner, DerivedWhen::look(FIRST), [Role::HeadBlocker]);
     unknown.evidence.push(sample());
     assert_eq!(can_carry(&case([unknown])), [Status::Unestablished]);
     let candidate = case([with(head("61"), supported("s"))]);
@@ -733,7 +782,25 @@ fn a_status_needs_somebody_who_can_carry_it() {
     let grouped = case([DerivedParticipant { narrowed: vec![narrowing(1)], ..head("61") }]);
     assert_eq!(can_carry(&grouped), [Status::Unestablished, Status::ActorOnly, Status::Narrowed]);
     let proven = case([with(head("61"), responsible(native("s"), DerivedStatementProof::RunningTask))]);
-    assert_eq!(can_carry(&proven), [Status::Unestablished, Status::ActorOnly, Status::StatementConfirmed]);
+    let confirmed = [Status::Unestablished, Status::ActorOnly, Status::CandidatesOnly, Status::StatementConfirmed];
+    assert_eq!(can_carry(&proven), confirmed);
+    // The same proof for the middle of a chain, or for another moment, confirms nothing about the end of one.
+    let middle = seen("61", Role::IntermediateBlocker, FIRST, Some(true));
+    let middle = case([with(middle, responsible(native("s"), DerivedStatementProof::RunningTask))]);
+    assert_eq!(can_carry(&middle), confirmed[..3]);
+    let other = seen("61", Role::HeadBlocker, LATER, Some(false));
+    let other = case([with(other, responsible(native("s"), DerivedStatementProof::RunningTask))]);
+    assert_eq!(can_carry(&other), confirmed[..2]);
+    let DerivedParticipantStatement::Responsible { statement } =
+        responsible(native("s"), DerivedStatementProof::RunningTask)
+    else {
+        unreachable!()
+    };
+    let against = vec![native("other")];
+    let disputed = with(head("61"), DerivedParticipantStatement::Disputed { statement, against });
+    assert!(DerivedParticipants::default().add(disputed.clone()).is_err(), "nobody could see what it is about");
+    let disputed = with(disputed, supported("other"));
+    assert_eq!(can_carry(&case([disputed])), confirmed[..3]);
     let mut limited = DerivedParticipants::default();
     let limit = ResponsiblePart::new(
         DerivedPartKind::ServiceLimit,
@@ -743,6 +810,60 @@ fn a_status_needs_somebody_who_can_carry_it() {
     );
     limited.blame(limit.unwrap()).unwrap();
     assert_eq!(can_carry(&limited), [Status::Unestablished, Status::PartConfirmed]);
+}
+
+#[test]
+fn a_statement_can_be_proven_only_for_a_look_whose_time_is_known() {
+    let relation = head("61").own_look();
+    assert_eq!((&relation.when, &relation.request), (&DerivedWhen::look(FIRST), &key("61").request));
+    let evidence = [receipt("61")];
+    let prove = |relation: &DerivedRelation| {
+        head("61").responsible(relation, &DerivedStatementProof::RunningTask, &evidence).unwrap().statements[0].clone()
+    };
+    let DerivedParticipantStatement::Responsible { statement } = prove(&relation) else { panic!() };
+    assert_eq!(statement.relations(), [relation]);
+    let unknown = DerivedRelation::at(DerivedWhen::Unknown);
+    assert!(matches!(prove(&unknown), DerivedParticipantStatement::Current { .. }));
+    let supported = head("61").supported_in(unknown, &DerivedStatementSupport::OwnTransaction);
+    assert_eq!(supported, head("61"));
+}
+
+#[test]
+fn a_dispute_needs_somebody_else_who_is_named() {
+    let disputed = |against: Vec<DerivedStatementIdentity>| {
+        let DerivedParticipantStatement::Responsible { statement } =
+            responsible(native("s"), DerivedStatementProof::RunningTask)
+        else {
+            unreachable!()
+        };
+        let disputed = DerivedParticipantStatement::Disputed { statement, against };
+        DerivedParticipants::default().add(with(with(head("61"), supported("other")), disputed)).is_ok()
+    };
+    assert!(disputed(vec![native("other")]));
+    assert!(!disputed(vec![]) && !disputed(vec![native("s")]) && !disputed(vec![native("nobody")]));
+}
+
+#[test]
+fn a_proof_can_be_kept_for_a_part_of_its_waits() {
+    let at = |at: &str| DerivedRelation::at(DerivedWhen::look(at));
+    let proof = DerivedStatementProof::RunningTask;
+    let statement = DerivedStatement::new(sql("DELETE FROM a"));
+    let both = vec![at(FIRST), at(LATER)];
+    let proven = ResponsibleStatement::new(native("s"), statement, both, proof, vec![receipt("61")]).unwrap();
+    let later = proven.only_for(|relation| relation.when.is_look_at(LATER)).unwrap();
+    assert_eq!((later.relations(), later.statement()), (&[at(LATER)][..], proven.statement()));
+    assert_eq!(proven.only_for(|_| false), None);
+}
+
+#[test]
+fn a_second_reason_for_a_statement_is_added_once() {
+    let twice = head("61")
+        .supported(&DerivedStatementSupport::OwnTransaction)
+        .supported(&DerivedStatementSupport::HeldScarceResource)
+        .supported(&DerivedStatementSupport::OwnTransaction);
+    let DerivedParticipantStatement::Supported { support, .. } = &twice.statements[0] else { panic!("{twice:?}") };
+    let why: Vec<_> = support.iter().map(|reason| &reason.why).collect();
+    assert_eq!(why, [&DerivedStatementSupport::OwnTransaction, &DerivedStatementSupport::HeldScarceResource]);
 }
 
 #[test]

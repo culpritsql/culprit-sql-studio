@@ -8,7 +8,7 @@ use culprit_model::{
 use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_protocol::derived_diagnosis::{
     DerivedCase,
-    participants::{DerivedParticipant, DerivedStatement},
+    participants::{DerivedParticipant, DerivedStatement, DerivedWhen},
 };
 use culprit_workspace::reports::fixtures::ReportFixture;
 use std::sync::{Mutex, mpsc};
@@ -1127,7 +1127,7 @@ impl SweepWarehouse {
         let statement =
             DerivedStatement::new(DefinitionPayload::from_redacted_text("SELECT name FROM dbo.orders".into()));
         let mut case = culprit_checks::case::Case::default();
-        case.add(DerivedParticipant::without_session(statement, None, ref_a.clone())).unwrap();
+        case.add(DerivedParticipant::without_session(statement, DerivedWhen::Unknown, None, ref_a.clone())).unwrap();
         let case = case.judge();
         let messages: culprit_protocol::derived_diagnosis::messages::DerivedIncidentMessages = serde_json::from_str(
             include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/incident-history.sample.messages.json")),

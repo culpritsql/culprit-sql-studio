@@ -15,6 +15,7 @@ import { warehouseIncidentCase } from "./warehouse-incidents";
 export function foundByCheck(reference: DiagnosticEvidenceRef, sql: DefinitionPayload): DerivedCase {
   const [from, until] = ["2026-11-22T09:00:00Z", "2026-11-22T10:00:00Z"];
   const reason = "Statements that may be responsible are known. None of them is confirmed.";
+  const when = { kind: "measured" as const, from, until };
   return {
     headline: null, status: "candidates-only", confidence: { level: "medium", reasons: [{ text: reason, source: { kind: "text", text: reason } }] },
     impact: { score: 40, waiting: null, shares: [{
@@ -24,9 +25,9 @@ export function foundByCheck(reference: DiagnosticEvidenceRef, sql: DefinitionPa
     claims: [],
     participants: {
       entries: [{
-        id: "measured", actor: null, roles: ["contributor"], sightings: [], unseen: null, narrowed: [], unproven: null,
+        id: "measured", actor: null, roles: [{ when, roles: ["contributor"] }], sightings: [], unseen: null, narrowed: [], unproven: [],
         client: null, client_library: null, client_process_id: null, evidence: [reference],
-        statements: [{ kind: "supported", support: [{ kind: "found-by-check" }], statement: {
+        statements: [{ kind: "supported", support: [{ why: { kind: "found-by-check" }, relations: [{ when, request: null, transaction: null, held: null }] }], statement: {
           identity: { kind: "statement-counters", data: { query_id: "17", qualifiers: {} } },
           code: null, query_hash: null, object: null, sql, observed_at: null, history: null,
         } }],

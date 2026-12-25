@@ -17,10 +17,11 @@ use culprit_protocol::{
         explanation::IncidentExplanation,
         participants::{
             DerivedActor, DerivedHistoryMatch, DerivedHistoryPlan, DerivedNarrowing, DerivedPartProof,
-            DerivedParticipant, DerivedParticipants, DerivedSharedWait, DerivedSighting, DerivedSightingWait,
-            DerivedStatement, DerivedStatementIdentity, DerivedStatementProof, DerivedStatementSupport,
-            DerivedTransaction, DerivedUnproven, DerivedWaitBlocker, DerivedWaitCount, DerivedWaitEdge,
-            DerivedWaitResource, MAX_PARTICIPANTS, ResponsiblePart, ResponsibleStatement,
+            DerivedParticipant, DerivedParticipants, DerivedReason, DerivedRelation, DerivedRolesAt, DerivedSharedWait,
+            DerivedSighting, DerivedSightingWait, DerivedStatement, DerivedStatementIdentity, DerivedStatementProof,
+            DerivedStatementSupport, DerivedTransaction, DerivedUnproven, DerivedUnprovenAt, DerivedWaitBlocker,
+            DerivedWaitCount, DerivedWaitEdge, DerivedWaitResource, DerivedWhen, MAX_PARTICIPANTS, ResponsiblePart,
+            ResponsibleStatement,
         },
     },
 };
@@ -110,18 +111,33 @@ pub(super) fn native(id: &str) -> DerivedStatementIdentity {
     DerivedStatementIdentity::Native(NativeIdentity::new(id))
 }
 
+pub(super) fn look(at: &str) -> DerivedRelation {
+    DerivedRelation::at(DerivedWhen::look(at))
+}
+
+/// Proven for the first look.
 pub(super) fn responsible(identity: DerivedStatementIdentity, proof: DerivedStatementProof) -> Statement {
+    proven_for(look(FIRST), identity, proof)
+}
+
+pub(super) fn proven_for(
+    relation: DerivedRelation,
+    identity: DerivedStatementIdentity,
+    proof: DerivedStatementProof,
+) -> Statement {
     let statement = DerivedStatement::new(sql("INSERT INTO totals SELECT ?"));
+    let evidence = vec![receipt("7")];
     Statement::Responsible {
-        statement: ResponsibleStatement::new(identity, statement, proof, vec![receipt("7")]).unwrap(),
+        statement: ResponsibleStatement::new(identity, statement, vec![relation], proof, evidence).unwrap(),
     }
 }
 
+/// Supported for the first look.
 fn supported_by(id: &str, support: DerivedStatementSupport, history: Option<DerivedHistoryMatch>) -> Statement {
     let known = DerivedStatement::new(sql("UPDATE a SET b = ?"));
     Statement::Supported {
         statement: DerivedStatement { identity: Some(native(id)), history, ..known },
-        support: vec![support],
+        support: vec![DerivedReason { why: support, relations: vec![look(FIRST)] }],
     }
 }
 
@@ -151,7 +167,8 @@ pub(super) fn part(kind: DerivedPartKind, proof: DerivedPartProof) -> Responsibl
 }
 
 pub(super) fn job_of(participant: &str) -> ResponsiblePart {
-    part(DerivedPartKind::Job, DerivedPartProof::RanAsParticipant { participant: participant.into() })
+    let when = vec![DerivedWhen::look(FIRST)];
+    part(DerivedPartKind::Job, DerivedPartProof::RanAsParticipant { participant: participant.into(), when })
 }
 
 #[test]
@@ -199,7 +216,8 @@ fn a_head_needs_a_complete_reading_that_saw_it_wait_for_nobody() {
     // A prepared transaction has no session that could wait. An active one has.
     let owner = |owner| {
         let owner = ActivityWaitOwner::Transaction { native_id: "900".into(), owner };
-        let mut entry = DerivedParticipant::new(Some(DerivedActor::WaitOwner(owner)), [Role::HeadBlocker]);
+        let actor = Some(DerivedActor::WaitOwner(owner));
+        let mut entry = DerivedParticipant::new(actor, DerivedWhen::look(FIRST), [Role::HeadBlocker]);
         entry.evidence.push(receipt("75"));
         entry
     };
@@ -211,7 +229,8 @@ fn a_head_needs_a_complete_reading_that_saw_it_wait_for_nobody() {
 fn a_session_number_without_its_generation_identifies_nobody() {
     let holder = |generation: Option<&str>| {
         let owner = ActivityWaitOwner::Session { id: "61".into(), generation: generation.map(Into::into) };
-        let mut entry = DerivedParticipant::new(Some(DerivedActor::WaitOwner(owner)), [Role::Holder]);
+        let actor = Some(DerivedActor::WaitOwner(owner));
+        let mut entry = DerivedParticipant::new(actor, DerivedWhen::look(FIRST), [Role::Holder]);
         entry.evidence.push(receipt("75"));
         entry
     };
@@ -241,7 +260,7 @@ fn only_the_end_of_a_chain_confirms_a_statement() {
 
 #[test]
 fn a_part_is_the_cause_before_the_statements_that_only_contributed() {
-    let mut worked = DerivedParticipant::new(None, [Role::Contributor]);
+    let mut worked = DerivedParticipant::new(None, DerivedWhen::look(FIRST), [Role::Contributor]);
     worked
         .statements
         .push(responsible(DerivedStatementIdentity::QueryHistory(query("41")), DerivedStatementProof::MeasuredWork));
@@ -311,7 +330,8 @@ fn a_part_follows_its_worker_into_the_case_that_it_joins() {
 fn a_session_that_a_later_reading_shows_was_not_unseen() {
     let key = row("61").key;
     let owner = ActivityWaitOwner::Session { id: key.session.id.clone(), generation: Some(key.session.generation) };
-    let mut named = DerivedParticipant::new(Some(DerivedActor::WaitOwner(owner)), [Role::LastKnownBlocker]);
+    let actor = Some(DerivedActor::WaitOwner(owner));
+    let mut named = DerivedParticipant::new(actor, DerivedWhen::look(FIRST), [Role::LastKnownBlocker]);
     named.unseen = Some(DerivedUnseen::NotListed);
     named.evidence.push(receipt("75"));
     let mut case = case([named.clone()]);
@@ -385,7 +405,7 @@ fn measured_work_confirms_a_contributor_and_never_a_blocker() {
     let measured =
         responsible(DerivedStatementIdentity::QueryHistory(query("41")), DerivedStatementProof::MeasuredWork);
     let work = |role| {
-        let mut entry = DerivedParticipant::new(None, [role]);
+        let mut entry = DerivedParticipant::new(None, DerivedWhen::look(FIRST), [role]);
         entry.statements.push(measured.clone());
         entry
     };
@@ -396,7 +416,7 @@ fn measured_work_confirms_a_contributor_and_never_a_blocker() {
     // It used a lot, and it isn't why the others wait for the head.
     assert_eq!(case([work(Role::Contributor), head("61")]).attribution(), Status::ActorOnly);
     let mut both = head("61");
-    both.roles.insert(Role::Contributor);
+    both.roles[0].roles.insert(Role::Contributor);
     assert_eq!(case([with(both, measured)]).attribution(), Status::ActorOnly);
 }
 
@@ -414,7 +434,7 @@ fn a_later_reading_without_an_answer_changes_nothing() {
 fn a_later_reading_joins_the_same_session_and_makes_it_stronger() {
     let mut first = case([seen("61", Role::LastKnownBlocker, FIRST, None), affected("75")]);
     first.connect(edge("75", "61", 5)).unwrap();
-    let proven = responsible(native("statement-61"), DerivedStatementProof::RunningTask);
+    let proven = proven_for(look(LATER), native("statement-61"), DerivedStatementProof::RunningTask);
     let mut found = seen("61", Role::HeadBlocker, LATER, Some(false));
     found.statements = vec![proven];
     // The later reading numbers its own participants, and its edge has to follow them.
@@ -422,7 +442,9 @@ fn a_later_reading_joins_the_same_session_and_makes_it_stronger() {
     later.connect(DerivedWaitEdge { observed_at: LATER.into(), ..edge("80", "61", 9) }).unwrap();
     assert!(merged(&mut first, later).is_empty());
     let head = first.participants.get("61").unwrap();
-    assert!(head.is(Role::HeadBlocker) && !head.is(Role::LastKnownBlocker));
+    // What the first look couldn't know stays unknown for that look.
+    let roles = |at, role| DerivedRolesAt { when: DerivedWhen::look(at), roles: [role].into() };
+    assert_eq!(head.roles, [roles(FIRST, Role::LastKnownBlocker), roles(LATER, Role::HeadBlocker)]);
     assert_eq!(head.sightings.len(), 2);
     assert!(matches!(head.statements[..], [Statement::Current { .. }, Statement::Responsible { .. }]));
     assert_eq!((first.participants.entries.len(), first.participants.edges.len()), (3, 2));
@@ -463,19 +485,23 @@ fn a_statement_that_still_runs_at_the_next_look_is_listed_once() {
 }
 
 #[test]
-fn two_readings_that_disagree_are_both_kept_and_named() {
+fn a_head_that_waits_at_the_next_look_was_both_and_nobody_disagrees() {
     let mut first = case([head("61"), affected("75")]);
     let mut later = case([
         seen("61", Role::IntermediateBlocker, LATER, Some(true)),
         seen("90", Role::HeadBlocker, LATER, Some(false)),
     ]);
     later.connect(DerivedWaitEdge { observed_at: LATER.into(), ..edge("61", "90", 5) }).unwrap();
-    assert_eq!(merged(&mut first, later), ["61"]);
+    assert!(merged(&mut first, later).is_empty());
     let turned = first.participants.get("61").unwrap();
     assert!(turned.is(Role::HeadBlocker) && turned.is(Role::IntermediateBlocker));
-    assert_eq!(turned.sightings.len(), 2);
+    assert_eq!((turned.sightings.len(), turned.roles.len()), (2, 2));
     assert!(first.participants.is_valid());
+}
 
+#[test]
+fn two_readings_that_disagree_about_one_moment_are_both_kept_and_named() {
+    let mut first = case([head("61"), affected("75")]);
     let mut state = seen("75", Role::Affected, FIRST, Some(true));
     state.sightings[0].command = Some("SELECT".into());
     assert_eq!(merged(&mut first, case([state])), ["75"]);
@@ -622,7 +648,10 @@ fn what_ran_becomes_a_candidate_without_being_listed_twice() {
     let name = NativeIdentity::new("stored-7");
     let supported = || Statement::Supported {
         statement: DerivedStatement { observed_at: None, history_name: Some(name.clone()), ..statement() },
-        support: vec![DerivedStatementSupport::WritesBlockedObject],
+        support: vec![DerivedReason {
+            why: DerivedStatementSupport::WritesBlockedObject,
+            relations: vec![look(FIRST)],
+        }],
     };
     for (known, later) in [(case([head("61")]), same(supported())), (same(supported()), case([head("61")]))] {
         let mut known = known;
@@ -778,6 +807,7 @@ fn narrowed(mut entry: DerivedParticipant, ids: &[&str], checked: u32) -> Derive
         statements: ids.iter().map(known).collect(),
         checked,
         shown_by: None,
+        relations: vec![look(FIRST)],
         evidence: vec![receipt("5")],
     });
     entry
@@ -855,29 +885,30 @@ fn a_lock_shown_in_two_ways_is_one_proof_and_the_servers_list_counts() {
 
 #[test]
 fn a_reason_for_a_missing_proof_goes_when_the_proof_arrives() {
-    let failed = |reason| {
-        let mut entry = head("61");
-        entry.unproven = Some(reason);
-        entry
-    };
-    let reason = |case: &Case| case.participants.entries[0].unproven.clone();
-    let mut known = case([failed(DerivedUnproven::StatementChanged)]);
+    let failed = |reason| case([head("61").unproven_because(reason)]);
+    let first = |reason| vec![DerivedUnprovenAt { reason, when: vec![DerivedWhen::look(FIRST)] }];
+    let gaps = |case: &Case| case.participants.entries[0].unproven.clone();
+    let mut known = failed(DerivedUnproven::StatementChanged);
     assert_eq!(known.attribution(), Status::ActorOnly);
     merged(&mut known, case([head("61")]));
-    assert_eq!(reason(&known), Some(DerivedUnproven::StatementChanged));
-    merged(&mut known, case([failed(DerivedUnproven::EarlierStatements)]));
-    assert_eq!(reason(&known), Some(DerivedUnproven::EarlierStatements));
+    assert_eq!(gaps(&known), first(DerivedUnproven::StatementChanged));
+    merged(&mut known, failed(DerivedUnproven::EarlierStatements));
+    assert_eq!(gaps(&known), first(DerivedUnproven::EarlierStatements));
     // What it used says nothing about a lock.
     let mut worked = head("61");
-    worked.roles.insert(Role::Contributor);
+    worked.roles[0].roles.insert(Role::Contributor);
     let work = responsible(native("w"), DerivedStatementProof::MeasuredWork);
     merged(&mut known, case([with(worked, work)]));
-    assert_eq!(reason(&known), Some(DerivedUnproven::EarlierStatements));
+    assert_eq!(gaps(&known), first(DerivedUnproven::EarlierStatements));
+    // A proof for another look leaves the question about this one open.
+    let elsewhere = proven_for(look(LATER), native("s"), OWN_TRANSACTION);
+    merged(&mut known, case([with(seen("61", Role::HeadBlocker, LATER, Some(false)), elsewhere)]));
+    assert_eq!(gaps(&known), first(DerivedUnproven::EarlierStatements));
     let proof = responsible(native("s"), OWN_TRANSACTION);
     merged(&mut known, case([with(head("61"), proof)]));
-    assert_eq!(reason(&known), None);
-    merged(&mut known, case([failed(DerivedUnproven::Ended)]));
-    assert_eq!(reason(&known), None);
+    assert!(gaps(&known).is_empty());
+    merged(&mut known, failed(DerivedUnproven::Ended));
+    assert!(gaps(&known).is_empty());
 }
 
 /// One head with a direct waiter that waited longest, and many others behind one session in between.
@@ -977,7 +1008,8 @@ fn long_statements_go_back_to_their_rows_before_anyone_is_left_out() {
     let mut proven = head("61");
     let statement = DerivedStatement::new(sql(&"y".repeat(60_000)));
     let proof = DerivedStatementProof::RunningTask;
-    let statement = ResponsibleStatement::new(native("s"), statement, proof, vec![receipt("61")]).unwrap();
+    let (relations, evidence) = (vec![look(FIRST)], vec![receipt("61")]);
+    let statement = ResponsibleStatement::new(native("s"), statement, relations, proof, evidence).unwrap();
     proven.statements = vec![Statement::Responsible { statement }];
     let mut case = case([long("80", Role::Context, false), long("75", Role::Affected, true), proven]);
     assert!(!case.participants.is_valid());

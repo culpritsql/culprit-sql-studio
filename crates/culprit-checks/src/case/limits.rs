@@ -27,6 +27,9 @@ impl Case {
         let mut order: Vec<String> = order.into_iter().map(|(_, id)| id).collect();
         self.keep(&mut order, MAX_PARTICIPANTS);
         self.participants.entries.sort_by_key(|entry| order.iter().position(|id| id == entry.id()));
+        for entry in &mut self.participants.entries {
+            entry.roles.sort_by(|one, other| one.when.until().cmp(&other.when.until()));
+        }
         self.keep_edges(&order);
         self.keep_shared_waits();
         let texts = self.participants.entries.iter_mut().flat_map(DerivedParticipant::texts_mut);

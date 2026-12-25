@@ -21,8 +21,8 @@ use culprit_protocol::{
     derived_diagnosis::{
         explanation::IncidentExplanation,
         participants::{
-            DerivedActor, DerivedParticipant, DerivedParticipantStatement, DerivedStatement, DerivedStatementIdentity,
-            DerivedStatementSupport,
+            DerivedActor, DerivedParticipant, DerivedParticipantStatement, DerivedReason, DerivedRelation,
+            DerivedStatement, DerivedStatementIdentity, DerivedStatementSupport, DerivedWhen,
         },
     },
     reports::cached_plans::CachedPlanLimitation,
@@ -83,8 +83,12 @@ impl RelationalInputAnswer {
         statement.identity = context.native_statement().map(DerivedStatementIdentity::Native);
         statement.query_hash = context.query_hash.as_deref().map(|hash| hash.trim_start_matches("0x").to_owned());
         let roles = [Role::Affected, Role::Contributor];
-        let mut request = DerivedParticipant::new(Some(DerivedActor::Activity(key.clone())), roles);
-        let support = vec![DerivedStatementSupport::OwnPlan];
+        // The plan is known as the cache had it, and that isn't the moment at which the request was seen.
+        let when = DerivedWhen::measured(&self.cache_observed_from, &self.cache_observed_until)
+            .ok_or_else(|| DeliveryProblem::Integrity.error())?;
+        let relations = vec![DerivedRelation::at(when.clone())];
+        let mut request = DerivedParticipant::new(Some(DerivedActor::Activity(key.clone())), when, roles);
+        let support = vec![DerivedReason { why: DerivedStatementSupport::OwnPlan, relations }];
         request.statements.push(DerivedParticipantStatement::Supported { statement, support });
         Ok(request)
     }

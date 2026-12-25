@@ -14,7 +14,7 @@ use culprit_protocol::{
         explanation::IncidentExplanation,
         participants::{
             DerivedActor, DerivedParticipant, DerivedParticipants, DerivedStatementSupport, DerivedWaitBlocker,
-            DerivedWaitEdge,
+            DerivedWaitEdge, DerivedWhen,
         },
     },
 };
@@ -148,7 +148,8 @@ impl<N: NativeSessionDetails, L: ActivityLock> Pool<'_, N, L> {
         if let (Some(only), None) = (matching.next(), matching.next()) {
             return Ok(self.seen(only, Role::Holder));
         }
-        let named = DerivedParticipant::new(Some(DerivedActor::WaitOwner(owner.clone())), [Role::Holder]);
+        let party = Some(DerivedActor::WaitOwner(owner.clone()));
+        let named = DerivedParticipant::new(party, DerivedWhen::look(self.at), [Role::Holder]);
         Ok(named.reported_by(None, self.answer.point.clone()))
     }
 

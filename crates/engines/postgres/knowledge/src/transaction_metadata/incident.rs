@@ -17,7 +17,7 @@ use culprit_protocol::{
     activity::{ActivityLock, RequestPoint},
     derived_diagnosis::{
         explanation::IncidentExplanation,
-        participants::{DerivedActor, DerivedParticipant},
+        participants::{DerivedActor, DerivedParticipant, DerivedWhen},
     },
     reports::incident_history_report::IncidentHistoryEvidence,
 };
@@ -138,7 +138,8 @@ impl TransactionMetadataAnswer {
                 .as_ref()
                 .filter(|client| client.application.is_some() || client.user.is_some() || client.host.is_some());
             let actor = ActivityKey { session: session.clone(), request: None, transaction: None };
-            let retains = DerivedParticipant::new(Some(DerivedActor::Activity(actor)), [Role::Contributor])
+            let when = DerivedWhen::look(&point.observed_at);
+            let retains = DerivedParticipant::new(Some(DerivedActor::Activity(actor)), when, [Role::Contributor])
                 .reported_by(client.cloned(), reference.clone());
             incident.participants.add(retains)?;
         }

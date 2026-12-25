@@ -1804,7 +1804,7 @@ mod tests {
                 CaseVerdict, DerivedCase, DerivedConfidence, DerivedImpact,
                 participants::{
                     DerivedActor, DerivedParticipant, DerivedParticipantStatement, DerivedParticipants,
-                    DerivedStatement,
+                    DerivedStatement, DerivedWhen,
                 },
             },
             reports::incident_history_report::IncidentHistoryReport,
@@ -1840,8 +1840,12 @@ mod tests {
                 user: Some("canary_user".into()),
                 host: Some("canary_host".into()),
             };
-            DerivedParticipant::new(Some(DerivedActor::Activity(key)), [role])
-                .reported_by(Some(client), original.clone())
+            DerivedParticipant::new(
+                Some(DerivedActor::Activity(key)),
+                DerivedWhen::look("2020-01-01T12:00:00Z"),
+                [role],
+            )
+            .reported_by(Some(client), original.clone())
         };
         // The saved text still has its literal, so `/api/archive/incident` must actively run `redact_for_grammar`.
         let mut waited = participant("61", DerivedParticipantRole::Affected);

@@ -349,11 +349,11 @@ fn a_negative_mars_peer_withdraws_query_and_operator_links_for_only_its_exact_se
         .unwrap();
         assert_eq!(incident.participants.entries.len(), usize::from(peer_session != "62"));
         if let Some(writer) = incident.participants.entries.first() {
-            assert_eq!(writer.roles, [Role::Contributor].into(), "write access cannot establish a holder");
+            assert_eq!(writer.all_roles(), [Role::Contributor].into(), "write access cannot establish a holder");
             assert_eq!(writer.actor.as_ref().and_then(|actor| actor.key()), Some(&focus.candidates[0].key));
             let [Statement::Supported { statement, support }] = &writer.statements[..] else { panic!("{writer:?}") };
             assert_eq!(Some(&statement.sql), report.entries[0].sql.as_ref());
-            assert_eq!(support[..], [DerivedStatementSupport::WritesBlockedObject]);
+            assert!(matches!(&support[..], [only] if only.why == DerivedStatementSupport::WritesBlockedObject));
         }
         let entry = &report.entries[0];
         if peer_session == "62" {

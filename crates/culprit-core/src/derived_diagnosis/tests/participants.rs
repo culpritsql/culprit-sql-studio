@@ -11,14 +11,20 @@ use culprit_protocol::{
     activity::{CodeContent, CodeIdentity, CodePhase, RequestCode},
     derived_diagnosis::participants::{
         DerivedActor, DerivedHistoryMatch, DerivedNarrowing, DerivedParticipant, DerivedParticipantStatement,
-        DerivedSighting, DerivedSightingWait, DerivedStatement, DerivedStatementIdentity, DerivedUnproven,
+        DerivedRelation, DerivedSighting, DerivedSightingWait, DerivedStatement, DerivedStatementIdentity,
+        DerivedUnproven, DerivedWaitResource, DerivedWhen,
     },
 };
+
+fn noon() -> DerivedWhen {
+    DerivedWhen::look("2020-01-01T12:00:00Z")
+}
 
 fn holder() -> DerivedParticipant {
     let named = |id: &str| NativeActivityIdentity { id: id.into(), generation: "g1".into() };
     let key = ActivityKey { session: named("61"), request: Some(named("0")), transaction: None };
-    let mut holder = DerivedParticipant::new(Some(DerivedActor::Activity(key)), [DerivedParticipantRole::Holder]);
+    let actor = Some(DerivedActor::Activity(key));
+    let mut holder = DerivedParticipant::new(actor, noon(), [DerivedParticipantRole::Holder]);
     holder.evidence.push(reference("original"));
     holder.statements.push(DerivedParticipantStatement::Current {
         statement: DerivedStatement {
@@ -37,13 +43,15 @@ fn holder() -> DerivedParticipant {
 }
 
 /// Neither what is no name of an object nor what is no word for a kind belongs into its place.
-fn narrowed(object: &str, native_kind: &str) -> DerivedParticipant {
+fn narrowed(object: &str, native_kind: &str, lock: &str) -> DerivedParticipant {
     let mut holder = holder();
     let statements = holder.statements.drain(..).map(|statement| statement.statement().clone()).collect();
     let evidence = vec![reference("original")];
-    holder.narrowed.push(DerivedNarrowing { object: object.into(), statements, checked: 1, shown_by: None, evidence });
-    holder.unproven = Some(DerivedUnproven::UntestedLock { native_kind: native_kind.into() });
-    holder
+    let held = Some(DerivedWaitResource::Lock { lock: lock.into() });
+    let relations = vec![DerivedRelation { held, ..DerivedRelation::at(noon()) }];
+    let object = object.into();
+    holder.narrowed.push(DerivedNarrowing { object, statements, checked: 1, shown_by: None, relations, evidence });
+    holder.unproven_because(DerivedUnproven::UntestedLock { native_kind: native_kind.into() })
 }
 
 fn with(participant: DerivedParticipant) -> DerivedIncident {
@@ -136,8 +144,8 @@ fn a_participant_can_only_rest_on_what_the_analysis_read() {
 fn a_shared_case_shows_no_value_of_the_few_statements_that_can_have_the_lock() {
     let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
     let grammar = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().grammar();
-    let shared = |object: &str, native_kind: &str| {
-        let mut row = with(narrowed(object, native_kind));
+    let shared = |object: &str, native_kind: &str, lock: &str| {
+        let mut row = with(narrowed(object, native_kind, lock));
         assert!(serde_json::to_string(&row).unwrap().contains("private-canary"));
         row.redact_for_grammar(grammar).unwrap();
         assert!(row.is_valid());
@@ -145,12 +153,16 @@ fn a_shared_case_shows_no_value_of_the_few_statements_that_can_have_the_lock() {
         let entry = &row.case.participants.entries[0];
         let statement = &entry.narrowed[0].statements[0];
         assert!(statement.sql.is_available() && statement.code.as_ref().unwrap().batch().unwrap().is_available());
-        (entry.narrowed[0].object.clone(), entry.unproven.clone().unwrap())
+        let held = entry.narrowed[0].relations[0].held.clone().unwrap();
+        (entry.narrowed[0].object.clone(), entry.unproven[0].reason.clone(), held)
     };
     let kind = |native_kind: &str| DerivedUnproven::UntestedLock { native_kind: native_kind.into() };
-    assert_eq!(shared("dbo.orders", "KEY RANGE"), ("dbo.orders".into(), kind("KEY RANGE")));
-    let hidden = (REDACTED_PLACEHOLDER.into(), kind(REDACTED_PLACEHOLDER));
-    assert_eq!(shared("= 'private-canary'", "KEY: 7:1 (private-canary)"), hidden);
+    let lock = |lock: &str| DerivedWaitResource::Lock { lock: lock.into() };
+    let named = ("dbo.orders".into(), kind("KEY RANGE"), lock("KEY RANGE"));
+    assert_eq!(shared("dbo.orders", "KEY RANGE", "KEY RANGE"), named);
+    let hidden = (REDACTED_PLACEHOLDER.into(), kind(REDACTED_PLACEHOLDER), lock(REDACTED_PLACEHOLDER));
+    let of_a_row = "KEY: 7:1 (private-canary)";
+    assert_eq!(shared("= 'private-canary'", of_a_row, of_a_row), hidden);
 }
 
 #[test]
@@ -164,7 +176,7 @@ fn a_reader_sees_neither_a_value_nor_a_password_of_a_participant() {
     let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
     let mut read = row.clone();
     read.refresh_for_reader().unwrap();
-    assert!(!format!("{:?}", read.participants.entries[0].client).contains("private-canary"));
+    assert!(!format!("{:?}", read.case.participants.entries[0].client).contains("private-canary"));
     row.redact_for_grammar(roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().grammar()).unwrap();
     assert!(!serde_json::to_string(&row).unwrap().contains("private-canary"));
     assert!(row.is_valid());
@@ -175,7 +187,8 @@ fn a_reader_sees_neither_a_value_nor_a_password_of_a_participant() {
 fn a_session_without_sql_is_saved_with_its_client_and_what_it_waited_for() {
     let named = |id: &str| NativeActivityIdentity { id: id.into(), generation: "g1".into() };
     let key = ActivityKey { session: named("73"), request: Some(named("0")), transaction: None };
-    let mut waiting = DerivedParticipant::new(Some(DerivedActor::Activity(key)), [DerivedParticipantRole::Affected]);
+    let actor = Some(DerivedActor::Activity(key));
+    let mut waiting = DerivedParticipant::new(actor, noon(), [DerivedParticipantRole::Affected]);
     waiting.client = Some(ActivityClient {
         application: Some("orders-worker".into()),
         user: Some("orders_app".into()),

@@ -100,7 +100,7 @@ fn the_processes_of_one_parallel_query_are_one_session_that_held_up_nobody_else(
     }
     let taken = of(&graph);
     let [only] = taken.entries.as_slice() else { panic!("one session") };
-    assert_eq!((only.id(), only.roles.iter().copied().collect::<Vec<_>>()), ("70", vec![Role::Affected]));
+    assert_eq!((only.id(), only.all_roles()), ("70", [Role::Affected].into()));
     assert_eq!((only.statements.len(), edges(&taken).len(), taken.omitted_edges), (1, 0, 0));
 }
 

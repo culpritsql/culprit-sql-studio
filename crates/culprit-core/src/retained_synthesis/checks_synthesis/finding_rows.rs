@@ -4,7 +4,7 @@ mod tests {
     use crate::test_support::captures;
     use culprit_evidence::original_projection::finding::{FindingLinks, FindingRows};
     use culprit_model::{
-        NativePlanIdentity, NativeQueryIdentity, TelemetryInterval, WaitClass,
+        NativeIdentity, NativePlanIdentity, NativeQueryIdentity, TelemetryInterval, WaitClass,
         finding::FindingStatement,
         identity::MAX_NATIVE_QUALIFIERS,
         plan::{DefinitionPayload, digest},
@@ -17,10 +17,10 @@ mod tests {
         },
     };
     use culprit_protocol::{
-        DiagnosticEvidenceRef,
+        DiagnosticEvidenceRef, NativeRecordIdentity, batch_id,
         derived_diagnosis::{
             DefinedQuery, DerivedDiagnosisDescription, MAX_DERIVED_REFERENCES, MAX_DERIVED_SQL_BYTES,
-            participants::DerivedHistoryMatch,
+            participants::{DerivedHistoryMatch, DerivedWhen},
         },
     };
     use std::collections::BTreeMap;
@@ -30,6 +30,21 @@ mod tests {
         let owner = culprit_portable_roster::builtin_roster().require(&source.target.engine()).unwrap();
         let crate::telemetry::SourceObservation::DerivedDiagnosis(description) = source.observation else { panic!() };
         (*description, owner, row)
+    }
+
+    fn looked_at() -> DerivedWhen {
+        DerivedWhen::look("2030-05-06T07:00:00Z")
+    }
+
+    /// Another row of the same capture.
+    fn beside(
+        row: &DiagnosticEvidenceRef,
+        native_key: NativeRecordIdentity,
+        record_id: String,
+    ) -> DiagnosticEvidenceRef {
+        let stream = native_key.stream();
+        let batch_id = batch_id(&row.capture.observation_id, stream).unwrap();
+        DiagnosticEvidenceRef { stream, native_key, record_id, batch_id, ..row.clone() }
     }
 
     fn links(inputs: &[DiagnosticEvidenceRef]) -> FindingLinks {
@@ -76,10 +91,11 @@ mod tests {
             let text = format!("SELECT {}id FROM orders", "orders.note, ".repeat(columns));
             let sql = DefinitionPayload::from_redacted_text(text.clone());
             let identity = serde_json::from_value(serde_json::json!({"query_id": "17", "qualifiers": {}})).unwrap();
-            let text = Some(DefinedQuery { identity, reference: row.inputs[0].clone(), sql });
+            let read = Some(DefinedQuery { identity, reference: row.inputs[0].clone(), sql });
             let mut finding = row.finding.clone();
             finding.subject.kind = culprit_model::finding::SubjectKind::Query;
-            let case = culprit_checks::case::of_finding(&finding, &finding.facts.base, text, None).unwrap();
+            let case =
+                culprit_checks::case::of_finding(&finding, &finding.facts.base, read, None, &looked_at()).unwrap();
             let mut budget = OutputBudget::for_replay(&()).unwrap();
             let mut rows = FindingRows::new(&description, row.database.clone(), owner.spec(), &mut budget);
             rows.admit(&finding, finding.clone(), case, links(&inputs)).unwrap();
@@ -158,12 +174,15 @@ mod tests {
         row.finding.facts.recorded_statement = Some(Box::new(recorded));
         let sql = DefinitionPayload::from_redacted_text("x".repeat(MAX_DERIVED_SQL_BYTES));
         let identity = serde_json::from_value(serde_json::json!({"query_id": "17", "qualifiers": {}})).unwrap();
-        let text = Some(DefinedQuery { identity, reference: row.inputs[0].clone(), sql });
+        let id = culprit_model::plan::digest(b"definition");
+        let definition = beside(&row.inputs[0], NativeRecordIdentity::QueryDefinition(id.clone()), id);
+        let text = Some(DefinedQuery { identity, reference: definition, sql });
+        let key = NativeRecordIdentity::Runtime(NativeIdentity::new("17-1"));
+        let measured = Some(beside(&row.inputs[0], key, culprit_model::plan::digest(b"runtime")));
 
         let mut budget = OutputBudget::for_replay(&()).unwrap();
         let mut rows = FindingRows::new(&description, row.database.clone(), owner.spec(), &mut budget);
-        let measured = Some(row.inputs[0].clone());
-        let (finding, case) = with_its_case(row.finding.clone(), text, measured).unwrap();
+        let (finding, case) = with_its_case(row.finding.clone(), text, measured, &looked_at()).unwrap();
         rows.admit(&row.finding, finding, case, links(&row.inputs)).unwrap();
         let saved = rows.finish().remove(0);
         assert!(saved.is_valid());

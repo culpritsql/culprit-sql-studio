@@ -4,10 +4,7 @@
 use culprit_checks::{blocking::code_note, case::words};
 use culprit_model::{
     ClientName, NativePlanIdentity, NativeQueryIdentity,
-    derived_diagnosis::{
-        DerivedAttributionStatus, DerivedClaimKind, DerivedLockBasis, DerivedParticipantRole, DerivedPlanLink,
-        DerivedUnseen,
-    },
+    derived_diagnosis::{DerivedAttributionStatus, DerivedClaimKind, DerivedLockBasis, DerivedPlanLink, DerivedUnseen},
     finding::Confidence,
     i18n::Message,
     plan::{ActivityClient, DefinitionPayload, PayloadUnavailable},
@@ -18,13 +15,12 @@ use culprit_protocol::{
         DerivedCase, DerivedClaim, DerivedConfidence, DerivedImpact,
         participants::{
             DerivedActor, DerivedHistoryMatch, DerivedNarrowing, DerivedParticipant, DerivedParticipantStatement,
-            DerivedSharedWait, DerivedSighting, DerivedStatement, DerivedStatementIdentity, DerivedStatementProof,
-            DerivedStatementSupport, DerivedUnproven, DerivedWaitEdge, ResponsiblePart,
+            DerivedReason, DerivedRelation, DerivedRolesAt, DerivedSharedWait, DerivedSighting, DerivedStatement,
+            DerivedStatementIdentity, DerivedStatementProof, DerivedUnprovenAt, DerivedWaitEdge, ResponsiblePart,
         },
     },
 };
 use serde::Serialize;
-use std::collections::BTreeSet;
 
 const PARTICIPANT_LIMIT: usize = 12;
 const STATEMENT_LIMIT: usize = 5;
@@ -165,7 +161,8 @@ struct Participant<'a> {
     id: &'a str,
     name: String,
     actor: &'a Option<DerivedActor>,
-    roles: &'a BTreeSet<DerivedParticipantRole>,
+    /// What it did at each time. A part that it had at one time says nothing about another.
+    roles: &'a [DerivedRolesAt],
     part_in_case: Vec<String>,
     client: &'a Option<ActivityClient>,
     client_library: &'a Option<ClientName>,
@@ -175,7 +172,7 @@ struct Participant<'a> {
     statements: Cut<Said<Statement<'a>>>,
     /// Statements of which one is responsible, and nothing says which.
     narrowed: Cut<Said<Narrowed<'a>>>,
-    unproven: Option<Said<&'a DerivedUnproven>>,
+    unproven: Vec<Said<&'a DerivedUnprovenAt>>,
     /// Without the rows that the sightings name already.
     evidence: Cut<&'a DiagnosticEvidenceRef>,
 }
@@ -199,12 +196,12 @@ impl<'a> Participant<'a> {
             sightings: Cut::new(&row.sightings, STATEMENT_LIMIT, |seen| seen),
             unseen: row.unseen,
             statements: Cut::new(&row.statements, STATEMENT_LIMIT, |known| {
-                Said::new(Statement::of_participant(known), &words::statement(known))
+                Said::new(Statement::of_participant(known), &words::statement(known, row))
             }),
             narrowed: Cut::new(&row.narrowed, STATEMENT_LIMIT, |narrowing| {
-                Said::new(Narrowed::new(narrowing), &[words::narrowed(narrowing)])
+                Said::new(Narrowed::new(narrowing), &words::narrowing(narrowing))
             }),
-            unproven: row.unproven.as_ref().map(|reason| Said::new(reason, &[words::unproven(reason)])),
+            unproven: row.unproven.iter().zip(words::gaps(row)).map(|(gap, said)| Said::new(gap, &said)).collect(),
             evidence: Cut::new(&evidence, CONTEXT_LIMIT, |receipt| *receipt),
         }
     }
@@ -213,7 +210,7 @@ impl<'a> Participant<'a> {
             && self.evidence.omitted == 0
             && self.statements.complete(|known| known.complete() && known.row.complete())
             && self.narrowed.complete(|few| few.complete() && few.row.statements.complete(Statement::complete))
-            && self.unproven.as_ref().is_none_or(Said::complete)
+            && self.unproven.iter().all(Said::complete)
     }
 }
 #[derive(Serialize)]
@@ -221,6 +218,7 @@ struct Narrowed<'a> {
     object: &'a str,
     checked: u32,
     shown_by: Option<DerivedLockBasis>,
+    relations: &'a [DerivedRelation],
     statements: Cut<Statement<'a>>,
 }
 impl<'a> Narrowed<'a> {
@@ -229,6 +227,7 @@ impl<'a> Narrowed<'a> {
             object: &row.object,
             checked: row.checked,
             shown_by: row.shown_by,
+            relations: &row.relations,
             statements: Cut::new(&row.statements, CONTEXT_LIMIT, |statement| Statement::new("possible", statement)),
         }
     }
@@ -236,8 +235,10 @@ impl<'a> Narrowed<'a> {
 #[derive(Serialize)]
 struct Statement<'a> {
     kind: &'static str,
-    support: &'a [DerivedStatementSupport],
+    support: &'a [DerivedReason],
     proof: Option<&'a DerivedStatementProof>,
+    /// What the proof was seen with. It counts for nothing else.
+    proven_for: &'a [DerivedRelation],
     identity: &'a Option<DerivedStatementIdentity>,
     query_hash: &'a Option<String>,
     object: &'a Option<String>,
@@ -255,8 +256,11 @@ impl<'a> Statement<'a> {
             DerivedParticipantStatement::Current { .. } => statement("current"),
             DerivedParticipantStatement::Previous { .. } => statement("previous"),
             DerivedParticipantStatement::Supported { support, .. } => Self { support, ..statement("supported") },
+            DerivedParticipantStatement::Disputed { statement: known, .. } => {
+                Self { proof: Some(known.proof()), proven_for: known.relations(), ..statement("disputed") }
+            }
             DerivedParticipantStatement::Responsible { statement: known } => {
-                Self { proof: Some(known.proof()), ..statement("responsible") }
+                Self { proof: Some(known.proof()), proven_for: known.relations(), ..statement("responsible") }
             }
         }
     }
@@ -265,6 +269,7 @@ impl<'a> Statement<'a> {
             kind,
             support: &[],
             proof: None,
+            proven_for: &[],
             identity: &row.identity,
             query_hash: &row.query_hash,
             object: &row.object,

@@ -162,7 +162,7 @@ async fn prove(fixture: &mut WorkerStarvationFixture<'_>, cancellation: &Cancell
     assert_eq!(active_inc.case.status, DerivedAttributionStatus::Unestablished);
     let others = active_inc.others();
     assert!(
-        others.iter().all(|other| other.roles == [Role::Context].into()),
+        others.iter().all(|other| other.all_roles() == [Role::Context].into()),
         "once the transient queue drains before census, sustained holders are shown and not blamed"
     );
     for name in [WORKER_PARALLEL_APP, WORKER_LOCK_WAITER_APP] {

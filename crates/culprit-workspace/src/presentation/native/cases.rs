@@ -51,17 +51,17 @@ pub(super) fn append_participant(output: &mut String, engine: &EngineId, partici
         append_detail(output, sentences(&words::sighting(seen)));
     }
     for known in &participant.statements {
-        append_detail(output, sentences(&words::statement(known)));
+        append_detail(output, sentences(&words::statement(known, participant)));
         append_statement(output, known.statement());
     }
     for narrowing in &participant.narrowed {
-        append_detail(output, sentences(&[words::narrowed(narrowing)]));
+        append_detail(output, sentences(&words::narrowing(narrowing)));
         for statement in &narrowing.statements {
             append_statement(output, statement);
         }
     }
-    if let Some(reason) = &participant.unproven {
-        append_detail(output, sentences(&[words::unproven(reason)]));
+    for gap in words::gaps(participant) {
+        append_detail(output, sentences(&gap));
     }
 }
 

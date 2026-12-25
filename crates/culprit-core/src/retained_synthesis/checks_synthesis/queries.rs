@@ -8,7 +8,7 @@ use culprit_model::locate_error;
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
 use culprit_protocol::derived_diagnosis::{
     DerivedFindingScope,
-    participants::{DerivedParticipant, DerivedStatement, DerivedStatementIdentity},
+    participants::{DerivedParticipant, DerivedStatement, DerivedStatementIdentity, DerivedWhen},
 };
 
 pub(super) fn findings(
@@ -97,7 +97,8 @@ pub fn from_record(original: &NativeProjection<'_>, position: usize) -> Result<O
                 identity: Some(DerivedStatementIdentity::StatementCounters(sample.identity.clone())),
                 ..DerivedStatement::new(DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected })
             };
-            Ok(Some(DerivedParticipant::without_session(statement, None, original.reference(position)?)))
+            let when = DerivedWhen::look(sample.observed_at.canonical());
+            Ok(Some(DerivedParticipant::without_session(statement, when, None, original.reference(position)?)))
         }
         TelemetryRecord::QueryRuntime(_) => {
             let history = HistoryInput::<NativeRange>::require(original)?.index(None)?;

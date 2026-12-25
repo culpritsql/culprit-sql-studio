@@ -15,7 +15,7 @@ use culprit_protocol::{
     ActivityWaitOwner, DiagnosticEvidenceRef,
     derived_diagnosis::participants::{
         DerivedActor, DerivedParticipant, DerivedParticipantStatement, DerivedParticipants, DerivedSighting,
-        DerivedStatement, DerivedWaitBlocker, DerivedWaitEdge, DerivedWaitResource, MAX_WAIT_EDGES, text,
+        DerivedStatement, DerivedWaitBlocker, DerivedWaitEdge, DerivedWaitResource, DerivedWhen, MAX_WAIT_EDGES, text,
     },
 };
 
@@ -133,7 +133,8 @@ impl Case<'_> {
         let held_up_others = self.sessions.len() > 1;
         let is_affected = session.is_victim() || !held_up_others;
         let roles = [is_affected.then_some(Role::Affected), held_up_others.then_some(Role::IntermediateBlocker)];
-        let mut participant = DerivedParticipant::new(session.actor(), roles.into_iter().flatten());
+        let when = self.at.clone().map_or(DerivedWhen::Unknown, DerivedWhen::look);
+        let mut participant = DerivedParticipant::new(session.actor(), when, roles.into_iter().flatten());
         let sql = |process: &DeadlockProcess| process.statement.clone().filter(|sql| !sql.trim().is_empty());
         if let Some(sql) = session.first(sql) {
             let mut statement = DerivedStatement::new(DefinitionPayload::sql_with_grammar(&sql, self.owner.grammar()));

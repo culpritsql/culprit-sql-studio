@@ -18,9 +18,9 @@ use culprit_protocol::{
     },
     blocking::{WaitNode, WaitPosition},
     derived_diagnosis::participants::{
-        DerivedActor, DerivedEarlierText, DerivedParticipant, DerivedParticipants, DerivedSharedWait,
+        DerivedActor, DerivedEarlierText, DerivedParticipant, DerivedParticipants, DerivedRelation, DerivedSharedWait,
         DerivedStatementProof, DerivedStatementSupport, DerivedWaitBlocker, DerivedWaitCount, DerivedWaitEdge,
-        DerivedWaitResource, MAX_PARTICIPANTS, MAX_SHARED_WAITS, MAX_WAIT_EDGES,
+        DerivedWaitResource, DerivedWhen, MAX_PARTICIPANTS, MAX_SHARED_WAITS, MAX_WAIT_EDGES,
     },
 };
 use std::borrow::Cow;
@@ -342,7 +342,8 @@ impl<N: NativeSessionDetails + Clone, L: ActivityLock + Clone> Case<'_, '_, '_, 
     fn participant(&self, one: &Candidate<'_, RequestPoint<N, L>>) -> Option<Result<DerivedParticipant>> {
         let roles = one.roles.iter().copied();
         let Some(row) = one.row else {
-            let mut named = DerivedParticipant::new(Some(DerivedActor::WaitOwner(one.party.clone())), roles);
+            let party = Some(DerivedActor::WaitOwner(one.party.clone()));
+            let mut named = DerivedParticipant::new(party, DerivedWhen::look(self.seen.at), roles);
             named.unseen = one.unseen;
             // They all name the same session, so the first of them is enough to look it up.
             named.evidence = one.named_by.iter().take(1).map(|&reference| reference.clone()).collect();
@@ -360,10 +361,10 @@ impl<N: NativeSessionDetails + Clone, L: ActivityLock + Clone> Case<'_, '_, '_, 
             transaction.began = began(row);
         }
         let answer = self.seen.answers.and_then(|result| result.answer_about(row));
-        match answer.and_then(|answer| answer.lock.as_ref()) {
-            Some(lock) => Some(with_lock(participant, lock, &receipt)),
-            None => Some(Ok(participant)),
-        }
+        Some(match answer {
+            Some(answer) => with_lock(participant, answer, &receipt),
+            None => Ok(participant),
+        })
     }
 
     fn connect(&self, listed: &Listed<'_>, taken: &mut DerivedParticipants) -> Result<()> {
@@ -483,22 +484,32 @@ impl<N: NativeSessionDetails + Clone, L: ActivityLock + Clone> Case<'_, '_, '_, 
 
 /// A statement counts as responsible only if the server shows that it took the lock. That another one of the same session
 /// can have done it is said, and then nobody is blamed for more than being there.
+///
+/// The server says this after the poll. So the proof names the transaction and the lock, and counts for a wait only where
+/// both are the same.
 fn with_lock(
-    mut participant: DerivedParticipant,
-    lock: &LockTaker,
+    participant: DerivedParticipant,
+    answer: &ChainAnswer,
     receipt: &DiagnosticEvidenceRef,
 ) -> Result<DerivedParticipant> {
-    match lock {
-        LockTaker::Statement { basis } => {
+    let shown = answer.held.as_ref().map(|held| DerivedRelation {
+        transaction: Some(held.transaction.clone()),
+        ..DerivedRelation::at(DerivedWhen::look(&held.seen_at)).holding(held.resource.clone())
+    });
+    match (&answer.lock, shown) {
+        (Some(LockTaker::Unknown { reason }), _) => Ok(participant.unproven_because(reason.clone())),
+        (Some(LockTaker::Statement { basis }), Some(shown)) => {
             let proof = DerivedStatementProof::StatementTransaction { basis: *basis };
-            participant.responsible(&proof, std::slice::from_ref(receipt))
+            participant.responsible(&shown, &proof, std::slice::from_ref(receipt))
         }
-        LockTaker::ProbablyStatement => Ok(participant.supported(&DerivedStatementSupport::OwnTransaction)),
-        LockTaker::LastRequest { basis } => Ok(participant.supported_by_its_last_request(*basis)),
-        LockTaker::Unknown { reason } => {
-            participant.unproven = Some(reason.clone());
-            Ok(participant)
+        (Some(LockTaker::ProbablyStatement), Some(shown)) => {
+            Ok(participant.supported_in(shown, &DerivedStatementSupport::OwnTransaction))
         }
+        (Some(LockTaker::LastRequest { basis }), Some(shown)) => {
+            Ok(participant.supported_by_its_last_request(shown, *basis))
+        }
+        // Without the lock that it is about, an answer proves nothing.
+        (None, _) | (Some(_), None) => Ok(participant),
     }
 }
 

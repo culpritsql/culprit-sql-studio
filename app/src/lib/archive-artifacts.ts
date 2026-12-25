@@ -20,9 +20,10 @@ function sameData(left: unknown, right: unknown): boolean {
 /** Every row that a participant of a case rests on, the rows that saw it first. */
 export function participantOriginals({ sightings, evidence, statements }: DerivedParticipant): DiagnosticEvidenceRef[] {
   const reasons = statements.flatMap((known) => {
-    const proof = known.kind === "responsible" ? known.statement.evidence
-      : known.kind === "supported" ? known.support.flatMap((reason) => "evidence" in reason ? reason.evidence : []) : [];
-    const { history } = known.kind === "responsible" ? known.statement.statement : known.statement;
+    const isProof = known.kind === "responsible" || known.kind === "disputed";
+    const proof = isProof ? known.statement.evidence
+      : known.kind === "supported" ? known.support.flatMap(({ why }) => "evidence" in why ? why.evidence : []) : [];
+    const { history } = isProof ? known.statement.statement : known.statement;
     return [...proof, ...(history && "evidence" in history ? history.evidence : [])];
   });
   return [...sightings.map((seen) => seen.evidence), ...evidence, ...reasons];

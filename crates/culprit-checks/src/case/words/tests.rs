@@ -13,13 +13,22 @@ use culprit_model::{
 use culprit_protocol::{
     DiagnosticEvidenceRef, TransactionWaitOwner, UnknownWaitOwner,
     derived_diagnosis::participants::{
-        DerivedHistoryPlan, DerivedSightingWait, DerivedStatement, DerivedStatementIdentity, DerivedTransaction,
-        DerivedWaitCount, ResponsibleStatement,
+        DerivedHistoryPlan, DerivedReason, DerivedSightingWait, DerivedStatement, DerivedStatementIdentity,
+        DerivedTransaction, DerivedWaitCount, ResponsibleStatement,
     },
 };
 use std::collections::BTreeSet;
 
 const AT: &str = "2026-11-13T11:00:00Z";
+const LATER: &str = "2026-11-13T11:01:00Z";
+
+fn seen(actor: Option<DerivedActor>, roles: impl IntoIterator<Item = Role>) -> DerivedParticipant {
+    DerivedParticipant::new(actor, DerivedWhen::look(AT), roles)
+}
+
+fn relations() -> Vec<DerivedRelation> {
+    vec![DerivedRelation::at(DerivedWhen::look(AT))]
+}
 
 fn key(id: &str) -> ActivityKey {
     ActivityKey {
@@ -82,7 +91,7 @@ fn every_status_and_every_role_has_a_sentence_of_its_own() {
         Role::Context,
     ];
     all_differ(roles.map(role_message));
-    let mut both = DerivedParticipant::new(None, [Role::Affected, Role::Holder]);
+    let mut both = seen(None, [Role::Affected, Role::Holder]);
     assert_eq!(said(&part_in_case(&both)), "It waited, failed or was slow. It had what the others needed.");
     all_differ([DerivedUnseen::NotVisible, DerivedUnseen::NotListed].map(|reason| {
         both.unseen = Some(reason);
@@ -93,8 +102,43 @@ fn every_status_and_every_role_has_a_sentence_of_its_own() {
 }
 
 #[test]
+fn a_part_that_it_had_at_one_time_only_is_told_with_that_time() {
+    let part = |one: &[Role], other: &[Role]| {
+        let mut entry = seen(None, one.iter().copied());
+        entry.roles.extend(DerivedParticipant::new(None, DerivedWhen::look(LATER), other.iter().copied()).roles);
+        let whens = [AT, LATER].map(|at| said(&[seen_at([&DerivedWhen::look(at)])]));
+        let words = part_in_case(&entry).iter().map(Message::render).collect::<Vec<_>>();
+        words.iter().map(|text| whens.iter().position(|when| when == text)).collect::<Vec<_>>()
+    };
+    let (first, later) = (Some(0), Some(1));
+    // None is the sentence of a role.
+    assert_eq!(part(&[Role::HeadBlocker], &[Role::HeadBlocker]), [None], "nothing changed");
+    assert_eq!(part(&[Role::HeadBlocker], &[Role::IntermediateBlocker]), [None, later, None, first]);
+    assert_eq!(part(&[Role::Affected, Role::HeadBlocker], &[Role::Affected]), [None, None, first]);
+}
+
+#[test]
+fn a_missing_proof_names_its_time_if_there_was_more_than_one_look() {
+    let mut entry = seen(None, [Role::HeadBlocker]).unproven_because(DerivedUnproven::Ended);
+    let ended = unproven(&DerivedUnproven::Ended);
+    assert_eq!(gaps(&entry), [vec![ended.clone()]]);
+    entry.roles.extend(DerivedParticipant::new(None, DerivedWhen::look(LATER), [Role::HeadBlocker]).roles);
+    assert_eq!(gaps(&entry), [vec![ended, seen_at([&DerivedWhen::look(AT)])]]);
+}
+
+#[test]
+fn times_are_told_in_order_and_once() {
+    let (first, later) = (DerivedWhen::look(AT), DerivedWhen::look(LATER));
+    let hour = DerivedWhen::measured("2026-11-13T10:00:00Z", "2026-11-13T10:59:00Z").unwrap();
+    assert_eq!(seen_at([&later, &first, &later, &hour]), seen_at([&hour, &first, &later]));
+    assert_ne!(seen_at([&later]), seen_at([&first]));
+    let unknown = said(&[seen_at([&DerivedWhen::Unknown])]);
+    assert_eq!(unknown, "That was at a time that isn't known.");
+}
+
+#[test]
 fn a_participant_is_called_by_what_the_server_knows_of_it() {
-    let called = |actor| who(&DerivedParticipant::new(actor, [Role::Affected])).render();
+    let called = |actor| who(&seen(actor, [Role::Affected])).render();
     let owner = |owner| called(Some(DerivedActor::WaitOwner(owner)));
     let transaction = |kind| owner(ActivityWaitOwner::Transaction { native_id: "902".into(), owner: kind });
     assert_eq!(called(Some(DerivedActor::Activity(key("61")))), "Session 61");
@@ -117,8 +161,10 @@ fn a_statement_says_what_its_sql_may_be_used_for() {
         observed_at: Some(AT.into()),
         ..DerivedStatement::new(DefinitionPayload::from_redacted_text("SELECT total FROM orders".into()))
     };
-    let supported = |reason: DerivedStatementSupport| {
-        said(&statement(&Statement::Supported { statement: ran.clone(), support: vec![reason] }))
+    let of = seen(None, [Role::Holder]);
+    let supported = |why: DerivedStatementSupport| {
+        let support = vec![DerivedReason { why, relations: relations() }];
+        said(&statement(&Statement::Supported { statement: ran.clone(), support }, &of))
     };
     let supports = [
         DerivedStatementSupport::WritesBlockedObject,
@@ -136,11 +182,12 @@ fn a_statement_says_what_its_sql_may_be_used_for() {
     assert!(supports.iter().all(|text| text.starts_with("This statement may be responsible. ")), "{supports:#?}");
     assert!(supports[4].contains(AT));
 
-    let responsible = |proof: DerivedStatementProof| {
+    let proven = |proof: DerivedStatementProof| {
         let identity = DerivedStatementIdentity::Native(NativeIdentity::new("0xab"));
-        let statement = ResponsibleStatement::new(identity, ran.clone(), proof, vec![receipt()]).unwrap();
-        said(&super::statement(&Statement::Responsible { statement }))
+        ResponsibleStatement::new(identity, ran.clone(), relations(), proof, vec![receipt()]).unwrap()
     };
+    let responsible =
+        |proof: DerivedStatementProof| said(&statement(&Statement::Responsible { statement: proven(proof) }, &of));
     let proofs = [
         DerivedStatementProof::MeasuredWork,
         DerivedStatementProof::QueuedRequest,
@@ -151,14 +198,44 @@ fn a_statement_says_what_its_sql_may_be_used_for() {
     ];
     let proofs = all_differ(proofs.map(|proof| Message::from(responsible(proof))));
     assert!(proofs.iter().all(|text| text.starts_with("This statement is responsible. ")), "{proofs:#?}");
+    let when = said(&[seen_at([&DerivedWhen::look(AT)])]);
+    assert!(when.contains("2026") && proofs.iter().chain(&supports).all(|text| text.ends_with(&when)), "{when}");
 
     let context = [
         Statement::Suffered { statement: ran.clone() },
         Statement::Current { statement: ran.clone() },
         Statement::Previous { statement: ran },
     ];
-    let context = all_differ(context.iter().map(|known| Message::from(said(&statement(known)))));
+    let context = all_differ(context.iter().map(|known| Message::from(said(&statement(known, &of)))));
     assert!(context.iter().all(|text| !text.contains("is responsible")), "{context:#?}");
+}
+
+/// Otherwise nobody can find the other statement among all those that a session ran.
+#[test]
+fn a_dispute_names_both_statements_and_says_that_only_one_proof_can_be_right() {
+    let native = |id: &str| DerivedStatementIdentity::Native(NativeIdentity::new(id));
+    let exact = |id: &str| DerivedHistoryMatch::Exact { query: query(id), plans: vec![], evidence: vec![receipt()] };
+    let statement = |identity: DerivedStatementIdentity, hash: Option<&str>, history| {
+        let sql = DefinitionPayload::from_redacted_text("UPDATE orders SET state = ?".into());
+        let ran = DerivedStatement { query_hash: hash.map(Into::into), history, ..DerivedStatement::new(sql) };
+        let proof = DerivedStatementProof::RunningTask;
+        ResponsibleStatement::new(identity, ran, relations(), proof, vec![receipt()]).unwrap()
+    };
+    let named = [
+        (statement(native("0xa1"), Some("0x0A"), Some(exact("812"))), "query 812"),
+        (statement(native("0xa2"), Some("0x0B"), None), "the statement with hash 0x0B"),
+        (statement(native("0xa3"), None, None), "the statement 0xa3"),
+    ];
+    let mut session = seen(Some(DerivedActor::Activity(key("61"))), [Role::Holder]);
+    session.statements = named.iter().map(|(one, _)| Statement::Responsible { statement: one.clone() }).collect();
+    for (at, (one, name)) in named.iter().enumerate() {
+        let (other, rival) = &named[(at + 1) % named.len()];
+        let against = vec![other.statement().identity.clone().unwrap()];
+        let told = said(&super::statement(&Statement::Disputed { statement: one.clone(), against }, &session));
+        assert!(told.contains(&format!("A proof names it, {name}, and another proof names {rival} for")), "{told}");
+        assert!(told.contains("At most one of them can be right.") && !told.contains("is responsible"), "{told}");
+    }
+    assert_eq!(super::named(&session, &native("0xff")).render(), "another statement");
 }
 
 #[test]
@@ -187,8 +264,9 @@ fn every_reason_for_an_unproven_statement_has_a_sentence_of_its_own() {
     assert!(said[12].contains("METADATA") && said[13].contains("several requests"));
     let few = |checked| {
         let object = "sales.orders".into();
-        let known = DerivedNarrowing { object, statements: vec![], checked, shown_by: None, evidence: vec![] };
-        narrowed(&known).render()
+        let (statements, relations) = (vec![], relations());
+        narrowed(&DerivedNarrowing { object, statements, checked, shown_by: None, relations, evidence: vec![] })
+            .render()
     };
     assert!(few(1).contains("sales.orders") && few(1).ends_with("1 statement was checked."), "{}", few(1));
     assert!(few(2).ends_with("2 statements were checked."), "{}", few(2));
@@ -278,7 +356,7 @@ fn a_moment_names_the_state_the_database_and_what_was_waited_for() {
 fn a_wait_names_both_ends_and_says_if_the_server_does_not_know_one() {
     let mut case = DerivedParticipants::default();
     for (id, role) in [("61", Role::HeadBlocker), ("75", Role::Affected)] {
-        let mut entry = DerivedParticipant::new(Some(DerivedActor::Activity(key(id))), [role]);
+        let mut entry = seen(Some(DerivedActor::Activity(key(id))), [role]);
         entry.evidence.push(receipt_of(id));
         case.add(entry).unwrap();
     }
@@ -357,7 +435,7 @@ fn many_waits_for_one_thing_are_counted_together() {
 #[test]
 fn what_is_responsible_without_being_a_statement_is_named_with_its_proof() {
     let mut case = DerivedParticipants::default();
-    let mut worker = DerivedParticipant::new(Some(DerivedActor::Activity(key("61"))), [Role::Holder]);
+    let mut worker = seen(Some(DerivedActor::Activity(key("61"))), [Role::Holder]);
     worker.evidence.push(receipt());
     case.add(worker).unwrap();
     let part = |kind, proof| ResponsiblePart::new(kind, "nightly", proof, vec![receipt()]).unwrap();
@@ -374,7 +452,7 @@ fn what_is_responsible_without_being_a_statement_is_named_with_its_proof() {
     let limit = part(DerivedPartKind::ServiceLimit, DerivedPartProof::ReachedLimit).at("100").unwrap();
     assert!(text(&limit).contains("It was 100 at that time."), "{}", text(&limit));
     assert!(text(&limit).ends_with("it had reached what it allows."), "{}", text(&limit));
-    let job = DerivedPartProof::RanAsParticipant { participant: "61".into() };
+    let job = DerivedPartProof::RanAsParticipant { participant: "61".into(), when: vec![DerivedWhen::look(AT)] };
     let job = part(DerivedPartKind::Job, job).on("sales.orders").unwrap();
     assert!(text(&job).ends_with("It concerned sales.orders. Session 61 worked for it."), "{}", text(&job));
 }
@@ -403,7 +481,7 @@ fn a_share_says_what_is_missing_in_its_counts() {
     let lost = message!("view.case.impact.lost").render();
     let nested = message!("view.case.impact.in_callers").render();
     let exact = share(|_| {});
-    for shown in ["75% of all recorded page reads from memory", "600K of 800K", "300 times", "2K of that"] {
+    for shown in ["75% of all recorded page reads from memory", "600K of 800K", "300 times", "2.0K of that"] {
         assert!(exact.contains(shown), "{shown}: {exact}");
     }
     assert!(!exact.contains(&lost) && !exact.contains(&nested) && !exact.contains("Only"), "{exact}");

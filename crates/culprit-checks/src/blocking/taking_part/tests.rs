@@ -163,7 +163,7 @@ fn a_session_that_runs_nothing_is_named_for_a_page_and_not_taken_for_its_holder(
     ] {
         let rows: Vec<_> = waiters.into_iter().chain([named]).collect();
         let taken = read(&rows, true, &rows[0].key, None);
-        assert_eq!(taken.get("51").unwrap().roles, [role].into(), "{rows:?}");
+        assert_eq!(taken.get("51").unwrap().all_roles(), [role].into(), "{rows:?}");
         assert_eq!(taken.edges.len(), rows.len() - 1, "whom the server named is still told");
     }
 }
@@ -408,7 +408,11 @@ fn the_name_of_one_lock_never_goes_to_another() {
 
 /// What the case amounts to once the server said who took the lock of the one at the end of the chain.
 fn judged(end: Point, lock: LockTaker) -> (DerivedParticipants, Status) {
-    let rows = [behind("60", session("51"), 900), in_transaction(end, "9001")];
+    judged_for("the procedure", end, lock)
+}
+
+fn judged_for(waited_for: &str, end: Point, lock: LockTaker) -> (DerivedParticipants, Status) {
+    let rows = [on_lock(behind("60", session("51"), 900), waited_for), in_transaction(end, "9001")];
     let mut result = asked(&rows, &[(&rows[1], "UPDATE orders")]);
     result.answers[0].held = (!matches!(lock, LockTaker::Unknown { .. })).then(|| held_in("9001"));
     result.answers[0].lock = Some(lock);
@@ -416,7 +420,7 @@ fn judged(end: Point, lock: LockTaker) -> (DerivedParticipants, Status) {
     case.merge(read_with(&rows, &result)).unwrap();
     let judged = case.judge();
     assert!(judged.participants.is_valid());
-    (judged.participants, judged.status)
+    (judged.participants, judged.verdict.status)
 }
 
 #[test]
@@ -428,6 +432,8 @@ fn only_a_statement_that_took_the_lock_is_responsible() {
         (request("51"), LockTaker::ProbablyStatement, Status::CandidatesOnly),
         (idle(), LockTaker::LastRequest { basis }, Status::CandidatesOnly),
     ] {
+        let (_, other) = judged_for("a row", end.clone(), lock.clone());
+        assert_eq!(other, Status::ActorOnly, "the lock that was proven isn't the one that the others wait for");
         let (taken, found) = judged(end, lock.clone());
         assert_eq!(found, status, "{lock:?}");
         assert!(
@@ -449,7 +455,8 @@ fn a_session_that_has_gone_on_is_named_and_its_new_statement_is_never_blamed() {
     assert_eq!(status, Status::ActorOnly);
     let head = taken.get("51").unwrap();
     assert!(head.is(Role::HeadBlocker));
-    assert_eq!(head.unproven, Some(reason));
+    let [unproven] = head.unproven.as_slice() else { panic!("{:?}", head.unproven) };
+    assert_eq!((&unproven.reason, unproven.when.as_slice()), (&reason, &[DerivedWhen::look(AT)][..]));
     assert!(matches!(head.statements.as_slice(), [DerivedParticipantStatement::Current { .. }]));
 }
 
@@ -477,7 +484,7 @@ fn a_head_that_goes_on_between_the_poll_and_the_read_is_named_without_a_confirme
         let mut case = WholeCase::default();
         readings.into_iter().for_each(|taken| case.merge(taken.clone()).unwrap());
         let judged = case.judge();
-        assert_eq!(judged.status, Status::ActorOnly);
+        assert_eq!(judged.verdict.status, Status::ActorOnly);
         let head = judged.participants.get("61").unwrap();
         let is_blamed =
             |one: &DerivedParticipantStatement| matches!(one, DerivedParticipantStatement::Responsible { .. });

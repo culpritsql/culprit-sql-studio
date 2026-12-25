@@ -7,7 +7,9 @@ use crate::{Finding, ResolvedSnapshot, telemetry::*};
 use culprit_model::derived_diagnosis::DerivedContextIssue;
 use culprit_model::{ComponentVersion, Engine, error::Error, finding::SubjectKind, locate_error};
 use culprit_model::{Result, Roster, error_detail::DeliveryProblem, ledger::EarlierPages};
-use culprit_protocol::derived_diagnosis::{DerivedChangeEvaluation, DerivedDiagnosisDescription};
+use culprit_protocol::derived_diagnosis::{
+    DerivedChangeEvaluation, DerivedDiagnosisDescription, participants::DerivedWhen,
+};
 
 use crate::retained_synthesis::collected_evidence::settings::SettingsProjection;
 use culprit_evidence::original_projection::{
@@ -212,6 +214,8 @@ impl SynthesisProjection for NativeReplay<'_> {
             pipeline: builder,
             engine,
             rows,
+            looked_at: DerivedWhen::measured(&description.observed_from, &description.observed_until)
+                .ok_or_else(invalid)?,
             evaluations,
             evaluated: false,
             earlier: earlier_hours,

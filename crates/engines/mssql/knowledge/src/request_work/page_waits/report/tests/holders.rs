@@ -23,7 +23,7 @@ use culprit_protocol::{
     NativeReadContext, NativeRecordIdentity,
     derived_diagnosis::{
         explanation::IncidentExplanation,
-        participants::{DerivedParticipant, DerivedParticipantStatement, DerivedStatementProof},
+        participants::{DerivedParticipant, DerivedParticipantStatement, DerivedStatementProof, DerivedWaitResource},
     },
 };
 
@@ -136,6 +136,17 @@ fn a_statement_is_responsible_only_if_both_looks_found_it_with_the_page() {
     let incident = explained(&focus, &context, &row);
     let [before, after] = holders(&incident)[..] else { panic!("{incident:?}") };
     assert!(is_responsible(before) && is_responsible(after) && before.actor == after.actor);
+    for (holder, look, task) in [(before, &row.before, None), (after, &row.after, row.after_task.as_ref())] {
+        let task = task.or(row.page.as_ref().unwrap().task_wait.as_ref()).unwrap();
+        let shown = holder.statements.iter().find_map(|known| match known {
+            DerivedParticipantStatement::Responsible { statement } => Some(statement.relations()),
+            _ => None,
+        });
+        let [shown] = shown.unwrap() else { panic!("{holder:?}") };
+        assert!(shown.when.is_look_at(&look.observed_at), "each look proves it for itself");
+        let held = Some(DerivedWaitResource::Identified { resource: task.resource.clone() });
+        assert_eq!(shown.held, held, "and only for the page that the other one waited for");
+    }
     assert_eq!(incident.participants.entries.len(), 3, "the request that waited, and who had the page at each look");
 
     let mut seen_once = row.clone();

@@ -51,7 +51,7 @@ mod tests {
     use culprit_model::{
         ActivityKey, CaptureIdentity, NativeActivityIdentity, NativeIdentity,
         derived_diagnosis::{DerivedAttributionStatus, DerivedDisplayContext, DerivedParticipantRole as Role},
-        identity::SharedResourceKind,
+        identity::{CaptureRevision, SharedResourceKind},
         plan::{ActivityClient, DefinitionPayload, digest},
         t,
         wait_resources::{ObservedWaitResource, WaitResourceKind},
@@ -73,7 +73,7 @@ mod tests {
     use culprit_checks::case::words;
     use culprit_core::DerivedIncident;
     use culprit_model::EngineId;
-    use culprit_protocol::derived_diagnosis::participants::DerivedParticipant;
+    use culprit_protocol::derived_diagnosis::participants::{DerivedParticipant, DerivedWhen};
 
     fn actor(id: &str) -> ActivityKey {
         ActivityKey {
@@ -85,7 +85,14 @@ mod tests {
 
     fn evidence(session: &str) -> DiagnosticEvidenceRef {
         DiagnosticEvidenceRef {
-            capture: CaptureIdentity { observation_id: "obs-1".into(), revision: None },
+            capture: CaptureIdentity {
+                observation_id: "obs-1".into(),
+                revision: Some(CaptureRevision {
+                    outbox_id: "outbox-1".into(),
+                    owner_epoch: "1".into(),
+                    sequence: "1".into(),
+                }),
+            },
             manifest_sha256: digest(b"manifest"),
             source_scope_id: digest(b"scope"),
             stream: TelemetryStream::ActivityObservations,
@@ -106,8 +113,12 @@ mod tests {
         }
     }
 
+    fn at_noon(actor: DerivedActor, role: Role) -> DerivedParticipant {
+        DerivedParticipant::new(Some(actor), DerivedWhen::look("2020-01-01T12:01:00Z"), [role])
+    }
+
     fn holder(application: &str) -> DerivedParticipant {
-        DerivedParticipant::new(Some(DerivedActor::Activity(actor("55"))), [Role::Holder])
+        at_noon(DerivedActor::Activity(actor("55")), Role::Holder)
             .reported_by(Some(client(application)), evidence("55"))
     }
 
@@ -161,7 +172,7 @@ mod tests {
     /// Nothing is known of what it runs. Who it is and what it waited for is still the answer.
     #[test]
     fn a_session_without_sql_is_shown_with_its_client_and_what_it_waited_for() {
-        let mut waiter = DerivedParticipant::new(Some(DerivedActor::Activity(actor("61"))), [Role::Affected])
+        let mut waiter = at_noon(DerivedActor::Activity(actor("61")), Role::Affected)
             .reported_by(Some(client("nightly-import")), evidence("61"));
         waiter.sightings.push(DerivedSighting {
             observed_at: "2020-01-01T12:01:00Z".into(),
@@ -202,7 +213,7 @@ mod tests {
             member_kind: SharedResourceKind::Instance,
             key: actor("42"),
         };
-        let other = DerivedParticipant::new(Some(shared), [Role::Contributor])
+        let other = at_noon(shared, Role::Contributor)
             .reported_by(Some(client(&format!("foreign\n\u{1b}[31m{}", "x".repeat(2000)))), evidence("42"));
         let text = lines(&engine_ids::MSSQL, &other);
         assert!(text.contains(&t!("view.case.who.shared", id = "42")), "{text}");

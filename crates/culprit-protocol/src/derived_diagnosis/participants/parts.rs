@@ -1,5 +1,5 @@
 //! What is responsible without being a statement or a session. It needs a proof as much as a statement does.
-use super::{bounded, redaction::keep_name, statements::cited};
+use super::{DerivedWhen, bounded, redaction::keep_name, statements::cited};
 use crate::DiagnosticEvidenceRef;
 use culprit_model::{
     NativeIdentity, Result, derived_diagnosis::DerivedPartKind, dialect::grammar::GrammarProfile,
@@ -52,8 +52,8 @@ pub enum DerivedPartProof {
     ReachedLimit,
     /// A check read it from the server and found the problem in it.
     FoundByCheck,
-    /// This participant worked for it.
-    RanAsParticipant { participant: String },
+    /// This participant worked for it, as seen at these times.
+    RanAsParticipant { participant: String, when: Vec<DerivedWhen> },
 }
 
 impl TryFrom<ResponsiblePartWire> for ResponsiblePart {
@@ -92,7 +92,7 @@ impl ResponsiblePart {
         public((kind, identity, evidence));
         match proof {
             DerivedPartProof::EngineReported | DerivedPartProof::ReachedLimit | DerivedPartProof::FoundByCheck => {}
-            DerivedPartProof::RanAsParticipant { participant } => public(participant),
+            DerivedPartProof::RanAsParticipant { participant, when } => public((participant, when)),
         }
         hide_secrets(std::iter::once(name).chain(value));
         keep_name(object, grammar);
@@ -126,6 +126,12 @@ impl ResponsiblePart {
             && self.identity.as_ref().is_none_or(NativeIdentity::is_valid)
             && [&self.object, &self.value].into_iter().flatten().all(|value| bounded(value))
             && (limited || self.proof != DerivedPartProof::ReachedLimit)
+            && match &self.proof {
+                DerivedPartProof::RanAsParticipant { when, .. } => {
+                    !when.is_empty() && when.iter().all(DerivedWhen::is_valid)
+                }
+                _ => true,
+            }
             && cited(&self.evidence);
         valid.then_some(self).ok_or_else(|| locate_error!(DeliveryProblem::InvalidContract.error()))
     }
@@ -133,7 +139,7 @@ impl ResponsiblePart {
     /// The participant that worked for it.
     pub fn worker(&self) -> Option<&str> {
         match &self.proof {
-            DerivedPartProof::RanAsParticipant { participant } => Some(participant),
+            DerivedPartProof::RanAsParticipant { participant, .. } => Some(participant),
             DerivedPartProof::EngineReported | DerivedPartProof::ReachedLimit | DerivedPartProof::FoundByCheck => None,
         }
     }

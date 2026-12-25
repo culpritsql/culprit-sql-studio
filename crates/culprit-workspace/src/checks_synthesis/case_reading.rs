@@ -33,7 +33,11 @@ pub(crate) trait TakingPart {
 
     /// Everybody except those who only suffered.
     fn others(&self) -> Vec<&DerivedParticipant> {
-        self.taking_part().entries.iter().filter(|one| one.roles.iter().any(|role| *role != Role::Affected)).collect()
+        self.taking_part()
+            .entries
+            .iter()
+            .filter(|one| one.all_roles().iter().any(|role| *role != Role::Affected))
+            .collect()
     }
 
     fn session(&self, id: &str) -> &DerivedParticipant {
