@@ -163,7 +163,7 @@ impl CaptureRead {
 pub const DECLARED: &[CaptureRead] = &[
     CaptureRead {
         id: "mssql.query-history",
-        version: 8,
+        version: 9,
         purpose: RecipePurpose::Baseline,
         selects: Selects::QueryHistory,
         subjects: &[RecipeSubject::Database],

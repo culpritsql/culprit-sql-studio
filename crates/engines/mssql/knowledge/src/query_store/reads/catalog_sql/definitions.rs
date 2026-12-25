@@ -115,6 +115,8 @@ const QUERY_COLUMNS: &str = concat!(
     query_identity_columns!("q.query_id"),
     r#",
  q.query_text_id,
+ CONVERT(varchar(128),t.statement_sql_handle,2) AS statement_sql_handle,
+ CONVERT(varchar(128),q.batch_sql_handle,2) AS batch_sql_handle,
  CAST(q.is_internal_query AS int) AS engine_internal, CAST(q.is_clouddb_internal_query AS int) AS cloud_internal, OBJECT_SCHEMA_NAME(q.object_id)+'.'+OBJECT_NAME(q.object_id) AS object_name,
  c.context_settings_id AS observed_context_settings_id,
  CONVERT(varchar(16), c.set_options, 2) AS set_options, c.language_id, c.date_format, c.date_first,
@@ -200,6 +202,17 @@ mod tests {
         for ids in [vec![], vec![-1], vec![2; MAX_DEFINITION_IDS + 1]] {
             assert!(Kind::Query.lengths(&ids).is_err());
             assert!(Kind::Plan.payloads(&ids, PayloadRead::Header(1), false).is_err());
+        }
+    }
+
+    #[test]
+    fn a_query_is_read_with_its_statement_and_batch_handles_and_a_plan_is_not() {
+        for column in [
+            "CONVERT(varchar(128),t.statement_sql_handle,2) AS statement_sql_handle",
+            "CONVERT(varchar(128),q.batch_sql_handle,2) AS batch_sql_handle",
+        ] {
+            assert!(payloads(Kind::Query, 1, false).contains(column));
+            assert!(!payloads(Kind::Plan, 1, false).contains(column));
         }
     }
 
