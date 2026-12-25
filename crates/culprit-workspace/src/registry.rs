@@ -1,7 +1,9 @@
-//! Maps an engine to its provider. New engines plug in here behind a cargo feature.
+//! Maps an engine to its provider. A new engine is a package `culprit-<engine>-host`, a line in engines.toml and a Cargo
+//! feature with the engine's tag.
 
 #[cfg(feature = "clickhouse")]
 mod clickhouse;
+mod hosts;
 #[cfg(feature = "mssql")]
 pub(crate) mod mssql;
 #[cfg(feature = "mysql")]
@@ -10,8 +12,6 @@ pub(crate) mod mysql;
 mod pgwire;
 #[cfg(feature = "postgres")]
 pub(crate) mod postgres;
-#[cfg(feature = "sqlite")]
-mod sqlite;
 #[cfg(feature = "yugabyte")]
 mod yugabyte;
 
@@ -27,25 +27,27 @@ use culprit_model::{
     feature = "postgres",
     feature = "yugabyte",
     feature = "mysql",
-    feature = "sqlite",
     feature = "clickhouse"
 ))]
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::{connection::ConnectionSpec, recipes::DeclaredReads};
+use culprit_provider_contract::ProviderDeclaration;
 #[cfg(any(
     feature = "mssql",
     feature = "postgres",
     feature = "yugabyte",
     feature = "mysql",
-    feature = "sqlite",
     feature = "clickhouse"
 ))]
 use std::sync::Arc;
 
-/// An engine this build can connect to: its ID, what it declares about its reads, and how to build its provider.
+/// What the package of an engine's adapter says about itself.
+type Declare = fn() -> ProviderDeclaration;
+
+/// An engine whose adapter is still a part of this package: its ID, what it declares about its reads, and how to build
+/// its provider. Once the adapter has a package of its own, a line in engines.toml replaces the row.
 type Installed = (EngineId, DeclaredReads, fn() -> Result<ProviderRegistration>);
 
-/// A new engine is one row here and a file of its own beside this one.
 const INSTALLED: &[Installed] = &[
     #[cfg(feature = "mssql")]
     (engine_ids::MSSQL, culprit_mssql_provider::capture_recipes::DECLARED_READS, mssql_registration),
@@ -57,18 +59,23 @@ const INSTALLED: &[Installed] = &[
     (engine_ids::YUGABYTE, culprit_yugabyte_provider::recipes::DECLARED_READS, yugabyte_registration),
     #[cfg(feature = "mysql")]
     (engine_ids::MYSQL, culprit_mysql_provider::DECLARED_READS, mysql_registration),
-    #[cfg(feature = "sqlite")]
-    (engine_ids::SQLITE, culprit_sqlite_provider::sources::DECLARED_READS, sqlite_registration),
 ];
 
 fn installed(engine: &EngineId) -> Option<&'static Installed> {
     INSTALLED.iter().find(|(id, ..)| id == engine)
 }
 
-/// Every source a scan reads on `engine`, as the engine declares them in its `DECLARED_READS`. Empty for an engine that
-/// this build has no provider for.
+fn declared(engine: &EngineId) -> Option<ProviderDeclaration> {
+    hosts::HOSTS.iter().map(|declare| declare()).find(|declaration| declaration.engine == *engine)
+}
+
+/// Every source that a scan of `engine` reads, as the engine declares them in its `DECLARED_READS`. Empty if this build
+/// can't open the engine.
 pub fn sources(engine: EngineId) -> &'static [Source] {
-    installed(&engine).map_or(&[], |(_, reads, _)| reads.sources)
+    match declared(&engine) {
+        Some(declaration) => declaration.reads.sources,
+        None => installed(&engine).map_or(&[], |(_, reads, _)| reads.sources),
+    }
 }
 
 pub fn provider(spec: &ConnectionSpec) -> Result<Box<dyn Provider>> {
@@ -132,16 +139,7 @@ impl DriverSelectionError {
 
 /// An admitted operation owns the profile, even when the caller installed a
 /// custom roster. Only standalone factories fall back to their built-in profile.
-#[cfg(any(
-    test,
-    feature = "mssql",
-    feature = "postgres",
-    feature = "yugabyte",
-    feature = "mysql",
-    feature = "sqlite",
-    feature = "clickhouse"
-))]
-fn driver_owner(
+pub(crate) fn driver_owner(
     spec: &ConnectionSpec,
     context: &crate::ProviderReadContext,
     expected: EngineId,
@@ -160,18 +158,11 @@ fn driver_owner(
 pub(crate) fn driver_registration(
     engine: &EngineId,
 ) -> std::result::Result<ProviderRegistration, DriverSelectionError> {
+    if let Some(declaration) = declared(engine) {
+        return ProviderRegistration::declared(declaration).map_err(DriverSelectionError::Registration);
+    }
     let (_, reads, register) = installed(engine).ok_or_else(|| DriverSelectionError::NotInstalled(engine.clone()))?;
     Ok(register().map_err(DriverSelectionError::Registration)?.with_rights(reads.rights))
-}
-
-#[cfg(feature = "sqlite")]
-fn sqlite_registration() -> Result<ProviderRegistration> {
-    ProviderRegistration::new(
-        engine_ids::SQLITE,
-        Arc::new(|spec, context| Ok(Box::new(sqlite::SqliteBinding::open(spec, context)?))),
-        crate::ProviderConstructionPolicy::DeferredNativeWork,
-        sqlite::recipes::declarations(),
-    )
 }
 
 #[cfg(feature = "yugabyte")]
@@ -413,8 +404,6 @@ mod tests {
             (engine_ids::YUGABYTE, yugabyte::declarations),
             #[cfg(feature = "mysql")]
             (engine_ids::MYSQL, mysql::recipe_catalog),
-            #[cfg(feature = "sqlite")]
-            (engine_ids::SQLITE, sqlite::recipes::declarations),
         ];
         for (engine, catalog) in catalogs {
             assert_eq!(registration(engine.clone()).unwrap().telemetry_recipes(), catalog(), "{engine:?}");

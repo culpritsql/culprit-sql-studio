@@ -1394,6 +1394,32 @@ class FinalArchitectureTests(unittest.TestCase):
                     BOUNDARIES.verify_direct_owner_dependencies(workspace, [])
                 del workspace.packages[consumer]
 
+    def test_only_a_host_package_joins_an_engine_to_core(self):
+        workspace = self.guard["Workspace"](BOUNDARIES.ROOT)
+        rules = list(BOUNDARIES.final_knowledge_rules(BOUNDARIES.ROOT))
+        contract, host = BOUNDARIES.PROVIDER_CONTRACT, "culprit-sqlite-host"
+        planted = (
+            (host, "culprit-mysql-knowledge", f"{host} depends on culprit-mysql-knowledge, a package of another engine"),
+            (host, "culprit-postgres-family-portable", "a package of another engine"),
+            ("culprit-sqlite-provider", "culprit-core", "only an engine's host package may do"),
+            ("culprit-sqlite-knowledge", contract, "only an engine's host package may do"),
+            (contract, "culprit-sqlite-portable", "it may name no engine"),
+            ("culprit-cli", host, f"culprit-cli directly depends on {host}"),
+            ("culprit-workspace", "culprit-sqlite-provider", "culprit-workspace directly depends on culprit-sqlite-provider"),
+            ("culprit-native-collector", contract, f"culprit-native-collector directly depends on {contract}"),
+        )
+        for package, dependency, message in planted:
+            entries = workspace.packages[package]["dev-dependencies" if package == host else "dependencies"]
+            BOUNDARIES.verify_host_packages(workspace)
+            entries["planted"] = {"package": dependency}
+            with self.subTest(package=package, dependency=dependency), self.assertRaisesRegex(RuntimeError, message):
+                BOUNDARIES.verify_host_packages(workspace)
+                BOUNDARIES.verify_direct_owner_dependencies(workspace, rules)
+            del entries["planted"]
+        del workspace.manifests[host]
+        with self.assertRaisesRegex(RuntimeError, f"disagree about {host}"):
+            BOUNDARIES.verify_host_packages(workspace)
+
     def test_live_provider_execution_stops_at_native_applications(self):
         workspace = self.fixture()
         workspace.packages.update({

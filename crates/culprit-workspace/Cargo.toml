@@ -21,7 +21,7 @@ mssql = ["dep:culprit-mssql-provider"]
 postgres = ["dep:culprit-postgres-provider", "dep:culprit-pgwire-host", "culprit-native-collector?/postgres"]
 yugabyte = ["dep:culprit-yugabyte-provider", "dep:culprit-pgwire-host"]
 mysql = ["dep:culprit-mysql-provider"]
-sqlite = ["dep:culprit-sqlite-provider"]
+sqlite = ["dep:culprit-sqlite-host"]
 clickhouse = ["dep:culprit-clickhouse-provider", "dep:culprit-clickhouse-portable"]
 collector = ["dep:culprit-native-collector", "evidence"]
 # Offline test captures bind portable engine facts. They never turn on a provider or a collector.
@@ -118,7 +118,7 @@ culprit-postgres-provider = { workspace = true, optional = true }
 culprit-clickhouse-provider = { workspace = true, optional = true }
 culprit-yugabyte-provider = { workspace = true, optional = true }
 culprit-mysql-provider = { workspace = true, optional = true }
-culprit-sqlite-provider = { workspace = true, optional = true }
+culprit-sqlite-host = { workspace = true, optional = true }
 culprit-notify = { workspace = true, optional = true }
 culprit-notify-slack = { workspace = true, optional = true }
 culprit-notify-teams = { workspace = true, optional = true }

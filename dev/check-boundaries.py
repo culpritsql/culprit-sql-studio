@@ -411,7 +411,7 @@ def final_knowledge_rules(root):
         if owner == family:
             consumers = {packages[client] for client in FAMILY_CLIENTS}
         else:
-            consumers = {"culprit-core", KNOWLEDGE_ROSTER, f"culprit-{owner}-provider"}
+            consumers = {"culprit-core", KNOWLEDGE_ROSTER, f"culprit-{owner}-provider", f"culprit-{owner}-host"}
             if owner in FAMILY_CLIENTS:
                 allowed |= {packages[family], scopes[family]}
         yield owner, package, allowed, consumers
@@ -428,16 +428,40 @@ READER_ADAPTER_PREFIXES = ("culprit-store-", "culprit-blob-", "culprit-auth-")
 NATIVE_APPLICATIONS = frozenset({"culprit-app", "culprit-cli", "culprit-mcp"})
 
 
-# The traits that an engine's adapter implements, and the plain record it hands to Workspace.
-PROVIDER_CONTRACT = "culprit-provider-contract"
+PROVIDER_CONTRACT = "culprit-provider-contract"  # The traits that an engine's adapter implements, and their data.
+
+
+def host_packages(workspace):
+    """The package that joins an engine's provider to Core, for each engine that has one."""
+    return {package: path.parts[2] for package, path in workspace.manifests.items() if path.match("crates/engines/*/host/Cargo.toml")}
+
+
+def verify_host_packages(workspace, manifest=BUILTIN_MANIFEST):
+    """Only a host package stands above Core, it knows no engine but its own, and Workspace reaches it through the list."""
+    hosts = host_packages(workspace)
+    declared = {f"culprit-{owner.tag}-host": owner.tag for owner in manifest.owners if owner.host}
+    if unknown := declared.items() ^ hosts.items():
+        raise RuntimeError(f"engines.toml and crates/engines/*/host disagree about {', '.join(sorted(name for name, _ in unknown))}")
+    engine_of = {package: path.parts[2] for package, path in workspace.manifests.items() if path.parts[:2] == ("crates", "engines")}
+    for package in sorted({*engine_of, PROVIDER_CONTRACT}):
+        own = {hosts.get(package), FAMILY_PATH.parent.name if hosts.get(package) in FAMILY_CLIENTS else None, None}
+        direct = workspace.dependencies(package, include_dev=True).items()
+        for dependency in {declaration.get("package", alias) for alias, declarations in direct for declaration in declarations}:
+            if package == PROVIDER_CONTRACT and dependency in engine_of:
+                raise RuntimeError(f"{package} depends on {dependency}, but it may name no engine")
+            if package in engine_of and package not in hosts and dependency in {"culprit-core", PROVIDER_CONTRACT}:
+                raise RuntimeError(f"{package} depends on {dependency}, which only an engine's host package may do")
+            if package in hosts and engine_of.get(dependency) not in own:
+                raise RuntimeError(f"{package} depends on {dependency}, a package of another engine")
 
 
 def verify_direct_owner_dependencies(workspace, knowledge_rules):
     allowed_consumers = {package: consumers for _, package, _, consumers in knowledge_rules}
+    hosts = host_packages(workspace)
     # Native paging and connection lifecycle belong to live readers. Cancellation
     # alone must never make evidence, notifications or storage import those readers.
-    allowed_consumers["culprit-read"] = SOURCES | {PROVIDER_CONTRACT, "culprit-workspace", NATIVE_COLLECTOR, "culprit-pgwire", PGWIRE_HOST, DRIVER_STREAM}
-    allowed_consumers[PROVIDER_CONTRACT] = {"culprit-workspace"}
+    allowed_consumers["culprit-read"] = SOURCES | set(hosts) | {PROVIDER_CONTRACT, "culprit-workspace", NATIVE_COLLECTOR, "culprit-pgwire", PGWIRE_HOST, DRIVER_STREAM}
+    allowed_consumers |= {PROVIDER_CONTRACT: {"culprit-workspace", *hosts}, **{host: {"culprit-workspace"} for host in hosts}}
     allowed_consumers[DRIVER_STREAM] = STREAM_CONSUMERS
     allowed_consumers["culprit-workspace"] = NATIVE_APPLICATIONS
     allowed_consumers[KNOWLEDGE_ROSTER] = {"culprit-core"}
@@ -447,7 +471,9 @@ def verify_direct_owner_dependencies(workspace, knowledge_rules):
     for application in NATIVE_APPLICATIONS:
         allowed_consumers[application] = {"culprit-cli"} if application == "culprit-mcp" else set()
     for owner in workspace.packages:
-        if owner in SOURCES or owner.startswith("culprit-notify-"):
+        if (host := f"{owner.removesuffix('-provider')}-host") in hosts and owner in SOURCES:
+            allowed_consumers[owner] = {host}
+        elif owner in SOURCES or owner.startswith("culprit-notify-"):
             allowed_consumers[owner] = {"culprit-workspace"}
         elif owner != STORE_REGISTRY and owner.startswith(READER_ADAPTER_PREFIXES):
             allowed_consumers[owner] = {"culprit-workspace", STORE_REGISTRY}
@@ -592,6 +618,7 @@ def verify_final_graphs(root=ROOT):
     workspace_guard = runpy.run_path(str(root / "dev/warehouse-read-boundary.py"))
     workspace = workspace_guard["Workspace"](root)
     verify_final_manifest_graphs(workspace, FINAL_ROOTS | STORES | RECOVERY, knowledge_rules)
+    verify_host_packages(workspace)
     verify_isolated_source_manifests(workspace)
     verify_sqlite_knowledge_manifests(workspace, knowledge_rules)
     verify_warehouse_reader_manifests(workspace_guard, workspace)
@@ -4947,6 +4974,7 @@ def verify_source_only(*, overlay=None):
     knowledge_rules = list(final_knowledge_rules(ROOT))
     workspace = guard["Workspace"](ROOT, overlay)
     verify_final_manifest_graphs(workspace, FINAL_ROOTS | STORES | RECOVERY, knowledge_rules)
+    verify_host_packages(workspace)
     verify_isolated_source_manifests(workspace)
     verify_sqlite_knowledge_manifests(workspace, knowledge_rules)
     verify_warehouse_reader_manifests(guard, workspace)

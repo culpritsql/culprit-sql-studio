@@ -1,10 +1,9 @@
 //! Compose settled SQLite file reads using the admitted host interfaces.
 mod capture;
 mod observation;
-pub(super) mod recipes;
+mod recipes;
 #[cfg(test)]
 mod tests;
-use crate::{Provider, ProviderReadContext, ProviderReads, TelemetryProvider};
 use culprit_core::{LiveState, SnapshotAcquisition};
 use culprit_model::ComponentVersion;
 use culprit_model::{
@@ -16,14 +15,29 @@ use culprit_model::{
 use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_protocol::SourceShutdown;
 use culprit_protocol::connection::ConnectionSpec;
+use culprit_provider_contract::{
+    Provider, ProviderConstructionPolicy, ProviderDeclaration, ProviderReadContext, ProviderReads, TelemetryProvider,
+};
 use culprit_sqlite_provider::{SqliteProvider, component_version};
 
-pub(super) struct SqliteBinding(SqliteProvider);
+pub fn declaration() -> ProviderDeclaration {
+    ProviderDeclaration {
+        engine: culprit_portable_roster::engine_ids::SQLITE,
+        reads: culprit_sqlite_provider::sources::DECLARED_READS,
+        construction: ProviderConstructionPolicy::DeferredNativeWork,
+        open: |spec, owner, context| Ok(Box::new(SqliteBinding::open(spec, owner, &context)?)),
+        recipes: recipes::declarations(),
+        // Its reads are declared without an approval, so there is none to check.
+        builtin_safety: None,
+        profile_selectors: Vec::new(),
+    }
+}
+
+struct SqliteBinding(SqliteProvider);
 
 impl SqliteBinding {
-    pub(super) fn open(spec: &ConnectionSpec, context: ProviderReadContext) -> Result<Self> {
-        let owner = super::driver_owner(spec, &context, culprit_portable_roster::engine_ids::SQLITE)?;
-        let observer = observation::observe(&context);
+    fn open(spec: &ConnectionSpec, owner: Engine, context: &ProviderReadContext) -> Result<Self> {
+        let observer = observation::observe(context);
         let driver = SqliteProvider::new_in(spec, owner, observer)?;
         context.complete_reader_coverage();
         Ok(Self(driver))

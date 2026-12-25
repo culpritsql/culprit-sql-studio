@@ -1,9 +1,9 @@
 //! Select a bounded file read and bind its native rows to the common snapshot pager.
 
 use super::{SqliteBinding, recipes};
-use crate::{TelemetryProvider, TelemetryRequest};
 use culprit_core::facts::sqlite::selected::SelectedPageBinding;
 use culprit_model::Result;
+use culprit_provider_contract::{TelemetryProvider, TelemetryRequest};
 use culprit_read::SnapshotSource;
 
 #[async_trait::async_trait]

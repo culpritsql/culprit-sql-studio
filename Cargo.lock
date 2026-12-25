@@ -1826,6 +1826,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "culprit-sqlite-host"
+version = "0.7.3"
+dependencies = [
+ "async-trait",
+ "culprit-core",
+ "culprit-model",
+ "culprit-plans",
+ "culprit-portable-roster",
+ "culprit-process",
+ "culprit-protocol",
+ "culprit-provider-contract",
+ "culprit-read",
+ "culprit-sqlite-provider",
+ "rusqlite",
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "culprit-sqlite-knowledge"
 version = "0.7.3"
 dependencies = [
@@ -2006,8 +2026,8 @@ dependencies = [
  "culprit-provider-contract",
  "culprit-querylog",
  "culprit-read",
+ "culprit-sqlite-host",
  "culprit-sqlite-portable",
- "culprit-sqlite-provider",
  "culprit-store-adx",
  "culprit-store-clickhouse",
  "culprit-store-registry",

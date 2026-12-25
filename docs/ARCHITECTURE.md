@@ -361,6 +361,14 @@ Pagination contracts: [AWS CLI](https://docs.aws.amazon.com/cli/latest/userguide
 background collection. Pass the smallest interface the caller needs. The package holds the traits and their data. It
 names no engine and decides nothing.
 
+An engine's `host/` package joins its provider to Core. It is the only package of an engine that depends on Core, it
+knows no other engine, and Workspace alone depends on it. It hands over one
+[`ProviderDeclaration`](../crates/culprit-provider-contract/src/declaration.rs), whose fields all need an answer.
+Workspace finds it through a [generated list](../crates/culprit-workspace/src/registry/hosts.rs), which a Cargo feature
+with the engine's tag switches on. Workspace also checks, once for every engine, that a connection belongs to the engine
+that opens it. [SQLite](../crates/engines/sqlite/host/src/lib.rs) works this way. The adapters of the other engines are
+still a part of Workspace.
+
 | Interface | What the caller can do |
 |---|---|
 | `ProviderReads` | Identify and probe the engine, acquire a scan and its populations, read lock and wait details, inspect stored plans, progress and change history, and check source shutdown. The [change reader](../crates/culprit-workspace/src/changes.rs) accepts this interface. |
@@ -1794,16 +1802,15 @@ recorded observations and real source behavior.
 | Register portable formats | Add the owner to [engines.toml](../crates/culprit-portable-roster/engines.toml), then run `python3 -B dev/engine-roster.py --write`. Review presentation order, comparison order and codec priorities. | The generator validates identities and priorities. `--check` detects stale generated Rust and Cargo files. Reviewers verify precedence on ambiguous input. |
 | Declare native evidence | Add `knowledge/` for declared reads with the right that each one needs on each platform, typed facts, coverage, interpretations, checks, sections, messages and replay. Use Model, Protocol and Check Kit contracts. Keep public formats in `portable/`. | The compiler checks types. Source-catalog and owner tests check registration, missing data, resets, scope and replay. |
 | Assemble native reports | Add one entry to [Core’s native registry](../crates/culprit-core/src/engines/native/registry.rs) with the native spec and its analysis policy, or classify a portable-only engine in the [registry test](../crates/culprit-core/src/engines/native/registry/tests.rs). The request roster controls admission independently. | Exhaustive matches catch missing variants. Test both live and retained inputs in the Workspace suite. |
-| Install a driver | Add `provider/` for credentials supplied by the host, read-only sessions, budgets and settlement. Implement `ProviderReads` and `Provider` in the Workspace adapter and add its row, with its feature, its `DECLARED_READS` and its factory, to the [Workspace registry](../crates/culprit-workspace/src/registry.rs). | The compiler and boundary checks cover the dependency direction. The [interruption suite](../tests/support/interruptions.rs) covers cancellation, lost replies, time limits and native settlement. Exercise the featureless host and incomplete reads. |
+| Install a driver | Add `provider/` for credentials supplied by the host, read-only sessions, budgets and settlement. Add `host/`, implement `ProviderReads` and `Provider` there and return a `ProviderDeclaration` with its `DECLARED_READS`. Set `host = true` for the engine in [engines.toml](../crates/culprit-portable-roster/engines.toml), run the generator, and add the optional dependency and the feature to Workspace's manifest. | The compiler requires every field of the declaration. The boundary check refuses a host package that knows another engine, and any other package of an engine that depends on Core. The [interruption suite](../tests/support/interruptions.rs) covers cancellation, lost replies, time limits and native settlement. Exercise the featureless host and incomplete reads. |
 | Publish contracts | Refresh the owner catalogs, [TypeScript bindings](#2-the-snapshot) and [dependency page](DEPENDENCIES.md#refresh-this-page). Verify CLI, MCP, desktop and browser behavior for the supported operations. | Catalog, binding, dependency and UI checks catch drift. Review the rendered wording and qualify native reads with live fixtures. |
 
 ### Extension proof
 
 The [new engine trial](../dev/new_engine_trial.py) adds a small engine to a scratch copy and takes a scan of it through
 the Workspace registry to a report and to a shared copy. The script lists every edit that engine needs in a shared file:
-two enum variants, one name in the [table of answers](../crates/culprit-core/src/facts/ask.rs) and one registry line in
-Core, one registration in Workspace, one roster row, three `mod` lines and two dependency lines. It fails when that
-engine needs anything else. It has one fact and no checks or operational reads of its own: each of those is one more line
+one registry line and two `mod` lines in Core, one roster row, two dependency lines and two feature lines. It fails when
+that engine needs anything else. It has one fact and no checks or operational reads of its own: each of those is one more line
 in Core's lists. Run it with `python3 -B dev/new_engine_trial.py <scratch folder>`. It compiles Core and Workspace, and
 the Guards workflow runs it for every pull request.
 

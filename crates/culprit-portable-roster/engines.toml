@@ -154,6 +154,8 @@ presentation_rank = 4
 comparison_rank = 5
 sql_syntax = "sqlite"
 products = ["sqlite"]
+# Its adapter is the package culprit-sqlite-host. Without this line, the adapter is still a part of Workspace.
+host = true
 
 [engines.knowledge]
 package = "culprit-sqlite-knowledge"

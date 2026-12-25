@@ -1,14 +1,12 @@
-use super::super::tests::open;
 use super::*;
-use crate::{TelemetryProvider, TelemetryRequest};
-use culprit_core::telemetry::NativeDataset;
+use crate::tests::{foreign_dataset, open};
 use culprit_model::error::ErrorCode;
 use culprit_model::identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::RecipePurpose;
 use culprit_protocol::connection::ConnectionSpec;
 use culprit_protocol::recipes::recipe_catalog_is_valid;
 use culprit_protocol::{CollectionBudget, CollectionSubject};
+use culprit_provider_contract::{TelemetryProvider, TelemetryRequest};
 use std::path::PathBuf;
 
 fn unopened_path(label: &str) -> PathBuf {
@@ -67,11 +65,7 @@ fn unsupported_native_scope_and_sources_never_borrow_a_file_recipe() {
     };
     let mut activity = request(SnapshotDataset::Settings, CollectionBudget::default());
     activity.selection = CollectionSelection::plain_activity();
-    for request in [
-        shared,
-        activity,
-        request(SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::TaskSpace)), CollectionBudget::default()),
-    ] {
+    for request in [shared, activity, request(foreign_dataset(), CollectionBudget::default())] {
         assert_eq!(select(&request).err().expect("unregistered request").code, ErrorCode::Unsupported);
         assert!(declarations().iter().all(|recipe| !recipe.accepts(&request)));
         assert_eq!(

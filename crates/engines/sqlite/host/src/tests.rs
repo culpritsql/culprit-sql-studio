@@ -1,6 +1,4 @@
 use super::*;
-use crate::{ProviderReadContext, ProviderReadObservation, TelemetryRequest};
-use culprit_core::telemetry::NativeDataset;
 use culprit_model::{
     CaptureIdentity, error::Result, error_detail::CollectionStop, interactive::ExplainMode,
     snapshot_options::SnapshotOptions,
@@ -11,14 +9,24 @@ use culprit_protocol::{CollectionBudget, CollectionSubject, CollectionTarget, So
 
 use culprit_core::telemetry::*;
 use culprit_model::error::ErrorCode;
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::connection::ConnectionSpec;
+use culprit_provider_contract::{ProviderReadContext, ProviderReadObservation, TelemetryRequest};
 use std::{path::PathBuf, time::Duration};
 
 use rusqlite::Connection;
 
+pub(super) fn owner() -> Engine {
+    let sqlite = culprit_portable_roster::engine_ids::SQLITE;
+    culprit_portable_roster::builtin_roster().require(&sqlite).unwrap()
+}
+
 pub(super) fn open(spec: &ConnectionSpec) -> Result<SqliteBinding> {
-    SqliteBinding::open(spec, ProviderReadContext::unobserved())
+    SqliteBinding::open(spec, owner(), &ProviderReadContext::unobserved())
+}
+
+/// A dataset that only another engine has.
+pub(super) fn foreign_dataset() -> SnapshotDataset {
+    serde_json::from_str(r#"{"mssql":"task-space"}"#).unwrap()
 }
 
 #[test]
@@ -30,9 +38,7 @@ fn unsupported_task_space_is_refused_before_opening_the_native_file() {
     .unwrap();
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
-            MssqlDataset::TaskSpace,
-        ))),
+        selection: CollectionSelection::plain_snapshot(foreign_dataset()),
         budget: CollectionBudget::default(),
     };
     assert_eq!(
@@ -85,7 +91,7 @@ async fn run_refuses_to_explain_a_pragma_without_changing_temp_directory() {
     const CHILD: &str = "CULPRIT_SQLITE_EXPLAIN_PRAGMA_TEST_CHILD";
     if std::env::var_os(CHILD).is_none() {
         let mut command = culprit_process::fixture::test_process_command(
-            "registry::sqlite::tests::run_refuses_to_explain_a_pragma_without_changing_temp_directory",
+            "tests::run_refuses_to_explain_a_pragma_without_changing_temp_directory",
         );
         command.env(CHILD, "1");
         let output = culprit_process::run_output(command).await.unwrap();
@@ -388,7 +394,8 @@ async fn original_file_owner_reports_setup_but_keeps_direct_statements_explicitl
     let context = operation.context();
     let binding = SqliteBinding::open(
         &ConnectionSpec { database: Some(fixture.0.to_string_lossy().into()), ..Default::default() },
-        context,
+        self::owner(),
+        &context,
     )
     .unwrap();
     let result = binding.run("SELECT 'private-direct-canary'", 1).await.unwrap();

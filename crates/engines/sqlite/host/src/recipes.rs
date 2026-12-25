@@ -17,7 +17,7 @@ fn descriptor(read: &Read) -> RecipeDescriptor {
     }
 }
 
-pub(in crate::registry) fn declarations() -> Vec<RecipeDescriptor> {
+pub(super) fn declarations() -> Vec<RecipeDescriptor> {
     READS.iter().map(descriptor).collect()
 }
 
