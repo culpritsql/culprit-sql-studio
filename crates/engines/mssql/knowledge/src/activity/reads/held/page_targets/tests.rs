@@ -104,7 +104,7 @@ async fn a_request_that_advances_keeps_its_original_wait_and_independently_quali
     assert!(observation.target.is_some());
     assert!(observation.statement_identity.is_none());
     // The row that showed the wait names this statement, whatever the request runs now.
-    assert!(matches!(&observation.request.statement, DefinitionPayload::Available { text, .. } if text == "SELECT 1"));
+    assert!(matches!(&observation.request.statement, DefinitionPayload::Available { text, .. } if text == "SELECT ?"));
 }
 #[tokio::test]
 async fn first_or_second_azure_pressure_deferral_stops_optional_work_without_more_sql_or_identity_probes() {

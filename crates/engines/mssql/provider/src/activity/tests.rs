@@ -202,7 +202,7 @@ async fn requests_without_a_statement_get_their_batch_from_one_live_read_and_non
     }
     assert_eq!(interactive.query_count(), 2);
     let read = &interactive.session().calls[1];
-    assert_eq!((&read.sql, read.limit), (&query(), 2));
+    assert_eq!((&read.sql, read.limit), (&query(), 1), "both run the same batch");
     let most = CollectionBudget::default().max_sql_bytes;
     assert!(xml_parameter(read).contains(&format!("largest=\"{most}\"")));
     let mut exporting = baseline_reader(rows);
