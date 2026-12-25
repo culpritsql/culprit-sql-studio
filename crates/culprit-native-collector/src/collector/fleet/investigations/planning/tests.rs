@@ -30,21 +30,7 @@ async fn sealed_original_and_cost_evidence_prepare_one_verified_candidate_withou
 
 #[tokio::test]
 async fn a_native_lock_wait_without_duration_selects_its_question_but_unqualified_cost_cannot_open_or_enroll_it() {
-    let fixture = crate::capture_fixtures::investigations::investigation_fixture();
-    let mut record = fixture.baseline_record.record;
-    let TelemetryRecord::Activity(row) = &mut record else { panic!("original native Activity point") };
-    row.waiting_on_lock = Some(true);
-    row.blocking_status = ActivityBlockingStatus::Unknown;
-    row.elapsed_ms = Some(culprit_model::Counter::new(40_000));
-    let wait = row.wait.as_mut().unwrap();
-    wait.class = None;
-    wait.identified_resources.clear();
-    wait.native_type = Some("native-lock-wait".into());
-    wait.elapsed_ms = None;
-    wait.owners.clear();
-    let mut harness = Harness::with_activity(Frame { source: fixture.baseline_source, records: vec![record] }).await;
-    harness.backend.recipe.id = "fixture.focused-blocking".into();
-    harness.backend.recipe.selector = RecipeSelector::Focused(FocusedRecipeKind::Blocking);
+    let mut harness = lock_wait().await;
     harness.backend.recipe.admission = RecipeAdmission::Unqualified;
     let page = harness.outbox.diagnostic_checkpoints(DIAGNOSTIC_CONTROLLER_VERSION, None, 10).await.unwrap();
     let episodes = &page.checkpoints[0].episodes;
@@ -60,6 +46,49 @@ async fn a_native_lock_wait_without_duration_selects_its_question_but_unqualifie
     assert_eq!(harness.backend.calls.opened.load(Ordering::SeqCst), 0);
     assert_eq!(harness.backend.calls.captured.load(Ordering::SeqCst), 0);
     assert!(harness.journal.focused_intents().await.unwrap().is_empty());
+}
+
+/// What the holder of a lock runs can be gone in seconds. A request that is only slow runs on.
+#[tokio::test]
+async fn the_first_question_about_a_lock_wait_goes_before_the_polls_and_no_other_one() {
+    let mut waits = lock_wait().await;
+    let recipe = &waits.backend.recipe;
+    waits.backend.recipe.admission = RecipeAdmission::BuiltinSafety(Box::new(BuiltinRecipeSafety {
+        id: "fixture.lock-wait-safety".into(),
+        version: 1,
+        recipe_id: recipe.id.clone(),
+        recipe_version: recipe.version,
+        purpose: recipe.purpose,
+        selector: recipe.selector.clone(),
+        component: waits.backend.component.clone(),
+        templates_sha256: digest(b"the statements of the question"),
+        budget: recipe.budget.clone(),
+    }));
+    for (mut harness, before_polls) in [(waits, true), (Harness::new(1).await, false)] {
+        let question = harness.prepare(&CancellationToken::new()).await.unwrap().pop().unwrap();
+        assert!(question.job.first_seen_at.is_some());
+        assert_eq!(question.job.before_polls, before_polls, "{}", question.job.recipe_id);
+    }
+}
+
+/// One request that waits for a lock. The server names neither the session that holds it nor the time.
+async fn lock_wait() -> Harness {
+    let fixture = crate::capture_fixtures::investigations::investigation_fixture();
+    let mut record = fixture.baseline_record.record;
+    let TelemetryRecord::Activity(row) = &mut record else { panic!("original native Activity point") };
+    row.waiting_on_lock = Some(true);
+    row.blocking_status = ActivityBlockingStatus::Unknown;
+    row.elapsed_ms = Some(culprit_model::Counter::new(40_000));
+    let wait = row.wait.as_mut().unwrap();
+    wait.class = None;
+    wait.identified_resources.clear();
+    wait.native_type = Some("native-lock-wait".into());
+    wait.elapsed_ms = None;
+    wait.owners.clear();
+    let mut harness = Harness::with_activity(Frame { source: fixture.baseline_source, records: vec![record] }).await;
+    harness.backend.recipe.id = "fixture.focused-blocking".into();
+    harness.backend.recipe.selector = RecipeSelector::Focused(FocusedRecipeKind::Blocking);
+    harness
 }
 
 #[tokio::test]

@@ -18,8 +18,9 @@ pub(super) fn focused_job(
     target: &FleetTarget,
     cooldown_seconds: u32,
     first_seen_at: Option<DateTime<Utc>>,
+    before_polls: bool,
 ) -> Result<FocusedJob> {
-    scheduler::focused_job(NativeSchedule::identity(intent)?, target, cooldown_seconds, first_seen_at)
+    scheduler::focused_job(NativeSchedule::identity(intent)?, target, cooldown_seconds, first_seen_at, before_polls)
 }
 
 pub(super) fn matches_intent(job: &FocusedJob, intent: &DiagnosticInvestigationIntent) -> bool {
@@ -56,7 +57,7 @@ mod tests {
             admission_group: "shared".into(),
             schedules: Vec::new(),
         };
-        let job = focused_job(&fixture.intent, &target, 60, None).unwrap();
+        let job = focused_job(&fixture.intent, &target, 60, None, false).unwrap();
         assert!(matches_intent(&job, &fixture.intent));
         assert_eq!(job.key, fixture.intent.key().unwrap());
         assert_eq!(&job.budget, fixture.intent.qualification.budget());

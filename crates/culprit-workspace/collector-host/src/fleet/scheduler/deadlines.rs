@@ -358,7 +358,10 @@ impl<N: Clone + Eq> Scheduler<N> {
                 && pool.pressure.rests_until(&pending.job.target) <= now
                 && !self.holds(resource, &pending.job.target)
         });
-        questions.any(|pending| last.question_goes_first_at(pending).is_some_and(|at| at <= now))
+        let goes_first = |pending: &FocusedAdmission| {
+            self.follows_its_poll(pending) || last.question_goes_first_at(pending).is_some_and(|at| at <= now)
+        };
+        questions.any(goes_first)
             || self
                 .jobs
                 .iter()

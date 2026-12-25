@@ -1,8 +1,8 @@
 //! A poll that starts late doesn't see what began and ended before it. All reads share one slot, so a read that may
 //! start although a poll comes soon asks here whether every poll behind it would still be in time.
 use super::{
-    CollectionBudget, Duration, FleetSchedule, FocusedJob, Outcome, OutcomeKind, ScheduleClass, ScheduledCollection,
-    ScheduledJob, Scheduler, native_reservation,
+    CollectionBudget, Duration, FleetSchedule, FocusedAdmission, FocusedJob, Outcome, OutcomeKind, ScheduleClass,
+    ScheduledCollection, ScheduledJob, Scheduler, native_reservation,
 };
 
 /// How long a read that finds no such place goes on looking for one. Then it starts anyway, or it never would beside
@@ -90,6 +90,21 @@ impl<N: Clone + Eq> Scheduler<N> {
             let longest = self.questions.entry(pending.job.recipe_id.clone()).or_default();
             *longest = (*longest).max(elapsed);
         }
+    }
+
+    /// Whether this question asks about a lock wait that the last poll of its database found, and no other one has asked
+    /// since then. It may go before the polls that are due if all of them still start in time. Not while a load may still
+    /// be too high: each refusal puts the next look at the load off, and a deadlock poll has to get through in between.
+    pub(super) fn follows_its_poll(&self, question: &FocusedAdmission) -> bool {
+        let target = &question.job.target;
+        let polls = self.jobs.iter().filter(|pending| {
+            pending.job.target == *target
+                && matches!(pending.job.schedule.collection, ScheduledCollection::Activity { .. })
+        });
+        let polled = polls.filter_map(|pending| pending.last_start).max();
+        let is_high = self.resources.get(&question.job.resource).is_some_and(|pool| pool.pressure.is_high(target));
+        let is_first = question.job.before_polls && question.hurries();
+        is_first && !is_high && polled > self.asked_before_polls.get(target).copied()
     }
 
     /// Whether a poll that is due hasn't had a turn since the last read of another kind or the last question started.

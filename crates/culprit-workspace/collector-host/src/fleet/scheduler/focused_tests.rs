@@ -285,6 +285,7 @@ fn job(inventory: &FleetInventory, seed: &str, recipe: &str) -> FocusedJob {
         },
         cooldown_seconds: 60,
         first_seen_at: None,
+        before_polls: false,
         refused_before: false,
     };
     assert!(value.is_valid());
@@ -998,6 +999,7 @@ mod early_retries;
 mod expired_starts;
 mod first_followups;
 mod full_pool;
+mod lock_waits;
 mod poll_gaps;
 mod pressure;
 

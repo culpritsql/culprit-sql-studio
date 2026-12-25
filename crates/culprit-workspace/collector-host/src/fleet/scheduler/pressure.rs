@@ -65,6 +65,11 @@ impl Pressure {
         self.latest(target, |rest| rest.until)
     }
 
+    /// Whether a load of this target was too high, and no read has measured since that it is low enough.
+    pub fn is_high(&self, target: &str) -> bool {
+        self.rests.keys().any(|load| load.concerns(target))
+    }
+
     /// When the next poll of this target may start.
     pub(super) fn next_poll(&self, target: &str, has_check: bool) -> Duration {
         self.latest(target, |rest| if has_check || rest.holds_all { rest.next_try } else { Duration::ZERO })

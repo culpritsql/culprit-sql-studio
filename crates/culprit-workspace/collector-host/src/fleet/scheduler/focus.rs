@@ -9,6 +9,7 @@ pub fn focused_job<D>(
     target: &collector_fleet::FleetTarget<D>,
     cooldown_seconds: u32,
     first_seen_at: Option<DateTime<Utc>>,
+    before_polls: bool,
 ) -> Result<FocusedJob> {
     if target.subject != intent.subject {
         return Err(locate_error!(state_failed()));
@@ -27,6 +28,7 @@ pub fn focused_job<D>(
         budget: intent.budget.clone(),
         cooldown_seconds,
         first_seen_at,
+        before_polls,
         refused_before: false,
     };
     if !job.is_valid() {

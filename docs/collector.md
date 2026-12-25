@@ -1559,6 +1559,14 @@ seconds at most. After its pool has refused a follow-up, one read can go first, 
 that was refused because the server is at its limit stays a first one. A repeated one waits 60 seconds. When a complete
 poll shows that the request has ended, its open question is closed as gone and nothing is read for it.
 
+The first follow-up about a lock wait also goes before the polls that are due, because the statement that took the lock
+can be gone in seconds. It does that once after each activity poll of its database, and only if every poll still starts
+within one and a quarter of its period. After a refusal it waits its turn again until a read has measured that the load
+is low enough, so that a deadlock poll always gets through in between. For the time that is left the collector uses the
+longest time that such a follow-up took since the last start, and a quarter more. Until it has asked one, the whole time
+limit counts, and the polls can go first. In simulated hours with up to three databases in a pool it started within 10
+seconds of its poll.
+
 All reads of a collector share one slot, so its polls also decide whether a follow-up fits. A follow-up of 15 seconds
 needs a gap of 24 seconds: 5 to start, 15 to read, 2 to stop and 2 of rest before the next poll. With 3 seconds for a
 poll and 2 of rest after it, there is room for about 7 polls a minute or 55 in five minutes. A database with an

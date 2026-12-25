@@ -101,7 +101,7 @@ async fn enroll_at(
     at: u64,
 ) -> FocusedJob {
     let target = fixture.inventory.targets.iter().find(|target| target.subject == intent.subject()).unwrap();
-    let job = crate::collector::fleet::schedule::focused_job(intent, target, 60, None).unwrap();
+    let job = crate::collector::fleet::schedule::focused_job(intent, target, 60, None, false).unwrap();
     let update = enrollment(scheduler, job.clone(), at);
     scheduler.persisted(journal.enqueue_focused(intent.clone(), update).await.unwrap()).unwrap();
     job
@@ -182,7 +182,7 @@ async fn completed_database_and_shared_stages_survive_a_failed_retirement_restar
         let target = fixture.inventory.targets.iter().find(|target| target.subject == newer.subject()).unwrap();
         let update = enrollment(
             &mut scheduler,
-            crate::collector::fleet::schedule::focused_job(&newer, target, 60, None).unwrap(),
+            crate::collector::fleet::schedule::focused_job(&newer, target, 60, None, false).unwrap(),
             180,
         );
         assert!(journal.enqueue_focused(newer, update).await.is_err(), "each completed physical stage stays completed");
@@ -425,7 +425,7 @@ async fn an_incidents_next_question_is_stored_beside_the_one_whose_result_the_ar
     unaware.restore(journal.scheduler().await.unwrap().unwrap(), elapsed(60), wall(60)).unwrap();
     let first = enroll_at(&fixture, &journal, &mut scheduler, &tasks, 60).await;
     let target = fixture.inventory.targets.iter().find(|target| target.subject == general.subject()).unwrap();
-    let job = crate::collector::fleet::schedule::focused_job(&general, target, 60, None).unwrap();
+    let job = crate::collector::fleet::schedule::focused_job(&general, target, 60, None, false).unwrap();
     let update = enrollment(&mut unaware, job, 60);
     let error = journal.enqueue_focused(general.clone(), update).await.unwrap_err();
     assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Conflict)));

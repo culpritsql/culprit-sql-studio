@@ -310,6 +310,8 @@ pub struct Scheduler<N> {
     families: BTreeMap<String, Duration>,
     /// How long each kind of question held the slot at most in this run, by its recipe.
     questions: BTreeMap<String, Duration>,
+    /// When each database was last asked in this run what a lock wait can't wait for.
+    asked_before_polls: BTreeMap<String, Duration>,
     sequence: u64,
     active: Option<Admission>,
     completed: Option<WorkKey>,
@@ -411,6 +413,7 @@ impl<N: Clone + Eq> Scheduler<N> {
             held_targets: BTreeSet::new(),
             families,
             questions: BTreeMap::new(),
+            asked_before_polls: BTreeMap::new(),
             sequence,
             active: None,
             completed: None,
@@ -484,6 +487,9 @@ impl<N: Clone + Eq> Scheduler<N> {
             !reads_first.contains(question.job.resource.as_str())
                 && deadlines.question_goes_first_at(question).is_some_and(|at| at <= now)
         };
+        let follows_its_poll = |question: &FocusedAdmission| {
+            self.follows_its_poll(question) && deadlines.leaves_polls(now, self.question_takes(&question.job))
+        };
         let follow_up = self
             .focused
             .iter()
@@ -493,7 +499,8 @@ impl<N: Clone + Eq> Scheduler<N> {
             })
             .max_by_key(|(key, pending)| {
                 let waits_for_read = reads_first.contains(pending.job.resource.as_str());
-                (!waits_for_read, goes_before_polls(pending), pending.precedence(), Reverse(*key))
+                let first = (follows_its_poll(pending), goes_before_polls(pending));
+                (!waits_for_read, first, pending.precedence(), Reverse(*key))
             });
         let scheduled = self
             .jobs
@@ -501,7 +508,8 @@ impl<N: Clone + Eq> Scheduler<N> {
             .enumerate()
             .filter(|(_, pending)| {
                 let goes_before = |question: &FocusedAdmission| {
-                    (deadlines.rank(pending, now) == Rank::Poll && !goes_before_polls(question))
+                    let is_ahead = goes_before_polls(question) || follows_its_poll(question);
+                    (deadlines.rank(pending, now) == Rank::Poll && !is_ahead)
                         || (pending.job.resource == question.job.resource && goes_before_questions(pending))
                 };
                 follow_up.is_none_or(|(_, question)| goes_before(question)) && starts(pending)
@@ -515,6 +523,9 @@ impl<N: Clone + Eq> Scheduler<N> {
             let pending = self.focused.get_mut(&key).ok_or_else(|| locate_error!(state_failed()))?;
             pending.turn = self.sequence;
             pending.status = FocusStatus::Admitted;
+            if pending.job.before_polls {
+                self.asked_before_polls.insert(pending.job.target.clone(), now);
+            }
             (ready, Work::Focused(pending.job.clone()))
         } else {
             let Some(index) = scheduled else { return Ok(None) };

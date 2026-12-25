@@ -620,8 +620,14 @@ impl EvidencePlanner<'_> {
         // A question about recorded work, or a further one about a page that is already known, can wait its turn.
         let first_seen_at = (intent.focus.activity_participant().is_some() && episode.report.is_none())
             .then(|| episode.first_seen_at.datetime());
-        let job =
-            crate::collector::fleet::schedule::focused_job(&intent, target, FOCUSED_COOLDOWN_SECONDS, first_seen_at)?;
+        let before_polls = first_seen_at.is_some() && matches!(episode.signal, DiagnosticSignal::LockWait { .. });
+        let job = crate::collector::fleet::schedule::focused_job(
+            &intent,
+            target,
+            FOCUSED_COOLDOWN_SECONDS,
+            first_seen_at,
+            before_polls,
+        )?;
         Ok(PreparedInvestigation { intent, job, route_revision: route.revision.clone() })
     }
 }
