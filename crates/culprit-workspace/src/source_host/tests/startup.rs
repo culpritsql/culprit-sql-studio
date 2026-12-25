@@ -29,6 +29,8 @@ mod shard;
 #[cfg(all(feature = "mssql", debug_assertions))]
 mod short_waits;
 mod simulated_day;
+#[cfg(all(feature = "mssql", debug_assertions))]
+mod slow_history;
 mod troubled_pool;
 mod unfinished_restore;
 

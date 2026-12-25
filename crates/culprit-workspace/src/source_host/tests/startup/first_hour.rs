@@ -91,7 +91,7 @@ impl Log {
 }
 
 /// The numbers that a warehouse has of the hour: of each record the latest one.
-fn hour(delivered: &Delivered, database: &str) -> (u64, i64) {
+pub(super) fn hour(delivered: &Delivered, database: &str) -> (u64, i64) {
     let latest = |rows: &'_ [Row]| {
         let of_database = rows.iter().filter(|row| string(row, "Database") == database);
         of_database
@@ -112,7 +112,8 @@ async fn an_hour_in_parts_late_rows_and_a_restart_delay_no_poll_and_lose_nothing
     let after = |seconds| began + chrono::TimeDelta::seconds(seconds as i64);
     let servers = DATABASES.map(|(database, pool)| {
         let mut server = Server::new(database, one_wait_each_poll());
-        server.hour = Some(ClosingHour { ends: after(HOUR_ENDS), combined: after(COMBINED) });
+        server.hour =
+            Some(ClosingHour { ends: after(HOUR_ENDS), combined: after(COMBINED), plans: ClosingHour::ONE_PLAN });
         (server, pool)
     });
     let collector = Collector::with(servers.into(), Some((WINDOW, INGESTION))).await;

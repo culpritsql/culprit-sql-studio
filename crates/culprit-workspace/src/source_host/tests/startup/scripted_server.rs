@@ -92,6 +92,9 @@ pub(super) struct Script {
     pub(super) answers: fn(&Server, &[SqlParameter], DateTime<Utc>) -> Vec<Reply>,
 }
 
+/// Tells the statement that stalls from its text, its parameters and the time.
+pub(super) type Stall = Box<dyn Fn(&str, &[SqlParameter], DateTime<Utc>) -> bool + Send>;
+
 /// What the scripted server answers, and what it was asked.
 pub(super) struct Server {
     database: String,
@@ -103,6 +106,8 @@ pub(super) struct Server {
     pub(super) censuses: usize,
     /// With it, every census finds requests that have only just begun to wait.
     pub(super) hour: Option<ClosingHour>,
+    /// The first statement that fits runs into its time limit. The server confirms its end.
+    pub(super) stalls: Option<Stall>,
     /// The rest of what a follow-up reads about a request that still waits.
     followup: VecDeque<Reply>,
     pub(super) scripts: Vec<Script>,
@@ -126,6 +131,7 @@ impl Server {
             first_census: None,
             censuses: 0,
             hour: None,
+            stalls: None,
             followup,
             scripts: vec![],
             lacks: None,
@@ -216,6 +222,9 @@ impl Server {
         let before = self.statements.last().map_or("", |(sql, _)| sql.as_str());
         let script = self.scripts.iter().copied().find(|script| (script.asks)(before, sql));
         self.statements.push((sql.into(), parameters.len()));
+        if self.stalls.take_if(|stalls| stalls(sql, parameters, now)).is_some() {
+            return Err(ScriptError::Stopped(CollectionStop::TimedOut));
+        }
         if self.followup.is_empty()
             && let Some(script) = script
         {
@@ -434,6 +443,7 @@ impl Collector {
                     TelemetryStream::DerivedIncidents => &mut delivered.incidents,
                     TelemetryStream::QueryRuntime => &mut delivered.runtime,
                     TelemetryStream::QueryWaits => &mut delivered.waited,
+                    TelemetryStream::PlanDefinitions => &mut delivered.plans,
                     _ => continue,
                 };
                 let CollectionTarget::Database(database) = &range.manifest().source.target else { panic!() };
@@ -461,6 +471,7 @@ pub(super) struct Delivered {
     pub(super) incidents: Vec<Row>,
     pub(super) runtime: Vec<Row>,
     pub(super) waited: Vec<Row>,
+    pub(super) plans: Vec<Row>,
 }
 
 impl Delivered {

@@ -15,12 +15,20 @@ pub(crate) struct ClosingHour {
     pub(crate) ends: DateTime<Utc>,
     /// Until then, one plan has several rows.
     pub(crate) combined: DateTime<Utc>,
+    /// The IDs of its plans, in order. Each of them has the same counters.
+    pub(crate) plans: &'static [i64],
 }
 
 impl ClosingHour {
-    /// The same, however many rows they are in.
+    pub(crate) const ONE_PLAN: &'static [i64] = &[4];
+    /// Those of each plan. They are the same, however many rows they are in.
     pub(crate) const EXECUTIONS: u64 = 5;
     pub(crate) const WAITED_MS: i64 = 5_102;
+
+    /// When the hour begins and ends, in the words of the server.
+    pub(crate) fn bounds(&self) -> [String; 2] {
+        [self.ends - chrono::TimeDelta::hours(1), self.ends].map(utc)
+    }
 
     /// None is a statement that has nothing to do with Query Store.
     pub(crate) fn answer(&self, sql: &str, parameters: &[SqlParameter], now: DateTime<Utc>) -> Option<Vec<NativeRow>> {
@@ -45,13 +53,13 @@ impl ClosingHour {
         } else if asks("FROM sys.query_store_replicas") {
             vec![replica_row(1, 1, None)]
         } else if asks("plan_id FROM sys.query_store_plan ORDER BY plan_id DESC") {
-            vec![NativeRow::of(&[("plan_id", Val::Int(4))])]
+            vec![NativeRow::of(&[("plan_id", Val::Int(*self.plans.last().unwrap()))])]
         } else if asks("avg_instance_cpu_percent") {
             vec![replace(&pressure(), &[("sample_at", Val::Text(utc(now))), ("observed_at", Val::Text(utc(now)))])]
         } else if asks("total_query_wait_time_ms") {
-            self.waits(now)
+            self.page(self.waits(now), parameters)
         } else if asks("count_executions") {
-            self.runtime(now)
+            self.page(self.runtime(now), parameters)
         } else if asks("t.query_sql_text") && asks("(VALUES ") {
             let text = [("query_text_id", Val::Int(3))];
             let columns = query_definition();
@@ -59,11 +67,23 @@ impl ClosingHour {
                 &columns.columns().map(|(name, value)| (name, value.clone())).chain(text).collect::<Vec<_>>(),
             ))]
         } else if asks("p.query_plan") && asks("(VALUES ") {
-            vec![definition(plan_definition())]
+            let asked = self.plans.iter().filter(|plan| parameters.contains(&SqlParameter::Integer(**plan)));
+            asked.map(|plan| definition(with_text(*plan))).collect()
         } else {
             return None;
         };
         Some(rows.iter().map(|row| self.dated(row)).collect())
+    }
+
+    /// The most rows that the reader takes, from the plan on where its page before this one ended.
+    fn page(&self, rows: Vec<NativeRow>, parameters: &[SqlParameter]) -> Vec<NativeRow> {
+        let [SqlParameter::Integer(most), _, rest @ ..] = parameters else { panic!("{parameters:?}") };
+        let first = rest.first().map_or(0, |plan| match plan {
+            SqlParameter::Integer(plan) => *plan,
+            other => panic!("{other:?}"),
+        });
+        let plans = self.plans.iter().filter(|plan| **plan >= first);
+        plans.flat_map(|plan| rows.iter().map(|row| of_plan(row, *plan))).take(*most as usize).collect()
     }
 
     pub(crate) fn is_counted_by(sql: &str) -> bool {
@@ -105,6 +125,21 @@ impl ClosingHour {
         });
         NativeRow::of(&columns.collect::<Vec<_>>())
     }
+}
+
+fn of_plan(row: &NativeRow, plan: i64) -> NativeRow {
+    replace(row, &["id", "plan_id", "definition_plan_id"].map(|column| (column, Val::Int(plan))))
+}
+
+/// A plan whose text the server has.
+fn with_text(plan: i64) -> NativeRow {
+    let xml = format!(
+        r#"<ShowPlanXML xmlns="http://schemas.microsoft.com/sqlserver/2004/07/showplan" Version="1.{plan}"><BatchSequence/></ShowPlanXML>"#
+    );
+    let digest = Val::Text(culprit_model::plan::digest(xml.as_bytes()));
+    let bytes = Val::Int((xml.encode_utf16().count() * 2) as i64);
+    let row = of_plan(&plan_definition(), plan);
+    extend(&replace(&row, &[("source_bytes", bytes), ("payload", Val::Text(xml))]), &[("plan_content_digest", digest)])
 }
 
 fn at(recorded: &str) -> Val {
