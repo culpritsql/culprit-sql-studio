@@ -135,6 +135,8 @@ fn a_record_that_doesnt_name_every_session_leaves_nothing_to_ask() {
 /// Answers the question with this backend, and the name of its server with that reply.
 struct Server {
     process: Option<Backend>,
+    /// Culprit's other sessions, which run something.
+    others: Vec<Backend>,
     name: fn() -> Result<Vec<Row>>,
     asked_for_its_name: bool,
 }
@@ -146,12 +148,16 @@ impl QueryRead for Server {
         self.asked_for_its_name = true;
         (self.name)()
     }
-    async fn query_array_rows(&mut self, _: &str, _: ArrayParameter, _: usize) -> Result<Vec<Row>> {
-        let row = |me: &Backend| {
-            let me = serde_json::to_string(me).unwrap();
-            row("session", &format!(r#"{{"backend":{me},"state":"active","asks":true,"lost":false}}"#))
+    async fn query_array_rows(&mut self, sql: &str, _: ArrayParameter, limit: usize) -> Result<Vec<Row>> {
+        assert!(sql.ends_with(&format!("LIMIT {limit}")), "{sql}");
+        // Every lost session, the one that asks and another one. A busy server still sends a short answer.
+        assert!((RecordedSessions::MAX + 2..=64).contains(&limit), "{limit}");
+        let row = |backend: &Backend, asks: bool| {
+            let backend = serde_json::to_string(backend).unwrap();
+            row("session", &format!(r#"{{"backend":{backend},"state":"active","asks":{asks},"lost":false}}"#))
         };
-        Ok(self.process.iter().map(row).collect())
+        let me = self.process.iter().map(|me| row(me, true));
+        Ok(me.chain(self.others.iter().map(|other| row(other, false))).collect())
     }
 }
 
@@ -174,9 +180,20 @@ async fn a_server_is_asked_for_its_name_only_after_another_process_answered() {
         (lost(7), None, named, false, Some(unknown(EndUnknown::Hidden))),
     ];
     for (lost, process, name, asked_for_its_name, expected) in cases {
-        let mut server = Server { process, name, asked_for_its_name: false };
+        let mut server = Server { process, others: vec![], name, asked_for_its_name: false };
         assert_eq!(ask(&mut server, &recorded(&[lost]), "the_name").await.ok(), expected);
         assert_eq!(server.asked_for_its_name, asked_for_its_name, "{expected:?}");
+    }
+}
+
+#[tokio::test]
+async fn only_a_lost_login_waits_for_what_the_other_sessions_run() {
+    for (opening, expected) in [(0, ReadEnd::Ended), (1, ReadEnd::Running)] {
+        let name = || unreachable!("the same process answers");
+        let mut server =
+            Server { process: Some(backend(1)), others: vec![backend(5)], name, asked_for_its_name: false };
+        let sessions = RecordedSessions { opening, ..recorded(&[lost(7)]) };
+        assert_eq!(ask(&mut server, &sessions, "the_name").await.unwrap(), expected, "{opening}");
     }
 }
 
