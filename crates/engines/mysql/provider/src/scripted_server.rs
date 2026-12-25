@@ -132,6 +132,17 @@ impl Wire {
         self.open_row(column, value, prepared).await?;
         self.end().await
     }
+    async fn fields(&mut self, fields: &[(&str, &str)], prepared: bool) -> std::io::Result<()> {
+        self.write(&[fields.len() as u8]).await?;
+        self.text_columns(&fields.iter().map(|(name, _)| *name).collect::<Vec<_>>()).await?;
+        let mut row = if prepared { vec![0; 1 + (fields.len() + 9) / 8] } else { Vec::new() };
+        for (_, value) in fields {
+            row.push(value.len() as u8);
+            row.extend(value.as_bytes());
+        }
+        self.write(&row).await?;
+        self.end().await
+    }
     /// A result that goes on after this row.
     async fn open_row(&mut self, column: &str, value: Option<&str>, prepared: bool) -> std::io::Result<()> {
         self.write(&[1]).await?;
@@ -205,6 +216,18 @@ impl Session {
         }
         if sql.contains("VERSION()") {
             return self.wire.text_row("version", Some("8.4.0"), prepared).await;
+        }
+        let id = self.id.to_string();
+        if sql.contains("@@hostname") {
+            let server = [("host", "scripted"), ("port", "3306"), ("member", "a"), ("observed_second", "9")];
+            let row =
+                [&[("connection_id", id.as_str()), ("login", "reader@%")], &server[..], &[("uptime", "7")]].concat();
+            return self.wire.fields(&row, prepared).await;
+        }
+        if sql.contains("AS asks") {
+            // Nothing but the question itself.
+            let row = [("connection_id", id.as_str()), ("idle", "0"), ("asks", "1"), ("lost", "0"), ("ours", "1")];
+            return self.wire.fields(&row, prepared).await;
         }
         if sql.contains("PROCESSLIST") {
             // This server runs one statement of the person's at a time, so its ID needn't be read from the request.

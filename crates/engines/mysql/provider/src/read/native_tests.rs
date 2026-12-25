@@ -1,7 +1,13 @@
 //! These tests run only inside dev/smoke-providers.py's owned loopback fixture.
 use super::*;
 use culprit_model::{SnapshotBaseFields, snapshot_options::SnapshotOptions};
-use culprit_protocol::connection::ConnectionSpec;
+use culprit_protocol::{
+    connection::ConnectionSpec,
+    lost_read::{RecordedSessions, SessionJournal},
+};
+
+#[path = "../../../../../../tests/support/lost_read.rs"]
+mod lost_read;
 
 fn connector() -> Arc<Connector> {
     connector_for(None)
@@ -396,4 +402,37 @@ async fn catalog_scan_withholds_only_unproven_statistics_when_dictionary_is_deni
             table.last_analyze,
         );
     }
+}
+
+fn login(login: lost_read::Login, port: u16) -> Connector {
+    let (user, password) = login.credentials();
+    let own =
+        ConnectionSpec { user: Some(user), password: Some(password.into()), port: Some(port), ..connection_spec(None) };
+    Connector::new(&own).unwrap()
+}
+async fn sleep(connector: Connector, journal: Arc<dyn SessionJournal>) -> SourceShutdown {
+    connector.sessions.keep_in(journal);
+    let budget = CollectionBudget { statement_timeout_ms: 30_000, ..Default::default() };
+    let mut reader = ReadSession::new(Arc::new(connector), budget, Scope::Server);
+    let sql = format!("SELECT SLEEP({})", lost_read::STATEMENT.as_secs());
+    assert!(reader.read(&sql, vec![], 1).await.is_err());
+    reader.close().await
+}
+#[tokio::test]
+#[ignore = "requires the owned MySQL/MariaDB fixture"]
+async fn native_question_about_a_cut_read_is_answered_for_a_login_without_extra_rights() {
+    use lost_read::Login::Limited;
+    let port = connection_spec(None).port.unwrap();
+    let read = async |port, journal| sleep(login(Limited, port), journal).await;
+    let ask = async |sessions: &RecordedSessions| crate::lost_read::check(&login(Limited, port), sessions).await;
+    lost_read::a_cut_read_runs_until_its_server_says_that_it_ended(port, read, ask).await;
+}
+#[tokio::test]
+#[ignore = "requires the owned MySQL/MariaDB fixture"]
+async fn native_question_about_the_read_of_another_login_stays_open() {
+    use lost_read::Login::{Admin, Limited};
+    let port = connection_spec(None).port.unwrap();
+    let read = async |port, journal| sleep(login(Admin, port), journal).await;
+    let ask = async |sessions: &RecordedSessions| crate::lost_read::check(&login(Limited, port), sessions).await;
+    lost_read::a_login_that_cant_see_the_read_doesnt_end_it(port, read, ask).await;
 }

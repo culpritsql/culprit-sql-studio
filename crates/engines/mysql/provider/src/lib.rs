@@ -30,6 +30,7 @@ mod interactive_tests;
 #[cfg(test)]
 #[path = "../../../../../tests/support/interruptions.rs"]
 mod interruptions;
+mod lost_read;
 mod progress;
 mod read;
 #[cfg(test)]
@@ -243,6 +244,17 @@ impl MysqlProvider {
 
     pub fn source_shutdown(&self) -> culprit_protocol::SourceShutdown {
         self.connector.source_shutdown()
+    }
+
+    pub fn journal_sessions(&self, journal: Arc<dyn culprit_protocol::lost_read::SessionJournal>) {
+        self.connector.sessions.keep_in(journal);
+    }
+
+    pub async fn lost_read(
+        &self,
+        sessions: &culprit_protocol::lost_read::RecordedSessions,
+    ) -> culprit_protocol::lost_read::ReadCheck {
+        lost_read::check(&self.connector, sessions).await
     }
 
     pub async fn probe(&self) -> Result<ServerInfo> {

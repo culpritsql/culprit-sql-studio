@@ -177,6 +177,7 @@ pub struct Connector {
     pub port: u16,
     pub database: Option<String>,
     pub(crate) fence: culprit_read::ReadFence,
+    pub(crate) sessions: culprit_read::SessionRecord,
     pub(crate) observation: Option<Arc<dyn culprit_read::ReaderObserver>>,
     profile: Option<NativeProfile>,
 }
@@ -302,12 +303,18 @@ impl Connector {
             port,
             database: spec.database.clone().filter(|d| !d.is_empty()),
             fence: culprit_read::ReadFence::default(),
+            sessions: culprit_read::SessionRecord::default(),
             observation: None,
             profile: None,
         })
     }
 
     pub(crate) fn with_profile(&self, profile: NativeProfile) -> Self {
+        Self { profile: Some(profile), ..self.with_sessions(self.sessions.clone()) }
+    }
+
+    /// The same server and login, with a record of its own for the sessions that it opens.
+    pub(crate) fn with_sessions(&self, sessions: culprit_read::SessionRecord) -> Self {
         Self {
             owner: self.owner,
             base: self.base.clone(),
@@ -321,8 +328,9 @@ impl Connector {
             port: self.port,
             database: self.database.clone(),
             fence: self.fence.clone(),
+            sessions,
             observation: self.observation.clone(),
-            profile: Some(profile),
+            profile: None,
         }
     }
     pub(crate) fn profile(&self) -> Option<&NativeProfile> {

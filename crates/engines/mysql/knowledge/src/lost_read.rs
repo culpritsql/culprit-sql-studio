@@ -1,0 +1,150 @@
+//! Did a read end whose connection was lost? Another connection asks the process list for it by its connection ID.
+//!
+//! A connection ID isn't used again while the server process lives, so one that isn't in the answer has ended if the
+//! same process answers and the login would have seen it. A login without the PROCESS privilege sees its own user's
+//! connections only (https://dev.mysql.com/doc/refman/8.4/en/information-schema-processlist-table.html).
+use crate::{
+    instance::decode_process_started,
+    reads::{Flavor, NativeEvidenceRow, member_expression, row_flag, row_integer, row_text, session::Value},
+};
+use culprit_model::Result;
+use culprit_protocol::lost_read::{EndUnknown, ReadEnd, RecordedSession, RecordedSessions};
+use serde::{Deserialize, Serialize};
+
+/// Who one connection is.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Connection {
+    id: u64,
+    login: String,
+    server: ServerProcess,
+}
+
+/// A restart, a replica and another node each differ in one of these.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ServerProcess {
+    host: String,
+    port: u64,
+    /// MariaDB has one since its August 2024 releases.
+    member: Option<String>,
+    started_second: u64,
+}
+
+/// One row about the connection that runs it.
+pub fn identify(flavor: Flavor, version: &str) -> String {
+    let status = match flavor {
+        Flavor::Mysql => "performance_schema.global_status",
+        Flavor::Mariadb => "information_schema.GLOBAL_STATUS",
+    };
+    format!(
+        "SELECT CONNECTION_ID() AS connection_id,CURRENT_USER() AS login,@@hostname AS host,@@GLOBAL.port AS port,
+ {member} AS member,UNIX_TIMESTAMP() AS observed_second,CAST(VARIABLE_VALUE AS UNSIGNED) AS uptime
+FROM {status} WHERE VARIABLE_NAME='Uptime'",
+        member = member_expression(flavor, version)
+    )
+}
+
+/// `login_id` is the connection ID that the login answered with, 32 bits of it. A proxy answers with one of its own and
+/// may run each statement on another connection, so a connection behind it has no name.
+pub fn session(rows: &[impl NativeEvidenceRow], login_id: u32) -> Option<RecordedSession> {
+    let [row] = rows else { return None };
+    let connection = connection(row).ok().filter(|connection| connection.id as u32 == login_id)?;
+    serde_json::to_string(&connection).ok().and_then(RecordedSession::new)
+}
+
+fn connection(row: &impl NativeEvidenceRow) -> Result<Connection> {
+    Ok(Connection {
+        id: row_integer(row, "connection_id")?,
+        login: row_text(row, "login")?,
+        server: ServerProcess {
+            host: row_text(row, "host")?,
+            port: row_integer(row, "port")?,
+            member: row.native_text("member")?,
+            started_second: decode_process_started(row)?,
+        },
+    })
+}
+
+fn recorded(session: &RecordedSession) -> Option<Connection> {
+    serde_json::from_str(session.as_str()).ok()
+}
+
+/// The lost connections and the one that asks come first, so the limit can only leave out others.
+const MAX_ROWS: usize = 64;
+
+struct SeenConnection {
+    id: u64,
+    idle: bool,
+    asks: bool,
+    lost: bool,
+}
+
+/// One question about everything that an operation may have left running.
+pub struct Question {
+    opening: bool,
+    lost: Vec<Connection>,
+}
+
+impl Question {
+    pub fn new(sessions: &RecordedSessions) -> std::result::Result<Self, EndUnknown> {
+        let lost = sessions.known.iter().map(recorded).collect::<Option<Vec<_>>>();
+        let lost = lost.filter(|_| !sessions.unnamed).ok_or(EndUnknown::Unnamed)?;
+        Ok(Self { opening: sessions.opening > 0, lost })
+    }
+
+    /// The statement, its parameters and its row limit. All rows but the lost ones are statements of Culprit that this
+    /// user runs, or connections of this user that don't say what they do.
+    pub fn read(&self) -> (String, Vec<Value>, usize) {
+        let asked = ["?"; RecordedSessions::MAX].join(",");
+        let sql = format!(
+            "SELECT ID AS connection_id,COMMAND='Sleep' AS idle,ID=CONNECTION_ID() AS asks,ID IN({asked}) AS lost,
+ (LEFT(USER(),CHAR_LENGTH(USER)+1)=CONCAT(USER,'@') AND COMMAND<>'Sleep'
+  AND (INFO IS NULL OR INFO LIKE '%/* culprit */%')) AS ours
+FROM information_schema.PROCESSLIST HAVING asks OR lost OR ours ORDER BY asks DESC,lost DESC LIMIT {MAX_ROWS}"
+        );
+        let ids = self.lost.iter().map(|lost| lost.id).chain(std::iter::repeat(0)).take(RecordedSessions::MAX);
+        (sql, ids.map(Value::UInt).collect(), MAX_ROWS)
+    }
+
+    /// `me` is the connection that read these rows.
+    pub fn answer(&self, me: Option<&RecordedSession>, rows: &[impl NativeEvidenceRow]) -> Result<ReadEnd> {
+        let seen = rows
+            .iter()
+            .map(|row| {
+                Ok(SeenConnection {
+                    id: row_integer(row, "connection_id")?,
+                    idle: row_flag(row, "idle")?,
+                    asks: row_flag(row, "asks")?,
+                    lost: row_flag(row, "lost")?,
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let visible = seen.iter().any(|row| row.asks);
+        let Some(me) = me.and_then(recorded).filter(|_| visible) else {
+            return Ok(ReadEnd::Unknown(EndUnknown::Hidden));
+        };
+        let mut ends = self.lost.iter().map(|lost| lost_connection(lost, &me, &seen)).collect::<Vec<_>>();
+        if self.opening && seen.iter().any(|row| !row.asks && !row.lost) {
+            // The connection was lost while it logged in, so nobody knows its ID. No read was sent on it: at worst a
+            // login that isn't visible yet still runs.
+            ends.push(ReadEnd::Running);
+        }
+        Ok(ReadEnd::of_all(&ends))
+    }
+}
+
+fn lost_connection(lost: &Connection, me: &Connection, seen: &[SeenConnection]) -> ReadEnd {
+    if lost.server != me.server {
+        return ReadEnd::Unknown(EndUnknown::OtherProcess);
+    }
+    match seen.iter().find(|row| row.id == lost.id) {
+        Some(row) if row.idle => ReadEnd::Ended,
+        Some(_) => ReadEnd::Running,
+        None if lost.login == me.login => ReadEnd::Ended,
+        None => ReadEnd::Unknown(EndUnknown::Hidden),
+    }
+}
+
+#[cfg(test)]
+mod tests;

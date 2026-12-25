@@ -3,6 +3,7 @@ use crate::{
     cancellation,
     connect::{Flavor, SESSION_SETUP, Session, map_error},
 };
+use culprit_mysql_knowledge::lost_read;
 use culprit_read::ReadWork;
 use mysql_async::{QueryResult, prelude::Protocol};
 use std::{
@@ -90,6 +91,9 @@ impl<O: Operation> Task<O> {
             if !peer.initialized {
                 initialize(&mut peer.client, &self.connector, self.scope, self.operation.person_started(), &mut phase)
                     .await?;
+                if let Some(journal) = self.connector.sessions.journal() {
+                    journal.opened(name_of(&mut peer.client, &self.connector, &mut phase).await?).await?;
+                }
                 peer.initialized = true;
             }
             self.operation.execute(&mut peer.client, &mut phase, &self.connector).await
@@ -153,7 +157,11 @@ impl<O: Operation> Task<O> {
         // Both raw connections perform handshake only. Every SQL setup statement below is an owned phase.
         // The control route remains owned even if a caller disappears during original-response retirement.
         let connect = async {
+            if let Some(journal) = self.connector.sessions.journal() {
+                journal.opening().await?;
+            }
             let client = self.connect(false, work).await?;
+            // No read runs on this one, so nobody has to ask about it later.
             let control = self.connect(true, work).await?;
             Ok(Peer { client, control, initialized: false })
         };
@@ -521,6 +529,28 @@ async fn initialize(
         phase.setup(client, format!("USE {quoted}")).await?;
     }
     Ok(())
+}
+
+/// `None` if the server doesn't say who the connection is. It can still be read on, but nobody can ask about it later.
+async fn name_of(
+    client: &mut Conn,
+    connector: &Connector,
+    phase: &mut Phase<'_>,
+) -> Result<Option<culprit_protocol::lost_read::RecordedSession>> {
+    let accounting = phase.accounting.aside();
+    let request = Request {
+        sql: lost_read::identify(connector.flavor(), connector.version().unwrap_or_default()),
+        parameters: vec![],
+        row_limit: 1,
+        byte_limit: 4096,
+        prepared: false,
+    };
+    let mut phase = phase.with_accounting(&accounting);
+    match phase.rows(client, &request, RowOutput::buffered()).await {
+        Ok(rows) => Ok(lost_read::session(&rows, phase.connection_id)),
+        Err(error) if error.diagnostic().is_some_and(|diagnostic| diagnostic.native_code().is_some()) => Ok(None),
+        Err(error) => Err(error),
+    }
 }
 
 pub(super) async fn drain<P: Protocol>(

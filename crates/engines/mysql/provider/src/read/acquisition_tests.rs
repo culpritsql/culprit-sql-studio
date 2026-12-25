@@ -120,3 +120,44 @@ async fn a_session_that_ended_keeps_saying_why() {
         assert_eq!(reader.close().await, shutdown);
     }
 }
+
+#[tokio::test]
+async fn a_connection_is_written_down_before_its_first_read_and_can_be_asked_about() {
+    use crate::{
+        interruptions::{Behavior, TABLE},
+        scripted_server::Server,
+    };
+    use culprit_protocol::lost_read::ReadEnd;
+    let server = Server::start(Behavior::Answer).await;
+    let connector = Connector::new(&ConnectionSpec {
+        engine: Some(culprit_mysql_knowledge::ID),
+        host: "127.0.0.1".into(),
+        port: Some(server.port),
+        user: Some("reader".into()),
+        options: [("ssl-mode".to_owned(), "DISABLED".to_owned())].into(),
+        ..Default::default()
+    });
+    let connector = Arc::new(connector.unwrap());
+    let read = async || {
+        let mut reader = ReadSession::new(connector.clone(), CollectionBudget::default(), Scope::Server);
+        for _ in 0..2 {
+            reader.read(&format!("SELECT id FROM {TABLE}"), vec![], 1).await.unwrap();
+        }
+        assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+        reader.query_count()
+    };
+    let without = read().await;
+    let sent = server.log();
+    assert!(!sent.iter().any(|sql| sql.contains("@@hostname")), "nobody writes it down: {sent:?}");
+
+    let journal = Arc::new(culprit_read::QuestionSessions::default());
+    connector.sessions.keep_in(journal.clone());
+    assert_eq!(read().await, without, "a name isn't one of the operation's reads");
+    let sent = server.log().split_off(sent.len());
+    let first = |text: &str| sent.iter().position(|sql| sql.contains(text)).unwrap();
+    assert_eq!(sent.iter().filter(|sql| sql.contains("@@hostname")).count(), 1, "{sent:?}");
+    assert!(first("@@hostname") < first(TABLE), "{sent:?}");
+    let sessions = journal.sessions();
+    assert_eq!((sessions.known.len(), sessions.opening, sessions.unnamed), (1, 0, false));
+    assert_eq!(crate::lost_read::check(&connector, &sessions).await.end, ReadEnd::Ended);
+}

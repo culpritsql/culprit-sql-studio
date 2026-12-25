@@ -45,6 +45,11 @@ impl Accounting {
         accounting.budget.statement_timeout_ms = timeout.as_millis() as u32;
         accounting
     }
+    /// For one statement that asks who a connection is. It has to end when the reader does, and isn't one of its reads.
+    pub(super) fn aside(&self) -> Self {
+        let budget = CollectionBudget { max_queries: 1, ..culprit_read::QuestionSessions::budget() };
+        Self { deadline: self.deadline, ..Self::new(budget) }
+    }
     pub(super) fn snapshot(&self) -> Option<ClientReadMetrics> {
         let mut metrics = self.metrics.snapshot()?;
         metrics.connection_work = self.connection_work.as_ref().and_then(|work| work.snapshot()).map(Box::new);

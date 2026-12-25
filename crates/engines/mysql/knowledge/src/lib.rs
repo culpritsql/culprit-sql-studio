@@ -28,6 +28,7 @@ pub mod histograms;
 pub mod index_advice;
 pub mod instance;
 pub mod jobs;
+pub mod lost_read;
 pub mod native_failures;
 pub mod operational_history;
 pub mod operational_sections;

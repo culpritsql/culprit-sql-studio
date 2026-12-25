@@ -1,0 +1,117 @@
+use super::*;
+use crate::reads::session::Rec;
+
+const LOGIN: &str = "reader@%";
+
+fn text(value: &str) -> Value {
+    Value::from(value)
+}
+
+fn who(id: u64) -> Rec {
+    Rec::from_values(vec![
+        ("connection_id", Value::UInt(id)),
+        ("login", text(LOGIN)),
+        ("host", text("db-1")),
+        ("port", Value::UInt(3306)),
+        ("member", text("a")),
+        ("observed_second", Value::UInt(1_000)),
+        ("uptime", Value::UInt(400)),
+    ])
+}
+
+fn name(row: Rec) -> RecordedSession {
+    let id = row.unsigned("connection_id").unwrap().unwrap();
+    session(&[row], id as u32).unwrap()
+}
+
+fn seen(id: u64, idle: bool, asks: bool, lost: bool) -> Rec {
+    let fields = [("idle", idle), ("asks", asks), ("lost", lost)];
+    Rec::from_values(vec![("connection_id", Value::UInt(id))])
+        .with_fields(&fields.map(|(name, value)| (name, Value::Int(value.into()))))
+}
+
+fn me() -> Rec {
+    seen(1, false, true, false)
+}
+
+fn sessions(known: Vec<RecordedSession>, opening: u32) -> RecordedSessions {
+    RecordedSessions { opening, known, unnamed: false }
+}
+
+/// What connection 1 is told about connection 7.
+fn end(lost: Rec, rows: &[Rec]) -> ReadEnd {
+    Question::new(&sessions(vec![name(lost)], 0)).unwrap().answer(Some(&name(who(1))), rows).unwrap()
+}
+
+#[test]
+fn a_connection_has_a_name_only_if_the_login_and_the_server_agree() {
+    let named = |rows: &[Rec], id| session(rows, id).map(|name| recorded(&name).unwrap());
+    let connection = named(&[who(7)], 7).unwrap();
+    assert_eq!((connection.id, connection.server.started_second), (7, 600));
+    assert_eq!(named(&[who((1 << 32) + 7)], 7).unwrap().id, (1 << 32) + 7, "the login only has 32 bits of it");
+    assert_eq!(named(&[who(7)], 8), None, "a proxy answered the login");
+    assert_eq!(named(&[], 7), None);
+    assert_eq!(named(&[who(7).with_fields(&[("uptime", Value::Null)])], 7), None);
+    let without_member = named(&[who(7).with_fields(&[("member", Value::Null)])], 7);
+    assert_eq!(without_member.unwrap().server.member, None);
+}
+
+#[test]
+fn a_connection_that_sleeps_or_is_gone_has_ended() {
+    assert_eq!(end(who(7), &[me()]), ReadEnd::Ended);
+    assert_eq!(end(who(7), &[me(), seen(7, true, false, true)]), ReadEnd::Ended);
+    assert_eq!(end(who(7), &[me(), seen(7, false, false, true)]), ReadEnd::Running);
+}
+
+#[test]
+fn nothing_but_a_clear_answer_ends_a_read() {
+    let other = [
+        ("host", text("db-2")),
+        ("port", Value::UInt(3307)),
+        ("member", text("b")),
+        ("member", Value::Null),
+        ("uptime", Value::UInt(10)),
+    ];
+    for (field, value) in other {
+        let lost = who(7).with_fields(&[(field, value)]);
+        assert_eq!(end(lost, &[me()]), ReadEnd::Unknown(EndUnknown::OtherProcess), "{field}");
+    }
+    let hidden = ReadEnd::Unknown(EndUnknown::Hidden);
+    let other_login = || who(7).with_fields(&[("login", text("admin@%"))]);
+    assert_eq!(end(other_login(), &[me()]), hidden, "a login sees its own user's connections only");
+    assert_eq!(end(other_login(), &[me(), seen(7, false, false, true)]), ReadEnd::Running, "or it has PROCESS");
+    assert_eq!(end(who(7), &[]), hidden, "the login doesn't even see itself");
+    let question = Question::new(&sessions(vec![name(who(7))], 0)).unwrap();
+    assert_eq!(question.answer(None, &[me()]).unwrap(), hidden, "a proxy answered the question");
+}
+
+#[test]
+fn a_login_that_was_lost_waits_for_the_other_statements_of_culprit() {
+    let end = |known, opening, rows: &[Rec]| {
+        Question::new(&sessions(known, opening)).unwrap().answer(Some(&name(who(1))), rows).unwrap()
+    };
+    let other = || seen(5, false, false, false);
+    assert_eq!(end(vec![], 1, &[me(), other()]), ReadEnd::Running);
+    assert_eq!(end(vec![], 1, &[me()]), ReadEnd::Ended);
+    assert_eq!(end(vec![name(who(7))], 1, &[me(), seen(7, true, false, true)]), ReadEnd::Ended);
+    // A connection with a name of its own is no reason to wait for others.
+    assert_eq!(end(vec![name(who(7))], 0, &[me(), other()]), ReadEnd::Ended);
+}
+
+#[test]
+fn a_record_that_doesnt_name_every_session_leaves_nothing_to_ask() {
+    let unnamed = |sessions: &RecordedSessions| Question::new(sessions).err();
+    let known = sessions(vec![name(who(7))], 0);
+    assert_eq!(unnamed(&known), None);
+    assert_eq!(unnamed(&RecordedSessions { unnamed: true, ..known }), Some(EndUnknown::Unnamed));
+    let foreign = RecordedSession::new("something else".into()).unwrap();
+    assert_eq!(unnamed(&sessions(vec![foreign], 0)), Some(EndUnknown::Unnamed));
+}
+
+#[test]
+fn a_question_has_as_many_parameters_as_a_record_has_sessions() {
+    let (sql, parameters, _) = Question::new(&sessions(vec![name(who(7)), name(who(8))], 0)).unwrap().read();
+    assert_eq!(sql.matches('?').count(), RecordedSessions::MAX);
+    assert_eq!(parameters.len(), RecordedSessions::MAX);
+    assert_eq!(parameters[..3], [Value::UInt(7), Value::UInt(8), Value::UInt(0)]);
+}
