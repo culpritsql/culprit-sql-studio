@@ -56,12 +56,7 @@ pub fn unexplained<Q, N: NativeSessionDetails, L: ActivityLock, Source>(
     if waiter.statement_identity.is_none() {
         details.push(message!("view.page_waits.no_statement"));
     }
-    let end = match (issue, lifecycle) {
-        (Some(DiagnosticAnalysisIssue::NativeContextGone), _) => "unseen",
-        (_, DiagnosticLifecycle::Resolved) => "seen",
-        _ => "open",
-    };
-    details.push(message!("view.page_waits.unexplained.cause", end = MessageValue::keyword(end)));
+    details.push(message!("view.page_waits.unexplained.cause", end = wait_end(issue, lifecycle)));
     let wait = waiter.request_wait();
     let measured = wait.and_then(|wait| wait.native_type.as_deref().zip(wait.elapsed_ms));
     let victim_summary = measured.map(|(native, elapsed)| {
@@ -82,6 +77,18 @@ pub fn unexplained<Q, N: NativeSessionDetails, L: ActivityLock, Source>(
         mechanism: Some(Message::paragraph(details)),
         action: Some(message!("view.page_waits.unexplained.action")),
         ..IncidentExplanation::default()
+    })
+}
+
+/// Whether the cause can still become known, for the sentence that says it is unknown.
+pub(in crate::request_work) fn wait_end(
+    issue: Option<&DiagnosticAnalysisIssue>,
+    lifecycle: DiagnosticLifecycle,
+) -> MessageValue {
+    MessageValue::keyword(match (issue, lifecycle) {
+        (Some(DiagnosticAnalysisIssue::NativeContextGone), _) => "unseen",
+        (_, DiagnosticLifecycle::Resolved) => "seen",
+        _ => "open",
     })
 }
 

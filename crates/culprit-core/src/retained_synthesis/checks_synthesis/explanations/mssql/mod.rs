@@ -155,18 +155,16 @@ pub(crate) fn incident_sample(
     let Some(family) = dataset.mssql().and_then(DatasetRules::incident_family) else {
         return Ok(IncidentSample::NoExplanation);
     };
-    let point = point.ok_or_else(|| locate_error!(invalid()))?;
-    let Some(EngineFact::Mssql(fact)) = point.body.engine_fact() else {
-        return Err(locate_error!(invalid()));
+    let sample = match (family, point.and_then(|point| point.body.engine_fact())) {
+        (IncidentFamily::TaskSpace, Some(EngineFact::Mssql(MssqlFact::TaskSpace(task)))) => {
+            Some(IncidentSample::TaskSpace(task))
+        }
+        (IncidentFamily::MemoryFailures, Some(EngineFact::Mssql(fact))) => {
+            fact.memory_failure_point().map(|failure| IncidentSample::MemoryFailure(failure.position))
+        }
+        _ => None,
     };
-    match (family, fact) {
-        (IncidentFamily::TaskSpace, MssqlFact::TaskSpace(task)) => Ok(IncidentSample::TaskSpace(task)),
-        (IncidentFamily::MemoryFailures, _) => fact
-            .memory_failure_point()
-            .map(|failure| IncidentSample::MemoryFailure(failure.position))
-            .ok_or_else(|| locate_error!(invalid())),
-        _ => Err(locate_error!(invalid())),
-    }
+    sample.ok_or_else(|| locate_error!(invalid()))
 }
 
 impl IncidentSample<'_> {
@@ -213,16 +211,14 @@ impl super::SelectedReport<'_, '_> {
         report: &NativeDiagnosticReport,
         engine: RetainedAccess<'_>,
     ) -> Result<Explanation> {
-        let original = self.original;
-        let position = self.position;
         match report {
             NativeDiagnosticReport::RequestMemory { .. } => {
-                request_memory(original, position, engine.owner(), engine.roster())
+                request_memory(self.original, self.position, engine.owner(), engine.roster())
             }
-            NativeDiagnosticReport::CompilationAdmission { .. } => compilation(original, position),
+            NativeDiagnosticReport::CompilationAdmission { .. } => compilation(self.original, self.position),
             NativeDiagnosticReport::PageWait { .. } => page(self, engine.owner()),
-            NativeDiagnosticReport::PageWaitWriters { .. } => writers(original, position, engine.owner()),
-            NativeDiagnosticReport::PageTaskHolders { .. } => holders(original, position),
+            NativeDiagnosticReport::PageWaitWriters { .. } => writers(self.original, self.position, engine.owner()),
+            NativeDiagnosticReport::PageTaskHolders { .. } => holders(self.original, self.position),
         }
     }
 }
