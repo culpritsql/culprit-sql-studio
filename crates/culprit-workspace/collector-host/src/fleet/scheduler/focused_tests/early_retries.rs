@@ -64,7 +64,7 @@ fn every_catalog_that_stopped_comes_back_soon_and_later_each_time_also_across_re
         SnapshotDataset::Objects,
         SnapshotDataset::Triggers,
         SnapshotDataset::Partitions,
-        SnapshotDataset::Native("index-operations"),
+        SnapshotDataset::Native(tests::Native::MissingIndexes),
     ] {
         let mut fleet = single_target(PERIOD);
         fleet.targets[0].schedules = vec![catalog(dataset, PERIOD)];
