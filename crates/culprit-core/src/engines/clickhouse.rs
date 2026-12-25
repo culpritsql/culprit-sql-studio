@@ -2,10 +2,6 @@
 use super::{NativeEngineSpec, OperationalDashboard};
 use crate::facts::clickhouse::{retained::Projection, validation};
 use crate::retained_synthesis::collected_evidence::native_operations::{CaptureRegistration, ReadProjection};
-use crate::{
-    facts::EngineFact,
-    retained_synthesis::collected_evidence::own::{Host, SavedCaptures},
-};
 use culprit_checks::views::dashboard::health::OperationalTiles;
 use culprit_clickhouse_knowledge::{guidance, health, reads};
 
@@ -63,13 +59,7 @@ impl NativeEngineSpec for ClickHouse {
         Some(&culprit_clickhouse_portable::PROFILE)
     }
 
-    fn saved_captures(&self) -> &'static dyn SavedCaptures {
-        const CAPTURES: &Host<culprit_clickhouse_knowledge::evidence::ClickhouseFact> = &Host {
-            fact: |fact| if let EngineFact::Clickhouse(own) = fact { Some(own) } else { None },
-            dataset: |_| None,
-        };
-        CAPTURES
-    }
+    saved_captures!(Clickhouse, culprit_clickhouse_knowledge::evidence::ClickhouseFact);
 
     fn retained_catalog(&self) -> Box<dyn crate::retained_synthesis::collected_evidence::catalogs::CatalogProjection> {
         Box::new(crate::retained_synthesis::collected_evidence::catalogs::SettingsOnly)

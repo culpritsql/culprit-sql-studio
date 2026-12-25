@@ -46,7 +46,7 @@ one-engine-code = 316
 # - retained_synthesis, reports, local_capture_analysis, warehouse_projection: the same from stored rows.
 # - engines: the answers that one-engine-questions counts, and those that several engines give.
 # - model: the parts of a saved scan that only one engine fills in.
-one-engine-lines = 18001
+one-engine-lines = 17821
 # Functions of Core's native traits that one engine answers itself while every other keeps the default. The default is
 # silent, so a new engine isn't told about the question. Why these stay:
 # - NativeSamples, NativeSourceScope, NativeSettings, NativeDiagnosticInputs, NativeOperationalReports,
@@ -61,7 +61,7 @@ one-engine-lines = 18001
 #   or call its code only through a question.
 # - NativeCatalogPolicy, NativeCleanup, NativeRetainedSettings, NativeSourceVocabulary, NativeStatementCounters: one
 #   engine differs from the rule all others share, such as YugabyteDB's hash keys.
-one-engine-questions = 71
+one-engine-questions = 68
 # Fields of the engine profile, its grammar and its check policies where one engine's value differs and all others
 # agree. Such a field asks every engine a question that only one of them has an answer to.
 # Why these stay, by the struct that holds them:
