@@ -269,14 +269,15 @@ async fn one_size_probe_can_feed_multiple_plan_pages_and_each_payload_must_still
 }
 
 #[tokio::test]
-async fn sparse_query_store_pages_seek_to_the_first_unfinished_plan_and_keep_each_fragment_once() {
+async fn sparse_query_store_pages_seek_to_the_first_unfinished_plan_and_keep_each_row_once() {
     let fragment = |plan, duration| {
         replace(
             &identified_runtime(7, duration),
             &[("plan_id", Val::Int(plan)), ("definition_plan_id", Val::Int(plan))],
         )
     };
-    let first = || vec![fragment(7, 1000), fragment(7, 1200), fragment(9_000_000, 900)];
+    let failed = replace(&fragment(7, 1200), &[("execution_type", Val::Int(4))]);
+    let first = || vec![fragment(7, 1000), failed.clone(), fragment(9_000_000, 900)];
     let mut replies = description(3, true);
     *replies.last_mut().unwrap() = Ok(vec![Rec::of(&[("plan_id", Val::Int(9_000_000))])]);
     for fragments in [first(), vec![fragment(9_000_000, 900)]] {

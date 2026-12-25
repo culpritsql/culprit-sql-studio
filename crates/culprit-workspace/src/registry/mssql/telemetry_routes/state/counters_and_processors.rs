@@ -12,6 +12,59 @@ use culprit_protocol::{
     CollectionBudget, CollectionSubject, CollectionTarget, SourceShutdown, TelemetrySemantics, TelemetryStream,
 };
 
+pub(in super::super) fn pool_memory_failure_replies(after: NativeRow) -> Replies {
+    vec![
+        Ok(vec![edition(5)]),
+        Ok(vec![pool_member()]),
+        Ok(vec![clock(false, "2020-01-01T06:02:00Z")]),
+        Ok(vec![pool_pressure("2020-01-01T06:02:00Z")]),
+        Ok(vec![edition(5)]),
+        Ok(vec![oom_row(), oom_row()]),
+        Ok(vec![clock(false, "2020-01-01T06:02:01Z")]),
+        Ok(vec![after]),
+    ]
+}
+
+pub(in super::super) fn instance_memory_failure_replies() -> Replies {
+    let managed = |at: &str| replace(&scripted::metadata_of(8), &[("observed_at", Val::Text(at.into()))]);
+    vec![
+        Ok(vec![managed("2020-01-01T06:02:00Z")]),
+        Ok(vec![instance_epoch(100)]),
+        Ok(vec![clock(false, "2020-01-01T06:02:00Z")]),
+        Ok(vec![edition(8)]),
+        Ok(vec![oom_row()]),
+        Ok(vec![clock(false, "2020-01-01T06:02:01Z")]),
+        Ok(vec![managed("2020-01-01T06:02:02Z")]),
+        Ok(vec![instance_epoch(100)]),
+    ]
+}
+
+pub(in super::super) fn instance_wait_replies(edition: i64) -> Replies {
+    let member =
+        |edition: i64, at: &str| replace(&scripted::metadata_of(edition), &[("observed_at", Val::Text(at.into()))]);
+    vec![
+        Ok(vec![member(edition, "2020-01-01T06:00:00Z")]),
+        Ok(vec![instance_epoch(100)]),
+        Ok(vec![clock(false, "2020-01-01T06:00:01Z")]),
+        Ok(vec![wait_row("WRITELOG", 9_007_199_254_740_993), wait_row("SLEEP_TASK", 10)]),
+        Ok(vec![clock(false, "2020-01-01T06:00:02Z")]),
+        Ok(vec![member(edition, "2020-01-01T06:00:03Z")]),
+        Ok(vec![instance_epoch(100)]),
+    ]
+}
+
+pub(in super::super) fn pool_wait_replies() -> Replies {
+    vec![
+        Ok(vec![edition(5)]),
+        Ok(vec![pool_current_member("2020-01-01T06:00:00Z")]),
+        Ok(vec![clock(true, "2020-01-01T06:00:01Z")]),
+        Ok(vec![pool_pressure("2020-01-01T06:00:01Z")]),
+        Ok(vec![wait_row("WRITELOG", 5)]),
+        Ok(vec![pool_current_member("2020-01-01T06:00:02Z")]),
+        Ok(vec![pool_current_member("2020-01-01T06:00:03Z")]),
+    ]
+}
+
 #[tokio::test]
 async fn memory_failures_paginate_frozen_multiset_and_enforce_budget_and_selection() {
     let request = |max_queries: u32| CollectionRequest {
@@ -21,20 +74,8 @@ async fn memory_failures_paginate_frozen_multiset_and_enforce_budget_and_selecti
         ))),
         budget: CollectionBudget { page_rows: 1, max_queries, ..Default::default() },
     };
-    let replies = |after: NativeRow| -> Replies {
-        vec![
-            Ok(vec![edition(5)]),
-            Ok(vec![pool_member()]),
-            Ok(vec![clock(false, "2020-01-01T06:02:00Z")]),
-            Ok(vec![pool_pressure("2020-01-01T06:02:00Z")]),
-            Ok(vec![edition(5)]),
-            Ok(vec![oom_row(), oom_row()]),
-            Ok(vec![clock(false, "2020-01-01T06:02:01Z")]),
-            Ok(vec![after]),
-        ]
-    };
 
-    let (mut source, _) = source(replies(pool_member()), &request(9), Some(1));
+    let (mut source, _) = source(pool_memory_failure_replies(pool_member()), &request(9), Some(1));
     let description = source.describe().await.unwrap();
     assert!(matches!(description.target, CollectionTarget::Shared(ref t) if t.kind == SharedResourceKind::Pool));
     let snapshot = description.observation.snapshot().unwrap();
@@ -73,7 +114,7 @@ async fn memory_failures_paginate_frozen_multiset_and_enforce_budget_and_selecti
     assert_eq!(source.query_count(), 8);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 
-    let (mut tight, _) = super::super::source(replies(pool_member()), &request(8), Some(1));
+    let (mut tight, _) = super::super::source(pool_memory_failure_replies(pool_member()), &request(8), Some(1));
     tight.describe().await.unwrap();
     drain_stream(tight.as_mut(), TelemetryStream::OperationalSamples).await;
     assert_eq!(CollectionStop::from_error(&tight.finish().await.unwrap_err()), CollectionStop::QueryLimit);
@@ -84,7 +125,7 @@ async fn memory_failures_paginate_frozen_multiset_and_enforce_budget_and_selecti
         replace(&pool_member(), &[("pool_name", Val::Text("changed-pool".into()))]),
         replace(&pool_member(), &[("physical_incarnation", Val::Text("changed-process".into()))]),
     ] {
-        let (mut changed, _) = super::super::source(replies(after), &request(9), Some(1));
+        let (mut changed, _) = super::super::source(pool_memory_failure_replies(after), &request(9), Some(1));
         changed.describe().await.unwrap();
         drain_stream(changed.as_mut(), TelemetryStream::OperationalSamples).await;
         assert_eq!(changed.finish().await.unwrap(), SourceCompletion::Changed);
@@ -217,22 +258,9 @@ async fn instance_and_pool_wait_counters_compose_snapshot_and_semantics() {
         ))),
         budget: CollectionBudget { max_queries: 8, page_rows: 2, ..Default::default() },
     };
-    let member =
-        |edition: i64, at: &str| replace(&scripted::metadata_of(edition), &[("observed_at", Val::Text(at.into()))]);
-    let instance_replies = |edition: i64| -> Replies {
-        vec![
-            Ok(vec![member(edition, "2020-01-01T06:00:00Z")]),
-            Ok(vec![instance_epoch(100)]),
-            Ok(vec![clock(false, "2020-01-01T06:00:01Z")]),
-            Ok(vec![wait_row("WRITELOG", 9_007_199_254_740_993), wait_row("SLEEP_TASK", 10)]),
-            Ok(vec![clock(false, "2020-01-01T06:00:02Z")]),
-            Ok(vec![member(edition, "2020-01-01T06:00:03Z")]),
-            Ok(vec![instance_epoch(100)]),
-        ]
-    };
 
     for ed in [2, 3, 4, 8] {
-        let (mut source, trace) = source(instance_replies(ed), &instance_req, Some(1));
+        let (mut source, trace) = source(instance_wait_replies(ed), &instance_req, Some(1));
         let original = source.describe().await.unwrap();
         assert!(original.matches_request(&instance_req).is_ok());
         assert_eq!(original.source, "shared-wait-counter-state");
@@ -260,7 +288,7 @@ async fn instance_and_pool_wait_counters_compose_snapshot_and_semantics() {
     }
 
     for denied in [false, true] {
-        let mut data = instance_replies(8);
+        let mut data = instance_wait_replies(8);
         data[3] = if denied { Err(scripted::refusal(ErrorCode::PermissionDenied, 300)) } else { Ok(vec![]) };
         let (mut source, _) = source(data, &instance_req, Some(1));
         let original = source.describe().await.unwrap();
@@ -270,7 +298,7 @@ async fn instance_and_pool_wait_counters_compose_snapshot_and_semantics() {
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
 
-    let (mut unconfirmed, trace) = source(instance_replies(3), &instance_req, Some(1));
+    let (mut unconfirmed, trace) = source(instance_wait_replies(3), &instance_req, Some(1));
     trace.unconfirmed_shutdown();
     unconfirmed.describe().await.unwrap();
     drain_stream(unconfirmed.as_mut(), TelemetryStream::WaitCounterSamples).await;
@@ -287,16 +315,7 @@ async fn instance_and_pool_wait_counters_compose_snapshot_and_semantics() {
         ))),
         budget: CollectionBudget { max_queries: 8, ..Default::default() },
     };
-    let pool_replies = vec![
-        Ok(vec![edition(5)]),
-        Ok(vec![pool_current_member("2020-01-01T06:00:00Z")]),
-        Ok(vec![clock(true, "2020-01-01T06:00:01Z")]),
-        Ok(vec![pool_pressure("2020-01-01T06:00:01Z")]),
-        Ok(vec![wait_row("WRITELOG", 5)]),
-        Ok(vec![pool_current_member("2020-01-01T06:00:02Z")]),
-        Ok(vec![pool_current_member("2020-01-01T06:00:03Z")]),
-    ];
-    let (mut pool_src, _) = source(pool_replies, &pool_req, Some(1));
+    let (mut pool_src, _) = source(pool_wait_replies(), &pool_req, Some(1));
     let original = pool_src.describe().await.unwrap();
     let authority = mssql_pool_current_authority(&original).unwrap().unwrap();
     assert_eq!(authority.before.database_id, 7);

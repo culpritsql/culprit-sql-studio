@@ -225,8 +225,15 @@ impl SnapshotDomain for TestDomain {
 }
 
 impl ProfileDomain for TestDomain {
-    fn original_execution(description: &Self::Description) -> Result<NativeReadContext> {
-        Ok(description.execution.clone())
+    fn original_execution(
+        description: &Self::Description,
+        bound: Option<&NativeReadContext>,
+    ) -> Result<NativeReadContext> {
+        let mut execution = description.execution.clone();
+        if execution.database_writable.is_none() {
+            execution.database_writable = bound.ok_or_else(invalid_source)?.database_writable;
+        }
+        Ok(execution)
     }
 
     fn verified_execution<'a>(
@@ -842,32 +849,47 @@ async fn mismatched_native_authority_blocks_initial_binding_and_final_verificati
     profiled.read_page(STREAM_A, None).await.unwrap();
     let err = profiled.finish().await.unwrap_err();
     assert_eq!(CollectionStop::from_error(&err), CollectionStop::SourceChanged);
+    assert_eq!(err.diagnostic().unwrap().locator(), Some("capture.context.approved"));
     assert!(guard.checked_binding().is_err());
     assert_eq!(profiled.close().await, SourceShutdown::Quiescent);
 }
 
 #[tokio::test]
 async fn a_reader_that_binds_its_own_approval_must_describe_the_context_it_bound() {
+    const APPROVED: &str = "capture.context.approved";
+    let bound = context_for("sample", true, FROM);
     let other_start = NativeReadContext { observed_from: UNTIL.into(), ..context_for("sample", true, UNTIL) };
-    for (bound, agrees) in [(context_for("sample", true, FROM), true), (other_start, false)] {
+    // A page that is described before its rows doesn't name the role. Only the binding of this read does.
+    for (role, bound, refused) in [
+        (Some(true), Some(bound.clone()), None),
+        (None, Some(bound), None),
+        (Some(true), Some(other_start.clone()), Some(APPROVED)),
+        (None, Some(other_start), Some(APPROVED)),
+        (None, None, Some("capture.context.known")),
+    ] {
         let guard = NativeProfileGuard::new(Arc::new(MatchingApproval {
             active: Arc::new(AtomicBool::new(true)),
             expected_database: "sample",
         }));
         let mut reader = ScriptedFrozen::new(vec![TestRow::sample("k1", "v1")]);
-        reader.binds = Some((guard.clone(), bound));
+        reader.frame.0.execution.database_writable = role;
+        reader.binds = bound.map(|context| (guard.clone(), context));
         let inner =
             FrozenSource::from_binding(Box::new(reader), FrozenBinding::new(TestRequest::default(), bind_frozen_pair))
                 .unwrap();
         let mut profiled = bind_profiled_source(inner, Some(guard.clone()));
         let described = profiled.describe().await;
-        if agrees {
-            described.unwrap();
-            profiled.read_page(STREAM_A, None).await.unwrap();
-            profiled.finish().await.unwrap();
+        if let Some(rule) = refused {
+            let error = described.unwrap_err();
+            assert_eq!(error.diagnostic().unwrap().locator(), Some(rule));
+            assert!(profiled.read_page(STREAM_A, None).await.is_err());
         } else {
-            assert_eq!(CollectionStop::from_error(&described.unwrap_err()), CollectionStop::SourceChanged);
-            assert!(guard.ensure_active().is_err());
+            assert_eq!(described.unwrap().execution.database_writable, role, "the description stays as it was");
+            assert_eq!(guard.checked_binding().unwrap().database_writable, Some(true));
+            profiled.read_page(STREAM_A, None).await.unwrap();
+        }
+        if refused == Some(APPROVED) {
+            assert_eq!(CollectionStop::from_error(&guard.ensure_active().unwrap_err()), CollectionStop::SourceChanged);
         }
         assert_eq!(profiled.close().await, SourceShutdown::Quiescent);
     }

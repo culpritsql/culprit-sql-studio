@@ -140,3 +140,70 @@ membership gate or native budgets; the publication row is still usable only afte
 conditions. It does not establish an actual publication latency or an SLA. See [ADX batching policy](https://learn.microsoft.com/en-us/kusto/management/batching-policy)
 and [alter-merge table policy](https://learn.microsoft.com/en-us/kusto/management/alter-merge-table-ingestion-batching-policy).
 This document and asset generation perform no warehouse/cloud mutation.
+
+## Measure how fast evidence arrives (ADX)
+
+Four examples in the ADX pack measure the way of a capture into the warehouse and the time between two polls. They
+only read, need nothing but the tables, and take a window in UTC:
+
+```sh
+jq -r '.examples[] | select(.name == "activity-freshness-standalone").query' operator-pack.json
+```
+
+The caller passes `window_from` and `window_until` as query parameters. To run a query by hand, replace its `declare`
+line with `let window_from=ago(70m); let window_until=ago(10m);`. Let the window end ten minutes ago, because later
+captures may still be on their way.
+
+- `activity-freshness-standalone`: from the end of each activity poll until its rows can be read, by database.
+- `incident-freshness-standalone`: the same for the first revision of each incident, from its first observation. No
+  incident in the window means that nothing was verified.
+- `poll-gaps-standalone`: the time between two complete polls, by database and source, for activity and for retained
+  events such as deadlocks. The time before the first and after the last poll of the window counts too.
+- `long-poll-gaps-standalone`: each of these gaps above 75 seconds, with what happened in it.
+
+The two gap queries expect a connection of its own for every database. They can't tell a database from a target for its
+elastic pool that uses the same connection.
+
+The two freshness queries count what can be read, what is pending, and what is overdue after 120 seconds. They show
+the median and the 95th percentile in seconds: `Rows…` for the rows, `Marker…` for the publication row that follows
+them, and `Readable…` for the whole way. `InTimePercent` counts an overdue capture as a miss, although it has no time
+yet. A retry doesn't count again, because every capture and every incident revision keeps its identity. `MissingTimes`
+counts what can be read but has no arrival time. `CapturesNotPublished` counts complete reads of any kind that the
+collector reported and the warehouse doesn't show.
+
+The queries only know what has arrived in part. An incident of which the warehouse has no row at all is in no column, and
+`InTimePercent` can still be 100. The same goes for a poll, but `CapturesNotPublished` counts it. Look at the collector's
+`culprit_collector_undelivered_ranges` too before you trust a good number.
+
+| Stage | In the warehouse | In the collector's JSON events |
+| --- | --- | --- |
+| Capture finished | `CollectedUntil` | `collection` |
+| Recorded locally | `OriginalRecordedAt` for incidents | |
+| Archived and queued | | `delivery`, `times.admitted_ms` |
+| Sent for the first time | | `delivery`, `times.dispatched_ms` |
+| Rows visible | `ingestion_time()` of the rows | `delivery`, `times.acknowledged_ms` when the collector saw them |
+| Publication row visible | `ingestion_time()` in `CulpritPublishedRangesV1` | `delivery` with the phase `published` |
+| Readable | The publication row and all rows that it names, by the eligibility rules | |
+
+`ingestion_time()` is approximate. ADX can set it before the rows are visible, so the real delay can be a little
+longer. It is empty for tables without an `IngestionTime` policy. Capture times come from the database server or the
+collector and arrival times from ADX, so a difference between their clocks is part of each delay.
+
+`LikelyReason` in `long-poll-gaps-standalone` is a first guess in this order:
+
+- `source-unavailable`: a poll in the gap ran, and the source had no answer.
+- `poll-incomplete`: a poll in the gap stopped at one of its limits.
+- `publication-pending`: a complete read isn't published. It may still arrive and close the gap.
+- `pressure-stop`: the collector left a read out on purpose, because the server was under pressure.
+- `read-failed`: a read ended with an error.
+- `missed-poll`: nothing is known about the gap. When a pool is full, all its databases rest, and only the one whose read
+  was refused has a `pressure-stop`. Look for one in another database of the same pool. A database without a deadlock
+  schedule also shows up here as soon as another database of its engine has one.
+
+A receipt names its connection and not its source. The reasons `publication-pending`, `pressure-stop` and
+`read-failed` can therefore come from another read of the same database. The collector's `collection` events name the
+schedule and decide.
+
+The receipts travel the same way as the evidence. When a collector delivers nothing at all, the queries show a long
+gap at the end and no reason, and after a day they don't list its databases any more. Its metrics then tell more: `culprit_collector_undelivered_ranges` and the [oldest
+waiting capture of each stage](collector.md#identity-storage-and-probes).

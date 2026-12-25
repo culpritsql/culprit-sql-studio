@@ -988,6 +988,38 @@ async fn malformed_pages_cycles_and_duplicates_cannot_complete_an_observation() 
     }
 }
 
+#[test]
+fn a_refused_record_tells_a_second_identity_from_a_malformed_one_and_from_a_wrong_stream() {
+    use culprit_core::telemetry::ObservationReferences;
+    use culprit_model::CaptureIdentity;
+    use culprit_native_collector::collector::{capture::test_capture_admission, capture_files::CaptureFiles};
+    let refused = |pages: &[&[TelemetryRecord]]| {
+        let dir = TestDirectory::new();
+        let capture = CaptureIdentity { observation_id: "refused-record".into(), revision: None };
+        let mut files = CaptureFiles::<BuiltinCaptureFiles, ObservationReferences>::create_in(
+            test_capture_admission(),
+            &dir.output(),
+            request(),
+            capture,
+            None,
+            None,
+        )
+        .unwrap();
+        files.describe(description()).unwrap();
+        let stop = pages.iter().find_map(|page| files.write_page(0, page).unwrap()).expect("a refused record");
+        assert_eq!(stop.reason, CollectionStop::InvalidPage);
+        stop.diagnostic().unwrap().locator().unwrap().to_owned()
+    };
+    let mut malformed = measurement(1);
+    let TelemetryRecord::QueryRuntime(row) = &mut malformed else { unreachable!() };
+    row.metrics[0].average = Some(f64::NAN);
+    let twice = "capture.encode.record_identity_unique";
+    assert_eq!(refused(&[&[measurement(1), measurement(1)]]), twice);
+    assert_eq!(refused(&[&[measurement(1)], &[measurement(2), measurement(1)]]), twice, "also on a later page");
+    assert_eq!(refused(&[&[malformed]]), "telemetry.export.normalized_record_valid");
+    assert_eq!(refused(&[&[definition(TelemetryStream::QueryDefinitions)]]), "capture.encode.record_in_stream");
+}
+
 #[tokio::test]
 async fn byte_and_page_limits_leave_explicit_partial_coverage() {
     for byte_limit in [false, true] {

@@ -127,7 +127,6 @@ async fn verification_exceeding_one_request_deadline_resumes_across_restart_and_
     let journal = DeliveryJournal::open(&path, contract()).unwrap();
     let mut timeouts = 0;
     let mut retired = false;
-    let mut first_pass = false;
     {
         let capabilities = crate::collector::delivery::committed_cache::CommittedRangeCache::default();
         for _ in 0..80 {
@@ -148,19 +147,15 @@ async fn verification_exceeding_one_request_deadline_resumes_across_restart_and_
                 }
                 Ok(state) => state.phase,
             };
-            if phase == DeliveryPhase::PublicationPending && !first_pass {
-                let expected: Vec<_> = (0..=STALLED_PAGE).chain(STALLED_PAGE..=LAST_PAGE).collect();
-                assert_eq!(*sink.calls.lock().unwrap(), expected);
-                first_pass = true;
-            }
             if phase == DeliveryPhase::Retired {
                 retired = true;
                 break;
             }
         }
     }
-    assert!(first_pass, "the resumed proof must reach publication");
     assert!(retired, "the published range must retire");
+    let once = (0..=STALLED_PAGE).chain(STALLED_PAGE..=LAST_PAGE).collect::<Vec<_>>();
+    assert_eq!(*sink.calls.lock().unwrap(), once, "the resumed proof is the one that publishes");
     assert_eq!(timeouts, 1);
     assert_eq!(sink.dispatches.load(Ordering::SeqCst), required);
     assert!(journal.load::<NativeRange>(&id).await.unwrap().state.verification.is_none());

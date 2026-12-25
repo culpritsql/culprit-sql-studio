@@ -1,4 +1,4 @@
-//! Test collection over an explicitly provided scripted native reader with no possibility of re-open.
+//! Collect one source that a test has already opened into an outbox. It can't be opened a second time.
 
 use culprit_admission::SourceGate;
 use culprit_core::telemetry::*;

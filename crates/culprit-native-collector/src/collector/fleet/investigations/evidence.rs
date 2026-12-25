@@ -23,6 +23,28 @@ pub(super) async fn resolve_optional_evidence(
     }
 }
 
+/// Everything that this question refers to, so that its outcome can be recorded: its record reads all of it again.
+/// Returns the row it asks about.
+pub(super) async fn resolve_question(
+    outbox: &mut Outbox,
+    connection: &str,
+    question: &DiagnosticFocus,
+    recovery: Option<&dyn RecoveryStore<NativeRange>>,
+    cancellation: &CancellationToken,
+) -> Result<Option<(CollectionDescription, ExportedRecord)>> {
+    let mut asked_about = None;
+    for reference in question.references() {
+        let evidence = resolve_optional_evidence(outbox, connection, reference, recovery, cancellation).await?;
+        if evidence.is_none() {
+            return Ok(None);
+        }
+        if reference == question.parent() {
+            asked_about = evidence;
+        }
+    }
+    Ok(asked_about)
+}
+
 pub(super) fn evidence_unavailable(error: &Error) -> bool {
     error.detail == Some(ErrorDetail::Outbox(OutboxProblem::MissingCapture)) || unreachable(error) || is_unusable(error)
 }

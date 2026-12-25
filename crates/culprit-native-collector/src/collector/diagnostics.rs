@@ -18,6 +18,7 @@ use crate::collector::delivery::diagnostic_recovery;
 use crate::collector::delivery::recovery::{RecoveryStore, is_unusable, unreachable};
 use crate::collector::outbox::DiagnosticInput;
 use crate::collector::outbox::DiagnosticUpdate;
+use crate::collector::outbox::EvidenceRead;
 use crate::collector::outbox::Outbox;
 use crate::collector::outbox::SelectedInput;
 use culprit_core::collector_diagnostics::{Diagnosis, DiagnosticAnalysisInput};
@@ -191,7 +192,8 @@ impl DiagnosticQueue for NativeQueue<'_> {
             self.outbox.release_original_histories().await?;
             self.outbox.queue_room().await?.admit_diagnosis()?;
         }
-        match Box::pin(analyze_input(self.outbox, input, self.policies, self.recovery, self.cancellation)).await {
+        let turn = Box::pin(analyze_input(self.outbox, input, self.policies, self.recovery, self.cancellation)).await;
+        match self.outbox.finish_step(turn).await {
             // It fitted at the start, so what no longer fits is an unusually long history of this database alone.
             Err(error) if unreachable(&error) || OutboxProblem::refused_for_room(&error) => {
                 self.outbox.release_original_histories().await?;
@@ -256,7 +258,11 @@ async fn analyze_input(
     let analyzed = match Box::pin(analyze_known(outbox, &input, policies, recovery, cancellation)).await {
         Ok(Some(analyzed)) => analyzed,
         Ok(None) => return Ok(DiagnosticTurn::Waiting),
-        Err(error) if recovery.is_some() && is_unusable(&error) => {
+        // What isn't here is asked of the archive first. A queue without one has lost it.
+        Err(error)
+            if recovery.is_some() && is_unusable(&error)
+                || error.detail == Some(ErrorDetail::Outbox(OutboxProblem::MissingCapture)) =>
+        {
             Ok(refuse(&input, DiagnosisRefusal::HistoryMissing, &culprit_collector::clock::now().to_rfc3339())?)
         }
         Err(error) => return Err(error),
@@ -289,6 +295,18 @@ async fn analyze_known(
         && !verify_focus_parent(outbox, &input.connection, focus, recovery, cancellation).await?
     {
         return Ok(None);
+    }
+    if let Some(intent) = input.investigation_intent()?
+        && let DiagnosticFocus::RecordedExecution { focus } = &intent.focus
+    {
+        let Some((source, row)) =
+            resolve_evidence(outbox, &input.connection, &focus.parent, recovery, cancellation).await?
+        else {
+            return Ok(None);
+        };
+        if !intent.matches_parent_record(&source, &row) {
+            return Err(locate_error!(DeliveryProblem::Integrity.error()));
+        }
     }
     if let Some(intent) = input.investigation_intent()?
         && let Some(owner) = &intent.shared_owner
@@ -413,6 +431,7 @@ async fn verify_focus_parent(
 
 /// Authenticate exact local evidence first. Only a genuinely absent capture permits bounded archive recovery.
 /// Activity parents are cached as evidence only, so a later native reservation can pin the same original row.
+/// What was here or is cached now stays until the caller's step is over, see `Outbox::finish_step`.
 /// Other artifacts remain transient. Neither path installs or acknowledges native work.
 pub(crate) async fn resolve_evidence(
     outbox: &mut Outbox,
@@ -424,45 +443,53 @@ pub(crate) async fn resolve_evidence(
     if cancellation.is_cancelled() {
         return Ok(None);
     }
-    let evidence = match outbox.diagnostic_evidence(reference).await {
-        Ok(evidence) => evidence,
+    match outbox.hold_evidence(reference).await {
         Err(error) if error.detail == Some(ErrorDetail::Outbox(OutboxProblem::MissingCapture)) => {
-            let Some(recovery) = recovery else {
-                return Err(error);
+            let read = EvidenceRead {
+                operation: "read-evidence",
+                connection,
+                capture: &reference.capture,
+                row: Some(reference),
             };
-            if outbox.recovery_store_id() != Some(recovery.id()) {
-                return Err(locate_error!(DeliveryProblem::DestinationChanged.error()));
-            }
-            check_archive_answers(recovery)?;
-            if reference.stream == TelemetryStream::ActivityObservations {
-                let Some(recovered) =
-                    read_recovery(recover_activity_evidence(recovery, reference), cancellation).await?
-                else {
-                    return Ok(None);
-                };
-                // Cache mutation owns its transaction even if cancellation arrives after the read has settled.
-                outbox.cache_diagnostic_evidence(connection, recovered).await?;
-                outbox.diagnostic_evidence(reference).await?
-            } else {
-                let Some(recovered) =
-                    read_recovery(diagnostic_recovery::load_diagnostic_evidence(recovery, reference), cancellation)
-                        .await?
-                else {
-                    return Ok(None);
-                };
-                if recovered.can_cache() {
-                    // Shared owner evidence uses the same bounded cache and pin inventory as original activity.
-                    // It remains acknowledged evidence only, never a native input or an admission authority.
-                    outbox.cache_diagnostic_evidence(connection, recovered.into_cached_input()?).await?;
-                    outbox.diagnostic_evidence(reference).await?
-                } else {
-                    recovered.into_parts()
-                }
-            }
+            let recovered = match recovery {
+                Some(recovery) => archived_evidence(outbox, read, reference, recovery, cancellation).await,
+                None => Err(error),
+            };
+            recovered.inspect_err(|error| outbox.unusable(read, error))
         }
-        Err(error) => return Err(error),
+        evidence => evidence.map(Some),
+    }
+}
+
+/// What it gets from the archive is held like evidence that was here already.
+async fn archived_evidence(
+    outbox: &mut Outbox,
+    read: EvidenceRead<'_>,
+    reference: &DiagnosticEvidenceRef,
+    recovery: &dyn RecoveryStore<culprit_core::evidence::NativeRange>,
+    cancellation: &CancellationToken,
+) -> Result<Option<(CollectionDescription, ExportedRecord)>> {
+    if outbox.recovery_store_id() != Some(recovery.id()) {
+        return Err(locate_error!(DeliveryProblem::DestinationChanged.error()));
+    }
+    outbox.known_unusable(read)?;
+    check_archive_answers(recovery)?;
+    let cached = if reference.stream == TelemetryStream::ActivityObservations {
+        read_recovery(recover_activity_evidence(recovery, reference), cancellation).await?
+    } else {
+        let archived = diagnostic_recovery::load_diagnostic_evidence(recovery, reference);
+        let Some(recovered) = read_recovery(archived, cancellation).await? else { return Ok(None) };
+        if !recovered.can_cache() {
+            return Ok(Some(recovered.into_parts()));
+        }
+        // Shared owner evidence uses the same bounded cache and pin inventory as original activity.
+        // It remains acknowledged evidence only, never a native input or an admission authority.
+        Some(recovered.into_cached_input()?)
     };
-    Ok(Some(evidence))
+    let Some(cached) = cached else { return Ok(None) };
+    // Cache mutation owns its transaction even if cancellation arrives after the read has settled.
+    outbox.cache_diagnostic_evidence(read.connection, cached).await?;
+    outbox.hold_evidence(reference).await.map(Some)
 }
 
 async fn recover_activity_evidence(
@@ -481,7 +508,7 @@ async fn recover_activity_evidence(
 }
 
 /// Several databases must not wait one after the other for the same silent archive.
-pub(crate) fn check_archive_answers(store: &dyn RecoveryStore<culprit_core::evidence::NativeRange>) -> Result<()> {
+pub(crate) fn check_archive_answers<D: culprit_protocol::RangeDomain>(store: &dyn RecoveryStore<D>) -> Result<()> {
     match store.silence() {
         Some(silence) if silence.last_asked.elapsed() < ASK_SILENT_ARCHIVE_AFTER => {
             Err(locate_error!(DeliveryProblem::Transport.error(), "diagnostic.archive.silent"))
@@ -497,9 +524,13 @@ pub(crate) async fn read_recovery<T>(
     // No source or cache mutation has started. Dropping this read on shutdown leaves every obligation untouched.
     tokio::select! { biased;
         _ = cancellation.cancelled() => Ok(None),
-        result = tokio::time::timeout(RECOVERY_READ_TIMEOUT, read) =>
-            result.map_err(|_| locate_error!(DeliveryProblem::Transport.error(), "diagnostic.archive.deadline"))?.map(Some),
+        result = read_in_time(read) => result.map(Some),
     }
+}
+
+pub(crate) async fn read_in_time<T>(read: impl std::future::Future<Output = Result<T>>) -> Result<T> {
+    let read = tokio::time::timeout(RECOVERY_READ_TIMEOUT, read).await;
+    read.map_err(|_| locate_error!(DeliveryProblem::Transport.error(), "diagnostic.archive.deadline"))?
 }
 
 fn analyze(

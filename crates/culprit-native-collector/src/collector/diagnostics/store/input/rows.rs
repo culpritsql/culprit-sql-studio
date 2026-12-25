@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::collector::outbox::artifacts::{CanonicalRows, MAX_CANONICAL_ROWS, VerificationObserver};
+use culprit_collector::delivery::recovery::ONLY_COPY;
 use culprit_model::locate_error;
 use culprit_protocol::DiagnosticCaptureRef;
 
@@ -85,8 +86,16 @@ impl CaptureStore {
     ) -> Result<(ValidatedCapture, CanonicalRows)> {
         let mut read =
             DiagnosticRows { rows: CanonicalRows::new(MAX_CANONICAL_ROWS), selection, selected: false, focus: None };
-        let validated = self.validated_observed(id, &mut read)?;
-        Ok((validated, read.rows))
+        match self.validated_observed(id, &mut read) {
+            Ok(validated) => Ok((validated, read.rows)),
+            // The archive has lost it, and this copy is an operator's now. Diagnoses go on without it.
+            Err(_) if self.is_only_copy(id)? => Err(locate_error!(OutboxProblem::MissingCapture.error())),
+            Err(error) => Err(error),
+        }
+    }
+    fn is_only_copy(&self, id: &str) -> Result<bool> {
+        let rule = self.journal.capture(id)?.quarantine_rule;
+        Ok(rule.is_some_and(|rule| rule.as_str() == ONLY_COPY))
     }
 }
 

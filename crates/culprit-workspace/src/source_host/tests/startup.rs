@@ -9,13 +9,19 @@ use std::time::Duration;
 
 mod archive_outage;
 mod collection;
+#[cfg(all(feature = "mssql", debug_assertions))]
+mod first_hour;
 #[cfg(feature = "mssql")]
 mod first_minutes;
 mod full_queue;
+mod late_rows;
 mod lost_history;
 mod server_clock;
 mod shard;
+#[cfg(all(feature = "mssql", debug_assertions))]
+mod short_waits;
 mod simulated_day;
+mod troubled_pool;
 mod unfinished_restore;
 
 async fn provision(config: &CollectorConfig) -> (CollectorRuntime, OpenAdapters<Workspace>) {

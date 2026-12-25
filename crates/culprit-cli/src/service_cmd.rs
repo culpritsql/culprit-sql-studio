@@ -8,7 +8,7 @@ use culprit_model::error::{Error, ErrorDetail, Result};
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_native_collector::collector::service::{
     ArchiveOutage, DatabaseChange, DeliveryJournalRole, GroupWait, ServiceReporter, SourceNotice, UnreadableRecord,
-    WaitReason, name_text,
+    UnusableEvidence, WaitReason, name_text,
 };
 use culprit_native_collector::collector_service::SourceMode;
 use culprit_native_collector::collector_service::config::CollectorConfig;
@@ -415,6 +415,23 @@ impl ServiceReporter for Reporter<'_> {
                 culprit_model::t!("outbox.diagnosis_refused_history", connection = connection)
             }
         });
+        Ok(())
+    }
+    fn evidence_unusable(&self, evidence: &UnusableEvidence) -> Result<()> {
+        let UnusableEvidence { connection, operation, capture, stream, problem, error } = evidence;
+        if self.out.format() == Format::Json {
+            let rule = error.diagnostic().and_then(culprit_model::error::ErrorDiagnostic::code_rule);
+            return self.out.event(serde_json::json!({
+                "kind":"evidence-unusable","connection":connection,"operation":operation,"capture":capture,
+                "stream":stream,"reason":problem.reason(),"message":error.message,"rule":rule
+            }));
+        }
+        self.out.warning(&culprit_model::t!(
+            "outbox.evidence_unusable",
+            connection = name_text(connection),
+            observation = capture.observation_id.as_str(),
+            reason = error.message.as_str()
+        ));
         Ok(())
     }
     fn capture_quarantined(&self, observation: &str, rule: Option<&culprit_model::error::NamedRule>) -> Result<()> {
@@ -870,6 +887,35 @@ mod tests {
         assert_eq!(records.len(), 2, "each event is one line");
         assert_eq!(records[0]["found"]["database"], HOSTILE);
         assert_eq!(records[1]["connection"], HOSTILE);
+    }
+
+    #[test]
+    fn a_sample_that_is_too_large_is_named_with_its_size_and_the_limit() {
+        use super::*;
+        use culprit_native_collector::collector::delivery::recovery::{EvidenceProblem, too_large};
+        let output = tempfile::tempfile().unwrap();
+        let out = Out::plain(Format::Json, Some(output.try_clone().unwrap()));
+        let revision = culprit_model::CaptureRevision {
+            outbox_id: "queue".into(),
+            owner_epoch: "7".into(),
+            sequence: "42".into(),
+        };
+        let evidence = UnusableEvidence {
+            connection: "orders".into(),
+            operation: "read-evidence",
+            capture: culprit_model::CaptureIdentity { observation_id: "sample".into(), revision: Some(revision) },
+            stream: Some(culprit_protocol::TelemetryStream::QueryRuntime),
+            problem: EvidenceProblem::OversizedItem,
+            error: too_large(10_200_000, 4_194_304),
+        };
+        Reporter::new(&out).evidence_unusable(&evidence).unwrap();
+        let expected = serde_json::json!({
+            "kind":"evidence-unusable","connection":"orders","operation":"read-evidence","stream":"query-runtime",
+            "capture":{"observation_id":"sample","revision":{"outbox_id":"queue","owner_epoch":"7","sequence":"42"}},
+            "reason":"oversized-item","rule":null,
+            "message":"This sample takes 10200000 bytes. At most 4194304 bytes are read back from the archive at once."
+        });
+        assert_eq!(read_events(output), [expected]);
     }
 
     #[test]

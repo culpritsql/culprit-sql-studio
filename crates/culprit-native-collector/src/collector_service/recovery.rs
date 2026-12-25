@@ -3,7 +3,7 @@ use crate::collector::delivery::{
     diagnostic_recovery::{load_diagnostic_checkpoint, load_diagnostic_input},
     recovery::{RecoveryStore, is_unusable},
 };
-use crate::collector::outbox::Outbox;
+use crate::collector::outbox::{EvidenceRead, Outbox};
 use culprit_admission::recovery_config::{RecoveryConfig, valid_provider_name};
 use culprit_auth::CredentialResolver;
 use culprit_core::evidence::NativeRange;
@@ -77,6 +77,12 @@ pub(super) async fn restore_original(
     };
     match restored {
         Err(error) if is_unusable(&error) => {
+            let connection_name = manifest.source.target.name();
+            let capture = &manifest.capture;
+            outbox.unusable(
+                EvidenceRead { operation: "restore", connection: connection_name, capture, row: None },
+                &error,
+            );
             outbox.refused_diagnosis(&connection, &manifest.source.target, DiagnosisRefusal::HistoryMissing);
             Ok(())
         }

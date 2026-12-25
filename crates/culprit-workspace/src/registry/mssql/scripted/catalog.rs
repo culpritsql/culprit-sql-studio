@@ -22,6 +22,8 @@ mod native_owner;
 #[cfg(feature = "collector")]
 mod parts;
 mod records;
+#[cfg(feature = "collector")]
+pub(in crate::registry::mssql) mod scheduled;
 
 type Source = SnapshotSource<BuiltinCaptureFiles, StreamedCapture<CatalogRequest>, CatalogBinding>;
 type Batch = StreamReply<ReadBatch<NativeRow>>;
@@ -70,6 +72,15 @@ fn azure_catalog_capture(
     visible: bool,
     final_visible: bool,
 ) -> (Source, Arc<ReadTrace>) {
+    let batches = vec![Ok(ReadBatch { rows, complete: true })];
+    bind(
+        read,
+        request,
+        StreamScript { replies: azure_replies(read, visible, final_visible), batches, ..Default::default() },
+    )
+}
+
+fn azure_replies(read: CatalogRead, visible: bool, final_visible: bool) -> Replies {
     let metadata_at =
         |at, visible| replace(&native::clock(at), &[("metadata_visibility", Val::Int(i64::from(visible)))]);
     let mut replies = vec![
@@ -86,8 +97,7 @@ fn azure_catalog_capture(
         Ok(vec![identity()]),
         Ok(vec![metadata_at("2020-01-01T06:02:01Z", final_visible)]),
     ]);
-    let batches = vec![Ok(ReadBatch { rows, complete: true })];
-    bind(read, request, StreamScript { replies, batches, ..Default::default() })
+    replies
 }
 
 #[tokio::test]

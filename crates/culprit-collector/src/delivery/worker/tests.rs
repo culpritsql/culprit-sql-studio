@@ -1,11 +1,17 @@
 use super::*;
-use crate::delivery::scripted::{Machine, ScriptedOutbox, ScriptedStore, ScriptedWarehouse, captures};
+use crate::delivery::scripted::{Machine, Manifest, ScriptedOutbox, ScriptedStore, ScriptedWarehouse, captures};
 use culprit_evidence::{
     analytical::test_support::FixtureDomain,
     delivery::{object_store::state::order_key, recovery::RecoveryOrder},
 };
-use culprit_protocol::DeliveryPhase;
-use std::{collections::BTreeSet, sync::atomic::Ordering};
+use culprit_protocol::{DeliveryEntry, DeliveryPhase};
+use std::{
+    collections::BTreeSet,
+    sync::{
+        Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
+};
 use tokio::time::{sleep, sleep_until};
 
 const fn secs(seconds: u64) -> Duration {
@@ -400,7 +406,8 @@ async fn a_range_that_cannot_be_read_takes_one_step_and_one_that_cannot_be_saved
         Ok(())
     };
     let mut worker = machine.worker(&outbox, &store, &warehouse);
-    run_reporting(&mut worker, &report, sleep(secs(200))).await.0.unwrap();
+    // The end falls between two steps, so that it isn't chance whether the last one still counts.
+    run_reporting(&mut worker, &report, sleep(secs(198))).await.0.unwrap();
     drop(worker);
     let failures = failures.into_inner().unwrap();
     let steps = |range: &crate::delivery::scripted::Manifest| failures.get(&range.range_id).copied().unwrap_or(0);
@@ -686,4 +693,68 @@ fn a_full_outbox_never_stops_the_worker_that_empties_it() {
     let transport = || DeliveryProblem::Transport.error();
     handle_turn(Err(transport()), &report, policy, "archive", &mut failed).unwrap();
     assert!(handle_turn(Err(transport()), &report, policy, "archive", &mut failed).is_err());
+}
+
+/// How the rows of one range travel when the tables' batching window is `window` seconds: the time in seconds from
+/// their arrival to the marker, and how often the warehouse was asked for them.
+async fn marker_after_rows(window: u32, arrival: u32, range: Manifest) -> (i64, usize) {
+    let root = tempfile::tempdir().unwrap();
+    let store = ScriptedStore::new();
+    let outbox = ScriptedOutbox::new(&store);
+    let warehouse = ScriptedWarehouse::arriving_after(i64::from(arrival) * 1_000);
+    let mut machine = Machine::new(root.path());
+    machine.policy.visibility_delay_ms = window.min(60) * 1_000;
+    machine.policy.visibility_expected_ms = Some((window + 10) * 1_000);
+    outbox.finish([range.clone()]);
+    let mut worker = machine.worker(&outbox, &store, &warehouse);
+    let (result, _) = run(&mut worker, sleep(secs(400))).await;
+    result.unwrap();
+    let sent = warehouse.sent(&range.range_id);
+    assert_eq!(sent.len(), 1, "nothing is sent twice");
+    let arrived = sent[0] + i64::from(arrival) * 1_000;
+    let late = warehouse.marked(&range.range_id).expect("the marker follows the rows") - arrived;
+    (late / 1_000, warehouse.row_reads.load(Ordering::SeqCst))
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_marker_follows_soon_after_the_rows_arrive() {
+    // ADX needs some seconds after its window to make the rows visible.
+    let mut late = vec![];
+    for (window, arrival) in [(30, 34), (30, 41), (300, 311)] {
+        late.push(marker_after_rows(window, arrival, captures(1..=1).remove(0)).await.0);
+    }
+    assert!(late.iter().all(|seconds| *seconds <= 10), "the markers left {late:?} seconds after the rows");
+}
+
+#[tokio::test(start_paused = true)]
+async fn rows_that_were_just_read_are_not_read_again_for_the_marker() {
+    let (_, reads) = marker_after_rows(30, 0, captures(1..=1).remove(0)).await;
+    assert_eq!(reads, 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_refused_marker_is_sent_again_and_its_rows_are_not() {
+    let root = tempfile::tempdir().unwrap();
+    let store = ScriptedStore::new();
+    let outbox = ScriptedOutbox::new(&store);
+    let mut warehouse = ScriptedWarehouse::arriving_after(0);
+    // The transfer ends after 2 seconds, the rows are read until second 64, and then comes the marker.
+    warehouse.call_takes = secs(2);
+    warehouse.busy = Some((secs(65)..secs(67), None));
+    let mut machine = Machine::new(root.path());
+    let range = captures(1..=1).remove(0);
+    outbox.finish([range.clone()]);
+    let mut worker = machine.worker(&outbox, &store, &warehouse);
+    let phases = Mutex::new(vec![]);
+    let report = |before: Option<&DeliveryEntry>, _: Result<DeliveryEntry>| {
+        phases.lock().unwrap().extend(before.map(|entry| entry.phase));
+        Ok(())
+    };
+    let (result, _) = run_reporting(&mut worker, &report, sleep(secs(100))).await;
+    result.unwrap();
+    assert!(phases.lock().unwrap().contains(&DeliveryPhase::PublicationPending), "only a refused marker waits there");
+    let times = |count: &AtomicUsize| count.load(Ordering::SeqCst);
+    assert_eq!((times(&warehouse.refusals), times(&warehouse.row_reads)), (1, 2));
+    assert_eq!(warehouse.sent(&range.range_id).len(), 1);
+    assert!(warehouse.marked(&range.range_id).is_some());
 }

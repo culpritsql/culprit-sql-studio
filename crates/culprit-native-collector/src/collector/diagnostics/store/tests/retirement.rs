@@ -2,18 +2,22 @@ use super::*;
 use crate::collector::delivery::diagnostic_recovery::load_diagnostic_checkpoint;
 use crate::collector::delivery::diagnostic_recovery::load_diagnostic_input;
 use crate::collector::delivery::object_store::{ObjectRecoveryStore, files::FileObjects};
-use crate::collector::outbox::Outbox;
+use crate::collector::outbox::{
+    Outbox,
+    records::{queue, registration::SynthesisRegistration},
+};
 use culprit_core::evidence::CommittedRange;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::heads::capture_reference;
 use culprit_evidence::delivery::mutations::Fence;
 use culprit_model::{
-    CaptureIdentity,
+    CaptureIdentity, ComponentVersion,
     error_detail::{DeliveryProblem, OutboxProblem},
     plan::digest,
 };
 use culprit_protocol::{
-    DiagnosticAnalysisStatus, DiagnosticLifecycle, OutboxLimits, collector_fleet::DiagnosticAnalysisIssue,
+    DiagnosticAnalysisStatus, DiagnosticLifecycle, DiagnosticRecoveryProof, OutboxLimits,
+    collector_fleet::DiagnosticAnalysisIssue,
 };
 
 struct Fixture {
@@ -107,7 +111,102 @@ impl Fixture {
     async fn cache(&mut self, committed: &CommittedRange) {
         let recovered = self.recovered(committed).await;
         self.files.cache_diagnostic_evidence(recovered).unwrap();
+        self.files.release_evidence().unwrap();
     }
+    /// From now on every capture waits for its analysis.
+    fn expect_analysis(&mut self) {
+        let analyzer = ComponentVersion { component: "checks".into(), version: Some("1".into()), revision: None };
+        let registration = SynthesisRegistration::new(analyzer, "rules", None).unwrap();
+        self.files.register_synthesis(&registration).unwrap();
+    }
+    fn analysis_ended(&mut self, committed: &CommittedRange) {
+        let id = committed.manifest().capture.observation_id.clone();
+        self.files
+            .journal
+            .with_accounted_tx(|tx| {
+                let expected = queue::registration(tx)?.unwrap();
+                let job = queue::next::<()>(tx, &expected, |_| Ok(()))?.unwrap();
+                assert_eq!(job.primary.capture.observation_id, id, "the oldest analysis runs first");
+                queue::failed(tx, &job, culprit_model::ErrorCode::Internal)
+            })
+            .unwrap();
+    }
+    /// The original, as much again, and what a diagnosis and a connection record may add don't fit.
+    fn needs_room(&mut self) {
+        self.files.journal.set_limits(&OutboxLimits { max_captures: 3, ..OutboxLimits::default() }).unwrap();
+        self.files.next_eviction(1).unwrap();
+        self.files.journal.set_limits(&OutboxLimits::default()).unwrap();
+    }
+    fn may_leave(&mut self, committed: &CommittedRange) -> bool {
+        let id = &committed.manifest().capture.observation_id;
+        self.files.next_eviction(100).unwrap().iter().any(|capture| capture.observation_id == *id)
+    }
+}
+
+/// The archive is often faster than the analysis, and an incident can stay open for many samples.
+#[tokio::test]
+async fn the_original_of_an_incident_stays_until_its_last_revision_is_analyzed() {
+    let mut fixture = Fixture::new().await;
+    fixture.expect_analysis();
+    let (input, original) = fixture.native(vec![activity("42")], 0).await;
+    let opening = start(&input);
+    let mut episode = opening.checkpoint.episodes[0].clone();
+    let opened = fixture.derive(input, opening, true).await;
+    fixture.analysis_ended(&original);
+    assert!(!fixture.may_leave(&original), "the first revision is not analyzed yet");
+    fixture.analysis_ended(&opened);
+    assert!(!fixture.may_leave(&original), "the incident is still open");
+
+    let mut fixture = fixture.restarted().await;
+    fixture.expect_analysis();
+    let (input, cleared) = fixture.native(vec![], 1).await;
+    episode.revision = episode.revision.checked_next().unwrap();
+    episode.lifecycle = DiagnosticLifecycle::Resolved;
+    episode.recovery = Some(DiagnosticRecoveryProof::CompleteScope { capture: input.parent.clone() });
+    episode.analysis = DiagnosticAnalysisStatus::Unresolved;
+    episode.issue = Some(DiagnosticAnalysisIssue::NativeContextGone);
+    let ending = update(&input, vec![episode], "ended");
+    assert!(ending.checkpoint.episodes.is_empty());
+    let ended = fixture.derive(input, ending, true).await;
+    fixture.analysis_ended(&cleared);
+    assert!(!fixture.may_leave(&original), "the last revision is not analyzed yet");
+    fixture.analysis_ended(&ended);
+    assert!(fixture.may_leave(&original));
+}
+
+#[tokio::test]
+async fn the_original_of_an_open_incident_leaves_when_the_queue_needs_its_room() {
+    let mut fixture = Fixture::new().await;
+    let (input, original) = fixture.native(vec![activity("42")], 0).await;
+    let opening = start(&input);
+    fixture.derive(input, opening, true).await;
+    assert!(!fixture.may_leave(&original));
+    fixture.needs_room();
+    assert!(fixture.may_leave(&original));
+}
+
+/// The message says to go on with the old limits until the archive has made room. So the archive must be able to.
+#[tokio::test]
+async fn limits_below_what_open_incidents_hold_are_refused_and_let_go_of_it() {
+    let mut fixture = Fixture::new().await;
+    let (input, original) = fixture.native(vec![activity("42")], 0).await;
+    let opening = start(&input);
+    fixture.derive(input, opening, true).await;
+    assert!(!fixture.may_leave(&original));
+    fixture.native(vec![], 1).await;
+
+    let Fixture { root, files, store, owner, contract, head } = fixture;
+    drop(files);
+    let path = root.path().join("outbox");
+    let mut outbox = Outbox::open(crate::collector::capture::test_capture_admission(), &path).unwrap();
+    let held = outbox.status(1, None).await.unwrap().captures;
+    let lower = OutboxLimits { max_captures: held - 1, ..OutboxLimits::default() };
+    let refused = outbox.set_limits(&lower).await.unwrap_err();
+    assert_eq!(refused.diagnostic().unwrap().locator(), Some("outbox.limits.finish_the_queue"));
+    drop(outbox);
+    let files = Files::open(crate::collector::capture::test_capture_admission(), &path).unwrap();
+    let mut fixture = Fixture { root, files, store, owner, contract, head }.restarted().await;
+    assert!(fixture.may_leave(&original));
 }
 
 #[tokio::test]
@@ -247,21 +346,72 @@ async fn archive_acknowledgement_compacts_only_committed_results_and_preserves_t
     assert!(json.is_none());
 }
 
-/// The start goes on without such a sample. For evidence of an earlier incident it is the journal's own limit.
-#[tokio::test]
-async fn a_sample_with_more_rows_than_the_journal_keeps_is_an_object_that_is_too_large() {
+/// Rows that take exactly this many bytes in the queue.
+async fn sample_of(bytes: usize) -> (Fixture, RestoredInput) {
     let mut fixture = Fixture::new().await;
     let (_, native) = fixture.native(vec![activity("42")], 0).await;
-    let mut large = fixture.recovered(&native).await;
-    let (_, row) = large.rows.remove(0);
-    let copies = u32::try_from(MAX_RESTORED_INPUT_BYTES / serde_json::to_vec(&row).unwrap().len() + 1).unwrap();
-    large.rows = (0..copies).map(|ordinal| (ordinal, row.clone())).collect();
-    let SourceObservation::Activity { snapshot, .. } = &mut large.source.observation else { panic!("no activity") };
-    (snapshot.native_rows, snapshot.observations) = (copies, copies);
-    let pending = fixture.files.restore_diagnostic_input(large.clone()).unwrap_err();
-    assert_eq!(pending.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Capacity)));
-    let evidence = fixture.files.cache_diagnostic_evidence(large).unwrap_err();
-    assert_eq!(evidence.detail, Some(ErrorDetail::Outbox(OutboxProblem::Capacity)));
+    let mut sample = fixture.recovered(&native).await;
+    let (_, row) = sample.rows.remove(0);
+    let rows = |lengths: &[usize]| {
+        lengths
+            .iter()
+            .enumerate()
+            .map(|(ordinal, length)| {
+                let TelemetryRecord::Activity(mut observation) = row.record.clone() else { panic!() };
+                observation.command = Some("C".repeat(*length));
+                let record = TelemetryRecord::Activity(observation);
+                (ordinal as u32, ExportedRecord::new(&sample.source, &row.capture, record).unwrap())
+            })
+            .collect::<Vec<_>>()
+    };
+    const LONGEST: usize = 60;
+    let size = |rows: &[(u32, ExportedRecord)]| serde_json::to_vec(rows).unwrap().len();
+    // The later rows have longer ordinals.
+    let mut lengths = vec![1; bytes / (size(&rows(&[1])) + 8)];
+    let mut missing = bytes - size(&rows(&lengths));
+    for length in &mut lengths {
+        let more = missing.min(LONGEST - *length);
+        (*length, missing) = (*length + more, missing - more);
+    }
+    assert_eq!(missing, 0);
+    let rows = rows(&lengths);
+    assert_eq!(size(&rows), bytes);
+    let count = u32::try_from(rows.len()).unwrap();
+    sample.rows = rows;
+    let SourceObservation::Activity { snapshot, .. } = &mut sample.source.observation else { panic!("no activity") };
+    (snapshot.native_rows, snapshot.observations, snapshot.coverage.records) = (count, count, count);
+    (fixture, sample)
+}
+
+/// The start goes on without such a sample, and a question without such evidence. It never fits, so nobody waits.
+#[tokio::test]
+async fn a_sample_with_more_bytes_than_the_queue_takes_back_is_an_object_that_is_too_large() {
+    for (bytes, fits) in
+        [(MAX_RESTORED_INPUT_BYTES - 1, true), (MAX_RESTORED_INPUT_BYTES, true), (MAX_RESTORED_INPUT_BYTES + 1, false)]
+    {
+        let (fixture, sample) = sample_of(bytes).await;
+        for evidence in [false, true] {
+            let directory = tempfile::tempdir().unwrap();
+            let mut cold = Files::create_remote(
+                crate::collector::capture::test_capture_admission(),
+                &directory.path().join("outbox"),
+                OutboxLimits::default(),
+                fixture.store.id(),
+            )
+            .unwrap();
+            cold.recover().unwrap();
+            let restored = if evidence {
+                cold.cache_diagnostic_evidence(sample.clone())
+            } else {
+                cold.restore_diagnostic_input(sample.clone())
+            };
+            assert_eq!(restored.is_ok(), fits, "{bytes} {evidence} {restored:?}");
+            if let Err(error) = restored {
+                assert_eq!(error.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Capacity)));
+                assert_eq!(cold.status(1, None).unwrap().charged_bytes, 0);
+            }
+        }
+    }
 }
 
 #[tokio::test]
@@ -327,6 +477,9 @@ async fn acknowledged_evidence_cache_reclaims_its_charge_once_without_becoming_p
     assert!(cold.status(1, None).unwrap().charged_bytes > 0);
     assert!(cold.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).unwrap().is_none());
     cold.journal.with_accounted_tx(super::super::retirement::compact).unwrap();
+    assert!(cold.diagnostic_reference(&original).is_ok(), "whoever cached it hasn't read it yet");
+    cold.release_evidence().unwrap();
+    cold.journal.with_accounted_tx(super::super::retirement::compact).unwrap();
     assert_eq!(cold.status(1, None).unwrap().charged_bytes, 0);
     let generation = cold.journal.with_conn(super::super::retirement::generation).unwrap();
     cold.journal.with_accounted_tx(super::super::retirement::compact).unwrap();
@@ -348,12 +501,15 @@ async fn resolved_but_deferred_work_keeps_original_metadata_until_its_terminal_r
     episode.issue = Some(DiagnosticAnalysisIssue::CostUnqualified);
     initial = update(&input, vec![episode.clone()], "deferred");
     fixture.derive(input.clone(), initial.clone(), true).await;
+    assert!(!fixture.files.evict(&native).unwrap());
+    fixture.needs_room();
     assert!(fixture.files.evict(&native).unwrap());
     let (empty, empty_native) = fixture.native(vec![], 10).await;
     episode.lifecycle = DiagnosticLifecycle::Resolved;
     episode.revision = "2".parse().unwrap();
     episode.recovery = Some(DiagnosticRecoveryProof::CompleteScope { capture: empty.parent.clone() });
     fixture.derive(empty.clone(), update(&empty, vec![episode.clone()], "recovered-deferred"), true).await;
+    fixture.needs_room();
     assert!(fixture.files.evict(&empty_native).unwrap());
     assert_eq!(
         fixture.files.diagnostic_checkpoints(DIAGNOSTIC_CONTROLLER_VERSION, None, 1).unwrap().checkpoints[0].episodes,
@@ -422,6 +578,7 @@ async fn interruption_of_archive_retirement_rolls_back_acknowledgement_and_retri
             rows,
         })
         .unwrap();
+    fixture.files.release_evidence().unwrap();
     let before = fixture.files.status(1, None).unwrap().charged_bytes;
     let retired_charge = fixture.metadata_charge(&first.parent.capture.observation_id).unwrap();
     let retained_charge = fixture.metadata_charge(&next.parent.capture.observation_id).unwrap();

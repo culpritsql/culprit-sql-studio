@@ -146,3 +146,15 @@ fn a_restored_sample_leaves_the_room_of_a_diagnosis_even_if_no_other_waits() {
     queue.limits.max_bytes -= 1;
     assert!(!queue.could_admit(Entrant::Restored, READ), "it would wait for ever");
 }
+
+#[test]
+fn a_queue_is_ample_while_as_much_again_fits_beside_everything_that_it_owes() {
+    let held = queue(Space::default()).used;
+    let (_, background) = needs()[5];
+    // The largest need above counts one read. This one counts what the queue holds.
+    let exact =
+        Space { captures: background.captures - 1 + held.captures, bytes: background.bytes - READ.bytes + held.bytes };
+    assert!(queue(exact).is_ample());
+    assert!(!queue(Space { captures: exact.captures - 1, ..exact }).is_ample());
+    assert!(!queue(Space { bytes: exact.bytes - 1, ..exact }).is_ample());
+}

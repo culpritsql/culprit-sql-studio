@@ -514,7 +514,8 @@ async fn landing_three_pin_redacted_retained_plan_bytes() {
     assert_eq!(shared.statement.as_deref(), Some("SELECT id FROM shop.widgets WHERE name = '?'"));
     assert_eq!(shared.root.act_rows, Some(7.0));
     assert_eq!(shared.root.act_executions, Some(1.0));
-    assert_eq!(digest(&bytes), "061befce2454f776aeaefc4fce60360058a1f1ec33b5d4ea53c1adf1516c20f8");
+    assert!(shared.facts.constants_redacted);
+    assert_eq!(digest(&bytes), "8e24765b541faacd10ad9403e8eb4be70cd9cccfc33fec3b288950ca49a45ed9");
 }
 
 #[test]

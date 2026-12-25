@@ -1,0 +1,37 @@
+// From the first observation of each incident until its first revision can be read, by database. Let the window end ten
+// minutes ago. No incident means that nothing was verified. The first observation is on the server's clock.
+// ingestion_time() is approximate, and empty where a table has no IngestionTime policy.
+declare query_parameters(window_from:datetime,window_until:datetime);
+let Target=120.0;
+$FUNCTIONS$DATABASESlet Markers=CulpritPublishedRangesV1
+| where ContractId == $CONTRACT and RecoveryStoreId == $STORE and CollectedUntil >= window_from-1h
+| extend Arrived=ingestion_time()
+| summarize MarkerAt=min(Arrived),MarkerCount=count() by RangeId;
+let Eligible=CulpritIncidentsV1NamespaceEligible($CONTRACT,$STORE,window_from-1h,now())
+| where Revision == todecimal(1)
+| summarize EligibleRows=count() by RangeId,EpisodeId;
+let Summary=CulpritIncidentsV1
+| where ContractId == $CONTRACT and Revision == todecimal(1) and OriginalRecordedAt >= window_from and OriginalRecordedAt < window_until
+| extend Arrived=ingestion_time(),SeenAt=todatetime(NativeFirstSeenAt)
+| summarize RowsAt=min(Arrived) by ResourceId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion,SeenAt,RecordedAt=OriginalRecordedAt,RangeId
+| join kind=leftouter Markers on RangeId
+| join kind=leftouter Eligible on RangeId,EpisodeId
+| extend IsReadable=coalesce(MarkerCount,0) > 0 and coalesce(EligibleRows,0) > 0
+| extend ReadableAt=iff(IsReadable and isnotnull(RowsAt) and isnotnull(MarkerAt),max_of(RowsAt,MarkerAt),datetime(null))
+| extend Rank=coalesce(ReadableAt,datetime(9999-12-31))
+| summarize ReadableRanges=countif(IsReadable),arg_min(Rank,ReadableAt,RowsAt,MarkerAt) by ResourceId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion,SeenAt,RecordedAt
+| extend IsReadable=ReadableRanges > 0
+| extend ToRecorded=(RecordedAt-SeenAt)/1s,ToRows=(RowsAt-RecordedAt)/1s,ToMarker=(MarkerAt-RowsAt)/1s,ToReadable=(ReadableAt-SeenAt)/1s,Age=(now()-SeenAt)/1s
+| summarize IncidentCount=count(),Readable=countif(IsReadable),Pending=countif(not(IsReadable)),Overdue=countif(not(IsReadable) and Age > Target),
+    OldestPending=maxif(Age,not(IsReadable)),MissingTimes=countif(IsReadable and isnull(ReadableAt)),InTime=countif(ToReadable <= Target),
+    RecordedP50=percentile(ToRecorded,50),RecordedP95=percentile(ToRecorded,95),RowsP50=percentile(ToRows,50),RowsP95=percentile(ToRows,95),
+    MarkerP50=percentile(ToMarker,50),MarkerP95=percentile(ToMarker,95),
+    ReadableP50=percentile(ToReadable,50),ReadableP95=percentile(ToReadable,95) by ResourceId
+| extend Due=Readable-MissingTimes+Overdue;
+Summary
+| join kind=fullouter Databases on ResourceId
+| project Database=coalesce(Connection,ResourceId),Incidents=coalesce(IncidentCount,0),Readable=coalesce(Readable,0),Pending=coalesce(Pending,0),Overdue=coalesce(Overdue,0),
+    OldestPendingSeconds=round(OldestPending,0),MissingTimes=coalesce(MissingTimes,0),InTimePercent=iff(coalesce(Due,0) == 0,real(null),round(100.0*InTime/Due,1)),
+    RecordedP50=round(RecordedP50,2),RecordedP95=round(RecordedP95,2),RowsP50=round(RowsP50,1),RowsP95=round(RowsP95,1),MarkerP50=round(MarkerP50,1),MarkerP95=round(MarkerP95,1),
+    ReadableP50=round(ReadableP50,1),ReadableP95=round(ReadableP95,1),CapturesNotPublished,OldestNotPublishedSeconds
+| order by Database asc

@@ -392,7 +392,7 @@ pub fn export_published_plan_in<F: NativePlanFacts, E: EngineOwners<EngineId> + 
         return Err(Error::invalid(t!("engine.share.no_native")).with_hint(t!("engine.share.no_native_hint")));
     }
     let policy = culprit_model::disclosure::SqlDisclosure::redacted(admitted.policy());
-    let published = culprit_model::disclosure::publish_plan(plan, policy)?;
+    let published = crate::redact_plan_in(plan, scope)?;
     // The caller's options can ask for the values, and this export never shows them.
     let notes = author_notes(&options.notes, policy.grammar());
     let title = author_text(title, policy.grammar());

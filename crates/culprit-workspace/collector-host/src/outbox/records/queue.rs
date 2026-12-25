@@ -158,6 +158,8 @@ pub fn enroll(tx: &CaptureTx<'_>, policy: &str, original: &DiagnosticCaptureRef)
             ],
         )
         .map_err(failed_here!())?;
+    // The archive can have this capture before the analysis reads it. What it refers to stays until then.
+    capture_journal::pins::share(tx, &capture_journal::pins::derived_owner(id), &pin_owner(id))?;
     pin(tx, id, id)
 }
 
@@ -286,7 +288,7 @@ pub fn pending(conn: &JournalRead<'_>, primary_id: &str) -> Result<bool> {
 /// The analysis of a discarded capture is never made.
 pub fn discard(tx: &CaptureTx<'_>, id: &str) -> Result<()> {
     tx.db().execute("DELETE FROM synthesis_jobs WHERE primary_id=?1", [id]).map_err(failed_here!())?;
-    Ok(())
+    capture_journal::unpin_owner(tx, &pin_owner(id))
 }
 
 pub fn before_remove(tx: &CaptureTx<'_>, id: &str) -> Result<()> {

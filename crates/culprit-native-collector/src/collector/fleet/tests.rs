@@ -9,6 +9,7 @@ mod history_turns;
 mod readiness;
 mod remote_receipts;
 mod scheduler_persistence;
+mod top_queries;
 
 #[tokio::test]
 async fn complete_snapshot_operations_keep_unavailable_partial_and_empty_native_coverage_distinct() {
@@ -162,7 +163,7 @@ async fn a_capture_file_failure_shares_its_os_code_without_its_path_or_sentence(
     assert!(local.contains(&sentence));
     let serialized_error = serde_json::to_string(&error).unwrap();
 
-    let stopped = work::capture_failure(&job, error, None, SourceWorkState::Quiescent).unwrap();
+    let stopped = work::failure(&job, FleetWork::Capture, error, SourceWorkState::Quiescent).unwrap();
     assert_eq!(stopped.event.status, CollectionStatus::Incomplete(CollectionStop::StorageFailed));
     let wire = serde_json::to_value(&stopped.event).unwrap();
     assert_eq!(wire["diagnostic"]["class"], serde_json::to_value(class).unwrap());

@@ -69,10 +69,12 @@ impl Workspace {
             .and_then(|admission| admission.profile.as_ref())
             .map(|profile| connections.bound_profile_in(name, &window, profile, self.roster())?.open_guard(&window))
             .transpose()?;
+        // Without a password or a free start slot nothing was asked, so the pool of this database owes no rest.
         let observed = match admitted {
-            Some(admitted) => connections.observed_provider_admitted(name, admitted, self.roster()).await?,
-            None => connections.observed_provider_at_route_in(&connections.saved_route(name)?, self.roster()).await?,
+            Some(admitted) => connections.observed_provider_admitted(name, admitted, self.roster()).await,
+            None => connections.observed_provider_at_route_in(&connections.saved_route(name)?, self.roster()).await,
         };
+        let observed = observed.map_err(FleetMetadataFailure::not_started)?;
         let result = async {
             let telemetry = observed.provider().telemetry()?;
             if let Some(admitted) = admitted {

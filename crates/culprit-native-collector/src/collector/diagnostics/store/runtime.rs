@@ -59,13 +59,39 @@ impl Outbox {
             .await
     }
 
-    /// Cache authenticated original evidence without adding or acknowledging diagnostic work.
+    /// The evidence stays in the queue until the step that reads it calls `finish_step`.
+    pub(crate) async fn hold_evidence(
+        &mut self,
+        reference: &DiagnosticEvidenceRef,
+    ) -> Result<(CollectionDescription, ExportedRecord)> {
+        self.holds_evidence = true;
+        self.files
+            .run(|| {
+                let reference = reference.clone();
+                move |files| files.hold_evidence(&reference)
+            })
+            .await
+    }
+
+    /// What this step has read may leave the queue again.
+    pub(crate) async fn finish_step<T>(&mut self, step: Result<T>) -> Result<T> {
+        if self.holds_evidence {
+            let released = self.files.run(|| |files| files.release_evidence()).await;
+            self.holds_evidence = released.is_err();
+            return step.and_then(|value| released.map(|()| value));
+        }
+        step
+    }
+
+    /// Cache authenticated original evidence without adding or acknowledging diagnostic work. It is held like evidence
+    /// that was here already.
     pub async fn cache_diagnostic_evidence(
         &mut self,
         connection: &str,
         recovered: delivery::diagnostic_recovery::RecoveredDiagnosticInput,
     ) -> Result<()> {
         let evidence = restored_evidence(connection, recovered)?;
+        self.holds_evidence = true;
         self.files.run(|| move |files| files.cache_diagnostic_evidence(evidence)).await
     }
 
@@ -291,6 +317,22 @@ impl Outbox {
     /// Consume only sealed native evidence; this path never creates a native source session.
     pub async fn next_diagnostic_input(&self, controller_version: u32) -> Result<Option<DiagnosticInput>> {
         self.files.run(|| move |files| files.next_diagnostic_input(controller_version)).await
+    }
+
+    /// The input of this capture, held like evidence. None if its rows aren't here: it was never here, or the archive has
+    /// taken it over.
+    pub(crate) async fn hold_diagnostic_input(
+        &mut self,
+        reference: &DiagnosticCaptureRef,
+        controller_version: u32,
+    ) -> Result<Option<Box<DiagnosticInput>>> {
+        self.holds_evidence = true;
+        self.files
+            .run(|| {
+                let reference = reference.clone();
+                move |files| files.hold_diagnostic_input(&reference, controller_version)
+            })
+            .await
     }
 
     pub async fn diagnostic_input(&self, observation_id: &str, controller_version: u32) -> Result<DiagnosticInput> {

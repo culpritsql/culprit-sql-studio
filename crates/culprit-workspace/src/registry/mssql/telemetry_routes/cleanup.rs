@@ -255,7 +255,7 @@ fn pvs_row() -> NativeRow {
     ])
 }
 
-fn cleanup_adr_replies(adr: bool) -> Replies {
+pub(super) fn cleanup_adr_replies(adr: bool) -> Replies {
     let mut replies = vec![
         Ok(vec![instance_metadata()]),
         Ok(vec![instance_epoch(100)]),
@@ -275,6 +275,24 @@ fn cleanup_adr_replies(adr: bool) -> Replies {
         Ok(vec![replace(&database_context(3), &[("observed_at", Val::Text("2020-01-01T06:00:02Z".into()))])]),
     ]);
     replies
+}
+
+/// A Hyperscale database names the replica that answered, and other tiers don't.
+pub(super) fn azure_replies(hyperscale: bool) -> Replies {
+    let primary =
+        if hyperscale { database_context(5) } else { replace(&database_context(5), &[("replica_id", Val::Null)]) };
+    let last = replace(&primary, &[("observed_at", Val::Text("2020-01-01T06:00:02Z".into()))]);
+    vec![
+        Ok(vec![azure_platform()]),
+        Ok(vec![primary]),
+        Ok(vec![open_transaction_row()]),
+        Err(scripted::refusal(ErrorCode::PermissionDenied, 300)),
+        Ok(vec![pvs_layout_row(5, 12, 1, 1)]),
+        Ok(vec![NativeRow::of(&[("adr", Val::Int(1))])]),
+        Ok(vec![pvs_row()]),
+        Ok(vec![cleanup_clock("2020-01-01T06:00:01Z")]),
+        Ok(vec![last]),
+    ]
 }
 
 #[tokio::test]
@@ -396,26 +414,11 @@ async fn cleanup_backwards_clock_visibility_limits_and_azure_builtin_safety_hold
     assert_eq!(src.finish().await.unwrap(), SourceCompletion::Changed);
     assert_eq!(src.close().await, SourceShutdown::Quiescent);
 
-    let platform = culprit_mssql_provider::native_test_support::scripted::azure_metadata();
     let mut bounded = cleanup_request();
     bounded.budget = culprit_mssql_provider::capture_budgets::bounded("mssql.cleanup", &bounded.budget);
     for hyperscale in [true, false] {
-        let azure_primary =
-            if hyperscale { database_context(5) } else { replace(&database_context(5), &[("replica_id", Val::Null)]) };
-        let azure_final = replace(&azure_primary, &[("observed_at", Val::Text("2020-01-01T06:00:02Z".into()))]);
-        let rows = vec![
-            Ok(vec![platform.clone()]),
-            Ok(vec![azure_primary]),
-            Ok(vec![open_transaction_row()]),
-            Err(scripted::refusal(ErrorCode::PermissionDenied, 300)),
-            Ok(vec![pvs_layout_row(5, 12, 1, 1)]),
-            Ok(vec![NativeRow::of(&[("adr", Val::Int(1))])]),
-            Ok(vec![pvs_row()]),
-            Ok(vec![cleanup_clock("2020-01-01T06:00:01Z")]),
-            Ok(vec![azure_final]),
-        ];
         let admission = builtin_admission(&bounded, || true);
-        let (mut src, _) = safety_source(rows, &bounded, &admission, Some(1));
+        let (mut src, _) = safety_source(azure_replies(hyperscale), &bounded, &admission, Some(1));
         let description = src.describe().await.unwrap();
         assert_eq!(description.partition == SourcePartition::Target, !hyperscale);
         assert!(description.partition_is_consistent());
@@ -430,7 +433,8 @@ async fn cleanup_backwards_clock_visibility_limits_and_azure_builtin_safety_hold
 
     let readonly =
         replace(&database_context(5), &[("replica_id", Val::Null), ("updateability", Val::Text("READ_ONLY".into()))]);
-    let (mut refused, trace) = source(vec![Ok(vec![platform]), Ok(vec![readonly])], &cleanup_request(), Some(1));
+    let (mut refused, trace) =
+        source(vec![Ok(vec![azure_platform()]), Ok(vec![readonly])], &cleanup_request(), Some(1));
     assert_eq!(refused.describe().await.unwrap_err().code, ErrorCode::Unsupported);
     assert_eq!(refused.query_count(), 2);
     assert_eq!(refused.close().await, SourceShutdown::Quiescent);

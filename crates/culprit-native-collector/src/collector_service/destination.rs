@@ -22,6 +22,7 @@ pub fn delivery_policy(destination: &dyn StoreWriteDestination) -> DeliveryPolic
     let policy = DeliveryPolicy::default();
     DeliveryPolicy {
         visibility_delay_ms: destination.visibility_check_ms().unwrap_or(policy.visibility_delay_ms),
+        visibility_expected_ms: destination.visibility_expected_ms(),
         visibility_timeout_ms: destination.visibility_timeout_ms(),
         ..policy
     }

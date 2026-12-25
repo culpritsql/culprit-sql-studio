@@ -1,5 +1,6 @@
 use super::super::{Investigations, QueueOwners};
 use super::support::Harness;
+use crate::collector::delivery::recovery::RecoveryStore;
 use crate::collector::diagnostics::DiagnosticPolicies;
 use crate::collector::diagnostics::analyze_pending;
 use crate::collector::diagnostics::drain_pending;
@@ -18,6 +19,7 @@ use crate::collector::fleet::work;
 use crate::collector::fleet::work::WorkResult;
 use crate::collector::outbox::DiagnosticInputState;
 use crate::collector::outbox::Outbox;
+use culprit_core::evidence::NativeRange;
 use culprit_core::telemetry::*;
 use culprit_model::{CaptureIdentity, coverage::StateSourceCoverage, error_detail::CollectionStop, plan::digest};
 use culprit_mssql::request_work::page_waits::{PageWaitRelation, PageWaitRequestState};
@@ -145,17 +147,23 @@ impl Runtime {
     }
 
     pub(super) async fn enroll(&mut self) -> bool {
+        self.try_enroll(None).await.unwrap()
+    }
+
+    pub(super) async fn try_enroll(
+        &mut self,
+        recovery: Option<&dyn RecoveryStore<NativeRange>>,
+    ) -> culprit_model::Result<bool> {
         self.investigations
             .prepare(
                 &self.fixture.backend,
                 &self.fixture.journal,
-                &mut CaptureStorage::local(&mut self.fixture.outbox),
+                &mut CaptureStorage { outbox: &mut self.fixture.outbox, recovery },
                 &mut self.scheduler,
                 self.started,
                 &CancellationToken::new(),
             )
             .await
-            .unwrap()
     }
 
     pub(super) async fn take_focus(&mut self) -> FocusedJob {
@@ -186,6 +194,14 @@ impl Runtime {
     }
 
     pub(super) async fn try_execute(&mut self, job: &FocusedJob) -> culprit_model::Result<WorkResult> {
+        self.try_execute_from(job, None).await
+    }
+
+    pub(super) async fn try_execute_from(
+        &mut self,
+        job: &FocusedJob,
+        recovery: Option<&dyn RecoveryStore<NativeRange>>,
+    ) -> culprit_model::Result<WorkResult> {
         let admitted = AdmittedBackend::new(&self.fixture.backend, Instant::now());
         let mut result = self
             .investigations
@@ -193,7 +209,7 @@ impl Runtime {
                 &self.fixture.backend,
                 &admitted,
                 &self.fixture.journal,
-                &mut CaptureStorage::local(&mut self.fixture.outbox),
+                &mut CaptureStorage { outbox: &mut self.fixture.outbox, recovery },
                 job,
                 &CancellationToken::new(),
             )

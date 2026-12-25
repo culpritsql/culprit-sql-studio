@@ -3,6 +3,7 @@ use culprit_protocol::{DiagnosticLifecycle, TelemetryStream};
 pub(crate) mod census;
 mod deployment;
 mod eligibility;
+pub(super) mod freshness;
 mod heads;
 mod matrix;
 mod query_store;

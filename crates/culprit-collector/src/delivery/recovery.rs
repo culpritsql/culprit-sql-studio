@@ -40,6 +40,46 @@ pub fn is_unusable(error: &culprit_model::Error) -> bool {
     is_lost(error) || error.detail == Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Capacity))
 }
 
+/// Why evidence that a question or a diagnosis needs can't be used. This is told apart from an archive that doesn't answer and
+/// from a queue that is full for now: those are over after a while, and nobody has to look at the sample.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum EvidenceProblem {
+    /// Neither the queue nor the archive has it.
+    MissingCapture,
+    /// It is intact, and more than its reader takes at once.
+    OversizedItem,
+    /// It isn't what the collector wrote, or a part of it is gone.
+    DamagedCapture,
+}
+impl EvidenceProblem {
+    pub fn of(error: &culprit_model::Error) -> Option<Self> {
+        use culprit_model::{ErrorDetail, error_detail::OutboxProblem};
+        match error.detail {
+            Some(ErrorDetail::Delivery(DeliveryProblem::Capacity)) => Some(Self::OversizedItem),
+            Some(
+                ErrorDetail::Delivery(DeliveryProblem::NotReady) | ErrorDetail::Outbox(OutboxProblem::MissingCapture),
+            ) => Some(Self::MissingCapture),
+            _ => is_lost(error).then_some(Self::DamagedCapture),
+        }
+    }
+    pub fn reason(self) -> &'static str {
+        match self {
+            Self::MissingCapture => "missing-capture",
+            Self::OversizedItem => "oversized-item",
+            Self::DamagedCapture => "damaged-capture",
+        }
+    }
+}
+
+/// Such an object never fits, so its error isn't the one of a queue that is full for now.
+pub fn too_large(bytes: u64, limit: u64) -> culprit_model::Error {
+    // Rounded, a sample just over the limit would look like one that fits.
+    let exact = |bytes: u64| culprit_model::format::digits(bytes.to_string());
+    let message = culprit_model::message!("outbox.sample_too_large", bytes = exact(bytes), limit = exact(limit));
+    culprit_model::Error::new(culprit_model::ErrorCode::QueryFailed, message)
+        .with_detail(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Capacity))
+}
+
 /// Every request since then failed.
 #[derive(Clone, Debug)]
 pub struct ArchiveSilence {
@@ -137,9 +177,11 @@ where
 {
     let batches =
         manifest.batches.iter().filter(|batch| only.is_none_or(|stream| stream == batch.stream)).collect::<Vec<_>>();
-    if batches.iter().map(|batch| batch.bytes).sum::<u64>() > budget.bytes
-        || batches.iter().map(|batch| batch.rows.len()).sum::<usize>() > budget.rows
-    {
+    let bytes = batches.iter().map(|batch| batch.bytes).sum::<u64>();
+    if bytes > budget.bytes {
+        return Err(locate_error!(too_large(bytes, budget.bytes)));
+    }
+    if batches.iter().map(|batch| batch.rows.len()).sum::<usize>() > budget.rows {
         return Err(locate_error!(DeliveryProblem::Capacity.error()));
     }
     let mut output = vec![];

@@ -1,10 +1,9 @@
 mod output_grant;
 mod query_compilation;
 
-use super::super::mssql::task_space_report;
 use super::{AnswerCapture, Explanation, MssqlAnswer, Result, Roster, TelemetryRecord, invalid};
 use crate::facts::{EngineFact, MssqlFact};
-use crate::retained_synthesis::RetainedAccess;
+use crate::retained_synthesis::{RetainedAccess, operational_reports::SingleSource};
 use culprit_model::locate_error;
 use culprit_mssql::source_read::relational_input::RelationalInputSelection;
 use culprit_mssql::source_read::temporary::TemporaryResourceAnswer;
@@ -13,7 +12,7 @@ use culprit_protocol::DiagnosticEvidenceRef;
 fn temporary(result: &AnswerCapture<'_>, answer: &TemporaryResourceAnswer, roster: &Roster) -> Result<Explanation> {
     let original = result.projection();
     let access = RetainedAccess::resolve(roster, original.source().target.engine())?;
-    let report = task_space_report(original, access)?;
+    let report = SingleSource::original(original, access.owner(), access.roster())?.task_space()?;
     let mut tasks = Vec::new();
     for reference in &answer.checked_task_contexts {
         let Some(row) = result.record(reference)? else { continue };

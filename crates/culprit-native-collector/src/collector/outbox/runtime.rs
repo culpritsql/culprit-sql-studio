@@ -40,6 +40,10 @@ pub struct Outbox {
     /// What the analysis can't settle for now, oldest first. A slow turn makes way for the reads that are due, and the
     /// next one goes on behind these.
     pub(crate) set_aside: Vec<(SelectedInput, Error)>,
+    /// Evidence is held for the current step. A new process may find some of the last one.
+    pub(crate) holds_evidence: bool,
+    pub(super) unusable: super::unusable::Remembered,
+    pub(super) untold: super::unusable::Untold,
 }
 /// Delivery can inspect and prepare sealed captures while the source runner owns the capture interface.
 /// Every handle retains the same filesystem owner and serialized journal access.
@@ -52,6 +56,7 @@ pub struct OutboxDelivery {
     stale_input: StaleSlot,
     refused_diagnoses: tokio::sync::watch::Sender<RefusedDiagnoses>,
     quarantined: tokio::sync::watch::Sender<Vec<QuarantinedCapture>>,
+    pub(super) untold: super::unusable::Untold,
 }
 /// A host may fence publication with the authority captured before the source was read.
 pub trait CapturePublication: Send + 'static {
@@ -136,6 +141,9 @@ impl Outbox {
             refused_diagnoses: Default::default(),
             quarantined: Default::default(),
             set_aside: vec![],
+            holds_evidence: true,
+            unusable: Default::default(),
+            untold: Default::default(),
         }
     }
     /// Room freed after this call wakes the receiver, so take it before trying.
@@ -188,6 +196,7 @@ impl Outbox {
             stale_input: self.stale_input.clone(),
             refused_diagnoses: self.refused_diagnoses.clone(),
             quarantined: self.quarantined.clone(),
+            untold: self.untold.clone(),
         }
     }
     pub(crate) async fn inspect_with_metadata(path: &Path, limit: u32, cursor: Option<&str>) -> Result<OutboxStatus> {
@@ -246,6 +255,8 @@ impl Outbox {
                 move |files| {
                     let now = files.journal.limits();
                     if limits.max_captures < now.max_captures || limits.max_bytes < now.max_bytes {
+                        // If the queue holds more, the archive can make the room before the next try.
+                        files.journal.with_tx(super::records::diagnostics::release_open_incidents)?;
                         let finishable = |conn: &JournalRead<'_>| {
                             QueueRoom::require_finishable(conn, &limits, DIAGNOSTIC_CONTROLLER_VERSION)
                         };
@@ -255,6 +266,13 @@ impl Outbox {
                 }
             })
             .await
+    }
+
+    /// As if the queue had no room to spare.
+    #[cfg(test)]
+    pub(crate) async fn needs_room(&self) {
+        let release = super::records::diagnostics::release_open_incidents;
+        self.files.run(|| move |files| files.journal.with_tx(release)).await.unwrap();
     }
 
     pub async fn recover(&mut self) -> Result<OutboxRecovery> {
@@ -328,14 +346,7 @@ impl Outbox {
             .await
     }
     pub(crate) async fn queue_room(&self) -> Result<QueueRoom> {
-        self.files
-            .run(|| {
-                |files| {
-                    let limits = files.journal.limits();
-                    files.journal.with_conn(|conn| super::queue_room(conn, limits, files.store.poll))
-                }
-            })
-            .await
+        self.files.run(|| |files| files.room()).await
     }
     /// The investigation has written down what became of this capture, so a failed one may leave with its record.
     pub(crate) async fn release_attempt(&self, capture: &CaptureIdentity) -> Result<()> {
@@ -592,7 +603,7 @@ impl
     }
 
     async fn next_eviction(&self, limit: u32) -> Result<Vec<ArchivedCapture>> {
-        let work = move |files: &mut Files| Ok((files.retire_attempts()?, files.journal.next_eviction(limit)?));
+        let work = move |files: &mut Files| Ok((files.retire_attempts()?, files.next_eviction(limit)?));
         let (retired, next) = self.files.run(|| work).await?;
         if retired {
             self.room.free();

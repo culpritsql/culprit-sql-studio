@@ -189,7 +189,7 @@ pub(crate) fn check_host_ready(
 }
 
 impl Files {
-    fn register_synthesis(&mut self, registration: &SynthesisRegistration) -> Result<()> {
+    pub(in crate::collector) fn register_synthesis(&mut self, registration: &SynthesisRegistration) -> Result<()> {
         if self.lifecycle.native_reservation_started() || !self.local_output_mutation_ready()? {
             return Err(locate_error!(problem(OutboxProblem::RecoveryRequired)));
         }

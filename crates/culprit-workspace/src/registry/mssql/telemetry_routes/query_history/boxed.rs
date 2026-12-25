@@ -34,11 +34,11 @@ fn closing(edition: i64, partitioned: bool) -> Replies {
     closing
 }
 
-fn query_definition() -> NativeRow {
+pub(super) fn query_definition() -> NativeRow {
     definition_row("SELECT retained_value FROM dbo.owned_table")
 }
 
-fn plan_definition() -> NativeRow {
+pub(super) fn plan_definition() -> NativeRow {
     let mut fields = summary_identity_fields();
     fields.extend([
         ("id", Val::Int(4)),
@@ -52,7 +52,12 @@ fn plan_definition() -> NativeRow {
     NativeRow::of(&fields)
 }
 
-fn complete_replies(edition: i64, partitioned: bool, runtime: Vec<NativeRow>, waits: Vec<NativeRow>) -> Replies {
+pub(in super::super) fn complete_replies(
+    edition: i64,
+    partitioned: bool,
+    runtime: Vec<NativeRow>,
+    waits: Vec<NativeRow>,
+) -> Replies {
     let has_definitions = !runtime.is_empty() || !waits.is_empty();
     let mut rows = description(edition, partitioned);
     rows.extend([Ok(vec![instance_pressure()]), Ok(runtime), Ok(vec![instance_pressure()]), Ok(waits)]);

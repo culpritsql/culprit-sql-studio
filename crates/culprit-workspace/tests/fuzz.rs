@@ -49,7 +49,7 @@ fn url_userinfo(value: &str) -> String {
 
 /// Every plan the parser tests read: SQL Server XML, PostgreSQL text and JSON, MySQL JSON, tree and EXPLAIN ANALYZE,
 /// MariaDB, SQLite, TimescaleDB and YugabyteDB.
-fn plan_corpus() -> Vec<String> {
+pub(crate) fn plan_corpus() -> Vec<String> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
     let mut out = Vec::new();
     for dir in ["plans", "insights"] {

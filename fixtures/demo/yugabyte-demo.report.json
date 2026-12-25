@@ -2358,7 +2358,7 @@
     "analyzer": {
       "component": "culprit-checks",
       "revision": null,
-      "version": "0.7.2"
+      "version": "0.7.3"
     },
     "baselines": [],
     "collection": null,

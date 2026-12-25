@@ -25,6 +25,7 @@ use crate::collector::outbox::{
 };
 pub(crate) use culprit_core::telemetry::diagnostic_custody::{
     eligible_manifest, evidence_cache_source, source_read_result_focus, source_read_retains_rows,
+    takes_back_incident_rows_only,
 };
 use culprit_core::telemetry::diagnostic_custody::{eligible_source, investigation_intent, shared_owner_source};
 use culprit_core::telemetry::*;
@@ -124,7 +125,7 @@ fn positioned_references(
         return Err(locate_error!(integrity()));
     }
     let focus = if investigation.is_some() { source_read_result_focus(source, investigation)? } else { None };
-    let selected = focus.is_some_and(SourceReadFocus::selects_result_rows);
+    let selected = focus.is_some_and(SourceReadFocus::selects_result_rows) || takes_back_incident_rows_only(source);
     let mut positions = BTreeMap::<String, u32>::new();
     rows.into_iter()
         .map(|(ordinal, row)| {

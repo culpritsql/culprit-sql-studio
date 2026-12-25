@@ -1,6 +1,6 @@
 //! Reopen sealed SQL Server pool state over the native-shaped script. The fixture establishes no native cost qualification.
 
-use super::scripted;
+use crate::registry::mssql::outbox_capture;
 use crate::{TelemetryProvider, TelemetryRequest};
 use culprit_core::analysis::labelled::explain_captured;
 use culprit_core::telemetry::*;
@@ -22,7 +22,7 @@ async fn capture_source(total: u32, shutdown: SourceShutdown) -> (tempfile::Temp
         budget,
     };
     let source = super::MssqlBinding(native).telemetry_source(TelemetryRequest::Ordinary(&request)).unwrap();
-    let (directory, outbox, manifest, _) = scripted::capture(SAVED_ID, request, source).await;
+    let (directory, outbox, manifest, _) = outbox_capture::capture(SAVED_ID, request, source).await;
     (directory, outbox, manifest)
 }
 

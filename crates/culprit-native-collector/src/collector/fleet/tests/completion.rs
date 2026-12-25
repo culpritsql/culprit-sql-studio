@@ -47,7 +47,7 @@ async fn a_complete_original_history_prefix_cannot_skip_its_unread_suffix() {
     .unwrap();
     assert_eq!(first.event.status, CollectionStatus::Complete);
     assert_eq!(first.event.native_coverage, Some(culprit_model::SourceState::Partial));
-    assert!(matches!(first.outcome, scheduler::Outcome::Failed));
+    assert!(matches!(first.outcome, scheduler::Outcome::ReadFailed));
     assert_eq!(first.source, Some(original.clone()));
     let checkpoint = journal.load(&job.key).await.unwrap();
     assert!(checkpoint.last_until.is_none());
@@ -124,7 +124,8 @@ async fn custom_complete_without_reference_integrity_keeps_the_original_interval
         .await
         .unwrap();
         assert_eq!(refused.event.status, CollectionStatus::Incomplete(CollectionStop::InvalidPage));
-        assert!(matches!(refused.outcome, scheduler::Outcome::Failed));
+        assert!(matches!(refused.outcome, scheduler::Outcome::ReadFailed));
+        assert_eq!(refused.cost.statements, 1, "the source did the work, so its pool rests for it");
         assert!(refused.refused.is_none());
         assert_eq!(refused.source, None);
         assert_eq!(journal.gaps(None, 10).await.unwrap().gaps.len(), 0);

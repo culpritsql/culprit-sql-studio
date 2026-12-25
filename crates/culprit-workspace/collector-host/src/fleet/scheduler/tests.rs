@@ -45,13 +45,73 @@ pub(super) fn inventory() -> FleetInventory {
 fn only_a_proven_pre_dispatch_stop_can_leave_resource_clocks_unchanged() {
     for stop in [CollectionStop::Cancelled, CollectionStop::TimedOut] {
         assert!(matches!(Outcome::after_stop(stop, None, Some(SourceWorkState::NotStarted)), Outcome::NotStarted));
-        for state in [Some(SourceWorkState::Quiescent), None] {
-            assert!(matches!(Outcome::after_stop(stop, None, state), Outcome::Failed));
-        }
+        assert!(matches!(Outcome::after_stop(stop, None, None), Outcome::Failed));
     }
+    let ended = Some(SourceWorkState::Quiescent);
+    assert!(matches!(Outcome::after_stop(CollectionStop::Cancelled, None, ended), Outcome::Failed));
+    assert!(matches!(Outcome::after_stop(CollectionStop::TimedOut, None, ended), Outcome::ReadStopped));
     let before_start = Some(SourceWorkState::NotStarted);
     assert!(matches!(Outcome::after_stop(CollectionStop::PressureUnavailable, None, before_start), Outcome::Pressure));
-    assert!(matches!(Outcome::after_stop(CollectionStop::SourceUnavailable, None, before_start), Outcome::Failed));
+    let unavailable = Outcome::after_stop(CollectionStop::SourceUnavailable, None, before_start);
+    assert!(matches!(unavailable, Outcome::ReadStopped));
+}
+
+#[test]
+fn a_failure_is_the_reads_own_only_when_the_read_has_ended_and_the_server_answered() {
+    use CollectionStop as Stop;
+    let own = [
+        Stop::InvalidPage,
+        Stop::PageLimit,
+        Stop::QueryLimit,
+        Stop::ByteLimit,
+        Stop::RowLimit,
+        Stop::MissingDefinitions,
+        Stop::RetentionGap,
+    ];
+    let shared = [
+        Stop::Pending,
+        Stop::Cancelled,
+        Stop::CancellationUnconfirmed,
+        Stop::TimedOut,
+        Stop::SourceChanged,
+        Stop::StorageFailed,
+        Stop::SourceUnavailable,
+    ];
+    let busy = [Stop::Pressure, Stop::PressureUnavailable];
+    // The pool's polls wait two seconds after a failure of the read's own, and a minute after any other.
+    let waits = |stop, code, source_work| {
+        let mut fleet = inventory();
+        fleet.targets.truncate(2);
+        for target in &mut fleet.targets {
+            let budget = &mut target.schedules[0].budget;
+            (budget.statement_timeout_ms, budget.total_timeout_ms, budget.max_queries) = (1_000, 15_000, 12);
+        }
+        let mut scheduler = Scheduler::new(&fleet, "one").unwrap();
+        assert_eq!(scheduled(scheduler.take(Duration::ZERO).unwrap().unwrap()).target, "a");
+        scheduler.finish(Duration::ZERO, Outcome::after_stop(stop, code, source_work)).unwrap();
+        let is_late = stop == Stop::SourceNotReady && source_work == Some(SourceWorkState::Quiescent);
+        assert_eq!(scheduler.jobs[0].failures, if is_late { 0 } else { 1 }, "{stop:?}");
+        scheduler.wait(Duration::ZERO)
+    };
+    let failed = Some(ErrorCode::QueryFailed);
+    let settled = Some(SourceWorkState::Quiescent);
+    // Samples that the server hasn't written yet are no failure at all.
+    for stop in own.into_iter().chain([Stop::SourceNotReady]) {
+        assert_eq!(waits(stop, failed, settled), seconds(2), "{stop:?}");
+    }
+    for stop in shared {
+        assert_eq!(waits(stop, failed, settled), RESOURCE_GAP, "{stop:?}");
+    }
+    for source_work in [None, Some(SourceWorkState::Active), Some(SourceWorkState::Unconfirmed)] {
+        for stop in own.into_iter().chain(shared).chain(busy).chain([Stop::SourceNotReady]) {
+            for code in [failed, Some(ErrorCode::PermissionDenied)] {
+                assert_eq!(waits(stop, code, source_work), RESOURCE_GAP, "{stop:?} {source_work:?}");
+            }
+        }
+    }
+    for stop in busy {
+        assert_eq!(waits(stop, failed, settled), RESOURCE_GAP, "{stop:?}");
+    }
 }
 
 #[test]
@@ -297,6 +357,24 @@ fn resource_pressure_holds_the_entire_group_with_bounded_backoff() {
     }
     assert!(scheduler.take(seconds(899)).unwrap().is_none());
     assert!(scheduler.take(seconds(900)).unwrap().is_some());
+}
+
+/// A timeout doesn't show that a full pool has room again. A read whose end is unknown holds its pool anyway.
+#[test]
+fn a_timeout_does_not_shorten_the_rest_of_a_full_pool() {
+    for (source_work, rest) in [(Some(SourceWorkState::Quiescent), 240), (None, 60)] {
+        let mut value = inventory();
+        value.targets.truncate(2);
+        let mut scheduler = Scheduler::new(&value, "one").unwrap();
+        for time in [0, 60, 180] {
+            scheduler.take(seconds(time)).unwrap().map(scheduled).unwrap();
+            scheduler.finish(seconds(time), Outcome::Pressure).unwrap();
+        }
+        scheduler.take(seconds(420)).unwrap().map(scheduled).unwrap();
+        scheduler.finish(seconds(420), Outcome::after_stop(CollectionStop::TimedOut, None, source_work)).unwrap();
+        assert!(scheduler.take(seconds(419 + rest)).unwrap().is_none(), "{source_work:?}");
+        assert!(scheduler.take(seconds(420 + rest)).unwrap().is_some(), "{source_work:?}");
+    }
 }
 
 /// A pool with two databases next to one database outside any pool, each of them full in turn.

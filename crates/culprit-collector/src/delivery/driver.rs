@@ -16,9 +16,15 @@ use culprit_protocol::RangeDomain;
 use culprit_protocol::{DeliveryEntry, DeliveryPhase};
 use std::time::Duration;
 
+/// The shortest pause between two looks for what should be there by now.
+const SHORTEST_LOOK_MS: i64 = 10_000;
+
 #[derive(Clone, Copy)]
 pub struct DeliveryPolicy {
+    /// The longest pause before accepted data is looked for, and between two looks.
     pub visibility_delay_ms: u32,
+    /// How long after sending even slow data is normally there. None keeps the same pause all the time.
+    pub visibility_expected_ms: Option<u32>,
     /// Keep polling for accepted data before repeating a physical submission. None uses the poll interval.
     pub visibility_timeout_ms: Option<u32>,
     pub retry_delay_ms: u32,
@@ -30,6 +36,7 @@ impl Default for DeliveryPolicy {
     fn default() -> Self {
         Self {
             visibility_delay_ms: 60_000,
+            visibility_expected_ms: None,
             visibility_timeout_ms: None,
             retry_delay_ms: 5_000,
             // One payload may require a bounded download, projection and upload. This delivery-only budget
@@ -56,6 +63,21 @@ impl DeliveryPolicy {
             return Err(locate_error!(DeliveryProblem::InvalidContract.error()));
         }
         Ok(())
+    }
+    fn visibility_timeout(&self) -> i64 {
+        i64::from(self.visibility_timeout_ms.unwrap_or(self.visibility_delay_ms))
+    }
+    /// When to look again for what was sent and isn't there. One look falls on the time when it is expected. After
+    /// that the pauses grow with the time it is late. The time of sending follows from the saved `deadline`.
+    fn next_look(&self, deadline: i64, now: i64) -> i64 {
+        let longest = i64::from(self.visibility_delay_ms);
+        let sent = deadline.saturating_sub(self.visibility_timeout());
+        let pause = match self.visibility_expected_ms.map(|after| sent.saturating_add(i64::from(after))) {
+            Some(expected) if now < expected => longest.min(expected - now),
+            Some(expected) => (now - expected).max(SHORTEST_LOOK_MS).min(longest),
+            None => longest,
+        };
+        now.saturating_add(pause).min(deadline)
     }
 }
 pub struct DeliveryDriver<'a, D: RangeDomain + PartialEq> {
@@ -143,9 +165,11 @@ impl<'a, D: RangeDomain + PartialEq> DeliveryDriver<'a, D> {
             DeliveryPhase::AwaitingData => {
                 let committed = self.committed(entry).await?;
                 match self.verify_page(entry, &committed, now).await {
-                    Ok(Some(_)) => {
+                    Ok(Some(verified)) => {
                         entry.state.times.acknowledged_ms.get_or_insert(completed_at(now, started));
-                        self.attempt(entry, DeliveryPhase::PublicationPending, now).await?
+                        // Saved first, so a step that ends here goes on with the marker and sends no rows again.
+                        self.attempt(entry, DeliveryPhase::PublicationPending, now).await?;
+                        self.publish(entry, &verified, now, started).await?
                     }
                     Ok(None) => (),
                     Err(error)
@@ -158,31 +182,13 @@ impl<'a, D: RangeDomain + PartialEq> DeliveryDriver<'a, D> {
             }
             DeliveryPhase::PublicationPending => {
                 let committed = self.committed(entry).await?;
-                let publication =
-                    Publication { range_id: entry.id().into(), manifest_digest: committed.manifest_digest().into() };
-                if entry.state.verification.is_none() && self.sink.publication_visible(&publication, &committed).await?
+                if entry.state.verification.is_none()
+                    && self.sink.publication_visible(&expected_publication(&committed), &committed).await?
                 {
                     self.transition(entry, DeliveryPhase::Published, now).await?;
                 } else {
                     match self.verify_page(entry, &committed, now).await {
-                        Ok(Some(verified)) => {
-                            let attempt = entry.state.attempt.as_ref().ok_or_else(|| {
-                                locate_error!(DeliveryProblem::Integrity.error(), "delivery.publication.attempt_exists")
-                            })?;
-                            let result = self.sink.publish(&verified, attempt).await?;
-                            if result != publication {
-                                return Err(locate_error!(
-                                    DeliveryProblem::Integrity.error(),
-                                    "delivery.publication.result_matches"
-                                ));
-                            }
-                            self.begin_visibility_wait(
-                                entry,
-                                DeliveryPhase::AwaitingPublication,
-                                completed_at(now, started),
-                            )
-                            .await?;
-                        }
+                        Ok(Some(verified)) => self.publish(entry, &verified, now, started).await?,
                         Ok(None) => (),
                         Err(error)
                             if error.detail
@@ -196,9 +202,7 @@ impl<'a, D: RangeDomain + PartialEq> DeliveryDriver<'a, D> {
             }
             DeliveryPhase::AwaitingPublication => {
                 let committed = self.committed(entry).await?;
-                let publication =
-                    Publication { range_id: entry.id().into(), manifest_digest: committed.manifest_digest().into() };
-                if self.sink.publication_visible(&publication, &committed).await? {
+                if self.sink.publication_visible(&expected_publication(&committed), &committed).await? {
                     self.transition(entry, DeliveryPhase::Published, now).await?;
                 } else {
                     self.retry_visibility(entry, DeliveryPhase::PublicationPending, now).await?;
@@ -242,6 +246,22 @@ impl<'a, D: RangeDomain + PartialEq> DeliveryDriver<'a, D> {
             }
         }
     }
+    async fn publish(
+        &self,
+        entry: &mut PendingRange<D>,
+        verified: &VerifiedRange<D>,
+        now: i64,
+        started: tokio::time::Instant,
+    ) -> Result<()> {
+        let attempt =
+            entry.state.attempt.as_ref().ok_or_else(|| {
+                locate_error!(DeliveryProblem::Integrity.error(), "delivery.publication.attempt_exists")
+            })?;
+        if self.sink.publish(verified, attempt).await? != expected_publication(verified.committed()) {
+            return Err(locate_error!(DeliveryProblem::Integrity.error(), "delivery.publication.result_matches"));
+        }
+        self.begin_visibility_wait(entry, DeliveryPhase::AwaitingPublication, completed_at(now, started)).await
+    }
     async fn transition(&self, entry: &mut PendingRange<D>, phase: DeliveryPhase, retry_at: i64) -> Result<()> {
         entry.state.verification = None;
         entry.state.phase = phase;
@@ -253,9 +273,9 @@ impl<'a, D: RangeDomain + PartialEq> DeliveryDriver<'a, D> {
         self.journal.save(entry).await
     }
     async fn begin_visibility_wait(&self, entry: &mut PendingRange<D>, phase: DeliveryPhase, now: i64) -> Result<()> {
-        let timeout = self.policy.visibility_timeout_ms.unwrap_or(self.policy.visibility_delay_ms);
-        entry.state.visibility_deadline_ms = Some(now.saturating_add(i64::from(timeout)));
-        self.transition(entry, phase, now.saturating_add(i64::from(self.policy.visibility_delay_ms))).await
+        let deadline = now.saturating_add(self.policy.visibility_timeout());
+        entry.state.visibility_deadline_ms = Some(deadline);
+        self.transition(entry, phase, self.policy.next_look(deadline, now)).await
     }
     async fn retry_visibility(&self, entry: &mut PendingRange<D>, resend: DeliveryPhase, now: i64) -> Result<()> {
         let deadline = entry
@@ -265,9 +285,8 @@ impl<'a, D: RangeDomain + PartialEq> DeliveryDriver<'a, D> {
         if now >= deadline {
             return self.attempt(entry, resend, now).await;
         }
-        let next = now.saturating_add(i64::from(self.policy.visibility_delay_ms)).min(deadline);
         let phase = entry.state.phase;
-        self.transition(entry, phase, next).await
+        self.transition(entry, phase, self.policy.next_look(deadline, now)).await
     }
     async fn attempt(&self, entry: &mut PendingRange<D>, phase: DeliveryPhase, now: i64) -> Result<()> {
         if phase == DeliveryPhase::DispatchPending {
@@ -284,6 +303,36 @@ impl<'a, D: RangeDomain + PartialEq> DeliveryDriver<'a, D> {
         self.transition(entry, phase, now).await
     }
 }
+fn expected_publication<D: RangeDomain + PartialEq>(range: &CommittedRange<D>) -> Publication {
+    Publication { range_id: range.manifest().range_id.clone(), manifest_digest: range.manifest_digest().into() }
+}
 fn completed_at(now: i64, started: tokio::time::Instant) -> i64 {
     now.saturating_add(started.elapsed().as_millis().min(i64::MAX as u128) as i64)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::DeliveryPolicy;
+
+    /// The seconds after sending in which delivery looks for data that never comes, and the one in which it sends
+    /// the data again.
+    fn looks(check: u32, expected: Option<u32>) -> Vec<i64> {
+        let policy = DeliveryPolicy {
+            visibility_delay_ms: check * 1_000,
+            visibility_expected_ms: expected.map(|seconds| seconds * 1_000),
+            visibility_timeout_ms: Some(360_000),
+            ..Default::default()
+        };
+        let (sent, deadline) = (7_000, 367_000);
+        let next = |at: &i64| (*at < deadline).then(|| policy.next_look(deadline, *at));
+        std::iter::successors(next(&sent), next).map(|at| (at - sent) / 1_000).collect()
+    }
+
+    #[test]
+    fn delivery_looks_most_often_when_its_rows_are_due_and_sends_again_only_at_the_deadline() {
+        assert_eq!(looks(60, None), [60, 120, 180, 240, 300, 360]);
+        assert_eq!(looks(60, Some(310)), [60, 120, 180, 240, 300, 310, 320, 330, 350, 360]);
+        assert_eq!(looks(30, Some(40)), [30, 40, 50, 60, 80, 110, 140, 170, 200, 230, 260, 290, 320, 350, 360]);
+        assert_eq!(looks(10, Some(20))[..5], [10, 20, 30, 40, 50]);
+    }
 }

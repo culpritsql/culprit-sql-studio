@@ -53,7 +53,7 @@ async fn owned_boxed_history_keeps_native_acquisition_separate_from_data_identit
     assert!(!expired, "same original owners settled after absolute case deadline");
 }
 async fn run(fixture: &OwnedSourceFixture, directory: &Path, cancellation: &CancellationToken) -> Result<()> {
-    let (query, interval) = seed_closed_interval(fixture, directory, cancellation).await?;
+    let (query, interval, native) = seed_closed_interval(fixture, directory, cancellation).await?;
     let mut captures = OwnedCaptures::new(fixture.provider())?;
     let capture = captures
         .capture(
@@ -76,6 +76,20 @@ async fn run(fixture: &OwnedSourceFixture, directory: &Path, cancellation: &Canc
     {
         return Err(invalid_data());
     }
+    // Query Store still has a count in several rows. The export has each count once, and the same totals.
+    assert!(native.native_rows > native.counts, "{native:?}");
+    let (mut counts, mut executions, mut wait_ms) = (0, 0, 0);
+    for row in &capture.records {
+        match &row.record {
+            TelemetryRecord::QueryRuntime(row) => {
+                (counts, executions) = (counts + 1, executions + row.executions.get())
+            }
+            TelemetryRecord::QueryWaits(row) => wait_ms += row.total.integer().ok_or_else(invalid_data)?,
+            _ => (),
+        }
+    }
+    let exported = [counts, executions, wait_ms].map(|total| total as i64);
+    assert_eq!(exported, [native.counts, native.executions, native.wait_ms], "{native:?}");
     let definition = capture
         .records
         .iter()
@@ -150,7 +164,7 @@ async fn run(fixture: &OwnedSourceFixture, directory: &Path, cancellation: &Canc
         directory,
         "query-history-native-capture",
         &json!({"source_queries":capture.manifest.source_queries,"read_metrics":metrics,
-        "native_interval":history.interval,"acquisition_owner":owner,"logical_partition":source.partition,
+        "native_interval":history.interval,"native_totals":native,"acquisition_owner":owner,"logical_partition":source.partition,
         "global_database_incarnation":source.target.database().and_then(|database|database.incarnation.as_ref()),
         "population_binding":history.population_binding,"population_catalog":history.population_catalog,
         "retained_rows":capture.records.len(),"owned_query_wait_fragments":native_waits.len(),"native_wait_nonempty_population_observed":!native_waits.is_empty(),"native_wait_field_value_counts":{"last":native_waits.iter().filter(|row|row.last.is_some()).count(),"standard_deviation":native_waits.iter().filter(|row|row.standard_deviation.is_some()).count(),"category_description":native_waits.iter().filter(|row|row.category_description.is_some()).count(),"outcome_description":native_waits.iter().filter(|row|row.outcome_description.is_some()).count()},"owned_wait_native_fields":native_waits.iter().map(|row|json!({"category":row.category,"native":row.key.native,"last":row.last,"standard_deviation":row.standard_deviation,"category_description":row.category_description,"outcome_description":row.outcome_description})).collect::<Vec<_>>(),"owned_runtime_native_statistics":runtime.iter().map(|row|&row.metrics).collect::<Vec<_>>(),"owned_query_runtime_fragments":runtime.len(),"native_runtime_statistic_families":12,"native_statistics_nullable_means_and_exact_endpoints_verified":true,"physical_read_operations_distinct_from_pages":true,"original_reference_resolved":true,

@@ -174,7 +174,7 @@ async fn a_range_that_is_sent_again_keeps_the_time_of_the_first_dispatch() {
     let entry = machine.analytical.status(&range.range_id).await.unwrap();
     assert_eq!(
         (entry.phase, warehouse.sent(&range.range_id)),
-        (DeliveryPhase::PublicationPending, vec![10_000, 380_000])
+        (DeliveryPhase::AwaitingPublication, vec![10_000, 380_000])
     );
     let times = DeliveryTimes { admitted_ms: Some(0), dispatched_ms: Some(10_000), acknowledged_ms: Some(440_000) };
     assert_eq!(entry.times, times);

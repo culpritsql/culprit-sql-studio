@@ -1,5 +1,6 @@
 //! Final history metadata can confirm its original owner and add only bounded observed membership.
 use super::{QueryHistoryDescription, QueryHistoryPopulationBinding};
+use crate::wait_semantics::{QueryWaitSemantics, WaitCaptureState};
 use culprit_model::workload::RuntimePopulationMembership;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -8,7 +9,7 @@ impl QueryHistoryDescription {
         self.is_valid()
             && completed.is_valid()
             && self.interval == completed.interval
-            && self.waits == completed.waits
+            && self.accepts_waits(completed)
             && self.native_properties == completed.native_properties
             && match (&self.acquisition_owner, &completed.acquisition_owner) {
                 (None, None) => true,
@@ -16,6 +17,14 @@ impl QueryHistoryDescription {
                 _ => false,
             }
             && self.accepts_population_completion(completed)
+    }
+
+    /// A read that couldn't use the waits says so at its end. Nothing else about them can change.
+    fn accepts_waits(&self, completed: &Self) -> bool {
+        self.waits == completed.waits
+            || self.waits.as_ref().zip(completed.waits.as_ref()).is_some_and(|(before, after)| {
+                *after == QueryWaitSemantics { capture: WaitCaptureState::Unavailable, ..before.clone() }
+            })
     }
 
     fn accepts_population_completion(&self, completed: &Self) -> bool {

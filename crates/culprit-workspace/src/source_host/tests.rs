@@ -124,8 +124,8 @@ fn offline_validation_configures_all_adapters_without_tokens_connections_or_runt
     )
     .unwrap();
     let policy = delivery_policy(adapters.destination.as_ref());
-    assert_eq!(policy.visibility_delay_ms, 60_000);
-    assert_eq!(policy.visibility_timeout_ms, Some(360_000));
+    let looks = (policy.visibility_delay_ms, policy.visibility_expected_ms, policy.visibility_timeout_ms);
+    assert_eq!(looks, (60_000, Some(310_000), Some(360_000)));
     assert!(!config.state.exists());
     assert!(!config.workspace.join("source-admission").exists());
     let path = root.path().join("collector.json");
@@ -147,7 +147,8 @@ fn delivery_looks_for_its_rows_as_often_as_the_destination_says() {
     let runtime = CollectorRuntime::new(std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
     let adapters = ConfiguredAdapters::new(&config, SourceMode::Collect, &runtime).unwrap();
     let policy = delivery_policy(adapters.destination.as_ref());
-    assert_eq!((policy.visibility_delay_ms, policy.visibility_timeout_ms), (30_000, Some(360_000)));
+    let looks = (policy.visibility_delay_ms, policy.visibility_expected_ms, policy.visibility_timeout_ms);
+    assert_eq!(looks, (30_000, Some(40_000), Some(360_000)));
 }
 
 #[test]

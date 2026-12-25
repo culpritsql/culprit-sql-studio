@@ -79,12 +79,19 @@ pub enum Outcome {
     NotReady,
     /// One verified portion of a single interval committed. The next batch is not a new observation.
     ContinueBatch(NextBatch),
-    /// A settled access or capability failure backs off the affected read.
+    /// The server refused this read or doesn't offer it. Every read like it is refused until somebody changes that.
     ReadUnavailable,
+    /// The read has ended, and what failed is its own: its page, its size or its reach. Its next try may work.
+    ReadFailed,
     /// Admission expired or was canceled before any native work. Only this job owes a retry.
     NotStarted,
     /// The outbox was full, so nothing was attempted. The job keeps its turn and its source owes no rest.
     NoRoom,
+    /// The read has ended, and it doesn't show whether it or its server was the reason. After a poll the whole pool
+    /// waits. Any other read asks for much more than a poll does, so the polls go on: a poll is short, and the first
+    /// one that ends this way too lets the pool wait after all.
+    ReadStopped,
+    /// The read may still run, or this machine can't keep the next one. Everything in its pool waits.
     Failed,
     /// Part of the source's history was gone before it was read. The next window is past it, so this is progress.
     /// `resume` asks for what survives soon.
@@ -111,7 +118,10 @@ pub enum FocusRetry {
     NotStarted,
     NoRoom,
     Withheld,
-    ReadUnavailable,
+    /// [`Outcome::ReadUnavailable`] or [`Outcome::ReadFailed`].
+    LocalFailure,
+    /// [`Outcome::ReadStopped`].
+    Stopped,
     Failed,
     Pressure,
 }
@@ -122,15 +132,19 @@ enum OutcomeKind {
     NotReady,
     NotStarted,
     NoRoom,
-    ReadUnavailable,
+    /// Only the read itself failed, which says nothing about the pool.
+    LocalFailure,
+    Stopped,
     Failed,
     Pressure,
-    Skipped { more: bool },
+    Skipped {
+        more: bool,
+    },
 }
 impl OutcomeKind {
     fn failures_after(self, previous: u32) -> Result<u32> {
         match self {
-            Self::Failed | Self::NotStarted | Self::ReadUnavailable | Self::Pressure => {
+            Self::Failed | Self::Stopped | Self::NotStarted | Self::LocalFailure | Self::Pressure => {
                 previous.checked_add(1).ok_or_else(|| locate_error!(state_failed()))
             }
             Self::NotReady | Self::NoRoom | Self::Withheld => Ok(previous),
@@ -139,18 +153,53 @@ impl OutcomeKind {
     }
 }
 impl Outcome {
-    /// What an unfinished read costs its schedule. Only a settled refusal lets the rest of its pool go on early.
+    /// Whether an unfinished read concerns only itself, or the server that its whole pool shares. A new kind of stop
+    /// doesn't compile until it is decided here. A read that may still run always concerns the server.
     pub fn after_stop(stopped: CollectionStop, code: Option<ErrorCode>, source_work: Option<SourceWorkState>) -> Self {
+        let (never_ran, may_still_run) = match source_work {
+            Some(SourceWorkState::NotStarted) => (true, false),
+            Some(SourceWorkState::Quiescent) => (false, false),
+            Some(SourceWorkState::Active | SourceWorkState::Unconfirmed) | None => (false, true),
+        };
         match stopped {
-            CollectionStop::SourceNotReady => Self::NotReady,
             CollectionStop::Pressure | CollectionStop::PressureUnavailable => Self::Pressure,
-            CollectionStop::TimedOut | CollectionStop::Cancelled
-                if source_work == Some(SourceWorkState::NotStarted) =>
-            {
-                Self::NotStarted
-            }
-            CollectionStop::SourceUnavailable if settled_read_unavailable(code, source_work) => Self::ReadUnavailable,
-            _ => Self::Failed,
+            _ if may_still_run => Self::Failed,
+            CollectionStop::TimedOut | CollectionStop::Cancelled if never_ran => Self::NotStarted,
+            CollectionStop::SourceNotReady => Self::NotReady,
+            // The server answered. The answer can't be used, is larger than its budget or lacks a part.
+            CollectionStop::InvalidPage
+            | CollectionStop::PageLimit
+            | CollectionStop::QueryLimit
+            | CollectionStop::ByteLimit
+            | CollectionStop::RowLimit
+            | CollectionStop::MissingDefinitions
+            | CollectionStop::RetentionGap => Self::ReadFailed,
+            CollectionStop::SourceUnavailable => Self::after_error(code),
+            // The server may be slow or another one by now. A long read also runs into its time limit on a healthy one,
+            // and finds a table that somebody has just changed.
+            CollectionStop::TimedOut | CollectionStop::SourceChanged => Self::ReadStopped,
+            CollectionStop::Cancelled
+            | CollectionStop::CancellationUnconfirmed
+            | CollectionStop::Pending
+            | CollectionStop::StorageFailed => Self::Failed,
+        }
+    }
+
+    fn after_error(code: Option<ErrorCode>) -> Self {
+        match code {
+            Some(
+                ErrorCode::Unsupported | ErrorCode::PermissionDenied | ErrorCode::AuthFailed | ErrorCode::NotFound,
+            ) => Self::ReadUnavailable,
+            // A server without memory or connections says no more than that the query failed.
+            Some(
+                ErrorCode::ConnectionFailed
+                | ErrorCode::Timeout
+                | ErrorCode::QueryFailed
+                | ErrorCode::Internal
+                | ErrorCode::InvalidInput
+                | ErrorCode::ConfirmationRequired,
+            )
+            | None => Self::ReadStopped,
         }
     }
 
@@ -162,24 +211,18 @@ impl Outcome {
             | Self::Expired { .. }
             | Self::FocusedComplete { .. } => OutcomeKind::Complete,
             Self::NotReady | Self::FocusedRetry { reason: FocusRetry::More, .. } => OutcomeKind::NotReady,
-            Self::ReadUnavailable | Self::FocusedRetry { reason: FocusRetry::ReadUnavailable, .. } => {
-                OutcomeKind::ReadUnavailable
+            Self::ReadUnavailable | Self::ReadFailed | Self::FocusedRetry { reason: FocusRetry::LocalFailure, .. } => {
+                OutcomeKind::LocalFailure
             }
             Self::NotStarted | Self::FocusedRetry { reason: FocusRetry::NotStarted, .. } => OutcomeKind::NotStarted,
             Self::NoRoom | Self::FocusedRetry { reason: FocusRetry::NoRoom, .. } => OutcomeKind::NoRoom,
             Self::FocusedRetry { reason: FocusRetry::Withheld, .. } => OutcomeKind::Withheld,
+            Self::ReadStopped | Self::FocusedRetry { reason: FocusRetry::Stopped, .. } => OutcomeKind::Stopped,
             Self::Failed | Self::FocusedRetry { reason: FocusRetry::Failed, .. } => OutcomeKind::Failed,
             Self::Pressure | Self::FocusedRetry { reason: FocusRetry::Pressure, .. } => OutcomeKind::Pressure,
             Self::Skipped { more } => OutcomeKind::Skipped { more: *more },
         }
     }
-}
-fn settled_read_unavailable(code: Option<ErrorCode>, source_work: Option<SourceWorkState>) -> bool {
-    matches!(source_work, Some(SourceWorkState::NotStarted | SourceWorkState::Quiescent))
-        && matches!(
-            code,
-            Some(ErrorCode::Unsupported | ErrorCode::PermissionDenied | ErrorCode::AuthFailed | ErrorCode::NotFound)
-        )
 }
 #[derive(Clone, Default)]
 struct ResourceAdmission {
@@ -587,14 +630,22 @@ impl<N: Clone + Eq> Scheduler<N> {
                     resource.pressure_failures = 0;
                     ScheduleClass::poll_gap()
                 }
-                OutcomeKind::ReadUnavailable if resource.pressure_failures == 0 => spacing.batch,
-                OutcomeKind::ReadUnavailable | OutcomeKind::NotReady => {
+                // The reads behind it wait for what it cost, and the polls no longer than after a good read.
+                OutcomeKind::LocalFailure | OutcomeKind::NotReady if resource.pressure_failures == 0 => {
+                    ScheduleClass::poll_gap()
+                }
+                OutcomeKind::Stopped if !is_poll && resource.pressure_failures == 0 => ScheduleClass::poll_gap(),
+                OutcomeKind::Stopped => failure_delay(RESOURCE_GAP.as_secs() as u32, resource.pressure_failures),
+                // It doesn't prove that a full pool has room again.
+                OutcomeKind::LocalFailure | OutcomeKind::NotReady => {
                     failure_delay(MIN_RESOURCE_GAP_SECONDS, resource.pressure_failures)
                 }
+                // Also what the state on disk says while a read runs, in case the process ends before the read does.
                 _ => RESOURCE_GAP,
             };
             resource.poll_due = now.checked_add(poll_delay).ok_or_else(|| locate_error!(state_failed()))?;
-            let batch_delay = poll_delay.max(spacing.batch);
+            let slow_server = if matches!(outcome, OutcomeKind::Stopped) { RESOURCE_GAP } else { Duration::ZERO };
+            let batch_delay = poll_delay.max(slow_server).max(spacing.batch);
             let focus_delay = batch_delay.max(spacing.focus);
             resource.focus_due =
                 resource.focus_due.max(now.checked_add(focus_delay).ok_or_else(|| locate_error!(state_failed()))?);

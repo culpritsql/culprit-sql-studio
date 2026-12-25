@@ -370,6 +370,7 @@ async fn functional_contract_and_canonical_sets() {
     }
     assert!(verify(&later.sink, &later.range, VerificationBudget::default()).await.is_err());
     assert_eq!(emulator.values(query.into(), scope(&first.range), columns).await, vec![vec![json!(12.5)]]);
+    query_helpers::freshness::assert_operator_answers(&emulator, &catalog).await;
 }
 
 async fn provider_incident_readback(emulator: &Arc<Emulator>, catalog: &SchemaCatalog) {

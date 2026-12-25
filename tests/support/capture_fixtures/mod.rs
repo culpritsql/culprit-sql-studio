@@ -27,6 +27,7 @@ pub mod backup_history;
 #[cfg(test)]
 pub mod baseline_profile;
 pub mod blocking;
+pub mod busy_query_history;
 pub mod cache_entry_memory;
 pub mod cached_runtime;
 pub mod cdc;

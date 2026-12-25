@@ -52,7 +52,7 @@ fn actor(edition: i64, database: &str, native_database: i64) -> NativeRow {
     )
 }
 
-fn script(edition: i64, rows: Vec<NativeRow>) -> Replies {
+pub(super) fn script(edition: i64, rows: Vec<NativeRow>) -> Replies {
     vec![
         Ok(vec![platform(edition)]),
         Ok(vec![instance_epoch(100)]),

@@ -36,6 +36,8 @@ struct SelectedReport<'a, 'r> {
     input: ReportInput<'a, 'r>,
     original: &'a NativeProjection<'a>,
     position: usize,
+    /// The poll whose wait a page follow-up looked at. That can be a later one than the poll that opened the incident.
+    poll: Option<&'a NativeProjection<'a>>,
 }
 
 /// Only a selected input crosses roster admission. Native interpretation cannot
@@ -112,7 +114,11 @@ impl<'a> IncidentExplanations<'a> {
                 _ => ReportInput::Original(OriginalObservation::select(original, position)?),
             },
         };
-        Ok(Some(SelectedReport { input, original, position }))
+        let poll = match crate::PageWaitActivityEvidence::declared_parent(original.source()) {
+            Some(poll) => self.originals.capture(&poll)?.map(|poll| poll.projection()),
+            None => None,
+        };
+        Ok(Some(SelectedReport { input, original, position, poll }))
     }
 
     fn explain(
@@ -123,6 +129,7 @@ impl<'a> IncidentExplanations<'a> {
     ) -> Result<Explanation> {
         #[cfg(test)]
         self.explanation_started.get_or_init(|| ());
+        let unexplained = report.is_none();
         let mut explanation = match report {
             Some(selected) => from_report(selected, episode, &self.jobs, roster)?,
             None => Explanation::default(),
@@ -130,11 +137,15 @@ impl<'a> IncidentExplanations<'a> {
         source_answers::append(&self.originals, episode, roster, &mut explanation)?;
         if let Some((basis, position)) = self.originals.resolve(&episode.first)? {
             let owner = roster.require(&basis.source().target.engine())?;
-            if let TelemetryRecord::Activity(actor) = &basis.records()[position].row().record
-                && let Some(commit) =
+            if let TelemetryRecord::Activity(actor) = &basis.records()[position].row().record {
+                if unexplained {
+                    explanation.merge_followup(Self::recorded_wait(basis, actor, episode)?);
+                }
+                if let Some(commit) =
                     crate::analysis::commit_pipeline::incident_in(self.originals.all(), &episode.first, actor, owner)?
-            {
-                explanation.merge_followup(commit);
+                {
+                    explanation.merge_followup(commit);
+                }
             }
         }
         deduplicate(&mut explanation.candidates)?;

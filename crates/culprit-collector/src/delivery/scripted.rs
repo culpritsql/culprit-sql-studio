@@ -335,6 +335,8 @@ pub struct ScriptedWarehouse {
     pub changed: Mutex<BTreeSet<String>>,
     /// What its tables lack. None means that it doesn't answer the question.
     pub missing: Mutex<Option<Vec<String>>>,
+    /// How often it was asked for rows.
+    pub row_reads: AtomicUsize,
     started: Instant,
     arrival_ms: i64,
     calls: Mutex<Calls>,
@@ -359,6 +361,7 @@ impl ScriptedWarehouse {
             silent: AtomicBool::new(false),
             changed: Mutex::default(),
             missing: Mutex::new(Some(vec![])),
+            row_reads: AtomicUsize::new(0),
             started: Instant::now(),
             arrival_ms,
             calls: Mutex::default(),
@@ -369,6 +372,10 @@ impl ScriptedWarehouse {
     /// Each time a transfer of this range's rows began.
     pub fn sent(&self, range_id: &str) -> Vec<i64> {
         self.sent.lock().unwrap().get(range_id).cloned().unwrap_or_default()
+    }
+    /// When the first marker of this range was sent.
+    pub fn marked(&self, range_id: &str) -> Option<i64> {
+        self.marked.lock().unwrap().get(range_id).copied()
     }
     pub fn most_calls_at_once(&self) -> usize {
         self.calls.lock().unwrap().most
@@ -439,6 +446,7 @@ impl TelemetrySink<FixtureDomain> for ScriptedWarehouse {
         Ok(Submission::Accepted)
     }
     async fn receipts(&self, range: &CommittedRange<FixtureDomain>, _: Option<&str>, _: u32) -> Result<ReceiptPage> {
+        self.row_reads.fetch_add(1, Ordering::SeqCst);
         self.answer(&range.manifest().range_id).await?;
         let changed = self.changed.lock().unwrap().contains(&range.manifest().range_id);
         let kind = if changed { "real" } else { "long" };
@@ -456,8 +464,7 @@ impl TelemetrySink<FixtureDomain> for ScriptedWarehouse {
     }
     async fn publication_visible(&self, publication: &Publication, _: &CommittedRange<FixtureDomain>) -> Result<bool> {
         self.answer(&publication.range_id).await?;
-        let marked = self.marked.lock().unwrap().get(&publication.range_id).copied();
-        Ok(self.arrived(marked))
+        Ok(self.arrived(self.marked(&publication.range_id)))
     }
 }
 

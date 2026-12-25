@@ -39,7 +39,6 @@ mod request_memory;
 mod rowgroups;
 mod scalar;
 mod schema_queue;
-mod scripted;
 mod shared_deadlocks;
 mod source_diagnostics;
 mod state;
@@ -98,6 +97,21 @@ impl OwnedCaptures {
         .await
     }
 
+    /// Open the capture as the collector schedules it, under the built-in profile that the registration admits.
+    async fn capture_scheduled(
+        &mut self,
+        selection: CollectionSelection,
+        cancellation: &CancellationToken,
+    ) -> Result<Captured> {
+        let subject = CollectionSubject::Database;
+        let request =
+            Self::bound_request(CollectionRequest { subject, selection, budget: CollectionBudget::default() })?;
+        let profile = super::telemetry_routes::builtin_admission(&request, || true);
+        let registration = crate::registry::registration(culprit_portable_roster::engine_ids::MSSQL)?;
+        let source = registration.profile_source(&self.provider, &request, &profile)?;
+        self.capture_prepared(request, source, cancellation).await
+    }
+
     fn bound_request(provisional: CollectionRequest) -> Result<CollectionRequest> {
         let recipe = crate::registry::mssql::recipes::declarations()
             .into_iter()
@@ -119,7 +133,7 @@ impl OwnedCaptures {
                     fixture_capture_route(SAVED_ID),
                     request.clone(),
                     cancellation,
-                    |_| scripted::SingleSource::new(request, source),
+                    |_| super::outbox_capture::SingleSource::new(request, source),
                 )
                 .await
         })

@@ -168,6 +168,17 @@ impl State {
         reasons
     }
 
+    /// Why a schedule has to wait although it may be due.
+    pub(super) fn held_back(&self, target: &str, group: &str) -> Option<CollectionStop> {
+        if self.waits.values().any(|reported| reported.wait.group == group) {
+            return Some(CollectionStop::CancellationUnconfirmed);
+        }
+        if self.changed.contains_key(target) {
+            return Some(CollectionStop::SourceChanged);
+        }
+        self.busy.get(group).copied()
+    }
+
     /// The schedules that nothing holds, each with its target.
     fn readable(&self) -> impl Iterator<Item = (&str, &Schedule)> {
         let held = self.waits.values().map(|reported| reported.wait.group.as_str()).collect::<BTreeSet<_>>();

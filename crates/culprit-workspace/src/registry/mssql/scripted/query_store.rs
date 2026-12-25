@@ -306,7 +306,6 @@ async fn query_store_history_streams_runtime_and_wait_fragments_through_binding(
     let upper_plan_row = NativeRow::of(&[("plan_id", Val::Int(4))]);
 
     let mut runtime_fields: Vec<(String, Val)> = vec![
-        ("row_id".into(), Val::Int(1000)),
         ("plan_id".into(), Val::Int(4)),
         ("replica_group_id".into(), Val::Int(1)),
         ("execution_type".into(), Val::Int(3)),
@@ -346,7 +345,6 @@ async fn query_store_history_streams_runtime_and_wait_fragments_through_binding(
     let runtime_row =
         NativeRow::of(&runtime_fields.iter().map(|(name, value)| (name.as_str(), value.clone())).collect::<Vec<_>>());
     let wait_row = NativeRow::of(&[
-        ("row_id", Val::Int(19)),
         ("plan_id", Val::Int(4)),
         ("replica_group_id", Val::Int(1)),
         ("execution_type", Val::Int(3)),

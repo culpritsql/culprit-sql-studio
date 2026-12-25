@@ -26,6 +26,17 @@ fn edition() -> std::result::Result<Vec<NativeRow>, ScriptError> {
     Ok(vec![NativeRow::of(&[("edition", Val::Int(5))])])
 }
 
+pub(in super::super) fn replies() -> Replies {
+    vec![
+        edition(),
+        Ok(vec![identity()]),
+        Ok(vec![inventory_row()]),
+        Ok(vec![database_sample_row("2020-01-01T06:00:15Z"), database_sample_row("2020-01-01T06:00:30Z")]),
+        Ok(vec![identity()]),
+        Ok(vec![inventory_row()]),
+    ]
+}
+
 #[tokio::test]
 async fn paged_exports_validate_native_lookahead_and_verify_the_same_selection() {
     let mut request = request();
@@ -132,18 +143,7 @@ async fn a_replica_change_in_the_native_page_cannot_publish_or_advance_an_export
 
 #[tokio::test]
 async fn premature_or_repeated_verification_and_closed_observations_never_send_sql() {
-    let (mut source, _) = source(
-        vec![
-            edition(),
-            Ok(vec![identity()]),
-            Ok(vec![inventory_row()]),
-            Ok(vec![database_sample_row("2020-01-01T06:00:15Z"), database_sample_row("2020-01-01T06:00:30Z")]),
-            Ok(vec![identity()]),
-            Ok(vec![inventory_row()]),
-        ],
-        &request(),
-        None,
-    );
+    let (mut source, _) = source(replies(), &request(), None);
     assert!(source.finish().await.is_err());
     assert_eq!(source.query_count(), 0);
     source.describe().await.unwrap();

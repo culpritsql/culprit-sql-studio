@@ -327,7 +327,7 @@ impl<N: Clone + Eq> Scheduler<N> {
                 pending.source_work = SourceWorkState::Quiescent;
             }
             Outcome::FocusedRetry {
-                reason: FocusRetry::ReadUnavailable,
+                reason: FocusRetry::LocalFailure | FocusRetry::Stopped,
                 source_work: SourceWorkState::Unconfirmed,
                 ..
             } => {

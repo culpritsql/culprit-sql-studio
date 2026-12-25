@@ -1,11 +1,12 @@
 //! Reporting durable and live collection outcomes without opening a native source.
-use crate::delivery::{journal::DeliveryJournal, worker::DeliveryWorker};
-use culprit_model::{DatabaseIdentity, DatabaseLocation, Error, Result, error::NamedRule};
+use crate::delivery::{journal::DeliveryJournal, recovery::EvidenceProblem, worker::DeliveryWorker};
+use culprit_model::{CaptureIdentity, DatabaseIdentity, DatabaseLocation, Error, Result, error::NamedRule};
 use culprit_model::{format, t};
 use culprit_protocol::lost_read::{EndUnknown, ReadEnd};
 use culprit_protocol::{
     ChangedDatabase, DeliveryBacklog, DeliveryEntry, DiagnosisRefusal, DiscardedQuarantine, FleetCollectionEvent,
     FleetScheduleRetry, HeldCaptures, MonitoringEnrollmentSummary, QuarantineCounts, RangeDomain, RecoveredQuarantine,
+    TelemetryStream,
 };
 use std::{path::PathBuf, time::Duration};
 use tokio_util::sync::CancellationToken;
@@ -16,6 +17,20 @@ use tokio_util::sync::CancellationToken;
 pub enum DeliveryJournalRole {
     Archive,
     Delivery,
+}
+
+/// Evidence that a question or a diagnosis had to do without. It names the sample and never holds a value of it.
+#[derive(Clone, Debug)]
+pub struct UnusableEvidence {
+    pub connection: String,
+    /// What was being read, and for whom: a word of ours.
+    pub operation: &'static str,
+    pub capture: CaptureIdentity,
+    /// None when the whole sample was read.
+    pub stream: Option<TelemetryStream>,
+    pub problem: EvidenceProblem,
+    /// Has the size and the limit when the sample is too large.
+    pub error: Error,
 }
 
 /// No capture leaves the queue meanwhile.
@@ -52,6 +67,10 @@ pub trait ServiceReporter: Sync {
     }
     /// Samples of this connection stay in the archive but have no findings.
     fn diagnosis_refused(&self, _connection: &str, _refusal: &DiagnosisRefusal, _samples: u64) -> Result<()> {
+        Ok(())
+    }
+    /// A question isn't asked, or a diagnosis is made without this sample. Told once for each sample.
+    fn evidence_unusable(&self, _evidence: &UnusableEvidence) -> Result<()> {
         Ok(())
     }
     /// The archive has no usable copy of this capture, so it stays in the queue until an operator discards it.

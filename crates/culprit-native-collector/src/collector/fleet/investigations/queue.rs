@@ -1,8 +1,9 @@
 //! Parent evidence is pinned before canonical enrollment; journal acknowledgement precedes pin release.
 
+use super::evidence::resolve_question;
 use super::*;
 use crate::collector::delivery::recovery::is_unusable;
-use crate::collector::diagnostics::{check_archive_answers, read_recovery, resolve_evidence};
+use crate::collector::diagnostics::{check_archive_answers, read_recovery};
 use crate::collector::fleet::FleetBackend;
 use crate::collector::fleet::FleetJournal;
 use crate::collector::fleet::admission_state::FocusStatus;
@@ -55,8 +56,12 @@ impl Investigations {
             &self.bindings,
             cancellation,
         )
-        .await?;
-        self.enqueue(prepared, journal, storage, scheduler, started, cancellation).await
+        .await;
+        let enqueued = match prepared {
+            Ok(prepared) => self.enqueue(prepared, journal, storage, scheduler, started, cancellation).await,
+            Err(error) => Err(error),
+        };
+        storage.outbox.finish_step(enqueued).await
     }
 
     /// A wait that a poll saw can be over in seconds, and a busy fleet may have no idle round for a long time. So the
@@ -75,9 +80,13 @@ impl Investigations {
         self.bindings.refusals.forget_old(started.elapsed());
         let stopped = CancellationToken::new();
         let work = Box::pin(self.plan_polled(&mut owners, started, target, &stopped));
-        let prepared = planning::within(limit, cancellation, &stopped, work).await?;
+        let prepared = planning::within(limit, cancellation, &stopped, work).await;
         let QueueOwners { journal, storage, scheduler, .. } = owners;
-        self.enqueue(prepared, journal, storage, scheduler, started, cancellation).await.map(drop)
+        let enqueued = match prepared {
+            Ok(prepared) => self.enqueue(prepared, journal, storage, scheduler, started, cancellation).await,
+            Err(error) => Err(error),
+        };
+        storage.outbox.finish_step(enqueued).await.map(drop)
     }
 
     async fn plan_polled(
@@ -207,7 +216,8 @@ impl Investigations {
         let stopped = CancellationToken::new();
         let mut owners = QueueOwners { backend, journal, storage, scheduler };
         let work = Box::pin(self.maintain(&mut owners, started, &stopped, intents));
-        planning::within(planning::PLANNING_TIME, cancellation, &stopped, work).await
+        let maintained = planning::within(planning::PLANNING_TIME, cancellation, &stopped, work).await;
+        owners.storage.outbox.finish_step(maintained).await
     }
 
     async fn maintain(
@@ -298,20 +308,10 @@ impl Investigations {
         intent: &DiagnosticInvestigationIntent,
         job: &crate::collector::fleet::admission_state::FocusedJob,
     ) -> Result<()> {
-        let evidence = match resolve_evidence(
-            owners.storage.outbox,
-            &job.connection,
-            intent.focus.parent(),
-            owners.storage.recovery,
-            cancellation,
-        )
-        .await
-        {
-            Ok(evidence) => evidence,
-            Err(error) if super::evidence::evidence_unavailable(&error) => return Ok(()),
-            Err(error) => return Err(error),
-        };
-        let Some((source, row)) = evidence else {
+        let storage = &mut *owners.storage;
+        let Some((source, row)) =
+            resolve_question(storage.outbox, &job.connection, &intent.focus, storage.recovery, cancellation).await?
+        else {
             return Ok(());
         };
         if !intent.matches_parent_record(&source, &row) {

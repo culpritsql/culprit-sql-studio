@@ -203,7 +203,7 @@ culprit collect outbox init ./outbox
 culprit collect once shop --collection activity --outbox ./outbox
 
 # またはコンテナイメージから直接ウェアハウスのテーブルおよびヘルパービューの DDL を生成
-docker run --rm ghcr.io/culpritsql/culprit-collector:v0.7.2 \
+docker run --rm ghcr.io/culpritsql/culprit-collector:v0.7.3 \
   collect schema --store clickhouse > clickhouse-schema.sql
 ```
 
@@ -214,7 +214,7 @@ docker run --rm ghcr.io/culpritsql/culprit-collector:v0.7.2 \
 ```sh
 helm upgrade --install culprit-collector \
   oci://ghcr.io/culpritsql/charts/culprit-collector \
-  --version 0.7.2 \
+  --version 0.7.3 \
   --namespace db-monitoring \
   --create-namespace \
   -f values.yaml

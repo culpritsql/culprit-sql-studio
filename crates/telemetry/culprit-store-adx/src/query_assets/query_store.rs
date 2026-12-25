@@ -82,14 +82,14 @@ pub(super) fn standalone(catalog: &SchemaCatalog, name: &str, commands: &[String
     .collect()
 }
 
-struct Function<'a> {
+pub(super) struct Function<'a> {
     name: &'a str,
     signature: &'a str,
     body: &'a str,
 }
 
 impl<'a> Function<'a> {
-    fn parse(command: &'a str) -> Result<Self> {
+    pub(super) fn parse(command: &'a str) -> Result<Self> {
         let parts = || {
             let (_, declaration) = command.split_once(" function ")?;
             let (head, body) = declaration.trim_end().strip_suffix('}')?.split_once('{')?;
@@ -104,7 +104,7 @@ impl<'a> Function<'a> {
             !self.body[..at].ends_with(continues) && self.body[at + name.len()..].starts_with('(')
         })
     }
-    fn inline(&self) -> String {
+    pub(super) fn inline(&self) -> String {
         format!("let {}={} {{\n{}\n}};\n", self.name, self.signature, self.body)
     }
 }

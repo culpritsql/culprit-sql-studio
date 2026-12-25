@@ -60,6 +60,8 @@ mod room;
 mod runtime;
 pub(crate) use runtime::RefusedDiagnoses;
 pub use runtime::{CaptureLease, CapturePublication, Outbox, OutboxDelivery};
+mod unusable;
+pub(crate) use unusable::EvidenceRead;
 pub(crate) mod saved_binding;
 pub use culprit_collector::capture_binding::is_capture_binding_mismatch;
 
@@ -665,6 +667,17 @@ impl Files {
         )?;
         let directory = self.directory(&capture.identity.observation_id)?;
         Ok(Reservation { entry: capture, directory })
+    }
+    pub(crate) fn room(&self) -> Result<QueueRoom> {
+        let limits = self.journal.limits();
+        self.journal.with_conn(|conn| queue_room(conn, limits, self.store.poll))
+    }
+    /// What may leave now, oldest first. The originals of open incidents only leave when the queue needs their room.
+    pub(crate) fn next_eviction(&mut self, limit: u32) -> Result<Vec<culprit_protocol::ArchivedCapture>> {
+        if !self.room()?.is_ample() {
+            self.journal.with_tx(records::diagnostics::release_open_incidents)?;
+        }
+        self.journal.next_eviction(limit)
     }
     pub(crate) fn begin_remote_epoch(
         &mut self,

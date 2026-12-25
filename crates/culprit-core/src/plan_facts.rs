@@ -97,6 +97,7 @@ mod redaction_round_trip_tests {
         assert_eq!(relation.catalog.as_ref().unwrap().as_str(), "local_catalog");
         assert_eq!(relation.schema.as_ref().unwrap().as_str(), "s.on");
         assert_eq!(relation.relation.as_str(), "a.b");
+        assert!(reopened.facts.constants_redacted, "a reader has to know that values are hidden");
         assert_eq!(reopened.root.facts.relation_kind, Some(PlanRelationKind::IndexedView));
         assert_eq!(reopened.index_hints[0].target.as_ref(), Some(relation));
         assert_eq!(reopened.index_hints[0].inequality[0].as_str(), "x\"y");

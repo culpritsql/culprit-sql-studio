@@ -6,6 +6,14 @@ use culprit_protocol::{
 };
 use std::collections::HashSet;
 
+/// What ends when a stream ends before its last row.
+enum StreamStop {
+    /// Only this stream. The source can still read the others.
+    Stream(CaptureStop),
+    /// The source. It refuses every other stream too.
+    Source(CaptureStop),
+}
+
 pub(super) async fn observe<D: CaptureReadDomain, S: CaptureSource<D> + ?Sized>(
     source: &mut S,
     files: &ObservationWriter<D>,
@@ -14,9 +22,21 @@ pub(super) async fn observe<D: CaptureReadDomain, S: CaptureSource<D> + ?Sized>(
     let description = source.describe().await?;
     files.apply(move |files| files.describe(description)).await?;
     let mut failure = None;
-    for (index, stream) in D::source_streams(request).iter().copied().enumerate() {
+    let streams = D::source_streams(request);
+    for (index, stream) in streams.iter().copied().enumerate() {
         match collect_stream(source, files, index, stream).await {
-            Ok(Some(stop)) => {
+            // Asking it for the other streams would only hide why it stopped.
+            Ok(Some(StreamStop::Source(stop))) => {
+                let unread = index..streams.len();
+                files
+                    .apply(move |files| {
+                        unread.for_each(|index| files.stop(index, stop.reason, stop.diagnostic()));
+                        Ok(())
+                    })
+                    .await?;
+                break;
+            }
+            Ok(Some(StreamStop::Stream(stop))) => {
                 files
                     .apply(move |files| {
                         files.stop(index, stop.reason, stop.diagnostic());
@@ -77,30 +97,30 @@ async fn collect_stream<D: CaptureReadDomain, S: CaptureSource<D> + ?Sized>(
     files: &ObservationWriter<D>,
     index: usize,
     stream: TelemetryStream,
-) -> Result<Option<CaptureStop>> {
+) -> Result<Option<StreamStop>> {
     let mut cursor: Option<String> = None;
     let mut visited = HashSet::new();
     loop {
         if let Err(reason) = files.apply(move |files| Ok(files.begin_page(index))).await? {
-            return Ok(Some(reason));
+            return Ok(Some(StreamStop::Stream(reason)));
         }
         let page = match source.read_page(stream, cursor.as_deref()).await {
             // A source that refuses the row after a full page ends like one that sends it: with the rows that fit.
             Err(error) if cursor.is_some() && CollectionStop::from_error(&error) == CollectionStop::RowLimit => {
-                return Ok(Some(CaptureStop::from_error(error)));
+                return Ok(Some(StreamStop::Source(CaptureStop::from_error(error))));
             }
             page => page?,
         };
         match page {
             CollectionReadFields::Stopped(reason) => {
-                return Ok(Some(CaptureStop::with_reason(
+                return Ok(Some(StreamStop::Source(CaptureStop::with_reason(
                     reason,
                     locate_error!(reason.error(), "capture.stream.source_stopped"),
-                )));
+                ))));
             }
             CollectionReadFields::Page { records, next_cursor } => {
                 if let Some(reason) = files.apply(move |files| files.write_page(index, &records)).await? {
-                    return Ok(Some(reason));
+                    return Ok(Some(StreamStop::Stream(reason)));
                 }
                 let Some(next) = next_cursor else {
                     return Ok(None);
@@ -116,7 +136,7 @@ async fn collect_stream<D: CaptureReadDomain, S: CaptureSource<D> + ?Sized>(
                     None
                 };
                 if let Some(error) = error {
-                    return Ok(Some(CaptureStop::with_reason(invalid, error)));
+                    return Ok(Some(StreamStop::Stream(CaptureStop::with_reason(invalid, error))));
                 }
                 cursor = Some(next);
             }

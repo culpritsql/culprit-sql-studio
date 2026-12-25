@@ -30,6 +30,28 @@ fn window_sql() -> String {
         crate::query_store::catalog_sql::QUERY_IDENTITY_COLUMNS
     )
 }
+/// One statement before a flush and again after it: Query Store then holds its count in two parts, one on disk and
+/// one in memory. Another flush after the interval has closed would combine them. The collector never asks for one.
+#[cfg(feature = "native-test-support")]
+const IN_PARTS: &str = "SELECT id FROM dbo.culprit_owned_compile_probe WHERE id=1";
+#[cfg(feature = "native-test-support")]
+const TOTALS_SQL: &str = r#"SELECT /* culprit */ COUNT_BIG(*) AS native_rows,SUM(r.count_executions) AS executions,
+ (SELECT COUNT_BIG(*) FROM (SELECT DISTINCT c.plan_id,c.execution_type,c.replica_group_id
+  FROM sys.query_store_runtime_stats c WHERE c.runtime_stats_interval_id=@P1) d) AS counts,
+ (SELECT ISNULL(SUM(w.total_query_wait_time_ms),0) FROM sys.query_store_wait_stats w
+  WHERE w.runtime_stats_interval_id=@P1) AS wait_ms
+FROM sys.query_store_runtime_stats r WHERE r.runtime_stats_interval_id=@P1 OPTION(MAXDOP 1)"#;
+
+/// What Query Store itself adds up for the interval after its end.
+#[cfg(feature = "native-test-support")]
+#[derive(Clone, Copy, Debug, serde::Serialize)]
+pub struct IntervalTotals {
+    pub native_rows: i64,
+    pub counts: i64,
+    pub executions: i64,
+    pub wait_ms: i64,
+}
+
 struct Window {
     interval: TelemetryInterval,
     wait: Duration,
@@ -61,10 +83,10 @@ pub async fn seed_closed_interval(
     fixture: &OwnedSourceFixture,
     directory: &Path,
     cancellation: &CancellationToken,
-) -> Result<(NativeQueryIdentity, TelemetryInterval)> {
+) -> Result<(NativeQueryIdentity, TelemetryInterval, IntervalTotals)> {
     let mut reader = ReadSession::new(
         fixture.pool.clone(),
-        CollectionBudget { max_queries: 3, statement_timeout_ms: 1500, total_timeout_ms: 90_000, ..Default::default() },
+        CollectionBudget { max_queries: 6, statement_timeout_ms: 1500, total_timeout_ms: 90_000, ..Default::default() },
     );
     let started = Instant::now();
     let outcome = AssertUnwindSafe(async {
@@ -92,16 +114,31 @@ pub async fn seed_closed_interval(
         .await?;
         let [row] = rows.as_slice() else { return Err(invalid_data()) };
         let window = Window::decode(row, &original)?;
+        let probe = OwnedApplicationProbe { pool: fixture.pool.clone(), sql: IN_PARTS.into() };
+        until_cancelled(cancellation, async {
+            reader.application_probe(&probe).await.map_err(ReadError::into_error)?;
+            reader.query(FLUSH_CAPTURE_SQL, vec![], 1).await.map_err(ReadError::into_error)?;
+            reader.application_probe(&probe).await.map_err(ReadError::into_error)
+        })
+        .await?;
         until_cancelled(cancellation, async {
             tokio::time::sleep(window.wait).await;
             Ok(())
         })
         .await?;
-        until_cancelled(cancellation, async {
-            reader.query(FLUSH_CAPTURE_SQL, vec![], 1).await.map_err(ReadError::into_error)
+        let interval = Parameter::Integer(window.interval.native_id.parse().map_err(|_| invalid_data())?);
+        let rows = until_cancelled(cancellation, async {
+            reader.query(TOTALS_SQL, vec![interval], 1).await.map_err(ReadError::into_error)
         })
         .await?;
-        Ok((original, window.interval))
+        let [row] = rows.as_slice() else { return Err(invalid_data()) };
+        let totals = IntervalTotals {
+            native_rows: integer(row, "native_rows")?,
+            counts: integer(row, "counts")?,
+            executions: integer(row, "executions")?,
+            wait_ms: integer(row, "wait_ms")?,
+        };
+        Ok((original, window.interval, totals))
     })
     .catch_unwind()
     .await;
@@ -115,7 +152,7 @@ pub async fn seed_closed_interval(
             "error":outcome.as_ref().ok().and_then(|result|result.as_ref().err()).map(|error|error.code),
             "error_detail":outcome.as_ref().ok().and_then(|result|result.as_ref().err()).and_then(|error|error.detail),
             "maximum_wait_ms":MAX_INTERVAL_WAIT_MS,"maximum_client_waits":1,"outside_source_measurement":true,
-            "setup":"owned-only one-minute Query Store configuration; existing one-row application seed; one exact native query-incarnation/interval lookup; one cancellable wait and flush; no polling",
+            "setup":"owned-only one-minute Query Store configuration; existing one-row application seed; one exact native query-incarnation/interval lookup; one statement before and after a flush; one cancellable wait; the totals of the closed interval; no polling",
             "production_admission":"unqualified"
         }),
     );

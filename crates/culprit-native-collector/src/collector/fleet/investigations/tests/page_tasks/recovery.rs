@@ -142,6 +142,7 @@ async fn completed_population_skips_evicted_original_before_any_archive_cost_or_
             original = Some(committed);
         }
     }
+    runtime.fixture.outbox.needs_room().await;
     assert!(runtime.fixture.outbox.delivery().evict(&original.unwrap()).await.unwrap());
     assert_eq!(
         runtime

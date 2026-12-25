@@ -5,6 +5,6 @@ import type { RuntimeMetricUnit } from "./RuntimeMetricUnit";
 
 export type RuntimeMetric = { key: RuntimeMetricKey, unit: RuntimeMetricUnit, average: number | null, minimum: MeasurementValue | null, maximum: MeasurementValue | null, 
 /**
- * Native last value in this exact original fragment, not a cross-fragment representative.
+ * The value of the latest execution. None when the source doesn't say which one that is.
  */
 last: MeasurementValue | null, standard_deviation: number | null, };

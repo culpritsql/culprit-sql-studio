@@ -4,7 +4,7 @@ mod source;
 pub use admission::{ProfileSelection, SourceProfileAdmission};
 pub use source::{ProfileDomain, bind_profiled_source};
 
-use culprit_model::{Error, ObservationBounds, Result};
+use culprit_model::{Error, ObservationBounds, Result, locate_error};
 use culprit_protocol::{CollectionStop, NativeReadContext};
 use std::sync::{
     Arc, OnceLock,
@@ -44,8 +44,17 @@ impl NativeProfileGuard {
     }
 
     fn refuse(&self) -> Error {
+        self.refuse_as(changed())
+    }
+
+    /// The approval doesn't cover the target, member or role that this read observed.
+    fn refuse_context(&self) -> Error {
+        self.refuse_as(locate_error!(changed(), "capture.context.approved"))
+    }
+
+    fn refuse_as(&self, reason: Error) -> Error {
         self.state.refused.store(true, Ordering::Release);
-        self.state.ended.get().cloned().unwrap_or_else(changed)
+        self.state.ended.get().cloned().unwrap_or(reason)
     }
 
     /// The held session is gone. Every later check then reports what ended it, not only that it changed.
@@ -79,7 +88,7 @@ impl NativeProfileGuard {
         self.ensure_active()?;
         self.observe_generation(connection_generation.ok_or_else(|| self.refuse())?)?;
         if !self.state.admission.matches_native_context(context) {
-            return Err(self.refuse());
+            return Err(self.refuse_context());
         }
         self.state.binding.set(context.clone()).map_err(|_| self.refuse())
     }
@@ -125,7 +134,7 @@ impl NativeProfileGuard {
     pub fn verify_final(&self, context: &NativeReadContext, connection_generation: Option<u64>) -> Result<()> {
         self.check_connection(connection_generation)?;
         if !self.state.admission.matches_native_context(context) {
-            return Err(self.refuse());
+            return Err(self.refuse_context());
         }
         let binding = self.state.binding.get().ok_or_else(|| self.refuse())?;
         if binding.target != context.target
@@ -134,7 +143,7 @@ impl NativeProfileGuard {
             || binding.observed_from != context.observed_from
             || ObservationBounds::new(&binding.observed_until, &context.observed_until).is_none()
         {
-            return Err(self.refuse());
+            return Err(self.refuse_context());
         }
         Ok(())
     }

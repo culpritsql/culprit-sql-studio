@@ -894,6 +894,12 @@ async fn a_real_pending_diagnostic_follows_exact_native_ancestry_and_missing_arc
     let output_commit =
         stage_and_commit(&store, &owner, Some(&diagnostic_commit.manifest().range_id), &prepared).await.unwrap();
     delivery.mark_archived(&output_commit).await.unwrap();
+    outbox.needs_room().await;
+    assert!(!delivery.evict(&native).await.unwrap(), "the diagnosis still waits for its analysis");
+    // A queue that was restored from the archive can have the diagnosis without its original.
+    let release =
+        |files: &mut Files| files.journal.test_conn().execute("DELETE FROM diagnostic_pins", []).map_err(|_| storage());
+    outbox.files.run(|| release).await.unwrap();
     assert!(delivery.evict(&native).await.unwrap());
     let SynthesisTurn::Committed { primary, .. } = turn(&outbox, &observer).await else { panic!() };
     assert_eq!(primary, diagnostic_ref);

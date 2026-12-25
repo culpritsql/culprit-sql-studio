@@ -202,7 +202,7 @@ async fn a_refused_worker_read_says_permission_and_the_pool_goes_on_with_its_oth
     assert_eq!(result.event.error_code, Some(ErrorCode::PermissionDenied));
     assert!(matches!(
         &result.outcome,
-        Outcome::FocusedRetry { reason: FocusRetry::ReadUnavailable, source_work: SourceWorkState::Quiescent, .. }
+        Outcome::FocusedRetry { reason: FocusRetry::LocalFailure, source_work: SourceWorkState::Quiescent, .. }
     ));
     runtime.finish(result.outcome).await;
     let episode = owed(&runtime).await.into_iter().next().unwrap();

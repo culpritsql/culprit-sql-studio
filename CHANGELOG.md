@@ -2,6 +2,27 @@
 
 Each release's notes are its section below: the release workflow publishes them on GitHub, and the desktop app shows them when it offers the update. A release without a section here isn't drafted.
 
+## 0.7.3
+
+### Collector
+
+- **No more restart loops.** A question about a busy Query Store hour that had already been archived could end the collector, and every restart did the same. The collector now takes back only the rows it needs. It also keeps a sample in its queue while something still reads it.
+- **Query Store hours at the first try.** For some minutes after an hour closes, SQL Server can return one plan's counts in several rows. The collector now adds them up before the export instead of refusing the hour. A later read replaces the first one, so nothing counts twice. An hour with very many waits is analyzed too.
+- **SQL Server catalogs.** Tables, columns, indexes, partitions, statistics and the other five catalogs are collected again. A check of our own had refused all ten.
+- **A failed read holds up only itself.** Other databases in the same pool go on after two seconds instead of a minute, also when a long read timed out. The whole pool still waits a minute after a poll that timed out, lost its connection or had its statement fail, and longer while the server is under pressure or a read may still run.
+- **Short waits.** An incident about a request that waited for a page keeps its evidence until its last revision is analyzed, also across a restart. It names the request, the page and the session that SQL Server reported. If the wait was over before anybody could look at it, the incident says that its cause is unknown.
+- **Azure Data Explorer.** The collector looks for its rows when they are due instead of up to a minute later. The operator pack has four new queries. They measure how long activity and incidents take to arrive, and where polls are missing.
+- **Reasons.** `culprit_collector_schedule_stopped` says why a schedule's last read ended early or what holds it back. `culprit_collector_evidence_unusable_total` counts samples that the collector needed and that are lost, damaged or too large, and the event `evidence-unusable` names each of them once. The age of the last observation counts only complete reads.
+
+### Fixes
+
+- **Plans with hidden values.** Hiding the values of a plan no longer changes its cost and time shares, and every such plan says that its values are hidden.
+
+### Before upgrading
+
+- **Formats.** The warehouse tables and the collector's saved state have the same format as in 0.7.2.
+- **Query Store rows.** Runtime and wait rows of an hour have new record IDs. For an hour that 0.7.2 exported and 0.7.3 reads again, the views with one row per record show both rows, and a sum of your own over them counts that hour twice. The supplied Query Store functions count it once.
+
 ## 0.7.2
 
 ### Collector

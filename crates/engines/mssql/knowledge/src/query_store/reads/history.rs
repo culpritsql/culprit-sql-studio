@@ -18,7 +18,9 @@ use crate::sql_parameter::SqlParameter;
 use chrono::{DateTime, Utc};
 use culprit_model::Result;
 use culprit_protocol::query_definitions::hydration::HistoryDefinitions;
-use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown, TelemetryStream};
+use culprit_protocol::{
+    CollectionBudget, CollectionStop, SourceShutdown, TelemetryStream, wait_semantics::WaitCaptureState,
+};
 use cursor::Cursor;
 pub use description::settings;
 
@@ -84,6 +86,8 @@ pub struct HistoryRead<R> {
     definitions: definitions::Definitions,
     runtime: Cursor,
     waits: Cursor,
+    /// The wait rows can't be added up, so the interval has runtime rows only.
+    waits_missing: bool,
 }
 
 struct PageQuery {
@@ -102,6 +106,7 @@ impl<R: SqlServerSession> HistoryRead<R> {
             definitions: definitions::Definitions::default(),
             runtime: Cursor::default(),
             waits: Cursor::default(),
+            waits_missing: false,
         }
     }
     fn check_connection(&self) -> Result<()> {
@@ -136,8 +141,7 @@ impl<R: SqlServerSession> HistoryRead<R> {
         }
         let description = self.description.as_ref().ok_or_else(malformed)?;
         if stream == TelemetryStream::QueryWaits
-            && description.history.settings.wait_capture
-                == culprit_protocol::wait_semantics::WaitCaptureState::Unavailable
+            && description.history.settings.wait_capture == WaitCaptureState::Unavailable
         {
             return Ok(HistoryPage::Stopped(CollectionStop::SourceUnavailable));
         }
@@ -169,7 +173,16 @@ impl<R: SqlServerSession> HistoryRead<R> {
             TelemetryStream::QueryWaits => &mut self.waits,
             _ => return Err(malformed()),
         };
-        let page = cursor.inspect(rows, description, self.request.budget.page_rows as usize)?;
+        let page = match cursor.inspect(rows, description, self.request.budget.page_rows as usize) {
+            // One plan has more rows than a page. Only a whole count can be exported.
+            Err(error)
+                if stream == TelemetryStream::QueryWaits
+                    && CollectionStop::from_error(&error) == CollectionStop::RowLimit =>
+            {
+                return Ok(self.without_waits());
+            }
+            page => page?,
+        };
         let mut records = Vec::with_capacity(page.len());
         for row in &rows[..page.len()] {
             let measurement = crate::query_store::fragment::decode(row, stream, Default::default())?;
@@ -182,7 +195,18 @@ impl<R: SqlServerSession> HistoryRead<R> {
             if !measurement.is_valid() || !referent.is_valid() {
                 return Err(malformed());
             }
-            records.push(HistoryRow::Fragment { measurement, referent });
+            match records.last_mut() {
+                Some(HistoryRow::Fragment { measurement: count, .. }) if count.is_same_count(&measurement) => {
+                    if !count.add(measurement) {
+                        return if stream == TelemetryStream::QueryWaits {
+                            Ok(self.without_waits())
+                        } else {
+                            Err(malformed())
+                        };
+                    }
+                }
+                _ => records.push(HistoryRow::Fragment { measurement, referent }),
+            }
         }
         Ok(match cursor.accept(stream, &description.history.interval.native_id, page) {
             Ok(next_cursor) => HistoryPage::Page { records, next_cursor },
@@ -190,8 +214,16 @@ impl<R: SqlServerSession> HistoryRead<R> {
         })
     }
 
+    /// Ends the wait rows, so that the runtime rows stay usable. The recheck names the gap.
+    fn without_waits(&mut self) -> HistoryPage {
+        self.waits_missing = true;
+        self.waits.drain();
+        HistoryPage::Page { records: Vec::new(), next_cursor: None }
+    }
+
     fn retire_observation(&mut self) {
         self.description = None;
+        self.waits_missing = false;
         self.definitions = definitions::Definitions::default();
         self.runtime = Cursor::default();
         self.waits = Cursor::default();
@@ -223,6 +255,11 @@ impl<R: SqlServerSession> HistoryRead<R> {
         let before = self.description.as_ref().ok_or_else(malformed)?;
         let mut current = description::read(&mut self.session, self.request.bounds, before.acquisition.clone()).await?;
         current.history.owner = recheck_owner(&mut self.session, &before.acquisition, &self.host, self.port).await?;
+        // A setting that has changed meanwhile must still stop the capture.
+        let capture = &mut current.history.settings.wait_capture;
+        if self.waits_missing && *capture == before.history.settings.wait_capture {
+            *capture = WaitCaptureState::Unavailable;
+        }
         let observed_groups =
             if before.history.settings.layout.partitioned && before.history.replica_group_ids.is_empty() {
                 self.runtime
@@ -263,3 +300,6 @@ mod settings_tests;
 
 #[cfg(test)]
 mod state_tests;
+
+#[cfg(test)]
+mod missing_waits_tests;

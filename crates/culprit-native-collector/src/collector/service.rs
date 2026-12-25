@@ -9,7 +9,7 @@ use tokio_util::sync::CancellationToken;
 
 pub use culprit_collector::service::{
     ArchiveOutage, CLOCK_MOVED_BACK, DatabaseChange, DeliveryJournalRole, GroupWait, ServiceReporter, SourceNotice,
-    UnreadableRecord, WaitReason, database_text, name_text, report_saved_quarantines, run_delivery,
+    UnreadableRecord, UnusableEvidence, WaitReason, database_text, name_text, report_saved_quarantines, run_delivery,
 };
 
 /// Report the committed state once, including rows quarantined by this recovery.

@@ -200,7 +200,7 @@ pub struct RuntimeMetric {
     pub minimum: Option<MeasurementValue>,
     #[serde(deserialize_with = "required_nullable")]
     pub maximum: Option<MeasurementValue>,
-    /// Native last value in this exact original fragment, not a cross-fragment representative.
+    /// The value of the latest execution. None when the source doesn't say which one that is.
     #[serde(deserialize_with = "required_nullable")]
     pub last: Option<MeasurementValue>,
     #[serde(deserialize_with = "required_nullable")]
@@ -255,7 +255,7 @@ pub struct RuntimeMeasurement<PageStatistics> {
     pub key: NativeMeasurementKey,
     pub executions: crate::Counter,
     pub metrics: Vec<RuntimeMetric>,
-    /// Source-qualified remote 8-KiB page reads for this exact native runtime fragment. Native integer
+    /// Source-qualified remote 8-KiB page reads of these same executions. Native integer
     /// statistics remain exact and independent from physical/local-cache reads and execution time.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -304,10 +304,10 @@ pub struct WaitMeasurement {
     pub average: Option<f64>,
     pub minimum: Option<MeasurementValue>,
     pub maximum: Option<MeasurementValue>,
-    /// Last value in this original native fragment; no order across independently sampled fragments is implied.
+    /// The value of the latest execution. None when the source doesn't say which one that is.
     #[serde(deserialize_with = "required_nullable")]
     pub last: Option<MeasurementValue>,
-    /// Native standard deviation in `unit`, never inferred from another fragment or from a total.
+    /// Standard deviation in `unit` over all executions that waited, never inferred from a total.
     #[serde(deserialize_with = "required_nullable")]
     pub standard_deviation: Option<f64>,
     /// Original native labels, independent of the category/outcome identities used by interpretation.

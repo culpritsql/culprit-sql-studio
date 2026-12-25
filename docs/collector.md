@@ -840,9 +840,9 @@ original runtime population does not identify a current request or establish pag
 
 `page-server-reads` explains selected original Query Store runtime fragments through the same pure counter policy
 as scans. It retains exact last/minimum/maximum page counts, native float averages/deviations, outcomes and replica
-groups. Multiple fragments never acquire a representative last execution or combined deviation. Missing fields,
-native NULL, zero and an unavailable Hyperscale capability remain distinct. These facts establish neither a current
-owner nor remote-read latency or local-cache hit rate.
+groups. Rows of different plans, outcomes or intervals never acquire a representative last execution or combined
+deviation. Missing fields, native NULL, zero and an unavailable Hyperscale capability remain distinct. These facts
+establish neither a current owner nor remote-read latency or local-cache hit rate.
 
 Its optional `--definitions-range` links independently authenticated Query Store SQL by exact logical database and
 native query incarnation. For this analysis, the primary range may also supply its own QueryDefinitions family;
@@ -1277,8 +1277,9 @@ concurrency permit until the request settles. Batching stays enabled. Queue acce
 publication readback still gate retirement, through the same lifecycle as Event Grid delivery.
 
 ADX's default batching policy can delay each ingestion stage by five minutes. The service checks visibility every
-minute and allows six minutes before emitting a new attempt, avoiding repeated uploads during normal batching.
-That deadline is persisted across restart. Data and the
+minute. Ten seconds after the window ends, when even the slowest rows are usually there, it checks again and then every
+ten seconds at first, so the completion record soon follows its rows. It allows six minutes before emitting a new
+attempt, avoiding repeated uploads during normal batching. That deadline is persisted across restart. Data and the
 completion record are separate stages, so this is a historical telemetry pipeline with several minutes of latency.
 Qualify table batching policies and freshness requirements before using it for urgent activity alerts. See
 [ADX batching policy](https://learn.microsoft.com/en-us/kusto/management/batching-policy).
@@ -1290,9 +1291,9 @@ in ADX, then tell the collector what it is:
 {"delivery": {"credential": "ingestion", "batching_window_seconds": 30}}
 ```
 
-The setting accepts 10 to 1,800 seconds and changes nothing in ADX. A window below a minute is checked as often as it
-ends. A window above five minutes moves the next attempt to a minute after it ends, and a shorter one leaves it at six
-minutes.
+The setting accepts 10 to 1,800 seconds and changes nothing in ADX. With 30 seconds the service checks 30, 40, 50, 60
+and 80 seconds after sending, and then every half a minute. A window above five minutes moves the next attempt to a
+minute after it ends, and a shorter one leaves it at six minutes.
 
 On `/metrics`, `culprit_collector_undelivered_ranges` counts the archived ranges that aren't in the warehouse. It stays
 level while delivery keeps up, and grows for as long as it falls behind. `culprit_collector_delivery_pending_ranges`
@@ -1362,13 +1363,19 @@ Unavailable and truncated sources must remain distinguishable from complete empt
 Collection admits one native operation at a time per workspace. Give every database sharing a physical pool
 the same `admission_group` and assign that group to one shard owner. Each database keeps its own checkpoints
 and limits. Polls have protected deadlines. Short, successfully settled jobs can earn a shorter resource
-cooldown, with a two-second floor. A rejected login, an inaccessible database or a missing grant
-leaves a visible gap. Once the source confirms that the read stopped, the collector backs off that
-read independently. Other databases in the same pool can keep polling and publishing Query Store
-data after the measured cooldown. An unsupported feature follows the same rule. Pressure, timeouts
-after dispatch and uncertain failures keep the longer pool delay. When the collector can prove a
-timeout or cancellation happened before dispatch, it backs off the affected schedule and leaves
-existing pool timers unchanged. A zero query count alone cannot establish that proof.
+cooldown, with a two-second floor. A rejected login, an inaccessible database, a missing grant, an
+unsupported feature, a page that can't be used and a read that reaches its own limits leave a visible
+gap. Once the source confirms that such a read stopped, the collector backs off that read alone, longer
+after each failure. The polls of the other databases in the pool go on two seconds later, as after a good
+read, and every other read waits for the measured cooldown. The same two seconds apply when the server hasn't
+written its newest load samples yet, which is no failure. A timeout, a failed statement, a refused or lost
+connection or a table that changed during the read can also come from a server in trouble. After a poll that
+ended this way, or that the collector couldn't write to its own disk, the whole pool waits a minute. After any
+other read only the reads beside the polls wait that long: a poll is short, and the first poll that ends this
+way too lets the whole pool wait. Pressure and any read that may still run hold up the polls of the pool too.
+When the collector can prove a timeout or cancellation happened before dispatch, or when only the archive failed
+and the database wasn't asked, it backs off the affected schedule and leaves existing pool timers unchanged. A
+zero query count alone cannot establish that proof.
 
 When the source refuses an investigation because the login lacks a right, the collector doesn't send that
 investigation to the same connection again for 24 hours. Each new incident records the missing permission
@@ -1514,9 +1521,11 @@ regular timer. A failed batch must wait for its full retry delay. That delay sta
 costliest queries and at the regular period for the rest, and doubles with each further failure. A missed local
 start preserves the batch size and the next pending definition.
 
-1. Read runtime and wait fragments by interval and native key. Verify each referenced query and plan in
-   batches of at most 250 IDs. The first capture can publish counters and definition identities while
-   marking a missing body `not-collected`. The next step can resume after a restart.
+1. Read the runtime and wait rows of the interval, and add up the parts in which SQL Server still keeps a row
+   that it hasn't combined yet. Waits that can't be added up are left out: the capture says that they are
+   `unavailable` and keeps its runtime counters. Verify each referenced query and plan in batches of at most
+   250 IDs. The first capture can publish counters and definition identities while marking a missing body
+   `not-collected`. The next step can resume after a restart.
 2. Queue the union of the top 20 queries by total CPU, duration and logical reads, including every plan
    for each of those queries. Then fetch the remaining referenced definitions. Ordering does not filter
    the workload. A follow-up reads one bounded page of SQL or XML in up to three statements, each
@@ -2356,6 +2365,10 @@ The archive worker checks for an eligible local capture to retire even while new
 Retirement requires a verified remote commit, settled source work and no outstanding pin. Restarting
 the service preserves outstanding analysis and recovery obligations.
 
+An open incident keeps its original captures in the outbox, also when the archive has them, until the analysis has
+read them for its last revision. So an outbox with open incidents doesn't become empty. It gives them up earlier when
+it is about half full.
+
 An active investigation keeps its original connection receipt in the local journal until its last
 dependent input retires. The receipt counts against the outbox byte limit. A restart can use it to
 verify the connection and the exact archived capture before a follow-up. If the journal is lost,
@@ -2652,6 +2665,22 @@ most for each of them. `culprit_collector_diagnosis_refused_total{connection,rea
   object before still accepts later diagnoses that carry it on unchanged. It accepts nothing new that refers to it.
 - Any other reason is the rule that the sample broke.
 
+A question or a diagnosis can need a sample that has left the outbox. The collector then reads it from the archive. Of a
+Query Store hour it takes back only the rows that can start an incident, so the size of the hour doesn't matter. If the
+sample can't be used, the question isn't asked, the diagnosis is made without it, and everything else goes on. The
+service reports the event `evidence-unusable` once for each sample, with the connection, the operation, the capture with
+its owner epoch and sequence, and the reason. `culprit_collector_evidence_unusable_total{connection,reason}` counts these
+samples since the start.
+
+- `missing-capture`: the archive doesn't have the sample, and neither does the outbox, or it has a quarantined copy.
+  The collector looks for it again later.
+- `oversized-item`: the sample takes more than the 4 MiB that the outbox takes back at once. The message has its size and
+  the limit. The collector doesn't read it again before the next start.
+- `damaged-capture`: the archive has something else than the collector wrote, or a part of the sample is gone. This one
+  isn't read again either.
+
+The collector remembers the last 256 samples of the last two kinds. After that many others it looks at one again.
+
 The outbox keeps some samples for as long as their incident lasts. If the archive has lost such a sample by the time it
 could leave, or has another range in its place, the outbox has the only copy. It stays there as a quarantined capture with the rule
 `delivery.archive.only_copy`. The event `capture-quarantined` names it, as it does for a capture that the archive
@@ -2690,6 +2719,37 @@ others go on. Both lines are absent when analysis isn't stuck in this way.
 
 Metrics show pending/quarantined deliveries, oldest backlog age and clock skew, local quota, native debts, monitoring
 gaps and per-schedule operations (`failed`, `overdue`, attempts and completions).
+Each schedule also tells what its last attempt brought:
+
+| What happened | `…_schedule_failed` | `…_schedule_stopped{…,reason}` | `…_schedule_native_coverage{…,state}` | `…_schedule_last_native_observation_age_seconds` |
+|---|---|---|---|---|
+| Nothing was observed since the start | 0, or 1 after a failure | absent, or the reason | absent, or `partial` | absent |
+| The source was read and had nothing | 0 | absent | `empty` | since that read |
+| Only a part could be read | 0 | absent | `partial` | since that read |
+| The read failed | 1 | for example `invalid-page` or `timed-out` | absent, or `partial` | since the last complete read, so it grows |
+| The source couldn't be read | 1 | `source-unavailable` | absent | since the last complete read, so it grows |
+| The server or its pool was busy | 1 | `pressure`, or `pressure-unavailable` when its load is unknown | absent | since the last complete read, so it grows |
+
+`…` stands for `culprit_collector`. Not every source says how much it covers: activity polls, query history and
+available deadlock reads have no coverage line. A complete read of a source that wasn't available has
+`state="unavailable"`. That is no observation, and neither is a failed read. The event of a failed read in the log has
+its cause and, for a busy server, the measured value and its limit. Before some hours of query history the collector
+asks the archive whether it has them already. When the archive doesn't answer, the read counts as failed, with
+`source-unavailable` or `timed-out`, although nobody asked the database.
+
+A schedule that is held back on purpose names the reason too, also when it hasn't had its turn:
+
+- `pressure`: its pool was busy, and rests as a whole until one of its reads is complete again. After a restart during
+  such a rest the reason is back with the next attempt.
+- `cancellation-unconfirmed`: an earlier read of its admission group may still run, so the whole group is held.
+- `source-changed`: its connection leads to another database than before, so this database is held.
+
+Only a full outbox gives a schedule no reason, because every read waits for room then.
+`culprit_collector_readiness_reason{reason="outbox-full"}` shows it. Otherwise `culprit_collector_schedule_overdue`
+without any reason means that a read was missed: nothing tried it, and nothing held it back on purpose. When a pool's
+rest or a hold ends, the reason goes away at once, and each schedule stays overdue until its own next read. Let an alert
+wait for that.
+
 `culprit_collector_schedule_lost_history_seconds_total` adds up the history that expired before a schedule read it.
 Unknown completion age is absent. Each line of a schedule has the names from the configuration as its labels:
 `connection`, `target` and `schedule`. A password inside a name is hidden, and no metric contains SQL. An operation
@@ -2861,7 +2921,7 @@ on release tags). The image runs `/usr/local/bin/culprit` directly, so operators
 without installing a local CLI:
 
 ```sh
-docker run --rm ghcr.io/culpritsql/culprit-collector:v0.7.2 collect schema --store adx --format json
+docker run --rm ghcr.io/culpritsql/culprit-collector:v0.7.3 collect schema --store adx --format json
 ```
 
 The companion OCI Helm chart (`oci://ghcr.io/culpritsql/charts/culprit-collector`, source in
@@ -2886,7 +2946,7 @@ they are there.
 what is missing, and run the result as a database admin:
 
 ```sh
-docker run --rm ghcr.io/culpritsql/culprit-collector:v0.7.2 collect schema --store adx --format json |
+docker run --rm ghcr.io/culpritsql/culprit-collector:v0.7.3 collect schema --store adx --format json |
   jq -r '".execute database script with (ContinueOnErrors=false) <|\n" + ([.commands[]
     | sub("^\\.create table (?<name>\\w+) \\("; ".create-merge table \(.name) (")
     | sub("^\\.create "; ".create-or-alter ")] | join("\n\n"))' > adx-upgrade.kql
@@ -2903,7 +2963,7 @@ yourself, and replace the views:
 ```sh
 echo 'ALTER TABLE CulpritCollectorConnectionsV1 ADD COLUMN IF NOT EXISTS Purpose String;
 ALTER TABLE CulpritPublishedRangesV1 ADD COLUMN IF NOT EXISTS DatabaseIdentified Nullable(Bool);' > clickhouse-upgrade.sql
-docker run --rm ghcr.io/culpritsql/culprit-collector:v0.7.2 collect schema --store clickhouse --format json |
+docker run --rm ghcr.io/culpritsql/culprit-collector:v0.7.3 collect schema --store clickhouse --format json |
   jq -r '.commands[] | sub("^CREATE VIEW IF NOT EXISTS"; "CREATE OR REPLACE VIEW") + ";\n"' >> clickhouse-upgrade.sql
 ```
 

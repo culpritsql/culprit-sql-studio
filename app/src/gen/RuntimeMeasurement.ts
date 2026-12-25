@@ -5,7 +5,7 @@ import type { RuntimeMetric } from "./RuntimeMetric";
 
 export type RuntimeMeasurement<PageStatistics> = { key: NativeMeasurementKey, executions: Counter, metrics: Array<RuntimeMetric>, 
 /**
- * Source-qualified remote 8-KiB page reads for this exact native runtime fragment. Native integer
+ * Source-qualified remote 8-KiB page reads of these same executions. Native integer
  * statistics remain exact and independent from physical/local-cache reads and execution time.
  */
 page_server_reads?: PageStatistics, 

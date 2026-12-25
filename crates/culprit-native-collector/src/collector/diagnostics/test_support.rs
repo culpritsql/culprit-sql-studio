@@ -43,6 +43,11 @@ pub async fn resolve_evidence(
     super::resolve_evidence(outbox, connection, reference, recovery, cancellation).await
 }
 
+/// What `resolve_evidence` returned may leave the queue again.
+pub async fn finish_step(outbox: &mut Outbox) -> Result<()> {
+    outbox.finish_step(Ok(())).await
+}
+
 pub fn recovery_read_timeout() -> Duration {
     RECOVERY_READ_TIMEOUT
 }

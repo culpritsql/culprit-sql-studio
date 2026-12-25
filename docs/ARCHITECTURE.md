@@ -496,7 +496,13 @@ probe: DMV reads are not atomic, and ended statements remain unavailable through
 [Query Store](../crates/engines/mssql/knowledge/src/query_store) shares native runtime and wait
 relations, strict decoders, definition
 identities and complete bounded payload reads. Interactive summaries, timelines, period comparisons and plan variants
-remain database-side projections; background capture preserves native interval/outcome/replica fragments. Native
+remain database-side projections; background capture keeps one row for each plan, outcome and replica of an interval,
+and for waits also for each category. For some minutes after an interval closes, Query Store returns such a row in
+several parts and later combines them under one of their row numbers. `query_store::fragment` therefore knows a row by
+what it counts, never by its number, and adds up the parts before export. A page ends only between two plans, so its
+row limit bounds what the reader holds. Counts and totals add up, averages weigh by executions, and the deviation is
+the exact one of all executions; a statistic that the parts can't give is unavailable. When wait rows can't be added
+up, the capture keeps its runtime rows and ends with `waits.capture` set to `unavailable`. Native
 layout detection handles optional statistics without treating timeouts as schema fallback. Both consumers keep
 native unknowns, units and fractional timestamps. SQL text stays private for interactive use and is redacted for export.
 An interactive scan freezes a bounded native interval population before reading runtime statistics. Waits, timelines,
@@ -520,8 +526,8 @@ panel. Read clocks, native lifetimes and source outcomes remain separate. Counts
 do not identify a current compiler or allocation owner; invalid evidence cannot produce a derived report.
 
 Query Store page-server statistics reuse the same native metadata, runtime projection and decoder for scans and
-capture. Native fragment means/deviations remain floats; last/minimum/maximum retain exact bigint counts of 8-KiB
-pages. A derived plan summary never invents a representative last execution or pooled deviation. These counters
+capture. Native means/deviations remain floats; last/minimum/maximum retain exact bigint counts of 8-KiB
+pages. A derived plan summary in a scan never invents a representative last execution or pooled deviation. These counters
 establish neither local-cache misses nor page-server latency. A shared definition index links compilation and
 runtime evidence only by the original logical database and full query incarnation; missing or changed identity
 withholds SQL without discarding independently valid counters.
@@ -890,7 +896,9 @@ downloads. Effective Azure RBAC, networking, storage guarantees and managed inge
 interface. `DeliveryWorker` advances bounded pages independently of source work. Recovery commit precedes analytical
 destination validation, so an analytical outage can accumulate remotely while collection continues. Exact committed
 capabilities authorize local eviction; a durable deletion intent survives an interruption. Original inputs still owed
-diagnostic analysis and the current working-set state have independent recovery obligations. Completed delivery
+diagnostic analysis and the current working-set state have independent recovery obligations. An incident's originals
+stay in the outbox until the analysis of its last revision has read them, also when the archive has them already. If
+the queue needs their room, the originals of open incidents leave earlier. Completed delivery
 metadata is compacted only after publication and local eviction. Failed, incomplete and quarantined captures retain their local quota and cannot be deleted by
 this path. Exact remote native-range receipts prevent eviction from causing historical SQL recollection.
 

@@ -2,7 +2,7 @@
 //! measurements, distinguished by both the native key and the source category.
 use super::invalid;
 use culprit_model::{Result, identity::NativeIdentity, locate_error, runtime_measurement::NativeMeasurementKey};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap};
 
 #[derive(Default)]
 pub(super) struct Measurements<'a> {
@@ -12,7 +12,7 @@ pub(super) struct Measurements<'a> {
 #[derive(Default)]
 struct Readings<'a> {
     runtime: Option<Reading<'a>>,
-    waits: BTreeMap<&'a str, Reading<'a>>,
+    waits: BTreeSet<&'a str>,
 }
 
 struct Reading<'a> {
@@ -29,27 +29,20 @@ impl<'a> Measurements<'a> {
         position: Option<usize>,
     ) -> Result<()> {
         let readings = self.rows.entry(&key.native).or_default();
-        let reading = Reading { key, position };
-        match wait_category {
-            Some(category) => {
-                let std::collections::btree_map::Entry::Vacant(slot) = readings.waits.entry(category) else {
-                    return Err(locate_error!(invalid()));
-                };
-                slot.insert(reading);
-            }
-            None if readings.runtime.is_none() => readings.runtime = Some(reading),
-            None => return Err(locate_error!(invalid())),
-        }
-        Ok(())
+        let is_new = match wait_category {
+            Some(category) => readings.waits.insert(category),
+            None => readings.runtime.replace(Reading { key, position }).is_none(),
+        };
+        if is_new { Ok(()) } else { Err(locate_error!(invalid())) }
     }
 
-    /// The caller can only cite a measured runtime. Sharing a native number with
-    /// another cohort or an unrelated wait grants no link to either one.
+    /// The caller can only cite a measured runtime. Sharing a native number with another cohort grants no link to it.
+    /// The waits of a plan have the same key and the same definitions, so they add nothing to its runtime row. With one
+    /// link for each wait category a finding about many plans would exceed the references that it may have.
     pub(super) fn positions(&self, key: &NativeMeasurementKey, positions: &mut BTreeSet<usize>) -> Result<()> {
         let readings = self.rows.get(&key.native).ok_or_else(|| locate_error!(invalid()))?;
         let runtime = readings.runtime.as_ref().filter(|row| row.key == key).ok_or_else(|| locate_error!(invalid()))?;
         positions.extend(runtime.position);
-        positions.extend(readings.waits.values().filter(|row| row.key == key).filter_map(|row| row.position));
         Ok(())
     }
 }
@@ -60,7 +53,7 @@ mod tests {
     use culprit_model::runtime_measurement::StatementReferences;
 
     #[test]
-    fn only_a_matching_runtime_can_link_ordered_wait_categories() {
+    fn a_plan_links_its_matching_runtime_once_however_many_waits_it_has() {
         let key = NativeMeasurementKey {
             native: NativeIdentity::new("one"),
             references: StatementReferences::default(),
@@ -76,7 +69,7 @@ mod tests {
         rows.include(&key, None, Some(4)).unwrap();
         assert!(rows.positions(&other, &mut positions).is_err());
         rows.positions(&key, &mut positions).unwrap();
-        assert_eq!(positions, BTreeSet::from([2, 4, 9]));
+        assert_eq!(positions, BTreeSet::from([4]), "a finding may have 256 links for all of its plans");
         assert!(rows.include(&other, Some("io"), Some(10)).is_err());
         assert!(rows.include(&other, None, Some(11)).is_err());
     }

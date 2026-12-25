@@ -55,7 +55,6 @@ pub fn summary_row() -> NativeRow {
 
 pub fn runtime_row(duration: i64) -> NativeRow {
     crate::query_store::runtime_fields::fixture::with_nullable_columns(&NativeRow::of(&[
-        ("row_id", Val::Int(duration)),
         ("plan_id", Val::Int(4)),
         ("replica_group_id", Val::Int(7)),
         ("execution_type", Val::Int(3)),

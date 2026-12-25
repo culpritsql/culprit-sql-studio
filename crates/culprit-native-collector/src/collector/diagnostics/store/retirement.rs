@@ -6,7 +6,7 @@ pub(crate) use capture_journal::retention::diagnostic_generation as generation;
 
 pub(crate) fn archived_capture(tx: &CaptureTx<'_>, capture: &capture_journal::Capture) -> Result<()> {
     if capture.request.collection() == TelemetryCollection::Diagnostics {
-        stored::release_archived_heads(tx, &capture.identity.observation_id)?;
+        stored::release_archived_head(tx, &capture.identity.observation_id)?;
     }
     archived(tx, &capture.identity.observation_id)
 }

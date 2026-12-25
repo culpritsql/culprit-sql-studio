@@ -935,6 +935,12 @@ pub(crate) fn unsettled_capture_ids(conn: &JournalRead<'_>) -> Result<Vec<String
         .map_err(failed_here!())
 }
 
+/// Whether only this outbox has the capture.
+pub(crate) fn awaits_archive(conn: &JournalRead<'_>, observation_id: &str) -> Result<bool> {
+    let waits = "SELECT EXISTS(SELECT 1 FROM captures WHERE observation_id=?1 AND archive_range IS NULL)";
+    conn.db().query_row(waits, [observation_id], |row| row.get(0)).map_err(failed_here!())
+}
+
 fn capture_bytes(conn: &Connection) -> Result<u64> {
     let bytes = conn
         .query_row("SELECT coalesce(sum(charged_bytes),0) FROM captures", [], |row| row.get(0))
@@ -1089,7 +1095,7 @@ impl<D: CaptureDomain> CaptureJournal<D> {
         let tx = self.conn.transaction().map_err(failed_here!())?;
         Self::record_archive(&tx, id, range, digest)?;
         let capture_tx = CaptureTx::new(&tx);
-        unpin_owner(&capture_tx, &format!("derived:{id}"))?;
+        unpin_owner(&capture_tx, &pins::derived_owner(id))?;
         let value = f(&capture_tx)?;
         tx.commit().map_err(failed_here!())?;
         Ok(value)
@@ -1314,7 +1320,7 @@ impl<D: CaptureDomain> CaptureJournal<D> {
             diagnostics::discard(&capture_tx, id)?;
             queue::discard(&capture_tx, id)?;
             outputs::retire_output(&capture_tx, id)?;
-            unpin_owner(&capture_tx, &format!("derived:{id}"))?;
+            unpin_owner(&capture_tx, &pins::derived_owner(id))?;
             forget(&capture_tx, capture)?;
             tx.execute(
                 "INSERT INTO discarded_quarantines VALUES(?1,?2,?3)",

@@ -119,7 +119,7 @@ async fn remote_receipt_skips_an_old_native_interval_after_local_payload_and_rec
 }
 
 #[tokio::test]
-async fn receipt_storage_failure_retains_the_pending_interval_without_falling_back_to_sql() {
+async fn receipt_storage_failure_retains_the_pending_interval_and_neither_asks_the_database_nor_rests_its_pool() {
     let root = tempfile::tempdir().unwrap();
     let inventory = inventory(ScheduledCollection::QueryHistory { lookback_seconds: 14_400, reconcile_seconds: 60 });
     let job = backfill_job(&inventory);
@@ -138,6 +138,7 @@ async fn receipt_storage_failure_retains_the_pending_interval_without_falling_ba
             work::execute(&admitted(&backend), &journal, &mut storage, &job, &cancellation, now).await.unwrap();
         assert_eq!(result.event.work, FleetWork::SkipCommitted);
         assert!(matches!(result.event.status, CollectionStatus::Incomplete(_)));
+        assert!(matches!(result.outcome, scheduler::Outcome::NotStarted));
     }
     assert!(backend.requests.lock().unwrap().is_empty());
     assert_eq!(*backend.discoveries.lock().unwrap(), 1);

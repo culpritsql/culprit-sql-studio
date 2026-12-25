@@ -6,6 +6,7 @@ mod synthesis;
 #[doc(hidden)]
 pub mod tests;
 mod undelivered;
+use crate::delivery::recovery::EvidenceProblem;
 use crate::service::{ArchiveOutage, DatabaseChange, GroupWait, SourceNotice, WaitReason};
 use chrono::{DateTime, Utc};
 use culprit_model::SourceState;
@@ -30,7 +31,7 @@ use std::{
 use tokio::time::Instant;
 use undelivered::Undelivered;
 
-// The maximum inventory has 32,768 schedules, and each can have eleven lines with its names in them.
+// The maximum inventory has 32,768 schedules, and each can have thirteen lines with its names in them.
 const MAX_METRICS_BYTES: usize = 128 * 1024 * 1024;
 // Limit the labeled series even when a peer sends many valid-looking locators.
 const MAX_FAILURE_DIAGNOSTICS: usize = 2_048;
@@ -61,6 +62,7 @@ struct State {
     archive_sign_in: Option<String>,
     stale_input: Option<StaleInput>,
     refused_diagnoses: BTreeMap<(String, DiagnosisRefusal), u64>,
+    unusable_evidence: BTreeMap<(String, EvidenceProblem), u64>,
     undelivered: Option<Undelivered>,
     /// What the warehouse lacks for the rows, in words.
     missing_columns: Option<String>,
@@ -71,6 +73,8 @@ struct State {
     waits: BTreeMap<String, ReportedWait>,
     /// By target.
     changed: BTreeMap<String, DatabaseChange>,
+    /// The groups that were too busy for a read, until one is complete there again. The fleet counts in the same way.
+    busy: BTreeMap<String, CollectionStop>,
     /// Of any work of the fleet, also a follow-up.
     last_attempt: Option<Instant>,
     /// The end of the wait that the fleet last decided on.
@@ -96,6 +100,8 @@ struct Schedule {
     last_attempt: Option<Instant>,
     last_complete: Option<Instant>,
     last_failed: bool,
+    /// Why the last attempt ended early. None once an attempt is complete.
+    stopped: Option<CollectionStop>,
     /// The last read that should have worked and didn't. A wait for capacity or for the source isn't one.
     failed_at: Option<Instant>,
     native_coverage: Option<SourceState>,
@@ -122,9 +128,10 @@ impl Schedule {
             // A poll that didn't finish doesn't show that sessions can be followed again.
             if event.status == CollectionStatus::Complete {
                 self.untracked_sessions = event.untracked_sessions;
-            }
-            if event.native_coverage.is_some() {
-                self.last_native_observation = Some(now);
+                // Not every source says how much it covers. One that was unavailable has shown nothing.
+                if event.native_coverage != Some(SourceState::Unavailable) {
+                    self.last_native_observation = Some(now);
+                }
             }
         }
         match &event.status {
@@ -132,9 +139,11 @@ impl Schedule {
                 self.complete = self.complete.saturating_add(1);
                 self.last_complete = Some(now);
                 self.last_failed = false;
+                self.stopped = None;
             }
             CollectionStatus::Incomplete(stopped) => {
                 self.incomplete = self.incomplete.saturating_add(1);
+                self.stopped = Some(*stopped);
                 // An expired window is a loss, not a failure. The schedule has moved past it.
                 let expired = *stopped == CollectionStop::RetentionGap && event.gap.is_some();
                 if *stopped != CollectionStop::SourceNotReady && !expired {
@@ -226,6 +235,7 @@ impl CollectorHealth {
                     last_attempt: None,
                     last_complete: None,
                     last_failed: false,
+                    stopped: None,
                     failed_at: None,
                     native_coverage: None,
                     untracked_sessions: None,
@@ -256,6 +266,7 @@ impl CollectorHealth {
                 archive_sign_in: None,
                 stale_input: None,
                 refused_diagnoses: BTreeMap::new(),
+                unusable_evidence: BTreeMap::new(),
                 undelivered: None,
                 missing_columns: None,
                 unverified_columns: None,
@@ -263,6 +274,7 @@ impl CollectorHealth {
                 archive_backlog: None,
                 waits: BTreeMap::new(),
                 changed: BTreeMap::new(),
+                busy: BTreeMap::new(),
                 last_attempt: None,
                 rests_until: None,
                 source_enabled: true,
@@ -369,11 +381,23 @@ impl CollectorHealth {
             }
             let now = Instant::now();
             state.last_attempt = Some(now);
-            if let CollectionStatus::Incomplete(CollectionStop::Pressure | CollectionStop::PressureUnavailable) =
-                event.status
+            let pressure = match event.status {
+                CollectionStatus::Incomplete(
+                    stopped @ (CollectionStop::Pressure | CollectionStop::PressureUnavailable),
+                ) => Some(stopped),
+                _ => None,
+            };
+            // What the archive already has says nothing about the source.
+            let has_room = event.status == CollectionStatus::Complete && event.work != FleetWork::SkipCommitted;
+            if (pressure.is_some() || has_room && !state.busy.is_empty())
                 && let Some(group) = state.group(&event.target, &event.connection)
             {
-                state.rest(&group, rest_after(event, now));
+                if let Some(stopped) = pressure {
+                    state.rest(&group, rest_after(event, now));
+                    state.busy.insert(group, stopped);
+                } else {
+                    state.busy.remove(&group);
+                }
             }
             let Some(schedule) = state.schedule(&event.target, &event.schedule, &event.connection) else {
                 return;
@@ -429,6 +453,10 @@ impl CollectorHealth {
             state.refused_diagnoses.insert((connection.to_owned(), refusal.clone()), samples);
         })
     }
+    /// One more sample of this connection can't be used, and why.
+    pub fn unusable_evidence(&self, connection: &str, problem: EvidenceProblem) -> Result<()> {
+        self.with(|state| *state.unusable_evidence.entry((connection.to_owned(), problem)).or_default() += 1)
+    }
     /// What this warehouse still has to get: what delivery holds on this machine, and how many ranges the archive says.
     pub fn backlog(&self, store: &'static str, backlog: DeliveryBacklog, undelivered: u64) -> Result<()> {
         self.with(|state| state.undelivered = Some(Undelivered { store, count: undelivered, backlog }))
@@ -460,7 +488,7 @@ impl CollectorHealth {
         if let Some(synthesis) = &state.synthesis {
             synthesis.write_metrics(&mut body)?;
         }
-        for schedule in state.schedules.values() {
+        for ((target, _), schedule) in &state.schedules {
             let overdue = state.source_enabled && schedule.overdue(now, state.started);
             let failed = state.source_enabled && schedule.last_failed;
             for (name, count) in [
@@ -501,9 +529,15 @@ impl CollectorHealth {
                 writeln!(body, "culprit_collector_schedule_native_coverage{{{},state=\"{state}\"}} 1", schedule.labels)
                     .map_err(|_| locate_error!(metric_error()))?;
             }
+            // A read that is held back has not been missed.
+            let waits = state.held_back(target, &schedule.group);
+            for stopped in schedule.stopped.into_iter().chain(waits.filter(|_| schedule.stopped != waits)) {
+                let reason = word(stopped)?;
+                writeln!(body, "culprit_collector_schedule_stopped{{{},reason=\"{reason}\"}} 1", schedule.labels)
+                    .map_err(|_| locate_error!(metric_error()))?;
+            }
             if let Some(part) = schedule.untracked_sessions {
-                let part = serde_json::to_value(part).map_err(|_| locate_error!(DeliveryProblem::Integrity.error()))?;
-                let part = part.as_str().ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?;
+                let part = word(part)?;
                 writeln!(
                     body,
                     "culprit_collector_schedule_untracked_sessions{{{},missing=\"{part}\"}} 1",
@@ -583,6 +617,15 @@ impl CollectorHealth {
                 body,
                 "culprit_collector_diagnosis_refused_total{{connection=\"{connection}\",reason=\"{}\"}} {samples}",
                 refusal.reason()
+            )
+            .map_err(|_| locate_error!(metric_error()))?;
+        }
+        for ((connection, problem), samples) in &state.unusable_evidence {
+            let connection = label(connection);
+            writeln!(
+                body,
+                "culprit_collector_evidence_unusable_total{{connection=\"{connection}\",reason=\"{}\"}} {samples}",
+                problem.reason()
             )
             .map_err(|_| locate_error!(metric_error()))?;
         }
@@ -672,6 +715,13 @@ impl State {
             };
             *count = count.saturating_add(1);
         }
+    }
+}
+/// How a value without fields is written in an event, which is also its label here.
+fn word(value: impl serde::Serialize) -> Result<String> {
+    match serde_json::to_value(value) {
+        Ok(serde_json::Value::String(word)) => Ok(word),
+        _ => Err(locate_error!(DeliveryProblem::Integrity.error())),
     }
 }
 /// A database and its pool can use one connection and have a schedule of the same name, so the target tells them apart.

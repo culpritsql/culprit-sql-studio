@@ -236,6 +236,23 @@ fn an_operator_without_a_measured_time_has_no_share() {
     assert!(step("Index Seek").contains('%'), "{said:?}");
 }
 
+/// Its joins ran in batch mode, where a step's time is its own. The steps took 208 ms, the lower join 66 of them.
+#[test]
+fn the_slowest_step_of_a_batch_mode_plan_is_the_one_that_took_longest() {
+    let roster = culprit_portable_roster::builtin_roster();
+    let file = include_str!("../../../culprit-workspace/tests/insights/mssql-parallel.sqlplan");
+    let plan = culprit_workspace::plan_io::read(file, &roster).unwrap();
+    let view = culprit_portable_roster::PlanView::resolve(&plan, &roster).unwrap();
+    let said = lines(|out| out.plan_in(view).unwrap());
+    let of = |step: &str| said.iter().filter(|line| line.contains(step)).map(|line| line.trim()).collect::<Vec<_>>();
+    let joins = of("Hash Match");
+    assert_eq!(joins.len(), 3, "both joins and the slowest step: {said:?}");
+    assert!(joins[0].starts_with("19%") && joins[0].ends_with("rows 200K → 200K · 40 ms"), "{said:?}");
+    assert!(joins[1].starts_with("32%") && joins[1].ends_with("rows 1.5M → 1.5M · 66 ms"), "{said:?}");
+    assert_eq!(joins[2], "Most operator time: Hash Match · 66 ms (32% of timed operators)");
+    assert!(of("Parallelism")[0].starts_with("<1%"), "{said:?}");
+}
+
 #[test]
 fn a_plan_says_which_indexes_it_assumes_when_it_ran_and_with_which_triggers() {
     let roster = culprit_portable_roster::builtin_roster();

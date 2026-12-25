@@ -147,6 +147,67 @@ async fn a_removed_group_takes_its_wait_with_it() {
 }
 
 #[tokio::test]
+async fn a_read_that_failed_by_itself_still_waits_alone_after_a_restart() {
+    let root = tempfile::tempdir().unwrap();
+    let directory = root.path().join("fleet");
+    let mut inventory = snapshot_inventory();
+    let broken = &mut inventory.targets[0].schedules[0];
+    broken.every_seconds = 120;
+    broken.budget = CollectionBudget { total_timeout_ms: 15_000, statement_timeout_ms: 1_000, ..Default::default() };
+    broken.budget.max_queries = 12;
+    let mut neighbour = inventory.targets[0].clone();
+    (neighbour.id, neighbour.connection) = ("neighbour".into(), "neighbour".into());
+    neighbour.schedules[0].every_seconds = 3_600;
+    let poll = FleetSchedule {
+        id: "poll".into(),
+        every_seconds: 60,
+        collection: ScheduledCollection::Activity { policy: Default::default() },
+        ..neighbour.schedules[0].clone()
+    };
+    neighbour.schedules.push(poll);
+    inventory.targets.push(neighbour);
+    let what = |job: Job| (job.target, job.schedule.id);
+    let is = |target: &str, schedule: &str| (target.to_owned(), schedule.to_owned());
+
+    let journal = FleetJournal::open(&directory, &inventory, "one").await.unwrap();
+    let mut scheduler = Scheduler::new(&inventory, "one").unwrap();
+    initialize(&journal, &mut scheduler).await;
+    assert_eq!(what(reserve(&journal, &mut scheduler, 0, 0).await), is("neighbour", "poll"));
+    complete(&journal, &mut scheduler, 1, 1, Outcome::Complete).await;
+    let failed = reserve(&journal, &mut scheduler, 3, 3).await;
+    let key = failed.key.clone();
+    assert_eq!(what(failed), is("fixture", "test"));
+    // It used so much CPU that the other reads of the pool wait for a minute.
+    let cost = culprit_protocol::read_metrics::ReadCost { cpu_ms: Some(1_200), ..Default::default() };
+    scheduler.finish_with_cost(Duration::from_secs(5), Outcome::ReadFailed, cost).unwrap();
+    let state = scheduler.completion_checkpoint(Duration::from_secs(5), clock(5)).unwrap();
+    scheduler.persisted(journal.update_scheduler(state).await.unwrap()).unwrap();
+    drop(journal);
+
+    // The clock of the new process starts 15 seconds after the first one's.
+    let journal = FleetJournal::open(&directory, &inventory, "one").await.unwrap();
+    let mut resumed = restore(&journal, &inventory, 15).await;
+    assert!(resumed.take(Duration::from_secs(45)).unwrap().is_none());
+    assert_eq!(what(reserve(&journal, &mut resumed, 46, 61).await), is("neighbour", "poll"), "it is on time");
+    complete(&journal, &mut resumed, 47, 62, Outcome::Complete).await;
+    assert!(resumed.take(Duration::from_secs(49)).unwrap().is_none(), "the pool still rests for what the read cost");
+    assert_eq!(what(reserve(&journal, &mut resumed, 50, 65).await), is("neighbour", "test"));
+    complete(&journal, &mut resumed, 51, 66, Outcome::Complete).await;
+    drop(journal);
+
+    let journal = FleetJournal::open(&directory, &inventory, "one").await.unwrap();
+    let mut again = restore(&journal, &inventory, 100).await;
+    assert_eq!(what(reserve(&journal, &mut again, 22, 122).await), is("neighbour", "poll"));
+    complete(&journal, &mut again, 23, 123, Outcome::Complete).await;
+    assert!(again.take(Duration::from_secs(24)).unwrap().is_none(), "two minutes after it failed");
+    assert_eq!(what(reserve(&journal, &mut again, 25, 125).await), is("fixture", "test"));
+    complete(&journal, &mut again, 25, 125, Outcome::ReadFailed).await;
+    let saved = journal.scheduler().await.unwrap().unwrap();
+    let saved = serde_json::to_value(&saved.jobs[&key]).unwrap();
+    assert_eq!((&saved["failures"], &saved["delay"]["remaining_ms"]), (&2.into(), &240_000.into()));
+}
+
+#[tokio::test]
 async fn failed_job_backoff_and_history_family_cadence_survive_restart() {
     let root = tempfile::tempdir().unwrap();
     let inventory = inventory(ScheduledCollection::QueryHistory { lookback_seconds: 86_400, reconcile_seconds: 3_600 });

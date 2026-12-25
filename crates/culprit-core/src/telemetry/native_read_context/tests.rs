@@ -1,6 +1,6 @@
 use super::{CollectionDescription, NativeReadContext, SourceObservation};
 use crate::telemetry::NativeDataset;
-use crate::telemetry::{ActivityFrameEvidence, SnapshotDataset, StateSnapshotDescription};
+use crate::telemetry::{ActivityFrameEvidence, PagedSnapshotDescription, SnapshotDataset, StateSnapshotDescription};
 use culprit_model::coverage::SourceState;
 use culprit_model::identity::DatabaseIdentity;
 use culprit_model::{
@@ -153,7 +153,7 @@ fn snapshot_conversion_preserves_native_partition_and_partial_unknowns_without_i
     let original = read_context();
     let source = snapshot_source(&original);
     let read = source.snapshot_read_context().unwrap();
-    assert_eq!(SourceObservation::investigation_read_context(&source).unwrap(), read);
+    assert_eq!(SourceObservation::investigation_read_context(&source, None).unwrap(), read);
     assert_eq!(read.target, original.target);
     assert_eq!(read.partition, original.partition);
     assert_eq!(read.database_writable, None, "the snapshot did not record updateability");
@@ -171,14 +171,44 @@ fn snapshot_conversion_preserves_native_partition_and_partial_unknowns_without_i
     };
     snapshot.sources[0] = StateSourceCoverage::collected("owned-grants".into(), 1);
     assert!(unknown.snapshot_read_context().is_err(), "unknown owners cannot acquire complete scope");
-    assert!(SourceObservation::investigation_read_context(&unknown).is_err());
+    assert!(SourceObservation::investigation_read_context(&unknown, None).is_err());
     let mut backwards = source;
     let SourceObservation::Snapshot { snapshot, header: None, scope: None } = &mut backwards.observation else {
         panic!()
     };
     snapshot.observed_until = "2020-01-01T11:59:59Z".into();
     assert!(backwards.snapshot_read_context().is_err());
-    assert!(SourceObservation::investigation_read_context(&backwards).is_err());
+    assert!(SourceObservation::investigation_read_context(&backwards, None).is_err());
+}
+
+#[test]
+fn a_page_described_before_its_rows_takes_the_role_from_the_bound_read_and_nothing_else() {
+    let original = read_context();
+    let mut page = snapshot_source(&original);
+    page.observation = SourceObservation::paged(PagedSnapshotDescription {
+        dataset: SnapshotDataset::Tables,
+        observed_from: original.observed_from.clone(),
+        sources: vec!["owned-tables".into()],
+    });
+    assert_eq!(SourceObservation::investigation_read_context(&page, Some(&original)).unwrap(), original);
+    assert!(SourceObservation::investigation_read_context(&page, None).is_err());
+
+    let mut other = NativeReadContext {
+        partition: SourcePartition::Target,
+        database_writable: Some(false),
+        observed_from: original.observed_until.clone(),
+        ..original.clone()
+    };
+    let CollectionTarget::Database(database) = &mut other.target else { panic!() };
+    database.database = "other".into();
+    let context = SourceObservation::investigation_read_context(&page, Some(&other)).unwrap();
+    assert_eq!(context.database_writable, Some(false));
+    assert_eq!((&context.target, &context.partition), (&original.target, &original.partition));
+    assert_eq!(context.observed_from, original.observed_from);
+
+    let SourceObservation::PagedSnapshot { snapshot, .. } = &mut page.observation else { panic!() };
+    snapshot.sources.clear();
+    assert!(SourceObservation::investigation_read_context(&page, Some(&original)).is_err());
 }
 
 #[test]
@@ -204,7 +234,7 @@ fn a_current_member_and_role_cannot_supply_query_historys_native_population_tupl
 fn activity_header_and_frame_share_one_native_context_without_changing_unknown_ownership() {
     let source = super::super::activity_frame::tests::source(0);
     let expected = source.activity_read_context().unwrap();
-    assert_eq!(SourceObservation::investigation_read_context(&source).unwrap(), expected);
+    assert_eq!(SourceObservation::investigation_read_context(&source, None).unwrap(), expected);
     let frame = ActivityFrameEvidence::new(&source, &[], true).unwrap();
     assert_eq!(&expected, frame.context());
     assert_eq!(expected.partition, SourcePartition::Target);
@@ -215,7 +245,7 @@ fn activity_header_and_frame_share_one_native_context_without_changing_unknown_o
     };
     header.coverage.source = "different-native-source".into();
     assert!(changed.activity_read_context().is_err());
-    assert!(SourceObservation::investigation_read_context(&changed).is_err());
+    assert!(SourceObservation::investigation_read_context(&changed, None).is_err());
     assert!(ActivityFrameEvidence::new(&changed, &[], true).is_err());
 }
 

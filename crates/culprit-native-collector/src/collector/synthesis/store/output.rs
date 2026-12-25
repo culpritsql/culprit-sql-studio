@@ -197,7 +197,7 @@ pub(crate) fn complete_output(tx: &CaptureTx<'_>, validated: &ValidatedCapture) 
     for input in &description.inputs {
         capture_journal::pin(
             tx,
-            &format!("derived:{}", receipt.capture.observation_id),
+            &capture_journal::pins::derived_owner(&receipt.capture.observation_id),
             &input.capture.capture.observation_id,
         )?;
     }

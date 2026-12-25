@@ -107,8 +107,10 @@ FROM PilotQueryStoreIntervalsDuring(resource={resource:String},
 | `database-not-identified` | The reads can belong to different databases under one name. |
 
 `RuntimeIncluded` and `WaitsIncluded` say whether the rows of the interval count. An interval can miss wait rows and
-still have all of its runtime rows. `WaitCapture` says whether Query Store recorded waits at all, and `CollectedUntil`
-how recent the counters are. The archive in the application follows the same rules.
+still have all of its runtime rows. `WaitCapture` says whether Query Store recorded waits at all; `unavailable` also
+means that this read couldn't use them. The next read may, but no read is added for the waits alone, so they can stay
+missing. `CollectedUntil` says how recent the counters are. The archive in the application follows the same rules, with
+one difference: waits that arrived before a read gave up on them count there as a lower bound, marked as incomplete.
 
 An hour that isn't listed is unknown, not quiet. Compare the number of intervals with the hours of the window.
 

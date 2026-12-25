@@ -4,6 +4,11 @@ use culprit_model::Result;
 use rusqlite::params;
 use std::collections::BTreeSet;
 
+/// Holds what a local result was made from until the archive has the result.
+pub fn derived_owner(id: &str) -> String {
+    format!("derived:{id}")
+}
+
 pub fn pin(tx: &CaptureTx<'_>, owner: &str, observation_id: &str) -> Result<()> {
     tx.db()
         .execute(
@@ -27,6 +32,12 @@ pub fn transfer(tx: &CaptureTx<'_>, from: &str, to: &str) -> Result<()> {
     if from == to {
         return Ok(());
     }
+    share(tx, from, to)?;
+    unpin_owner(tx, from)
+}
+
+/// Afterwards both owners hold what the first one holds now.
+pub(in crate::outbox) fn share(tx: &CaptureTx<'_>, from: &str, to: &str) -> Result<()> {
     tx.db()
         .execute(
             "INSERT INTO diagnostic_pins(owner,observation_id)
@@ -35,7 +46,7 @@ pub fn transfer(tx: &CaptureTx<'_>, from: &str, to: &str) -> Result<()> {
             params![to, from],
         )
         .map_err(failed_here!())?;
-    unpin_owner(tx, from)
+    Ok(())
 }
 
 pub fn unpin_owner(tx: &CaptureTx<'_>, owner: &str) -> Result<()> {

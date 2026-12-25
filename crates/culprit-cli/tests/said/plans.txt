@@ -64,7 +64,7 @@ Estimated plan · total cost 234277.66
    —      Nested loop  rows 166K
    —        Table scan o  rows 166K
    —        Unique index lookup c (PRIMARY)  rows 166K
-   —  `Sort` (…) has no cost of its own in the plan, so no share is given.
+   —  `Sort` (using filesort) has no cost of its own in the plan, so no share is given.
 
 No problems found in this plan.
 

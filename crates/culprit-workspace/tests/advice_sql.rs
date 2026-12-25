@@ -1131,7 +1131,7 @@ fn a_live_an_imported_and_a_stored_deadlock_name_their_database_and_hide_literal
 fn sql_disclosure_for_owner_and_redacted_always_pair_same_owner_dialect_and_grammar() {
     use culprit_model::{
         AdviceRelation, NewIndexSpec, Online, Properties,
-        disclosure::{QueryAccess, SqlDisclosure, publish_plan},
+        disclosure::{QueryAccess, SqlDisclosure},
         plan::{NodeKind, PlanFacts, PlanKind, PlanNode, PlanNodeFacts, PlanNodeNames, PortablePlan},
     };
     use culprit_portable_roster::engine_ids::{MSSQL, POSTGRES};
@@ -1201,8 +1201,7 @@ fn sql_disclosure_for_owner_and_redacted_always_pair_same_owner_dialect_and_gram
         "SqlDisclosure::redacted must render advice SQL for its owner, got: {rendered_pg}"
     );
 
-    // 3. publish_plan must refuse a SqlDisclosure belonging to a different engine rather than
-    // silently redacting under the wrong owner's grammar.
+    // 3. Access to one engine's statements says nothing about a plan of another engine.
     let mssql_plan = culprit_portable_roster::BuiltinPlan::from_parts(
         PortablePlan {
             engine: mssql.id(),
@@ -1246,10 +1245,9 @@ fn sql_disclosure_for_owner_and_redacted_always_pair_same_owner_dialect_and_gram
     )
     .unwrap();
     let pg_granted = SqlDisclosure::at_publication(pg, &GrantAll);
-    assert!(
-        publish_plan(&mssql_plan, pg_granted).is_err(),
-        "publish_plan must refuse a SqlDisclosure owned by a different engine"
-    );
+    let view = culprit_portable_roster::PlanView::resolve(&mssql_plan, &roster).unwrap();
+    let shown = culprit_workspace::presentation::records::plan(view, &Default::default(), pg_granted).unwrap();
+    assert_eq!(shown["statement"], "SELECT '?' FROM [dbo].[orders]");
 }
 
 #[test]

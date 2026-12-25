@@ -146,17 +146,30 @@ pub fn next_input(conn: &JournalRead<'_>, controller_version: u32, after: i64) -
         .optional()
         .map_err(failed_here!())
 }
+/// The earlier incidents of an input belong to its own diagnosis. Afterwards nothing holds them here any more, and nobody
+/// who reads this input again needs them.
 pub fn contents(conn: &JournalRead<'_>, id: &str) -> Result<Option<DiagnosticInputContents>> {
-    conn.db().query_row(
-                    "SELECT parent_json,source_json,connection,controller_version,restored_json,restored_sha,lineage_json,original_history_json FROM diagnostic_inputs WHERE observation_id=?1",
-                    [id],
-                    |row| Ok(DiagnosticInputContents {
-                        parent: row.get(0)?, source: row.get(1)?, connection: row.get(2)?, version: row.get(3)?,
-                        restored: row.get(4)?, checksum: row.get(5)?, investigation: row.get(6)?, original_history: row.get(7)?,
-                    }),
-                )
-                .optional()
-                .map_err(failed_here!())
+    conn.db()
+        .query_row(
+            "SELECT parent_json,source_json,connection,controller_version,restored_json,restored_sha,lineage_json,
+             CASE WHEN acknowledged=0 THEN original_history_json END
+             FROM diagnostic_inputs WHERE observation_id=?1",
+            [id],
+            |row| {
+                Ok(DiagnosticInputContents {
+                    parent: row.get(0)?,
+                    source: row.get(1)?,
+                    connection: row.get(2)?,
+                    version: row.get(3)?,
+                    restored: row.get(4)?,
+                    checksum: row.get(5)?,
+                    investigation: row.get(6)?,
+                    original_history: row.get(7)?,
+                })
+            },
+        )
+        .optional()
+        .map_err(failed_here!())
 }
 fn retained_input(conn: &JournalRead<'_>, id: &str) -> Result<Option<StoredDiagnosticInput>> {
     conn.db().query_row(

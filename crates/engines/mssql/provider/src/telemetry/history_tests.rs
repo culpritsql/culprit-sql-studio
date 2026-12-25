@@ -18,6 +18,7 @@ use culprit_protocol::{
 };
 use culprit_read::NativeHistoryCapture;
 mod boxed;
+mod closed_interval;
 pub(super) mod declared;
 mod page_server;
 
@@ -131,7 +132,7 @@ fn identified_wait(group: i64, total: i64) -> Rec {
         ("wait_category_desc", Val::Null),
         ("execution_type_desc", Val::Null),
     ]);
-    replace(&Rec::of(&fields), &[("row_id", Val::Int(100 + group))])
+    Rec::of(&fields)
 }
 
 #[tokio::test]
@@ -235,7 +236,6 @@ async fn query_history_freezes_native_wait_semantics_without_an_additional_read(
             replies.extend([
                 Ok(vec![pressure()]),
                 Ok(vec![Rec::of(&[
-                    ("row_id", Val::Int(1)),
                     ("plan_id", Val::Int(0)),
                     ("replica_group_id", Val::Int(1)),
                     ("execution_type", Val::Int(0)),

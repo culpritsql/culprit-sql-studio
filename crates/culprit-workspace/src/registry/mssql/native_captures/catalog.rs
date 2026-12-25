@@ -50,7 +50,7 @@ async fn prove(cancellation: &CancellationToken) -> Result<()> {
     for dataset in datasets {
         require_active(cancellation)?;
         eprintln!("owned native catalog phase: {dataset:?}");
-        let captured = captures.capture(CollectionSelection::plain_snapshot(dataset), cancellation).await?;
+        let captured = captures.capture_scheduled(CollectionSelection::plain_snapshot(dataset), cancellation).await?;
         let source = captured.source()?;
         let context = source.snapshot_read_context()?;
         assert_eq!(captured.manifest.status, CollectionStatus::Complete, "{dataset:?}");

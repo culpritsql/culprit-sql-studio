@@ -1,25 +1,12 @@
 //! A catalog that doesn't fit into one capture, up to the file and the checkpoint that the collector keeps.
 
 use super::*;
+use crate::registry::mssql::outbox_capture::SingleSource;
 use culprit_admission::SourceGate;
-use culprit_model::{Result, coverage::CatalogPart, coverage::SourceState};
-use culprit_native_collector::collector::capture::{CaptureAdmission, SourceFactory, collect_once};
+use culprit_model::{coverage::CatalogPart, coverage::SourceState};
+use culprit_native_collector::collector::capture::collect_once;
 use culprit_protocol::CollectionStatus;
 use tokio_util::sync::CancellationToken;
-
-/// Opens its one source for the capture that asks first.
-struct Opened(std::sync::Mutex<Option<Source>>);
-
-#[async_trait::async_trait]
-impl SourceFactory<BuiltinCaptureFiles> for Opened {
-    fn capture_admission(&self) -> Arc<dyn CaptureAdmission<BuiltinCaptureFiles>> {
-        crate::capture_fixture_roster()
-    }
-
-    async fn open(&self, _: &CollectionRequest) -> Result<Box<TelemetrySource>> {
-        Ok(Box::new(self.0.lock().unwrap().take().unwrap()))
-    }
-}
 
 fn table(object: i64) -> NativeRow {
     replace(
@@ -42,7 +29,7 @@ async fn capture(after: Option<Vec<i32>>, objects: std::ops::RangeInclusive<i64>
     let root = tempfile::tempdir().unwrap();
     let manifest = collect_once(
         &SourceGate::default(),
-        &Opened(Some(source).into()),
+        &SingleSource::new(request.clone(), Box::new(source)),
         request,
         &root.path().join("capture"),
         &CancellationToken::new(),
