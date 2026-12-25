@@ -24,18 +24,27 @@ impl Database {
             _root: root,
         }
     }
-    /// A sample with two long requests, and what the observer makes of it.
+    /// A sample with two requests that wait for a page, and what the observer makes of it.
     fn sample(&mut self, second: u32) -> (DiagnosticInput, DiagnosticUpdate) {
-        let sample = baseline(&mut self.files, vec![activity("42"), activity("43")], true, second);
+        let sample = baseline(&mut self.files, vec![waiting("42"), waiting("43")], true, second);
         let input = self.files.diagnostic_input(&sample.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).unwrap();
         let at = format!("2026-11-14T08:01:{second:02}Z");
         let update = analyze(&input, &ActivityPolicy::default(), &at, None).unwrap().update;
         assert_eq!(update.checkpoint.episodes.len(), 2);
+        assert!(update.checkpoint.episodes.iter().all(|episode| episode.analysis.needs_work()));
         (input, update)
     }
     fn plan(&self, input: &DiagnosticInput, update: &mut DiagnosticUpdate) -> BTreeSet<DiagnosisRefusal> {
         planning::qualify_questions(input, self.policies.assignment(input).unwrap(), update).unwrap()
     }
+}
+
+/// A request with everything that the question about its page needs.
+fn waiting(session: &str) -> ActivityObservation {
+    let mut row = focus::page_activity();
+    row.key.session.id = session.into();
+    row.elapsed_ms = Some(culprit_model::Counter::new(1_000));
+    row
 }
 
 fn not_planned(rule: Option<&str>) -> Option<DiagnosticAnalysisIssue> {
