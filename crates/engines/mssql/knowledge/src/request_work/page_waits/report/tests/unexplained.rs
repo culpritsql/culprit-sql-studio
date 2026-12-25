@@ -66,7 +66,12 @@ fn a_task_without_an_answer_says_what_it_waited_for_and_which_permission_is_miss
     let refusal = SourceRefusal::missing_right(rights::PAGE_OWNER);
     let named = refusal.message().render();
     assert_eq!(told(Some(DiagnosticAnalysisIssue::Refused { refusal })).1, format!("{open} {named} {right}"));
-    assert!(named.contains("VIEW DATABASE STATE") && !named.contains("SERVER"), "{named}");
+    for (right, platform) in
+        [("VIEW SERVER PERFORMANCE STATE", "2022+)"), ("VIEW DATABASE STATE", "Azure SQL Database)")]
+    {
+        let part = named.split(" or ").find(|part| part.contains(right));
+        assert!(part.is_some_and(|part| part.contains(platform)), "{right} on {platform}: {named}");
+    }
     assert_eq!(told(Some(refused(ErrorCode::Timeout))).1, open);
 }
 
