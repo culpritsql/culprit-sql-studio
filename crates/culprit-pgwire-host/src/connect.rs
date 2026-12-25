@@ -65,6 +65,8 @@ pub struct Connector {
     pub host: String,
     pub port: u16,
 }
+// The driver's configuration holds the password in plain text.
+culprit_model::never_implements!(Connector: std::fmt::Debug);
 
 /// A live wire session bound to the policy that admitted its connection.
 #[must_use = "finish the session to confirm driver shutdown"]

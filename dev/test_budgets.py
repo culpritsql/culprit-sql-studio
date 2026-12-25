@@ -36,8 +36,8 @@ class BudgetHistory(unittest.TestCase):
             (self.root / f"crates/clock/src/clock{index}.rs").write_text("Time::parse_from_str(text)\n")
 
     def budget(self, guard, clocks, loosened=""):
-        values = {"clock-files": clocks, "cut-lists": 0, "guard-lines": guard, "name-lookups": 0, "one-engine-code": 0,
-                  "one-engine-lines": 0, "one-engine-questions": 0, "one-engine-settings": 0, "swallowed-reads": 0}
+        values = {"clock-files": clocks, "credentials-outside-secret": 0, "cut-lists": 0, "guard-lines": guard,
+                  "name-lookups": 0, "one-engine-code": 0, "one-engine-lines": 0, "one-engine-questions": 0, "one-engine-settings": 0, "swallowed-reads": 0}
         limits = "".join(f"{name} = {value}\n" for name, value in values.items() if value is not None)
         (self.root / budgets.BUDGET).write_text(f"[limits]\n{limits}[loosened]\n{loosened}")
 
@@ -59,9 +59,9 @@ class BudgetHistory(unittest.TestCase):
             self.assertIn(word, output)
 
     def test_exact_counts_pass(self):
-        self.assertEqual(self.check(), (False, "clock-files 2, cut-lists 0, guard-lines 10, name-lookups 0, "
-                                               "one-engine-code 0, one-engine-lines 0, one-engine-questions 0, "
-                                               "one-engine-settings 0, swallowed-reads 0\n"))
+        self.assertEqual(self.check(), (False, "clock-files 2, credentials-outside-secret 0, cut-lists 0, "
+                                               "guard-lines 10, name-lookups 0, one-engine-code 0, one-engine-lines 0, one-engine-questions 0, "
+                                               "one-engine-settings 0, secret-openings 0, swallowed-reads 0\n"))
 
     def test_growth_and_unclaimed_improvement_both_fail(self):
         self.guard(11)
@@ -228,6 +228,89 @@ class BudgetHistory(unittest.TestCase):
         subprocess.run(["git", "clone", "-q", "--depth", "1", self.root.as_uri(), str(shallow)], check=True)
         with self.assertRaisesRegex(SystemExit, "full history"):
             budgets.main(shallow)
+
+
+class Secrets(unittest.TestCase):
+    """Where a credential can get out of its `Secret`. That nobody prints one is up to the compiler."""
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        subprocess.run(["git", "init", "-q", str(self.root)], check=True)
+        self.secret = (budgets.ROOT / budgets.SECRET).read_text(encoding="utf-8")
+        self.write(budgets.SECRET, self.secret)
+        for package in ("culprit-model", "oak"):
+            self.write(f"crates/{package}/Cargo.toml", f'[package]\nname = "{package}"\n')
+        self.write("crates/culprit-model/src/lib.rs", "mod secret;")
+
+    def write(self, name, text):
+        budgets.compiled.cache_clear()
+        path = self.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+
+    def test_each_place_that_opens_a_secret_counts_once_for_its_package(self):
+        self.write("crates/oak/src/lib.rs", "mod shared;")
+        self.write("crates/oak/examples/run.rs", '#[path = "../src/shared.rs"] mod shared;')
+        self.write("crates/oak/src/nobody_compiles.rs", "fn unused() { secret.copy_secret(); }")
+        self.write("crates/oak/src/shared.rs", """
+            // secret.copy_secret()
+            const TEXT: &str = r#"secret.expose_secret()"#;
+            #[cfg(test)] fn check() { secret.copy_secret(); }
+            fn expose_secret(&self) {}
+            fn run() { secret.expose_secret(); option.map(Secret::copy_secret); secret.is_empty(); Secret::new(text); }
+            fn more() { secret.expose_value(); secret.expose_value_mut(); }
+        """)
+        self.assertEqual(budgets.secret_openings(self.root), {"crates/oak": 4})
+        self.write("crates/oak/src/shared.rs", "fn run() { secret.reveal(); }")
+        self.assertEqual(budgets.secret_openings(self.root), {})
+        self.write(budgets.SECRET, self.secret + "impl Secret { pub fn reveal(&self) -> &str { &self.0 } }")
+        self.assertEqual(budgets.secret_openings(self.root), {"crates/oak": 1})
+
+    def test_an_opening_cannot_move_to_another_package(self):
+        def problems(limits, counts, lowest={}):
+            return list(budgets.problems({"limits": {"secret-openings": limits}},
+                                         budgets.flat({"secret-openings": counts}), lowest))
+
+        self.assertEqual(problems({"crates/oak": 2, "crates/elm": 0}, {"crates/oak": 2}), [])
+        self.assertEqual(problems({"crates/oak": 2}, {"crates/oak": 1, "crates/elm": 1}),
+                         ["secret-openings crates/elm: 1 now, and the limit is 0.",
+                          "secret-openings crates/oak: down to 1. Lower the limit from 2 to keep the improvement."])
+        self.assertEqual(problems({"crates/oak": 3}, {"crates/oak": 3}, {"secret-openings crates/oak": 2}),
+                         ["secret-openings crates/oak: the limit is 3, but it was 2 before. Limits only go down."])
+
+    def test_each_way_to_keep_a_credential_outside_a_secret_counts(self):
+        for name in budgets.CREDENTIALS:
+            owner, _, field = name.rpartition(".")
+            for kept in ("String", "Vec<u8>", "Option<(crate::Secret, String)>", "Other"):
+                self.assertCounted(1, f"struct {owner or 'Oak'}<T> where T: Fn(u8) {{ {field}: {kept} }}")
+        for text in ("enum Oak { Stored { sas: String } }", "struct Oak(zeroize::Zeroizing<String>);",
+                     "struct Oak { bytes: Option<Zeroizing<String>> }", "type Bytes = zeroize::Zeroizing<Vec<u8>>;",
+                     "fn store() { static KEPT: OnceLock<Zeroizing<String>> = OnceLock::new(); }",
+                     "use zeroize::Zeroizing as Buffer;", "#[derive(Default, zeroize::ZeroizeOnDrop)] struct Oak(String);",
+                     "impl ZeroizeOnDrop for Oak {}", "impl Drop for Oak { fn drop(&mut self) { self.0.zeroize(); } }",
+                     'fn main() { let url = std::env::var("CULPRIT_PG_URL").unwrap(); }',
+                     'fn main() { let url = env::var("CULPRIT_MYSQL_URL").map(String::from); }'):
+            self.assertCounted(1, text)
+
+    def test_a_credential_in_its_secret_does_not_count(self):
+        for text in ("struct Oak<'a> { password: Option<crate::Secret>, sas: &'a Secret<Vec<u8>>, token: String }",
+                     "enum Oak { Stored { session_token: Option<Secret> } }", "struct ConnectionSpec { token: Option<Secret> }",
+                     "fn scratch() -> Zeroizing<Vec<u8>> { let bytes = Zeroizing::new(Vec::new()); bytes }",
+                     "fn plant() { let oak = Oak { password: text.into(), sas: None }; }",
+                     "#[cfg(test)] mod tests { struct Oak { password: String } }",
+                     'fn main() { let url = std::env::var("CULPRIT_PG_URL")\n    .map(culprit_model::Secret::from); }'):
+            self.assertCounted(0, text)
+
+    def assertCounted(self, expected, text):
+        self.write("crates/oak/src/lib.rs", text)
+        self.assertEqual(budgets.credentials_outside_secret(self.root), expected, text)
+
+    def test_the_types_that_say_what_their_field_holds_are_there(self):
+        code = "".join(budgets.compiled(budgets.ROOT).values())
+        for owner in (name.split(".")[0] for name in budgets.CREDENTIALS if "." in name):
+            self.assertRegex(code, rf"\bpub struct {owner}\b")
 
 
 class OneEngine(unittest.TestCase):

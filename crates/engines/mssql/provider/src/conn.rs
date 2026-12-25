@@ -602,6 +602,8 @@ pub(crate) struct Pool {
     engine: Engine,
     journal: Mutex<Option<Arc<dyn SessionJournal>>>,
 }
+// The driver's configuration holds the password in plain text.
+culprit_model::never_implements!(Pool: std::fmt::Debug);
 
 impl Pool {
     #[cfg(any(test, feature = "native-test-support"))]

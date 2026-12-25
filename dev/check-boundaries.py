@@ -30,7 +30,6 @@ from boundary_rust import (
     import_paths, item_end, manifest_site, mask_tokens, module_surface, modules_in_file,
     path_parts, production_source, rust_ascii_string, rust_string_literals, without_doc_attributes,
 )
-from boundary_secrets import ACCESS_METHODS, GRAPH_LIMIT, secret_access_ceilings, verify_secret_holders
 from boundary_test_home import verify_test_workspaces
 from boundary_typescript import TypeScriptSource
 from browser_inputs import BrowserInputs, export_map
@@ -3558,7 +3557,6 @@ def architecture_ceilings(root, rust=None):
     yield "raw process spawn", "workspace", RAW_PROCESS_SPAWN_CEILING, raw_process_spawn_sites(root, rust)
     yield from core_model_ceilings(root, rust)
     yield "direct concrete store", "culprit-cli", CLI_DIRECT_STORE_CEILING, cli_store_sites(root)
-    yield from secret_access_ceilings(root, rust, location)
 
 
 def verify_ceilings(root, report=False, rust=None):
@@ -3573,8 +3571,6 @@ def verify_ceilings(root, report=False, rust=None):
             print(summary)
         if len(sites) > ceiling:
             errors.append(summary if report else summary + "\n  " + "\n  ".join(sites))
-            if rule in ACCESS_METHODS and GRAPH_LIMIT not in errors:
-                errors.append(GRAPH_LIMIT)
     if errors:
         raise RuntimeError("\n".join(errors))
 
@@ -4460,7 +4456,6 @@ def verify_type_declarations(root, rust, scope, owners, batches=None):
 
 def verify_semantic_boundaries(root=ROOT, *, strict=None):
     rust = RustSources(root, strict=strict)
-    verify_secret_holders(root, rust, report=print)
     verify_shared_analysis_policy(root, rust)
     verify_core_report_bindings(root, rust)
     verify_cli_roster(root, rust)

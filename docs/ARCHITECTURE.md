@@ -612,11 +612,11 @@ telemetry adapters receive resolved credentials or token-provider interfaces, ne
 The unattended source path never falls back to interactive sign-in. Azure credentials retain bounded per-audience
 caches, single-flight refresh, rotating assertion reads, fixed identity endpoints and database-host validation.
 
-`culprit_model::Secret` implements none of `Debug`, `Display`, `Serialize` or `Clone`. Rust rejects a derive
-that needs one of those traits on a stored secret. The boundary check also rejects hand-written formatting and
-serialization on the holders it can reach. This includes an erased `NativeFrozenCapture` or `NativePagedCapture`,
-which can retain an authenticated reader. Other trait objects, procedural macros and `include!` are outside the check. Borrowing the plaintext requires `expose_secret`, and making another protected owner
-requires `copy_secret`. Each crate has a separate production call-site ceiling for each method.
+`culprit_model::Secret` implements none of `Debug`, `Display`, `Serialize`, `Clone` or `Deref`, and `never_implements!`
+stops the build when somebody adds one. So Rust rejects a derive that needs one of those traits on a stored secret. The
+three owners of a driver's configuration say the same about `Debug`, because the configuration holds the password in plain
+text. Only the methods of `Secret` hand out or copy the value. `dev/budgets.py` counts their calls for each package, and
+refuses a credential that is kept in another type. A type that hands a secret on under a name of its own isn't seen.
 
 `collector_service` asks its host for saved connections, providers, approvals and workers through
 [`SourceHost`](../crates/culprit-native-collector/src/collector_service/host.rs), which

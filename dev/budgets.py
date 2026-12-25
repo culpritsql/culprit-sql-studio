@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tomllib
 from collections import Counter, defaultdict
+from functools import cache
 from pathlib import Path
 
 import boundary_rust as rust
@@ -46,6 +47,20 @@ SETTINGS = ("crates/culprit-model/src/profile.rs", "crates/culprit-model/src/pol
 # Core asks each engine through the traits in native/. The engines answer beside it.
 QUESTIONS = "crates/culprit-core/src/engines"
 FOR_TESTS = re.compile("test|fixture")
+SECRET = "crates/culprit-model/src/secret.rs"
+# The methods of `Secret`, also ones added later. All but `is_empty` hand out or copy what it holds.
+OPENS = re.compile(r"\bfn\s+(?!is_empty\b)(\w+)[^;{(]*\(\s*(?:&\s*)?(?:mut\s+)?self\b")
+# Field names that only a credential has. "token" is also a cursor or a lease, so there the type has to say it.
+CREDENTIALS = set("password primary_password access_token refresh_token session_token bearer_token sas_token device_code "
+                  "access_key_id secret_access_key secret_key client_secret api_key private_key routing_key sas webhook_url "
+                  "connection_string ConnectionSpec.token NewConnection.input".split())
+IN_SECRET = re.compile(r"(?:&\s*(?:'\w+\s+)?|Option\s*<\s*)*(?:\w+\s*::\s*)*Secret(?:\s*<\s*Vec\s*<\s*u8\s*>)?[\s>]*")
+RECORD = re.compile(r"\b(?:struct|enum|union)\s+(\w+)[^;{]*\{")
+# A wiped buffer that is kept (`Zeroizing` prints), and a second type that wipes itself.
+WIPED = re.compile(r"\b(?:struct|static|type)\s+\w+[^;{]*\bZeroizing\b|\bZeroizing\s+as\b|[.:]\s*zeroize\s*\("
+                   r"|\bderive\s*\([^)]*\bZeroizeOnDrop\b|\bZeroizeOnDrop\s+for\b")
+# An example's connection, password included, that doesn't become a `Secret` at once.
+PLAIN_INPUT = re.compile(r'"CULPRIT_(?:MSSQL_ADO|PG_URL|MYSQL_URL)"\s*\)(?!\s*\.map\((?:\w+::)*Secret::from\))')
 ITEM = re.compile(r"(?<!')\b(fn|struct|enum|type|const|static)\s+(?!fn\b|mut\b)(\w+)")
 TRAIT = re.compile(r"\btrait\s+(\w+)[^{;]*\{")
 ANSWERS = re.compile(r"\bimpl\s+(?:\w+::)*(\w+)\s+for\s[^{;]*\{")
@@ -73,6 +88,46 @@ def production(root, *paths):
     """The text of each Rust file that isn't a test file."""
     return [(root / name).read_text(encoding="utf-8") for name in tracked(root, *paths)
             if name.endswith(".rs") and "/tests/" not in name and not name.endswith("tests.rs")]
+
+
+@cache
+def compiled(root):
+    """The code of each Rust file that a Cargo target contains, without what only tests compile."""
+    root = root.resolve()
+    sources = rust.RustSources(root)
+    for name in tracked(root, "crates", "app/src-tauri"):
+        if name.endswith("/Cargo.toml"):
+            sources.load_crate((root / name).parent)
+    return {path.relative_to(root).as_posix(): sources.read(path).code
+            for path in {module.path for modules in sources.target_modules.values() for module in modules}}
+
+
+def secret_openings(root):
+    """How often each package takes the value out of a `Secret`, or copies one."""
+    if not (root / SECRET).is_file():
+        return {}
+    methods = OPENS.findall(rust.mask_tokens((root / SECRET).read_text(encoding="utf-8"), literals=True))
+    opened = re.compile(rf"(?<!\bfn )\b(?:{'|'.join(methods)})\b")
+    found = Counter()
+    for name, code in compiled(root).items():
+        if opened.search(code):
+            found[re.split("/(?:src|examples)/", name)[0]] += len(opened.findall(rust.mask_tokens(code, literals=True)))
+    return +found
+
+
+def credentials_outside_secret(root):
+    found = 0
+    for name, code in compiled(root).items():
+        if name == SECRET:
+            continue
+        syntax = rust.mask_tokens(code, literals=True)
+        found += len(PLAIN_INPUT.findall(code)) + len(WIPED.findall(syntax))
+        for record in RECORD.finditer(syntax):
+            body = syntax[record.end():rust.after_balanced(syntax, record.end(), rust.BRACES, "{")]
+            found += len(re.findall(r"\bZeroizing\b", body))
+            found += sum(not IN_SECRET.fullmatch(kept) for field, kept in re.findall(r"(\w+)\s*:(?!:)\s*([^,}]*)", body)
+                         if field in CREDENTIALS or f"{record[1]}.{field}" in CREDENTIALS)
+    return found
 
 
 def clock_files(root):
@@ -207,10 +262,17 @@ def one_engine_settings(root):
     return found
 
 
-COUNTS = {"clock-files": clock_files, "cut-lists": cut_lists, "guard-lines": guard_lines, "name-lookups": name_lookups,
+COUNTS = {"clock-files": clock_files, "credentials-outside-secret": credentials_outside_secret, "cut-lists": cut_lists,
+          "guard-lines": guard_lines, "name-lookups": name_lookups,
           "one-engine-code": one_engine_code, "one-engine-lines": one_engine_lines,
           "one-engine-questions": one_engine_questions, "one-engine-settings": one_engine_settings,
-          "swallowed-reads": swallowed_reads}
+          "secret-openings": secret_openings, "swallowed-reads": swallowed_reads}
+
+
+def flat(counts):
+    """A count for each package becomes a count of its own, `name package`."""
+    return {f"{name} {part}".strip(): count for name, counted in counts.items()
+            for part, count in (counted.items() if isinstance(counted, dict) else [("", counted)])}
 
 
 def tightest(root, loosened):
@@ -224,7 +286,7 @@ def tightest(root, loosened):
             budget = tomllib.loads(git(root, "show", f"{commit}:{BUDGET}"))
         except tomllib.TOMLDecodeError:
             continue  # That commit failed its own check, and no later one can repair it.
-        for name, limit in budget.get("limits", {}).items():
+        for name, limit in flat(budget.get("limits", {})).items():
             to = loosened.get(name, {}).get("to")
             if to is None or budget.get("loosened", {}).get(name, {}).get("to") == to:
                 lowest[name] = min(limit, lowest.get(name, limit))
@@ -232,7 +294,10 @@ def tightest(root, loosened):
 
 
 def problems(budget, counts, lowest):
-    limits, loosened = budget["limits"], budget.get("loosened", {})
+    limits, loosened = flat(budget["limits"]), budget.get("loosened", {})
+    # A package that isn't listed has a limit of 0.
+    packages = {name: 0 for name in limits.keys() | counts.keys() | lowest.keys() if " " in name}
+    limits, counts = packages | limits, packages | counts
     for name in sorted(limits.keys() | counts.keys() | lowest.keys() | loosened.keys()):
         allowed = loosened.get(name, {})
         if allowed and not allowed.get("reason", "").strip():
@@ -258,11 +323,13 @@ def problems(budget, counts, lowest):
 
 def main(root=ROOT):
     budget = tomllib.loads((root / BUDGET).read_text(encoding="utf-8"))
+    compiled.cache_clear()
     counts = {name: count(root) for name, count in COUNTS.items()}
     for name, allowed in budget.get("loosened", {}).items():
         print(f"LOOSENED {name}: {allowed.get('reason', 'no reason given')}")
-    found = list(problems(budget, counts, tightest(root, budget.get("loosened", {}))))
-    print("\n".join(found) if found else ", ".join(f"{name} {count}" for name, count in counts.items()))
+    found = list(problems(budget, flat(counts), tightest(root, budget.get("loosened", {}))))
+    totals = {name: sum(count.values()) if isinstance(count, dict) else count for name, count in counts.items()}
+    print("\n".join(found) if found else ", ".join(f"{name} {total}" for name, total in totals.items()))
     return bool(found)
 
 

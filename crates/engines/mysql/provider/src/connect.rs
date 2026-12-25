@@ -180,6 +180,8 @@ pub struct Connector {
     pub(crate) observation: Option<Arc<dyn culprit_read::ReaderObserver>>,
     profile: Option<NativeProfile>,
 }
+// The driver's configuration holds the password in plain text.
+culprit_model::never_implements!(Connector: std::fmt::Debug);
 
 impl culprit_mysql_knowledge::reads::session::SessionHost for Connector {
     type Reader = crate::read::ReadSession;
