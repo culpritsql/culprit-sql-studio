@@ -1,10 +1,7 @@
 //! Numeric gates and coverage rules shared by portable findings.
 
 use culprit_model::{
-    Severity, SourceState,
-    coverage::source_outcome,
-    time::RATE_MIN_HOURS,
-    workload::{PER_DAY_MIN_HOURS, QueryStat},
+    Severity, SourceState, coverage::source_outcome, time::RATE_MIN_HOURS, workload::PER_DAY_MIN_HOURS,
 };
 
 use crate::Scan;
@@ -48,27 +45,6 @@ impl RateBasis {
 /// Workload window semantics remain with the model's admitted workload.
 pub fn rate_per_day(scan: &Scan<'_>, total: Option<f64>) -> Option<f64> {
     scan.base().fields().workload.as_ref()?.rate_per_day(measured_total(total)?)
-}
-
-pub fn rate_per_day_of(scan: &Scan<'_>, queries: &[&QueryStat], total: Option<f64>) -> Option<f64> {
-    let total = measured_total(total)?;
-    let workload = scan.base().fields().workload.as_ref()?;
-    if queries.is_empty() {
-        return workload.rate_per_day(total);
-    }
-    let (time, runs) =
-        queries.iter().fold((0., 0.), |(time, runs), query| (time + query.total_time_ms, runs + query.executions));
-    queries
-        .iter()
-        .map(|query| {
-            let part = match (time > 0.0, runs > 0.0) {
-                (true, _) => query.total_time_ms / time,
-                (false, true) => query.executions / runs,
-                _ => 1.0 / queries.len() as f64,
-            };
-            workload.rate_per_day_of(query, total * part)
-        })
-        .sum()
 }
 
 fn measured_total(total: Option<f64>) -> Option<f64> {

@@ -198,3 +198,19 @@ fn what_the_scans_measured_is_named_beside_the_totals_where_they_differ() {
     let recent = scanned(300_000.0, 3.0, 0.0);
     assert_eq!(labels(&recent).len(), 3, "{:?}", labels(&recent));
 }
+
+/// The workload comes by database time, and these cost their round trips.
+#[test]
+fn the_report_lists_the_four_with_the_highest_score() {
+    let runs = [("a", 150_000.0), ("b", 300_000.0), ("c", 200_000.0), ("d", 500_000.0), ("e", 400_000.0)];
+    let scan = runs.into_iter().fold(ScanFixture::of(&BATCHES), |scan, (id, runs)| {
+        scan.query(id, READ, |query| {
+            query.executions = runs * 10.0;
+            query.total_time_ms = 600_000.0;
+            query.rows = Some(runs * 10.0);
+        })
+    });
+    let listed = reported(scan);
+    assert_eq!(listed.iter().map(|finding| finding.subject.name.as_str()).collect::<Vec<_>>(), ["d", "e", "b", "c"]);
+    assert!(listed.is_sorted_by(|a, b| a.impact.score > b.impact.score));
+}

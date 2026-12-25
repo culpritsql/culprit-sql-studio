@@ -222,7 +222,7 @@ fn chatty_queries<'s>(scan: &Scan<'s>, plans: CheckPlans<'_>, history: IntervalH
         return Vec::new();
     }
     let complete = complete_workload(workload, &fields.sources);
-    workload
+    let mut chatty: Vec<_> = workload
         .queries
         .iter()
         .enumerate()
@@ -277,7 +277,10 @@ fn chatty_queries<'s>(scan: &Scan<'s>, plans: CheckPlans<'_>, history: IntervalH
                 impact,
             }
         })
-        .collect()
+        .collect();
+    // A report lists the first few.
+    chatty.sort_by(|a, b| b.score.total_cmp(&a.score));
+    chatty
 }
 
 fn words(wording: &Wording<'_>, chatty: &ChattyQuery<'_>, history: IntervalHistoryPolicy) -> Words {
