@@ -10,7 +10,7 @@ use culprit_model::{
     cause::CauseIdentity,
     derived_diagnosis::{DerivedDisplayContext, DerivedGuidance, valid_derived_label as label},
     error_detail::DeliveryProblem,
-    finding::Finding,
+    finding::{Finding, RecordedFindingMessages},
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::num::NonZeroU32;
@@ -20,7 +20,7 @@ use ts_rs::TS;
 pub trait RecordedFinding:
     std::ops::Deref<Target = Finding<Self::Facts>> + Serialize + DeserializeOwned + PartialEq
 {
-    type Facts;
+    type Facts: RecordedFindingMessages;
     fn advice_fragments(engine: &str) -> Option<AdviceFragmentSet>;
     fn redact_for_profile(&self, profile: &Profile) -> Result<Self>;
 }

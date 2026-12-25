@@ -2,7 +2,7 @@ use crate::{
     CheckDecl, SharedCheck,
     captured::Captured,
     engine_policy::{AnalysisPolicies, EngineAnalysisPolicy, PlanAnalysisPolicy},
-    outlook::{Course, EarlierLevels},
+    outlook::{EarlierLevels, SoonFull},
 };
 use culprit_model::finding::DashboardSignalSlot;
 use culprit_model::outlook::LimitReading;
@@ -201,9 +201,9 @@ impl<'s> Scan<'s> {
         self.base.fields().workload.as_ref()?.contributors.as_ref()?.contended.as_ref()
     }
 
-    /// Where this limit is going, or `None` where nobody keeps the hours.
-    pub fn course(&self, reading: &LimitReading) -> Option<Course> {
-        self.contributions.earlier_levels.as_ref().map(|earlier| earlier.course(reading))
+    /// Whether this limit is reached soon. `None` also where nobody keeps the hours.
+    pub fn soon_full(&self, reading: &LimitReading) -> Option<SoonFull> {
+        self.contributions.earlier_levels.as_ref()?.soon_full(reading)
     }
 
     /// What this scan's engine answers about its own evidence, if it registered a policy.

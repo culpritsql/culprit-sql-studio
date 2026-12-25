@@ -1,7 +1,7 @@
 //! Derived diagnosis outputs use the same canonical range, projection and receipt contract as raw streams.
 //! Details is the whole bounded, redacted typed DTO, not a destination-specific reconstruction or native fact.
 use super::*;
-use culprit_model::derived_diagnosis::DerivedClaimKind;
+use culprit_model::{derived_diagnosis::DerivedClaimKind, finding::RecordedFindingMessages};
 use culprit_protocol::derived_diagnosis::{AnsweredStatement, DerivedAnswer, DerivedCase, DerivedClaim};
 
 mod details;
@@ -100,6 +100,7 @@ columns! {
         impact => "Impact": required JsonContainer,
         metrics => "Metrics": required JsonContainer,
         affected_queries => "AffectedQueries": required JsonContainer,
+        outlook => "Outlook": optional JsonContainer,
         developer_action => "DeveloperAction": optional JsonContainer,
         verification => "Verification": required JsonContainer,
         inactive => "Inactive": required Bool,
@@ -273,6 +274,7 @@ pub fn project_finding<F: culprit_protocol::derived_diagnosis::RecordedFinding>(
         impact: cell(&finding.impact)?,
         metrics: cell(&finding.metrics)?,
         affected_queries: cell(&finding.queries)?,
+        outlook: cell(&finding.facts.finding_outlook())?,
         developer_action: cell(&finding.fix)?,
         verification: cell(&finding.verify)?,
         inactive: cell(&finding.inactive)?,

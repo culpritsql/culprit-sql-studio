@@ -162,6 +162,26 @@ fn a_cause_is_listed_and_counted_once_and_its_history_has_every_row() {
     assert!(panels[5]["targets"][0][STORE.query].as_str().unwrap().contains("CaseId"));
 }
 
+/// Somebody who looks once a week sees since when it is so, and whether it still is.
+#[test]
+fn an_early_warning_is_one_row_with_the_days_on_which_it_was_found() {
+    let assets = configured(binding()).unwrap();
+    let warnings = definition(&assets.commands, "PilotWarnings");
+    assert!(warnings.contains("PilotFindingHistory("), "it counts the days before it takes the newest row");
+    for column in ["Outlook", "FoundSince", "FoundOnDays", "StillFound"] {
+        assert!(warnings.contains(column), "{column}");
+    }
+    for condition in ["finding_evaluations", "assessed", "not-applicable", "unlisted", "rules-2", "build-1"] {
+        assert!(warnings.contains(condition), "only a check that could look can say that it's gone: {condition}");
+    }
+    for silent in ["unavailable", "insufficient-evidence"] {
+        assert!(!warnings.contains(silent), "{silent}");
+    }
+    assert!(definition(&assets.commands, "PilotFindingWindow").contains("Outlook"));
+    let during = assets.examples.iter().find(|example| example.name == "warning-window").unwrap();
+    assert!(during.query.contains("PilotWarningsDuring("));
+}
+
 #[test]
 fn configured_rules_are_literal_values_and_never_identifiers_or_a_lexical_latest_policy() {
     let mut b = binding();

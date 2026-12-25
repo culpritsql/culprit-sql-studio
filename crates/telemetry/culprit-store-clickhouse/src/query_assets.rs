@@ -1,7 +1,9 @@
 //! Parameterized read helpers above the shared eligibility templates. No native detector is implemented in SQL.
 use crate::{catalog::SchemaCatalog, eligibility};
 use culprit_evidence::analytical::{
-    query_helpers::{QueryExample, QueryHelperAssets, QueryHelperBinding, listed, render_friendly_query},
+    query_helpers::{
+        QueryExample, QueryHelperAssets, QueryHelperBinding, listed, render_friendly_query, statuses_that_show_absence,
+    },
     semantics::{EligibilityScope, NAMESPACE_QUERY_STREAMS},
 };
 use culprit_model::{Result, error_detail::DeliveryProblem};
@@ -50,6 +52,8 @@ pub fn configured(binding: QueryHelperBinding) -> Result<QueryHelperAssets> {
             ("$ANALYZER_MATCH", analyzer("Analyzer")),
             ("$RULES", literal(&binding.policy.rules_version)),
             ("$REGRESSION_CHECKS", listed(&binding.policy.regression_checks, |check| Ok(literal(check)))?),
+            ("$CONCLUSIVE_IF_LIMITED", statuses_that_show_absence(true, |status| Ok(literal(status)))?),
+            ("$CONCLUSIVE", statuses_that_show_absence(false, |status| Ok(literal(status)))?),
         ],
     )?;
     commands.extend(split(&text));
@@ -92,6 +96,7 @@ pub fn configured(binding: QueryHelperBinding) -> Result<QueryHelperAssets> {
         ("answer-window", "Answers"),
         ("incident-window", "IncidentsDuring"),
         ("finding-window", "FindingsDuring"),
+        ("warning-window", "WarningsDuring"),
         ("change-window", "ChangesDuring"),
         ("recorded-incident-alert-window", "RecordedIncidentAlertsDuring"),
         ("new-high-findings-alert-window", "NewHighFindingsDuring"),

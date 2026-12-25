@@ -3836,6 +3836,7 @@ ALTER TABLE CulpritFindingsV1
     ADD COLUMN IF NOT EXISTS Score Float64,
     ADD COLUMN IF NOT EXISTS AttributionStatus String,
     ADD COLUMN IF NOT EXISTS ConfidenceReasons String,
+    ADD COLUMN IF NOT EXISTS Outlook Nullable(String),
     ADD COLUMN IF NOT EXISTS Sql Nullable(String),
     ADD COLUMN IF NOT EXISTS SqlKind Nullable(String),
     ADD COLUMN IF NOT EXISTS QueryIds String,

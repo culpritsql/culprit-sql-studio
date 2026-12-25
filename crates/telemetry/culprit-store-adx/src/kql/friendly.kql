@@ -168,7 +168,7 @@ $NHistoryWindow(window_from,window_until,asof) | join kind=leftsemi Matches on R
 .create-or-alter function $NFindingWindow(window_from:datetime,window_until:datetime,asof:datetime) {
 $NFindingRows(asof) | where window_from >= $FROM and window_from < window_until and window_until <= asof and ($ANALYZER_MATCH) and RulesVersion == $RULES
 | where OriginalObservedFrom < window_until and OriginalObservedUntil >= window_from
-| project ResourceId,ConnectionAlias,DatabaseName,DatabaseNameKnown=HasDatabaseName,Environment,EnvironmentKnown=HasEnvironment,Title,Summary,CaseId,SubjectId,FindingId,CheckId,Severity,Actionability,Confidence,Subject,Impact,Metrics,Headline,HeadlineKnown=HasHeadline,Sql,SqlKnown=HasSql,SqlKind,SqlKindKnown=HasSqlKind,QueryIds,PlanIds,AffectedQueries,Participants,ResponsibleParts,AttributionStatus,Claims,Score,Shares,SharesOverDay,ConfidenceReasons,DeveloperAction,Verification,Caveats,Inactive,Guidance,
+| project ResourceId,ConnectionAlias,DatabaseName,DatabaseNameKnown=HasDatabaseName,Environment,EnvironmentKnown=HasEnvironment,Title,Summary,CaseId,SubjectId,FindingId,CheckId,Severity,Actionability,Confidence,Subject,Impact,Metrics,Headline,HeadlineKnown=HasHeadline,Sql,SqlKnown=HasSql,SqlKind,SqlKindKnown=HasSqlKind,QueryIds,PlanIds,AffectedQueries,Participants,ResponsibleParts,AttributionStatus,Claims,Score,Shares,SharesOverDay,ConfidenceReasons,Outlook,DeveloperAction,Verification,Caveats,Inactive,Guidance,
     OriginalObservedFrom,OriginalObservedUntil,SourceId,LogicalSourceId,Details,InterpretationRecordedAt=RecordedAt,RulesVersion,Analyzer,FindingEvaluations,InputReadComplete,OutputCoverage,OutputLimitations,ContextIssues
 }
 
@@ -183,6 +183,34 @@ $NFindingHistory(resource,window_from,window_until,asof)
 | where row_number(1,CaseId != prev(CaseId)) == 1
 }
 
+.create-or-alter function $NWarnings(resource:string,window_from:datetime,window_until:datetime,asof:datetime) {
+let Matches=$NResourceSelection(resource,asof) | where MatchCount == 1 | project ResourceId;
+let Found=materialize($NFindingHistory(resource,window_from,window_until,asof) | where isnotempty(tostring(Outlook.kind)) and not(Inactive));
+let Checks=Found | distinct CheckId;
+let Judged=$NHeaders(asof) | join kind=leftsemi Matches on ResourceId
+    | where ($HEADER_ANALYZER_MATCH) and tostring(Header.rules_version) == $RULES
+    | extend JudgedAt=todatetime(Header.observed_until)
+    | where JudgedAt between (window_from .. window_until)
+    | mv-expand State=Header.finding_evaluations.checks
+    | extend CheckId=tostring(State.check),Status=tostring(State.status)
+    | where CheckId in (Checks) and toint(State.unlisted) == 0
+    | where iff(isempty(tostring(State.reason)),Status in ($CONCLUSIVE),Status in ($CONCLUSIVE_IF_LIMITED))
+    | summarize LastJudgedAt=max(JudgedAt) by CheckId;
+let Days=Found | summarize FoundSince=min(OriginalObservedUntil),FoundOnDays=count_distinct(startofday(OriginalObservedUntil)) by CaseId;
+Found
+| order by CaseId asc,OriginalObservedUntil desc,InterpretationRecordedAt desc,FindingId asc
+| where row_number(1,CaseId != prev(CaseId)) == 1
+| lookup kind=leftouter Days on CaseId
+| lookup kind=leftouter Judged on CheckId
+| extend StillFound=coalesce(OriginalObservedUntil >= LastJudgedAt,true)
+| project-away LastJudgedAt
+}
+
+.create-or-alter function $NWarningsDuring(resource:string,window_from:datetime,window_until:datetime) {
+let Selected=materialize($NWarnings(resource,window_from,window_until,now()));
+Selected
+| extend PublicationTimeKnown=false
+}
 
 .create-or-alter function $NChangeWindow(window_from:datetime,window_until:datetime,asof:datetime) {
 $NChangeRows(asof) | where window_from >= $FROM and window_from < window_until and window_until <= asof and ($ANALYZER_MATCH) and RulesVersion == $RULES

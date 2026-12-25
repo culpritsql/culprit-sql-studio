@@ -9,7 +9,7 @@ use culprit_model::{
     cause::CauseSubject,
     format,
     ledger::UtcHour,
-    outlook::{Goes, LimitReading},
+    outlook::{Goes, LimitReading, Outlook},
     t,
     workload::PER_DAY_MIN_HOURS,
 };
@@ -71,35 +71,52 @@ pub enum Course {
     TooShort,
 }
 
-impl Course {
+/// A limit that is reached so soon that somebody has to know.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SoonFull {
     /// Nothing is wrong yet, so it's never high.
-    pub fn severity(self, reading: &LimitReading) -> Option<Severity> {
-        let Self::Full { soonest, .. } = self else { return None };
+    pub severity: Severity,
+    pub outlook: Outlook,
+    soonest: f64,
+    latest: f64,
+    watched_days: f64,
+}
+
+impl SoonFull {
+    fn new(course: Course, reading: &LimitReading, now: UtcHour) -> Option<Self> {
+        let Course::Full { soonest, latest, per_day, watched_days } = course else { return None };
+        let after = |days: f64| now.earlier(-((days * HOURS_PER_DAY) as i64)).start();
+        let outlook = Outlook::ReachesLimit {
+            from: after(soonest)?,
+            until: after(latest)?,
+            per_day,
+            used: reading.used,
+            room: reading.room,
+            watched_days,
+        };
         let is_near = soonest <= f64::from(reading.warn_days) / LOOKS_AHEAD_TIMES;
-        Some(if is_near { Severity::Medium } else { Severity::Low })
+        let severity = if is_near { Severity::Medium } else { Severity::Low };
+        Some(Self { severity, outlook, soonest, latest, watched_days })
     }
 
     /// The days until it's full, for a title.
-    pub fn days(self) -> Option<String> {
-        let Self::Full { soonest, latest, .. } = self else { return None };
+    pub fn days(&self) -> String {
         // A few minutes more aren't another day.
         let tenths = |days: f64| (days * 10.0).round() / 10.0;
-        let (soonest, latest) = (tenths(soonest).floor(), tenths(latest).ceil());
-        Some(if latest <= 1.0 {
+        let (soonest, latest) = (tenths(self.soonest).floor(), tenths(self.latest).ceil());
+        if latest <= 1.0 {
             t!("check.outlook.days.within_one")
         } else if latest - soonest <= 1.0 {
             t!("check.outlook.days.about", n = latest, days = format::count(latest))
         } else {
             t!("check.outlook.days.between", soonest = format::count(soonest), latest = format::count(latest))
-        })
+        }
     }
 
     /// How that is known.
-    pub fn sentence(self) -> Option<String> {
-        let days = self.days()?;
-        let Self::Full { watched_days, .. } = self else { return None };
-        let watched = watched_days.round().max(1.0);
-        Some(t!("check.outlook.sentence", days = days, n = watched, watched = format::count(watched)))
+    pub fn sentence(&self) -> String {
+        let watched = self.watched_days.round().max(1.0);
+        t!("check.outlook.sentence", days = self.days(), n = watched, watched = format::count(watched))
     }
 }
 
@@ -110,6 +127,11 @@ impl EarlierLevels {
             levels.sort_by_key(|level| level.at);
         }
         Self { now, levels }
+    }
+
+    /// `None` if it isn't full soon, or if nobody can tell.
+    pub fn soon_full(&self, reading: &LimitReading) -> Option<SoonFull> {
+        SoonFull::new(self.course(reading), reading, self.now)
     }
 
     pub fn course(&self, reading: &LimitReading) -> Course {

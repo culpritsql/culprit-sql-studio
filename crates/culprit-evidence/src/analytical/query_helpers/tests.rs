@@ -56,3 +56,10 @@ fn policy_text_containing_another_asset_marker_is_substituted_once_and_remains_l
     assert_eq!(result, "PilotStatus \"policy-$ANALYZER\" \"checks-$RULES\"");
     assert!(render_friendly_query("$UNKNOWN", &[]).is_err());
 }
+
+#[test]
+fn the_scripts_take_from_the_code_when_a_missing_finding_is_gone() {
+    let states = |limited| statuses_that_show_absence(limited, |name| Ok(name.into())).unwrap();
+    assert_eq!(states(false), "findings,assessed,not-applicable");
+    assert_eq!(states(true), "assessed,not-applicable", "a check that saw only a part may have missed it");
+}

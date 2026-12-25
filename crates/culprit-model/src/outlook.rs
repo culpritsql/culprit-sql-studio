@@ -1,5 +1,18 @@
-//! What a check measured of something that can become full.
-use crate::cause::CauseSubject;
+//! What a check measured of something that can become full, and what it says about the days to come.
+use crate::{UtcInstant, cause::CauseSubject};
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+/// Why a finding is an early warning. Nobody has to act at once, and it never starts an incident.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+#[engine_owners(api = crate)]
+pub enum Outlook {
+    /// It's full between these times, if it goes on like the days before.
+    ReachesLimit { from: UtcInstant, until: UtcInstant, per_day: f64, used: f64, room: f64, watched_days: f64 },
+    /// Statements waited for each other for so much of the run time of these hours.
+    WaitsForEachOther { waited_ms: f64, elapsed_ms: f64, hours: u16, read: u16 },
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, crate::EngineOwners)]
 #[engine_owners(api = crate)]

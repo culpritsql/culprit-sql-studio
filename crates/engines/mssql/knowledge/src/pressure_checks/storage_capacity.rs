@@ -4,7 +4,7 @@ use crate::MssqlCheck;
 use std::sync::LazyLock;
 
 use super::allocation::{Allocation, AllocationReading, CAPACITY_SOURCES};
-use culprit_check_kit::outlook::Course;
+use culprit_check_kit::outlook::SoonFull;
 use culprit_check_kit::{
     Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence, MetricEvidence, MetricValue, Scan, Tense,
     Verdict, Wording, Words,
@@ -13,7 +13,9 @@ use culprit_check_kit::{
 };
 use culprit_model::cause::CauseSubject;
 use culprit_model::file_kind::FileKind;
-use culprit_model::finding::{Actionability, Category, Confidence, DashboardSignalSlot, Subject, SubjectKind};
+use culprit_model::finding::{
+    Actionability, Category, Confidence, DashboardSignalSlot, FindingFacts, Subject, SubjectKind,
+};
 use culprit_model::outlook::{Goes, LimitReading};
 use culprit_model::resources::FileScope;
 use culprit_model::{Fix, Result, Severity, Unit, format, key, t};
@@ -62,11 +64,8 @@ impl Diagnosis for StorageCapacityDiagnosis {
             .contribution(&self.readings)?
             .iter()
             .filter_map(|reading| {
-                let course = limit_of(reading).and_then(|limit| {
-                    let course = scan.course(&limit)?;
-                    Some((course, course.severity(&limit)?))
-                });
-                let warning = if course.is_some() { 0 } else { CAPACITY_WARNING_PERCENT };
+                let soon = limit_of(reading).and_then(|limit| scan.soon_full(&limit));
+                let warning = if soon.is_some() { 0 } else { CAPACITY_WARNING_PERCENT };
                 let occupied = reading.reading.qualify(warning, CAPACITY_ATTENTION_PERCENT)?;
                 let shared = reading.scope == FileScope::Server;
                 let reuse = reading.reuse_wait.as_ref().filter(|reason| reason.as_str() != "NOTHING").cloned();
@@ -85,7 +84,7 @@ impl Diagnosis for StorageCapacityDiagnosis {
                     shared,
                     reuse,
                     actionable,
-                    course,
+                    soon,
                 }))
             })
             .collect())
@@ -128,18 +127,18 @@ pub struct FullSpace {
     shared: bool,
     reuse: Option<String>,
     actionable: bool,
-    course: Option<(Course, Severity)>,
+    soon: Option<SoonFull>,
 }
 
 fn verdict(full: &FullSpace) -> Verdict {
     Verdict {
-        actionability: if full.actionable || full.course.is_some() {
+        actionability: if full.actionable || full.soon.is_some() {
             Actionability::NeedsAttention
         } else {
             Actionability::Information
         },
         category: Category::Configuration,
-        severity: full.course.map_or(Severity::Low, |(_, severity)| severity).max(if full.actionable {
+        severity: full.soon.as_ref().map_or(Severity::Low, |soon| soon.severity).max(if full.actionable {
             Severity::Medium
         } else {
             Severity::Low
@@ -165,7 +164,7 @@ fn decision(full: FullSpace) -> Decision<FullSpace> {
         subject_key: full.reading.subject_key.clone(),
         subject: Subject { kind: SubjectKind::Database, name: full.reading.name.clone() },
         evidence: Evidence { metrics: measurements, ..Default::default() },
-        facts: full.reading.facts(),
+        facts: FindingFacts { outlook: full.soon.as_ref().map(|soon| soon.outlook.clone()), ..full.reading.facts() },
         rate_basis: Default::default(),
         tense: Tense::Current,
         case: full,
@@ -199,8 +198,8 @@ fn words(full: &FullSpace) -> Words {
             message!("check.storage_capacity.title.allocated", name = name, used = used, capacity = capacity)
         }
     };
-    f.title = match full.course.and_then(|(course, _)| course.days()) {
-        Some(days) => t!("check.storage_capacity.title.course", name = name, days = days),
+    f.title = match &full.soon {
+        Some(soon) => t!("check.storage_capacity.title.course", name = name, days = soon.days()),
         None => title.render(),
     };
     let free = full.free;
@@ -216,8 +215,8 @@ fn words(full: &FullSpace) -> Words {
         let reason = super::log_reuse::reuse_wait(reason);
         summary.push(message!("check.storage_capacity.summary.reuse", reason = reason).render());
     }
-    summary.push(match full.course.and_then(|(course, _)| course.sentence()) {
-        Some(outlook) => outlook,
+    summary.push(match &full.soon {
+        Some(soon) => soon.sentence(),
         None => t!("check.storage_capacity.summary.not_measured"),
     });
     f.summary = summary.join(" ");

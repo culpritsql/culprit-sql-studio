@@ -38,6 +38,10 @@ pub struct FindingFacts {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub recorded_statement: Option<Box<FindingStatement>>,
+    /// Set only when the finding is an early warning.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub outlook: Option<crate::outlook::Outlook>,
     pub plan_change: Option<FindingPlanChange>,
     /// Alternate wording from the same diagnosis, used only while composing findings.
     #[serde(skip)]
@@ -361,6 +365,9 @@ pub trait RecordedFindingMessages {
     fn finding_rule_id(&self) -> Option<&str> {
         None
     }
+
+    /// Why the finding is an early warning, if it's one.
+    fn finding_outlook(&self) -> Option<&crate::outlook::Outlook>;
 }
 
 impl<Facts: RecordedFindingMessages> super::Finding<Facts> {
@@ -395,6 +402,10 @@ impl RecordedFindingMessages for FindingFacts {
 
     fn finding_rule_id(&self) -> Option<&str> {
         self.rule_id.as_deref()
+    }
+
+    fn finding_outlook(&self) -> Option<&crate::outlook::Outlook> {
+        self.outlook.as_ref()
     }
 }
 

@@ -1,7 +1,9 @@
 //! Offline namespace-bound helpers consume published Gold; no KQL detector or native current-state inference.
 use crate::{catalog::SchemaCatalog, eligibility};
 use culprit_evidence::analytical::{
-    query_helpers::{QueryExample, QueryHelperAssets, QueryHelperBinding, listed, render_friendly_query},
+    query_helpers::{
+        QueryExample, QueryHelperAssets, QueryHelperBinding, listed, render_friendly_query, statuses_that_show_absence,
+    },
     semantics::{EligibilityScope, NAMESPACE_QUERY_STREAMS},
 };
 use culprit_model::Result;
@@ -51,6 +53,8 @@ pub fn configured(binding: QueryHelperBinding) -> Result<QueryHelperAssets> {
             ("$ANALYZER_MATCH", analyzer("Analyzer")?),
             ("$RULES", string(&binding.policy.rules_version)?),
             ("$REGRESSION_CHECKS", listed(&binding.policy.regression_checks, string)?),
+            ("$CONCLUSIVE_IF_LIMITED", statuses_that_show_absence(true, string)?),
+            ("$CONCLUSIVE", statuses_that_show_absence(false, string)?),
         ],
     )?;
     commands.extend(split(&text));
@@ -85,6 +89,7 @@ pub fn configured(binding: QueryHelperBinding) -> Result<QueryHelperAssets> {
         ("answer-window", "Answers"),
         ("incident-window", "IncidentsDuring"),
         ("finding-window", "FindingsDuring"),
+        ("warning-window", "WarningsDuring"),
         ("change-window", "ChangesDuring"),
         ("recorded-incident-alert-window", "RecordedIncidentAlertsDuring"),
         ("new-high-findings-alert-window", "NewHighFindingsDuring"),

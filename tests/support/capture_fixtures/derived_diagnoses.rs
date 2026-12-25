@@ -11,7 +11,7 @@ use culprit_core::{
     finding::Finding,
 };
 use culprit_evidence::reader_contract::archive::{ArchiveDomain, ArchivedRow};
-use culprit_model::ComponentVersion;
+use culprit_model::{ComponentVersion, UtcInstant, outlook::Outlook};
 use culprit_model::{
     Counter, DatabaseIdentity, NativeIdentity, Severity,
     analysis_provenance::AnalysisOrigin,
@@ -326,6 +326,15 @@ fn from_history(
         messages,
     };
     let check = culprit_model::CheckId::parse("controlled").unwrap();
+    let day = |day| UtcInstant::parse(&format!("2020-02-{day}T00:00:00Z")).unwrap();
+    let outlook = Outlook::ReachesLimit {
+        from: day("10"),
+        until: day("14"),
+        per_day: 1.5,
+        used: 60.0,
+        room: 128.0,
+        watched_days: 14.0,
+    };
     let finding = Finding {
         base: culprit_model::finding::Finding {
             id: culprit_model::FindingId::new(&check, "subject").unwrap(),
@@ -346,7 +355,10 @@ fn from_history(
             caveats: vec!["A retained observation does not establish an exclusive cause".into()],
             last_seen: None,
             inactive: false,
-            facts: Default::default(),
+            facts: culprit_core::FindingFacts {
+                base: culprit_model::finding::FindingFacts { outlook: Some(outlook), ..Default::default() },
+                ..Default::default()
+            },
         },
     };
     let subject = SubjectId::of(&source.target.telemetry_id().unwrap(), &CauseSubject::Database).unwrap();
@@ -437,6 +449,8 @@ pub fn assert_derived_projection(values: &serde_json::Map<String, serde_json::Va
             assert_eq!(values["Guidance"], "historical-requires-fresh-verification");
             assert_eq!(values["AttributionStatus"], json!(row.case.status));
             assert_eq!(values["Claims"], json!([]));
+            assert_eq!(values["Outlook"], json!(row.finding.facts.outlook));
+            assert_eq!(values["Outlook"]["kind"], "reaches-limit");
             assert_eq!(values["OriginalReferences"], json!(row.inputs));
         }
         TelemetryRecord::DerivedChange(row) => {

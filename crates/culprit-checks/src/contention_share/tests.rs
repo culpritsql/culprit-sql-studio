@@ -54,6 +54,8 @@ fn a_day_in_which_statements_waited_for_each_other_names_what_waited_longest() {
     assert!(finding.fix.as_ref().unwrap().summary.contains("transactions"));
     assert_eq!(finding.queries.iter().map(|query| query.id.as_str()).collect::<Vec<_>>(), ["update"]);
     assert_eq!(finding.impact.db_time_share, Some(7.0 / 23.0));
+    let day = Outlook::WaitsForEachOther { waited_ms: 7.0 * MINUTE, elapsed_ms: 23.0 * MINUTE, hours: 24, read: 22 };
+    assert_eq!(finding.facts.outlook, Some(day));
 }
 
 #[test]

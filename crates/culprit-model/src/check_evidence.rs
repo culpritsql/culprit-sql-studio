@@ -38,6 +38,9 @@ pub enum CheckStatus {
 }
 
 impl CheckStatus {
+    pub const ALL: [Self; 5] =
+        [Self::Findings, Self::Assessed, Self::Unavailable, Self::InsufficientEvidence, Self::NotApplicable];
+
     /// Whether a finding that a check in this state doesn't list isn't there. A `limited` check gave a reason why it
     /// saw only part of its evidence: what it lists counts, what it doesn't list may still be there.
     pub fn shows_absence(self, limited: bool) -> bool {

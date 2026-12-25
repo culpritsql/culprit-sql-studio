@@ -97,24 +97,38 @@ fn an_unknown_limit_and_a_wrong_number_say_nothing() {
     assert_eq!(course_of(Goes::Up, 100.0, 1..=240, |_| f64::NAN), Course::TooShort);
 }
 
+fn soon(soonest: f64, latest: f64, watched_days: f64) -> Option<SoonFull> {
+    let reading = LimitReading { limit: file(), used: 60.0, room: 100.0, goes: Goes::Up, warn_days: 30 };
+    SoonFull::new(Course::Full { soonest, latest, per_day: 1.5, watched_days }, &reading, UtcHour(NOW))
+}
+
 #[test]
 fn the_days_are_rounded_so_that_the_true_one_is_between_them() {
-    let days = |soonest, latest| Course::Full { soonest, latest, per_day: 1.0, watched_days: 14.0 }.days().unwrap();
+    let days = |soonest, latest| soon(soonest, latest, 14.0).unwrap().days();
     assert_eq!(days(0.4, 0.9), "less than a day");
     assert_eq!(days(39.999, 40.001), "about 40 days");
     assert_eq!(days(3.2, 9.7), "3 to 10 days");
-    let course = Course::Full { soonest: 3.2, latest: 9.7, per_day: 1.0, watched_days: 13.9 };
-    assert_eq!(course.sentence().unwrap(), "At the speed of the last 14 days, nothing is left in 3 to 10 days.");
-    assert_eq!(Course::Steady.sentence(), None);
+    let sentence = soon(3.2, 9.7, 13.9).unwrap().sentence();
+    assert_eq!(sentence, "At the speed of the last 14 days, nothing is left in 3 to 10 days.");
+}
+
+#[test]
+fn a_warning_says_between_which_times_it_is_full() {
+    let warning = soon(2.0, 3.5, 14.0).unwrap();
+    let at = |hours| UtcHour(NOW + hours).start().unwrap();
+    let (from, until) = (at(48), at(84));
+    let outlook = Outlook::ReachesLimit { from, until, per_day: 1.5, used: 60.0, room: 100.0, watched_days: 14.0 };
+    assert_eq!(warning.outlook, outlook);
 }
 
 #[test]
 fn only_what_is_full_soon_is_more_than_low() {
+    let severity = |soonest| soon(soonest, 90.0, 14.0).unwrap().severity;
+    assert_eq!((severity(10.0), severity(10.1)), (Severity::Medium, Severity::Low));
     let reading = LimitReading { limit: file(), used: 60.0, room: 100.0, goes: Goes::Up, warn_days: 30 };
-    let severity =
-        |soonest| Course::Full { soonest, latest: 90.0, per_day: 1.0, watched_days: 14.0 }.severity(&reading);
-    assert_eq!((severity(10.0), severity(10.1)), (Some(Severity::Medium), Some(Severity::Low)));
-    assert_eq!(Course::Uneven { per_day: 9.0, watched_days: 14.0 }.severity(&reading), None);
+    for course in [Course::Uneven { per_day: 9.0, watched_days: 14.0 }, Course::Steady, Course::TooShort] {
+        assert_eq!(SoonFull::new(course, &reading, UtcHour(NOW)), None, "{course:?}");
+    }
 }
 
 #[test]

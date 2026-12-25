@@ -11,8 +11,10 @@ use culprit_check_kit::{
 };
 use culprit_model::{
     Fix, Result, Severity, Unit,
-    finding::{Actionability, Category, Confidence, QueryRef, Subject, SubjectKind},
-    format, key, t,
+    finding::{Actionability, Category, Confidence, FindingFacts, QueryRef, Subject, SubjectKind},
+    format, key,
+    outlook::Outlook,
+    t,
     waits::WaitClass,
     workload::{
         PER_DAY_MIN_HOURS, QueryStat, Workload,
@@ -124,7 +126,15 @@ fn decision<'s>(workload: &'s Workload, day: &'s ContendedTime, ratio: f64) -> D
             queries,
             ..Default::default()
         },
-        facts: Default::default(),
+        facts: FindingFacts {
+            outlook: Some(Outlook::WaitsForEachOther {
+                waited_ms: day.waited_ms(),
+                elapsed_ms: day.elapsed_ms,
+                hours: day.hours,
+                read: day.read,
+            }),
+            ..Default::default()
+        },
         rate_basis: Default::default(),
         tense: Default::default(),
         case: ContentionShare {

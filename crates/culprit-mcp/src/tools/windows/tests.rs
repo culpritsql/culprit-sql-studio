@@ -418,5 +418,14 @@ fn a_window_is_told_in_the_names_of_its_record() {
         }
         let missing = DerivedFinding { unlinked_inputs: std::num::NonZeroU32::new(44), ..row };
         assert_eq!(answered(&missing)["unlinked_inputs"], json!(44));
+        assert_eq!(answered(&missing).get("outlook"), None);
+        let mut warning = missing;
+        warning.finding.facts.outlook = Some(culprit_model::outlook::Outlook::WaitsForEachOther {
+            waited_ms: 429_000.0,
+            elapsed_ms: 1_373_000.0,
+            hours: 24,
+            read: 23,
+        });
+        assert_eq!(answered(&warning)["outlook"]["kind"], "waits-for-each-other");
     }
 }

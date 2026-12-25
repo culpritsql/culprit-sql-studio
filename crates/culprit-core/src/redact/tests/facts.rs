@@ -57,6 +57,12 @@ fn every_fact() -> FindingFacts {
         }),
         lock_wait: Some(FindingLockWait { ms: 1.0, versioning_candidate: true }),
         recorded_statement: Some(serde_json::from_value(recorded_statement).unwrap()),
+        outlook: Some(culprit_model::outlook::Outlook::WaitsForEachOther {
+            waited_ms: 7.0,
+            elapsed_ms: 20.0,
+            hours: 24,
+            read: 24,
+        }),
         plan_change: Some(FindingPlanChange { from: "11".into(), to: "12".into() }),
         plan_timeline: Some(PlanTimelineWording {
             query: "2041".into(),

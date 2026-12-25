@@ -241,6 +241,9 @@ pub(super) fn finding(
         "inputs_omitted":row.inputs.len().saturating_sub(REASONS),
         "presentation_complete":complete});
     answer["identity"] = json!(row.identity);
+    if let Some(outlook) = &finding.facts.outlook {
+        answer["outlook"] = json!(outlook);
+    }
     if let Some(more) = row.unlinked_inputs {
         answer["unlinked_inputs"] = json!(more);
     }

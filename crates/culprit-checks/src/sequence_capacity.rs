@@ -6,7 +6,7 @@ use std::sync::LazyLock;
 use culprit_check_kit::{
     Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence, MetricEvidence, MetricValue, Scan,
     SharedCheck, Verdict, Wording, Words,
-    outlook::Course,
+    outlook::SoonFull,
     partition_tail::{ExpiringPartition, expiring_partition_words},
     workload_finding::number,
 };
@@ -57,7 +57,7 @@ impl SequenceCapacityDiagnosis {
 }
 
 pub enum NearLimit<'s> {
-    Sequence { sequence: SequenceCapacity, remaining: u128, severity: Severity, course: Option<Course> },
+    Sequence { sequence: SequenceCapacity, remaining: u128, severity: Severity, soon: Option<SoonFull> },
     Partition(ExpiringPartition),
     Int32Key { table: &'s TableStat, column: &'s ColumnInfo, index: &'s IndexStat, rows: f64, severity: Severity },
 }
@@ -91,14 +91,10 @@ impl Diagnosis for SequenceCapacityDiagnosis {
                     LowSequenceHeadroom::FewSteps(_) => Severity::Medium,
                     LowSequenceHeadroom::SmallFraction(_) => Severity::Low,
                 });
-                let course = reading(seq).and_then(|reading| {
-                    let course = scan.course(&reading)?;
-                    Some((course, course.severity(&reading)?))
-                });
-                let severity = low.max(course.map(|(_, severity)| severity))?;
+                let soon = reading(seq).and_then(|reading| scan.soon_full(&reading));
+                let severity = low.max(soon.as_ref().map(|soon| soon.severity))?;
                 let (remaining, _) = seq.remaining()?;
-                let course = course.map(|(course, _)| course);
-                Some(NearLimit::Sequence { sequence: seq.clone(), remaining, severity, course })
+                Some(NearLimit::Sequence { sequence: seq.clone(), remaining, severity, soon })
             })
             .collect();
         if !scan.engine().spec().supports_vacuum_and_not_valid_constraints() {
@@ -287,6 +283,10 @@ fn decision(case: NearLimit<'_>) -> Decision<NearLimit<'_>> {
         evidence: Evidence { metrics: metrics(&case), ..Default::default() },
         facts: FindingFacts {
             catalog_refs,
+            outlook: match &case {
+                NearLimit::Sequence { soon, .. } => soon.as_ref().map(|soon| soon.outlook.clone()),
+                NearLimit::Partition(_) | NearLimit::Int32Key { .. } => None,
+            },
             refine_role: matches!(&case, NearLimit::Partition(_)).then_some(FindingRole::TableBloat),
             signal_slot: (!matches!(&case, NearLimit::Partition(_))).then_some(DashboardSignalSlot::OperationalHealth),
             ..Default::default()
@@ -299,11 +299,11 @@ fn decision(case: NearLimit<'_>) -> Decision<NearLimit<'_>> {
 
 fn words(case: &NearLimit<'_>) -> Words {
     let mut words = match case {
-        NearLimit::Sequence { sequence: seq, remaining, course, .. } => {
+        NearLimit::Sequence { sequence: seq, remaining, soon, .. } => {
             let steps = format::count(*remaining as f64);
             Words {
-                title: match course.and_then(Course::days) {
-                    Some(days) => t!("check.sequence_capacity.title.course", name = &seq.name, days = days),
+                title: match soon {
+                    Some(soon) => t!("check.sequence_capacity.title.course", name = &seq.name, days = soon.days()),
                     None => t!("check.sequence_capacity.title", name = &seq.name, steps = &steps),
                 },
                 summary: [
@@ -319,9 +319,10 @@ fn words(case: &NearLimit<'_>) -> Words {
                     } else {
                         t!("check.sequence_capacity.summary.observed")
                     },
-                    course
-                        .and_then(Course::sentence)
-                        .unwrap_or_else(|| t!("check.sequence_capacity.summary.not_a_forecast")),
+                    match soon {
+                        Some(soon) => soon.sentence(),
+                        None => t!("check.sequence_capacity.summary.not_a_forecast"),
+                    },
                 ]
                 .join(" "),
                 impact_label: t!("check.sequence_capacity.impact", steps = &steps),

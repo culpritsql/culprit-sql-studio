@@ -35,6 +35,10 @@ impl culprit_model::finding::RecordedFindingMessages for FindingFacts {
     fn finding_rule_id(&self) -> Option<&str> {
         self.base.rule_id.as_deref()
     }
+
+    fn finding_outlook(&self) -> Option<&culprit_model::outlook::Outlook> {
+        self.base.finding_outlook()
+    }
 }
 
 impl std::ops::Deref for FindingFacts {

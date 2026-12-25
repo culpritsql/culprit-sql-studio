@@ -2,7 +2,7 @@
 use crate::delivery::contract::Contract;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
-use culprit_model::{CheckId, ComponentVersion};
+use culprit_model::{CheckId, ComponentVersion, check_evidence::CheckStatus};
 use culprit_model::{Result, valid_digest};
 use serde::{Deserialize, Serialize};
 pub mod operators;
@@ -81,6 +81,14 @@ pub struct QueryExample {
 /// The IDs as the values of a store's `in (...)`. `quoted` writes one text as the store does.
 pub fn listed(checks: &[CheckId], quoted: impl Fn(&str) -> Result<String>) -> Result<String> {
     Ok(checks.iter().map(|check| quoted(check.as_str())).collect::<Result<Vec<_>>>()?.join(","))
+}
+/// The states of a check, as text, in which a finding that it doesn't list isn't there.
+pub fn statuses_that_show_absence(limited: bool, quoted: impl Fn(&str) -> Result<String>) -> Result<String> {
+    let names = CheckStatus::ALL.iter().filter(|status| status.shows_absence(limited)).map(|status| {
+        let name = serde_json::to_value(status).map_err(|_| locate_error!(invalid()))?;
+        quoted(name.as_str().ok_or_else(|| locate_error!(invalid()))?)
+    });
+    Ok(names.collect::<Result<Vec<_>>>()?.join(","))
 }
 /// Substitute only markers in the original asset. Quoted policy text is never scanned for another marker.
 pub fn render_friendly_query(template: &str, values: &[(&str, String)]) -> Result<String> {
