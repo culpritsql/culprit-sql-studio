@@ -5,11 +5,16 @@ import type { HeldLock } from "./HeldLock";
 import type { LockTaker } from "./LockTaker";
 import type { LockedObject } from "./LockedObject";
 import type { RequestCode } from "./RequestCode";
+import type { WorkName } from "./WorkName";
 
 /**
  * What the server still knew about one row of the poll.
  */
 export type ChainAnswer = { key: ActivityKey, 
+/**
+ * What the poll had seen it run. `None` if the server had named nothing.
+ */
+ran?: WorkName, query_hash?: string, 
 /**
  * The text of the statement that ran. It is missing if the row named only a batch or a procedure, and not collected if
  * the rows of this read show it already.

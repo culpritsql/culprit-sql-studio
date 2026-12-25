@@ -3,17 +3,16 @@ import type { ActivityRequestFocus } from "./ActivityRequestFocus";
 import type { BlockingClosureDescription } from "./BlockingClosureDescription";
 import type { BlockingRequestState } from "./BlockingRequestState";
 import type { ChainAnswer } from "./ChainAnswer";
-import type { ChainMember } from "./ChainMember";
 import type { FocusedRequestBinding } from "./FocusedRequestBinding";
 import type { FocusedRequestMembership } from "./FocusedRequestMembership";
 
 export type ActivityBlockingFocusResult<Row> = { focus: ActivityRequestFocus<Row>, 
 /**
- * The others of the chain that the question named.
+ * How many others of the chain the question had no room for. Those that it named stand in the request.
  */
-chain?: Array<ChainMember<Row>>, 
+left_out?: number, 
 /**
- * What the rows of the question had named. It doesn't need the chain to be there still.
+ * What the server said about those whom the question named. It doesn't need the chain to be there still.
  */
 answers?: Array<ChainAnswer>, binding: FocusedRequestBinding, membership: FocusedRequestMembership, 
 /**

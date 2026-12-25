@@ -15,4 +15,8 @@ shares: Array<RecordedShare>,
 /**
  * `None` also when nobody compared the hours.
  */
-call_pattern: CallPattern | null, };
+call_pattern: CallPattern | null, 
+/**
+ * So many plans of the listed queries aren't in their lists, because a saved finding has no room for them.
+ */
+omitted_plans: number, };
