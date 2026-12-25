@@ -160,6 +160,7 @@ pub(super) fn session_headline(kind: HeadKind, head: &str, session: Option<&Sess
                 None => t!("core.blocking.headline.running", head = head, statement = statement, behind = behind),
             }
         }
+        HeadKind::Waiting => t!("core.blocking.headline.waiting", head = head, behind = behind),
         HeadKind::Idle => t!("core.blocking.headline.idle", head = head, behind = behind),
         HeadKind::Unknown => t!("core.blocking.headline.unknown", head = head, behind = behind),
     }
@@ -184,6 +185,7 @@ pub(super) fn advice<C: BlockingClassifier + ?Sized>(
             }
             sentences.join(" ")
         }
+        HeadKind::Waiting => t!("core.blocking.advice.waiting", head = head),
         HeadKind::Idle => t!("core.blocking.advice.idle", head = head),
         HeadKind::Unknown => t!("core.blocking.advice.unknown"),
     }
@@ -261,6 +263,7 @@ mod tests {
         for (kind, headline) in [
             (HeadKind::IdleInTransaction, "Session 1 is idle in an open transaction; 2 wait."),
             (HeadKind::Running, "Session 1 is running a statement while holding locks; 2 wait."),
+            (HeadKind::Waiting, "Session 1 waits for a lock itself and may only be ahead in the queue; 2 wait."),
             (HeadKind::Idle, "Session 1 holds locks without running anything; 2 wait."),
             (HeadKind::Unknown, "Session 1 is reported as a blocker; 2 wait."),
         ] {
@@ -279,6 +282,7 @@ mod tests {
                 Some("snapshot readers"),
             ),
             (HeadKind::Running, Some("CUSTOM_WRITE_LOCK"), "A long statement is holding locks", None),
+            (HeadKind::Waiting, None, "Whom session 1 waits for wasn't read", None),
             (HeadKind::Idle, None, "Session 1 isn't running anything", None),
             (HeadKind::Unknown, None, "Culprit could not safely match this blocker", None),
         ] {

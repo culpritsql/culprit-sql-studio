@@ -470,6 +470,7 @@
   "ui.blocking_chains.head.idle": "Idle, still holding locks",
   "ui.blocking_chains.head.idle_in_transaction": "Idle in an open transaction",
   "ui.blocking_chains.head.running": "Running while holding locks",
+  "ui.blocking_chains.head.waiting": "Waits for a lock itself",
   "ui.blocking_chains.hide_tree": "Hide who waits behind whom",
   "ui.blocking_chains.keep": "Keep",
   "ui.blocking_chains.label": "{count, plural, one {# session waiting} other {# sessions waiting}}",

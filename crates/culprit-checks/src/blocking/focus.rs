@@ -74,7 +74,7 @@ impl<'a, L> FocusedRoot<'a, L> {
     {
         let open = match self.chain.head_kind {
             HeadKind::IdleInTransaction => true,
-            HeadKind::Running | HeadKind::Unknown => false,
+            HeadKind::Running | HeadKind::Waiting | HeadKind::Unknown => false,
             HeadKind::Idle => {
                 self.head_row(index).is_some_and(|row| row.idle && row.open_transactions.is_some_and(|n| n > 0))
             }
@@ -174,6 +174,16 @@ mod tests {
             let root = focused_root(&graph, &context(), &snapshot(), &result, true).unwrap();
             assert_eq!(root.idle_transaction(&index(&rows)).is_some(), blamed, "{state} {open:?}");
         }
+        let (mut waiter, mut ahead) = (request("42"), request("43"));
+        ahead.open_transactions = Some(1);
+        waits_on(&mut waiter, vec![session_owner(&ahead)]);
+        waits_on(&mut ahead, vec![]);
+        let rows = [waiter, ahead];
+        let queued = graph(&rows);
+        assert_eq!(queued.chains[0].head_kind, HeadKind::Waiting);
+        let result = focus_on(&rows[0]);
+        let root = focused_root(&queued, &context(), &snapshot(), &result, true).unwrap();
+        assert!(root.idle_transaction(&index(&rows)).is_none(), "it may only be ahead in the queue");
         let mut rows = waiting();
         rows[1].open_transactions = Some(1);
         let graph = graph(&rows);

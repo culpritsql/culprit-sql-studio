@@ -48,6 +48,9 @@ pub enum HeadKind {
     IdleInTransaction,
     /// Still running a statement while holding locks.
     Running,
+    /// Waits for a lock itself, and the read doesn't say for whom. It may hold what the others wait for, or only be ahead
+    /// of them in the queue.
+    Waiting,
     /// Connected, not running anything, no transaction age known.
     Idle,
     /// Session context is hidden, repeated or lacks native owner continuity.

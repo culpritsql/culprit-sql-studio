@@ -35,6 +35,8 @@ function headLabel({ head_kind, tree }: BlockingChain): string {
       return t("ui.blocking_chains.head.idle_in_transaction");
     case "running":
       return t("ui.blocking_chains.head.running");
+    case "waiting":
+      return t("ui.blocking_chains.head.waiting");
     case "idle":
       return t("ui.blocking_chains.head.idle");
     case "unknown":

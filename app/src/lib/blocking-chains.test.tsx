@@ -151,6 +151,14 @@ test("a qualified sleeping owner without transaction evidence retains its native
   expect(html).toContain(t("ui.blocking_chains.terminate.button"));
 });
 
+test("a head that waits itself isn't shown as holding locks", () => {
+  const live = blockingEvidence();
+  live.blocking!.chains[0]!.head_kind = "waiting";
+  const html = markup(live);
+  expect(html).toContain(t("ui.blocking_chains.head.waiting"));
+  expect(html).not.toContain(t("ui.blocking_chains.head.running"));
+});
+
 test("qualified SQL and client metadata remain text", () => {
   const live = blockingEvidence();
   const context = live.blocking!.chains[0]!.tree.context!;

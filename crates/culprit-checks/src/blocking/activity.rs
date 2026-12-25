@@ -206,6 +206,22 @@ mod tests {
     }
 
     #[test]
+    fn a_session_that_is_only_ahead_in_the_queue_is_not_presented_as_the_holder() {
+        let mut rows = waiting();
+        waits_on(&mut rows[1], vec![]);
+        let chain = graph(&rows).chains.remove(0);
+        assert_eq!((chain.head.as_str(), chain.head_kind), ("43", HeadKind::Waiting));
+        assert!(chain.advice.contains("Whom session 43 waits for"), "{}", chain.advice);
+
+        // Once its own blocker is known, that one is the head and the session ahead is between them.
+        let holder = request("44");
+        rows[1].wait.as_mut().unwrap().owners = vec![session_owner(&holder)];
+        let [waiter, ahead] = rows;
+        let chain = graph(&[waiter, ahead, holder]).chains.remove(0);
+        assert_eq!((chain.head.as_str(), chain.head_kind, chain.waiters), ("44", HeadKind::Running, 2));
+    }
+
+    #[test]
     fn two_locked_objects_leave_the_wait_without_one() {
         let mut rows = waiting();
         rows[0].wait.as_mut().unwrap().resources = Some(vec![lock("shop.orders"), lock("shop.users")]);

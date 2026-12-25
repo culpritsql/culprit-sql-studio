@@ -226,7 +226,7 @@ impl<Native> Node<'_, Native> {
         let is_idle = !waits
             && match classifier.classify_head_state(&session.state, session.transaction_ms.is_some()) {
                 HeadKind::Idle | HeadKind::IdleInTransaction => true,
-                HeadKind::Running | HeadKind::Unknown => false,
+                HeadKind::Running | HeadKind::Waiting | HeadKind::Unknown => false,
             };
         let mut key = key(session);
         if is_idle {
