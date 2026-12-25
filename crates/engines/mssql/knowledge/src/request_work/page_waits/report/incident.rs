@@ -1,9 +1,10 @@
 //! A writer's plan describes object access. Only the independently observed
 //! holder of the original task at the same mapped target can establish a role.
 use super::super::{
-    MappedPageTarget, MssqlPageTaskWait, PageWaitRelation, PageWaitRequestState,
+    MappedPageTarget, MssqlPageTaskWait, PageWaitAddress, PageWaitRelation, PageWaitRequestState, PageWaitTargetKind,
     focus::{holders::PageTaskHolderFocus, writers::PageWaitWriterFocus},
     holders::{PageTaskHolderObservation, PageTaskHolderRelation},
+    space_page,
     writers::{PageWaitWriterObservation, PageWriterTargetState},
 };
 use super::{holders, kind_message, object_detail, writers};
@@ -57,6 +58,7 @@ pub fn unexplained<Q, N: NativeSessionDetails, L: ActivityLock, Source>(
     if waiter.work() == RequestWork::Unnamed {
         details.push(message!("view.page_waits.no_statement"));
     }
+    details.extend(space_page_words(&resource.native.id));
     details.push(message!("view.page_waits.unexplained.cause", end = wait_end(issue, lifecycle)));
     let wait = waiter.request_wait();
     let measured = wait.and_then(|wait| wait.native_type.as_deref().zip(wait.elapsed_ms));
@@ -81,6 +83,18 @@ pub fn unexplained<Q, N: NativeSessionDetails, L: ActivityLock, Source>(
     })
 }
 
+/// What the page is, if its number alone tells it.
+fn space_page_words(native: &str) -> Option<Message> {
+    let page = PageWaitAddress::parse_sql_server_resource(native)?.page_id;
+    let kind = match space_page(page)? {
+        PageWaitTargetKind::Pfs => "pfs",
+        PageWaitTargetKind::Gam => "gam",
+        PageWaitTargetKind::Sgam => "sgam",
+        _ => return None,
+    };
+    Some(message!("view.page_waits.unexplained.space", kind = MessageValue::keyword(kind)))
+}
+
 /// Whether the cause can still become known, for the sentence that says it is unknown.
 pub(in crate::request_work) fn wait_end(
     issue: Option<&DiagnosticAnalysisIssue>,
@@ -98,7 +112,8 @@ impl TaskPoint<'_> {
     pub fn unanswered<Q>(&self, issue: Option<&DiagnosticAnalysisIssue>) -> IncidentExplanation<Q> {
         let gone = matches!(issue, Some(DiagnosticAnalysisIssue::NativeContextGone));
         let end = MessageValue::keyword(if gone { "unseen" } else { "open" });
-        let mut details = vec![message!("view.page_waits.unexplained.cause", end = end)];
+        let mut details: Vec<_> = space_page_words(&self.task.resource.native.id).into_iter().collect();
+        details.push(message!("view.page_waits.unexplained.cause", end = end));
         details.extend(self.missing_right(issue));
         IncidentExplanation {
             victim_summary: waited(self.task),

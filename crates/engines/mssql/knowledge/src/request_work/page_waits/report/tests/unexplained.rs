@@ -63,3 +63,21 @@ fn a_task_without_an_answer_says_what_it_waited_for_and_which_permission_is_miss
     assert!(told(Some(refused(ErrorCode::PermissionDenied))).1.contains(&right));
     assert_eq!(told(Some(refused(ErrorCode::Timeout))).1, open);
 }
+
+/// Everybody who needs space in the file waits for such a page, so no table explains it.
+#[test]
+fn a_page_that_records_free_space_is_named_for_a_request_and_for_a_task() {
+    let mut waiter: MssqlActivityPoint = waiting("61", WaitResourceKind::MemoryPage).request;
+    let (focus, ..) = holder();
+    let mut signal = MssqlDiagnosticSignal::from_task(&focus).unwrap();
+    for (page, words) in [("7:1:1", Some("PFS")), ("7:3:2", Some("GAM")), ("7:1:3", Some("SGAM")), ("7:1:4144", None)] {
+        waiter.wait.as_mut().unwrap().identified_resources[0].native.id = page.into();
+        let MssqlDiagnosticSignal::PageTaskWait { task, .. } = &mut signal else { panic!() };
+        task.resource.native.id = page.into();
+        let of_task: IncidentExplanation<()> = signal.task_point().unwrap().unanswered(None);
+        for told in [explained(waiter.clone()), of_task.mechanism.unwrap().render()] {
+            assert_eq!(told.contains("belongs to no table"), words.is_some(), "{page}: {told}");
+            assert!(words.is_none_or(|words| told.contains(&format!("{words} page"))), "{page}: {told}");
+        }
+    }
+}

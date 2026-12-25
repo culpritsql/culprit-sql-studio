@@ -430,3 +430,26 @@ fn a_page_point_goes_on_with_the_work_of_the_original_row() {
         assert_eq!([&confirmed, &failed, &before, &nothing].map(|point| point.continues(original)), expected);
     }
 }
+
+#[test]
+fn a_page_that_records_free_space_is_known_from_its_number() {
+    use PageWaitTargetKind::{Gam, Pfs, Sgam};
+    for (page, kind) in [
+        (0, None),
+        (1, Some(Pfs)),
+        (2, Some(Gam)),
+        (3, Some(Sgam)),
+        (4, None),
+        (8_087, None),
+        (8_088, Some(Pfs)),
+        (8_089, None),
+        (16_176, Some(Pfs)),
+        (905_856, Some(Pfs)),
+        (511_231, None),
+        (511_232, Some(Gam)),
+        (511_233, Some(Sgam)),
+        (511_234, None),
+    ] {
+        assert_eq!(space_page(page), kind, "{page}");
+    }
+}

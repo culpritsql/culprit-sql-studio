@@ -2035,6 +2035,7 @@
   "view.page_waits.title": "Observed page waits",
   "view.page_waits.unexplained.action": "There is no known cause to fix. If requests wait for this page again, compare what they run at that time.",
   "view.page_waits.unexplained.cause": "{end, select, unseen {The wait had ended before a follow-up could look at it, so its cause is unknown.} seen {The wait has ended. Its cause is unknown.} other {The cause of this wait is not known yet.}}",
+  "view.page_waits.unexplained.space": "This page belongs to no table. {kind, select, pfs {It is a PFS page: it records which pages of its data file are in use and how much room they have.} gam {It is a GAM page: it records which blocks of eight pages in its data file are free.} other {It is an SGAM page: it records which blocks of eight pages are shared by several tables and still have a free page.}}",
   "view.page_waits.unexplained.wait": "{kind, select, memory {Session {session} waited {time} for page {page} in memory ({wait}).} other {Session {session} waited {time} for page {page} to be read from storage ({wait}).}}",
   "view.page_waits.unresolved.changed_metadata": "Page or catalog identity fields differed between reads; no target mapping was qualified.",
   "view.page_waits.unresolved.limit": "This observed target exceeded the capture’s page or participant mapping limit.",

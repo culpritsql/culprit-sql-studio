@@ -24,7 +24,7 @@ pub mod report;
 mod resource;
 mod tasks;
 pub mod writers;
-pub use resource::same_sql_server_page;
+pub use resource::{same_sql_server_page, space_page};
 pub use tasks::MssqlPageTaskWait;
 
 pub trait PageWaitRequest: RequestObservation {

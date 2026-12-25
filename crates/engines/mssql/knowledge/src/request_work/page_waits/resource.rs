@@ -4,6 +4,8 @@ use super::*;
 const MAX_DECIMAL_DIGITS: usize = 10;
 const MAX_DIAGNOSTIC_COUNTER_DIGITS: usize = 20;
 const POINTER_HEX_DIGITS: usize = 16;
+const PAGES_OF_A_PFS_PAGE: u32 = 8_088;
+const PAGES_OF_A_GAM_PAGE: u32 = 511_232;
 
 impl PageWaitAddress {
     /// Writer and holder follow-ups require the original memory wait and the local
@@ -39,6 +41,24 @@ impl PageWaitAddress {
             return None;
         }
         Some(Self { database_id, file_id, page_id })
+    }
+}
+
+/// What a page is that records the free space of its data file. Such pages lie at the same place in every file, so the
+/// number is enough and nobody has to read the page. Microsoft gives the interval of GAM and SGAM pages only as about
+/// 64,000 extents. On SQL Server 2022 the second pair was at 511,232 and 511,233.
+/// https://learn.microsoft.com/sql/relational-databases/pages-and-extents-architecture-guide#gam-and-pfs-intervals
+pub fn space_page(page_id: u32) -> Option<PageWaitTargetKind> {
+    match page_id {
+        0 => None,
+        2 => Some(PageWaitTargetKind::Gam),
+        3 => Some(PageWaitTargetKind::Sgam),
+        page if page == 1 || page.is_multiple_of(PAGES_OF_A_PFS_PAGE) => Some(PageWaitTargetKind::Pfs),
+        page => match page % PAGES_OF_A_GAM_PAGE {
+            0 => Some(PageWaitTargetKind::Gam),
+            1 => Some(PageWaitTargetKind::Sgam),
+            _ => None,
+        },
     }
 }
 
