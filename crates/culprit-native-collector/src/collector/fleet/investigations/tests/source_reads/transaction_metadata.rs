@@ -10,7 +10,6 @@ use super::*;
 use crate::capture_fixtures::transaction_metadata::continuation::TransactionMetadataContinuationCase as Case;
 use crate::capture_fixtures::transaction_metadata::continuation::TransactionMetadataObservation as Observation;
 use crate::capture_fixtures::transaction_metadata::continuation::transaction_metadata_continuation_result;
-use crate::capture_fixtures::transaction_metadata::transaction_metadata_original;
 use crate::capture_fixtures::transaction_metadata::transaction_metadata_original_at;
 use culprit_postgres_portable::capture::PostgresQuestion;
 use culprit_protocol::{
@@ -19,7 +18,8 @@ use culprit_protocol::{
 use std::sync::atomic::Ordering;
 
 async fn fixture() -> Harness {
-    let original = transaction_metadata_original(TransactionMetadataWait::Subtransaction);
+    let at = "2020-01-01T11:59:45Z";
+    let original = transaction_metadata_original_at(TransactionMetadataWait::Subtransaction, at, at);
     let mut fixture =
         Harness::with_activity(Frame { source: original.source, records: vec![original.original.record] }).await;
     let context = fixture.backend.activity.source.activity_read_context().unwrap();
@@ -103,6 +103,12 @@ async fn initial(runtime: &mut Runtime) -> DiagnosticEpisode {
     consume(runtime).await;
     episode(runtime).await
 }
+/// PostgreSQL doesn't say how long this wait lasts. So an incident begins when the second poll in a row shows it.
+async fn second_poll() -> Runtime {
+    let mut runtime = Runtime::from_fixture(fixture().await).await;
+    fresh_baseline(&mut runtime, "2020-01-01T12:00:00Z").await;
+    runtime
+}
 async fn fresh_baseline(runtime: &mut Runtime, at: &str) {
     let original = transaction_metadata_original_at(TransactionMetadataWait::Subtransaction, at, at);
     runtime.fixture.backend.activity = Frame { source: original.source, records: vec![original.original.record] };
@@ -111,7 +117,7 @@ async fn fresh_baseline(runtime: &mut Runtime, at: &str) {
 }
 #[tokio::test]
 async fn one_post_cooldown_observation_survives_ready_restart_and_never_replays_or_replaces_first_answer() {
-    let mut runtime = Runtime::from_fixture(fixture().await).await;
+    let mut runtime = second_poll().await;
     let first = initial(&mut runtime).await;
     let first_stage =
         first.source_reads.get(SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata)).unwrap().clone();
@@ -170,7 +176,7 @@ async fn one_post_cooldown_observation_survives_ready_restart_and_never_replays_
 }
 #[tokio::test]
 async fn recovery_retires_only_the_unstarted_second_question_and_retains_initial_immutable_history() {
-    let mut runtime = Runtime::from_fixture(fixture().await).await;
+    let mut runtime = second_poll().await;
     let first = initial(&mut runtime).await;
     fresh_baseline(&mut runtime, "2020-01-01T12:01:10Z").await;
     let nominated = episode(&runtime).await;
@@ -205,7 +211,7 @@ async fn recovery_retires_only_the_unstarted_second_question_and_retains_initial
 }
 #[tokio::test]
 async fn unqualified_or_refused_selected_profile_cannot_spend_continuation_budget_or_erase_first_evidence() {
-    let mut runtime = Runtime::from_fixture(fixture().await).await;
+    let mut runtime = second_poll().await;
     let first = initial(&mut runtime).await;
     let qualified = runtime.fixture.backend.recipe.admission.clone();
     runtime.fixture.backend.recipe.admission = RecipeAdmission::Unqualified;

@@ -20,6 +20,7 @@ use culprit_postgres_knowledge::transaction_metadata::{
 };
 
 use super::*;
+use crate::capture_fixtures::transaction_metadata::seen_by_the_poll_before;
 use crate::provider::ProviderReads;
 use crate::registry::postgres::PostgresBinding;
 use crate::{TelemetryProvider, TelemetryRequest};
@@ -465,7 +466,7 @@ async fn build_basis_episode(
         basis.source(),
         orig.original(),
         &[DiagnosticActivityRow { reference: &first_ref, observation: obs }],
-        None,
+        Some(&seen_by_the_poll_before(basis.source(), obs)),
         &ActivityPolicy::default(),
         &basis.source().observation.activity().unwrap().at,
     )

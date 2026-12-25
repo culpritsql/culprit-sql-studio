@@ -1,12 +1,12 @@
 //! One walk checks every original, including first, peak and capture-only proofs.
 //! The digest has its own stable input order, independent of the ancestry presentation order.
 use super::{DiagnosticInvestigationEvent, DiagnosticInvestigationOutcome, FocusIntent, RevisionEpisode};
+use crate::source_read::SourceReadStageState;
 use crate::{
     DiagnosticAncestryReference, DiagnosticAncestryRole as Role, DiagnosticAncestryTarget as Target,
     DiagnosticCaptureRef, DiagnosticEvidenceRef, MAX_DIAGNOSTIC_ANCESTRY_LINKS,
     custody::original_receipts::OriginalReceipts, invalid_page,
 };
-use crate::source_read::SourceReadStageState;
 use culprit_model::{Result, error_detail::DeliveryProblem};
 use std::collections::BTreeSet;
 

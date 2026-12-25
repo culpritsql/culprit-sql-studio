@@ -1,5 +1,6 @@
 use super::super::tests::support::*;
 use super::*;
+use crate::collector::diagnostics::{DiagnosticPolicies, drain_pending};
 use crate::collector::fleet::{schedule::Scheduler, scheduler::FocusEnrollment};
 use culprit_admission::disk::slow::{self, Disk};
 use culprit_model::ErrorDetail;
@@ -71,7 +72,7 @@ async fn the_first_question_about_a_lock_wait_goes_before_the_polls_and_no_other
     }
 }
 
-/// One request that waits for a lock. The server names neither the session that holds it nor the time.
+/// One request that waits for a lock in two polls. The server names neither the session that holds it nor the time.
 async fn lock_wait() -> Harness {
     let fixture = crate::capture_fixtures::investigations::investigation_fixture();
     let mut record = fixture.baseline_record.record;
@@ -85,7 +86,18 @@ async fn lock_wait() -> Harness {
     wait.native_type = Some("native-lock-wait".into());
     wait.elapsed_ms = None;
     wait.owners.clear();
-    let mut harness = Harness::with_activity(Frame { source: fixture.baseline_source, records: vec![record] }).await;
+    let mut poll = Frame { source: fixture.baseline_source, records: vec![record] };
+    let mut harness = Harness::with_activity(poll.clone()).await;
+    let page = harness.outbox.diagnostic_checkpoints(DIAGNOSTIC_CONTROLLER_VERSION, None, 10).await.unwrap();
+    assert!(page.checkpoints[0].episodes.is_empty(), "one poll can't show that this wait lasts");
+    let SourceObservation::Activity { snapshot: frame, .. } = &mut poll.source.observation else { panic!() };
+    frame.at = "2020-01-01T12:01:00Z".into();
+    frame.observed_from = frame.at.clone();
+    frame.observed_until = frame.at.clone();
+    capture_frame(&mut harness.outbox, poll.clone()).await;
+    let policies = DiagnosticPolicies::from_inventory(&harness.inventory, "one").unwrap();
+    drain_pending(&mut harness.outbox, &policies, &CancellationToken::new(), None).await.unwrap();
+    harness.bindings.observe("target", &poll.source, &harness.backend.revision).unwrap();
     harness.backend.recipe.id = "fixture.focused-blocking".into();
     harness.backend.recipe.selector = RecipeSelector::Focused(FocusedRecipeKind::Blocking);
     harness

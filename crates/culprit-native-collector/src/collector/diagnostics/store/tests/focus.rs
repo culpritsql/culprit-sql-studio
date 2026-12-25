@@ -683,8 +683,7 @@ async fn parent_pin_survives_checkpoint_eviction_race_and_transfers_until_result
     episode.revision = "2".parse().unwrap();
     episode.analysis = DiagnosticAnalysisStatus::Unresolved;
     episode.issue = Some(DiagnosticAnalysisIssue::NativeContextGone);
-    let answered =
-        files.commit_diagnostics(current.clone(), update(&current, vec![episode], "focused-gone")).unwrap();
+    let answered = files.commit_diagnostics(current.clone(), update(&current, vec![episode], "focused-gone")).unwrap();
     assert!(!pin(&files, &focus_owner));
     let later = baseline(&mut files, vec![], true, 20);
     let current = files.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).unwrap().unwrap();
@@ -703,8 +702,7 @@ async fn parent_pin_survives_checkpoint_eviction_race_and_transfers_until_result
     }
     assert!(!files.evict(&native_commit).unwrap(), "the last analysis still refers to it");
     let prepared = files.prepare_delivery(&final_capture.observation_id, contract, vec![]).unwrap();
-    let final_commit =
-        stage_and_commit(&store, &owner, Some(&before.manifest().range_id), &prepared).await.unwrap();
+    let final_commit = stage_and_commit(&store, &owner, Some(&before.manifest().range_id), &prepared).await.unwrap();
     files.mark_archived(&final_commit).unwrap();
     assert!(files.evict(&native_commit).unwrap());
     assert_eq!(files.journal.debts().unwrap(), 0);

@@ -1,9 +1,11 @@
 //! Keeps each group of waits as one episode. `culprit_checks::blocking` decides which of them goes on.
 use crate::telemetry::{ActivityFrameEvidence, ActivityObservation, DiagnosticEpisode, DiagnosticSignal};
 use culprit_checks::blocking::{
-    OpenCase, SharedWait, WaitCase, Waits, asks_again, is_same_trouble, seen_again, shared_waits,
+    Candidate, OpenCase, SharedWait, WaitCase, Waiting, Waits, asks_again, is_same_trouble, seen_again, shared_waits,
+    worth_opening,
 };
 use culprit_protocol::{DiagnosticAnalysisStatus, NativeRecordIdentity, blocking::PollWatch};
+use std::collections::BTreeSet;
 
 pub(in crate::telemetry) type LockWaits<'a> = Waits<'a, ActivityObservation>;
 
@@ -24,7 +26,7 @@ pub(super) fn behind_sessions<'a, 'e>(
             Some(episode) => episode.signal.clone(),
             None => DiagnosticSignal::LockWait { key: case.shown_by.key.clone(), head: case.head },
         };
-        Seen { wait: signal, shown_by: case.shown_by, waiters: 1 }
+        Seen { wait: signal, shown_by: case.shown_by, waiting: case.waiting }
     };
     waits.cases(ongoing.filter_map(open_case)).into_iter().map(signal).collect()
 }
@@ -43,16 +45,34 @@ pub(super) fn of_requests<'a>(
             episode.recurrence.as_ref().zip(resource).is_some_and(|(case, resource)| is_same_trouble(case, resource))
         };
         let opened = ongoing.iter().find(goes_on).map(|episode| episode.signal.clone());
-        Seen { wait: opened.unwrap_or(shared.wait), shown_by: shared.shown_by, waiters: shared.waiters }
+        Seen { wait: opened.unwrap_or(shared.wait), shown_by: shared.shown_by, waiting: shared.waiting }
     });
-    let own = own.into_iter().map(|(signal, row)| Seen { wait: signal, shown_by: row, waiters: 1 });
-    own.chain(shared).collect()
+    own.into_iter()
+        .map(|(signal, row)| Seen { wait: signal, shown_by: row, waiting: vec![row] })
+        .chain(shared)
+        .collect()
+}
+
+/// The points of a follow-up read that have an incident or are worth one. The read isn't one of the polls, so it can't
+/// show that many still wait.
+pub(super) fn points_worth_a_case<T>(
+    points: Vec<(DiagnosticEpisode, T)>,
+    is_open: impl Fn(&str) -> bool,
+) -> impl Iterator<Item = (DiagnosticEpisode, T)> {
+    let candidates = points.iter().map(|(point, _)| {
+        let waited = point.signal.task_point().map(|task| task.waited());
+        let waiting = waited.map(|(key, waited)| Waiting::one(key, waited)).unwrap_or_default();
+        Candidate { wait: &point.signal, waiting, is_open: is_open(&point.id) }
+    });
+    let worth = worth_opening(&candidates.collect::<Vec<_>>(), &BTreeSet::new());
+    points.into_iter().enumerate().filter(move |(at, _)| worth.cases.contains(at)).map(|(_, point)| point)
 }
 
 impl DiagnosticEpisode {
     /// One more poll saw somebody wait for the resource of this case.
-    pub(super) fn count_sample(&mut self, waiters: u32, watch: &PollWatch) {
+    pub(super) fn count_sample(&mut self, waiting: usize, watch: &PollWatch) {
         let Some(resource) = self.signal.contended_resource() else { return };
+        let waiters = u32::try_from(waiting).unwrap_or(u32::MAX);
         let case = seen_again(self.recurrence.as_ref(), resource, waiters, watch);
         if asks_again(&case, self.report.is_some(), self.issue.as_ref()) {
             (self.analysis, self.issue) = (DiagnosticAnalysisStatus::Pending, None);

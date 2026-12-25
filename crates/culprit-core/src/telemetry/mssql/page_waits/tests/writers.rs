@@ -180,7 +180,7 @@ fn a_parallel_task_page_cannot_be_reconstructed_as_a_coordinator_writer_question
         execution_context_id: 3,
         task_address: "00000000ABCDEF01".into(),
         wait_type: "PAGELATCH_EX".into(),
-        wait_duration_ms: Some(culprit_model::Counter::new(1)),
+        wait_duration_ms: Some(culprit_model::Counter::new(1_000)),
         resource: page.resource.clone(),
         resource_address: None,
         blocking_task_address: None,

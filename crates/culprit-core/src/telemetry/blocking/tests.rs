@@ -378,15 +378,23 @@ fn native_lock_wait_without_a_duration_plans_one_question_and_a_timed_symptom_do
         row.blocking_status = ActivityBlockingStatus::Unknown;
         row.wait.as_mut().unwrap().elapsed_ms = duration;
         let refs = frames::references(&source, std::slice::from_ref(&row));
-        let update = observe_diagnostic_activity(
-            &source,
-            &refs[0].capture_ref(),
-            &[DiagnosticActivityRow { reference: &refs[0], observation: &row }],
-            None,
-            &ActivityPolicy::default(),
-            "2026-11-13T10:00:02Z",
-        )
-        .unwrap();
+        let poll = |source: &CollectionDescription, reference: &DiagnosticEvidenceRef, before| {
+            let rows = [DiagnosticActivityRow { reference, observation: &row }];
+            let (capture, policy) = (reference.capture_ref(), ActivityPolicy::default());
+            observe_diagnostic_activity(source, &capture, &rows, before, &policy, "2026-11-13T10:00:02Z").unwrap()
+        };
+        // Without a duration it takes two polls in a row to know that the request still waits.
+        let before = duration.is_none().then(|| {
+            let mut earlier = source.clone();
+            let SourceObservation::Activity { snapshot, .. } = &mut earlier.observation else { panic!() };
+            for time in [&mut snapshot.observed_from, &mut snapshot.observed_until, &mut snapshot.at] {
+                *time = "2026-11-13T09:59:45Z".into();
+            }
+            let first = poll(&earlier, &current_references(&earlier, std::slice::from_ref(&row))[0], None);
+            assert!(first.checkpoint.episodes.is_empty() && first.focuses.is_empty());
+            first.checkpoint
+        });
+        let update = poll(&source, &refs[0], before.as_ref());
         let native = update
             .checkpoint
             .episodes
@@ -405,7 +413,7 @@ fn native_lock_wait_without_a_duration_plans_one_question_and_a_timed_symptom_do
                 matches!(episode.signal, DiagnosticSignal::Activity { condition: ActivityCondition::Blocked, .. })
             })
             .count();
-        assert_eq!(timed, usize::from(duration.is_some()));
+        assert_eq!(timed, 0, "the incident of the wait already says how long it lasts");
     }
 }
 

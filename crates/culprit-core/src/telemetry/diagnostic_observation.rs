@@ -6,7 +6,7 @@ use super::{
 };
 #[cfg(test)]
 use crate::telemetry::DiagnosticRevision;
-use culprit_checks::blocking::{is_over, longest_of_each, waits_for_lock, watched};
+use culprit_checks::blocking::{is_over, longest_of_each, waits_for_lock, watched, worth_a_case};
 use culprit_model::{ActivityKey, ActivityScopeBasis, error_detail::CollectionStop, waits::WaitMechanism};
 use culprit_protocol::diagnostic_revision::RevisionSignal;
 use culprit_protocol::{
@@ -68,8 +68,8 @@ pub fn observe_diagnostic_activity(
     let at = culprit_model::UtcInstant::parse(&native.at).map_err(|_| culprit_model::locate_error!(invalid()))?;
     let scope = source.diagnostic_scope()?;
     let before = previous.and_then(|checkpoint| checkpoint.watch.as_ref());
-    let watch = watched(before, &input.source_scope_id, &at, frame.sees_every_session());
-    let mut batch = Baseline::admit(previous, &[], &scope, input, &at, analyzed_at)?.watched(watch.clone());
+    let mut watch = watched(before, &input.source_scope_id, &at, frame.sees_every_session());
+    let mut batch = Baseline::admit(previous, &[], &scope, input, &at, analyzed_at)?;
     let mut focuses = Vec::new();
     let classified = ActivityEvidence::select_frame(&frame, policy)?;
     let uncertain_blocking = ActivityEvidence::context_for_frame(&frame, &classified.uncertain);
@@ -107,11 +107,13 @@ pub fn observe_diagnostic_activity(
             of_requests.extend(signals.into_iter().map(|signal| (signal, row)));
         }
         cases.extend(waits::of_requests(of_requests, &batch.ongoing().collect::<Vec<_>>()));
-        for waits::Seen { wait: signal, shown_by: row, waiters } in cases {
+        let cases =
+            worth_a_case(cases, |signal| batch.is_ongoing(signal), frame.sees_every_session(), before, &mut watch);
+        for waits::Seen { wait: signal, shown_by: row, waiting } in cases {
             let reference = frame.references().get(&row.key).copied();
             let reference = reference.ok_or_else(|| culprit_model::locate_error!(invalid()))?;
             batch.observe(&signal, reference, |episode, before| {
-                episode.count_sample(waiters, &watch);
+                episode.count_sample(waiting.len(), &watch);
                 match episode.plan_focus(source, row, reference)? {
                     DiagnosticFocusPlan::Ready(focus) => focuses.push((episode.id.clone(), *focus)),
                     DiagnosticFocusPlan::Unavailable(issue) if before.is_none() => {
@@ -127,6 +129,7 @@ pub fn observe_diagnostic_activity(
             })?;
         }
     }
+    let mut batch = batch.watched(watch.clone());
     let clock_went_back = batch.clock_went_back();
     batch.review_absences(|episode| {
         if !scope.partition.is_qualified() || episode.signal.is_capture_point() || !episode.scope.same_member(&scope) {

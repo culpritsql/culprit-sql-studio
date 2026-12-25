@@ -1,5 +1,6 @@
 use super::*;
 use crate::capture_fixtures::transaction_metadata::TransactionMetadataCase as Case;
+use crate::capture_fixtures::transaction_metadata::seen_by_the_poll_before;
 use crate::capture_fixtures::transaction_metadata::transaction_metadata_answer;
 use crate::capture_fixtures::transaction_metadata::transaction_metadata_original;
 use crate::capture_fixtures::transaction_metadata::transaction_metadata_result;
@@ -479,7 +480,7 @@ async fn live_wait_family_discrimination_separates_subtransaction_multixact_and_
             basis.source(),
             orig.original(),
             &[DiagnosticActivityRow { reference: &first_ref, observation: obs }],
-            None,
+            Some(&seen_by_the_poll_before(basis.source(), obs)),
             &ActivityPolicy::default(),
             "2020-01-01T12:00:02Z",
         )

@@ -375,11 +375,11 @@ fn participant() -> ActivityObservation {
             .unwrap()
             .grammar(),
     ));
-    row.elapsed_ms = Some(culprit_model::Counter::new(10));
+    row.elapsed_ms = Some(culprit_model::Counter::new(1_000));
     row.wait = Some(ActivityWait {
         class: None,
         native_type: Some("PAGELATCH_EX".into()),
-        elapsed_ms: Some(culprit_model::Counter::new(1)),
+        elapsed_ms: Some(culprit_model::Counter::new(1_000)),
         identified_resources: vec![ObservedWaitResource {
             kind: WaitResourceKind::MemoryPage,
             native: NativeIdentity::new("7:1:4144").qualified("source", "native-wait-resource"),

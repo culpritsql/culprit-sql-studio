@@ -1,10 +1,15 @@
 //! What the polls recorded of a wait that comes and goes. `culprit-checks` decides how long its case goes on.
-use culprit_model::{Counter, UtcInstant, valid_digest, wait_resources::ObservedWaitResource};
+use culprit_model::{
+    ActivityKey, Counter, UtcInstant, identity::valid_activity_label, valid_digest,
+    wait_resources::ObservedWaitResource,
+};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 /// So many cases that have ended can still be named by a later one.
 pub const MAX_ENDED_CASES: usize = 16;
+/// So many short waits of each kind can be recognized by the next poll.
+pub const MAX_SHORT_WAITS: usize = 64;
 
 /// What the polls of one scope have covered so far. Both numbers only grow, until the server starts again.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
@@ -19,6 +24,42 @@ pub struct PollWatch {
     pub reached: WatchMark,
     /// The cases of this scope that ended last, the newest at the end.
     pub ended: Vec<EndedCase>,
+    pub short: ShortWaits,
+}
+
+/// Waits that opened no case, because one poll can't show that they go on. The next complete poll can.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub struct ShortWaits {
+    /// The server doesn't say how long these had lasted.
+    pub unmeasured: Vec<UnmeasuredWait>,
+    /// Many sessions waited for the same thing at once, each of them only for a moment.
+    pub crowds: Vec<WaitCrowd>,
+    /// So many more of both kinds don't fit in here. The next poll can't recognize them.
+    pub left_out: u32,
+}
+
+/// The same request in the same kind of wait.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub struct UnmeasuredWait {
+    pub request: ActivityKey,
+    pub wait_type: String,
+}
+
+/// Many sessions that waited for the same thing at once.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub struct WaitCrowd {
+    /// What they waited for, in the words of its owner. It is only compared.
+    pub trouble: String,
+    pub at: UtcInstant,
 }
 
 /// How far the polls had come at one of them.
@@ -68,6 +109,7 @@ impl PollWatch {
             && self.reached.polls > 0
             && self.ended.len() <= MAX_ENDED_CASES
             && self.ended.iter().all(EndedCase::is_valid)
+            && self.short.is_valid()
     }
 
     /// The oldest one goes when there are too many.
@@ -77,6 +119,37 @@ impl PollWatch {
         }
         self.ended.push(case);
     }
+}
+
+impl ShortWaits {
+    fn is_valid(&self) -> bool {
+        const MAX_TROUBLE_BYTES: usize = 1_024;
+        let is_named = |crowd: &WaitCrowd| (1..=MAX_TROUBLE_BYTES).contains(&crowd.trouble.len());
+        self.unmeasured.len() <= MAX_SHORT_WAITS
+            && self.unmeasured.iter().all(|wait| wait.request.is_valid() && valid_activity_label(&wait.wait_type))
+            && self.crowds.len() <= MAX_SHORT_WAITS
+            && self.crowds.iter().all(is_named)
+    }
+
+    pub fn remember_unmeasured(&mut self, wait: UnmeasuredWait) {
+        self.left_out = self.left_out.saturating_add(keep(&mut self.unmeasured, wait));
+    }
+
+    pub fn remember_crowd(&mut self, crowd: WaitCrowd) {
+        self.left_out = self.left_out.saturating_add(keep(&mut self.crowds, crowd));
+    }
+}
+
+/// The first ones stay when there are too many. Returns how many were left out.
+fn keep<T: PartialEq>(kept: &mut Vec<T>, one: T) -> u32 {
+    if kept.contains(&one) {
+        return 0;
+    }
+    if kept.len() >= MAX_SHORT_WAITS {
+        return 1;
+    }
+    kept.push(one);
+    0
 }
 
 impl EndedCase {
@@ -164,6 +237,7 @@ mod tests {
             at: UtcInstant::parse("2026-08-02T10:00:00Z").unwrap(),
             reached: WatchMark { polls: 1, covered_ms: Counter::new(0) },
             ended: vec![],
+            short: ShortWaits::default(),
         };
         assert!(watch.is_valid());
         for number in 0..=MAX_ENDED_CASES {

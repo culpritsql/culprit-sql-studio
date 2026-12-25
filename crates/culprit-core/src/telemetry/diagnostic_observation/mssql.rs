@@ -1,6 +1,6 @@
 //! One authenticated page population may identify several independent task points.
 //! A reused task address never joins separate incidents.
-use crate::telemetry::diagnostic_observation::invalid;
+use crate::telemetry::diagnostic_observation::{invalid, waits::points_worth_a_case};
 use crate::telemetry::focus::page_task_signal;
 use crate::telemetry::{
     ActivityFrameEvidence, CollectionDescription, DiagnosticCheckpoint, DiagnosticEpisode, DiagnosticFocusPlan,
@@ -26,15 +26,16 @@ pub fn observe_diagnostic_page_tasks(
     check_population(source, input, rows, original, intent)?;
     let prior = previous.map(|checkpoint| checkpoint.episodes.as_slice()).unwrap_or_default();
     let by_id = prior.iter().map(|episode| (episode.id.as_str(), episode)).collect::<BTreeMap<_, _>>();
-    let mut revisions = Vec::new();
-    let mut focuses = Vec::new();
+    let (mut points, mut revisions, mut focuses) = (Vec::new(), Vec::new(), Vec::new());
     for (ordinal, row) in rows.iter().enumerate() {
         if row.reference.row_ordinal as usize != ordinal || !row.reference.belongs_to(input) {
             return Err(locate_error!(invalid()));
         }
         let plan = plan_page_task_holder_focus(source, row.record, row.reference, original)?;
         let Some(signal) = page_task_signal(source, row.record, row.reference, original)? else { continue };
-        let mut point = start_task_episode(original, signal, row.reference)?;
+        points.push((start_task_episode(original, signal, row.reference)?, plan));
+    }
+    for (mut point, plan) in points_worth_a_case(points, |id| by_id.contains_key(id)) {
         match plan {
             DiagnosticFocusPlan::Ready(question) => {
                 let episode = by_id.get(point.id.as_str()).copied().unwrap_or(&point);

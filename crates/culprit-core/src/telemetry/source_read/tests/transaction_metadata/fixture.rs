@@ -188,6 +188,17 @@ pub(super) fn point(
     let (row, reference) = exported(&source, row, sequence);
     (source, row, reference)
 }
+/// The server doesn't say how long this wait lasts. So an incident begins when the second poll in a row shows it.
+fn seen_by_the_poll_before(at: &str) -> DiagnosticCheckpoint {
+    let (source, actor) = parent(at);
+    let (_, reference) = exported(&source, actor.clone().into(), 90);
+    let rows = [DiagnosticActivityRow { reference: &reference, observation: &actor }];
+    let capture = reference.capture_ref();
+    let update = observe_diagnostic_activity(&source, &capture, &rows, None, &ActivityPolicy::default(), at).unwrap();
+    let waits = |episode: &DiagnosticEpisode| matches!(episode.signal, DiagnosticSignal::Postgres(_));
+    assert!(!update.checkpoint.episodes.iter().any(waits));
+    update.checkpoint
+}
 pub(super) fn trial() -> Trial {
     trial_with_end(BlockingRequestState::SameStatement)
 }
@@ -198,7 +209,7 @@ pub(super) fn trial_with_end(end: BlockingRequestState) -> Trial {
         &source,
         &reference.capture_ref(),
         &[DiagnosticActivityRow { reference: &reference, observation: &actor }],
-        None,
+        Some(&seen_by_the_poll_before("2020-01-01T11:59:45Z")),
         &ActivityPolicy::default(),
         "2020-01-01T12:00:01Z",
     )

@@ -143,7 +143,8 @@ fn everybody_who_waits_for_one_page_is_one_group_and_the_longest_wait_shows_it()
     let rows = [waiter("61", 5), waiter("62", 40), waiter("63", 9), waiter("64", 7)];
     let pages = [page("7:1:4144"), page("7:1:4144"), page("7:1:4144"), page("7:1:9")];
     let shared = shared_waits(pages.iter().zip(&rows), |page| Some(*page));
-    let told = shared.iter().map(|one| (one.wait.native.id.as_str(), one.shown_by.key.session.id.as_str(), one.waiters));
+    let told =
+        shared.iter().map(|one| (one.wait.native.id.as_str(), one.shown_by.key.session.id.as_str(), one.waiting.len()));
     assert_eq!(told.collect::<Vec<_>>(), [("7:1:4144", "62", 3), ("7:1:9", "64", 1)]);
 }
 

@@ -110,7 +110,7 @@ async fn retained_parent_for_route(
     observation.wait = Some(ActivityWait {
         class: None,
         native_type: Some("PAGELATCH_EX".into()),
-        elapsed_ms: Some(culprit_model::Counter::new(1)),
+        elapsed_ms: Some(culprit_model::Counter::new(1_000)),
         identified_resources: vec![resource.clone()],
         owners: vec![],
         resources: None,

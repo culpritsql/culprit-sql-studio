@@ -24,6 +24,8 @@ pub struct WaitCase<'a, Id, Row> {
     pub continues: Option<Id>,
     pub head: Option<WaitHead>,
     pub shown_by: &'a Row,
+    /// Everybody who waits in the group, whoever waited longest first.
+    pub waiting: Vec<&'a Row>,
 }
 
 impl<'a, S: ActivitySession, L: ActivityLock> Waits<'a, ActivityPoint<S, L>> {
@@ -60,12 +62,14 @@ impl<'a, S: ActivitySession, L: ActivityLock> Waits<'a, ActivityPoint<S, L>> {
             };
             if let Some((at, shown_by)) = shown {
                 continued.insert(at);
-                cases.push(WaitCase { continues: Some(case.id), head: case.head.cloned(), shown_by });
+                let waiting = self.groups[at].affected.clone();
+                cases.push(WaitCase { continues: Some(case.id), head: case.head.cloned(), shown_by, waiting });
             }
         }
         for (_, group) in self.groups.iter().enumerate().filter(|(at, _)| !continued.contains(at)) {
             if let Some(&shown_by) = group.affected.first() {
-                cases.push(WaitCase { continues: None, head: group.heads().first().copied().cloned(), shown_by });
+                let head = group.heads().first().copied().cloned();
+                cases.push(WaitCase { continues: None, head, shown_by, waiting: group.affected.clone() });
             }
         }
         cases

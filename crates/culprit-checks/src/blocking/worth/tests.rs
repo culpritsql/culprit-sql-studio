@@ -1,0 +1,185 @@
+use super::*;
+use crate::blocking::{
+    made_up_engine::{Point, request, waits_on},
+    watched,
+};
+use culprit_check_kit::incident_limit::WaitLimit;
+use culprit_model::UtcInstant;
+
+/// The name of what several requests wait for, or nothing.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Pool(Option<&'static str>);
+
+impl Trouble for Pool {
+    fn incident_limit(&self) -> Option<IncidentLimit> {
+        Some(IncidentLimit::Wait(WaitLimit::WAIT))
+    }
+    fn shared_trouble(&self) -> Option<Cow<'_, str>> {
+        self.0.map(Cow::Borrowed)
+    }
+}
+
+const SMALL: Pool = Pool(Some("small"));
+const LARGE: Pool = Pool(Some("large"));
+const ALONE: Pool = Pool(None);
+const NOTHING: [&str; 0] = [];
+
+fn waits(id: u32, elapsed_ms: Option<u64>) -> Point {
+    let mut row = request(&id.to_string());
+    waits_on(&mut row, vec![]);
+    row.wait.as_mut().unwrap().elapsed_ms = elapsed_ms.map(Counter::new);
+    row
+}
+
+/// So many sessions from `first` on, each of which has waited for so long.
+fn many(first: u32, count: u32, elapsed_ms: u64) -> Vec<Point> {
+    (first..first + count).map(|id| waits(id, Some(elapsed_ms))).collect()
+}
+
+/// Polls of one server, one after the other.
+#[derive(Default)]
+struct Polls {
+    last: Option<PollWatch>,
+}
+
+impl Polls {
+    /// The sessions that open a case at this minute.
+    fn take(&mut self, minute: u32, complete: bool, groups: &[(Pool, &[Point])]) -> Vec<String> {
+        self.look(minute, complete, groups, false)
+    }
+
+    fn look(&mut self, minute: u32, complete: bool, groups: &[(Pool, &[Point])], open: bool) -> Vec<String> {
+        let at = UtcInstant::parse(&format!("2026-11-13T11:{minute:02}:00Z")).unwrap();
+        let mut watch = watched(self.last.as_ref(), &"a".repeat(64), &at, complete);
+        let seen = groups.iter().flat_map(|(pool, rows)| {
+            rows.iter().map(|row| SharedWait { wait: *pool, shown_by: row, waiting: vec![row] })
+        });
+        let opened = worth_a_case(seen.collect(), |_| open, complete, self.last.as_ref(), &mut watch);
+        assert!(watch.is_valid());
+        let opened = opened.iter().map(|one| one.shown_by.key.session.id.clone()).collect();
+        self.last = Some(watch);
+        opened
+    }
+}
+
+#[test]
+fn one_session_that_waits_for_a_second_opens_a_case_at_once() {
+    assert_eq!(Polls::default().take(0, true, &[(SMALL, &many(60, 1, 1_000))]), ["60"]);
+    assert_eq!(Polls::default().take(0, true, &[(SMALL, &many(60, 4, 999))]), NOTHING);
+}
+
+#[test]
+fn five_sessions_open_a_case_only_when_the_next_poll_sees_five_again() {
+    let mut polls = Polls::default();
+    assert_eq!(polls.take(0, true, &[(SMALL, &many(60, 5, 3))]), NOTHING);
+    let mut others = many(70, 5, 3);
+    others[2] = waits(72, Some(90));
+    assert_eq!(polls.take(1, true, &[(SMALL, &others)]), ["72"], "other sessions, and the longest wait opens it");
+}
+
+#[test]
+fn a_poll_without_the_crowd_starts_the_count_again() {
+    let mut polls = Polls::default();
+    for (minute, sessions) in [(0, 5), (1, 4), (2, 5), (3, 0), (4, 5)] {
+        assert_eq!(polls.take(minute, true, &[(SMALL, &many(60, sessions, 3))]), NOTHING, "minute {minute}");
+    }
+    assert_eq!(polls.take(5, true, &[(SMALL, &many(60, 5, 3))]).len(), 1);
+}
+
+#[test]
+fn five_sessions_that_wait_for_two_things_are_no_crowd() {
+    let mut polls = Polls::default();
+    for minute in 0..3 {
+        let opened = polls.take(minute, true, &[(SMALL, &many(60, 3, 3)), (LARGE, &many(70, 2, 3))]);
+        assert_eq!(opened, NOTHING);
+    }
+    let mut polls = Polls::default();
+    polls.take(0, true, &[(SMALL, &many(60, 5, 3))]);
+    assert_eq!(polls.take(1, true, &[(LARGE, &many(60, 5, 3))]), NOTHING, "the other one is new");
+}
+
+#[test]
+fn an_incomplete_poll_neither_confirms_a_crowd_nor_clears_it() {
+    let crowd = many(60, 5, 3);
+    let mut polls = Polls::default();
+    polls.take(0, true, &[(SMALL, &crowd)]);
+    assert_eq!(polls.take(1, false, &[(SMALL, &crowd)]), NOTHING);
+    assert_eq!(polls.take(2, false, &[]), NOTHING);
+    assert_eq!(polls.take(3, true, &[(SMALL, &crowd)]).len(), 1);
+
+    let mut polls = Polls::default();
+    polls.take(0, false, &[(SMALL, &crowd)]);
+    assert_eq!(polls.take(1, true, &[(SMALL, &crowd)]), NOTHING, "the first complete one that sees it");
+}
+
+/// Polls that fail leave nothing behind, so the next complete one follows the last one that didn't.
+#[test]
+fn after_a_quarter_of_an_hour_without_a_poll_the_crowd_is_a_new_one() {
+    for (minute, opened) in [(14, 1), (15, 0)] {
+        let mut polls = Polls::default();
+        polls.take(0, true, &[(SMALL, &many(60, 5, 3))]);
+        assert_eq!(polls.take(minute, true, &[(SMALL, &many(60, 5, 3))]).len(), opened, "minute {minute}");
+    }
+}
+
+#[test]
+fn a_poll_that_is_taken_in_twice_is_still_one_poll() {
+    for (pool, rows) in [(SMALL, many(60, 5, 3)), (ALONE, vec![waits(60, None)])] {
+        let mut polls = Polls::default();
+        polls.take(0, true, &[(pool, &rows)]);
+        assert_eq!(polls.take(0, true, &[(pool, &rows)]), NOTHING);
+    }
+}
+
+/// One session with five requests is still one that waits.
+#[test]
+fn sessions_count_and_not_their_requests() {
+    let mut rows: Vec<_> = (0..5).map(|_| waits(60, Some(10))).collect();
+    for (number, row) in rows.iter_mut().enumerate() {
+        row.key.request.as_mut().unwrap().id = number.to_string();
+    }
+    let mut polls = Polls::default();
+    polls.take(0, true, &[(SMALL, &rows)]);
+    assert_eq!(polls.take(1, true, &[(SMALL, &rows)]), NOTHING);
+}
+
+#[test]
+fn sessions_that_share_nothing_are_no_crowd() {
+    let mut polls = Polls::default();
+    for minute in 0..3 {
+        assert_eq!(polls.take(minute, true, &[(ALONE, &many(60, 9, 999))]), NOTHING);
+    }
+}
+
+#[test]
+fn a_wait_without_a_measured_time_counts_when_two_polls_saw_the_same_request_in_it() {
+    let row = waits(60, None);
+    let after = |next: Point| {
+        let mut polls = Polls::default();
+        assert_eq!(polls.take(0, true, &[(ALONE, std::slice::from_ref(&row))]), NOTHING);
+        polls.take(1, true, &[(ALONE, &[next])])
+    };
+    assert_eq!(after(row.clone()), ["60"]);
+    let mut another_wait = row.clone();
+    another_wait.wait.as_mut().unwrap().native_type = Some("PAGE_LOCK".into());
+    assert_eq!(after(another_wait), NOTHING, "it may have gone on in between");
+    let mut another_request = row.clone();
+    another_request.key.request.as_mut().unwrap().generation = "request-60-b".into();
+    assert_eq!(after(another_request), NOTHING);
+    assert_eq!(after(waits(60, Some(20))), NOTHING, "the measured time says that it is another wait");
+}
+
+#[test]
+fn an_open_case_goes_on_below_the_limit() {
+    assert_eq!(Polls::default().look(0, true, &[(SMALL, &many(60, 1, 1))], true), ["60"]);
+}
+
+#[test]
+fn what_no_longer_fits_is_counted() {
+    let rows: Vec<_> = (0..70).map(|id| waits(id, None)).collect();
+    let mut polls = Polls::default();
+    polls.take(0, true, &[(ALONE, &rows)]);
+    let short = polls.last.unwrap().short;
+    assert_eq!((short.unmeasured.len(), short.left_out), (64, 6));
+    assert_eq!(short.unmeasured[0].wait_type, "ROW_LOCK");
+}

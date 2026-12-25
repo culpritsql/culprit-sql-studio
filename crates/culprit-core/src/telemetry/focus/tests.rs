@@ -799,7 +799,7 @@ fn coordinator_focus_cannot_accept_a_parallel_task_with_the_same_request_and_pag
         execution_context_id: 1,
         task_address: "0000000000000001".into(),
         wait_type: "PAGELATCH_EX".into(),
-        wait_duration_ms: Some(culprit_model::Counter::new(1)),
+        wait_duration_ms: Some(culprit_model::Counter::new(1_000)),
         resource: page.resource.clone(),
         resource_address: None,
         blocking_task_address: None,

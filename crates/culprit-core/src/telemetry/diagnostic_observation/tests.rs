@@ -33,6 +33,7 @@ mod canonical_positions;
 mod compiler_admission;
 mod current_request_work;
 mod investigations;
+mod limits;
 mod page_writers;
 mod partitions;
 mod planning;
@@ -69,7 +70,7 @@ fn actor() -> ActivityObservation {
         command: Some("INSERT".into()),
         last_request_age_ms: None,
         open_transactions: Some(0),
-        elapsed_ms: Some(culprit_model::Counter::new(1)),
+        elapsed_ms: Some(culprit_model::Counter::new(1_000)),
         transaction_age_ms: None,
         session_counters: ActivityCounters::default(),
         request_counters: Some(ActivityCounters::default()),
@@ -80,7 +81,7 @@ fn actor() -> ActivityObservation {
                 native: NativeIdentity::new("5:1:99"),
             }],
             native_type: Some("PAGELATCH_EX".into()),
-            elapsed_ms: Some(culprit_model::Counter::new(1)),
+            elapsed_ms: Some(culprit_model::Counter::new(1_000)),
             owners: vec![],
             resources: None,
         }),
@@ -263,7 +264,8 @@ fn a_poll_that_cannot_tell_whether_a_page_is_quiet_leaves_its_incident_uncertain
 
 #[test]
 fn everybody_who_waits_for_one_page_is_one_incident_until_it_was_quiet_for_fifteen_minutes() {
-    let first = observe(&frame(1, vec![page_waiter("51", 3), page_waiter("52", 40), page_waiter("53", 9)], true), None);
+    let first =
+        observe(&frame(1, vec![page_waiter("51", 3), page_waiter("52", 1_040), page_waiter("53", 9)], true), None);
     let [opened] = first.checkpoint.episodes.as_slice() else { panic!("one page, one incident") };
     let request = |reference: &DiagnosticEvidenceRef| match &reference.native_key {
         culprit_protocol::NativeRecordIdentity::Activity(key) => key.session.id.clone(),
@@ -293,7 +295,7 @@ fn everybody_who_waits_for_one_page_is_one_incident_until_it_was_quiet_for_fifte
     let over = observe(&frame(18, vec![], true), Some(&checkpoint));
     let [ended] = over.revisions.as_slice() else { panic!("fifteen quiet minutes end it") };
     assert_eq!((&ended.episode.id, ended.episode.lifecycle), (&opened.id, DiagnosticLifecycle::Resolved));
-    let again = observe(&frame(19, vec![page_waiter("80", 5)], true), Some(&over.checkpoint));
+    let again = observe(&frame(19, vec![page_waiter("80", 1_005)], true), Some(&over.checkpoint));
     let [new] = again.checkpoint.episodes.as_slice() else { panic!("a new incident") };
     let earlier = new.recurrence.as_ref().and_then(|case| case.earlier.as_ref()).unwrap();
     assert_ne!(new.id, opened.id);
@@ -566,7 +568,7 @@ fn a_short_native_page_wait_is_retained_without_claiming_an_owner_or_a_peak() {
     assert_eq!(first.focuses.len(), 1);
     assert_eq!(
         first.focuses[0].1.page_wait().unwrap().clone().participant.original.elapsed_ms,
-        Some(culprit_model::Counter::new(1))
+        Some(culprit_model::Counter::new(1_000))
     );
 }
 
@@ -578,14 +580,17 @@ fn lock_wait_actor() -> ActivityObservation {
     let wait = row.wait.as_mut().unwrap();
     wait.native_type = Some("native-lock".into());
     wait.identified_resources.clear();
-    wait.elapsed_ms = None;
     row
 }
 
 #[test]
 fn a_native_lock_point_does_not_require_an_owner_or_borrow_the_requests_age_as_wait_duration() {
-    let original = frame(1, vec![lock_wait_actor()], true);
-    let first = observe(&original, None);
+    let mut unmeasured = lock_wait_actor();
+    unmeasured.wait.as_mut().unwrap().elapsed_ms = None;
+    let before = observe(&frame(1, vec![unmeasured.clone()], true), None);
+    assert!(before.checkpoint.episodes.is_empty(), "the request is old, but nobody knows since when it waits");
+    let original = frame(2, vec![unmeasured], true);
+    let first = observe(&original, Some(&before.checkpoint));
     assert_eq!(first.checkpoint.episodes.len(), 1);
     let episode = &first.checkpoint.episodes[0];
     assert!(matches!(episode.signal, DiagnosticSignal::LockWait { .. }));
@@ -1079,7 +1084,7 @@ fn a_later_focused_frame_keeps_its_own_counters_and_never_manufactures_an_owner(
     assert_eq!(episode.analysis, DiagnosticAnalysisStatus::Partial);
     assert_eq!(episode.issue, Some(DiagnosticAnalysisIssue::EvidenceUnavailable));
     assert_eq!(episode.first, first.checkpoint.episodes[0].first);
-    assert_eq!(focus.participant().original.elapsed_ms, Some(culprit_model::Counter::new(1)));
+    assert_eq!(focus.participant().original.elapsed_ms, Some(culprit_model::Counter::new(1_000)));
     assert_eq!(episode.report.as_ref().unwrap().evidence(), &focused.2[0].0);
     let mut substituted = focused.2[0].1.clone();
     substituted.request.statement_identity = Some(NativeIdentity::new("different-statement"));

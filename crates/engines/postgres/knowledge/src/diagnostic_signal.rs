@@ -1,8 +1,10 @@
 //! The transaction metadata mechanism is recorded by the PostgreSQL activity reader.
 use crate::transaction_metadata::TransactionMetadataWait;
+use culprit_check_kit::incident_limit::{IncidentLimit, WaitLimit};
 use culprit_model::{ActivityKey, ActivityScopeBasis, NativeIdentity};
 use culprit_protocol::activity::ActivityPoint;
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 use ts_rs::TS;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
@@ -36,6 +38,21 @@ impl PostgresDiagnosticSignal {
     pub(crate) fn metadata_participant(&self) -> Option<(&ActivityKey, &NativeIdentity, TransactionMetadataWait)> {
         let Self::TransactionMetadataWait { key, statement_identity, mechanism } = self;
         Some((key, statement_identity.as_ref()?, *mechanism))
+    }
+
+    /// PostgreSQL doesn't measure this wait. So several sessions, or a second poll, have to show that it lasts.
+    pub fn incident_limit(&self) -> IncidentLimit {
+        let Self::TransactionMetadataWait { .. } = self;
+        IncidentLimit::Wait(WaitLimit::WAIT)
+    }
+
+    /// Everybody who waits for the same kind of metadata waits for the same small part of shared memory.
+    pub fn shared_trouble(&self) -> Cow<'_, str> {
+        let Self::TransactionMetadataWait { mechanism, .. } = self;
+        Cow::Borrowed(match mechanism {
+            TransactionMetadataWait::Subtransaction => "subtransaction",
+            TransactionMetadataWait::MultiXact => "multixact",
+        })
     }
 
     pub fn activity_key(&self) -> &ActivityKey {

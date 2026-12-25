@@ -16,7 +16,10 @@ pub mod output;
 pub mod queue;
 mod recurring;
 mod waits;
-pub use recurring::{EndedCase, MAX_ENDED_CASES, PollWatch, Recurrence, WatchMark};
+pub use recurring::{
+    EndedCase, MAX_ENDED_CASES, MAX_SHORT_WAITS, PollWatch, Recurrence, ShortWaits, UnmeasuredWait, WaitCrowd,
+    WatchMark,
+};
 pub use waits::{WaitHead, WaitNode, WaitPlace, WaitPosition};
 
 /// The authenticated owner and stream membership are established when the native frame is opened.

@@ -8,7 +8,8 @@ use super::{
     FocusedSnapshotHeader, PageTaskHolderFocus, PageWaitWriterFocus, Result, Serialize, SnapshotCaptureHeader,
     SourceObservation, SourceReadStages, TS, TelemetryRecord,
 };
-use culprit_checks::blocking::nobody_waits_for;
+use culprit_check_kit::incident_limit::{IncidentLimit, WaitLimit};
+use culprit_checks::blocking::{Trouble, nobody_waits_for};
 use culprit_model::{
     ActivityKey, UtcInstant,
     error_detail::CollectionStop,
@@ -24,6 +25,7 @@ use culprit_protocol::{
     ActivityCondition, CollectionTarget, NativeReadContext, NativeRecordIdentity, SourcePartition, blocking::WaitHead,
     collector_fleet::ActivityPolicy,
 };
+use std::borrow::Cow;
 mod episode;
 mod mssql;
 mod participants;
@@ -203,6 +205,34 @@ pub enum DiagnosticSignal {
     #[serde(untagged)]
     Postgres(PostgresDiagnosticSignal),
 }
+impl Trouble for DiagnosticSignal {
+    fn incident_limit(&self) -> Option<IncidentLimit> {
+        match self {
+            Self::LockWait { .. } => Some(IncidentLimit::Wait(WaitLimit::WAIT)),
+            // Sessions that wait for their own clients share nothing.
+            Self::ClientResultOutput { .. } => {
+                Some(IncidentLimit::Wait(WaitLimit { at_once: None, ..WaitLimit::WAIT }))
+            }
+            Self::Mssql(signal) => signal.incident_limit(),
+            Self::Postgres(signal) => Some(signal.incident_limit()),
+            // The policy already says how long a request has to run or to wait for these. The others don't come from a poll.
+            Self::Activity { .. } | Self::OriginalObservation { .. } => None,
+        }
+    }
+
+    fn shared_trouble(&self) -> Option<Cow<'_, str>> {
+        match self {
+            Self::Mssql(signal) => signal.shared_trouble(),
+            Self::Postgres(signal) => Some(signal.shared_trouble()),
+            // A poll that doesn't say whom they wait for can't say either that they wait for the same thing.
+            Self::LockWait { head, .. } => {
+                head.as_ref().and_then(|head| serde_json::to_string(head).ok()).map(Cow::Owned)
+            }
+            Self::ClientResultOutput { .. } | Self::Activity { .. } | Self::OriginalObservation { .. } => None,
+        }
+    }
+}
+
 impl DiagnosticSignal {
     fn validate_admission_source(
         &self,

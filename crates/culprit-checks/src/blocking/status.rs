@@ -1,5 +1,5 @@
 //! How urgent blocking is, from how many sessions wait and for how long.
-use culprit_check_kit::incident_limit::{WaitExtent, WaitLimit};
+use culprit_check_kit::incident_limit::WaitLimit;
 use culprit_model::{Counter, reports::dashboard::TileStatus};
 
 pub(crate) fn blocking_status(waiters: u32, longest_wait_ms: Option<f64>) -> TileStatus {
@@ -7,7 +7,7 @@ pub(crate) fn blocking_status(waiters: u32, longest_wait_ms: Option<f64>) -> Til
     let longest = longest_wait_ms.map(|ms| Counter::new(ms as u64));
     if longest_wait_ms.is_some_and(|ms| ms >= BAD_MS) {
         TileStatus::Bad
-    } else if WaitLimit::WAIT.is_reached_by(WaitExtent { sessions: waiters, longest, seen_twice: false }) {
+    } else if WaitLimit::WAIT.is_long(longest) || WaitLimit::WAIT.is_crowd(waiters) {
         TileStatus::Watch
     } else {
         TileStatus::Info

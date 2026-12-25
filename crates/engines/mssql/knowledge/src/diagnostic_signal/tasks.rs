@@ -9,7 +9,7 @@ use crate::request_work::page_waits::{
         plan::coordinator,
     },
 };
-use culprit_model::{ActivityKey, NativeIdentity, ObservationBounds, Result, i18n::Message};
+use culprit_model::{ActivityKey, Counter, NativeIdentity, ObservationBounds, Result, i18n::Message};
 use culprit_mssql_portable::capture::MssqlFocusedRecipeKind;
 use culprit_protocol::{
     DiagnosticEvidenceRef,
@@ -32,7 +32,12 @@ pub struct TaskPoint<'a> {
     database_writable: bool,
 }
 
-impl TaskPoint<'_> {
+impl<'a> TaskPoint<'a> {
+    /// The request of the task, and how long the task had waited.
+    pub fn waited(&self) -> (&'a ActivityKey, Option<Counter>) {
+        (self.actor, self.task.wait_duration_ms)
+    }
+
     pub fn observed_at(&self) -> &str {
         &self.task.observed_at
     }

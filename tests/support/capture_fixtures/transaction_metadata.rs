@@ -1,16 +1,15 @@
 //! One source-free corpus for native cache/SLRU/xmin evidence. These controlled rows are not native qualification.
 use super::{
     ActivityObservation, ActivitySessionContext, ActivityWait, CollectionDescription, DiagnosticActivityRow,
-    DiagnosticEpisode, ExportedRecord, PostgresSubtransactionCache, PostgresTransactionMetadata, SessionNativeContext,
-    SnapshotCaptureHeader, SnapshotDataset, SourceObservation, SourceReadExecutionScope, SourceReadFocus,
-    SourceReadQuestion, StateSnapshotDescription, TelemetryRecord, observe_diagnostic_activity,
+    DiagnosticCheckpoint, DiagnosticEpisode, ExportedRecord, PostgresSubtransactionCache, PostgresTransactionMetadata,
+    SessionNativeContext, SnapshotCaptureHeader, SnapshotDataset, SourceObservation, SourceReadExecutionScope,
+    SourceReadFocus, SourceReadQuestion, StateSnapshotDescription, TelemetryRecord, observe_diagnostic_activity,
 };
 use crate::capture_fixtures::{activity::activity_observation, observations::retention_evidence};
-use culprit_core::telemetry::NativeDataset;
-use culprit_core::telemetry::{PostgresAnswer, SourceReadAnswer};
+use culprit_core::telemetry::{DiagnosticSignal, NativeDataset, PostgresAnswer, SourceReadAnswer};
 use culprit_model::Counter;
 use culprit_model::{
-    ActivityKey, ActivityScopeBasis, CaptureIdentity, CaptureRevision, NativeActivityIdentity,
+    ActivityKey, ActivityScopeBasis, CaptureIdentity, CaptureRevision, NativeActivityIdentity, UtcInstant,
     coverage::StateSourceCoverage,
     error_detail::CollectionStop,
     identity::{BlockingRequestState, NativeIdentity, SharedResourceIdentity, SharedResourceKind},
@@ -122,6 +121,36 @@ fn actor(pid: &str, mechanism: Option<TransactionMetadataWait>) -> ActivityObser
 pub fn transaction_metadata_original(mechanism: TransactionMetadataWait) -> TransactionMetadataOriginal {
     transaction_metadata_original_at(mechanism, "2020-01-01T12:00:00Z", "2020-01-01T12:00:01Z")
 }
+/// What stays of the poll before this one, if it already showed the same wait. PostgreSQL doesn't say how long such a wait
+/// lasts, so an incident begins when the second poll in a row shows it.
+pub fn seen_by_the_poll_before(source: &CollectionDescription, actor: &ActivityObservation) -> DiagnosticCheckpoint {
+    let mut source = source.clone();
+    let SourceObservation::Activity { snapshot, .. } = &mut source.observation else { unreachable!() };
+    let at = UtcInstant::parse(&snapshot.at).unwrap().datetime() - std::time::Duration::from_secs(15);
+    let at = UtcInstant::from_datetime(at).unwrap();
+    for time in [&mut snapshot.observed_from, &mut snapshot.observed_until, &mut snapshot.at] {
+        *time = at.to_string();
+    }
+    let capture = CaptureIdentity {
+        observation_id: "the-poll-before".into(),
+        revision: Some(CaptureRevision {
+            outbox_id: digest(b"the poll before"),
+            owner_epoch: "1".into(),
+            sequence: "1".into(),
+        }),
+    };
+    let roster = culprit_portable_roster::builtin_roster();
+    let engine = roster.require(&source.target.engine()).unwrap();
+    let record = ExportedRecord::new_in(&source, &capture, actor.clone().into(), engine).unwrap();
+    let manifest = digest(b"the manifest of the poll before");
+    let reference = DiagnosticEvidenceRef::from_export(&source, &manifest, &record, 0).unwrap();
+    let rows = [DiagnosticActivityRow { reference: &reference, observation: actor }];
+    let (capture, policy) = (reference.capture_ref(), ActivityPolicy::default());
+    let update = observe_diagnostic_activity(&source, &capture, &rows, None, &policy, at.as_str()).unwrap();
+    let waits = |episode: &DiagnosticEpisode| matches!(episode.signal, DiagnosticSignal::Postgres(_));
+    assert!(!update.checkpoint.episodes.iter().any(waits));
+    update.checkpoint
+}
 pub fn transaction_metadata_original_at(
     mechanism: TransactionMetadataWait,
     at: &str,
@@ -185,7 +214,7 @@ pub fn transaction_metadata_original_at(
         &source,
         &basis.capture_ref(),
         &[DiagnosticActivityRow { reference: &basis, observation: &actor }],
-        None,
+        Some(&seen_by_the_poll_before(&source, &actor)),
         &ActivityPolicy::default(),
         analyzed_at,
     )

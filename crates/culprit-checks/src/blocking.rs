@@ -13,6 +13,7 @@ mod recurring;
 mod status;
 mod waits;
 mod wording;
+mod worth;
 pub use activity::from_activity;
 pub use cases::{OpenCase, WaitCase};
 pub(crate) use focus::focused_root;
@@ -26,3 +27,4 @@ pub use recurring::{
 pub(crate) use status::blocking_status;
 pub use waits::{Waits, longest_of_each, waits_for_lock};
 pub use wording::{code_label, statement_label};
+pub use worth::{Candidate, Trouble, Waiting, Worth, worth_a_case, worth_opening};

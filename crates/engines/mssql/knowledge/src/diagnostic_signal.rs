@@ -1,10 +1,12 @@
 //! Native request diagnostics and parallel task evidence for SQL Server.
 use crate::request_work::page_waits::MssqlPageTaskWait;
+use culprit_check_kit::incident_limit::{IncidentLimit, WaitLimit};
 use culprit_model::wait_resources::{ObservedWaitResource, WaitResourceKind};
 use culprit_model::{ActivityKey, ActivityScopeBasis, NativeIdentity};
 use culprit_protocol::activity::{ActivityPoint, CodeIdentity, RequestWork};
 use culprit_protocol::{ActivityWaitClass, DiagnosticEvidenceRef, NativeRecordIdentity, TelemetryStream};
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 use ts_rs::TS;
 
 mod focus;
@@ -137,6 +139,33 @@ impl MssqlDiagnosticSignal {
         match self {
             Self::PageWait { resource, .. } => Some(resource),
             _ => None,
+        }
+    }
+
+    /// From when on it opens an incident. `None` where nobody has set a limit yet.
+    pub fn incident_limit(&self) -> Option<IncidentLimit> {
+        match self {
+            Self::PageWait { .. } | Self::PageTaskWait { .. } => Some(IncidentLimit::Wait(WaitLimit::WAIT)),
+            Self::RequestMemory { .. }
+            | Self::CompilationAdmission { .. }
+            | Self::WorkerStarvation { .. }
+            | Self::LogRateGovernance { .. } => None,
+        }
+    }
+
+    /// What this request has in common with others in the same trouble.
+    pub fn shared_trouble(&self) -> Option<Cow<'_, str>> {
+        let page = |resource: &ObservedWaitResource| {
+            let awaited = if resource.kind == WaitResourceKind::PageIo { "storage" } else { "memory" };
+            Some(Cow::Owned(format!("{awaited} page {}", resource.native.id)))
+        };
+        match self {
+            Self::PageWait { resource, .. } => page(resource),
+            Self::PageTaskWait { task, .. } => page(&task.resource),
+            Self::RequestMemory { .. }
+            | Self::CompilationAdmission { .. }
+            | Self::WorkerStarvation { .. }
+            | Self::LogRateGovernance { .. } => None,
         }
     }
 

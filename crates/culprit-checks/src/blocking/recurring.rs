@@ -16,7 +16,7 @@ use culprit_protocol::{
 use std::cmp::Reverse;
 
 /// Nobody was seen to wait for so long, so the trouble is over.
-const QUIET_MS: u64 = 15 * 60 * 1_000;
+pub(super) const QUIET_MS: u64 = 15 * 60 * 1_000;
 /// A poll says this much at most about the time before it. The time between two polls that lie further apart, because
 /// others failed, isn't quiet.
 const POLL_COVERS_MS: u64 = 2 * 60 * 1_000;
@@ -25,18 +25,13 @@ const POLL_COVERS_MS: u64 = 2 * 60 * 1_000;
 pub struct SharedWait<'a, Wait, Row> {
     /// Of the request that shows it.
     pub wait: Wait,
-    /// The request that waited longest.
+    /// The request that shows it, which waited longest.
     pub shown_by: &'a Row,
-    pub waiters: u32,
+    pub waiting: Vec<&'a Row>,
 }
 
 /// What the polls have covered with this one, which is at `at`.
-pub fn watched(
-    previous: Option<&PollWatch>,
-    scope_id: &str,
-    at: &UtcInstant,
-    sees_every_session: bool,
-) -> PollWatch {
+pub fn watched(previous: Option<&PollWatch>, scope_id: &str, at: &UtcInstant, sees_every_session: bool) -> PollWatch {
     let previous = previous.filter(|watch| watch.scope_id == scope_id);
     let before = previous.map_or(NOTHING, |watch| watch.reached);
     let gap = previous.filter(|_| sees_every_session).map(|watch| at.datetime() - watch.at.datetime());
@@ -49,6 +44,8 @@ pub fn watched(
             covered_ms: Counter::new(before.covered_ms.get().saturating_add(covered.min(POLL_COVERS_MS))),
         },
         ended: previous.map(|watch| watch.ended.clone()).unwrap_or_default(),
+        // An incomplete poll doesn't show that a wait is gone.
+        short: previous.filter(|_| !sees_every_session).map(|watch| watch.short.clone()).unwrap_or_default(),
     }
 }
 
@@ -63,8 +60,8 @@ pub fn shared_waits<'a, Wait, S, L>(
     let mut shared: Vec<SharedWait<'a, Wait, ActivityPoint<S, L>>> = Vec::new();
     for (wait, row) in waits {
         match shared.iter_mut().find(|one| resource(&one.wait) == resource(&wait)) {
-            Some(one) => one.waiters = one.waiters.saturating_add(1),
-            None => shared.push(SharedWait { wait, shown_by: row, waiters: 1 }),
+            Some(one) => one.waiting.push(row),
+            None => shared.push(SharedWait { wait, shown_by: row, waiting: vec![row] }),
         }
     }
     shared
@@ -148,10 +145,7 @@ const NOTHING: WatchMark = WatchMark { polls: 0, covered_ms: Counter::new(0) };
 fn since(case: &Recurrence, watch: &PollWatch) -> WatchMark {
     let (last, now) = (&case.last, &watch.reached);
     let last = if last.polls < now.polls && last.covered_ms <= now.covered_ms { last } else { &NOTHING };
-    WatchMark {
-        polls: now.polls - last.polls,
-        covered_ms: Counter::new(now.covered_ms.get() - last.covered_ms.get()),
-    }
+    WatchMark { polls: now.polls - last.polls, covered_ms: Counter::new(now.covered_ms.get() - last.covered_ms.get()) }
 }
 
 #[cfg(test)]

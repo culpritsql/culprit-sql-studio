@@ -64,7 +64,7 @@ pub fn output_grant_original() -> OutputGrantOriginal {
     let wait = actor.wait.as_mut().unwrap();
     wait.class = None;
     wait.native_type = Some("ASYNC_NETWORK_IO".into());
-    wait.elapsed_ms = Some(Counter::new(27));
+    wait.elapsed_ms = Some(Counter::new(1_000));
     wait.resources = None;
     let original = ExportedRecord::new_in(
         &source,

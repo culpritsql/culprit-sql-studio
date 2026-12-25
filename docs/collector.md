@@ -2047,6 +2047,21 @@ recorded work can stay pending. Failed or partial absence cannot clear
 an episode. Absence-based recovery requires the matching native source, epoch, population and measurement scope;
 an old epoch is not declared healthy when a different source generation is observed.
 
+Every busy database has short waits all the time, so a poll opens an incident for a wait only in one of these cases:
+
+- One request has waited for at least one second.
+- At least five requests wait for the same thing in two complete polls in a row. They needn't be the same requests.
+- The engine doesn't measure how long the wait lasts, and two polls in a row show the same request in the same kind of
+  wait.
+
+A failed or partial poll in between neither counts nor starts over, but the second sighting has to come within 15 minutes.
+Waits below these limits stay in the recorded activity. An incident that is already open goes on below them.
+
+Everybody who waits behind the same session is one incident, for as long as that session's transaction goes on. Everybody
+who waits for the same page is one incident too. Such waits come and go within milliseconds, so one poll without them
+says little: the incident ends when the polls have covered 15 minutes without a wait for the page. If the wait returns
+later, a new incident names the previous one.
+
 An incident can owe several different follow-up questions. Each keeps its own original evidence, admission,
 result and answer. Completing one question does not discard another or replace the original analysis. All questions
 share the existing resource budget and scheduler; adding a question does not grant another production-read
@@ -2856,7 +2871,7 @@ fleet` has no metrics. It reports the same event, and `samples` in it is the cou
 
 - `clock-went-back`: the server's clock is behind the last sample, for example after a failover. The sample opens and
   extends no incident. Ongoing blocking and long-running sessions still end as soon as a complete sample no longer shows
-  them. Other incidents go on once the clock has caught up. An incident that such a sample shows for the first time
+  them, and waits for a page after 15 quiet minutes. Other incidents go on once the clock has caught up. An incident that such a sample shows for the first time
   isn't recorded; if a later sample still shows it, it starts there.
 - `history-missing`: the archive answers, but an object that the diagnosis needs is gone, too large or doesn't match its
   digest. Incidents that need it become uncertain, or are left out when nothing else is known about them, and a question
