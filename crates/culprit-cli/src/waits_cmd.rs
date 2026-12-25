@@ -10,7 +10,7 @@ use culprit_model::disclosure::SqlDisclosure;
 use culprit_model::{
     error::{Error, Result},
     format,
-    resources::{FileIo, Replica, ReplicaRole, Signal, SignalStatus, SignalUnit},
+    resources::{Replica, ReplicaRole, Signal, SignalStatus, SignalUnit},
     t,
     waits::{SignalScope, WaitsReport},
 };
@@ -232,7 +232,7 @@ fn report_text(
     body.push_str(&overview.termination_text());
     if let Some(p) = pressure {
         write_signals(&mut body, &t!("cli.waits.health"), p, &p.signals);
-        write_storage(&mut body, &p.files);
+        write_storage(&mut body, p);
         write_replicas(&mut body, &p.replicas);
     }
     body.push_str(&overview.operations_text());
@@ -321,7 +321,9 @@ pub fn value(s: &Signal) -> String {
 }
 
 /// Latency per file, slowest first: what reads and writes took on average since startup.
-fn write_storage(body: &mut String, files: &[FileIo]) {
+fn write_storage(body: &mut String, pressure: &Pressure) {
+    const SHOWN: usize = 12;
+    let files = &pressure.files;
     if files.is_empty() {
         return;
     }
@@ -334,7 +336,7 @@ fn write_storage(body: &mut String, files: &[FileIo]) {
         _ if n.is_finite() && n > 0.0 => format!("{:>9} × {:<6}", t!("cli.waits.untimed"), format::count(n)),
         _ => format!("{:>18}", ""),
     };
-    for f in files.iter().take(12) {
+    for f in files.iter().take(SHOWN) {
         let valid = f.context.is_valid();
         let name = match &f.database {
             Some(db) if !f.name.starts_with(db.as_str()) => format!("{db} · {}", f.name),
@@ -347,6 +349,10 @@ fn write_storage(body: &mut String, files: &[FileIo]) {
             t!("cli.waits.reads", reads = avg(valid, f.read_ms, f.reads)),
             t!("cli.waits.writes", writes = avg(valid, f.write_ms, f.writes))
         );
+    }
+    let more = pressure.file_count().saturating_sub(SHOWN);
+    if more > 0 {
+        let _ = writeln!(body, "  {}", t!("cli.waits.more_files", n = more, count = format::count(more as f64)));
     }
 }
 
@@ -385,4 +391,47 @@ fn short(text: &str, max: usize) -> String {
         return text.to_string();
     }
     format!("{}…", text.chars().take(max - 1).collect::<String>())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use culprit_model::{
+        FileKind,
+        resources::{FileIo, FileIoContext},
+    };
+
+    #[test]
+    fn storage_says_how_many_files_it_does_not_show() {
+        let file = |at: usize| FileIo {
+            name: format!("data-{at}"),
+            kind: FileKind::Data,
+            context: FileIoContext::STORAGE,
+            database: None,
+            reads: 1.0,
+            read_ms: Some(1.0),
+            queued_read_ms: None,
+            read_bytes: None,
+            writes: 0.0,
+            write_ms: None,
+            queued_write_ms: None,
+            write_bytes: None,
+            logical_size: None,
+            maximum_size: None,
+            scope: None,
+            stats_reset: None,
+            write_operation: None,
+        };
+        let written = |count: usize| {
+            let mut pressure = Pressure::default();
+            pressure.keep_files((0..count).map(file).collect());
+            let mut body = String::new();
+            write_storage(&mut body, &pressure);
+            (body.matches("data-").count(), body.lines().last().unwrap().trim().to_owned())
+        };
+        let more = |n: usize| t!("cli.waits.more_files", n = n, count = n.to_string());
+        assert!(written(12).1.starts_with("data-"));
+        assert_eq!(written(13), (12, more(1)));
+        assert_eq!(written(40), (12, more(28)));
+    }
 }

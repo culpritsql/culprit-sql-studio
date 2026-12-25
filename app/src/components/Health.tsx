@@ -98,7 +98,7 @@ export function HealthTab({ pressure, resources, report, engineLabel, engine, cl
         <p className="muted health-note">{t("ui.health.cpu_unmeasured")}</p>
       )}
       {pressure?.oldest_transaction && <OpenTransactionCard txn={pressure.oldest_transaction} status={findingStatus(worstFinding(report, (f) => f.facts?.signal_slot === "held-cleanup"))} />}
-      {engine && <StorageLatency files={pressure?.files ?? []} engine={engine} report={report} />}
+      {engine && <StorageLatency files={pressure?.files ?? []} unlisted={pressure?.unlisted_files} engine={engine} report={report} />}
       <Replication replicas={pressure?.replicas ?? []} report={report} />
       {presentation.lead}
       {resources.length >= 4 && <ResourceCharts samples={resources} signals={signals} />}

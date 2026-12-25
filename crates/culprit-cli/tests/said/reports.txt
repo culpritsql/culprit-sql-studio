@@ -564,6 +564,7 @@ Storage (average per operation, since start)
   mysql/undo_002                     reads      8 µs × 718     writes     78 µs × 57    
   shop/customers.ibd                 reads      9 µs × 729     writes                   
   mysql/ibdata1                      reads     19 µs × 17      writes    199 µs × 31    
+  … 12 more files
 $ culprit --format text findings x --report fixtures/sqlite-demo.report.json
 5 opportunities. The top ones account for 43.9 s of database time over the 90 minutes the Rails log covers (99%).
 

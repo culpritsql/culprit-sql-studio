@@ -156,8 +156,16 @@ pub fn list_waits(record: &mut Value) {
         }
     }
     if let Some(Value::Object(pressure)) = record.get_mut("pressure") {
+        let unlisted: u64 = pressure
+            .get("unlisted_files")
+            .and_then(Value::as_array)
+            .map_or(0, |others| others.iter().filter_map(|others| others["files"].as_u64()).sum());
+        let listed = pressure.get("files").and_then(Value::as_array).map_or(0, Vec::len);
         *pressure =
             keep(Value::Object(std::mem::take(pressure)), &["signals", "files", "replicas", "oldest_transaction"]);
+        if unlisted > 0 {
+            pressure.insert("files_total".into(), json!(listed as u64 + unlisted));
+        }
     }
     keep_in_rows(record, "/pressure/signals", SIGNAL);
     keep_in_rows(record, "/pressure/files", FILE);
@@ -745,6 +753,23 @@ mod tests {
         }
         let pressure = json!({ "files": [1, 2], "files_total": 3, "signals": [1, 2] });
         assert_eq!(record, json!({ "tables": [1, 2], "tables_total": 3, "pressure": pressure }));
+    }
+
+    #[test]
+    fn the_files_of_a_scan_say_how_many_were_read_also_when_the_scan_does_not_list_them() {
+        let total = |listed: usize, unlisted: Value| {
+            let mut record = json!({ "pressure": { "files": vec![json!({ "name": "data" }); listed] } });
+            if !unlisted.is_null() {
+                record["pressure"]["unlisted_files"] = unlisted;
+            }
+            super::list_waits(&mut record);
+            assert!(record["pressure"].get("unlisted_files").is_none());
+            assert_eq!(record["pressure"]["files"].as_array().unwrap().len(), listed.min(12));
+            record["pressure"].get("files_total").and_then(Value::as_u64)
+        };
+        assert_eq!(total(12, Value::Null), None);
+        assert_eq!(total(24, Value::Null), Some(24));
+        assert_eq!(total(24, json!([{ "files": 2 }, { "files": 5 }])), Some(31));
     }
 
     #[test]

@@ -376,6 +376,7 @@
   "cli.waits.host": "host CPU user {user}, system {system}; host memory available {available} of {total}",
   "cli.waits.kept": "{size} kept",
   "cli.waits.log_reuse": "Log reuse reason: {reason}",
+  "cli.waits.more_files": "{n, plural, one {… {count} more file} other {… {count} more files}}",
   "cli.waits.multixact": "{age} MultiXact IDs old when scanned (independent of ordinary XID age).",
   "cli.waits.name_one": "Name the connection to sample",
   "cli.waits.name_or_file": "Name a connection, or pass --file",

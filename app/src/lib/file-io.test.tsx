@@ -34,6 +34,16 @@ test("the storage panel says what the report says, whatever the files would aver
   expect(evidence).not.toContain("beyond-lead");
 });
 
+test("the storage panel says how many files it doesn't show", () => {
+  const files = Array.from({ length: 13 }, (_, n) => file(`file-${n}`));
+  const panel = (props: object) => renderToStaticMarkup(createElement(StorageLatency, { files, engine: "mssql", report: reportSaying("Said."), ...props }));
+  const said = (shown: number, total: number) => t("ui.beyond_time.storage.shown", { shown: String(shown), total: String(total) });
+  expect(panel({})).toContain(said(12, 13));
+  expect(panel({ compact: true })).toContain(said(8, 13));
+  expect(panel({ unlisted: [{ files: 2, total: file("") }, { files: 3, total: file("", { kind: "log" }) }] })).toContain(said(12, 18));
+  expect(panel({ files: files.slice(0, 12) })).not.toContain("Showing");
+});
+
 test("a storage row's identity includes the full native context", () => {
   const write = file("log", { kind: "log", writes: 1000, write_ms: 2000 });
   const flush = { ...write, write_operation: "flush" as const };

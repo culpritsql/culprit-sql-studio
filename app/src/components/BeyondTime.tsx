@@ -3,6 +3,7 @@ import type { Engine } from "../gen/Engine";
 import type { FileIo } from "../gen/FileIo";
 import type { Replica } from "../gen/Replica";
 import type { Report } from "../gen/Report";
+import type { UnlistedFiles } from "../gen/UnlistedFiles";
 import { evidencePresentation, constraintLabel } from "../lib/engines";
 import { bytes, count, duration, storageLatency } from "../lib/format";
 import { t } from "../lib/i18n";
@@ -84,13 +85,14 @@ function NativeFileFacts({ file }: { file: FileIo }) {
  * the counts mean is said once under the table for the accounting most files share, and on a row only when that file
  * counts differently. `compact` is the evidence of a finding, whose own title says what the times mean.
  */
-export function StorageLatency({ files, engine, report, compact }: { files: FileIo[]; engine: Engine; report: Report; compact?: boolean }) {
+export function StorageLatency({ files, unlisted = [], engine, report, compact }: { files: FileIo[]; unlisted?: UnlistedFiles[]; engine: Engine; report: Report; compact?: boolean }) {
   if (files.length === 0) return null;
   const lead = report.summary.storage;
   const written = files.filter((f) => f.writes > 0);
   const hasFlushes = written.some((f) => f.write_operation === "flush");
   const writeHeading = hasFlushes ? (written.every((f) => f.write_operation === "flush") ? t("ui.beyond_time.flushes") : t("ui.beyond_time.writes_flushes")) : t("ui.beyond_time.writes");
   const shown = files.slice(0, compact ? 8 : 12);
+  const more = files.length - shown.length + unlisted.reduce((sum, others) => sum + others.files, 0);
   const common = commonIoContext(shown);
   return (
     <section className="io-panel">
@@ -129,7 +131,7 @@ export function StorageLatency({ files, engine, report, compact }: { files: File
           );
         })}
       </div>
-      {shown.length < files.length && <p className="io-foot">{t("ui.beyond_time.storage.shown", { shown: String(shown.length), total: String(files.length) })}</p>}
+      {more > 0 && <p className="io-foot">{t("ui.beyond_time.storage.shown", { shown: String(shown.length), total: String(shown.length + more) })}</p>}
       {common && <p className="io-foot">{ioContext(common)}</p>}
     </section>
   );
@@ -222,7 +224,7 @@ export function SignalEvidence({ report, finding, nativeEvidence }: FindingEvide
       return p?.files?.length ? (
         <section>
           <h3>{t("ui.beyond_time.evidence")}</h3>
-          <StorageLatency files={p.files} engine={snapshot.server.engine} report={report} compact />
+          <StorageLatency files={p.files} unlisted={p.unlisted_files} engine={snapshot.server.engine} report={report} compact />
         </section>
       ) : null;
     case "replica-lag":
