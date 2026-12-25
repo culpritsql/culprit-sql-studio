@@ -53,12 +53,11 @@ pub(crate) async fn leave_unasked(
     issue: DiagnosticAnalysisIssue,
 ) -> Result<()> {
     let at = culprit_collector::clock::now().to_rfc3339();
-    if episode.leave_unasked(followup, issue.clone(), &at)?.is_none()
-        // The next poll brings another sample.
-        || outbox.hold_diagnostic_input(sample, DIAGNOSTIC_CONTROLLER_VERSION).await?.is_none()
-    {
+    if episode.leave_unasked(followup, issue.clone(), &at)?.is_none() {
         return Ok(());
     }
+    // The next poll brings another sample.
+    let Some(sample) = sample_for(outbox, episode, sample).await? else { return Ok(()) };
     let refused = outbox
         .files
         .run(|| {
@@ -74,6 +73,24 @@ pub(crate) async fn leave_unasked(
         .await?;
     report(outbox, refused);
     Ok(())
+}
+
+/// The sample that a decision about this incident is saved with. The answer to a question changes only the incident that
+/// it was asked for. When such an answer came last, the sample that saw this incident last takes its place.
+async fn sample_for(
+    outbox: &mut Outbox,
+    episode: &DiagnosticEpisode,
+    last: &DiagnosticCaptureRef,
+) -> Result<Option<DiagnosticCaptureRef>> {
+    for sample in [last, &episode.latest.capture_ref()] {
+        let held = outbox.hold_diagnostic_input(sample, DIAGNOSTIC_CONTROLLER_VERSION).await?;
+        if let Some(input) = held
+            && input.investigation_intent()?.is_none()
+        {
+            return Ok(Some(input.parent));
+        }
+    }
+    Ok(None)
 }
 
 enum AnalysisChange {
