@@ -1804,7 +1804,7 @@ mod tests {
                 CaseVerdict, DerivedCase, DerivedConfidence, DerivedImpact,
                 participants::{
                     DerivedActor, DerivedParticipant, DerivedParticipantStatement, DerivedParticipants,
-                    DerivedStatement, DerivedWhen,
+                    DerivedSharedWait, DerivedStatement, DerivedWaitCount, DerivedWhen,
                 },
             },
             reports::incident_history_report::IncidentHistoryReport,
@@ -1847,7 +1847,7 @@ mod tests {
             )
             .reported_by(Some(client), original.clone())
         };
-        // The saved text still has its literal, so `/api/archive/incident` must actively run `redact_for_grammar`.
+        // The saved text still has its literal, so `/api/archive/incident` must actively run `redact_for_sharing`.
         let mut waited = participant("61", DerivedParticipantRole::Affected);
         waited.statements.push(DerivedParticipantStatement::Suffered {
             statement: DerivedStatement::new(DefinitionPayload::Available {
@@ -1860,6 +1860,17 @@ mod tests {
         let mut participants = DerivedParticipants::default();
         participants.entries.push(waited);
         participants.entries.push(participant("70", DerivedParticipantRole::LastKnownBlocker));
+        participants.shared_waits.push(DerivedSharedWait {
+            observed_at: "2020-01-01T12:00:00Z".into(),
+            resource: disclosure_probe::locked_row(),
+            object: Some("dbo.orders".into()),
+            object_seen_at: None,
+            object_kind: None,
+            being_changed: None,
+            by_type: vec![DerivedWaitCount { wait_type: "LCK_M_U".into(), waiters: 1 }],
+            longest_ms: None,
+            evidence: vec![original.clone()],
+        });
         let base_report = IncidentReadReport {
             database: expected_db.clone(),
             from: "2020-01-01T11:55:00Z".into(),
@@ -1972,6 +1983,7 @@ mod tests {
         let wire = String::from_utf8(ok_resp.body).unwrap();
         assert!(!wire.contains("CANARY_INCIDENT_SECRET"), "/api/archive/incident leaked a literal: {wire}");
         assert_eq!(disclosure_probe::violation(&wire), None, "/api/archive/incident");
+        assert!(wire.contains(disclosure_probe::LOCKED_ROW), "{wire}");
         let ok_json: serde_json::Value = serde_json::from_str(&wire).unwrap();
         let shown = ok_json["report"]["incidents"][0]["case"]["participants"]["entries"].as_array().unwrap();
         assert_eq!(shown.len(), 2);

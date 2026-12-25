@@ -32,6 +32,13 @@ impl DerivedWaitResource {
         }
     }
 
+    pub(super) fn hide_value(&mut self) {
+        match self {
+            Self::Identified { resource } => resource.hide_value(),
+            Self::Lock { .. } | Self::GraphLock { .. } => {}
+        }
+    }
+
     pub(super) fn redact(&mut self) {
         match self {
             Self::Identified { resource } => public(resource),

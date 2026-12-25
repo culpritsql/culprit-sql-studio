@@ -4,6 +4,7 @@
 
 use super::super::demo::{Demo, fixture};
 use super::{EveryStatement, SavedWorkspace, compare};
+use crate::test_support::disclosure_probe;
 use culprit_checks::history::trends::PlanHotspot;
 use culprit_core::{ChangeEvent, Changes, LiveState, QueryProgress, Report, SnapshotAcquisition};
 use culprit_model::changes::{
@@ -68,8 +69,8 @@ impl Recorded {
         recorded
     }
 
-    /// Two requests of one session that both wait, somebody who waits alone and far longer than the recorded sessions
-    /// and whose SQL this login may not see,
+    /// Two requests of one session that both wait, somebody who waits alone for a row and far longer than the recorded
+    /// sessions and whose SQL this login may not see,
     /// a step whose progress nobody measured (a fraction alone would be worked out again from the rows), and the
     /// recipes of the texts. An engine words those itself, so a recipe that shows every name stands for its own.
     fn add_what_the_recordings_lack(&mut self) {
@@ -79,6 +80,7 @@ impl Recorded {
                 id: "9001".into(),
                 blocked_by: Some("9002".into()),
                 wait_ms: Some(600_000.0),
+                wait_resources: Some(vec![disclosure_probe::locked_row()]),
                 activity_key: None,
                 action_target: None,
                 sql: None,

@@ -13,6 +13,7 @@ use culprit_core::{Report, ReportSection, ResolvedReport, SectionSet, SnapshotDr
 use culprit_model::disclosure::SqlDisclosure;
 use culprit_model::engine_owners::OwnerVisitor;
 use culprit_model::redact::{public, redact_native_identity};
+use culprit_model::wait_resources::ObservedWaitResource;
 use culprit_model::{LocalizedText, SectionBody, SectionStatus};
 use culprit_model::{
     check_evidence::CheckAssessment,
@@ -569,7 +570,7 @@ pub fn live(live: &mut culprit_core::LiveState, policy: SqlDisclosure) {
             case,
         } = chain;
         if let Some(case) = case.as_deref_mut().filter(|_| !policy.allows_original()) {
-            case.redact_for_grammar(policy.grammar());
+            case.redact_for_sharing(policy.grammar());
         }
         public((head_kind, head_ms, transaction_ms, waiters, longest_wait_ms, status, wait_type));
         hide_secrets([head]);
@@ -629,7 +630,7 @@ fn live_session(session: &mut culprit_protocol::Session, policy: SqlDisclosure) 
     public((user, application, host, maintenance, waiting_on_lock));
     *activity_key = None;
     *action_target = None;
-    *wait_resources = None;
+    wait_resources.iter_mut().flatten().for_each(ObservedWaitResource::hide_value);
     hide_secrets([id]);
     *blocked_by = blocked_by.as_deref().map(|name| without_secrets(name).into_owned());
     *database = database.as_deref().map(|name| without_secrets(name).into_owned());

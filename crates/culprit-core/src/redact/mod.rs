@@ -75,6 +75,9 @@ use culprit_protocol::redact::FactShareDisposition;
 /// Ordinary export retains native evidence. Only this explicit sharing boundary withdraws private context.
 pub(crate) fn redact_activity_context_for_sharing(observation: &mut crate::telemetry::ActivityObservation) {
     culprit_model::hide_secrets(&mut observation.database);
+    if let Some(wait) = &mut observation.wait {
+        wait.hide_values_of_locks();
+    }
     if let Some(session) = observation.session_context.as_deref_mut() {
         if let Some(library) = &mut session.client_library {
             library.hide_secrets();

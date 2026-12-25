@@ -1,17 +1,17 @@
 //! The answer about each chain that is on the screen. The same rules put it together as an incident's: only the rows come
 //! from the live view, where one look is all there is and nobody keeps it.
 use super::{Case, JudgedCase};
-use crate::blocking::taking_part::{SeenAt, taking_part};
+use crate::blocking::{SeenAt, taking_part};
 use culprit_model::{
-    ActivityKey, ActivityScopeBasis, Counter, GrammarProfile, NativeActivityIdentity, NativeIdentity, Result,
+    ActivityKey, ActivityScopeBasis, Counter, EngineId, GrammarProfile, NativeActivityIdentity, NativeIdentity, Result,
     i18n::ReportText,
     identity::valid_activity_label,
     plan::{ActivityClient, DefinitionPayload, PayloadUnavailable},
     t,
-    wait_resources::{MAX_IDENTIFIED_WAIT_RESOURCES, WaitResourceKind},
+    wait_resources::MAX_IDENTIFIED_WAIT_RESOURCES,
 };
 use culprit_protocol::{
-    ActivityBlockingStatus, ActivityWaitOwner, DiagnosticEvidenceRef, EngineId, Look, NativeRecordIdentity, Session,
+    ActivityBlockingStatus, ActivityWaitOwner, DiagnosticEvidenceRef, Look, NativeRecordIdentity, Session,
     SessionStatementContext,
     activity::{
         ActivityFrameEntry, ActivityIndex, ActivitySessionContext, ActivityWait, LockWait, NativeSessionDetails,
@@ -49,7 +49,7 @@ pub fn answer<Native, C: BlockingClassifier + ?Sized>(
     read: &LiveRead<'_>,
 ) -> Option<ReportText> {
     let failed = answers(blocking, classifier, read).err()?;
-    Some(ReportText::worded(|| t!("view.case.live.no_answer", reason = failed)))
+    Some(ReportText::worded(|| t!("view.case.live.no_answer", reason = failed.message.as_str())))
 }
 
 fn answers<Native, C: BlockingClassifier + ?Sized>(
@@ -78,7 +78,7 @@ fn of_chain<Native, C: BlockingClassifier + ?Sized>(
     let mut case = Case::default();
     if let Some(waiter) = longest_waiting(&rows, &direct) {
         let receipts = receipts(&rows, &sessions, read, look)?;
-        case.merge(around(waiter, &rows, &receipts, read)?)?;
+        case.merge(around(waiter, &rows, &receipts, classifier, read)?)?;
     }
     let JudgedCase { participants, verdict, .. } = case.judge();
     Ok(DerivedCase::new(verdict, Vec::new(), participants))
@@ -108,12 +108,14 @@ fn around(
     waiter: &Row,
     rows: &[Row],
     receipts: &BTreeMap<ActivityKey, DiagnosticEvidenceRef>,
+    classifier: &(impl BlockingClassifier + ?Sized),
     read: &LiveRead<'_>,
 ) -> Result<DerivedParticipants> {
     let receipts = receipts.iter().map(|(key, receipt)| (key.clone(), receipt)).collect();
     // Within one look, a number means one session.
     let index = ActivityIndex::with_authority(rows, |_| true)?;
-    let mut taken = taking_part(&SeenAt::new(&index, &receipts, read.taken_at, read.is_complete), &waiter.key, None)?;
+    let seen = SeenAt::new(&index, &receipts, read.taken_at, read.is_complete);
+    let mut taken = taking_part(&seen, &waiter.key, None, classifier)?;
     for entry in &mut taken.entries {
         let Some(DerivedActor::Activity(key)) = &entry.actor else { continue };
         if key.session.generation == ONLY_IN_THIS_LOOK {
@@ -138,6 +140,9 @@ impl NativeSessionDetails for NoDetails {
         match *self {}
     }
     fn open_transaction(&self) -> Option<&str> {
+        match *self {}
+    }
+    fn plan_id(&self) -> Option<&str> {
         match *self {}
     }
     fn history_name(&self) -> Option<NativeIdentity> {
@@ -225,7 +230,10 @@ impl<Native> Node<'_, Native> {
             key.request = None;
         }
         let runs = key.request.is_some();
-        let sql = session.sql.as_deref().map(|sql| DefinitionPayload::sql_with_grammar(sql, grammar));
+        let sql = match (&session.sql, session.sql_unavailable) {
+            (Some(sql), _) => Some(DefinitionPayload::sql_with_grammar(sql, grammar)),
+            (None, reason) => reason.map(|reason| DefinitionPayload::Unavailable { reason }),
+        };
         let is_from_before = is_idle
             || matches!(
                 session.sql_context,
@@ -252,13 +260,16 @@ impl<Native> Node<'_, Native> {
             wait: waits.then(|| self.wait(session, owners)),
             query_hash: None,
             statement_identity: None,
-            code: session.code.clone().filter(|_| runs && statement.is_none()).map(|mut code| {
+            code: session.code.clone().filter(|_| runs && session.sql.is_none()).map(|mut code| {
                 code.redact_for_grammar(grammar);
                 code
             }),
             client: client(session),
             statement: statement.unwrap_or_else(missing),
-            previous: previous.filter(|_| is_idle).map(|text| PreviousRequest::Statement { text }),
+            // If nobody asked what it ran last, there is nothing to say about that.
+            previous: previous
+                .filter(|text| is_idle && *text != missing())
+                .map(|text| PreviousRequest::Statement { text }),
             statement_maintenance: None,
             key,
         };
@@ -266,10 +277,7 @@ impl<Native> Node<'_, Native> {
     }
 
     fn wait(&self, session: &Session, owners: Vec<ActivityWaitOwner>) -> ActivityWait<Infallible> {
-        // The server names a lock with a hash of its key, so somebody could try values until one fits. The kind of the lock
-        // and its table say what it is.
         let mut resources = session.wait_resources.clone().unwrap_or_default();
-        resources.retain(|resource| resource.kind != WaitResourceKind::DataLock);
         resources.truncate(MAX_IDENTIFIED_WAIT_RESOURCES);
         let lock = self.node.lock.as_ref().map(|lock| LockWait {
             session: key(session).session.id,

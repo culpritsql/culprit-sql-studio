@@ -82,7 +82,7 @@ fn a_lock_names_a_table_or_the_rows_of_one_and_nothing_that_an_application_wrote
         ("PAGE: 5:1:128", None),
         ("RID: 5:1:128:0", None),
         ("DATABASE: 5:0", None),
-        ("APPLICATION: 5:0:(a1b2c3d4)", None),
+        ("APPLICATION: 5:0", None),
         ("KEY: 5", None),
         ("5:1:128", None),
     ] {

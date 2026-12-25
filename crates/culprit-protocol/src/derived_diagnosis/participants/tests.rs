@@ -917,6 +917,71 @@ fn passwords_in_client_names_are_hidden() {
     assert!(!serde_json::to_string(&case).unwrap().contains("hunter2"));
 }
 
+/// The hash of a locked row's key has no secret, so whoever may not see values doesn't get it. The operator's own store
+/// does, because nothing else names the row.
+#[test]
+fn only_the_operators_store_has_the_hash_of_a_locked_row() {
+    use culprit_model::wait_resources::{VALUE_HASH, WaitResourceKind};
+
+    let row_of = |hash: &str| ObservedWaitResource {
+        kind: WaitResourceKind::DataLock,
+        native: NativeIdentity::new("KEY: 5:72057594043432960").qualified(VALUE_HASH, hash),
+    };
+    let held = |hash: &str| vec![DerivedRelation::at(DerivedWhen::look(FIRST)).holding(row_of(hash))];
+    let reason = |hash| DerivedReason { why: DerivedStatementSupport::WritesBlockedObject, relations: held(hash) };
+    let text =
+        |id: &str| DerivedStatement { identity: Some(native(id)), ..DerivedStatement::new(sql("UPDATE a SET b = ?")) };
+    let proven = |id: &str, hash| {
+        let proof = DerivedStatementProof::RunningTask;
+        ResponsibleStatement::new(native(id), text(id), held(hash), proof, vec![receipt("61")]).unwrap()
+    };
+    let mut waiter = affected("73");
+    waiter.sightings[0].wait = Some(DerivedSightingWait {
+        wait_type: Some("LCK_M_U".into()),
+        resources: vec![row_of("in-sighting")],
+        elapsed_ms: None,
+    });
+    let holder = DerivedParticipant {
+        statements: vec![
+            DerivedParticipantStatement::Supported { statement: text("a"), support: vec![reason("in-reason")] },
+            DerivedParticipantStatement::Disputed { statement: proven("b", "in-dispute"), against: vec![native("a")] },
+            DerivedParticipantStatement::Responsible { statement: proven("c", "in-proof") },
+        ],
+        narrowed: vec![DerivedNarrowing { relations: held("in-narrowing"), ..narrowing(2) }],
+        ..head("61")
+    };
+    let saved = DerivedParticipants {
+        entries: vec![waiter, holder],
+        edges: vec![DerivedWaitEdge {
+            resource: Some(DerivedWaitResource::Identified { resource: row_of("in-edge") }),
+            ..edge("73", "61", 900)
+        }],
+        shared_waits: vec![DerivedSharedWait {
+            observed_at: FIRST.into(),
+            resource: row_of("in-shared-wait"),
+            object: Some("dbo.orders".into()),
+            object_seen_at: Some(FIRST.into()),
+            object_kind: None,
+            being_changed: None,
+            by_type: vec![DerivedWaitCount { wait_type: "LCK_M_U".into(), waiters: 4 }],
+            longest_ms: None,
+            evidence: vec![receipt("73")],
+        }],
+        ..DerivedParticipants::default()
+    };
+    let places = ["in-sighting", "in-reason", "in-dispute", "in-proof", "in-narrowing", "in-edge", "in-shared-wait"];
+    let hashes_of = |case: &DerivedParticipants| {
+        let text = serde_json::to_string(case).unwrap();
+        assert_eq!(text.matches("KEY: 5:72057594043432960").count(), places.len());
+        places.into_iter().filter(|place| text.contains(place)).collect::<Vec<_>>()
+    };
+    assert_eq!(hashes_of(&saved), places);
+    let mut read = saved.clone();
+    read.hide_values_of_locks();
+    assert_eq!(hashes_of(&read), Vec::<&str>::new());
+    assert_eq!(read.edges[0].blocker, saved.edges[0].blocker);
+}
+
 #[test]
 fn a_search_counts_only_in_a_capture_that_the_analysis_read() {
     let searched = receipt("a").capture_ref();

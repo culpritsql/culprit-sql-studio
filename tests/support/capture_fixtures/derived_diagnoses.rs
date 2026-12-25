@@ -13,33 +13,38 @@ use culprit_core::{
 use culprit_evidence::reader_contract::archive::{ArchiveDomain, ArchivedRow};
 use culprit_model::ComponentVersion;
 use culprit_model::{
-    DatabaseIdentity, Severity,
+    Counter, DatabaseIdentity, NativeIdentity, Severity,
     analysis_provenance::AnalysisOrigin,
     derived_diagnosis::{
         DerivedAttributionStatus, DerivedDiagnosisCounts, DerivedDisplayContext, DerivedGuidance, DerivedInputRole,
-        DerivedOutputCoverage, DerivedOutputGap,
+        DerivedOutputCoverage, DerivedOutputCoverageSet, DerivedOutputGap, DerivedParticipantRole, DerivedWaitBasis,
     },
     events::{EventKind, EventSource},
     finding::{Actionability, Category, Confidence, Impact, Subject, SubjectKind, VerificationBasis},
-};
-use culprit_model::{
-    derived_diagnosis::DerivedOutputCoverageSet,
     plan::{DefinitionPayload, digest},
     time::SourceContinuity,
+    wait_resources::{ObservedWaitResource, VALUE_HASH, WaitResourceKind},
 };
 use culprit_protocol::{
-    CollectionTarget, DiagnosticAnalysisStatus, DiagnosticEvidenceRef, DiagnosticLifecycle, TelemetryStream,
-    collector_fleet::DiagnosticAnalysisIssue, derived_diagnosis::DERIVED_DIAGNOSIS_SOURCE,
+    ActivityWaitOwner, CollectionTarget, DiagnosticAnalysisStatus, DiagnosticEvidenceRef, DiagnosticLifecycle,
+    TelemetryStream, collector_fleet::DiagnosticAnalysisIssue, derived_diagnosis::DERIVED_DIAGNOSIS_SOURCE,
 };
 use culprit_protocol::{
     IncidentDatabaseSelector,
     derived_diagnosis::{
         CaseVerdict, DerivedCase, DerivedConfidence, DerivedDiagnosisDescription, DerivedImpact, DerivedInputReference,
-        participants::{DerivedParticipant, DerivedParticipants, DerivedStatement, DerivedWhen},
+        participants::{
+            DerivedActor, DerivedParticipant, DerivedParticipants, DerivedStatement, DerivedWaitBlocker,
+            DerivedWaitEdge, DerivedWaitResource, DerivedWhen,
+        },
     },
 };
 
 const AT: &str = "2020-01-01T12:00:00Z";
+/// The row that the incident waits for. The database, the object and the table are names. The hash is made of the row's key.
+pub const LOCKED_ROW: &str = "KEY: 5:72057594043432960";
+pub const LOCKED_TABLE: &str = "dbo.orders";
+pub const HASH_OF_THE_ROW: &str = "8194443284a0";
 
 pub fn derived_diagnosis_output(shared: bool, partial: bool) -> (CollectionDescription, DerivedDiagnosis) {
     let (source, records) = diagnostic_evidence_cases().remove(if shared { 2 } else { 0 });
@@ -272,8 +277,37 @@ fn from_history(
         roster.require(&engine).unwrap().grammar(),
     ));
     let mut participants = DerivedParticipants::default();
-    participants
+    let seen = || vec![revision.episode.first.clone()];
+    let waiter = participants
         .add(DerivedParticipant::without_session(suffered, DerivedWhen::look(AT), None, revision.episode.first.clone()))
+        .unwrap();
+    // Nothing is known about it except its number.
+    let holder = DerivedActor::WaitOwner(ActivityWaitOwner::Session { id: "61".into(), generation: None });
+    let mut holder = DerivedParticipant::new(Some(holder), DerivedWhen::look(AT), [DerivedParticipantRole::Context]);
+    holder.evidence = seen();
+    let holder = participants.add(holder).unwrap();
+    participants
+        .connect(DerivedWaitEdge {
+            waiter,
+            blocker: DerivedWaitBlocker::Participant { id: holder },
+            observed_at: AT.into(),
+            wait_type: Some("LCK_M_U".into()),
+            mode: Some("U".into()),
+            held_mode: None,
+            resource: Some(DerivedWaitResource::Identified {
+                resource: ObservedWaitResource {
+                    kind: WaitResourceKind::DataLock,
+                    native: NativeIdentity::new(LOCKED_ROW).qualified(VALUE_HASH, HASH_OF_THE_ROW),
+                },
+            }),
+            object: Some(LOCKED_TABLE.into()),
+            index: None,
+            object_kind: None,
+            being_changed: None,
+            elapsed_ms: Some(Counter::new(900)),
+            basis: DerivedWaitBasis::EngineReported,
+            evidence: seen(),
+        })
         .unwrap();
     let incident = DerivedIncident {
         analysis_id: description.analysis_id.clone(),
@@ -351,7 +385,7 @@ fn unestablished(level: Confidence) -> CaseVerdict {
         status: DerivedAttributionStatus::Unestablished,
         headline: None,
         confidence: DerivedConfidence { level, reasons: vec![] },
-        impact: DerivedImpact { score: 0.0, waiting: None, shares: vec![] },
+        impact: DerivedImpact { score: 0.0, waiting: None, shares: vec![], over_day: vec![] },
     }
 }
 
@@ -381,7 +415,9 @@ pub fn assert_derived_projection(values: &serde_json::Map<String, serde_json::Va
             assert_eq!(values["VictimSummary"], row.victim_summary);
             assert_eq!(values["AttributionStatus"], "unestablished");
             assert_eq!(values["Participants"], json!(row.case.participants.entries));
-            assert_eq!(values["WaitEdges"], json!([]));
+            assert_eq!(values["WaitEdges"], json!(row.case.participants.edges));
+            // Cases are matched by it, and only the operator reads this store.
+            assert!(values["WaitEdges"].to_string().contains(HASH_OF_THE_ROW));
             assert_eq!(values["SharedWaits"], json!([]));
             assert_eq!(values["ResponsibleParts"], json!([]));
             assert_eq!(values["Lifecycle"], json!(row.entry.lifecycle));

@@ -1,6 +1,7 @@
 //! Genuine canonical stage/commit/projection proofs feed the actual database/time service. No native source runs.
 
 use super::{super::IncidentRequest, lifecycle::fixture::Fixture};
+use crate::disclosure_probe;
 use culprit_core::evidence::CommittedRange;
 use culprit_model::plan::digest;
 use culprit_model::{
@@ -20,12 +21,16 @@ use culprit_protocol::{
     DiagnosticLifecycle, IncidentDatabaseSelector, IncidentEvidenceAvailability, IncidentReadGap, NativeRecordIdentity,
     PublishedResourceSelector, SourcePartition, TelemetryStream,
     collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue},
-    derived_diagnosis::{DERIVED_DIAGNOSIS_SOURCE, DerivedCase, DerivedDiagnosisDescription, DerivedInputReference},
+    derived_diagnosis::{
+        DERIVED_DIAGNOSIS_SOURCE, DerivedCase, DerivedDiagnosisDescription, DerivedInputReference,
+        participants::{DerivedSharedWait, DerivedWaitCount},
+    },
     reports::incident_history_report::IncidentHistoryEntry,
 };
 
 use culprit_core::telemetry::*;
 use culprit_evidence::analytical::evidence::*;
+use serde_json::json;
 use std::sync::atomic::Ordering;
 use tokio_util::sync::CancellationToken;
 
@@ -55,7 +60,8 @@ impl Recorded {
     ) -> CommittedRange {
         description.counts.incidents = entries.len() as u32;
         description.analysis_id = description.expected_analysis_id().unwrap();
-        let incidents = entries.iter().map(|entry| incident(&description, &self.target, entry)).collect();
+        let incidents =
+            entries.iter().map(|entry| incident(&description, &self.target, &self.original, entry)).collect();
         let derived =
             DerivedDiagnosis { description: description.clone(), incidents, findings: vec![], changes: vec![] };
         derived.validate().unwrap();
@@ -79,9 +85,24 @@ impl Recorded {
 fn incident(
     description: &DerivedDiagnosisDescription,
     target: &CollectionTarget,
+    original: &DiagnosticEvidenceRef,
     entry: &IncidentHistoryEntry,
 ) -> DerivedIncident {
-    let unknown = culprit_checks::case::Case::default().judge();
+    let mut nobody = culprit_checks::case::Case::default();
+    nobody
+        .share(DerivedSharedWait {
+            observed_at: "2020-01-01T12:00:00Z".into(),
+            resource: disclosure_probe::locked_row(),
+            object: Some("dbo.orders".into()),
+            object_seen_at: None,
+            object_kind: None,
+            being_changed: None,
+            by_type: vec![DerivedWaitCount { wait_type: "LCK_M_U".into(), waiters: 1 }],
+            longest_ms: None,
+            evidence: vec![original.clone()],
+        })
+        .unwrap();
+    let unknown = nobody.judge();
     DerivedIncident {
         analysis_id: description.analysis_id.clone(),
         engine: target.engine(),
@@ -301,6 +322,20 @@ async fn database_around_resolves_exact_revision_ancestry_recovery_and_empty_ori
     {
         assert!(!json.contains(secret));
     }
+}
+
+/// The command line, an agent and the archive's viewer all get an incident from this read. The operator's store keeps the
+/// hash of a locked row, because nothing else says that two incidents wait for the same one.
+#[tokio::test]
+async fn only_the_store_has_the_hash_of_the_row_that_an_incident_waits_for() {
+    let scenario = scenario().await;
+    let rows = scenario.fixture.rows_for(&scenario.gold, TelemetryStream::DerivedIncidents);
+    assert!(json!(rows).to_string().contains(disclosure_probe::KEY_HASH));
+
+    let report = scenario.fixture.service.incident(&scenario.request, &CancellationToken::new()).await.unwrap();
+    let read = json!(report).to_string();
+    assert_eq!(disclosure_probe::violation(&read), None);
+    assert!(read.contains(disclosure_probe::LOCKED_ROW), "{read}");
 }
 #[tokio::test]
 async fn changed_original_archive_manifest_cannot_become_a_successful_incident() {

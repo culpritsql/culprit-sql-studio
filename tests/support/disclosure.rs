@@ -14,6 +14,9 @@ pub const TAG: &str = "Zzq7PTag6dLx";
 /// A password that a client reports as part of its own name.
 pub const PASSWORD: &str = "ZzqPw5hT2kWd";
 
+/// The hash that a server makes of the key of a locked row, without a secret. Whoever tries keys until one fits, knows it.
+pub const KEY_HASH: &str = "8194443284a0";
+
 /// Names, which every shared output that has them shows.
 pub const DATABASE: &str = "QqDbName7kLp2";
 pub const LEAD: &str = "QqLeadQual8n";
@@ -43,6 +46,16 @@ pub fn stored_client() -> culprit_model::ClientName {
 }
 #[allow(dead_code, reason = "Not every package that shares this file uses it")]
 pub const SHOWN_CLIENT: &str = "Server=tcp:zz;App=QqAppl9sKw3t;Pwd=…";
+
+/// A row that somebody has locked. The numbers of its database and its object are names.
+#[allow(dead_code, reason = "Not every package that shares this file uses it")]
+pub const LOCKED_ROW: &str = "KEY: 5:72057594043432960";
+#[allow(dead_code, reason = "Not every package that shares this file uses it")]
+pub fn locked_row() -> culprit_model::wait_resources::ObservedWaitResource {
+    use culprit_model::wait_resources::{ObservedWaitResource, VALUE_HASH, WaitResourceKind};
+    let native = culprit_model::NativeIdentity::new(LOCKED_ROW).qualified(VALUE_HASH, KEY_HASH);
+    ObservedWaitResource { kind: WaitResourceKind::DataLock, native }
+}
 
 pub fn planted_sql() -> String {
     format!(
@@ -99,6 +112,9 @@ pub fn violation(output: &str) -> Option<String> {
         if let Some(part) = window(&folded, &marker.to_ascii_lowercase()) {
             return Some(format!("private marker {marker} at {part}"));
         }
+    }
+    if folded.contains(KEY_HASH) {
+        return Some(format!("the hash of a row's key {KEY_HASH}"));
     }
     [COLUMN, TABLE, SCHEMA].into_iter().find_map(|name| cut_name(&folded, name))
 }

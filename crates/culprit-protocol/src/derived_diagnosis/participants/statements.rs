@@ -79,6 +79,16 @@ impl DerivedParticipantStatement {
         }
     }
 
+    /// What each reason or proof was seen with.
+    pub(super) fn relations_mut(&mut self) -> impl Iterator<Item = &mut DerivedRelation> {
+        let (reasons, proven): (&mut [DerivedReason], &mut [DerivedRelation]) = match self {
+            Self::Suffered { .. } | Self::Current { .. } | Self::Previous { .. } => (&mut [], &mut []),
+            Self::Supported { support, .. } => (support, &mut []),
+            Self::Disputed { statement, .. } | Self::Responsible { statement } => (&mut [], &mut statement.relations),
+        };
+        reasons.iter_mut().flat_map(|reason| &mut reason.relations).chain(proven)
+    }
+
     pub(super) fn redact(&mut self, grammar: &GrammarProfile) {
         match self {
             Self::Suffered { statement } | Self::Current { statement } | Self::Previous { statement } => {

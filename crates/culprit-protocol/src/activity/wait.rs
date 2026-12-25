@@ -58,6 +58,13 @@ impl<Native: ActivityLock> ActivityWait<Native> {
 }
 
 impl<Native> ActivityWait<Native> {
+    /// For everybody who may not see values. Rows that differ only in the hash of a value are then one.
+    pub fn hide_values_of_locks(&mut self) {
+        self.identified_resources.iter_mut().for_each(ObservedWaitResource::hide_value);
+        let mut named = std::collections::HashSet::new();
+        self.identified_resources.retain(|resource| named.insert(resource.clone()));
+    }
+
     pub fn map_native<Bound>(self, mut bind: impl FnMut(Native) -> Bound) -> ActivityWait<Bound> {
         ActivityWait {
             class: self.class,

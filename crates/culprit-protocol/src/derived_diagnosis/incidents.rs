@@ -133,6 +133,12 @@ impl DerivedIncident {
         self.render_wording()
     }
 
+    /// An incident that somebody sees who may not see values.
+    pub fn redact_for_sharing(&mut self, grammar: &GrammarProfile) -> Result<()> {
+        self.case.redact_for_sharing(grammar);
+        self.redact_for_grammar(grammar)
+    }
+
     /// Make a stored incident ready for its reader: in the reader's language, and without the passwords that a client
     /// reported in its name. Never change the stored one.
     pub fn refresh_for_reader(&mut self) -> Result<()> {

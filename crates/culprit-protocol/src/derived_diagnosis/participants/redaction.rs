@@ -2,11 +2,13 @@
 //!
 //! Every field is named here. A new one doesn't compile until somebody has decided about it.
 use super::{
-    DerivedParticipant, DerivedParticipants, DerivedRelation, DerivedSharedWait, DerivedSighting, DerivedSightingWait,
-    DerivedUnprovenAt, DerivedWaitBlocker, DerivedWaitEdge, DerivedWaitResource, resources::close_words,
+    DerivedParticipant, DerivedParticipantStatement, DerivedParticipants, DerivedRelation, DerivedSharedWait,
+    DerivedSighting, DerivedSightingWait, DerivedUnprovenAt, DerivedWaitBlocker, DerivedWaitEdge, DerivedWaitResource,
+    resources::close_words,
 };
 use culprit_model::{
     dialect::grammar::GrammarProfile, plan::deadlock::disclosure, plan::sanitize_deadlock_identifier, redact::public,
+    wait_resources::ObservedWaitResource,
 };
 
 impl DerivedParticipants {
@@ -26,6 +28,25 @@ impl DerivedParticipants {
         edges.iter_mut().for_each(|edge| edge.redact(grammar));
         shared_waits.iter_mut().for_each(|wait| wait.redact(grammar));
         parts.iter_mut().for_each(|part| part.redact(grammar));
+    }
+}
+
+impl DerivedParticipants {
+    /// For everybody who may not see values. Who waited for the same row is still told by the edges.
+    ///
+    /// It's no part of `redact_for_grammar`, which also runs on the way into the operator's own store. There the hash of a
+    /// locked row stays on purpose: a case is recognized by it from one poll to the next, and nothing else names the row.
+    pub fn hide_values_of_locks(&mut self) {
+        let Self { entries, edges, shared_waits, .. } = self;
+        for DerivedParticipant { sightings, statements, narrowed, .. } in entries {
+            let waits = sightings.iter_mut().filter_map(|seen| seen.wait.as_mut());
+            waits.flat_map(|wait| &mut wait.resources).for_each(ObservedWaitResource::hide_value);
+            let proofs = statements.iter_mut().flat_map(DerivedParticipantStatement::relations_mut);
+            let relations = proofs.chain(narrowed.iter_mut().flat_map(|few| &mut few.relations));
+            relations.filter_map(|relation| relation.held.as_mut()).for_each(DerivedWaitResource::hide_value);
+        }
+        edges.iter_mut().filter_map(|edge| edge.resource.as_mut()).for_each(DerivedWaitResource::hide_value);
+        shared_waits.iter_mut().for_each(|wait| wait.resource.hide_value());
     }
 }
 

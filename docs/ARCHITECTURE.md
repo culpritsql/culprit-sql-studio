@@ -1402,8 +1402,14 @@ counts as one, since a guess can confirm it. A saved file can hold a read that i
 stores. Those stay out, and the coverage names the reads.
 
 A saved row is masked before it gets its digest, so no value changes it. The rows of a scan and of a live view still have
-their values, so a reference to one never has a digest. SQL Server names a locked row by a hash of its key. That name stays
-in the store and in incidents, where it shows that several sessions wait for the same row, and shared views hide it.
+their values, so a reference to one never has a digest.
+
+SQL Server names a locked row by a hash of its key, and the lock of an application by a hash of the name that the
+application chose. Neither hash has a secret, so somebody could try values until one fits. The hash has a place of its own in
+the name of a wait resource (`VALUE_HASH`). It stays where the operator keeps the evidence, on purpose: an incident is
+recognized by it from one poll to the next, and nothing else names the row. Shared reports, the archive, the command line and
+MCP show the kind of the lock, the numbers of its database and object and the table's name, but not the hash. That several
+sessions wait for the same row stays visible, because the case says who waits for whom.
 
 No output shows a password. A client chooses the name that it reports, and some report their whole connection string.
 [`ClientName`](../crates/culprit-model/src/client_name.rs) replaces the password when the name is read, so it never

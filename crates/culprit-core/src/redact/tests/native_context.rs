@@ -383,6 +383,32 @@ fn a_shared_session_names_its_database_and_its_client() {
     assert_eq!(shared, original);
 }
 
+/// Two rows of one table look the same to whoever may not see values, and a request still waits for something.
+#[test]
+fn a_shared_session_waits_for_a_row_whose_hash_nobody_sees() {
+    use culprit_model::{
+        NativeIdentity,
+        wait_resources::{ObservedWaitResource, VALUE_HASH, WaitResourceKind},
+    };
+
+    let row = |hash: &str| ObservedWaitResource {
+        kind: WaitResourceKind::DataLock,
+        native: NativeIdentity::new("KEY: 5:72057594043432960").qualified(VALUE_HASH, hash),
+    };
+    let mut shared = crate::telemetry::activity_frame::tests::idle_connection();
+    shared.wait = Some(culprit_protocol::activity::ActivityWait {
+        class: None,
+        identified_resources: vec![row("8194443284a0"), row("61a06abd401c")],
+        native_type: Some("LCK_M_U".into()),
+        elapsed_ms: None,
+        owners: vec![],
+        resources: None,
+    });
+    redact_activity_context_for_sharing(&mut shared);
+    let [resource] = shared.wait.unwrap().identified_resources.try_into().unwrap();
+    assert_eq!(resource.native, NativeIdentity::new("KEY: 5:72057594043432960"));
+}
+
 #[test]
 fn report_admission_keeps_the_owner_of_a_genuine_statement_grant_reference() {
     let sqlite_only = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap();
