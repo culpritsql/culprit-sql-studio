@@ -376,20 +376,12 @@ mod tests {
         }
     }
 
+    /// The rule for every engine: a baseline read with a built-in policy belongs to the default schedule. The answer
+    /// comes from the engine's reads, never from the list that its adapter declares.
     #[cfg(feature = "collector")]
-    fn profile_selectors(engine: &EngineId) -> Vec<culprit_core::telemetry::RecipeSelector> {
-        if let Some(declaration) = declared(engine) {
-            return declaration.profile_selectors;
-        }
-        match engine.as_str() {
-            #[cfg(feature = "postgres")]
-            "postgres" => postgres::recipes::profile_selectors(),
-            #[cfg(feature = "mssql")]
-            "mssql" => mssql::recipes::profile_selectors(),
-            #[cfg(feature = "mysql")]
-            "mysql" => mysql::profile_selectors(),
-            _ => vec![],
-        }
+    fn belongs_to_the_default_schedule(recipe: &culprit_core::telemetry::RecipeDescriptor) -> bool {
+        recipe.purpose == culprit_protocol::RecipePurpose::Baseline
+            && matches!(recipe.admission, culprit_core::telemetry::RecipeAdmission::BuiltinSafety(_))
     }
 
     #[cfg(feature = "collector")]
@@ -413,17 +405,16 @@ mod tests {
     fn every_read_that_the_default_schedule_enrolls_opens_with_its_builtin_policy() {
         use culprit_core::telemetry::{CollectionRequest, RecipeAdmission};
         use culprit_model::identity::{NativeIdentity, SharedResourceIdentity};
-        use culprit_protocol::{CollectionBudget, CollectionSubject, RecipePurpose, recipes::RecipeSubject};
+        use culprit_protocol::{CollectionBudget, CollectionSubject, recipes::RecipeSubject};
         for owner in culprit_portable_roster::builtin_roster().engines() {
             let engine = owner.id();
             let registration = registration(engine.clone()).unwrap();
             let mut opened = Vec::new();
             for recipe in registration.telemetry_recipes() {
-                if recipe.purpose != RecipePurpose::Baseline || !registration.supports_profile_source(&recipe.selector)
-                {
+                if !belongs_to_the_default_schedule(recipe) {
                     continue;
                 }
-                let RecipeAdmission::BuiltinSafety(policy) = &recipe.admission else { continue };
+                let RecipeAdmission::BuiltinSafety(policy) = &recipe.admission else { unreachable!() };
                 let provider = registration
                     .open(&ConnectionSpec {
                         engine: Some(engine.clone()),
@@ -463,8 +454,12 @@ mod tests {
                     opened.push(recipe.selector.clone());
                 }
             }
-            let missing: Vec<_> =
-                profile_selectors(&engine).into_iter().filter(|selector| !opened.contains(selector)).collect();
+            let missing: Vec<_> = registration
+                .telemetry_recipes()
+                .iter()
+                .map(|recipe| &recipe.selector)
+                .filter(|selector| registration.supports_profile_source(selector) && !opened.contains(selector))
+                .collect();
             assert!(missing.is_empty(), "{engine} promises a profile route without a built-in policy: {missing:?}");
         }
     }
@@ -476,13 +471,21 @@ mod tests {
         let roster = culprit_portable_roster::builtin_roster();
         for owner in roster.engines() {
             let engine = owner.id();
-            let Ok(registration) = registration(engine.clone()) else {
-                continue;
-            };
-            let profiles = profile_selectors(&engine);
-            for recipe in registration.telemetry_recipes() {
+            let registration = registration(engine.clone()).unwrap();
+            let recipes = registration.telemetry_recipes();
+            let scheduled: Vec<_> = recipes
+                .iter()
+                .filter(|recipe| belongs_to_the_default_schedule(recipe))
+                .map(|recipe| &recipe.selector)
+                .collect();
+            for recipe in recipes {
                 assert!(!matches!(recipe.admission, RecipeAdmission::Measured(_)));
-                assert_eq!(registration.supports_profile_source(&recipe.selector), profiles.contains(&recipe.selector));
+                assert_eq!(
+                    registration.supports_profile_source(&recipe.selector),
+                    scheduled.contains(&&recipe.selector),
+                    "{engine} and its default schedule disagree about {}",
+                    recipe.id
+                );
             }
         }
     }

@@ -1150,7 +1150,7 @@ fn every_activity_and_deadlock_read_of_every_engine_is_polled_each_minute() {
     let mut wrong = Vec::new();
     for owner in culprit_portable_roster::builtin_roster().engines() {
         let engine = owner.id();
-        let Ok(registration) = crate::registry::registration(engine.clone()) else { continue };
+        let registration = crate::registry::registration(engine.clone()).unwrap();
         let recipes = registration.telemetry_recipes().to_vec();
         let expected: Vec<_> = recipes
             .iter()
