@@ -426,8 +426,9 @@ async fn a_request_without_a_statement_gets_its_whole_batch_or_the_name_of_its_m
         [("missing", Val::Text("not-collected".into())), gone[0].clone(), gone[1].clone(), ("module_name", name)]
     };
     for (changes, expected) in [(&named(name), Some("app.close_day")), (&named(Val::Null), None)] {
-        let CodeContent::Module { object, name } = read(procedure, changes).await else { panic!() };
+        let CodeContent::Module { object, name, lookup } = read(procedure, changes).await else { panic!() };
         assert_eq!((object.id.as_str(), name.as_deref()), ("10000", expected));
+        assert_eq!(lookup.is_some(), expected.is_none());
     }
 }
 

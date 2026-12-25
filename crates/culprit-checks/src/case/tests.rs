@@ -11,7 +11,7 @@ use culprit_model::{
 };
 use culprit_protocol::{
     ActivityWaitOwner, DiagnosticEvidenceRef, TransactionWaitOwner,
-    activity::{CodeContent, CodeIdentity, RequestCode},
+    activity::{CodeContent, CodeIdentity, CodePhase, RequestCode},
     derived_diagnosis::participants::{
         DerivedActor, DerivedHistoryMatch, DerivedHistoryPlan, DerivedNarrowing, DerivedPartProof, DerivedParticipant,
         DerivedParticipants, DerivedSharedWait, DerivedSighting, DerivedSightingWait, DerivedStatement,
@@ -598,7 +598,7 @@ fn what_ran_becomes_a_candidate_without_being_listed_twice() {
 }
 
 fn code(content: CodeContent) -> RequestCode {
-    RequestCode { identity: CodeIdentity::new(NativeIdentity::new("batch-61")), content }
+    RequestCode { identity: CodeIdentity::new(NativeIdentity::new("batch-61")), content, phase: CodePhase::Unknown }
 }
 
 fn in_code_with(code: RequestCode) -> Case {
@@ -620,7 +620,7 @@ fn a_later_reading_of_the_same_code_adds_its_text_or_its_name() {
     let unread =
         || CodeContent::Batch { text: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected } };
     let batch = || CodeContent::Batch { text: sql("SELECT ?") };
-    let module = |name: Option<&str>| CodeContent::module(NativeIdentity::new("42"), name.map(Into::into));
+    let module = |name: Option<&str>| CodeContent::module(NativeIdentity::new("42"), name.map(Into::into), None);
     let content = |case: &Case| {
         let statements = &case.participants.entries[0].statements;
         assert_eq!(statements.len(), 1, "{statements:?}");
@@ -638,12 +638,22 @@ fn a_later_reading_of_the_same_code_adds_its_text_or_its_name() {
             assert_eq!(content(&known), more);
         }
     }
+    // Why no statement was named stays known, whichever reading said it.
+    let compiling = |content| RequestCode { phase: CodePhase::Compiling, ..code(content) };
+    for (one, other) in [(compiling(unread()), code(batch())), (compiling(batch()), code(unread()))] {
+        for (known, later) in [(one.clone(), other.clone()), (other, one)] {
+            let mut known = in_code_with(known);
+            merged(&mut known, in_code_with(later));
+            let statement = known.participants.entries[0].statements[0].statement();
+            assert_eq!(statement.code, Some(compiling(batch())));
+        }
+    }
     // Another text for the same handle, or another handle, is something else.
     let mut known = in_code(batch());
     merged(&mut known, in_code(CodeContent::Batch { text: sql("DELETE") }));
     assert_eq!(known.participants.entries[0].statements.len(), 2);
     let identity = CodeIdentity::new(NativeIdentity::new("batch-62"));
-    merged(&mut known, in_code_with(RequestCode { identity, content: batch() }));
+    merged(&mut known, in_code_with(RequestCode { identity, ..code(batch()) }));
     assert_eq!(known.participants.entries[0].statements.len(), 3);
 }
 

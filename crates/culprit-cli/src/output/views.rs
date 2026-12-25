@@ -1,4 +1,4 @@
-use culprit_checks::blocking::code_label;
+use culprit_checks::blocking::code_note;
 use culprit_core::analysis::plan_presentation::{PlanInput, redact_plan_in};
 use culprit_core::{LiveState, ResolvedReport};
 use culprit_model::disclosure::{SqlDisclosure, project_insights};
@@ -480,9 +480,9 @@ impl Out {
                 // The label says that the text isn't the current statement, so it is never cut.
                 Some(code) => match code.batch() {
                     Some(DefinitionPayload::Available { text, .. }) => {
-                        format!("{} {}", code_label(code), excerpt(text))
+                        format!("{} {}", code_note(code).render(), excerpt(text))
                     }
-                    _ => code_label(code),
+                    _ => code_note(code).render(),
                 },
                 None => s.sql.as_deref().map(excerpt).unwrap_or_default(),
             };

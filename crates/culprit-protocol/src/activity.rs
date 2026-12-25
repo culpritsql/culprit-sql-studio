@@ -27,7 +27,7 @@ mod blocking_focus;
 pub use blocking::{LockWait, MAX_ACTIVITY_LOCK_RESOURCES, NativeBlockingOwnerContext, NativeRelationLockEdge};
 pub use blocking_focus::{ActivityBlockingFocusResult, NativeBlockingRead};
 mod code;
-pub use code::{CodeContent, CodeIdentity, RequestCode, RequestWork};
+pub use code::{CodeContent, CodeIdentity, CodePhase, NameLookup, RequestCode, RequestWork};
 mod previous;
 pub use previous::PreviousRequest;
 mod counters;

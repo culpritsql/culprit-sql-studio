@@ -8,7 +8,7 @@ use culprit_model::{ActivityKey, ActivityScopeBasis, Counter, NativeActivityIden
 use culprit_mssql::activity::session_context::{MssqlSessionContext, MssqlSessionTimeTokens};
 use culprit_protocol::{
     ActivityBlockingStatus, ActivityCondition, ActivityProgress, ActivityWaitOwner, UnknownWaitOwner,
-    activity::{ActivityCounters, CodeContent, CodeIdentity, PreviousRequest, RequestCode},
+    activity::{ActivityCounters, CodeContent, CodeIdentity, CodePhase, PreviousRequest, RequestCode},
     collector_fleet::ActivityPolicy,
 };
 mod session_authority;
@@ -333,6 +333,7 @@ fn what_an_idle_session_ran_last_is_masked_and_archived_as_the_one_text_of_its_r
     let batch = RequestCode {
         identity: CodeIdentity::new(NativeIdentity::new("last batch")),
         content: CodeContent::Batch { text: raw() },
+        phase: CodePhase::Unknown,
     };
     for (previous, place) in [
         (PreviousRequest::Statement { text: raw() }, "/record/data/previous/text"),

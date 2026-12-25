@@ -62,7 +62,7 @@ fn case(edition: i64, asked: Vec<&'static str>, statements: usize) -> Case {
                 title: "Compilation-admission",
                 session: BATCH,
                 says: vec![
-                    "SQL Server was still compiling the code of this request, so it named no statement of it.",
+                    "The server was still compiling the code of this request, so it named no statement of it.",
                     "Any SQL shown for the request is its whole batch.",
                     "DELETE FROM dbo.basket",
                 ],
@@ -71,7 +71,7 @@ fn case(edition: i64, asked: Vec<&'static str>, statements: usize) -> Case {
             Told {
                 title: "Long-running request",
                 session: BATCH,
-                says: vec!["SQL Server was still compiling the code of this request, so it named no statement of it."],
+                says: vec!["The server was still compiling the code of this request, so it named no statement of it."],
                 said: vec![],
             },
         ],

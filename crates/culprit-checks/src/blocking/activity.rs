@@ -128,7 +128,7 @@ mod tests {
     };
     use culprit_protocol::{
         ActivityWaitOwner, NativeReadContext, SessionStatementContext, SourcePartition, TransactionWaitOwner,
-        activity::{ActivityIndex, CodeContent, CodeIdentity, LockWait, PreviousRequest, RequestCode},
+        activity::{ActivityIndex, CodeContent, CodeIdentity, CodePhase, LockWait, PreviousRequest, RequestCode},
         blocking::{Blocking, HeadKind},
     };
     use std::convert::Infallible;
@@ -259,6 +259,7 @@ mod tests {
                     code: RequestCode {
                         identity: CodeIdentity::new(NativeIdentity::new("last batch")),
                         content: CodeContent::Batch { text: text() },
+                        phase: CodePhase::Unknown,
                     },
                 },
                 Some("UPDATE orders SET total = ?"),
@@ -281,10 +282,10 @@ mod tests {
     #[test]
     fn a_blocker_without_a_current_statement_shows_its_code_and_no_statement() {
         let batch = CodeContent::Batch { text: DefinitionPayload::from_redacted_text("SELECT 1; SELECT 2".into()) };
-        let module = CodeContent::module(NativeIdentity::new("7"), Some("dbo.close_day".into()));
+        let module = CodeContent::module(NativeIdentity::new("7"), Some("dbo.close_day".into()), None);
         for content in [batch, module, CodeContent::Unknown] {
             let identity = CodeIdentity::new(NativeIdentity::new("02AB"));
-            let code = Some(RequestCode { identity, content });
+            let code = Some(RequestCode { identity, content, phase: CodePhase::Compiling });
             let mut rows = waiting();
             rows[1].statement = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Missing };
             rows[1].statement_identity = None;

@@ -1,17 +1,16 @@
 import type { RequestCode } from "../gen/RequestCode";
 import { t } from "./i18n";
 
-/** What the request runs. The server names no statement of it, so the text and the name never stand for one. */
-export function requestCodeLabel({ content }: RequestCode): string {
-  switch (content.kind) {
-    case "batch":
-      return t("view.session_census.code.batch");
-    case "module":
-      return content.name ? t("view.session_census.code.module", { module: content.name })
-        : t("view.session_census.code.unnamed_module", { object: content.object.id });
-    case "unknown":
-      return t("view.session_census.code.unknown");
+/** Why the request has no current statement, and which code it ran. The words are those of the reports. */
+export function requestCodeNote({ content, phase }: RequestCode): string {
+  const words = [t(`view.request_code.${phase}`)];
+  if (content.kind === "batch" && content.text.state === "available") words.push(t("view.request_code.batch"));
+  if (content.kind === "module" && content.name) words.push(t("view.request_code.module", { module: content.name }));
+  if (content.kind === "module" && !content.name) {
+    words.push(t("view.request_code.unnamed_module", { object: content.object.id }));
+    if (content.lookup) words.push(t("view.request_code.lookup", { ...content.lookup }));
   }
+  return words.join(" ");
 }
 
 /** The whole batch, if it was read. */

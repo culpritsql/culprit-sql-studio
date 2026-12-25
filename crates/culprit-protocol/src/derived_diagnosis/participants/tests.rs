@@ -3,7 +3,9 @@ use crate::derived_diagnosis::{DerivedDiagnosisDescription, DerivedInputReferenc
 use crate::synthesis_output_budget::incident_queries::attribution;
 use crate::{
     NativeRecordIdentity, TelemetryStream,
-    activity::{ActivitySessionContext, ActivityWait, CodeContent, CodeIdentity, PreviousRequest, RequestCode},
+    activity::{
+        ActivitySessionContext, ActivityWait, CodeContent, CodeIdentity, CodePhase, PreviousRequest, RequestCode,
+    },
     batch_id,
     custody::REPRESENTATION_VERSION,
 };
@@ -409,7 +411,7 @@ fn a_match_needs_what_it_claims() {
 }
 
 fn code(content: CodeContent) -> RequestCode {
-    RequestCode { identity: CodeIdentity::new(NativeIdentity::new("batch-61")), content }
+    RequestCode { identity: CodeIdentity::new(NativeIdentity::new("batch-61")), content, phase: CodePhase::Unknown }
 }
 
 fn in_code(content: CodeContent) -> DerivedParticipants {

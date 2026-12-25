@@ -94,7 +94,7 @@ impl ActivityRecord {
         }
         match &self.facts.code {
             // The text would be the whole procedure, and nobody knows which of its statements ran.
-            Some(RequestCode { identity, content: CodeContent::Module { .. } }) => Some(WantedText::name(identity)),
+            Some(RequestCode { identity, content: CodeContent::Module { .. }, .. }) => Some(WantedText::name(identity)),
             Some(RequestCode { identity, .. }) => Some(WantedText::batch(identity, largest)),
             None => {
                 let last = self.previous_locator.as_ref()?;
@@ -111,7 +111,7 @@ impl ActivityRecord {
         if let Some(code) = &mut self.facts.code
             && let CodeContent::Module { object, .. } = &code.content
         {
-            code.content = CodeContent::module(object.clone(), answer.module);
+            code.content = crate::request_work::mssql_module(object.clone(), answer.module);
         }
         if self.current_locator.is_some() { self.current_sql = statement } else { self.previous_sql = statement }
     }
@@ -134,7 +134,7 @@ impl ActivityRecord {
                 }
                 (CodeContent::Unknown, NativeStatement::Unavailable(_)) => CodeContent::Unknown,
             };
-            observation.code = Some(RequestCode { identity: code.identity, content });
+            observation.code = Some(RequestCode { identity: code.identity, content, phase: code.phase });
             return observation;
         }
         (observation.statement, observation.statement_maintenance) = match self.current_sql {

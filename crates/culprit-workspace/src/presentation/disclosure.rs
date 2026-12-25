@@ -682,14 +682,18 @@ mod tests {
     #[test]
     fn the_batch_of_a_request_loses_its_values_and_a_module_keeps_its_name() {
         use culprit_model::{NativeIdentity, plan::DefinitionPayload};
-        use culprit_protocol::activity::{CodeContent, CodeIdentity, RequestCode};
+        use culprit_protocol::activity::{CodeContent, CodeIdentity, CodePhase, RequestCode};
 
         let roster = culprit_portable_roster::builtin_roster();
         let owner = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
         let shown = |content, policy| {
             let mut session: culprit_protocol::Session =
                 serde_json::from_value(serde_json::json!({"id": "51", "state": "running"})).unwrap();
-            session.code = Some(RequestCode { identity: CodeIdentity::new(NativeIdentity::new("02AB")), content });
+            session.code = Some(RequestCode {
+                identity: CodeIdentity::new(NativeIdentity::new("02AB")),
+                content,
+                phase: CodePhase::Unknown,
+            });
             live_session(&mut session, policy);
             assert!(session.sql.is_none());
             session.code.unwrap().content
@@ -701,7 +705,7 @@ mod tests {
             panic!("{masked:?}")
         };
         assert!(text.contains("DELETE FROM orders") && !text.contains("tenant_private_literal"), "{text}");
-        let module = CodeContent::module(NativeIdentity::new("7"), Some("dbo.close_day".into()));
+        let module = CodeContent::module(NativeIdentity::new("7"), Some("dbo.close_day".into()), None);
         assert_eq!(shown(module.clone(), SqlDisclosure::redacted(owner)), module);
     }
 

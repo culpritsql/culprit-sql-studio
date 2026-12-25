@@ -78,8 +78,8 @@ pub fn compilation(original: &NativeProjection<'_>, position: usize) -> Result<E
     {
         let reference = original.reference(position)?;
         explanation.candidates.push(DerivedIncidentQuery::from_qualified_request(&waiter.request, reference));
-        if let Some(note) = waiter.request.code.as_ref().and_then(unanswered::named_code) {
-            explanation.append_mechanism_message(note);
+        if let Some(code) = &waiter.request.code {
+            explanation.append_mechanism_message(culprit_checks::blocking::code_note(code));
         }
     }
     Ok(explanation)

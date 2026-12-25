@@ -1,6 +1,7 @@
 //! Native facts are decoded once. Unredacted statement text stays private until a consumer projects it.
 use super::{ActivityRecord, NativeStatement, PreviousBatchLocator, RequestLocator, resources};
 use crate::activity::MssqlActivityPoint;
+use crate::request_work::mssql_code_phase;
 use crate::row::{NativeRow, Val};
 use crate::row::{RowError, boolean, integer, invalid_data, optional_count, optional_counter, optional_text, text};
 use crate::sql_time::native_time;
@@ -69,6 +70,12 @@ fn record_using(
         None
     };
     let current_locator = request.as_ref().map(|_| request_locator(row)).transpose()?.flatten();
+    let command = optional_text(row, "command")?;
+    let waits_for = wait.as_ref().and_then(|wait| wait.native_type.as_deref());
+    let mut code = current_locator.as_ref().and_then(RequestLocator::code);
+    if let Some(code) = &mut code {
+        code.phase = mssql_code_phase(code, command.as_deref(), waits_for);
+    }
     let key = ActivityKey {
         session: NativeActivityIdentity { id: session, generation: generation(row, "session_generation")? },
         transaction: if request.is_none() { optional_counter(row, "transaction_id")? } else { None },
@@ -92,7 +99,7 @@ fn record_using(
         },
         state: text(row, "state")?,
         database: optional_text(row, "session_database")?,
-        command: optional_text(row, "command")?,
+        command,
         last_request_age_ms: age(row, "last_request_start")?,
         open_transactions: optional_counter(row, "open_transaction_count")?
             .map(|value| value.parse::<u32>().map_err(|_| invalid_data()))
@@ -104,7 +111,7 @@ fn record_using(
         wait,
         query_hash: optional_text(row, "query_hash")?,
         statement_identity: current_locator.as_ref().and_then(RequestLocator::statement),
-        code: current_locator.as_ref().and_then(RequestLocator::code),
+        code,
         client: Some(ActivityClient {
             application: optional_text(row, "program_name")?.map(ClientName::from),
             user: optional_text(row, "login_name")?.map(ClientName::from),

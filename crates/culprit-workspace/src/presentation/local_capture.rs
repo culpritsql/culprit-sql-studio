@@ -310,7 +310,7 @@ mod tests {
             NativeIdentity,
             plan::{DefinitionPayload, PayloadUnavailable},
         };
-        use culprit_protocol::activity::{CodeContent, CodeIdentity, RequestCode};
+        use culprit_protocol::activity::{CodeContent, CodeIdentity, CodePhase, RequestCode};
 
         let mut request = stored_request();
         let engine = culprit_portable_roster::engine_ids::MSSQL;
@@ -323,7 +323,7 @@ mod tests {
         request.statement = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Missing };
         let mut with = |content| {
             let identity = CodeIdentity::new(NativeIdentity::new("02AB"));
-            request.code = Some(RequestCode { identity, content });
+            request.code = Some(RequestCode { identity, content, phase: CodePhase::Ended });
             let shown = shown(&request);
             assert_eq!(shown["statement"]["availability"], "unavailable");
             shown["code"].clone()
@@ -331,9 +331,9 @@ mod tests {
         let text = DefinitionPayload::from_redacted_text("SELECT 1; SELECT 2".into());
         let batch = with(CodeContent::Batch { text });
         assert_eq!((&batch["kind"], &batch["text"]["preview"]), (&json!("batch"), &json!("SELECT 1; SELECT 2")));
-        let module = with(CodeContent::module(NativeIdentity::new("7"), Some("dbo.close_day".into())));
+        let module = with(CodeContent::module(NativeIdentity::new("7"), Some("dbo.close_day".into()), None));
         assert_eq!((&module["kind"], &module["name"]), (&json!("module"), &json!("dbo.close_day")));
-        assert_eq!(with(CodeContent::Unknown), json!({"kind": "unknown"}));
+        assert_eq!(with(CodeContent::Unknown), json!({"phase": "ended", "kind": "unknown"}));
     }
 
     #[test]

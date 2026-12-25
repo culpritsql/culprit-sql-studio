@@ -408,6 +408,8 @@ fn export_protocol_declarations() {
     activity::RequestCode::export(&config).unwrap();
     activity::CodeIdentity::export(&config).unwrap();
     activity::CodeContent::export(&config).unwrap();
+    activity::CodePhase::export(&config).unwrap();
+    activity::NameLookup::export(&config).unwrap();
     activity::PreviousRequest::export(&config).unwrap();
     activity::RequestResourceCounters::export(&config).unwrap();
     activity::SessionProgressContext::export(&config).unwrap();

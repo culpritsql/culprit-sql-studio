@@ -11,7 +11,7 @@ use culprit_model::{
 };
 use culprit_protocol::{
     DiagnosticEvidenceRef,
-    activity::{CodeContent, RequestCode},
+    activity::{CodeContent, CodePhase, RequestCode},
     derived_diagnosis::participants::{
         DerivedHistoryMatch as History, DerivedNarrowing, DerivedPartProof, DerivedSighting, DerivedStatement,
         DerivedStatementProof, DerivedWaitBlocker, ResponsibleStatement,
@@ -386,7 +386,7 @@ fn joined(known: Statement, later: Statement) -> Result<Statement> {
 
 fn with_details(mut known: DerivedStatement, later: DerivedStatement) -> DerivedStatement {
     known.code = match (known.code.take(), later.code) {
-        (Some(known), Some(later)) if says_more(&later, &known) => Some(later),
+        (Some(known), Some(later)) => Some(fuller_code(known, later)),
         (known, later) => known.or(later),
     };
     fill(&mut known.query_hash, later.query_hash);
@@ -402,14 +402,19 @@ fn with_details(mut known: DerivedStatement, later: DerivedStatement) -> Derived
     known
 }
 
-fn says_more(later: &RequestCode, known: &RequestCode) -> bool {
+/// The reading that says more about the code. If it doesn't know why no statement was named, the other one may.
+fn fuller_code(known: RequestCode, later: RequestCode) -> RequestCode {
     let detail = |code: &RequestCode| match &code.content {
         CodeContent::Unknown => 0,
         CodeContent::Module { name: None, .. } => 1,
         CodeContent::Batch { text } if !text.is_available() => 1,
         CodeContent::Module { .. } | CodeContent::Batch { .. } => 2,
     };
-    detail(later) > detail(known)
+    let (mut fuller, other) = if detail(&later) > detail(&known) { (later, known) } else { (known, later) };
+    if fuller.phase == CodePhase::Unknown {
+        fuller.phase = other.phase;
+    }
+    fuller
 }
 
 fn strengthen(known: &mut History, later: History) {

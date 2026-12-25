@@ -9,7 +9,7 @@ import type { SessionActionRoute } from "../gen/SessionActionRoute";
 import { severityOf } from "../lib/dashboard";
 import { duration, oneLine } from "../lib/format";
 import { t } from "../lib/i18n";
-import { requestCodeLabel, requestCodeText } from "../lib/request-code";
+import { requestCodeNote, requestCodeText } from "../lib/request-code";
 import { statementLabel } from "../lib/statement-label";
 import { SessionActionControls } from "./SessionActionControls";
 
@@ -192,7 +192,7 @@ function TreeRow({ node, depth, onLocate, isHead = false }: { node: BlockNode; d
           {node.waits_for && <span className="block-lock">{t("ui.blocking_chains.wants", { lock: node.waits_for })}</span>}
           {s?.maintenance && <span className="pill">{maintenanceLabel(s.maintenance)}</span>}
           {s?.sql_context && s.sql_context !== "current-request" && <span className="block-lock">{statementLabel(s.sql_context)}</span>}
-          {s?.code && <span className="block-lock">{requestCodeLabel(s.code)}</span>}
+          {s?.code && <span className="block-lock">{requestCodeNote(s.code)}</span>}
           {sql && <span className="block-sql mono">{oneLine(sql)}</span>}
         </span>
       </div>

@@ -37,14 +37,26 @@ impl CodeIdentity {
     }
 }
 
-/// The code of a request without a current statement. Why it has none isn't known from this alone: the server may still
-/// compile the code, or its last statement has ended.
+/// Why the server named no current statement of a request. Only the reader of an engine can tell.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+#[serde(rename_all = "kebab-case")]
+pub enum CodePhase {
+    /// The server was still compiling the code.
+    Compiling,
+    /// The last statement had ended, but the request hadn't.
+    Ended,
+    Unknown,
+}
+
+/// The code of a request without a current statement.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model)]
 #[serde(deny_unknown_fields)]
 pub struct RequestCode {
     pub identity: CodeIdentity,
     pub content: CodeContent,
+    pub phase: CodePhase,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
@@ -61,7 +73,20 @@ pub enum CodeContent {
         #[serde(skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         name: Option<String>,
+        /// How a person finds the name that is missing here.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        lookup: Option<NameLookup>,
     },
+}
+
+/// The command that shows a name, and the right that it needs. The reader of the engine gives both.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+#[serde(deny_unknown_fields)]
+pub struct NameLookup {
+    pub command: String,
+    pub permission: String,
 }
 
 fn is_shown(name: &str) -> bool {
@@ -69,8 +94,10 @@ fn is_shown(name: &str) -> bool {
 }
 
 impl CodeContent {
-    pub fn module(object: NativeIdentity, name: Option<String>) -> Self {
-        Self::Module { object, name: name.filter(|name| is_shown(name)) }
+    pub fn module(object: NativeIdentity, name: Option<String>, lookup: Option<NameLookup>) -> Self {
+        let name = name.filter(|name| is_shown(name));
+        let lookup = lookup.filter(|_| name.is_none());
+        Self::Module { object, name, lookup }
     }
 }
 
@@ -80,7 +107,13 @@ impl RequestCode {
             && match &self.content {
                 CodeContent::Unknown => true,
                 CodeContent::Batch { text } => text.is_valid(),
-                CodeContent::Module { object, name } => object.is_valid() && name.as_deref().is_none_or(is_shown),
+                CodeContent::Module { object, name, lookup } => {
+                    object.is_valid()
+                        && name.as_deref().is_none_or(is_shown)
+                        && lookup.as_ref().is_none_or(|lookup| {
+                            name.is_none() && is_shown(&lookup.command) && is_shown(&lookup.permission)
+                        })
+                }
             }
     }
 
@@ -175,25 +208,40 @@ mod tests {
 
     #[test]
     fn code_needs_a_handle_and_a_name_that_can_be_shown() {
-        let content = |content| RequestCode { identity: code("AB"), content };
+        let content = |content| RequestCode { identity: code("AB"), content, phase: CodePhase::Unknown };
         let nameless = CodeIdentity::new(NativeIdentity::new(""));
         assert!(content(CodeContent::Unknown).is_valid());
-        assert!(!RequestCode { identity: nameless, content: CodeContent::Unknown }.is_valid());
+        assert!(!RequestCode { identity: nameless, ..content(CodeContent::Unknown) }.is_valid());
         let object = |id| NativeIdentity::new(id).qualified("database_id", "7");
-        assert!(content(CodeContent::module(object("42"), None)).is_valid());
-        assert!(!content(CodeContent::module(object(""), None)).is_valid());
+        assert!(content(CodeContent::module(object("42"), None, None)).is_valid());
+        assert!(!content(CodeContent::module(object(""), None, None)).is_valid());
         for name in ["dbo.load".into(), "a".repeat(MAX_MODULE_NAME_BYTES)] {
-            let named = CodeContent::Module { object: object("42"), name: Some(name.clone()) };
-            assert_eq!(CodeContent::module(object("42"), Some(name)), named);
+            let named = CodeContent::Module { object: object("42"), name: Some(name.clone()), lookup: None };
+            assert_eq!(CodeContent::module(object("42"), Some(name), None), named);
             assert!(content(named).is_valid());
         }
         for name in [String::new(), "dbo.lo\nad".into(), "a".repeat(MAX_MODULE_NAME_BYTES + 1)] {
-            let named = CodeContent::Module { object: object("42"), name: Some(name.clone()) };
+            let named = CodeContent::Module { object: object("42"), name: Some(name.clone()), lookup: None };
             assert!(!content(named).is_valid());
-            assert_eq!(CodeContent::module(object("42"), Some(name)), CodeContent::module(object("42"), None));
+            assert_eq!(
+                CodeContent::module(object("42"), Some(name), None),
+                CodeContent::module(object("42"), None, None)
+            );
         }
+        let lookup = |command: &str, permission: &str| {
+            Some(NameLookup { command: command.into(), permission: permission.into() })
+        };
+        let how = || lookup("NAME OF 42", "SEE NAMES");
+        assert!(content(CodeContent::module(object("42"), None, how())).is_valid());
+        for useless in [lookup("", "SEE NAMES"), lookup("NAME OF 42", "")] {
+            assert!(!content(CodeContent::module(object("42"), None, useless)).is_valid());
+        }
+        let known = CodeContent::module(object("42"), Some("dbo.load".into()), how());
+        assert_eq!(known, CodeContent::module(object("42"), Some("dbo.load".into()), None), "nobody has to look it up");
+        let both = CodeContent::Module { object: object("42"), name: Some("dbo.load".into()), lookup: how() };
+        assert!(!content(both).is_valid());
         let text = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Oversized };
         assert_eq!(content(CodeContent::Batch { text: text.clone() }).batch(), Some(&text));
-        assert_eq!(content(CodeContent::module(object("42"), None)).batch(), None);
+        assert_eq!(content(CodeContent::module(object("42"), None, None)).batch(), None);
     }
 }

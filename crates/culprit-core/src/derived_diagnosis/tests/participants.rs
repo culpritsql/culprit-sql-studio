@@ -8,7 +8,7 @@ use culprit_model::{
     redact::REDACTED_PLACEHOLDER,
 };
 use culprit_protocol::{
-    activity::{CodeContent, CodeIdentity, RequestCode},
+    activity::{CodeContent, CodeIdentity, CodePhase, RequestCode},
     derived_diagnosis::participants::{
         DerivedActor, DerivedHistoryMatch, DerivedNarrowing, DerivedParticipant, DerivedParticipantStatement,
         DerivedStatement, DerivedStatementIdentity, DerivedUnproven,
@@ -27,6 +27,7 @@ fn holder() -> DerivedParticipant {
                 content: CodeContent::Batch {
                     text: DefinitionPayload::from_redacted_text("SELECT 1; SELECT N'private-canary'".into()),
                 },
+                phase: CodePhase::Unknown,
             }),
             identity: Some(DerivedStatementIdentity::Native(NativeIdentity::new("handle"))),
             ..DerivedStatement::new(DefinitionPayload::from_redacted_text("SELECT N'private-canary'".into()))

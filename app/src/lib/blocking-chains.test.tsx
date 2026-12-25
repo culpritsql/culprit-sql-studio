@@ -56,19 +56,22 @@ test("a blocker without a current statement shows its batch or procedure, and ne
   const head = live.blocking!.chains[0]!.tree.context!;
   head.sql = null;
   const identity = { id: "HANDLE", qualifiers: { database_id: "7" } };
-  head.code = { identity, content: { kind: "batch", text: { state: "available", text: "SELECT whole_batch", sha256: "d".repeat(64), redaction_version: 1 } } };
+  head.code = { identity, phase: "compiling", content: { kind: "batch", text: { state: "available", text: "SELECT whole_batch", sha256: "d".repeat(64), redaction_version: 1 } } };
   let html = markup(live);
-  expect(html).toContain(t("view.session_census.code.batch"));
+  expect(html).toContain(`${t("view.request_code.compiling")} ${t("view.request_code.batch")}`);
   expect(html).toContain("SELECT whole_batch");
 
   const object = { id: "10000", qualifiers: { database_id: "7" } };
-  head.code = { identity, content: { kind: "module", object, name: "app.close_day" } };
-  expect(markup(live)).toContain(t("view.session_census.code.module", { module: "app.close_day" }));
-  head.code = { identity, content: { kind: "module", object } };
-  expect(markup(live)).toContain(t("view.session_census.code.unnamed_module", { object: "10000" }));
-  head.code = { identity, content: { kind: "unknown" } };
+  head.code = { identity, phase: "ended", content: { kind: "module", object, name: "app.close_day" } };
+  expect(markup(live)).toContain(`${t("view.request_code.ended")} ${t("view.request_code.module", { module: "app.close_day" })}`);
+  const lookup = { command: "NAME OF 10000", permission: "SEE NAMES" };
+  head.code = { identity, phase: "ended", content: { kind: "module", object, lookup } };
   html = markup(live);
-  expect(html).toContain(t("view.session_census.code.unknown"));
+  expect(html).toContain(t("view.request_code.unnamed_module", { object: "10000" }));
+  expect(html).toContain("NAME OF 10000 shows it to a login with the right SEE NAMES.");
+  head.code = { identity, phase: "unknown", content: { kind: "unknown" } };
+  html = markup(live);
+  expect(html).toContain(t("view.request_code.unknown"));
   expect(html).not.toContain("whole_batch");
 });
 

@@ -51,7 +51,7 @@ one-engine-code = 315
 #   or call its code only through a question.
 # - NativeCatalogPolicy, NativeCleanup, NativeRetainedSettings, NativeSourceVocabulary, NativeStatementCounters: one
 #   engine differs from the rule all others share, such as YugabyteDB's hash keys.
-one-engine-questions = 66
+one-engine-questions = 65
 # This one doesn't have to reach 0. About 145 are values that an engine states about itself, such as its quote
 # characters, and a shared rule reads them without knowing the engine. About ten switch on code that only one engine
 # needs. That code moves to its engine.
@@ -76,7 +76,7 @@ one-engine-settings = 157
 # it names an engine or sits in a file named after one. The goal is 0. A package that isn't listed has none.
 [limits.engine-lines]
 "crates/culprit-cloud" = 10
-"crates/culprit-core" = 18487
+"crates/culprit-core" = 18481
 "crates/culprit-native-collector" = 41
 "crates/culprit-workspace" = 4020
 
@@ -127,7 +127,6 @@ one-engine-settings = 157
 guard-lines = { to = 18697, reason = "It now counts all guards, the trials and the tests of both. Before, it left out 2,300 lines of guards and 8,400 of tests." }
 one-engine-code = { to = 315, reason = "Only SQL Server names a request before it names a statement of it, so only its incidents go on from one to the other." }
 one-engine-lines = { reason = "engine-lines replaces it. It counts every shared package, and also single lines in shared files." }
-one-engine-questions = { to = 71, reason = "Only SQL Server has to say why a request with a text has no statement: NativeRequests.without_statement." }
 one-engine-settings = { to = 157, reason = "It now looks at EvidencePolicy too, which every engine fills in as well: three fields more." }
 swallowed-reads = { reason = "It reached its goal, none. check-boundaries.py now refuses a read in an engine or in culprit-cloud that drops its error." }
 timestamp-files = { reason = "It reached its goal, one file. check-boundaries.py now names that file and refuses any other." }

@@ -14,8 +14,9 @@ use ts_rs::TS;
 
 mod identity;
 pub use identity::{
-    StatementLocator, decode_statement_identity, matches_identity, mssql_module_of_handle, mssql_request_code,
-    mssql_request_code_identity, mssql_request_statement_identity, mssql_text_identity,
+    StatementLocator, decode_statement_identity, matches_identity, mssql_code_phase, mssql_module,
+    mssql_module_of_handle, mssql_request_code, mssql_request_code_identity, mssql_request_statement_identity,
+    mssql_text_identity,
 };
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]

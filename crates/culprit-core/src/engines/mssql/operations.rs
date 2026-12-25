@@ -23,13 +23,6 @@ impl NativeRequests for Mssql {
         true
     }
 
-    fn without_statement(
-        &self,
-        request: &crate::telemetry::ActivityObservation,
-    ) -> Option<culprit_model::i18n::Message> {
-        culprit_mssql::request_work::unanswered::without_statement(request)
-    }
-
     fn waits_between_statements(&self) -> bool {
         true
     }

@@ -338,7 +338,11 @@ mod tests {
         assert_eq!(shown(&row), (None, None));
         let text = DefinitionPayload::from_redacted_text("SELECT 1; SELECT 2".into());
         let identity = CodeIdentity::new(NativeIdentity::new("02AB"));
-        row.code = Some(RequestCode { identity, content: CodeContent::Batch { text } });
+        row.code = Some(RequestCode {
+            identity,
+            content: CodeContent::Batch { text },
+            phase: culprit_protocol::activity::CodePhase::Unknown,
+        });
         assert_eq!(shown(&row), (None, row.code.clone()));
     }
 

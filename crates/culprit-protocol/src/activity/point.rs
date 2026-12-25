@@ -364,7 +364,7 @@ impl ActivityIdentity<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::activity::{ActivitySessionContext, CodeContent, CodeIdentity, NativeSessionDetails};
+    use crate::activity::{ActivitySessionContext, CodeContent, CodeIdentity, CodePhase, NativeSessionDetails};
     use culprit_model::{NativeActivityIdentity, identity::SessionLifecycle};
 
     struct StrictSession(bool);
@@ -478,6 +478,7 @@ mod tests {
         let batch = RequestCode {
             identity: CodeIdentity::new(NativeIdentity::new("batch")),
             content: CodeContent::Batch { text: text("the whole batch") },
+            phase: CodePhase::Unknown,
         };
         let of_batch = NativeIdentity::new("statement");
         let counters = ActivityCounters::default();
@@ -548,13 +549,13 @@ mod tests {
         let ended = text("UPDATE orders SET total = ?");
         let code = |content| {
             let identity = CodeIdentity::new(NativeIdentity::new("last batch"));
-            PreviousRequest::Code { code: RequestCode { identity, content } }
+            PreviousRequest::Code { code: RequestCode { identity, content, phase: CodePhase::Unknown } }
         };
         for (previous, recorded) in [
             (PreviousRequest::Statement { text: ended.clone() }, ("previous/text", &ended)),
             (PreviousRequest::Statement { text: missing.clone() }, ("previous/text", &missing)),
             (code(CodeContent::Batch { text: ended.clone() }), ("previous/code/content/text", &ended)),
-            (code(CodeContent::module(NativeIdentity::new("7"), None)), ("statement", &missing)),
+            (code(CodeContent::module(NativeIdentity::new("7"), None, None)), ("statement", &missing)),
         ] {
             row.previous = Some(previous.clone());
             assert!(row.is_valid(), "{previous:?}");
@@ -562,7 +563,7 @@ mod tests {
             assert_eq!(row.current_text(), &missing, "what ended doesn't run");
         }
         let nameless = CodeIdentity::new(NativeIdentity::new(""));
-        let unknown = RequestCode { identity: nameless, content: CodeContent::Unknown };
+        let unknown = RequestCode { identity: nameless, content: CodeContent::Unknown, phase: CodePhase::Unknown };
         row.previous = Some(PreviousRequest::Code { code: unknown });
         assert!(!row.is_valid(), "a handle that names nothing");
         row.previous = Some(PreviousRequest::Statement { text: ended.clone() });
@@ -578,7 +579,7 @@ mod tests {
         use crate::SessionStatementContext::{CurrentRequest, PreviousStatement, PriorSessionBatch};
         let text = DefinitionPayload::from_redacted_text("SELECT ?".into());
         let identity = CodeIdentity::new(NativeIdentity::new("last batch"));
-        let code = RequestCode { identity, content: CodeContent::Unknown };
+        let code = RequestCode { identity, content: CodeContent::Unknown, phase: CodePhase::Unknown };
         assert_eq!(PreviousRequest::Statement { text }.context(), PreviousStatement);
         assert_eq!(PreviousRequest::Code { code }.context(), PriorSessionBatch);
         assert_eq!(crate::SessionStatementContext::of_statement(true), CurrentRequest);

@@ -14,14 +14,6 @@ pub trait NativeRequests: Send + Sync {
         false
     }
 
-    /// What a reader has to know when the server named the text of the request, but no statement in it.
-    fn without_statement(
-        &self,
-        _request: &crate::telemetry::ActivityObservation,
-    ) -> Option<culprit_model::i18n::Message> {
-        None
-    }
-
     /// Whether a request can still wait after its last statement has ended.
     fn waits_between_statements(&self) -> bool {
         false

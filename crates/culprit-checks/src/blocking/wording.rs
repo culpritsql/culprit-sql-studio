@@ -8,7 +8,7 @@ use culprit_model::{
 };
 use culprit_protocol::{
     Session, SessionStatementContext,
-    activity::{CodeContent, LockWait, RequestCode, TransactionWaitOwner},
+    activity::{CodeContent, CodePhase, LockWait, RequestCode, TransactionWaitOwner},
     blocking::{BlockingClassifier, HeadKind},
 };
 
@@ -77,16 +77,32 @@ pub(super) fn transaction_name(owner: TransactionWaitOwner, native_id: &str) -> 
     }
 }
 
-/// What a request without a current statement runs. Its text, if there is one, isn't part of the words.
-pub fn code_label(code: &RequestCode) -> String {
+/// Why a request has no current statement, and which code it ran. The text of a batch isn't part of the words.
+pub fn code_note(code: &RequestCode) -> Message {
+    let why = match code.phase {
+        CodePhase::Compiling => message!("view.request_code.compiling"),
+        CodePhase::Ended => message!("view.request_code.ended"),
+        CodePhase::Unknown => message!("view.request_code.unknown"),
+    };
+    let mut words = vec![why];
     match &code.content {
-        CodeContent::Unknown => t!("view.session_census.code.unknown"),
-        CodeContent::Batch { .. } => t!("view.session_census.code.batch"),
-        CodeContent::Module { name: Some(name), .. } => t!("view.session_census.code.module", module = name),
-        CodeContent::Module { object, name: None } => {
-            t!("view.session_census.code.unnamed_module", object = &object.id)
+        CodeContent::Batch { text } if text.is_available() => words.push(message!("view.request_code.batch")),
+        CodeContent::Batch { .. } | CodeContent::Unknown => {}
+        CodeContent::Module { name: Some(name), .. } => {
+            words.push(message!("view.request_code.module", module = MessageValue::name(name)));
+        }
+        CodeContent::Module { object, name: None, lookup } => {
+            words.push(message!("view.request_code.unnamed_module", object = MessageValue::name(&object.id)));
+            words.extend(lookup.as_ref().map(|lookup| {
+                message!(
+                    "view.request_code.lookup",
+                    command = MessageValue::name(&lookup.command),
+                    permission = MessageValue::name(&lookup.permission)
+                )
+            }));
         }
     }
+    Message::paragraph(words)
 }
 
 /// The SQL verb a session is executing ("SELECT", "UPDATE"), read from the command label or leading SQL keyword.
@@ -170,15 +186,15 @@ pub(super) fn advice<C: BlockingClassifier + ?Sized>(
 
 #[cfg(test)]
 mod tests {
-    use super::{advice, code_label, lock_kind, lock_phrase, render_lock_kind, session_headline};
+    use super::{advice, code_note, lock_kind, lock_phrase, render_lock_kind, session_headline};
     use crate::blocking::made_up_engine::ENGINE;
     use culprit_model::{
         NativeIdentity,
-        plan::DefinitionPayload,
+        plan::{DefinitionPayload, PayloadUnavailable},
         profile::{ClassifiedLockKind as Kind, LockScope as Scope},
     };
     use culprit_protocol::{
-        activity::{CodeContent, CodeIdentity, LockWait, RequestCode},
+        activity::{CodeContent, CodeIdentity, CodePhase, LockWait, NameLookup, RequestCode},
         blocking::HeadKind,
     };
 
@@ -269,19 +285,40 @@ mod tests {
     }
 
     #[test]
-    fn code_is_never_called_the_current_statement() {
-        let label = |content| {
+    fn a_request_without_a_statement_says_why_and_names_its_code() {
+        let note = |phase, content| {
             let identity = CodeIdentity::new(NativeIdentity::new("02AB"));
-            code_label(&RequestCode { identity, content })
+            code_note(&RequestCode { identity, content, phase }).render()
         };
-        let module = |name: Option<&str>| CodeContent::module(NativeIdentity::new("7"), name.map(String::from));
-        let batch = CodeContent::Batch { text: DefinitionPayload::from_redacted_text("SELECT 1".into()) };
-        assert_eq!(label(batch), "The whole batch. The current statement isn't known.");
-        assert_eq!(label(module(Some("dbo.close_day"))), "In dbo.close_day. The current statement isn't known.");
-        assert_eq!(
-            label(module(None)),
-            "In a procedure or another module with the object ID 7. The current statement isn't known."
-        );
-        assert_eq!(label(CodeContent::Unknown), "The current statement isn't known.");
+        let how = || NameLookup { command: "NAME OF 7".into(), permission: "SEE NAMES".into() };
+        let module =
+            |name: Option<&str>, lookup| CodeContent::module(NativeIdentity::new("7"), name.map(String::from), lookup);
+        let batch = |text| CodeContent::Batch { text };
+        let text = || batch(DefinitionPayload::from_redacted_text("SELECT 1".into()));
+        let unread = || batch(DefinitionPayload::Unavailable { reason: PayloadUnavailable::Oversized });
+        let compiling = "The server was still compiling the code of this request, so it named no statement of it.";
+        let ended = "The last statement of this request had ended, but the request itself hadn't.";
+        let unknown = "The current statement isn't known.";
+        let whole = "Any SQL shown for the request is its whole batch.";
+        let unnamed = "The request was in a procedure or another module with the object ID 7. Its name wasn't read.";
+        for (phase, content, expected) in [
+            (CodePhase::Compiling, text(), format!("{compiling} {whole}")),
+            (CodePhase::Compiling, unread(), compiling.into()),
+            (CodePhase::Unknown, text(), format!("{unknown} {whole}")),
+            (CodePhase::Unknown, CodeContent::Unknown, unknown.into()),
+            (
+                CodePhase::Ended,
+                module(Some("dbo.close_day"), None),
+                format!("{ended} The request was in dbo.close_day."),
+            ),
+            (CodePhase::Ended, module(None, None), format!("{ended} {unnamed}")),
+            (
+                CodePhase::Ended,
+                module(None, Some(how())),
+                format!("{ended} {unnamed} NAME OF 7 shows it to a login with the right SEE NAMES."),
+            ),
+        ] {
+            assert_eq!(note(phase, content), expected);
+        }
     }
 }

@@ -2336,6 +2336,7 @@ prefixes = [
   "view.replication.condition.",
   "view.replication.limit.",
   "view.replication.unknown.",
+  "view.request_code.",
   "view.runtime_distributions.",
   "view.secondary_recovery.limit.",
   "view.session_census.",
