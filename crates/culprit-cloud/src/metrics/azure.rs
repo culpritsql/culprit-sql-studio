@@ -11,7 +11,6 @@ use culprit_model::{
 };
 use culprit_portable_roster::engine_ids;
 use serde::Deserialize;
-use serde_json::Value;
 
 use super::{Answer, Answers, CloudAssessment, Gaps, Resource, Target, finish, iso, normalize_time, period_for};
 use crate::discovery as discover;
@@ -208,7 +207,43 @@ async fn az_metrics(
     })
 }
 
-fn parse_az_metrics(output: std::process::Output) -> Result<Value> {
+/// What `az monitor metrics list` answers.
+#[derive(Deserialize)]
+struct MonitorAnswer {
+    value: Vec<MonitorMetric>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MonitorMetric {
+    name: MonitorName,
+    error_code: Option<String>,
+    timeseries: Option<Vec<MonitorSeries>>,
+}
+
+#[derive(Deserialize)]
+struct MonitorName {
+    value: String,
+}
+
+#[derive(Deserialize)]
+struct MonitorSeries {
+    data: Option<Vec<MonitorBucket>>,
+}
+
+/// A time without a measurement has no average.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MonitorBucket {
+    time_stamp: String,
+    average: Option<f64>,
+}
+
+fn unreadable(what: &str) -> Error {
+    Error::internal(t!("engine.cloud.azure.unexpected_output", error = what))
+}
+
+fn parse_az_metrics(output: std::process::Output) -> Result<MonitorAnswer> {
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
         let code = if stderr.contains("az login") || stderr.contains("AADSTS") {
@@ -221,8 +256,7 @@ fn parse_az_metrics(output: std::process::Output) -> Result<Value> {
         return Err(Error::new(code, t!("engine.cloud.azure.monitor_failed", error = &stderr))
             .with_hint(message!("engine.cloud.azure.monitor_hint")));
     }
-    serde_json::from_slice(&output.stdout)
-        .map_err(|e| Error::internal(t!("engine.cloud.azure.unexpected_output", error = e.to_string())))
+    serde_json::from_slice(&output.stdout).map_err(|e| unreadable(&e.to_string()))
 }
 
 pub(crate) async fn azure_signals(
@@ -242,8 +276,8 @@ pub(crate) async fn azure_signals(
     let mut refusal = None;
     // A metric this resource doesn't publish fails the whole call; fall back to the ones every tier has.
     // Process failures (including output limits) bypass the fallback for server-rejected metric names.
-    let json = match parse_az_metrics(az_metrics(client, &id, &names, start, end, period).await?) {
-        Ok(json) => json,
+    let monitor = match parse_az_metrics(az_metrics(client, &id, &names, start, end, period).await?) {
+        Ok(monitor) => monitor,
         Err(e) => {
             refusal = Some(Refusal::of(&e).ok_or(e)?);
             let basic: Vec<&str> = names.iter().copied().filter(|m| EVERY_TIER.contains(m)).collect();
@@ -251,24 +285,15 @@ pub(crate) async fn azure_signals(
         }
     };
     let mut raw = Answers::new();
-    for metric in json.get("value").and_then(|v| v.as_array()).into_iter().flatten() {
-        let name = metric.get("name").and_then(|n| n.get("value")).and_then(|v| v.as_str()).unwrap_or_default();
-        let mut points: Vec<CloudPoint> = metric
-            .get("timeseries")
-            .and_then(|t| t.as_array())
-            .into_iter()
-            .flatten()
-            .flat_map(|ts| ts.get("data").and_then(|d| d.as_array()).cloned().unwrap_or_default())
-            .filter_map(|d| {
-                Some(CloudPoint {
-                    at: normalize_time(d.get("timeStamp")?.as_str()?)?,
-                    value: d.get("average")?.as_f64()?,
-                })
-            })
-            .collect();
+    for metric in monitor.value {
+        let mut points = Vec::new();
+        for bucket in metric.timeseries.into_iter().flatten().filter_map(|series| series.data).flatten() {
+            let at = normalize_time(&bucket.time_stamp).ok_or_else(|| unreadable(&bucket.time_stamp))?;
+            points.extend(bucket.average.map(|value| CloudPoint { at, value }));
+        }
         points.sort_by(|a, b| a.at.cmp(&b.at));
-        let status = metric.get("errorCode").and_then(|c| c.as_str()).filter(|c| *c != "Success").map(str::to_string);
-        raw.insert(name.to_string(), Answer { points, status });
+        let status = metric.error_code.filter(|code| code != "Success");
+        raw.insert(metric.name.value, Answer { points, status });
     }
     Ok(azure_judge(target, resource, raw, refusal, start, end, period))
 }

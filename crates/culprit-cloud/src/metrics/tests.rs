@@ -662,7 +662,7 @@ async fn an_rds_answer_names_the_metrics_without_data() {
 #[tokio::test]
 async fn an_rds_answer_tells_cloudwatchs_own_status_of_each_metric() {
     let mut results: Vec<_> = PLAIN_RDS.iter().map(|(id, value)| result(id, "Complete", &[*value; 3])).collect();
-    results[0] = result("cpu", "InternalError", &[]);
+    results[0] = json!({ "Id": "cpu", "StatusCode": "InternalError" });
     results[3] = result("rlat", "PartialData", &[0.001]);
     results[8] = result("storage", "InternalError", &[50e9]);
     // It applies to some sizes only, so its silence says nothing, but a failure does.
@@ -861,4 +861,35 @@ fn an_azure_answer_without_any_data_still_says_what_was_refused() {
     assert_eq!(signals.notes[0], "Azure Monitor returned no data points for this period.");
     assert!(signals.notes[1].starts_with("Some metrics aren't published for this tier."), "{}", signals.notes[1]);
     assert!(signals.summary.starts_with("No cloud measurements were available"), "{}", signals.summary);
+}
+
+// An answer that can't be read isn't an answer without data.
+#[tokio::test]
+async fn an_unreadable_answer_of_the_cloud_is_an_error() {
+    let resource = Resource { region: Some("eu-west-1".into()), instance: Some("shop".into()), ..plain_rds() };
+    let cpu = |time: Value| json!([{ "Id": "cpu", "StatusCode": "Complete", "Timestamps": [time], "Values": [5.0] }]);
+    for (answer, reason) in [
+        (json!({}), "missing field `MetricDataResults`"),
+        (json!({ "MetricDataResults": cpu(json!(1_791_720_000)) }), "invalid type: integer `1791720000`"),
+        (json!({ "MetricDataResults": cpu(json!("noon")) }), "noon"),
+    ] {
+        let client = crate::AwsCloud::new(Cli::new(vec![Ok(answer)]));
+        let error = rds_signals(&client, &resource, START, START + 900.0).await.unwrap_err();
+        assert!(error.message.starts_with(&format!("Unexpected AWS CLI output: {reason}")), "{}", error.message);
+    }
+
+    let cpu = |time: &str| json!([{ "name": { "value": "cpu_percent" }, "timeseries": [{ "data": [{ "timeStamp": time }] }] }]);
+    for (answer, reason) in [(json!({}), "missing field `value`"), (json!({ "value": cpu("noon") }), "noon")] {
+        let cli = Cli::new(vec![Ok(answer)]);
+        let error = azure_monitor(&cli, &sql_target(), "Basic").await.unwrap_err();
+        assert!(error.message.starts_with(&format!("Unexpected Azure CLI output: {reason}")), "{}", error.message);
+        assert_eq!(cli.metrics().len(), 1);
+    }
+    // A minute without a measurement is no mistake, and neither is a metric without a series.
+    let quiet = json!([{ "name": { "value": "workers_percent" }, "timeseries": null }]);
+    for value in [cpu("2026-10-11T12:00:00Z"), quiet] {
+        let signals =
+            azure_monitor(&Cli::new(vec![Ok(json!({ "value": value }))]), &sql_target(), "Basic").await.unwrap();
+        assert_eq!(signals.notes[0], "Azure Monitor returned no data points for this period.");
+    }
 }

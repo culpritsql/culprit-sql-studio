@@ -9,6 +9,8 @@ use culprit_model::{
     i18n::Message,
     key, message, t,
 };
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use super::{Answer, Answers, CloudAssessment, Gaps, Resource, finish, iso, normalize_time, period_for};
@@ -21,7 +23,7 @@ pub(crate) async fn resolve_rds(
     reader: bool,
 ) -> Result<Resource> {
     let instance = if cluster { cluster_member(client, region, id, reader).await? } else { id.to_string() };
-    let json = aws_json(
+    let json: Value = aws_json(
         client,
         &[
             "rds",
@@ -70,7 +72,7 @@ fn rds_service(engine: &str) -> String {
 }
 
 async fn cluster_member(client: &AwsCloud, region: &str, cluster: &str, reader: bool) -> Result<String> {
-    let json = aws_json(
+    let json: Value = aws_json(
         client,
         &["rds", "describe-db-clusters", "--db-cluster-identifier", cluster, "--region", region, "--output", "json"],
     )
@@ -93,13 +95,34 @@ async fn cluster_member(client: &AwsCloud, region: &str, cluster: &str, reader: 
         })
 }
 
-async fn aws_json(client: &AwsCloud, args: &[&str]) -> Result<Value> {
+async fn aws_json<T: DeserializeOwned>(client: &AwsCloud, args: &[&str]) -> Result<T> {
     let bytes = client.commands.run(args).await.map_err(|e| match e.code {
         ErrorCode::PermissionDenied => e.with_hint(message!("engine.cloud.rds.permissions_hint")),
         _ => e,
     })?;
-    serde_json::from_slice(&bytes)
-        .map_err(|e| Error::internal(t!("engine.cloud.rds.unexpected_output", error = e.to_string())))
+    serde_json::from_slice(&bytes).map_err(|e| unreadable(&e.to_string()))
+}
+
+fn unreadable(what: &str) -> Error {
+    Error::internal(t!("engine.cloud.rds.unexpected_output", error = what))
+}
+
+/// What `aws cloudwatch get-metric-data` answers.
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct MetricData {
+    metric_data_results: Vec<MetricResult>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct MetricResult {
+    id: String,
+    status_code: Option<String>,
+    #[serde(default)]
+    timestamps: Vec<String>,
+    #[serde(default)]
+    values: Vec<f64>,
 }
 
 /// (query id, CloudWatch metric, statistic, its label's message key)
@@ -168,7 +191,7 @@ pub(crate) async fn rds_signals(client: &AwsCloud, resource: &Resource, start: f
         .collect();
     let queries = Value::Array(queries).to_string();
     let (from, to) = (iso(start), iso(end));
-    let json = aws_json(
+    let data: MetricData = aws_json(
         client,
         &[
             "cloudwatch",
@@ -189,20 +212,14 @@ pub(crate) async fn rds_signals(client: &AwsCloud, resource: &Resource, start: f
     )
     .await?;
     let mut raw = Answers::new();
-    for result in json.get("MetricDataResults").and_then(|r| r.as_array()).into_iter().flatten() {
-        let id = result.get("Id").and_then(|i| i.as_str()).unwrap_or_default().to_string();
-        let times = result.get("Timestamps").and_then(|t| t.as_array()).cloned().unwrap_or_default();
-        let values = result.get("Values").and_then(|v| v.as_array()).cloned().unwrap_or_default();
-        let points = times
-            .iter()
-            .zip(values.iter())
-            .filter_map(|(t, v)| Some(CloudPoint { at: normalize_time(t.as_str()?)?, value: v.as_f64()? }));
+    for result in data.metric_data_results {
         // A long answer comes in pages, which the AWS CLI puts one after the other. The last one has the final status.
-        let answer: &mut Answer = raw.entry(id).or_default();
-        answer.points.extend(points);
+        let answer: &mut Answer = raw.entry(result.id).or_default();
+        for (time, value) in result.timestamps.iter().zip(result.values) {
+            answer.points.push(CloudPoint { at: normalize_time(time).ok_or_else(|| unreadable(time))?, value });
+        }
         answer.points.sort_by(|a, b| a.at.cmp(&b.at));
-        answer.status =
-            result.get("StatusCode").and_then(|s| s.as_str()).filter(|s| *s != "Complete").map(str::to_string);
+        answer.status = result.status_code.filter(|status| status != "Complete");
     }
     Ok(rds_judge(resource, raw, start, end, period))
 }
