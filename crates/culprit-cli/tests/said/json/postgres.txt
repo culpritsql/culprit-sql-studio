@@ -11,6 +11,7 @@ assessments[].reason.source.messages[].key = "pipeline.not_collected"
 assessments[].reason.source.messages[].kind = "catalog"
 assessments[].reason.source.separator = " "
 assessments[].reason.text = "Some statements lack the measurements this check needs; only measured statements were assessed."  (first of 35, #5c32e82b)
+assessments[].reason_about[] = "slow-storage:a24878324a50cc1aad2e78c2bdf62b98e4eb56436340848472324e8c011732cd"
 assessments[].status = "findings"  (first of 48, #35607e06)
 assessments[].title = "Scans an index would avoid"  (first of 48, #e5a07a30)
 change_capture = {}

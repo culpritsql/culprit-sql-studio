@@ -429,15 +429,8 @@
     },
     {
       "check": "slow-storage",
-      "reason": {
-        "source": {
-          "arguments": {},
-          "key": "evidence.storage_assessment_incomplete",
-          "kind": "catalog"
-        },
-        "text": "Some native I/O populations lack qualified storage-operation accounting, timing or enough operations for a storage-speed assessment."
-      },
-      "status": "insufficient-evidence",
+      "reason": null,
+      "status": "assessed",
       "title": "Storage that's slow to read or write"
     },
     {

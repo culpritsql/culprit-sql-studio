@@ -2,19 +2,17 @@
 
 use std::sync::LazyLock;
 
-use std::collections::BTreeSet;
-
 use culprit_check_kit::{
     CheckDecl, Decision, Diagnosis, Evidence, MetricEvidence, MetricValue, Scan, SharedCheck, Verdict, Wording, Words,
     evidence::{MEDIUM_MS_A_DAY, requirements::Requirement},
     settings::counter_rate_per_day_since,
-    storage::{STORAGE_MIN_OPERATIONS, same_storage_population, timed_storage_operation},
+    storage::{STORAGE_MIN_OPERATIONS, storage_subject, timed_storage_operation},
 };
 use culprit_model::{
     FileKind, Fix, MetricKey, Platform, ResetMarker, Result, Severity, StorageFileGrouping, Unit,
     finding::{Category, Confidence, DashboardSignalSlot, FindingFacts, Subject, SubjectKind},
     format, key,
-    resources::{FileIo, FileReference, FileScope, FileWriteOperation},
+    resources::{FileIo, FileReference, FileScope, FileWriteOperation, Pressure},
     t,
 };
 
@@ -67,9 +65,14 @@ const BULK_IO_BYTES: f64 = 64.0 * 1024.0;
 /// The files of one kind in one database, added up for the operation that matters for that kind: reads of data and
 /// temporary files, writes of the log. Only measured storage operations enter this assessment.
 struct FileGroup<'a> {
+    /// Any of the rows: what it says besides its name and counters holds for all of them.
+    sample: &'a FileIo,
+    /// The files that the scan lists.
     files: Vec<&'a FileIo>,
-    database: Option<String>,
-    kind: FileKind,
+    /// How many others there are.
+    unlisted: u32,
+    /// Part of a file's time was spent waiting in the server's own I/O queue.
+    queued: bool,
     write: bool,
     ops: f64,
     ms: f64,
@@ -81,15 +84,11 @@ impl FileGroup<'_> {
     fn operation(&self) -> Operation {
         if !self.write {
             Operation::Read
-        } else if self.files.iter().all(|f| f.write_operation == Some(FileWriteOperation::Flush)) {
+        } else if self.sample.write_operation == Some(FileWriteOperation::Flush) {
             Operation::Flush
         } else {
             Operation::Write
         }
-    }
-
-    fn accepts(&self, file: &FileIo) -> bool {
-        self.files.first().is_some_and(|first| same_storage_population(first, file))
     }
 
     /// Average time per operation, weighted by operations across the files: one quiet file read in large chunks by a
@@ -110,9 +109,11 @@ impl FileGroup<'_> {
 
 /// Every kind of file in every database whose operation-weighted average crosses its threshold over 1,000 operations.
 /// A cache page, remote response or bookkeeping counter cannot be judged as a storage operation.
-fn slow_groups(files: &[FileIo]) -> Vec<FileGroup<'_>> {
+fn slow_groups(pressure: &Pressure) -> Vec<FileGroup<'_>> {
     let mut groups: Vec<FileGroup<'_>> = Vec::new();
-    for f in files {
+    let listed = pressure.files.iter().map(|file| (file, Some(file), 0));
+    let others = pressure.unlisted_files.iter().map(|others| (&others.total, None, others.files));
+    for (f, listed, unlisted) in listed.chain(others) {
         let write = match f.kind {
             FileKind::Data | FileKind::Temp => false,
             FileKind::Log => true,
@@ -125,11 +126,12 @@ fn slow_groups(files: &[FileIo]) -> Vec<FileGroup<'_>> {
         let (ops, ms, bytes) =
             if write { (f.writes, f.write_ms, f.write_bytes) } else { (f.reads, f.read_ms, f.read_bytes) };
         let Some(ms) = ms else { continue };
-        let index = groups.iter().position(|group| group.accepts(f)).unwrap_or_else(|| {
+        let index = groups.iter().position(|group| group.sample.same_population(f)).unwrap_or_else(|| {
             groups.push(FileGroup {
+                sample: f,
                 files: Vec::new(),
-                database: f.database.clone(),
-                kind: f.kind,
+                unlisted: 0,
+                queued: false,
                 write,
                 ops: 0.0,
                 ms: 0.0,
@@ -138,19 +140,21 @@ fn slow_groups(files: &[FileIo]) -> Vec<FileGroup<'_>> {
             groups.len() - 1
         });
         let g = &mut groups[index];
-        g.files.push(f);
+        g.files.extend(listed);
+        g.unlisted += unlisted;
+        g.queued |= f.queued_read_ms.is_some() || f.queued_write_ms.is_some();
         g.ops += ops;
         g.ms += ms;
         g.bytes = g.bytes.zip(bytes.filter(|value| value.is_finite() && *value >= 0.0)).map(|(a, b)| a + b);
     }
     groups.sort_by_key(|group| {
-        let order = match group.kind {
+        let order = match group.sample.kind {
             FileKind::Data => 0,
             FileKind::Temp => 1,
             FileKind::Log => 2,
             FileKind::Other => 3,
         };
-        (order, group.database.clone())
+        (order, group.sample.database.clone())
     });
     groups
         .into_iter()
@@ -186,10 +190,12 @@ enum FileLabel {
     Files(FileKind),
 }
 
-fn file_label(grouping: StorageFileGrouping, files: &[FileIo]) -> FileLabel {
-    let first = &files[0];
-    let one = (files.len() == 1).then(|| first.name.clone());
-    match (grouping, first.kind, first.database.as_deref()) {
+fn file_label(grouping: StorageFileGrouping, group: &FileGroup<'_>) -> FileLabel {
+    let one = match group.files.as_slice() {
+        [file] if group.unlisted == 0 => Some(file.name.clone()),
+        _ => None,
+    };
+    match (grouping, group.sample.kind, group.sample.database.as_deref()) {
         (StorageFileGrouping::DatabaseFiles, _, Some("tempdb")) => FileLabel::Tempdb,
         (StorageFileGrouping::DatabaseFiles, FileKind::Log, Some(db)) => FileLabel::Log(db.into()),
         (StorageFileGrouping::DatabaseFiles, _, Some(db)) => match one {
@@ -272,15 +278,23 @@ impl Operation {
 
 /// One kind of file in one database whose average read (or log write) crosses its threshold over 1,000 operations.
 pub struct SlowFiles {
-    /// When the scan ran: dates read relative to it.
+    /// Any row of the group: which files its counters cover, and since when.
+    sample: FileIo,
+    /// The database that was scanned, and when: the coverage reads relative to them.
+    database: String,
     taken_at: String,
+    /// The files that the scan lists.
     files: Vec<FileIo>,
+    /// How many others there are.
+    unlisted: u32,
+    queued: bool,
     references: Vec<FileReference>,
     key: String,
     label: FileLabel,
     operation: Operation,
     avg_ms: f64,
     ops: f64,
+    ms: f64,
     avg_bytes: Option<f64>,
     /// Mostly large reads (backups, CHECKDB, read-ahead), whose average overstates what queries see.
     bulk: bool,
@@ -288,7 +302,6 @@ pub struct SlowFiles {
     shared: bool,
     severity: Severity,
     host: StorageHost,
-    database: String,
 }
 
 fn slow_files(scan: &Scan<'_>) -> Vec<SlowFiles> {
@@ -300,51 +313,55 @@ fn slow_files(scan: &Scan<'_>) -> Vec<SlowFiles> {
         _ => StorageHost::Volume,
     };
     let identities = scan.storage_identities();
-    slow_groups(&p.files)
-        .into_iter()
-        .filter_map(|g| {
-            let operation = g.operation();
-            let references: Vec<_> = g.files.iter().map(|file| file.reference()).collect();
-            let mut keys = references.iter().map(|file| identities.key(file)).collect::<Option<Vec<_>>>()?;
-            keys.sort();
-            let key = culprit_model::plan::digest(keys.join("|").as_bytes());
-            // Request size supplies context, not a workload identity or an elapsed query delay.
-            let bulk = !g.write && g.bulk();
-            // Reads of an unknown size may be large ones too.
-            let may_be_bulk = bulk || (!g.write && g.avg_bytes().is_none());
-            let shared = g.files.iter().any(|file| {
-                file.scope != Some(FileScope::Database)
-                    || file.database.as_deref().is_none_or(|db| !db.eq_ignore_ascii_case(&server.database))
-            });
-            let amount = g.files[0].stats_reset.as_ref().and_then(|at| {
+    let mut cases: Vec<SlowFiles> = Vec::new();
+    for g in slow_groups(p) {
+        let Some(key) = storage_subject(g.sample, identities) else { continue };
+        // Request size supplies context, not a workload identity or an elapsed query delay.
+        let bulk = !g.write && g.bulk();
+        // Reads of an unknown size may be large ones too.
+        let may_be_bulk = bulk || (!g.write && g.avg_bytes().is_none());
+        let shared = g.sample.scope != Some(FileScope::Database)
+            || g.sample.database.as_deref().is_none_or(|db| !db.eq_ignore_ascii_case(&server.database));
+        let amount =
+            g.sample.stats_reset.as_ref().and_then(|at| {
                 counter_rate_per_day_since(g.ms, &ResetMarker::At(at.clone()), scan.taken_at().as_str())
             });
-            // Historical/shared averages do not establish a current incident in this database. A slow read also
-            // needs an amount behind it: a thousand old reads on a mostly idle database need no urgent warning.
-            let severity = if may_be_bulk || shared || amount.is_none_or(|ms| ms < MEDIUM_MS_A_DAY) {
-                Severity::Low
-            } else {
-                Severity::Medium
-            };
-            let files: Vec<_> = g.files.iter().map(|f| (*f).clone()).collect();
-            Some(SlowFiles {
-                taken_at: scan.taken_at().to_string(),
-                label: file_label(scan.engine().spec().storage_file_grouping(), &files),
-                database: server.database.clone(),
-                files,
-                references,
-                key,
-                operation,
-                avg_ms: g.avg_ms(),
-                ops: g.ops,
-                avg_bytes: g.avg_bytes(),
-                bulk,
-                shared,
-                severity,
-                host,
-            })
-        })
-        .collect()
+        // Historical/shared averages do not establish a current incident in this database. A slow read also
+        // needs an amount behind it: a thousand old reads on a mostly idle database need no urgent warning.
+        let severity = if may_be_bulk || shared || amount.is_none_or(|ms| ms < MEDIUM_MS_A_DAY) {
+            Severity::Low
+        } else {
+            Severity::Medium
+        };
+        let case = SlowFiles {
+            sample: g.sample.clone(),
+            database: server.database.clone(),
+            taken_at: scan.taken_at().to_string(),
+            label: file_label(scan.engine().spec().storage_file_grouping(), &g),
+            references: g.files.iter().map(|file| file.reference()).collect(),
+            files: g.files.iter().map(|file| (*file).clone()).collect(),
+            unlisted: g.unlisted,
+            queued: g.queued,
+            key,
+            operation: g.operation(),
+            avg_ms: g.avg_ms(),
+            ops: g.ops,
+            ms: g.ms,
+            avg_bytes: g.avg_bytes(),
+            bulk,
+            shared,
+            severity,
+            host,
+        };
+        // Counters that started over at different times can't be added up. The files are still one subject, and the
+        // counters with the most time speak for it.
+        match cases.iter_mut().find(|other| other.key == case.key) {
+            Some(other) if other.ms < case.ms => *other = case,
+            Some(_) => {}
+            None => cases.push(case),
+        }
+    }
+    cases
 }
 
 fn decision(case: SlowFiles) -> Decision<SlowFiles> {
@@ -361,33 +378,13 @@ fn decision(case: SlowFiles) -> Decision<SlowFiles> {
     }
 }
 
-/// Where a group's counters come from: its files, the selected database and when the scan ran.
-struct Counted<'a> {
-    files: &'a [FileIo],
-    database: &'a str,
-    taken_at: &'a str,
-}
-
-impl Counted<'_> {
-    /// Each distinct reach and period once ("this database, since Oct 1"), dates read relative to the scan.
-    fn coverage(&self) -> String {
-        self.files
-            .iter()
-            .map(|file| file.coverage(self.database, self.taken_at))
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .collect::<Vec<_>>()
-            .join("; ")
-    }
-}
-
 fn observation_words(
     label: &FileLabel,
     operation: Operation,
     avg_ms: f64,
     ops: f64,
     bulk_size: Option<f64>,
-    counted: Counted<'_>,
+    coverage: &str,
 ) -> Words {
     let mut words = Words { subject_name: Some(label_name(label)), ..Default::default() };
     let label = label_words(label);
@@ -398,7 +395,7 @@ fn observation_words(
     } else {
         t!("check.slow_storage.title.average", operation = op, label = &label, average = &avg)
     };
-    let period = t!("check.slow_storage.coverage", coverage = counted.coverage());
+    let period = t!("check.slow_storage.coverage", coverage = coverage);
     // The label starts with a database name: never capitalize it, lead with the operation instead.
     let mut summary = vec![t!(
         "check.slow_storage.summary.took",
@@ -425,7 +422,7 @@ fn words(slow: &SlowFiles) -> Words {
         slow.avg_ms,
         slow.ops,
         slow.avg_bytes.filter(|_| slow.bulk),
-        Counted { files: &slow.files, database: &slow.database, taken_at: &slow.taken_at },
+        &slow.sample.coverage(&slow.database, &slow.taken_at),
     );
     words.fix = Some(Fix {
         summary: match slow.host {
@@ -450,7 +447,7 @@ fn words(slow: &SlowFiles) -> Words {
     });
     words.verify = vec![t!("check.slow_storage.verify", operation = op)];
     words.caveats.push(t!("check.slow_storage.caveat.historical"));
-    if slow.files.iter().any(|file| file.queued_read_ms.is_some() || file.queued_write_ms.is_some()) {
+    if slow.queued {
         words.caveats.push(t!("check.slow_storage.caveat.governance"));
     }
     if slow.shared {
@@ -459,8 +456,13 @@ fn words(slow: &SlowFiles) -> Words {
     words.metric_labels = vec![
         t!("check.slow_storage.metric.average", operation = op),
         t!("check.slow_storage.metric.count", operation = op),
-        t!("check.slow_storage.metric.files", n = slow.files.len()),
     ];
+    if !slow.files.is_empty() {
+        words.metric_labels.push(t!("check.slow_storage.metric.files", n = slow.files.len()));
+    }
+    if slow.unlisted > 0 {
+        words.metric_labels.push(t!("check.slow_storage.metric.more_files", n = slow.unlisted));
+    }
     words.metric_texts = vec![None; words.metric_labels.len()];
     if slow.avg_bytes.is_some() && slow.operation == Operation::Read {
         words.metric_labels.push(t!("check.slow_storage.metric.read_size"));
@@ -479,11 +481,13 @@ fn file_names(files: &[FileIo]) -> String {
 
 fn metric_evidence(slow: &SlowFiles) -> Vec<MetricEvidence> {
     let number = |value, unit, key| MetricEvidence { key, value: MetricValue::Number { value, unit } };
-    let mut metrics = vec![
-        number(slow.avg_ms, Unit::Ms, None),
-        number(slow.ops, Unit::Count, None),
-        MetricEvidence { key: None, value: MetricValue::Name(file_names(&slow.files)) },
-    ];
+    let mut metrics = vec![number(slow.avg_ms, Unit::Ms, None), number(slow.ops, Unit::Count, None)];
+    if !slow.files.is_empty() {
+        metrics.push(MetricEvidence { key: None, value: MetricValue::Name(file_names(&slow.files)) });
+    }
+    if slow.unlisted > 0 {
+        metrics.push(number(f64::from(slow.unlisted), Unit::Count, None));
+    }
     if let Some(bytes) = slow.avg_bytes.filter(|_| slow.operation == Operation::Read) {
         metrics.push(number(
             bytes,

@@ -1,7 +1,7 @@
 //! Portable storage, connections, replication, failures, and query-statistics dashboard tiles.
 
 use culprit_check_kit::statement_handle::query_handle;
-use culprit_check_kit::storage::{STORAGE_MIN_OPERATIONS, same_storage_population};
+use culprit_check_kit::storage::STORAGE_MIN_OPERATIONS;
 use culprit_model::{
     Capability, MeasurementScope, MetricKey, Profile, ServerInfo, Severity, catalog_key,
     file_kind::FileKind,
@@ -51,9 +51,9 @@ fn accounting(file: &FileIo) -> IoAccounting {
 }
 
 /// A common label cannot stand for different replicas, reset windows, accounting units or write operations.
-pub fn coherent_latency(files: &[FileIo], log: bool) -> Option<(f64, Waited)> {
+pub fn coherent_latency<'a>(files: impl IntoIterator<Item = &'a FileIo>, log: bool) -> Option<(f64, Waited)> {
     let selected: Vec<_> = files
-        .iter()
+        .into_iter()
         .filter(|file| {
             (file.kind == FileKind::Log) == log
                 && file.kind != FileKind::Other
@@ -63,7 +63,7 @@ pub fn coherent_latency(files: &[FileIo], log: bool) -> Option<(f64, Waited)> {
     let first = *selected.first()?;
     if selected.iter().any(|file| {
         accounting(file) != IoAccounting::StorageOperation
-            || !same_storage_population(first, file)
+            || !first.same_population(file)
             || waited_latency(file).is_none()
     }) {
         return None;
@@ -154,6 +154,8 @@ impl super::evidence::DashboardReadings<'_> {
     ) -> Tile {
         storage(StorageTileInput {
             files: self.files(),
+            read: coherent_latency(self.measured_files(), false),
+            log: coherent_latency(self.measured_files(), true),
             identities,
             database: &self.server.database,
             taken_at: self.taken_at,
@@ -173,6 +175,11 @@ impl super::evidence::DashboardReadings<'_> {
         self.pressure.map_or(&[][..], |pressure| pressure.files.as_slice())
     }
 
+    /// The listed files and the others added up, for an average over all of them.
+    fn measured_files(&self) -> impl Iterator<Item = &FileIo> {
+        self.pressure.into_iter().flat_map(|pressure| pressure.measured_files())
+    }
+
     /// The one sentence about storage. The dashboard's tile leads with it and [`culprit_model::finding::Summary`] carries
     /// it to the views that list the files.
     pub fn storage_reading(&self, findings: &DashboardFindings<'_>) -> StorageReading {
@@ -190,8 +197,8 @@ impl super::evidence::DashboardReadings<'_> {
         if let Some(f) = findings.worst(DashboardSignalSlot::SlowStorage) {
             return StorageReading { status: severity_status(f.severity), text: f.sentence() };
         }
-        let read = coherent_latency(files, false).map(|(average, _)| format::storage_latency(average));
-        let log = coherent_latency(files, true).map(|(average, waited)| {
+        let read = coherent_latency(self.measured_files(), false).map(|(average, _)| format::storage_latency(average));
+        let log = coherent_latency(self.measured_files(), true).map(|(average, waited)| {
             (format::storage_latency(average), if waited == Waited::Flush { "flush" } else { "write" })
         });
         let text = match (read, log) {
@@ -224,6 +231,9 @@ impl super::evidence::DashboardReadings<'_> {
 
 struct StorageTileInput<'a> {
     pub files: &'a [FileIo],
+    /// The average read of all data files, and the average write of all logs.
+    pub read: Option<(f64, Waited)>,
+    pub log: Option<(f64, Waited)>,
     pub identities: culprit_model::resources::StorageIdentities<'a>,
     pub database: &'a str,
     /// When the scan ran: dates read relative to it.
@@ -276,14 +286,12 @@ fn storage_item(input: &StorageTileInput<'_>, file: &FileIo, scoped: bool) -> Op
 
 /// Storage-operation averages remain separate from the other native I/O accounting visible in each source row.
 fn storage(input: StorageTileInput<'_>) -> Tile {
-    let recorded = input.files;
-    let files: Vec<&FileIo> = recorded.iter().filter(|file| waited_latency(file).is_some()).collect();
+    let files: Vec<&FileIo> = input.files.iter().filter(|file| waited_latency(file).is_some()).collect();
     if files.is_empty() {
         let mut tile = Tile::new(TileKey::Storage, input.reading.status, input.reading.text);
         tile.detail = input.collector_note;
         return tile;
     }
-    let (read, log) = (coherent_latency(recorded, false), coherent_latency(recorded, true));
     // The rows shown are the four slowest files; how far their counters reach is said per row only when it differs.
     let mut ranked: Vec<(f64, &FileIo)> =
         files.iter().filter_map(|file| waited_latency(file).map(|(average, _, _)| (average, *file))).collect();
@@ -294,7 +302,7 @@ fn storage(input: StorageTileInput<'_>) -> Tile {
     let rows: Vec<_> = shown.iter().filter_map(|file| storage_item(&input, file, reach.is_none())).collect();
     let native = files.iter().any(|file| accounting(file) != IoAccounting::StorageOperation);
     let mut tile = Tile::new(TileKey::Storage, input.reading.status, input.reading.text);
-    if let Some((avg, _)) = read {
+    if let Some((avg, _)) = input.read {
         tile.metrics.push(TileMetric::measured(
             "read-ms",
             catalog_key!("view.dashboard.storage.metric.read"),
@@ -302,7 +310,7 @@ fn storage(input: StorageTileInput<'_>) -> Tile {
             MetricFormat::StorageLatency,
         ));
     }
-    if let Some((avg, operation)) = log {
+    if let Some((avg, operation)) = input.log {
         let label = if operation == Waited::Flush {
             catalog_key!("view.dashboard.storage.metric.log_flush")
         } else {

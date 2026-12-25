@@ -435,6 +435,20 @@ fn a_family_that_is_gone_is_fixed_although_the_plan_cache_was_too_large_to_add_u
     assert_eq!(fixed.collect::<Vec<_>>(), [FAMILY]);
 }
 
+/// No demo has slow storage. With these numbers every file that a check judges is slow.
+fn with_slow_files(scan: &Value) -> Value {
+    let mut scan = scan.clone();
+    for file in scan.pointer_mut("/pressure/files").and_then(Value::as_array_mut).into_iter().flatten() {
+        for (count, time) in [("reads", "read_ms"), ("writes", "write_ms")] {
+            (file[count], file[time]) = (json!(1e4), json!(1e7));
+        }
+        for operation in ["read", "write"] {
+            file["context"][operation] = json!("storage-operation");
+        }
+    }
+    scan
+}
+
 #[test]
 fn less_evidence_never_makes_a_report_say_more() {
     let demos = Demo::all();
@@ -488,8 +502,10 @@ fn less_evidence_never_makes_a_report_say_more() {
 
     let doubted = doubted.into_inner().unwrap();
     assert!(!doubted.is_empty());
+    let slow: Vec<_> = demos.iter().map(|demo| analyze(with_slow_files(&demo.scan)).unwrap()).collect();
+    let reports = || demos.iter().map(|demo| &demo.report).chain(&slow);
     for id in doubted {
-        let known = demos.iter().any(|demo| demo.report.findings.iter().any(|finding| finding.id == id));
+        let known = reports().any(|report| report.findings.iter().any(|finding| finding.id == id));
         assert!(known, "a reason is about {id}, which no check reports");
     }
 }

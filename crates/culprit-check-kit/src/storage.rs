@@ -2,18 +2,21 @@
 
 use culprit_model::{
     FileKind,
-    resources::{FileIo, IoAccounting},
+    resources::{FileIo, FileIoContext, FileReference, IoAccounting, StorageIdentities},
 };
 
 pub const STORAGE_MIN_OPERATIONS: f64 = 1_000.0;
 
-pub fn same_storage_population(left: &FileIo, right: &FileIo) -> bool {
-    left.kind == right.kind
-        && left.context == right.context
-        && left.database == right.database
-        && left.scope == right.scope
-        && left.stats_reset == right.stats_reset
-        && left.write_operation == right.write_operation
+/// Names the files that one finding is about: the data, temporary or log files of a database or of the server, as one
+/// replica sees them, and for a log whether it's written or flushed. Which files these are, how the server counts them
+/// and since when is evidence. That can change while the problem stays.
+pub fn storage_subject(file: &FileIo, identities: StorageIdentities<'_>) -> Option<String> {
+    let FileReference { kind, context, database, scope, write_operation, .. } = file.reference();
+    let write_operation = write_operation.filter(|_| kind == FileKind::Log);
+    let context = FileIoContext { replica_id: context.replica_id, ..FileIoContext::STORAGE };
+    let unnamed =
+        FileReference { name: String::new(), kind, context, database, scope, stats_reset: None, write_operation };
+    identities.key(&unnamed)
 }
 
 /// The storage check assesses data reads and log writes, never cache pages or non-durable/bookkeeping activity.
@@ -30,16 +33,23 @@ pub fn timed_storage_operation(file: &FileIo) -> bool {
         && time.is_some_and(|time| time.is_finite() && time >= 0.0)
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StorageCoverage {
+/// How well the timings of all files let somebody judge the storage.
+#[derive(Debug, PartialEq)]
+pub enum StorageCoverage<'a> {
     Timed,
     Untimed,
-    Incomplete,
+    /// Files whose speed nobody can judge, and whether there are others that were judged.
+    Incomplete {
+        files: Vec<&'a FileIo>,
+        others_timed: bool,
+    },
 }
 
-pub fn timing_coverage(files: &[FileIo], source_empty: bool) -> StorageCoverage {
+pub fn timing_coverage<'a>(files: impl IntoIterator<Item = &'a FileIo>, source_empty: bool) -> StorageCoverage<'a> {
+    let mut incomplete = Vec::new();
     let mut populations: Vec<(&FileIo, f64, f64)> = Vec::new();
-    for file in files {
+    // Nobody judges how fast a file of another kind is.
+    for file in files.into_iter().filter(|file| file.kind != FileKind::Other) {
         let (operations, time, accounting) = if file.kind == FileKind::Log {
             (file.writes, file.write_ms, file.context.write)
         } else {
@@ -50,21 +60,19 @@ pub fn timing_coverage(files: &[FileIo], source_empty: bool) -> StorageCoverage 
             || operations < 0.0
             || time.is_some_and(|time| !time.is_finite() || time < 0.0 || (operations == 0.0 && time > 0.0))
         {
-            return StorageCoverage::Incomplete;
+            incomplete.push(file);
+            continue;
         }
         // A native zero-operation row does not dilute an average. Non-durable logs are explicitly outside the
         // physical storage/commit assessment; they remain visible as native I/O elsewhere.
         if operations == 0.0 || (file.kind == FileKind::Log && accounting == IoAccounting::NonDurableLog) {
             continue;
         }
-        if source_empty || !timed_storage_operation(file) {
-            return StorageCoverage::Incomplete;
-        }
-        let Some(time) = time else {
-            return StorageCoverage::Incomplete;
+        let Some(time) = time.filter(|_| !source_empty && timed_storage_operation(file)) else {
+            incomplete.push(file);
+            continue;
         };
-        if let Some((_, count, milliseconds)) =
-            populations.iter_mut().find(|(first, _, _)| same_storage_population(first, file))
+        if let Some((_, count, milliseconds)) = populations.iter_mut().find(|(first, _, _)| first.same_population(file))
         {
             *count += operations;
             *milliseconds += time;
@@ -72,14 +80,16 @@ pub fn timing_coverage(files: &[FileIo], source_empty: bool) -> StorageCoverage 
             populations.push((file, operations, time));
         }
     }
-    if populations.is_empty() {
-        StorageCoverage::Untimed
-    } else if populations
-        .iter()
-        .any(|(_, count, time)| !count.is_finite() || !time.is_finite() || *count < STORAGE_MIN_OPERATIONS)
-    {
-        StorageCoverage::Incomplete
-    } else {
-        StorageCoverage::Timed
+    let (timed, too_few): (Vec<_>, Vec<_>) = populations
+        .into_iter()
+        .partition(|(_, count, time)| count.is_finite() && time.is_finite() && *count >= STORAGE_MIN_OPERATIONS);
+    incomplete.extend(too_few.into_iter().map(|(first, _, _)| first));
+    match (incomplete.is_empty(), timed.is_empty()) {
+        (true, true) => StorageCoverage::Untimed,
+        (true, false) => StorageCoverage::Timed,
+        (false, none) => StorageCoverage::Incomplete { files: incomplete, others_timed: !none },
     }
 }
+
+#[cfg(test)]
+mod tests;

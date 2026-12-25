@@ -1,17 +1,17 @@
 $ culprit --format json findings x --report fixtures/mysql-demo.report.json
 assessments[].assessed_queries[] = "04cd7be9c366fadc"  (first of 42, #16586a84)
 assessments[].check = "filtered-scan"  (first of 38, #bdddc0e9)
-assessments[].reason = null  (all 11)
-assessments[].reason.source.arguments = {}  (all 26)
-assessments[].reason.source.key = "evidence.some_unmeasured"  (first of 26, #a4f56161)
-assessments[].reason.source.kind = "catalog"  (first of 27, #b77b7705)
+assessments[].reason = null  (all 12)
+assessments[].reason.source.arguments = {}  (all 25)
+assessments[].reason.source.key = "evidence.some_unmeasured"  (first of 25, #af4c2c03)
+assessments[].reason.source.kind = "catalog"  (first of 26, #71a5cd31)
 assessments[].reason.source.messages[].arguments.capability.kind = "text"
 assessments[].reason.source.messages[].arguments.capability.value = "QueryLog"
 assessments[].reason.source.messages[].key = "pipeline.not_collected"
 assessments[].reason.source.messages[].kind = "catalog"
 assessments[].reason.source.separator = " "
-assessments[].reason.text = "Some statements lack the measurements this check needs; only measured statements were assessed."  (first of 27, #e370144c)
-assessments[].status = "insufficient-evidence"  (first of 38, #e41643ce)
+assessments[].reason.text = "Some statements lack the measurements this check needs; only measured statements were assessed."  (first of 26, #93f18298)
+assessments[].status = "insufficient-evidence"  (first of 38, #dfd10190)
 assessments[].title = "Scans an index would avoid"  (first of 38, #5a615637)
 change_capture = {}
 findings[].actionability = "needs-attention"  (first of 14, #2eb977a2)

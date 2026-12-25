@@ -1,6 +1,7 @@
 //! Which file timings are storage, and when they are enough to say that storage is slow.
 use super::{DECLARATION, SlowStorageDiagnosis};
 use culprit_check_kit::{
+    Check,
     evidence::requirements::assess_in,
     test_support::{ScanFixture, findings},
 };
@@ -217,8 +218,10 @@ fn mixed_unqualified_population_retains_physical_positives_but_cannot_look_healt
         let mut unsupported = file("native-other");
         unsupported.context.read = accounting;
         let scan = scan(vec![file("physical"), unsupported]);
-        assert_eq!(slow_files(&scan).len(), 1);
-        assert!(matches!(evidence(&scan), CheckEvidence::Insufficient(_)));
+        let found = slow_files(&scan);
+        assert_eq!(found.len(), 1);
+        let CheckEvidence::AllBut { findings, .. } = evidence(&scan) else { panic!("{accounting:?}") };
+        assert_eq!(findings, [found[0].id.clone()], "the data files are open, because one of them wasn't judged");
     }
     let mut no_reads = file("idle");
     no_reads.reads = 0.0;
@@ -238,6 +241,91 @@ fn native_file_source_failure_partial_and_missing_outcome_prevent_complete_stora
         assert_eq!(slow_files(&observed).len(), 1, "partial source metadata does not erase a measured positive");
     }
     assert!(matches!(evidence(&scan.unread(sources::FILE_LATENCY)), CheckEvidence::Insufficient(_)));
+}
+
+/// What a scan keeps of a server with these files.
+fn measured(files: Vec<FileIo>) -> ScanFixture {
+    ScanFixture::healthy().pressure(|pressure| pressure.keep_files(files))
+}
+
+fn many(count: usize) -> Vec<FileIo> {
+    (0..count).map(|at| file(&format!("data-{at:02}"))).collect()
+}
+
+/// A finding whose name depends on the files is reported as fixed and as new when a file comes or goes.
+#[test]
+fn a_finding_keeps_its_id_while_the_files_change() {
+    let id = |files: Vec<FileIo>| {
+        let found = slow_files(&measured(files));
+        assert_eq!(found.len(), 1);
+        found[0].id.clone()
+    };
+    let before = id(many(2));
+    assert_eq!(id(many(3)), before, "one more file");
+    assert_eq!(id(many(40)), before, "more files than the scan lists");
+    assert_eq!(id(vec![file("moved")]), before, "another file");
+    let mut restarted = many(2);
+    restarted.iter_mut().for_each(|file| file.stats_reset = Some("2026-10-11T00:00:00Z".into()));
+    assert_eq!(id(restarted), before, "counters that started over");
+}
+
+#[test]
+fn storage_is_judged_by_every_file_and_lists_the_slowest() {
+    let mut files = many(30);
+    // The files that the list leaves out are fast, and read so often that the average of all is.
+    files[24..].iter_mut().for_each(|file| (file.reads, file.read_ms) = (100_000.0, Some(100_000.0)));
+    assert_eq!(slow_files(&scan(files[..24].to_vec())).len(), 1);
+    let all = measured(files);
+    // `slow_files` also takes the times of the others away. The 24 that are left are slow.
+    assert!(SlowStorageDiagnosis.run(&all.clone().admit().scan()).unwrap().listed.is_empty());
+    assert!(matches!(evidence(&all), CheckEvidence::Available));
+
+    let found = slow_files(&measured(many(30))).remove(0);
+    assert_eq!(found.metrics[1].value, 30.0 * 4_000.0, "the reads of all files");
+    assert_eq!(found.facts.storage_files.len(), 24);
+    let rest = &found.metrics[3];
+    assert_eq!((rest.label.as_str(), rest.value), (t!("check.slow_storage.metric.more_files", n = 6).as_str(), 6.0));
+    assert!(!slow_files(&measured(many(24)))[0].metrics.iter().any(|metric| metric.label == rest.label));
+}
+
+/// The slowest 24 files can all be data files. The log is still judged, without a file to name.
+#[test]
+fn a_slow_log_that_the_list_leaves_out_is_found() {
+    let log = FileIo { kind: FileKind::Log, write_ms: Some(48_000.0), ..file("log") };
+    let mut files = many(24);
+    files.push(log);
+    let found = slow_files(&measured(files));
+    assert_eq!(found.len(), 2);
+    assert!(found[1].facts.storage_files.is_empty());
+    assert_eq!(found[1].subject.name, "log files");
+    assert_eq!((found[1].metrics.len(), found[1].metrics[2].value), (3, 1.0));
+}
+
+/// Counters that started over at different times can't be added up, but it's still one subject.
+#[test]
+fn files_counted_since_different_times_give_one_finding() {
+    let mut recent = file("recent");
+    recent.stats_reset = Some("2026-10-11T00:00:00Z".into());
+    recent.read_ms = Some(400_000.0);
+    for files in [vec![file("older"), recent.clone()], vec![recent, file("older")]] {
+        let found = slow_files(&scan(files));
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].facts.storage_files[0].name, "recent", "the counters with the most time speak");
+    }
+}
+
+#[test]
+fn a_log_without_times_leaves_only_the_log_open() {
+    let mut log = file("log");
+    log.kind = FileKind::Log;
+    let timed = scan(vec![file("data"), log.clone()]);
+    let log_id = slow_files(&timed)[1].id.clone();
+    log.write_ms = None;
+    let CheckEvidence::AllBut { findings, .. } = evidence(&scan(vec![file("data"), log.clone()])) else {
+        panic!("the data files were judged")
+    };
+    assert_eq!(findings, [log_id]);
+    assert!(matches!(evidence(&scan(vec![log])), CheckEvidence::Insufficient(_)));
 }
 
 #[test]

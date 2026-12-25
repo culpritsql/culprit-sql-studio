@@ -954,6 +954,7 @@
   "check.slow_storage.metric.average": "{operation, select, flush {Average flush} write {Average write} other {Average read}}",
   "check.slow_storage.metric.count": "{operation, select, flush {Flushes} write {Writes} other {Reads}}",
   "check.slow_storage.metric.files": "{n, plural, one {File} other {Files}}",
+  "check.slow_storage.metric.more_files": "{n, plural, one {File that isn't listed} other {Files that aren't listed}}",
   "check.slow_storage.metric.native_file": "Native file facts: {file}",
   "check.slow_storage.metric.read_size": "Average read size",
   "check.slow_storage.name.data_file": "{database}'s data file {file}",

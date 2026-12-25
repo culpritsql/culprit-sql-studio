@@ -10,7 +10,7 @@ use culprit_model::engine_access::EngineAccess;
 use culprit_model::i18n::Message;
 use culprit_model::plan::{DeadlockReport, PortablePlan};
 use culprit_model::posture::{POSTURE_SOURCE, PostureSnapshot};
-use culprit_model::resources::{FileIo, Pressure, Signal, SignalStatus};
+use culprit_model::resources::{Pressure, Signal, SignalStatus, StorageIdentities};
 use culprit_model::waits::{RecordedWait, WaitClass, WaitStat};
 use culprit_model::workload::{
     PlanVariant, QueryCosts, QueryStat, QueryTrend, Spread, StatementTemporaryWork, Timeline, TimelineSource, Workload,
@@ -21,7 +21,7 @@ use culprit_model::{
 
 use crate::{
     ListedCheck, SharedCheck,
-    storage::{StorageCoverage, timing_coverage},
+    storage::{StorageCoverage, storage_subject, timing_coverage},
     workload_family::PLAN_CACHE_SUBJECT,
 };
 
@@ -415,7 +415,7 @@ fn reason_of(outcome: &SourceOutcome, unexplained: impl FnOnce() -> Message) -> 
     outcome.reason.clone().unwrap_or_else(|| unexplained().into())
 }
 
-fn storage_evidence<S: ScanEvidenceSource + ?Sized>(s: &S, files: &[FileIo]) -> CheckEvidence {
+fn storage_evidence<S: ScanEvidenceSource + ?Sized>(s: &S, pressure: &Pressure) -> CheckEvidence {
     let Some(outcome) = source_outcome(s.sources(), sources::FILE_LATENCY) else {
         return CheckEvidence::Insufficient(message!("evidence.source_outcome_missing").into());
     };
@@ -429,12 +429,23 @@ fn storage_evidence<S: ScanEvidenceSource + ?Sized>(s: &S, files: &[FileIo]) -> 
         }
         SourceState::Collected | SourceState::Empty => {}
     }
-    match timing_coverage(files, outcome.state == SourceState::Empty) {
+    match timing_coverage(pressure.measured_files(), outcome.state == SourceState::Empty) {
         StorageCoverage::Timed => CheckEvidence::Available,
         StorageCoverage::Untimed => CheckEvidence::Insufficient(message!("evidence.storage_untimed").into()),
-        StorageCoverage::Incomplete => {
-            CheckEvidence::Insufficient(message!("evidence.storage_assessment_incomplete").into())
+        StorageCoverage::Incomplete { files, others_timed: true } => {
+            // The files that were judged still show what is gone.
+            let identities = StorageIdentities::new(&s.server().database);
+            let open = files
+                .into_iter()
+                .map(|file| FindingId::new(&SharedCheck::SlowStorage.id(), &storage_subject(file, identities)?).ok());
+            match open.collect::<Option<BTreeSet<_>>>() {
+                Some(open) => {
+                    CheckEvidence::AllBut { findings: open.into_iter().collect(), reason: incomplete().into() }
+                }
+                None => CheckEvidence::Insufficient(incomplete().into()),
+            }
         }
+        StorageCoverage::Incomplete { others_timed: false, .. } => CheckEvidence::Insufficient(incomplete().into()),
     }
 }
 
@@ -755,7 +766,7 @@ impl Requirement<'_> {
                     }
                 }
                 if *timed_files {
-                    let assessed = storage_evidence(s, &p.files);
+                    let assessed = storage_evidence(s, p);
                     if !matches!(assessed, Available) {
                         return assessed;
                     }

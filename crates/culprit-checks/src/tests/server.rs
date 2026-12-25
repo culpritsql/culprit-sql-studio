@@ -200,7 +200,7 @@ fn server_checks_report() {
     );
     assert_reports("sequence-capacity:int32-pk:app.events.id", Severity::High, integer_key(500_000_000.0));
     assert_reports(
-        "slow-storage:39590c41a19c94685345002a0efebf8e473e9555c53daf8959a71647daa0c41b",
+        "slow-storage:ad2d20a90a042d7c079333745042113514a9903184b8c0c4d0c7001d2093cb87",
         Severity::Medium,
         reads(30_000.0, 20.0),
     );

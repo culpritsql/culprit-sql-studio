@@ -699,6 +699,9 @@
         },
         "text": "Some native I/O populations lack qualified storage-operation accounting, timing or enough operations for a storage-speed assessment."
       },
+      "reason_about": [
+        "slow-storage:6a371e6427a85c108b00cd4693837aba9d17008ccb7733d7422d083dd536ddb7"
+      ],
       "status": "insufficient-evidence",
       "title": "Storage that's slow to read or write"
     },
