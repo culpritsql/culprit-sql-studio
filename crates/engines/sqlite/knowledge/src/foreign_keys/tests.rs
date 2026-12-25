@@ -84,6 +84,15 @@ fn each_broken_key_says_which_rows_have_no_parent() {
 }
 
 #[test]
+fn what_the_scan_read_before_does_not_stand_for_this_read() {
+    let mut coverage = Coverage::default();
+    coverage.completed(&crate::reads::CATALOG_SOURCE, 1);
+    let mut file = File(vec![("orders", Ok(rows(1, "0"))), ("payments", Ok(Vec::new()))]);
+    assert!(read(&mut file, Ok(500), &declared(), &mut coverage).is_some());
+    assert_eq!(outcome(&coverage).state, SourceState::Collected);
+}
+
+#[test]
 fn a_file_without_such_rows_was_checked_and_holds_none() {
     let (found, read) = check(vec![("orders", Ok(Vec::new())), ("payments", Ok(Vec::new()))]);
     assert_eq!((found, read.state), (None, SourceState::Empty));
@@ -92,9 +101,7 @@ fn a_file_without_such_rows_was_checked_and_holds_none() {
 #[test]
 fn the_read_ends_at_its_limit_and_then_says_that_there_can_be_more() {
     assert!(BROKEN_ROWS.ends_with(&format!(" LIMIT {ROWS_READ}")), "the statement and the reader have the same limit");
-    for (count, more, named) in
-        [(ROWS_NAMED, false, ROWS_NAMED), (ROWS_READ - 1, false, ROWS_NAMED), (ROWS_READ, true, ROWS_NAMED)]
-    {
+    for (count, more, named) in [(20, false, 20), (21, false, 20), (ROWS_READ - 1, false, 20), (ROWS_READ, true, 20)] {
         let (found, _) = check(vec![("orders", Ok(rows(count, "0"))), ("payments", Ok(Vec::new()))]);
         let key = &found.unwrap().keys[0];
         assert_eq!((key.rows as usize, key.more, key.row_ids.len()), (count, more, named));

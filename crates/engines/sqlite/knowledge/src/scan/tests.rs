@@ -15,6 +15,16 @@ fn index(origin: IndexOrigin, without_rowid: bool, bytes: Option<f64>) -> IndexS
 }
 
 #[test]
+fn a_whole_file_that_took_too_long_is_told_apart_from_a_failed_read() {
+    let why = |error: Error| whole_file_stopped(&error).render();
+    assert_eq!(
+        why(ErrorCode::Timeout.into()),
+        "reading every page stopped (the sqlite statement was cancelled or reached its execution deadline)"
+    );
+    assert_eq!(why(Error::new(ErrorCode::QueryFailed, "disk error")), "reading every page stopped (disk error)");
+}
+
+#[test]
 fn an_index_that_was_not_measured_leaves_the_tables_total_unknown() {
     let measured = index(IndexOrigin::Create, false, Some(4096.0));
     let unmeasured = index(IndexOrigin::Create, false, None);

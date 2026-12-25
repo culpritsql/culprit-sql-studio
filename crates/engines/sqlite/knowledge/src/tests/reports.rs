@@ -71,7 +71,18 @@ fn rows_that_break_a_foreign_key_report() {
         more: false,
         row_ids: vec!["7".into()],
     };
-    assert_reports("config:sqlite-foreign-keys", Severity::Medium, broken(Some(vec![key])));
+    assert_reports("config:sqlite-foreign-keys", Severity::Medium, broken(Some(vec![key.clone()])));
+
+    // Two metrics for each key: how many rows it has, and which.
+    let shown = |keys: Vec<BrokenForeignKey>| {
+        let found = broken(Some(keys)).remove(0);
+        found.metrics.into_iter().map(|metric| metric.value).collect::<Vec<_>>()
+    };
+    assert_eq!(shown(vec![key.clone(); 5]).len(), 10);
+    assert_eq!(shown(vec![key.clone(); 6]).len(), 10, "the fix asks SQLite for the others");
+    let row_ids = |rows| shown(vec![BrokenForeignKey { rows, ..key.clone() }]).pop();
+    assert_eq!(row_ids(1), Some(MetricValue::Text("7".into())));
+    assert_eq!(row_ids(2), Some(MetricValue::Text("7, …".into())), "one of two");
 
     assert_eq!(severity(broken(Some(vec![]))), None, "every row has its parent");
     assert_eq!(severity(broken(None)), None, "nobody looked");
