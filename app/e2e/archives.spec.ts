@@ -100,7 +100,9 @@ test("an archive-only user saves typed roles and investigates published original
     await entries.focus();
     await page.keyboard.press("Enter");
     const group = incident.getByRole("region", { name: english[key], exact: true });
-    await expect(group.locator("pre")).toBeVisible();
+    // Of the culprit, only the reason for its missing SQL is there, and that isn't code.
+    const shown = key === "ui.archives.culprits" ? group.getByText(english["ui.archives.sql_unknown"], { exact: true }) : group.locator("pre");
+    await expect(shown).toBeVisible();
   }
   await expect(incident.getByRole("region", { name: english["ui.archives.affected"], exact: true })).toContainText("SELECT affected");
   const candidate = incident.getByRole("region", { name: english["ui.archives.candidates"], exact: true });
