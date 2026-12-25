@@ -323,4 +323,17 @@ fn named<'a, T>(
 }
 
 #[cfg(test)]
+impl StatementCounterBlock {
+    /// Writes the types of the app for a block. Its parts are private, so the list of Protocol's types can't name them.
+    pub(crate) fn export_with_parts(config: &ts_rs::Config) {
+        Self::export(config).unwrap();
+        CounterName::export(config).unwrap();
+        NumberKind::export(config).unwrap();
+        PackedStatement::export(config).unwrap();
+        PackedDistribution::export(config).unwrap();
+        PackedNumber::export(config).unwrap();
+    }
+}
+
+#[cfg(test)]
 mod tests;

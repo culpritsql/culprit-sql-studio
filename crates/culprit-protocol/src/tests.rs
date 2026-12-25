@@ -381,6 +381,8 @@ fn export_protocol_declarations() {
     crate::maintenance::MaintenanceRelationIssue::export(&config).unwrap();
     crate::maintenance::MaintenanceReport::export(&config).unwrap();
     ActivitySnapshotDescription::export(&config).unwrap();
+    crate::StatementCounterBlock::export_with_parts(&config);
+    crate::StatementPopulation::export(&config).unwrap();
     ActivityWaitClass::export(&config).unwrap();
     ActivityWaitOwner::export(&config).unwrap();
     BlockingObservation::export(&config).unwrap();
@@ -389,6 +391,12 @@ fn export_protocol_declarations() {
     activity::LockWait::<()>::export(&config).unwrap();
     activity::NativeBlockingOwnerContext::export(&config).unwrap();
     activity::NativeRelationLockEdge::export(&config).unwrap();
+    activity::ChainMember::<()>::export(&config).unwrap();
+    activity::ChainAnswer::export(&config).unwrap();
+    activity::HeldLock::export(&config).unwrap();
+    activity::HeldLockMode::export(&config).unwrap();
+    activity::LockTaker::export(&config).unwrap();
+    activity::LockedObject::export(&config).unwrap();
     activity::ActivitySessionContext::<()>::export(&config).unwrap();
     RetainedActualPlanRequest::export(&config).unwrap();
     settings::SettingObservation::export(&config).unwrap();
@@ -749,6 +757,7 @@ fn export_protocol_declarations() {
     derived_diagnosis::participants::DerivedSharedWait::export(&config).unwrap();
     derived_diagnosis::participants::DerivedWaitCount::export(&config).unwrap();
     derived_diagnosis::participants::DerivedParticipantStatement::export(&config).unwrap();
+    derived_diagnosis::participants::DerivedEarlierText::export(&config).unwrap();
     derived_diagnosis::participants::DerivedStatement::export(&config).unwrap();
     derived_diagnosis::participants::DerivedStatementIdentity::export(&config).unwrap();
     derived_diagnosis::participants::DerivedHistoryMatch::export(&config).unwrap();
@@ -765,6 +774,15 @@ fn export_protocol_declarations() {
     derived_diagnosis::messages::DerivedIncidentMessages::export(&config).unwrap();
     derived_diagnosis::messages::IncidentEvidenceMessages::export(&config).unwrap();
     blocking::HeadKind::export(&config).unwrap();
+    blocking::EarlierTexts::export(&config).unwrap();
+    blocking::EndedCase::export(&config).unwrap();
+    blocking::PollWatch::export(&config).unwrap();
+    blocking::Recurrence::export(&config).unwrap();
+    blocking::ShortWaits::export(&config).unwrap();
+    blocking::UnmeasuredWait::export(&config).unwrap();
+    blocking::WaitCrowd::export(&config).unwrap();
+    blocking::WaitHead::export(&config).unwrap();
+    blocking::WatchMark::export(&config).unwrap();
     blocking::BlockNode::<()>::export(&config).unwrap();
     blocking::BlockingChain::<()>::export(&config).unwrap();
     blocking::Blocking::<()>::export(&config).unwrap();
