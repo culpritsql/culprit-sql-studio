@@ -50,13 +50,15 @@ const OF_ALL: &[&str] = &[
     "pg_stat_wal",
 ];
 
-/// What a statement needs, from the views that it names. A view that isn't sorted yet is the error, so a new read
-/// can't go without its right.
+/// What a statement needs, from the views that it reads. A view that isn't sorted yet is the error, so a new read
+/// can't go without its right. A name in quotes is only looked up in a catalog.
 pub fn of_statement(sql: &str) -> Result<Vec<&'static [DeclaredRight]>, String> {
     let named = |views: &[&str], name: &str| {
         views.iter().any(|view| *view == name || view.ends_with('_') && name.starts_with(view))
     };
-    sql.split(|letter: char| !(letter.is_ascii_alphanumeric() || letter == '_'))
+    sql.split('\'')
+        .step_by(2)
+        .flat_map(|code| code.split(|letter: char| !(letter.is_ascii_alphanumeric() || letter == '_')))
         .filter(|name| name.starts_with("pg_stat") || named(OF_ALL_STATS, name) || named(OF_TABLES, name))
         .map(|name| match name {
             _ if named(OF_ALL_STATS, name) => Ok(ALL_STATS),
