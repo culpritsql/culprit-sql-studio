@@ -520,7 +520,7 @@ class BrowserWorkflowInputTests(unittest.TestCase):
 
 
 class DependencyBoundaryTests(unittest.TestCase):
-    def foundation_graphs(self, dependencies, consumers=()):
+    def foundation_graphs(self, dependencies, consumers=None):
         def resolved(command, **_):
             self.assertIn("--all-features", command)
             self.assertEqual(command[command.index("--target") + 1], "all")
@@ -528,7 +528,8 @@ class DependencyBoundaryTests(unittest.TestCase):
                 self.assertEqual(command[command.index("--edges") + 1], "normal,build")
                 self.assertIn("--workspace", command)
                 self.assertEqual(command[command.index("--depth") + 1], "1")
-                packages = ("culprit-mssql", *consumers)
+                package = command[command.index("--invert") + 1]
+                packages = (package, *(consumers or {}).get(package, ()))
             else:
                 package = command[command.index("--package") + 1]
                 edges = command[command.index("--edges") + 1]
@@ -597,12 +598,16 @@ class DependencyBoundaryTests(unittest.TestCase):
                 self.assert_foundation_dependency_rejected("culprit-mssql", dependency)
 
     def test_foundation_knowledge_refuses_other_direct_consumers(self):
-        allowed = ("culprit-core", "culprit-mssql-provider")
+        roster = BOUNDARIES.KNOWLEDGE_ROSTER
+        allowed = {"culprit-mssql": ("culprit-core", roster, "culprit-mssql-provider"), roster: ("culprit-core",)}
         with self.foundation_graphs({}, allowed), redirect_stdout(StringIO()):
             BOUNDARIES.verify_foundation_dependencies()
-        with self.foundation_graphs({}, (*allowed, "culprit-checks")), redirect_stdout(StringIO()):
-            with self.assertRaisesRegex(RuntimeError, "culprit-mssql has forbidden direct normal/build consumers: culprit-checks"):
-                BOUNDARIES.verify_foundation_dependencies()
+        for package, direct in allowed.items():
+            planted = {**allowed, package: (*direct, "culprit-checks")}
+            refused = f"{package} has forbidden direct normal/build consumers: culprit-checks"
+            with self.subTest(package=package), self.foundation_graphs({}, planted), redirect_stdout(StringIO()):
+                with self.assertRaisesRegex(RuntimeError, refused):
+                    BOUNDARIES.verify_foundation_dependencies()
 
     def test_foundations_allow_the_lower_layers(self):
         graphs = {
