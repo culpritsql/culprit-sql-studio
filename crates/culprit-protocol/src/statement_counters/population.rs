@@ -1,20 +1,68 @@
-//! All statements that a server counted, next to a read that lists only some of them.
+//! All statements that a server counted, next to a read that lists some or all of them.
 use super::{StatementCounter, valid_totals};
 use crate::SourcePartition;
-use culprit_model::{MeasurementScope, UtcInstant};
+use culprit_model::{
+    Counter, MeasurementScope, ObservationBounds, ResetMarker, UtcInstant, time::valid_reset,
+    workload::family::WorkExtent,
+};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-/// Without this record a read lists every statement. With it, a statement that isn't listed is unknown, not absent.
+/// Without this record a read lists every statement. With it, the number says whether it does. A statement that isn't
+/// listed is unknown then, not absent.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
 #[serde(deny_unknown_fields)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
 pub struct StatementPopulation {
     pub scope: MeasurementScope,
     pub observed_at: UtcInstant,
+    /// When the server last set the counters of all statements to zero.
+    pub reset: ResetMarker,
+    /// How often the server had to remove statements to make room for others. None if it doesn't say.
+    pub removals: Option<Counter>,
     pub statements: u32,
-    /// Their work together, with the listed ones. Only the counters that decide what a read lists.
+    /// The sums of their counters, with the listed ones. If there are more statements than a read may list, the server
+    /// adds them up, and only the counters that decide what a read lists. Otherwise the collector adds up all of them.
     pub totals: Vec<StatementCounter>,
+    /// None if nobody remembers an earlier read of the same counters.
+    pub since: Option<StatementsSince>,
+}
+
+/// What the read says about the time since the one before. In between the server set nothing to zero, and it didn't
+/// restart.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub struct StatementsSince {
+    /// When the read before was made.
+    pub observed_at: UtcInstant,
+    /// What the server said then.
+    pub removals: Option<Counter>,
+    /// The sums of all statements then.
+    pub totals: Vec<StatementCounter>,
+    /// How many statements aren't listed because nothing of them has run since then.
+    pub unchanged: u32,
+    /// How many statements have run within others since then and aren't listed. The server counts their work in the
+    /// statements that called them too, so it isn't in the sum of the unlisted ones.
+    pub nested: u32,
+    pub unlisted: UnlistedStatements,
+}
+
+/// The statements that have run since the read before and aren't listed, because others did more. On a server with more
+/// statements than a read may list, the ones that the read couldn't look at aren't counted here.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub struct UnlistedStatements {
+    pub statements: u32,
+    /// How many of them have nothing to compare with: they're new, they started again, or the read before had left them
+    /// out.
+    pub without_earlier: u32,
+    /// Their work since then. The server doesn't give these numbers. The collector takes the difference of each statement
+    /// and adds them up.
+    pub totals: Vec<StatementCounter>,
+    /// At least this much if a statement may have lost a part of its work, or if nobody knows which part of it is new.
+    pub extent: WorkExtent,
 }
 
 impl StatementPopulation {
@@ -24,8 +72,10 @@ impl StatementPopulation {
     pub fn is_valid(&self) -> bool {
         self.statements > 0
             && matches!(self.scope, MeasurementScope::Database | MeasurementScope::Node)
+            && valid_reset(&self.reset)
             && !self.totals.is_empty()
             && valid_totals(&self.totals)
+            && self.since.as_ref().is_none_or(|since| since.is_valid(&self.observed_at))
     }
 
     pub fn matches_partition(&self, partition: &SourcePartition, owner_qualified: bool) -> bool {
@@ -37,5 +87,77 @@ impl StatementPopulation {
             }
             _ => false,
         }
+    }
+}
+
+impl StatementsSince {
+    fn is_valid(&self, until: &UtcInstant) -> bool {
+        let UnlistedStatements { statements, without_earlier, totals, extent: _ } = &self.unlisted;
+        ObservationBounds::new(self.observed_at.as_str(), until.as_str())
+            .is_some_and(|bounds| bounds.has_positive_duration())
+            && without_earlier <= statements
+            && (*statements > 0 || totals.is_empty())
+            && valid_totals(totals)
+            && !self.totals.is_empty()
+            && valid_totals(&self.totals)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use culprit_model::runtime_measurement::{MeasurementValue, RuntimeMetricKey, RuntimeMetricUnit};
+
+    fn calls(value: u64) -> Vec<StatementCounter> {
+        let (key, unit) = (RuntimeMetricKey::Executions, RuntimeMetricUnit::Count);
+        vec![StatementCounter { key, unit, total: MeasurementValue::count(value) }]
+    }
+
+    fn population() -> StatementPopulation {
+        StatementPopulation {
+            scope: MeasurementScope::Database,
+            observed_at: UtcInstant::parse("2026-10-11T12:05:00Z").unwrap(),
+            reset: ResetMarker::At("2026-10-01T00:00:00Z".into()),
+            removals: Some(Counter::new(4)),
+            statements: 700,
+            totals: calls(9_000),
+            since: Some(StatementsSince {
+                observed_at: UtcInstant::parse("2026-10-11T12:00:00Z").unwrap(),
+                removals: Some(Counter::new(4)),
+                totals: calls(8_000),
+                unchanged: 20,
+                nested: 5,
+                unlisted: UnlistedStatements {
+                    statements: 80,
+                    without_earlier: 3,
+                    totals: calls(120),
+                    extent: WorkExtent::Exact,
+                },
+            }),
+        }
+    }
+
+    #[test]
+    fn a_read_compares_itself_only_with_an_earlier_one_and_counts_the_unlisted_ones() {
+        let valid = |change: fn(&mut StatementsSince)| {
+            let mut population = population();
+            change(population.since.as_mut().unwrap());
+            population.is_valid()
+        };
+        assert!(valid(|_| ()));
+        assert!(valid(|since| since.unlisted.without_earlier = 80));
+        assert!(!valid(|since| since.unlisted.without_earlier = 81));
+        assert!(valid(|since| {
+            let extent = WorkExtent::Exact;
+            since.unlisted = UnlistedStatements { statements: 0, without_earlier: 0, totals: vec![], extent };
+        }));
+        assert!(!valid(|since| since.unlisted.statements = 0), "nobody did this work");
+        assert!(!valid(|since| since.unlisted.totals.extend(calls(1))), "the same counter twice");
+        assert!(!valid(|since| since.totals.extend(calls(1))));
+        assert!(!valid(|since| since.totals.clear()), "the read before had the sums as well");
+        assert!(!valid(|since| since.observed_at = UtcInstant::parse("2026-10-11T12:05:00Z").unwrap()));
+        assert!(StatementPopulation { since: None, ..population() }.is_valid());
+        assert!(!StatementPopulation { totals: vec![], ..population() }.is_valid());
+        assert!(!StatementPopulation { statements: 0, ..population() }.is_valid());
     }
 }

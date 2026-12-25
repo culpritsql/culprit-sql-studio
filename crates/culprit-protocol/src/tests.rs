@@ -383,6 +383,8 @@ fn export_protocol_declarations() {
     ActivitySnapshotDescription::export(&config).unwrap();
     crate::StatementCounterBlock::export_with_parts(&config);
     crate::StatementPopulation::export(&config).unwrap();
+    crate::StatementsSince::export(&config).unwrap();
+    crate::UnlistedStatements::export(&config).unwrap();
     ActivityWaitClass::export(&config).unwrap();
     ActivityWaitOwner::export(&config).unwrap();
     BlockingObservation::export(&config).unwrap();

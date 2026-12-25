@@ -11,8 +11,10 @@ use ts_rs::TS;
 
 mod block;
 pub use block::{MAX_BLOCK_STATEMENTS, StatementCounterBlock};
+mod earlier;
+pub use earlier::EarlierTotals;
 mod population;
-pub use population::StatementPopulation;
+pub use population::{StatementPopulation, StatementsSince, UnlistedStatements};
 mod query_metrics;
 pub use query_metrics::StatementQueryMetrics;
 mod read;

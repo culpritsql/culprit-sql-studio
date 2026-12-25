@@ -1,7 +1,7 @@
 //! Many statements of one read in a single record. In memory they are ordinary samples. When they're saved, the names
 //! of their counters, and whatever else all of them have in common, are written only once. With a record of its own, a
 //! statement would take about twenty times as much room.
-use super::{StatementCounter, StatementCounterSample, StatementDistribution, StatementPoint};
+use super::{EarlierTotals, StatementCounter, StatementCounterSample, StatementDistribution, StatementPoint};
 use crate::{ObservedSample, invalid_page};
 use culprit_model::{
     MeasurementScope, NativeQueryIdentity, ResetMarker, Result, SharedResourceIdentity, UtcInstant,
@@ -21,6 +21,8 @@ pub const MAX_BLOCK_STATEMENTS: usize = 100;
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
 pub struct StatementCounterBlock {
     pub samples: Vec<StatementCounterSample>,
+    /// What the read before had of each of them, in the same order. None if this read isn't compared with another.
+    pub earlier: Option<Vec<EarlierTotals>>,
 }
 
 impl StatementCounterBlock {
@@ -29,7 +31,18 @@ impl StatementCounterBlock {
         let mut blocks = Vec::with_capacity(samples.len().div_ceil(MAX_BLOCK_STATEMENTS));
         let mut samples = samples.into_iter().peekable();
         while samples.peek().is_some() {
-            blocks.push(Self { samples: samples.by_ref().take(MAX_BLOCK_STATEMENTS).collect() });
+            blocks.push(Self { samples: samples.by_ref().take(MAX_BLOCK_STATEMENTS).collect(), earlier: None });
+        }
+        blocks
+    }
+
+    /// The same for statements with what the read before had of them.
+    pub fn pack_changes(statements: Vec<(StatementCounterSample, EarlierTotals)>) -> Vec<Self> {
+        let (samples, earlier): (Vec<_>, Vec<_>) = statements.into_iter().unzip();
+        let mut earlier = earlier.into_iter();
+        let mut blocks = Self::pack(samples);
+        for block in &mut blocks {
+            block.earlier = Some(earlier.by_ref().take(block.samples.len()).collect());
         }
         blocks
     }
@@ -49,31 +62,32 @@ impl StatementCounterBlock {
         if self.samples.len() > MAX_BLOCK_STATEMENTS
             || !observed.is_plain_at(first.scope)
             || first.key().ok()? != observed.key
+            || self.earlier.as_ref().is_some_and(|earlier| earlier.len() != self.samples.len())
         {
             return None;
         }
-        let point = |sample: &'a StatementCounterSample| {
+        let point = |(at, sample): (usize, &'a StatementCounterSample)| {
+            let earlier = self.earlier.as_ref().map(|earlier| &earlier[at]);
             let same_read =
                 (&sample.member, sample.scope, &sample.observed_at) == (&first.member, first.scope, &first.observed_at);
-            if !same_read || !sample.is_valid() {
+            if !same_read || !sample.is_valid() || earlier.is_some_and(|earlier| !earlier.is_valid_before(sample)) {
                 return None;
             }
-            Some(StatementPoint { source: observed.source, key: Cow::Owned(sample.key().ok()?), sample })
+            Some(StatementPoint { source: observed.source, key: Cow::Owned(sample.key().ok()?), sample, earlier })
         };
-        self.samples.iter().map(point).collect()
+        self.samples.iter().enumerate().map(point).collect()
     }
 }
 
 impl Serialize for StatementCounterBlock {
     fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
-        PackedStatements::of(&self.samples).map_err(S::Error::custom)?.serialize(serializer)
+        PackedStatements::of(self).map_err(S::Error::custom)?.serialize(serializer)
     }
 }
 
 impl<'de> Deserialize<'de> for StatementCounterBlock {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
-        let samples = PackedStatements::deserialize(deserializer)?.samples().map_err(D::Error::custom)?;
-        Ok(Self { samples })
+        PackedStatements::deserialize(deserializer)?.block().map_err(D::Error::custom)
     }
 }
 
@@ -91,6 +105,10 @@ struct PackedStatements {
     totals: Vec<CounterName>,
     distributions: Vec<CounterName>,
     statements: Vec<PackedStatement>,
+    /// What the read before had of each statement, in the same order.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    earlier: Option<Vec<PackedEarlier>>,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
@@ -124,6 +142,23 @@ struct PackedStatement(
 /// the one of the totals.
 #[derive(Serialize, Deserialize, TS)]
 struct PackedDistribution([Option<PackedNumber>; 5], Option<ResetMarker>, Option<ResetMarker>);
+
+/// The earlier totals of a statement, or why there are none.
+#[derive(Serialize, Deserialize, TS)]
+#[serde(untagged)]
+enum PackedEarlier {
+    /// The reset of the totals if it was another one, and the numbers in the order of the record's names. `null` is a
+    /// counter that has the same number now. After the last one that changed the list ends.
+    Counted(Option<ResetMarker>, Vec<Option<PackedNumber>>),
+    None(NoEarlier),
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Copy)]
+#[serde(rename_all = "kebab-case")]
+enum NoEarlier {
+    Absent,
+    NotListed,
+}
 
 #[derive(Serialize, Deserialize, TS)]
 #[serde(untagged)]
@@ -176,7 +211,7 @@ impl PackedNumber {
 }
 
 impl PackedStatements {
-    fn of(samples: &[StatementCounterSample]) -> Result<Self> {
+    fn of(StatementCounterBlock { samples, earlier }: &StatementCounterBlock) -> Result<Self> {
         let first = samples.first().ok_or_else(invalid_page)?;
         let mut qualifiers = first.identity.qualifiers.clone();
         qualifiers.retain(|name, value| samples.iter().all(|one| one.identity.qualifiers.get(name) == Some(value)));
@@ -188,6 +223,7 @@ impl PackedStatements {
             totals: Vec::new(),
             distributions: Vec::new(),
             statements: Vec::with_capacity(samples.len()),
+            earlier: None,
         };
         for sample in samples {
             let own = (&sample.member, sample.scope, &sample.observed_at);
@@ -197,7 +233,37 @@ impl PackedStatements {
             let statement = packed.statement(sample)?;
             packed.statements.push(statement);
         }
+        if let Some(earlier) = earlier {
+            if earlier.len() != samples.len() {
+                return Err(invalid_page());
+            }
+            let before = samples.iter().zip(earlier).map(|(sample, earlier)| packed.earlier(sample, earlier));
+            packed.earlier = Some(before.collect::<Result<_>>()?);
+        }
         Ok(packed)
+    }
+
+    /// Most counters of a statement stand still between two reads, so only the numbers that changed are written.
+    fn earlier(&self, sample: &StatementCounterSample, earlier: &EarlierTotals) -> Result<PackedEarlier> {
+        let (reset, totals) = match earlier {
+            EarlierTotals::Counted { reset, totals } => (reset, totals),
+            EarlierTotals::Absent => return Ok(PackedEarlier::None(NoEarlier::Absent)),
+            EarlierTotals::NotListed => return Ok(PackedEarlier::None(NoEarlier::NotListed)),
+        };
+        if !earlier.is_valid_before(sample) {
+            return Err(invalid_page());
+        }
+        let mut changed = Vec::new();
+        for (now, before) in sample.totals.iter().zip(totals).filter(|(now, before)| now != before) {
+            let (number, value) = PackedNumber::of(&before.total);
+            let at = self
+                .totals
+                .iter()
+                .position(|name| (&name.key, name.unit, name.number) == (&now.key, now.unit, number))
+                .ok_or_else(invalid_page)?;
+            place(&mut changed, at, value);
+        }
+        Ok(PackedEarlier::Counted((*reset != sample.reset).then(|| reset.clone()), changed))
     }
 
     fn statement(&mut self, sample: &StatementCounterSample) -> Result<PackedStatement> {
@@ -236,11 +302,49 @@ impl PackedStatements {
         Ok(PackedStatement(sample.identity.query_id.clone(), own, sample.reset.clone(), totals, distributions))
     }
 
-    fn samples(&self) -> Result<Vec<StatementCounterSample>> {
-        if self.statements.is_empty() || self.statements.len() > MAX_BLOCK_STATEMENTS {
+    fn block(&self) -> Result<StatementCounterBlock> {
+        if self.statements.is_empty()
+            || self.statements.len() > MAX_BLOCK_STATEMENTS
+            || self.earlier.as_ref().is_some_and(|earlier| earlier.len() != self.statements.len())
+        {
             return Err(invalid_page());
         }
-        self.statements.iter().map(|statement| self.sample(statement)).collect()
+        let samples = self.statements.iter().map(|statement| self.sample(statement)).collect::<Result<Vec<_>>>()?;
+        let earlier = self.earlier.as_ref().map(|earlier| {
+            let statements = self.statements.iter().zip(&samples).zip(earlier);
+            statements.map(|((packed, sample), earlier)| self.earlier_totals(packed, sample, earlier)).collect()
+        });
+        Ok(StatementCounterBlock { samples, earlier: earlier.transpose()? })
+    }
+
+    fn earlier_totals(
+        &self,
+        PackedStatement(_, _, _, now, _): &PackedStatement,
+        sample: &StatementCounterSample,
+        earlier: &PackedEarlier,
+    ) -> Result<EarlierTotals> {
+        let (reset, changed) = match earlier {
+            PackedEarlier::Counted(reset, changed) => (reset, changed),
+            PackedEarlier::None(NoEarlier::Absent) => return Ok(EarlierTotals::Absent),
+            PackedEarlier::None(NoEarlier::NotListed) => return Ok(EarlierTotals::NotListed),
+        };
+        let mut numbers: Vec<Option<&PackedNumber>> = now.iter().map(Option::as_ref).collect();
+        for (at, number) in changed.iter().enumerate() {
+            let Some(number) = number else { continue };
+            // A counter that the statement doesn't have now had no value then either.
+            *numbers.get_mut(at).filter(|now| now.is_some()).ok_or_else(invalid_page)? = Some(number);
+        }
+        if changed.last().is_some_and(Option::is_none) {
+            return Err(invalid_page());
+        }
+        let names = self.totals.iter().zip(numbers).filter_map(|(name, number)| Some((name, number?)));
+        let totals = names
+            .map(|(CounterName { key, unit, number }, value)| {
+                Ok(StatementCounter { key: key.clone(), unit: *unit, total: value.value(*number)? })
+            })
+            .collect::<Result<_>>()?;
+        let earlier = EarlierTotals::Counted { reset: reset.as_ref().unwrap_or(&sample.reset).clone(), totals };
+        if earlier.is_valid_before(sample) { Ok(earlier) } else { Err(invalid_page()) }
     }
 
     fn sample(
@@ -304,11 +408,15 @@ fn put<T>(names: &mut Vec<CounterName>, values: &mut Vec<Option<T>>, name: Count
     if names.len() > MAX_STATEMENT_METRICS {
         return Err(invalid_page());
     }
+    place(values, at, value);
+    Ok(())
+}
+
+fn place<T>(values: &mut Vec<Option<T>>, at: usize, value: T) {
     if values.len() <= at {
         values.resize_with(at + 1, || None);
     }
     values[at] = Some(value);
-    Ok(())
 }
 
 /// A statement without the last names of its record simply ends earlier.
@@ -332,6 +440,8 @@ impl StatementCounterBlock {
         PackedStatement::export(config).unwrap();
         PackedDistribution::export(config).unwrap();
         PackedNumber::export(config).unwrap();
+        PackedEarlier::export(config).unwrap();
+        NoEarlier::export(config).unwrap();
     }
 }
 

@@ -2,7 +2,7 @@
 
 use std::{borrow::Cow, collections::HashSet};
 
-use super::{StatementCounterSample, StatementPopulation, temporary_work::RecordedTotals};
+use super::{EarlierTotals, StatementCounterSample, StatementPopulation, temporary_work::RecordedTotals};
 use crate::{CollectionBudget, NativeReadContext, ObservedSample, invalid_page, valid_key};
 use culprit_model::{
     Result, SourceState, StateSourceCoverage, reports::statement_outcomes::StatementOutcomeCounts,
@@ -14,6 +14,7 @@ pub struct StatementPoint<'a> {
     pub(super) source: &'a crate::ObservedSourceId,
     pub(super) key: Cow<'a, str>,
     pub(super) sample: &'a StatementCounterSample,
+    pub(super) earlier: Option<&'a EarlierTotals>,
 }
 
 impl<'a> StatementPoint<'a> {
@@ -21,7 +22,7 @@ impl<'a> StatementPoint<'a> {
         if !observed.is_plain_at(sample.scope) || !sample.is_valid() || sample.key().ok()? != observed.key {
             return None;
         }
-        Some(Self { source: observed.source, key: Cow::Borrowed(observed.key), sample })
+        Some(Self { source: observed.source, key: Cow::Borrowed(observed.key), sample, earlier: None })
     }
 
     pub fn source(&self) -> &'a crate::ObservedSourceId {
@@ -34,6 +35,11 @@ impl<'a> StatementPoint<'a> {
 
     pub fn sample(&self) -> &'a StatementCounterSample {
         self.sample
+    }
+
+    /// What the read before had of it. None if this read isn't compared with another.
+    pub fn earlier(&self) -> Option<&'a EarlierTotals> {
+        self.earlier
     }
 
     fn totals(&self) -> Result<RecordedTotals> {
@@ -109,14 +115,16 @@ impl<'a> StatementCounterRead<'a> {
         &self.points
     }
 
-    /// All statements of the server, if this read lists only some of them.
+    /// All statements of the server together.
     pub fn population(&self) -> Option<&'a StatementPopulation> {
         self.population
     }
 
     /// Whether a statement that isn't here wasn't on the server either.
     pub fn lists_all(&self) -> bool {
-        self.read_complete && self.coverage.complete_scope && self.population.is_none()
+        self.read_complete
+            && self.coverage.complete_scope
+            && self.population.is_none_or(|all| all.statements as usize == self.points.len())
     }
 
     /// Where the record of a point is among the observations.
@@ -189,5 +197,13 @@ fn qualified_points<'a>(
             roster.records.push(record);
         }
     }
+    // The statements of a read are all compared with the same earlier one, or none is.
+    let compared = roster.population.is_some_and(|all| all.since.is_some());
+    if roster.points.iter().any(|point| point.earlier.is_some() != compared) {
+        return Err(invalid_page());
+    }
     Ok(roster)
 }
+
+#[cfg(test)]
+mod tests;

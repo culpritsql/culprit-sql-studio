@@ -26,7 +26,7 @@ fn postgres_statement_page_requires_the_original_database_and_postmaster() {
     let sample = crate::statements::counters(&row(), &meta).unwrap();
     let known = sample.clone();
     let qualify = |sample| {
-        let block = StatementCounterBlock { samples: vec![known.clone(), sample] };
+        let block = StatementCounterBlock { samples: vec![known.clone(), sample], earlier: None };
         page.qualify(PageRow::StatementCounters(Box::new(block)))
     };
     assert!(qualify(sample.clone()).is_ok());

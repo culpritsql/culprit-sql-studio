@@ -96,7 +96,7 @@ fn a_record_names_its_first_statement_and_refuses_one_of_another_read() {
     let source = crate::ObservedSourceId::new("statements");
     let first = statement(1, 5, None);
     let accepted = |key: &str, second: StatementCounterSample| {
-        let block = StatementCounterBlock { samples: vec![first.clone(), second] };
+        let block = StatementCounterBlock { samples: vec![first.clone(), second], earlier: None };
         let points = block.points(ObservedSample::plain(&source, key, MeasurementScope::Database));
         points.map(|points| points.iter().map(|point| point.key().to_owned()).collect::<Vec<_>>())
     };
@@ -115,13 +115,14 @@ fn a_record_names_its_first_statement_and_refuses_one_of_another_read() {
         StatementCounterSample { observed_at: later, ..second.clone() },
         StatementCounterSample { member: Some(member), scope: MeasurementScope::Node, ..second.clone() },
     ] {
-        assert!(serde_json::to_value(StatementCounterBlock { samples: vec![first.clone(), other.clone()] }).is_err());
+        let block = StatementCounterBlock { samples: vec![first.clone(), other.clone()], earlier: None };
+        assert!(serde_json::to_value(block).is_err());
         assert_eq!(accepted(&own, other), None);
     }
     assert_eq!(accepted(&own, StatementCounterSample { totals: vec![], ..second }), None);
-    let crowded = StatementCounterBlock { samples: vec![first; MAX_BLOCK_STATEMENTS + 1] };
+    let crowded = StatementCounterBlock { samples: vec![first; MAX_BLOCK_STATEMENTS + 1], earlier: None };
     assert!(crowded.points(ObservedSample::plain(&source, &own, MeasurementScope::Database)).is_none());
-    assert!(StatementCounterBlock { samples: vec![] }.key().is_err());
+    assert!(StatementCounterBlock { samples: vec![], earlier: None }.key().is_err());
 }
 
 #[test]
@@ -147,4 +148,83 @@ fn a_forged_record_is_refused() {
     assert!(forged(&|record| record["statements"][1][3][0] = json!(5.5)), "calls are a count");
     assert!(forged(&|record| record["statements"][1][3][1] = json!(-1.0)));
     assert!(forged(&|record| record["statements"][1][1]["dbid"] = json!("43")), "one statement has one database");
+}
+
+fn counted(sample: &StatementCounterSample) -> EarlierTotals {
+    EarlierTotals::Counted { reset: sample.reset.clone(), totals: sample.totals.clone() }
+}
+
+#[test]
+fn a_record_gives_back_what_the_read_before_had_of_each_statement() {
+    let mut restarted = statement(2, 90, Some(7));
+    restarted.reset = at("2026-09-30T00:00:00Z");
+    let statements = vec![
+        (statement(1, 5, Some(1)), counted(&statement(1, 4, Some(1)))),
+        (statement(2, 6, Some(3)), counted(&restarted)),
+        (statement(3, 7, None), counted(&statement(3, 7, None))),
+        (statement(4, 8, None), EarlierTotals::Absent),
+        (statement(5, 9, None), EarlierTotals::NotListed),
+    ];
+    let [block] = StatementCounterBlock::pack_changes(statements.clone()).try_into().unwrap();
+    let record = serde_json::to_value(&block).unwrap();
+    assert_eq!(
+        record["earlier"],
+        json!([
+            [null, [4, 4.0]],
+            [{"kind": "at", "value": "2026-09-30T00:00:00Z"}, [90, 90.0, 7]],
+            [null, []],
+            "absent",
+            "not-listed"
+        ]),
+        "a counter that stood still isn't written again"
+    );
+    let opened: StatementCounterBlock = serde_json::from_value(record).unwrap();
+    assert_eq!(opened, block);
+    assert_eq!(opened.samples.into_iter().zip(opened.earlier.unwrap()).collect::<Vec<_>>(), statements);
+
+    let many: Vec<_> =
+        (0..MAX_BLOCK_STATEMENTS + 1).map(|id| (statement(id, 1, None), EarlierTotals::Absent)).collect();
+    let sizes = StatementCounterBlock::pack_changes(many).into_iter().map(|block| block.earlier.unwrap().len());
+    assert_eq!(sizes.collect::<Vec<_>>(), [MAX_BLOCK_STATEMENTS, 1]);
+}
+
+#[test]
+fn earlier_totals_belong_to_the_same_counters_of_the_same_record() {
+    let source = crate::ObservedSourceId::new("statements");
+    let sample = statement(1, 5, Some(1));
+    let accepted = |earlier: Vec<EarlierTotals>| {
+        let block = StatementCounterBlock { samples: vec![sample.clone()], earlier: Some(earlier) };
+        let key = sample.key().unwrap();
+        let points = block.points(ObservedSample::plain(&source, &key, MeasurementScope::Database));
+        assert_eq!(points.is_some(), serde_json::to_value(&block).is_ok(), "nobody saves what nobody can read");
+        points.is_some()
+    };
+    assert!(accepted(vec![counted(&sample)]) && accepted(vec![EarlierTotals::Absent]));
+    assert!(!accepted(vec![]) && !accepted(vec![EarlierTotals::Absent, EarlierTotals::Absent]));
+    assert!(!accepted(vec![counted(&statement(1, 4, None))]), "the read before had one counter less");
+    let mut other_unit = sample.clone();
+    other_unit.totals[1].unit = RuntimeMetricUnit::Seconds;
+    assert!(!accepted(vec![counted(&other_unit)]));
+    let mut other_form = sample.clone();
+    other_form.totals[1].total = MeasurementValue::count(4);
+    assert!(!accepted(vec![counted(&other_form)]), "a whole number before, a fraction now");
+    assert!(!accepted(vec![EarlierTotals::Counted { reset: at("yesterday"), totals: sample.totals.clone() }]));
+
+    let [block] = StatementCounterBlock::pack_changes(vec![(sample.clone(), counted(&statement(1, 4, Some(0))))])
+        .try_into()
+        .unwrap();
+    let record = serde_json::to_value(&block).unwrap();
+    assert_eq!(record["earlier"], json!([[null, [4, 4.0, 0]]]));
+    for forged in [
+        json!([]),
+        json!(["absent", "absent"]),
+        json!([[null, [4, 4.0, 0, 1]]]),
+        json!([[null, [4, null]]]),
+        json!([[null, [4.5]]]),
+        json!(["gone"]),
+    ] {
+        let mut record = record.clone();
+        record["earlier"] = forged.clone();
+        assert!(opened(&record).is_none(), "{forged}");
+    }
 }

@@ -138,8 +138,11 @@ fn a_report_says_how_many_statements_are_missing_and_what_part_of_the_time_they_
         let all = StatementPopulation {
             scope: MeasurementScope::Database,
             observed_at: UtcInstant::parse(FROM).unwrap(),
+            reset: ResetMarker::Unknown,
+            removals: None,
             statements,
             totals: std::iter::once(calls).chain(all_ms.map(time)).collect(),
+            since: None,
         };
         let coverage = StateSourceCoverage::collected(SOURCE.into(), 3);
         let report = report_of_some(&[listed(listed_ms[0]), second], Some(&all), &coverage, true, true, None);

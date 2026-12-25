@@ -161,7 +161,8 @@ fn every_statement_of_a_shared_record_is_shared_and_none_can_be_left_out_of_the_
         let mut other = (**first).clone();
         other.identity.query_id = second.into();
         let samples = vec![(**first).clone(), other];
-        row.body = crate::ObservationBody::StatementCounterBlock(Box::new(StatementCounterBlock { samples }));
+        let block = StatementCounterBlock { samples, earlier: None };
+        row.body = crate::ObservationBody::StatementCounterBlock(Box::new(block));
         redact(original, &mut SourceLabels::for_test(&culprit_portable_roster::engine_ids::MYSQL))
     };
     let shared = share("another-query").unwrap();

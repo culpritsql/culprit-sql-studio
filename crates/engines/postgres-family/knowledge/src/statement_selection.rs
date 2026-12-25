@@ -17,7 +17,7 @@ use crate::{
     QuotedRelation,
     statements::{clock_column, integer, nonnegative},
 };
-use culprit_model::{MeasurementScope, Result, UtcInstant};
+use culprit_model::{MeasurementScope, ResetMarker, Result, UtcInstant};
 use culprit_protocol::{
     CollectionBudget, CollectionStop, MAX_BLOCK_STATEMENTS, NativeRow, StatementCounter, StatementPopulation,
 };
@@ -96,7 +96,8 @@ impl Work {
         }
         let observed_at = survey.value("observed_at").flatten().ok_or_else(invalid)?;
         let observed_at = UtcInstant::parse(observed_at).map_err(|_| invalid())?;
-        let population = StatementPopulation { scope, observed_at, statements, totals };
+        let (reset, removals, since) = (ResetMarker::Unknown, None, None);
+        let population = StatementPopulation { scope, observed_at, reset, removals, statements, totals, since };
         if !population.is_valid() {
             return Err(invalid());
         }
