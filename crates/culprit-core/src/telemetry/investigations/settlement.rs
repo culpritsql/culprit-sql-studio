@@ -37,7 +37,8 @@ impl DiagnosticEpisode {
     ) -> Result<Option<DiagnosticRevision>> {
         let next = match &event.intent.focus {
             DiagnosticFocus::SourceRead { focus } => {
-                self.transition_source_read(focus, event.outcome.source_read_state())?
+                let state = event.outcome.source_read_state().ok_or_else(|| culprit_model::locate_error!(invalid()))?;
+                self.transition_source_read(focus, state)?
             }
             focus => {
                 let mut next = self.clone();

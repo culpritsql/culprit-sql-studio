@@ -237,18 +237,6 @@ impl<Row> MssqlPrerequisite<Row> {
             _ => basis.is_for_stream(TelemetryStream::ActivityObservations),
         }
     }
-    pub fn retains_result_rows(&self) -> bool {
-        match self {
-            Self::CompilationAdmission { .. }
-            | Self::ObservedLogRateWait
-            | Self::ObservedCleanupBoundary { .. }
-            | Self::ObservedQueryHistoryFailure { .. }
-            | Self::ObservedWorkerQueue
-            | Self::ObservedCurrentExecutionRequest(_)
-            | Self::ObservedClientOutputWait { .. }
-            | Self::ObservedCurrentRequestPlan { .. } => true,
-        }
-    }
 
     pub fn output_wait_request(&self) -> Option<&ActivityRequestFocus<Row>> {
         if let Self::ObservedClientOutputWait { request } = self { Some(request) } else { None }

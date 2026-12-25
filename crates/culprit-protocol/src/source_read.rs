@@ -104,7 +104,6 @@ pub trait ReadFocus<Answer>:
     fn stage_key(&self, episode_id: &str) -> Result<String>;
     fn follows(&self, stages: &SourceReadStages<Self, Answer>) -> bool;
     fn accepts_answer(&self, answer: &Answer) -> bool;
-    fn retains_result_rows(&self) -> bool;
     fn matches_prerequisite(&self, episode: &Self::Episode) -> bool;
     fn requires_latest_original(&self) -> bool;
 }
@@ -128,20 +127,17 @@ pub enum SourceReadStageState<Answer> {
     Pending,
     Deferred { issue: DiagnosticAnalysisIssue },
     Collecting,
-    Captured { capture: DiagnosticCaptureRef },
     Answered { answer: Box<Answer> },
     Recovered,
     Stopped { issue: DiagnosticAnalysisIssue },
 }
 
 impl<Answer> SourceReadStageState<Answer> {
-    /// An answered question owns its full proof. A capture alone can settle only
-    /// questions that never need original result rows for offline interpretation.
+    /// An answered question owns its full proof. A stored result without an answer never settles a question.
     fn accepts_focus(&self, focus: &impl ReadFocus<Answer>) -> bool {
         match self {
             Self::Answered { answer } => focus.accepts_answer(answer),
             _ if !focus.is_valid() => false,
-            Self::Captured { capture } => !focus.retains_result_rows() && capture.is_source_result_for(focus.basis()),
             Self::Recovered => focus.question().requires_live_episode(),
             _ => true,
         }
@@ -166,9 +162,9 @@ impl<Answer: PartialEq> SourceReadStageState<Answer> {
                     matches!(next, Self::Deferred { .. } | Self::Collecting | Self::Recovered | Self::Stopped { .. })
                 }
                 Self::Collecting => {
-                    matches!(next, Self::Captured { .. } | Self::Answered { .. } | Self::Stopped { .. })
+                    matches!(next, Self::Answered { .. } | Self::Stopped { .. })
                 }
-                Self::Captured { .. } | Self::Answered { .. } | Self::Recovered | Self::Stopped { .. } => false,
+                Self::Answered { .. } | Self::Recovered | Self::Stopped { .. } => false,
             }
     }
 }
@@ -230,7 +226,6 @@ impl<Focus: ReadFocus<Answer>, Answer> SourceReadStage<Focus, Answer> {
         Answer: ReadAnswer,
     {
         match &self.state {
-            SourceReadStageState::Captured { capture } => Some(capture),
             SourceReadStageState::Answered { answer } => Some(answer.capture()),
             _ => None,
         }

@@ -310,7 +310,7 @@ async fn cold_pending_control_replays_exact_original_and_gateway_proofs_with_no_
     let policies = runtime.policies();
     assert_eq!(analyze_pending(&mut cold, &policies, &CancellationToken::new(), 10, Some(&store)).await.unwrap(), 1);
     let input = cold.diagnostic_input(&capture.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap();
-    assert!(input.rows.is_empty());
+    assert_eq!(input.rows.len(), 1, "the answer quotes the compilation that was read");
     let answer = input.checkpoint.as_ref().unwrap().episodes.iter().find(|episode| episode.id == original.id).unwrap();
     assert_eq!(answer.first, original.first);
     assert_eq!(answer.report, original.report);

@@ -79,7 +79,6 @@ pub(super) fn analyze(input: &DiagnosticInput, original: &OriginalBasis, at: &st
     }
     let mut revisions = Vec::new();
     match &stage.state {
-        SourceReadStageState::Captured { capture } if capture == &input.parent => (),
         SourceReadStageState::Answered { answer } if answer.result() == &input.parent => (),
         SourceReadStageState::Recovered => (),
         SourceReadStageState::Stopped { .. } => (),
@@ -110,7 +109,7 @@ pub(super) fn analyze(input: &DiagnosticInput, original: &OriginalBasis, at: &st
         // The read starts only after its admission is saved in the queue, and a start restores every diagnosis before
         // the answers. So an admission that is missing here was lost with its queue. No later sample brings it back.
         SourceReadStageState::Pending | SourceReadStageState::Deferred { .. } => return Ok(None),
-        SourceReadStageState::Captured { .. } | SourceReadStageState::Answered { .. } => {
+        SourceReadStageState::Answered { .. } => {
             return Err(locate_error!(DeliveryProblem::Integrity.error()));
         }
     }

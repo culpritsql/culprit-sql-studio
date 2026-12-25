@@ -566,5 +566,4 @@ fn sealed_question_selects_changed_incarnation_candidates_but_cannot_change_the_
     assert!(stage.matches_episode(episode));
     let wrong = SourceReadStage { focus: forged, state: SourceReadStageState::Pending };
     assert!(!wrong.matches_episode(episode));
-    assert!(!SourceReadStage { state: SourceReadStageState::Captured { capture: values.capture }, ..stage }.is_valid());
 }

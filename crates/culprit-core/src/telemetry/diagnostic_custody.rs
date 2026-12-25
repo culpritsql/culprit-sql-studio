@@ -133,7 +133,7 @@ pub fn source_read_result_focus<'a>(
     let DiagnosticFocus::SourceRead { focus } = &intent.focus else {
         return Err(locate_error!(integrity(), "outbox.source_read.focus_variant"));
     };
-    Ok(focus.retains_result_rows().then_some(focus.as_ref()))
+    Ok(Some(focus.as_ref()))
 }
 
 /// Query Store returns every query, statement and plan of its interval, which can be many megabytes. Only the row of a

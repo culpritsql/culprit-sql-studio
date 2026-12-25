@@ -5,7 +5,6 @@ use super::{
 };
 use crate::telemetry::{
     DiagnosticEpisode, DiagnosticFocus, DiagnosticFocusPlan, DiagnosticInvestigationIntent, DiagnosticSignal,
-    SnapshotCaptureHeader, SourceObservation,
 };
 use culprit_protocol::DiagnosticCaptureRef;
 use culprit_protocol::source_read::{EpisodeQuestion, ReadProgress};
@@ -168,30 +167,6 @@ impl DiagnosticEpisode {
         intent.matches_episode(self) && self.needs_question(&intent.focus) && intent.matches_result_source(source)
     }
 
-    /// Authentication of the completed, settled capture stays with the canonical result owner.
-    pub fn complete_source_read(
-        &self,
-        intent: &DiagnosticInvestigationIntent,
-        source: &CollectionDescription,
-        capture: &DiagnosticCaptureRef,
-    ) -> Result<Self> {
-        let DiagnosticFocus::SourceRead { focus } = &intent.focus else {
-            return Err(culprit_model::locate_error!(invalid()));
-        };
-        if !self.accepts_source_read_result(intent, source)
-            || !matches!(
-                source.observation,
-                SourceObservation::Snapshot { header: Some(SnapshotCaptureHeader::SourceRead(_)), scope: Some(_), .. }
-            )
-            || !source.observation.covers_request()
-            || !capture.is_source_result_for(&focus.basis)
-            || source.captured_range()?.scope_id != capture.source_scope_id
-            || focus.retains_result_rows()
-        {
-            return Err(culprit_model::locate_error!(invalid()));
-        }
-        self.transition_source_read(focus, SourceReadStageState::Captured { capture: capture.clone() })
-    }
     #[cfg(test)]
     pub(super) fn recover_source_read_stages(&self) -> Result<Self> {
         culprit_protocol::diagnostic_revision::RevisionEpisode::settle_recovery(self.clone())

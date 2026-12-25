@@ -204,12 +204,6 @@ impl DiagnosticEpisode {
         if !intent.matches_parent_record(original_source, original) {
             return Err(culprit_model::locate_error!(invalid()));
         }
-        if !focus.retains_result_rows() {
-            if !rows.is_empty() {
-                return Err(culprit_model::locate_error!(invalid()));
-            }
-            return self.complete_source_read(intent, source, capture);
-        }
         if !self.accepts_source_read_result(intent, source) {
             return Err(culprit_model::locate_error!(invalid()));
         }

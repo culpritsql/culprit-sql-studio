@@ -50,7 +50,6 @@ impl Guidance {
                 SourceReadStageState::Pending => "pending",
                 SourceReadStageState::Deferred { .. } => "deferred",
                 SourceReadStageState::Collecting => "collecting",
-                SourceReadStageState::Captured { .. } => "captured",
                 SourceReadStageState::Answered { .. } => "answered",
                 SourceReadStageState::Recovered => "recovered",
                 SourceReadStageState::Stopped { .. } => "stopped",

@@ -80,24 +80,18 @@ fn the_single_transaction_metadata_receipt_keeps_its_source_ordinal_and_nullable
 }
 
 #[test]
-fn an_authentic_capture_cannot_replace_the_required_transaction_metadata_answer() {
+fn a_stored_result_without_an_answer_never_settles_a_question() {
     let trial = trial();
     let question = SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata);
     let answered = trial.checkpoint.episodes.iter().find_map(|episode| episode.source_reads.get(question)).unwrap();
     let capture = trial.answer.result;
-    assert!(capture.is_source_result_for(&answered.focus.basis));
     assert_eq!(answered.result(), Some(&capture));
-    let mut collecting = answered.clone();
-    collecting.state = SourceReadStageState::Collecting;
-    let mut stages = SourceReadStages::from_stages(vec![collecting.clone()]).unwrap();
-    let bare_capture = SourceReadStageState::Captured { capture };
-    assert!(stages.transition(&answered.focus, bare_capture.clone(), DiagnosticLifecycle::Active).is_err());
-    assert_eq!(stages.get(question), Some(&collecting));
-    collecting.state = bare_capture;
-    let wire = serde_json::to_vec(&[collecting]).unwrap();
-    assert!(serde_json::from_slice::<SourceReadStages>(&wire).is_err());
-    stages.transition(&answered.focus, answered.state.clone(), DiagnosticLifecycle::Active).unwrap();
-    assert_eq!(stages.get(question), Some(answered));
+    let mut wire = serde_json::to_value([answered]).unwrap();
+    assert!(serde_json::from_value::<SourceReadStages>(wire.clone()).is_ok());
+    wire[0]["state"] = serde_json::json!({ "kind": "captured", "capture": capture });
+    assert!(serde_json::from_value::<SourceReadStages>(wire).is_err());
+    let outcome = crate::telemetry::DiagnosticInvestigationOutcome::Captured { capture };
+    assert!(outcome.source_read_state::<SourceReadAnswer>().is_none());
 }
 
 #[test]

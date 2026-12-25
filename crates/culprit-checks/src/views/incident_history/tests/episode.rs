@@ -129,9 +129,6 @@ impl ReadFocus<Never> for Never {
     fn accepts_answer(&self, _: &Never) -> bool {
         match *self {}
     }
-    fn retains_result_rows(&self) -> bool {
-        match *self {}
-    }
     fn matches_prerequisite(&self, _: &Episode) -> bool {
         match *self {}
     }

@@ -108,7 +108,6 @@ pub fn source_stage(episode: &DiagnosticEpisode, stage: &SourceReadStage) -> Res
             SourceReadStageState::Pending => "pending",
             SourceReadStageState::Deferred { .. } => "deferred",
             SourceReadStageState::Collecting => "collecting",
-            SourceReadStageState::Captured { .. } => "captured",
             SourceReadStageState::Answered { .. } => "answered",
             SourceReadStageState::Recovered => "recovered",
             SourceReadStageState::Stopped { .. } => "stopped",

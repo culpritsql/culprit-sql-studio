@@ -44,9 +44,6 @@ impl SourceReadFocus {
         rows: &'a [(&'a DiagnosticEvidenceRef, &'a ExportedRecord)],
         complete: bool,
     ) -> Result<SourceReadResponse<'a>> {
-        if !self.retains_result_rows() {
-            return Err(culprit_model::locate_error!(invalid()));
-        }
         let required = if complete && !self.selects_result_rows() { RequiredRows::All } else { RequiredRows::Subset };
         let (receipts, rows) =
             SourceObservation::response_records(source, self, basis_context, capture, rows, required)?;

@@ -90,10 +90,6 @@ impl ReadFocus<SourceReadAnswer> for SourceReadFocus {
         answer.matches_focus(self)
     }
 
-    fn retains_result_rows(&self) -> bool {
-        Self::retains_result_rows(self)
-    }
-
     fn requires_latest_original(&self) -> bool {
         matches!(&self.prerequisite, SourceReadPrerequisite::Mssql(proof) if proof.requires_latest_original())
     }

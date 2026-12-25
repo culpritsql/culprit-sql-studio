@@ -192,23 +192,14 @@ impl SourceReadFocus {
             SourceReadPrerequisite::Mysql(_) | SourceReadPrerequisite::ObservedReadableSecondaryReader { .. } => false,
         }
     }
-    /// Only closed, bounded answer families materialize their original rows for offline diagnosis.
-    pub fn retains_result_rows(&self) -> bool {
-        match &self.prerequisite {
-            SourceReadPrerequisite::Mssql(proof) => proof.retains_result_rows(),
-            SourceReadPrerequisite::ObservedReadableSecondaryReader { .. }
-            | SourceReadPrerequisite::Postgres(_)
-            | SourceReadPrerequisite::Mysql(_) => true,
-        }
-    }
     /// The existing canonical reader verifies every original row and byte before retaining this selection.
     /// Query-number candidates include changed incarnations, which the answer must explicitly refuse.
     pub fn retains_result_record(&self, record: &TelemetryRecord) -> bool {
         match &self.prerequisite {
-            SourceReadPrerequisite::Mssql(proof) => proof
-                .result_query()
-                .map_or_else(|| proof.retains_result_rows(), |query| record.is_compilation_candidate(query)),
-            _ => self.retains_result_rows(),
+            SourceReadPrerequisite::Mssql(proof) => {
+                proof.result_query().is_none_or(|query| record.is_compilation_candidate(query))
+            }
+            _ => true,
         }
     }
     pub fn selects_result_rows(&self) -> bool {

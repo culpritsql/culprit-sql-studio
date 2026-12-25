@@ -130,18 +130,6 @@ impl CaptureStore {
                     return Err(locate_error!(integrity()));
                 }
             }
-            SourceReadStageState::Captured { capture } => {
-                let event = stage_event(revision, stage)?;
-                let source = result_source.ok_or_else(|| locate_error!(integrity()))?;
-                let expected = before.ok_or_else(|| locate_error!(integrity()))?.complete_source_read(
-                    &event.intent,
-                    source,
-                    capture,
-                )?;
-                if expected.source_reads != revision.episode.source_reads {
-                    return Err(locate_error!(integrity()));
-                }
-            }
         }
         Ok(())
     }
