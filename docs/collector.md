@@ -752,8 +752,14 @@ Automatic analysis of a counter-only original currently records a `statement-cou
 missing query-definition, unknown statement-origin, execution-population and workload-denominator limitations.
 It does not run application-query findings from counters alone or report a healthy empty workload. A separate
 Activity or definition capture cannot supply those proofs merely through a matching query ID; original source IDs
-are preserved. PostgreSQL's guarded counter route exists but remains `Unqualified`, so Standard does not schedule
-it automatically. Statement-definition capture is likewise separate from admitted Settings work.
+are preserved. Standard schedules the counters of PostgreSQL 18 with version 1.12 of the extension every five minutes.
+It doesn't schedule statement definitions, whose cost PostgreSQL doesn't bound.
+
+One read lists at most 5,000 statements of a database. If the server has more, the read chooses by total time, calls,
+blocks read and written, WAL and temporary blocks, so a statement that is expensive in only one of these ways still
+arrives. It also keeps the number of all statements and the sums of their work. The report then says how many statements
+are missing and what part of the time they took. A missing statement is unknown and never counts as idle.
+YugabyteDB makes the same choice for each node.
 
 Yugabyte points retain the observed node and native user/top-level statement context. Readback requires the same
 qualified member, process generation and observation bounds. Scan summaries attach temporary work only when one
@@ -1092,11 +1098,12 @@ Windows requires a regular token file. Configuration and credential files are al
 
 The deployment example uses `{ "kind": "standard", "budget": ... }` and one shared caller budget.
 The [Helm chart](../deploy/helm/culprit-collector/values.yaml) allows up to 15 seconds per operation,
-1.5 seconds per statement, 2,000 snapshot rows and 8 MiB per page. Each recipe can impose tighter bounds.
+1.5 seconds per statement, 10,000 snapshot rows and 8 MiB per page. Each recipe can impose tighter bounds.
 Standard targets may omit `schedules`. The selected provider registration supplies
 the applicable Baseline recipes. Omitting `monitoring`, or specifying only `{ "kind": "standard" }`, uses the
-same existing default monitoring policy and `CollectionBudget`. A supplied `budget` remains a complete
-`CollectionBudget`, and tighter values intersect every selected source's own limits. It never grants admission.
+same existing default monitoring policy and `CollectionBudget`. Without a `budget`, each recipe's own limit decides
+how many rows it reads. A supplied `budget` remains a complete `CollectionBudget`, and tighter values intersect every
+selected source's own limits. It never grants admission.
 
 The service restores issued measured approvals and checks each selected provider's source-owned validated safety
 policies. Only applicable profiles whose existing native reader enforces the original scope before source work
@@ -2216,7 +2223,7 @@ schedules must not be copied wholesale: PostgreSQL has cumulative counters rathe
 
 | Selection | Native observations | Suggested starting cadence |
 |---|---|---|
-| `snapshot: statement-counters` | `pg_stat_statements(false)`: calls, duration, rows, available buffers, WAL, I/O timings, planning, JIT and runtime distributions | 5 minutes |
+| `snapshot: statement-counters` | `pg_stat_statements(false)`: calls, duration, rows, available buffers, WAL, I/O timings, planning, JIT and runtime distributions; at most 5,000 statements, with the number and work of all | 5 minutes |
 | `snapshot: operational` | Current-database health, conflicts, XID/MultiXact ages and subscription errors; shared counters use the explicit instance route above | 5 minutes |
 | `activity` | Current-database client-backend metadata, native generations, state, transaction context and current wait names; episode analysis follows the sealed baseline | 3 minutes |
 | `snapshot: replication` | Senders, local standby state and physical/current-database logical slots; unknown lag stays unknown | 10 minutes |
