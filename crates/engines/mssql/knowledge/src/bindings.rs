@@ -42,6 +42,8 @@ fn export_engine_declarations() {
     crate::activity::locks::MssqlObjectLockResource::export(&config).unwrap();
     crate::activity::locks::MssqlObjectLockWaitEdge::export(&config).unwrap();
     crate::activity::session_context::MssqlSessionContext::export(&config).unwrap();
+    crate::activity::session_context::MssqlRequestExecution::export(&config).unwrap();
+    crate::activity::session_context::MssqlSessionTransaction::export(&config).unwrap();
     crate::activity::session_context::MssqlSessionTimeTokens::export(&config).unwrap();
     crate::activity::session_context::MssqlIdleSessionConnection::export(&config).unwrap();
     crate::operations::change_capture::ChangeCaptureReports::export(&config).unwrap();
