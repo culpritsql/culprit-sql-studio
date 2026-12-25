@@ -1,11 +1,8 @@
 use super::*;
-use crate::capture_fixtures::mysql_metadata_context::metadata_lock_original;
-use culprit_core::telemetry::NativeDataset;
 use culprit_core::telemetry::SnapshotInput;
 use culprit_core::telemetry::*;
 use culprit_model::identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
 use culprit_model::{EngineId, error::ErrorCode};
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mysql_knowledge::{
     capture_dataset::MysqlCaptureDataset as MysqlDataset,
     reads::capture::recipes::DECLARED,
@@ -50,8 +47,17 @@ fn resource(kind: SharedResourceKind, engine: EngineId) -> SharedResourceIdentit
         native: NativeIdentity::new("native-resource"),
     }
 }
+/// The saved question about a request that waits for the definition of a table.
+fn metadata_lock_question() -> CollectionSelection {
+    serde_json::from_str(include_str!("../../../../../fixtures/retained/mysql_metadata_lock_question.json")).unwrap()
+}
 fn original_focus() -> ActivityRequestFocus {
-    metadata_lock_original().focus.metadata_lock_request().unwrap().clone()
+    let CollectionSelection::SourceRead { focus, .. } = metadata_lock_question() else { unreachable!() };
+    focus.metadata_lock_request().unwrap().clone()
+}
+/// A dataset that only another engine has.
+fn foreign_dataset(name: &str) -> SnapshotDataset {
+    serde_json::from_value(serde_json::json!({ "mssql": name })).unwrap()
 }
 
 fn request(recipe: &RecipeDescriptor) -> CollectionRequest {
@@ -60,10 +66,7 @@ fn request(recipe: &RecipeDescriptor) -> CollectionRequest {
         RecipeSelector::Focused(FocusedRecipeKind::CurrentRequestWork) => {
             CollectionSelection::focused_request_snapshot(SnapshotDataset::CurrentRequestWork, original_focus())
         }
-        RecipeSelector::Source { .. } => {
-            let original = metadata_lock_original();
-            CollectionSelection::SourceRead { focus: Box::new(original.focus), execution: Box::new(original.execution) }
-        }
+        RecipeSelector::Source { .. } => metadata_lock_question(),
         RecipeSelector::Collection(TelemetryCollection::Activity) => CollectionSelection::plain_activity(),
         RecipeSelector::Collection(TelemetryCollection::DeadlockHistory) => CollectionSelection::DeadlockHistory {
             from: "2020-01-01T00:00:00Z".into(),
@@ -179,9 +182,8 @@ fn baseline_and_investigation_meaning_is_explicit_without_qualifying_native_cost
     );
     assert!(declarations.iter().all(|recipe| !matches!(
         recipe.selector,
-        RecipeSelector::Focused(FocusedRecipeKind::Mssql(
-            culprit_mssql_portable::capture::MssqlFocusedRecipeKind::PageWait
-        )) | RecipeSelector::Collection(TelemetryCollection::Diagnostics | TelemetryCollection::DerivedDiagnosis)
+        RecipeSelector::Focused(FocusedRecipeKind::Mssql(_))
+            | RecipeSelector::Collection(TelemetryCollection::Diagnostics | TelemetryCollection::DerivedDiagnosis)
     )));
 }
 
@@ -292,16 +294,10 @@ fn unsupported_native_selections_are_explicit_and_never_construct_a_fallback() {
             from: "2020-01-01T00:00:00Z".into(),
             until: "2020-01-01T01:00:00Z".into(),
         },
-        CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
-            MssqlDataset::PageWaitTargets,
-        ))),
-        CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
-            MssqlDataset::MemoryFailures,
-        ))),
-        CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
-            MssqlDataset::PlanCacheSummary,
-        ))),
-        CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::TaskSpace))),
+        CollectionSelection::plain_snapshot(foreign_dataset("page-wait-targets")),
+        CollectionSelection::plain_snapshot(foreign_dataset("memory-failures")),
+        CollectionSelection::plain_snapshot(foreign_dataset("plan-cache-summary")),
+        CollectionSelection::plain_snapshot(foreign_dataset("task-space")),
     ] {
         let request = CollectionRequest { subject: CollectionSubject::Database, selection, budget: Default::default() };
         request.validate().unwrap();

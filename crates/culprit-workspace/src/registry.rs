@@ -6,6 +6,8 @@ mod hosts;
 pub(crate) mod mssql;
 #[cfg(feature = "mysql")]
 pub(crate) mod mysql;
+#[cfg(all(test, feature = "mysql-native-tests"))]
+pub(crate) mod mysql_server_tests;
 #[cfg(any(feature = "postgres", feature = "yugabyte"))]
 mod pgwire;
 #[cfg(feature = "postgres")]
