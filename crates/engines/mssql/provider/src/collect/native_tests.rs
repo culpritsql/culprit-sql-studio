@@ -329,7 +329,7 @@ async fn verify_object_metadata(pool: &Arc<Pool>) {
     assert!(!object.modified_without_offset.ends_with('Z'));
     let events =
         culprit_mssql_knowledge::catalog::reads::changes::changes(&mut reader, "2000-01-01T00:00:00Z").await.unwrap();
-    assert!(events.iter().any(|event| event.title().render().contains("scan_fixture")));
+    assert!(events.iter().any(|event| event.title.render().contains("scan_fixture")));
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }
 

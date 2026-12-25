@@ -9,7 +9,12 @@ pub use options::{StorageParameter, TableOptions};
 mod expression;
 pub use expression::{CatalogExpression, MAX_CATALOG_EXPRESSION_BYTES};
 
-use crate::{IndexState, dialect::grammar::strip_direction, i18n::Message};
+use crate::{
+    IndexState,
+    dialect::grammar::strip_direction,
+    i18n::{Message, MessageValue},
+    message,
+};
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, crate::EngineOwners)]
 #[engine_owners(api = crate)]
@@ -726,5 +731,16 @@ impl CatalogChangeEvent {
             table: None,
             object: Some(list.into()),
         }
+    }
+
+    /// Only the newest `kept` rows of `list` were read, and `names` says what they are. What changed before `oldest`,
+    /// the date of the last of them, is unknown.
+    pub fn older_unread(list: &str, names: &'static str, oldest: &str, kept: usize) -> Self {
+        Self::unread(
+            list,
+            oldest.into(),
+            message!("core.model.changes.older_unread"),
+            message!("core.model.changes.newest_only", names = MessageValue::keyword(names), count = kept),
+        )
     }
 }

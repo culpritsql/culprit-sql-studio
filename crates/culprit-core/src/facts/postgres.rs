@@ -442,10 +442,6 @@ pub fn bind_replication_read(
     snapshot.is_valid().then_some(snapshot).ok_or_else(|| culprit_protocol::CollectionStop::InvalidPage.error())
 }
 
-pub fn bind_catalog_change(change: culprit_postgres_knowledge::scan::CatalogChange) -> crate::ChangeEvent {
-    crate::ChangeEvent::from_catalog_change(change.into_event())
-}
-
 pub fn bind_database_outcomes(
     read: culprit_postgres_knowledge::connection_outcomes::DatabaseOutcomes,
 ) -> crate::ConnectionOutcomeSnapshot {

@@ -3,14 +3,14 @@
 //! records when each global setting was last SET. Catalog and performance_schema only.
 
 use crate::catalog::{
-    CatalogChange, CatalogChangeKind, RECORDED_ROUTINES_SQL, RECORDED_SETTINGS_SQL, RECORDED_TABLES_SQL,
+    CatalogChange, RECORDED_MAX_CHANGES, RECORDED_ROUTINES_SQL, RECORDED_SETTINGS_SQL, RECORDED_TABLES_SQL,
     RECORDED_TRIGGERS_SQL, decode_routine_change, decode_setting_change, decode_table_change, decode_trigger_change,
 };
 use crate::reads::{
     Flavor,
     session::{Rec, VERSION_SQL, Value, query, query_with, read_version},
 };
-use culprit_model::{Result, i18n::Message, message, period::sql_timestamp};
+use culprit_model::{Bounded, Result, catalog::CatalogChangeEvent, i18n::Message, message, period::sql_timestamp};
 
 /// Changes to `database` since `since`. The session has no default database, so these reads never count as the
 /// application's workload where the server keeps no statement text to tell them apart (MySQL 5.7, MariaDB).
@@ -18,23 +18,15 @@ pub async fn changes(
     conn: &mut impl crate::reads::session::QueryRead,
     database: &str,
     since: &str,
-) -> Result<Vec<CatalogChange>> {
+) -> Result<Vec<CatalogChangeEvent>> {
     // The session runs in UTC, so TIMESTAMP columns compare and print in UTC.
     let Some(since_utc) = sql_timestamp(since) else { return Ok(Vec::new()) };
     let schema_since = || vec![Value::from(database), Value::from(since_utc.as_str())];
-    let mut out = Vec::new();
-    for r in query_with(conn, RECORDED_TABLES_SQL, schema_since()).await? {
-        if let Some(change) = decode_table_change(&r) {
-            out.push(change);
-        }
-    }
-    let mut dated = |list, rows: Result<Vec<Rec>>, decode: fn(&Rec) -> Option<CatalogChange>, title: Message| match rows
-    {
-        Ok(rows) => out.extend(rows.iter().filter_map(decode)),
-        Err(error) => {
-            let kind = CatalogChangeKind::Unread { list, title, reason: error.message_source() };
-            out.push(CatalogChange { kind, at: since.into() });
-        }
+    let rows = query_with(conn, RECORDED_TABLES_SQL, schema_since()).await?;
+    let mut out = newest("tables", rows, decode_table_change, since);
+    let mut dated = |list, rows: Result<Vec<Rec>>, decode, title: Message| match rows {
+        Ok(rows) => out.extend(newest(list, rows, decode, since)),
+        Err(error) => out.push(CatalogChangeEvent::unread(list, since.into(), title, error.message_source())),
     };
     let rows = query_with(conn, RECORDED_ROUTINES_SQL, schema_since()).await;
     dated("routines", rows, decode_routine_change, message!("provider.mysql.change.unread.routines"));
@@ -47,6 +39,22 @@ pub async fn changes(
         dated("settings", rows, decode_setting_change, message!("provider.mysql.change.unread.settings"));
     }
     Ok(out)
+}
+
+/// The changes in `rows`, which come newest first, and whether there are older ones.
+fn newest(
+    list: &'static str,
+    rows: Vec<Rec>,
+    decode: fn(&Rec) -> Option<CatalogChange>,
+    since: &str,
+) -> Vec<CatalogChangeEvent> {
+    let (rows, more) = Bounded::of(rows, RECORDED_MAX_CHANGES).into_parts();
+    let mut changes: Vec<_> = rows.iter().filter_map(decode).map(CatalogChange::into_event).collect();
+    if more {
+        let oldest = changes.last().map_or(since, |change| &change.at).to_owned();
+        changes.push(CatalogChangeEvent::older_unread(list, list, &oldest, RECORDED_MAX_CHANGES));
+    }
+    changes
 }
 
 #[cfg(test)]
@@ -70,7 +78,42 @@ mod tests {
         let mut reader = Read::with(replies);
         let found = complete(changes(&mut reader, "shop", "2026-10-11T12:00:00Z")).unwrap();
         assert!(reader.replies.is_empty(), "every scripted read is sent");
-        found.into_iter().map(Into::into).collect()
+        found.into_iter().map(ChangeEvent::from_catalog_change).collect()
+    }
+
+    /// A row that every list can decode, `age` minutes before noon.
+    fn change(age: usize) -> Rec {
+        let at = format!("2026-10-12T{:02}:{:02}:00Z", 11 - age / 60, 59 - age % 60);
+        let names = [("s", "shop"), ("n", "thing"), ("t", "orders"), ("kind", "BASE TABLE")];
+        let dates = ["at", "created", "altered"].map(|name| (name, at.as_str()));
+        Rec::from_values(names.into_iter().chain(dates).map(|(name, value)| (name, value.into())).collect())
+    }
+
+    /// What changed before the oldest row of a list that was cut isn't "nothing".
+    #[test]
+    fn a_list_with_older_changes_says_so_at_the_date_of_the_last_one_it_kept() {
+        let rows = |count: usize| Ok((0..count).map(change).collect());
+        let gaps = |counts: [usize; 4]| {
+            let [tables, routines, triggers, settings] = counts.map(rows);
+            let found = events(vec![tables, routines, triggers, version("8.4.3"), settings]);
+            let (gaps, changes): (Vec<_>, Vec<_>) =
+                found.into_iter().partition(|event| event.kind == EventKind::NotCompared);
+            assert_eq!(changes.len(), counts.iter().map(|count| count.min(&300)).sum::<usize>());
+            gaps.into_iter()
+                .map(|gap| (gap.object.unwrap(), gap.at, gap.detail.unwrap().to_string()))
+                .collect::<Vec<_>>()
+        };
+        assert!(gaps([300; 4]).is_empty());
+        let oldest = "2026-10-12T07:00:00Z";
+        let said = [
+            ("tables", "Only the 300 tables and views that changed last were read."),
+            ("routines", "Only the 300 procedures and functions that changed last were read."),
+            ("triggers", "Only the 300 newest triggers were read."),
+            ("settings", "Only the 300 settings that were set last were read."),
+        ];
+        let told = gaps([301; 4]);
+        let told: Vec<_> = told.iter().map(|(list, at, why)| (list.as_str(), at.as_str(), why.as_str())).collect();
+        assert_eq!(told, said.map(|(list, why)| (list, oldest, why)));
     }
 
     #[test]

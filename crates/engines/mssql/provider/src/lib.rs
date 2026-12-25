@@ -448,10 +448,7 @@ impl MssqlProvider {
         reader.finish(result).await
     }
 
-    pub async fn recorded_changes(
-        &self,
-        since: &str,
-    ) -> Result<Vec<culprit_mssql_knowledge::catalog::changes::CatalogChange>> {
+    pub async fn recorded_changes(&self, since: &str) -> Result<Vec<culprit_model::catalog::CatalogChangeEvent>> {
         let since = since.to_string();
         self.pool
             .observe(move |c| {

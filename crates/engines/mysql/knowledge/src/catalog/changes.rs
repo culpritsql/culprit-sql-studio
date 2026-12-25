@@ -9,29 +9,34 @@ use culprit_model::{
     period::epoch,
 };
 
+/// Changes that a scan keeps of each list, the newest first. A read asks for one more, to know whether there are older
+/// ones.
+pub const RECORDED_MAX_CHANGES: usize = 300;
+
 /// Bind `(database, since_sql_timestamp)`.
 pub const RECORDED_TABLES_SQL: &str = "SELECT TABLE_SCHEMA AS s, TABLE_NAME AS n, TABLE_TYPE AS kind,
             DATE_FORMAT(CREATE_TIME, '%Y-%m-%dT%H:%i:%sZ') AS at
        FROM information_schema.TABLES
-      WHERE TABLE_SCHEMA = ? AND CREATE_TIME > ? ORDER BY CREATE_TIME DESC LIMIT 300";
+      WHERE TABLE_SCHEMA = ? AND CREATE_TIME > ? ORDER BY CREATE_TIME DESC LIMIT 301";
 
 /// Bind `(database, since_sql_timestamp)`.
 pub const RECORDED_ROUTINES_SQL: &str = "SELECT ROUTINE_SCHEMA AS s, ROUTINE_NAME AS n, ROUTINE_TYPE AS kind,
             DATE_FORMAT(CREATED, '%Y-%m-%dT%H:%i:%sZ') AS created,
             DATE_FORMAT(LAST_ALTERED, '%Y-%m-%dT%H:%i:%sZ') AS altered
        FROM information_schema.ROUTINES
-      WHERE ROUTINE_SCHEMA = ? AND LAST_ALTERED > ? ORDER BY LAST_ALTERED DESC LIMIT 300";
+      WHERE ROUTINE_SCHEMA = ? AND LAST_ALTERED > ? ORDER BY LAST_ALTERED DESC LIMIT 301";
 
 /// Bind `(database, since_sql_timestamp)`.
 pub const RECORDED_TRIGGERS_SQL: &str = "SELECT TRIGGER_NAME AS n, EVENT_OBJECT_SCHEMA AS s, EVENT_OBJECT_TABLE AS t,
             DATE_FORMAT(CREATED, '%Y-%m-%dT%H:%i:%sZ') AS at
        FROM information_schema.TRIGGERS
-      WHERE TRIGGER_SCHEMA = ? AND CREATED > ? LIMIT 300";
+      WHERE TRIGGER_SCHEMA = ? AND CREATED > ? ORDER BY CREATED DESC LIMIT 301";
 
 /// Bind `(since_sql_timestamp,)`. MySQL 5.7 and MariaDB have no such table.
 pub const RECORDED_SETTINGS_SQL: &str = "SELECT VARIABLE_NAME AS n, DATE_FORMAT(SET_TIME, '%Y-%m-%dT%H:%i:%sZ') AS at
        FROM performance_schema.variables_info
-      WHERE VARIABLE_SOURCE IN ('DYNAMIC', 'PERSISTED') AND SET_TIME > ? LIMIT 300";
+      WHERE VARIABLE_SOURCE IN ('DYNAMIC', 'PERSISTED') AND SET_TIME > ?
+      ORDER BY SET_TIME DESC LIMIT 301";
 
 pub fn decode_table_change(row: &impl ScanRow) -> Option<CatalogChange> {
     let at = row.text("at")?;
@@ -71,33 +76,14 @@ pub fn decode_setting_change(row: &impl ScanRow) -> Option<CatalogChange> {
 pub enum CatalogChangeKind {
     Table(EventTable),
     View(String),
-    Routine {
-        name: String,
-        procedure: bool,
-        created: bool,
-    },
-    Trigger {
-        name: String,
-        table: EventTable,
-    },
+    Routine { name: String, procedure: bool, created: bool },
+    Trigger { name: String, table: EventTable },
     Setting(String),
-    /// A list that couldn't be read: its changes are unknown, not absent.
-    Unread {
-        list: &'static str,
-        title: Message,
-        reason: Message,
-    },
 }
 
 pub struct CatalogChange {
     pub kind: CatalogChangeKind,
     pub at: String,
-}
-
-impl<Identity> From<CatalogChange> for culprit_model::events::ChangeEvent<Identity> {
-    fn from(change: CatalogChange) -> Self {
-        Self::from_catalog_change(change.into_event())
-    }
 }
 
 impl CatalogChange {
@@ -108,7 +94,6 @@ impl CatalogChange {
             CatalogChangeKind::Routine { name, procedure, created } => routine_title(name, *procedure, *created),
             CatalogChangeKind::Trigger { name, table } => trigger_title(name, &table.qualified()),
             CatalogChangeKind::Setting(name) => setting_title(name),
-            CatalogChangeKind::Unread { title, .. } => title.clone(),
         }
     }
 
@@ -127,9 +112,6 @@ impl CatalogChange {
                 (CatalogEventKind::Code, CatalogEventAction::Created, name, Some(table))
             }
             CatalogChangeKind::Setting(name) => (CatalogEventKind::Setting, CatalogEventAction::Changed, name, None),
-            CatalogChangeKind::Unread { list, title, reason } => {
-                return CatalogChangeEvent::unread(list, self.at, title, reason);
-            }
         };
         let object = (kind != CatalogEventKind::Table).then(|| subject.clone());
         CatalogChangeEvent { kind, action: Some(action), subject, at: self.at, title, detail: None, table, object }
@@ -186,6 +168,20 @@ mod tests {
         assert_eq!(setting_title("max_connections").render(), "max_connections was set");
     }
 
+    /// Without an order the server picks which rows a limit keeps.
+    #[test]
+    fn every_list_of_changes_is_read_newest_first_with_one_row_to_spare() {
+        for (sql, date) in [
+            (RECORDED_TABLES_SQL, "CREATE_TIME"),
+            (RECORDED_ROUTINES_SQL, "LAST_ALTERED"),
+            (RECORDED_TRIGGERS_SQL, "CREATED"),
+            (RECORDED_SETTINGS_SQL, "SET_TIME"),
+        ] {
+            let end = format!("ORDER BY {date} DESC LIMIT {}", RECORDED_MAX_CHANGES + 1);
+            assert!(sql.ends_with(&end), "{sql}");
+        }
+    }
+
     #[test]
     fn recorded_change_queries_bind_timestamps_as_parameters() {
         for sql in [RECORDED_TABLES_SQL, RECORDED_ROUTINES_SQL, RECORDED_TRIGGERS_SQL] {
@@ -228,7 +224,7 @@ mod tests {
                 ("kind", "BASE TABLE".into()),
                 ("at", at.into()),
             ]);
-            ChangeEvent::<()>::from(decode_table_change(&row).unwrap())
+            ChangeEvent::<()>::from_catalog_change(decode_table_change(&row).unwrap().into_event())
         };
         let sales = table_event("sales", "eu.orders");
         let eu = table_event("sales.eu", "orders");
@@ -240,7 +236,7 @@ mod tests {
             ("n", "audit.added".into()),
             ("at", at.into()),
         ]);
-        let event = ChangeEvent::<()>::from(decode_trigger_change(&trigger).unwrap());
+        let event = ChangeEvent::<()>::from_catalog_change(decode_trigger_change(&trigger).unwrap().into_event());
         assert_eq!(event.object.as_deref(), Some("audit.added"));
         assert_eq!(event.table, Some(EventTable::new("sales", "eu.orders")));
         assert_eq!(event.table, sales.table);

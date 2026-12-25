@@ -99,7 +99,10 @@ impl ProviderReads for MysqlBinding {
         self.0.deadlocks(since_hours).await
     }
     async fn recorded_changes_in(&self, since: &str, _engine: EngineAccess) -> Result<Vec<ChangeEvent>> {
-        self.0.recorded_changes(since).await.map(|changes| changes.into_iter().map(Into::into).collect())
+        self.0
+            .recorded_changes(since)
+            .await
+            .map(|changes| changes.into_iter().map(ChangeEvent::from_catalog_change).collect())
     }
     async fn wait_sample(&self, seconds: u32) -> Result<WaitSample> {
         self.0.wait_sample(seconds).await.map(|sample| sample.map_categories(Into::into))
@@ -450,10 +453,11 @@ mod tests {
         use culprit_model::events::{EventAction, EventKind, EventSource, EventTable};
         use culprit_mysql_knowledge::catalog::{CatalogChange, CatalogChangeKind};
 
-        let event = culprit_core::ChangeEvent::from(CatalogChange {
+        let change = CatalogChange {
             kind: CatalogChangeKind::Trigger { table: EventTable::new("sales", "Orders"), name: "OrderAudit".into() },
             at: "2020-02-02T15:00:00Z".into(),
-        });
+        };
+        let event = culprit_core::ChangeEvent::from_catalog_change(change.into_event());
         assert_eq!(event.id, "code:orderaudit:2020-02-02T15:00:00Z");
         assert_eq!(event.kind, EventKind::Code);
         assert_eq!(event.source, EventSource::Database);

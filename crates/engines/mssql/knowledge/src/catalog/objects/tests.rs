@@ -25,15 +25,33 @@ async fn interactive_changes_share_decoding_and_keep_since_values_out_of_sql() {
     let events = changes(&mut reader, "2020-01-01T06:30:00Z").await.unwrap();
     assert_eq!(events.len(), 1);
     let change = &events[0];
-    assert_eq!(change.action, crate::catalog::changes::CatalogChangeAction::Changed);
-    assert_eq!(change.qualified_name(), "dbo.orders");
+    assert_eq!(change.action, Some(culprit_model::catalog::CatalogEventAction::Changed));
+    assert_eq!(change.subject, "dbo.orders");
     assert_eq!(change.at, "2020-01-01T07:00:00Z");
-    assert_eq!(change.object.identity.created_without_offset, "2020-01-01T08:00:00.0030000");
     assert!(!reader.calls[0].sql.contains("2020-01-01"));
     assert_eq!(reader.calls[0].limit, 301);
     assert!(select_sql(false).contains("created_without_offset"));
     assert!(!select_sql(false).contains("GETUTCDATE"));
+    assert_eq!(reader.calls[0].parameters[0], crate::sql_parameter::SqlParameter::Integer(301));
     let mut reader = FakeRead::new(vec![]);
     assert!(changes(&mut reader, "invalid").await.unwrap().is_empty());
     assert!(reader.calls.is_empty());
+}
+
+/// What changed before the oldest object of a list that was cut isn't "nothing".
+#[tokio::test]
+async fn a_list_with_older_changes_says_so_at_the_date_of_the_last_one_it_kept() {
+    use culprit_model::catalog::CatalogEventKind::NotCompared;
+    for (rows, told) in [(300, false), (301, true)] {
+        let mut reader = FakeRead::new(vec![Ok(vec![row(); rows])]);
+        let mut events = changes(&mut reader, "2020-01-01T06:30:00Z").await.unwrap();
+        let last = events.pop().unwrap();
+        assert_eq!((last.kind == NotCompared, events.len()), (told, if told { 300 } else { 299 }));
+        assert_eq!(
+            (last.at.as_str(), last.subject.as_str()),
+            ("2020-01-01T07:00:00Z", ["dbo.orders", "tables"][usize::from(told)])
+        );
+        let why = "Only the 300 tables, views, procedures, functions and triggers that changed last were read.";
+        assert_eq!(last.detail.map(|detail| detail.render()), told.then(|| why.to_owned()));
+    }
 }

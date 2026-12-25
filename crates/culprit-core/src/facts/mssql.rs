@@ -293,11 +293,6 @@ impl From<MssqlExtendedEventsSnapshot> for EngineFact {
     }
 }
 
-/// Publish only the database-dated catalog changes selected by the SQL Server reader.
-pub fn bind_catalog_change(change: culprit_mssql::catalog::changes::CatalogChange) -> crate::ChangeEvent {
-    crate::ChangeEvent::from_catalog_change(change.into_event())
-}
-
 /// Bind an independently settled request point. Reader connection identity carries no cross-poll cache authority.
 pub fn bind_progress(
     read: culprit_mssql::request_work::progress::MssqlProgress,

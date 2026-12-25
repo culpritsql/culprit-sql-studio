@@ -185,7 +185,7 @@ impl PostgresProvider {
         reader.finish(result).await
     }
 
-    pub async fn recorded_changes(&self, since: &str) -> Result<Vec<culprit_postgres_knowledge::scan::CatalogChange>> {
+    pub async fn recorded_changes(&self, since: &str) -> Result<Vec<culprit_model::catalog::CatalogChangeEvent>> {
         let scope = read::ApplicationReadScope::until(tokio::time::Instant::now() + OBSERVE_TIMEOUT);
         let mut reader = read::ReadSession::application(self.connector.clone(), INTERACTIVE, scope);
         let result = recorded::changes(&mut reader, since).await;

@@ -312,7 +312,7 @@ impl MysqlProvider {
         conn.finish(out).await
     }
 
-    pub async fn recorded_changes(&self, since: &str) -> Result<Vec<culprit_mysql_knowledge::catalog::CatalogChange>> {
+    pub async fn recorded_changes(&self, since: &str) -> Result<Vec<culprit_model::catalog::CatalogChangeEvent>> {
         let Some(database) = self.connector.database.clone() else {
             return Ok(Vec::new());
         };

@@ -137,7 +137,7 @@ impl ProviderReads for MssqlBinding {
         self.0
             .recorded_changes(since)
             .await
-            .map(|changes| changes.into_iter().map(culprit_core::facts::mssql::bind_catalog_change).collect())
+            .map(|changes| changes.into_iter().map(ChangeEvent::from_catalog_change).collect())
     }
     async fn wait_sample(&self, seconds: u32) -> Result<WaitSample> {
         self.0.wait_sample(seconds).await.map(|sample| sample.map_categories(Into::into))
@@ -286,7 +286,7 @@ mod tests {
             action: CatalogChangeAction::Changed,
             at: "2020-02-02T15:00:00Z".into(),
         };
-        let event = culprit_core::facts::mssql::bind_catalog_change(change);
+        let event = ChangeEvent::from_catalog_change(change.into_event());
         assert_eq!(event.id, "code:dbo.orderaudit:2020-02-02T15:00:00Z");
         assert_eq!(event.source, culprit_model::events::EventSource::Database);
         assert_eq!(event.action, Some(culprit_model::events::EventAction::Changed));

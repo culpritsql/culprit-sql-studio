@@ -3330,6 +3330,8 @@ keys = [
   "core.model.capability.statistics",
   "core.model.capability.table_stats",
   "core.model.capability.wait_stats",
+  "core.model.changes.newest_only",
+  "core.model.changes.older_unread",
   "core.model.session_id",
   "delivery.capacity",
   "delivery.conflict",

@@ -100,6 +100,8 @@
   "core.model.capability.statistics": "Optimizer statistics",
   "core.model.capability.table_stats": "Table statistics",
   "core.model.capability.wait_stats": "Wait statistics",
+  "core.model.changes.newest_only": "{names, select, tables {Only the {count} tables and views that changed last were read.} routines {Only the {count} procedures and functions that changed last were read.} triggers {Only the {count} newest triggers were read.} settings {Only the {count} settings that were set last were read.} indexes {Only the {count} newest indexes were read.} other {Only the {count} tables, views, procedures, functions and triggers that changed last were read.}}",
+  "core.model.changes.older_unread": "Older changes aren't listed",
   "core.model.session_id": "'{session}' is not a session id",
   "core.plan.sample.digest": "Planned from the sample performance_schema keeps for this statement: its slowest recent run, so the values may be an outlier's rather than a typical run's.",
   "core.plan.sample.history": "Planned from the latest run in performance_schema's statement history.",

@@ -63,7 +63,7 @@ impl ProviderReads for PostgresBinding {
         self.0
             .recorded_changes(since)
             .await
-            .map(|changes| changes.into_iter().map(culprit_core::facts::postgres::bind_catalog_change).collect())
+            .map(|changes| changes.into_iter().map(culprit_core::ChangeEvent::from_catalog_change).collect())
     }
     async fn wait_sample(&self, seconds: u32) -> Result<culprit_core::WaitSample> {
         self.0.wait_sample(seconds).await.map(culprit_model::waits::WaitSample::for_display)
@@ -170,7 +170,6 @@ mod scan;
 
 #[test]
 fn dated_postgres_indexes_keep_the_original_schema_table_and_index_boundaries() {
-    use culprit_core::facts::postgres::bind_catalog_change;
     use culprit_model::events::EventTable;
     use culprit_postgres_knowledge::interactive::decode_index_created;
 
@@ -181,7 +180,7 @@ fn dated_postgres_indexes_keep_the_original_schema_table_and_index_boundaries() 
             ("index_name", Some(index)),
             ("at", Some("2026-01-01T00:00:00Z")),
         ]);
-        bind_catalog_change(decode_index_created(&row).unwrap())
+        culprit_core::ChangeEvent::from_catalog_change(decode_index_created(&row).unwrap().into_event())
     };
 
     let ordinary = event("public", "orders", "idx_orders_date");
