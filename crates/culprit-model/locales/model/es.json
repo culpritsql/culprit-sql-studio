@@ -3,7 +3,7 @@
     "source_hashes": {
       "check.unstable_query.verify.server_log": "6a5c410877186ed09235e67bddcc6344ecd587d2fa994b576722fc7fee1d39bd",
       "check.unstable_query.wait.storage_commit": "a153e3bb40cfac69163055c326a885d355cfd2fc65e7fd2d5a34bf241194ebbd",
-      "collection.admission_expired": "a2e366f7184a0b16e49f7ba052f2befa3abfe73af46915c7a1a06da871afcb43",
+      "collection.admission_expired": "fd9b362eadbb3d2fffd2337ccf764f9106881bb9c802861ee6ef2f3ef90230ba",
       "collection.cancellation_unconfirmed": "e1238875001b3e315dbe2bba1ad99a27ecd5695316e0ccef480663e3954ddb44",
       "collection.catalog_part.end": "746422c62a271b38dcef2ff91cb188fef1131f6a9f6ee370884ae94c367712ab",
       "collection.catalog_part.middle": "6dfef10ace5d71ee9454572e28c1b5c77abfadc4f9c619d78320471fc253ff83",
@@ -164,7 +164,7 @@
   },
   "check.unstable_query.verify.server_log": "registro del servidor",
   "check.unstable_query.wait.storage_commit": "al almacenamiento (el vaciado del registro al confirmar, cuando confirma por sí sola, o un punto de control)",
-  "collection.admission_expired": "Las credenciales o la conexión para esta lectura no estuvieron listas en cinco segundos, así que no se envió nada a la base de datos.",
+  "collection.admission_expired": "El recopilador no estuvo listo para iniciar esta lectura en cinco segundos, así que no se envió nada a la base de datos.",
   "collection.cancellation_unconfirmed": "No se confirmó la cancelación de SQL, así que la instrucción puede seguir ejecutándose en el servidor. Esta conexión permanece bloqueada hasta que verifiques que se ha detenido.",
   "collection.catalog_part.end": "{source} solo se leyó a partir del ID de objeto {from}. El catálogo no cabía en una sola lectura, así que se lee por partes.",
   "collection.catalog_part.middle": "{source} solo se leyó del ID de objeto {from} al {to}. El catálogo no cabía en una sola lectura, así que se lee por partes.",

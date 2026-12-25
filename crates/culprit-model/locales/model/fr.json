@@ -3,7 +3,7 @@
     "source_hashes": {
       "check.unstable_query.verify.server_log": "6a5c410877186ed09235e67bddcc6344ecd587d2fa994b576722fc7fee1d39bd",
       "check.unstable_query.wait.storage_commit": "a153e3bb40cfac69163055c326a885d355cfd2fc65e7fd2d5a34bf241194ebbd",
-      "collection.admission_expired": "a2e366f7184a0b16e49f7ba052f2befa3abfe73af46915c7a1a06da871afcb43",
+      "collection.admission_expired": "fd9b362eadbb3d2fffd2337ccf764f9106881bb9c802861ee6ef2f3ef90230ba",
       "collection.cancellation_unconfirmed": "e1238875001b3e315dbe2bba1ad99a27ecd5695316e0ccef480663e3954ddb44",
       "collection.catalog_part.end": "746422c62a271b38dcef2ff91cb188fef1131f6a9f6ee370884ae94c367712ab",
       "collection.catalog_part.middle": "6dfef10ace5d71ee9454572e28c1b5c77abfadc4f9c619d78320471fc253ff83",
@@ -164,7 +164,7 @@
   },
   "check.unstable_query.verify.server_log": "journal du serveur",
   "check.unstable_query.wait.storage_commit": "le stockage (le vidage du journal à la validation, quand elle valide seule, ou un point de contrôle)",
-  "collection.admission_expired": "Les identifiants ou la connexion de cette lecture n’étaient pas prêts au bout de cinq secondes ; rien n’a donc été envoyé à la base de données.",
+  "collection.admission_expired": "Le collecteur n’était pas prêt à démarrer cette lecture au bout de cinq secondes ; rien n’a donc été envoyé à la base de données.",
   "collection.cancellation_unconfirmed": "L’annulation SQL n’a pas été confirmée ; l’instruction s’exécute peut-être encore sur le serveur. Cette connexion reste bloquée jusqu’à ce que vous vérifiiez son arrêt.",
   "collection.catalog_part.end": "{source} n’a été lu qu’à partir de l’ID d’objet {from}. Le catalogue ne tenait pas en une seule lecture ; il est donc lu par parties.",
   "collection.catalog_part.middle": "{source} n’a été lu que de l’ID d’objet {from} à {to}. Le catalogue ne tenait pas en une seule lecture ; il est donc lu par parties.",

@@ -77,7 +77,7 @@
   "collector.source.unsettled_unreadable": "Group {group} still waits at the end of this run, because an earlier read of {connection} may still run on its server, and the record of that read can't be read or written. Verify that the read has stopped, and then delete {file}.",
   "fleet.assignment_changed": "The saved state was written by another release, or it has reads that this inventory leaves out or changes. An inventory may only add targets and reads. Put the old inventory back, or let the pending work finish and start with an empty state directory.",
   "fleet.cli.about": "Collect a static database fleet into a durable outbox.",
-  "fleet.cli.admission_expired": "Nothing was sent for {connection} ({schedule}). Its credentials or its connection weren't ready within five seconds.",
+  "fleet.cli.admission_expired": "Nothing was sent for {connection} ({schedule}). The collector wasn't ready to start the read within five seconds.",
   "fleet.cli.clock_moved_back": "The clock of this machine was set back, so {connection} ({schedule}) waits. It goes on when the clock has passed the end of its last read again.",
   "fleet.cli.complete": "Background collection completed for {connection} ({schedule}).",
   "fleet.cli.definitions": "Read a batch of query and plan definitions for {connection} ({schedule}).",

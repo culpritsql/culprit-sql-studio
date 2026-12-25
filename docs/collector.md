@@ -2871,7 +2871,7 @@ Each schedule also tells what its last attempt brought:
 | Only a part could be read | 0 | absent | `partial` | since that read |
 | The read failed | 1 | for example `invalid-page` or `timed-out` | absent, or `partial` | since the last complete read, so it grows |
 | The source couldn't be read | 1 | `source-unavailable` | absent | since the last complete read, so it grows |
-| The credentials or the connection weren't ready within five seconds, so nothing was sent | 1 | `admission-expired` | absent | since the last complete read, so it grows |
+| The collector wasn't ready to start the read within five seconds, so nothing was sent | 1 | `admission-expired` | absent | since the last complete read, so it grows |
 | The server or its pool was busy | 1 | `pressure`, or `pressure-unavailable` when its load is unknown | absent | since the last complete read, so it grows |
 
 `…` stands for `culprit_collector`. Not every source says how much it covers: activity polls, query history and

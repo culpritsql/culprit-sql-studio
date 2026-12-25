@@ -1,7 +1,7 @@
 {
   "_meta": {
     "source_hashes": {
-      "collection.admission_expired": "a2e366f7184a0b16e49f7ba052f2befa3abfe73af46915c7a1a06da871afcb43",
+      "collection.admission_expired": "fd9b362eadbb3d2fffd2337ccf764f9106881bb9c802861ee6ef2f3ef90230ba",
       "collection.cancellation_unconfirmed": "e1238875001b3e315dbe2bba1ad99a27ecd5695316e0ccef480663e3954ddb44",
       "collection.catalog_part.end": "746422c62a271b38dcef2ff91cb188fef1131f6a9f6ee370884ae94c367712ab",
       "collection.catalog_part.middle": "6dfef10ace5d71ee9454572e28c1b5c77abfadc4f9c619d78320471fc253ff83",
@@ -146,7 +146,7 @@
       "view.dashboard.unavailable": "ba691ba042bcedd9a61a36f5969026bc95859dccdc7e47f24e6bce35673baf2f"
     }
   },
-  "collection.admission_expired": "이 읽기에 필요한 자격 증명이나 연결이 5초 안에 준비되지 않아 데이터베이스에 아무것도 보내지 않았습니다.",
+  "collection.admission_expired": "수집기가 5초 안에 이 읽기를 시작할 준비를 마치지 못해 데이터베이스에 아무것도 보내지 않았습니다.",
   "collection.cancellation_unconfirmed": "SQL 취소가 확인되지 않아 문이 서버에서 아직 실행 중일 수 있습니다. 중지되었음을 확인할 때까지 이 연결은 차단됩니다.",
   "collection.catalog_part.end": "{source}은(는) 개체 ID {from} 이후만 읽었습니다. 카탈로그가 한 번의 읽기에 다 들어가지 않아 나누어 읽습니다.",
   "collection.catalog_part.middle": "{source}은(는) 개체 ID {from}부터 {to}까지만 읽었습니다. 카탈로그가 한 번의 읽기에 다 들어가지 않아 나누어 읽습니다.",

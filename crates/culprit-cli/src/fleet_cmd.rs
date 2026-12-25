@@ -275,7 +275,7 @@ mod tests {
         };
         assert_eq!(
             event_line(&event, Format::Text).unwrap(),
-            "Nothing was sent for shop (activity). Its credentials or its connection weren't ready within five seconds."
+            "Nothing was sent for shop (activity). The collector wasn't ready to start the read within five seconds."
         );
     }
 

@@ -1,7 +1,7 @@
 {
   "_meta": {
     "source_hashes": {
-      "collection.admission_expired": "a2e366f7184a0b16e49f7ba052f2befa3abfe73af46915c7a1a06da871afcb43",
+      "collection.admission_expired": "fd9b362eadbb3d2fffd2337ccf764f9106881bb9c802861ee6ef2f3ef90230ba",
       "collection.cancellation_unconfirmed": "e1238875001b3e315dbe2bba1ad99a27ecd5695316e0ccef480663e3954ddb44",
       "collection.catalog_part.end": "746422c62a271b38dcef2ff91cb188fef1131f6a9f6ee370884ae94c367712ab",
       "collection.catalog_part.middle": "6dfef10ace5d71ee9454572e28c1b5c77abfadc4f9c619d78320471fc253ff83",
@@ -146,7 +146,7 @@
       "view.dashboard.unavailable": "ba691ba042bcedd9a61a36f5969026bc95859dccdc7e47f24e6bce35673baf2f"
     }
   },
-  "collection.admission_expired": "As credenciais ou a conexão para esta leitura não ficaram prontas em cinco segundos e, por isso, nada foi enviado ao banco de dados.",
+  "collection.admission_expired": "O coletor não ficou pronto para iniciar esta leitura em cinco segundos e, por isso, nada foi enviado ao banco de dados.",
   "collection.cancellation_unconfirmed": "O cancelamento do SQL não foi confirmado, então a instrução ainda pode estar em execução no servidor. Esta conexão permanece bloqueada até você verificar que ela parou.",
   "collection.catalog_part.end": "{source} foi lido apenas a partir do ID de objeto {from}. O catálogo não coube em uma única leitura, por isso é lido em partes.",
   "collection.catalog_part.middle": "{source} foi lido apenas do ID de objeto {from} ao {to}. O catálogo não coube em uma única leitura, por isso é lido em partes.",
