@@ -15,7 +15,7 @@ use crate::row::{
 };
 use crate::session::{ReadError, SqlServerSession, stops_remaining_reads};
 use crate::sql_parameter::SqlParameter;
-use culprit_model::{ActivityKey, ErrorCode, NativeIdentity, Result};
+use culprit_model::{ActivityKey, ErrorCode, NativeIdentity, Result, time::canonical_time};
 use culprit_protocol::CollectionStop;
 use serde::Deserialize;
 use std::collections::BTreeSet;
@@ -36,6 +36,15 @@ pub struct LockTakers {
     /// The lock of each head that is in the way of the one that the waiting request asked for, if SQL Server listed it.
     pub held: Vec<Option<MssqlObjectLockMode>>,
     pub list: LockList,
+    /// When SQL Server gave these answers, by its own clock. `None` if it gave none.
+    pub read_at: Option<String>,
+}
+
+impl LockTakers {
+    pub fn unread(heads: usize, reason: UnknownTaker) -> Self {
+        let takers = vec![LockTaker::Unknown(reason); heads];
+        Self { takers, held: vec![None; heads], list: LockList::Unknown, read_at: None }
+    }
 }
 
 /// Whether SQL Server gave the list of its locks.
@@ -297,14 +306,12 @@ fn numbers<const COUNT: usize>(text: &str) -> Option<[i64; COUNT]> {
 
 /// Ask once for all heads. An error means that the session can't go on.
 pub async fn lock_takers<R: SqlServerSession>(reader: &mut R, heads: &[LockHead]) -> Result<LockTakers> {
-    let mut takers = vec![LockTaker::Unknown(UnknownTaker::NotAsked); heads.len()];
-    let mut held = vec![None; heads.len()];
-    let mut list = LockList::Unknown;
+    let mut found = LockTakers::unread(heads.len(), UnknownTaker::NotAsked);
     let mut sessions = BTreeSet::new();
     let asked = (0..heads.len()).filter(|index| sessions.insert(heads[*index].session)).take(MAX_LOCK_HEADS);
     let asked = asked.collect::<Vec<_>>();
     if asked.is_empty() {
-        return Ok(LockTakers { takers, held, list });
+        return Ok(found);
     }
     let selectors = asked.iter().map(|index| heads[*index].selector(*index)).collect::<Result<String>>()?;
     let parameters = vec![
@@ -318,23 +325,25 @@ pub async fn lock_takers<R: SqlServerSession>(reader: &mut R, heads: &[LockHead]
             let right = error.code == ErrorCode::PermissionDenied;
             let stop = CollectionStop::from_error(&error);
             let reason = if right { UnknownTaker::RightMissing } else { UnknownTaker::ReadFailed(stop) };
-            asked.iter().for_each(|index| takers[*index] = LockTaker::Unknown(reason.clone()));
-            return Ok(LockTakers { takers, held, list });
+            asked.iter().for_each(|index| found.takers[*index] = LockTaker::Unknown(reason.clone()));
+            return Ok(found);
         }
     };
     for index in asked {
         let of_head = |row: &&NativeRow| integer(row, "ordinal").is_ok_and(|ordinal| ordinal == index as i64);
         let rows = rows.iter().filter(of_head).cloned().collect::<Vec<_>>();
-        takers[index] = match only(&rows).and_then(Look::read) {
+        found.takers[index] = match only(&rows).and_then(Look::read) {
             Ok(look) => {
-                list = look.list;
-                held[index] = look.in_the_way(&heads[index]);
-                look.taker(&heads[index]).unwrap_or_else(LockTaker::Unknown)
+                found.list = look.list;
+                found.held[index] = look.in_the_way(&heads[index]);
+                let taker = look.taker(&heads[index]).unwrap_or_else(LockTaker::Unknown);
+                found.read_at = Some(look.at);
+                taker
             }
             Err(_) => LockTaker::Unknown(UnknownTaker::ReadFailed(CollectionStop::InvalidPage)),
         };
     }
-    Ok(LockTakers { takers, held, list })
+    Ok(found)
 }
 
 /// A lock of the head on the resource that the waiting request asked for.
@@ -349,6 +358,7 @@ struct Held {
 
 /// What one read saw of a head. A column that SQL Server left empty stays `None`.
 struct Look {
+    at: String,
     list: LockList,
     /// The login sees what belongs to other sessions.
     all_visible: bool,
@@ -384,6 +394,7 @@ impl Look {
         let locks = optional_text(row, "locks")?;
         let held = optional_integer(row, "locks_held")?.and_then(|held| u64::try_from(held).ok());
         Ok(Self {
+            at: canonical_time(&text(row, "read_at")?)?,
             list: match (text(row, "list")?.as_str(), held) {
                 ("read", _) => LockList::Read,
                 ("refused", _) => LockList::Refused,

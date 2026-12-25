@@ -82,7 +82,11 @@ fn key(session: i16, request: bool) -> ActivityKey {
     }
 }
 pub(crate) fn row(ordinal: i64, line: &Value) -> NativeRow {
-    let mut columns = vec![("ordinal", Val::Int(ordinal)), ("locks", Val::Text(line["locks"].to_string()))];
+    let mut columns = vec![
+        ("ordinal", Val::Int(ordinal)),
+        ("read_at", Val::Text("2026-11-13T11:00:01.1234567Z".into())),
+        ("locks", Val::Text(line["locks"].to_string())),
+    ];
     for column in [
         "list",
         "locks_held",

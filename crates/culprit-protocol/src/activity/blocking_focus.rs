@@ -125,7 +125,8 @@ impl<N, L> ActivityBlockingFocusResult<RequestPoint<N, L>> {
     /// Whether one of those who had this lock changed the object itself. `None` if nobody listed the locks.
     pub fn is_being_changed(&self, resource: &ObservedWaitResource) -> Option<bool> {
         let held = self.answers.iter().filter_map(|answer| answer.held.as_ref());
-        held.filter(|held| held.resource == *resource).map(|held| held.changes_object).reduce(|one, other| one || other)
+        let modes = held.filter(|held| held.resource == *resource).filter_map(|held| held.mode.as_ref());
+        modes.map(|mode| mode.changes_object).reduce(|one, other| one || other)
     }
 }
 

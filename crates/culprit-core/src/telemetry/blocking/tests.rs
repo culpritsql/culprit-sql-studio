@@ -15,11 +15,13 @@ use culprit_model::plan::{DefinitionPayload, digest};
 use culprit_model::{
     ActivityScopeBasis,
     identity::{FocusedRequestBinding, FocusedRequestMembership},
+    wait_resources::{ObservedWaitResource, WaitResourceKind},
 };
 use culprit_model::{
     CaptureIdentity, CaptureRevision, NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity,
     StateSourceCoverage,
 };
+use culprit_mssql::activity::session_context::MssqlSessionTransaction;
 use culprit_protocol::ActivityWaitOwner;
 use culprit_protocol::{
     ActivityBlockingStatus, ActivityCondition, ActivityPopulation, DiagnosticAnalysisStatus, DiagnosticLifecycle,
@@ -31,7 +33,8 @@ use culprit_protocol::{ActivitySnapshotDescription, SourcePartition};
 use culprit_protocol::{CollectionBudget, CollectionSubject, DiagnosticEvidenceRef};
 use culprit_protocol::{
     MAX_BLOCKING_LOOKUPS, MAX_BLOCKING_PARTICIPANTS,
-    activity::{BlockingClosureDescription, BlockingClosureStatus, LockTaker, MAX_BLOCKING_DEPTH},
+    activity::{BlockingClosureDescription, BlockingClosureStatus, HeldLock, LockTaker, MAX_BLOCKING_DEPTH},
+    derived_diagnosis::participants::DerivedUnproven,
 };
 
 mod maintenance;
@@ -774,11 +777,6 @@ fn a_question_names_each_session_of_the_same_poll_once_and_every_answer_is_about
         ActivityBlockingFocusResult { chain, answers, ..result.clone() }.is_valid_header(snapshot)
     };
     assert!(accepts(vec![other("43"), other("44")], vec![answer("44"), answer("42")]));
-    let basis = culprit_model::derived_diagnosis::DerivedLockBasis::ServerListed;
-    for (lock, fits) in [(LockTaker::Statement { basis }, true), (LockTaker::LastRequest { basis }, false)] {
-        let taker = vec![culprit_protocol::activity::ChainAnswer { lock: Some(lock), ..answer("42") }];
-        assert_eq!(accepts(vec![], taker), fits, "the request still ran, so it had no last one");
-    }
     assert!(!accepts(vec![other("43"), other("43")], vec![]), "twice");
     assert!(!accepts(vec![other("42")], vec![]), "the request itself is in the question already");
     let mut foreign = other("43");
@@ -791,4 +789,48 @@ fn a_question_names_each_session_of_the_same_poll_once_and_every_answer_is_about
     assert!(accepts(many(53), vec![]) && !accepts(many(54), vec![]), "twelve with the request itself");
     assert!(!accepts(vec![other("43")], vec![answer("44")]), "nobody asked about it");
     assert!(!accepts(vec![other("43")], vec![answer("43"), answer("43")]));
+}
+
+/// The poll saw the head in transaction 9001. What is said about its lock later is about the same transaction, or it
+/// doesn't count.
+#[test]
+fn a_proof_from_a_later_reading_counts_only_for_the_transaction_that_the_poll_saw() {
+    let (source, result, _) = fixture(true);
+    let (snapshot, _) = source.observation.focused_blocking_result().unwrap();
+    let mut head = result.focus.original.clone();
+    head.key.session.id = "43".into();
+    crate::telemetry::activity::tests::native_session_context(&mut head, "running", "2020-01-01T07:00:00");
+    let native = head.session_context.as_mut().and_then(|session| session.native.as_deref_mut());
+    let Some(crate::telemetry::activity::SessionNativeContext::Mssql(native)) = native else {
+        panic!("SQL Server's session")
+    };
+    let id = "9001".to_owned();
+    native.transaction = Some(MssqlSessionTransaction { id, began_without_offset: None, opened_by_user: Some(false) });
+    let mut parent = result.focus.parent.clone();
+    parent.native_key = culprit_protocol::NativeRecordIdentity::Activity(head.key.clone());
+    let accepts = |lock: LockTaker, transaction: Option<&str>| {
+        let held = transaction.map(|transaction| HeldLock {
+            seen_at: "2026-11-13T11:00:01Z".into(),
+            transaction: transaction.into(),
+            resource: ObservedWaitResource { kind: WaitResourceKind::DataLock, native: NativeIdentity::new("a row") },
+            mode: None,
+        });
+        let answer = culprit_protocol::activity::ChainAnswer {
+            lock: Some(lock),
+            held,
+            ..culprit_protocol::activity::ChainAnswer::about(head.key.clone())
+        };
+        let chain = vec![crate::telemetry::ChainMember { parent: parent.clone(), original: head.clone() }];
+        ActivityBlockingFocusResult { chain, answers: vec![answer], ..result.clone() }.is_valid_header(snapshot)
+    };
+    let basis = culprit_model::derived_diagnosis::DerivedLockBasis::ServerListed;
+    for proven in [LockTaker::Statement { basis }, LockTaker::ProbablyStatement] {
+        assert!(accepts(proven.clone(), Some("9001")), "{proven:?}");
+        assert!(!accepts(proven.clone(), Some("9002")), "another transaction");
+        assert!(!accepts(proven, None), "nobody knows which transaction had the lock");
+    }
+    assert!(!accepts(LockTaker::LastRequest { basis }, Some("9001")), "the request still ran, so it had no last one");
+    let unknown = LockTaker::Unknown { reason: DerivedUnproven::StatementChanged };
+    assert!(accepts(unknown.clone(), None) && accepts(unknown.clone(), Some("9001")));
+    assert!(!accepts(unknown, Some("9002")));
 }

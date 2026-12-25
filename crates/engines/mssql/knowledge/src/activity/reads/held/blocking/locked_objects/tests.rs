@@ -99,7 +99,8 @@ async fn everybody_who_waits_for_a_procedure_that_is_being_changed_gets_its_name
         assert_eq!(object.seen_at, "2026-11-13T11:00:02.123456700Z");
     }
     let held = about(&read, "55").held.as_ref().unwrap();
-    assert_eq!((held.mode.as_str(), held.changes_object), ("Sch-M", true));
+    let mode = held.mode.as_ref().unwrap();
+    assert_eq!((mode.native.as_str(), mode.changes_object), ("Sch-M", true));
     assert_eq!(held.resource.native.id, PROCEDURE.trim());
 }
 
@@ -112,8 +113,8 @@ async fn a_lock_on_rows_names_the_table_and_the_index_and_changes_neither() {
     let object = about(&read, "42").waited_for.as_ref().unwrap();
     assert_eq!((object.name.as_str(), object.index.as_deref()), ("dbo.orders", Some("by_customer")));
     assert_eq!(object.kind, Some(DerivedObjectKind::Table));
-    let held = about(&read, "55").held.as_ref().unwrap();
-    assert_eq!((held.mode.as_str(), held.changes_object), ("X", false));
+    let mode = about(&read, "55").held.as_ref().unwrap().mode.as_ref().unwrap();
+    assert_eq!((mode.native.as_str(), mode.changes_object), ("X", false));
 }
 
 #[tokio::test]

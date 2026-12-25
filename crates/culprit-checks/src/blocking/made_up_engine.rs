@@ -75,7 +75,7 @@ impl BlockingClassifier for MadeUpEngine {
 }
 
 /// This engine names the transaction of a session next to the activity key.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize)]
 pub(crate) struct Details {
     transaction: Option<String>,
     last_request: Option<[String; 2]>,
@@ -163,13 +163,19 @@ pub(crate) fn text_of(sql: &DefinitionPayload) -> Option<&str> {
 
 /// Says which transaction the session has open.
 pub(crate) fn in_transaction<Lock>(point: Point<Lock>, transaction: &str) -> Point<Lock> {
-    let details = Details { transaction: Some(transaction.into()), last_request: None };
+    let details = Details { transaction: Some(transaction.into()), ..details_of(&point) };
     Point { open_transactions: Some(1), ..with_details(point, details) }
 }
 
 /// Says when the last request of a session began and ended.
 pub(super) fn after_request<Lock>(point: Point<Lock>, began: &str, ended: &str) -> Point<Lock> {
-    with_details(point, Details { transaction: None, last_request: Some([began.into(), ended.into()]) })
+    let details = Details { last_request: Some([began.into(), ended.into()]), ..details_of(&point) };
+    with_details(point, details)
+}
+
+fn details_of<Lock>(point: &Point<Lock>) -> Details {
+    let details = point.session_context.as_ref().and_then(|session| session.native.as_deref());
+    details.cloned().unwrap_or_default()
 }
 
 fn with_details<Lock>(mut point: Point<Lock>, details: Details) -> Point<Lock> {

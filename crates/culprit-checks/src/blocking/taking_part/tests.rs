@@ -12,7 +12,7 @@ use culprit_model::{
 };
 use culprit_protocol::{
     UnknownWaitOwner,
-    activity::{ChainAnswer, CodeContent, CodeIdentity, HeldLock, LockedObject},
+    activity::{ChainAnswer, CodeContent, CodeIdentity, HeldLock, HeldLockMode, LockedObject},
     derived_diagnosis::participants::{DerivedParticipantStatement, DerivedUnproven},
 };
 
@@ -315,6 +315,19 @@ fn on_lock(mut row: Point, id: &str) -> Point {
     row
 }
 
+/// The later reading saw that this transaction still had the lock. The server didn't list its mode.
+fn held_in(transaction: &str) -> HeldLock {
+    HeldLock {
+        seen_at: "2026-11-13T11:00:01Z".into(),
+        transaction: transaction.into(),
+        resource: ObservedWaitResource {
+            kind: WaitResourceKind::DataLock,
+            native: NativeIdentity::new("the procedure"),
+        },
+        mode: None,
+    }
+}
+
 /// The first two of `rows` wait, and the follow-up says what the first one waited for and how the last one held it.
 fn named(rows: &[Point], held: Option<(&str, bool)>) -> DerivedParticipants {
     let end = rows.last().unwrap();
@@ -326,10 +339,9 @@ fn named(rows: &[Point], held: Option<(&str, bool)>) -> DerivedParticipants {
         seen_at: "2026-11-13T11:00:02Z".into(),
     });
     result.answers.push(ChainAnswer { waited_for, ..ChainAnswer::about(rows[0].key.clone()) });
-    if let Some((mode, changes_object)) = held {
-        let resource =
-            ObservedWaitResource { kind: WaitResourceKind::DataLock, native: NativeIdentity::new("the procedure") };
-        let held = Some(HeldLock { resource, mode: mode.into(), changes_object });
+    if let Some((native, changes_object)) = held {
+        let mode = Some(HeldLockMode { native: native.into(), changes_object });
+        let held = Some(HeldLock { mode, ..held_in("9001") });
         result.answers.push(ChainAnswer { held, ..ChainAnswer::about(end.key.clone()) });
     }
     let taken = read_with(rows, &result);
@@ -371,8 +383,9 @@ fn the_name_of_one_lock_never_goes_to_another() {
 
 /// What the case amounts to once the server said who took the lock of the one at the end of the chain.
 fn judged(end: Point, lock: LockTaker) -> (DerivedParticipants, Status) {
-    let rows = [behind("60", session("51"), 900), end];
+    let rows = [behind("60", session("51"), 900), in_transaction(end, "9001")];
     let mut result = asked(&rows, &[(&rows[1], "UPDATE orders")]);
+    result.answers[0].held = (!matches!(lock, LockTaker::Unknown { .. })).then(|| held_in("9001"));
     result.answers[0].lock = Some(lock);
     let mut case = WholeCase::default();
     case.merge(read_with(&rows, &result)).unwrap();
@@ -413,6 +426,38 @@ fn a_session_that_has_gone_on_is_named_and_its_new_statement_is_never_blamed() {
     assert!(head.is(Role::HeadBlocker));
     assert_eq!(head.unproven, Some(reason));
     assert!(matches!(head.statements.as_slice(), [DerivedParticipantStatement::Current { .. }]));
+}
+
+/// The poll saw session 61 at the end of the chain. Then somebody asked about it, and it already ran its next statement in
+/// another transaction, still in front of the others.
+#[test]
+fn a_head_that_goes_on_between_the_poll_and_the_read_is_named_without_a_confirmed_statement() {
+    let runs = |statement: &str, sql: &str, transaction: &str| {
+        let mut head = in_transaction(request("61"), transaction);
+        head.statement_identity = Some(NativeIdentity::new(statement));
+        head.statement = DefinitionPayload::from_redacted_text(sql.into());
+        vec![behind("70", session("61"), 900), head]
+    };
+    let mut poll = runs("first", "", "9001");
+    poll[1] = without_text(poll[1].clone());
+    let mut result = asked(&poll, &[(&poll[1], "UPDATE orders")]);
+    result.answers[0].lock = Some(LockTaker::Unknown { reason: DerivedUnproven::StatementChanged });
+    let first = read_with(&poll, &result);
+    let next = runs("next", "DELETE orders", "9002");
+    let later = seen(&next, true, |seen| {
+        taking_part(&SeenAt { at: "2026-11-13T11:00:01Z", ..seen }, &next[0].key, None).unwrap()
+    });
+    assert_eq!((shown(&first, "61"), shown(&later, "61")), (Some("UPDATE orders"), Some("DELETE orders")));
+    for readings in [vec![&first, &later], vec![&later, &first], vec![&first]] {
+        let mut case = WholeCase::default();
+        readings.into_iter().for_each(|taken| case.merge(taken.clone()).unwrap());
+        let judged = case.judge();
+        assert_eq!(judged.status, Status::ActorOnly);
+        let head = judged.participants.get("61").unwrap();
+        let is_blamed =
+            |one: &DerivedParticipantStatement| matches!(one, DerivedParticipantStatement::Responsible { .. });
+        assert!(head.is(Role::HeadBlocker) && !head.statements.iter().any(is_blamed));
+    }
 }
 
 #[test]

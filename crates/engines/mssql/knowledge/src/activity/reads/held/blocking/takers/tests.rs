@@ -44,7 +44,7 @@ async fn ends(sessions: Vec<NativeRow>) -> Vec<ChainEnd> {
 async fn without_a_query(sessions: Vec<NativeRow>) -> Vec<ChainAnswer> {
     let mut reader = reader(vec![], CollectionBudget::default());
     let mut answers = Vec::new();
-    reader.find_lock_takers(&ends(sessions).await, "", None, &mut answers).await.unwrap();
+    reader.find_lock_takers(&ends(sessions).await, None, &mut answers).await.unwrap();
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     answers
 }
@@ -67,6 +67,10 @@ async fn follow_up(sessions: Vec<NativeRow>, last: Vec<ReadResult<Vec<NativeRow>
 
 fn lock_of<'a>(answers: &'a [ChainAnswer], session: &str) -> Option<&'a LockTaker> {
     answers.iter().find(|answer| answer.key.session.id == session)?.lock.as_ref()
+}
+
+fn held_by<'a>(answers: &'a [ChainAnswer], session: &str) -> Option<&'a HeldLock> {
+    answers.iter().find(|answer| answer.key.session.id == session)?.held.as_ref()
 }
 
 /// A recorded look at the transaction that the sessions here have open.
@@ -133,7 +137,23 @@ async fn a_session_that_has_gone_on_proves_nothing() {
         let look = look("1a", |line| line["look"]["still_runs"] = json!(still_runs));
         let (read, _) = follow_up(sessions.clone(), vec![Ok(vec![]), Ok(vec![look])]).await;
         assert_eq!(lock_of(&read.answers, "55"), Some(&taker));
+        let held = held_by(&read.answers, "55").unwrap();
+        assert_eq!((held.seen_at.as_str(), held.transaction.as_str()), ("2026-11-13T11:00:01.123456700Z", "123"));
+        assert_eq!(held.resource.native.id, ROW, "the transaction still has the lock in both cases");
     }
+}
+
+/// The session has begun another transaction, so what it has now says nothing about the lock that the poll saw.
+#[tokio::test]
+async fn a_lock_of_another_transaction_is_never_taken_for_the_one_of_the_poll() {
+    let sessions = vec![waiting(42, 55, "LCK_M_X", Some(ROW)), running(55)];
+    let look = look("1a", |line| {
+        line["look"]["still_runs"] = json!(false);
+        line["locks"][0]["owner_id"] = json!("124");
+    });
+    let (read, _) = follow_up(sessions, vec![Ok(vec![]), Ok(vec![look])]).await;
+    let taker = LockTaker::Unknown { reason: DerivedUnproven::StatementChanged };
+    assert_eq!((lock_of(&read.answers, "55"), held_by(&read.answers, "55")), (Some(&taker), None));
 }
 
 #[tokio::test]

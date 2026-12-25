@@ -11,7 +11,7 @@ use culprit_model::{
 };
 use culprit_protocol::{
     CollectionStop,
-    activity::{ActivityWait, ChainAnswer, HeldLock, LockTaker, NativeSessionDetails, RequestPoint},
+    activity::{ActivityWait, ChainAnswer, HeldLock, HeldLockMode, LockTaker, NativeSessionDetails, RequestPoint},
     derived_diagnosis::participants::DerivedUnproven,
 };
 
@@ -38,6 +38,7 @@ const LOCK_KINDS: [&str; 14] = [
 pub struct ChainEnd {
     key: ActivityKey,
     head: Result<LockHead, UnknownTaker>,
+    transaction: Option<String>,
     wait_type: String,
     resource: Option<ObservedWaitResource>,
     kind: Option<&'static str>,
@@ -74,7 +75,21 @@ impl ChainEnd {
         };
         let named = resource.and_then(|resource| resource.split(':').next());
         let kind = LOCK_KINDS.into_iter().find(|kind| Some(*kind) == named);
-        Self { key: end.key.clone(), head, wait_type, resource: observed.cloned(), kind }
+        let transaction = end.open_transaction().map(str::to_owned);
+        Self { key: end.key.clone(), head, transaction, wait_type, resource: observed.cloned(), kind }
+    }
+
+    /// SQL Server was asked about the transaction that the poll had seen, so it is the same one.
+    fn held(&self, seen_at: &str, mode: Option<MssqlObjectLockMode>) -> Option<HeldLock> {
+        Some(HeldLock {
+            seen_at: seen_at.into(),
+            transaction: self.transaction.clone()?,
+            resource: self.resource.clone()?,
+            mode: mode.map(|mode| HeldLockMode {
+                changes_object: mode == MssqlObjectLockMode::SchemaModification,
+                native: mode.native().into(),
+            }),
+        })
     }
 
     fn answer(&self, taker: proof::LockTaker) -> LockTaker {
@@ -134,11 +149,11 @@ impl<R: SqlServerSession> ActivityReader<R> {
         answers: &mut Vec<ChainAnswer>,
     ) -> Result<Option<CollectionStop>> {
         let heads = ends.iter().filter_map(|end| end.head.clone().ok()).collect::<Vec<_>>();
-        let not_read = |stop| vec![(proof::LockTaker::Unknown(UnknownTaker::ReadFailed(stop)), None); heads.len()];
+        let not_read = |stop| proof::LockTakers::unread(heads.len(), UnknownTaker::ReadFailed(stop));
         let (found, stopped) = match stopped {
             Some(stop) => (not_read(stop), Some(stop)),
             None => match lock_takers(&mut self.io, &heads).await {
-                Ok(found) => (found.takers.into_iter().zip(found.held).collect(), None),
+                Ok(found) => (found, None),
                 // SQL Server confirmed that it stopped, so what was read before still holds.
                 Err(error) if CollectionStop::from_error(&error) == CollectionStop::TimedOut => {
                     (not_read(CollectionStop::TimedOut), Some(CollectionStop::TimedOut))
@@ -146,19 +161,17 @@ impl<R: SqlServerSession> ActivityReader<R> {
                 Err(error) => return Err(error),
             },
         };
-        let mut found = found.into_iter();
+        let read_at = found.read_at;
+        let mut found = found.takers.into_iter().zip(found.held);
         for end in ends {
             let (taker, mode) = match &end.head {
                 Ok(_) => found.next().unwrap_or((proof::LockTaker::Unknown(UnknownTaker::NotAsked), None)),
                 Err(reason) => (proof::LockTaker::Unknown(reason.clone()), None),
             };
+            let has_lock = mode.is_some() || !matches!(taker, proof::LockTaker::Unknown(_));
             let answer = super::answer_for(answers, &end.key);
+            answer.held = read_at.as_deref().filter(|_| has_lock).and_then(|at| end.held(at, mode));
             answer.lock = Some(end.answer(taker));
-            answer.held = end.resource.clone().zip(mode).map(|(resource, mode)| HeldLock {
-                resource,
-                mode: mode.native().into(),
-                changes_object: mode == MssqlObjectLockMode::SchemaModification,
-            });
         }
         Ok(stopped)
     }

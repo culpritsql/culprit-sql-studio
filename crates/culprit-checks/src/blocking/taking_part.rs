@@ -411,15 +411,15 @@ impl<N: NativeSessionDetails + Clone, L: ActivityLock + Clone> Case<'_, '_, '_, 
         let Some(answers) = self.seen.answers else { return edge };
         let held = self.candidates.iter().find(|one| one.party == *owner && one.waiters > 0).and_then(|one| {
             let held = answers.answer_about(one.row?)?.held.as_ref()?;
-            (held.resource == *resource).then_some(held)
+            held.mode.as_ref().filter(|_| held.resource == *resource)
         });
         if let Some(object) = answers.object_behind(resource).filter(|_| edge.object.is_none()) {
             edge.object = Some(object.name.clone());
             edge.index = object.index.clone();
             edge.object_kind = object.kind;
         }
-        edge.being_changed = held.map(|held| held.changes_object);
-        edge.held_mode = held.map(|held| held.mode.clone());
+        edge.being_changed = held.map(|mode| mode.changes_object);
+        edge.held_mode = held.map(|mode| mode.native.clone());
         edge
     }
 

@@ -51,7 +51,7 @@ pub struct ChainAnswer {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub lock: Option<LockTaker>,
-    /// The lock of this row that was in the way of the others, if the server listed it.
+    /// The lock of this row that was in the way of the others, if this reading saw that it still had it.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub held: Option<HeldLock>,
@@ -66,9 +66,22 @@ pub struct ChainAnswer {
 #[derive(culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model)]
 pub struct HeldLock {
+    /// When the server showed it. The poll was earlier.
+    pub seen_at: String,
+    /// The transaction that had the lock. The poll and this reading both saw it, so the reading counts for the poll too.
+    pub transaction: String,
     /// As a row that waited for it names it.
     pub resource: ObservedWaitResource,
-    pub mode: String,
+    /// `None` if the server didn't list its locks.
+    pub mode: Option<HeldLockMode>,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub struct HeldLockMode {
+    pub native: String,
     /// The owner of the engine knows this mode as the one of a session that changes the object itself, and not its rows.
     pub changes_object: bool,
 }
@@ -108,7 +121,10 @@ pub enum LockTaker {
 
 impl HeldLock {
     fn is_valid(&self) -> bool {
-        self.resource.is_valid() && is_name(&self.mode)
+        valid_derived_utc(&self.seen_at)
+            && is_name(&self.transaction)
+            && self.resource.is_valid()
+            && self.mode.as_ref().is_none_or(|mode| is_name(&mode.native))
     }
 }
 
@@ -154,11 +170,17 @@ impl ChainAnswer {
             LockTaker::LastRequest { .. } => asked.last_request().is_some(),
             LockTaker::Unknown { reason } => reason.is_valid(),
         });
+        // What the server says later counts for the poll only as long as the same transaction has the lock.
+        let is_proven = !matches!(self.lock, None | Some(LockTaker::Unknown { .. }));
+        let held_fits = self
+            .held
+            .as_ref()
+            .map_or(!is_proven, |held| held.is_valid() && asked.open_transaction() == Some(held.transaction.as_str()));
         self.key == asked.key
             && self.statement.is_valid()
             && self.code.as_ref().is_none_or(RequestCode::is_valid)
             && lock_fits
-            && self.held.as_ref().is_none_or(HeldLock::is_valid)
+            && held_fits
             && self.waited_for.as_ref().is_none_or(|object| asked.request_wait().is_some() && object.is_valid())
     }
 }

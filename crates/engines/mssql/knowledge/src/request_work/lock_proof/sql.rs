@@ -96,7 +96,7 @@ END TRY
 BEGIN CATCH
  IF ERROR_NUMBER() NOT IN({MISSING_RIGHT_ERRORS}) THROW;
 END CATCH;
-SELECT /* culprit */ h.ordinal,@list AS list,@held AS locks_held,CONVERT(bit,{SERVER_STATE}) AS all_visible,
+SELECT /* culprit */ h.ordinal,CONVERT(varchar(40),SYSUTCDATETIME(),126)+'Z' AS read_at,@list AS list,@held AS locks_held,CONVERT(bit,{SERVER_STATE}) AS all_visible,
  @clr AS clr_enabled,
  CONVERT(bit,CASE WHEN EXISTS(SELECT 1 FROM sys.dm_exec_requests e WHERE e.session_id=h.session_id
  AND e.request_id=h.request_id AND e.transaction_id=h.transaction_id AND e.sql_handle=h.handle
