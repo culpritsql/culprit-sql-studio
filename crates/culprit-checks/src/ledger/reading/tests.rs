@@ -12,6 +12,10 @@ fn reading(page: &HourPage, name: &str, measure: LedgerMeasure) -> Reading {
     of_hour(page, &key(name, measure))
 }
 
+fn lost(least: LedgerValue) -> Reading {
+    Reading::Read { least, most: least.size(), rest: Rest::Lost }
+}
+
 #[test]
 fn a_whole_hour_is_known_and_a_part_of_it_is_a_lower_limit() {
     let entries = [(key("a", LOCKS), sum(5.0)), (key("a", AT_ONCE), highest(6.0))];
@@ -23,12 +27,19 @@ fn a_whole_hour_is_known_and_a_part_of_it_is_a_lower_limit() {
 
     let half = page(1, part(0, 1800), &entries);
     let skipped = HourPage { skipped: true, ..whole.clone() };
-    for page in [half, skipped] {
+    let skipped_half = HourPage { skipped: true, ..half.clone() };
+    for page in [half, skipped_half] {
         assert_eq!(reading(&page, "a", LOCKS), Reading::at_least(sum(5.0)));
         assert_eq!(reading(&page, "b", LOCKS), Reading::at_least(sum(0.0)));
     }
-    let lost = page(1, Covered::whole(), &[(key("a", LOCKS), sum_at_least(5.0))]);
-    assert_eq!(reading(&lost, "a", LOCKS), Reading::at_least(sum_at_least(5.0)));
+    // No later read brings the part that was skipped.
+    assert_eq!(reading(&skipped, "a", LOCKS), lost(sum(5.0)));
+    assert_eq!(reading(&skipped, "b", LOCKS), lost(sum(0.0)));
+    let removed = page(1, Covered::whole(), &[(key("a", LOCKS), sum_at_least(5.0))]);
+    assert_eq!(reading(&removed, "a", LOCKS), lost(sum_at_least(5.0)));
+    assert_eq!(reading(&removed, "b", LOCKS), Reading::known(sum(0.0)));
+    let removed_in_half = HourPage { covered: part(0, 1800), ..removed };
+    assert_eq!(reading(&removed_in_half, "a", LOCKS), Reading::at_least(sum_at_least(5.0)));
 }
 
 #[test]
@@ -43,10 +54,10 @@ fn what_was_left_out_is_an_upper_limit() {
     );
     // Another part of the hour can have left it out with a higher value.
     left_out(&mut hour, AT_ONCE, highest(7.0));
-    let higher = Reading::Read { least: highest(6.0), most: 7.0, open: false };
+    let higher = Reading::Read { least: highest(6.0), most: 7.0, rest: Rest::Nothing };
     assert_eq!(reading(&hour, "a", AT_ONCE), higher);
     hour.covered = part(0, 60);
-    assert_eq!(reading(&hour, "b", LOCKS), Reading::Read { least: sum(0.0), most: 3.0, open: true });
+    assert_eq!(reading(&hour, "b", LOCKS), Reading::Read { least: sum(0.0), most: 3.0, rest: Rest::ToCome });
 }
 
 #[test]
@@ -80,7 +91,7 @@ fn an_unread_number_says_why() {
 fn several_sources_prove_together_what_each_of_them_proves() {
     const UNREAD: Reading = Reading::NotRead(NotRead::NoPage);
     let (known, at_least) = (Reading::known, Reading::at_least);
-    let open = |least, most| Reading::Read { least, most, open: true };
+    let open = |least, most| Reading::Read { least, most, rest: Rest::ToCome };
     let level = |last| LedgerValue::Level { first: 1.0, last, lowest: 1.0, highest: last, limit: None };
     let cases = [
         (known(sum(5.0)), known(sum(2.0)), known(sum(7.0))),
@@ -89,11 +100,17 @@ fn several_sources_prove_together_what_each_of_them_proves() {
         (at_least(sum(5.0)), between(0.0, 2.0), open(sum(5.0), 7.0)),
         (known(sum(5.0)), UNREAD, at_least(sum(5.0))),
         (at_least(sum(5.0)), UNREAD, at_least(sum(5.0))),
+        (lost(sum(5.0)), UNREAD, at_least(sum(5.0))),
+        (lost(sum(5.0)), known(sum(2.0)), lost(sum(7.0))),
+        (lost(sum(5.0)), at_least(sum(2.0)), at_least(sum(7.0))),
         (between(0.0, 5.0), UNREAD, open(sum(0.0), 5.0)),
         (UNREAD, UNREAD, UNREAD),
         (known(highest(5.0)), known(highest(2.0)), known(highest(5.0))),
         (known(highest(5.0)), UNREAD, at_least(highest(5.0))),
         (known(level(5.0)), UNREAD, known(level(5.0))),
+        (lost(level(5.0)), UNREAD, lost(level(5.0))),
+        (lost(level(5.0)), known(level(4.0)), known(level(5.0))),
+        (lost(level(5.0)), at_least(level(4.0)), at_least(level(5.0))),
         (known(level(5.0)), known(level(4.0)), known(level(5.0))),
     ];
     for (one, other, expected) in cases {

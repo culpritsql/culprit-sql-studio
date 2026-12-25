@@ -3,7 +3,7 @@ use crate::query_family::recorded::{TEXT_RULES, text_digest};
 use culprit_model::{
     Digest, UtcInstant, WaitClass,
     cause::CauseSubject,
-    ledger::{LedgerValue, LeftOut, NotRead, TextRules},
+    ledger::{LedgerValue, LeftOut, NotRead, Rest, TextRules},
     workload::{
         family::{StatementId, WorkExtent},
         share::WorkMeasure,
@@ -59,7 +59,7 @@ pub(super) fn page(minute: u32, covered: Covered, entries: &[(LedgerKey, LedgerV
 
 /// The whole hour was read, but it isn't certain how much of the number was it.
 pub(super) fn between(least: f64, most: f64) -> Reading {
-    Reading::Read { least: sum(least), most, open: false }
+    Reading::Read { least: sum(least), most, rest: Rest::Nothing }
 }
 
 pub(super) fn statement(id: StatementId) -> LedgerKey {

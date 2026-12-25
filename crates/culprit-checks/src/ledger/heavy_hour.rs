@@ -5,10 +5,10 @@
 use super::{Growth, HoursBefore, Ledger, past::Past};
 use culprit_model::{
     cause::CauseSubject,
-    ledger::{LedgerKey, LedgerMeasure, Reading, UtcHour},
+    ledger::{LedgerKey, LedgerMeasure, Reading, Rest, UtcHour},
     waits::WaitClass,
     workload::{
-        family::StatementId,
+        family::{StatementId, WorkExtent},
         heavy::HeavyWork,
         share::{ComparedStatement, EarlierHours, HourCompared, WorkMeasure},
     },
@@ -54,6 +54,8 @@ impl HeavyHourState {
 pub struct HourOfWork {
     pub own_ms: f64,
     pub whole_ms: f64,
+    /// `AtLeast` if a part of the hour is lost. Both amounts are then those of the rest.
+    pub extent: WorkExtent,
 }
 
 /// Calls, rows, reads, CPU time, written bytes, planning and time in data files never open an incident alone. Who waits
@@ -89,10 +91,14 @@ impl HeavyHour {
     }
 
     /// Whether so much is normal for the statement. That can be said of every kind of work, also of one that never
-    /// opens an incident alone. `None` unless the whole hour was read, which is the last one of the ledger's window.
+    /// opens an incident alone. `None` unless the whole hour was read, which is the last one of the ledger's window. If a
+    /// part of it is lost, only that it's far more is certain.
     pub fn compare(self, ledger: &Ledger, statement: &StatementId, measure: WorkMeasure) -> Option<ComparedStatement> {
-        last_hour(ledger, &own_key(statement, measure)).filter(|now| now.is_whole())?;
+        let Reading::Read { rest, .. } = last_hour(ledger, &own_key(statement, measure))? else { return None };
         let earlier = Past::of(self, ledger, statement, measure).earlier()?;
+        if rest == Rest::ToCome || (rest == Rest::Lost && earlier.compared != HourCompared::Unusual) {
+            return None;
+        }
         let can_open = incident_measures().any(|one| one == measure);
         let is_heavy = || matches!(self.weigh_last(ledger, statement, measure), Weight::Heavy(_));
         let is_incident = can_open && earlier.compared == HourCompared::Unusual && is_heavy();
@@ -104,7 +110,7 @@ impl HeavyHour {
     pub(super) fn heavy_work(self, ledger: &Ledger, statement: &StatementId) -> Vec<HeavyWork> {
         let heavy = incident_measures().filter_map(|measure| match self.judge(ledger, statement, measure) {
             HeavyHourState::Heavy { work, earlier } => {
-                Some(HeavyWork::new(measure, work.own_ms, work.whole_ms, earlier))
+                Some(HeavyWork::new(measure, work.own_ms, work.whole_ms, work.extent, earlier))
             }
             HeavyHourState::Light | HeavyHourState::Unknown => None,
         });
@@ -140,17 +146,25 @@ impl HeavyHour {
         own.zip(whole).map_or(Weight::Unknown, |(own, whole)| self.weigh(own, whole))
     }
 
-    /// Both numbers belong to the same complete hour. A share of a part of an hour can be very different.
+    /// Both numbers belong to the same hour. A share of a part of an hour can be very different, so nobody judges it as
+    /// long as the rest can come. If the rest is lost, what was recorded is enough to call the hour heavy, but never to
+    /// call it quiet.
     pub(super) fn weigh(self, own: Reading, whole: Reading) -> Weight {
-        let (Some(whole), Reading::Read { least, most, open: false }) = (whole.exact(), own) else {
+        let (Reading::Read { least, most, rest }, Reading::Read { least: whole, most: at_most, rest: other_rest }) =
+            (own, whole)
+        else {
             return Weight::Unknown;
         };
-        let work = |own_ms| HourOfWork { own_ms, whole_ms: whole.size() };
-        let is_heavy = |own_ms| own_ms >= self.least_ms && own_ms >= self.share * whole.size();
+        let (whole_ms, rest) = (whole.size(), rest.max(other_rest));
+        if rest == Rest::ToCome || at_most > whole_ms {
+            return Weight::Unknown;
+        }
+        let is_heavy = |own_ms| own_ms >= self.least_ms && own_ms >= self.share * whole_ms;
+        let extent = if rest == Rest::Lost { WorkExtent::AtLeast } else { WorkExtent::Exact };
         match (is_heavy(least.size()), is_heavy(most)) {
-            (true, _) => Weight::Heavy(work(least.size())),
-            (false, false) => Weight::Light,
-            (false, true) => Weight::Unknown,
+            (true, _) => Weight::Heavy(HourOfWork { own_ms: least.size(), whole_ms, extent }),
+            (false, false) if extent == WorkExtent::Exact => Weight::Light,
+            _ => Weight::Unknown,
         }
     }
 }

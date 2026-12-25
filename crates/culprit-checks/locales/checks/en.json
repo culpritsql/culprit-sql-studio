@@ -1187,6 +1187,7 @@
   "check.work_share.incident.hour": "In the hour that started at {time}, it had {share} {of} ({own} of {whole}).",
   "check.work_share.incident.new": "In the {read} hours before that Culprit read, it had almost none of this.",
   "check.work_share.incident.over": "It's over. From {since} to {until}, it needed no large part of any hour.",
+  "check.work_share.incident.part": "A part of this hour wasn't recorded. The statement needed at least this much, and its share is one of the recorded part.",
   "check.work_share.incident.title": "One statement had {share} {of} in an hour",
   "check.work_share.info.description": "A statement that had at least half of all recorded run time, CPU time, page reads or waits of one kind. It can need little time overall, so a list of the most expensive statements doesn't show it.",
   "check.work_share.info.title": "Statements with most of one kind of recorded work",

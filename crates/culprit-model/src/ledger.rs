@@ -358,7 +358,16 @@ impl HourPage {
 
     /// Nothing about this hour is missing.
     pub fn is_whole(&self) -> bool {
-        self.covered.is_whole() && !self.skipped
+        self.rest() == Rest::Nothing
+    }
+
+    /// Once the whole hour is covered, no later read brings what was skipped.
+    pub fn rest(&self) -> Rest {
+        match (self.covered.is_whole(), self.skipped) {
+            (true, false) => Rest::Nothing,
+            (true, true) => Rest::Lost,
+            (false, _) => Rest::ToCome,
+        }
     }
 
     pub fn is_valid(&self) -> bool {
@@ -494,11 +503,20 @@ pub enum Reading {
         /// Of what was read, it wasn't more than this. The two differ when nobody knows whose a part of the number is,
         /// or when there was no room for it.
         most: f64,
-        /// It can also have been more, because a part of the hour is missing or still to come, or because the source
-        /// can have lost something.
-        open: bool,
+        /// With a rest, it can also have been more.
+        rest: Rest,
     },
     NotRead(NotRead),
+}
+
+/// The part of a number that nobody read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Rest {
+    Nothing,
+    /// The source doesn't have it any more, or never had it, so what was read is all that anybody will ever know.
+    Lost,
+    /// A later read can still bring it.
+    ToCome,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -513,22 +531,22 @@ pub enum NotRead {
 
 impl Reading {
     pub fn known(value: LedgerValue) -> Self {
-        Self::Read { least: value, most: value.size(), open: false }
+        Self::Read { least: value, most: value.size(), rest: Rest::Nothing }
     }
 
     pub fn at_least(value: LedgerValue) -> Self {
-        Self::Read { least: value, most: value.size(), open: true }
+        Self::Read { least: value, most: value.size(), rest: Rest::ToCome }
     }
 
     /// Whether the whole hour was read, so that it counts as one of the hours that a rule needs.
     pub fn is_whole(self) -> bool {
-        matches!(self, Self::Read { open: false, .. })
+        matches!(self, Self::Read { rest: Rest::Nothing, .. })
     }
 
     /// `None` unless it's certain.
     pub fn exact(self) -> Option<LedgerValue> {
         match self {
-            Self::Read { least, most, open: false } if most <= least.size() => Some(least),
+            Self::Read { least, most, rest: Rest::Nothing } if most <= least.size() => Some(least),
             _ => None,
         }
     }

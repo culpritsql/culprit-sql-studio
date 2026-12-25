@@ -4,7 +4,7 @@ use crate::query_family::recorded::{TEXT_RULES, can_be_one_statement};
 use culprit_model::{
     cause::CauseSubject,
     ledger::{
-        Combined, DayPage, HourPage, HoursOfDay, LedgerKey, LedgerMeasure, LedgerValue, LeftOut, NotRead, Reading,
+        Combined, DayPage, HourPage, HoursOfDay, LedgerKey, LedgerMeasure, LedgerValue, LeftOut, NotRead, Reading, Rest,
     },
     workload::family::{FollowedAs, StatementId, WorkExtent},
 };
@@ -15,8 +15,8 @@ pub(super) struct Page<'a> {
     epoch: &'a str,
     /// Its statements have the IDs that they would have now.
     same_ids: bool,
-    /// Everything was read. `None` when nobody measured it.
-    whole: Option<bool>,
+    /// What nobody read. `None` when nobody measured it at all.
+    rest: Option<Rest>,
     entries: &'a BTreeMap<LedgerKey, LedgerValue>,
     left_out: &'a BTreeMap<LedgerMeasure, LeftOut>,
     /// A day has none, because its statements have the IDs under which they go on.
@@ -28,7 +28,7 @@ impl<'a> Page<'a> {
         Self {
             epoch: &page.epoch,
             same_ids: page.text_rules == Some(TEXT_RULES),
-            whole: page.measured.contains(&measure).then(|| page.is_whole()),
+            rest: page.measured.contains(&measure).then(|| page.rest()),
             entries: &page.entries,
             left_out: &page.left_out,
             followed: Some(&page.followed).filter(|followed| !followed.is_empty()),
@@ -39,7 +39,11 @@ impl<'a> Page<'a> {
         Self {
             epoch: &page.epoch,
             same_ids: page.text_rules == Some(TEXT_RULES),
-            whole: page.measured.get(&measure).map(|&hours| hours == HoursOfDay::ALL),
+            // A closed day doesn't change any more.
+            rest: page.measured.get(&measure).map(|&hours| match hours == HoursOfDay::ALL {
+                true => Rest::Nothing,
+                false => Rest::Lost,
+            }),
             entries: &page.entries,
             left_out: &page.left_out,
             followed: None,
@@ -128,7 +132,7 @@ pub(super) fn read(page: Option<Page<'_>>, epoch: Option<&str>, key: &LedgerKey)
     if epoch != Some(page.epoch) {
         return Reading::NotRead(NotRead::EarlierEpoch);
     }
-    let Some(whole) = page.whole else { return Reading::NotRead(NotRead::NotMeasured) };
+    let Some(rest) = page.rest else { return Reading::NotRead(NotRead::NotMeasured) };
     if matches!(key.measure, LedgerMeasure::SecondsNearLimit | LedgerMeasure::SecondsAtLimit)
         && !page.entries.contains_key(&LedgerKey { measure: LedgerMeasure::SecondsRead, ..key.clone() })
     {
@@ -143,8 +147,9 @@ pub(super) fn read(page: Option<Page<'_>>, epoch: Option<&str>, key: &LedgerKey)
         Combined::Highest => others.fold(least.size(), f64::max),
         Combined::Level => least.size(),
     };
-    let lost = matches!(least, LedgerValue::Sum { extent: WorkExtent::AtLeast, .. });
-    Reading::Read { least, most, open: !whole || lost }
+    // The source itself can have lost a part of the sum.
+    let lost = if matches!(least, LedgerValue::Sum { extent: WorkExtent::AtLeast, .. }) { Rest::Lost } else { rest };
+    Reading::Read { least, most, rest: rest.max(lost) }
 }
 
 fn is_statement(subject: &CauseSubject) -> bool {
@@ -169,13 +174,14 @@ fn both(one: Reading, other: Reading) -> Reading {
     match (one, other) {
         (Reading::NotRead(why), Reading::NotRead(_)) => Reading::NotRead(why),
         // One source of a level is enough. Of everything else, the missing one can have seen more.
-        (Reading::Read { least, most, open }, Reading::NotRead(_))
-        | (Reading::NotRead(_), Reading::Read { least, most, open }) => {
-            Reading::Read { least, most, open: open || least.combined() != Combined::Level }
+        (Reading::Read { least, most, rest }, Reading::NotRead(_))
+        | (Reading::NotRead(_), Reading::Read { least, most, rest }) => {
+            let rest = if least.combined() == Combined::Level { rest } else { Rest::ToCome };
+            Reading::Read { least, most, rest }
         }
         (
-            Reading::Read { least, most, open },
-            Reading::Read { least: other_least, most: other_most, open: other_open },
+            Reading::Read { least, most, rest },
+            Reading::Read { least: other_least, most: other_most, rest: other_rest },
         ) => {
             let (least, most) = match (least, other_least) {
                 (LedgerValue::Sum { amount, extent }, LedgerValue::Sum { amount: more, extent: other }) => {
@@ -185,8 +191,8 @@ fn both(one: Reading, other: Reading) -> Reading {
                 (one, other) => (if other.size() > one.size() { other } else { one }, most.max(other_most)),
             };
             // One of them saw the level all the time.
-            let open = if least.combined() == Combined::Level { open && other_open } else { open || other_open };
-            Reading::Read { least, most, open }
+            let is_seen = least.combined() == Combined::Level && rest.min(other_rest) == Rest::Nothing;
+            Reading::Read { least, most, rest: if is_seen { Rest::Nothing } else { rest.max(other_rest) } }
         }
     }
 }

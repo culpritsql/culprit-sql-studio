@@ -4,7 +4,7 @@ use culprit_model::{
     NativeQueryIdentity, WaitClass,
     cause::CauseSubject,
     ledger::{Covered, LedgerKey, LedgerMeasure, TextRules},
-    workload::share::WorkMeasure,
+    workload::{family::WorkExtent, share::WorkMeasure},
 };
 
 const WAIT: WorkMeasure = WorkMeasure::Wait { class: WaitClass::Lock };
@@ -19,6 +19,7 @@ fn heavy(hour: i64, measure: WorkMeasure, is_unusual: bool) -> HeavyStatement {
             measure,
             own_seconds: 400,
             whole_seconds: 400,
+            extent: WorkExtent::Exact,
             highest_before_seconds: 0,
             hours_read: 24,
             last: None,

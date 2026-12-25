@@ -6,6 +6,7 @@ use culprit_model::{
     i18n::{Message, MessageValue},
     message,
     workload::{
+        family::WorkExtent,
         heavy::{HeavyStatement, HeavyWork},
         share::WorkMeasure,
     },
@@ -26,7 +27,9 @@ pub fn title(opened: &HeavyStatement) -> Option<Message> {
 pub fn details(opened: &HeavyStatement) -> Vec<Message> {
     let details =
         |work: &HeavyWork| [hour(opened, work), before(work)].into_iter().chain(work.last.as_ref().map(last_like_it));
-    opened.work.iter().flat_map(details).collect()
+    let is_part = opened.work.iter().any(|work| work.extent == WorkExtent::AtLeast);
+    let part = is_part.then(|| message!("check.work_share.incident.part"));
+    opened.work.iter().flat_map(details).chain(part).collect()
 }
 
 /// The last pause of an incident that came back, and the one that was over before it began.

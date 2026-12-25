@@ -62,6 +62,7 @@ fn heavy(number: i64, hash: &str, queries: &[&str], is_unusual: bool) -> HeavySt
             measure: WorkMeasure::Elapsed,
             own_seconds: 600,
             whole_seconds: 1_000,
+            extent: WorkExtent::Exact,
             highest_before_seconds: 10,
             hours_read: 24,
             last: None,

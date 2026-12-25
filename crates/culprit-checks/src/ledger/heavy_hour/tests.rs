@@ -65,7 +65,7 @@ fn compared(state: HeavyHourState) -> (HourOfWork, HourCompared, u16) {
 #[test]
 fn a_quarter_of_the_hour_that_was_never_so_much_before_is_an_incident() {
     let state = after_quiet_hours(work(99, 6.0, 24.0));
-    let expected = HourOfWork { own_ms: 6.0 * MINUTE, whole_ms: 24.0 * MINUTE };
+    let expected = HourOfWork { own_ms: 6.0 * MINUTE, whole_ms: 24.0 * MINUTE, extent: WorkExtent::Exact };
     let HeavyHourState::Heavy { earlier, .. } = &state else { panic!("{state:?}") };
     assert_eq!((earlier.highest, &earlier.last), (MINUTE, &None));
     assert_eq!(compared(state.clone()), (expected, HourCompared::Unusual, 3));
@@ -87,7 +87,7 @@ fn each_of_the_three_conditions_is_needed() {
 #[test]
 fn without_three_earlier_hours_nobody_knows_what_is_normal() {
     let pages = vec![work(97, 1.0, 100.0), work(98, 1.0, 100.0), work(99, 60.0, 60.0)];
-    let work_of_hour = HourOfWork { own_ms: 60.0 * MINUTE, whole_ms: 60.0 * MINUTE };
+    let work_of_hour = HourOfWork { own_ms: 60.0 * MINUTE, whole_ms: 60.0 * MINUTE, extent: WorkExtent::Exact };
     assert_eq!(compared(judge(pages.clone(), 99)), (work_of_hour, HourCompared::TooFewHours, 2));
     // An hour that is 25 hours old doesn't count, and one that is 24 hours old does.
     let with = |hour| [vec![work(hour, 1.0, 100.0)], pages.clone()].concat();
@@ -100,6 +100,40 @@ fn a_part_of_an_hour_opens_nothing() {
     let half = HourPage { covered: part(0, 1800), ..work(99, 60.0, 60.0) };
     assert_eq!(after_quiet_hours(half), HeavyHourState::Unknown);
     assert_eq!(judge(vec![work(98, 1.0, 1.0)], 99), HeavyHourState::Unknown);
+}
+
+#[test]
+fn an_hour_that_lost_its_start_can_open_an_incident_but_is_never_quiet_or_normal() {
+    let lost = |page: HourPage| HourPage { skipped: true, ..page };
+    let state = after_quiet_hours(lost(work(99, 6.0, 24.0)));
+    let expected = HourOfWork { own_ms: 6.0 * MINUTE, whole_ms: 24.0 * MINUTE, extent: WorkExtent::AtLeast };
+    assert_eq!(compared(state.clone()), (expected, HourCompared::Unusual, 3));
+    assert!(opened(state));
+    // What is missing can have been more, so the hour isn't a quiet one either.
+    assert_eq!(after_quiet_hours(lost(work(99, 5.9, 6.0))), HeavyHourState::Unknown);
+    assert_eq!(after_quiet_hours(lost(work(99, 6.0, 24.1))), HeavyHourState::Unknown);
+    let quiet = |hour| work(hour, 1.0, 100.0);
+    assert_eq!(over(vec![quiet(100), lost(quiet(101)), quiet(102)], 100..=102), None);
+    assert_eq!(over(vec![quiet(100), lost(quiet(101)), quiet(102), quiet(103)], 100..=103), Some(UtcHour(100)));
+    let of_two = vec![quiet(96), quiet(97), lost(quiet(98)), work(99, 60.0, 60.0)];
+    assert_eq!(compared(judge(of_two, 99)).1, HourCompared::TooFewHours);
+}
+
+#[test]
+fn of_an_hour_that_lost_a_part_only_far_more_than_before_is_certain() {
+    let says = |minutes, change: fn(&mut HourPage)| {
+        let mut last = work(99, minutes, 100.0);
+        change(&mut last);
+        let limit = HeavyHour::LIMIT;
+        let ledger =
+            open(vec![work(96, 4.0, 9.0), work(97, 4.0, 9.0), work(98, 4.0, 9.0), last], limit.window(UtcHour(99)));
+        limit.compare(&ledger, &id(), WAIT).map(|compared| (compared.earlier.compared, compared.is_incident))
+    };
+    assert_eq!(says(30.0, |_| ()), Some((HourCompared::Unusual, true)));
+    assert_eq!(says(7.0, |_| ()), Some((HourCompared::Usual, false)));
+    assert_eq!(says(30.0, |page| page.skipped = true), Some((HourCompared::Unusual, true)));
+    assert_eq!(says(7.0, |page| page.skipped = true), None);
+    assert_eq!(says(30.0, |page| page.covered = part(0, 1800)), None);
 }
 
 fn over(pages: Vec<HourPage>, hours: std::ops::RangeInclusive<i64>) -> Option<UtcHour> {
@@ -208,7 +242,7 @@ fn a_new_statement_needs_the_whole_day_before_it() {
     let mut pages = [day_before(quiet), vec![last]].concat();
     assert!(opened(judge(pages.clone(), 99)));
     pages.remove(7);
-    let work_of_hour = HourOfWork { own_ms: 30.0 * MINUTE, whole_ms: 60.0 * MINUTE };
+    let work_of_hour = HourOfWork { own_ms: 30.0 * MINUTE, whole_ms: 60.0 * MINUTE, extent: WorkExtent::Exact };
     assert_eq!(compared(judge(pages, 99)), (work_of_hour, HourCompared::TooFewHours, 23));
 }
 

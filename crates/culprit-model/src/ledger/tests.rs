@@ -136,12 +136,14 @@ fn each_measure_combines_its_parts_in_one_way() {
 
 #[test]
 fn a_reading_says_what_is_certain() {
-    let of = |least, most, open| Reading::Read { least: sum(least), most, open };
+    let of = |least, most, rest| Reading::Read { least: sum(least), most, rest };
     let says = |reading: Reading| (reading.exact(), reading.proven(), reading.possible(), reading.is_whole());
     assert_eq!(says(Reading::known(sum(5.0))), (Some(sum(5.0)), Some(5.0), Some(5.0), true));
     assert_eq!(says(Reading::at_least(sum(5.0))), (None, Some(5.0), Some(5.0), false));
-    assert_eq!(says(of(5.0, 7.0, false)), (None, Some(5.0), Some(7.0), true));
-    assert_eq!(says(of(5.0, 7.0, true)), (None, Some(5.0), Some(7.0), false));
+    assert_eq!(says(of(5.0, 7.0, Rest::Nothing)), (None, Some(5.0), Some(7.0), true));
+    for rest in [Rest::Lost, Rest::ToCome] {
+        assert_eq!(says(of(5.0, 7.0, rest)), (None, Some(5.0), Some(7.0), false));
+    }
     assert_eq!(says(Reading::NotRead(NotRead::NoPage)), (None, None, None, false));
 }
 

@@ -109,6 +109,7 @@ fn recorded_in(hour: UtcHour, query: NativeQueryIdentity) -> RecordedHour {
         measure: WorkMeasure::Elapsed,
         own_seconds: 900,
         whole_seconds: 1_000,
+        extent: WorkExtent::Exact,
         highest_before_seconds: 20,
         hours_read: 24,
         last: None,

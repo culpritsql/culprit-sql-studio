@@ -8,6 +8,7 @@ fn work(measure: WorkMeasure, own_seconds: u32, whole_seconds: u32, highest_befo
         measure,
         own_seconds,
         whole_seconds,
+        extent: WorkExtent::Exact,
         highest_before_seconds,
         hours_read: 20,
         last: None,
@@ -42,6 +43,17 @@ fn it_says_the_share_with_both_times_and_what_was_normal() {
     assert_eq!(before, "In the hours before, it had at most 1 min in one hour. Culprit read 20 of these hours.");
     assert!(elapsed.contains("30% of all recorded run time"), "{elapsed}");
     assert_eq!(new, "In the 20 hours before that Culprit read, it had almost none of this.");
+}
+
+#[test]
+fn an_incident_says_that_a_part_of_its_hour_is_lost() {
+    let mut opened = opened(vec![work(WorkMeasure::Elapsed, 900, 1_000, 60)]);
+    let said = |opened: &HeavyStatement| details(opened).iter().map(english).collect::<Vec<_>>();
+    let part = "A part of this hour wasn't recorded. The statement needed at least this much, and its share is one of the \
+                recorded part.";
+    assert!(!said(&opened).iter().any(|said| said == part));
+    opened.work[0].extent = WorkExtent::AtLeast;
+    assert_eq!(said(&opened).last().unwrap(), part);
 }
 
 #[test]

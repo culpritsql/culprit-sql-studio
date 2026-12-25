@@ -205,7 +205,11 @@ mod tests {
         use culprit_model::{
             UtcInstant,
             derived_diagnosis::DerivedAttributionStatus,
-            workload::{family::StatementId, heavy::HeavyWork, share::WorkMeasure},
+            workload::{
+                family::{StatementId, WorkExtent},
+                heavy::HeavyWork,
+                share::WorkMeasure,
+            },
         };
         use culprit_protocol::query_definitions::StatementReferencesExt;
 
@@ -233,6 +237,7 @@ mod tests {
             measure: WorkMeasure::Elapsed,
             own_seconds: 900,
             whole_seconds: 1_000,
+            extent: WorkExtent::Exact,
             highest_before_seconds: 20,
             hours_read: 24,
             last: None,

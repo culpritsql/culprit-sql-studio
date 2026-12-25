@@ -1,6 +1,6 @@
 //! A statement that needed far more of an hour than it usually does.
 use super::{
-    family::{MAX_FAMILY_MEMBERS, StatementId},
+    family::{MAX_FAMILY_MEMBERS, StatementId, WorkExtent},
     share::{EarlierHours, HourCompared, WorkMeasure},
 };
 use crate::{NativeQueryIdentity, Unit, UtcInstant, derived_diagnosis::CollectedQueryPopulation, ledger::TextRules};
@@ -45,6 +45,8 @@ pub struct HeavyWork {
     pub own_seconds: u32,
     /// Of all statements that the source recorded in the same hour.
     pub whole_seconds: u32,
+    /// `AtLeast` if the source lost a part of the hour. The two amounts are then those of the rest.
+    pub extent: WorkExtent,
     /// The most that it can have needed in one of the hours before, without those of an incident.
     pub highest_before_seconds: u32,
     /// So many of these hours were read as a whole.
@@ -56,11 +58,12 @@ pub struct HeavyWork {
 }
 
 impl HeavyWork {
-    pub fn new(measure: WorkMeasure, own_ms: f64, whole_ms: f64, earlier: EarlierHours) -> Self {
+    pub fn new(measure: WorkMeasure, own_ms: f64, whole_ms: f64, extent: WorkExtent, earlier: EarlierHours) -> Self {
         Self {
             measure,
             own_seconds: seconds(own_ms),
             whole_seconds: seconds(whole_ms),
+            extent,
             highest_before_seconds: seconds(earlier.highest),
             hours_read: earlier.read,
             last: earlier.last,

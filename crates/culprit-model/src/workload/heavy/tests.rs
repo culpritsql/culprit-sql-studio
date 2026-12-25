@@ -10,7 +10,7 @@ fn work(measure: WorkMeasure, own_ms: f64, whole_ms: f64) -> HeavyWork {
         highest: 61_999.0,
         last: None,
     };
-    HeavyWork::new(measure, own_ms, whole_ms, earlier)
+    HeavyWork::new(measure, own_ms, whole_ms, WorkExtent::Exact, earlier)
 }
 
 fn statement() -> HeavyStatement {
@@ -33,11 +33,17 @@ fn times_are_kept_in_whole_seconds() {
     assert_eq!((work.ratio(), work.is_unusual), (0.5, true));
     let usual =
         EarlierHours { compared: HourCompared::Usual, hours: 24, read: 20, in_incident: 0, highest: 0.0, last: None };
-    assert!(!HeavyWork::new(WorkMeasure::Elapsed, 1_000.0, 1_000.0, usual.clone()).is_unusual);
+    assert!(!HeavyWork::new(WorkMeasure::Elapsed, 1_000.0, 1_000.0, WorkExtent::Exact, usual.clone()).is_unusual);
     let last = UtcInstant::parse("2030-04-29T04:00:00Z").ok();
     let planned = EarlierHours { compared: HourCompared::Scheduled, last: last.clone(), ..usual };
     for compared in [HourCompared::Scheduled, HourCompared::Daily] {
-        let work = HeavyWork::new(WorkMeasure::Elapsed, 1_000.0, 1_000.0, EarlierHours { compared, ..planned.clone() });
+        let work = HeavyWork::new(
+            WorkMeasure::Elapsed,
+            1_000.0,
+            1_000.0,
+            WorkExtent::Exact,
+            EarlierHours { compared, ..planned.clone() },
+        );
         assert_eq!((work.is_unusual, work.last), (false, last.clone()));
     }
 }
