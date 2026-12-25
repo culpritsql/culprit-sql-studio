@@ -63,7 +63,8 @@ fn registered_source_versions_include_native_acquisition_policy_revisions() {
             ("mssql.current-request-memory", 7),
             ("mssql.focused-request-memory", 7),
             ("mssql.cache-entry-memory", 3),
-            ("mssql.task-space", 6),
+            ("mssql.task-space", 7),
+            ("mssql.worker-starvation", 2),
             ("mssql.cleanup", 5),
             ("mssql.columnstore-rowgroups", 3),
             ("mssql.cdc", 3),
@@ -798,7 +799,7 @@ fn boxed_cpu_recipe_is_explicit_shared_instance_only_and_reserves_setup_inside_t
 #[test]
 fn worker_starvation_is_question_only_unqualified_and_preserves_the_setup_in_its_total() {
     let recipe = declarations().into_iter().find(|recipe| recipe.id == "mssql.worker-starvation").unwrap();
-    assert_eq!(recipe.version, 1);
+    assert_eq!(recipe.version, 2);
     assert_eq!(recipe.selector, SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation).selector());
     assert_eq!(recipe.purpose, RecipePurpose::Investigation);
     assert!(matches!(recipe.admission, RecipeAdmission::BuiltinSafety(_)));

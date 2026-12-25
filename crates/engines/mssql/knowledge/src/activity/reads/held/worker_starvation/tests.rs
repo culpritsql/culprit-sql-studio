@@ -6,7 +6,7 @@ use crate::request_work::workers::WorkerStarvationEvidence;
 use crate::row::{Val, replace};
 use crate::session::ReadResult;
 use crate::session::scripted::{FakeRead, refusal};
-use culprit_model::ErrorCode;
+use culprit_model::{ErrorCode, SourceState};
 use culprit_protocol::{CollectionBudget, LocalResourceReadScope, SourceShutdown};
 
 async fn expected_from_owner() -> WorkerReadScope {
@@ -105,9 +105,9 @@ async fn changed_generation_statement_or_missing_request_keeps_raw_assignment_an
 #[tokio::test]
 async fn permission_unknown_role_and_transport_generation_change_cannot_publish_a_worker_point() {
     let expected = expected_from_owner().await;
-    let mut denied = replies(3);
-    denied[3] = Ok(vec![replace(&row(3), &[("worker_visibility", Val::Int(0))])]);
-    let mut reader = activity_reader(denied);
+    let mut changed = replies(3);
+    changed[3] = Ok(vec![row(3), replace(&row(3), &[("worker_visibility", Val::Int(0))])]);
+    let mut reader = activity_reader(changed);
     assert!(reader.capture_worker_starvation(&expected).await.is_err());
     assert_eq!(reader.session().calls.len(), 4);
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
@@ -120,7 +120,8 @@ async fn permission_unknown_role_and_transport_generation_change_cannot_publish_
 async fn a_login_without_server_rights_learns_which_right_shows_the_workers() {
     let context = context_from_owner(5, false).await;
     let expected = WorkerReadScope::Local(LocalResourceReadScope::from_context(&context).unwrap());
-    let hidden = Ok(vec![replace(&row(5), &[("worker_visibility", Val::Int(0))])]);
+    let nothing = [("worker_visibility", Val::Int(0)), ("worker_row_kind", Val::Null)];
+    let hidden = Ok(vec![replace(&row(5), &nothing)]);
     for answer in
         [hidden, Err(refusal(ErrorCode::PermissionDenied, 297)), Err(refusal(ErrorCode::PermissionDenied, 300))]
     {
@@ -133,6 +134,30 @@ async fn a_login_without_server_rights_learns_which_right_shows_the_workers() {
         assert_eq!(reader.query_count(), 3, "nothing is asked after the refusal");
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
+}
+/// The documentation can ask for more than the server does. What it answers then counts, but only as a part.
+#[tokio::test]
+async fn workers_shown_without_the_documented_right_are_kept_as_a_part() {
+    let expected = expected_from_owner().await;
+    for (right, complete) in [(0, false), (1, true)] {
+        let mut answered = replies(3);
+        answered[3] = Ok(vec![replace(&row(3), &[("worker_visibility", Val::Int(right))])]);
+        let mut reader = activity_reader(answered);
+        let point = reader.capture_worker_starvation(&expected).await.unwrap().point;
+        assert_eq!(point.tasks.len(), 1);
+        assert_eq!(point.partly_visible, !complete);
+        assert_eq!(point.is_complete_scope(), complete);
+        assert_eq!(point.coverage().state == SourceState::Collected, complete);
+        assert_eq!(WorkerStarvationEvidence::from_point(&point).unwrap().partly_visible, !complete);
+        let sql = &reader.session().calls[3].sql;
+        assert!(!sql.contains("@worker_visibility=1"), "SQL Server decides what it shows");
+    }
+    // With the right, an empty answer means that there was nothing.
+    let mut empty = replies(3);
+    empty[3] = Ok(vec![replace(&row(3), &[("worker_row_kind", Val::Null)])]);
+    empty.drain(4..7);
+    let point = activity_reader(empty).capture_worker_starvation(&expected).await.unwrap().point;
+    assert!(point.tasks.is_empty() && point.is_complete_scope());
 }
 #[test]
 fn nullable_worker_endpoint_and_sessionless_wait_decode_do_not_borrow_a_request_or_caller() {

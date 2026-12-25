@@ -192,7 +192,10 @@ async fn boxed_reader_reuses_the_shared_native_owner_without_global_database_aut
     for index in [2, 9, 12] {
         assert!(queries[index].contains("sys.database_recovery_status"));
         assert!(queries[index].contains(" AS task_space_permission"));
-        assert_eq!(queries[index].matches(crate::activity::tempdb::TASK_SPACE_PERMISSION).count(), 1);
+        assert_eq!(
+            queries[index].matches(culprit_mssql_knowledge::activity::reads::visibility::SERVER_STATE).count(),
+            1
+        );
     }
 }
 

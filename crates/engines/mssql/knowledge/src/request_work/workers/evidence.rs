@@ -47,6 +47,7 @@ pub struct WorkerStarvationEvidence<Owner> {
     pub blocking: Vec<WorkerBlockingContribution<Owner>>,
     pub tasks_limited: bool,
     pub waits_limited: bool,
+    pub partly_visible: bool,
     pub unqualified_requests: u32,
     pub unverified_worker_bindings: u32,
 }
@@ -185,6 +186,7 @@ impl<Owner: WorkerBlockingOwner> WorkerStarvationEvidence<Owner> {
             blocking,
             tasks_limited: point.tasks_limited,
             waits_limited: point.waits_limited,
+            partly_visible: point.partly_visible,
             unqualified_requests: (point.requests.len() - qualified.len()) as u32,
             unverified_worker_bindings: point.tasks.iter().filter(|task| task.worker_binding_unavailable()).count()
                 as u32,

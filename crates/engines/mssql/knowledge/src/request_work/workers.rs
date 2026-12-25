@@ -299,6 +299,8 @@ pub struct MssqlWorkerStarvationPoint<Request> {
     pub requests: Vec<MssqlWorkerRequest<Request>>,
     pub tasks_limited: bool,
     pub waits_limited: bool,
+    /// SQL Server answered a login without the documented right, so workers of other databases may be missing.
+    pub partly_visible: bool,
 }
 impl<Request> MssqlWorkerStarvationPoint<Request> {
     pub fn map_requests<Bound>(self, mut bind: impl FnMut(Request) -> Bound) -> MssqlWorkerStarvationPoint<Bound> {
@@ -319,6 +321,7 @@ impl<Request> MssqlWorkerStarvationPoint<Request> {
                 .collect(),
             tasks_limited: self.tasks_limited,
             waits_limited: self.waits_limited,
+            partly_visible: self.partly_visible,
         }
     }
 }
@@ -335,6 +338,7 @@ impl<Request: WorkerRequestObservation> MssqlWorkerStarvationPoint<Request> {
     pub fn is_complete_scope(&self) -> bool {
         !self.tasks_limited
             && !self.waits_limited
+            && !self.partly_visible
             && self.requests.iter().all(MssqlWorkerRequest::is_qualified)
             && self.tasks.iter().all(|task| !task.worker_binding_unavailable())
     }
@@ -495,6 +499,7 @@ mod tests {
             requests: vec![qualified_request()],
             tasks_limited: false,
             waits_limited: false,
+            partly_visible: false,
         }
     }
 
@@ -575,6 +580,10 @@ mod tests {
         let mut waits_limited = base_point();
         waits_limited.waits_limited = true;
         assert!(!waits_limited.is_complete_scope());
+
+        let mut partly_visible = base_point();
+        partly_visible.partly_visible = true;
+        assert!(!partly_visible.is_complete_scope());
 
         let mut unqualified_request = base_point();
         unqualified_request.requests[0].before_check = None;

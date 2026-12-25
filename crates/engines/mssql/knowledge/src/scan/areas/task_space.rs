@@ -63,6 +63,10 @@ pub async fn collect_from<R: SqlServerSession>(
             if captured.limited {
                 coverage.partial(&sources::TASK_SPACE, culprit_model::message!("provider.mssql.task_space.limited"));
             }
+            if captured.partly_visible {
+                coverage
+                    .partial(&sources::TASK_SPACE, culprit_model::message!("provider.mssql.task_space.partly_visible"));
+            }
             if !captured.context_complete {
                 coverage.partial(
                     &sources::TASK_SPACE,

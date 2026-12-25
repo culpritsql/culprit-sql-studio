@@ -50,7 +50,7 @@ pub fn observation_for(identity: IdentityDetail, availability: Availability, sel
     let rows = format!(
         r#"SELECT 1 AS worker_row_kind,{TASK_COLUMNS},{WAIT_COLUMNS},{requests}
  FROM (SELECT TOP(@P2) task_address,task_state,scheduler_id,session_id,request_id,exec_context_id,worker_address
-       FROM sys.dm_os_tasks WHERE @worker_visibility=1 AND (session_id IS NULL OR session_id<>@@SPID){task_filter}) task
+       FROM sys.dm_os_tasks WHERE (session_id IS NULL OR session_id<>@@SPID){task_filter}) task
  LEFT JOIN sys.dm_os_workers worker ON worker.worker_address=task.worker_address
  LEFT JOIN sys.dm_os_schedulers node ON node.scheduler_id=task.scheduler_id
  OUTER APPLY (SELECT TOP(1) w.waiting_task_address,w.session_id,w.exec_context_id,w.wait_type,w.wait_duration_ms,
@@ -63,7 +63,7 @@ pub fn observation_for(identity: IdentityDetail, availability: Availability, sel
  SELECT 2 AS worker_row_kind,{EMPTY_TASK_COLUMNS},{WAIT_COLUMNS},{requests}
  FROM (SELECT TOP(@P3) waiting_task_address,session_id,exec_context_id,wait_type,wait_duration_ms,
        blocking_task_address,blocking_session_id,blocking_exec_context_id
-       FROM sys.dm_os_waiting_tasks WHERE @worker_visibility=1 AND wait_type=N'THREADPOOL'
+       FROM sys.dm_os_waiting_tasks WHERE wait_type=N'THREADPOOL'
           AND (session_id IS NULL OR session_id<>@@SPID){wait_filter}) waiter
  LEFT JOIN sys.dm_os_tasks task ON task.task_address=waiter.waiting_task_address
    AND (task.session_id=waiter.session_id OR task.session_id IS NULL AND waiter.session_id IS NULL)
@@ -71,9 +71,9 @@ pub fn observation_for(identity: IdentityDetail, availability: Availability, sel
  LEFT JOIN sys.dm_os_schedulers node ON node.scheduler_id=task.scheduler_id
  {REQUEST_JOIN}"#
     );
-    // The existing positive role/permission witness is deliberately conservative. A missing or denied view
-    // remains unavailable; a successful filtered request join never proves actor absence or full visibility.
-    let permission = super::super::visibility::server_state();
+    // SQL Server decides itself whether it shows its workers. The documented right only tells whether an answer has them
+    // all, and a successful filtered request join never proves actor absence or full visibility.
+    let permission = super::super::visibility::SERVER_STATE;
     let select = sql::request_frame_select_with_context(
         &rows,
         identity,

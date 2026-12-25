@@ -452,7 +452,7 @@ pub const DECLARED: &[CaptureRead] = &[
     },
     CaptureRead {
         id: "mssql.task-space",
-        version: 6,
+        version: 7,
         purpose: RecipePurpose::Investigation,
         selects: Selects::Dataset(Native(MssqlDataset::TaskSpace)),
         subjects: &[RecipeSubject::Database],
@@ -469,7 +469,7 @@ pub const DECLARED: &[CaptureRead] = &[
     },
     CaptureRead {
         id: "mssql.worker-starvation",
-        version: 1,
+        version: 2,
         purpose: RecipePurpose::Investigation,
         selects: Selects::Question(MssqlQuestion::WorkerStarvation),
         subjects: &[

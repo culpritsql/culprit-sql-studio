@@ -209,17 +209,6 @@ pub fn inventory_columns(object: &str, prefix: &str, names: impl Iterator<Item =
     )
 }
 
-pub const TASK_SPACE_PERMISSION: &str = r#"CASE WHEN CAST(SERVERPROPERTY('EngineEdition') AS int)=5 THEN
-  CASE WHEN IS_SRVROLEMEMBER('##MS_ServerStateReader##')=1
-    OR HAS_PERMS_BY_NAME(NULL,NULL,'VIEW SERVER STATE')=1
-    OR HAS_PERMS_BY_NAME(NULL,NULL,'CONTROL SERVER')=1 THEN 1
-   WHEN NULLIF(CONVERT(nvarchar(32),DATABASEPROPERTYEX(DB_NAME(),'ServiceObjective')),'') IS NOT NULL
-    AND CONVERT(nvarchar(32),DATABASEPROPERTYEX(DB_NAME(),'ServiceObjective')) NOT IN('Basic','S0','S1','ElasticPool','System')
-    AND HAS_PERMS_BY_NAME(DB_NAME(),'DATABASE','VIEW DATABASE STATE')=1 THEN 1 ELSE 0 END
- WHEN CAST(PARSENAME(CONVERT(varchar(128),SERVERPROPERTY('ProductVersion')),4) AS int)>=16
-  THEN CASE WHEN HAS_PERMS_BY_NAME(NULL,NULL,'VIEW SERVER PERFORMANCE STATE')=1 THEN 1 ELSE 0 END
- ELSE CASE WHEN HAS_PERMS_BY_NAME(NULL,NULL,'VIEW SERVER STATE')=1 THEN 1 ELSE 0 END END"#;
-
 /// Managed service product versions do not identify their storage-engine feature generation. Require the
 /// observed function on every route; boxed SQL Server additionally needs its documented 2019+ native layout.
 pub fn supports_page_info(edition: i64, major: u32, available: bool) -> bool {

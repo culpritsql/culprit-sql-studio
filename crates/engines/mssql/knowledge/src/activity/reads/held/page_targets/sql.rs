@@ -54,7 +54,7 @@ pub fn observation(
     };
     // Azure's role-specific documentation demonstrates this membership function in user databases, while
     // the general function documentation says it can return 0 there. Only a positive result grants admission;
-    // 0/NULL never establish task absence. No virtual-master, service-objective or owner-name probe is made.
+    // 0/NULL never establish task absence. No virtual-master or owner-name probe is made.
     // https://learn.microsoft.com/azure/azure-sql/database/security-server-roles#c-complete-example-add-a-login-to-a-server-level-role-retrieve-metadata-for-role-membership-and-permissions-and-run-a-test-query
     let permission = task_visibility();
     format!(
@@ -66,7 +66,7 @@ pub fn observation(
 }
 
 pub fn task_visibility() -> &'static str {
-    super::super::visibility::server_state()
+    super::super::visibility::SERVER_STATE
 }
 
 /// A durable focus admits only its original native request. It never selects a replacement population.

@@ -114,7 +114,7 @@ impl HeldRequest for TaskSpaceRequest {
                 context,
                 snapshot,
                 unread_counts: captured.unread_counts,
-                complete_scope: !captured.limited && captured.context_complete,
+                complete_scope: !captured.limited && !captured.partly_visible && captured.context_complete,
                 error_code: captured.context_error_code,
             },
             proof,

@@ -104,6 +104,10 @@ pub(crate) fn limitations<Owner>(evidence: &WorkerStarvationEvidence<Owner>) -> 
     if evidence.tasks_limited || evidence.waits_limited {
         reasons.push(message!("view.worker_starvation.limited"));
     }
+    if evidence.partly_visible {
+        reasons.push(message!("view.worker_starvation.partly_visible"));
+        reasons.push(crate::activity::reads::visibility::missing_right());
+    }
     if evidence.unassigned_threadpool_waits > 0 {
         reasons.push(message!("view.worker_starvation.unassigned", count = evidence.unassigned_threadpool_waits));
     }
@@ -158,6 +162,7 @@ mod tests {
             blocking: vec![],
             tasks_limited: true,
             waits_limited: false,
+            partly_visible: false,
             unqualified_requests: 1,
             unverified_worker_bindings: 0,
         }
@@ -199,6 +204,16 @@ mod tests {
         let partial = ReportText::from(message!("view.worker_starvation.partial"));
         assert!(limits(SourceState::Partial).contains(&partial));
         assert!(!limits(SourceState::Collected).contains(&partial));
+    }
+
+    #[test]
+    fn a_part_of_the_workers_is_named_with_the_right_that_shows_them_all() {
+        let mut evidence = partial_actor_evidence();
+        let part = message!("view.worker_starvation.partly_visible");
+        let right = crate::activity::reads::visibility::missing_right();
+        assert!(!limitations(&evidence).contains(&part) && !limitations(&evidence).contains(&right));
+        evidence.partly_visible = true;
+        assert!(limitations(&evidence).contains(&part) && limitations(&evidence).contains(&right));
     }
 
     #[test]

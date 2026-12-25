@@ -360,7 +360,7 @@ pub fn query(identity: IdentityDetail, detail: Detail) -> String {
     };
     let page = match detail {
         Detail::Authority | Detail::Activity => String::new(),
-        Detail::TaskSpace => format!(",{} AS task_space_permission", crate::activity::TASK_SPACE_PERMISSION),
+        Detail::TaskSpace => format!(",{} AS task_space_permission", crate::activity::reads::visibility::SERVER_STATE),
         Detail::PageLookup => {
             ",CASE WHEN OBJECT_ID('sys.dm_db_page_info') IS NOT NULL THEN 1 ELSE 0 END AS page_info_available,CASE WHEN HAS_PERMS_BY_NAME(DB_NAME(),'DATABASE','VIEW DATABASE STATE')=1 OR HAS_PERMS_BY_NAME(DB_NAME(),'DATABASE','VIEW DATABASE PERFORMANCE STATE')=1 THEN 1 ELSE 0 END AS page_permission".to_owned()
         }

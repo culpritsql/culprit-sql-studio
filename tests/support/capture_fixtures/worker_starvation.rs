@@ -256,6 +256,7 @@ pub fn worker_starvation_result(
         requests: vec![victim, blocked, parallel, external],
         tasks_limited: false,
         waits_limited: false,
+        partly_visible: false,
     };
     assert!(point.is_valid());
     let row = culprit_core::Observation::sample(
