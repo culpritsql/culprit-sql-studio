@@ -204,9 +204,10 @@ impl IncidentSample<'_> {
 impl super::IncidentExplanations<'_> {
     /// What the activity poll itself recorded about a request that no report has explained.
     pub(super) fn recorded_request(
-        first: &NativeProjection<'_>,
+        activity: &super::activity::Activity<'_>,
         request: &ActivityObservation,
         episode: &DiagnosticEpisode,
+        answers: Option<&super::Answers>,
         owner: super::Engine,
     ) -> Result<Explanation> {
         let trouble = match &episode.signal {
@@ -214,10 +215,9 @@ impl super::IncidentExplanations<'_> {
             DiagnosticSignal::Engine(EngineSignal::Mssql(signal)) => unanswered::Trouble::Wait(signal),
             shared => unanswered::Trouble::Condition(shared.request_condition()),
         };
-        let activity = super::activity::recorded(first)?;
         let frame = activity.frame()?;
         let place = crate::blocking::place_in(&frame, &request.key);
-        unanswered::explain(trouble, episode.lifecycle, episode.issue.as_ref(), &frame, &place, request)
+        unanswered::explain(trouble, episode.lifecycle, episode.issue.as_ref(), &frame, &place, request, answers)
     }
 }
 

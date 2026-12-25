@@ -27,6 +27,9 @@ use culprit_protocol::{
 /// The host supplies the query identity union used by the registered engine interpreters.
 pub type Explanation = culprit_protocol::derived_diagnosis::explanation::IncidentExplanation<DerivedIncidentQuery>;
 
+/// What a server said about the sessions of a chain.
+type Answers = culprit_protocol::activity::ActivityBlockingFocusResult<ActivityObservation>;
+
 pub(super) mod source_answers;
 #[cfg(test)]
 mod tests;
@@ -155,7 +158,8 @@ impl<'a> IncidentExplanations<'a> {
             let owner = roster.require(&basis.source().target.engine())?;
             if let TelemetryRecord::Activity(actor) = &basis.records()[position].row().record {
                 if unexplained {
-                    let mut recorded = Self::recorded_request(basis, actor, episode, owner)?;
+                    let poll = activity::recorded(basis)?;
+                    let mut recorded = Self::recorded_request(&poll, actor, episode, self.answers(episode)?, owner)?;
                     if explanation.mechanism.is_some() {
                         // An answer about the whole database gave the cause. It doesn't name the request that waited.
                         recorded = Explanation { victim_summary: recorded.victim_summary, ..Explanation::default() };
@@ -179,8 +183,7 @@ impl<'a> IncidentExplanations<'a> {
                 let (analysis, issue) = (episode.analysis, episode.issue.as_ref());
                 let missing = culprit_checks::blocking::about_missing_texts(&explanation.participants, analysis, issue);
                 let earlier = culprit_checks::blocking::about_earlier_texts(&explanation.participants);
-                let answers = self.texts(episode.statements.as_ref())?;
-                let left_out = answers.and_then(|read| culprit_checks::blocking::about_left_out(read.result));
+                let left_out = self.answers(episode)?.and_then(culprit_checks::blocking::about_left_out);
                 earlier
                     .into_iter()
                     .chain(missing)
@@ -203,10 +206,15 @@ impl<'a> IncidentExplanations<'a> {
         let recorded = activity::recorded(poll)?;
         let frame = recorded.frame()?;
         let resource = episode.signal.contended_resource();
-        let answers = self.texts(episode.statements.as_ref())?.map(|read| read.result);
+        let answers = self.answers(episode)?;
         let earlier = self.texts(episode.earlier_texts.as_ref())?;
         let seen = SeenAt::from(&frame).with_answers(answers).with_earlier(earlier);
         culprit_checks::blocking::taking_part(&seen, &actor.key, resource).map(Some)
+    }
+
+    /// What the server said about the chain when it was asked for this incident.
+    fn answers<'r>(&'r self, episode: &'r DiagnosticEpisode) -> Result<Option<&'r Answers>> {
+        Ok(self.texts(episode.statements.as_ref())?.map(|read| read.result))
     }
 
     /// What this capture brought back of the statements that a poll had named.

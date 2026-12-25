@@ -3,14 +3,23 @@ use crate::{
     activity::MssqlActivityPoint,
     test_support::{
         activity::{ActivitySource, frame, idle, receipts},
-        page_waits::{request, waiting},
+        page_waits::{identified_request, request, waiting},
         request_memory::context,
     },
 };
-use culprit_model::{Counter, identity::SessionLifecycle, wait_resources::WaitResourceKind};
+use culprit_model::{
+    Counter, NativeIdentity,
+    derived_diagnosis::DerivedLockBasis,
+    identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership, SessionLifecycle},
+    wait_resources::{ObservedWaitResource, WaitResourceKind},
+};
 use culprit_protocol::{
     UnknownWaitOwner,
-    activity::{ActivitySessionContext, ActivityWait},
+    activity::{
+        ActivitySessionContext, ActivityWait, BlockingClosureDescription, BlockingClosureStatus, ChainAnswer,
+        ChainMember, HeldLock, LockedObject,
+    },
+    derived_diagnosis::participants::DerivedUnproven,
 };
 
 fn waits(session: &str, native: &str, elapsed: Option<u64>, owners: Vec<ActivityWaitOwner>) -> MssqlActivityPoint {
@@ -80,12 +89,24 @@ fn explained(
     place: &Found<'_>,
     complete: bool,
 ) -> Words {
+    explained_with(trouble, request, (lifecycle, issue), place, complete, None)
+}
+
+fn explained_with(
+    trouble: Trouble<'_>,
+    request: &MssqlActivityPoint,
+    (lifecycle, issue): (DiagnosticLifecycle, Option<&DiagnosticAnalysisIssue>),
+    place: &Found<'_>,
+    complete: bool,
+    answers: Option<&ActivityBlockingFocusResult<MssqlActivityPoint>>,
+) -> Words {
     let rows = std::slice::from_ref(request);
     let context = context();
     let source = ActivitySource::read(&context, &context.observed_from, rows.len());
     let receipts = receipts(&source, rows);
     let frame = frame(&source, rows, &receipts, complete);
-    let explanation: IncidentExplanation<()> = explain(trouble, lifecycle, issue, &frame, place, request).unwrap();
+    let explanation: IncidentExplanation<()> =
+        explain(trouble, lifecycle, issue, &frame, place, request, answers).unwrap();
     let text = |message: Option<Message>| message.map(|message| message.render());
     Words {
         victim: text(explanation.victim_summary).unwrap_or_default(),
@@ -266,7 +287,7 @@ fn a_poll_that_was_cut_off_says_how_many_sessions_it_shows() {
         let frame = frame(source, &rows, &receipts, true);
         let place = behind(node(&blocker, WaitPosition::LastKnown));
         let explanation: IncidentExplanation<()> =
-            explain(trouble, DiagnosticLifecycle::Active, None, &frame, &place, &rows[row]).unwrap();
+            explain(trouble, DiagnosticLifecycle::Active, None, &frame, &place, &rows[row], None).unwrap();
         explanation.mechanism.unwrap().render()
     };
     assert!(!said(&source, BLOCKED, 0).contains("sessions"));
@@ -431,4 +452,64 @@ fn a_blocker_that_waits_for_no_single_session_says_only_that_it_waited() {
 fn an_incident_without_a_condition_says_nothing() {
     let said = words_alone(Trouble::Condition(None), &idle("52", "7001"));
     assert!(said.victim.is_empty() && said.mechanism.is_none() && said.action.is_none());
+}
+
+/// The wait was over before anybody could ask. SQL Server still knew what the lock was on, and who had taken it.
+#[test]
+fn a_lock_wait_that_is_over_says_what_the_follow_up_still_found() {
+    let blocker = idle("52", "7001");
+    let mut waiter = waits("61", "LCK_M_S", Some(3_000), vec![blocked_by(&blocker)]);
+    let resource =
+        |native: &str| ObservedWaitResource { kind: WaitResourceKind::DataLock, native: NativeIdentity::new(native) };
+    waiter.wait.as_mut().unwrap().identified_resources = vec![resource("KEY: 5:42 (8194443284a0)")];
+    let said_of = |of: &str, on: Option<(&str, Option<&str>)>, lock: LockTaker| {
+        let mut waited = ChainAnswer::about(&ChainMember::of(&waiter));
+        waited.waited_for = on.map(|(native, index)| LockedObject {
+            resource: resource(native),
+            name: "dbo.orders".into(),
+            index: index.map(str::to_owned),
+            kind: None,
+            seen_at: "2026-11-13T10:00:00Z".into(),
+        });
+        let mut held = ChainAnswer::about(&ChainMember::of(&blocker));
+        held.lock = Some(lock);
+        held.held = Some(HeldLock {
+            seen_at: "2026-11-13T10:00:00Z".into(),
+            transaction: "900".into(),
+            resource: resource(of),
+            mode: None,
+        });
+        let answers = ActivityBlockingFocusResult {
+            focus: identified_request(),
+            left_out: 0,
+            answers: vec![waited, held],
+            binding: FocusedRequestBinding::ParticipantMissing,
+            membership: FocusedRequestMembership::NotObserved,
+            request_end: BlockingRequestState::Missing,
+            closure: BlockingClosureDescription {
+                status: BlockingClosureStatus::Observed,
+                max_lookups: 1,
+                max_depth: 1,
+                max_participants: 2,
+            },
+        };
+        let (state, place) = ((DiagnosticLifecycle::Resolved, None), behind(node(&blocker, WaitPosition::End)));
+        explained_with(BLOCKED, &waiter, state, &place, true, Some(&answers)).mechanism.unwrap()
+    };
+    let said = |on, lock| said_of("KEY: 5:42 (8194443284a0)", on, lock);
+    let taken = || LockTaker::LastRequest { basis: DerivedLockBasis::ServerListed };
+    let unclear = || LockTaker::Unknown { reason: DerivedUnproven::StatementChanged };
+    let key = Some(("KEY: 5:42 (8194443284a0)", Some("PK_orders")));
+    let whole = "Session 61 waited for a lock on dbo.orders (index PK_orders).";
+    assert!(said(key, taken()).ends_with(whole), "{}", said(key, taken()));
+    let open = said(key, unclear());
+    assert!(open.ends_with(&format!("{whole} It isn't known which statement took that lock.")), "{open}");
+    assert_eq!(said_of("OBJECT: 5:42:0", key, taken()), open, "the session at the end took another lock");
+    assert!(said(None, taken()).ends_with("It isn't known which table or row was locked."));
+    let nothing = "It isn't known which table or row was locked and which statement had locked it.";
+    // The name of something else that a session in the chain waited for says nothing about this lock.
+    for on in [None, Some(("OBJECT: 5:42:0", None))] {
+        let said = said(on, unclear());
+        assert!(said.ends_with(nothing), "{said}");
+    }
 }

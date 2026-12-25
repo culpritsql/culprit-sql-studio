@@ -10,7 +10,9 @@ use culprit_model::{
 };
 use culprit_protocol::{
     ActivityCondition, ActivityWaitOwner, DiagnosticLifecycle, TransactionWaitOwner,
-    activity::{ActivityFrameEvidence, ActivityLock, NativeSessionDetails, RequestPoint},
+    activity::{
+        ActivityBlockingFocusResult, ActivityFrameEvidence, ActivityLock, LockTaker, NativeSessionDetails, RequestPoint,
+    },
     blocking::{WaitNode, WaitPlace, WaitPosition},
     collector_fleet::DiagnosticAnalysisIssue,
     derived_diagnosis::explanation::IncidentExplanation,
@@ -24,7 +26,7 @@ pub enum Trouble<'a> {
 }
 
 /// `lifecycle` and `issue` say whether the cause can still become known. `place` is where the request, or the session
-/// that blocked others, stood in this poll.
+/// that blocked others, stood in this poll. `answers` are what SQL Server still said about them when the wait was over.
 pub fn explain<Q, N: NativeSessionDetails, L: ActivityLock, Source>(
     trouble: Trouble<'_>,
     lifecycle: DiagnosticLifecycle,
@@ -32,6 +34,7 @@ pub fn explain<Q, N: NativeSessionDetails, L: ActivityLock, Source>(
     frame: &ActivityFrameEvidence<'_, RequestPoint<N, L>, Source>,
     place: &Place<'_, N, L>,
     request: &RequestPoint<N, L>,
+    answers: Option<&Answers<N, L>>,
 ) -> Result<IncidentExplanation<Q>> {
     let sought = match trouble {
         Trouble::Wait(MssqlDiagnosticSignal::RequestMemory { .. }) => Sought::Memory,
@@ -47,7 +50,11 @@ pub fn explain<Q, N: NativeSessionDetails, L: ActivityLock, Source>(
     };
     // The incident of a lock wait stands for everybody behind the same session.
     let others = (sought == Sought::Lock && place.waiters > 1).then(|| waiting_for(frame, place)).flatten();
-    let mut words = sought.words(wait_end(issue, lifecycle), place, request, others);
+    let cause = match (sought, answers) {
+        (Sought::Lock, Some(answers)) => about_lock(request, answers),
+        _ => None,
+    };
+    let mut words = sought.words(wait_end(issue, lifecycle), place, request, others, cause);
     if place.blocker.is_some()
         && let Some(missing) = cut_off(frame)
     {
@@ -66,6 +73,32 @@ fn cut_off<N: NativeSessionDetails, L: ActivityLock, Source>(
 }
 
 type Place<'a, N, L> = WaitPlace<'a, RequestPoint<N, L>>;
+type Answers<N, L> = ActivityBlockingFocusResult<RequestPoint<N, L>>;
+
+/// What was locked, and that nobody knows the rest. `None` if the answers say nothing about the lock. The statement that
+/// took it stands with its session, so no sentence repeats it here.
+fn about_lock<N, L>(request: &RequestPoint<N, L>, answers: &Answers<N, L>) -> Option<Message> {
+    let wanted = request.wait.iter().flat_map(|wait| &wait.identified_resources).collect::<Vec<_>>();
+    let object = wanted.iter().find_map(|resource| answers.object_behind(resource));
+    // Somebody further down the chain can have taken another lock.
+    let taken = answers.answers.iter().any(|answer| {
+        let is_known = !matches!(answer.lock, None | Some(LockTaker::Unknown { .. }));
+        is_known && answer.held.as_ref().is_some_and(|held| wanted.contains(&&held.resource))
+    });
+    let (session, name) = (request.key.session.id.as_str(), |name: &str| MessageValue::name(name));
+    Some(match (object, taken) {
+        (None, false) => return None,
+        (None, true) => message!("view.unanswered.lock_object_unknown"),
+        (Some(object), _) => message!(
+            "view.unanswered.locked_object",
+            session = session,
+            object = name(&object.name),
+            has_index = MessageValue::keyword(if object.index.is_some() { "yes" } else { "no" }),
+            index = name(object.index.as_deref().unwrap_or_default()),
+            taken = MessageValue::keyword(if taken { "yes" } else { "no" })
+        ),
+    })
+}
 
 /// The session needed nothing. Others waited for it, because it left a transaction open and ran nothing.
 fn idle_blocker<Q, N: NativeSessionDetails, L: ActivityLock, Source>(
@@ -132,6 +165,7 @@ impl Sought {
         place: &Place<'_, N, L>,
         request: &RequestPoint<N, L>,
         others: Option<Message>,
+        cause: Option<Message>,
     ) -> IncidentExplanation<Q> {
         let who = client(&request.key.session.id, request.client.as_ref());
         let affected: Vec<_> = self.waited(request).into_iter().chain(who).chain(others).collect();
@@ -145,11 +179,11 @@ impl Sought {
             None if self == Self::Lock => details.push(message!("view.unanswered.no_blocker")),
             None => {}
         }
-        details.push(match self {
+        details.push(cause.unwrap_or_else(|| match self {
             Self::End => message!("view.unanswered.long_request_cause", end = end),
             Self::Lock => message!("view.unanswered.lock_cause", end = end),
             _ => message!("view.page_waits.unexplained.cause", end = end),
-        });
+        }));
         IncidentExplanation {
             victim_summary,
             mechanism: Some(Message::paragraph(details)),
