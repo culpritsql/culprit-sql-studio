@@ -3,7 +3,6 @@
 use crate::facts::required::RequiredAnswers;
 use crate::facts::singleton::{is_maintenance, snapshot_field};
 use crate::redact::SourceLabels;
-use crate::retained_synthesis::collected_evidence::own::RecordInScan;
 use crate::telemetry::publication::PreparedNative;
 use culprit_model::MeasurementScope;
 use culprit_model::Result;
@@ -25,7 +24,6 @@ use crate::facts::EngineFact;
 use crate::telemetry::*;
 use crate::{Observation, ObservationBody, SnapshotDraft as Snapshot};
 use culprit_postgres_knowledge::maintenance::FreezeAge;
-use culprit_postgres_knowledge::own_scans::MaintenanceRead;
 use culprit_postgres_knowledge::request_work::copy::PostgresCopyWorkObservation;
 use culprit_postgres_knowledge::retention::cleanup::{CleanupRow, RetentionRow};
 
@@ -43,18 +41,6 @@ impl EngineFact {
     pub fn as_multixact(&self) -> Option<&FreezeAge> {
         let Self::Postgres(fact) = self else { return None };
         fact.as_multixact()
-    }
-}
-
-impl RecordInScan for MaintenanceRead {
-    fn record(self, snapshot: &mut Snapshot) {
-        let Self { retention, freeze_age } = self;
-        if let Some(retention) = retention {
-            snapshot.pressure.get_or_insert_with(Default::default).native.retention = Some(retention);
-        }
-        if let Some(age) = freeze_age {
-            push_multixact(snapshot, age);
-        }
     }
 }
 
@@ -274,6 +260,7 @@ pub fn multixacts(snapshot: &Snapshot) -> impl Iterator<Item = &FreezeAge> {
     })
 }
 
+#[cfg(test)]
 pub fn push_multixact(snapshot: &mut Snapshot, age: FreezeAge) {
     snapshot.observations.push(Observation::database(
         crate::source_id::MULTIXACTS,

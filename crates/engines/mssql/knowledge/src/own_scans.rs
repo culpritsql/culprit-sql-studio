@@ -5,7 +5,8 @@ use crate::{
     backup_history,
     catalog::{
         database_properties::{DATABASE_PROPERTIES_SOURCE, DatabasePropertiesRead},
-        index_operations::summary::{self, Summary},
+        index_operations::summary,
+        projection::MssqlIndexExt,
     },
     check_list::MssqlCheck,
     dataset::{DatabaseAnalysis, DatasetRules, MssqlDataset},
@@ -37,21 +38,24 @@ use culprit_protocol::{
     activity::{ActivityLock, RequestPoint, RequestSession},
     captured_snapshot::OperationalSource,
     saved_scan::{
-        DatabaseWaits, SavedCapture, SavedRow, SavedScans, SavedSource, ScanAnswer, ScanParts, ScanRead, ScanSources,
-        ScanUse,
+        DatabaseWaits, OwnParts, SavedCapture, SavedRow, SavedScans, SavedSource, ScanAnswer, ScanParts, ScanRead,
+        ScanSources, ScanUse,
     },
     source_observation::CollectionSource,
     wait_semantics::{WaitCounterObservation, counters::WaitCounterRead},
 };
+use std::convert::Infallible;
 
 type Fact<Session, Lock, Source, Row> = MssqlFact<RequestPoint<Session, Lock>, Source, Row>;
-type Parts<Session, Lock, Source, Row> = Result<ScanParts<Fact<Session, Lock, Source, Row>, SavedFacts>>;
+type Parts<Session, Lock, Source, Row> = Result<ScanParts<Fact<Session, Lock, Source, Row>, MssqlParts>>;
 
 /// What only a scan of SQL Server has a place for.
-#[derive(Default)]
-pub struct SavedFacts {
-    pub scan: Option<MssqlSnapshotFacts>,
-    pub index_counters: Option<Summary>,
+pub enum MssqlParts {}
+
+impl OwnParts for MssqlParts {
+    type Scan = MssqlSnapshotFacts;
+    type Pressure = Infallible;
+    type Index = MssqlIndexExt;
 }
 
 /// A host's capture, as these reads take it.
@@ -80,7 +84,7 @@ where
     Source: ScanSource<Row> + 'static,
     Row: ScanRow<Self> + 'static,
 {
-    type Recorded = SavedFacts;
+    type Recorded = MssqlParts;
 
     fn use_in_scan(source: SavedSource<MssqlDataset>) -> ScanAnswer<Self, Source, Row> {
         use DatasetFields::*;
@@ -195,8 +199,7 @@ where
     let advised = read.iter().flat_map(|read| &read.advice_positions);
     parts.measured = advised.map(|&position| (FindingCause::PlanCache, position)).collect();
     let plan_cache = read.map(|read| read.application);
-    let scan = Some(MssqlSnapshotFacts { plan_cache, ..Default::default() });
-    parts.recorded = Some(SavedFacts { scan, ..Default::default() });
+    parts.recorded = Some(MssqlSnapshotFacts { plan_cache, ..Default::default() });
     Ok(parts)
 }
 
@@ -274,7 +277,7 @@ where
         Ok(outcome)
     });
     let mut parts = ScanParts::new(ScanSources::Explained(outcomes.collect::<Result<_>>()?));
-    parts.recorded = Some(SavedFacts { index_counters: Some(summary), ..Default::default() });
+    parts.catalog = Some(Box::new(move |catalog| summary.record(catalog)));
     Ok(parts)
 }
 
@@ -297,8 +300,7 @@ where
     let (tuning, outcomes) = TuningAdvice::from_saved(sources, &rows, capture.complete, readable)?;
     let mut parts = ScanParts::new(ScanSources::Explained(outcomes));
     parts.delivers = crate::sources::QUERY_STORE.delivers;
-    let scan = tuning.map(|tuning| MssqlSnapshotFacts { tuning: Some(tuning), ..Default::default() });
-    parts.recorded = Some(SavedFacts { scan, ..Default::default() });
+    parts.recorded = tuning.map(|tuning| MssqlSnapshotFacts { tuning: Some(tuning), ..Default::default() });
     Ok(parts)
 }
 

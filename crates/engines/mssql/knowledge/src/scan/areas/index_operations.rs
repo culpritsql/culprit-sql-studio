@@ -1,8 +1,28 @@
 //! Only confirmed catalogue reads can contribute forwarded fetches or contention.
 use crate::catalog::index_operations::summary::CounterSource;
-use crate::catalog::projection::{ProjectedIndex, ProjectedTable};
+use crate::catalog::projection::{MssqlIndexExt, ProjectedIndex, ProjectedTable};
 use crate::catalog::reads::index_operations::application;
-use culprit_model::Coverage;
+use culprit_model::{
+    Coverage,
+    catalog::{IndexStat, TableStat},
+};
+use culprit_protocol::saved_scan::ScanCatalog;
+
+/// The tables and indexes of a live scan, before the host has them.
+struct Acquired<'a> {
+    tables: &'a mut [ProjectedTable],
+    indexes: &'a mut [ProjectedIndex],
+}
+
+impl ScanCatalog<MssqlIndexExt> for Acquired<'_> {
+    fn each_table(&mut self, edit: &mut dyn FnMut(&mut TableStat)) {
+        self.tables.iter_mut().for_each(|table| edit(&mut table.row));
+    }
+
+    fn each_index(&mut self, edit: &mut dyn FnMut(&IndexStat, &mut Option<MssqlIndexExt>)) {
+        self.indexes.iter_mut().for_each(|index| edit(&index.row, &mut index.native));
+    }
+}
 
 pub async fn collect(
     sessions: &impl crate::scan::ScanSessions,
@@ -22,14 +42,7 @@ pub async fn collect(
             }
         }
         Ok(summary) => {
-            for table in tables {
-                table.row.forwarded_fetches = summary.forwarded_fetches(&table.row.schema, &table.row.name);
-            }
-            for index in indexes {
-                if let Some(contention) = summary.contention(&index.row.schema, &index.row.table, &index.row.name) {
-                    index.native.get_or_insert_default().contention = Some(contention.clone());
-                }
-            }
+            summary.record(&mut Acquired { tables, indexes });
             for CounterSource { source, rows, gap } in summary.sources() {
                 coverage.completed(source, rows);
                 if let Some(gap) = gap {

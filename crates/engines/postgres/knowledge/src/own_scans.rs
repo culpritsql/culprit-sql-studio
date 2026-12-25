@@ -17,19 +17,23 @@ use culprit_protocol::{
     DatasetFields::*,
     captured_snapshot::OperationalSource,
     saved_scan::{
-        SavedCapture, SavedRow, SavedScans, SavedSource, ScanAnswer, ScanParts, ScanRead, ScanSources, ScanUse,
+        OwnParts, SavedCapture, SavedRow, SavedScans, SavedSource, ScanAnswer, ScanParts, ScanRead, ScanSources,
+        ScanUse,
     },
 };
+use std::convert::Infallible;
 
 const DATABASE_AGE: &str = "pg_database";
 const MULTIXACT_AGE: &str = "mxid_age";
 const MULTIXACT_FREEZE_MAX_AGE: &str = "autovacuum_multixact_freeze_max_age";
 
 /// What only a scan of PostgreSQL has a place for.
-#[derive(Default)]
-pub struct MaintenanceRead {
-    pub retention: Option<RetentionSnapshot>,
-    pub freeze_age: Option<FreezeAge>,
+pub enum PostgresParts {}
+
+impl OwnParts for PostgresParts {
+    type Scan = Infallible;
+    type Pressure = RetentionSnapshot;
+    type Index = Infallible;
 }
 
 impl<Observed, Focus, Actor, Original, Conflicts, Replay, Source, Row> SavedScans<Source, Row>
@@ -39,7 +43,7 @@ where
     Source: OperationalSource<Row> + 'static,
     Row: SavedRow + RetentionRow + 'static,
 {
-    type Recorded = MaintenanceRead;
+    type Recorded = PostgresParts;
 
     fn use_in_scan(source: SavedSource<PostgresDataset>) -> ScanAnswer<Self, Source, Row> {
         match source {
@@ -48,7 +52,7 @@ where
                 ScanUse::NotCollected
             }
             SavedSource::Snapshot(dataset) => match dataset {
-                Operational => ScanUse::Read(ScanRead::Rows(operational)),
+                Operational => ScanUse::Read(ScanRead::Rows(|capture| operational(capture, Self::MultixactFreezeAge))),
                 Cleanup => ScanUse::Read(ScanRead::Rows(cleanup)),
                 StatementCounters | Settings | Sequences | Tables | Indexes | Columns | Statistics | ForeignKeys
                 | CheckConstraints | Triggers | Partitions => ScanUse::Shared,
@@ -70,7 +74,8 @@ where
 /// The age of the oldest MultiXact, and the connections since the last reset.
 fn operational<Own, Source: OperationalSource<Row>, Row: SavedRow>(
     capture: &SavedCapture<'_, Own, Source, Row>,
-) -> Result<ScanParts<Own, MaintenanceRead>> {
+    fact: fn(FreezeAge) -> Own,
+) -> Result<ScanParts<Own, PostgresParts>> {
     let sources = coverage(capture)?;
     let mut ages = capture.counters_of(DATABASE_AGE);
     let (age, more) = (ages.next(), ages.next().is_some());
@@ -88,7 +93,7 @@ fn operational<Own, Source: OperationalSource<Row>, Row: SavedRow>(
             freeze_max_age: capture.numeric_setting(MULTIXACT_FREEZE_MAX_AGE),
         })
     });
-    parts.recorded = Some(MaintenanceRead { freeze_age, ..Default::default() });
+    parts.observed = freeze_age.map(|age| (MULTIXACTS.name, fact(age))).into_iter().collect();
     Ok(parts)
 }
 
@@ -99,7 +104,7 @@ fn freeze_outcome(read: &StateSourceCoverage, rows: usize, complete: bool) -> Re
 
 fn cleanup<Own, Source: OperationalSource<Row>, Row: RetentionRow>(
     capture: &SavedCapture<'_, Own, Source, Row>,
-) -> Result<ScanParts<Own, MaintenanceRead>> {
+) -> Result<ScanParts<Own, PostgresParts>> {
     let mut parts = ScanParts::new(ScanSources::AsRead);
     let rows = capture.rows().map(RetentionRow::retention_row);
     let Some(retention) = RetentionSnapshot::from_rows(coverage(capture)?, rows, capture.complete)? else {
@@ -108,7 +113,7 @@ fn cleanup<Own, Source: OperationalSource<Row>, Row: RetentionRow>(
     let mut pressure = ScanPressure::default();
     project_cleanup(&mut pressure, retention);
     parts.pressure = Some(pressure.base);
-    parts.recorded = Some(MaintenanceRead { retention: pressure.native.retention, ..Default::default() });
+    parts.own_pressure = pressure.native.retention;
     Ok(parts)
 }
 

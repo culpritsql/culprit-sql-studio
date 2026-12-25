@@ -10,7 +10,7 @@ use crate::{
 };
 use culprit_model::{
     Capability, CheckId, Result, SourceOutcome,
-    catalog::{MissingIndex, Setting},
+    catalog::{IndexStat, MissingIndex, Setting, TableStat},
     derived_diagnosis::EvidenceUse,
     finding::FindingCause,
     native_counters::NativeCounterSet,
@@ -18,6 +18,7 @@ use culprit_model::{
     resources::{Pressure, SequenceCapacity, SpaceUsage},
     waits::NamedWait,
 };
+use std::convert::Infallible;
 
 /// Every kind of capture that a source can give. What Culprit writes about itself isn't here.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -135,8 +136,35 @@ pub enum ScanSources {
     Explained(Vec<SourceOutcome>),
 }
 
+/// The parts of a scan that only one engine has. The host keeps each at its place and doesn't look inside.
+pub trait OwnParts {
+    /// Kept once for the whole scan.
+    type Scan;
+    /// Kept beside the pressure that every engine can report.
+    type Pressure;
+    /// Kept on each index.
+    type Index;
+}
+
+/// An engine that has no such part.
+impl OwnParts for Infallible {
+    type Scan = Infallible;
+    type Pressure = Infallible;
+    type Index = Infallible;
+}
+
+/// The tables and indexes that a scan already has.
+pub trait ScanCatalog<Index> {
+    fn each_table(&mut self, edit: &mut dyn FnMut(&mut TableStat));
+    /// With what the engine keeps on the index.
+    fn each_index(&mut self, edit: &mut dyn FnMut(&IndexStat, &mut Option<Index>));
+}
+
+/// Adds what was counted on tables and indexes to those that a scan already has.
+pub type EditCatalog<Index> = Box<dyn FnOnce(&mut dyn ScanCatalog<Index>)>;
+
 /// What one capture adds to a scan. Each field is one place there.
-pub struct ScanParts<Own, Recorded> {
+pub struct ScanParts<Own, Recorded: OwnParts> {
     pub sources: ScanSources,
     /// What the capture supplies even if it has no rows. A check that needs one of these doesn't run without it.
     pub delivers: &'static [Capability],
@@ -149,15 +177,18 @@ pub struct ScanParts<Own, Recorded> {
     pub suggested_indexes: Option<Vec<MissingIndex>>,
     pub upkeep: Option<UpkeepReading>,
     pub facts: Vec<Own>,
-    /// What the engine records once for a whole scan.
-    pub recorded: Option<Recorded>,
+    /// Facts that a scan can have several of, each with the source that a live scan reads it from.
+    pub observed: Vec<(&'static str, Own)>,
+    pub recorded: Option<Recorded::Scan>,
+    pub own_pressure: Option<Recorded::Pressure>,
+    pub catalog: Option<EditCatalog<Recorded::Index>>,
     pub measured: Vec<MeasuredRow>,
 }
 
 /// The row that a finding with this cause rests on, by its position in the capture.
 pub type MeasuredRow = (FindingCause, usize);
 
-impl<Own, Recorded> ScanParts<Own, Recorded> {
+impl<Own, Recorded: OwnParts> ScanParts<Own, Recorded> {
     pub fn new(sources: ScanSources) -> Self {
         Self {
             sources,
@@ -169,7 +200,10 @@ impl<Own, Recorded> ScanParts<Own, Recorded> {
             suggested_indexes: None,
             upkeep: None,
             facts: Vec::new(),
+            observed: Vec::new(),
             recorded: None,
+            own_pressure: None,
+            catalog: None,
             measured: Vec::new(),
         }
     }
@@ -183,7 +217,7 @@ pub struct DatabaseWaits {
 
 type ReadRows<Own, Source, Row, Recorded> = fn(&SavedCapture<'_, Own, Source, Row>) -> Result<ScanParts<Own, Recorded>>;
 
-pub enum ScanRead<Own, Source, Row, Recorded> {
+pub enum ScanRead<Own, Source, Row, Recorded: OwnParts> {
     Rows(ReadRows<Own, Source, Row, Recorded>),
     /// The rows are the engine's own facts, for a capture that keeps nothing else. The engine explains their sources.
     Facts(ReadRows<Own, Source, Own, Recorded>),
@@ -196,7 +230,7 @@ pub type ScanAnswer<Own, Source, Row> = ScanUse<ScanRead<Own, Source, Row, <Own 
 
 /// An engine's facts, and what a scan does with each kind of capture that they come from.
 pub trait SavedScans<Source, Row>: FactOwner + 'static {
-    type Recorded;
+    type Recorded: OwnParts;
     fn use_in_scan(source: SavedSource<Self::Dataset>) -> ScanAnswer<Self, Source, Row>;
 }
 

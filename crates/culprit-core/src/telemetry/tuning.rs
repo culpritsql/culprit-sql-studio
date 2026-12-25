@@ -60,9 +60,13 @@ pub struct TuningObservation {
     pub fact: TuningFact,
 }
 impl TuningObservation {
-    pub fn is_valid(&self) -> bool {
+    pub fn own_fact(&self) -> &crate::facts::EngineFact {
         let TuningFact::Engine(fact) = &self.fact;
-        fact.tuning_evidence().is_some_and(|value| value.is_valid_for(&self.source))
+        fact
+    }
+
+    pub fn is_valid(&self) -> bool {
+        self.own_fact().tuning_evidence().is_some_and(|value| value.is_valid_for(&self.source))
     }
 }
 

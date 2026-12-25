@@ -17,6 +17,17 @@ use culprit_yugabyte_knowledge::{
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+/// The place of one engine's own facts in a union.
+macro_rules! own_facts {
+    ($engine:ident($facts:ty) in $union:ty) => {
+        impl From<$facts> for $union {
+            fn from(facts: $facts) -> Self {
+                Self::$engine(Box::new(facts))
+            }
+        }
+    };
+}
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
 #[serde(tag = "engine", content = "facts", rename_all = "lowercase", deny_unknown_fields)]
 #[ts(export)]
@@ -24,11 +35,7 @@ pub enum NativeSnapshotFacts {
     Mssql(Box<MssqlSnapshotFacts>),
 }
 
-impl From<MssqlSnapshotFacts> for NativeSnapshotFacts {
-    fn from(facts: MssqlSnapshotFacts) -> Self {
-        Self::Mssql(Box::new(facts))
-    }
-}
+own_facts!(Mssql(MssqlSnapshotFacts) in NativeSnapshotFacts);
 
 /// Each engine checks that its facts describe the database this snapshot names.
 pub(super) fn validate_native_facts(
@@ -63,11 +70,7 @@ pub enum NativeTableFacts {
     Yugabyte(DocdbTable),
 }
 
-impl From<MssqlTableExt> for NativeTableFacts {
-    fn from(facts: MssqlTableExt) -> Self {
-        Self::Mssql(Box::new(facts))
-    }
-}
+own_facts!(Mssql(MssqlTableExt) in NativeTableFacts);
 
 impl crate::TableStat {
     pub fn mssql(&self) -> Option<&MssqlTableExt> {
@@ -107,9 +110,11 @@ pub enum NativeIndexFacts {
     Yugabyte(DocdbIndex),
 }
 
-impl From<MssqlIndexExt> for NativeIndexFacts {
-    fn from(facts: MssqlIndexExt) -> Self {
-        Self::Mssql(Box::new(facts))
+own_facts!(Mssql(MssqlIndexExt) in NativeIndexFacts);
+
+impl From<NativeIndexFacts> for Option<MssqlIndexExt> {
+    fn from(facts: NativeIndexFacts) -> Self {
+        if let NativeIndexFacts::Mssql(facts) = facts { Some(*facts) } else { None }
     }
 }
 

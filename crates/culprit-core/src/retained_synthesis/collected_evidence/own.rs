@@ -2,12 +2,15 @@
 //! but this file writes there.
 use super::{Result, invalid};
 use crate::{
-    ConnectionOutcomeSnapshot, Observation, ObservationBody, Pressure, SnapshotDraft,
+    ConnectionOutcomeSnapshot, NativeIndexFacts, NativeSnapshotFacts, Observation, ObservationBody, Pressure,
+    SnapshotDraft,
     evidence::NativeProjection,
     facts::EngineFact,
     telemetry::{
-        CollectionDescription, NativeDataset, RowRules, SnapshotDataset, SourceObservation, SourceReadQuestion, TelemetryRecord, TuningFact, TuningObservation, checked_wait_counters,
+        CollectionDescription, NativeDataset, RowRules, SnapshotDataset, SourceObservation, SourceReadQuestion,
+        TelemetryRecord, checked_wait_counters,
     },
+    waits::PressureNative,
 };
 use culprit_evidence::original_projection::{
     coverage::RetainedCoverage,
@@ -16,6 +19,7 @@ use culprit_evidence::original_projection::{
 };
 use culprit_model::{
     EngineId,
+    catalog::{IndexStat, TableStat},
     derived_diagnosis::{DerivedOutputGap, EvidenceUse},
     locate_error,
     native_counters::NativeCounterSet,
@@ -24,22 +28,46 @@ use culprit_model::{
 use culprit_protocol::{
     ObservedSample, ProjectedFindings,
     saved_scan::{
-        SavedRow, DatabaseWaits, MeasuredRow, SavedCapture, SavedScans, SavedSource, ScanAnswer, ScanParts, ScanRead,
-        ScanSources, ScanUse,
+        DatabaseWaits, MeasuredRow, OwnParts, SavedCapture, SavedRow, SavedScans, SavedSource, ScanAnswer, ScanCatalog,
+        ScanParts, ScanRead, ScanSources, ScanUse,
     },
     wait_semantics::{WaitCounterObservation, counters::WaitCounterRead},
 };
+use std::convert::Infallible;
 use std::sync::LazyLock;
 
-/// What an engine records once for a whole scan, and its place there.
-pub(crate) trait RecordInScan {
-    fn record(self, snapshot: &mut SnapshotDraft);
+/// An engine without such a part never makes one.
+macro_rules! none_of_its_own {
+    ($($place:ty),+) => {
+        $(impl From<Infallible> for $place {
+            fn from(never: Infallible) -> Self {
+                match never {}
+            }
+        })+
+    };
+}
+none_of_its_own!(NativeSnapshotFacts, PressureNative, NativeIndexFacts);
+
+impl From<NativeIndexFacts> for Option<Infallible> {
+    fn from(_: NativeIndexFacts) -> Self {
+        None
+    }
 }
 
-/// For an engine that records nothing.
-impl RecordInScan for std::convert::Infallible {
-    fn record(self, _snapshot: &mut SnapshotDraft) {
-        match self {}
+impl<Index> ScanCatalog<Index> for SnapshotDraft
+where
+    NativeIndexFacts: From<Index> + Into<Option<Index>>,
+{
+    fn each_table(&mut self, edit: &mut dyn FnMut(&mut TableStat)) {
+        self.tables.iter_mut().for_each(|table| edit(&mut table.base));
+    }
+
+    fn each_index(&mut self, edit: &mut dyn FnMut(&IndexStat, &mut Option<Index>)) {
+        for index in &mut self.indexes {
+            let mut own = index.native.take().and_then(Into::into);
+            edit(&index.base, &mut own);
+            index.native = own.map(Into::into);
+        }
     }
 }
 
@@ -150,7 +178,10 @@ where
     Own: SavedScans<CollectionDescription, Observation>,
     Self: RowRules,
     EngineFact: From<Own>,
-    Recorded<Own>: RecordInScan,
+    Recorded<Own>: OwnParts,
+    NativeSnapshotFacts: From<<Recorded<Own> as OwnParts>::Scan>,
+    PressureNative: From<<Recorded<Own> as OwnParts>::Pressure>,
+    NativeIndexFacts: From<<Recorded<Own> as OwnParts>::Index> + Into<Option<<Recorded<Own> as OwnParts>::Index>>,
 {
     fn use_in_scan(&self, source: SavedSource<NativeDataset>) -> ScanUse<()> {
         self.answer(source).map(|_| ())
@@ -185,8 +216,8 @@ where
             ScanRead::Facts(explain) => {
                 let source = original.source();
                 let rows = original.records().iter().enumerate().map(|(position, row)| match &row.row().record {
-                    TelemetryRecord::Tuning(TuningObservation { fact: TuningFact::Engine(fact), .. }) => {
-                        Ok((position, (self.fact)(fact).ok_or_else(|| locate_error!(invalid()))?))
+                    TelemetryRecord::Tuning(row) => {
+                        Ok((position, (self.fact)(row.own_fact()).ok_or_else(|| locate_error!(invalid()))?))
                     }
                     _ => Err(locate_error!(invalid())),
                 });
@@ -212,7 +243,10 @@ fn write_parts<Own>(
 where
     Own: SavedScans<CollectionDescription, Observation>,
     EngineFact: From<Own>,
-    Recorded<Own>: RecordInScan,
+    Recorded<Own>: OwnParts,
+    NativeSnapshotFacts: From<<Recorded<Own> as OwnParts>::Scan>,
+    PressureNative: From<<Recorded<Own> as OwnParts>::Pressure>,
+    NativeIndexFacts: From<<Recorded<Own> as OwnParts>::Index> + Into<Option<<Recorded<Own> as OwnParts>::Index>>,
 {
     let ScanParts {
         sources,
@@ -224,7 +258,10 @@ where
         suggested_indexes,
         upkeep,
         facts,
+        observed,
         recorded,
+        own_pressure,
+        catalog,
         measured: selected,
     } = parts;
     match sources {
@@ -245,6 +282,9 @@ where
     if let Some(base) = pressure {
         snapshot.pressure.get_or_insert_with(Pressure::default).base = base;
     }
+    if let Some(own) = own_pressure {
+        snapshot.pressure.get_or_insert_with(Pressure::default).native = own.into();
+    }
     if counts_connections {
         let read = ConnectionOutcomeSnapshot::from_source(source, rows.iter().map(|&(_, row)| row))?;
         snapshot.pressure.get_or_insert_with(Pressure::default).native.connection_outcomes = Some(Box::new(read));
@@ -261,8 +301,14 @@ where
     for fact in facts {
         snapshot.set_own_fact(fact.into())?;
     }
+    let observed =
+        observed.into_iter().map(|(source, fact)| Observation::database(source, ObservationBody::Engine(fact.into())));
+    snapshot.observations.extend(observed);
     if let Some(recorded) = recorded {
-        recorded.record(snapshot);
+        snapshot.native = Some(recorded.into());
+    }
+    if let Some(edit) = catalog {
+        edit(snapshot);
     }
     if let Some(reading) = upkeep {
         snapshot.posture_or_insert_default()?.record(reading);

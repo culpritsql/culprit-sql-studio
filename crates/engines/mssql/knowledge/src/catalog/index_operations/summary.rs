@@ -1,8 +1,10 @@
 //! Scan-only projections: aggregate exact native counters before converting to display numbers.
 use super::{MssqlIndexCounter, MssqlIndexOperations, contention::IndexContention};
+use crate::catalog::projection::MssqlIndexExt;
 use crate::sources::{FORWARDED_FETCHES, INDEX_CONTENTION};
 use MssqlIndexCounter::*;
 use culprit_model::{Result, Source, i18n::Message, message};
+use culprit_protocol::saved_scan::ScanCatalog;
 use std::collections::BTreeMap;
 type TableKey = (String, String);
 type IndexKey = (String, String, String);
@@ -28,6 +30,18 @@ impl Summary {
 
     pub fn contention(&self, schema: &str, table: &str, index: &str) -> Option<&IndexContention> {
         self.contention.get(&(schema.to_owned(), table.to_owned(), index.to_owned()))
+    }
+
+    /// Write each count to the table or index that it was made on.
+    pub fn record(&self, catalog: &mut dyn ScanCatalog<MssqlIndexExt>) {
+        catalog.each_table(&mut |table| {
+            table.forwarded_fetches = self.forwarded_fetches(&table.schema, &table.name);
+        });
+        catalog.each_index(&mut |index, own| {
+            if let Some(contention) = self.contention(&index.schema, &index.table, &index.name) {
+                own.get_or_insert_default().contention = Some(contention.clone());
+            }
+        });
     }
 
     pub fn sources(&self) -> [CounterSource; 2] {

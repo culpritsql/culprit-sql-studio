@@ -5,6 +5,7 @@
 #[cfg(test)]
 export_bindings!(Pressure,);
 
+use culprit_postgres_knowledge::retention::RetentionSnapshot;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -47,7 +48,7 @@ pub struct PressureNative {
     /// Bounded native cleanup retainers and source visibility. Data and catalog horizons remain independent.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
-    pub retention: Option<culprit_postgres_knowledge::retention::RetentionSnapshot>,
+    pub retention: Option<RetentionSnapshot>,
     /// Explicitly requested current execution-memory participants. Missing is never a measured empty source.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -62,6 +63,13 @@ pub struct PressureNative {
     #[ts(optional)]
     pub resource_counters: Option<Vec<culprit_model::native_counters::NativeCounterSet>>,
 }
+
+impl From<RetentionSnapshot> for PressureNative {
+    fn from(retention: RetentionSnapshot) -> Self {
+        Self { retention: Some(retention), ..Default::default() }
+    }
+}
+
 impl std::ops::Deref for Pressure {
     type Target = culprit_model::resources::Pressure;
 
