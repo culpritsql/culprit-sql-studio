@@ -168,7 +168,8 @@ async fn an_incident_without_the_texts_keeps_its_chain_and_says_what_is_missing(
         assert!(limits.iter().any(|limit| limit.contains(expected)), "{limits:?}");
         assert_eq!((said.participants.entries.len(), said.participants.edges.len()), (3, 2));
     }
-    let said = explained(&poll(true, true).await, 0, lock_wait, Some(DiagnosticAnalysisIssue::Queued));
+    // Session 63 has no text in this poll either, so it stays out of this chain.
+    let said = explained(&poll(false, true).await, 0, lock_wait, Some(DiagnosticAnalysisIssue::Queued));
     assert!(!said.limitations.iter().any(|limit| limit.render().contains("SQL of these")), "nothing is missing");
 }
 
@@ -190,7 +191,8 @@ async fn an_incident_shows_the_text_that_an_earlier_read_has_and_says_where_it_i
         ..ChainAnswer::about(original.key.clone())
     }];
     let (at, rows) = (snapshot.at.clone(), rows.into_iter().map(TelemetryRecord::from).collect());
-    let read = ReadOnlyFixture::capture_selected(source, rows, 1, &at, &[EvidenceFamily::ActivityObservations]).await;
+    // Every poll here has the number 1.
+    let read = ReadOnlyFixture::capture_selected(source, rows, 2, &at, &[EvidenceFamily::ActivityObservations]).await;
     for (hash, known) in [(hash, true), (Some("CD34".to_owned()), false)] {
         let named = poll_with(true, |row| {
             row.statement = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
