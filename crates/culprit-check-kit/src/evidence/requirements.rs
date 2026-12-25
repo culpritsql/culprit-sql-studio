@@ -158,6 +158,8 @@ pub enum PostureMeasure {
 #[derive(Clone, Copy, Debug)]
 pub enum Requirement<'a> {
     Observed(Observation, &'a [&'a str]),
+    /// Questions that the check answers one by one. What one of them lacks leaves the others judged.
+    Separate(&'a [Requirement<'a>]),
     /// The composition binds a presence predicate to a native record. The declaration owns its sources.
     Additional(&'a [&'a str]),
     Source(&'a str),
@@ -542,6 +544,34 @@ pub fn assess_in<S: ScanEvidenceSource + ?Sized>(
     assess_with(requirements, s, engine, &NoEvidenceContribution, None)
 }
 
+/// The check runs as soon as one question has evidence. The first gap says what it couldn't answer.
+fn separate(questions: impl Iterator<Item = CheckEvidence>) -> CheckEvidence {
+    let (mut gap, mut beside_the_point, mut runs) = (None, None, false);
+    for evidence in questions {
+        match evidence {
+            CheckEvidence::NotApplicable(reason) => {
+                beside_the_point.get_or_insert(reason);
+            }
+            CheckEvidence::Unavailable(reason) => {
+                gap.get_or_insert(reason);
+            }
+            CheckEvidence::Available | CheckEvidence::Queries { reason: None, .. } => runs = true,
+            CheckEvidence::Insufficient(reason)
+            | CheckEvidence::AllBut { reason, .. }
+            | CheckEvidence::Queries { reason: Some(reason), .. } => {
+                runs = true;
+                gap.get_or_insert(reason);
+            }
+        }
+    }
+    match (gap, beside_the_point) {
+        (Some(reason), _) if runs => CheckEvidence::Insufficient(reason),
+        (Some(reason), _) => CheckEvidence::Unavailable(reason),
+        (None, Some(reason)) if !runs => CheckEvidence::NotApplicable(reason),
+        (None, _) => CheckEvidence::Available,
+    }
+}
+
 /// The registered owner supplies stable evidence rules. Each check independently reports
 /// whether its additional observation was made for this scan. Absence of a verdict stays unknown.
 pub fn assess_with<S: ScanEvidenceSource + ?Sized>(
@@ -752,6 +782,9 @@ impl Requirement<'_> {
                     _ => *sources,
                 };
                 assess_observed(s, policy, has_observation(s, *observation), sources)
+            }
+            Self::Separate(questions) => {
+                separate(questions.iter().map(|one| one.assess(s, engine, contribution, additional_observation)))
             }
             Self::Additional(sources) => match additional_observation {
                 Some(observed) => assess_observed(s, policy, observed, sources),

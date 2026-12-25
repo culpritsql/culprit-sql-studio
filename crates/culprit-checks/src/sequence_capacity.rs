@@ -29,11 +29,11 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
         SharedCheck::SequenceCapacity,
         Category::Maintenance,
-        &[
+        &[Requirement::Separate(&[
             Requirement::Observed(Observation::Sequences, &[culprit_model::coverage::sources::SEQUENCE_CAPACITY]),
             Requirement::IndexCatalog,
             Requirement::Tables(TableMeasure::Capacity),
-        ],
+        ])],
         || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.sequence_capacity.info.title"),
             description: culprit_model::t!("check.sequence_capacity.info.description"),

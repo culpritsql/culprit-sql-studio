@@ -1266,3 +1266,30 @@ fn engine_contributions_drive_sharding_settings_applicability_and_per_node_reset
         CheckEvidence::Available
     ));
 }
+
+/// One question without evidence says so, and the others are still judged.
+#[test]
+fn a_gap_in_one_question_leaves_the_others_judged() {
+    use CheckEvidence::{Available, Insufficient, NotApplicable, Unavailable};
+    let because = LocalizedText::engine;
+    let of = |questions: Vec<CheckEvidence>| match super::separate(questions.into_iter()) {
+        Available => "available".to_owned(),
+        Unavailable(reason) => format!("unavailable: {}", reason.text()),
+        Insufficient(reason) => format!("partly: {}", reason.text()),
+        NotApplicable(reason) => format!("not here: {}", reason.text()),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(of(vec![Available, Available]), "available");
+    assert_eq!(of(vec![Unavailable(because("a")), Available]), "partly: a");
+    assert_eq!(of(vec![Available, Insufficient(because("b"))]), "partly: b");
+    assert_eq!(of(vec![Insufficient(because("b"))]), "partly: b");
+    assert_eq!(of(vec![Unavailable(because("a")), Unavailable(because("b"))]), "unavailable: a");
+    assert_eq!(of(vec![NotApplicable(because("n")), Available]), "available");
+    assert_eq!(of(vec![NotApplicable(because("n")), Unavailable(because("a"))]), "unavailable: a");
+    assert_eq!(of(vec![NotApplicable(because("n")), NotApplicable(because("m"))]), "not here: n");
+    let queries = |reason| CheckEvidence::Queries { assessed: Vec::new(), reason };
+    assert_eq!(of(vec![queries(None), Available]), "available");
+    assert_eq!(of(vec![queries(Some(because("q"))), Unavailable(because("a"))]), "partly: q");
+    let all_but = CheckEvidence::AllBut { findings: Vec::new(), reason: because("f") };
+    assert_eq!(of(vec![Unavailable(because("a")), all_but]), "partly: a");
+}

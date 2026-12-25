@@ -20,6 +20,7 @@ use culprit_model::{
     derived_diagnosis::{DerivedOutputGap, EvidenceUse},
     locate_error,
     native_counters::NativeCounterSet,
+    resources::SequenceCapacity,
 };
 use culprit_protocol::{
     ObservedSample, ProjectedFindings,
@@ -51,6 +52,10 @@ impl SavedRow for Observation {
     fn counters(&self) -> Option<&NativeCounterSet> {
         let ObservationBody::CounterSet(counters) = &self.body else { return None };
         Some(counters)
+    }
+
+    fn sequence(&self) -> Option<&SequenceCapacity> {
+        self.body.sequence()
     }
 }
 
@@ -199,6 +204,7 @@ where
         pressure,
         counts_connections,
         spaces,
+        sequences,
         suggested_indexes,
         upkeep,
         facts,
@@ -229,6 +235,9 @@ where
     }
     if let Some(spaces) = spaces {
         snapshot.set_spaces(spaces);
+    }
+    if let Some(sequences) = sequences {
+        snapshot.set_sequences(sequences);
     }
     if let Some(requests) = suggested_indexes {
         snapshot.missing_indexes = requests;

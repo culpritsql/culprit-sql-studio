@@ -12,6 +12,7 @@ use crate::{
     facts::{MssqlFact, selected::SelectedRead, snapshot::SnapshotSample},
     operations::reads::cleanup::RetainedCleanup,
     plan_cache::summary::PlanCacheSummary,
+    read_sources::catalog::SEQUENCE_CAPACITY,
     resources::{
         sample::ResourceSample,
         space::read::{StorageEvidence, StorageRead, StorageSource},
@@ -29,7 +30,8 @@ use culprit_protocol::{
     activity::{ActivityLock, RequestPoint, RequestSession},
     captured_snapshot::OperationalSource,
     saved_scan::{
-        DatabaseWaits, SavedCapture, SavedScans, SavedSource, ScanAnswer, ScanParts, ScanRead, ScanSources, ScanUse,
+        DatabaseWaits, SavedCapture, SavedRow, SavedScans, SavedSource, ScanAnswer, ScanParts, ScanRead, ScanSources,
+        ScanUse,
     },
     source_observation::CollectionSource,
     wait_semantics::{WaitCounterObservation, counters::WaitCounterRead},
@@ -57,9 +59,12 @@ impl<Source, Row> ScanSource<Row> for Source where
 }
 
 /// A host's row, as these reads take it.
-pub trait ScanRow<Fact>: ResourceSample + SnapshotSample<NativeFact = Fact> + StorageEvidence {}
+pub trait ScanRow<Fact>: SavedRow + ResourceSample + SnapshotSample<NativeFact = Fact> + StorageEvidence {}
 
-impl<Row, Fact> ScanRow<Fact> for Row where Row: ResourceSample + SnapshotSample<NativeFact = Fact> + StorageEvidence {}
+impl<Row, Fact> ScanRow<Fact> for Row where
+    Row: SavedRow + ResourceSample + SnapshotSample<NativeFact = Fact> + StorageEvidence
+{
+}
 
 impl<Session, Lock, Source, Row> SavedScans<Source, Row> for Fact<Session, Lock, Source, Row>
 where
@@ -109,11 +114,20 @@ where
     Source: ScanSource<Row> + 'static,
     Row: ScanRow<Fact<Session, Lock, Source, Row>> + 'static,
 {
-    let mut parts = ScanParts::new(ScanSources::Explained(Vec::new()));
+    let sources = &header(capture.source)?.sources;
+    let mut outcomes = Vec::new();
+    let mut parts = ScanParts::new(ScanSources::AsRead);
     parts.pressure = oldest_transaction(capture)?;
-    if header(capture.source)?.sources.iter().any(|entry| StorageRead::recognizes(&entry.source)) {
+    if let Some(read) = sources.iter().find(|read| read.source == SEQUENCE_CAPACITY.id) {
+        let rows = capture.rows().filter(|row| row.sample().source.as_str() == SEQUENCE_CAPACITY.id);
+        let sequences = rows.map(|row| row.sequence().cloned().ok_or_else(|| locate_error!(invalid())));
+        let sequences = sequences.collect::<Result<Vec<_>>>()?;
+        outcomes.push(read_outcome(read, sequences.len(), capture.complete)?);
+        parts.sequences = Some(sequences);
+    }
+    if sources.iter().any(|entry| StorageRead::recognizes(&entry.source)) {
         let storage = StorageRead::from_source(capture.source, capture.rows(), capture.complete)?;
-        parts.sources = ScanSources::Explained(storage.source_outcomes()?);
+        outcomes.extend(storage.source_outcomes()?);
         parts.spaces = Some(storage.projected_spaces().collect());
         parts.facts.push(MssqlFact::Storage(Box::new(storage)));
     }
@@ -124,6 +138,7 @@ where
             parts.upkeep = Some(check.reading());
         }
     }
+    parts.sources = ScanSources::Explained(outcomes);
     Ok(parts)
 }
 

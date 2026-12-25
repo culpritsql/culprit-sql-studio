@@ -15,7 +15,7 @@ use culprit_model::{
     finding::FindingCause,
     native_counters::NativeCounterSet,
     posture::UpkeepReading,
-    resources::{Pressure, SpaceUsage},
+    resources::{Pressure, SequenceCapacity, SpaceUsage},
     waits::NamedWait,
 };
 
@@ -89,10 +89,11 @@ impl<Read> ScanUse<Read> {
     }
 }
 
-/// A host's row, as an engine reads its counters.
+/// A host's row, as an engine reads what every engine's rows can hold.
 pub trait SavedRow {
     fn sample(&self) -> ObservedSample<'_>;
     fn counters(&self) -> Option<&NativeCounterSet>;
+    fn sequence(&self) -> Option<&SequenceCapacity>;
 }
 
 /// One saved capture whose rows were checked together.
@@ -145,6 +146,7 @@ pub struct ScanParts<Own, Recorded> {
     pub counts_connections: bool,
     /// `None` means that the capture didn't read them. An empty list means that it found none.
     pub spaces: Option<Vec<SpaceUsage>>,
+    pub sequences: Option<Vec<SequenceCapacity>>,
     pub suggested_indexes: Option<Vec<MissingIndex>>,
     pub upkeep: Option<UpkeepReading>,
     pub facts: Vec<Own>,
@@ -164,6 +166,7 @@ impl<Own, Recorded> ScanParts<Own, Recorded> {
             pressure: None,
             counts_connections: false,
             spaces: None,
+            sequences: None,
             suggested_indexes: None,
             upkeep: None,
             facts: Vec::new(),

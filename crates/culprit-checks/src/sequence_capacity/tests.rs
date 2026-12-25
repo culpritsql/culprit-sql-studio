@@ -90,3 +90,24 @@ fn a_sequence_is_reported_near_its_end() {
     assert_eq!(severity("989999"), None);
     assert_eq!(severity("990000"), Some(Severity::Medium), "ten thousand steps");
 }
+
+/// A saved list of sequences comes without tables and indexes. It still says which sequence is near its end.
+#[test]
+fn a_sequence_is_judged_without_the_tables_and_indexes() {
+    use culprit_check_kit::evidence::requirements::assess_in;
+    use culprit_model::{SourceState, check_evidence::CheckEvidence, coverage::sources, engine_access::EngineAccess};
+
+    let evidence = |read: &[(&'static str, SourceState)]| {
+        let fixture = ScanFixture::healthy().with(|fields| fields.tables.clear());
+        let fixture = read.iter().fold(fixture, |fixture, (source, state)| fixture.source(source, *state)).admit();
+        assess_in(DECLARATION.requires, fixture.base(), EngineAccess::admitted(fixture.engine()))
+    };
+    let empty = (sources::SEQUENCE_CAPACITY, SourceState::Empty);
+    let unread = |source| (source, SourceState::Unavailable);
+    assert!(matches!(evidence(&[empty, unread(sources::INDEXES)]), CheckEvidence::Insufficient(_)));
+    let nothing = [unread(sources::SEQUENCE_CAPACITY), unread(sources::INDEXES), unread(sources::TABLES)];
+    assert!(matches!(evidence(&nothing), CheckEvidence::Unavailable(_)));
+
+    let near = found(ScanFixture::healthy(), vec![sequence(None, "990000")], false);
+    assert_eq!(near.len(), 1);
+}

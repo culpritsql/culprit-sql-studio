@@ -42,6 +42,7 @@ pub fn is_blanked(requires: &[Requirement<'_>]) -> bool {
         | Requirement::Settings
         | Requirement::Deadlocks => true,
         Requirement::Source(name) => *name == sources::SETTINGS,
+        Requirement::Separate(questions) => is_blanked(questions),
         Requirement::Additional(_)
         | Requirement::Posture(_)
         | Requirement::ConfigurationApplicability
