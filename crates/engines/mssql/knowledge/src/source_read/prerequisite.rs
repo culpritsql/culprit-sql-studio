@@ -239,8 +239,9 @@ impl<Row> MssqlPrerequisite<Row> {
     }
     pub fn retains_result_rows(&self) -> bool {
         match self {
-            Self::CompilationAdmission { .. } | Self::ObservedLogRateWait => false,
-            Self::ObservedCleanupBoundary { .. }
+            Self::CompilationAdmission { .. }
+            | Self::ObservedLogRateWait
+            | Self::ObservedCleanupBoundary { .. }
             | Self::ObservedQueryHistoryFailure { .. }
             | Self::ObservedWorkerQueue
             | Self::ObservedCurrentExecutionRequest(_)

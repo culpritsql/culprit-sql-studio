@@ -504,6 +504,7 @@ def binding_owners():
             CurrentExecutionProfileAnswer CurrentExecutionProfileReport OutputGrantRetentionAnswer WorkerStarvationAnswer
             RelationalInputAnswer RelationalInputGap RelationalInputSelection
             QueryCompilationAnswer QueryCompilationGap QueryCompilationSelection
+            RecentCompilation RecentCompilationsAnswer LogRateAnswer LogRateLimit
             TemporaryResourceAnswer TemporaryResourceContribution TemporaryResourceMechanism
             ConfiguredLogRateLimits ConfiguredLogRateRead
             HyperscaleLogComponent

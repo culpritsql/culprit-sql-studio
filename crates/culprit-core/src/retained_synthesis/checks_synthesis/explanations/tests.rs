@@ -6,6 +6,8 @@ use culprit_model::NativeActivityIdentity;
 use culprit_mysql_knowledge::session_context::MysqlSessionContext;
 use culprit_protocol::{ActivityCondition, collector_fleet::ActivityPolicy};
 
+mod log_rate;
+
 fn opening(first: &NativeProjection<'_>) -> DiagnosticEpisode {
     let TelemetryRecord::Activity(actor) = &first.records()[0].row().record else { panic!("expected activity") };
     DiagnosticEpisode::start(

@@ -3,7 +3,7 @@ use super::{LogicalFocus, LogicalHeader, LogicalRead, LogicalRow};
 use crate::database_identity::profile;
 use crate::local_source::Context;
 use crate::query_store::reads::compilation::CompilationLayout;
-use crate::resources::hyperscale_log_components::{COMPONENTS, Layout, read_layout};
+use crate::resources::hyperscale_log_components::{Layout, read_layout};
 use crate::row::{NativeRow, invalid_data};
 use crate::session::{
     Opening, ReadError, SqlServerSession, StreamHolder, StreamQuery, StreamRequest, clock as native_clock,
@@ -152,7 +152,7 @@ impl crate::session::StreamDeclaration for LogicalCapture {
         original.authority.admit(io).await?;
         let (sql, parameters) = match &original.layout {
             NativeLayout::Compilation(layout) => layout.statement(self.limit)?,
-            NativeLayout::LogComponents(_) => (COMPONENTS.into(), limit_parameter(self.limit)?),
+            NativeLayout::LogComponents(layout) => (layout.statement(), limit_parameter(self.limit)?),
         };
         Ok(Some(StreamQuery { sql, parameters, row_limit: self.limit }))
     }

@@ -74,5 +74,5 @@ pub(crate) fn query_compilation() -> Vec<String> {
 }
 
 pub(crate) fn log_components() -> Vec<String> {
-    vec![hyperscale::LAYOUT.to_owned(), hyperscale::COMPONENTS.to_owned()]
+    vec![hyperscale::LAYOUT.to_owned(), hyperscale::components_sql(true), hyperscale::components_sql(false)]
 }

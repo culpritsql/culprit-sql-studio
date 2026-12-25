@@ -31,6 +31,20 @@ fn reopened_point<'a>(result: &AnswerCapture<'a>, reference: &DiagnosticEvidence
     Ok(Some(fact))
 }
 
+/// An answer that carries its rows itself is explained only while each of them can still be read.
+fn while_readable<'r>(
+    result: &AnswerCapture<'_>,
+    rows: impl IntoIterator<Item = &'r DiagnosticEvidenceRef>,
+    explain: impl FnOnce() -> Explanation,
+) -> Result<Explanation> {
+    for row in rows {
+        if result.record(row)?.is_none() {
+            return Ok(Explanation::default());
+        }
+    }
+    Ok(explain())
+}
+
 impl MssqlAnswer {
     pub(super) fn retained_explanation(
         &self,
@@ -41,6 +55,12 @@ impl MssqlAnswer {
         match self {
             MssqlAnswer::TemporaryResources(answer) => temporary(result, answer, roster),
             MssqlAnswer::QueryCompilation(answer) => query_compilation::explain(result, answer, roster),
+            MssqlAnswer::RecentCompilations(answer) => {
+                while_readable(result, answer.result_rows(), || answer.retained_explanation())
+            }
+            MssqlAnswer::LogRate(answer) => {
+                while_readable(result, answer.result_rows(), || answer.retained_explanation())
+            }
             MssqlAnswer::WorkerStarvation(answer) => match reopened_point(result, &answer.point)? {
                 Some(MssqlFact::MssqlWorkerStarvation(point)) => answer.retained_explanation(point),
                 None => Ok(Explanation::default()),

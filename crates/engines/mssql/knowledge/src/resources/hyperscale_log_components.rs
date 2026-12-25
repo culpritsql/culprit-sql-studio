@@ -1,7 +1,8 @@
 //! Native SQL Server Hyperscale log-rate acquisition, validation and interpretation.
 use crate::labelled::{LabelledRead, LabelledRow};
 use crate::row::{
-    NativeRow, count, fits_bigint, integer, invalid_data, optional_counter, optional_text, require_primary, text,
+    NativeRow, count, fits_bigint, integer, invalid_data, optional_count, optional_counter, optional_text,
+    require_primary, text,
 };
 use culprit_check_kit::sections::{GenericDecl, SectionTitle, read_between};
 use culprit_model::{
@@ -25,6 +26,7 @@ pub const SECTION: GenericDecl = GenericDecl {
     invalid: catalog_key!("view.hyperscale_log_components.invalid"),
     fields: &[
         "source_rows",
+        "configured_max_log_rate_bps",
         "component_id",
         "replica_id",
         "file_id",
@@ -71,17 +73,34 @@ pub const LAYOUT: &str = r#"SELECT /* culprit */
     OR(c.name=N'component_id' AND c.system_type_id=36 AND c.is_nullable=0)
     OR(c.name=N'role' AND c.system_type_id=48 AND c.is_nullable=0)
     OR(c.name=N'role_desc' AND c.system_type_id=231 AND c.max_length=120 AND c.is_nullable=1)
-    OR(c.name=N'last_reported_time' AND c.system_type_id=61 AND c.is_nullable=1))) AS supported_columns"#;
-pub const COMPONENTS: &str = r#"SELECT TOP (@P1) /* culprit */ database_id,replica_id,file_id,
+    OR(c.name=N'last_reported_time' AND c.system_type_id=61 AND c.is_nullable=1))) AS supported_columns,
+ (SELECT COUNT_BIG(*) FROM sys.all_columns AS c
+  WHERE c.object_id=OBJECT_ID(N'sys.dm_user_db_resource_governance')
+   AND c.name=N'primary_max_log_rate' AND c.system_type_id=127) AS configured_rate_columns"#;
+
+/// The configured rate stands beside the components' limits, so that one statement shows whether a component allows less.
+/// The capture reads its database's identity from the same governance view, so this column needs no other right.
+pub fn components_sql(with_configured_rate: bool) -> String {
+    let configured = if with_configured_rate {
+        "(SELECT MAX(g.primary_max_log_rate) FROM sys.dm_user_db_resource_governance AS g WHERE g.database_id=DB_ID())"
+    } else {
+        "CAST(NULL AS bigint)"
+    };
+    format!(
+        r#"SELECT TOP (@P1) /* culprit */ database_id,replica_id,file_id,
  current_max_log_rate_bps,component_id,role,role_desc,catchup_rate_bps,catchup_distance_bytes,
- CONVERT(varchar(23),last_reported_time,126) AS last_reported_time_without_offset
+ CONVERT(varchar(23),last_reported_time,126) AS last_reported_time_without_offset,
+ {configured} AS configured_max_log_rate_bps
  FROM sys.dm_hs_database_log_rate(DB_ID())
  WHERE database_id=DB_ID()
- ORDER BY component_id"#;
+ ORDER BY component_id"#
+    )
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Layout {
     database_id: u32,
+    configured_rate: bool,
 }
 
 impl Layout {
@@ -106,7 +125,11 @@ impl Layout {
         if database_id == 0 || database_id > i32::MAX as u32 {
             return Err(invalid_data());
         }
-        Ok(Self { database_id })
+        Ok(Self { database_id, configured_rate: integer(row, "configured_rate_columns")? == 1 })
+    }
+
+    pub fn statement(&self) -> String {
+        components_sql(self.configured_rate)
     }
 
     pub fn database_id(&self) -> u32 {
@@ -130,6 +153,7 @@ impl Layout {
             catchup_rate_bps: count(row, "catchup_rate_bps")?,
             catchup_distance_bytes: count(row, "catchup_distance_bytes")?,
             last_reported_time_without_offset: optional_text(row, "last_reported_time_without_offset")?,
+            configured_max_log_rate_bps: optional_count(row, "configured_max_log_rate_bps")?,
         };
         point.fits_database(database).then_some(point).ok_or_else(invalid_data)
     }
@@ -154,6 +178,8 @@ pub struct HyperscaleLogComponent {
     pub catchup_distance_bytes: Counter,
     /// Native datetime has no offset. It is not compared with acquisition UTC or a wait incident.
     pub last_reported_time_without_offset: Option<String>,
+    /// What the database may write at most, read by the same statement. It isn't a limit of this component.
+    pub configured_max_log_rate_bps: Option<Counter>,
 }
 impl HyperscaleLogComponent {
     fn validate_admission(&self, visitor: &mut OwnerVisitor<'_, EngineId>) -> OwnerWalkResult {
@@ -170,9 +196,14 @@ impl HyperscaleLogComponent {
                 .role_desc
                 .as_deref()
                 .is_none_or(|name| name.encode_utf16().count() <= 60 && !name.chars().any(char::is_control))
-            && [self.current_max_log_rate_bps, self.catchup_rate_bps, self.catchup_distance_bytes]
-                .into_iter()
-                .all(|value| fits_bigint(Some(value)))
+            && [
+                Some(self.current_max_log_rate_bps),
+                Some(self.catchup_rate_bps),
+                Some(self.catchup_distance_bytes),
+                self.configured_max_log_rate_bps,
+            ]
+            .into_iter()
+            .all(fits_bigint)
             && self
                 .last_reported_time_without_offset
                 .as_deref()
@@ -311,11 +342,18 @@ fn explain(read: &ComponentRead<'_>) -> Result<GenericSection> {
     };
     let body = SectionBody {
         summary: Some(summary.into()),
-        values: vec![SectionValue::new(
-            "source_rows",
-            message!("ui.replication.native_rows"),
-            Counter::new(source.records.into()),
-        )],
+        values: vec![
+            SectionValue::new(
+                "source_rows",
+                message!("ui.replication.native_rows"),
+                Counter::new(source.records.into()),
+            ),
+            SectionValue::new(
+                "configured_max_log_rate_bps",
+                message!("view.hyperscale_log_components.field.configured"),
+                read.points.first().and_then(|point| point.component.configured_max_log_rate_bps).map(rate),
+            ),
+        ],
         entries: read.points.iter().take(MAX_ENTRIES).map(|point| entry(point.component)).collect(),
         ..Default::default()
     };
@@ -387,11 +425,11 @@ fn entry(point: &HyperscaleLogComponent) -> SectionEntry {
     }
 }
 
-fn rate(value: Counter) -> Message {
+pub(crate) fn rate(value: Counter) -> Message {
     message!("view.hyperscale_log_components.rate", value = MessageValue::Digits(value.into()))
 }
 
-fn role(role: u8) -> Message {
+pub(crate) fn role(role: u8) -> Message {
     match role {
         0 => message!("view.hyperscale_log_components.role.unknown"),
         1 => message!("view.hyperscale_log_components.role.storage"),

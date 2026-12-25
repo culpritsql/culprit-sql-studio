@@ -16,8 +16,10 @@ use crate::resources::log_rates::{ConfiguredLogRateLimits, ConfiguredLogRateRead
 use crate::resources::managed_instance::{MssqlManagedInstanceResourceHistory, MssqlManagedInstanceResourceSample};
 use crate::source_read::SharedResourceReadScope;
 use crate::source_read::execution_profile::{CurrentExecutionProfileAnswer, CurrentExecutionProfileReport};
+use crate::source_read::log_rate::{LogRateAnswer, LogRateLimit};
 use crate::source_read::output_grant::OutputGrantRetentionAnswer;
 use crate::source_read::query_compilation::{QueryCompilationAnswer, QueryCompilationGap, QueryCompilationSelection};
+use crate::source_read::recent_compilations::{RecentCompilation, RecentCompilationsAnswer};
 use crate::source_read::relational_input::{RelationalInputAnswer, RelationalInputGap, RelationalInputSelection};
 use crate::source_read::temporary::{
     TemporaryResourceAnswer, TemporaryResourceContribution, TemporaryResourceMechanism,
@@ -299,6 +301,10 @@ fn export_engine_declarations() {
     QueryCompilationAnswer::export(&config).unwrap();
     QueryCompilationGap::export(&config).unwrap();
     QueryCompilationSelection::export(&config).unwrap();
+    RecentCompilation::export(&config).unwrap();
+    RecentCompilationsAnswer::export(&config).unwrap();
+    LogRateAnswer::export(&config).unwrap();
+    LogRateLimit::export(&config).unwrap();
     TemporaryResourceAnswer::export(&config).unwrap();
     TemporaryResourceContribution::export(&config).unwrap();
     TemporaryResourceMechanism::export(&config).unwrap();

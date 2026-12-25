@@ -12,8 +12,8 @@ use culprit_protocol::source_read::ReadQuestion;
 pub(super) mod response;
 
 macro_rules! native_answers {
-    ($name:ident, $question:ident, $originals:ident, capture_only = [$($capture_only:ident),*],
-        $( $variant:ident($body:ty) => $identity:ident($reader:expr) ),+ $(,)?) => {
+    ($name:ident, $question:ident, $originals:ident,
+        $( $variant:ident($body:ty) => $identity:ident $(if $applies:expr =>)? ($reader:expr) ),+ $(,)?) => {
         #[derive(serde::Serialize, serde::Deserialize, ts_rs::TS, Clone, Debug, PartialEq)]
         #[serde(tag = "kind", content = "answer", rename_all = "kebab-case", deny_unknown_fields)]
         #[ts(export)]
@@ -26,9 +26,8 @@ macro_rules! native_answers {
                 $originals: $crate::telemetry::source_read::answer::SourceReadOriginals<'_>,
             ) -> culprit_model::Result<Self> {
                 match question {
-                    $( $question::$identity => ($reader)
+                    $( $question::$identity $(if $applies)? => ($reader)
                         .map(|answer| Self::$variant(Box::new(answer))), )+
-                    $( $question::$capture_only => Err(culprit_model::locate_error!($crate::telemetry::source_read::invalid())), )*
                 }
             }
 

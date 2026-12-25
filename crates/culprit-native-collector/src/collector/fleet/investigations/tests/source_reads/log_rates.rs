@@ -3,6 +3,7 @@
 use super::*;
 use crate::capture_fixtures::hyperscale_log_components::hyperscale_log_component_evidence_cases;
 use culprit_core::telemetry::MssqlDiagnosticSignal;
+use culprit_mssql::source_read::log_rate::LogRateLimit;
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::{
     ActivityWaitClass, DiagnosticLifecycle, NativeReadContext, NativeSourceReadScope, SourcePartition,
@@ -115,10 +116,13 @@ async fn native_log_wait_routes_directly_to_one_authenticated_component_capture_
     let answered = log_episode(&mut runtime).await;
     assert_eq!(answered.first, original.first);
     assert!(answered.report.is_none(), "affected query and component limits are not a fabricated root cause");
-    assert_eq!(
-        answered.source_read_capture(SourceReadQuestion::Mssql(MssqlQuestion::HyperscaleLogComponents)),
-        Some(&capture)
-    );
+    let question = SourceReadQuestion::Mssql(MssqlQuestion::HyperscaleLogComponents);
+    assert_eq!(answered.source_read_capture(question), Some(&capture));
+    let SourceReadStageState::Answered { answer } = &answered.source_reads.get(question).unwrap().state else {
+        panic!("stored components have to answer")
+    };
+    let SourceReadAnswer::Mssql(MssqlAnswer::LogRate(answer)) = answer.as_ref() else { panic!() };
+    assert!(matches!(&answer.limit, LogRateLimit::Component { component, .. } if component.role == 4));
     runtime.reconcile().await;
     assert!(!runtime.enroll().await);
     assert_eq!(runtime.native_calls(), [2; 5], "one baseline and one component read, no compiler prerequisite");

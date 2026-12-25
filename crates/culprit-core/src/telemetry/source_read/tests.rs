@@ -359,7 +359,7 @@ fn a_completed_gateway_answer_and_quiet_symptom_keep_separate_finite_source_debt
     assert!(quiet.retained_in_checkpoint());
     let result = result_capture(&original);
     let captured = quiet
-        .transition_source_read(&original.focus, SourceReadStageState::Captured { capture: result.clone() })
+        .transition_source_read(&original.focus, answer_without_rows(&original, &completed(&original), &result))
         .unwrap();
     assert!(!captured.retained_in_checkpoint());
     assert_eq!(captured.source_read_captures().collect::<Vec<_>>(), vec![&result]);
@@ -531,6 +531,20 @@ fn final_native_execution_must_match_the_provisional_owner_and_preserve_ordered_
     }
 }
 
+fn completed(original: &Original) -> CollectionDescription {
+    description(original, "2020-01-01T12:00:03Z")
+}
+
+/// What a read that returned no rows says about its question.
+fn answer_without_rows(
+    original: &Original,
+    source: &CollectionDescription,
+    capture: &DiagnosticCaptureRef,
+) -> SourceReadStageState {
+    let answer = original.focus.answer_from_originals(&original.source, &original.row, source, capture, &[]).unwrap();
+    SourceReadStageState::Answered { answer: Box::new(answer) }
+}
+
 fn result_capture(original: &Original) -> DiagnosticCaptureRef {
     DiagnosticCaptureRef {
         capture: CaptureIdentity {
@@ -693,8 +707,10 @@ fn the_settled_source_attempt_and_episode_must_name_the_same_result_capture() {
     use culprit_protocol::{SourceWorkState, collector_fleet::DiagnosticAttemptReceipt};
     let (original, collecting, intent) = enrolled_collection();
     let result = result_capture(&original);
-    let completed =
-        collecting.complete_source_read(&intent, &description(&original, "2020-01-01T12:00:03Z"), &result).unwrap();
+    let complete = |source: &CollectionDescription, capture: &DiagnosticCaptureRef| {
+        collecting.complete_source_read_from_originals(&intent, &original.source, &original.row, source, capture, &[])
+    };
+    let completed = complete(&completed(&original), &result).unwrap();
     let seal = |capture: DiagnosticCaptureRef| {
         let event = DiagnosticInvestigationEvent {
             intent: Box::new(intent.clone()),
@@ -720,15 +736,24 @@ fn the_settled_source_attempt_and_episode_must_name_the_same_result_capture() {
 fn source_completion_retains_one_actual_result_capture_and_never_completes_the_waiter_question() {
     let (original, collecting, intent) = enrolled_collection();
     let result = result_capture(&original);
-    let completed =
-        collecting.complete_source_read(&intent, &description(&original, "2020-01-01T12:00:03Z"), &result).unwrap();
+    let complete = |source: &CollectionDescription, capture: &DiagnosticCaptureRef| {
+        collecting.complete_source_read_from_originals(&intent, &original.source, &original.row, source, capture, &[])
+    };
+    let completed = complete(&completed(&original), &result).unwrap();
     assert_eq!(completed.source_read_captures().collect::<Vec<_>>(), vec![&result]);
     assert_eq!(completed.analysis, original.episode.analysis);
     assert_eq!(completed.report, original.episode.report);
-    assert!(collecting.complete_source_read(&intent, &original.source, &original.focus.basis.capture_ref()).is_err());
+    let SourceReadStageState::Answered { answer } = &completed.source_reads.get(original.focus.question).unwrap().state
+    else {
+        panic!("a compile history without rows is still an answer")
+    };
+    let mut history = Vec::new();
+    answer.append_history(&mut history);
+    assert!(history[0].render().starts_with("Query Store returned no query"), "{history:?}");
+    assert!(complete(&original.source, &original.focus.basis.capture_ref()).is_err());
     let mut wrong = result.clone();
     wrong.source_scope_id = digest(b"foreign-result-scope");
-    assert!(collecting.complete_source_read(&intent, &description(&original, "2020-01-01T12:00:03Z"), &wrong).is_err());
+    assert!(complete(&self::completed(&original), &wrong).is_err());
 }
 
 #[test]

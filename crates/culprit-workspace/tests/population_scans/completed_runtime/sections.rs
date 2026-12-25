@@ -44,6 +44,7 @@ fn texts(section: LabelledSection) -> (&'static [&'static str], Vec<TelemetryRec
                 "catchup_distance_bytes",
                 "catchup_rate_bps",
                 "component_id",
+                "configured_max_log_rate_bps",
                 "current_max_log_rate_bps",
                 "database_id",
                 "database_incarnation",

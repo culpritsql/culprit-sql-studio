@@ -3,6 +3,8 @@
 pub mod activity;
 pub mod counter_ratios;
 pub mod cpu_pools;
+#[cfg(test)]
+pub mod database_followup;
 pub mod indexed_views;
 pub mod log_rates;
 pub mod managed_instance;

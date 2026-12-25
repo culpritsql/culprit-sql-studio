@@ -6,6 +6,8 @@ impl MssqlAnswer {
         match self {
             MssqlAnswer::TemporaryResources(value) => reasons.extend(value.incident_history_words()),
             MssqlAnswer::QueryCompilation(value) => reasons.extend(value.incident_history_words()),
+            MssqlAnswer::RecentCompilations(value) => reasons.extend(value.incident_history_words()),
+            MssqlAnswer::LogRate(value) => reasons.extend(value.incident_history_words()),
             MssqlAnswer::RelationalInputs(value) => reasons.extend(value.incident_history_words()),
             MssqlAnswer::OutputGrantRetention(_) => reasons.push(culprit_mssql::incident_history::output_retention()),
             MssqlAnswer::WorkerStarvation(value) => reasons.extend(value.incident_history_words()),

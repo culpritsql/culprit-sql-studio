@@ -30,6 +30,7 @@ fn layout_row() -> NativeRow {
         ("database_id", Val::Int(5)),
         ("performance_visibility", Val::Int(1)),
         ("supported_columns", Val::Int(10)),
+        ("configured_rate_columns", Val::Int(1)),
     ])
 }
 
@@ -45,6 +46,7 @@ fn native_row() -> NativeRow {
         ("catchup_rate_bps", Val::Int(0)),
         ("catchup_distance_bytes", Val::Int(i64::MAX)),
         ("last_reported_time_without_offset", Val::Null),
+        ("configured_max_log_rate_bps", Val::Int(9_007_199_254_740_995)),
     ])
 }
 

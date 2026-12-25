@@ -50,6 +50,7 @@ fn assert_original(report: &culprit_core::Report, source: &CollectionDescription
     assert_eq!(view.value("observed_until").unwrap().shown(), "2026-11-18T12:00:00.000000009Z");
     assert_ne!(view.value("observed_until").unwrap().shown(), report.snapshot.taken_at);
     if let Some(point) = view.body.entries.first() {
+        assert_eq!(view.value("configured_max_log_rate_bps").unwrap().shown(), "9007199254740995 B/s");
         for (key, value) in [
             ("current_max_log_rate_bps", "9007199254740993 B/s"),
             ("catchup_rate_bps", "0 B/s"),

@@ -4,7 +4,7 @@ use super::{
     CollectionBudget, DiagnosticAnalysisIssue, DiagnosticAnalysisStatus, DiagnosticEpisode, DiagnosticFocus,
     DiagnosticInvestigationIntent, DiagnosticLifecycle, DiagnosticRecoveryProof, DiagnosticRevision, Original,
     SourceReadFocus, SourceReadQuestion, SourceReadStage, SourceReadStageState, SourceReadStages, TelemetryRecord,
-    digest, original, recipe, result_capture,
+    answer_without_rows, completed, digest, original, recipe, result_capture,
 };
 use crate::telemetry::DiagnosticFocusPlan;
 use crate::telemetry::MAX_DIAGNOSTIC_INPUTS;
@@ -109,7 +109,7 @@ fn terminal_sibling_cannot_hide_or_rewind_another_admitted_question_after_roundt
     stages
         .transition(
             &compiler.focus,
-            SourceReadStageState::Captured { capture: capture.clone() },
+            answer_without_rows(&compiler, &completed(&compiler), &capture),
             DiagnosticLifecycle::Active,
         )
         .unwrap();
@@ -395,8 +395,8 @@ fn qualified_recovery_preserves_unperformed_primary_and_independently_admitted_h
     assert!(recovered.retained_in_checkpoint());
     assert!(recovered.needs_question(&DiagnosticFocus::SourceRead { focus: Box::new(original.focus.clone()) }));
     let capture = result_capture(&original);
-    let captured =
-        recovered.transition_source_read(&original.focus, SourceReadStageState::Captured { capture }).unwrap();
+    let answer = answer_without_rows(&original, &completed(&original), &capture);
+    let captured = recovered.transition_source_read(&original.focus, answer).unwrap();
     assert_eq!(captured.analysis, DiagnosticAnalysisStatus::Partial);
     assert!(!captured.retained_in_checkpoint());
 }

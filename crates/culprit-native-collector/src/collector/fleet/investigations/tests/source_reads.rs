@@ -143,7 +143,7 @@ async fn episode(runtime: &mut Runtime) -> DiagnosticEpisode {
 }
 
 #[tokio::test]
-async fn finite_native_history_question_preserves_gateway_answer_and_retains_one_control_capture_not_rows() {
+async fn the_compile_history_answers_beside_the_gateway_report_with_the_queries_it_returned() {
     let mut runtime = Runtime::from_fixture(fixture().await).await;
     let original = gateway_answer(&mut runtime).await;
     assert!(
@@ -166,7 +166,7 @@ async fn finite_native_history_question_preserves_gateway_answer_and_retains_one
         .await
         .unwrap();
     assert_eq!(control.parent, capture);
-    assert!(control.rows.is_empty(), "history rows are not a diagnostic actor/result roster");
+    assert_eq!(control.rows.len(), 1, "the answer is made from the returned queries");
     assert_eq!(control.source.observation.snapshot().unwrap().records, 1);
     let context = control.source.snapshot_read_context().unwrap();
     assert_eq!(context.partition, SourcePartition::Target);
@@ -191,10 +191,13 @@ async fn finite_native_history_question_preserves_gateway_answer_and_retains_one
     assert_eq!(answered.report, original.report);
     assert_eq!(answered.analysis, original.analysis);
     assert_eq!(answered.first, original.first);
-    assert_eq!(
-        answered.source_read_capture(SourceReadQuestion::Mssql(MssqlQuestion::CompilationHistory)),
-        Some(&capture)
-    );
+    let question = SourceReadQuestion::Mssql(MssqlQuestion::CompilationHistory);
+    assert_eq!(answered.source_read_capture(question), Some(&capture));
+    let SourceReadStageState::Answered { answer } = &answered.source_reads.get(question).unwrap().state else {
+        panic!("a stored compile history has to answer")
+    };
+    let SourceReadAnswer::Mssql(MssqlAnswer::RecentCompilations(answer)) = answer.as_ref() else { panic!() };
+    assert_eq!(answer.queries, 1);
     assert_eq!(
         runtime.fixture.outbox.diagnostic_input_state(&capture, DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap(),
         DiagnosticInputState::Consumed

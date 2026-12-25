@@ -4,8 +4,10 @@ use culprit_mssql::operations::transactions::MssqlCleanupTransaction;
 
 mod current_work;
 mod execution_profile;
+mod log_rate;
 mod output_grant;
 mod query_compilation;
+mod recent_compilations;
 mod relational_input;
 mod temporary;
 mod workers;

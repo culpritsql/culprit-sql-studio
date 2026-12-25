@@ -147,13 +147,16 @@ pub(in crate::telemetry) async fn logical(read: &CaptureRead, kind: LogicalRead)
         LogicalRead::HyperscaleLogComponents => None,
     };
     let mut captured = Vec::new();
-    for focus in [None, Some(LogicalFocus { owner, query_id: selected })] {
+    // The log components are also read from a server whose configured rate has no readable column.
+    for (focus, configured_rate_columns) in [(None, 1), (Some(LogicalFocus { owner, query_id: selected }), 0)] {
+        let layout = in_this_database(&culprit_mssql_knowledge::query_store::reads::history::fixture::layout_row());
         let mut answers = admitted();
-        answers.extend::<[Answer; 5]>([
+        answers.extend::<[Answer; 6]>([
             (
                 &["AS supported_columns"],
-                vec![in_this_database(&culprit_mssql_knowledge::query_store::reads::history::fixture::layout_row())],
+                vec![replace(&layout, &[("configured_rate_columns", Val::Int(configured_rate_columns))])],
             ),
+            (&["AS configured_max_log_rate_bps"], vec![row.clone()]),
             (&["sys.dm_user_db_resource_governance"], vec![identity()]),
             (&["SYSUTCDATETIME()", "AS metadata_visibility"], vec![clock(AT)]),
             (&["AS int) AS edition"], vec![Rec::of(&[("edition", Val::Int(server.edition()))])]),

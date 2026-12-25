@@ -1379,7 +1379,7 @@ pub const DECLARED: &[CaptureRead] = &[
     },
     CaptureRead {
         id: "mssql.hyperscale-log-components",
-        version: 4,
+        version: 5,
         purpose: RecipePurpose::Investigation,
         selects: Selects::Dataset(Native(MssqlDataset::HyperscaleLogComponents)),
         subjects: &[RecipeSubject::Database],

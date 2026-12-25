@@ -9,5 +9,6 @@
   "current_max_log_rate_bps": "9007199254740993",
   "catchup_rate_bps": "0",
   "catchup_distance_bytes": "9223372036854775807",
-  "last_reported_time_without_offset": "2026-11-18T12:00:00.003"
+  "last_reported_time_without_offset": "2026-11-18T12:00:00.003",
+  "configured_max_log_rate_bps": "9007199254740995"
 }

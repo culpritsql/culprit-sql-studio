@@ -5,11 +5,13 @@ use culprit_protocol::source_read::{
 };
 pub mod current_work;
 pub mod execution_profile;
+pub mod log_rate;
 pub mod logical;
 mod operational;
 pub mod output_grant;
 pub mod prerequisite;
 pub mod query_compilation;
+pub mod recent_compilations;
 pub mod relational_input;
 pub mod temporary;
 pub mod workers;
