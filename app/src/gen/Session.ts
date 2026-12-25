@@ -3,6 +3,7 @@ import type { ActivityKey } from "./ActivityKey";
 import type { ClientName } from "./ClientName";
 import type { MaintenanceKind } from "./MaintenanceKind";
 import type { ObservedWaitResource } from "./ObservedWaitResource";
+import type { RequestCode } from "./RequestCode";
 import type { SessionActionTarget } from "./SessionActionTarget";
 import type { SessionResourceUsage } from "./SessionResourceUsage";
 import type { SessionStatementContext } from "./SessionStatementContext";
@@ -25,6 +26,10 @@ action_target?: SessionActionTarget, user: ClientName | null, application: Clien
  * Native targets observed with this wait; absence does not establish a contention-free request.
  */
 wait_resources?: Array<ObservedWaitResource>, blocked_by: string | null, elapsed_ms: number | null, transaction_ms: number | null, cpu_ms: number | null, reads: number | null, sql: string | null, 
+/**
+ * What the request runs when the server names no current statement of it. This text never stands in `sql`.
+ */
+code?: RequestCode, 
 /**
  * Typed maintenance classification for an active current statement, derived at ingress before SQL redaction.
  */
