@@ -23,7 +23,7 @@ import time
 
 ROOT = Path(__file__).resolve().parent.parent
 IMAGE = "mcr.microsoft.com/mssql/server:2022-latest"
-TEST = "registry::mssql::native_captures::investigation_cost::every_declared_investigation_is_sent_through_its_installed_source"
+TEST = "registry::mssql::native_captures::investigation_cost::every_declared_read_is_sent_through_its_installed_source"
 # The collector's own budget, as its chart ships it.
 BUDGET = {name: int(value) for name, value in re.findall(
     r"^      (\w+): (\d+)$", (ROOT / "deploy/helm/culprit-collector/values.yaml").read_text(), re.M)
@@ -151,7 +151,10 @@ IF (SELECT COUNT(*) FROM sys.dm_exec_cached_plans) >= {size['plans']} SET @i = {
 WHILE @i < {size['plans']} BEGIN SET @i += 1;
  SET @sql = CONCAT(N'DECLARE @note varchar(200); SELECT @note = note FROM app.table_', @i % {size['tables']} + 1,
    N' AS t', @i, N' WHERE customer = 1 AND state IN (1, 2)'); EXEC (@sql); END;
-EXEC sys.sp_query_store_flush_db;""", database="measured")
+EXEC sys.sp_query_store_flush_db;
+-- A shorter length ends the running interval with the next minute, so the history read finds all of this in a finished one.
+ALTER DATABASE measured SET QUERY_STORE (INTERVAL_LENGTH_MINUTES = 1); WAITFOR DELAY '00:01:01';
+ALTER DATABASE measured SET QUERY_STORE (INTERVAL_LENGTH_MINUTES = 60);""", database="measured")
         self.fill_system_health(size["health_mb"])
 
     def fill_system_health(self, megabytes):
@@ -277,10 +280,18 @@ FROM sys.fulltext_indexes f JOIN sys.tables t ON t.object_id = f.object_id ORDER
     return {**json.loads(found), "full_text": json.loads(searched) if searched else None}
 
 
+def window(server):
+    """The finished interval of Query Store with the most rows, or nothing yet. The history read takes one interval at a time."""
+    edge = lambda time: f"CONVERT(varchar(19), SWITCHOFFSET({time}, '+00:00'), 126), 'Z'"
+    return server.value(f"""EXEC sys.sp_query_store_flush_db; SELECT TOP (1) CONCAT({edge("i.start_time")}, ' ', {edge("i.end_time")})
+FROM sys.query_store_runtime_stats_interval i JOIN sys.query_store_runtime_stats r ON r.runtime_stats_interval_id = i.runtime_stats_interval_id
+WHERE i.end_time <= SYSDATETIMEOFFSET() GROUP BY i.start_time, i.end_time ORDER BY COUNT(*) DESC""", database="measured").split()
+
+
 def send(server, harness, reads, rounds, login="sa"):
     """Run the native test once, and return what each read answered."""
     settings = {"port": server.port, "database": "measured", "login": login, "rounds": rounds, "budget": BUDGET,
-                "reads": reads, "targets": targets(server)}
+                "reads": reads, "targets": targets(server), "window": window(server)}
     done = subprocess.run([harness, TEST, "--exact", "--ignored", "--nocapture"], capture_output=True, text=True,
                           env={**os.environ, "CULPRIT_KEYCHAIN": "off", "CULPRIT_LANG": "en",
                                "CULPRIT_INVESTIGATION_COST": json.dumps(settings), "CULPRIT_COST_SA_PASSWORD": server.password,
@@ -487,7 +498,7 @@ def main():
     parser.add_argument("output", type=Path)
     parser.add_argument("--sizes", default="small,medium,large")
     parser.add_argument("--rounds", type=int, default=5)
-    parser.add_argument("--reads", help="only these recipes")
+    parser.add_argument("--reads", help="only these recipes, also the regular reads of a schedule. Without it, every investigation")
     parser.add_argument("--record", action="store_true", help="write the worst numbers to the file that the approvals are held against")
     parser.add_argument("--image", default=IMAGE)
     parser.add_argument("--attach", help="a running container, with its password in CULPRIT_COST_SA_PASSWORD")
@@ -497,11 +508,13 @@ def main():
     resource.setrlimit(resource.RLIMIT_NOFILE, (4096, resource.getrlimit(resource.RLIMIT_NOFILE)[1]))
     harness = chosen.harness or built(["test", "--locked", "-p", "culprit-workspace", "--lib", "--features", "mssql-native-tests", "--no-run"])
     program = chosen.sessions or built(["build", "--locked", "-p", "culprit-mssql-provider", "--example", "mssql_workload"])
-    listed = subprocess.run([harness, "registry::mssql::native_captures::investigation_cost::declared_investigations", "--exact", "--ignored", "--nocapture"],
+    listed = subprocess.run([harness, "registry::mssql::native_captures::investigation_cost::declared_reads", "--exact", "--ignored", "--nocapture"],
                             check=True, capture_output=True, text=True).stdout
-    reads = [line[5:] for line in listed.splitlines() if line.startswith("READ ")]
+    declared = [line.split() for line in listed.splitlines() if line.startswith(("INVESTIGATION ", "BASELINE "))]
     if chosen.reads:
-        reads = [read for read in reads if read in chosen.reads.split(",")]
+        reads = [read for _, read in declared if read in chosen.reads.split(",")]
+    else:
+        reads = [read for kind, read in declared if kind == "INVESTIGATION"]
     with Server(chosen.attach, chosen.image) as server:
         server.prepare()
         result = {"server": server.value("SELECT CONCAT(CONVERT(varchar(40), SERVERPROPERTY('ProductVersion')), ' ', CONVERT(varchar(60), SERVERPROPERTY('Edition')))"),

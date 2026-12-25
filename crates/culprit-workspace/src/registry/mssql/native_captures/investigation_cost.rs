@@ -1,4 +1,4 @@
-//! Send every declared investigation through its installed source, for `dev/measure_investigations.py`. The script owns
+//! Send every declared read through its installed source, for `dev/measure_investigations.py`. The script owns
 //! the server, brings it to a size and reads what each read cost from the server's own events. This test only sends the
 //! reads, marks where each one starts and ends, and prints what it got back.
 
@@ -64,28 +64,29 @@ fn missing(what: &str) -> Error {
     Error::invalid(what)
 }
 
-fn investigations() -> impl Iterator<Item = RecipeDescriptor> {
+fn declared() -> Vec<RecipeDescriptor> {
     crate::registry::mssql::recipes::declarations()
-        .into_iter()
-        .filter(|recipe| recipe.purpose == RecipePurpose::Investigation)
 }
 
 #[test]
 #[ignore = "asked by dev/measure_investigations.py"]
-fn declared_investigations() {
-    investigations().for_each(|recipe| println!("READ {}", recipe.id));
+fn declared_reads() {
+    for recipe in declared() {
+        let kind = if recipe.purpose == RecipePurpose::Investigation { "INVESTIGATION" } else { "BASELINE" };
+        println!("{kind} {}", recipe.id);
+    }
 }
 
 #[tokio::test]
 #[ignore = "sent by dev/measure_investigations.py to its own disposable SQL Server"]
-async fn every_declared_investigation_is_sent_through_its_installed_source() {
+async fn every_declared_read_is_sent_through_its_installed_source() {
     let settings = Settings::from_environment();
     let login = settings.text("login");
     let marks = settings.provider("marker");
     let reader = MssqlBinding(settings.provider(login));
     let rounds = settings.0["rounds"].as_u64().unwrap();
     let server = Box::pin(this_server(&settings)).await.unwrap();
-    for recipe in investigations().filter(|recipe| settings.0["reads"][&recipe.id] == true) {
+    for recipe in declared().into_iter().filter(|recipe| settings.0["reads"][&recipe.id] == true) {
         let rights = DECLARED.iter().find(|read| read.id == recipe.id).unwrap().rights;
         for round in 0..rounds {
             // A question about a request is asked about one that still runs, so each try looks for its own. The captures of
@@ -235,6 +236,23 @@ async fn question(
         && *dataset != SnapshotDataset::RetainedPlans
     {
         return Ok((subject, CollectionSelection::plain_snapshot(*dataset)));
+    }
+    let window = |edge: usize| match settings.0["window"][edge].as_str() {
+        Some(time) => Ok(time.to_owned()),
+        None => Err(missing("Query Store has no finished interval yet")),
+    };
+    // A schedule asks these again and again.
+    match &recipe.selector {
+        RecipeSelector::Collection(TelemetryCollection::Activity) => {
+            return Ok((subject, CollectionSelection::plain_activity()));
+        }
+        RecipeSelector::Collection(TelemetryCollection::QueryHistory) => {
+            return Ok((subject, CollectionSelection::QueryHistory { from: window(0)?, until: window(1)? }));
+        }
+        RecipeSelector::Collection(TelemetryCollection::DeadlockHistory) => {
+            return Ok((subject, CollectionSelection::DeadlockHistory { from: window(0)?, until: window(1)? }));
+        }
+        _ => {}
     }
     let activity = Box::pin(captures.capture(CollectionSelection::plain_activity(), &cancellation)).await?;
     let context = activity.activity_context()?;
