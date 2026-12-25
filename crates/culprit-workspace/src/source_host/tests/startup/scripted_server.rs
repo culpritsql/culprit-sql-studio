@@ -261,6 +261,8 @@ impl Server {
         let context = self.row(&scripted::database_context(self.edition), now);
         match parameters.len() {
             0 if sql.contains("AS started_at_ticks") => vec![scripted::instance_epoch(100)],
+            // A database of Azure SQL Database says how busy it is before some follow-ups, and this one isn't.
+            0 if sql.contains("sys.dm_db_resource_stats") => vec![self.row(&scripted::catalog::pressure(), now)],
             0 => vec![self.row(&scripted::metadata_of(self.edition), now)],
             1 => {
                 let rights = [
