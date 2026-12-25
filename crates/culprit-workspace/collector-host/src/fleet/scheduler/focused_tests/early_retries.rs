@@ -113,6 +113,8 @@ fn only_a_failure_that_may_pass_brings_a_long_read_back_early() {
     let regular = [
         (unavailable, Some(Code::PermissionDenied), Work::Quiescent),
         (unavailable, Some(Code::Unsupported), Work::Quiescent),
+        // Data that was malformed once is malformed again.
+        (CollectionStop::InvalidPage, None, Work::Quiescent),
         (CollectionStop::RowLimit, None, Work::Quiescent),
         (CollectionStop::TimedOut, None, Work::NotStarted),
         (CollectionStop::TimedOut, None, Work::Unconfirmed),
