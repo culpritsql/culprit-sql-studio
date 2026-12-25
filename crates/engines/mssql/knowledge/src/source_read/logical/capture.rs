@@ -4,10 +4,7 @@ use super::{LogicalFocus, LogicalHeader, LogicalRead, LogicalRow};
 use crate::activity::reads::IdentityDetail;
 use crate::database_identity::{GovernanceProjection, profile};
 use crate::local_source::Context;
-use crate::query_store::reads::{
-    compilation::{CompilationLayout, records_compilations},
-    costs::HEAVIEST_COMPILATIONS,
-};
+use crate::query_store::reads::compilation::{CompilationLayout, Recording, recording};
 use crate::resources::hyperscale_log_components::{Layout, read_layout};
 use crate::row::{NativeRow, invalid_data};
 use crate::session::{
@@ -59,10 +56,9 @@ struct ObservedLayout {
     layout: NativeLayout,
 }
 impl ObservedLayout {
-    /// The answer about a compile wait keeps the first rows. The others only say that there are more.
     fn most_kept(&self, limit: usize) -> Option<usize> {
-        matches!(self.layout, NativeLayout::Compilation(CompilationLayout::Heaviest))
-            .then(|| HEAVIEST_COMPILATIONS.min(limit - 1))
+        let NativeLayout::Compilation(layout) = &self.layout else { return None };
+        layout.most_kept().map(|most| most.min(limit - 1))
     }
 }
 pub struct LogicalCapture {
@@ -207,9 +203,15 @@ impl crate::session::StreamDeclaration for LogicalCapture {
         {
             return Err(CollectionStop::SourceChanged.error());
         }
-        let most_kept = original.most_kept(self.limit);
-        let recorded = most_kept.is_none() || records_compilations(io).await?;
-        let all_kept = most_kept.is_none_or(|most| self.rows <= most);
+        let recorded = match &original.layout {
+            NativeLayout::Compilation(_) => match recording(io).await? {
+                Recording::On => true,
+                Recording::Off(Some(refusal)) if self.rows == 0 => return Err(refusal.into_error()),
+                Recording::Off(_) => false,
+            },
+            NativeLayout::LogComponents(_) => true,
+        };
+        let all_kept = original.most_kept(self.limit).is_none_or(|most| self.rows <= most);
         let (observed_until, visible, complete, execution) = match &original.authority {
             Authority::Azure { database, physical } => {
                 let current = profile::identity(io, &self.host, self.port).await?;

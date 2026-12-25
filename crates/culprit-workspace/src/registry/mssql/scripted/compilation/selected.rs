@@ -196,7 +196,7 @@ async fn original_query_reuses_selected_template_encoder_decoder_and_eight_read_
     assert!(next_cursor.is_none());
     assert_selected_call(&trace, "3", original.request.budget.max_snapshot_rows as usize + 1);
     let completed = initial.completed(source.finish().await.unwrap()).unwrap().unwrap();
-    assert_eq!(source.query_count(), 8);
+    assert_eq!(source.query_count(), 9);
     let answer = answer(&original, &completed, records);
     let QueryCompilationSelection::Observed { observation, counters } = &answer.selection else { panic!() };
     assert_eq!(observation.row_ordinal, 0, "position in this genuinely selected source stream");
@@ -209,7 +209,7 @@ async fn original_query_reuses_selected_template_encoder_decoder_and_eight_read_
 }
 
 #[tokio::test]
-async fn general_snapshot_keeps_the_all_query_statement_and_limit() {
+async fn an_export_reads_the_first_queries_of_query_store() {
     let request = request();
     let snapshot_request = CollectionRequest {
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
@@ -222,11 +222,9 @@ async fn general_snapshot_keeps_the_all_query_statement_and_limit() {
     snapshot.read_page(TelemetryStream::OperationalSamples, None).await.unwrap();
     let call = &snapshot_trace.calls()[5];
     assert_eq!(call.sql, compilation::snapshot_sql());
-    assert!(
-        matches!(call.parameters.as_slice(), [Parameter::Integer(limit)] if *limit == request.budget.max_snapshot_rows as i64 + 1)
-    );
+    assert!(call.parameters.is_empty());
     snapshot.finish().await.unwrap();
-    assert_eq!(snapshot.query_count(), 8);
+    assert_eq!(snapshot.query_count(), 9);
     assert_eq!(snapshot.close().await, SourceShutdown::Quiescent);
 }
 
@@ -271,7 +269,7 @@ async fn empty_and_recycled_incarnations_keep_explicit_answer_gaps_without_fallb
             }
         );
         assert_eq!(answer.unresolved, QueryCompilationGap::ALL);
-        assert_eq!(source.query_count(), 8);
+        assert_eq!(source.query_count(), 9);
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
 }
@@ -352,6 +350,6 @@ async fn cancellation_retirement_and_final_owner_change_preserve_failure_and_shu
     source.describe().await.unwrap();
     source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap();
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Changed);
-    assert_eq!(source.query_count(), 8);
+    assert_eq!(source.query_count(), 9);
     assert_eq!(source.close().await, SourceShutdown::Unconfirmed);
 }

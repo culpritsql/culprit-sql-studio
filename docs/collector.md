@@ -819,6 +819,8 @@ synthetic workload, attach separately captured SQL or establish parameter-sensit
 the Health panel and MCP output. Exact counts and separate average, last and maximum compile-memory measurements
 retain the complete native query identity and its lifetime. Collector read bounds do not replace native compilation
 clocks. These records do not establish a current compiler, a memory owner or a selected-window compilation rate.
+A capture keeps the 256 queries with the lowest query IDs and is partial if Query Store has more. If Query Store is off
+or read-only, its old queries make a partial capture, and without any query the refusal names the setting.
 Partial, unavailable and complete-empty evidence stay distinct; an empty
 per-query selection cannot erase separately collected database-wide compilation totals.
 Binding and optimization duration/CPU measurements stay separate. Native averages retain floating-point precision;

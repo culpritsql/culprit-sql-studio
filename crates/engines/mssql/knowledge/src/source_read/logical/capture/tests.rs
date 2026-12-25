@@ -1,4 +1,5 @@
-//! What the question after a compile wait keeps of the rows that SQL Server sends, and what it says about the others.
+//! What a question about compiles and an export of them keep of the rows that SQL Server sends, and what they say about
+//! the others.
 use super::*;
 use crate::{
     activity::reads::held::database_context,
@@ -8,6 +9,7 @@ use crate::{
     row::{Val, replace},
     session::{StreamDeclaration, scripted::FakeRead},
 };
+use culprit_model::error::SourceRefusal;
 
 const HOST: &str = "fixture.invalid";
 const PORT: u16 = 1433;
@@ -54,15 +56,28 @@ async fn owner(edition: i64) -> LocalResourceReadScope {
     LocalResourceReadScope::from_context(&context.completed(&context).unwrap()).unwrap()
 }
 
+#[derive(Clone, Copy)]
+enum Asked {
+    /// The one query of a failed run.
+    Query,
+    AfterACompileWait,
+    Export,
+}
+
+#[derive(Debug, PartialEq)]
 struct Kept {
     rows: usize,
     limit: usize,
-    /// `None` when Query Store recorded nothing, so that there is no answer.
-    complete: Option<bool>,
+    /// Without rows from a Query Store that is off, the answer is the setting that is off.
+    complete: std::result::Result<bool, Option<SourceRefusal>>,
 }
 
-/// Query Store recorded so many queries in the last hour, and reports this state after the read.
 async fn after_a_compile_wait(edition: i64, recorded: usize, state: &str, max_snapshot_rows: u32) -> Kept {
+    read(edition, Asked::AfterACompileWait, recorded, state, max_snapshot_rows).await
+}
+
+/// Query Store has so many queries, and reports this state after the read.
+async fn read(edition: i64, asked: Asked, recorded: usize, state: &str, max_snapshot_rows: u32) -> Kept {
     let mut answers = vec![Ok(one("edition", Val::Int(edition)))];
     answers.extend(authority(edition, BEFORE));
     answers.extend([
@@ -70,28 +85,45 @@ async fn after_a_compile_wait(edition: i64, recorded: usize, state: &str, max_sn
         Ok(calm(edition)),
         Ok(calm(edition)),
         Ok(one("actual_state_desc", Val::Text(state.into()))),
-        Ok(clock(AFTER)),
     ]);
-    answers.extend(authority(edition, AFTER));
+    // An export from Azure SQL Database belongs to the database and not to one server.
+    let of_the_database = edition == AZURE && matches!(asked, Asked::Export);
+    if of_the_database {
+        answers.extend(authority(edition, AFTER));
+    }
+    answers.push(Ok(clock(AFTER)));
+    if !of_the_database {
+        answers.extend(authority(edition, AFTER));
+    }
     let mut io = FakeRead::new(answers);
     let budget = CollectionBudget { max_snapshot_rows, ..CollectionBudget::default() };
-    let focus = Some(LogicalFocus { owner: owner(edition).await, query_id: None });
+    let query_id = matches!(asked, Asked::Query).then(|| "1".to_owned());
+    let focus = match asked {
+        Asked::Export => None,
+        Asked::Query | Asked::AfterACompileWait => Some(LogicalFocus { owner: owner(edition).await, query_id }),
+    };
     let read = LogicalRead::QueryCompilation;
     let mut capture = LogicalCapture::new(read, &budget, focus, HOST.into(), PORT, SnapshotPurpose::Dataset);
     capture.describe(&mut io).await.unwrap();
     let query = capture.begin(&mut io).await.unwrap().unwrap();
-    assert!(query.parameters.is_empty() && query.sql.contains("TOP (21) "), "{}", query.sql);
+    let most = match asked {
+        Asked::Query => None,
+        Asked::AfterACompileWait => Some("TOP (21) "),
+        Asked::Export => Some("TOP (257) "),
+    };
+    assert!(most.is_none_or(|most| query.parameters.is_empty() && query.sql.contains(most)), "{}", query.sql);
 
     let sent = (0..recorded.min(query.row_limit))
         .map(|id| replace(&compilation_row(), &[("query_id", Val::Int(id as i64 + 1))]))
         .collect::<Vec<_>>();
     let rows = sent.chunks(8).map(|batch| capture.decode(batch).unwrap().len()).sum();
-    let recheck = capture.recheck(&mut io).await.unwrap();
-    assert!(recheck.unchanged);
-    let complete = match recheck.scopes.as_slice() {
-        [SnapshotScope::Available { complete, error_code: None, .. }] => Some(*complete),
-        [SnapshotScope::Unavailable { error_code: ErrorCode::Unsupported, .. }] => None,
-        _ => panic!("one source"),
+    let complete = match capture.recheck(&mut io).await {
+        Err(error) => Err(Some(error.diagnostic().and_then(|cause| cause.refusal.clone()).expect("a setting"))),
+        Ok(recheck) => match recheck.scopes.as_slice() {
+            [SnapshotScope::Available { complete, error_code: None, .. }] if recheck.unchanged => Ok(*complete),
+            [SnapshotScope::Unavailable { error_code: ErrorCode::Unsupported, .. }] => Err(None),
+            _ => panic!("one source"),
+        },
     };
     Kept { rows, limit: query.row_limit, complete }
 }
@@ -102,7 +134,7 @@ async fn a_busy_query_store_answers_with_the_first_twenty_queries() {
     for edition in [ENTERPRISE, AZURE] {
         for (recorded, rows, complete) in [(3, 3, true), (20, 20, true), (21, 20, false), (257, 20, false)] {
             let kept = after_a_compile_wait(edition, recorded, "READ_WRITE", 256).await;
-            assert_eq!((kept.rows, kept.limit, kept.complete), (rows, 21, Some(complete)), "{edition} {recorded}");
+            assert_eq!((kept.rows, kept.limit, kept.complete), (rows, 21, Ok(complete)), "{edition} {recorded}");
         }
     }
 }
@@ -143,25 +175,48 @@ async fn an_answer_without_the_right_to_see_the_server_names_the_right_and_no_ch
 async fn a_smaller_budget_keeps_fewer_queries_and_says_that_there_are_more() {
     for (recorded, rows, complete) in [(5, 5, true), (6, 5, false)] {
         let kept = after_a_compile_wait(AZURE, recorded, "READ_WRITE", 5).await;
-        assert_eq!((kept.rows, kept.complete), (rows, Some(complete)), "{recorded}");
+        assert_eq!((kept.rows, kept.complete), (rows, Ok(complete)), "{recorded}");
     }
 }
 
+/// With 22,000 queries in Query Store, an export used to end without an answer.
 #[tokio::test]
-async fn an_hour_without_a_query_is_an_answer_only_while_query_store_records() {
-    for (state, complete) in [
-        ("READ_WRITE", Some(true)),
-        ("READ_CAPTURE_SECONDARY", Some(true)),
-        ("READ_ONLY", None),
-        ("OFF", None),
-        ("ERROR", None),
-    ] {
-        assert_eq!(after_a_compile_wait(AZURE, 0, state, 256).await.complete, complete, "{state}");
+async fn an_export_keeps_the_first_queries_and_says_that_there_are_more() {
+    for edition in [ENTERPRISE, AZURE] {
+        for (recorded, max_rows, rows, complete) in [
+            (3, 256, 3, true),
+            (256, 256, 256, true),
+            (257, 256, 256, false),
+            (22_000, 256, 256, false),
+            (6, 5, 5, false),
+        ] {
+            let kept = read(edition, Asked::Export, recorded, "READ_WRITE", max_rows).await;
+            assert_eq!(kept, Kept { rows, limit: 257, complete: Ok(complete) }, "{edition} {recorded}");
+        }
+    }
+}
+
+/// SQL Server reports no error for a Query Store that is off. It only has no rows.
+#[tokio::test]
+async fn no_rows_are_an_answer_only_while_query_store_records() {
+    let off = |setting| Err(Some(SourceRefusal::switched_off(setting)));
+    for asked in [Asked::Query, Asked::AfterACompileWait, Asked::Export] {
+        for (state, complete) in [
+            ("READ_WRITE", Ok(true)),
+            ("READ_CAPTURE_SECONDARY", Ok(true)),
+            ("READ_ONLY", off("QUERY_STORE (OPERATION_MODE = READ_WRITE)")),
+            ("OFF", off("QUERY_STORE")),
+            ("ERROR", Err(None)),
+        ] {
+            assert_eq!(read(AZURE, asked, 0, state, 256).await.complete, complete, "{state}");
+        }
     }
 }
 
 #[tokio::test]
 async fn queries_from_before_query_store_stopped_are_kept_as_a_part() {
-    let kept = after_a_compile_wait(AZURE, 3, "READ_ONLY", 256).await;
-    assert_eq!((kept.rows, kept.complete), (3, Some(false)));
+    for asked in [Asked::Query, Asked::AfterACompileWait, Asked::Export] {
+        let kept = read(AZURE, asked, 1, "READ_ONLY", 256).await;
+        assert_eq!((kept.rows, kept.complete), (1, Ok(false)));
+    }
 }

@@ -24,12 +24,23 @@ OPTION(MAXDOP 1)"#,
     )
 }
 
-/// Bounded export of retained entries, including Culprit's own compilation overhead.
+/// How many queries one export keeps.
+pub const RECORDED_COMPILATIONS: usize = 256;
+
+/// The first queries that Query Store has, by their number. Culprit's own are among them. The one row more than the
+/// export keeps says that there are others.
 pub fn compilation_snapshot_sql() -> String {
+    // SQL Server keeps the newest entries in memory. With a nested loop it looks through all of them again for every row:
+    // with 22,000 queries that took one to three seconds of CPU for 257 rows. The two joins that are named here leave
+    // no nested loop. The queries are picked by their number alone first: SQL Server would otherwise sort all of them
+    // with every column, and with 15,000 queries that asked for more memory than its queue for small grants gives.
     format!(
-        r#"SELECT /* culprit */ TOP (@P1) {columns}
+        r#"SELECT /* culprit */ TOP ({limit}) {columns}
 FROM sys.query_store_query q
-OPTION(MAXDOP 1)"#,
+WHERE q.query_id IN(SELECT TOP ({limit}) i.query_id FROM sys.query_store_query i ORDER BY i.query_id)
+ORDER BY q.query_id
+OPTION(MAXDOP 1,MERGE JOIN,HASH JOIN)"#,
+        limit = RECORDED_COMPILATIONS + 1,
         columns = compilation_columns()
     )
 }

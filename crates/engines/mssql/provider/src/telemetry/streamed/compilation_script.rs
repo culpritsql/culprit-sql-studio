@@ -42,7 +42,7 @@ pub struct Script {
     pub batches: Vec<std::result::Result<culprit_read::ReadBatch<NativeRow>, ReadError>>,
     pub shutdown: SourceShutdown,
     pub initial_stop: Option<CollectionStop>,
-    /// The state that Query Store reports after a compile wait.
+    /// The state that Query Store reports after the read.
     pub query_store: &'static str,
 }
 
@@ -63,8 +63,7 @@ impl Script {
     pub fn capture(self, budget: &CollectionBudget, focus: Option<LogicalFocus>) -> (LogicalCapture, Arc<ReadTrace>) {
         let before = self.before;
         let after = self.after;
-        let recording = focus.as_ref().is_some_and(|focus| focus.query_id.is_none()).then_some(self.query_store);
-        let mut io = original::with_authority(before, after, self.shutdown, focus.is_some(), recording);
+        let mut io = original::with_authority(before, after, self.shutdown, focus.is_some(), self.query_store);
         if let Some(stop) = self.initial_stop {
             io.native =
                 FakeRead::new(vec![Ok(vec![Rec::of(&[("edition", Val::Int(5))])]), Err(ReadError::Stopped(stop))]);

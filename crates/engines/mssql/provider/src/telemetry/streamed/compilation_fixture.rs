@@ -21,26 +21,27 @@ pub(super) fn authority(at: &str) -> Rec {
     )
 }
 pub(super) fn native(before: Rec, after: Rec, shutdown: SourceShutdown) -> StreamingRead {
-    with_authority(before, after, shutdown, true, None)
+    with_authority(before, after, shutdown, true, "READ_WRITE")
 }
-/// `recording` is what Query Store says of itself after a compile wait. The other questions don't ask for it.
+/// `recording` is what Query Store says of itself after the read.
 pub(super) fn with_authority(
     before: Rec,
     after: Rec,
     shutdown: SourceShutdown,
     selected: bool,
-    recording: Option<&str>,
+    recording: &str,
 ) -> StreamingRead {
     let (first_proof, last_proof) = if selected { (clock(LAST), after) } else { (after, clock(LAST)) };
-    let mut answers = vec![
+    let answers = vec![
         Ok(vec![Rec::of(&[("edition", Val::Int(5))])]),
         Ok(vec![before]),
         Ok(vec![clock(FIRST)]),
         Ok(vec![pressure()]),
         Ok(vec![pressure()]),
+        Ok(vec![Rec::of(&[("actual_state_desc", Val::Text(recording.into()))])]),
+        Ok(vec![first_proof]),
+        Ok(vec![last_proof]),
     ];
-    answers.extend(recording.map(|state| Ok(vec![Rec::of(&[("actual_state_desc", Val::Text(state.into()))])])));
-    answers.extend([Ok(vec![first_proof]), Ok(vec![last_proof])]);
     let mut native = FakeRead::new(answers);
     native.shutdown = shutdown;
     StreamingRead {

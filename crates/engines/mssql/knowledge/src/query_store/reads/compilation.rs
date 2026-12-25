@@ -1,12 +1,11 @@
-use crate::query_store::QueryStoreReadMode;
+use crate::query_store::RecordedMode;
 use crate::query_store::compilation::MssqlQueryCompilation;
 use crate::query_store::reads::costs;
 use crate::query_store::reads::reader::ids_parameter;
-use crate::row::{NativeRow, text};
+use crate::row::{NativeRow, optional_text};
 use crate::session::{ReadError, SqlServerSession, StreamQuery};
 use crate::source_read::logical::LogicalFocus;
-use crate::sql_parameter::limit_parameter;
-use culprit_model::Result;
+use culprit_model::{Result, error::SourceRefusal};
 use culprit_protocol::{CollectionBudget, CollectionStop};
 
 pub const RECORDING_SQL: &str =
@@ -15,7 +14,7 @@ pub const RECORDING_SQL: &str =
 pub fn bounded_budget(caller: &CollectionBudget) -> CollectionBudget {
     caller.intersection(&CollectionBudget {
         page_rows: 64,
-        max_snapshot_rows: 256,
+        max_snapshot_rows: costs::RECORDED_COMPILATIONS as u32,
         max_queries: 16,
         page_bytes: 512 * 1024,
         total_bytes: 4 * 1024 * 1024,
@@ -26,7 +25,7 @@ pub fn bounded_budget(caller: &CollectionBudget) -> CollectionBudget {
 }
 /// Which queries one read asks for.
 pub enum CompilationLayout {
-    /// All that Query Store has, for an export.
+    /// The first ones that Query Store has, for an export.
     Recorded,
     /// The one that a failed run names.
     Query(String),
@@ -42,11 +41,19 @@ impl CompilationLayout {
     }
     pub fn statement(&self, limit: usize) -> Result<StreamQuery> {
         let (sql, parameters, row_limit) = match self {
-            Self::Recorded => (costs::compilation_snapshot_sql(), limit_parameter(limit)?, limit),
+            Self::Recorded => (costs::compilation_snapshot_sql(), vec![], costs::RECORDED_COMPILATIONS + 1),
             Self::Query(id) => (costs::compilation_sql(), vec![ids_parameter(std::slice::from_ref(id))?], limit),
             Self::Heaviest => (costs::heaviest_compilations_sql(), vec![], costs::HEAVIEST_COMPILATIONS + 1),
         };
         Ok(StreamQuery { sql, parameters, row_limit })
+    }
+    /// How many rows are kept when the server has more. The others only say that there are more.
+    pub fn most_kept(&self) -> Option<usize> {
+        match self {
+            Self::Recorded => Some(costs::RECORDED_COMPILATIONS),
+            Self::Query(_) => None,
+            Self::Heaviest => Some(costs::HEAVIEST_COMPILATIONS),
+        }
     }
     pub fn decode(&self, row: &NativeRow) -> Result<MssqlQueryCompilation> {
         let compilation = crate::query_store::compilation::Compilation::decode(row)?;
@@ -57,12 +64,25 @@ impl CompilationLayout {
     }
 }
 
-/// Whether Query Store records what is compiled now. Without that, an hour without a query says nothing.
-pub async fn records_compilations(io: &mut impl SqlServerSession) -> Result<bool> {
+/// Whether Query Store records what is compiled now. When it doesn't, SQL Server answers with old queries or with none,
+/// and reports no error.
+pub enum Recording {
+    On,
+    /// With the setting that would switch it on. It is missing when the server names a state that has none.
+    Off(Option<SourceRefusal>),
+}
+
+pub async fn recording(io: &mut impl SqlServerSession) -> Result<Recording> {
     let rows = io.query(RECORDING_SQL, vec![], 1).await.map_err(ReadError::into_error)?;
-    let Some(row) = rows.first() else { return Ok(false) };
-    Ok(QueryStoreReadMode::from_native(&text(row, "actual_state_desc")?)
-        .is_some_and(QueryStoreReadMode::accepts_local_capture))
+    let state = rows.first().map(|row| optional_text(row, "actual_state_desc")).transpose()?.flatten();
+    Ok(match state.as_deref().and_then(RecordedMode::from_setting) {
+        Some(RecordedMode::Readable(mode)) if mode.accepts_local_capture() => Recording::On,
+        Some(RecordedMode::Readable(_)) => {
+            Recording::Off(Some(SourceRefusal::switched_off("QUERY_STORE (OPERATION_MODE = READ_WRITE)")))
+        }
+        Some(RecordedMode::Off) => Recording::Off(Some(SourceRefusal::switched_off("QUERY_STORE"))),
+        None => Recording::Off(None),
+    })
 }
 
 impl<S: SqlServerSession> super::reader::Reader<S> {
