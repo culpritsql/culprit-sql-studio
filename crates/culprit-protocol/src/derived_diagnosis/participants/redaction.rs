@@ -87,11 +87,13 @@ impl DerivedWaitEdge {
             resource,
             object,
             index,
+            object_kind,
+            being_changed,
             elapsed_ms,
             basis,
             evidence,
         } = self;
-        public((waiter, observed_at, wait_type, elapsed_ms, basis, evidence));
+        public((waiter, observed_at, wait_type, object_kind, being_changed, elapsed_ms, basis, evidence));
         match blocker {
             DerivedWaitBlocker::Participant { id } => public(id),
             DerivedWaitBlocker::Unknown { native_id, reason } => public((native_id, reason)),
@@ -115,8 +117,18 @@ impl DerivedWaitEdge {
 
 impl DerivedSharedWait {
     fn redact(&mut self, grammar: &GrammarProfile) {
-        let Self { observed_at, resource, object, object_seen_at, by_type, longest_ms, evidence } = self;
-        public((observed_at, resource, object_seen_at, by_type, longest_ms, evidence));
+        let Self {
+            observed_at,
+            resource,
+            object,
+            object_seen_at,
+            object_kind,
+            being_changed,
+            by_type,
+            longest_ms,
+            evidence,
+        } = self;
+        public((observed_at, resource, object_seen_at, object_kind, being_changed, by_type, longest_ms, evidence));
         keep_name(object, grammar);
     }
 }

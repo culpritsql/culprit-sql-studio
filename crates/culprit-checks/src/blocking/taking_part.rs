@@ -363,7 +363,8 @@ impl<N: NativeSessionDetails + Clone, L: ActivityLock + Clone> Case<'_, '_, '_, 
             let receipt = self.seen.receipts.get(&edge.waiter.key);
             match (waiter, blocker, receipt) {
                 (Some(waiter), Some(blocker), Some(&receipt)) if taken.edges.len() < MAX_WAIT_EDGES => {
-                    taken.connect(self.edge(edge.waiter, waiter.clone(), blocker, receipt.clone()))?;
+                    let edge = self.edge(edge.waiter, waiter.clone(), blocker, receipt.clone());
+                    taken.connect(self.with_lock_of(owner, edge))?;
                 }
                 _ => taken.omitted_edges = taken.omitted_edges.saturating_add(1),
             }
@@ -395,10 +396,31 @@ impl<N: NativeSessionDetails + Clone, L: ActivityLock + Clone> Case<'_, '_, '_, 
             resource,
             object: lock.and_then(|lock| lock.object.clone()),
             index: lock.and_then(|lock| lock.index.clone()),
+            object_kind: None,
+            being_changed: None,
             elapsed_ms: wait.and_then(|wait| wait.elapsed_ms),
             basis: DerivedWaitBasis::EngineReported,
             evidence: vec![receipt],
         }
+    }
+
+    /// The follow-up asked what the lock is on and how the one in front of it held it. A session in between holds nothing:
+    /// it only came first.
+    fn with_lock_of(&self, owner: &ActivityWaitOwner, mut edge: DerivedWaitEdge) -> DerivedWaitEdge {
+        let Some(DerivedWaitResource::Identified { resource }) = &edge.resource else { return edge };
+        let Some(answers) = self.seen.answers else { return edge };
+        let held = self.candidates.iter().find(|one| one.party == *owner && one.waiters > 0).and_then(|one| {
+            let held = answers.answer_about(one.row?)?.held.as_ref()?;
+            (held.resource == *resource).then_some(held)
+        });
+        if let Some(object) = answers.object_behind(resource).filter(|_| edge.object.is_none()) {
+            edge.object = Some(object.name.clone());
+            edge.index = object.index.clone();
+            edge.object_kind = object.kind;
+        }
+        edge.being_changed = held.map(|held| held.changes_object);
+        edge.held_mode = held.map(|held| held.mode.clone());
+        edge
     }
 
     /// What several requests waited for at once. All of them count, listed or not.
@@ -426,11 +448,14 @@ impl<N: NativeSessionDetails + Clone, L: ActivityLock + Clone> Case<'_, '_, '_, 
             let longest = rows.iter().max_by_key(|row| waited_ms(row));
             let evidence = longest.and_then(|row| self.seen.receipts.get(&row.key)).map(|&one| one.clone());
             let counted = |(wait_type, waiters): (&str, u32)| DerivedWaitCount { wait_type: wait_type.into(), waiters };
+            let object = self.seen.answers.and_then(|answers| answers.object_behind(resource));
             taken.share(DerivedSharedWait {
                 observed_at: self.seen.at.into(),
                 resource: resource.clone(),
-                object: None,
-                object_seen_at: None,
+                object: object.map(|object| object.name.clone()),
+                object_seen_at: object.map(|object| object.seen_at.clone()),
+                object_kind: object.and_then(|object| object.kind),
+                being_changed: self.seen.answers.and_then(|answers| answers.is_being_changed(resource)),
                 by_type: by_type.into_iter().map(counted).collect(),
                 longest_ms: longest.and_then(|row| waited_ms(row)),
                 evidence: evidence.into_iter().collect(),

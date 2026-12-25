@@ -424,6 +424,20 @@ pub enum DerivedSessionState {
     IdleInTransaction,
 }
 
+/// What an object is whose lock somebody waited for.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub enum DerivedObjectKind {
+    Table,
+    View,
+    Procedure,
+    Function,
+    Trigger,
+    Other,
+}
+
 /// Why no reading shows a session that others waited for.
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]

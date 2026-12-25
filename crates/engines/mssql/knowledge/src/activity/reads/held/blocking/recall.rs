@@ -109,7 +109,7 @@ impl RecordedWork {
                 _ => DefinitionPayload::Unavailable { reason: PayloadUnavailable::Missing },
             },
         };
-        ChainAnswer { key: self.key.clone(), statement, code, lock: None }
+        ChainAnswer { statement, code, ..ChainAnswer::about(self.key.clone()) }
     }
 }
 

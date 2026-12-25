@@ -5,15 +5,23 @@
 //! the same sessions run by now.
 use super::{ActivityLock, ActivityRequestFocus, CodeContent, RequestCode, RequestPoint, RequestSession};
 use crate::{
-    DiagnosticEvidenceRef, NativeRecordIdentity, TelemetryStream, derived_diagnosis::participants::DerivedUnproven,
+    DiagnosticEvidenceRef, NativeRecordIdentity, TelemetryStream,
+    derived_diagnosis::{participants::DerivedUnproven, valid_derived_utc},
 };
-use culprit_model::{ActivityKey, derived_diagnosis::DerivedLockBasis, plan::DefinitionPayload};
+use culprit_model::{
+    ActivityKey,
+    derived_diagnosis::{DerivedLockBasis, DerivedObjectKind},
+    plan::{DefinitionPayload, PayloadUnavailable},
+    wait_resources::ObservedWaitResource,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use ts_rs::TS;
 
 /// Each one costs a text. The request that the question is about is one of them.
 pub const MAX_CHAIN_MEMBERS: usize = 12;
+/// More than the longest name with its schema.
+const MAX_NAME_BYTES: usize = 1024;
 
 /// Another session of the chain, as the same poll saw it.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
@@ -43,6 +51,38 @@ pub struct ChainAnswer {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub lock: Option<LockTaker>,
+    /// The lock of this row that was in the way of the others, if the server listed it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub held: Option<HeldLock>,
+    /// What this row waited for, if the server has a name for it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub waited_for: Option<LockedObject>,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub struct HeldLock {
+    /// As a row that waited for it names it.
+    pub resource: ObservedWaitResource,
+    pub mode: String,
+    /// The owner of the engine knows this mode as the one of a session that changes the object itself, and not its rows.
+    pub changes_object: bool,
+}
+
+/// The table, index or procedure behind a lock. The server gave this name when it was asked, and not when somebody waited.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub struct LockedObject {
+    pub name: String,
+    pub index: Option<String>,
+    pub kind: Option<DerivedObjectKind>,
+    pub seen_at: String,
 }
 
 /// Whether what a row had named took the lock that the others wait for, as far as the server shows it.
@@ -66,11 +106,35 @@ pub enum LockTaker {
     },
 }
 
+impl HeldLock {
+    fn is_valid(&self) -> bool {
+        self.resource.is_valid() && is_name(&self.mode)
+    }
+}
+
+impl LockedObject {
+    fn is_valid(&self) -> bool {
+        is_name(&self.name) && self.index.as_deref().is_none_or(is_name) && valid_derived_utc(&self.seen_at)
+    }
+}
+
+fn is_name(text: &str) -> bool {
+    !text.trim().is_empty() && text.len() <= MAX_NAME_BYTES
+}
+
 impl ChainAnswer {
+    /// Nothing is known yet.
+    pub fn about(key: ActivityKey) -> Self {
+        let statement = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
+        Self { key, statement, code: None, lock: None, held: None, waited_for: None }
+    }
+
     /// Whether it says more than the poll did: a text, the name of a procedure, or what took the lock.
     pub fn is_known(&self) -> bool {
         self.statement.is_available()
             || self.lock.as_ref().is_some_and(|lock| !matches!(lock, LockTaker::Unknown { .. }))
+            || self.held.is_some()
+            || self.waited_for.is_some()
             || self.code.as_ref().is_some_and(|code| match &code.content {
                 CodeContent::Batch { text } => text.is_available(),
                 CodeContent::Module { name, .. } => name.is_some(),
@@ -94,6 +158,8 @@ impl ChainAnswer {
             && self.statement.is_valid()
             && self.code.as_ref().is_none_or(RequestCode::is_valid)
             && lock_fits
+            && self.held.as_ref().is_none_or(HeldLock::is_valid)
+            && self.waited_for.as_ref().is_none_or(|object| asked.request_wait().is_some() && object.is_valid())
     }
 }
 

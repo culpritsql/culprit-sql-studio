@@ -1,7 +1,7 @@
 //! Native coordinates selected from a blocking parent and the completed bounded follow-up.
 use super::{
     MssqlActivityPoint,
-    reads::held::blocking::{ChainEnd, RecordedWork},
+    reads::held::blocking::{ChainEnd, RecordedWork, WantedName},
 };
 use culprit_model::{NativeActivityIdentity, Result};
 use culprit_protocol::{
@@ -42,6 +42,8 @@ pub struct BlockingLookup {
     pub recorded: Vec<RecordedWork>,
     /// Those of them for whom others waited, and who waited for nobody.
     pub ends: Vec<ChainEnd>,
+    /// The locks that they waited for, whose names nobody knows yet.
+    pub locks: Vec<WantedName>,
 }
 
 impl BlockingLookup {
@@ -74,6 +76,7 @@ impl BlockingLookup {
         Ok(Self {
             recorded: rows.iter().filter_map(|row| RecordedWork::of(row)).collect(),
             ends: ChainEnd::all_in(&rows),
+            locks: rows.iter().filter_map(|row| WantedName::of(row)).collect(),
             origin: focus.request_origin().into_owned(),
             epoch: focus.epoch.clone(),
             query_hash: focus.original.query_hash.clone(),

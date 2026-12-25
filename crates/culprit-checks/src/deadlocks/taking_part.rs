@@ -180,6 +180,8 @@ impl Case<'_> {
             resource: (!wait.lock.kind.is_empty()).then_some(resource),
             object: text(wait.lock.object.as_ref()),
             index: text(wait.lock.index.as_ref()),
+            object_kind: None,
+            being_changed: None,
             elapsed_ms: None,
             evidence: vec![self.receipt.clone()],
         })

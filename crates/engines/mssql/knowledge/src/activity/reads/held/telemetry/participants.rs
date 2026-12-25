@@ -16,8 +16,9 @@ const MAX_BASELINE_ROWS: u32 = 500;
 pub const MAX_BASELINE_READER_QUERIES: u32 = 7;
 /// Two local authority checks, activity and current statements, one participant recheck,
 /// two additional endpoint snapshots for a selected schema-lock victim, and the texts of what the poll had seen. The
-/// texts are read twice if somebody begins to change a procedure in between. The last one asks who took the lock.
-const MAX_BLOCKING_READER_QUERIES: u32 = 14;
+/// texts are read twice if somebody begins to change a procedure in between. The last two ask who took the lock and what
+/// the locked object is called.
+const MAX_BLOCKING_READER_QUERIES: u32 = 15;
 
 pub fn census_budget(requested: &CollectionBudget) -> CollectionBudget {
     let mut bounded = requested.clone();

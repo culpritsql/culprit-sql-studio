@@ -27,7 +27,7 @@ mod blocking_focus;
 pub use blocking::{LockWait, MAX_ACTIVITY_LOCK_RESOURCES, NativeBlockingOwnerContext, NativeRelationLockEdge};
 pub use blocking_focus::{ActivityBlockingFocusResult, NativeBlockingRead};
 mod chain;
-pub use chain::{ChainAnswer, ChainMember, LockTaker, MAX_CHAIN_MEMBERS};
+pub use chain::{ChainAnswer, ChainMember, HeldLock, LockTaker, LockedObject, MAX_CHAIN_MEMBERS};
 mod work;
 pub use culprit_model::request_code::{CodeContent, CodeIdentity, CodePhase, NameLookup, RequestCode};
 pub use work::RequestWork;

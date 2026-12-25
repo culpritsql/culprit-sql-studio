@@ -16,10 +16,12 @@ use std::collections::BTreeSet;
 
 #[cfg(any(test, feature = "native-test-support"))]
 pub mod fixture;
+mod locked_objects;
 pub mod metadata_locks;
 pub mod output_context;
 mod recall;
 mod takers;
+pub use locked_objects::WantedName;
 pub use recall::RecordedWork;
 pub use takers::ChainEnd;
 
@@ -91,7 +93,8 @@ impl<R: SqlServerSession> ActivityReader<R> {
         frame: &ActivityFrame,
     ) -> Result<Vec<ChainAnswer>> {
         let (mut answers, stopped) = self.recall(&focus.recorded, frame).await?;
-        self.find_lock_takers(&focus.ends, stopped, &mut answers).await?;
+        let stopped = self.find_lock_takers(&focus.ends, stopped, &mut answers).await?;
+        self.name_locked_objects(&focus.locks, stopped.is_some(), &mut answers).await?;
         Ok(answers)
     }
     fn require_blocking_connection(&self, original: Option<u64>) -> Result<()> {
@@ -117,6 +120,14 @@ impl<R: SqlServerSession> ActivityReader<R> {
         };
         Ok(FinalRequestCheck { state, at: Some(check.at.clone()) })
     }
+}
+fn answer_for<'a>(answers: &'a mut Vec<ChainAnswer>, key: &ActivityKey) -> &'a mut ChainAnswer {
+    let known = answers.iter().position(|answer| answer.key == *key);
+    let at = known.unwrap_or_else(|| {
+        answers.push(ChainAnswer::about(key.clone()));
+        answers.len() - 1
+    });
+    &mut answers[at]
 }
 struct FinalRequestCheck {
     state: BlockingRequestState,

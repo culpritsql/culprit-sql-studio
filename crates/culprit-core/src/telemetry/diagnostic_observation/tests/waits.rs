@@ -236,10 +236,8 @@ fn a_new_case_with_a_known_statement_says_which_read_has_its_text() {
     assert_eq!(only(&first.checkpoint.episodes).earlier_texts, None);
     let [(_, DiagnosticFocus::Blocking { focus, .. })] = first.focuses.as_slice() else { panic!("one question") };
     let answer = ChainAnswer {
-        key: focus.original.key.clone(),
         statement: DefinitionPayload::from_redacted_text("UPDATE orders SET paid = ?".into()),
-        code: None,
-        lock: None,
+        ..ChainAnswer::about(focus.original.key.clone())
     };
     let (_, result, _) = crate::telemetry::blocking_fixture(true);
     let result =

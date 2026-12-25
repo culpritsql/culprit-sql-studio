@@ -99,6 +99,7 @@ pub async fn lookup_of(waiter: NativeRow) -> BlockingLookup {
     BlockingLookup {
         recorded: Vec::new(),
         ends: Vec::new(),
+        locks: Vec::new(),
         origin: RequestOrigin {
             target: &frame.context.target,
             partition: &frame.context.partition,

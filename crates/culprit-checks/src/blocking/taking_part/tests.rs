@@ -6,13 +6,13 @@ use crate::blocking::made_up_engine::{
 use crate::case::Case as WholeCase;
 use culprit_model::{
     NativeIdentity,
-    derived_diagnosis::{DerivedAttributionStatus as Status, DerivedLockBasis},
+    derived_diagnosis::{DerivedAttributionStatus as Status, DerivedLockBasis, DerivedObjectKind},
     plan::PayloadUnavailable,
     wait_resources::WaitResourceKind,
 };
 use culprit_protocol::{
     UnknownWaitOwner,
-    activity::{ChainAnswer, CodeContent, CodeIdentity},
+    activity::{ChainAnswer, CodeContent, CodeIdentity, HeldLock, LockedObject},
     derived_diagnosis::participants::{DerivedParticipantStatement, DerivedUnproven},
 };
 
@@ -262,7 +262,7 @@ fn asked(rows: &[Point], answers: &[(&Point, &str)]) -> ActivityBlockingFocusRes
             content: CodeContent::Batch { text },
         };
         let (statement, code) = if row.idle { (missing, Some(batch(text))) } else { (text, None) };
-        ChainAnswer { key: row.key.clone(), statement, code, lock: None }
+        ChainAnswer { statement, code, ..ChainAnswer::about(row.key.clone()) }
     };
     result.answers = answers.iter().map(answer).collect();
     result
@@ -307,6 +307,66 @@ fn a_text_never_belongs_to_another_statement_of_the_same_session() {
     let taken = read_with(&opened, &asked(&later, &texts));
     assert_eq!(shown(&taken, "60"), Some("UPDATE orders"));
     assert_eq!((shown(&taken, "61"), shown(&taken, "51")), (None, None));
+}
+
+fn on_lock(mut row: Point, id: &str) -> Point {
+    let resource = ObservedWaitResource { kind: WaitResourceKind::DataLock, native: NativeIdentity::new(id) };
+    row.wait.as_mut().unwrap().identified_resources = vec![resource];
+    row
+}
+
+/// The first two of `rows` wait, and the follow-up says what the first one waited for and how the last one held it.
+fn named(rows: &[Point], held: Option<(&str, bool)>) -> DerivedParticipants {
+    let end = rows.last().unwrap();
+    let mut result = asked(rows, &[]);
+    let waited_for = Some(LockedObject {
+        name: "shop.place_order".into(),
+        index: None,
+        kind: Some(DerivedObjectKind::Procedure),
+        seen_at: "2026-11-13T11:00:02Z".into(),
+    });
+    result.answers.push(ChainAnswer { waited_for, ..ChainAnswer::about(rows[0].key.clone()) });
+    if let Some((mode, changes_object)) = held {
+        let resource =
+            ObservedWaitResource { kind: WaitResourceKind::DataLock, native: NativeIdentity::new("the procedure") };
+        let held = Some(HeldLock { resource, mode: mode.into(), changes_object });
+        result.answers.push(ChainAnswer { held, ..ChainAnswer::about(end.key.clone()) });
+    }
+    let taken = read_with(rows, &result);
+    assert!(taken.is_valid());
+    taken
+}
+
+/// Everybody waits for the same lock, and only the first one names the session that has it.
+#[test]
+fn everybody_who_waits_for_an_object_learns_its_name_and_that_somebody_changes_it() {
+    let first = on_lock(behind("60", session("51"), 900), "the procedure");
+    let next = on_lock(behind("61", session("60"), 800), "the procedure");
+    let rows = [first, next, request("51")];
+    for (held, changed) in
+        [(Some(("EXCLUSIVE", true)), Some(true)), (Some(("SHARED", false)), Some(false)), (None, None)]
+    {
+        let taken = named(&rows, held);
+        let [shared] = taken.shared_waits.as_slice() else { panic!("{taken:?}") };
+        assert_eq!((shared.by_type[0].waiters, shared.being_changed), (2, changed));
+        assert_eq!(shared.object.as_deref(), Some("shop.place_order"));
+        assert_eq!(shared.object_kind, Some(DerivedObjectKind::Procedure));
+        assert_eq!(shared.object_seen_at.as_deref(), Some("2026-11-13T11:00:02Z"));
+        let edge = |waiter: &str| taken.edges.iter().find(|edge| edge.waiter == waiter).unwrap();
+        assert_eq!(edge("60").being_changed, changed);
+        assert_eq!(edge("60").held_mode.as_deref(), held.map(|(mode, _)| mode));
+        assert_eq!(edge("61").object.as_deref(), Some("shop.place_order"));
+        assert_eq!((&edge("61").held_mode, edge("61").being_changed), (&None, None), "session 60 has nothing yet");
+    }
+}
+
+#[test]
+fn the_name_of_one_lock_never_goes_to_another() {
+    let first = on_lock(behind("60", session("51"), 900), "the procedure");
+    let other = on_lock(behind("61", session("51"), 800), "a row");
+    let taken = named(&[first, other, request("51")], Some(("EXCLUSIVE", true)));
+    let edge = taken.edges.iter().find(|edge| edge.waiter == "61").unwrap();
+    assert_eq!((&edge.object, &edge.held_mode, edge.being_changed), (&None, &None, None));
 }
 
 /// What the case amounts to once the server said who took the lock of the one at the end of the chain.

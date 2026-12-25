@@ -33,6 +33,8 @@ pub const MAX_LISTED_LOCKS: u64 = 250_000;
 pub struct LockTakers {
     /// One answer for each head, in the same order.
     pub takers: Vec<LockTaker>,
+    /// The lock of each head that is in the way of the one that the waiting request asked for, if SQL Server listed it.
+    pub held: Vec<Option<MssqlObjectLockMode>>,
     pub list: LockList,
 }
 
@@ -296,12 +298,13 @@ fn numbers<const COUNT: usize>(text: &str) -> Option<[i64; COUNT]> {
 /// Ask once for all heads. An error means that the session can't go on.
 pub async fn lock_takers<R: SqlServerSession>(reader: &mut R, heads: &[LockHead]) -> Result<LockTakers> {
     let mut takers = vec![LockTaker::Unknown(UnknownTaker::NotAsked); heads.len()];
+    let mut held = vec![None; heads.len()];
     let mut list = LockList::Unknown;
     let mut sessions = BTreeSet::new();
     let asked = (0..heads.len()).filter(|index| sessions.insert(heads[*index].session)).take(MAX_LOCK_HEADS);
     let asked = asked.collect::<Vec<_>>();
     if asked.is_empty() {
-        return Ok(LockTakers { takers, list });
+        return Ok(LockTakers { takers, held, list });
     }
     let selectors = asked.iter().map(|index| heads[*index].selector(*index)).collect::<Result<String>>()?;
     let parameters = vec![
@@ -316,7 +319,7 @@ pub async fn lock_takers<R: SqlServerSession>(reader: &mut R, heads: &[LockHead]
             let stop = CollectionStop::from_error(&error);
             let reason = if right { UnknownTaker::RightMissing } else { UnknownTaker::ReadFailed(stop) };
             asked.iter().for_each(|index| takers[*index] = LockTaker::Unknown(reason.clone()));
-            return Ok(LockTakers { takers, list });
+            return Ok(LockTakers { takers, held, list });
         }
     };
     for index in asked {
@@ -325,12 +328,13 @@ pub async fn lock_takers<R: SqlServerSession>(reader: &mut R, heads: &[LockHead]
         takers[index] = match only(&rows).and_then(Look::read) {
             Ok(look) => {
                 list = look.list;
+                held[index] = look.in_the_way(&heads[index]);
                 look.taker(&heads[index]).unwrap_or_else(LockTaker::Unknown)
             }
             Err(_) => LockTaker::Unknown(UnknownTaker::ReadFailed(CollectionStop::InvalidPage)),
         };
     }
-    Ok(LockTakers { takers, list })
+    Ok(LockTakers { takers, held, list })
 }
 
 /// A lock of the head on the resource that the waiting request asked for.
@@ -477,6 +481,16 @@ impl Look {
             Some(false) => Err(self.missing(UnknownTaker::NoConflictingLock)),
             None => Err(UnknownTaker::NotTried(NotTried::LockMode)),
         }
+    }
+
+    /// Which statement took it doesn't matter here. It is the lock of the transaction that the poll saw. A session that
+    /// changes the object itself also has weaker locks on it, so its strongest one counts.
+    fn in_the_way(&self, head: &LockHead) -> Option<MssqlObjectLockMode> {
+        let transaction = head.transaction.to_string();
+        let granted = |lock: &&Held| lock.status == "GRANT" && lock.owner_id.as_deref() == Some(transaction.as_str());
+        let modes = self.locks.iter().filter(granted).map(|lock| MssqlObjectLockMode::from_native(&lock.mode));
+        let conflicting = modes.filter(|mode| head.wanted.mode.conflicts_with(mode) == Some(true));
+        conflicting.min_by_key(|mode| *mode != MssqlObjectLockMode::SchemaModification)
     }
 
     /// The whole transaction of an idle session happened in its last request.

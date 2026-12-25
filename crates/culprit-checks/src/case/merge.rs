@@ -452,6 +452,8 @@ fn is_same_edge(one: &DerivedWaitEdge, other: &DerivedWaitEdge) -> bool {
         && agree(&one.resource, &other.resource)
         && agree(&one.object, &other.object)
         && agree(&one.index, &other.index)
+        && agree(&one.object_kind, &other.object_kind)
+        && agree(&one.being_changed, &other.being_changed)
 }
 
 fn absorb_edge(known: &mut DerivedWaitEdge, later: DerivedWaitEdge) {
@@ -461,6 +463,8 @@ fn absorb_edge(known: &mut DerivedWaitEdge, later: DerivedWaitEdge) {
     fill(&mut known.resource, later.resource);
     fill(&mut known.object, later.object);
     fill(&mut known.index, later.index);
+    fill(&mut known.object_kind, later.object_kind);
+    fill(&mut known.being_changed, later.being_changed);
     known.elapsed_ms = known.elapsed_ms.max(later.elapsed_ms);
     add_receipts(&mut known.evidence, &later.evidence);
 }

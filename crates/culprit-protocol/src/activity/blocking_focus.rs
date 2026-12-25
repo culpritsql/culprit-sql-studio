@@ -3,8 +3,8 @@
 
 use super::{
     ActivityFocusSource, ActivityIndex, ActivityLock, ActivityRequestFocus, BlockingClosureDescription,
-    BlockingClosureStatus, ChainAnswer, ChainMember, NativeSessionDetails, RequestPoint, RequestSession, RequestWork,
-    all_observed, chain::answers_question,
+    BlockingClosureStatus, ChainAnswer, ChainMember, LockedObject, NativeSessionDetails, RequestPoint, RequestSession,
+    RequestWork, all_observed, chain::answers_question,
 };
 use crate::{
     ActivitySnapshotDescription, DiagnosticEvidenceRef, NativeReadContext, request_work::FocusedRequestOutcome,
@@ -13,6 +13,7 @@ use culprit_model::{
     ActivityScopeBasis, ObservationBounds,
     error::ErrorCode,
     identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership},
+    wait_resources::ObservedWaitResource,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -110,6 +111,21 @@ impl<N, L> ActivityBlockingFocusResult<RequestPoint<N, L>> {
         let runs_the_same = |asked: &&RequestPoint<N, L>| work != RequestWork::Unnamed && asked.work() == work;
         let mut same = self.asked().map(|(asked, _)| asked).filter(runs_the_same);
         self.answer_about(row).or_else(|| same.find_map(|asked| self.answer_about(asked)))
+    }
+
+    /// The name of what somebody in the question waited for. Everybody who waits for the same thing gets it from there.
+    pub fn object_behind(&self, resource: &ObservedWaitResource) -> Option<&LockedObject> {
+        let waited = |row: &RequestPoint<N, L>| {
+            row.wait.as_ref().is_some_and(|wait| wait.identified_resources.contains(resource))
+        };
+        let mut keys = self.asked().filter(|(row, _)| waited(row)).map(|(row, _)| &row.key);
+        keys.find_map(|key| self.answers.iter().find(|answer| answer.key == *key)?.waited_for.as_ref())
+    }
+
+    /// Whether one of those who had this lock changed the object itself. `None` if nobody listed the locks.
+    pub fn is_being_changed(&self, resource: &ObservedWaitResource) -> Option<bool> {
+        let held = self.answers.iter().filter_map(|answer| answer.held.as_ref());
+        held.filter(|held| held.resource == *resource).map(|held| held.changes_object).reduce(|one, other| one || other)
     }
 }
 

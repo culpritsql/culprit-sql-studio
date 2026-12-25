@@ -527,6 +527,7 @@ fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::derived_diagnosis::DerivedPartKind::export(&config)?;
     crate::derived_diagnosis::DerivedSessionState::export(&config)?;
     crate::derived_diagnosis::DerivedTransactionStart::export(&config)?;
+    crate::derived_diagnosis::DerivedObjectKind::export(&config)?;
     crate::derived_diagnosis::DerivedUnseen::export(&config)?;
     crate::derived_diagnosis::DerivedWaitBasis::export(&config)?;
     crate::derived_diagnosis::DerivedLockBasis::export(&config)?;

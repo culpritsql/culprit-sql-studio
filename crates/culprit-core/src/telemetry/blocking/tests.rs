@@ -732,10 +732,8 @@ fn a_chain_that_is_gone_leaves_its_statements_if_the_server_still_knew_them() {
         result.closure.status = BlockingClosureStatus::NotRead;
         if known {
             result.answers = vec![culprit_protocol::activity::ChainAnswer {
-                key: asked.focus.original.key.clone(),
                 statement: DefinitionPayload::from_redacted_text("UPDATE orders SET paid = ?".into()),
-                code: None,
-                lock: None,
+                ..culprit_protocol::activity::ChainAnswer::about(asked.focus.original.key.clone())
             }];
         }
         let watch = culprit_checks::blocking::watched(None, &asked.focus.parent.source_scope_id, &at, true);
@@ -769,10 +767,8 @@ fn a_question_names_each_session_of_the_same_poll_once_and_every_answer_is_about
         crate::telemetry::ChainMember { parent, original: row }
     };
     let answer = |id: &str| culprit_protocol::activity::ChainAnswer {
-        key: other(id).original.key,
         statement: DefinitionPayload::from_redacted_text("SELECT ?".into()),
-        code: None,
-        lock: None,
+        ..culprit_protocol::activity::ChainAnswer::about(other(id).original.key)
     };
     let accepts = |chain: Vec<_>, answers: Vec<_>| {
         ActivityBlockingFocusResult { chain, answers, ..result.clone() }.is_valid_header(snapshot)

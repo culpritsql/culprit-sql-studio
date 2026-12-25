@@ -17,8 +17,8 @@ use crate::{
 use culprit_model::{
     ActivityKey, ClientName, Counter, Result,
     derived_diagnosis::{
-        DerivedAttributionStatus as Status, DerivedLockBasis, DerivedParticipantRole as Role, DerivedSessionState,
-        DerivedTransactionStart, DerivedUnseen, DerivedWaitBasis,
+        DerivedAttributionStatus as Status, DerivedLockBasis, DerivedObjectKind, DerivedParticipantRole as Role,
+        DerivedSessionState, DerivedTransactionStart, DerivedUnseen, DerivedWaitBasis,
     },
     error_detail::DeliveryProblem,
     identity::{NativeActivityIdentity, SharedResourceKind},
@@ -180,6 +180,9 @@ pub struct DerivedWaitEdge {
     /// The table, and the index if the lock is on one.
     pub object: Option<String>,
     pub index: Option<String>,
+    pub object_kind: Option<DerivedObjectKind>,
+    /// Whether the blocker changed the object itself, such as its definition. Only a reading of the locks knows it.
+    pub being_changed: Option<bool>,
     pub elapsed_ms: Option<Counter>,
     pub basis: DerivedWaitBasis,
     pub evidence: Vec<DiagnosticEvidenceRef>,
@@ -211,6 +214,9 @@ pub struct DerivedSharedWait {
     pub object: Option<String>,
     /// When the object had this resource. Another one can have it at another time.
     pub object_seen_at: Option<String>,
+    pub object_kind: Option<DerivedObjectKind>,
+    /// Whether one of those who held it changed the object itself, such as its definition.
+    pub being_changed: Option<bool>,
     pub by_type: Vec<DerivedWaitCount>,
     pub longest_ms: Option<Counter>,
     pub evidence: Vec<DiagnosticEvidenceRef>,

@@ -23,7 +23,7 @@ fn runs(id: &str, statement: &str, hash: Option<&str>) -> Point {
 }
 
 fn answered(row: &Point, text: DefinitionPayload) -> ChainAnswer {
-    ChainAnswer { key: row.key.clone(), statement: text, code: None, lock: None }
+    ChainAnswer { statement: text, ..ChainAnswer::about(row.key.clone()) }
 }
 
 fn sql(text: &str) -> DefinitionPayload {

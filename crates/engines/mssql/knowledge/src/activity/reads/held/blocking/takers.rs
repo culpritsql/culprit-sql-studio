@@ -2,15 +2,16 @@
 //!
 //! What the poll saw is asked about, so a session that has gone on since then proves nothing.
 use super::super::{ActivityReader, SqlServerSession};
+use crate::activity::locks::MssqlObjectLockMode;
 use crate::request_work::lock_proof::{self as proof, LockHead, NotTried, ShownBy, UnknownTaker, lock_takers};
 use crate::rights;
 use culprit_model::{
-    ActivityKey, Result, derived_diagnosis::DerivedLockBasis, error::SourceRefusal, plan::DefinitionPayload,
-    plan::PayloadUnavailable,
+    ActivityKey, Result, derived_diagnosis::DerivedLockBasis, error::SourceRefusal,
+    wait_resources::ObservedWaitResource,
 };
 use culprit_protocol::{
     CollectionStop,
-    activity::{ActivityWait, ChainAnswer, LockTaker, NativeSessionDetails, RequestPoint},
+    activity::{ActivityWait, ChainAnswer, HeldLock, LockTaker, NativeSessionDetails, RequestPoint},
     derived_diagnosis::participants::DerivedUnproven,
 };
 
@@ -38,6 +39,7 @@ pub struct ChainEnd {
     key: ActivityKey,
     head: Result<LockHead, UnknownTaker>,
     wait_type: String,
+    resource: Option<ObservedWaitResource>,
     kind: Option<&'static str>,
 }
 
@@ -61,7 +63,8 @@ impl ChainEnd {
 
     fn new<N: NativeSessionDetails, L>(end: &RequestPoint<N, L>, wait: &ActivityWait<L>) -> Self {
         let wait_type = wait.native_type.clone().unwrap_or_default();
-        let resource = wait.identified_resources.first().map(|resource| resource.native.id.as_str());
+        let observed = wait.identified_resources.first();
+        let resource = observed.map(|resource| resource.native.id.as_str());
         let head = match (end.open_transaction(), resource) {
             (Some(transaction), Some(resource)) => match end.last_request() {
                 Some((began, _)) => LockHead::idle(&end.key, began, transaction, &wait_type, resource),
@@ -71,7 +74,7 @@ impl ChainEnd {
         };
         let named = resource.and_then(|resource| resource.split(':').next());
         let kind = LOCK_KINDS.into_iter().find(|kind| Some(*kind) == named);
-        Self { key: end.key.clone(), head, wait_type, kind }
+        Self { key: end.key.clone(), head, wait_type, resource: observed.cloned(), kind }
     }
 
     fn answer(&self, taker: proof::LockTaker) -> LockTaker {
@@ -122,42 +125,42 @@ impl ChainEnd {
 }
 
 impl<R: SqlServerSession> ActivityReader<R> {
-    /// One query for every end of the chain, and none if nothing of them can be asked about.
+    /// One query for every end of the chain, and none if nothing of them can be asked about. Returns why nothing more can
+    /// be asked.
     pub(super) async fn find_lock_takers(
         &mut self,
         ends: &[ChainEnd],
         stopped: Option<CollectionStop>,
         answers: &mut Vec<ChainAnswer>,
-    ) -> Result<()> {
+    ) -> Result<Option<CollectionStop>> {
         let heads = ends.iter().filter_map(|end| end.head.clone().ok()).collect::<Vec<_>>();
-        let not_read = |stop| vec![proof::LockTaker::Unknown(UnknownTaker::ReadFailed(stop)); heads.len()];
-        let takers = match stopped {
-            Some(stop) => not_read(stop),
+        let not_read = |stop| vec![(proof::LockTaker::Unknown(UnknownTaker::ReadFailed(stop)), None); heads.len()];
+        let (found, stopped) = match stopped {
+            Some(stop) => (not_read(stop), Some(stop)),
             None => match lock_takers(&mut self.io, &heads).await {
-                Ok(found) => found.takers,
+                Ok(found) => (found.takers.into_iter().zip(found.held).collect(), None),
                 // SQL Server confirmed that it stopped, so what was read before still holds.
                 Err(error) if CollectionStop::from_error(&error) == CollectionStop::TimedOut => {
-                    not_read(CollectionStop::TimedOut)
+                    (not_read(CollectionStop::TimedOut), Some(CollectionStop::TimedOut))
                 }
                 Err(error) => return Err(error),
             },
         };
-        let mut takers = takers.into_iter();
+        let mut found = found.into_iter();
         for end in ends {
-            let taker = match &end.head {
-                Ok(_) => takers.next().unwrap_or(proof::LockTaker::Unknown(UnknownTaker::NotAsked)),
-                Err(reason) => proof::LockTaker::Unknown(reason.clone()),
+            let (taker, mode) = match &end.head {
+                Ok(_) => found.next().unwrap_or((proof::LockTaker::Unknown(UnknownTaker::NotAsked), None)),
+                Err(reason) => (proof::LockTaker::Unknown(reason.clone()), None),
             };
-            let lock = Some(end.answer(taker));
-            match answers.iter_mut().find(|answer| answer.key == end.key) {
-                Some(answer) => answer.lock = lock,
-                None => {
-                    let statement = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
-                    answers.push(ChainAnswer { key: end.key.clone(), statement, code: None, lock });
-                }
-            }
+            let answer = super::answer_for(answers, &end.key);
+            answer.lock = Some(end.answer(taker));
+            answer.held = end.resource.clone().zip(mode).map(|(resource, mode)| HeldLock {
+                resource,
+                mode: mode.native().into(),
+                changes_object: mode == MssqlObjectLockMode::SchemaModification,
+            });
         }
-        Ok(())
+        Ok(stopped)
     }
 }
 

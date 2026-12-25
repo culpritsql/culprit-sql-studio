@@ -186,10 +186,8 @@ async fn an_incident_shows_the_text_that_an_earlier_read_has_and_says_where_it_i
     original.query_hash = Some("AB12".into());
     let (name, hash) = (original.statement_identity.clone(), original.query_hash.clone());
     result.answers = vec![ChainAnswer {
-        key: original.key.clone(),
         statement: DefinitionPayload::from_redacted_text("UPDATE orders SET paid = ?".into()),
-        code: None,
-        lock: None,
+        ..ChainAnswer::about(original.key.clone())
     }];
     let (at, rows) = (snapshot.at.clone(), rows.into_iter().map(TelemetryRecord::from).collect());
     let read = ReadOnlyFixture::capture_selected(source, rows, 1, &at, &[EvidenceFamily::ActivityObservations]).await;
