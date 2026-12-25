@@ -522,24 +522,18 @@ async fn native_activity_persists_waiting_and_idle_metadata_before_optional_live
         .unwrap();
     assert_eq!(manifest.status, CollectionStatus::Complete);
     assert!(manifest.references.complete);
-    let records = manifest
-        .files
-        .iter()
-        .flat_map(|file| {
-            std::fs::read_to_string(first.join(&file.file))
-                .unwrap()
-                .lines()
-                .map(|line| serde_json::from_str::<ExportedRecord>(line).unwrap())
-                .collect::<Vec<_>>()
+    let records = |manifest: &CollectionManifest, directory: &std::path::Path| {
+        let files = manifest.files.iter().map(|file| std::fs::read_to_string(directory.join(&file.file)).unwrap());
+        let rows = files.flat_map(|file| {
+            file.lines().map(|line| serde_json::from_str::<ExportedRecord>(line).unwrap().record).collect::<Vec<_>>()
+        });
+        rows.map(|record| match record {
+            TelemetryRecord::Activity(row) => row,
+            _ => panic!("a poll holds nothing but sessions"),
         })
-        .collect::<Vec<_>>();
-    let observations = records
-        .iter()
-        .filter_map(|row| match &row.record {
-            TelemetryRecord::Activity(row) => Some(row),
-            _ => None,
-        })
-        .collect::<Vec<_>>();
+        .collect::<Vec<_>>()
+    };
+    let observations = records(&manifest, &first);
     let blocked = observations.iter().find(|row| row.key.session.id == waiter_pid).expect("native blocked statement");
     assert_eq!(blocked.blocking_status, ActivityBlockingStatus::Unknown);
     assert_eq!(blocked.wait.as_ref().unwrap().native_type.as_deref(), Some("Lock: transactionid"));
@@ -550,7 +544,6 @@ async fn native_activity_persists_waiting_and_idle_metadata_before_optional_live
     assert!(blocked.wait.as_ref().unwrap().resources.is_none(), "the lock walk is a later investigation");
     let owner = observations.iter().find(|row| row.key.session.id == owner_pid).expect("idle blocker context");
     assert!(owner.idle && owner.key.transaction.is_some());
-    assert!(records.iter().all(|row| matches!(&row.record, TelemetryRecord::Activity(_))));
     assert_eq!(
         manifest.description.as_ref().unwrap().observation.activity().unwrap().population,
         ActivityPopulation::ClientBackends
@@ -572,8 +565,18 @@ async fn native_activity_persists_waiting_and_idle_metadata_before_optional_live
         "ordinary idle clients remain baseline evidence after the lock has ended"
     );
     assert!(healthy.description.as_ref().unwrap().observation.activity().unwrap().coverage.complete_scope);
-    let sql = serde_json::to_value(&healthy).unwrap();
-    assert!(!sql.to_string().contains("pg_locks"), "healthy activity polls must not acquire a lock-manager snapshot");
+    // The statement names `pg_locks` for the polls in which somebody waits. The provider's live test
+    // `native_poll_goes_through_the_locks_once_if_somebody_waits_and_never_otherwise` proves that this one didn't read it.
+    let statements = serde_json::to_string(&healthy).unwrap();
+    assert!(statements.contains("pg_stat_activity"), "the manifest keeps what the poll asked");
+    assert!(!statements.contains("pg_blocking_pids"), "a poll without a wait never asks who blocks whom");
+    for row in records(&healthy, &quiet) {
+        assert_ne!(row.waiting_on_lock, Some(true));
+        assert!(
+            row.wait.is_none_or(|wait| wait.elapsed_ms.is_none()),
+            "nobody waits for a lock, so no wait has a start"
+        );
+    }
 }
 
 #[tokio::test]
