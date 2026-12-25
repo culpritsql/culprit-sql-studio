@@ -113,7 +113,8 @@ impl Client {
         }
         let port = spec.port.or_else(|| engine.spec().default_port()).ok_or_else(invalid)?;
         let mut options = culprit_http::HttpClientOptions::direct(limits::OBSERVE_TIMEOUT + Duration::from_secs(2))
-            .https_only(scheme == "https");
+            .https_only(scheme == "https")
+            .marks_unsent();
         if let Some(path) = ca {
             let certs = load_ca_certificates(&expand_home(path))?;
             options = options.root_certs(Arc::new(certs));
@@ -458,10 +459,7 @@ impl Client {
         let mut reply = match request.send(sql) {
             Ok(reply) => reply,
             Err(error) => {
-                let before_dispatch = matches!(
-                    error,
-                    ureq::Error::HostNotFound | ureq::Error::ConnectionFailed | ureq::Error::Tls(_)
-                ) || matches!(error, ureq::Error::Io(ref io) if io.kind() == std::io::ErrorKind::ConnectionRefused);
+                let (unsent, error) = culprit_http::take_unsent(error);
                 let class = match error {
                     ureq::Error::Timeout(_) => DatabaseFailure::Timeout,
                     ureq::Error::Io(io) if io.kind() == std::io::ErrorKind::TimedOut => DatabaseFailure::Timeout,
@@ -472,7 +470,7 @@ impl Client {
                     _ => DatabaseFailure::Other,
                 };
                 return (
-                    before_dispatch,
+                    unsent,
                     Err(Error::database(ErrorCode::ConnectionFailed, class, None)
                         .with_message(message!("provider.clickhouse.connect"))),
                 );
@@ -575,6 +573,38 @@ mod failure_tests {
         };
         spec.options.insert("sslmode".into(), "disable".into());
         Client::new(&spec, crate::DRIVER.owner(), None).unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_host_that_was_never_asked_leaves_the_connection_usable() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let plaintext = std::thread::spawn(move || {
+            use std::io::{Read, Write};
+            for _ in 0..2 {
+                let (mut socket, _) = listener.accept().unwrap();
+                let _ = socket.read(&mut [0; 4096]);
+                let _ = socket.write_all(b"HTTP/1.1 400 Bad Request\r\n\r\n");
+            }
+        });
+        for (host, port, sslmode) in
+            [("culprit-fixture.invalid", 1, "disable"), ("127.0.0.1", 1, "disable"), ("127.0.0.1", port, "verify-full")]
+        {
+            let spec = ConnectionSpec {
+                host: host.into(),
+                port: Some(port),
+                engine: Some(culprit_clickhouse_portable::ID),
+                options: [("sslmode".to_owned(), sslmode.to_owned())].into(),
+                ..Default::default()
+            };
+            let client = Client::new(&spec, crate::DRIVER.owner(), None).unwrap();
+            for _ in 0..2 {
+                let error = client.dispatch("SELECT 1".into(), vec![], QueryOutput::Native).await.unwrap_err();
+                assert_eq!(error.message, culprit_model::t!("provider.clickhouse.connect"), "{host} {sslmode}");
+                assert_eq!(client.shutdown(), SourceShutdown::Quiescent, "{host} {sslmode}");
+            }
+        }
+        plaintext.join().unwrap();
     }
 
     #[test]
