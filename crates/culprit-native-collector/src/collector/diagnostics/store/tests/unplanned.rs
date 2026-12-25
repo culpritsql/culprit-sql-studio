@@ -24,7 +24,7 @@ impl Database {
             _root: root,
         }
     }
-    /// A sample with two requests that wait for a page, and what the observer makes of it.
+    /// A sample with two requests that wait for a page each, and what the observer makes of it.
     fn sample(&mut self, second: u32) -> (DiagnosticInput, DiagnosticUpdate) {
         let sample = baseline(&mut self.files, vec![waiting("42"), waiting("43")], true, second);
         let input = self.files.diagnostic_input(&sample.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).unwrap();
@@ -39,10 +39,12 @@ impl Database {
     }
 }
 
-/// A request with everything that the question about its page needs.
+/// A request with everything that the question about its page needs. Each session waits for a page of its own, because
+/// those that wait for the same one have one incident together.
 fn waiting(session: &str) -> ActivityObservation {
     let mut row = focus::page_activity();
     row.key.session.id = session.into();
+    row.wait.as_mut().unwrap().identified_resources[0].native.id = format!("5:1:{session}");
     row.elapsed_ms = Some(culprit_model::Counter::new(1_000));
     row
 }

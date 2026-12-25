@@ -189,7 +189,7 @@ fn the_batch_of_a_recorded_request_is_never_exported_as_its_statement() {
     recorded.code = Some(code);
     let value = compact(&report(Some(recorded)));
     let context = &value["recorded_incident"];
-    assert_eq!(context["statement"]["state"], "unavailable");
+    assert_eq!(context["statement"], json!({"availability":"unavailable","reason":"missing"}));
     assert_eq!((&context["code"]["phase"], &context["code"]["kind"]), (&json!("ended"), &json!("batch")));
     assert!(context["code"]["text"]["preview"].as_str().unwrap().contains("dbo.batch_canary"));
     assert!(!value.to_string().contains("private-handle-canary"));

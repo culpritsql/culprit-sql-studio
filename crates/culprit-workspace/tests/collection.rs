@@ -1976,7 +1976,9 @@ async fn activity_monitor_reports_partial_absence_as_uncertain_without_fabricati
     assert!(checkpoint.episodes[0].recovery.is_none());
 }
 
-#[tokio::test]
+/// The server doesn't say how long the request has waited. Its age of 40 seconds doesn't either, so only the second poll
+/// that sees it wait shows that this lasts.
+#[tokio::test(start_paused = true)]
 async fn activity_monitor_retains_a_native_lock_point_without_turning_request_age_into_blocking_duration() {
     use culprit_core::telemetry::*;
     use culprit_native_collector::collector::outbox::Outbox;
@@ -1984,7 +1986,7 @@ async fn activity_monitor_retains_a_native_lock_point_without_turning_request_ag
     let dir = TestDirectory::new();
     let ws = dir.workspace(State::new(Scenario::ActivityLockPoint));
     let mut outbox = Outbox::create(ws.shared_roster(), &dir.0.path().join("outbox"), OutboxLimits::default()).unwrap();
-    let options = ActivityMonitorOptions { max_polls: Some(1), ..Default::default() };
+    let options = ActivityMonitorOptions { max_polls: Some(2), ..Default::default() };
     let mut events = Vec::new();
     let summary = ws
         .monitor_activity("pilot", &options, &mut outbox, &CancellationToken::new(), |event| {
@@ -1993,8 +1995,9 @@ async fn activity_monitor_retains_a_native_lock_point_without_turning_request_ag
         })
         .await
         .unwrap();
-    assert_eq!((summary.attempts, summary.complete, summary.unknown), (1, 1, 0));
-    assert_eq!((events[0].active_episodes, events[0].uncertain_episodes), (Some(1), Some(0)));
+    assert_eq!((summary.attempts, summary.complete, summary.unknown), (2, 2, 0));
+    assert_eq!((events[0].active_episodes, events[0].uncertain_episodes), (Some(0), Some(0)), "its age isn't its wait");
+    assert_eq!((events[1].active_episodes, events[1].uncertain_episodes), (Some(1), Some(0)));
     let checkpoint = analyze_activity_checkpoint(&mut outbox).await;
     assert_eq!(
         checkpoint.episodes.len(),
@@ -2004,7 +2007,7 @@ async fn activity_monitor_retains_a_native_lock_point_without_turning_request_ag
     let episode = &checkpoint.episodes[0];
     assert_eq!(episode.lifecycle, DiagnosticLifecycle::Active);
     assert!(matches!(&episode.signal, DiagnosticSignal::LockWait { key, .. } if key == &activity_row().key));
-    assert_eq!(episode.first.capture, events[0].capture.clone().unwrap());
+    assert_eq!(episode.first.capture, events[1].capture.clone().unwrap());
     let (_, original) = outbox.diagnostic_evidence(&episode.first).await.unwrap();
     let TelemetryRecord::Activity(row) = original.record else {
         panic!("the incident must reference its original native activity")

@@ -186,7 +186,7 @@ async fn canonical_output_wait_plus_same_request_positive_reservation_reuses_the
         assert!(
             incident.entry.reasons.iter().any(|reason| reason.contains("locks") && reason.contains("not examined"))
         );
-        assert_eq!(answer.original_wait_ms, Some(Counter::new(27)));
+        assert_eq!(answer.original_wait_ms, Some(Counter::new(1_000)));
         assert_eq!(
             answer.observed_output_wait_ms,
             (case != Case::UnknownDuration).then_some(culprit_model::Counter::new(31))

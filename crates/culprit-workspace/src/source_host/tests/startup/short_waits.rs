@@ -1,4 +1,5 @@
-//! Requests that waited a few milliseconds for a page in memory and had ended before anybody could ask again.
+//! Requests that waited for a page in memory and had ended before anybody could ask again. A wait of a few milliseconds
+//! is only recorded. A longer one opens an incident, one for each page.
 
 use super::scripted_server::{
     CUSTOMER_TEXT, Collector, Delivered, LASTING_MS, NAMED, Owner, Row, Server, Wait, parsed, string,
@@ -14,13 +15,20 @@ const STORE: &str = "store";
 const KIOSK: &str = "kiosk";
 const FIRST: i64 = 101;
 pub(super) const PAGES: [&str; 2] = ["7:1:4144", "7:1:5152"];
+/// More pages, each for a request of its own.
+const OTHER_PAGES: [&str; 5] = ["7:1:6001", "7:1:6002", "7:1:6003", "7:1:6004", "7:1:6005"];
+/// Long enough for an incident, and over before a follow-up asks.
+pub(super) const OVER_THE_LIMIT_MS: i64 = 1_500;
+/// A page is quiet for 15 minutes before its incident ends. The polls come every minute.
+pub(super) const QUIET_POLLS: usize = 15;
 
-/// Twelve requests want to change the first page and one wants to read it. For the second page it is six and two.
+/// Twelve requests want to change the first page and one wants to read it. For the second page it is six and two, and
+/// they wait only for milliseconds.
 fn short_waits() -> Vec<Wait> {
     let [first, second] = PAGES;
     let groups = [
-        ("PAGELATCH_EX", first, 12, 106),
-        ("PAGELATCH_SH", first, 1, 111),
+        ("PAGELATCH_EX", first, 12, OVER_THE_LIMIT_MS),
+        ("PAGELATCH_SH", first, 1, OVER_THE_LIMIT_MS),
         ("PAGELATCH_EX", second, 6, 6),
         ("PAGELATCH_SH", second, 2, 10),
     ];
@@ -81,13 +89,14 @@ pub(super) fn settled<'a>(delivered: &'a Delivered, revisions: &[&Row]) -> &'a R
 /// One wait for each way in which the server can name the owner. By the second poll, the first session runs another
 /// request, which waits for another page.
 fn other_waits() -> Vec<Vec<Wait>> {
-    let wait = Wait { ms: 7, ..short_waits().remove(0) };
-    let next = Wait { session: 201, page: PAGES[1], ms: -30_000, ..wait.clone() };
+    let [first, second, third, fourth, fifth] = OTHER_PAGES;
+    let wait = short_waits().remove(0);
+    let next = Wait { session: 201, page: fifth, ms: -30_000, ..wait.clone() };
     let first = vec![
-        Wait { session: 201, has_statement: true, ..wait.clone() },
-        Wait { session: 202, owner: Owner::Nobody, ..wait.clone() },
-        Wait { session: 203, owner: Owner::LoginUnknown, has_statement: true, ..wait.clone() },
-        Wait { session: 204, owner: Owner::EarlierLogin, ..wait },
+        Wait { session: 201, page: first, has_statement: true, ..wait.clone() },
+        Wait { session: 202, page: second, owner: Owner::Nobody, ..wait.clone() },
+        Wait { session: 203, page: third, owner: Owner::LoginUnknown, has_statement: true, ..wait.clone() },
+        Wait { session: 204, page: fourth, owner: Owner::EarlierLogin, ..wait },
     ];
     vec![first, vec![next]]
 }
@@ -110,6 +119,32 @@ fn owner_sentence(owner: Owner, named: Option<&str>) -> String {
     }
 }
 
+/// The request that opens the incident of each page: the one that had waited longest when a poll first saw the page
+/// contended for so long. With it, how many polls saw that and how many requests waited at most.
+fn opened_by(polls: &[Vec<Wait>]) -> BTreeMap<&'static str, (&Wait, usize, usize)> {
+    let mut opened = BTreeMap::<_, (&Wait, usize, usize)>::new();
+    for poll in polls {
+        let mut of_page = BTreeMap::<_, Vec<&Wait>>::new();
+        for wait in poll.iter().filter(|wait| !(0..1_000).contains(&wait.ms)) {
+            of_page.entry(wait.page).or_default().push(wait);
+        }
+        for (page, waits) in of_page {
+            let longest = waits.iter().max_by_key(|wait| (wait.ms, std::cmp::Reverse(wait.session))).unwrap();
+            let (_, polls, most) = opened.entry(page).or_insert((longest, 0, 0));
+            (*polls, *most) = (*polls + 1, waits.len().max(*most));
+        }
+    }
+    opened
+}
+
+/// What the incident says about the polls that saw it, from the first of them to the last.
+pub(super) fn seen_in(samples: usize, polls: usize, most: usize) -> String {
+    format!(
+        "The activity poll saw this wait in {samples} of {polls} samples. The largest number of requests that waited for \
+         it at the same moment was {most}."
+    )
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_short_page_wait_keeps_its_evidence_until_its_last_revision_is_delivered() {
     let lasting = vec![Wait { ms: 2 * LASTING_MS, ..short_waits().remove(0) }];
@@ -128,7 +163,7 @@ async fn a_short_page_wait_keeps_its_evidence_until_its_last_revision_is_deliver
     assert!(collector.local_copies().await.contains(&original), "no incident has its last revision yet");
 
     collector.warehouse.answers(true);
-    collector.polls(4).await;
+    collector.polls(3 + QUIET_POLLS + 1).await;
     collector.delivers_the_rest().await;
     assert!(!collector.local_copies().await.contains(&original), "the local copy has to leave in the end");
     let after = collector.delivered().await;
@@ -138,7 +173,9 @@ async fn a_short_page_wait_keeps_its_evidence_until_its_last_revision_is_deliver
         for (id, revisions) in before.incidents(database) {
             assert_eq!(incidents[id][..revisions.len()], revisions, "a restart changes neither the ID nor its history");
         }
-        let expected = waits.iter().flatten().map(|wait| ((wait.session.to_string(), wait.page.to_owned()), wait));
+        let opened = opened_by(waits);
+        let expected =
+            opened.values().map(|opened| ((opened.0.session.to_string(), opened.0.page.to_owned()), *opened));
         let expected = expected.collect::<BTreeMap<_, _>>();
         let mut affected = BTreeMap::new();
         for revisions in incidents.values() {
@@ -147,8 +184,8 @@ async fn a_short_page_wait_keeps_its_evidence_until_its_last_revision_is_deliver
             let request = (recorded.session.clone(), recorded.page.clone());
             assert!(affected.insert(request, (recorded, row, *revisions.last().unwrap())).is_none());
         }
-        assert!(affected.keys().eq(expected.keys()), "one incident for each request");
-        for (request, wait) in expected {
+        assert!(affected.keys().eq(expected.keys()), "one incident for each page, and none for the short waits");
+        for (request, (wait, samples, most)) in expected {
             let (recorded, row, last) = affected.remove(&request).unwrap();
             assert_eq!((recorded.kind.as_str(), recorded.has_statement), (wait.kind, wait.has_statement));
             let sleeping = after.sleeping(row);
@@ -169,6 +206,7 @@ async fn a_short_page_wait_keeps_its_evidence_until_its_last_revision_is_deliver
             };
 
             let mechanism = string(last, "Mechanism");
+            assert!(mechanism.ends_with(&seen_in(samples, samples, most)), "{mechanism}");
             assert!(mechanism.contains(&owner_sentence(wait.owner, named)), "{mechanism}");
             assert_eq!(mechanism.contains("SQL Server showed no active statement"), !wait.has_statement, "{mechanism}");
             if wait.ms >= LASTING_MS {
@@ -177,12 +215,14 @@ async fn a_short_page_wait_keeps_its_evidence_until_its_last_revision_is_deliver
                 continue;
             }
             let victim = string(last, "VictimSummary");
-            let waited = format!("{} ms", wait.ms);
-            let waited = if wait.ms < 0 { victim.split(' ').nth(3).unwrap().to_owned() + " s" } else { waited };
+            let waited = if wait.ms < 0 { victim.split(' ').nth(3).unwrap() } else { "1.5" };
             let (session, page) = &request;
-            assert_eq!(victim, format!("Session {session} waited {waited} for page {page} in memory ({}).", wait.kind));
+            assert_eq!(
+                victim,
+                format!("Session {session} waited {waited} s for page {page} in memory ({}).", wait.kind)
+            );
             let unknown = "The wait had ended before a follow-up could look at it, so its cause is unknown.";
-            assert!(mechanism.ends_with(unknown), "{mechanism}");
+            assert!(mechanism.contains(unknown), "{mechanism}");
             assert_eq!(
                 string(last, "DeveloperAction"),
                 "There is no known cause to fix. If requests wait for this page again, compare what they run at that time."

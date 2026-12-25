@@ -145,6 +145,7 @@ fn maintenance_actor(lock_wait: bool) -> Row {
         ("elapsed_ms", Some("60000")),
         ("wait_event_type", Some(if lock_wait { "Lock" } else { "IO" })),
         ("wait_event", Some(if lock_wait { "virtualxid" } else { "DataFileRead" })),
+        ("lock_wait_ms", lock_wait.then_some("30000")),
     ])
 }
 

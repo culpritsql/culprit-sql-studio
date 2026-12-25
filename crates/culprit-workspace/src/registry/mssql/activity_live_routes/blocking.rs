@@ -2,6 +2,7 @@
 
 use super::*;
 use culprit_core::blocking::{OutputBlockingDependency, output_blocking};
+use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
 use culprit_model::{
     CaptureIdentity, CaptureRevision,
     error_detail::CollectionStop,
@@ -13,10 +14,11 @@ use culprit_model::{
     error::ErrorCode,
     identity::DatabaseIdentity,
 };
-use culprit_mssql::activity::reads::held::fixture::details;
+use culprit_mssql::activity::reads::held::fixture::{details, with_session};
 use culprit_protocol::{
     CollectionBudget, CollectionSubject, DiagnosticEvidenceRef, SourceShutdown, TelemetryStream,
-    activity::BlockingClosureStatus,
+    activity::{BlockingClosureStatus, ChainAnswer, LockTaker},
+    derived_diagnosis::participants::DerivedUnproven,
 };
 use serde_json::json;
 
@@ -101,9 +103,45 @@ fn blocking_replies(rows: Vec<NativeRow>, observed: bool, enrich: bool) -> Repli
     result
 }
 
+/// The answer to the last question, which asks for the texts that the sessions themselves don't show any more.
+fn text_of(ordinal: i64, sql: &str) -> NativeRow {
+    NativeRow::of(&[
+        ("ordinal", Val::Int(ordinal)),
+        ("missing", Val::Null),
+        ("encrypted", Val::Null),
+        ("bytes", Val::Int(sql.len() as i64 * 2)),
+        ("payload", Val::Text(sql.into())),
+        ("module_name", Val::Null),
+        ("last_handle", Val::Null),
+        ("last_database", Val::Null),
+    ])
+}
+
+/// How a question can end without an answer while the connection stays in order.
+fn lost_answers() -> [(ScriptError, PayloadUnavailable); 3] {
+    [
+        (scripted::refusal(ErrorCode::PermissionDenied, 300), PayloadUnavailable::Restricted),
+        (scripted::refusal(ErrorCode::QueryFailed, 8180), PayloadUnavailable::SourceUnavailable),
+        (ScriptError::Stopped(CollectionStop::TimedOut), PayloadUnavailable::NotInTime),
+    ]
+}
+
+fn unavailable(reason: PayloadUnavailable) -> DefinitionPayload {
+    DefinitionPayload::Unavailable { reason }
+}
+
+fn about<'a>(answers: &'a [ChainAnswer], session: &str) -> &'a ChainAnswer {
+    answers.iter().find(|answer| answer.key.session.id == session).unwrap()
+}
+
 async fn blocking_focus() -> ActivityRequestFocus {
+    chain_of(vec![waiter(), owner()]).await.0
+}
+
+/// The question that a poll of these sessions leads to: about the request of session 42, and the others beside it.
+async fn chain_of(sessions: Vec<NativeRow>) -> (ActivityRequestFocus, Vec<ChainMember>) {
     let mut values = bound();
-    values.push(Ok(vec![waiter(), owner()]));
+    values.push(Ok(sessions));
     values.extend(bound());
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
@@ -117,13 +155,6 @@ async fn blocking_focus() -> ActivityRequestFocus {
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
     assert_eq!(trace.close_count(), 1);
-    let current = records
-        .into_iter()
-        .find_map(|record| match record {
-            TelemetryRecord::Activity(row) if row.key.session.id == "42" => Some(*row),
-            _ => None,
-        })
-        .unwrap();
     let capture = CaptureIdentity {
         observation_id: "scripted-blocking-parent".into(),
         revision: Some(CaptureRevision {
@@ -133,10 +164,15 @@ async fn blocking_focus() -> ActivityRequestFocus {
         }),
     };
     let engine = culprit_portable_roster::builtin_roster().require(&description.target.engine()).unwrap();
-    let exported =
-        ExportedRecord::new_in(&description, &capture, TelemetryRecord::from(current.clone()), engine).unwrap();
-    let parent =
-        DiagnosticEvidenceRef::from_export(&description, &digest(b"scripted-blocking-manifest"), &exported, 0).unwrap();
+    let recorded = records.into_iter().enumerate().map(|(ordinal, record)| {
+        let row = ExportedRecord::new_in(&description, &capture, record.clone(), engine).unwrap();
+        let manifest = digest(b"scripted-blocking-manifest");
+        let parent = DiagnosticEvidenceRef::from_export(&description, &manifest, &row, ordinal as u32).unwrap();
+        let TelemetryRecord::Activity(original) = record else { panic!("expected activity record") };
+        ChainMember { parent, original: *original }
+    });
+    let (asked, others): (Vec<_>, Vec<_>) = recorded.partition(|row| row.original.key.session.id == "42");
+    let [ChainMember { parent, original: current }] = <[_; 1]>::try_from(asked).unwrap();
     let snapshot = description.observation.activity().unwrap();
     let focus = ActivityRequestFocus {
         parent,
@@ -150,7 +186,7 @@ async fn blocking_focus() -> ActivityRequestFocus {
         original: current,
     };
     assert!(focus.matches_parent(&description, &focus.original, &focus.parent));
-    focus
+    (focus, others)
 }
 
 fn blocking_request(focus: ActivityRequestFocus, budget: CollectionBudget) -> CollectionRequest {
@@ -227,26 +263,38 @@ async fn bound_missing_or_changed_blocking_participant_and_unverified_owner_keep
     ] {
         let values = changed.as_ref().map(|changes| vec![replace(&waiter(), changes)]).unwrap_or_default();
         let request = blocking_request(original.clone(), CollectionBudget::default());
-        let (mut source, trace) = open_source(blocking_replies(values, false, false), &request, Some(1));
-        let description = source.describe().await.unwrap();
-        let records = drain(&mut *source, TelemetryStream::ActivityObservations).await;
-        assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
-        assert_eq!(source.query_count(), 7);
-        assert_eq!(source.close().await, SourceShutdown::Quiescent);
-        assert_eq!(trace.close_count(), 1);
-        let (_, result) = description.observation.focused_blocking_result().unwrap();
-        assert_eq!(
-            result.binding,
-            if changed.is_none() {
-                FocusedRequestBinding::ParticipantMissing
-            } else {
-                FocusedRequestBinding::ParticipantChanged
+        let answered = (Ok(vec![text_of(0, "SELECT 1 FROM dbo.first")]), None);
+        let lost = lost_answers().into_iter().map(|(error, reason)| (Err(error), Some(reason)));
+        for (text, missing) in std::iter::once(answered).chain(lost) {
+            let mut replies = blocking_replies(values.clone(), false, false);
+            replies.push(text);
+            let (mut source, trace) = open_source(replies, &request, Some(1));
+            let description = source.describe().await.unwrap();
+            let records = drain(&mut *source, TelemetryStream::ActivityObservations).await;
+            assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified, "{missing:?}");
+            assert_eq!(source.query_count(), 8);
+            assert_eq!(source.close().await, SourceShutdown::Quiescent);
+            assert_eq!(trace.close_count(), 1);
+            let (_, result) = description.observation.focused_blocking_result().unwrap();
+            assert_eq!(
+                result.binding,
+                if changed.is_none() {
+                    FocusedRequestBinding::ParticipantMissing
+                } else {
+                    FocusedRequestBinding::ParticipantChanged
+                }
+            );
+            assert_eq!(result.membership, FocusedRequestMembership::NotObserved);
+            assert_eq!(result.request_end, BlockingRequestState::NotRead);
+            assert_eq!(result.closure.status, BlockingClosureStatus::NotRead);
+            assert!(records.is_empty());
+            let [answer] = result.answers.as_slice() else { panic!("{:?}", result.answers) };
+            assert_eq!(answer.key, original.original.key);
+            match missing {
+                None => assert!(answer.statement.is_available()),
+                Some(reason) => assert_eq!(answer.statement, unavailable(reason)),
             }
-        );
-        assert_eq!(result.membership, FocusedRequestMembership::NotObserved);
-        assert_eq!(result.request_end, BlockingRequestState::NotRead);
-        assert_eq!(result.closure.status, BlockingClosureStatus::NotRead);
-        assert!(records.is_empty());
+        }
     }
 
     let unknown = replace(&waiter(), &[("blocker_generation", Val::Null)]);
@@ -571,13 +619,16 @@ async fn bound_settlement_mutations_denial_and_limits_preserve_explicit_metadata
     let mut limited_values = schema_replies(metadata_endpoint(&base), metadata_endpoint(&base));
     drop(limited_values.remove(6).unwrap());
     drop(limited_values.remove(4).unwrap());
+    limited_values.push(Ok(vec![text_of(0, "SELECT id FROM dbo.orders")]));
     let limited_request =
         blocking_request(focus.clone(), CollectionBudget { max_snapshot_rows: 3, ..Default::default() });
     let (mut source, _) = open_source(limited_values, &limited_request, Some(1));
     let description = source.describe().await.unwrap();
     let records = drain(&mut *source, TelemetryStream::ActivityObservations).await;
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
-    assert_eq!(source.query_count(), 9);
+    assert_eq!(source.query_count(), 10);
+    let (_, result) = description.observation.focused_blocking_result().unwrap();
+    assert!(about(&result.answers, "42").statement.is_available(), "the limit is about the sessions");
     assert!(
         explain_blocking(&description, &records)
             .metadata_queue
@@ -616,20 +667,85 @@ async fn bound_settlement_mutations_denial_and_limits_preserve_explicit_metadata
     assert_eq!(source.query_count(), 6);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 
-    let mut empty_sql = schema_replies(metadata_endpoint(&base), metadata_endpoint(&base));
-    empty_sql[5] = Ok(Vec::new());
-    let (mut source, _) = open_source(empty_sql, &request, Some(1));
-    let description = source.describe().await.unwrap();
-    let records = drain(&mut *source, TelemetryStream::ActivityObservations).await;
-    assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
-    assert_eq!(explain_blocking(&description, &records).metadata_queue.evidence.status, MetadataQueueStatus::Observed);
-    assert!(
-        activity_observations(&records)
-            .into_iter()
-            .filter(|point| point.key.request.is_some())
-            .all(|point| !point.statement.is_available())
-    );
-    assert_eq!(source.close().await, SourceShutdown::Quiescent);
+    // The server names no text, and then it refuses or loses the question for the one that the poll had recorded.
+    for (error, reason) in lost_answers() {
+        let mut empty_sql = schema_replies(metadata_endpoint(&base), metadata_endpoint(&base));
+        empty_sql[5] = Ok(Vec::new());
+        empty_sql.push(Err(error));
+        let (mut source, _) = open_source(empty_sql, &request, Some(1));
+        let description = source.describe().await.unwrap();
+        let records = drain(&mut *source, TelemetryStream::ActivityObservations).await;
+        assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
+        let evidence = explain_blocking(&description, &records).metadata_queue.evidence;
+        assert_eq!(evidence.status, MetadataQueueStatus::Observed, "{reason:?}");
+        assert!(
+            activity_observations(&records)
+                .into_iter()
+                .filter(|point| point.key.request.is_some())
+                .all(|point| !point.statement.is_available())
+        );
+        let (_, result) = description.observation.focused_blocking_result().unwrap();
+        assert_eq!(about(&result.answers, "42").statement, unavailable(reason));
+        assert_eq!(source.close().await, SourceShutdown::Quiescent);
+    }
+}
+
+/// The texts, the lock of the session at the end, and the name of what it locked. Everybody has gone by now.
+#[tokio::test]
+async fn bound_questions_about_a_chain_cost_only_their_own_answer_when_one_is_refused_or_lost() {
+    let waiter = replace(&waiter(), &[("wait_resource", Val::Text("OBJECT: 7:245575913:0 ".into()))]);
+    let owner = replace(&owner(), &[("request_database_id", Val::Null)]);
+    let sessions = vec![with_session(&waiter, "running"), with_session(&owner, "sleeping")];
+    let (focus, chain) = chain_of(sessions).await;
+    let mut request = blocking_request(focus.clone(), CollectionBudget::default());
+    request.selection = CollectionSelection::blocking_chain(focus, chain);
+    let name = NativeRow::of(&[
+        ("ordinal", Val::Int(0)),
+        ("name", Val::Text("dbo.orders".into())),
+        ("index_name", Val::Null),
+        ("type", Val::Text("U".into())),
+        ("read_at", Val::Text("2020-01-01T06:00:02.1234567Z".into())),
+    ]);
+    let sql = "UPDATE dbo.orders SET note=N'text'";
+    let whole = || -> Replies { vec![Ok(vec![text_of(0, sql), text_of(1, sql)]), Ok(vec![]), Ok(vec![name.clone()])] };
+    let refusal = || scripted::refusal(ErrorCode::PermissionDenied, 300);
+    for lost in 0..3 {
+        for is_stop in [false, true] {
+            let mut answers = whole();
+            answers[lost] = Err(if is_stop { ScriptError::Stopped(CollectionStop::TimedOut) } else { refusal() });
+            // After a stop the connection is gone, so nobody asks the rest.
+            answers.truncate(if is_stop { lost + 1 } else { 3 });
+            let asked = answers.len();
+            let mut replies = blocking_replies(vec![], false, false);
+            replies.extend(answers);
+            let (mut source, trace) = open_source(replies, &request, Some(1));
+            let description = source.describe().await.unwrap();
+            assert!(drain(&mut *source, TelemetryStream::ActivityObservations).await.is_empty());
+            assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
+            assert_eq!(source.query_count() as usize, 7 + asked);
+            assert_eq!(source.close().await, SourceShutdown::Quiescent);
+            assert_eq!(trace.close_count(), 1);
+
+            let (_, result) = description.observation.focused_blocking_result().unwrap();
+            assert_eq!(result.binding, FocusedRequestBinding::ParticipantMissing);
+            let (waited, held) = (about(&result.answers, "42"), about(&result.answers, "55"));
+            let was_answered = |question: usize| question != lost && question < asked;
+            assert_eq!(waited.statement.is_available(), was_answered(0), "{lost} {is_stop}");
+            let name = waited.waited_for.as_ref().map(|object| object.name.as_str());
+            assert_eq!(name, was_answered(2).then_some("dbo.orders"), "{lost} {is_stop}");
+            let Some(LockTaker::Unknown { reason }) = &held.lock else { panic!("{:?}", held.lock) };
+            let stop = match (lost, is_stop) {
+                (1, false) => None,
+                (0 | 1, true) => Some(CollectionStop::TimedOut),
+                // It was answered, but without the row that was asked for.
+                _ => Some(CollectionStop::InvalidPage),
+            };
+            match stop {
+                Some(stop) => assert_eq!(*reason, DerivedUnproven::ReadStopped { stop }),
+                None => assert!(matches!(reason, DerivedUnproven::Refused { .. }), "{reason:?}"),
+            }
+        }
+    }
 }
 
 fn output_owner() -> NativeRow {

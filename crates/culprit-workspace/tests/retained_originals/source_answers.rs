@@ -102,7 +102,7 @@ async fn retained_output_grant_requires_the_exact_original_wait() {
             source_state: culprit_model::coverage::SourceState::Collected,
             subject: Some(later_ref.clone()),
             peers: vec![],
-            original_wait_ms: Some(culprit_model::Counter::new(27)),
+            original_wait_ms: Some(culprit_model::Counter::new(1_000)),
             observed_output_wait_ms: Some(culprit_model::Counter::new(31)),
         };
         assert!(answer.is_valid());
