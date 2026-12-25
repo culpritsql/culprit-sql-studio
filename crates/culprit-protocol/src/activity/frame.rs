@@ -186,10 +186,12 @@ impl<'a, Row: ActivityFrameEntry, Source> ActivityFrameEvidence<'a, Row, Source>
     }
 
     /// One frame can establish absence only for a qualified, uninterrupted and fully read population.
+    pub fn sees_every_session(&self) -> bool {
+        self.read_complete && self.is_qualified() && self.native.coverage.fully_observed()
+    }
+
     pub fn proves_absence(&self, key: &ActivityKey) -> bool {
-        self.read_complete
-            && self.is_qualified()
-            && self.native.coverage.fully_observed()
+        self.sees_every_session()
             && !self.index.by_key().contains_key(key)
             && !self.index.session_generation_is_disqualified(&key.session)
     }

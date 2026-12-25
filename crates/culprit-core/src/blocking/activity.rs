@@ -1,12 +1,18 @@
 //! Bind a verified native read and its admitted engine to the common blocking graph.
 use super::Blocking;
-use crate::telemetry::ActivityFrameEvidence;
-use culprit_checks::blocking::from_activity;
-use culprit_model::{Engine, engine_access::EngineAccess, error::Result};
+use crate::telemetry::{ActivityFrameEvidence, ActivityObservation};
+use culprit_checks::blocking::{Waits, from_activity};
+use culprit_model::{ActivityKey, Engine, engine_access::EngineAccess, error::Result};
+use culprit_protocol::blocking::WaitPlace;
 
 pub fn analyze_activity_in(frame: &ActivityFrameEvidence<'_>, engine: Engine) -> Result<Option<Blocking>> {
     EngineAccess::admitted(engine).require_owner(frame.source().target.engine())?;
     from_activity(frame.index(), frame.context(), engine.spec())
+}
+
+/// Whom this request or session kept waiting in the read, and who made it wait.
+pub fn place_in<'a>(frame: &ActivityFrameEvidence<'a>, key: &ActivityKey) -> WaitPlace<'a, ActivityObservation> {
+    Waits::for_anything(frame.index(), frame.sees_every_session()).place(key)
 }
 
 #[cfg(test)]

@@ -142,6 +142,11 @@ impl ActivitySession for BackendSample {
     fn has_session_generation_authority(&self, key: &ActivityKey) -> bool {
         key_has_established_generation(key)
     }
+
+    /// The poll reads how old a transaction is, but nothing that names it.
+    fn open_transaction(&self) -> Option<&str> {
+        None
+    }
 }
 
 impl ActivityRow {

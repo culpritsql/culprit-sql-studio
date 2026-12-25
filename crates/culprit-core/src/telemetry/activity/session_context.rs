@@ -1,5 +1,6 @@
 //! Session metadata is context. Its lifetimes, client claims and connection tokens do not identify a request owner.
 use culprit_model::ActivityKey;
+use culprit_protocol::activity::ActivitySession as _;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -105,6 +106,14 @@ impl NativeSessionDetails for SessionNativeContext {
                 culprit_postgres_knowledge::family::activity_point::key_has_established_generation(key)
             }
             Self::Mysql(native) => native.has_established_generation(key),
+        }
+    }
+
+    fn open_transaction(&self) -> Option<&str> {
+        match self {
+            Self::Mssql(native) => native.open_transaction(),
+            Self::Postgres(native) => native.open_transaction(),
+            Self::Mysql(native) => native.open_transaction(),
         }
     }
 }

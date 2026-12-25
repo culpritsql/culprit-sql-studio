@@ -1,0 +1,197 @@
+use super::{
+    ActivityBlockingStatus, ActivityCondition, ActivityObservation, ActivityScopeBasis, DiagnosticEpisode,
+    DiagnosticFocus, DiagnosticLifecycle, DiagnosticSignal, actor, frame, frame_for, lock_wait_actor, observe,
+};
+use culprit_model::{Counter, EngineId};
+use culprit_portable_roster::engine_ids::{MYSQL, POSTGRES, YUGABYTE};
+use culprit_protocol::{ActivityWaitOwner, UnknownWaitOwner};
+
+fn session(id: &str) -> ActivityWaitOwner {
+    ActivityWaitOwner::Session { id: id.into(), generation: Some(actor().key.session.generation) }
+}
+
+/// A request that waits for a lock, and for how long it has.
+fn waiter(id: &str, owner: Option<ActivityWaitOwner>, waited_ms: u64) -> ActivityObservation {
+    let mut row = lock_wait_actor();
+    row.key.session.id = id.into();
+    row.blocking_status = ActivityBlockingStatus::Known;
+    row.elapsed_ms = Some(Counter::new(waited_ms + 20));
+    let wait = row.wait.as_mut().unwrap();
+    wait.elapsed_ms = Some(Counter::new(waited_ms));
+    wait.owners = owner.into_iter().collect();
+    row
+}
+
+fn behind(id: &str, owner: &str) -> ActivityObservation {
+    waiter(id, Some(session(owner)), 1_000)
+}
+
+/// A session that runs nothing and still has this transaction open.
+fn idle(id: &str, transaction: &str) -> ActivityObservation {
+    let mut row = actor();
+    row.key.session.id = id.into();
+    row.key.request = None;
+    row.key.transaction = Some(transaction.into());
+    row.statement_identity = None;
+    row.request_counters = None;
+    row.idle = true;
+    row.scope = ActivityScopeBasis::TransactionDatabase;
+    row.open_transactions = Some(1);
+    row.elapsed_ms = None;
+    row.wait = None;
+    row
+}
+
+fn unnamed() -> Option<ActivityWaitOwner> {
+    Some(ActivityWaitOwner::Unknown { native_id: "-5".into(), reason: UnknownWaitOwner::Other })
+}
+
+fn only(episodes: &[DiagnosticEpisode]) -> &DiagnosticEpisode {
+    let [episode] = episodes else { panic!("one case, not {}", episodes.len()) };
+    episode
+}
+
+fn head(episode: &DiagnosticEpisode) -> Option<(&ActivityWaitOwner, Option<&str>)> {
+    let DiagnosticSignal::LockWait { head, .. } = &episode.signal else { panic!("a lock wait") };
+    head.as_ref().map(|head| (&head.owner, head.transaction.as_deref()))
+}
+
+#[test]
+fn eighteen_sessions_behind_one_are_one_case_that_names_whom_they_wait_for() {
+    let mut rows: Vec<_> = (60..77).map(|id| behind(&id.to_string(), "51")).collect();
+    rows.extend([waiter("80", Some(session("60")), 5_000), idle("51", "9001")]);
+    let first = observe(&frame(1, rows, true), None);
+    let case = only(&first.checkpoint.episodes);
+    assert_eq!(head(case), Some((&session("51"), Some("9001"))));
+    assert_eq!(case.signal.activity_key().unwrap().session.id, "80", "it waited longest");
+    let [(id, DiagnosticFocus::Blocking { focus })] = first.focuses.as_slice() else { panic!("one question") };
+    assert_eq!((id, &focus.original.key.session.id), (&case.id, &"80".to_owned()));
+}
+
+#[test]
+fn a_case_goes_on_with_the_same_head_whoever_waits_then() {
+    let first = observe(&frame(1, vec![behind("60", "51"), behind("61", "51"), idle("51", "9001")], true), None);
+    let opened = only(&first.checkpoint.episodes);
+    let next = observe(&frame(2, vec![behind("70", "51"), idle("51", "9001")], true), Some(&first.checkpoint));
+    let case = only(&next.checkpoint.episodes);
+    assert_eq!((&case.id, case.lifecycle, &case.first), (&opened.id, DiagnosticLifecycle::Active, &opened.first));
+    assert!(case.last_seen_at > opened.last_seen_at && case.latest != opened.latest);
+    let [(_, DiagnosticFocus::Blocking { focus })] = next.focuses.as_slice() else { panic!("one question") };
+    assert_eq!(focus.original.key.session.id, "70", "the question is about somebody who still waits");
+    assert_eq!(next.revisions.len(), 1);
+}
+
+#[test]
+fn a_new_transaction_of_the_same_session_is_a_new_case() {
+    let first = observe(&frame(1, vec![behind("60", "51"), idle("51", "9001")], true), None);
+    let opened = only(&first.checkpoint.episodes);
+    let next = observe(&frame(2, vec![behind("60", "51"), idle("51", "9002")], true), Some(&first.checkpoint));
+    let case = only(&next.checkpoint.episodes);
+    assert_ne!(case.id, opened.id);
+    assert_eq!(head(case), Some((&session("51"), Some("9002"))));
+    let ended = next.revisions.iter().find(|revision| revision.episode.id == opened.id).unwrap();
+    assert_eq!(ended.episode.lifecycle, DiagnosticLifecycle::Resolved);
+}
+
+#[test]
+fn a_case_ends_only_when_a_complete_poll_shows_that_nobody_waits_behind_its_head() {
+    let first = observe(&frame(1, vec![behind("60", "51"), idle("51", "9001")], true), None);
+    let after = |rows: Vec<ActivityObservation>, complete: bool| {
+        let next = observe(&frame(2, rows, complete), Some(&first.checkpoint));
+        let id = &only(&first.checkpoint.episodes).id;
+        next.revisions.iter().find(|revision| revision.episode.id == *id).unwrap().episode.lifecycle
+    };
+    use DiagnosticLifecycle::{Resolved, Uncertain};
+    assert_eq!(after(vec![idle("51", "9001")], true), Resolved, "the head can stay as long as nobody waits for it");
+    assert_eq!(after(vec![], true), Resolved);
+    assert_eq!(after(vec![], false), Uncertain);
+    assert_eq!(after(vec![behind("61", "40"), idle("40", "9003")], true), Resolved, "they wait for somebody else");
+    assert_eq!(after(vec![behind("61", "40")], true), Uncertain, "40 may wait for 51, because the poll didn't see it");
+    assert_eq!(after(vec![waiter("61", unnamed(), 10)], true), Uncertain);
+    let mut hidden = actor();
+    hidden.wait = None;
+    hidden.blocking_status = ActivityBlockingStatus::Unknown;
+    assert_eq!(after(vec![hidden], true), Uncertain, "the poll doesn't know whether this one waits");
+}
+
+#[test]
+fn whoever_only_waited_opens_no_second_case_and_whoever_ran_for_long_does() {
+    let long = 200_000;
+    let mut own = waiter("61", Some(session("51")), 1_000);
+    own.elapsed_ms = Some(Counter::new(long));
+    let rows = vec![waiter("60", Some(session("51")), long), own, idle("51", "9001")];
+    let first = observe(&frame(1, rows, true), None);
+    let conditions: Vec<_> = first
+        .checkpoint
+        .episodes
+        .iter()
+        .map(|episode| match &episode.signal {
+            DiagnosticSignal::Activity { key, condition, .. } => (key.session.id.as_str(), Some(*condition)),
+            signal => (signal.activity_key().unwrap().session.id.as_str(), None),
+        })
+        .collect();
+    assert_eq!(conditions.len(), 2);
+    assert!(conditions.contains(&("60", None)), "blocked, long and behind an idle transaction, in one case");
+    assert!(conditions.contains(&("61", Some(ActivityCondition::LongRunning))));
+
+    // A case that was open before the request had to wait keeps its evidence up to date.
+    let mut busy = actor();
+    busy.key.session.id = "60".into();
+    busy.wait = None;
+    busy.elapsed_ms = Some(Counter::new(long));
+    let running = observe(&frame(1, vec![busy], true), None);
+    let mut waits = waiter("60", Some(session("51")), long);
+    waits.elapsed_ms = Some(Counter::new(long + 10));
+    let next = observe(&frame(2, vec![waits, idle("51", "9001")], true), Some(&running.checkpoint));
+    let open = next.checkpoint.episodes.iter().find(|episode| episode.id == only(&running.checkpoint.episodes).id);
+    assert_eq!(open.unwrap().lifecycle, DiagnosticLifecycle::Active);
+}
+
+#[test]
+fn sessions_that_one_blocks_without_a_lock_are_one_case_as_well() {
+    let blocked = |id: &str, owner: &str, waited_ms: u64| {
+        let mut row = waiter(id, Some(session(owner)), waited_ms);
+        row.waiting_on_lock = None;
+        row
+    };
+    let rows =
+        |waited_ms| vec![blocked("60", "51", waited_ms), blocked("61", "51", 40_000), blocked("62", "52", 40_000)];
+    let first = observe(&frame(1, rows(50_000), true), None);
+    let key = |episode: &DiagnosticEpisode| episode.signal.activity_key().unwrap().session.id.clone();
+    let mut opened: Vec<_> = first.checkpoint.episodes.iter().map(key).collect();
+    opened.sort();
+    assert_eq!(opened, ["60", "62"]);
+    let next = observe(&frame(2, rows(35_000), true), Some(&first.checkpoint));
+    assert_eq!(next.checkpoint.episodes.len(), 2, "the one that opened the case keeps it");
+}
+
+/// The polls of these engines don't say who waits for whom, and MariaDB's is the one of MySQL. Each waiter then stays a
+/// case of its own, and none is lost.
+#[test]
+fn engines_whose_poll_names_no_blocker_keep_a_case_for_each_waiter() {
+    let engines: [(EngineId, u16, &str); 3] = [
+        (POSTGRES, 5432, "2020-01-01T11:50:00.000001Z"),
+        (YUGABYTE, 5433, "2020-01-01T11:50:00.000001Z"),
+        (MYSQL, 3306, "17"),
+    ];
+    for (engine, port, generation) in engines {
+        let rows = |ids: &[&str]| -> Vec<_> {
+            let row = |id: &&str| {
+                let mut row = waiter(id, None, 1_000);
+                row.key.session.generation = generation.into();
+                row.key.request.as_mut().unwrap().generation = generation.into();
+                row.blocking_status = ActivityBlockingStatus::Unknown;
+                row
+            };
+            ids.iter().map(row).collect()
+        };
+        let first = observe(&frame_for(1, rows(&["60", "61"]), true, engine.clone(), port), None);
+        assert_eq!(first.checkpoint.episodes.len(), 2, "{engine:?}");
+        assert!(first.checkpoint.episodes.iter().all(|episode| head(episode).is_none()));
+        assert_eq!(first.focuses.len(), 2, "each still asks who blocks it");
+        let next = observe(&frame_for(2, rows(&["61"]), true, engine.clone(), port), Some(&first.checkpoint));
+        assert_eq!(only(&next.checkpoint.episodes).signal.activity_key().unwrap().session.id, "61");
+        let ended = next.revisions.iter().find(|revision| revision.episode.lifecycle == DiagnosticLifecycle::Resolved);
+        assert_eq!(ended.unwrap().episode.signal.activity_key().unwrap().session.id, "60");
+    }
+}

@@ -33,6 +33,8 @@ pub trait NativeSessionDetails: Sized {
     fn key_has_established_generation(_key: &ActivityKey) -> bool {
         false
     }
+    /// The transaction that this session has open, if the activity key doesn't already name it.
+    fn open_transaction(&self) -> Option<&str>;
 }
 
 impl<Native> ActivitySessionContext<Native> {
@@ -108,5 +110,9 @@ impl<Native: NativeSessionDetails> ActivitySession for ActivitySessionContext<Na
 
     fn key_has_session_generation_authority(key: &ActivityKey) -> bool {
         key.is_valid() && Native::key_has_established_generation(key)
+    }
+
+    fn open_transaction(&self) -> Option<&str> {
+        self.native.as_deref().and_then(Native::open_transaction)
     }
 }

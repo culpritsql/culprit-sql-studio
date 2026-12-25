@@ -1,0 +1,173 @@
+use super::*;
+use crate::blocking::made_up_engine::{Point, idle_session, in_transaction, index, request, session_owner, waits_on};
+use culprit_model::{ActivityScopeBasis, Counter};
+use culprit_protocol::{ActivityBlockingStatus, ActivityWaitOwner, UnknownWaitOwner};
+
+fn session(id: &str) -> ActivityWaitOwner {
+    session_owner(&request::<std::convert::Infallible>(id))
+}
+
+fn waiter(id: &str, owner: Option<ActivityWaitOwner>, waited_ms: u64) -> Point {
+    let mut row = request(id);
+    waits_on(&mut row, owner.into_iter().collect());
+    row.elapsed_ms = Some(Counter::new(waited_ms + 20));
+    row.wait.as_mut().unwrap().elapsed_ms = Some(Counter::new(waited_ms));
+    row
+}
+
+fn behind(id: &str, owner: &str) -> Point {
+    waiter(id, Some(session(owner)), 1_000)
+}
+
+fn idle(id: &str, transaction: &str) -> Point {
+    in_transaction(idle_session(id), transaction)
+}
+
+fn unnamed() -> Option<ActivityWaitOwner> {
+    Some(ActivityWaitOwner::Unknown { native_id: "-5".into(), reason: UnknownWaitOwner::Other })
+}
+
+/// What stays of a case between two reads.
+#[derive(Clone, Debug, PartialEq)]
+struct Case {
+    id: usize,
+    request: ActivityKey,
+    head: Option<WaitHead>,
+    shown_by: ActivityKey,
+}
+
+impl Case {
+    /// The number, who opened it, the transaction of its head, and who showed it last.
+    fn told(&self) -> (usize, &str, Option<&str>, &str) {
+        let transaction = self.head.as_ref().and_then(|head| head.transaction.as_deref());
+        (self.id, &self.request.session.id, transaction, &self.shown_by.session.id)
+    }
+}
+
+/// Continues the cases of the last read, and gives new ones the next number.
+fn read(rows: &[Point], open: &[Case]) -> Vec<Case> {
+    let index = index(rows);
+    let cases = Waits::for_locks(&index, true).cases(open.iter().map(|case| OpenCase {
+        id: case,
+        request: &case.request,
+        head: case.head.as_ref(),
+        last_shown_by: Some(&case.shown_by),
+    }));
+    let mut last = open.iter().map(|case| case.id).max().unwrap_or(0);
+    let mut kept = Vec::new();
+    for case in cases {
+        let shown_by = case.shown_by.key.clone();
+        kept.push(match case.continues {
+            Some(before) => Case { shown_by, ..before.clone() },
+            None => {
+                last += 1;
+                Case { id: last, request: shown_by.clone(), head: case.head, shown_by }
+            }
+        });
+    }
+    kept
+}
+
+fn only(cases: &[Case]) -> &Case {
+    let [case] = cases else { panic!("one case, not {}", cases.len()) };
+    case
+}
+
+#[test]
+fn eighteen_sessions_behind_one_are_one_case_that_names_whom_they_wait_for() {
+    let mut rows: Vec<_> = (60..77).map(|id| behind(&id.to_string(), "51")).collect();
+    rows.extend([waiter("80", Some(session("60")), 5_000), idle("51", "9001")]);
+    let cases = read(&rows, &[]);
+    assert_eq!(only(&cases).told(), (1, "80", Some("9001"), "80"), "the one that waited longest shows it");
+    assert_eq!(cases[0].head.as_ref().unwrap().owner, session("51"));
+}
+
+#[test]
+fn a_case_goes_on_with_the_same_head_whoever_waits_then() {
+    let first = read(&[behind("60", "51"), behind("61", "51"), idle("51", "9001")], &[]);
+    let next = read(&[behind("70", "51"), idle("51", "9001")], &first);
+    assert_eq!(only(&next).told(), (1, "60", Some("9001"), "70"));
+    // The head has to wait itself now, and somebody still waits behind it.
+    let queued = in_transaction(behind("51", "40"), "9001");
+    let grown = read(&[behind("60", "51"), queued, idle("40", "9003")], &next);
+    assert_eq!(only(&grown).id, 1);
+}
+
+#[test]
+fn a_new_transaction_of_the_same_session_is_a_new_case() {
+    let first = read(&[behind("60", "51"), idle("51", "9001")], &[]);
+    let next = read(&[behind("60", "51"), idle("51", "9002")], &first);
+    assert_eq!(only(&next).told(), (2, "60", Some("9002"), "60"));
+}
+
+#[test]
+fn a_case_ends_only_when_a_complete_read_shows_that_nobody_waits_behind_its_head() {
+    let first = read(&[behind("60", "51"), idle("51", "9001")], &[]);
+    let head = only(&first).head.as_ref().unwrap();
+    let ended = |rows: &[Point], complete: bool| Waits::for_locks(&index(rows), complete).exclude(head);
+    assert!(ended(&[idle("51", "9001")], true), "the head can stay as long as nobody waits for it");
+    assert!(ended(&[], true) && !ended(&[], false));
+    assert!(ended(&[behind("61", "40"), idle("40", "9003")], true), "they wait for somebody else");
+    assert!(!ended(&[behind("61", "40")], true), "40 may wait for 51, because the read didn't see it");
+    assert!(!ended(&[waiter("61", unnamed(), 10)], true));
+    let mut hidden = request("70");
+    hidden.blocking_status = ActivityBlockingStatus::Unknown;
+    assert!(!ended(&[hidden], true), "the read doesn't know whether this one waits");
+}
+
+#[test]
+fn a_read_that_misses_the_head_carries_the_case_on_with_the_waiter_it_saw_last() {
+    let first = read(&[behind("60", "51"), idle("51", "9001")], &[]);
+    assert_eq!(only(&read(&[waiter("60", unnamed(), 2_000)], &first)).id, 1);
+    let other = read(&[waiter("61", unnamed(), 2_000)], &first);
+    assert_eq!(only(&other).id, 2, "nothing connects another waiter with the head");
+}
+
+#[test]
+fn a_case_without_a_known_head_ends_with_its_request() {
+    let first = read(&[waiter("60", unnamed(), 1_000)], &[]);
+    assert_eq!(only(&first).told(), (1, "60", None, "60"));
+    let rows = [behind("60", "51"), waiter("61", Some(session("51")), 9_000), idle("51", "9001")];
+    let next = read(&rows, &first);
+    assert_eq!(only(&next).told(), (1, "60", None, "60"), "the waiter carries it, also once the head is known");
+    let gone = read(&[behind("61", "51"), idle("51", "9001")], &next);
+    assert_eq!(only(&gone).told(), (2, "61", Some("9001"), "61"));
+}
+
+/// Some servers name no blocker in the same read. No waiter is lost then.
+#[test]
+fn waiters_without_a_named_blocker_are_a_case_each() {
+    let first = read(&[waiter("60", None, 1), waiter("61", None, 2)], &[]);
+    assert_eq!(first.iter().map(Case::told).collect::<Vec<_>>(), [(1, "60", None, "60"), (2, "61", None, "61")]);
+    assert_eq!(only(&read(&[waiter("61", None, 3)], &first)).id, 2);
+}
+
+#[test]
+fn whoever_only_waited_is_covered_and_whoever_ran_for_long_is_not() {
+    let mut own = waiter("61", Some(session("51")), 1_000);
+    own.elapsed_ms = Some(Counter::new(200_000));
+    let mut untimed = behind("62", "51");
+    untimed.elapsed_ms = None;
+    let mut busy = request("63");
+    busy.elapsed_ms = Some(Counter::new(200_000));
+    let mut elsewhere = behind("64", "55");
+    elsewhere.scope = ActivityScopeBasis::OtherDatabase;
+    let rows = [
+        waiter("60", Some(session("51")), 200_000),
+        own,
+        untimed,
+        busy,
+        elsewhere,
+        idle("51", "9001"),
+        idle("55", "9004"),
+    ];
+    let index = index(&rows);
+    let waits = Waits::for_locks(&index, true);
+    let covered = |condition, at: usize| waits.cover(condition, &rows[at], 60_000);
+    use ActivityCondition::{Blocked, IdleBlocker, LongRunning};
+    assert!(covered(Blocked, 0) && !covered(Blocked, 3), "only a lock wait has a case of its group");
+    assert!(covered(LongRunning, 0) && !covered(LongRunning, 1) && !covered(LongRunning, 3));
+    assert!(!covered(LongRunning, 2), "nobody measured how long it ran");
+    assert!(covered(IdleBlocker, 5));
+    assert!(!covered(IdleBlocker, 6), "only sessions of another database wait for it");
+}

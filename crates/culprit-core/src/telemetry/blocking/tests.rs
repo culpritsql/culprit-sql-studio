@@ -351,7 +351,7 @@ fn original_checkpoint(focus: &ActivityRequestFocus) -> (CollectionDescription, 
     assert!(focus.matches_parent(&original, &focus.original, &focus.parent));
     let episode = DiagnosticEpisode::start(
         scope,
-        DiagnosticSignal::LockWait { key: focus.original.key.clone() },
+        DiagnosticSignal::LockWait { key: focus.original.key.clone(), head: None },
         culprit_model::UtcInstant::parse(&focus.original_observed_at).unwrap(),
         focus.parent.clone(),
     )

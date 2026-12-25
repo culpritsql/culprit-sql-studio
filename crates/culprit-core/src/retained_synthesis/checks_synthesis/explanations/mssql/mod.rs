@@ -214,8 +214,8 @@ impl super::IncidentExplanations<'_> {
         };
         let activity = super::activity::recorded(first)?;
         let frame = activity.frame()?;
-        let chains = crate::blocking::analyze_activity_in(&frame, owner)?;
-        unanswered::explain(trouble, episode.lifecycle, episode.issue.as_ref(), &frame, chains.as_ref(), request)
+        let place = crate::blocking::place_in(&frame, &request.key);
+        unanswered::explain(trouble, episode.lifecycle, episode.issue.as_ref(), &frame, &place, request)
     }
 }
 

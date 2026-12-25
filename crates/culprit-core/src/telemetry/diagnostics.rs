@@ -19,7 +19,7 @@ pub use culprit_mssql::diagnostic_signal::MssqlDiagnosticSignal;
 use culprit_mssql::request_work::page_waits::capture::ActivityRequestSelector;
 pub use culprit_postgres_knowledge::diagnostic_signal::PostgresDiagnosticSignal;
 use culprit_protocol::{
-    ActivityCondition, CollectionTarget, NativeReadContext, NativeRecordIdentity, SourcePartition,
+    ActivityCondition, CollectionTarget, NativeReadContext, NativeRecordIdentity, SourcePartition, blocking::WaitHead,
     collector_fleet::ActivityPolicy,
 };
 mod episode;
@@ -38,7 +38,7 @@ pub use originals::{
 
 pub use culprit_protocol::DiagnosticRecoveryProof;
 pub use culprit_protocol::MAX_DIAGNOSTIC_INPUTS;
-pub const DIAGNOSTIC_CONTROLLER_VERSION: u32 = 22;
+pub const DIAGNOSTIC_CONTROLLER_VERSION: u32 = 23;
 pub use culprit_protocol::source_observation::DIAGNOSTICS_SOURCE;
 
 use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef};
@@ -85,6 +85,7 @@ impl CollectionDescription {
     }
 }
 
+use super::diagnostic_observation::{LockWaits, lock_waits};
 use culprit_protocol::{
     DiagnosticAnalysisStatus,
     diagnostic_revision::{EpisodeHistory, RecoveryInventory, RevisionEpisode},
@@ -109,8 +110,8 @@ impl DiagnosticEpisode {
         frame: &super::ActivityFrameEvidence<'_>,
     ) -> bool {
         matches!(proof, DiagnosticRecoveryProof::CompleteScope { .. })
-            && self.signal.activity_key().is_some_and(|key| frame.proves_absence(key))
             && frame.belongs_to(proof.capture())
+            && self.signal.has_ended(frame, &lock_waits(frame))
     }
 
     /// Check only header, receipt and lifecycle compatibility. Original and activity
@@ -198,9 +199,15 @@ pub enum DiagnosticSignal {
         condition: ActivityCondition,
         policy: ActivityPolicy,
     },
-    /// A native point observation; it establishes neither a blocking duration nor an owner.
+    /// Everybody who waits behind the same session. It establishes no blocking duration.
     LockWait {
+        /// The request that waited longest when the case was opened. Others can carry the case on.
         key: ActivityKey,
+        /// Whom they waited for. The case goes on as long as somebody waits behind it. `None` if the poll didn't know,
+        /// and then the case ends with its request.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        head: Option<WaitHead>,
     },
     ClientResultOutput {
         key: ActivityKey,
@@ -233,7 +240,9 @@ impl DiagnosticSignal {
         match self {
             Self::OriginalObservation { condition, native_key } => condition.accepts_identity(native_key),
             Self::Activity { key, policy, .. } => key.is_valid() && policy.validate().is_ok(),
-            Self::LockWait { key } => key.is_valid() && key.request.is_some(),
+            Self::LockWait { key, head } => {
+                key.is_valid() && key.request.is_some() && head.as_ref().is_none_or(WaitHead::is_valid)
+            }
             Self::ClientResultOutput { key, statement_identity } => {
                 key.is_valid()
                     && key.request.is_some()
@@ -258,9 +267,23 @@ impl DiagnosticSignal {
     pub fn activity_key(&self) -> Option<&ActivityKey> {
         match self {
             Self::OriginalObservation { .. } => None,
-            Self::Activity { key, .. } | Self::LockWait { key } | Self::ClientResultOutput { key, .. } => Some(key),
+            Self::Activity { key, .. } | Self::LockWait { key, .. } | Self::ClientResultOutput { key, .. } => Some(key),
             Self::Mssql(signal) => Some(signal.activity_key()),
             Self::Postgres(signal) => Some(signal.activity_key()),
+        }
+    }
+    /// Whether a request can show that the trouble goes on. Behind a known session it can be any that waits.
+    pub(crate) fn can_be_shown_by(&self, request: &ActivityKey) -> bool {
+        match self {
+            Self::LockWait { head: Some(_), .. } => request.request.is_some(),
+            _ => self.activity_key() == Some(request),
+        }
+    }
+    /// Only a complete poll can show that nobody waits behind the session any more, or that the request is gone.
+    pub(super) fn has_ended(&self, frame: &super::ActivityFrameEvidence<'_>, waits: &LockWaits<'_>) -> bool {
+        match self {
+            Self::LockWait { head: Some(head), .. } => waits.exclude(head),
+            _ => self.activity_key().is_some_and(|key| frame.proves_absence(key)),
         }
     }
     /// What every engine can say of a request: it ran for long, or something blocked it.
@@ -281,7 +304,7 @@ impl DiagnosticSignal {
                     && (condition.groups_originals() || native_key == &reference.native_key)
             }
             _ => {
-                matches!(&reference.native_key, NativeRecordIdentity::Activity(key) if Some(key) == self.activity_key())
+                matches!(&reference.native_key, NativeRecordIdentity::Activity(key) if self.can_be_shown_by(key))
             }
         }
     }

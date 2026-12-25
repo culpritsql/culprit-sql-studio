@@ -3,7 +3,7 @@ use super::{DiagnosticEpisode, DiagnosticOriginalCondition, DiagnosticSignal, Pa
 use crate::telemetry::{CounterIncidentInterval, ReplicationPressureTrigger};
 use culprit_model::i18n::Message;
 use culprit_mssql::diagnostic_signal::TaskPoint;
-use culprit_protocol::{DiagnosticEvidenceRef, diagnostic_revision::RevisionEpisode};
+use culprit_protocol::{DiagnosticEvidenceRef, NativeRecordIdentity, diagnostic_revision::RevisionEpisode};
 
 impl DiagnosticSignal {
     /// A parallel task has two independent prerequisites, even before a holder lookup.
@@ -59,6 +59,12 @@ impl DiagnosticEpisode {
         let history = self.history();
         let activity = matches!(self.scope.population, super::DiagnosticPopulation::Activity { .. });
         if activity != self.signal.activity_key().is_some() {
+            return false;
+        }
+        // Others can carry the case on, but its signal names the one that opened it.
+        if let DiagnosticSignal::LockWait { key, head: Some(_) } = &self.signal
+            && !matches!(&self.first.native_key, NativeRecordIdentity::Activity(first) if first == key)
+        {
             return false;
         }
         if let DiagnosticSignal::OriginalObservation { condition, .. } = &self.signal

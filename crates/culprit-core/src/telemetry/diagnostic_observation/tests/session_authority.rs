@@ -1,7 +1,7 @@
 use super::super::super::activity::tests::native_session_context;
 use super::{
-    ActivityBlockingStatus, ActivityScopeBasis, DiagnosticLifecycle, TelemetryRecord, actor, frame, lock_wait_actor,
-    observe,
+    ActivityBlockingStatus, ActivityScopeBasis, DiagnosticLifecycle, DiagnosticSignal, TelemetryRecord, actor, frame,
+    lock_wait_actor, observe,
 };
 use crate::telemetry::CapturedActivity;
 use crate::telemetry::MssqlDiagnosticFocus;
@@ -73,10 +73,11 @@ fn canonical_saved_idle_transaction_rows_do_not_create_generation_authority_or_d
         let original = frame(1, vec![head.clone(), waiter], true);
         original.2[0].0.validate_canonical_record(&original.0, &TelemetryRecord::from(head.clone())).unwrap();
         let update = observe(&original, None);
-        assert_eq!(
-            update.checkpoint.episodes.iter().any(|episode| episode.signal.activity_key() == Some(&head.key)),
-            head.has_session_generation_authority()
-        );
+        let names_the_head = update.checkpoint.episodes.iter().any(|episode| {
+            matches!(&episode.signal, DiagnosticSignal::LockWait { head: Some(blocker), .. }
+                if blocker.owner.session().as_ref() == Some(&head.key.session))
+        });
+        assert_eq!(names_the_head, head.has_session_generation_authority());
         assert!(update.focuses.iter().all(|(_, focus)| {
             focus.activity_participant().is_none_or(|participant| participant.original.key != head.key)
         }));

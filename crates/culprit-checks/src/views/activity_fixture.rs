@@ -42,6 +42,9 @@ impl NativeSessionDetails for Session {
     fn has_established_generation(&self, _: &ActivityKey) -> bool {
         self.established
     }
+    fn open_transaction(&self) -> Option<&str> {
+        None
+    }
 }
 
 impl RequestSession for Session {

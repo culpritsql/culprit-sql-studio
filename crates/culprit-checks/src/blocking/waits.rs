@@ -1,0 +1,332 @@
+//! Who waits for whom in one read, and who is at the end of each chain.
+//!
+//! The rows of one read are enough for it. It blames nobody: the end of a chain is whoever others wait for and who
+//! waits for nobody itself.
+use culprit_model::{ActivityKey, ActivityScopeBasis};
+use culprit_protocol::{
+    ActivityBlockingStatus, ActivityWaitOwner, TransactionWaitOwner,
+    activity::{ActivityFrameEntry, ActivityIndex, ActivityLock, ActivityPoint, ActivitySession},
+    blocking::{WaitHead, WaitNode, WaitPlace, WaitPosition},
+};
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// The waits of one read, joined by whom they are for.
+pub struct Waits<'a, Row> {
+    pub(super) groups: Vec<WaitGroup<'a, Row>>,
+    /// The read saw every session and what each of them waited for, so a missing wait is known to be none.
+    pub(super) complete: bool,
+}
+
+/// Everybody who is connected by waits: each waits for another one of them, or is waited for. A request that waits for
+/// somebody unknown can be a group of its own.
+pub(super) struct WaitGroup<'a, Row> {
+    pub(super) nodes: Vec<WaitNode<'a, Row>>,
+    pub(super) edges: Vec<WaitEdge<'a, Row>>,
+    /// The waiting requests of this database, whoever waited longest first. The others are only context.
+    pub(super) affected: Vec<&'a Row>,
+}
+
+pub(super) struct WaitEdge<'a, Row> {
+    pub(super) party: ActivityWaitOwner,
+    pub(super) waiter: &'a Row,
+    /// `None` if the server didn't say for whom. It can also say that it doesn't know.
+    pub(super) owner: Option<&'a ActivityWaitOwner>,
+}
+
+impl<'a, S: ActivitySession, L: ActivityLock> Waits<'a, ActivityPoint<S, L>> {
+    /// Those who wait for a lock, as far as somebody of this database does. `sees_every_session` says that the read
+    /// left nobody out.
+    pub fn for_locks(index: &ActivityIndex<'a, ActivityPoint<S, L>>, sees_every_session: bool) -> Self {
+        let known = |row: &ActivityPoint<S, L>| {
+            row.key.request.is_none()
+                || row.blocking_status == ActivityBlockingStatus::Known
+                    && index.has_session_generation_authority(&row.key.session)
+        };
+        let mut groups = groups(index, sees_every_session, waits_for_lock);
+        groups.retain(|group| !group.affected.is_empty());
+        Self { groups, complete: sees_every_session && index.by_key().values().all(|row| known(row)) }
+    }
+
+    /// Everybody whom somebody else kept waiting, for a lock or for something else.
+    pub fn for_anything(index: &ActivityIndex<'a, ActivityPoint<S, L>>, sees_every_session: bool) -> Self {
+        let waits = |row: &ActivityPoint<S, L>| waits_for_lock(row) || others(row).next().is_some();
+        Self { groups: groups(index, sees_every_session, waits), complete: sees_every_session }
+    }
+
+    /// Where this request or session stands. A session that neither waits nor is waited for has no place.
+    pub fn place(&self, key: &ActivityKey) -> WaitPlace<'a, ActivityPoint<S, L>> {
+        let party = session_party(&key.session);
+        let Some(group) = self.groups.iter().find(|group| group.node(&party).is_some()) else {
+            return WaitPlace::default();
+        };
+        let own = |edge: &&WaitEdge<'a, ActivityPoint<S, L>>| edge.waiter.key == *key;
+        let named = group.edges.iter().filter(own).filter_map(|edge| edge.owner).find(|owner| owner.is_blocker());
+        let blocker = named.and_then(|owner| group.node(owner)).cloned();
+        let behind = blocker.as_ref().and_then(|blocker| group.only_owner(&blocker.party)).cloned();
+        let root = group.only_end(&party).cloned();
+        let queue = root.as_ref().map(|root| group.queue(&root.party)).unwrap_or_default();
+        let waited = |edge: &&WaitEdge<'a, ActivityPoint<S, L>>| {
+            queue.contains(&edge.party) && edge.owner.is_some_and(ActivityWaitOwner::is_blocker)
+        };
+        let timed = group.edges.iter().filter(waited).filter_map(|edge| Some((waited_ms(edge.waiter)?, edge.waiter)));
+        let longest = timed.max_by_key(|(elapsed, _)| *elapsed).map(|(_, row)| row);
+        WaitPlace { blocker, behind, waiters: queue.len() as u32, longest, root }
+    }
+}
+
+/// Of the requests that `blocked` selects, the one that waited longest behind each session. It stands for all of them,
+/// unless `is_known` says that another one already does.
+pub fn longest_of_each<'a, S: ActivitySession, L: ActivityLock>(
+    index: &ActivityIndex<'a, ActivityPoint<S, L>>,
+    sees_every_session: bool,
+    blocked: impl Fn(&ActivityPoint<S, L>) -> bool,
+    is_known: impl Fn(&ActivityPoint<S, L>) -> bool,
+) -> BTreeSet<&'a ActivityKey> {
+    let groups = groups(index, sees_every_session, blocked);
+    let unknown = groups.iter().filter(|group| !group.affected.iter().any(|row| is_known(row)));
+    unknown.filter_map(|group| Some(&group.affected.first()?.key)).collect()
+}
+
+pub fn waits_for_lock<S, L>(row: &ActivityPoint<S, L>) -> bool {
+    row.waiting_on_lock == Some(true)
+}
+
+/// Joins the requests that `waits` selects with those they wait for.
+fn groups<'a, S: ActivitySession, L: ActivityLock>(
+    index: &ActivityIndex<'a, ActivityPoint<S, L>>,
+    complete: bool,
+    waits: impl Fn(&ActivityPoint<S, L>) -> bool,
+) -> Vec<WaitGroup<'a, ActivityPoint<S, L>>> {
+    let mut parties = Parties::default();
+    let mut waiters = Vec::new();
+    let mut edges = Vec::new();
+    let mut nameless = Vec::new();
+    let mut named: BTreeMap<usize, usize> = BTreeMap::new();
+    for (key, &waiter) in index.by_key() {
+        if key.request.is_none() || !index.has_session_generation_authority(&key.session) || !waits(waiter) {
+            continue;
+        }
+        let party = session_party(&key.session);
+        let at = parties.number(&party);
+        waiters.push((at, waiter));
+        for owner in others(waiter) {
+            // One marker that stands for any prepared transaction doesn't connect those who wait for one. Markers for
+            // orphaned transactions and those in recovery do, because the way out is the same for all of them.
+            if owner.has_causal_identity() || matches!(owner, ActivityWaitOwner::Session { .. }) {
+                let blocker = parties.number(owner);
+                parties.join(at, blocker);
+                *named.entry(blocker).or_default() += 1;
+            } else if owner.is_blocker() {
+                nameless.push((at, node(index, owner.clone(), false, 1, complete)));
+            }
+            edges.push((at, WaitEdge { party: party.clone(), waiter, owner: Some(owner) }));
+        }
+        if others(waiter).next().is_none() {
+            edges.push((at, WaitEdge { party, waiter, owner: None }));
+        }
+    }
+    let waiting: BTreeSet<_> = waiters.iter().map(|(at, _)| *at).collect();
+    let mut groups: BTreeMap<usize, WaitGroup<'a, ActivityPoint<S, L>>> = BTreeMap::new();
+    for (party, at) in std::mem::take(&mut parties.numbers) {
+        let group = groups.entry(parties.root(at)).or_insert_with(WaitGroup::empty);
+        let behind = named.get(&at).copied().unwrap_or_default();
+        group.nodes.push(node(index, party, waiting.contains(&at), behind, complete));
+    }
+    for (at, owner) in nameless {
+        groups.entry(parties.root(at)).or_insert_with(WaitGroup::empty).nodes.push(owner);
+    }
+    for (at, waiter) in waiters.into_iter().filter(|(_, waiter)| is_own_request(waiter)) {
+        groups.entry(parties.root(at)).or_insert_with(WaitGroup::empty).affected.push(waiter);
+    }
+    for (at, edge) in edges {
+        groups.entry(parties.root(at)).or_insert_with(WaitGroup::empty).edges.push(edge);
+    }
+    for group in groups.values_mut() {
+        group.affected.sort_by_key(|row| (Reverse(waited_ms(row)), &row.key));
+    }
+    groups.into_values().collect()
+}
+
+fn node<'a, S: ActivitySession, L: ActivityLock>(
+    index: &ActivityIndex<'a, ActivityPoint<S, L>>,
+    party: ActivityWaitOwner,
+    waits: bool,
+    waiters: usize,
+    complete: bool,
+) -> WaitNode<'a, ActivityPoint<S, L>> {
+    let session = party.session();
+    let refused = session.as_ref().is_some_and(|session| index.session_generation_is_disqualified(session));
+    let seen = session.filter(|_| !refused).and_then(|session| index.by_session().get(&session));
+    let rows = seen.cloned().unwrap_or_default();
+    let position = if waits {
+        WaitPosition::Waits
+    } else if has_no_session(&party)
+        || complete && !rows.is_empty() && rows.iter().all(|row| is_known_to_wait_for_nobody(row))
+    {
+        WaitPosition::End
+    } else {
+        WaitPosition::LastKnown
+    };
+    let identity = (!refused && party.has_causal_identity()).then(|| WaitHead {
+        owner: party.clone(),
+        transaction: rows.iter().find_map(|row| row.open_transaction()).map(str::to_owned),
+    });
+    WaitNode { party, rows, position, waiters, identity }
+}
+
+impl<'a, Row> WaitGroup<'a, Row> {
+    fn empty() -> Self {
+        Self { nodes: Vec::new(), edges: Vec::new(), affected: Vec::new() }
+    }
+
+    fn node(&self, party: &ActivityWaitOwner) -> Option<&WaitNode<'a, Row>> {
+        self.nodes.iter().find(|node| node.party == *party)
+    }
+
+    fn ends(&self) -> impl Iterator<Item = &WaitNode<'a, Row>> {
+        self.nodes.iter().filter(|node| node.position != WaitPosition::Waits)
+    }
+
+    /// Whom the chains end with, as far as a later read can recognize them. The one with the most direct waiters comes
+    /// first. Sessions that wait for each other in a circle have none.
+    pub(super) fn heads(&self) -> Vec<&WaitHead> {
+        let mut ends: Vec<_> = self.ends().filter(|node| node.identity.is_some()).collect();
+        ends.sort_by_key(|node| Reverse(node.waiters));
+        ends.into_iter().filter_map(|node| node.identity.as_ref()).collect()
+    }
+
+    /// Everybody whom others in this group wait for. They can wait too.
+    pub(super) fn blockers(&self) -> impl Iterator<Item = &WaitHead> {
+        self.nodes.iter().filter(|node| node.waiters > 0).filter_map(|node| node.identity.as_ref())
+    }
+
+    /// Whether somebody in this group may wait for `head`, directly or behind others. Only chains that are known to end
+    /// with others exclude it.
+    pub(super) fn may_wait_for(&self, head: &WaitHead) -> bool {
+        self.blockers().any(|now| is_still(head, now))
+            || self.edges.iter().any(|edge| !edge.owner.is_some_and(ActivityWaitOwner::is_blocker))
+            || self.ends().any(|node| node.position == WaitPosition::LastKnown && node.party != head.owner)
+    }
+
+    fn owners(&self, party: &ActivityWaitOwner) -> impl Iterator<Item = Option<&'a ActivityWaitOwner>> {
+        self.edges.iter().filter(move |edge| edge.party == *party).map(|edge| edge.owner)
+    }
+
+    fn only_owner(&self, party: &ActivityWaitOwner) -> Option<&'a ActivityWaitOwner> {
+        let first = self.owners(party).next()??;
+        (first.is_blocker() && self.owners(party).all(|owner| owner == Some(first))).then_some(first)
+    }
+
+    /// The one at which every chain ends that begins with `party`. There is none if two of them end elsewhere, if they
+    /// run in a circle, or if the server didn't say for whom somebody waited.
+    fn only_end(&self, party: &ActivityWaitOwner) -> Option<&WaitNode<'a, Row>> {
+        let mut seen = BTreeSet::from([party.clone()]);
+        let mut open = vec![party.clone()];
+        let mut end = None;
+        while let Some(party) = open.pop() {
+            let node = self.node(&party)?;
+            if node.position != WaitPosition::Waits && end.replace(node).is_some() {
+                return None;
+            }
+            for owner in self.owners(&party) {
+                let owner = owner.filter(|owner| owner.is_blocker())?;
+                if seen.insert(owner.clone()) {
+                    open.push(owner.clone());
+                }
+            }
+        }
+        end
+    }
+
+    /// Everybody who waits for `party`, directly or behind others.
+    fn queue(&self, party: &ActivityWaitOwner) -> BTreeSet<ActivityWaitOwner> {
+        let mut queue = BTreeSet::new();
+        let mut open = vec![party];
+        while let Some(blocker) = open.pop() {
+            for edge in self.edges.iter().filter(|edge| edge.owner == Some(blocker) && edge.party != *party) {
+                if queue.insert(edge.party.clone()) {
+                    open.push(&edge.party);
+                }
+            }
+        }
+        queue
+    }
+}
+
+/// Whether a later read saw the same one. A session that began another transaction since is another one, because it
+/// released what the others waited for. A transaction that a read didn't see is no proof that it changed.
+pub(super) fn is_still(before: &WaitHead, now: &WaitHead) -> bool {
+    before.owner == now.owner
+        && before.transaction.as_ref().zip(now.transaction.as_ref()).is_none_or(|(before, now)| before == now)
+}
+
+fn waited_ms<S, L>(row: &ActivityPoint<S, L>) -> Option<culprit_model::Counter> {
+    row.wait.as_ref()?.elapsed_ms
+}
+
+/// Whom a request waits for, apart from itself: a server also names a session as its own blocker when the threads of one
+/// request wait for each other.
+fn others<S: ActivitySession, L: ActivityLock>(row: &ActivityPoint<S, L>) -> impl Iterator<Item = &ActivityWaitOwner> {
+    let own =
+        |owner: &ActivityWaitOwner| matches!(owner, ActivityWaitOwner::Session { id, .. } if *id == row.key.session.id);
+    row.blocking_owners().iter().filter(move |owner| !own(owner))
+}
+
+fn session_party(session: &culprit_model::NativeActivityIdentity) -> ActivityWaitOwner {
+    ActivityWaitOwner::Session { id: session.id.clone(), generation: Some(session.generation.clone()) }
+}
+
+/// A session of another database, or one that is only here because others wait for it, isn't affected itself.
+fn is_own_request<S, L>(row: &ActivityPoint<S, L>) -> bool {
+    row.key.request.is_some()
+        && !matches!(row.scope, ActivityScopeBasis::OtherDatabase | ActivityScopeBasis::BlockingReference)
+}
+
+/// Nothing runs in such a transaction, so it can't wait.
+fn has_no_session(party: &ActivityWaitOwner) -> bool {
+    use TransactionWaitOwner::{Orphaned, Prepared, Recovery};
+    matches!(party, ActivityWaitOwner::Transaction { owner: Orphaned | Prepared | Recovery, .. })
+}
+
+fn is_known_to_wait_for_nobody<S: ActivitySession, L: ActivityLock>(row: &ActivityPoint<S, L>) -> bool {
+    row.blocking_status == ActivityBlockingStatus::Known
+        && !waits_for_lock(row)
+        && (row.idle || row.key.request.is_some())
+        && others(row).next().is_none()
+}
+
+/// Numbers everybody, and remembers who belongs together.
+#[derive(Default)]
+struct Parties {
+    numbers: BTreeMap<ActivityWaitOwner, usize>,
+    parents: Vec<usize>,
+}
+
+impl Parties {
+    fn number(&mut self, party: &ActivityWaitOwner) -> usize {
+        if let Some(at) = self.numbers.get(party) {
+            return *at;
+        }
+        let at = self.parents.len();
+        self.parents.push(at);
+        self.numbers.insert(party.clone(), at);
+        at
+    }
+
+    fn root(&mut self, mut at: usize) -> usize {
+        while self.parents[at] != at {
+            self.parents[at] = self.parents[self.parents[at]];
+            at = self.parents[at];
+        }
+        at
+    }
+
+    fn join(&mut self, one: usize, other: usize) {
+        let (one, other) = (self.root(one), self.root(other));
+        self.parents[one.max(other)] = one.min(other);
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -154,7 +154,7 @@ fn staged_refusals_distinguish_manifest_checkpoint_intent_and_transition_rules()
         (
             |revision| {
                 let key = revision.episode.signal.activity_key().unwrap().clone();
-                revision.episode.signal = DiagnosticSignal::LockWait { key };
+                revision.episode.signal = DiagnosticSignal::LockWait { key, head: None };
             },
             "delivery.staged_diagnostics.original_signal_matches",
         ),

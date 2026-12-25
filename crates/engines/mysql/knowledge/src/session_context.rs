@@ -134,6 +134,11 @@ impl culprit_protocol::activity::ActivitySession for MysqlSessionContext {
     fn has_session_generation_authority(&self, key: &ActivityKey) -> bool {
         self.has_established_generation(key)
     }
+
+    /// The poll reads nothing about transactions.
+    fn open_transaction(&self) -> Option<&str> {
+        None
+    }
 }
 
 fn positive(value: &str) -> bool {

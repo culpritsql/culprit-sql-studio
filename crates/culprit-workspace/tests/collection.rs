@@ -2003,7 +2003,7 @@ async fn activity_monitor_retains_a_native_lock_point_without_turning_request_ag
     );
     let episode = &checkpoint.episodes[0];
     assert_eq!(episode.lifecycle, DiagnosticLifecycle::Active);
-    assert!(matches!(&episode.signal, DiagnosticSignal::LockWait { key } if key == &activity_row().key));
+    assert!(matches!(&episode.signal, DiagnosticSignal::LockWait { key, .. } if key == &activity_row().key));
     assert_eq!(episode.first.capture, events[0].capture.clone().unwrap());
     let (_, original) = outbox.diagnostic_evidence(&episode.first).await.unwrap();
     let TelemetryRecord::Activity(row) = original.record else {

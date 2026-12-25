@@ -11,7 +11,7 @@ mod native_lock;
 #[cfg(test)]
 mod native_output;
 mod output_retention;
-pub use activity::analyze_activity_in;
+pub use activity::{analyze_activity_in, place_in};
 pub use metadata_queue::{MetadataQueueCascade, MetadataQueueEvidence, MetadataQueueResource, metadata_queue};
 pub use native_lock::NativeLockEvidence;
 pub use output_retention::{

@@ -186,7 +186,7 @@ fn original_question(basis: &Captured, victim: u32) -> Result<(Box<DiagnosticEpi
         &chrono::Utc::now().to_rfc3339(),
     )?;
     let mut selected = update.checkpoint.episodes.into_iter().filter(
-        |episode| matches!(&episode.signal,DiagnosticSignal::LockWait {key} if key.session.id==victim.to_string()),
+        |episode| matches!(&episode.signal,DiagnosticSignal::LockWait { key, .. } if key.session.id==victim.to_string()),
     );
     let episode = Box::new(selected.next().ok_or_else(invalid)?);
     if selected.next().is_some() {

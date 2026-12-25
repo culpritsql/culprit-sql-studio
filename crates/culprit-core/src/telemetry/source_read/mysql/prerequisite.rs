@@ -21,7 +21,7 @@ impl MysqlPrerequisiteReceipts for MysqlPrerequisite {
 
     fn matches_episode(&self, episode: &DiagnosticEpisode) -> bool {
         match (&episode.signal, self, &episode.report) {
-            (DiagnosticSignal::LockWait { key }, Self::ObservedMetadataLockWait { request }, _) => {
+            (DiagnosticSignal::LockWait { key, .. }, Self::ObservedMetadataLockWait { request }, _) => {
                 request.original.key == *key
                     && request.is_metadata_lock_focus()
                     && episode.matches_recorded_request_origin(request)

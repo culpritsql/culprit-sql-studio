@@ -1,0 +1,86 @@
+//! Where a session stands among those who wait for each other. `culprit-checks` decides who belongs together and where a
+//! chain ends.
+use crate::activity::{ActivityPoint, ActivityWaitOwner};
+use culprit_model::identity::valid_activity_label;
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+/// Whom others wait for, as a later read can recognize it.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub struct WaitHead {
+    pub owner: ActivityWaitOwner,
+    /// `None` if the read didn't see one.
+    pub transaction: Option<String>,
+}
+
+impl WaitHead {
+    pub fn is_valid(&self) -> bool {
+        self.owner.is_valid()
+            && self.owner.has_causal_identity()
+            && self.transaction.as_deref().is_none_or(valid_activity_label)
+    }
+}
+
+/// A session or a transaction in a chain.
+pub struct WaitNode<'a, Row> {
+    pub party: ActivityWaitOwner,
+    /// One for each request that it runs. Empty if only others named it.
+    pub rows: Vec<&'a Row>,
+    pub position: WaitPosition,
+    /// How many requests wait for it directly.
+    pub waiters: usize,
+    /// `None` if a later read can't recognize it.
+    pub identity: Option<WaitHead>,
+}
+
+impl<Row> Clone for WaitNode<'_, Row> {
+    fn clone(&self) -> Self {
+        Self {
+            party: self.party.clone(),
+            rows: self.rows.clone(),
+            position: self.position,
+            waiters: self.waiters,
+            identity: self.identity.clone(),
+        }
+    }
+}
+
+impl<'a, Session, Lock> WaitNode<'a, ActivityPoint<Session, Lock>> {
+    /// The row that says what a session did: that of its request, if it had one.
+    pub fn row(&self) -> Option<&'a ActivityPoint<Session, Lock>> {
+        self.rows.iter().find(|row| row.key.request.is_some()).or(self.rows.first()).copied()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WaitPosition {
+    Waits,
+    /// It waits for nobody: a complete read shows that, or it is a transaction without a session.
+    End,
+    /// Others wait for it, and nothing shows whether it waits too. The chain may go on behind it.
+    LastKnown,
+}
+
+/// What one read shows about the wait of one request, or about those who wait for one session.
+pub struct WaitPlace<'a, Row> {
+    /// The first one that the server named as the blocker.
+    pub blocker: Option<WaitNode<'a, Row>>,
+    /// Whom that one waited for itself, if the server named only one.
+    pub behind: Option<ActivityWaitOwner>,
+    /// The only one at which everything ends that kept this request waiting. For a session that waits for nobody, it is
+    /// that session.
+    pub root: Option<WaitNode<'a, Row>>,
+    /// How many sessions wait for `root`, directly or behind others.
+    pub waiters: u32,
+    /// Of these, the request with the longest measured wait.
+    pub longest: Option<&'a Row>,
+}
+
+impl<Row> Default for WaitPlace<'_, Row> {
+    fn default() -> Self {
+        Self { blocker: None, behind: None, root: None, waiters: 0, longest: None }
+    }
+}

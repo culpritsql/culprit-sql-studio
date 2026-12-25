@@ -200,7 +200,7 @@ async fn a_twenty_second_wait_between_ordinary_polls_retains_the_sampled_owner_a
     holder.execute("SELECT pg_catalog.pg_advisory_unlock_all()").await.unwrap();
     waiter.settle().await.unwrap();
     let after = capture_reserved(&mut outbox, &spec, activity(), &cancellation).await;
-    let is_wait = |episode: &DiagnosticEpisode| matches!(&episode.signal,DiagnosticSignal::LockWait { key } if key.session == waiter.identity);
+    let is_wait = |episode: &DiagnosticEpisode| matches!(&episode.signal,DiagnosticSignal::LockWait { key, .. } if key.session == waiter.identity);
     assert!(
         !observe(&after, Some(&baseline)).checkpoint.episodes.iter().any(is_wait),
         "the two ordinary samples contain no positive wait"

@@ -82,6 +82,15 @@ where
         })
     }
 
+    /// The incidents of this scope that haven't ended.
+    pub fn ongoing(&self) -> impl Iterator<Item = &'a Episode> + '_ {
+        self.active.values().copied()
+    }
+
+    pub fn is_ongoing(&self, signal: &Episode::Signal) -> bool {
+        signal.key().is_ok_and(|key| self.active.contains_key(&key))
+    }
+
     /// Only the admitted scope and a validated signal can select an existing episode.
     pub fn observe(
         &mut self,

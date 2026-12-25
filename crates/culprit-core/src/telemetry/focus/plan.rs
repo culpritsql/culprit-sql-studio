@@ -83,7 +83,7 @@ impl DiagnosticEpisode {
             .activity()
             .filter(|snapshot| snapshot.is_valid())
             .ok_or_else(|| culprit_model::locate_error!(invalid()))?;
-        if self.signal.activity_key() != Some(&original.key)
+        if !self.signal.can_be_shown_by(&original.key)
             || !ObservationBounds::new(self.first_seen_at.as_str(), self.last_seen_at.as_str())
                 .is_some_and(|bounds| bounds.contains(&native.at))
         {

@@ -14,6 +14,8 @@ use crate::activity::{ActivityWaitOwner, LockWait};
 
 pub mod output;
 pub mod queue;
+mod waits;
+pub use waits::{WaitHead, WaitNode, WaitPlace, WaitPosition};
 
 /// The authenticated owner and stream membership are established when the native frame is opened.
 /// Only a settled original and complete read can support additional same-point lock conclusions.

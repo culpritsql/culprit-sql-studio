@@ -5,7 +5,9 @@ use std::convert::Infallible;
 use culprit_model::{
     ActivityKey, ActivityScopeBasis, CaptureIdentity, CaptureRevision, EngineId, MeasurementScope,
     NativeActivityIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind, StateSourceCoverage,
-    identity::{BlockingRequestState, DatabaseIdentity, FocusedRequestBinding, FocusedRequestMembership},
+    identity::{
+        BlockingRequestState, DatabaseIdentity, FocusedRequestBinding, FocusedRequestMembership, SessionLifecycle,
+    },
     plan::{DefinitionPayload, PayloadUnavailable, digest},
     profile::{ClassifiedLockKind, LockScope},
 };
@@ -72,8 +74,11 @@ impl BlockingClassifier for MadeUpEngine {
     }
 }
 
+/// This engine names the transaction of a session next to the activity key.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
-pub(crate) struct Details;
+pub(crate) struct Details {
+    transaction: Option<String>,
+}
 
 impl NativeSessionDetails for Details {
     fn fits_engine(&self, _: &EngineId) -> bool {
@@ -81,6 +86,9 @@ impl NativeSessionDetails for Details {
     }
     fn is_valid_in(&self, _: &ActivitySessionContext<Self>, _: &ActivityKey, _: bool) -> bool {
         true
+    }
+    fn open_transaction(&self) -> Option<&str> {
+        self.transaction.as_deref()
     }
 }
 
@@ -130,6 +138,21 @@ pub(crate) fn idle_session<Lock>(id: &str) -> Point<Lock> {
     point.request_counters = None;
     point.statement_identity = None;
     point.statement = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
+    point
+}
+
+/// Says which transaction the session has open.
+pub(crate) fn in_transaction<Lock>(mut point: Point<Lock>, transaction: &str) -> Point<Lock> {
+    let lifecycle = if point.idle { SessionLifecycle::Idle } else { SessionLifecycle::Running };
+    point.session_context = Some(Box::new(ActivitySessionContext {
+        lifecycle,
+        login_age_ms: None,
+        last_request_end_age_ms: None,
+        client_library: None,
+        client_process_id: None,
+        native: Some(Box::new(Details { transaction: Some(transaction.into()) })),
+    }));
+    point.open_transactions = Some(1);
     point
 }
 

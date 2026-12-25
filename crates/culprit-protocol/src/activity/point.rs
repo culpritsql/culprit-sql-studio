@@ -35,6 +35,8 @@ pub trait ActivitySession {
     fn key_has_session_generation_authority(_key: &ActivityKey) -> bool {
         false
     }
+    /// The transaction that this session has open, if the activity key doesn't already name it.
+    fn open_transaction(&self) -> Option<&str>;
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
@@ -115,6 +117,14 @@ impl<Session, Lock> ActivityPoint<Session, Lock> {
             return None;
         }
         self.wait.as_ref()
+    }
+
+    /// What tells the open transaction of this session from its next one.
+    pub fn open_transaction(&self) -> Option<&str>
+    where
+        Session: ActivitySession,
+    {
+        self.key.transaction.as_deref().or_else(|| self.session_context.open_transaction())
     }
 
     pub fn work(&self) -> RequestWork<'_> {
@@ -268,6 +278,9 @@ impl<S: ActivitySession> ActivitySession for Option<Box<S>> {
             None => S::key_has_session_generation_authority(key),
         }
     }
+    fn open_transaction(&self) -> Option<&str> {
+        self.as_deref().and_then(S::open_transaction)
+    }
 }
 
 impl<Session: ActivitySession, Lock: ActivityLock> ActivityFrameEntry for ActivityPoint<Session, Lock> {
@@ -363,6 +376,9 @@ mod tests {
         fn has_session_generation_authority(&self, _: &ActivityKey) -> bool {
             self.0
         }
+        fn open_transaction(&self) -> Option<&str> {
+            None
+        }
     }
 
     struct StrictNative(bool);
@@ -377,6 +393,9 @@ mod tests {
         fn has_established_generation(&self, key: &ActivityKey) -> bool {
             self.0 && !key.session.generation.is_empty()
         }
+        fn open_transaction(&self) -> Option<&str> {
+            None
+        }
     }
 
     struct DefaultNative;
@@ -387,6 +406,9 @@ mod tests {
         }
         fn is_valid_in(&self, _: &ActivitySessionContext<Self>, _: &ActivityKey, _: bool) -> bool {
             true
+        }
+        fn open_transaction(&self) -> Option<&str> {
+            None
         }
     }
 

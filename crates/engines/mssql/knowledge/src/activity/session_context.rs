@@ -212,6 +212,12 @@ impl NativeSessionDetails for MssqlSessionContext {
     fn key_has_established_generation(key: &ActivityKey) -> bool {
         key.is_valid() && Self::login_is_established(&key.session.generation, SessionLifecycle::Unknown)
     }
+
+    /// The transaction of the current statement stands in if the session has none open itself.
+    fn open_transaction(&self) -> Option<&str> {
+        let statement = || self.request.as_ref()?.transaction_id.as_deref().filter(|id| *id != "0");
+        self.transaction.as_ref().map(|open| open.id.as_str()).or_else(statement)
+    }
 }
 
 impl MssqlSessionTimeTokens {

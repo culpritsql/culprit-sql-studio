@@ -80,7 +80,8 @@ async fn a_blocked_blocker_leads_to_the_session_where_the_chain_begins() {
     let mechanism = said.mechanism.expect("the blocking session").render();
     for expected in [
         "named session 63 as the one that blocked it. Session 63 was itself waiting for session 64.",
-        "The chain begins with session 64. Session 64 ran nothing at that moment, but it still had an open transaction.",
+        "The chain begins with session 64. Session 64 ran nothing at that moment, but it still had an open transaction, \
+         which had begun 5 min earlier.",
     ] {
         assert!(mechanism.contains(expected), "{mechanism}");
     }

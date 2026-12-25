@@ -6,7 +6,8 @@ use super::{
 };
 #[cfg(test)]
 use crate::telemetry::DiagnosticRevision;
-use culprit_model::{ActivityScopeBasis, error_detail::CollectionStop, waits::WaitMechanism};
+use culprit_checks::blocking::{longest_of_each, waits_for_lock};
+use culprit_model::{ActivityKey, ActivityScopeBasis, error_detail::CollectionStop, waits::WaitMechanism};
 use culprit_protocol::diagnostic_revision::RevisionSignal;
 use culprit_protocol::{
     ActivityBlockingStatus, ActivityCondition, DiagnosticAnalysisStatus, DiagnosticCaptureRef,
@@ -15,10 +16,12 @@ use culprit_protocol::{
 mod mssql;
 mod originals;
 mod replication_pressure;
+mod waits;
 pub use mssql::observe_diagnostic_page_tasks;
 pub use originals::{DiagnosticOriginalEvidence, DiagnosticOriginalRow, observe_diagnostic_original};
 pub use replication_pressure::ReplicationHistoryFrame;
 pub(in crate::telemetry) use replication_pressure::{authenticates_member_interval, contains_member_interval};
+pub(in crate::telemetry) use waits::{LockWaits, lock_waits};
 
 pub type DiagnosticActivityRow<'a> = ReferencedObservation<'a, ActivityObservation>;
 
@@ -68,23 +71,43 @@ pub fn observe_diagnostic_activity(
     let mut focuses = Vec::new();
     let classified = ActivityEvidence::select_frame(&frame, policy)?;
     let uncertain_blocking = ActivityEvidence::context_for_frame(&frame, &classified.uncertain);
-    for row in rows {
-        // Without an actual native member/generation, these are private capture-local points only. Keeping one
-        // unresolvable durable episode per poll would exhaust the working set without establishing continuity.
-        if scope.partition.continuity_gap().is_some()
-            || !frame.has_session_generation_authority(&row.observation.key.session)
-        {
-            continue;
+    let waits = lock_waits(&frame);
+    // Without an actual native member/generation, these are private capture-local points only. Keeping one
+    // unresolvable durable episode per poll would exhaust the working set without establishing continuity.
+    if scope.partition.continuity_gap().is_none() {
+        let mut cases = waits::signals(&waits, batch.ongoing());
+        let blocked = |key: &ActivityKey| DiagnosticSignal::Activity {
+            key: key.clone(),
+            condition: ActivityCondition::Blocked,
+            policy: policy.clone(),
+        };
+        let blocked_without_lock = |row: &ActivityObservation| {
+            let conditions = classified.conditions.get(&row.key);
+            !waits_for_lock(row) && conditions.is_some_and(|found| found.contains(&ActivityCondition::Blocked))
+        };
+        let longest = longest_of_each(frame.index(), frame.sees_every_session(), blocked_without_lock, |row| {
+            batch.is_ongoing(&blocked(&row.key))
+        });
+        for row in rows.iter().map(|row| row.observation) {
+            if !frame.has_session_generation_authority(&row.key.session) {
+                continue;
+            }
+            let conditions = classified.conditions.get(&row.key);
+            let uncertain = uncertain_blocking.contains(&row.key);
+            let mut signals = signals(row, conditions, uncertain, policy, source.target.engine());
+            signals.retain(|signal| {
+                let speaks_for_others = longest.contains(&row.key) || *signal != blocked(&row.key);
+                let covered = matches!(signal, DiagnosticSignal::Activity { condition, .. }
+                    if waits.cover(*condition, row, policy.running_after_ms));
+                batch.is_ongoing(signal) || speaks_for_others && !covered
+            });
+            cases.extend(signals.into_iter().map(|signal| (signal, row)));
         }
-        for signal in signals(
-            row.observation,
-            classified.conditions.get(&row.observation.key),
-            uncertain_blocking.contains(&row.observation.key),
-            policy,
-            source.target.engine(),
-        ) {
-            batch.observe(&signal, row.reference, |episode, before| {
-                match episode.plan_focus(source, row.observation, row.reference)? {
+        for (signal, row) in cases {
+            let reference = frame.references().get(&row.key).copied();
+            let reference = reference.ok_or_else(|| culprit_model::locate_error!(invalid()))?;
+            batch.observe(&signal, reference, |episode, before| {
+                match episode.plan_focus(source, row, reference)? {
                     DiagnosticFocusPlan::Ready(focus) => focuses.push((episode.id.clone(), *focus)),
                     DiagnosticFocusPlan::Unavailable(issue) if before.is_none() => {
                         episode.analysis = DiagnosticAnalysisStatus::Unresolved;
@@ -104,8 +127,7 @@ pub fn observe_diagnostic_activity(
             return None;
         }
         // Only a missing actor in a complete native inventory can prove recovery.
-        let gone = episode.scope.same_scope(&scope)
-            && episode.signal.activity_key().is_some_and(|key| frame.proves_absence(key));
+        let gone = episode.scope.same_scope(&scope) && episode.signal.has_ended(&frame, &waits);
         let issue = if gone {
             // A request that ended can't be read any more. What an earlier read found or brought back still counts.
             let read = episode.analysis == DiagnosticAnalysisStatus::Collecting
@@ -168,7 +190,7 @@ fn signals(
 }
 
 /// One point in the activity stream. Native readers contribute their own
-/// evidence while the journal owns ordering and the independent lock verdict.
+/// evidence. The lock waits of a poll are read together, because a chain is one case.
 pub struct RequestWaitObservation<'a> {
     point: &'a ActivityObservation,
     signals: &'a mut Vec<DiagnosticSignal>,
@@ -181,9 +203,6 @@ impl<'a> RequestWaitObservation<'a> {
 
     pub fn record(self, request: Option<DiagnosticSignal>, resources: impl IntoIterator<Item = DiagnosticSignal>) {
         self.signals.extend(request);
-        if self.point.waiting_on_lock == Some(true) {
-            self.signals.push(DiagnosticSignal::LockWait { key: self.point.key.clone() });
-        }
         self.signals.extend(resources);
     }
 }

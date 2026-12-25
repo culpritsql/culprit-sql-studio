@@ -8,7 +8,7 @@ use culprit_model::locate_error;
 use culprit_model::{ActivityKey, error_detail::CollectionStop, plan::digest};
 use culprit_protocol::RecipePurpose;
 use culprit_protocol::{
-    ActivityCondition, CollectionBudget, CollectionSubject, DiagnosticAnalysisStatus,
+    ActivityCondition, CollectionBudget, CollectionSubject, DiagnosticAnalysisStatus, NativeRecordIdentity,
     collector_fleet::DiagnosticAnalysisIssue,
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -149,7 +149,10 @@ fn general_question(
     {
         return Ok(None);
     }
-    let key = episode.signal.activity_key().ok_or_else(|| locate_error!(CollectionStop::InvalidPage.error()))?;
+    // The case of a chain can be carried on by another request than the one that opened it.
+    let NativeRecordIdentity::Activity(key) = &episode.latest.native_key else {
+        return Err(locate_error!(CollectionStop::InvalidPage.error()));
+    };
     let row = rows.get(key).ok_or_else(|| {
         locate_error!(CollectionStop::InvalidPage.error(), "diagnostic.planning.incident_row_present")
     })?;
