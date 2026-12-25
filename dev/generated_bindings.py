@@ -547,7 +547,7 @@ def binding_owners():
             MysqlScheduledEvent MysqlEventCatalogLayout MysqlEventStatus MysqlEventType MysqlEventSchedulerSetting
             EventStartIdentity EventLocalTime
             MysqlReplicationGauge MysqlGroupMember MysqlGroupReplicationMetadata MysqlGroupReplicationPoint MysqlGroupStatistics
-            ClusterHealth MariadbGaleraMetadata MariadbGaleraPoint InnodbPurgeBacklog InnodbPurgeReading
+            ClusterHealth GroupMember RecentPause MariadbGaleraMetadata MariadbGaleraPoint InnodbPurgeBacklog InnodbPurgeReading
             InnodbWait InnodbWaitInterval InnodbWaitReading
         """.split()),
         "sqlite-knowledge": frozenset({"BrokenForeignKey.ts", "BrokenForeignKeys.ts", "SqliteFact.ts",

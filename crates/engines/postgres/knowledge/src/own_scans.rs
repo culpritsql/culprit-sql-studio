@@ -24,7 +24,7 @@ use culprit_protocol::{
     captured_snapshot::OperationalSource,
     saved_scan::{
         CopyFact, OwnParts, SavedCapture, SavedRow, SavedScans, SavedSource, ScanAnswer, ScanParts, ScanRead,
-        ScanSources, ScanUse, ServerRead,
+        ScanSources, ScanUse,
     },
 };
 use std::convert::Infallible;
@@ -89,8 +89,8 @@ where
         }
     }
 
-    fn read_of_a_server(source: SavedSource<PostgresDataset>) -> Option<ServerRead<Self, Source, Row>> {
-        matches!(source, SavedSource::Snapshot(Operational)).then_some(ScanRead::Rows(instance))
+    fn use_for_a_server(source: SavedSource<PostgresDataset>) -> Option<ScanAnswer<Self, Source, Row>> {
+        matches!(source, SavedSource::Snapshot(Operational)).then_some(ScanUse::Read(ScanRead::Rows(instance)))
     }
 }
 

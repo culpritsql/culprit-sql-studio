@@ -100,6 +100,7 @@ fn observation_envelope_and_engine_facts_round_trip_with_distinct_wire_tags() {
                 primary_component: Some(true),
                 local_state: Some("Synced".into()),
                 flow_control_paused: Some(0.0),
+                ..Default::default()
             }))),
         ),
         Observation::database(

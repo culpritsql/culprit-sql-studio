@@ -336,6 +336,7 @@ fn galera_donor_and_historical_flow_control_do_not_become_outages() {
             primary_component: Some(true),
             local_state: Some("Donor/Desynced".into()),
             flow_control_paused: Some(0.5),
+            ..Default::default()
         }),
     )
     .unwrap();

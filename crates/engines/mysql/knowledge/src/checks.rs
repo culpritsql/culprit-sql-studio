@@ -5,7 +5,7 @@ use crate::MysqlCheck;
 use std::sync::LazyLock;
 
 use culprit_check_kit::{
-    Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence, Scan, Tense, Verdict, Wording, Words,
+    Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence, Judges, Scan, Tense, Verdict, Wording, Words,
     evidence::{RateBasis, requirements::Requirement},
     settings::uptime_words,
     workload_finding::total_wait,
@@ -17,7 +17,7 @@ use culprit_model::{
     format, t,
 };
 
-use crate::galera::ClusterHealth;
+use crate::galera::{ClusterHealth, GroupMember, RecentPause};
 
 const MINUTE_MS: f64 = 60_000.0;
 
@@ -32,27 +32,63 @@ fn counter_hours(hours: Option<f64>) -> Option<f64> {
     hours.filter(|hours| hours.is_finite() && *hours >= culprit_model::time::RATE_MIN_HOURS)
 }
 
-pub struct ClusterNode {
-    health: ClusterHealth,
-    unavailable: bool,
-    paused: Option<f64>,
+/// A pause at or above this share is worth a finding.
+const PAUSED_SHARE: f64 = 0.1;
+
+/// What is wrong with a Galera node or a replication group.
+pub enum ClusterCase {
+    /// The node can't serve.
+    OutOfService(ClusterHealth),
+    /// Flow control held the cluster back between two captures.
+    PausesNow(ClusterHealth, RecentPause),
+    /// Flow control held it back at some time since the node started.
+    PausedOnce(ClusterHealth, f64),
+    /// These members of a group aren't online.
+    Absent(Vec<GroupMember>),
 }
 
-impl ClusterNode {
+/// A member that joins a group, or comes back to it, is in this state until it has caught up.
+const JOINING: &str = "RECOVERING";
+
+impl ClusterCase {
     fn verdict(&self) -> (Severity, Actionability) {
-        if self.unavailable {
-            (Severity::Medium, Actionability::NeedsAttention)
-        } else {
-            (Severity::Low, Actionability::Information)
+        match self {
+            Self::OutOfService(_) => (Severity::Medium, Actionability::NeedsAttention),
+            Self::Absent(members) if members.iter().any(|member| member.state != JOINING) => {
+                (Severity::Medium, Actionability::NeedsAttention)
+            }
+            Self::PausesNow(..) => (Severity::Low, Actionability::NeedsAttention),
+            Self::Absent(_) | Self::PausedOnce(..) => (Severity::Low, Actionability::Information),
+        }
+    }
+
+    fn paused(&self) -> Option<f64> {
+        match self {
+            Self::PausesNow(_, pause) => Some(pause.share),
+            Self::PausedOnce(_, share) => Some(*share),
+            Self::OutOfService(health) => measured_share(health),
+            Self::Absent(_) => None,
         }
     }
 }
 
-fn decide_cluster_reading(health: ClusterHealth) -> Option<ClusterNode> {
-    let unavailable =
-        health.ready == Some(false) || health.connected == Some(false) || health.primary_component == Some(false);
-    let paused = health.flow_control_paused.filter(|ratio| ratio.is_finite() && (0.0..=1.0).contains(ratio));
-    (unavailable || paused.is_some_and(|ratio| ratio >= 0.1)).then_some(ClusterNode { health, unavailable, paused })
+fn measured_share(health: &ClusterHealth) -> Option<f64> {
+    let share = health.recent_pause.map(|pause| pause.share).or(health.flow_control_paused);
+    share.filter(|share| share.is_finite() && (0.0..=1.0).contains(share))
+}
+
+fn decide_cluster_reading(health: ClusterHealth) -> Option<ClusterCase> {
+    if let Some(members) = health.absent_members {
+        return (!members.is_empty()).then_some(ClusterCase::Absent(members));
+    }
+    if health.out_of_service() {
+        return Some(ClusterCase::OutOfService(health));
+    }
+    let share = measured_share(&health).filter(|share| *share >= PAUSED_SHARE)?;
+    Some(match health.recent_pause {
+        Some(pause) => ClusterCase::PausesNow(health, pause),
+        None => ClusterCase::PausedOnce(health, share),
+    })
 }
 
 pub static CLUSTER_HEALTH: LazyLock<CheckDecl> = LazyLock::new(|| {
@@ -67,6 +103,7 @@ pub static CLUSTER_HEALTH: LazyLock<CheckDecl> = LazyLock::new(|| {
     );
     declaration.applicability = Applicability::Where(|owner| owner.id() == crate::ID);
     declaration.dashboard_slot = Some(DashboardSignalSlot::OperationalHealth);
+    declaration.judges = Judges::WholeServerToo;
     declaration
 });
 
@@ -81,7 +118,7 @@ impl ClusterHealthDiagnosis {
 }
 
 impl Diagnosis for ClusterHealthDiagnosis {
-    type Case<'s> = ClusterNode;
+    type Case<'s> = ClusterCase;
 
     fn declaration(&self) -> &CheckDecl {
         &CLUSTER_HEALTH
@@ -92,12 +129,12 @@ impl Diagnosis for ClusterHealthDiagnosis {
         let database = &scan.server().database;
         Ok(health
             .and_then(decide_cluster_reading)
-            .map(|node| Decision {
+            .map(|case| Decision {
                 subject_key: database.clone(),
                 subject: subject(SubjectKind::Database, database),
                 evidence: Evidence {
-                    metrics: node
-                        .paused
+                    metrics: case
+                        .paused()
                         .into_iter()
                         .map(|paused| {
                             culprit_check_kit::workload_finding::number(
@@ -112,18 +149,18 @@ impl Diagnosis for ClusterHealthDiagnosis {
                 facts: Default::default(),
                 rate_basis: RateBasis::ObservedTotal,
                 tense: Tense::Current,
-                case: node,
+                case,
             })
             .into_iter()
             .collect())
     }
 
-    fn verdict(&self, case: &ClusterNode) -> Verdict {
+    fn verdict(&self, case: &ClusterCase) -> Verdict {
         let (severity, actionability) = case.verdict();
         Verdict { severity, actionability, confidence: Confidence::High, category: Category::Configuration }
     }
 
-    fn word(&self, _: &Wording<'_>, case: &ClusterNode) -> Words {
+    fn word(&self, _: &Wording<'_>, case: &ClusterCase) -> Words {
         cluster_health_words(case)
     }
 }
@@ -132,45 +169,84 @@ culprit_check_kit::diagnose!(ClusterHealthDiagnosis);
 
 #[cfg(test)]
 pub(crate) fn cluster_check_words(row: &ClusterHealth) -> Option<(Words, Severity, Actionability)> {
-    let node = decide_cluster_reading(row.clone())?;
-    let (severity, actionability) = node.verdict();
-    Some((cluster_health_words(&node), severity, actionability))
+    let case = decide_cluster_reading(row.clone())?;
+    let (severity, actionability) = case.verdict();
+    Some((cluster_health_words(&case), severity, actionability))
 }
 
-fn cluster_health_words(node: &ClusterNode) -> Words {
-    let c = &node.health;
+fn cluster_health_words(case: &ClusterCase) -> Words {
+    let (title, summary, impact_label) = match case {
+        ClusterCase::OutOfService(health) => (
+            t!("check.cluster_health.title.unavailable"),
+            [node_state(health), t!("check.cluster_health.summary.unavailable")].join(" "),
+            t!("check.cluster_health.impact.unavailable"),
+        ),
+        ClusterCase::PausesNow(health, pause) => {
+            let (share, time) = (format::percent(pause.share), format::duration(pause.seconds * 1000.0));
+            (
+                t!("check.cluster_health.title.pauses_now", share = &share),
+                [t!("check.cluster_health.summary.pauses_now", share = &share, time = time), node_state(health)]
+                    .join(" "),
+                t!("check.cluster_health.impact.pauses_now", share = &share),
+            )
+        }
+        ClusterCase::PausedOnce(health, _) => (
+            t!("check.cluster_health.title.flow_control"),
+            [node_state(health), t!("check.cluster_health.summary.flow_control")].join(" "),
+            t!("check.cluster_health.impact.flow_control"),
+        ),
+        ClusterCase::Absent(members) => return absent_words(members),
+    };
     Words {
-        title: if node.unavailable {
-            t!("check.cluster_health.title.unavailable")
-        } else {
-            t!("check.cluster_health.title.flow_control")
-        },
-        summary: [
-            t!(
-                "check.cluster_health.summary.status",
-                ready = flag(c.ready),
-                connected = flag(c.connected),
-                primary = flag(c.primary_component)
-            ),
-            match c.local_state.as_deref() {
-                Some(state) => t!("check.cluster_health.summary.local_state", state = state),
-                None => t!("check.cluster_health.summary.local_state_unknown"),
-            },
-            if node.unavailable {
-                t!("check.cluster_health.summary.unavailable")
-            } else {
-                t!("check.cluster_health.summary.flow_control")
-            },
-        ]
-        .join(" "),
-        impact_label: if node.unavailable {
-            t!("check.cluster_health.impact.unavailable")
-        } else {
-            t!("check.cluster_health.impact.flow_control")
-        },
-        metric_labels: node.paused.into_iter().map(|_| t!("check.cluster_health.metric.paused")).collect(),
+        title,
+        summary,
+        impact_label,
+        metric_labels: case.paused().into_iter().map(|_| t!("check.cluster_health.metric.paused")).collect(),
         fix: Some(Fix { summary: t!("check.cluster_health.fix"), sql: None, cost: None }),
         verify: vec![t!("check.cluster_health.verify")],
+        ..Words::default()
+    }
+}
+
+fn node_state(health: &ClusterHealth) -> String {
+    [
+        t!(
+            "check.cluster_health.summary.status",
+            ready = flag(health.ready),
+            connected = flag(health.connected),
+            primary = flag(health.primary_component)
+        ),
+        match health.local_state.as_deref() {
+            Some(state) => t!("check.cluster_health.summary.local_state", state = state),
+            None => t!("check.cluster_health.summary.local_state_unknown"),
+        },
+    ]
+    .join(" ")
+}
+
+fn absent_words(members: &[GroupMember]) -> Words {
+    let joining = members.iter().all(|member| member.state == JOINING);
+    let count = format::count(members.len() as f64);
+    let named = members
+        .iter()
+        .map(|member| t!("check.cluster_health.summary.member", member = &member.id, state = &member.state));
+    Words {
+        title: if joining {
+            t!("check.cluster_health.title.joining", n = members.len(), count = &count)
+        } else {
+            t!("check.cluster_health.title.absent", n = members.len(), count = &count)
+        },
+        summary: named
+            .chain([if joining {
+                t!("check.cluster_health.summary.joining")
+            } else {
+                t!("check.cluster_health.summary.absent")
+            }])
+            .collect::<Vec<_>>()
+            .join(" "),
+        impact_label: t!("check.cluster_health.impact.absent", n = members.len(), count = &count),
+        fix: Some(Fix { summary: t!("check.cluster_health.fix_absent"), sql: None, cost: None }),
+        verify: vec![t!("check.cluster_health.verify_absent")],
         ..Words::default()
     }
 }

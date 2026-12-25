@@ -1,7 +1,7 @@
 {
   "_meta": {
     "source_hashes": {
-      "check.cluster_health.info.title": "6465321fae429edf1caf62da930bd136853b298d7d17f6cb317e985b162ba688",
+      "check.cluster_health.info.title": "d8890a5dd47009558a3eae586c2eafe1ae9a9100c858973260443de812c1fa78",
       "check.cluster_health.title.flow_control": "6e32b6020d477c53769dbbc87f2d2bf6b73570580364631cd9bead37e23ac05b",
       "check.cluster_health.title.unavailable": "2737de41540b774126d4ab99f8092af529e6f7ac7d9821e533c300652d60396a",
       "check.config.buffer_pool.title": "8054d43b195db875c2fccf493f165abcd2cdccb0f5a1328836e8edfdc188616c",
@@ -83,7 +83,7 @@
       "view.waits.source.slow_log_last": "018cfc4428ddb024a35b2e0a1fd90a624f323921e7bd040fbe768363a94ea324"
     }
   },
-  "check.cluster_health.info.title": "Prontidão e controle de fluxo do nó Galera",
+  "check.cluster_health.info.title": "Estado de um nó Galera ou de um grupo de replicação",
   "check.cluster_health.title.flow_control": "O Galera registrou tempo em pausa por controle de fluxo (contexto de todo o cluster)",
   "check.cluster_health.title.unavailable": "Este nó Galera informa que não está pronto, está desconectado ou está fora do componente primário",
   "check.config.buffer_pool.title": "O buffer pool do InnoDB do servidor registra {share} de leituras fora da memória",

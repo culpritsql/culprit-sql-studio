@@ -3,7 +3,7 @@
 use culprit_model::derived_diagnosis::EvidenceUse;
 use culprit_protocol::{
     DatasetFields::*,
-    saved_scan::{SavedScans, SavedSource, ScanAnswer, ScanUse, ServerRead},
+    saved_scan::{SavedScans, SavedSource, ScanAnswer, ScanUse},
 };
 use std::convert::Infallible;
 
@@ -36,7 +36,7 @@ impl<Read: 'static, Source: 'static, Row: 'static> SavedScans<Source, Row> for Y
         }
     }
 
-    fn read_of_a_server(_: SavedSource<Infallible>) -> Option<ServerRead<Self, Source, Row>> {
+    fn use_for_a_server(_: SavedSource<Infallible>) -> Option<ScanAnswer<Self, Source, Row>> {
         None
     }
 }

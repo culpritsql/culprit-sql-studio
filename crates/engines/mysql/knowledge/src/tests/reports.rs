@@ -37,6 +37,7 @@ fn a_cluster_node_that_cant_serve_or_is_held_back_reports() {
             primary_component: Some(true),
             local_state: None,
             flow_control_paused: paused,
+            ..Default::default()
         };
         findings(&fixture, &ClusterHealthDiagnosis::bind(fixture.contributed(Some(health))))
     };

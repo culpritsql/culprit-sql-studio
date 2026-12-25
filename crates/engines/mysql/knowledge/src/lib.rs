@@ -51,6 +51,7 @@ pub mod report_sections;
 pub mod request_work;
 pub mod resource_discovery;
 pub mod runtime_distribution_report;
+pub mod saved_cluster;
 pub mod scan;
 mod server_clock;
 pub mod session_context;

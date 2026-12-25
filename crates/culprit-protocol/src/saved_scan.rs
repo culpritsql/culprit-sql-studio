@@ -127,8 +127,15 @@ pub struct SavedCapture<'a, Own, Source, Row> {
     pub settings: &'a [Setting],
     /// The statement texts of the same database, for a read that asks for them. `None` if none were saved.
     pub statements: Option<QueryDefinitionEvidence<'a, Source>>,
+    /// The same capture one round earlier, for what counts only when it lasts. `None` if there is none in the last hour.
+    pub before: Option<EarlierCapture<'a, Row>>,
     /// Each row, with its position in the capture.
     pub rows: Vec<(usize, &'a Row)>,
+    pub complete: bool,
+}
+
+pub struct EarlierCapture<'a, Row> {
+    pub rows: Vec<&'a Row>,
     pub complete: bool,
 }
 
@@ -208,6 +215,8 @@ pub struct ScanParts<Own, Recorded: OwnParts> {
     pub measured: Vec<MeasuredRow>,
     /// The rows that a finding about this subject rests on, by the key of the subject.
     pub about: Vec<(String, usize)>,
+    /// The rows that a finding about the server itself rests on, for a capture of a whole server.
+    pub about_the_server: Vec<usize>,
 }
 
 /// The row that a finding with this cause rests on, by its position in the capture.
@@ -231,6 +240,7 @@ impl<Own, Recorded: OwnParts> ScanParts<Own, Recorded> {
             catalog: None,
             measured: Vec::new(),
             about: Vec::new(),
+            about_the_server: Vec::new(),
         }
     }
 }
@@ -264,18 +274,16 @@ pub enum ScanRead<Own, Source, Row, Recorded: OwnParts> {
 
 /// An engine's answer for each kind of capture. It names every kind, so a new dataset doesn't compile without one.
 ///
-/// It is about a capture of one database. What the checks read of a whole server is in [`SavedScans::read_of_a_server`].
+/// It is about a capture of one database. The answer for a whole server is in [`SavedScans::use_for_a_server`].
 pub type ScanAnswer<Own, Source, Row> = ScanUse<ScanRead<Own, Source, Row, <Own as SavedScans<Source, Row>>::Recorded>>;
-
-/// An engine's read for a capture of a whole server.
-pub type ServerRead<Own, Source, Row> = ScanRead<Own, Source, Row, <Own as SavedScans<Source, Row>>::Recorded>;
 
 /// An engine's facts, and what a scan does with each kind of capture that they come from.
 pub trait SavedScans<Source, Row>: FactOwner + 'static {
     type Recorded: OwnParts;
     fn use_in_scan(source: SavedSource<Self::Dataset>) -> ScanAnswer<Self, Source, Row>;
-    /// The read for a capture of a whole server. Only checks that say they judge one see it. `None` if no check does.
-    fn read_of_a_server(source: SavedSource<Self::Dataset>) -> Option<ServerRead<Self, Source, Row>>;
+    /// The answer for a capture of a whole server. Only checks that say they judge one see what is read from it. `None`
+    /// if no check does and nothing else uses the capture.
+    fn use_for_a_server(source: SavedSource<Self::Dataset>) -> Option<ScanAnswer<Self, Source, Row>>;
 }
 
 #[cfg(test)]

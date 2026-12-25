@@ -87,13 +87,11 @@ fn every_recipe_of_every_engine_reaches_a_check_or_says_why_not() {
     // These captures could give findings, but the checks beside them don't read them yet. Connect one and remove it
     // here in the same change. No name can be added: a new capture comes with its check.
     const AWAITS_CHECK: &[(&str, &[&str])] = &[
-        ("mariadb.galera", &["cluster-health"]),
         ("mssql.cached-runtime", &[]),
         ("mssql.managed-instance-resource-history", &["tier-limit"]),
         ("mssql.pool-resource-history", &["tier-limit"]),
         ("mssql.resource-history", &["tier-limit"]),
         ("mssql.statement-grants", &["memory-grant"]),
-        ("mysql.group-replication", &["cluster-health"]),
         ("yugabyte.operational", &[]),
     ];
     // The engine has a read of its own for these.
@@ -102,7 +100,6 @@ fn every_recipe_of_every_engine_reaches_a_check_or_says_why_not() {
     // These describe a whole server or pool, and no check judges one by them. The capture publishes that as the reason.
     const NO_CHECK_OF_A_SERVER: &[&str] = &[
         "clickhouse.node-health",
-        "mariadb.thread-pool",
         "mssql.instance-wait-counters",
         "mssql.pool-operational",
         "mssql.pool-wait-counters",
@@ -111,7 +108,10 @@ fn every_recipe_of_every_engine_reaches_a_check_or_says_why_not() {
         "mssql.system-health-deadlocks",
     ];
     // The checks that judge a whole server, each with the captures that it reads for that.
-    const JUDGES_A_SERVER: &[(&str, &[&str])] = &[("checkpoint-pressure", &["postgres.instance-operational"])];
+    const JUDGES_A_SERVER: &[(&str, &[&str])] = &[
+        ("checkpoint-pressure", &["postgres.instance-operational"]),
+        ("cluster-health", &["mariadb.galera", "mysql.group-replication"]),
+    ];
 
     let roster = culprit_portable_roster::builtin_roster();
     let (mut wrong, mut awaits, mut registered) = (Vec::new(), Vec::new(), Vec::new());
@@ -275,27 +275,34 @@ fn geo_link(lag: u64) -> Capture {
     (source, rows)
 }
 
+/// What this check says about a capture at 12:00, after one ten minutes earlier: the titles of its findings, and its
+/// state with the reason, which is empty when there is none.
+async fn judged_after(check: &str, before: Option<Capture>, now: Capture) -> (Vec<String>, CheckStatus, String) {
+    let before = match before {
+        Some(before) => {
+            let (source, rows) = read_at(before, "11:50");
+            Some(seal_between(source, rows, "2020-01-01T11:50:00Z", "2020-01-01T11:50:01Z").await)
+        }
+        None => None,
+    };
+    let (source, rows) = read_at(now, "12:00");
+    let now = seal_operational(source, rows).await;
+    let output =
+        policy().synthesize_captures(&now, &before.iter().collect::<Vec<_>>(), RECORDED_AT, &display()).unwrap();
+    output.validate().unwrap();
+    let state = output.description.finding_evaluations.checks.iter().find(|state| state.check == check).unwrap();
+    let found: Vec<_> = output.findings.iter().filter(|row| row.finding.check == check).collect();
+    // A finding leads to the saved row that it rests on.
+    assert!(found.iter().all(|row| !row.inputs.is_empty()));
+    let titles = found.iter().map(|row| row.finding.title.clone()).collect();
+    (titles, state.status, state.reason.clone().unwrap_or_default())
+}
+
 #[tokio::test]
 async fn a_saved_late_copy_is_reported_only_when_the_capture_before_shows_it_too() {
-    // The findings about copies, and the state of the check with a reason if it couldn't answer.
-    let judged = async |before: Option<Capture>, (source, rows): Capture| {
-        let before = match before {
-            Some(before) => {
-                let (source, rows) = read_at(before, "11:50");
-                Some(seal_between(source, rows, "2020-01-01T11:50:00Z", "2020-01-01T11:50:01Z").await)
-            }
-            None => None,
-        };
-        let now = seal_operational(source, rows).await;
-        let output =
-            policy().synthesize_captures(&now, &before.iter().collect::<Vec<_>>(), RECORDED_AT, &display()).unwrap();
-        output.validate().unwrap();
-        let checks = &output.description.finding_evaluations.checks;
-        let state = checks.iter().find(|state| state.check == "replica-lag").unwrap();
-        let found: Vec<_> = output.findings.iter().filter(|row| row.finding.check == "replica-lag").collect();
-        // A finding leads to the saved row of its copy.
-        assert!(found.iter().all(|row| !row.inputs.is_empty()));
-        (found.len(), state.status, state.reason.clone().unwrap_or_default())
+    let judged = async |before, now| {
+        let (found, status, reason) = judged_after("replica-lag", before, now).await;
+        (found.len(), status, reason)
     };
     let without_a_finding = |reason: String| (0, CheckStatus::InsufficientEvidence, reason);
     let unconfirmed = without_a_finding(t!("check.replica_lag.unconfirmed"));
@@ -372,4 +379,35 @@ async fn a_postgres_server_is_judged_once_and_by_name() {
         let summary = &row.finding.summary;
         assert!(summary.ends_with("This concerns every database on the server 10.0.0.5."), "{summary}");
     }
+}
+
+#[tokio::test]
+async fn a_cluster_is_reported_only_when_two_captures_in_a_row_show_the_same_trouble() {
+    use crate::capture_fixtures::{
+        galera::{GaleraCase, galera_evidence},
+        group_replication::{GroupReplicationCase, group_replication_evidence},
+    };
+    let judged = async |before, now| judged_after("cluster-health", before, now).await;
+    let unconfirmed = (vec![], CheckStatus::InsufficientEvidence, t!("check.cluster_health.unconfirmed"));
+    let healthy = (vec![], CheckStatus::Assessed, String::new());
+
+    let node = galera_evidence;
+    assert_eq!(judged(None, node(GaleraCase::Disconnected)).await, unconfirmed);
+    assert_eq!(judged(Some(node(GaleraCase::Queued)), node(GaleraCase::Disconnected)).await, unconfirmed);
+    assert_eq!(judged(Some(node(GaleraCase::Disconnected)), node(GaleraCase::Queued)).await, healthy);
+    let (found, status, _) = judged(Some(node(GaleraCase::Disconnected)), node(GaleraCase::NonPrimary)).await;
+    assert_eq!((found.len(), status), (1, CheckStatus::Findings));
+    // Nothing is missing on a server without a cluster.
+    let (found, status, _) = judged(None, node(GaleraCase::Disabled)).await;
+    assert_eq!((found.len(), status), (0, CheckStatus::NotApplicable));
+
+    let group = group_replication_evidence;
+    assert_eq!(judged(None, group(GroupReplicationCase::MemberError)).await, unconfirmed);
+    let online = || group(GroupReplicationCase::OnlineZero);
+    assert_eq!(judged(Some(online()), group(GroupReplicationCase::MemberError)).await, unconfirmed);
+    assert_eq!(judged(Some(group(GroupReplicationCase::MemberError)), online()).await, healthy);
+    assert_eq!(judged(None, online()).await, healthy);
+    let lasting = async |case| judged(Some(group(case)), group(case)).await.0;
+    assert_eq!(lasting(GroupReplicationCase::Unreachable).await, ["One member of the replication group isn't online"]);
+    assert_eq!(lasting(GroupReplicationCase::Recovering).await, ["One member is still joining the replication group"]);
 }

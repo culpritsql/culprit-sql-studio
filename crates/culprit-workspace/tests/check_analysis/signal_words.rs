@@ -113,8 +113,8 @@ sequence-capacity: Identity and sequence allocation limits
 Non-cycling identities, sequences and auto-increment columns approaching their numeric bounds; cache allocation is not a forecast of remaining requests.
 operational-errors: Archive, replication and redo failures
 WAL archive failures, logical subscription errors, standby recovery cancellations, InnoDB redo buffer waits, connection handshake failures, and storage page checksum or I/O corruption errors. Counter history is kept separate from newly observed errors.
-cluster-health: Galera node readiness and flow control
-The current readiness, connectivity and primary-component verdict reported by a Galera node; its historical flow-control fraction is context, not database-specific pressure.
+cluster-health: Health of a Galera node or a replication group
+Whether a Galera node says that it can serve, how much flow control pauses its cluster, and whether every member of a MySQL replication group is online.
 sqlite-wal: SQLite WAL file size and growth
 Read-only WAL sidecar metadata and changes between scans; retained allocation is not inferred to be a checkpoint backlog or a blocked reader.
 failing-query: Queries that fail or time out
@@ -407,6 +407,7 @@ fn cluster_health_of_a_node_out_of_the_component_and_of_flow_control() {
             primary_component: None,
             local_state: Some("Donor/Desynced".into()),
             flow_control_paused: Some(0.2),
+            ..Default::default()
         }),
     )
     .unwrap();
@@ -419,6 +420,7 @@ fn cluster_health_of_a_node_out_of_the_component_and_of_flow_control() {
             primary_component: Some(true),
             local_state: None,
             flow_control_paused: Some(0.3),
+            ..Default::default()
         }),
     )
     .unwrap();

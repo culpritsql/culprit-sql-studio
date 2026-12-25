@@ -61,6 +61,12 @@ enum PublishedSnapshot<'a, D> {
     },
 }
 
+impl<Row, Read, Focus> From<ClusterHealth> for MysqlFact<Row, Read, Focus> {
+    fn from(health: ClusterHealth) -> Self {
+        Self::ClusterHealth(health)
+    }
+}
+
 impl<Row, Read, Focus> MysqlFact<Row, Read, Focus> {
     pub fn failure_weight(&self) -> Option<FailureWeight> {
         let Self::MysqlErrorLog(row) = self else { return None };

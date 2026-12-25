@@ -2,33 +2,41 @@
 
 use crate::{
     capture_dataset::MysqlCaptureDataset,
-    check_list::MysqlCheck,
     facts::MysqlFact,
+    galera::{ClusterHealth, MARIADB_GALERA_SOURCE, MariadbGaleraPoint},
+    group_replication::{MYSQL_GROUP_MEMBERS_SOURCE, MysqlGroupMember, MysqlGroupReplicationPoint},
+    incidents::group_recovered,
     operations::{GLOBAL_STATUS, INNODB_METRICS, TRANSACTIONS},
+    reads::sources::CLUSTER_HEALTH,
+    saved_cluster::{self, Lasting},
     scan::{
         pressure::{oldest_saved_transaction, readings::PressureReadings},
         project_channel,
     },
 };
-use culprit_check_kit::ListedCheck;
 use culprit_model::{
-    Result,
+    Result, SourceState, StateSourceCoverage,
+    coverage::read_outcome,
     derived_diagnosis::EvidenceUse,
+    error_detail::DeliveryProblem,
+    locate_error,
     resources::{Pressure, Replica},
 };
 use culprit_protocol::{
     DatasetFields::*,
+    captured_snapshot::OperationalSource,
     saved_scan::{
         CopyFact, SavedCapture, SavedRow, SavedScans, SavedSource, ScanAnswer, ScanParts, ScanRead, ScanSources,
-        ScanUse, ServerRead,
+        ScanUse,
     },
 };
 use std::convert::Infallible;
 
-impl<Observed, Read, Focus, Source: 'static, Row: SavedRow + 'static> SavedScans<Source, Row>
+impl<Observed, Read, Focus, Source, Row: SavedRow + 'static> SavedScans<Source, Row>
     for MysqlFact<Observed, Read, Focus>
 where
     Self: 'static,
+    Source: OperationalSource<Row> + 'static,
 {
     type Recorded = Infallible;
 
@@ -48,9 +56,8 @@ where
                 Replication => ScanUse::Read(ScanRead::Copies(copy)),
                 ReadableSecondaryRecovery | MaintenanceProgress | RetainedPlans => ScanUse::NotCollected,
                 Native(dataset) => match dataset {
-                    MysqlCaptureDataset::Galera | MysqlCaptureDataset::GroupReplication => {
-                        ScanUse::awaits([MysqlCheck::ClusterHealth.id()])
-                    }
+                    // A node and a group belong to no database.
+                    MysqlCaptureDataset::Galera | MysqlCaptureDataset::GroupReplication => ScanUse::NotCollected,
                     MysqlCaptureDataset::SessionMemory => ScanUse::EvidenceOnly(EvidenceUse::Incidents),
                     MysqlCaptureDataset::RuntimeDistributions => ScanUse::EvidenceOnly(EvidenceUse::Report),
                 },
@@ -58,9 +65,85 @@ where
         }
     }
 
-    fn read_of_a_server(_: SavedSource<MysqlCaptureDataset>) -> Option<ServerRead<Self, Source, Row>> {
-        None
+    fn use_for_a_server(source: SavedSource<MysqlCaptureDataset>) -> Option<ScanAnswer<Self, Source, Row>> {
+        let SavedSource::Snapshot(dataset) = source else { return None };
+        match dataset {
+            Native(MysqlCaptureDataset::Galera) => Some(ScanUse::Read(ScanRead::Facts(node::<_, _, _, _, Row>))),
+            Native(MysqlCaptureDataset::GroupReplication) => {
+                Some(ScanUse::Read(ScanRead::Facts(group::<_, _, _, _, Row>)))
+            }
+            // MariaDB's thread pool. An incident starts when one of its groups stands still.
+            Operational => Some(ScanUse::EvidenceOnly(EvidenceUse::Incidents)),
+            _ => None,
+        }
     }
+}
+
+type Fact<Observed, Read, Focus> = MysqlFact<Observed, Read, Focus>;
+type OwnRows<'a, Observed, Read, Focus, Source> =
+    SavedCapture<'a, Fact<Observed, Read, Focus>, Source, Fact<Observed, Read, Focus>>;
+
+fn node<Observed, Read, Focus, Source, Row>(
+    capture: &OwnRows<'_, Observed, Read, Focus, Source>,
+) -> Result<ScanParts<Fact<Observed, Read, Focus>, Infallible>>
+where
+    Source: OperationalSource<Row>,
+{
+    fn point<Observed, Read, Focus>(fact: &Fact<Observed, Read, Focus>) -> Option<&MariadbGaleraPoint> {
+        if let MysqlFact::MariadbGalera(point) = fact { Some(point) } else { None }
+    }
+    let now = capture.rows.iter().find_map(|&(position, fact)| Some((position, point(fact)?)));
+    let before = capture.before.as_ref().and_then(|before| before.rows.iter().copied().find_map(point));
+    let lasting = now.map(|(_, now)| saved_cluster::of_node(now, before));
+    let mut parts = judged::<_, _, Row>(capture, MARIADB_GALERA_SOURCE, usize::from(now.is_some()), lasting)?;
+    parts.about_the_server.extend(now.map(|(position, _)| position));
+    Ok(parts)
+}
+
+fn group<Observed, Read, Focus, Source, Row>(
+    capture: &OwnRows<'_, Observed, Read, Focus, Source>,
+) -> Result<ScanParts<Fact<Observed, Read, Focus>, Infallible>>
+where
+    Source: OperationalSource<Row>,
+{
+    fn member<Observed, Read, Focus>(fact: &Fact<Observed, Read, Focus>) -> Option<&MysqlGroupMember> {
+        let MysqlFact::MysqlGroupReplication(point) = fact else { return None };
+        if let MysqlGroupReplicationPoint::Member(member) = point.as_ref() { Some(member) } else { None }
+    }
+    let members: Vec<_> = capture.rows.iter().filter_map(|&(position, fact)| Some((position, member(fact)?))).collect();
+    let now: Vec<_> = members.iter().map(|&(_, member)| member).collect();
+    let before = capture.before.as_ref().filter(|before| before.complete);
+    let before = before.map(|before| before.rows.iter().copied().filter_map(member).collect::<Vec<_>>());
+    let lasting = (!now.is_empty()).then(|| saved_cluster::of_group(&now, before.as_deref()));
+    let mut parts = judged::<_, _, Row>(capture, MYSQL_GROUP_MEMBERS_SOURCE, now.len(), lasting)?;
+    let absent = members.iter().filter(|(_, member)| !group_recovered(member));
+    parts.about_the_server.extend(absent.map(|(position, _)| *position));
+    Ok(parts)
+}
+
+/// `source` is what the capture calls the read that the check asks for.
+fn judged<Own, Source, Row>(
+    capture: &SavedCapture<'_, Own, Source, Own>,
+    source: &str,
+    rows: usize,
+    lasting: Option<Lasting>,
+) -> Result<ScanParts<Own, Infallible>>
+where
+    Own: From<ClusterHealth>,
+    Source: OperationalSource<Row>,
+{
+    let invalid = || locate_error!(DeliveryProblem::Integrity.error());
+    let sources = &capture.source.operational_header().ok_or_else(invalid)?.sources;
+    let read = sources.iter().find(|read| read.source == source).ok_or_else(invalid)?;
+    let read = StateSourceCoverage { source: CLUSTER_HEALTH.name.into(), ..read.clone() };
+    let mut outcome = read_outcome(&read, rows, capture.complete)?;
+    if outcome.state == SourceState::Collected && lasting.as_ref().is_some_and(|lasting| lasting.unconfirmed) {
+        outcome.state = SourceState::Partial;
+        outcome.reason = Some(saved_cluster::missing_confirmation());
+    }
+    let mut parts = ScanParts::new(ScanSources::Explained(vec![outcome]));
+    parts.facts.extend(lasting.and_then(|lasting| lasting.health).map(Own::from));
+    Ok(parts)
 }
 
 fn copy<Own>(fact: CopyFact<'_, Own>) -> Option<Replica> {

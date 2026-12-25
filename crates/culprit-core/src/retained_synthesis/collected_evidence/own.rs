@@ -31,10 +31,10 @@ use culprit_model::{
     resources::{Replica, SequenceCapacity},
 };
 use culprit_protocol::{
-    ObservedSample, ProjectedFindings,
+    CollectionTarget, ObservedSample, ProjectedFindings,
     saved_scan::{
-        CaptureSubject, CopyFact, DatabaseWaits, MeasuredRow, OwnParts, SavedCapture, SavedRow, SavedScans,
-        SavedSource, ScanAnswer, ScanCatalog, ScanParts, ScanRead, ScanSources, ScanUse,
+        CaptureSubject, CopyFact, DatabaseWaits, EarlierCapture, MeasuredRow, OwnParts, SavedCapture, SavedRow,
+        SavedScans, SavedSource, ScanAnswer, ScanCatalog, ScanParts, ScanRead, ScanSources, ScanUse,
     },
     wait_semantics::{WaitCounterObservation, counters::WaitCounterRead},
 };
@@ -152,10 +152,9 @@ impl<Own: SavedScans<CollectionDescription, Observation>> Host<Own> {
         let about_a_database = Own::use_in_scan(source);
         match subject {
             CaptureSubject::OneDatabase => about_a_database,
-            CaptureSubject::WholeServer => match Own::read_of_a_server(source) {
-                Some(read) => ScanUse::Read(read),
-                None => without_a_database(about_a_database),
-            },
+            CaptureSubject::WholeServer => {
+                Own::use_for_a_server(source).unwrap_or_else(|| without_a_database(about_a_database))
+            }
         }
     }
 }
@@ -274,7 +273,9 @@ where
                 let history = beside.history.filter(|_| matches!(read, ScanRead::WithStatements(_)));
                 let texts = history.map(NativeProjection::query_definitions).transpose()?.flatten();
                 let statements = texts.as_ref().map(QueryDefinitionSelection::evidence);
-                let capture = SavedCapture { source, scope, settings: &settings, statements, rows, complete };
+                let before = beside.before.map(|before| earlier(CapturedRows::verified_points(before)?, before));
+                let before = before.transpose()?;
+                let capture = SavedCapture { source, scope, settings: &settings, statements, before, rows, complete };
                 let parts = explain(&capture)?;
                 write_parts(parts, source, &capture.rows, complete, snapshot, measured)?;
                 snapshot.settings = settings;
@@ -282,16 +283,11 @@ where
             }
             ScanRead::Facts(explain) => {
                 let source = original.source();
-                let rows = original.records().iter().enumerate().map(|(position, row)| match &row.row().record {
-                    TelemetryRecord::Tuning(row) => {
-                        Ok((position, (self.fact)(row.own_fact()).ok_or_else(|| locate_error!(invalid()))?))
-                    }
-                    _ => Err(locate_error!(invalid())),
-                });
-                let rows = rows.collect::<Result<_>>()?;
+                let rows = own_facts(original, self.fact)?;
+                let before = beside.before.map(|before| earlier(own_facts(before, self.fact)?, before)).transpose()?;
                 let complete = original.is_read_complete();
                 let settings = &snapshot.settings;
-                let capture = SavedCapture { source, scope: None, settings, statements: None, rows, complete };
+                let capture = SavedCapture { source, scope: None, settings, statements: None, before, rows, complete };
                 let parts = explain(&capture)?;
                 write_parts(parts, source, &[], complete, snapshot, measured)
             }
@@ -302,6 +298,27 @@ where
             }
         }
     }
+}
+
+/// The rows of a capture that keeps nothing but the engine's own facts.
+fn own_facts<'a, Own>(
+    original: &'a NativeProjection<'a>,
+    own: fn(&EngineFact) -> Option<&Own>,
+) -> Result<Vec<(usize, &'a Own)>> {
+    let facts = original.records().iter().enumerate().map(|(position, row)| {
+        let fact = match &row.row().record {
+            TelemetryRecord::Tuning(row) => Some(row.own_fact()),
+            TelemetryRecord::Operational(row) => row.body.engine_fact(),
+            _ => None,
+        };
+        fact.and_then(own).map(|fact| (position, fact)).ok_or_else(|| locate_error!(invalid()))
+    });
+    facts.collect()
+}
+
+fn earlier<'a, Row>(rows: Vec<(usize, &'a Row)>, original: &NativeProjection<'_>) -> Result<EarlierCapture<'a, Row>> {
+    let rows = rows.into_iter().map(|(_, row)| row).collect();
+    Ok(EarlierCapture { rows, complete: original.is_read_complete() })
 }
 
 fn write_parts<Own>(
@@ -336,6 +353,7 @@ where
         catalog,
         measured: selected,
         about,
+        about_the_server,
     } = parts;
     match sources {
         ScanSources::Explained(outcomes) => {
@@ -390,6 +408,11 @@ where
     record_rows(selected, measured);
     for (subject, position) in about {
         measured.record_subject(subject, position);
+    }
+    if let CollectionTarget::Shared(server) = &source.target {
+        for position in about_the_server {
+            measured.record_subject(server.native.id.clone(), position);
+        }
     }
     Ok(())
 }

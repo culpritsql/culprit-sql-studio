@@ -3,7 +3,7 @@
 use crate::facts::SeventhFact;
 use culprit_protocol::{
     DatasetFields,
-    saved_scan::{SavedScans, SavedSource, ScanAnswer, ScanUse, ServerRead},
+    saved_scan::{SavedScans, SavedSource, ScanAnswer, ScanUse},
 };
 use std::convert::Infallible;
 
@@ -17,7 +17,7 @@ impl<Source: 'static, Row: 'static> SavedScans<Source, Row> for SeventhFact {
         }
     }
 
-    fn read_of_a_server(_: SavedSource<Infallible>) -> Option<ServerRead<Self, Source, Row>> {
+    fn use_for_a_server(_: SavedSource<Infallible>) -> Option<ScanAnswer<Self, Source, Row>> {
         None
     }
 }

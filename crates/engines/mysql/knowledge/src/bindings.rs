@@ -1,6 +1,6 @@
 //! Publish the declarations this engine owns. Referenced types have their own writers.
 
-use crate::galera::{ClusterHealth, MariadbGaleraMetadata, MariadbGaleraPoint};
+use crate::galera::{ClusterHealth, GroupMember, MariadbGaleraMetadata, MariadbGaleraPoint, RecentPause};
 use crate::group_replication::{
     MysqlGroupMember, MysqlGroupReplicationMetadata, MysqlGroupReplicationPoint, MysqlGroupStatistics,
 };
@@ -71,6 +71,8 @@ fn export_engine_declarations() {
     SessionMemorySnapshot::export(&config).unwrap();
     MysqlErrorLogObservation::export(&config).unwrap();
     ClusterHealth::export(&config).unwrap();
+    GroupMember::export(&config).unwrap();
+    RecentPause::export(&config).unwrap();
     MariadbGaleraMetadata::export(&config).unwrap();
     MariadbGaleraPoint::export(&config).unwrap();
     InnodbPurgeBacklog::export(&config).unwrap();

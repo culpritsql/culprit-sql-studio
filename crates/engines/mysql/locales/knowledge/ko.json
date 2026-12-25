@@ -1,7 +1,7 @@
 {
   "_meta": {
     "source_hashes": {
-      "check.cluster_health.info.title": "6465321fae429edf1caf62da930bd136853b298d7d17f6cb317e985b162ba688",
+      "check.cluster_health.info.title": "d8890a5dd47009558a3eae586c2eafe1ae9a9100c858973260443de812c1fa78",
       "check.cluster_health.title.flow_control": "6e32b6020d477c53769dbbc87f2d2bf6b73570580364631cd9bead37e23ac05b",
       "check.cluster_health.title.unavailable": "2737de41540b774126d4ab99f8092af529e6f7ac7d9821e533c300652d60396a",
       "check.config.buffer_pool.title": "8054d43b195db875c2fccf493f165abcd2cdccb0f5a1328836e8edfdc188616c",
@@ -83,7 +83,7 @@
       "view.waits.source.slow_log_last": "018cfc4428ddb024a35b2e0a1fd90a624f323921e7bd040fbe768363a94ea324"
     }
   },
-  "check.cluster_health.info.title": "Galera 노드 준비 상태 및 흐름 제어",
+  "check.cluster_health.info.title": "Galera 노드 또는 복제 그룹의 상태",
   "check.cluster_health.title.flow_control": "Galera에서 흐름 제어로 인해 일시 중지된 시간이 기록되었습니다 (전체 클러스터 컨텍스트)",
   "check.cluster_health.title.unavailable": "이 Galera 노드가 준비되지 않았거나, 연결이 끊겼거나, 프라이머리 컴포넌트 외부에 있다고 보고합니다",
   "check.config.buffer_pool.title": "서버의 InnoDB 버퍼 풀 읽기 중 {share}에서 메모리 미스가 발생했습니다",
