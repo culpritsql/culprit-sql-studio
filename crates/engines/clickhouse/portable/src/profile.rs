@@ -100,6 +100,7 @@ pub(crate) static GRAMMAR: GrammarProfile = GrammarProfile {
     maintenance: None,
     redact_template_leads: &["SELECT", "WITH", "INSERT", "DELETE", "UPDATE", "VALUES"],
     redact_ddl_modifiers: &["OR REPLACE", "TEMPORARY", "LIVE", "WINDOW"],
+    redact_routine_kinds: &["FUNCTION"],
     calls: None,
     redact_explain_forms: &[
         &["AST"],
@@ -117,7 +118,6 @@ pub(crate) static GRAMMAR: GrammarProfile = GrammarProfile {
         &["CREATE", "ROLE"],
         &["CREATE", "DATABASE"],
         &["CREATE", "DICTIONARY"],
-        &["CREATE", "FUNCTION"],
         &["CREATE", "QUOTA"],
         &["CREATE", "NAMED"],
         &["CREATE", "SETTINGS"],
@@ -131,7 +131,6 @@ pub(crate) static GRAMMAR: GrammarProfile = GrammarProfile {
         &["DROP", "ROLE"],
         &["DROP", "DATABASE"],
         &["DROP", "DICTIONARY"],
-        &["DROP", "FUNCTION"],
         &["DROP", "QUOTA"],
         &["DROP", "NAMED"],
         &["DROP", "SETTINGS"],
@@ -666,6 +665,19 @@ fn has_established_session_generation(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_definition_shows_its_name_and_hides_its_body() {
+        for (sql, shown) in [
+            ("CREATE FUNCTION close_day AS (x) -> x || 'secret' || 7", "CREATE FUNCTION close_day …"),
+            ("CREATE OR REPLACE VIEW shop.v AS SELECT 7", "CREATE OR REPLACE VIEW shop.v AS SELECT ?"),
+            ("DROP FUNCTION close_day", "DROP FUNCTION close_day"),
+        ] {
+            let redacted = culprit_model::sql::redact_sql_for_grammar(sql, &GRAMMAR);
+            assert_eq!(redacted, shown);
+            assert_eq!(culprit_model::sql::redact_sql_for_grammar(&redacted, &GRAMMAR), shown);
+        }
+    }
 
     #[test]
     fn grammar_and_session_advice_keep_clickhouse_rules() {

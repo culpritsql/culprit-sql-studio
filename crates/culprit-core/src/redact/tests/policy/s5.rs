@@ -134,9 +134,9 @@ fn s5_cut_class_and_unrecognized_leads_never_echo_secrets() {
         assert_sql_clean(
             &culprit_portable_roster::engine_ids::MYSQL,
             "CREATE DEFINER = alice@prod-host VIEW v AS SELECT 1",
-            &["alice", "prod-host", "DEFINER"],
+            &["alice", "prod-host"],
         ),
-        "CREATE …"
+        "CREATE DEFINER = … VIEW v AS SELECT ?"
     );
     assert_eq!(
         assert_sql_clean(

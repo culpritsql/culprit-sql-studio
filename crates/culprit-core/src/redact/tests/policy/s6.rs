@@ -76,7 +76,7 @@ fn s6_tsql_cut_statements_never_break_out_and_implicit_boundaries_respect_except
             "CREATE PROCEDURE dbo.p AS SELECT secret_col FROM secret_db.dbo.t",
             &["secret_col", "secret_db"]
         ),
-        "CREATE PROCEDURE …"
+        "CREATE PROCEDURE dbo.p …"
     );
 
     // Implicit boundaries inside active template statements.

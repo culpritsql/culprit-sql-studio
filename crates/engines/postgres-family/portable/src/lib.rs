@@ -414,7 +414,10 @@ pub fn fk_type_affinity(_: &str) -> Option<&'static str> {
 pub const REDACT_TEMPLATE_LEADS: &[&str] =
     &["SELECT", "WITH", "INSERT", "UPDATE", "DELETE", "MERGE", "VALUES", "TABLE", "CALL"];
 
-pub const REDACT_DDL_MODIFIERS: &[&str] = &["OR REPLACE", "TEMP", "TEMPORARY", "UNLOGGED", "GLOBAL", "LOCAL", "UNIQUE"];
+pub const REDACT_DDL_MODIFIERS: &[&str] =
+    &["OR REPLACE", "TEMP", "TEMPORARY", "UNLOGGED", "GLOBAL", "LOCAL", "UNIQUE", "RECURSIVE", "CONSTRAINT", "EVENT"];
+
+pub const REDACT_ROUTINE_KINDS: &[&str] = &["FUNCTION", "PROCEDURE", "TRIGGER"];
 
 pub const REDACT_EXPLAIN_FORMS: &[&[&str]] = &[&["ANALYZE", "VERBOSE"], &["ANALYZE"], &["VERBOSE"], &[]];
 
@@ -442,18 +445,12 @@ pub const REDACT_KNOWN_NON_TEMPLATE_LEADS: &[&[&str]] = &[
     &["CREATE", "ROLE"],
     &["CREATE", "DATABASE"],
     &["CREATE", "EXTENSION"],
-    &["CREATE", "FUNCTION"],
-    &["CREATE", "PROCEDURE"],
-    &["CREATE", "TRIGGER"],
     &["CREATE", "SERVER"],
     &["CREATE", "TABLESPACE"],
     &["DROP", "USER"],
     &["DROP", "ROLE"],
     &["DROP", "DATABASE"],
     &["DROP", "EXTENSION"],
-    &["DROP", "FUNCTION"],
-    &["DROP", "PROCEDURE"],
-    &["DROP", "TRIGGER"],
     &["DROP", "SERVER"],
     &["DROP", "TABLESPACE"],
     &["CREATE"],

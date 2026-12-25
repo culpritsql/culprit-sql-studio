@@ -429,6 +429,7 @@ pub const fn base_grammar() -> GrammarProfile {
         maintenance: Some(&MaintenanceGrammar { classify_non_create: |_| Ok(None), create_index: None }),
         redact_template_leads: &[],
         redact_ddl_modifiers: &[],
+        redact_routine_kinds: &[],
         calls: None,
         redact_explain_forms: &[],
         redact_explain_paren_options: &[],

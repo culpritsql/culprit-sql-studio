@@ -5,6 +5,7 @@
 //! and the position of names in the SQL token stream.
 
 mod call;
+mod definition;
 
 use super::qualifiers::{Tok, TokKind, mask_parts, parts_that_name_nothing};
 use std::collections::VecDeque;
@@ -845,6 +846,7 @@ fn run_statements(
                 let writer = call::Writer { grammar, is_name, opened, out: &mut out };
                 writer.write(call, &mut scanner, &mut items, &mut prev_was_line_start)?
             }
+            StmtClass::Definition => TemplateOutcome::CutClause(CutMode::ToTerminator),
             StmtClass::Template(mut state) => {
                 let outcome =
                     run_template_statement(&mut scanner, grammar, &mut state, &mut items, &mut prev_was_line_start)?;
@@ -1009,7 +1011,12 @@ fn is_batch_terminator_at(
 enum StmtClass {
     Template(ActiveStmtState),
     Call(ProcedureCall),
-    Cut { prefix: Option<String>, mode: CutMode },
+    /// Its kind and its name are taken. The body follows.
+    Definition,
+    Cut {
+        prefix: Option<String>,
+        mode: CutMode,
+    },
     Withhold,
 }
 
@@ -1102,7 +1109,7 @@ fn classify_after_parameter_header<'a>(
         Some(call) => StmtClass::Call(call),
         None => classify_statement_core(scanner, grammar, &mut body_items, prev_was_line_start, 0)?,
     };
-    if matches!(body_class, StmtClass::Template(_) | StmtClass::Call(_)) {
+    if !matches!(body_class, StmtClass::Cut { .. } | StmtClass::Withhold) {
         items.extend(header_items);
         items.extend(body_items);
     }
@@ -1361,57 +1368,46 @@ fn classify_ddl<'a>(
         unreachable!();
     };
     let verb_upper = verb.to_ascii_uppercase();
-    let mut cur = 1usize;
-
-    // Match zero or more modifiers strictly from `grammar.redact_ddl_modifiers`.
-    for _ in 0..8 {
-        let mut matched_modifier = false;
-        for &modifier in grammar.redact_ddl_modifiers {
-            if let Some((first_m, second_m)) = modifier.split_once(' ') {
-                if let Some(after) = match_token_sequence(scanner, cur, &[first_m, second_m])? {
-                    cur = after;
-                    matched_modifier = true;
-                    break;
-                }
-            } else if let Some(after) = match_token_sequence(scanner, cur, &[modifier])? {
-                cur = after;
-                matched_modifier = true;
-                break;
-            }
-        }
-        if !matched_modifier {
-            break;
-        }
-    }
-
-    // Check the next non-trivia token(s) against the closed set of template DDL object kinds.
-    let kind_match = if let Some(after) = match_token_sequence(scanner, cur, &["MATERIALIZED", "VIEW"])? {
-        Some((Defines::View, after))
-    } else if let Some(after) = match_token_sequence(scanner, cur, &["TABLE"])? {
-        Some((Defines::Table, after))
-    } else if let Some(after) = match_token_sequence(scanner, cur, &["INDEX"])? {
-        Some((Defines::Other, after))
-    } else if let Some(after) = match_token_sequence(scanner, cur, &["VIEW"])? {
-        Some((Defines::View, after))
-    } else {
-        match_token_sequence(scanner, cur, &["SEQUENCE"])?.map(|after| (Defines::Other, after))
-    };
-
-    if let Some((kind, after_kind)) = kind_match {
-        for _ in 0..after_kind {
-            let RawStep::Token(tok) = scanner.pop()? else { unreachable!() };
-            update_line_start(tok.kind, prev_was_line_start);
-            push_value_token(tok.kind, false, false, items);
-        }
+    // Zero or more modifiers, strictly from `grammar.redact_ddl_modifiers`.
+    let modifiers = definition::modifiers(scanner, grammar)?;
+    if let Some((kind, end)) = template_kind_at(scanner, modifiers.end)? {
+        modifiers.write(scanner, end, items, prev_was_line_start)?;
         return Ok(StmtClass::Template(ActiveStmtState::from_ddl(&verb_upper, kind)));
     }
+    if let Some((kind, end)) = definition::routine_kind_at(scanner, grammar, modifiers.end)? {
+        modifiers.write(scanner, end, items, prev_was_line_start)?;
+        if verb_upper == "DROP" {
+            return Ok(StmtClass::Template(ActiveStmtState::from_ddl(&verb_upper, Defines::Other)));
+        }
+        definition::write_name(scanner, kind, items, prev_was_line_start)?;
+        return Ok(StmtClass::Definition);
+    }
 
-    // Non-template DDL (e.g. CREATE DEFINER, CREATE FOREIGN TABLE, CREATE LOGIN, ALTER SYSTEM): cut class.
+    // Non-template DDL (e.g. CREATE FOREIGN TABLE, CREATE LOGIN, ALTER SYSTEM): cut class.
     if let Some((canonical, is_copy)) = match_known_non_template_lead(scanner, grammar)? {
         let mode = if is_copy { CutMode::ToEof } else { CutMode::ToTerminator };
         return Ok(StmtClass::Cut { prefix: Some(canonical), mode });
     }
     Ok(StmtClass::Cut { prefix: None, mode: CutMode::ToTerminator })
+}
+
+/// The kind of an object whose whole definition is shown without its values, and where the word for it ends.
+fn template_kind_at(
+    scanner: &mut MultiModeScanner<'_, '_>,
+    at: usize,
+) -> Result<Option<(Defines, usize)>, RedactLimit> {
+    for (words, kind) in [
+        (&["MATERIALIZED", "VIEW"][..], Defines::View),
+        (&["TABLE"][..], Defines::Table),
+        (&["INDEX"][..], Defines::Other),
+        (&["VIEW"][..], Defines::View),
+        (&["SEQUENCE"][..], Defines::Other),
+    ] {
+        if let Some(end) = match_token_sequence(scanner, at, words)? {
+            return Ok(Some((kind, end)));
+        }
+    }
+    Ok(None)
 }
 
 fn match_known_non_template_lead(
@@ -3261,6 +3257,7 @@ mod tests {
             maintenance: None,
             redact_template_leads: &["SELECT", "WITH", "INSERT", "UPDATE", "DELETE", "MERGE", "VALUES", "TABLE"],
             redact_ddl_modifiers: &["UNIQUE"],
+            redact_routine_kinds: &[],
             calls: None,
             redact_explain_forms: &[&[]],
             redact_explain_paren_options: &[],

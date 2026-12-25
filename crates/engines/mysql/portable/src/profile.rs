@@ -981,7 +981,18 @@ pub(crate) static GRAMMAR: GrammarProfile = GrammarProfile {
     #[cfg(not(feature = "native-profile"))]
     maintenance: None,
     redact_template_leads: &["SELECT", "WITH", "INSERT", "UPDATE", "DELETE", "REPLACE", "VALUES", "TABLE", "CALL"],
-    redact_ddl_modifiers: &["OR REPLACE", "TEMPORARY", "UNIQUE", "FULLTEXT", "SPATIAL"],
+    redact_ddl_modifiers: &[
+        "OR REPLACE",
+        "TEMPORARY",
+        "UNIQUE",
+        "FULLTEXT",
+        "SPATIAL",
+        "ALGORITHM =",
+        "DEFINER =",
+        "SQL SECURITY DEFINER",
+        "SQL SECURITY INVOKER",
+    ],
+    redact_routine_kinds: &["PROCEDURE", "FUNCTION", "TRIGGER"],
     calls: None,
     redact_explain_forms: &[
         &["FORMAT", "=", "JSON"],
@@ -1000,9 +1011,6 @@ pub(crate) static GRAMMAR: GrammarProfile = GrammarProfile {
         &["CREATE", "ROLE"],
         &["CREATE", "DATABASE"],
         &["CREATE", "SCHEMA"],
-        &["CREATE", "PROCEDURE"],
-        &["CREATE", "FUNCTION"],
-        &["CREATE", "TRIGGER"],
         &["CREATE", "EVENT"],
         &["CREATE", "SERVER"],
         &["CREATE", "TABLESPACE"],
@@ -1010,17 +1018,12 @@ pub(crate) static GRAMMAR: GrammarProfile = GrammarProfile {
         &["ALTER", "DATABASE"],
         &["ALTER", "INSTANCE"],
         &["ALTER", "EVENT"],
-        &["ALTER", "PROCEDURE"],
-        &["ALTER", "FUNCTION"],
         &["ALTER", "SERVER"],
         &["ALTER", "TABLESPACE"],
         &["DROP", "USER"],
         &["DROP", "ROLE"],
         &["DROP", "DATABASE"],
         &["DROP", "SCHEMA"],
-        &["DROP", "PROCEDURE"],
-        &["DROP", "FUNCTION"],
-        &["DROP", "TRIGGER"],
         &["DROP", "EVENT"],
         &["DROP", "SERVER"],
         &["DROP", "TABLESPACE"],
@@ -1344,6 +1347,36 @@ mod tests {
             (r#"CALL `shop`.`Close Day`("Ada", ?); CALL b(-1)"#, r#"CALL `shop`.`Close Day`("?", ?); CALL b(-?)"#),
         ] {
             assert_eq!(culprit_model::sql::redact_sql_with_grammar(sql, &GRAMMAR), shown);
+        }
+    }
+
+    #[test]
+    fn a_definition_shows_its_name_and_hides_its_account_and_its_body() {
+        for (sql, shown) in [
+            ("CREATE PROCEDURE shop.close_day(IN p_day date) SELECT 'secret', 7", "CREATE PROCEDURE shop.close_day …"),
+            (
+                "CREATE DEFINER=`ada`@`%` PROCEDURE `shop`.`Close Day`() SELECT 'secret'",
+                "CREATE DEFINER=… PROCEDURE `shop`.`Close Day` …",
+            ),
+            (
+                "CREATE OR REPLACE DEFINER = 'ada'@'prod-host' FUNCTION total() RETURNS int RETURN 7",
+                "CREATE OR REPLACE DEFINER = … FUNCTION total …",
+            ),
+            (
+                "CREATE TRIGGER audit BEFORE UPDATE ON shop.orders FOR EACH ROW SET NEW.note = 'secret'",
+                "CREATE TRIGGER audit BEFORE UPDATE ON shop.orders …",
+            ),
+            (
+                "CREATE ALGORITHM=UNDEFINED DEFINER=ada@localhost SQL SECURITY DEFINER VIEW open_orders AS SELECT 7",
+                "CREATE ALGORITHM=… DEFINER=… SQL SECURITY DEFINER VIEW open_orders AS SELECT ?",
+            ),
+            ("CREATE DEFINER=ada@localhost EVENT e ON SCHEDULE EVERY 1 DAY DO TRUNCATE TABLE shop.logs", "CREATE …"),
+            ("ALTER PROCEDURE close_day COMMENT 'secret'", "ALTER PROCEDURE close_day …"),
+            ("DROP PROCEDURE IF EXISTS shop.close_day", "DROP PROCEDURE IF EXISTS shop.close_day"),
+        ] {
+            let redacted = culprit_model::sql::redact_sql_with_grammar(sql, &GRAMMAR);
+            assert_eq!(redacted, shown);
+            assert_eq!(culprit_model::sql::redact_sql_with_grammar(&redacted, &GRAMMAR), shown);
         }
     }
 

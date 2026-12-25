@@ -267,7 +267,8 @@ culprit plan export shop-staging:10:7 --native -o plan.sqlplan               # t
 Unless you select `--no-redact`, Culprit replaces literals in statements and predicates with `'?'` or `?`
 and masks parameter values. It follows the engine's quoting rules, keeps parameter markers such as
 `@P1` and `$1`, and can retain schema, table and column names. The call of a procedure keeps the names of the
-procedure and of its parameters, as in `EXEC dbo.close_day @day = '?'`. A SQL Server column reference such as
+procedure and of its parameters, as in `EXEC dbo.close_day @day = '?'`. A change of a procedure, function or
+trigger keeps its name and loses its body, as in `ALTER PROCEDURE dbo.close_day …`. A SQL Server column reference such as
 `[demo].[shop].[orders].[customer_id]` becomes `….[shop].[orders].[customer_id]`.
 A shared finding keeps its title, summary, fix and measurements, and a value from a query becomes `…`.
 Exports show the names of databases, tables, logins, applications and hosts, so share them only with

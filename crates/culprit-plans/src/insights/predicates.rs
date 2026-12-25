@@ -614,6 +614,7 @@ mod relocated_predicate_tests {
         maintenance: None,
         redact_template_leads: &["SELECT"],
         redact_ddl_modifiers: &[],
+        redact_routine_kinds: &[],
         calls: None,
         redact_explain_forms: &[&[]],
         redact_explain_paren_options: &[],

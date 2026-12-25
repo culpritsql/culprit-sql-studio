@@ -1,12 +1,12 @@
 {
   "redaction": 2,
-  "comparison": 1,
+  "comparison": 2,
   "by_engine": {
-    "clickhouse": "e983fbc8d978ae5da70c1477ddafa4f14232fe3371c8ecbd6ab9e6ea76654afd",
-    "mssql": "6d5dcf64daaf0a7092445d248e4d98568b2b6cf1191fd43bf6d042f16c698644",
-    "mysql": "e7c3f0237f209e6f6b4dacac7bd8e51a5a345dafff16be56a02d7ec2f7d86081",
-    "postgres": "4e7f6f37f168fb1c568bd6160a6438d41b2ff940162770500f9445e22f1f9717",
-    "sqlite": "d561b8ab554b553d7a0c52076b690dcc199c9d6490a2ad0fbb23b9ffa4d17744",
-    "yugabyte": "4e7f6f37f168fb1c568bd6160a6438d41b2ff940162770500f9445e22f1f9717"
+    "clickhouse": "4fb06a3e0d84fba604b221e74fdb10d3871c4c0b23edd2a3f52be57802a4441a",
+    "mssql": "bb7744694ca012c77e95528ded07f1d1dd2f3e0e396b35e264797a37bf012c8e",
+    "mysql": "177b49be151c756fa9f843dc1952e1801bff9edc60a0d0acac536a6088f5ae11",
+    "postgres": "8386c4b907831bdb978d01165140dff4ad7cc8a18af2c691a8b805a9681e8119",
+    "sqlite": "5a7a10da6a64c17a1b09eb3bc63cda6f36806c8fe2279ef38ea2b12efc84a21f",
+    "yugabyte": "8386c4b907831bdb978d01165140dff4ad7cc8a18af2c691a8b805a9681e8119"
   }
 }

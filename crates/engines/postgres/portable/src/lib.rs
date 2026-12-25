@@ -56,6 +56,39 @@ mod tests {
     }
 
     #[test]
+    fn a_definition_shows_its_name_and_hides_its_body() {
+        for (sql, shown) in [
+            (
+                "CREATE OR REPLACE FUNCTION app.close_day(p text DEFAULT 'secret') RETURNS int AS $$ SELECT 7; $$ LANGUAGE sql",
+                "CREATE OR REPLACE FUNCTION app.close_day …",
+            ),
+            (r#"CREATE PROCEDURE "Close Day"() LANGUAGE sql AS 'SELECT 7'"#, r#"CREATE PROCEDURE "Close Day" …"#),
+            ("ALTER FUNCTION app.close_day(int) SET app.key = 'secret'", "ALTER FUNCTION app.close_day …"),
+            (
+                "CREATE TRIGGER audit AFTER INSERT OR UPDATE OF total ON app.orders WHEN (new.id = 7) EXECUTE FUNCTION f('secret')",
+                "CREATE TRIGGER audit AFTER INSERT OR UPDATE OF total ON app.orders …",
+            ),
+            (
+                "CREATE CONSTRAINT TRIGGER audit AFTER DELETE ON orders EXECUTE FUNCTION f('secret')",
+                "CREATE CONSTRAINT TRIGGER audit AFTER DELETE ON orders …",
+            ),
+            (
+                "CREATE OR REPLACE VIEW app.open_orders AS SELECT id FROM app.orders WHERE state = 'secret'",
+                "CREATE OR REPLACE VIEW app.open_orders AS SELECT id FROM app.orders WHERE state = '?'",
+            ),
+            (
+                "DROP FUNCTION IF EXISTS app.close_day(int, text), f CASCADE",
+                "DROP FUNCTION IF EXISTS app.close_day(int, text), f CASCADE",
+            ),
+            ("DROP TRIGGER audit ON app.orders", "DROP TRIGGER audit ON app.orders"),
+        ] {
+            let redacted = culprit_model::sql::redact_sql_for_grammar(sql, PROFILE.grammar());
+            assert_eq!(redacted, shown);
+            assert_eq!(culprit_model::sql::redact_sql_for_grammar(&redacted, PROFILE.grammar()), shown);
+        }
+    }
+
+    #[test]
     fn postgres_identifier_vocabulary_is_sorted_and_has_its_own_keywords() {
         assert!(RESERVED_IDENTIFIERS.windows(2).all(|pair| pair[0] < pair[1]));
         assert_eq!(Postgres.quote("system_user").unwrap(), "\"system_user\"");

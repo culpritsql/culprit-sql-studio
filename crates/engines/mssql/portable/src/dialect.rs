@@ -269,7 +269,17 @@ pub static GRAMMAR: GrammarProfile = GrammarProfile {
     #[cfg(not(feature = "native-profile"))]
     maintenance: None,
     redact_template_leads: &["SELECT", "WITH", "INSERT", "UPDATE", "DELETE", "MERGE", "VALUES"],
-    redact_ddl_modifiers: &["UNIQUE", "CLUSTERED", "NONCLUSTERED", "COLUMNSTORE", "SPATIAL", "XML", "PRIMARY"],
+    redact_ddl_modifiers: &[
+        "OR ALTER",
+        "UNIQUE",
+        "CLUSTERED",
+        "NONCLUSTERED",
+        "COLUMNSTORE",
+        "SPATIAL",
+        "XML",
+        "PRIMARY",
+    ],
+    redact_routine_kinds: &["PROCEDURE", "PROC", "FUNCTION", "TRIGGER"],
     calls: Some(&crate::calls::TransactSql),
     redact_explain_forms: &[],
     redact_explain_paren_options: &[],
@@ -279,10 +289,6 @@ pub static GRAMMAR: GrammarProfile = GrammarProfile {
         &["CREATE", "ROLE"],
         &["CREATE", "DATABASE"],
         &["CREATE", "CREDENTIAL"],
-        &["CREATE", "PROCEDURE"],
-        &["CREATE", "PROC"],
-        &["CREATE", "FUNCTION"],
-        &["CREATE", "TRIGGER"],
         &["CREATE", "ENDPOINT"],
         &["CREATE", "EVENT"],
         &["ALTER", "LOGIN"],
@@ -290,20 +296,12 @@ pub static GRAMMAR: GrammarProfile = GrammarProfile {
         &["ALTER", "ROLE"],
         &["ALTER", "DATABASE"],
         &["ALTER", "CREDENTIAL"],
-        &["ALTER", "PROCEDURE"],
-        &["ALTER", "PROC"],
-        &["ALTER", "FUNCTION"],
-        &["ALTER", "TRIGGER"],
         &["ALTER", "SERVER"],
         &["DROP", "LOGIN"],
         &["DROP", "USER"],
         &["DROP", "ROLE"],
         &["DROP", "DATABASE"],
         &["DROP", "CREDENTIAL"],
-        &["DROP", "PROCEDURE"],
-        &["DROP", "PROC"],
-        &["DROP", "FUNCTION"],
-        &["DROP", "TRIGGER"],
         &["CREATE"],
         &["ALTER"],
         &["DROP"],
@@ -806,6 +804,44 @@ pub fn mssql_statistics_target_for_readings(readings: &[Vec<Token<'_>>]) -> Opti
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_definition_shows_its_name_and_hides_its_body() {
+        for (sql, shown) in [
+            ("ALTER PROCEDURE dbo.PlaceOrder AS SELECT 'secret'", "ALTER PROCEDURE dbo.PlaceOrder …"),
+            ("CREATE PROC PlaceOrder @who nvarchar(9) = 'secret' AS RETURN 7", "CREATE PROC PlaceOrder …"),
+            (
+                "CREATE OR ALTER PROCEDURE [dbo].[Place Order] @who int = 7 AS SELECT 'secret'",
+                "CREATE OR ALTER PROCEDURE [dbo].[Place Order] …",
+            ),
+            (
+                r#"ALTER FUNCTION "dbo"."Total" (@id int = 7) RETURNS int AS BEGIN RETURN 7 END"#,
+                r#"ALTER FUNCTION "dbo"."Total" …"#,
+            ),
+            (
+                "CREATE TRIGGER dbo.audit ON dbo.orders AFTER INSERT AS SELECT 'secret'",
+                "CREATE TRIGGER dbo.audit ON dbo.orders …",
+            ),
+            (
+                "CREATE OR ALTER VIEW dbo.open_orders AS SELECT id FROM dbo.orders WHERE state = 'secret'",
+                "CREATE OR ALTER VIEW dbo.open_orders AS SELECT id FROM dbo.orders WHERE state = '?'",
+            ),
+            (
+                "ALTER VIEW open_orders AS SELECT id FROM dbo.orders WHERE id = 7",
+                "ALTER VIEW open_orders AS SELECT id FROM dbo.orders WHERE id = ?",
+            ),
+            ("DROP PROCEDURE IF EXISTS dbo.a, [b c]", "DROP PROCEDURE IF EXISTS dbo.a, [b c]"),
+            (
+                "DROP TRIGGER audit ON DATABASE\nDROP FUNCTION dbo.f",
+                "DROP TRIGGER audit ON DATABASE\nDROP FUNCTION dbo.f",
+            ),
+            ("DROP VIEW dbo.open_orders", "DROP VIEW dbo.open_orders"),
+        ] {
+            let redacted = culprit_model::sql::redact_sql_for_grammar(sql, &GRAMMAR);
+            assert_eq!(redacted, shown);
+            assert_eq!(culprit_model::sql::redact_sql_for_grammar(&redacted, &GRAMMAR), shown);
+        }
+    }
 
     #[test]
     fn a_primary_key_without_a_name_is_known_by_the_one_the_server_made_up() {
