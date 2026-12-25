@@ -60,7 +60,7 @@ fn a_denied_database_context_reports_missing_access_without_disclosing_the_princ
 
 #[test]
 fn a_denied_view_names_the_right_that_the_read_declares_instead_of_a_grant_on_the_whole_server() {
-    for code in [229, 297, 300] {
+    for code in [229, 230, 262, 297, 300, 371, 15247] {
         let named = culprit_read::name_missing_right(server_error(code, "private principal".into()), rights::STATE);
         let refusal = culprit_model::error::SourceRefusal::missing_right(rights::STATE);
         assert_eq!(named.hint, Some(refusal.message().render()), "{code}");

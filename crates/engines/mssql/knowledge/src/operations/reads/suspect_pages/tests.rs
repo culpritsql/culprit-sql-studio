@@ -52,6 +52,7 @@ fn denied_unsupported_null_and_malformed_native_results_never_become_known_zeroe
         (229, ErrorCode::PermissionDenied),
         (297, ErrorCode::PermissionDenied),
         (300, ErrorCode::PermissionDenied),
+        (371, ErrorCode::PermissionDenied),
         (916, ErrorCode::PermissionDenied),
         (207, ErrorCode::Unsupported),
         (208, ErrorCode::Unsupported),

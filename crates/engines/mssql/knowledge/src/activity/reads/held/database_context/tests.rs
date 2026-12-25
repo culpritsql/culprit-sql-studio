@@ -2,6 +2,7 @@ use super::fixture::{epoch_fields, row};
 use super::*;
 use crate::ID;
 use crate::activity::reads::held::{IdentityDetail, ReadOptions};
+use crate::activity::reads::visibility::MISSING_RIGHT_ERRORS;
 use crate::instance::fixture::{epoch, metadata};
 use crate::row::{Val, replace};
 use crate::session::ReadError;
@@ -67,7 +68,8 @@ async fn azure_context_reads_its_bounded_guarded_process_epoch_without_the_boxed
             .contains("HAS_PERMS_BY_NAME(DB_NAME(),'DATABASE','VIEW DATABASE PERFORMANCE STATE')=1")
     );
     assert!(reader.session().calls[1].sql.contains("IS_SRVROLEMEMBER('##MS_ServerStateReader##')=1"));
-    assert!(reader.session().calls[1].sql.contains("ERROR_NUMBER() NOT IN(229,297,300) THROW"));
+    let guard = format!("ERROR_NUMBER() NOT IN({MISSING_RIGHT_ERRORS}) THROW");
+    assert!(reader.session().calls[1].sql.contains(&guard));
     assert_eq!(initial.source_instance().unwrap().native.id, "91487244-730d-4b83-8e49-d482241c7288");
 }
 

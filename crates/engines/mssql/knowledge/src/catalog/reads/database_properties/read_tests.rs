@@ -103,7 +103,7 @@ fn optional_columns_bind_only_inside_fixed_native_sql_and_the_default_authority_
     assert!(sql.contains("COL_LENGTH(N'sys.databases',N'is_query_store_on')"));
     assert!(sql.contains("CAST(NULL AS bit) AS is_query_store_on"));
     assert!(sql.contains("sys.sp_executesql @culprit_database_properties"));
-    assert!(sql.contains("IF ERROR_NUMBER() NOT IN(207,208,229,297,300) THROW"));
+    assert!(sql.contains(&format!("IF ERROR_NUMBER() NOT IN(207,208,{MISSING_RIGHT_ERRORS}) THROW")));
     assert!(!sql.contains("sys.database_query_store_options"), "independent Query Store modes keep their own source");
     assert!(!sql.contains("synchronization_health"), "the optional local-role point is not member health");
 }

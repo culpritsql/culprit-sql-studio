@@ -1,4 +1,5 @@
 //! One finite selected-database projection serves scans, settings and the existing Operational clock read.
+use crate::activity::reads::visibility::{MISSING_RIGHT_ERRORS, is_missing_right};
 use crate::catalog::database_properties::{
     DatabasePosture, DatabasePropertiesObservation, DatabasePropertiesRead, DatabasePropertyCode,
 };
@@ -61,7 +62,7 @@ pub fn query_with_context(context_columns: &str, execution_parameters: &str) -> 
          SET /* culprit */ @culprit_database_properties+={suffix};\n\
          BEGIN TRY EXEC /* culprit */ sys.sp_executesql @culprit_database_properties{execution_parameters}; END TRY\n\
          BEGIN CATCH\n\
-          IF ERROR_NUMBER() NOT IN(207,208,229,297,300) THROW;\n\
+          IF ERROR_NUMBER() NOT IN(207,208,{MISSING_RIGHT_ERRORS}) THROW;\n\
           {fallback};\n\
          END CATCH;"
     )
@@ -109,7 +110,7 @@ fn decode(row: &NativeRow, at: &str) -> Result<DatabasePropertiesObservation> {
     match integer(row, "property_error_number")? {
         0 => {}
         207 | 208 => return Err(unavailable(ErrorCode::Unsupported)),
-        229 | 297 | 300 => return Err(unavailable(ErrorCode::PermissionDenied)),
+        error if is_missing_right(error) => return Err(unavailable(ErrorCode::PermissionDenied)),
         _ => return Err(invalid_data()),
     }
     let Some(catalog_id) = optional_integer(row, "catalog_database_id")? else {

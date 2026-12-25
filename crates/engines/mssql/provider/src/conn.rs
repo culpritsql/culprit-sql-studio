@@ -5,7 +5,9 @@ use crate::read::connection_work::{native_phase, route_phase};
 use culprit_model::{
     AuthKind, Engine, Error, ErrorCode, Result, authentication_endpoint::entra_host_allowed_for_suffixes, t,
 };
-use culprit_mssql_knowledge::{capture_recipes::rights, lost_read::SessionIdentity};
+use culprit_mssql_knowledge::{
+    activity::reads::visibility::is_missing_right, capture_recipes::rights, lost_read::SessionIdentity,
+};
 use culprit_protocol::connection::{
     ConnectionEndpoint, ConnectionSpec, ConnectionTransport, requires_verified_tls, resolve_ca_option,
     resolve_flag_option, resolve_raw_mode, resolve_single_option, transport_error, validate_certificate_options,
@@ -827,7 +829,7 @@ pub(crate) fn server_error(code: u32, text: String) -> Error {
             (ErrorCode::ConnectionFailed, Class::Unavailable, Some(t!("provider.mssql.error.unavailable.hint")))
         }
         1222 => (ErrorCode::Timeout, Class::Timeout, Some(t!("provider.mssql.error.lock_timeout.hint"))),
-        229 | 230 | 262 | 297 | 300 | 15247 => {
+        code if is_missing_right(code.into()) => {
             (ErrorCode::PermissionDenied, Class::Permission, Some(permission_hint()))
         }
         15151 => (ErrorCode::PermissionDenied, Class::Other, Some(t!("provider.mssql.error.object_reference.hint"))),

@@ -89,7 +89,7 @@ fn only_azure_metadata_batches_reference_the_azure_catalog_and_permission_gap_is
         assert!(sql.contains("database_id=DB_ID() AND database_name=DB_NAME()"));
         assert!(sql.contains("TOP(2)"));
         assert!(sql.contains(") native OPTION(MAXDOP 1);"));
-        assert!(sql.contains("IF ERROR_NUMBER() NOT IN(229,297,300) THROW;"));
+        assert!(sql.contains(&format!("IF ERROR_NUMBER() NOT IN({MISSING_RIGHT_ERRORS}) THROW;")));
         assert!(sql.contains("sys.query_store_runtime_stats_interval"));
         assert!(sql.contains("sys.database_query_store_options"));
     }

@@ -120,7 +120,7 @@ pub(super) fn batch() -> String {
  BEGIN CATCH
   SET /* culprit */ @culprit_role_error=ERROR_NUMBER();
   SET /* culprit */ @culprit_role_state=CASE WHEN @culprit_role_error IN(207,208) THEN {UNSUPPORTED_LAYOUT}
-   WHEN @culprit_role_error IN(229,297,300) THEN {PERMISSION_DENIED} ELSE {NATIVE_READ_FAILED} END;
+   WHEN @culprit_role_error IN({MISSING_RIGHT_ERRORS}) THEN {PERMISSION_DENIED} ELSE {NATIVE_READ_FAILED} END;
  END CATCH;"#
     )
 }

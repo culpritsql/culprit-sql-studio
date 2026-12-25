@@ -140,3 +140,24 @@ fn a_right_is_named_with_its_platforms() {
         ]
     );
 }
+
+#[test]
+fn a_statement_that_catches_a_refusal_knows_every_error_of_a_missing_right() {
+    let errors = [229, 230, 262, 297, 300, 371, 15247];
+    assert!(errors.into_iter().all(visibility::is_missing_right));
+    assert!(![0, 22, 71, 207, 208, 916, 1222].into_iter().any(visibility::is_missing_right));
+    let mut catching = 0;
+    for read in DECLARED {
+        let sql = read.sql.templates(&CollectionBudget::upper_limits()).unwrap().join("\n");
+        let lists = sql.split("IN(").skip(1).filter_map(|rest| rest.split(')').next());
+        for list in lists.map(|list| list.split(',').map(str::trim).collect::<BTreeSet<_>>()) {
+            if list.contains("229") || list.contains("297") {
+                catching += 1;
+                let missing: Vec<_> =
+                    errors.iter().filter(|error| !list.contains(error.to_string().as_str())).collect();
+                assert!(missing.is_empty(), "{} takes {missing:?} for a failure", read.id);
+            }
+        }
+    }
+    assert!(catching > 0);
+}
