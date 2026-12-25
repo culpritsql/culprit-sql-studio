@@ -634,6 +634,46 @@ impl CatalogPart {
     }
 }
 
+/// What a read left out of a log that is too long for it. It takes the newest entries first.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+#[engine_owners(api = crate)]
+pub enum UnreadLog {
+    /// The read goes back to this time, and there can be older entries.
+    Before { time: String },
+    /// The newest file is too large for the time of one read, so the read has no entries at all.
+    NewestFile {
+        file: String,
+        #[ts(type = "number")]
+        bytes: u64,
+    },
+}
+
+impl UnreadLog {
+    fn is_valid(&self, records: u32) -> bool {
+        match self {
+            Self::Before { time } => crate::time::canonical_time(time).is_ok(),
+            Self::NewestFile { file, .. } => !file.is_empty() && records == 0,
+        }
+    }
+
+    pub fn message(&self, source: &str) -> crate::i18n::Message {
+        use crate::i18n::MessageValue;
+        match self {
+            Self::Before { time } => {
+                let time = MessageValue::Timestamp(time.clone());
+                crate::message!("collection.unread_log.before", source = source, time = time)
+            }
+            Self::NewestFile { file, bytes } => crate::message!(
+                "collection.unread_log.newest_file",
+                source = source,
+                file = MessageValue::name(file),
+                size = MessageValue::Bytes(*bytes as f64)
+            ),
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
 #[engine_owners(api = crate)]
 pub struct StateSourceCoverage {
@@ -654,8 +694,22 @@ pub struct StateSourceCoverage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub refused: Option<RefusedAnswer>,
+    /// Set when the capture doesn't have the whole log.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub unread_log: Option<UnreadLog>,
 }
 impl StateSourceCoverage {
+    /// A log that wasn't read to its beginning can't establish that something didn't happen.
+    pub fn with_unread_log(mut self, unread: Option<UnreadLog>) -> Self {
+        if unread.is_some() {
+            self.complete_scope = false;
+            self.state = SourceState::Partial;
+        }
+        self.unread_log = unread;
+        self
+    }
+
     /// What `error` says about the answer that kept this source from being read.
     pub fn with_refused_answer(mut self, error: &Error) -> Self {
         self.refused = error.refused_answer().cloned();
@@ -690,8 +744,10 @@ impl StateSourceCoverage {
     /// What this source lacks although the capture ended in good order.
     fn missing_rows_message(&self) -> Option<crate::i18n::Message> {
         let part = self.part.as_ref().map(|part| part.message(&self.source));
+        let log = self.unread_log.as_ref().map(|log| log.message(&self.source));
         let refused = self.refused.as_ref().map(RefusedAnswer::message);
-        let messages = part.into_iter().chain(self.unread_counts_message()).chain(refused).collect::<Vec<_>>();
+        let messages =
+            part.into_iter().chain(log).chain(self.unread_counts_message()).chain(refused).collect::<Vec<_>>();
         (!messages.is_empty()).then(|| crate::i18n::Message::paragraph(messages))
     }
 
@@ -728,6 +784,7 @@ impl StateSourceCoverage {
             unread_counts: Vec::new(),
             part: None,
             refused: None,
+            unread_log: None,
         }
     }
     pub fn unavailable(source: String, error_code: ErrorCode, stopped: Option<CollectionStop>) -> Self {
@@ -741,6 +798,7 @@ impl StateSourceCoverage {
             unread_counts: Vec::new(),
             part: None,
             refused: None,
+            unread_log: None,
         }
     }
     pub fn not_applicable(source: String) -> Self {
@@ -754,6 +812,7 @@ impl StateSourceCoverage {
             unread_counts: Vec::new(),
             part: None,
             refused: None,
+            unread_log: None,
         }
     }
     /// A stopped source may have produced no rows. A partial read can supply a point only
@@ -780,6 +839,10 @@ impl StateSourceCoverage {
             && self.unread_counts_are_valid()
             && self.part.as_ref().is_none_or(|part| self.state == SourceState::Partial && part.is_valid())
             && (self.refused.is_none() || self.state == SourceState::Unavailable)
+            && self
+                .unread_log
+                .as_ref()
+                .is_none_or(|log| self.state == SourceState::Partial && log.is_valid(self.records))
     }
 
     fn unread_counts_are_valid(&self) -> bool {
@@ -924,6 +987,42 @@ mod tests {
             assert_eq!(notes[0].message.text(), words);
             assert!(missing[0].reason.text().contains(&words));
         }
+    }
+
+    #[test]
+    fn a_log_that_was_not_read_to_its_beginning_never_establishes_that_nothing_happened() {
+        let before = UnreadLog::Before { time: "2026-10-11T12:00:00Z".into() };
+        let file = UnreadLog::NewestFile { file: "/logs/errors_7.log".into(), bytes: 100 << 20 };
+        for (unread, records, words) in [
+            (&before, 0, "errors was read back to 2026-10-11T12:00:00Z. Older entries were left out."),
+            (&before, 3, "errors was read back to 2026-10-11T12:00:00Z. Older entries were left out."),
+            (
+                &file,
+                0,
+                "The newest file of errors, /logs/errors_7.log, is 100 MB. That's too large to read within the time limit, so nothing was read.",
+            ),
+        ] {
+            // Without the log this source would be complete, and with no records it would say that nothing happened.
+            let whole = StateSourceCoverage::collected("errors".into(), records);
+            assert!(whole.fully_observed());
+            assert_eq!(whole.clone().with_unread_log(None), whole);
+            let read = whole.with_unread_log(Some(unread.clone()));
+            assert!(read.is_valid() && !read.fully_observed() && !read.complete_scope);
+            let outcome = read_outcome(&read, records as usize, true).unwrap();
+            assert_eq!(outcome.state, SourceState::Partial);
+            assert_eq!(outcome.reason_text().unwrap(), words);
+            let claimed = StateSourceCoverage { state: SourceState::Empty, complete_scope: true, ..read };
+            assert!(!claimed.is_valid(), "a source can't be complete without the rest of its log");
+        }
+        for (unread, records) in [
+            (file, 1),
+            (UnreadLog::NewestFile { file: String::new(), bytes: 1 }, 0),
+            (UnreadLog::Before { time: "yesterday".into() }, 0),
+        ] {
+            assert!(!StateSourceCoverage::collected("errors".into(), records).with_unread_log(Some(unread)).is_valid());
+        }
+        let whole = serde_json::to_value(StateSourceCoverage::collected("errors".into(), 1)).unwrap();
+        assert!(whole.get("unread_log").is_none());
     }
 
     const PRIMARY: Source =

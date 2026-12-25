@@ -124,6 +124,7 @@ impl JobExecutionAssessment {
                     unread_counts: Vec::new(),
                     part: None,
                     refused: None,
+                    unread_log: None,
                 }
                 .is_valid()
                     && sources.insert(&source.source)

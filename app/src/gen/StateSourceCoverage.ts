@@ -5,6 +5,7 @@ import type { ErrorCode } from "./ErrorCode";
 import type { RefusedAnswer } from "./RefusedAnswer";
 import type { SourceState } from "./SourceState";
 import type { UnreadCount } from "./UnreadCount";
+import type { UnreadLog } from "./UnreadLog";
 
 export type StateSourceCoverage = { source: string, state: SourceState, records: number, complete_scope: boolean, error_code: ErrorCode | null, stopped: CollectionStop | null, unread_counts?: Array<UnreadCount>, 
 /**
@@ -14,4 +15,8 @@ part?: CatalogPart,
 /**
  * Set when the source answered, but with something that the reader couldn't use.
  */
-refused?: RefusedAnswer, };
+refused?: RefusedAnswer, 
+/**
+ * Set when the capture doesn't have the whole log.
+ */
+unread_log?: UnreadLog, };

@@ -28,6 +28,19 @@ pub fn xel_row(file_name: &str, file_offset: i64, timestamp_utc: &str, xml: &str
     ])
 }
 
+/// Where the newest events of a server begin: all of them fit, and there is no older file.
+pub fn newest_events(found: i64) -> NativeRow {
+    NativeRow::of(&[
+        ("found", Val::Int(found)),
+        ("path", if found == 0 { Val::Null } else { Val::Text("/var/opt/mssql/log/system_health_0_100.xel".into()) }),
+        ("oldest", Val::Null),
+        ("buffer_before", Val::Null),
+        ("read_since", Val::Null),
+        ("unread_file", Val::Null),
+        ("unread_bytes", Val::Null),
+    ])
+}
+
 pub fn error_xml(at: &str, number: u32, severity: u8, intercepted: bool) -> String {
     format!(
         "<event name=\"error_reported\" package=\"sqlserver\" timestamp=\"{at}\"><data name=\"error_number\"><value>{number}</value></data><data name=\"severity\"><value>{severity}</value></data><data name=\"state\"><value>1</value></data><data name=\"is_intercepted\"><value>{intercepted}</value></data><data name=\"message\"><value>private error text</value></data></event>"

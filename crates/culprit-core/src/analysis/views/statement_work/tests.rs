@@ -307,6 +307,7 @@ fn report_for(
             unread_counts: Vec::new(),
             part: None,
             refused: None,
+            unread_log: None,
         },
         observations: observations.iter().map(|row| (*row).clone()).collect(),
     };

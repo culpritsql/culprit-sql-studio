@@ -3318,7 +3318,7 @@ keys = [
   "collection.rows_left_out",
   "collection.source_not_ready",
   "collection.source_stopped",
-  "collection.unread_count",
+  "collection.unread_count", "collection.unread_log.before", "collection.unread_log.newest_file",
   "common.bytes.b",
   "common.bytes.gb",
   "common.bytes.kb",

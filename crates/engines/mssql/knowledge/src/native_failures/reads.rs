@@ -5,12 +5,13 @@ use crate::native_failures::extended_events::{
     ExtendedEventsFrame, MssqlExtendedEventObservation, MssqlExtendedEventsSnapshot,
 };
 use crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE;
-use crate::row::{integer, invalid_data, optional_integer, optional_text, text};
+use crate::row::{NativeRow, integer, invalid_data, optional_integer, optional_text, text};
 use crate::session::FrozenRequest;
 use crate::session::Opening;
 use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
 use crate::{database_identity, instance, sources};
+use culprit_model::coverage::UnreadLog;
 use culprit_model::plan::{NativeLogLimits, digest};
 use culprit_model::time::{ObservationBounds, canonical_time};
 use culprit_model::{Error, ErrorCode, Result, SharedResourceKind, t};
@@ -62,52 +63,102 @@ OPTION(MAXDOP 1,LOOP JOIN)"#;
 
 /// SQL Server decodes every event of every file for a list of names, but only the matching ones for a single name: 41 ms
 /// instead of 627 ms of CPU for 61 MB of files.
-fn named_events(columns: &str, start: &str) -> String {
+fn named_events(columns: &str, files: &str) -> String {
     ["error_reported", "attention", "xml_deadlock_report"]
         .map(|name| {
-            format!(
-                "SELECT {columns} FROM sys.fn_xe_file_target_read_file(@P3,NULL,{start}) WHERE object_name=N'{name}'"
-            )
+            format!("SELECT {columns} FROM sys.fn_xe_file_target_read_file({files}) WHERE object_name=N'{name}'")
         })
         .join("\n UNION ALL ")
 }
 
-/// The newest events. Sorting all of them with their text took 70 MB of tempdb for 5,000 errors, so this finds the oldest
-/// event that still fits by its time alone, and then reads and sorts only the text from there on. Many events share one
-/// millisecond, so without that sort the newest could be the ones that don't fit. SQL Server finds nothing when it
-/// compares `timestamp_utc` itself, but compares the result of DATEADD correctly.
+/// The files of the session. SQL Server puts the time of its creation in the name of each file, so the names are in the
+/// order of time. If a server doesn't list them, one pattern stands for all of them: the same events for more work.
+const FILES: &str = r"@log nvarchar(260)=CONVERT(nvarchar(260),SERVERPROPERTY(N'ErrorLogFileName'));
+DECLARE @folder nvarchar(260)=CASE WHEN @P2=N'' THEN LEFT(@log,LEN(@log)-PATINDEX(N'%[\/]%',REVERSE(@log))+1) ELSE @P2 END;
+DECLARE @files TABLE(path nvarchar(260) PRIMARY KEY,bytes bigint);
+BEGIN TRY INSERT @files EXEC sys.sp_executesql N'SELECT /* culprit */ full_filesystem_path,size_in_bytes FROM sys.dm_os_enumerate_filesystem(@folder,@name)',
+ N'@folder nvarchar(260),@name nvarchar(260)',@folder,@P3; END TRY BEGIN CATCH END CATCH;
+IF NOT EXISTS(SELECT * FROM @files) INSERT @files VALUES(@P2+@P3,NULL);";
+
+/// Where the newest events begin that fit. It takes the newest file first, and goes back to older ones only while there is
+/// room and time.
+///
+/// A flood of errors fills whole files, and reading them took longer than the second that the read has. So it reads in
+/// steps and looks at the clock in between, and always ends by itself. Each step costs some time of its own, so a step
+/// that took less than 100 ms makes the next one twice as large. A file that it can't finish counts as unread, because
+/// its first events are its oldest ones. `file_offset` names a buffer of events: the last one can be cut, so the next step
+/// reads it again. Only a pattern, which has no offsets of a single file, is read at once.
+pub fn newest_events_sql() -> String {
+    format!(
+        r"DECLARE /* culprit */ @started datetime2=SYSUTCDATETIME(),{FILES}
+DECLARE @events TABLE(path nvarchar(260),kind tinyint,file_offset bigint,timestamp_utc datetime2(7));
+DECLARE @path nvarchar(260)=(SELECT MAX(path) FROM @files),@first nvarchar(260),@kind tinyint,@name nvarchar(60);
+DECLARE @step bigint=CASE WHEN CHARINDEX(N'*',@path)=0 THEN 250 ELSE 9223372036854775807 END,@after bigint,@whole bigint,@began datetime2;
+DECLARE @oldest datetime2(7),@offset bigint,@since datetime2(7);
+WHILE @path IS NOT NULL AND (SELECT COUNT(*) FROM @events)<@P1
+BEGIN
+ SELECT @kind=1,@after=NULL;
+ WHILE @kind<=3 AND SYSUTCDATETIME()<DATEADD(ms,700,@started)
+ BEGIN
+  SELECT @began=SYSUTCDATETIME(),@name=CHOOSE(@kind,N'error_reported',N'attention',N'xml_deadlock_report');
+  INSERT @events SELECT TOP (@step) @path,@kind,file_offset,timestamp_utc
+   FROM sys.fn_xe_file_target_read_file(@path,NULL,CASE WHEN @after IS NOT NULL THEN @path END,@after)
+   WHERE object_name=@name OPTION(MAXDOP 1);
+  IF @@ROWCOUNT<@step SELECT @kind+=1,@after=NULL;
+  ELSE
+  BEGIN
+   DELETE @events WHERE path=@path AND kind=@kind
+    AND file_offset=(SELECT MAX(file_offset) FROM @events WHERE path=@path AND kind=@kind);
+   SET @whole=(SELECT MAX(file_offset) FROM @events WHERE path=@path AND kind=@kind);
+   IF ISNULL(@whole,-1)=ISNULL(@after,-1) OR @began>DATEADD(ms,-100,SYSUTCDATETIME()) SET @step*=2;
+   SET @after=@whole;
+  END;
+ END;
+ IF @kind<=3 BREAK;
+ SET @first=@path;
+ SET @path=(SELECT MAX(path) FROM @files WHERE path<@first);
+END;
+DELETE @events WHERE path<@first OR @first IS NULL;
+SELECT @oldest=timestamp_utc FROM @events ORDER BY timestamp_utc DESC
+ OFFSET @P1-1 ROWS FETCH NEXT 1 ROWS ONLY OPTION(MAXDOP 1);
+IF @oldest IS NULL SELECT TOP (1) @since=timestamp_utc
+ FROM sys.fn_xe_file_target_read_file(@first,NULL,NULL,NULL) WHERE @path IS NOT NULL AND @first IS NOT NULL OPTION(MAXDOP 1);
+ELSE SELECT TOP (1) @first=path,@offset=file_offset
+ FROM @events WHERE timestamp_utc>=@oldest ORDER BY path,file_offset OPTION(MAXDOP 1);
+SELECT (SELECT COUNT(*) FROM @events) AS found,@first AS path,CONVERT(varchar(40),@oldest,126) AS oldest,
+ (SELECT MAX(file_offset) FROM @events WHERE path=@first AND file_offset<@offset AND CHARINDEX(N'*',@first)=0) AS buffer_before,
+ CONVERT(varchar(40),@since,127)+'Z' AS read_since,CASE WHEN @oldest IS NULL AND @since IS NULL THEN @path END AS unread_file,
+ (SELECT bytes FROM @files WHERE @oldest IS NULL AND @since IS NULL AND path=@path) AS unread_bytes;"
+    )
+}
+
+/// The text of the newest events. Only what [`newest_events_sql`] left is sorted: sorting all of 5,000 errors with their
+/// text took 35 MB of tempdb. Many events share one millisecond, so without the sort the newest could be the ones that
+/// don't fit. SQL Server finds nothing when it compares `timestamp_utc` itself, but compares the result of DATEADD.
 ///
 /// A read that goes on after a buffer keeps the order of the files instead, so that it can go on once more.
 pub fn system_health_events_sql(has_watermark: bool) -> String {
-    let (newest, events) = if has_watermark {
+    let (files, events) = if has_watermark {
         let events = "sys.fn_xe_file_target_read_file(@P3,NULL,@P4,@P5) x
 WHERE x.object_name IN (N'error_reported',N'attention',N'xml_deadlock_report')";
         (String::new(), events.to_owned())
     } else {
-        let newest = format!(
-            r#"DECLARE /* culprit */ @events TABLE(file_name nvarchar(260),file_offset bigint,timestamp_utc datetime2(7));
-INSERT @events {} OPTION(MAXDOP 1);
-DECLARE @oldest datetime2(7),@file nvarchar(260),@offset bigint;
-SELECT @oldest=timestamp_utc FROM @events ORDER BY timestamp_utc DESC
- OFFSET @P1-1 ROWS FETCH NEXT 1 ROWS ONLY OPTION(MAXDOP 1);
-IF @oldest IS NOT NULL SELECT TOP (1) @file=e.file_name,@offset=e.file_offset
- FROM (SELECT TOP (1) file_name,file_offset FROM @events WHERE timestamp_utc>=@oldest ORDER BY file_name,file_offset) f
- JOIN @events e ON e.file_name<f.file_name OR (e.file_name=f.file_name AND e.file_offset<f.file_offset)
- ORDER BY e.file_name DESC,e.file_offset DESC OPTION(MAXDOP 1);
-"#,
-            named_events("file_name,file_offset,timestamp_utc", "NULL,NULL")
-        );
+        let after =
+            "f.path,NULL,CASE WHEN f.path=@P4 AND @P5>=0 THEN f.path END,CASE WHEN f.path=@P4 AND @P5>=0 THEN @P5 END";
         let events = format!(
-            "({}) x\nWHERE @oldest IS NULL OR DATEADD(nanosecond,0,x.timestamp_utc)>=@oldest\nORDER BY x.timestamp_utc DESC",
-            named_events("file_name,file_offset,timestamp_utc,event_data", "@file,@offset")
+            "@files f CROSS APPLY({}) x
+WHERE f.path>=@P4 AND (@P6=N'' OR DATEADD(nanosecond,0,x.timestamp_utc)>=CONVERT(datetime2(7),@P6))
+ORDER BY x.timestamp_utc DESC",
+            named_events("file_name,file_offset,timestamp_utc,event_data", after)
         );
-        (newest, events)
+        (format!("DECLARE /* culprit */ {FILES}\n"), events)
     };
+    let largest = if has_watermark { "@P2" } else { "@P7" };
     format!(
-        r#"{newest}SELECT TOP (@P1) /* culprit */
+        r#"{files}SELECT TOP (@P1) /* culprit */
  x.file_name,x.file_offset,
  CONVERT(varchar(40),CAST(x.timestamp_utc AS datetime2(7)),127)+'Z' AS timestamp_utc,
- DATALENGTH(x.event_data) AS event_bytes,CASE WHEN DATALENGTH(x.event_data)<=@P2 THEN x.event_data END AS event_xml
+ DATALENGTH(x.event_data) AS event_bytes,CASE WHEN DATALENGTH(x.event_data)<={largest} THEN x.event_data END AS event_xml
 FROM {events}
 OPTION(MAXDOP 1)"#
     )
@@ -154,6 +205,7 @@ pub struct XelEventBatch {
     pub partial_buffer: bool,
     pub has_row_gap: bool,
     pub complete_scope: bool,
+    pub unread: Option<UnreadLog>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -253,6 +305,42 @@ impl SystemHealthEventTarget {
         self.has_error_reported && self.has_attention && self.has_deadlock_report && !self.has_event_predicate
     }
 
+    /// The newest events with their text, and what of the files wasn't read.
+    async fn newest<R: SqlServerSession>(
+        &self,
+        io: &mut R,
+        most: usize,
+    ) -> Result<(Vec<NativeRow>, Option<UnreadLog>)> {
+        let name = self.pattern.rfind(['/', '\\']).map_or(0, |separator| separator + 1);
+        let (folder, name) = self.pattern.split_at(name);
+        let mut parameters = vec![
+            SqlParameter::Integer(most as i64),
+            SqlParameter::Text(folder.to_owned()),
+            SqlParameter::Text(name.to_owned()),
+        ];
+        let rows = io.query(&newest_events_sql(), parameters.clone(), 1).await.map_err(source_error)?;
+        let [border] = rows.as_slice() else { return Err(invalid_data()) };
+        if let Some(file) = optional_text(border, "unread_file")? {
+            // Without a list of the files only their pattern is known, and it has no size.
+            let bytes = optional_integer(border, "unread_bytes")?.ok_or_else(|| CollectionStop::TimedOut.error())?;
+            let bytes = u64::try_from(bytes).map_err(|_| invalid_data())?;
+            return Ok((Vec::new(), Some(UnreadLog::NewestFile { file, bytes })));
+        }
+        let since = optional_text(border, "read_since")?.map(|time| canonical_time(&time)).transpose()?;
+        let unread = since.map(|time| UnreadLog::Before { time });
+        if integer(border, "found")? == 0 {
+            return Ok((Vec::new(), unread));
+        }
+        parameters.extend([
+            SqlParameter::Text(text(border, "path")?),
+            SqlParameter::Integer(optional_integer(border, "buffer_before")?.unwrap_or(-1)),
+            SqlParameter::Text(optional_text(border, "oldest")?.unwrap_or_default()),
+            SqlParameter::Integer(MAX_EVENT_XML_BYTES),
+        ]);
+        let rows = io.query(&system_health_events_sql(false), parameters, most).await.map_err(source_error)?;
+        Ok((rows, unread))
+    }
+
     pub async fn read_incremental<R: SqlServerSession>(
         &self,
         io: &mut R,
@@ -268,19 +356,20 @@ impl SystemHealthEventTarget {
         {
             return Err(invalid_data());
         }
-        let mut parameters = vec![
-            SqlParameter::Integer((limit + 1) as i64),
-            SqlParameter::Integer(MAX_EVENT_XML_BYTES),
-            SqlParameter::Text(self.pattern.clone()),
-        ];
-        if let Some(watermark) = watermark {
-            parameters.push(SqlParameter::Text(watermark.file_name.clone()));
-            parameters.push(SqlParameter::Integer(watermark.file_offset));
-        }
-        let rows = io
-            .query(&system_health_events_sql(watermark.is_some()), parameters, limit + 1)
-            .await
-            .map_err(source_error)?;
+        let (rows, mut unread) = match watermark {
+            Some(watermark) => {
+                let parameters = vec![
+                    SqlParameter::Integer((limit + 1) as i64),
+                    SqlParameter::Integer(MAX_EVENT_XML_BYTES),
+                    SqlParameter::Text(self.pattern.clone()),
+                    SqlParameter::Text(watermark.file_name.clone()),
+                    SqlParameter::Integer(watermark.file_offset),
+                ];
+                let sql = system_health_events_sql(true);
+                (io.query(&sql, parameters, limit + 1).await.map_err(source_error)?, None)
+            }
+            None => self.newest(io, limit + 1).await?,
+        };
         let mut rows = rows
             .into_iter()
             .map(|row| {
@@ -299,8 +388,11 @@ impl SystemHealthEventTarget {
         let left_out = rows.split_off(rows.len().min(limit)).into_iter().next().map(|(buffer, ..)| buffer);
         if watermark.is_none() {
             rows.reverse();
+            if left_out.is_some() {
+                unread = rows.first().map(|(_, time, _)| UnreadLog::Before { time: time.clone() });
+            }
         }
-        let truncated = left_out.is_some();
+        let truncated = left_out.is_some() || unread.is_some();
         let partial_buffer = rows.iter().any(|(buffer, ..)| Some(buffer) == left_out.as_ref());
         let completed_watermark = rows
             .iter()
@@ -333,7 +425,15 @@ impl SystemHealthEventTarget {
         }
         let complete_scope =
             !truncated && !partial_buffer && !has_row_gap && watermark.is_none() && self.covers_unfiltered_event_set();
-        Ok(XelEventBatch { observations, completed_watermark, truncated, partial_buffer, has_row_gap, complete_scope })
+        Ok(XelEventBatch {
+            observations,
+            completed_watermark,
+            truncated,
+            partial_buffer,
+            has_row_gap,
+            complete_scope,
+            unread,
+        })
     }
 }
 
@@ -415,6 +515,7 @@ impl crate::session::FrozenDeclaration for Capture {
                     observed_from: at,
                     observed_until: target.observed_at().to_owned(),
                     complete_scope: batch.complete_scope,
+                    unread: batch.unread,
                     observations: batch.observations,
                 };
                 self.state = Some(VerifiedOwner::SystemHealth { instance, target });
@@ -562,6 +663,7 @@ pub async fn read_database_session<R: SqlServerSession>(
             observed_until,
             observations,
             complete_scope,
+            unread: None,
         },
         session_id,
         generation,
@@ -572,7 +674,7 @@ pub async fn collect_staged<R: SqlServerSession>(
     io: &mut R,
     host: &str,
     port: u16,
-) -> Result<(MssqlExtendedEventsSnapshot, bool)> {
+) -> Result<(MssqlExtendedEventsSnapshot, bool, Option<UnreadLog>)> {
     let edition = read_edition(io).await?;
     if edition == ENGINE_EDITION_AZURE_SQL_DATABASE {
         let before = database_identity::read_azure(io).await?;
@@ -591,7 +693,7 @@ pub async fn collect_staged<R: SqlServerSession>(
         if !snapshot.is_valid() {
             return Err(invalid_data());
         }
-        return Ok((snapshot, captured.frame.complete_scope));
+        return Ok((snapshot, captured.frame.complete_scope, None));
     }
     if !instance::SUPPORTED_EDITIONS.contains(&edition) {
         return Err(unsupported());
@@ -620,7 +722,7 @@ pub async fn collect_staged<R: SqlServerSession>(
     if !snapshot.is_valid() {
         return Err(invalid_data());
     }
-    Ok((snapshot, batch.complete_scope))
+    Ok((snapshot, batch.complete_scope, batch.unread))
 }
 
 fn decode_single_event(

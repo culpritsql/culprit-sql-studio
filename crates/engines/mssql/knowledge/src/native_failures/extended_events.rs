@@ -2,7 +2,7 @@
 
 #[cfg(test)]
 use culprit_model::SharedResourceIdentity;
-use culprit_model::{DatabaseIdentity, Result};
+use culprit_model::{DatabaseIdentity, Result, coverage::UnreadLog};
 pub use culprit_mssql_portable::plan::{MssqlExtendedEventKind, MssqlExtendedEventObservation};
 use culprit_protocol::{CollectionTarget, DiagnosticInputIneligibility, SourcePartition};
 
@@ -61,6 +61,7 @@ pub struct ExtendedEventsFrame {
     pub observed_from: String,
     pub observed_until: String,
     pub complete_scope: bool,
+    pub unread: Option<UnreadLog>,
     pub observations: Vec<MssqlExtendedEventObservation>,
 }
 
@@ -218,6 +219,7 @@ mod tests {
             observed_from: "2026-01-01T00:00:00Z".into(),
             observed_until: "2026-01-01T00:01:00Z".into(),
             complete_scope: true,
+            unread: None,
             observations: vec![],
         };
         let database = DatabaseIdentity::server(crate::ID, "app", "fixture.invalid", 1433, None);

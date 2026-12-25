@@ -167,6 +167,7 @@ fn disabled_or_denied_preserves_native_metadata_without_a_healthy_empty_or_rows(
                 unread_counts: Vec::new(),
                 part: None,
                 refused: None,
+                unread_log: None,
             }
         };
         let result = report(&source, &[], true).unwrap();

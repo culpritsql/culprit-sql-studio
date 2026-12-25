@@ -63,6 +63,7 @@ fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::StateSourceCoverage::export(&config)?;
     crate::coverage::UnreadCount::export(&config)?;
     crate::coverage::CatalogPart::export(&config)?;
+    crate::coverage::UnreadLog::export(&config)?;
     crate::ActivityKey::export(&config)?;
     crate::identity::BlockingRequestState::export(&config)?;
     crate::identity::SessionLifecycle::export(&config)?;

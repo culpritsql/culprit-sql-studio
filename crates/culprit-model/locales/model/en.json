@@ -25,6 +25,8 @@
   "collection.source_not_ready": "The requested history window has not closed at the native source yet. Retry the same window.",
   "collection.source_stopped": "The telemetry source stopped before the read completed.",
   "collection.unread_count": "{rows, plural, one {# row of {source} had a number in {column} that can't be a count, so it's shown without it.} other {# rows of {source} had a number in {column} that can't be a count, so they're shown without it.}}",
+  "collection.unread_log.before": "{source} was read back to {time}. Older entries were left out.",
+  "collection.unread_log.newest_file": "The newest file of {source}, {file}, is {size}. That's too large to read within the time limit, so nothing was read.",
   "common.bytes.b": "{n} B",
   "common.bytes.gb": "{n} GB",
   "common.bytes.kb": "{n} KB",

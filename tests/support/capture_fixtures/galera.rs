@@ -102,6 +102,7 @@ pub fn galera_evidence(case: GaleraCase) -> (CollectionDescription, Vec<Telemetr
             unread_counts: Vec::new(),
             part: None,
             refused: None,
+            unread_log: None,
         }
     } else if absent {
         StateSourceCoverage::unavailable(

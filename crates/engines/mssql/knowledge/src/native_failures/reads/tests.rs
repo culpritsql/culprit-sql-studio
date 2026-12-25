@@ -1,11 +1,13 @@
-use super::fixture::{azure_database, database_ring, database_session, error_xml, sys_health_config, xel_row};
+use super::fixture::{
+    azure_database, database_ring, database_session, error_xml, newest_events, sys_health_config, xel_row,
+};
 use super::*;
 use crate::native_failures::extended_events::MssqlExtendedEventKind;
 use crate::row::{NativeRow, Val, replace};
 use crate::scan::areas::native_failures::collect_from;
 use crate::session::SqlServerSession;
 use crate::session::scripted::FakeRead;
-use culprit_model::SourceState;
+use culprit_model::{SourceState, coverage::UnreadLog};
 
 fn attention_xml(at: &str, sql: &str) -> String {
     format!(
@@ -57,7 +59,7 @@ async fn same_buffer_file_offset_and_identical_events_stay_distinct_and_mid_buff
     assert!(io.calls.iter().all(|call| !call.sql.contains("dm_xe_session_targets")));
 
     // Complete read of all 4 rows advances watermark to 1024 and marks unfiltered full event set complete.
-    let mut io_full = FakeRead::new(vec![Ok(rows)]);
+    let mut io_full = FakeRead::new(vec![Ok(vec![newest_events(4)]), Ok(rows)]);
     let complete = target.read_incremental(&mut io_full, None, 10).await.unwrap();
     assert_eq!(complete.observations.len(), 4);
     assert!(!complete.truncated && !complete.partial_buffer && !complete.has_row_gap);
@@ -66,7 +68,7 @@ async fn same_buffer_file_offset_and_identical_events_stay_distinct_and_mid_buff
 
     // Predicated session (default system_health behavior) stays partial even when every returned row is read.
     let predicated_config = replace(&config, &[("has_event_predicate", Val::Int(1))]);
-    let mut io_pred = FakeRead::new(vec![Ok(vec![predicated_config]), Ok(vec![])]);
+    let mut io_pred = FakeRead::new(vec![Ok(vec![predicated_config]), Ok(vec![newest_events(0)])]);
     let predicated_target = SystemHealthEventTarget::read(&mut io_pred).await.unwrap();
     let empty_predicated = predicated_target.read_incremental(&mut io_pred, None, 10).await.unwrap();
     assert!(!empty_predicated.complete_scope, "filtered system_health must never claim complete absence");
@@ -90,7 +92,8 @@ async fn a_full_answer_keeps_the_newest_failures_and_leaves_out_the_oldest() {
     ] {
         let mut sent = events[events.len().saturating_sub(limit + 1)..].to_vec();
         sent.rotate_left(1);
-        let mut io = FakeRead::new(vec![Ok(vec![sys_health_config()]), Ok(sent)]);
+        let border = newest_events(events.len() as i64);
+        let mut io = FakeRead::new(vec![Ok(vec![sys_health_config()]), Ok(vec![border]), Ok(sent)]);
         let target = SystemHealthEventTarget::read(&mut io).await.unwrap();
         let batch = target.read_incremental(&mut io, None, limit).await.unwrap();
         let kept: Vec<_> = batch.observations.iter().map(|event| event.timestamp.clone().unwrap()).collect();
@@ -101,36 +104,96 @@ async fn a_full_answer_keeps_the_newest_failures_and_leaves_out_the_oldest() {
     }
 }
 
+#[tokio::test]
+async fn a_flooded_server_gives_its_newest_failures_and_says_how_far_back_they_go() {
+    let file = "/var/opt/mssql/log/system_health_0_100.xel";
+    let at = "2026-10-11T12:00:05.0000000Z";
+    let event = xel_row(file, 2048, at, &error_xml(at, 701, 17, false));
+    let before = |time: &str| Some(UnreadLog::Before { time: canonical_time(time).unwrap() });
+    let oldest = || ("oldest", Val::Text("2026-10-11T12:00:04.0000000".into()));
+    let since = || ("read_since", Val::Text("2026-10-11T11:00:00.0000000Z".into()));
+    for (found, changed, events, unread) in [
+        // One more than fits: the time of the oldest that stays.
+        (2, vec![oldest(), ("buffer_before", Val::Int(1024))], 2, before(at)),
+        // All of the files that were read fit, but there was no time for an older one.
+        (1, vec![since()], 1, before("2026-10-11T11:00:00.0000000Z")),
+        (0, vec![since()], 0, before("2026-10-11T11:00:00.0000000Z")),
+        // The newest file alone takes too long.
+        (
+            0,
+            vec![("path", Val::Null), ("unread_file", Val::Text(file.into())), ("unread_bytes", Val::Int(104_857_600))],
+            0,
+            Some(UnreadLog::NewestFile { file: file.into(), bytes: 104_857_600 }),
+        ),
+        // Everything was read.
+        (1, vec![], 1, None),
+        (0, vec![], 0, None),
+    ] {
+        let border = replace(&newest_events(found), &changed);
+        let sent = vec![event.clone(); events];
+        let mut io = FakeRead::new(vec![Ok(vec![sys_health_config()]), Ok(vec![border]), Ok(sent)]);
+        let target = SystemHealthEventTarget::read(&mut io).await.unwrap();
+        let batch = target.read_incremental(&mut io, None, 1).await.unwrap();
+        assert_eq!(batch.unread, unread);
+        assert_eq!(batch.observations.len(), events.min(1));
+        assert_eq!((batch.truncated, batch.complete_scope), (unread.is_some(), unread.is_none()));
+        assert_eq!(io.calls.len(), if events == 0 { 2 } else { 3 }, "without an event there is no text to fetch");
+        if found == 2 {
+            let [.., SqlParameter::Text(path), SqlParameter::Integer(buffer), SqlParameter::Text(from), _] =
+                io.calls[2].parameters.as_slice()
+            else {
+                panic!("{:?}", io.calls[2].parameters)
+            };
+            assert_eq!((path.as_str(), *buffer, from.as_str()), (file, 1024, "2026-10-11T12:00:04.0000000"));
+        }
+    }
+    // Without a list of the files nobody knows which one takes too long, or its size.
+    let unknown = replace(&newest_events(0), &[("unread_file", Val::Text("/log/system_health_*.xel".into()))]);
+    let mut io = FakeRead::new(vec![Ok(vec![sys_health_config()]), Ok(vec![unknown])]);
+    let target = SystemHealthEventTarget::read(&mut io).await.unwrap();
+    let error = target.read_incremental(&mut io, None, 1).await.err().unwrap();
+    assert_eq!(CollectionStop::from_error(&error), CollectionStop::TimedOut);
+}
+
 #[test]
 fn each_kind_of_failure_is_asked_for_by_its_own_name() {
-    let sql = system_health_events_sql(false);
+    let (times, texts) = (newest_events_sql(), system_health_events_sql(false));
+    assert!(times.contains("CHOOSE(@kind,N'error_reported',N'attention',N'xml_deadlock_report')"), "{times}");
+    assert!(times.contains("WHERE object_name=@name"), "{times}");
     for name in ["error_reported", "attention", "xml_deadlock_report"] {
-        assert_eq!(sql.matches(&format!("WHERE object_name=N'{name}'")).count(), 2, "{sql}");
+        assert_eq!(texts.matches(&format!("WHERE object_name=N'{name}'")).count(), 1, "{texts}");
     }
-    // For a list of names SQL Server decodes every event of every file, and 50 MB of them already took longer than the
-    // second that the read has.
-    assert!(!sql.contains(" IN ("), "{sql}");
+    for sql in [&times, &texts] {
+        // For a list of names SQL Server decodes every event of every file, and 50 MB of them already took longer than
+        // the second that the read has.
+        assert!(!sql.contains(" IN ("), "{sql}");
+    }
+    // Reading a full file at once can take longer than that second, and then nothing of it would be left.
+    assert!(times.contains("SELECT TOP (@step)"), "{times}");
+    assert!(times.contains("WHILE @kind<=3 AND SYSUTCDATETIME()<DATEADD(ms,700,@started)"), "{times}");
     // Sorting all events with their text would write tens of megabytes to tempdb, so the first pass must not have it.
-    let (times, texts) = sql.split_once("SELECT TOP (@P1) /* culprit */").unwrap();
-    assert!(!times.contains("event_data"), "{sql}");
-    assert_eq!(texts.matches("(@P3,NULL,@file,@offset)").count(), 3, "{sql}");
+    assert!(!times.contains("event_data"), "{times}");
     // Events of the same millisecond can be more than fit, and then the newest must stay.
-    assert!(texts.contains("DATEADD(nanosecond,0,x.timestamp_utc)>=@oldest\nORDER BY x.timestamp_utc DESC"), "{sql}");
+    assert!(texts.contains("ORDER BY x.timestamp_utc DESC\nOPTION(MAXDOP 1)"), "{texts}");
 }
 
 #[tokio::test]
 async fn the_files_of_a_new_server_are_found_by_their_bare_name() {
-    for (configured, pattern) in [
-        ("system_health.xel", "system_health_*.xel"),
-        ("/var/opt/mssql/log/system_health.xel", "/var/opt/mssql/log/system_health_*.xel"),
-        (r"D:\Log\system_health.XEL", r"D:\Log\system_health_*.XEL"),
-        (r"\\files\events\system_health.xel", r"\\files\events\system_health_*.xel"),
+    for (configured, folder, pattern) in [
+        ("system_health.xel", "", "system_health_*.xel"),
+        ("/var/opt/mssql/log/system_health.xel", "/var/opt/mssql/log/", "system_health_*.xel"),
+        (r"D:\Log\system_health.XEL", r"D:\Log\", "system_health_*.XEL"),
+        (r"\\files\events\system_health.xel", r"\\files\events\", "system_health_*.xel"),
     ] {
         let config = replace(&sys_health_config(), &[("file_path", Val::Text(configured.into()))]);
-        let mut io = FakeRead::new(vec![Ok(vec![config]), Ok(vec![])]);
+        let mut io = FakeRead::new(vec![Ok(vec![config]), Ok(vec![newest_events(0)])]);
         let target = SystemHealthEventTarget::read(&mut io).await.unwrap();
         target.read_incremental(&mut io, None, 3).await.unwrap();
-        assert!(matches!(&io.calls[1].parameters[2], SqlParameter::Text(sent) if sent == pattern), "{configured}");
+        let [_, SqlParameter::Text(sent_folder), SqlParameter::Text(sent_pattern)] = io.calls[1].parameters.as_slice()
+        else {
+            panic!("{:?}", io.calls[1].parameters)
+        };
+        assert_eq!((sent_folder.as_str(), sent_pattern.as_str()), (folder, pattern), "{configured}");
     }
     for refused in [
         r"log\system_health.xel",
