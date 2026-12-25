@@ -448,9 +448,15 @@ const OBJECTS: &[&str] = &[
     "information_schema.triggers",
 ];
 
+/// Every login may read them, since MySQL 5.7.9.
+const OPEN: &[&str] = &["performance_schema.global_status", "performance_schema.global_variables"];
+
 /// What a statement needs, from the tables that it names.
 fn needed(sql: &str, flavor: Flavor) -> Vec<&'static str> {
-    let sql = sql.to_ascii_lowercase();
+    let sql = OPEN.iter().fold(sql.to_ascii_lowercase(), |sql, open| sql.replace(open, ""));
+    // Which columns the server's own tables have. Those tables decide who sees them, not the objects of the database.
+    let layout = ["information_schema", "performance_schema"].map(|own| format!("table_schema='{own}'"));
+    let objects = if layout.iter().any(|own| sql.contains(own)) { &[] } else { OBJECTS };
     let replication = match flavor {
         Flavor::Mysql => "REPLICATION CLIENT",
         Flavor::Mariadb => "REPLICA MONITOR",
@@ -466,7 +472,7 @@ fn needed(sql: &str, flavor: Flavor) -> Vec<&'static str> {
         ("information_schema.events", "EVENT"),
     ]
     .into_iter()
-    .chain(OBJECTS.iter().map(|name| (*name, "SELECT")))
+    .chain(objects.iter().map(|name| (*name, "SELECT")))
     .filter_map(|(name, right)| sql.contains(name).then_some(right))
     .collect()
 }
@@ -488,7 +494,11 @@ fn a_row_names_the_right_that_opens_what_its_statements_read() {
                 .flat_map(|right| right.right.split(" + "))
                 .collect();
             let sent = read.statements(server).unwrap();
-            let needed: BTreeSet<_> = sent.iter().flat_map(|sql| needed(sql, server.flavor)).collect();
+            let mut needed: BTreeSet<_> = sent.iter().flat_map(|sql| needed(sql, server.flavor)).collect();
+            // They ask the server whether the login has it. Without it their answer isn't complete.
+            if matches!(read.kind, ReadKind::Activity | ReadKind::Blocking | ReadKind::MetadataLocks) {
+                needed.insert("PROCESS");
+            }
             if own != needed {
                 wrong.push((read.id, version, own, needed));
             }
