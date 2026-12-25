@@ -808,6 +808,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_primary_key_without_a_name_is_known_by_the_one_the_server_made_up() {
+        for (name, generated) in [
+            ("PK__events__3213E83FAE835E88", true),
+            ("PK__events__3213E83F", true),
+            ("PK__events__3213E83", false),
+            ("PK__events__archived2025", false),
+            ("ix__events__3213E83F", false),
+            ("PK_events", false),
+        ] {
+            assert_eq!(Mssql.is_generated_primary_key_name(name), generated, "{name}");
+        }
+    }
+
+    #[test]
     fn only_a_lowercase_self_copy_has_the_internal_index_build_shape() {
         let owner = Mssql.plan_expressions().unwrap();
         assert!(owner.is_internal_index_build("insert [dbo].[orders] select * from [dbo].[orders]"));

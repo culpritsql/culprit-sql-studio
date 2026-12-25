@@ -8,7 +8,9 @@ pub const HISTORY_WORDING: HistoryWording = HistoryWording {
     incomplete: || t!("core.changes.reason.query_store"),
     plan_switch: Some(|from, to, what| match what {
         None => t!("core.changes.switch.query_store", from = from, to = to),
-        Some(what) => t!("core.changes.switch.query_store_what", from = from, to = to, what = what),
+        Some(what) => {
+            t!("core.changes.switch.query_store_what", from = from, to = to, what = what.message().render())
+        }
     }),
 };
 

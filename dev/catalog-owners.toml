@@ -1899,6 +1899,7 @@ keys = [
   "core.changes.reason.slow_log",
   "core.changes.switch.captured",
   "core.changes.switch.captured_what",
+  "core.changes.switch.labels",
   "core.changes.times",
   "core.changes.unavailable",
   "core.redact.capability_omitted",
@@ -2832,6 +2833,7 @@ keys = [
   "engine.share.verify_unscanned",
   "engine.share.verify_unscanned_hint",
   "engine.trends.hotspot",
+  "engine.trends.step",
 ]
 
 [owners."front.app"]

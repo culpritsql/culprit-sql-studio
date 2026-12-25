@@ -2,13 +2,15 @@
 //! own intervals; sources that only keep running totals (pg_stat_statements, performance_schema) answer from the
 //! differences between Culprit's earlier scans, snapped to the scans it has.
 
+use culprit_checks::history::trends::PlanHotspot;
 use culprit_core::Changes;
 pub use culprit_model::changes::{ChangeRequest, resolve};
+use culprit_model::i18n::ReportText;
 use culprit_model::{Engine, Roster, error::Result, t, workload::TimelineSource};
 use culprit_portable_roster::PlanView;
 
 /// "orders: Index Seek (ix_orders) → Index Scan (ix_orders)" from Culprit's comparison of the two plans.
-fn what_differs(a: PlanView<'_>, b: PlanView<'_>, roster: &Roster) -> culprit_model::error::Result<Option<String>> {
+fn what_differs(a: PlanView<'_>, b: PlanView<'_>, roster: &Roster) -> Result<Option<ReportText>> {
     culprit_plans::what_differs_in(a.wire(), b.wire(), crate::plan_io::scope(roster), &t!("engine.changes.primary_key"))
 }
 
@@ -50,7 +52,11 @@ pub(crate) async fn describe_switches(
                 let a = PlanView::open(&a, before)?;
                 let b = PlanView::open(&b, after)?;
                 let what = what_differs(a, b, &roster)?;
-                Ok((a.wire().hottest().map(|n| n.op.clone()), b.wire().hottest().map(|n| n.op.clone()), what))
+                let step = |plan: PlanView<'_>| {
+                    let step = plan.wire().hottest()?;
+                    Some(PlanHotspot { operator: step.op.clone(), object: None }.label())
+                };
+                Ok((step(a), step(b), what))
             })
             .await?;
         switch.from_label = from_label;
@@ -80,20 +86,6 @@ mod tests {
         assert_eq!((b.start.as_str(), r.start.as_str()), ("2026-10-11T08:00:00Z", "2026-10-11T10:00:00Z"));
         let nonsense = ChangeRequest { since: Some("yesterday".into()), ..Default::default() };
         assert!(resolve(&nonsense, (0.0, now)).is_err());
-    }
-
-    #[test]
-    fn generated_key_names_read_as_primary_key() {
-        let roster = culprit_portable_roster::builtin_roster();
-        let mssql = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
-        let humanize = |s: &str| mssql.spec().humanize_generated_constraints(s, &t!("engine.changes.primary_key"));
-        assert_eq!(
-            humanize(
-                "events: Key Lookup (PK__events__3213E83FAE835E88) → Clustered Index Scan (PK__events__3213E83FAE835E88)"
-            ),
-            "events: Key Lookup (primary key) → Clustered Index Scan (primary key)"
-        );
-        assert_eq!(humanize("orders: Index Seek (ix_orders_status)"), "orders: Index Seek (ix_orders_status)");
     }
 
     #[test]
@@ -429,7 +421,7 @@ mod comparison_tests {
             from_label: None,
             to_label: None,
             at: at.map(str::to_string),
-            what: what.map(str::to_string),
+            what: what.map(|what| culprit_model::message!("engine.trends.step", operator = what).into()),
         };
         let (b, r) = (Some(stats(100.0, 2.0)), Some(stats(1500.0, 0.4)));
         let mut cases = vec![
@@ -627,18 +619,19 @@ not a time: not a time | not a time
     fn plan_switches_are_named() {
         let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
         let mssql = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
+        let label = |step: &str| super::PlanHotspot { operator: step.into(), object: Some("customers".into()) }.label();
         let mut q = query("q", Some(stats(100.0, 2.0)), Some(stats(100.0, 8.6)));
         q.plans = vec![
             PlanPeriods {
                 id: "815".into(),
-                label: Some("Index Seek on customers".into()),
+                label: Some(label("Index Seek")),
                 baseline: Some(stats(100.0, 2.0)),
                 recent: Some(stats(5.0, 2.0)),
                 first_recent: None,
             },
             PlanPeriods {
                 id: "685".into(),
-                label: Some("Index Scan on customers".into()),
+                label: Some(label("Index Scan")),
                 baseline: None,
                 recent: Some(stats(95.0, 9.0)),
                 first_recent: Some("2026-10-13T14:05:00Z".into()),

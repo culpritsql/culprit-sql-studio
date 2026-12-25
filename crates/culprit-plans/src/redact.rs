@@ -500,6 +500,10 @@ mod tests {
         fn quote(&self, ident: &str) -> Result<String, culprit_model::dialect::EmptyIdentifier> {
             TEST_GRAMMAR.quote_strict(ident)
         }
+
+        fn is_generated_primary_key_name(&self, name: &str) -> bool {
+            name.starts_with("PK__")
+        }
     }
 
     pub(super) static TEST_GRAMMAR: GrammarProfile = GrammarProfile {

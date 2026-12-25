@@ -79,6 +79,7 @@
   "check.unindexed_fk.sqlite.verify_explain": "Explain {n, plural, one {query {query} again: it reads} other {the queries listed again: each reads}} {child} through {index} (`SEARCH … USING INDEX {index}`) instead of reading all of it.",
   "check.unstable_query.summary.sqlite": "Either some values match far more rows than the plan expects, or some runs wait for the file's write lock (up to the application's busy_timeout). Compare the slow runs' values in the log.",
   "common.bring_back.sqlite": "{index} has these keys, but rebuilding it is all SQLite offers; if it was set aside because nothing read it, the queries below now would.",
+  "provider.sqlite.catalog_section.entry": "{name}",
   "provider.sqlite.catalog_section.high_water": "Recorded high-water rowid",
   "provider.sqlite.catalog_section.index": "Index",
   "provider.sqlite.catalog_section.objects": "File catalog objects",

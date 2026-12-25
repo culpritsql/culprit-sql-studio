@@ -1689,10 +1689,6 @@ impl Profile {
         self.connection.display.inferred_host_suffixes.iter().any(|suffix| lower.ends_with(suffix))
     }
 
-    pub fn humanize_generated_constraints(&self, text: &str, primary_key_label: &str) -> String {
-        crate::dialect::humanize_generated_constraints_with_dialect(self.plan.dialect, text, primary_key_label)
-    }
-
     pub fn monitoring(&self) -> MonitoringProfile {
         self.reporting.monitoring
     }

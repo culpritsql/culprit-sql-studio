@@ -722,25 +722,6 @@ fn refuse_empty(name: &str) -> Result<&str, EmptyIdentifier> {
     if name.is_empty() { Err(EmptyIdentifier) } else { Ok(name) }
 }
 
-/// Replace generated unnamed primary-key constraint tokens in `text` with `primary_key_label` according to `dialect`.
-pub fn humanize_generated_constraints_with_dialect(
-    dialect: &dyn Dialect,
-    text: &str,
-    primary_key_label: &str,
-) -> String {
-    text.split_inclusive(|c: char| !(c.is_alphanumeric() || c == '_'))
-        .map(|part| {
-            let word = part.trim_end_matches(|c: char| !(c.is_alphanumeric() || c == '_'));
-            let rest = &part[word.len()..];
-            if dialect.is_generated_primary_key_name(word) {
-                format!("{primary_key_label}{rest}")
-            } else {
-                part.to_owned()
-            }
-        })
-        .collect()
-}
-
 pub trait Dialect: Send + Sync {
     /// A name quoted for a script, with its closing delimiter doubled so a name can never end the quoting early.
     /// An empty name is refused.

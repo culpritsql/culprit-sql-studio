@@ -192,12 +192,15 @@ impl ChangeStatus {
 pub struct PlanSwitch {
     pub from: String,
     pub to: String,
-    pub from_label: Option<String>,
-    pub to_label: Option<String>,
+    #[ts(as = "Option<String>")]
+    pub from_label: Option<ReportText>,
+    #[ts(as = "Option<String>")]
+    pub to_label: Option<ReportText>,
     /// When the new plan first ran in the recent period.
     pub at: Option<String>,
     /// What differs, in a few words ("Index Seek → Index Scan on customers"), when Culprit compared the two plans.
-    pub what: Option<String>,
+    #[ts(as = "Option<String>")]
+    pub what: Option<ReportText>,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
@@ -563,7 +566,9 @@ fn plan_switch(plans: &[PlanPeriods]) -> (Option<PlanSwitch>, bool) {
         to_label: after.label.clone(),
         at: after.first_recent.clone(),
         what: match (&before.label, &after.label) {
-            (Some(a), Some(b)) if a != b => Some(format!("{a} → {b}")),
+            (Some(from), Some(to)) if from != to => {
+                Some(message!("core.changes.switch.labels", from = from.message(), to = to.message()).into())
+            }
             _ => None,
         },
     };
@@ -601,11 +606,11 @@ pub fn headline(c: &QueryChange, wording: Option<HistoryWording>, source: Timeli
     let own_switch = wording.filter(|_| source.is_recorded_by_the_engine()).and_then(|own| own.plan_switch);
     let switch_words = |s: &PlanSwitch| -> String {
         if let Some(words) = own_switch {
-            return words(&s.from, &s.to, s.what.as_deref());
+            return words(&s.from, &s.to, s.what.as_ref());
         }
-        match s.what.as_deref() {
+        match &s.what {
             None => t!("core.changes.switch.captured"),
-            Some(what) => t!("core.changes.switch.captured_what", what = what),
+            Some(what) => t!("core.changes.switch.captured_what", what = what.message().render()),
         }
     };
     match (c.status, &c.baseline, &c.recent) {

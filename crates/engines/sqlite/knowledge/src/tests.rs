@@ -8,9 +8,12 @@ use culprit_protocol::{
 };
 
 use crate::{
-    ID, catalog, checks,
+    ID, catalog,
+    catalog_section::CatalogRecord,
+    checks,
     file::{self, FileHealth, FilePragma, JournalMode, PragmaValue},
     reads::{self, DeclaredRead, FileDataset, FileScope, Read},
+    retained_catalog::RecordedRow,
 };
 
 mod reports;
@@ -173,6 +176,35 @@ fn catalog_sections_distinguish_empty_missing_and_unavailable_file_observations(
     changed.dataset = read.dataset.recorded();
     database.incarnation = None;
     assert!(read.catalog_section(&database, Some(&changed), std::iter::empty(), true).is_err());
+}
+
+/// The title of an entry is a name in the file. It stays when a copy is shared, a value that stands in it does not.
+#[test]
+fn a_shared_catalog_section_keeps_the_names_of_the_file() {
+    let mut database = DatabaseIdentity::file(ID, "orders", "/fixture/orders.db".into());
+    database.incarnation = Some("generation-1".into());
+    let read = FileDataset::Objects.read();
+    let snapshot = culprit_protocol::StateSnapshotDescription {
+        dataset: read.dataset.recorded::<()>(),
+        observed_from: AT.into(),
+        observed_until: "2026-03-01T10:00:01Z".into(),
+        records: 1,
+        sources: vec![StateSourceCoverage::observed(reads::SCHEMA_SOURCE.into(), 1, true)],
+    };
+    let title = |name: &str| {
+        let identity =
+            culprit_model::NativeIdentity { id: name.into(), qualifiers: [("schema".into(), "main".into())].into() };
+        let properties = [("name".into(), name.into()), ("table_name".into(), name.into())].into();
+        let row = RecordedRow { identity: &identity, kind: "table", properties: &properties };
+        let rows = std::iter::once(Some(CatalogRecord::Object(row)));
+        let section = read.catalog_section(&database, Some(&snapshot), rows, true).unwrap().unwrap();
+        let title = &section.body.entries[0].title;
+        let shared = title.source().unwrap().shared(culprit_sqlite_portable::PROFILE.grammar).unwrap().render();
+        (title.text().to_owned(), shared)
+    };
+    assert_eq!(title("order_items"), ("order_items".into(), "order_items".into()));
+    let (own, shared) = title("of 'lost'");
+    assert!(own.contains("lost") && !shared.contains("lost"), "{shared}");
 }
 
 #[test]

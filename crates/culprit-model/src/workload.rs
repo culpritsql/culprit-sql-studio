@@ -5,7 +5,7 @@ mod statement_origin;
 pub use statement_origin::StatementOrigin;
 
 use crate::format::{self, digits, moments};
-use crate::i18n::{Message, MessageValue};
+use crate::i18n::{Message, MessageValue, ReportText};
 use crate::plan::PortablePlan;
 use crate::span::{SpanLength, last_span_message, log_span_message, since_reset_span_message, span_length, span_words};
 use crate::time::RATE_MIN_HOURS;
@@ -1117,7 +1117,7 @@ impl TimelineSource {
 }
 
 /// Words the switch from one numbered plan to another, and what differs between them when known.
-type PlanSwitchWords = fn(&str, &str, Option<&str>) -> String;
+type PlanSwitchWords = fn(&str, &str, Option<&ReportText>) -> String;
 
 /// An engine's own words for the query history it records.
 #[derive(Clone, Copy)]

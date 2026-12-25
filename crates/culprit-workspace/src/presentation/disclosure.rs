@@ -24,12 +24,6 @@ use culprit_model::{
 use crate::presentation::findings;
 use crate::presentation::mask::{mask_localized_text, project_generic_section, shown_wait};
 
-fn mask_opt_string(value: &mut Option<String>, policy: SqlDisclosure) {
-    if let Some(text) = value {
-        *text = policy.opaque(text).into();
-    }
-}
-
 fn withhold_invalid_instant(value: &mut String) {
     if !value.is_empty() && culprit_model::parse_utc_instant(value).is_err() {
         *value = "…".to_owned();
@@ -407,10 +401,8 @@ pub fn changes(
         }
         if let Some(culprit_model::changes::PlanSwitch { from, to, from_label, to_label, at, what }) = plan_switch {
             public((from, to));
-            mask_opt_string(from_label, policy);
-            mask_opt_string(to_label, policy);
             withhold_invalid_instant_opt(at);
-            mask_opt_string(what, policy);
+            [from_label, to_label, what].into_iter().flatten().for_each(share);
         }
         [&mut *headline].into_iter().chain(reason).for_each(share);
         for culprit_model::events::EventLink { event, why, strong } in context {
@@ -811,6 +803,9 @@ mod tests {
                 recent_share: 0.0,
                 plan_switch: Some(culprit_model::changes::PlanSwitch {
                     at: Some("not-a-time".into()),
+                    from_label: Some(culprit_model::message!("engine.trends.step", operator = "Index Seek").into()),
+                    to_label: Some(culprit_model::message!("engine.trends.step", operator = "Scan of 'lost'").into()),
+                    what: Some(ReportText::display_only("read out of 'lost'")),
                     ..Default::default()
                 }),
                 same_plan: false,
@@ -827,7 +822,10 @@ mod tests {
         assert_eq!(changes.baseline.start, "…");
         assert_eq!(changes.baseline.end, kept_at);
         assert_eq!(changes.recent.start, kept_at);
-        assert_eq!(changes.queries[0].plan_switch.as_ref().unwrap().at.as_deref(), Some("…"));
+        let switch = changes.queries[0].plan_switch.as_ref().unwrap();
+        assert_eq!(switch.at.as_deref(), Some("…"));
+        assert_eq!((switch.from_label.as_deref(), switch.what.as_deref()), (Some("Index Seek"), Some("…")));
+        assert!(!switch.to_label.as_deref().unwrap().contains("lost"), "{:?}", switch.to_label);
         assert_eq!(changes.events[0].mark_id, None);
         assert_eq!(changes.events[0].at, "…");
         assert_eq!(changes.events[0].after.as_deref(), Some("…"));
