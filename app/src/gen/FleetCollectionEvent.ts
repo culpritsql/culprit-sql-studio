@@ -7,6 +7,7 @@ import type { FleetWork } from "./FleetWork";
 import type { MissingIdentity } from "./MissingIdentity";
 import type { RefusedFollowup } from "./RefusedFollowup";
 import type { SourceState } from "./SourceState";
+import type { StateSourceCoverage } from "./StateSourceCoverage";
 import type { TelemetryRange } from "./TelemetryRange";
 
 export type FleetCollectionEvent = { target: string, connection: string, schedule: string, work: FleetWork, status: CollectionStatus, 
@@ -14,6 +15,10 @@ export type FleetCollectionEvent = { target: string, connection: string, schedul
  * Qualified native snapshot population, separate from capture/publication success. None is unknown.
  */
 native_coverage?: SourceState, 
+/**
+ * The sources of a complete capture that couldn't be read, each with its reason. The others have their rows.
+ */
+unavailable_sources?: Array<StateSourceCoverage>, 
 /**
  * What this activity poll couldn't read about the server. Without it no session can be followed to the next
  * poll, so the poll keeps its rows but opens no session incident.

@@ -83,6 +83,14 @@ fn event_line(event: &FleetCollectionEvent, format: Format) -> Result<String> {
             line.push_str(right);
         }
     }
+    for source in &event.unavailable_sources {
+        line.push('\n');
+        line.push_str(&culprit_model::t!("evidence.named_source_unavailable", name = &source.source));
+        if let Some(answer) = &source.refused {
+            line.push(' ');
+            line.push_str(&answer.message().render());
+        }
+    }
     if let Some(part) = event.untracked_sessions {
         let part = if part == MissingIdentity::Epoch { "epoch" } else { "member" };
         line.push('\n');
@@ -142,7 +150,9 @@ fn description(event: &FleetCollectionEvent) -> String {
 
 #[cfg(test)]
 mod tests {
+    use culprit_model::error::{ExpectedValue, FoundValue, RefusedAnswer};
     use culprit_model::error_detail::CollectionStop;
+    use culprit_model::{ErrorCode, StateSourceCoverage};
     use culprit_protocol::{CollectionStatus, FleetCollectionEvent, FleetWork, RefusedFollowup};
 
     use super::*;
@@ -183,6 +193,7 @@ mod tests {
             work: FleetWork::Capture,
             status: CollectionStatus::Incomplete(CollectionStop::InvalidPage),
             native_coverage: None,
+            unavailable_sources: vec![],
             untracked_sessions: None,
             capture: None,
             error_code: Some(failure.code),
@@ -217,6 +228,7 @@ mod tests {
             work: FleetWork::Capture,
             status: CollectionStatus::Incomplete(CollectionStop::SourceNotReady),
             native_coverage: None,
+            unavailable_sources: vec![],
             untracked_sessions: None,
             capture: None,
             error_code: Some(error.code),
@@ -242,6 +254,7 @@ mod tests {
             work: FleetWork::Capture,
             status: CollectionStatus::Incomplete(CollectionStop::SourceUnavailable),
             native_coverage: None,
+            unavailable_sources: vec![],
             capture: None,
             error_code: Some(culprit_model::ErrorCode::PermissionDenied),
             diagnostic: None,
@@ -279,6 +292,7 @@ mod tests {
                 work: FleetWork::Capture,
                 status: CollectionStatus::Incomplete(CollectionStop::from_error(&error)),
                 native_coverage: None,
+                unavailable_sources: vec![],
                 untracked_sessions: None,
                 capture: None,
                 error_code: Some(error.code),
@@ -318,6 +332,7 @@ mod tests {
             work: FleetWork::Capture,
             status: CollectionStatus::Complete,
             native_coverage: None,
+            unavailable_sources: vec![],
             untracked_sessions: None,
             capture: None,
             error_code: None,
@@ -343,6 +358,23 @@ mod tests {
         }
         event.native_coverage = Some(culprit_model::coverage::SourceState::Empty);
         assert_eq!(description(&event), complete);
+        let missing = StateSourceCoverage::unavailable("local-state".into(), ErrorCode::NotFound, None);
+        let answer = RefusedAnswer::column("is_local", ExpectedValue::Flag, FoundValue::Null);
+        let refused = CollectionStop::InvalidPage.error().with_refused_answer(answer.clone());
+        let refused =
+            StateSourceCoverage::unavailable("topology".into(), refused.code, None).with_refused_answer(&refused);
+        event.unavailable_sources = vec![missing, refused];
+        assert_eq!(
+            event_line(&event, Format::Text).unwrap(),
+            format!(
+                "{complete}\nlocal-state was unavailable.\ntopology was unavailable. {}",
+                answer.message().render()
+            )
+        );
+        let json = serde_json::to_value(&event).unwrap();
+        assert_eq!(json["unavailable_sources"][1]["refused"]["column"], "is_local");
+        event.unavailable_sources.clear();
+        assert!(serde_json::to_value(&event).unwrap().get("unavailable_sources").is_none());
         for (part, reason) in [
             (MissingIdentity::Epoch, "the server's start time couldn't be read"),
             (MissingIdentity::Member, "the server that answered couldn't be identified"),

@@ -31,6 +31,7 @@ async fn complete_snapshot_operations_keep_unavailable_partial_and_empty_native_
         (vec![StateSourceCoverage::collected("native".into(), 0)], SourceState::Empty),
         (vec![StateSourceCoverage::collected("native".into(), 1)], SourceState::Collected),
     ] {
+        let unavailable = if expected == SourceState::Unavailable { sources.clone() } else { vec![] };
         *backend.state_sources.lock().unwrap() = Some(sources);
         let result = work::execute(
             &admitted(&backend),
@@ -44,6 +45,7 @@ async fn complete_snapshot_operations_keep_unavailable_partial_and_empty_native_
         .unwrap();
         assert_eq!(result.event.status, CollectionStatus::Complete);
         assert_eq!(result.event.native_coverage, Some(expected));
+        assert_eq!(result.event.unavailable_sources, unavailable, "the event names what couldn't be read, and why");
         assert!(result.refused.is_none());
         assert!(journal.load(&job.key).await.unwrap().pending.is_none());
 
@@ -59,6 +61,7 @@ async fn complete_snapshot_operations_keep_unavailable_partial_and_empty_native_
         .await
         .unwrap();
         assert_eq!(interrupted.event.status, CollectionStatus::Incomplete(CollectionStop::RowLimit));
+        assert!(interrupted.event.unavailable_sources.is_empty(), "its status says why nothing came");
         assert_eq!(
             interrupted.event.native_coverage,
             Some(match expected {

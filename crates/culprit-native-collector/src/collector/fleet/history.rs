@@ -523,6 +523,7 @@ fn metadata_result(job: &Job, work: FleetWork, more: bool) -> WorkResult {
             work,
             status: CollectionStatus::Complete,
             native_coverage: None,
+            unavailable_sources: vec![],
             untracked_sessions: None,
             capture: None,
             error_code: None,

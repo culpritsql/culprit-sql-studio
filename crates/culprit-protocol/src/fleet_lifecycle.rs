@@ -1,6 +1,8 @@
 //! Portable fleet and enrollment results. Native scheduling and authorization stay with the host.
 use crate::collector_fleet::MissingIdentity;
-use culprit_model::{CaptureIdentity, DatabaseIdentity, ErrorCode, Result, SourceState, error::ErrorDiagnostic};
+use culprit_model::{
+    CaptureIdentity, DatabaseIdentity, ErrorCode, Result, SourceState, StateSourceCoverage, error::ErrorDiagnostic,
+};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -68,6 +70,10 @@ pub struct FleetCollectionEvent {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub native_coverage: Option<SourceState>,
+    /// The sources of a complete capture that couldn't be read, each with its reason. The others have their rows.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<StateSourceCoverage>>", optional)]
+    pub unavailable_sources: Vec<StateSourceCoverage>,
     /// What this activity poll couldn't read about the server. Without it no session can be followed to the next
     /// poll, so the poll keeps its rows but opens no session incident.
     #[serde(skip_serializing_if = "Option::is_none")]

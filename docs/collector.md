@@ -2854,9 +2854,18 @@ in it.
 When the collector has a rule or failure class, the CLI reports it with the event. A storage class also carries the
 numeric OS or SQLite result code when available. An immediate local CLI error can show the system's original
 message and any known path. Running service events carry the safe diagnostic.
-When a SQL Server catalog read stops, its diagnostic also has `stopped_read`: the part and the page it had reached, the
-template ID of the statement that failed with its times, never its SQL, which limit was reached (one statement or the
-whole read), the time of each part, and whether the server confirmed the end. The manifest of the capture has the same.
+When a SQL Server catalog or replication read stops, its diagnostic also has `stopped_read`: the part and the page it
+had reached, the template ID of the statement that failed with its times, never its SQL, which limit was reached (one
+statement or the whole read), the time of each part, and whether the server confirmed the end. The manifest of the
+capture has the same.
+If any SQL Server read ends because an answer can't be used, `stopped_read.refused` says why: the name of the column,
+what the reader expected there and what came instead (no such column, `NULL`, another type, a number out of range or a
+value that can't stand there), or how many rows came. It never has the value. A replication source that can't be used
+says the same in its own coverage, and the other sources of that read stay.
+The event of a complete capture lists the sources it couldn't read in `unavailable_sources`, each with its reason. For
+replication, the three results differ: if the replica changed during the read, the capture is incomplete with
+`source-changed`, and nothing is published. If the server had no row for its own replica, the source is unavailable
+with `not-found`. If a row was malformed, the source also has `refused`.
 The process counter `culprit_collector_failure_diagnostics_total` groups these failures by `operation`, `locator` and
 `class`. Storage codes add a `system_code` label such as `os.28` or `sqlite.13`, so different codes for the same
 operation, locator and class can have separate series. Missing locator and class values are empty, and an unavailable

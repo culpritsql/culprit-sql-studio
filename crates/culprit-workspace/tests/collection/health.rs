@@ -124,6 +124,7 @@ fn database_and_pool_jobs_on_one_connection_keep_independent_health() {
         work: FleetWork::Capture,
         status: CollectionStatus::Complete,
         native_coverage: None,
+        unavailable_sources: vec![],
         capture: None,
         error_code: None,
         diagnostic: None,

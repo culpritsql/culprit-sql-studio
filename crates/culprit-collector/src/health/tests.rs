@@ -174,6 +174,7 @@ pub(super) fn event(status: CollectionStatus) -> FleetCollectionEvent {
         work: FleetWork::Capture,
         status,
         native_coverage: None,
+        unavailable_sources: vec![],
         untracked_sessions: None,
         capture: None,
         error_code: None,

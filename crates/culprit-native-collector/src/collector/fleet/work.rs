@@ -13,7 +13,7 @@ use chrono::{DateTime, Utc};
 use culprit_core::telemetry::*;
 use culprit_model::error_detail::{CollectionStop, OutboxProblem};
 use culprit_model::locate_error;
-use culprit_model::{CaptureIdentity, DatabaseIdentity, Error, ErrorCode, ErrorDetail, Result};
+use culprit_model::{CaptureIdentity, DatabaseIdentity, Error, ErrorCode, ErrorDetail, Result, StateSourceCoverage};
 use culprit_protocol::{
     ChangedDatabase, CollectionStatus, CollectionTarget, FleetCollectionEvent, FleetWork, SourceWorkState,
     TelemetryRange,
@@ -209,6 +209,17 @@ pub(super) fn completed_for(
                 coverage
             }
         });
+    // An unfinished capture has its diagnostic, and none of its sources delivered anything.
+    let unavailable_sources = manifest
+        .description
+        .as_ref()
+        .filter(|_| manifest.status == CollectionStatus::Complete)
+        .and_then(|description| description.observation.snapshot())
+        .map(|snapshot| {
+            let unavailable = |source: &&StateSourceCoverage| source.state == culprit_model::SourceState::Unavailable;
+            snapshot.sources.iter().filter(unavailable).cloned().collect()
+        })
+        .unwrap_or_default();
     let untracked_sessions = manifest
         .description
         .as_ref()
@@ -224,6 +235,7 @@ pub(super) fn completed_for(
             work: FleetWork::Capture,
             status: manifest.status,
             native_coverage,
+            unavailable_sources,
             untracked_sessions,
             capture: Some(manifest.capture),
             error_code,
@@ -295,6 +307,7 @@ pub(super) fn failure_for(
             work,
             status: CollectionStatus::Incomplete(stopped),
             native_coverage: None,
+            unavailable_sources: vec![],
             untracked_sessions: None,
             capture: None,
             error_code: Some(error.code),
