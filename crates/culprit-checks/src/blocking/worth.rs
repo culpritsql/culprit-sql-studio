@@ -7,7 +7,7 @@ use super::{
     recurring::{QUIET_MS, SharedWait},
     waits::waited_ms,
 };
-use culprit_check_kit::incident_limit::{IncidentLimit, WaitExtent};
+use culprit_check_kit::incident_limit::{IncidentLimit, Trouble, WaitExtent};
 use culprit_model::{ActivityKey, Counter, identity::NativeActivityIdentity};
 use culprit_protocol::{
     activity::ActivityPoint,
@@ -16,15 +16,6 @@ use culprit_protocol::{
 use std::borrow::Cow;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
-
-/// What the owner of a trouble says about it.
-pub trait Trouble {
-    /// From when on it opens an incident. `None` where nothing here has to decide that.
-    fn incident_limit(&self) -> Option<IncidentLimit>;
-    /// What this request has in common with others in the same trouble, in the words of its owner. It is only compared.
-    /// `None` if it shares nothing.
-    fn shared_trouble(&self) -> Option<Cow<'_, str>>;
-}
 
 /// Those who wait together, as far as a limit asks for them.
 #[derive(Clone, Debug, Default)]

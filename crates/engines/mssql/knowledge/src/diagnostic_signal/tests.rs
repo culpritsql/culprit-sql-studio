@@ -1,6 +1,7 @@
 //! Which waits of a request start an investigation, and what the request has to carry for it.
 use super::MssqlDiagnosticSignal as Signal;
 use crate::{activity::MssqlActivityPoint, source_read::MssqlQuestion, test_support::page_waits};
+use culprit_check_kit::incident_limit::Trouble;
 use culprit_model::{
     ActivityScopeBasis::{self, InstanceMember, OtherDatabase, RequestDatabase},
     NativeIdentity,

@@ -3,6 +3,7 @@ use crate::evidence::NativeProjection;
 use crate::facts::EngineFact;
 use crate::retained_synthesis::{activity, operational_reports::SingleSource};
 use crate::telemetry::{NativeDataset, NativeDiagnosticReport, ProviderIncident};
+use culprit_check_kit::incident_limit::Trouble;
 use culprit_checks::views::retained_failures::FailurePoint;
 use culprit_protocol::DeadlockEvent;
 use culprit_protocol::synthesis_output_budget::incident_queries::deduplicate;

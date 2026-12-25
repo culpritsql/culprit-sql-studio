@@ -4,6 +4,7 @@ use crate::{
     diagnostic_report::MssqlDiagnosticReport, focused_recipe::MssqlFocusedRecipeKind,
     request_work::participant::MssqlRequestFocus,
 };
+use culprit_check_kit::incident_limit::Trouble;
 use culprit_model::ActivityScopeBasis;
 use culprit_protocol::{
     activity::{ActivityLock, ActivityRequestFocus, ActivityWaitFocus, RequestPoint, RequestSession},

@@ -6,6 +6,7 @@ use super::{
 use crate::telemetry::MssqlDiagnosticSignal;
 use crate::telemetry::NativeDiagnosticReport;
 use crate::telemetry::ReplicationGauge;
+use culprit_check_kit::incident_limit::Trouble;
 use culprit_protocol::DiagnosticEvidenceRef;
 use culprit_protocol::NativeRecordIdentity;
 use culprit_protocol::diagnostic_revision::{

@@ -3,12 +3,24 @@
 //! Every busy database has short waits all the time. What stays below its limit isn't lost: its rows keep it, and other
 //! evidence can refer to it. It only opens no incident and asks no further question. An incident that is already open
 //! goes on below the limit.
-use culprit_model::Counter;
+use culprit_model::{Counter, wait_resources::ObservedWaitResource};
+use std::borrow::Cow;
 
 /// What the owner of a trigger declares.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IncidentLimit {
     Wait(WaitLimit),
+}
+
+/// What the owner of a trouble says about it.
+pub trait Trouble {
+    /// From when on it opens an incident. `None` where nothing here has to decide that.
+    fn incident_limit(&self) -> Option<IncidentLimit>;
+    /// What this request has in common with others in the same trouble, in the words of its owner. It is only compared.
+    /// `None` if it shares nothing.
+    fn shared_trouble(&self) -> Option<Cow<'_, str>>;
+    /// What many requests wait for at once, each of them only for a moment. One poll without such a wait says little.
+    fn contended_resource(&self) -> Option<&ObservedWaitResource>;
 }
 
 /// Either of the two is enough. Many sessions that wait at once count only if they still do in the next poll, because

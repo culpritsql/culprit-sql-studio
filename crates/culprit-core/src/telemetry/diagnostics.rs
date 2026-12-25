@@ -8,8 +8,8 @@ use super::{
     FocusedSnapshotHeader, PageTaskHolderFocus, PageWaitWriterFocus, Result, Serialize, SnapshotCaptureHeader,
     SourceObservation, SourceReadStages, TS, TelemetryRecord,
 };
-use culprit_check_kit::incident_limit::{IncidentLimit, WaitLimit};
-use culprit_checks::blocking::{Trouble, nobody_waits_for};
+use culprit_check_kit::incident_limit::{IncidentLimit, Trouble, WaitLimit};
+use culprit_checks::blocking::nobody_waits_for;
 use culprit_model::{
     ActivityKey, UtcInstant,
     error_detail::CollectionStop,
@@ -213,27 +213,39 @@ impl Trouble for DiagnosticSignal {
             Self::ClientResultOutput { .. } => {
                 Some(IncidentLimit::Wait(WaitLimit { at_once: None, ..WaitLimit::WAIT }))
             }
-            Self::Mssql(signal) => signal.incident_limit(),
-            Self::Postgres(signal) => Some(signal.incident_limit()),
             // The policy already says how long a request has to run or to wait for these. The others don't come from a poll.
             Self::Activity { .. } | Self::OriginalObservation { .. } => None,
+            _ => self.of_its_engine()?.incident_limit(),
         }
     }
 
     fn shared_trouble(&self) -> Option<Cow<'_, str>> {
         match self {
-            Self::Mssql(signal) => signal.shared_trouble(),
-            Self::Postgres(signal) => Some(signal.shared_trouble()),
             // A poll that doesn't say whom they wait for can't say either that they wait for the same thing.
             Self::LockWait { head, .. } => {
                 head.as_ref().and_then(|head| serde_json::to_string(head).ok()).map(Cow::Owned)
             }
-            Self::ClientResultOutput { .. } | Self::Activity { .. } | Self::OriginalObservation { .. } => None,
+            _ => self.of_its_engine()?.shared_trouble(),
         }
+    }
+
+    fn contended_resource(&self) -> Option<&ObservedWaitResource> {
+        self.of_its_engine()?.contended_resource()
     }
 }
 
 impl DiagnosticSignal {
+    fn of_its_engine(&self) -> Option<&dyn Trouble> {
+        match self {
+            Self::Mssql(signal) => Some(signal),
+            Self::Postgres(signal) => Some(signal),
+            Self::OriginalObservation { .. }
+            | Self::Activity { .. }
+            | Self::LockWait { .. }
+            | Self::ClientResultOutput { .. } => None,
+        }
+    }
+
     fn validate_admission_source(
         &self,
         visitor: &mut culprit_model::OwnerVisitor<'_, culprit_model::EngineId>,
@@ -285,13 +297,6 @@ impl DiagnosticSignal {
             Self::Activity { key, .. } | Self::LockWait { key, .. } | Self::ClientResultOutput { key, .. } => Some(key),
             Self::Mssql(signal) => Some(signal.activity_key()),
             Self::Postgres(signal) => Some(signal.activity_key()),
-        }
-    }
-    /// What many requests wait for at once, each only for a moment.
-    pub(crate) fn contended_resource(&self) -> Option<&ObservedWaitResource> {
-        match self {
-            Self::Mssql(signal) => signal.contended_resource(),
-            _ => None,
         }
     }
     /// Whether a request can show that the trouble goes on. Behind a known session, or for something that many wait for,

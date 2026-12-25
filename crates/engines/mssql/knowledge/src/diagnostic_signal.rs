@@ -1,6 +1,6 @@
 //! Native request diagnostics and parallel task evidence for SQL Server.
 use crate::request_work::page_waits::MssqlPageTaskWait;
-use culprit_check_kit::incident_limit::{IncidentLimit, WaitLimit};
+use culprit_check_kit::incident_limit::{IncidentLimit, Trouble, WaitLimit};
 use culprit_model::wait_resources::{ObservedWaitResource, WaitResourceKind};
 use culprit_model::{ActivityKey, ActivityScopeBasis, NativeIdentity};
 use culprit_protocol::activity::{ActivityPoint, CodeIdentity, RequestWork};
@@ -134,41 +134,6 @@ impl MssqlDiagnosticSignal {
         }
     }
 
-    /// What many requests wait for at once, each of them only for a moment.
-    pub fn contended_resource(&self) -> Option<&ObservedWaitResource> {
-        match self {
-            Self::PageWait { resource, .. } => Some(resource),
-            _ => None,
-        }
-    }
-
-    /// From when on it opens an incident. `None` where nobody has set a limit yet.
-    pub fn incident_limit(&self) -> Option<IncidentLimit> {
-        match self {
-            Self::PageWait { .. } | Self::PageTaskWait { .. } => Some(IncidentLimit::Wait(WaitLimit::WAIT)),
-            Self::RequestMemory { .. }
-            | Self::CompilationAdmission { .. }
-            | Self::WorkerStarvation { .. }
-            | Self::LogRateGovernance { .. } => None,
-        }
-    }
-
-    /// What this request has in common with others in the same trouble.
-    pub fn shared_trouble(&self) -> Option<Cow<'_, str>> {
-        let page = |resource: &ObservedWaitResource| {
-            let awaited = if resource.kind == WaitResourceKind::PageIo { "storage" } else { "memory" };
-            Some(Cow::Owned(format!("{awaited} page {}", resource.native.id)))
-        };
-        match self {
-            Self::PageWait { resource, .. } => page(resource),
-            Self::PageTaskWait { task, .. } => page(&task.resource),
-            Self::RequestMemory { .. }
-            | Self::CompilationAdmission { .. }
-            | Self::WorkerStarvation { .. }
-            | Self::LogRateGovernance { .. } => None,
-        }
-    }
-
     pub fn unenrolled_wait_question(&self) -> Option<crate::source_read::MssqlQuestion> {
         match self {
             Self::WorkerStarvation { .. } => {
@@ -232,6 +197,42 @@ impl MssqlDiagnosticSignal {
             | Self::WorkerStarvation { statement_identity, code, .. } => {
                 valid_work(statement_identity.as_ref(), code.as_ref())
             }
+        }
+    }
+}
+
+impl Trouble for MssqlDiagnosticSignal {
+    fn contended_resource(&self) -> Option<&ObservedWaitResource> {
+        match self {
+            Self::PageWait { resource, .. } => Some(resource),
+            _ => None,
+        }
+    }
+
+    /// From when on it opens an incident. `None` where nobody has set a limit yet.
+    fn incident_limit(&self) -> Option<IncidentLimit> {
+        match self {
+            Self::PageWait { .. } | Self::PageTaskWait { .. } => Some(IncidentLimit::Wait(WaitLimit::WAIT)),
+            Self::RequestMemory { .. }
+            | Self::CompilationAdmission { .. }
+            | Self::WorkerStarvation { .. }
+            | Self::LogRateGovernance { .. } => None,
+        }
+    }
+
+    /// What this request has in common with others in the same trouble.
+    fn shared_trouble(&self) -> Option<Cow<'_, str>> {
+        let page = |resource: &ObservedWaitResource| {
+            let awaited = if resource.kind == WaitResourceKind::PageIo { "storage" } else { "memory" };
+            Some(Cow::Owned(format!("{awaited} page {}", resource.native.id)))
+        };
+        match self {
+            Self::PageWait { resource, .. } => page(resource),
+            Self::PageTaskWait { task, .. } => page(&task.resource),
+            Self::RequestMemory { .. }
+            | Self::CompilationAdmission { .. }
+            | Self::WorkerStarvation { .. }
+            | Self::LogRateGovernance { .. } => None,
         }
     }
 }

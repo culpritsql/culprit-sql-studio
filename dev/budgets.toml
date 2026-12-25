@@ -36,7 +36,7 @@ name-lookups = 36
 # Struct fields, functions, enums, types and constants in the packages all engines share (Model, Protocol, Check Kit,
 # Checks, Plans, Evidence and Core) that name one engine and no other. What only one engine needs belongs to its owner.
 # Files named after an engine don't count here. engine-lines counts them.
-one-engine-code = 316
+one-engine-code = 315
 # Functions of Core's native traits that one engine answers itself while every other keeps the default. The default is
 # silent, so a new engine isn't told about the question. Why these stay:
 # - NativeSamples, NativeSourceScope, NativeSettings, NativeDiagnosticInputs, NativeOperationalReports,
@@ -125,7 +125,7 @@ one-engine-settings = 157
 
 [loosened]
 guard-lines = { to = 18697, reason = "It now counts all guards, the trials and the tests of both. Before, it left out 2,300 lines of guards and 8,400 of tests." }
-one-engine-code = { to = 316, reason = "Only SQL Server names a request before it names a statement of it, so only its incidents go on from one to the other." }
+one-engine-code = { to = 315, reason = "Only SQL Server names a request before it names a statement of it, so only its incidents go on from one to the other." }
 one-engine-lines = { reason = "engine-lines replaces it. It counts every shared package, and also single lines in shared files." }
 one-engine-questions = { to = 71, reason = "Only SQL Server has to say why a request with a text has no statement: NativeRequests.without_statement." }
 one-engine-settings = { to = 157, reason = "It now looks at EvidencePolicy too, which every engine fills in as well: three fields more." }

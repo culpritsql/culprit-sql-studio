@@ -21,6 +21,16 @@ pub enum SessionNativeContext {
     Mysql(MysqlSessionContext),
 }
 
+macro_rules! ask_the_engine {
+    ($details:expr, $native:ident => $answer:expr) => {
+        match $details {
+            SessionNativeContext::Mssql($native) => $answer,
+            SessionNativeContext::Postgres($native) => $answer,
+            SessionNativeContext::Mysql($native) => $answer,
+        }
+    };
+}
+
 impl culprit_postgres_knowledge::backend_activity::CapturedBackend for SessionNativeContext {
     fn as_backend(&self) -> Option<&BackendSample> {
         match self {
@@ -73,11 +83,7 @@ impl SessionNativeContext {
     }
 
     pub(crate) fn redact_for_sharing(&mut self) {
-        match self {
-            Self::Mssql(native) => native.redact_for_sharing(),
-            Self::Postgres(native) => native.redact_for_sharing(),
-            Self::Mysql(native) => native.redact_for_sharing(),
-        }
+        ask_the_engine!(self, native => native.redact_for_sharing())
     }
 }
 
@@ -110,11 +116,7 @@ impl NativeSessionDetails for SessionNativeContext {
     }
 
     fn open_transaction(&self) -> Option<&str> {
-        match self {
-            Self::Mssql(native) => native.open_transaction(),
-            Self::Postgres(native) => native.open_transaction(),
-            Self::Mysql(native) => native.open_transaction(),
-        }
+        ask_the_engine!(self, native => native.open_transaction())
     }
 }
 

@@ -1,5 +1,6 @@
 //! Keeps each group of waits as one episode. `culprit_checks::blocking` decides which of them goes on.
 use crate::telemetry::{ActivityFrameEvidence, ActivityObservation, DiagnosticEpisode, DiagnosticSignal};
+use culprit_check_kit::incident_limit::Trouble;
 use culprit_checks::blocking::{
     Candidate, OpenCase, SharedWait, WaitCase, Waiting, Waits, asks_again, is_same_trouble, seen_again, shared_waits,
     worth_opening,

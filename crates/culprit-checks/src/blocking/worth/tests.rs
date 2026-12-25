@@ -17,6 +17,9 @@ impl Trouble for Pool {
     fn shared_trouble(&self) -> Option<Cow<'_, str>> {
         self.0.map(Cow::Borrowed)
     }
+    fn contended_resource(&self) -> Option<&culprit_model::wait_resources::ObservedWaitResource> {
+        None
+    }
 }
 
 const SMALL: Pool = Pool(Some("small"));

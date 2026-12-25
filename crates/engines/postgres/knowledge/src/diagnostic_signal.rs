@@ -1,7 +1,7 @@
 //! The transaction metadata mechanism is recorded by the PostgreSQL activity reader.
 use crate::transaction_metadata::TransactionMetadataWait;
-use culprit_check_kit::incident_limit::{IncidentLimit, WaitLimit};
-use culprit_model::{ActivityKey, ActivityScopeBasis, NativeIdentity};
+use culprit_check_kit::incident_limit::{IncidentLimit, Trouble, WaitLimit};
+use culprit_model::{ActivityKey, ActivityScopeBasis, NativeIdentity, wait_resources::ObservedWaitResource};
 use culprit_protocol::activity::ActivityPoint;
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
@@ -40,21 +40,6 @@ impl PostgresDiagnosticSignal {
         Some((key, statement_identity.as_ref()?, *mechanism))
     }
 
-    /// PostgreSQL doesn't measure this wait. So several sessions, or a second poll, have to show that it lasts.
-    pub fn incident_limit(&self) -> IncidentLimit {
-        let Self::TransactionMetadataWait { .. } = self;
-        IncidentLimit::Wait(WaitLimit::WAIT)
-    }
-
-    /// Everybody who waits for the same kind of metadata waits for the same small part of shared memory.
-    pub fn shared_trouble(&self) -> Cow<'_, str> {
-        let Self::TransactionMetadataWait { mechanism, .. } = self;
-        Cow::Borrowed(match mechanism {
-            TransactionMetadataWait::Subtransaction => "subtransaction",
-            TransactionMetadataWait::MultiXact => "multixact",
-        })
-    }
-
     pub fn activity_key(&self) -> &ActivityKey {
         let Self::TransactionMetadataWait { key, .. } = self;
         key
@@ -69,5 +54,27 @@ impl PostgresDiagnosticSignal {
     pub fn is_valid(&self) -> bool {
         let Self::TransactionMetadataWait { key, statement_identity, .. } = self;
         key.is_valid() && key.request.is_some() && statement_identity.as_ref().is_none_or(NativeIdentity::is_valid)
+    }
+}
+
+impl Trouble for PostgresDiagnosticSignal {
+    /// PostgreSQL doesn't measure this wait. So several sessions, or a second poll, have to show that it lasts.
+    fn incident_limit(&self) -> Option<IncidentLimit> {
+        let Self::TransactionMetadataWait { .. } = self;
+        Some(IncidentLimit::Wait(WaitLimit::WAIT))
+    }
+
+    /// Everybody who waits for the same kind of metadata waits for the same small part of shared memory.
+    fn shared_trouble(&self) -> Option<Cow<'_, str>> {
+        let Self::TransactionMetadataWait { mechanism, .. } = self;
+        Some(Cow::Borrowed(match mechanism {
+            TransactionMetadataWait::Subtransaction => "subtransaction",
+            TransactionMetadataWait::MultiXact => "multixact",
+        }))
+    }
+
+    /// The poll names no resource for it.
+    fn contended_resource(&self) -> Option<&ObservedWaitResource> {
+        None
     }
 }
