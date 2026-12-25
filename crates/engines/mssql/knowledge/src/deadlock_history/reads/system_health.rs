@@ -2,12 +2,12 @@
 //! never an older event's process/session generation or an uninterrupted retention horizon.
 use super::native;
 use super::native::Event;
-use crate::instance;
 use crate::row::{integer, invalid_data, optional_integer, optional_text, text};
 use crate::session::{ReadError, SqlServerSession};
+use crate::{event_files, instance};
+use culprit_model::Result;
 use culprit_model::plan::digest;
 use culprit_model::time::canonical_time;
-use culprit_model::{Error, ErrorCode, Result, t};
 
 #[cfg(any(test, feature = "native-test-support"))]
 pub mod fixture;
@@ -53,8 +53,8 @@ pub struct ConfiguredTarget {
 impl ConfiguredTarget {
     pub async fn read<R: SqlServerSession>(io: &mut R) -> Result<Self> {
         let rows = io.query(CONFIGURATION, vec![], 2).await.map_err(ReadError::into_error)?;
-        let [row] = rows.as_slice() else { return Err(unavailable()) };
-        let path_bytes = optional_integer(row, "file_path_bytes")?.ok_or_else(unavailable)?;
+        let [row] = rows.as_slice() else { return Err(event_files::unavailable()) };
+        let path_bytes = optional_integer(row, "file_path_bytes")?.ok_or_else(event_files::unavailable)?;
         if path_bytes < 0 {
             return Err(invalid_data());
         }
@@ -67,12 +67,12 @@ impl ConfiguredTarget {
         if session_id < 0 || target_id < 0 || text(row, "target_package")? != "package0" {
             return Err(invalid_data());
         }
-        let path_type = optional_text(row, "file_path_type")?.ok_or_else(unavailable)?;
+        let path_type = optional_text(row, "file_path_type")?.ok_or_else(event_files::unavailable)?;
         if !matches!(path_type.as_str(), "char" | "varchar" | "nchar" | "nvarchar") {
-            return Err(unavailable());
+            return Err(event_files::unavailable());
         }
-        let path = optional_text(row, "file_path")?.ok_or_else(unavailable)?;
-        let pattern = configured_pattern(&path)?;
+        let path = optional_text(row, "file_path")?.ok_or_else(event_files::unavailable)?;
+        let pattern = event_files::configured_pattern(&path)?;
         let max_file_size_mb = optional_integer(row, "max_file_size_mb")?;
         let max_rollover_files = optional_integer(row, "max_rollover_files")?;
         let configuration_fingerprint = digest(
@@ -147,34 +147,6 @@ impl ConfiguredTarget {
         // server file scanning or sorting across rollover files; the recipe remains Unqualified.
         native::read_file(io, &self.pattern, from, until, limit, newest_first).await
     }
-}
-
-pub fn configured_pattern(path: &str) -> Result<String> {
-    let windows_drive = path.as_bytes().get(0..3).is_some_and(|prefix| {
-        prefix[0].is_ascii_alphabetic() && prefix[1] == b':' && matches!(prefix[2], b'\\' | b'/')
-    });
-    let unix_absolute = path.starts_with('/');
-    let unc_absolute = path.strip_prefix(r"\\").is_some_and(|tail| {
-        let mut parts = tail.split('\\');
-        parts.next().is_some_and(|server| !server.is_empty())
-            && parts.next().is_some_and(|share| !share.is_empty())
-            && parts.next().is_some_and(|file| !file.is_empty())
-    });
-    if !(windows_drive || unix_absolute || unc_absolute)
-        || path.chars().any(char::is_control)
-        || path.contains(['*', '?', '#'])
-    {
-        return Err(unavailable());
-    }
-    let (stem, extension) = path.rsplit_once('.').ok_or_else(unavailable)?;
-    if !extension.eq_ignore_ascii_case("xel") || stem.ends_with(['/', '\\']) {
-        return Err(unavailable());
-    }
-    Ok(format!("{stem}_*.{extension}"))
-}
-
-fn unavailable() -> Error {
-    Error::new(ErrorCode::Unsupported, t!("provider.mssql.deadlocks.configured_file_unavailable"))
 }
 
 #[cfg(test)]

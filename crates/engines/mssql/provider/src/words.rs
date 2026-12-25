@@ -399,7 +399,7 @@ fn deadlock_sources() {
     );
     assert_eq!(
         culprit_model::t!("provider.mssql.deadlocks.configured_file_unavailable"),
-        "Shared deadlock collection needs one readable absolute native event-file configuration. The available metadata does not establish that path."
+        "Culprit couldn't read the event file of SQL Server's system_health session. It needs one file that the session names by its file name alone or by its full path."
     );
     let unreadable = said(&parse_deadlock_xml("not xml", "pasted").unwrap_err());
     assert!(unreadable.starts_with("This isn't a deadlock graph Culprit can read: "), "{unreadable}");

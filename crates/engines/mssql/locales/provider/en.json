@@ -73,7 +73,7 @@
   "provider.mssql.connect.timed_out": "timed out connecting to {address}",
   "provider.mssql.connect.user_required": "SQL Server password authentication needs a user name",
   "provider.mssql.deadlocks.configured_file_recent": "Read from configured system_health event files; the retained history may be incomplete.",
-  "provider.mssql.deadlocks.configured_file_unavailable": "Shared deadlock collection needs one readable absolute native event-file configuration. The available metadata does not establish that path.",
+  "provider.mssql.deadlocks.configured_file_unavailable": "Culprit couldn't read the event file of SQL Server's system_health session. It needs one file that the session names by its file name alone or by its full path.",
   "provider.mssql.deadlocks.database_session": "Database-scoped deadlock event session",
   "provider.mssql.deadlocks.database_session_recent": "The configured in-memory event session keeps only recent deadlocks and is cleared when it restarts.",
   "provider.mssql.deadlocks.database_session_unreadable": "Culprit couldn't read the configured deadlock event session ({error}). Check its setup or import a deadlock graph (.xdl).",

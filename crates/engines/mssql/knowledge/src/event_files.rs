@@ -46,3 +46,6 @@ pub(crate) fn folder_and_name(pattern: &str) -> (&str, &str) {
 pub(crate) fn unavailable() -> Error {
     Error::new(ErrorCode::Unsupported, t!("provider.mssql.deadlocks.configured_file_unavailable"))
 }
+
+#[cfg(test)]
+mod tests;

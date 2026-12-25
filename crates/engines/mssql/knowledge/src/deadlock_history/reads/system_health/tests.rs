@@ -1,33 +1,9 @@
 use super::fixture::configuration;
-use crate::deadlock_history::reads::system_health::{ConfiguredTarget, configured_pattern};
+use crate::deadlock_history::reads::system_health::ConfiguredTarget;
 use crate::row::{Val, replace};
 use crate::session::SqlServerSession;
 use crate::session::scripted::FakeRead;
 use culprit_model::ErrorCode;
-
-#[test]
-fn only_native_absolute_configured_prefixes_become_parameter_data_without_directory_discovery() {
-    for (path, pattern) in [
-        ("/var/opt/mssql/log/system_health.xel", "/var/opt/mssql/log/system_health_*.xel"),
-        (r"C:\SQL logs\health's events.xel", r"C:\SQL logs\health's events_*.xel"),
-        (r"\\server\share\health.xel", r"\\server\share\health_*.xel"),
-    ] {
-        assert_eq!(configured_pattern(path).unwrap(), pattern);
-    }
-    for path in [
-        "system_health.xel",
-        "../system_health.xel",
-        r"C:system_health.xel",
-        "/logs/*.xel",
-        "/logs/health?.xel",
-        "https://account.blob.core.windows.net/container/health.xel",
-        "/logs/health.xel?sig=private-canary",
-        "/logs/health.txt",
-        "/logs/.xel",
-    ] {
-        assert_eq!(configured_pattern(path).unwrap_err().code, ErrorCode::Unsupported, "{path}");
-    }
-}
 
 #[tokio::test]
 async fn configured_metadata_does_not_read_target_data_or_flushing_target_views() {
@@ -59,7 +35,7 @@ async fn missing_ambiguous_hidden_or_relative_configuration_never_falls_back_to_
         vec![configuration(), configuration()],
         vec![replace(&configuration(), &[("file_path", Val::Null)])],
         vec![replace(&configuration(), &[("file_path_bytes", Val::Null)])],
-        vec![replace(&configuration(), &[("file_path", Val::Text("system_health.xel".into()))])],
+        vec![replace(&configuration(), &[("file_path", Val::Text("log/system_health.xel".into()))])],
     ] {
         let mut io = FakeRead::new(vec![Ok(rows)]);
         assert_eq!(ConfiguredTarget::read(&mut io).await.err().unwrap().code, ErrorCode::Unsupported);

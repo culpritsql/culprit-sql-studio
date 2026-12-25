@@ -96,7 +96,7 @@ async fn database_report_requires_an_active_intact_target_before_showing_empty_r
 async fn unavailable_relative_or_changed_file_configuration_does_not_claim_empty_server_history() {
     use crate::row::replace;
     for configuration in
-        [vec![], vec![replace(&scan_configuration(), &[("file_path", Val::Text("system_health.xel".into()))])]]
+        [vec![], vec![replace(&scan_configuration(), &[("file_path", Val::Text("log/system_health.xel".into()))])]]
     {
         let mut io = FakeRead::new(vec![
             Ok(vec![NativeRow::of(&[

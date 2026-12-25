@@ -19,13 +19,16 @@ use std::panic::AssertUnwindSafe;
 #[derive(Clone, Copy)]
 enum Case {
     Absolute,
-    Relative,
+    /// As on a server that nobody configured.
+    Name,
+    InFolder,
 }
 impl Case {
     fn name(self) -> &'static str {
         match self {
             Self::Absolute => "configured-system-health-absolute",
-            Self::Relative => "configured-system-health-relative",
+            Self::Name => "configured-system-health-name",
+            Self::InFolder => "configured-system-health-relative",
         }
     }
 }
@@ -69,7 +72,7 @@ async fn capture(fixture: &SystemHealthFixture, case: Case) -> Result<Capture> {
                 break;
             }
         }
-        if matches!(case, Case::Absolute) {
+        if !matches!(case, Case::InFolder) {
             fixture.cycle_and_stop_emitter().await?;
             emitter_control = Some("stop-start-stop-acknowledged");
         }
@@ -98,7 +101,8 @@ async fn run(case: Case) {
     let roster = culprit_portable_roster::builtin_roster();
     let file = match case {
         Case::Absolute => EventFile::Absolute,
-        Case::Relative => EventFile::Name,
+        Case::Name => EventFile::Name,
+        Case::InFolder => EventFile::InFolder,
     };
     let captured = run_system_health_fixture(case.name(), file, move |fixture| {
         Box::pin(async move { capture(fixture, case).await })
@@ -124,7 +128,7 @@ async fn run(case: Case) {
     assert_eq!(metrics.active_tasks, 0);
     assert_eq!(metrics.untracked_tasks, 0);
     match case {
-        Case::Absolute => {
+        Case::Absolute | Case::Name => {
             // Reader dispatches and the separately reserved connection SET slot have different owners.
             assert_eq!(captured.queries, 8);
             assert_eq!(
@@ -132,7 +136,7 @@ async fn run(case: Case) {
                 captured.queries + 1
             );
             assert_eq!(captured.emitter_control, Some("stop-start-stop-acknowledged"));
-            let (description, records, completion) = captured.observed.expect("native absolute configured file");
+            let (description, records, completion) = captured.observed.expect("the configured file");
             assert_eq!(completion, SourceCompletion::Verified);
             assert!(matches!(description.target, CollectionTarget::Shared(_)));
             assert_eq!(description.continuity, SourceContinuity::Unverified);
@@ -152,7 +156,7 @@ async fn run(case: Case) {
                 assert!(row.processes.iter().all(|process| process.login.is_some() && process.host.is_some()));
             }
         }
-        Case::Relative => {
+        Case::InFolder => {
             assert_eq!(captured.queries, 3, "native owner plus configured metadata only; no file/target-data fallback");
             assert_eq!(captured.observed.unwrap_err().code, culprit_model::ErrorCode::Unsupported);
         }
@@ -167,6 +171,12 @@ async fn an_owned_absolute_configured_target_preserves_native_deadlock_history_a
 
 #[tokio::test]
 #[ignore = "requires nonce-owned disposable SQL Server and private native receipts; changes/restores only owned XE target"]
+async fn an_owned_target_with_only_a_file_name_gives_its_deadlock_history() {
+    run(Case::Name).await;
+}
+
+#[tokio::test]
+#[ignore = "requires nonce-owned disposable SQL Server and private native receipts; changes/restores only owned XE target"]
 async fn an_owned_relative_configured_target_is_unavailable_without_a_file_or_runtime_target_fallback() {
-    run(Case::Relative).await;
+    run(Case::InFolder).await;
 }

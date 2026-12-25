@@ -341,7 +341,7 @@ async fn sql_server_native_deadlock_read_keeps_malformed_documents_out_of_the_st
     assert!(!failed, "{body}");
     assert!(!body.to_string().contains("marker-plan"), "{body}");
     assert!(body["deadlocks"].as_array().unwrap().is_empty(), "{body}");
-    assert!(body["note"].as_str().unwrap().contains("readable absolute native event-file configuration"), "{body}");
+    assert!(body["note"].as_str().unwrap().contains("couldn't read the event file"), "{body}");
     tokio::time::timeout(Duration::from_secs(5), peer).await.unwrap().unwrap();
 }
 
