@@ -2,12 +2,11 @@
 //!
 //! It blames nobody. The end of a chain is a session, and the statement next to it is only what it ran at that moment.
 use super::earlier_texts::EarlierRead;
+use super::last_request::transaction_start;
 use super::waits::{WaitGroup, Waits, is_own_request, session_party, waited_ms};
 use culprit_model::{
     ActivityKey, Counter, Result,
-    derived_diagnosis::{
-        DerivedParticipantRole as Role, DerivedSessionState, DerivedTransactionStart, DerivedUnseen, DerivedWaitBasis,
-    },
+    derived_diagnosis::{DerivedParticipantRole as Role, DerivedSessionState, DerivedUnseen, DerivedWaitBasis},
     plan::DefinitionPayload,
     wait_resources::{ObservedWaitResource, WaitResourceKind},
 };
@@ -18,7 +17,7 @@ use culprit_protocol::{
         ChainAnswer, ChainMember, LockTaker, NativeSessionDetails, PreviousRequest, RequestCode, RequestPoint,
         RequestWork,
     },
-    blocking::{WaitNode, WaitPosition},
+    blocking::{BlockingClassifier, WaitNode, WaitPosition},
     derived_diagnosis::participants::{
         DerivedActor, DerivedEarlierText, DerivedParticipant, DerivedParticipants, DerivedRelation, DerivedSharedWait,
         DerivedSighting, DerivedStatementProof, DerivedStatementSupport, DerivedWaitBlocker, DerivedWaitCount,
@@ -113,10 +112,11 @@ pub fn taking_part<N: NativeSessionDetails + Clone, L: ActivityLock + Clone>(
     seen: &SeenAt<'_, '_, RequestPoint<N, L>>,
     key: &ActivityKey,
     resource: Option<&ObservedWaitResource>,
+    classifier: &(impl BlockingClassifier + ?Sized),
 ) -> Result<DerivedParticipants> {
     let waits = Waits::for_anything(seen.index, seen.sees_every_session);
     let (groups, candidates) = candidates(seen, &waits, key, resource);
-    let case = Case { seen, groups, candidates };
+    let case = Case { seen, groups, candidates, start_times_round_to_ms: classifier.start_times_round_to_ms() };
     largest_that_fits(|most| case.listing(most))
 }
 
@@ -179,6 +179,7 @@ struct Case<'c, 'f, 'a, N, L> {
     seen: &'c SeenAt<'f, 'a, RequestPoint<N, L>>,
     groups: Vec<&'c WaitGroup<'a, RequestPoint<N, L>>>,
     candidates: Vec<Candidate<'a, RequestPoint<N, L>>>,
+    start_times_round_to_ms: u64,
 }
 
 struct Candidate<'a, Row> {
@@ -364,7 +365,7 @@ impl<N: NativeSessionDetails + Clone, L: ActivityLock + Clone> Case<'_, '_, '_, 
         }
         for transaction in participant.sightings.iter_mut().filter_map(|sighting| sighting.transaction.as_mut()) {
             transaction.id = row.open_transaction().map(str::to_owned);
-            transaction.began = began(row);
+            transaction.began = transaction_start(row, self.start_times_round_to_ms);
         }
         let answer = self.seen.answers.and_then(|result| result.answer_about(row));
         Some(match answer {
@@ -535,16 +536,6 @@ fn with_lock(
         }
         // Without the lock that it is about, an answer proves nothing.
         (None, _) | (Some(_), None) => Ok(participant),
-    }
-}
-
-/// Whether the transaction is older than what the session runs now. Equal times don't say which of them came first.
-fn began<N, L>(row: &RequestPoint<N, L>) -> Option<DerivedTransactionStart> {
-    row.key.request.as_ref()?;
-    match row.transaction_age_ms?.cmp(&row.elapsed_ms?) {
-        std::cmp::Ordering::Greater => Some(DerivedTransactionStart::BeforeRequest),
-        std::cmp::Ordering::Less => Some(DerivedTransactionStart::DuringRequest),
-        std::cmp::Ordering::Equal => None,
     }
 }
 

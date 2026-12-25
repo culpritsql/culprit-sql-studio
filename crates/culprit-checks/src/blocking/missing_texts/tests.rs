@@ -1,7 +1,7 @@
 use super::*;
 use crate::blocking::{
     SeenAt,
-    made_up_engine::{Point, focus_on, idle_session, index, receipt, request, session_owner, waits_on},
+    made_up_engine::{ENGINE, Point, focus_on, idle_session, index, receipt, request, session_owner, waits_on},
     taking_part,
 };
 use culprit_model::ErrorCode;
@@ -19,7 +19,7 @@ fn chain(text: DefinitionPayload) -> DerivedParticipants {
     let receipts: BTreeMap<_, _> = rows.iter().zip(&receipts).map(|(row, one)| (row.key.clone(), one)).collect();
     let index = index(&rows);
     let seen = SeenAt::new(&index, &receipts, "2026-11-13T11:00:00.1Z", true);
-    taking_part(&seen, &rows[0].key, None).unwrap()
+    taking_part(&seen, &rows[0].key, None, &ENGINE).unwrap()
 }
 
 fn said(

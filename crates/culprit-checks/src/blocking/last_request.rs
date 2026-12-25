@@ -21,7 +21,7 @@ pub(crate) fn lock_start<S: ActivitySession, L: ActivityLock>(
     if waits.any(|wait| is_for_a_session_lock(wait, classifier)) {
         return None;
     }
-    transaction_start(holder, classifier)
+    transaction_start(holder, classifier.start_times_round_to_ms())
 }
 
 fn is_for_a_session_lock<L>(wait: &ActivityWait<L>, classifier: &(impl BlockingClassifier + ?Sized)) -> bool {
@@ -31,14 +31,15 @@ fn is_for_a_session_lock<L>(wait: &ActivityWait<L>, classifier: &(impl BlockingC
     resources.any(|resource| classifier.lock_can_belong_to_session(wait.native_type.as_deref(), resource))
 }
 
-/// Both ages are from one row, so they were measured at the same moment.
-fn transaction_start<S, L>(
+/// Whether a transaction is older than what its session runs, or ran last. Both ages are from one row, so they were
+/// measured at the same moment. Times that differ by no more than what the server rounds say nothing.
+pub(super) fn transaction_start<S, L>(
     row: &ActivityPoint<S, L>,
-    classifier: &(impl BlockingClassifier + ?Sized),
+    start_times_round_to_ms: u64,
 ) -> Option<DerivedTransactionStart> {
     let request = if row.idle { row.last_request_age_ms } else { row.key.request.as_ref().and(row.elapsed_ms) };
     let (transaction, request) = (row.transaction_age_ms?.get(), request?.get());
-    if transaction.abs_diff(request) <= classifier.start_times_round_to_ms() {
+    if transaction.abs_diff(request) <= start_times_round_to_ms {
         None
     } else if transaction > request {
         Some(DerivedTransactionStart::BeforeRequest)
@@ -76,14 +77,14 @@ mod tests {
             (Some(5_000), None, None),
         ] {
             let holder = aged(idle_session("43"), transaction, last);
-            assert_eq!(transaction_start(&holder, &ENGINE), start, "{transaction:?} {last:?}");
+            assert_eq!(transaction_start(&holder, 10), start, "{transaction:?} {last:?}");
         }
         // This request has been running for 4 seconds. When the one before it began doesn't matter.
         for (transaction, start) in [(9_000, BeforeRequest), (3_000, DuringRequest)] {
             let mut running = aged(request("43"), Some(transaction), Some(6_000));
-            assert_eq!(transaction_start(&running, &ENGINE), Some(start));
+            assert_eq!(transaction_start(&running, 10), Some(start));
             running.key.request = None;
-            assert_eq!(transaction_start(&running, &ENGINE), None, "nothing says what it runs");
+            assert_eq!(transaction_start(&running, 10), None, "nothing says what it runs");
         }
     }
 

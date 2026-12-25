@@ -1,14 +1,16 @@
 use super::*;
 use crate::{
     blocking::made_up_engine::{
-        Point, after_request, focus_on, idle_session, in_transaction, index, receipt, request, session_owner, text_of,
-        waits_on,
+        ENGINE, Point, after_request, focus_on, idle_session, in_transaction, index, receipt, request, session_owner,
+        text_of, waits_on,
     },
     case::Case as WholeCase,
 };
 use culprit_model::{
     NativeIdentity,
-    derived_diagnosis::{DerivedAttributionStatus as Status, DerivedLockBasis, DerivedObjectKind},
+    derived_diagnosis::{
+        DerivedAttributionStatus as Status, DerivedLockBasis, DerivedObjectKind, DerivedTransactionStart,
+    },
     plan::{ActivityClient, PayloadUnavailable},
     wait_resources::WaitResourceKind,
 };
@@ -30,7 +32,7 @@ fn seen<T>(rows: &[Point], complete: bool, look: impl FnOnce(SeenAt<'_, '_, Poin
 }
 
 fn read(rows: &[Point], complete: bool, key: &ActivityKey, page: Option<&ObservedWaitResource>) -> DerivedParticipants {
-    let taken = seen(rows, complete, |seen| taking_part(&seen, key, page).unwrap());
+    let taken = seen(rows, complete, |seen| taking_part(&seen, key, page, &ENGINE).unwrap());
     assert!(taken.is_valid());
     taken
 }
@@ -259,16 +261,22 @@ fn long_statements_take_the_place_of_other_waiters_and_never_that_of_the_head() 
 
 #[test]
 fn a_transaction_that_began_before_its_request_says_so() {
-    let began = |age: Option<u64>| {
-        let mut head = in_transaction(request("51"), "9001");
+    let head_began = |mut head: Point, age: Option<u64>| {
         head.transaction_age_ms = age.map(Counter::new);
         let rows = [behind("60", session("51"), 900), head];
         let taken = read(&rows, true, &rows[0].key, None);
         taken.get("51").unwrap().sightings[0].transaction.as_ref().unwrap().began
     };
+    let began = |age| head_began(in_transaction(request("51"), "9001"), age);
     assert_eq!(began(Some(9_000)), Some(DerivedTransactionStart::BeforeRequest));
     assert_eq!(began(Some(1_000)), Some(DerivedTransactionStart::DuringRequest));
     assert_eq!((began(Some(4_000)), began(None)), (None, None));
+    assert_eq!((began(Some(4_010)), began(Some(3_990))), (None, None), "the server rounds both times");
+
+    let mut idle = in_transaction(idle_session("51"), "9001");
+    idle.last_request_age_ms = Some(Counter::new(4_000));
+    assert_eq!(head_began(idle.clone(), Some(9_000)), Some(DerivedTransactionStart::BeforeRequest));
+    assert_eq!(head_began(idle, Some(3_000)), Some(DerivedTransactionStart::DuringRequest));
 }
 
 /// The poll of an engine that names no blocker, and the later question that does.
@@ -314,7 +322,7 @@ fn asked(rows: &[Point], answers: &[(&Point, &str)]) -> ActivityBlockingFocusRes
 }
 
 fn read_with(rows: &[Point], result: &ActivityBlockingFocusResult<Point>) -> DerivedParticipants {
-    seen(rows, true, |seen| taking_part(&seen.with_answers(Some(result)), &rows[0].key, None).unwrap())
+    seen(rows, true, |seen| taking_part(&seen.with_answers(Some(result)), &rows[0].key, None, &ENGINE).unwrap())
 }
 
 fn shown<'t>(taken: &'t DerivedParticipants, id: &str) -> Option<&'t str> {
@@ -498,7 +506,7 @@ fn a_head_that_goes_on_between_the_poll_and_the_read_is_named_without_a_confirme
     let first = read_with(&poll, &result);
     let next = runs("next", "DELETE orders", "9002");
     let later = seen(&next, true, |seen| {
-        taking_part(&SeenAt { at: "2026-11-13T11:00:01Z", ..seen }, &next[0].key, None).unwrap()
+        taking_part(&SeenAt { at: "2026-11-13T11:00:01Z", ..seen }, &next[0].key, None, &ENGINE).unwrap()
     });
     assert_eq!((shown(&first, "61"), shown(&later, "61")), (Some("UPDATE orders"), Some("DELETE orders")));
     for readings in [vec![&first, &later], vec![&later, &first], vec![&first]] {

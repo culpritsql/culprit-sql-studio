@@ -193,7 +193,7 @@ impl<'a> IncidentExplanations<'a> {
             case.miss_the_earlier_answer();
         }
         // Whoever was there when it opened keeps its place. Every later answer adds to it.
-        case.add(self.opening(episode)?)?;
+        case.add(self.opening(episode, roster)?)?;
         if let Some(selected) = report {
             case.add(from_report(selected, episode, &self.jobs, roster, rankings)?)?;
         }
@@ -244,9 +244,9 @@ impl<'a> IncidentExplanations<'a> {
 
     /// What was there when the incident opened, also if every later question found nothing: everybody whom the poll saw,
     /// or the statement that was measured.
-    fn opening(&self, episode: &DiagnosticEpisode) -> Result<Explanation> {
+    fn opening(&self, episode: &DiagnosticEpisode, roster: &Roster) -> Result<Explanation> {
         let mut opening = Explanation::default();
-        if let Some(seen) = self.first_reading(episode)? {
+        if let Some(seen) = self.first_reading(episode, roster)? {
             opening.participants = seen;
         } else if episode.signal.heavy_statement().is_none()
             // Its report has the whole hour, and names it with all its queries.
@@ -257,7 +257,7 @@ impl<'a> IncidentExplanations<'a> {
         Ok(opening)
     }
 
-    fn first_reading(&self, episode: &DiagnosticEpisode) -> Result<Option<DerivedParticipants>> {
+    fn first_reading(&self, episode: &DiagnosticEpisode, roster: &Roster) -> Result<Option<DerivedParticipants>> {
         // An incident about one task starts at its page. The request belongs to the poll that the page was read for, and
         // no later request can stand in for it.
         let opened = episode.signal.task_point().map_or(&episode.first, |point| point.parent);
@@ -266,13 +266,14 @@ impl<'a> IncidentExplanations<'a> {
         if episode.signal.activity_key() != Some(&actor.key) {
             return Err(locate_error!(invalid()));
         }
+        let owner = roster.require(&poll.source().target.engine())?;
         let recorded = activity::recorded(poll)?;
         let frame = recorded.frame()?;
         let resource = episode.signal.contended_resource();
         let answers = self.answers(episode)?;
         let earlier = self.texts(episode.earlier_texts.as_ref())?;
         let seen = SeenAt::from(&frame).with_answers(answers).with_earlier(earlier);
-        culprit_checks::blocking::taking_part(&seen, &actor.key, resource).map(Some)
+        culprit_checks::blocking::taking_part(&seen, &actor.key, resource, owner.spec()).map(Some)
     }
 
     /// What the server said about the chain when it was asked for this incident.

@@ -13,7 +13,10 @@ use culprit_protocol::{
         ActivityBlockingFocusResult, ActivityFrameEvidence, ActivityLock, BlockingClosureDescription,
         BlockingClosureStatus, NativeSessionDetails, RequestPoint,
     },
-    blocking::queue::{MetadataQueueCascade, MetadataQueueEvidence},
+    blocking::{
+        BlockingClassifier,
+        queue::{MetadataQueueCascade, MetadataQueueEvidence},
+    },
     derived_diagnosis::participants::{
         DerivedParticipant, DerivedParticipants, DerivedStatementProof, DerivedWaitBlocker, DerivedWaitEdge,
     },
@@ -25,6 +28,7 @@ pub(crate) fn around_the_waiter<N, L, Source, Resource, Candidate>(
     frame: &ActivityFrameEvidence<'_, RequestPoint<N, L>, Source>,
     result: &ActivityBlockingFocusResult<RequestPoint<N, L>>,
     queue: &MetadataQueueEvidence<Resource, Candidate>,
+    classifier: &impl BlockingClassifier,
 ) -> Result<DerivedParticipants>
 where
     N: NativeSessionDetails + Clone,
@@ -35,7 +39,7 @@ where
     }
     let read_complete = frame.read_complete();
     let seen = SeenAt { sees_every_session: came_to_every_end(&result.closure, read_complete), ..frame.into() };
-    named(&seen, &result.focus.original.key, queue, read_complete)
+    named(&seen, &result.focus.original.key, queue, read_complete, classifier)
 }
 
 /// This read follows the waits from one request on and never lists the other sessions. Once it came to every end, it has
@@ -49,12 +53,13 @@ fn named<N: NativeSessionDetails + Clone, L: ActivityLock + Clone, Resource, Can
     waiter: &ActivityKey,
     queue: &MetadataQueueEvidence<Resource, Candidate>,
     read_complete: bool,
+    classifier: &impl BlockingClassifier,
 ) -> Result<DerivedParticipants> {
     if !seen.index.by_key().contains_key(waiter) {
         let missing = if read_complete { Err(CollectionStop::InvalidPage.error()) } else { Ok(()) };
         return missing.map(|()| DerivedParticipants::default());
     }
-    let mut taken = taking_part(seen, waiter, None)?;
+    let mut taken = taking_part(seen, waiter, None, classifier)?;
     for cascade in queue.affecting(waiter) {
         Queue { seen, cascade }.add_to(&mut taken, waiter)?;
     }
@@ -131,7 +136,7 @@ mod tests {
     use crate::{
         blocking::{
             SeenAt,
-            made_up_engine::{Point, focus_on, idle_session, index, receipt, request, session_owner, waits_on},
+            made_up_engine::{ENGINE, Point, focus_on, idle_session, index, receipt, request, session_owner, waits_on},
         },
         case::Case,
     };
@@ -171,7 +176,7 @@ mod tests {
         let receipts: BTreeMap<ActivityKey, &DiagnosticEvidenceRef> =
             cited.iter().map(|(key, receipt)| (key.clone(), receipt)).collect();
         let seen = SeenAt::new(index, &receipts, AT, true);
-        named(&seen, &waiter.key, queue, read_complete).ok()
+        named(&seen, &waiter.key, queue, read_complete, &ENGINE).ok()
     }
 
     fn no_queue() -> Queue {
@@ -231,7 +236,7 @@ mod tests {
             let sees_every_session = came_to_every_end(&result.closure, read_complete);
             let rows_by_key = index(&rows);
             let seen = SeenAt::new(&rows_by_key, &receipts, AT, sees_every_session);
-            let taken = named(&seen, &rows[0].key, &no_queue(), read_complete).unwrap();
+            let taken = named(&seen, &rows[0].key, &no_queue(), read_complete, &ENGINE).unwrap();
             assert!(session(&taken, "43").is(role), "{status:?} {read_complete}");
         }
     }

@@ -67,9 +67,7 @@ impl<S: NativeSessionDetails + Clone, L: ActivityLock + Clone, Source>
                 if let Some(chain) = root.idle_transaction(self.frame.index()) {
                     explain_idle_transaction(chain, profile, &mut answer);
                     let index = self.frame.index();
-                    if let Some(head) = root.head_row(index) {
-                        add_last_request(index, head, profile, &mut answer);
-                    }
+                    add_last_request(index, root.head_row(index), profile, &mut answer);
                 }
                 if let Some((head, wait, lock)) = root.direct_lock()
                     && let Some((mechanism, action)) = native_guidance(head, wait, lock)
@@ -91,7 +89,8 @@ impl<S: NativeSessionDetails + Clone, L: ActivityLock + Clone, Source>
         explanation.add_limits(report.limitations);
         explanation.add_limits(report.metadata_queue.limitations);
         explanation.add_limits(report.output_retention.limitations);
-        explanation.participants = around_the_waiter(self.frame, self.result, &report.metadata_queue.evidence)?;
+        let queue = &report.metadata_queue.evidence;
+        explanation.participants = around_the_waiter(self.frame, self.result, queue, profile)?;
         Ok(explanation)
     }
 }
@@ -114,12 +113,13 @@ fn specialized<'a, Resource, Candidate, Relation>(
 /// What the head ran last, and whether that can have taken the lock. Two start times prove nothing, so it stays a guess.
 fn add_last_request<S: ActivitySession, L: ActivityLock>(
     index: &ActivityIndex<'_, ActivityPoint<S, L>>,
-    head: &ActivityPoint<S, L>,
+    head: Option<&ActivityPoint<S, L>>,
     classifier: &impl BlockingClassifier,
     explanation: &mut IncidentExplanation,
 ) {
-    let began = lock_start(index, head, classifier);
-    let words = last_request_of_holder(began, head.previous.as_ref().and_then(PreviousRequest::module));
+    let began = head.and_then(|head| lock_start(index, head, classifier));
+    let previous = head.and_then(|head| head.previous.as_ref());
+    let words = last_request_of_holder(began, previous.and_then(PreviousRequest::module));
     match began {
         Some(_) => explanation.claim(DerivedClaimKind::Hypothesis, words),
         None => explanation.add_limitation(words),

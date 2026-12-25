@@ -159,7 +159,7 @@ fn an_idle_head_says_what_it_ran_last() {
         waiter.wait.as_mut().unwrap().native_type = Some(wait.into());
         let rows = [head, waiter];
         let mut explanation = IncidentExplanation::default();
-        add_last_request(&index(&rows), &rows[0], &ENGINE, &mut explanation);
+        add_last_request(&index(&rows), Some(&rows[0]), &ENGINE, &mut explanation);
         assert!(explanation.participants.entries.is_empty(), "it blames nobody");
         let limits: Vec<_> = explanation.limitations.iter().map(Message::render).collect();
         let claims: Vec<_> = explanation.claims.iter().map(|(kind, words)| (*kind, words.render())).collect();

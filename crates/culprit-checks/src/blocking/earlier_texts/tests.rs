@@ -1,6 +1,6 @@
 use super::*;
 use crate::blocking::{
-    made_up_engine::{Point, focus_on, index, receipt, request, session_owner, text_of, waits_on},
+    made_up_engine::{ENGINE, Point, focus_on, index, receipt, request, session_owner, text_of, waits_on},
     taking_part, watched,
 };
 use culprit_model::{
@@ -71,7 +71,7 @@ fn a_text_of_an_earlier_read_belongs_only_to_the_same_name_with_the_same_hash() 
     let earlier = || EarlierRead { result: &result, read_at: READ_AT, capture: &capture };
     let shown = |row: Point| {
         let rows = chain(row, runs("51", "other", Some("CD")));
-        poll(&rows, |seen| taking_part(&seen.with_earlier(Some(earlier())), &rows[0].key, None).unwrap())
+        poll(&rows, |seen| taking_part(&seen.with_earlier(Some(earlier())), &rows[0].key, None, &ENGINE).unwrap())
     };
     let taken = shown(runs("60", "handle:1", Some("AB")));
     let statement = taken.get("60").unwrap().statements[0].statement();
@@ -100,7 +100,8 @@ fn the_read_of_the_incident_itself_counts_more_than_an_earlier_one() {
     ] {
         own.answers = vec![answered(&rows[0], answer)];
         let taken = poll(&rows, |seen| {
-            taking_part(&seen.with_answers(Some(&own)).with_earlier(Some(earlier())), &rows[0].key, None).unwrap()
+            taking_part(&seen.with_answers(Some(&own)).with_earlier(Some(earlier())), &rows[0].key, None, &ENGINE)
+                .unwrap()
         });
         let statement = taken.get("60").unwrap().statements[0].statement();
         assert_eq!(text_of(&statement.sql), Some(expected));
