@@ -2,7 +2,7 @@
 //! disk that takes longer than a read may wait for its start. The question is asked all the same, and only once. The same
 //! is true if only the archive has the evidence, and the archive is away.
 
-use super::scripted_server::{Collector, Owner, Server, Wait};
+use super::scripted_server::{Collector, Owner, Server, Wait, string};
 use super::shard::Accepted;
 use super::*;
 use culprit_admission::disk::slow::{self, Disk};
@@ -123,6 +123,10 @@ async fn a_question_is_asked_once_however_slow_the_disk_is() {
     let writes = [100, 1_000, 2_000, 5_000].map(|ms| Disk { piece: Duration::ZERO, write: MS(ms) });
     for disk in pieces.into_iter().chain(writes) {
         let seen = on(disk, vec![wait(101, "7:1:4144"); 100], 1).await;
+        println!(
+            "{:?} a piece, {:?} a write: asked after {:?}, gap {:?}",
+            disk.piece, disk.write, seen.after, seen.gap
+        );
         let complete = |status: &CollectionStatus| *status == CollectionStatus::Complete;
         let asked_once = seen.asked == 1 && seen.questions.iter().map(|(status, _)| status).all(complete);
         let quick_enough = disk.piece <= QUICK_ENOUGH.piece && disk.write <= QUICK_ENOUGH.write;
@@ -149,35 +153,56 @@ async fn one_incident_after_the_other_gets_its_answer_on_a_slow_disk() {
     assert!(seen.polls.iter().all(complete) && seen.gap <= ON_TIME, "{seen:#?}");
 }
 
-/// How long the archive is away.
-const AWAY: Duration = Duration::from_secs(3_600);
+/// How long the archive is away. The case of a page is over once the polls saw nobody wait for it for fifteen minutes, so
+/// the answer has to come before that.
+const AWAY: Duration = Duration::from_secs(300);
 /// Nobody asks a silent archive again before six minutes are over.
 const ASKED_AGAIN: Duration = Duration::from_secs(420);
+const PAGE: &str = "7:1:4144";
 
-/// The first process ends right after its first polls, before it asks. The next one only delivers, and then the disk is
-/// lost. By then the request goes on without the page. So no later poll sees the wait, and only the archive has what the
-/// question is about.
-#[tokio::test(start_paused = true)]
-async fn a_question_waits_for_a_silent_archive_and_no_poll_waits_with_it() {
-    let shop = Server::new(SHOP, vec![wait(101, "7:1:4144"); 100]);
+/// The first process ends right after its first polls, before it asks about the page wait that one of them saw. Then
+/// everything reaches the archive, and the request goes on without the page.
+async fn stopped_before_its_question() -> (Collector, Log) {
+    let shop = Server::new(SHOP, vec![wait(101, PAGE); 100]);
     let collector = Collector::with(vec![(shop, "west"), (Server::new(STORE, vec![]), "east")], None).await;
     let log = Log::default();
-    let polled = |database: &str| collector.servers.lock().unwrap()[database].censuses;
     let polled_once = async {
         while log.polls.lock().unwrap().len() < 2 {
             tokio::time::sleep(MS(20)).await;
         }
     };
+    // A question that is already in the queue would keep its original on the disk.
+    slow::becomes(Disk { piece: MS(100), write: Duration::ZERO });
     super::shard::during(&collector.runtime, &collector.config, &log, polled_once).await;
+    slow::becomes(Disk::default());
     collector.delivers_the_rest().await;
     assert_eq!(log.asked(), [""; 0], "the first process has asked already");
     assert!(!collector.delivered().await.incidents(SHOP).is_empty(), "the archive has nothing to ask about");
-    std::fs::remove_dir_all(&collector.config.state).unwrap();
-
-    let polls = [polled(SHOP), polled(STORE)];
-    for later in collector.servers.lock().unwrap().get_mut(SHOP).unwrap().waits.iter_mut().skip(polls[0]).flatten() {
+    let polls = polled(&collector, SHOP);
+    for later in collector.servers.lock().unwrap().get_mut(SHOP).unwrap().waits.iter_mut().skip(polls).flatten() {
         *later = Wait { kind: "SOS_SCHEDULER_YIELD", page: "", owner: Owner::Nobody, ..later.clone() };
     }
+    (collector, log)
+}
+
+fn polled(collector: &Collector, database: &str) -> usize {
+    collector.servers.lock().unwrap()[database].censuses
+}
+
+/// The queue needed room, so only the archive still has what the question is about. The disk is still there, and it
+/// proves which connection recorded that.
+#[tokio::test(start_paused = true)]
+async fn a_question_waits_for_a_silent_archive_and_no_poll_waits_with_it() {
+    let (mut collector, log) = stopped_before_its_question().await;
+    let original = string(collector.delivered().await.waits(SHOP)[0], "ObservationId").to_owned();
+    assert!(collector.local_copies().await.contains(&original), "the incident is still open");
+    // A smaller queue lets the originals of open incidents go.
+    collector.config.limits.max_captures -= 1;
+    collector.delivers_the_rest().await;
+    assert!(!collector.local_copies().await.contains(&original), "it is still on the disk");
+
+    let polled = |database: &str| polled(&collector, database);
+    let polls = [polled(SHOP), polled(STORE)];
     let script = async {
         while [polled(SHOP), polled(STORE)] == polls {
             tokio::time::sleep(MS(20)).await;
@@ -186,7 +211,7 @@ async fn a_question_waits_for_a_silent_archive_and_no_poll_waits_with_it() {
         let gone = Instant::now();
         let mut seen = [SHOP, STORE].map(|database| (database, polled(database), Instant::now(), Duration::ZERO));
         let (mut back, mut answered, mut until) = (None, None, usize::MAX);
-        while polled(SHOP) < until && gone.elapsed() < AWAY * 2 {
+        while polled(SHOP) < until && gone.elapsed() < AWAY * 4 {
             tokio::time::sleep(MS(20)).await;
             for (database, known, last, gap) in &mut seen {
                 if polled(database) > *known {
