@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::{
-    Capability, CheckStatus, LocalizedText,
+    Capability, CheckId, CheckStatus, LocalizedText,
     runtime_measurement::{NativeMeasurementKey, StatementReferences},
 };
 
@@ -131,7 +131,7 @@ impl DerivedOutputGap {
     }
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "state", rename_all = "kebab-case", deny_unknown_fields)]
 #[derive(crate::EngineOwners)]
 #[engine_owners(api = crate)]
@@ -141,9 +141,14 @@ pub enum DerivedOutputCoverage {
     ContextUnavailable {
         reason: DerivedOutputGap,
     },
-    /// No check looks for findings in such a capture.
+    /// No check looks for findings in such a capture, and none has to.
     EvidenceOnly {
         used_for: EvidenceUse,
+    },
+    /// Such a capture could give findings, but no check reads it yet.
+    AwaitsCheck {
+        /// The checks that it is meant for. Empty until one is chosen.
+        checks: Vec<CheckId>,
     },
 }
 
@@ -161,8 +166,6 @@ pub enum EvidenceUse {
     Report,
     /// It describes a server or a pool, and the checks look at one database.
     SharedResource,
-    /// It could give findings, but no check reads it yet.
-    NoCheckYet,
 }
 
 impl EvidenceUse {
@@ -172,18 +175,32 @@ impl EvidenceUse {
             Self::OtherCaptures => crate::t!("view.synthesis.limit.evidence_other_captures"),
             Self::Report => crate::t!("view.synthesis.limit.evidence_report"),
             Self::SharedResource => crate::t!("view.synthesis.limit.evidence_shared_resource"),
-            Self::NoCheckYet => crate::t!("view.synthesis.limit.evidence_no_check"),
         }
     }
 }
 
 impl DerivedOutputCoverage {
-    fn accepts_count(self, count: u32) -> bool {
+    fn accepts_count(&self, count: u32) -> bool {
         matches!(self, Self::Evaluated) || count == 0
+    }
+
+    fn limitation(&self) -> Option<String> {
+        Some(match self {
+            Self::Evaluated => return None,
+            Self::ContextUnavailable { reason } => reason.explanation(),
+            Self::EvidenceOnly { used_for } => used_for.explanation(),
+            Self::AwaitsCheck { checks } if checks.is_empty() => {
+                crate::t!("view.synthesis.limit.evidence_no_check")
+            }
+            Self::AwaitsCheck { checks } => {
+                let names: Vec<_> = checks.iter().map(ToString::to_string).collect();
+                crate::t!("view.synthesis.limit.evidence_awaits_check", checks = crate::format::list(&names))
+            }
+        })
     }
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[derive(crate::EngineOwners)]
 #[engine_owners(api = crate)]
@@ -194,21 +211,17 @@ pub struct DerivedOutputCoverageSet {
 }
 
 impl DerivedOutputCoverageSet {
-    pub fn matches_counts(self, counts: DerivedDiagnosisCounts) -> bool {
+    pub fn matches_counts(&self, counts: DerivedDiagnosisCounts) -> bool {
         self.incidents.accepts_count(counts.incidents)
             && self.findings.accepts_count(counts.findings)
             && self.changes.accepts_count(counts.changes)
     }
 
     /// Catalog wording is projected once in the same declared language as the derived output.
-    pub fn limitations(self) -> Vec<String> {
-        [self.incidents, self.findings, self.changes]
+    pub fn limitations(&self) -> Vec<String> {
+        [&self.incidents, &self.findings, &self.changes]
             .into_iter()
-            .filter_map(|coverage| match coverage {
-                DerivedOutputCoverage::Evaluated => None,
-                DerivedOutputCoverage::ContextUnavailable { reason } => Some(reason.explanation()),
-                DerivedOutputCoverage::EvidenceOnly { used_for } => Some(used_for.explanation()),
-            })
+            .filter_map(DerivedOutputCoverage::limitation)
             .collect()
     }
 }
@@ -503,7 +516,29 @@ impl DerivedCausalRole {
 
 #[cfg(test)]
 mod tests {
-    use super::DerivedAttributionStatus::{self, *};
+    use super::{
+        DerivedAttributionStatus::{self, *},
+        DerivedOutputCoverage,
+    };
+    use crate::CheckId;
+
+    #[test]
+    fn a_capture_without_a_check_names_the_checks_that_it_waits_for() {
+        let limitation = |checks: &[&str]| {
+            let checks = checks.iter().map(|name| CheckId::parse(name).unwrap()).collect();
+            let coverage = DerivedOutputCoverage::AwaitsCheck { checks };
+            assert!(coverage.accepts_count(0));
+            assert!(!coverage.accepts_count(1), "nobody looked, so there is nothing to count");
+            coverage.limitation().unwrap()
+        };
+        assert_eq!(limitation(&[]), "No check looks for findings in captures like the selected one yet.");
+        assert_eq!(
+            limitation(&["compilation-policy", "compile-queue"]),
+            "These checks could look for findings in captures like the selected one, but don't read them yet: \
+             compilation-policy and compile-queue."
+        );
+        assert_eq!(DerivedOutputCoverage::Evaluated.limitation(), None);
+    }
 
     /// Saved rows are compared by this order, so a new status needs its place here.
     fn place(status: DerivedAttributionStatus) -> usize {

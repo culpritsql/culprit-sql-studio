@@ -98,6 +98,7 @@ pub(crate) fn use_in_scan(source: &CollectionDescription) -> Option<ScanUse<()>>
 pub(crate) fn without_findings<Finding>(source: &CollectionDescription) -> ProjectedFindings<Finding> {
     match use_in_scan(source) {
         Some(ScanUse::EvidenceOnly(used_for)) => ProjectedFindings::EvidenceOnly(used_for),
+        Some(ScanUse::AwaitsCheck(checks)) => ProjectedFindings::AwaitsCheck(checks),
         Some(_) if source.target.database().is_none() => ProjectedFindings::EvidenceOnly(EvidenceUse::SharedResource),
         _ => ProjectedFindings::Unavailable(DerivedOutputGap::AnalysisSourceUnavailable),
     }

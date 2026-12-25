@@ -24,7 +24,7 @@ impl<Read: 'static, Source: 'static, Row: 'static> SavedScans<Source, Row> for Y
                 | CheckConstraints | Triggers | Partitions => ScanUse::Shared,
                 StatementDefinitions | RetainedPlans | Objects => ScanUse::EvidenceOnly(EvidenceUse::OtherCaptures),
                 MaintenanceProgress => ScanUse::EvidenceOnly(EvidenceUse::Report),
-                Operational => ScanUse::EvidenceOnly(EvidenceUse::NoCheckYet),
+                Operational => ScanUse::awaits([]),
                 Sequences
                 | Cleanup
                 | Replication

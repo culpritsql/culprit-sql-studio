@@ -39,9 +39,13 @@ fn a_source_keeps_its_kind_and_refuses_a_dataset_of_another_engine() {
 #[test]
 fn mapping_an_answer_changes_only_what_the_engine_reads() {
     assert_eq!(ScanUse::Read(2).map(|read| read + 1), ScanUse::Read(3));
-    for other in
-        [ScanUse::Shared, ScanUse::Registered, ScanUse::EvidenceOnly(EvidenceUse::NoCheckYet), ScanUse::NotCollected]
-    {
-        assert_eq!(other.map(|read: i32| read + 1), other);
+    for other in [
+        ScanUse::Shared,
+        ScanUse::Registered,
+        ScanUse::EvidenceOnly(EvidenceUse::Report),
+        ScanUse::awaits([culprit_model::CheckId::parse("some-check").unwrap()]),
+        ScanUse::NotCollected,
+    ] {
+        assert_eq!(other.clone().map(|read: i32| read + 1), other);
     }
 }

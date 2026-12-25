@@ -86,6 +86,7 @@ fn publish<P: SynthesisProjection>(
         }
         ProjectedFindings::Unavailable(reason) => DerivedOutputCoverage::ContextUnavailable { reason },
         ProjectedFindings::EvidenceOnly(used_for) => DerivedOutputCoverage::EvidenceOnly { used_for },
+        ProjectedFindings::AwaitsCheck(checks) => DerivedOutputCoverage::AwaitsCheck { checks },
     };
     output.changes = projected.changes;
     description.finding_evaluations = evaluations.finish();

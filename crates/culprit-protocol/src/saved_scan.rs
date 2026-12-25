@@ -8,7 +8,7 @@ use crate::{
     wait_semantics::{WaitCounterObservation, counters::WaitCounterRead},
 };
 use culprit_model::{
-    Result, SourceOutcome,
+    CheckId, Result, SourceOutcome,
     derived_diagnosis::EvidenceUse,
     finding::FindingCause,
     posture::UpkeepReading,
@@ -53,7 +53,7 @@ impl<D> SavedSource<D> {
 }
 
 /// How the checks use one kind of capture. Every engine answers for every kind.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ScanUse<Read> {
     /// The engine reads it for a scan.
     Read(Read),
@@ -61,19 +61,26 @@ pub enum ScanUse<Read> {
     Shared,
     /// The engine registered a read of its own for one of its sources.
     Registered,
-    /// No check looks for findings in it. The reason is published.
+    /// No check looks for findings in it, and none has to. The reason is published.
     EvidenceOnly(EvidenceUse),
+    /// It could give findings, but these checks don't read it yet. Empty until a check is chosen.
+    AwaitsCheck(Vec<CheckId>),
     /// The engine never collects it.
     NotCollected,
 }
 
 impl<Read> ScanUse<Read> {
+    pub fn awaits<const N: usize>(checks: [CheckId; N]) -> Self {
+        Self::AwaitsCheck(checks.into())
+    }
+
     pub fn map<T>(self, read: impl FnOnce(Read) -> T) -> ScanUse<T> {
         match self {
             Self::Read(own) => ScanUse::Read(read(own)),
             Self::Shared => ScanUse::Shared,
             Self::Registered => ScanUse::Registered,
             Self::EvidenceOnly(used_for) => ScanUse::EvidenceOnly(used_for),
+            Self::AwaitsCheck(checks) => ScanUse::AwaitsCheck(checks),
             Self::NotCollected => ScanUse::NotCollected,
         }
     }

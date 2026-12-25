@@ -4,6 +4,7 @@ use crate::{
     activity::waits::{database_waits, supports_synchronous_refresh},
     backup_history,
     catalog::database_properties::{DATABASE_PROPERTIES_SOURCE, DatabasePropertiesRead},
+    check_list::MssqlCheck,
     dataset::{DatabaseAnalysis, DatasetRules, MssqlDataset},
     facts::{MssqlFact, selected::SelectedRead, snapshot::SnapshotSample},
     operations::reads::cleanup::RetainedCleanup,
@@ -14,6 +15,7 @@ use crate::{
     },
     snapshot_facts::MssqlSnapshotFacts,
 };
+use culprit_check_kit::{ListedCheck, SharedCheck};
 use culprit_model::{
     Error, Result, derived_diagnosis::EvidenceUse, error_detail::DeliveryProblem, finding::FindingCause, locate_error,
 };
@@ -61,7 +63,7 @@ where
         use DatasetFields::*;
         match source {
             SavedSource::QueryHistory | SavedSource::DeadlockHistory => ScanUse::Shared,
-            SavedSource::ResourceHistory => ScanUse::EvidenceOnly(EvidenceUse::NoCheckYet),
+            SavedSource::ResourceHistory => ScanUse::awaits([MssqlCheck::TierLimit.id()]),
             SavedSource::Activity => ScanUse::EvidenceOnly(EvidenceUse::Incidents),
             SavedSource::Snapshot(dataset) => match dataset {
                 Operational => ScanUse::Read(ScanRead::Rows(operational)),
@@ -73,7 +75,7 @@ where
                     ScanUse::EvidenceOnly(EvidenceUse::Incidents)
                 }
                 Jobs => ScanUse::EvidenceOnly(EvidenceUse::Report),
-                Replication => ScanUse::EvidenceOnly(EvidenceUse::NoCheckYet),
+                Replication => ScanUse::awaits([SharedCheck::ReplicaLag.id()]),
                 StatementCounters | StatementDefinitions | Sequences | MaintenanceProgress => ScanUse::NotCollected,
                 Native(dataset) => dataset.scan_use().map(|analysis| match analysis {
                     DatabaseAnalysis::PlanCache => ScanRead::Rows(plan_cache),

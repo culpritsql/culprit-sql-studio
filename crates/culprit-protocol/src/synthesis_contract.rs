@@ -113,7 +113,7 @@ use crate::derived_diagnosis::{
 use crate::synthesis_output_budget::OutputBudget;
 use culprit_model::derived_diagnosis::{CollectedAnalysisLimit, DerivedContextIssue, DerivedOutputGap, EvidenceUse};
 use culprit_model::reports::jobs::NativeJobIdentity;
-use culprit_model::{CheckAssessment, finding::LockedCheck};
+use culprit_model::{CheckAssessment, CheckId, finding::LockedCheck};
 
 /// One assessed population, including the unavailability facts behind its locked checks.
 /// The scope and catalog indexes refer to the caller's authenticated original order.
@@ -138,8 +138,10 @@ pub enum ProjectedFindings<Finding> {
     Evaluated(Vec<Finding>),
     /// A check reads such captures, but this one lacks what it needs.
     Unavailable(DerivedOutputGap),
-    /// No check looks for findings in such a capture.
+    /// No check looks for findings in such a capture, and none has to.
     EvidenceOnly(EvidenceUse),
+    /// Such a capture could give findings, but these checks don't read it yet.
+    AwaitsCheck(Vec<CheckId>),
 }
 
 /// A family that ran and returned no rows is different from one without a usable source.

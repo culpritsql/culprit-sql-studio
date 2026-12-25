@@ -1398,6 +1398,7 @@
   "view.synthesis.context.unavailable_original": "Some original evidence could not be read. Related query or cause details may be missing.",
   "view.synthesis.limit.analysis_source": "The selected captures do not contain the evidence needed to evaluate findings.",
   "view.synthesis.limit.catalog_comparison": "Comparable before and after catalog captures were unavailable. Changes were not evaluated.",
+  "view.synthesis.limit.evidence_awaits_check": "These checks could look for findings in captures like the selected one, but don't read them yet: {checks}.",
   "view.synthesis.limit.evidence_incidents": "The selected capture explains incidents. No check looks for findings in it.",
   "view.synthesis.limit.evidence_no_check": "No check looks for findings in captures like the selected one yet.",
   "view.synthesis.limit.evidence_other_captures": "The selected capture adds details to other captures. No check looks for findings in it alone.",

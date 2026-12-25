@@ -51,9 +51,9 @@ use culprit_evidence::delivery::recovery::reopen;
 use culprit_mssql_portable::capture::MssqlDataset;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-const RECORDED_AT: &str = "2020-01-01T12:02:00Z";
+pub(super) const RECORDED_AT: &str = "2020-01-01T12:02:00Z";
 
-fn display() -> DerivedDisplayContext {
+pub(super) fn display() -> DerivedDisplayContext {
     DerivedDisplayContext {
         connection_alias: "Approved operational alias".into(),
         environment: None,
@@ -61,7 +61,7 @@ fn display() -> DerivedDisplayContext {
     }
 }
 
-fn policy() -> ChecksSynthesizer {
+pub(super) fn policy() -> ChecksSynthesizer {
     ChecksSynthesizer::new_in(
         Arc::new(culprit_core::analysis::Pipeline::builtin()),
         "controlled-operational-rules-1",
@@ -75,7 +75,10 @@ fn next_operational_capture() -> u64 {
     NEXT.fetch_add(1, Ordering::SeqCst)
 }
 
-async fn seal_operational(source: CollectionDescription, records: Vec<TelemetryRecord>) -> EvidenceCapture {
+/// The capture after its whole way through the archive, read with its own kind of rows.
+pub(super) async fn seal_operational(source: CollectionDescription, records: Vec<TelemetryRecord>) -> EvidenceCapture {
+    let streams = source.observation.collection().streams();
+    let families: Vec<_> = streams.iter().filter_map(|stream| EvidenceFamily::from_stream(*stream)).collect();
     let fixture = ReadOnlyFixture::capture_at(
         source,
         records,
@@ -88,13 +91,10 @@ async fn seal_operational(source: CollectionDescription, records: Vec<TelemetryR
     let recovery = ObjectRecoveryReader::open(transport.clone(), fixture.contract).await.unwrap();
     let range = reopen(&recovery, &fixture.manifest.range_id).await.unwrap();
     let reader = EvidenceReader::new(fixture.store, Arc::new(ProjectionIndexes::new(transport)));
-    reader
-        .read_capture(&range, &[EvidenceFamily::OperationalSamples], EvidenceReadBudget::default(), None)
-        .await
-        .unwrap()
+    reader.read_capture(&range, &families, EvidenceReadBudget::default(), None).await.unwrap()
 }
 
-fn mssql_database_base(
+pub(super) fn mssql_database_base(
     dataset: SnapshotDataset,
     sources: Vec<StateSourceCoverage>,
     records: u32,

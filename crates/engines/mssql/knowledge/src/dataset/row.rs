@@ -1,6 +1,8 @@
 //! One row per dataset, for what the collection path and the checks have to know about it.
 use super::{DatabaseAnalysis, IncidentFamily, LocalResourceRead, MssqlDataset, UnscopedRead};
+use crate::check_list::MssqlCheck;
 use crate::resources::processor_capture::ProcessorRead;
+use culprit_check_kit::ListedCheck;
 use culprit_model::derived_diagnosis::EvidenceUse;
 use culprit_mssql_portable::capture::MssqlChangeCaptureFamily;
 use culprit_protocol::{TelemetryStream, saved_scan::ScanUse};
@@ -112,7 +114,10 @@ pub(super) fn row(dataset: MssqlDataset) -> Row {
             incident: Some(IncidentFamily::MemoryFailures),
             scan: ScanUse::EvidenceOnly(EvidenceUse::Incidents),
         },
-        MssqlDataset::IndexOperations | MssqlDataset::MissingIndexes => Row {
+        MssqlDataset::MissingIndexes => {
+            Row { scan: ScanUse::awaits([MssqlCheck::MissingIndex.id()]), ..row(MssqlDataset::IndexOperations) }
+        }
+        MssqlDataset::IndexOperations => Row {
             streams: SAMPLES,
             plain_subject: PlainSubject::Any,
             plain_capture: true,
@@ -120,7 +125,12 @@ pub(super) fn row(dataset: MssqlDataset) -> Row {
             commit_point: false,
             local: Some(LocalResourceRead::Catalog),
             incident: None,
-            scan: ScanUse::EvidenceOnly(EvidenceUse::NoCheckYet),
+            scan: ScanUse::awaits([
+                MssqlCheck::HeapTable.id(),
+                MssqlCheck::HotRows.id(),
+                MssqlCheck::LastPageInsert.id(),
+                MssqlCheck::LockEscalations.id(),
+            ]),
         },
         MssqlDataset::QueryCompilation => Row {
             streams: SAMPLES,
@@ -130,7 +140,7 @@ pub(super) fn row(dataset: MssqlDataset) -> Row {
             commit_point: false,
             local: None,
             incident: None,
-            scan: ScanUse::EvidenceOnly(EvidenceUse::NoCheckYet),
+            scan: ScanUse::awaits([MssqlCheck::CompilationPolicy.id(), MssqlCheck::CompileQueue.id()]),
         },
         MssqlDataset::HyperscaleLogComponents => Row {
             streams: SAMPLES,
@@ -240,7 +250,7 @@ pub(super) fn row(dataset: MssqlDataset) -> Row {
             commit_point: false,
             local: None,
             incident: None,
-            scan: ScanUse::EvidenceOnly(EvidenceUse::NoCheckYet),
+            scan: ScanUse::awaits([MssqlCheck::TuningAdvice.id()]),
         },
         MssqlDataset::CachedDefinitions => Row {
             streams: &[TelemetryStream::ObjectDefinitions],
@@ -252,7 +262,7 @@ pub(super) fn row(dataset: MssqlDataset) -> Row {
             incident: None,
             scan: ScanUse::EvidenceOnly(EvidenceUse::OtherCaptures),
         },
-        MssqlDataset::StatementGrants | MssqlDataset::CachedRuntime => Row {
+        MssqlDataset::StatementGrants => Row {
             streams: SAMPLES,
             plain_subject: PlainSubject::Any,
             plain_capture: true,
@@ -260,7 +270,8 @@ pub(super) fn row(dataset: MssqlDataset) -> Row {
             commit_point: false,
             local: None,
             incident: None,
-            scan: ScanUse::EvidenceOnly(EvidenceUse::NoCheckYet),
+            scan: ScanUse::awaits([MssqlCheck::MemoryGrant.id()]),
         },
+        MssqlDataset::CachedRuntime => Row { scan: ScanUse::awaits([]), ..row(MssqlDataset::StatementGrants) },
     }
 }
