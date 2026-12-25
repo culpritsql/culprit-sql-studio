@@ -1478,6 +1478,7 @@ it is: of one database, of its elastic pool or of the server. Only the databases
   stops at the answer. A load of one database is asked for by that database alone, and any other load once for the whole
   group.
 - All other reads and investigations wait 60 seconds, and twice as long after each further refusal, up to 15 minutes.
+  A refusal more than 15 minutes after the last wait ended counts as the first one again.
 - Activity polls don't ask for the load. They go on every minute, and a good one ends no wait.
 
 Only a read that asked for the same load and was let through ends the wait, never an activity poll and never a load that

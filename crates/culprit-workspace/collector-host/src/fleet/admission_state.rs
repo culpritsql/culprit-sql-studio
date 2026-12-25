@@ -250,7 +250,7 @@ impl Load {
 }
 
 /// How long the reads that share a load wait. The time since `ResourceDelays::observed_at` counts.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RestState {
     pub load: Load,
@@ -259,6 +259,8 @@ pub struct RestState {
     pub holds_all: bool,
     pub next_try_ms: u64,
     pub until_ms: u64,
+    /// How long another refusal still makes the next rest longer.
+    pub remembered_ms: u64,
 }
 
 /// One settlement establishes all delays. They must earn the same elapsed time on restart.
@@ -335,6 +337,7 @@ impl ResourceState {
         let loads = self.rests.iter().map(|rest| &rest.load).collect::<BTreeSet<_>>();
         loads.len() == self.rests.len()
             && self.rests.iter().all(|rest| rest.refusals > 0 && u64::from(rest.refusals) <= self.attempts)
+            && self.rests.iter().all(|rest| rest.until_ms <= rest.remembered_ms)
     }
 }
 

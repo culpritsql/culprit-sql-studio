@@ -14,6 +14,10 @@ use super::{
 use crate::fleet::admission_state::{Load, RestState};
 use culprit_model::MeasurementScope;
 
+/// A refusal so long after the end of a rest is about something new. Where no read measures the load, only the time can
+/// show that.
+const FORGOTTEN_AFTER: Duration = MAX_FAILURE_DELAY;
+
 /// What the source's own check of its load said about a read.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct LoadCheck {
@@ -38,11 +42,18 @@ struct Rest {
     next_try: Duration,
     /// Until then nothing else does.
     until: Duration,
+    /// Until then another refusal makes the next rest longer.
+    remembered: Duration,
 }
 
 impl Rest {
     fn renew(&mut self, now: Duration) {
         self.until = self.until.max(now.saturating_add(failure_delay(MIN_RESOURCE_GAP_SECONDS, self.refusals)));
+        self.remembered = self.until.saturating_add(FORGOTTEN_AFTER);
+    }
+
+    fn is_remembered(&self, now: Duration) -> bool {
+        now <= self.remembered
     }
 }
 
@@ -88,12 +99,23 @@ impl Pressure {
         let is_unmeasured = |load: &Load| matches!(load, Load::Unmeasured(_));
         let before = self.rests.iter().filter(|(known, _)| is_unmeasured(known) && is_unmeasured(&load));
         let before = before.map(|(_, rest)| rest.refusals).max().unwrap_or_default();
-        let rest = self.rests.entry(load).or_insert(Rest { refusals: 0, holds_all: false, next_try: now, until: now });
+        let first = Rest { refusals: 0, holds_all: false, next_try: now, until: now, remembered: now };
+        let rest = self.rests.entry(load).or_insert(first);
         rest.holds_all |= !has_check;
         rest.refusals = rest.refusals.max(before).saturating_add(1);
         rest.renew(now);
         self.since = self.since.or(self.concerns_all().then_some(now));
         self.tried(target, now);
+    }
+
+    /// The result says since when the whole pool had rested, if nothing remembered makes it rest any more.
+    fn forget(&mut self, now: Duration) -> Option<Duration> {
+        self.rests.retain(|_, rest| rest.is_remembered(now));
+        self.ended()
+    }
+
+    fn ended(&mut self) -> Option<Duration> {
+        if self.concerns_all() { None } else { self.since.take() }
     }
 
     fn concerns_all(&self) -> bool {
@@ -136,7 +158,7 @@ impl Pressure {
         };
         let rests = std::mem::take(&mut self.rests);
         self.rests = rests.into_iter().filter_map(|(load, rest)| Some((left(load)?, rest))).collect();
-        if self.concerns_all() { None } else { self.since.take() }
+        self.ended()
     }
 
     pub fn state(&self, now: Duration) -> Result<Vec<RestState>> {
@@ -147,9 +169,10 @@ impl Pressure {
                 holds_all: rest.holds_all,
                 next_try_ms: Delay::remaining_ms(rest.next_try, now)?,
                 until_ms: Delay::remaining_ms(rest.until, now)?,
+                remembered_ms: Delay::remaining_ms(rest.remembered, now)?,
             })
         };
-        self.rests.iter().map(state).collect()
+        self.rests.iter().filter(|(_, rest)| rest.is_remembered(now)).map(state).collect()
     }
 
     /// `end` turns a saved wait into its end in this run and refuses one that is longer than its limit.
@@ -161,7 +184,9 @@ impl Pressure {
         let rest = |saved: &RestState| {
             let next_try = end(saved.next_try_ms, RESOURCE_GAP)?;
             let until = end(saved.until_ms, MAX_FAILURE_DELAY)?;
-            Ok((saved.load.clone(), Rest { refusals: saved.refusals, holds_all: saved.holds_all, next_try, until }))
+            let remembered = end(saved.remembered_ms, MAX_FAILURE_DELAY + FORGOTTEN_AFTER)?;
+            let RestState { refusals, holds_all, .. } = *saved;
+            Ok((saved.load.clone(), Rest { refusals, holds_all, next_try, until, remembered }))
         };
         let mut pressure = Self { rests: saved.iter().map(rest).collect::<Result<_>>()?, since: None };
         pressure.since = pressure.concerns_all().then_some(now);
@@ -186,10 +211,11 @@ pub(super) struct AskedRead<'a> {
 impl ResourceAdmission {
     pub(super) fn learn(&mut self, kind: OutcomeKind, load: &LoadCheck, read: AskedRead<'_>, now: Duration) {
         let AskedRead { target, is_poll, has_check } = read;
+        let forgotten = self.pressure.forget(now);
         match kind {
             OutcomeKind::Pressure => self.pressure.refused(load.refused_by, target, has_check, now),
             _ if !load.passed.is_empty() => {
-                if let Some(since) = self.pressure.passed(&load.passed, target) {
+                if let Some(since) = self.pressure.passed(&load.passed, target).or(forgotten) {
                     self.last_reads.rested(since, now);
                 }
             }

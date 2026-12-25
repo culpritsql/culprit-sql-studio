@@ -280,11 +280,41 @@ fn every_load_rests_longer_after_each_refusal_and_a_failed_try_is_repeated_in_a_
     }
     // After any other read that failed, the next one rests as long as after the last refusal.
     for kind in failures {
-        now += 2_000;
+        now += 600;
         resource.learn(kind, &LoadCheck::default(), background("0"), seconds(now));
         assert_eq!(resource.pressure.rests_until("1"), seconds(now + 900));
         assert_eq!(poll(&resource, true), seconds(now + 60));
         assert_eq!(resource.pressure.refusals(), [(&Load::Server, 6)]);
+    }
+}
+
+/// A pool with activity polls only, or an engine without a check of its load.
+#[test]
+fn a_refusal_long_after_the_last_rest_counts_as_the_first_one_even_if_nothing_measures_the_load() {
+    let poll = AskedRead { target: "0", is_poll: true, has_check: false };
+    for (quiet, rest) in [(0, 240), (900, 240), (901, 60), (100_000, 60)] {
+        for restart in [None, Some(200), Some(180 + quiet)] {
+            let mut resource = ResourceAdmission::default();
+            for refused in [0, 60] {
+                resource.learn(OutcomeKind::Pressure, &refused_by(None), poll, seconds(refused));
+            }
+            assert_eq!(resource.pressure.rests_until("0"), seconds(180));
+            let (mut again, mut start) = (180 + quiet, 0);
+            if let Some(restart) = restart.filter(|at| *at <= again) {
+                let saved = resource.pressure.state(seconds(restart)).unwrap();
+                let end = |remaining_ms, maximum| {
+                    let remaining = Duration::from_millis(remaining_ms);
+                    assert!(remaining <= maximum);
+                    Ok(remaining)
+                };
+                // The clock of the new process starts again.
+                resource.pressure = Pressure::restore(&saved, Duration::ZERO, end).unwrap();
+                (again, start) = (again - restart, restart);
+            }
+            resource.learn(OutcomeKind::Pressure, &refused_by(None), poll, seconds(again));
+            let until = resource.pressure.rests_until("0");
+            assert_eq!(until, seconds(again + rest), "{quiet} s after the last rest, restarted at {start}");
+        }
     }
 }
 
@@ -327,13 +357,11 @@ fn a_restart_neither_shortens_nor_lengthens_nor_forgets_a_rest() {
         let pool = &scheduler.resources["west"].pressure;
         let of =
             |job: &ScheduledJob<_>| (job.has_load_check, scheduler.load_allows_at(job).saturating_sub(seconds(since)));
-        (
-            pool.refusals().into_iter().map(|(load, count)| (load.clone(), count)).collect::<Vec<_>>(),
-            scheduler.jobs.iter().map(of).collect::<Vec<_>>(),
-        )
+        (pool.state(seconds(since)).unwrap(), scheduler.jobs.iter().map(of).collect::<Vec<_>>())
     };
     let before = rests(&scheduler, now + 25);
-    assert!(before.0.len() >= 3 && before.0.contains(&(Load::Server, 2)), "{:?}", before.0);
+    let of_server = before.0.iter().find(|rest| rest.load == Load::Server).unwrap();
+    assert!(before.0.len() >= 3 && of_server.refusals == 2, "{:?}", before.0);
     // The process was away for 25 seconds, and its own clock starts again.
     let mut resumed = Scheduler::new(&fleet, "one").unwrap();
     resumed.restore(state.clone(), Duration::ZERO, wall(now as i64 + 25)).unwrap();
@@ -357,19 +385,22 @@ fn a_restart_neither_shortens_nor_lengthens_nor_forgets_a_rest() {
     resumed.restore(state.clone(), Duration::ZERO, wall(at as i64)).unwrap();
     assert_eq!(rests(&resumed, 0), before);
 
-    // A load twice, no refusal, more refusals than reads, and a rest that is longer than any.
+    // A load twice, no refusal, more refusals than reads, a rest that is longer than any, and one that is forgotten too
+    // late or before its end.
     let west = |change: fn(&mut Vec<RestState>)| {
         let mut state = state.clone();
         change(&mut state.resources.get_mut("west").unwrap().rests);
         Scheduler::new(&fleet, "one").unwrap().restore(state, Duration::ZERO, wall(at as i64))
     };
     assert!(west(|_| {}).is_ok());
-    let invalid: [fn(&mut Vec<RestState>); 5] = [
+    let invalid: [fn(&mut Vec<RestState>); 7] = [
         |rests| rests.push(rests[0].clone()),
         |rests| rests[0].refusals = 0,
         |rests| rests[0].refusals = 1_000,
         |rests| rests[0].next_try_ms = 60_001,
         |rests| rests[0].until_ms = 900_001,
+        |rests| rests[0].remembered_ms = 1_800_001,
+        |rests| (rests[0].until_ms, rests[0].remembered_ms) = (2, 1),
     ];
     for change in invalid {
         assert!(west(change).is_err());
@@ -431,4 +462,16 @@ fn a_rest_alone_brings_no_read_before_the_polls_that_waited_as_well() {
     assert_eq!(rest(1_200, 1_679, 3_000), 480);
     assert_eq!(rest(3_000, 3_500, 4_500), 500, "what it had waited before");
     assert_eq!(rest(5_100, 5_000, 5_200), 100, "a turn during the rest counts");
+
+    // A rest that is forgotten excuses nothing that the reads wait after it.
+    for (kind, load, waited) in
+        [(OutcomeKind::Pressure, refused_by(Some(Server)), 3_000), (OutcomeKind::Complete, LoadCheck::default(), 3_100)]
+    {
+        let mut resource = resource.clone();
+        resource.last_reads.record(&history, seconds(6_000));
+        resource.learn(OutcomeKind::Pressure, &refused_by(Some(Server)), background("0"), seconds(6_010));
+        resource.learn(kind, &load, background("0"), seconds(9_000));
+        resource.learn(OutcomeKind::Complete, &passed(&[Server]), background("0"), seconds(9_100));
+        assert_eq!(last(&resource), seconds(9_100 - waited));
+    }
 }
