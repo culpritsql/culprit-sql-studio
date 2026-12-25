@@ -2,12 +2,11 @@
 
 use super::*;
 use crate::collector::outbox::DiagnosticInputRow;
-use culprit_core::telemetry::{EngineSignal, MssqlDiagnosticSignal};
 use culprit_model::locate_error;
 use culprit_model::{ActivityKey, error_detail::CollectionStop, plan::digest};
 use culprit_protocol::RecipePurpose;
 use culprit_protocol::{
-    ActivityCondition, CollectionBudget, CollectionSubject, DiagnosticAnalysisStatus, NativeRecordIdentity,
+    CollectionBudget, CollectionSubject, DiagnosticAnalysisStatus, NativeRecordIdentity,
     collector_fleet::DiagnosticAnalysisIssue,
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -114,14 +113,8 @@ fn general_question(
     rows: &BTreeMap<&ActivityKey, &DiagnosticInputRow>,
     episode: &DiagnosticEpisode,
 ) -> Result<Option<(DiagnosticAnalysisStatus, DiagnosticAnalysisIssue)>> {
-    if !matches!(
-        episode.signal,
-        DiagnosticSignal::Engine(EngineSignal::Mssql(MssqlDiagnosticSignal::PageWait { .. }))
-            | DiagnosticSignal::LockWait { .. }
-            | DiagnosticSignal::Engine(EngineSignal::Mssql(MssqlDiagnosticSignal::RequestMemory { .. }))
-            | DiagnosticSignal::Engine(EngineSignal::Mssql(MssqlDiagnosticSignal::CompilationAdmission { .. }))
-            | DiagnosticSignal::Activity { condition: ActivityCondition::LongRunning, .. }
-    ) || !episode.analysis.needs_work()
+    if !episode.signal.asks_about_its_request()
+        || !episode.analysis.needs_work()
         || episode.latest.capture_ref() != input.parent
     {
         return Ok(None);

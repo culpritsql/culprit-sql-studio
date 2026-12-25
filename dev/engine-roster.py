@@ -777,6 +777,7 @@ def render_knowledge_union(manifest: Manifest) -> str:
             *answer("is_valid(&self) -> bool", f"{contract}::OwnSignal::is_valid(own)"),
             *answer("activity_key(&self) -> &::culprit_model::ActivityKey", f"{contract}::OwnSignal::activity_key(own)"),
             *answer(f"name(&self) -> {contract}::SignalName", f"{contract}::OwnSignal::name(own)"),
+            *answer(f"general_question(&self) -> {contract}::GeneralQuestion", f"{contract}::OwnSignal::general_question(own)"),
             "            #[allow(unreachable_patterns, reason = \"One engine alone may have such signals\")]",
             "            fn continues(&self, ongoing: &Self) -> bool {",
             "                match (self, ongoing) {",

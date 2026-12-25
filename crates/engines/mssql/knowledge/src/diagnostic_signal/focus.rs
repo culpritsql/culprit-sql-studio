@@ -17,11 +17,6 @@ use culprit_protocol::{
 pub const BEFORE_CURRENT_WORK: MssqlFocusedRecipeKind = MssqlFocusedRecipeKind::PageWaitTasks;
 
 impl MssqlDiagnosticSignal {
-    /// A primary report and a separately enrolled source read have independent lifecycles.
-    pub fn has_primary_question(&self) -> bool {
-        self.primary_questions(None).iter().any(Option::is_some)
-    }
-
     /// Once the page is known, prefer investigating its writers before repeating the wait lookup.
     pub fn primary_questions(&self, report: Option<&MssqlDiagnosticReport>) -> [Option<MssqlFocusedRecipeKind>; 2] {
         use MssqlFocusedRecipeKind as Recipe;

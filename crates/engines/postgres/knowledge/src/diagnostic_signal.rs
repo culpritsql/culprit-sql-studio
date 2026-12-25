@@ -2,7 +2,7 @@
 use crate::transaction_metadata::TransactionMetadataWait;
 use culprit_check_kit::{
     incident_limit::{IncidentLimit, Trouble, WaitLimit},
-    own_signals::{OwnSignal, SignalName},
+    own_signals::{GeneralQuestion, OwnSignal, SignalName},
 };
 use culprit_model::{ActivityKey, ActivityScopeBasis, NativeIdentity, wait_resources::ObservedWaitResource};
 use culprit_protocol::activity::ActivityPoint;
@@ -58,6 +58,11 @@ impl OwnSignal for PostgresDiagnosticSignal {
     /// Only the same signal carries a case on.
     fn continues(&self, _: &Self) -> bool {
         false
+    }
+
+    fn general_question(&self) -> GeneralQuestion {
+        let Self::TransactionMetadataWait { .. } = self;
+        GeneralQuestion::Nothing
     }
 
     fn name(&self) -> SignalName {

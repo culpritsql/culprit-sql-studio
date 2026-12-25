@@ -2,7 +2,7 @@
 use crate::request_work::page_waits::MssqlPageTaskWait;
 use culprit_check_kit::{
     incident_limit::{IncidentLimit, Trouble, WaitLimit},
-    own_signals::{OwnSignal, SignalName},
+    own_signals::{GeneralQuestion, OwnSignal, SignalName},
 };
 use culprit_model::wait_resources::{ObservedWaitResource, WaitResourceKind};
 use culprit_model::{ActivityKey, ActivityScopeBasis, NativeIdentity};
@@ -192,6 +192,15 @@ impl OwnSignal for MssqlDiagnosticSignal {
             && self.activity_key() == ongoing.activity_key()
             && matches!(before, RequestWork::Code(_))
             && before.goes_on_as(self.work())
+    }
+
+    fn general_question(&self) -> GeneralQuestion {
+        match self {
+            // The poll saw the request. Which task waited for which page comes from the page of tasks.
+            Self::PageTaskWait { .. } => GeneralQuestion::AboutItsEvidence,
+            _ if self.primary_questions(None).iter().any(Option::is_some) => GeneralQuestion::AboutTheRequest,
+            _ => GeneralQuestion::Nothing,
+        }
     }
 
     fn name(&self) -> SignalName {

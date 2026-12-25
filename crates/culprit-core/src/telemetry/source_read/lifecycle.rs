@@ -7,6 +7,7 @@ use crate::telemetry::{
     DiagnosticEpisode, DiagnosticFocus, DiagnosticFocusPlan, DiagnosticInvestigationIntent, DiagnosticSignal,
     EngineSignal,
 };
+use culprit_check_kit::own_signals::{GeneralQuestion, OwnSignal};
 use culprit_protocol::DiagnosticCaptureRef;
 use culprit_protocol::source_read::{EpisodeQuestion, ReadProgress};
 use culprit_protocol::{
@@ -188,8 +189,23 @@ impl DiagnosticSignal {
     /// Native follow-ups for these original signals interpret the episode's primary report.
     /// Other signals own only their explicit child questions, even while their aggregate status is pending.
     fn has_primary_question(&self) -> bool {
-        self.recorded_execution_selector().is_some()
-            || matches!(self, Self::Engine(EngineSignal::Mssql(native)) if native.has_primary_question())
-            || matches!(self, Self::LockWait { .. } | Self::Activity { condition: ActivityCondition::LongRunning, .. })
+        self.recorded_execution_selector().is_some() || self.general_question() != GeneralQuestion::Nothing
+    }
+
+    /// Whether the row in which a poll saw the request is enough to plan the general question of its case.
+    pub fn asks_about_its_request(&self) -> bool {
+        self.general_question() == GeneralQuestion::AboutTheRequest
+    }
+
+    fn general_question(&self) -> GeneralQuestion {
+        match self {
+            Self::LockWait { .. } | Self::Activity { condition: ActivityCondition::LongRunning, .. } => {
+                GeneralQuestion::AboutTheRequest
+            }
+            Self::Engine(signal) => signal.general_question(),
+            Self::OriginalObservation { .. } | Self::Activity { .. } | Self::ClientResultOutput { .. } => {
+                GeneralQuestion::Nothing
+            }
+        }
     }
 }

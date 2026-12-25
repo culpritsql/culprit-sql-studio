@@ -3,7 +3,7 @@ use super::MssqlDiagnosticSignal as Signal;
 use crate::{activity::MssqlActivityPoint, source_read::MssqlQuestion, test_support::page_waits};
 use culprit_check_kit::{
     incident_limit::Trouble,
-    own_signals::{OwnSignal, SignalName},
+    own_signals::{GeneralQuestion, OwnSignal, SignalName},
 };
 use culprit_model::{
     ActivityScopeBasis::{self, InstanceMember, OtherDatabase, RequestDatabase},
@@ -82,6 +82,10 @@ fn only_a_worker_wait_is_asked_about_without_an_enrolled_request() {
         let signal = Signal::request(&waiting(Some(class), RequestDatabase)).unwrap();
         let expected = (class == Class::WorkerQueue).then_some(MssqlQuestion::WorkerStarvation);
         assert_eq!(signal.unenrolled_wait_question(), expected, "{class:?}");
+        // Memory and compilation have a report of their own. The case follows it, and not each of its other reads.
+        let general = matches!(class, Class::ExecutionGrant | Class::CompilationAdmission);
+        let general = if general { GeneralQuestion::AboutTheRequest } else { GeneralQuestion::Nothing };
+        assert_eq!(signal.general_question(), general, "{class:?}");
         assert_eq!(signal.contended_resource(), None, "{class:?}");
     }
 }
@@ -105,6 +109,7 @@ fn every_page_a_request_waits_for_is_followed() {
         assert!(signal.is_valid() && signal.contended_resource().is_some());
         assert_eq!((signal.activity_key(), question(signal).as_str()), (&request.key, "page"));
         assert_eq!(signal.unenrolled_wait_question(), None);
+        assert_eq!(signal.general_question(), GeneralQuestion::AboutTheRequest);
     }
 }
 
@@ -153,6 +158,7 @@ fn a_waiting_task_is_known_by_the_page_that_was_read_with_it() {
     };
     assert!(signal.is_valid() && signal.contended_resource().is_none());
     assert_eq!(question(&signal), "task-page");
+    assert_eq!(signal.general_question(), GeneralQuestion::AboutItsEvidence, "the poll's row doesn't have the task");
     type Change = fn(&mut Signal);
     let changed: [(&str, Change); 8] = [
         ("statement", |signal| {

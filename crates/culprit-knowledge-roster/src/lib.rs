@@ -424,6 +424,9 @@ macro_rules! engine_signals {
             fn name(&self) -> ::culprit_check_kit::own_signals::SignalName {
                 match self { Self::Mssql(own) => ::culprit_check_kit::own_signals::OwnSignal::name(own), Self::Postgres(own) => ::culprit_check_kit::own_signals::OwnSignal::name(own), }
             }
+            fn general_question(&self) -> ::culprit_check_kit::own_signals::GeneralQuestion {
+                match self { Self::Mssql(own) => ::culprit_check_kit::own_signals::OwnSignal::general_question(own), Self::Postgres(own) => ::culprit_check_kit::own_signals::OwnSignal::general_question(own), }
+            }
             #[allow(unreachable_patterns, reason = "One engine alone may have such signals")]
             fn continues(&self, ongoing: &Self) -> bool {
                 match (self, ongoing) {
