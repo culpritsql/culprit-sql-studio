@@ -58,8 +58,16 @@ pub(super) struct WorkResult {
     /// The full queue that refused this read.
     pub refused: Option<Error>,
     pub changed: Option<Box<ChangedDatabase>>,
-    /// Its incident couldn't take the receipt of this read. So the source's own record has to show that it has ended.
-    pub is_doubted: bool,
+    /// The source's own record has to show that this read has ended.
+    pub doubt: Option<Doubt>,
+}
+/// Why the collector doesn't know what became of a read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Doubt {
+    /// Its incident couldn't take the receipt.
+    NoReceipt,
+    /// The provider returned something that belongs to another request or question.
+    OtherAnswer,
 }
 impl WorkResult {
     pub fn load_check(&self) -> LoadCheck {
@@ -307,7 +315,7 @@ pub(super) fn completed_for(
         passed,
         refused: None,
         changed: None,
-        is_doubted: false,
+        doubt: None,
     })
 }
 /// The loads that a read measured and that let it come to its end. Any other read proves nothing about them.
@@ -388,7 +396,7 @@ pub(super) fn failure_for(
         passed: vec![],
         refused: refused.then_some(error),
         changed: None,
-        is_doubted: false,
+        doubt: None,
     })
 }
 pub(super) fn parse_time(value: &str) -> Result<DateTime<Utc>> {

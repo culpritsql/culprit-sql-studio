@@ -399,6 +399,44 @@ impl Files {
         self.journal.acknowledge(observation_id)?;
         self.journal.with_tx(|tx| records::connection_control::release_result(tx, observation_id))
     }
+    /// A provider returned something for this capture that belongs to another request or question. The capture stays for
+    /// an operator, nobody analyzes or archives it, and its read counts as unconfirmed until its source is settled.
+    /// False if this isn't a capture of this connection, which then stays as it is.
+    pub(crate) fn distrust(
+        &mut self,
+        connection: &str,
+        identity: &CaptureIdentity,
+        rule: Option<&culprit_model::error::NamedRule>,
+    ) -> Result<bool> {
+        let id = &identity.observation_id;
+        let capture = match self.journal.capture(id) {
+            Err(error) if error.detail == Some(culprit_model::ErrorDetail::Outbox(OutboxProblem::MissingCapture)) => {
+                return Ok(false);
+            }
+            capture => capture?,
+        };
+        let is_over = matches!(
+            capture.state,
+            OutboxCaptureState::Ready | OutboxCaptureState::Incomplete | OutboxCaptureState::Interrupted
+        );
+        if capture.identity != *identity || capture.connection != connection || !is_over {
+            return Ok(false);
+        }
+        self.store.journal.commit_terminal(
+            &capture,
+            OutboxCaptureState::Quarantined,
+            Some(OutboxProblem::Integrity),
+            capture.charged_bytes,
+            None,
+            rule,
+            |tx| {
+                connection_control::seal(tx, &capture, OutboxCaptureState::Quarantined, None)?;
+                records::diagnostics::discard(tx, id)?;
+                records::connection_control::distrust(tx, id)
+            },
+        )?;
+        Ok(true)
+    }
     pub fn verify(&mut self, observation_id: &str) -> Result<CollectionManifest> {
         self.validated(observation_id).map(|validated| validated.manifest)
     }

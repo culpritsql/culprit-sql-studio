@@ -124,6 +124,17 @@ pub fn doubt(tx: &CaptureTx<'_>, id: &str) -> Result<bool> {
         .map_err(failed_here!())?;
     Ok(changed != 0)
 }
+/// What came back for this capture was not its own, so even a finished one doesn't show that its read has ended.
+pub fn distrust(tx: &CaptureTx<'_>, id: &str) -> Result<()> {
+    let changed = tx
+        .db()
+        .execute(
+            "UPDATE captures SET source_work=?1 WHERE observation_id=?2 AND state=?3",
+            params![encode(&SourceWorkState::Unconfirmed)?, id, encode(&OutboxCaptureState::Quarantined)?],
+        )
+        .map_err(failed_here!())?;
+    changed_one(changed)
+}
 /// An investigation writes its result down in the process that ran it, or never.
 pub fn release_results(tx: &CaptureTx<'_>) -> Result<()> {
     pins::unpin_owners(tx, RESULT_OWNER)

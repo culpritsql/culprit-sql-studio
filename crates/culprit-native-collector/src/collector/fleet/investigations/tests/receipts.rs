@@ -7,7 +7,7 @@ use super::{
 };
 use crate::collector::{
     diagnostics::{Planted, analyze_pending},
-    fleet::{scheduler::Outcome, settle_outbox},
+    fleet::{scheduler::Outcome, settle_outbox, work::Doubt},
     outbox::Outbox,
 };
 use culprit_core::telemetry::*;
@@ -53,7 +53,8 @@ async fn a_failed_read_without_a_receipt_is_unconfirmed_until_its_source_is_sett
             }
             let result = runtime.execute(&job).await;
             assert_eq!(result.event.status, stop.map_or(CollectionStatus::Complete, CollectionStatus::Incomplete));
-            assert_eq!(result.is_doubted, is_refused && unconfirmed == 1, "{case}");
+            let doubt = (is_refused && unconfirmed == 1).then_some(Doubt::NoReceipt);
+            assert_eq!(result.doubt, doubt, "{case}");
             let outbox = &mut runtime.fixture.outbox;
             assert_eq!(is_counted(outbox), is_refused, "{case}");
             assert_eq!(outbox.status(1, None).await.unwrap().unconfirmed_sources, unconfirmed, "{case}");
@@ -106,6 +107,45 @@ async fn an_answer_that_its_incident_refuses_is_lost_alone() {
             runtime.follow_read().await;
             assert_eq!(runtime.native_calls(), read, "{case}");
         }
+    }
+}
+
+/// A provider that mixes up what it returns can't be believed about the end of its read either.
+#[tokio::test]
+async fn an_answer_to_something_else_is_put_aside_and_ends_only_its_question() {
+    let mixed_up: [(fn(&mut CollectionManifest), &str); 3] = [
+        (|answer| answer.request.budget.max_queries += 1, "investigation.answer.other_request"),
+        (|answer| answer.capture.observation_id = "f".repeat(32), "investigation.answer.other_attempt"),
+        (|answer| answer.investigation = None, "investigation.answer.other_question"),
+    ];
+    for (mixes_up, rule) in mixed_up {
+        let mut runtime = Runtime::new().await;
+        assert!(runtime.enroll().await);
+        let job = runtime.take_focus().await;
+        runtime.fixture.backend.mixes_up = Some(mixes_up);
+        let answered = runtime.execute(&job).await;
+        assert_eq!(answered.doubt, Some(Doubt::OtherAnswer), "{rule}");
+        assert_eq!(answered.event.status, CollectionStatus::Incomplete(CollectionStop::InvalidPage), "{rule}");
+        runtime.finish(answered.outcome).await;
+        assert_eq!(runtime.only_issue().await, Some(DiagnosticAnalysisIssue::EvidenceUnavailable), "{rule}");
+
+        let (policies, cancellation) = (runtime.policies(), CancellationToken::new());
+        let outbox = &mut runtime.fixture.outbox;
+        let refusals = outbox.delivery().newest_refusals();
+        let [((_, DiagnosisRefusal::Incident { rule: broken, .. }), 1)] = &Vec::from_iter(refusals)[..] else {
+            panic!("{rule}")
+        };
+        assert_eq!(broken.as_deref(), Some(rule));
+        let held = outbox.status(1, None).await.unwrap().held();
+        assert_eq!((held.unconfirmed, held.quarantined), (1, 1), "{rule}");
+        // Nobody analyzes it, and the diagnosis of other samples doesn't stop at it.
+        assert_eq!(analyze_pending(outbox, &policies, &cancellation, 9, None).await.unwrap(), 0, "{rule}");
+        assert!(settle_outbox(&runtime.fixture.backend, outbox).await.unwrap().reads.is_empty());
+        let held = outbox.status(1, None).await.unwrap().held();
+        assert_eq!((held.unconfirmed, held.quarantined), (0, 1), "{rule}");
+
+        runtime.reconcile().await;
+        assert!(!runtime.enroll().await, "{rule}: the same follow-up rests");
     }
 }
 

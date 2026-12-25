@@ -396,6 +396,26 @@ impl Outbox {
         let id = capture.observation_id.clone();
         self.files.run(|| move |files| files.journal.with_tx(|tx| record::doubt(tx, &id))).await
     }
+    /// See [`Files::distrust`].
+    pub(crate) async fn distrust_attempt(
+        &self,
+        connection: &str,
+        capture: &CaptureIdentity,
+        rule: Option<culprit_model::error::NamedRule>,
+    ) -> Result<bool> {
+        let distrusted = self
+            .files
+            .run(|| {
+                let (connection, capture, rule) = (connection.to_owned(), capture.clone(), rule.clone());
+                move |files| files.distrust(&connection, &capture, rule.as_ref())
+            })
+            .await?;
+        if distrusted {
+            let id = capture.observation_id.clone();
+            self.quarantined.send_modify(|captures| captures.push((id, rule)));
+        }
+        Ok(distrusted)
+    }
     /// Observe an already-scheduled baseline attempt using frozen configured metadata, without native work.
     /// Without a saved connection nobody could settle a lost read, so only tests may leave it out.
     #[cfg(any(test, feature = "test-support"))]
@@ -507,7 +527,7 @@ impl OutboxDelivery {
     pub(crate) fn refusal(&self) -> Option<Error> {
         self.room.refusal()
     }
-    /// The captures that the archive couldn't take or has lost since the last call.
+    /// The captures that the archive couldn't take or has lost since the last call, and those that a provider mixed up.
     pub(crate) fn take_quarantined(&self) -> Vec<QuarantinedCapture> {
         self.quarantined.send_replace(Vec::new())
     }

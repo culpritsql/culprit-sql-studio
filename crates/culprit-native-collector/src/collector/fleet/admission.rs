@@ -312,7 +312,7 @@ impl<'a> AdmittedBackend<'a> {
         cancellation: &CancellationToken,
         admission: FleetSourceAdmission<'_>,
     ) -> Result<CaptureResult> {
-        let expected = admission.investigation.as_ref().map(DiagnosticInvestigationIntent::key).transpose()?;
+        let is_question = admission.investigation.is_some();
         self.record_capture(AdmittedCapture {
             source_work: SourceWorkState::Active,
             attempt: None,
@@ -369,14 +369,17 @@ impl<'a> AdmittedBackend<'a> {
             {
                 return Err(locate_error!(CollectionStop::InvalidPage.error()));
             }
-            let actual = manifest.investigation_intent()?.map(|intent| intent.key()).transpose()?;
-            if actual != expected || outcome.attempt.as_ref().is_some_and(|attempt| attempt.capture != manifest.capture)
+            // Whoever asked a question judges what came back for it.
+            let is_other = |attempt: &DiagnosticAttemptReceipt| attempt.capture != manifest.capture;
+            if !is_question
+                && (manifest.investigation_intent()?.is_some() || outcome.attempt.as_ref().is_some_and(is_other))
             {
                 return Err(locate_error!(DeliveryProblem::Integrity.error()));
             }
         }
-        if expected.is_some()
-            && (outcome.source_work == SourceWorkState::Quiescent || outcome.result.is_ok())
+        if is_question
+            && outcome.source_work == SourceWorkState::Quiescent
+            && outcome.result.is_err()
             && outcome.attempt.is_none()
         {
             return Err(locate_error!(DeliveryProblem::Integrity.error()));

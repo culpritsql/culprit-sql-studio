@@ -214,6 +214,40 @@ async fn a_failed_read_that_its_incident_does_not_know_stays_until_its_source_is
 }
 
 #[tokio::test]
+async fn a_capture_that_its_provider_mixed_up_is_put_aside_until_its_source_is_settled() {
+    for has_finished in [true, false] {
+        let (_archive, mut outbox) = Archive::new().await;
+        let capture = if has_finished {
+            let mut lease = reserve_for(&mut outbox, AttemptPurpose::Investigation).await;
+            let capture = lease.identity().clone();
+            super::super::super::tests::sealed(&mut lease).await;
+            lease.finish_observed(CollectorCaptureOutcome::Returned, 1.0).await.unwrap();
+            capture
+        } else {
+            failed_for(&mut outbox, AttemptPurpose::Investigation).await
+        };
+        let held = async |outbox: &Outbox| {
+            let held = outbox.status(10, None).await.unwrap().held();
+            (held.unconfirmed, held.quarantined)
+        };
+        let unknown = CaptureIdentity { observation_id: "f".repeat(32), ..capture.clone() };
+        let older = CaptureIdentity { revision: None, ..capture.clone() };
+        for (connection, other) in
+            [("another-route", &capture), ("configured-route", &unknown), ("configured-route", &older)]
+        {
+            assert!(!outbox.distrust_attempt(connection, other, None).await.unwrap());
+            assert_eq!(held(&outbox).await, (0, 0), "a capture that isn't its own stays as it is");
+        }
+        assert!(outbox.distrust_attempt("configured-route", &capture, None).await.unwrap());
+        assert!(!outbox.distrust_attempt("configured-route", &capture, None).await.unwrap(), "it is set aside already");
+        assert_eq!(held(&outbox).await, (1, 1));
+        assert_eq!(outbox.delivery().take_quarantined(), [(capture.observation_id.clone(), None)]);
+        outbox.settle_source(&capture.observation_id).await.unwrap();
+        assert_eq!(held(&outbox).await, (0, 1), "an operator decides about the capture");
+    }
+}
+
+#[tokio::test]
 async fn only_a_failure_is_recorded_for_a_read_that_is_no_baseline() {
     let (mut archive, mut outbox) = Archive::new().await;
     for purpose in [AttemptPurpose::Investigation, AttemptPurpose::FileFeed] {

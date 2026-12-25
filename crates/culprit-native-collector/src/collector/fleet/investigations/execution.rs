@@ -15,7 +15,9 @@ use crate::collector::fleet::admission_state::FocusedJob;
 use crate::collector::fleet::scheduler::FocusRetry;
 use crate::collector::fleet::scheduler::Outcome;
 use crate::collector::fleet::storage::CaptureStorage;
-use crate::collector::fleet::work;
+use crate::collector::fleet::work::{self, Doubt};
+use crate::collector::outbox::Outbox;
+use crate::collector::quarantine::code_rule;
 use culprit_model::locate_error;
 use culprit_model::{
     CaptureIdentity,
@@ -158,7 +160,7 @@ impl Investigations {
                 let issue =
                     refused.clone().unwrap_or_else(|| capture_failure_issue(&error, attempt.as_ref(), source_work));
                 // Persist the owner receipt before failure classification can stop the fleet for uncertain closure.
-                let is_doubted = record_attempt(
+                let doubt = record_attempt(
                     storage,
                     cancellation,
                     &intent,
@@ -168,53 +170,21 @@ impl Investigations {
                 )
                 .await?;
                 if refused.is_some() || issue == DiagnosticAnalysisIssue::EvidenceUnavailable {
-                    return Ok(WorkResult { is_doubted, ..withheld(job, &issue)? });
+                    return Ok(WorkResult { doubt, ..withheld(job, &issue)? });
                 }
                 let failure = failed(job, error, attempt.map(|attempt| attempt.capture), source_work)?;
-                return Ok(WorkResult { cost: admitted.cost(), is_doubted, ..failure });
+                return Ok(WorkResult { cost: admitted.cost(), doubt, ..failure });
             }
         };
-        let manifest = &capture.manifest;
-        if manifest.request != request {
-            return Err(locate_error!(CollectionStop::InvalidPage.error()));
-        }
-        if let Some(source) = &manifest.description {
-            source.matches_request(&request)?;
-        }
-        let attempt = admitted.attempt()?.ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?;
-        let mut found = None;
-        let result = if manifest.status == CollectionStatus::Complete
-            && matches!(intent.focus, DiagnosticFocus::SourceRead { .. } | DiagnosticFocus::RecordedExecution { .. })
-        {
-            let source =
-                manifest.description.as_ref().ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?;
-            if !super::queue::result_matches_intent(source, manifest.investigation.as_ref(), &intent)? {
-                return Err(locate_error!(DeliveryProblem::Integrity.error()));
-            }
-            Some(DiagnosticCaptureRef {
-                capture: manifest.capture.clone(),
-                manifest_sha256: attempt
-                    .manifest_sha256
-                    .clone()
-                    .ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?,
-                source_scope_id: source.captured_range()?.scope_id,
-            })
-        } else if manifest.status == CollectionStatus::Complete {
-            let input = storage
-                .outbox
-                .diagnostic_input(&manifest.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION)
-                .await?;
-            if input.parent.capture != manifest.capture
-                || manifest.description.as_ref() != Some(&input.source)
-                || !super::queue::result_matches_intent(&input.source, manifest.investigation.as_ref(), &intent)?
-            {
-                return Err(locate_error!(DeliveryProblem::Integrity.error()));
-            }
-            found = intent.focus.found(&input.source, input.rows.iter().map(|row| &row.row.record))?;
-            Some(input.parent)
-        } else {
-            None
-        };
+        let (manifest, attempt) = (&capture.manifest, admitted.attempt()?);
+        let Answer { attempt, result, found } =
+            match read_answer(storage.outbox, manifest, attempt.as_ref(), &request, &intent).await? {
+                Ok(answer) => answer,
+                Err(broken) => {
+                    let lost = distrust(storage, cancellation, job, &intent, attempt, broken).await?;
+                    return Ok(WorkResult { cost: admitted.cost(), ..lost });
+                }
+            };
         let mut completed = work::completed_for(job.into(), capture, admitted.source_work(), None, Outcome::Complete)?;
         completed.outcome = match result {
             Some(result) => {
@@ -234,7 +204,7 @@ impl Investigations {
             None => {
                 let issue =
                     event_issue(&completed.event).ok_or_else(|| locate_error!(CollectionStop::InvalidPage.error()))?;
-                completed.is_doubted = record_attempt(
+                completed.doubt = record_attempt(
                     storage,
                     cancellation,
                     &intent,
@@ -369,11 +339,107 @@ fn missing_evidence(cancellation: &CancellationToken) -> Revalidation<'static> {
     }
 }
 
+/// What came back for a question, once it is known to be its own.
+struct Answer {
+    attempt: DiagnosticAttemptReceipt,
+    /// Only of a complete read.
+    result: Option<DiagnosticCaptureRef>,
+    found: Option<u32>,
+}
+
+/// The inner error is a mistake of the provider: what it returned belongs to another request, attempt or question.
+async fn read_answer(
+    outbox: &mut Outbox,
+    manifest: &CollectionManifest,
+    attempt: Option<&DiagnosticAttemptReceipt>,
+    request: &CollectionRequest,
+    intent: &DiagnosticInvestigationIntent,
+) -> Result<Result<Answer>> {
+    let answer = match belongs(manifest, attempt, request, intent) {
+        Ok(answer) => answer,
+        broken => return Ok(broken),
+    };
+    if answer.result.is_none()
+        || matches!(intent.focus, DiagnosticFocus::SourceRead { .. } | DiagnosticFocus::RecordedExecution { .. })
+    {
+        return Ok(Ok(answer));
+    }
+    let input = outbox.diagnostic_input(&manifest.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).await?;
+    if answer.result.as_ref() != Some(&input.parent) || manifest.description.as_ref() != Some(&input.source) {
+        return Ok(Err(other_question()));
+    }
+    let found = intent.focus.found(&input.source, input.rows.iter().map(|row| &row.row.record));
+    Ok(found.map(|found| Answer { found, ..answer }))
+}
+
+fn belongs(
+    manifest: &CollectionManifest,
+    attempt: Option<&DiagnosticAttemptReceipt>,
+    request: &CollectionRequest,
+    intent: &DiagnosticInvestigationIntent,
+) -> Result<Answer> {
+    let broken = || CollectionStop::InvalidPage.error();
+    if manifest.request != *request
+        || manifest.description.as_ref().is_some_and(|source| source.matches_request(request).is_err())
+    {
+        return Err(locate_error!(broken(), "investigation.answer.other_request"));
+    }
+    let attempt = attempt
+        .filter(|attempt| attempt.capture == manifest.capture)
+        .ok_or_else(|| locate_error!(broken(), "investigation.answer.other_attempt"))?
+        .clone();
+    let lineage = manifest.investigation.as_ref();
+    if !lineage.is_some_and(|lineage| intent.key().is_ok_and(|key| lineage.intent_key == key)) {
+        return Err(other_question());
+    }
+    if manifest.status != CollectionStatus::Complete {
+        return Ok(Answer { attempt, result: None, found: None });
+    }
+    let (Some(source), Some(manifest_sha256)) = (&manifest.description, attempt.manifest_sha256.clone()) else {
+        return Err(other_question());
+    };
+    if !matches!(super::queue::result_matches_intent(source, lineage, intent), Ok(true)) {
+        return Err(other_question());
+    }
+    let source_scope_id = source.captured_range().map_err(|_| other_question())?.scope_id;
+    let result = DiagnosticCaptureRef { capture: manifest.capture.clone(), manifest_sha256, source_scope_id };
+    Ok(Answer { attempt, result: Some(result), found: None })
+}
+
+fn other_question() -> culprit_model::Error {
+    locate_error!(CollectionStop::InvalidPage.error(), "investigation.answer.other_question")
+}
+
+/// Nothing else that a provider says about a read counts once it has returned something that belongs elsewhere. The
+/// question ends without an answer, and its server waits until the record of the read shows that it has ended.
+async fn distrust(
+    storage: &mut CaptureStorage<'_, NativeRange>,
+    cancellation: &CancellationToken,
+    job: &FocusedJob,
+    intent: &DiagnosticInvestigationIntent,
+    attempt: Option<DiagnosticAttemptReceipt>,
+    broken: culprit_model::Error,
+) -> Result<WorkResult> {
+    lose(storage.outbox, intent, job, &broken);
+    let capture = match attempt.map(|attempt| attempt.capture) {
+        Some(capture) => {
+            let is_ours = storage.outbox.distrust_attempt(&job.connection, &capture, code_rule(&broken)).await?;
+            is_ours.then_some(capture)
+        }
+        None => None,
+    };
+    let ended = without_answer(DiagnosticAnalysisIssue::EvidenceUnavailable);
+    record_attempt(storage, cancellation, intent, None, SourceWorkState::Unconfirmed, ended).await?;
+    // The hold is in the journal. The question itself has nothing left to wait for.
+    let failure = failed(job, broken, capture, SourceWorkState::Quiescent)?;
+    Ok(WorkResult { doubt: Some(Doubt::OtherAnswer), ..failure })
+}
+
 /// A question that never reached its capture gives its turn back when the queue is full. The receipt of a
 /// capture has to be kept, so it waits for the archive beside this fleet to make room.
 ///
 /// Only what is written down is released. If the incident can't take the receipt of a read that failed, the read counts
-/// as unconfirmed work of its source until the source's own record shows that it has ended. True if that is so.
+/// as unconfirmed work of its source until the source's own record shows that it has ended.
 async fn record_attempt(
     storage: &mut CaptureStorage<'_, NativeRange>,
     cancellation: &CancellationToken,
@@ -381,7 +447,7 @@ async fn record_attempt(
     attempt: Option<DiagnosticAttemptReceipt>,
     source_work: SourceWorkState,
     outcome: DiagnosticInvestigationOutcome,
-) -> Result<bool> {
+) -> Result<Option<Doubt>> {
     let waits = attempt.is_some() && storage.recovery.is_some();
     let event = intent.record_attempt(attempt, source_work, outcome)?;
     let mut freed = storage.outbox.room_freed();
@@ -393,11 +459,12 @@ async fn record_attempt(
             }
             result => {
                 let recorded = result?;
-                return match &captured {
-                    Some(capture) if recorded => storage.outbox.release_attempt(capture).await.map(|()| false),
-                    Some(capture) => storage.outbox.doubt_attempt(capture).await,
-                    None => Ok(false),
-                };
+                let Some(capture) = &captured else { return Ok(None) };
+                if recorded {
+                    storage.outbox.release_attempt(capture).await?;
+                    return Ok(None);
+                }
+                return Ok(storage.outbox.doubt_attempt(capture).await?.then_some(Doubt::NoReceipt));
             }
         }
     }

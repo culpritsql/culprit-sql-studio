@@ -203,6 +203,8 @@ pub(in crate::collector::fleet::investigations) struct Backend {
     pub(in crate::collector::fleet::investigations) focus_resolution: Option<PageWaitResolution>,
     pub(in crate::collector::fleet::investigations) focus_failure: Option<CollectionStop>,
     pub(in crate::collector::fleet::investigations) focus_refusal: Option<culprit_model::ErrorCode>,
+    /// What a faulty provider changes in what it returns for a question.
+    pub(in crate::collector::fleet::investigations) mixes_up: Option<fn(&mut CollectionManifest)>,
     pub(in crate::collector::fleet::investigations) calls: Arc<NativeCalls>,
 }
 impl Backend {
@@ -582,7 +584,10 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
                 (source_work, attempt) = (SourceWorkState::NotStarted, None);
                 return Err(error);
             }
-            let captured = captured.map(|captured| captured.manifest);
+            let mut captured = captured.map(|captured| captured.manifest);
+            if let (Ok(manifest), Some(mixes_up)) = (&mut captured, self.mixes_up.filter(|_| investigation)) {
+                mixes_up(manifest);
+            }
             let finished = lease.finish().await;
             attempt = Some(outbox.attempt_receipt(&capture, owner.as_ref()).await?);
             finished?;
@@ -834,6 +839,7 @@ impl Harness {
                 focus_resolution: None,
                 focus_failure: None,
                 focus_refusal: None,
+                mixes_up: None,
                 calls: Arc::default(),
             },
         }

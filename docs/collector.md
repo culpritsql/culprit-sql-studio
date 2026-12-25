@@ -3027,6 +3027,9 @@ fleet` has no metrics. It reports the same event, and `samples` in it is the cou
   A question that is saved already, or its result, can break a rule too. Then this question ends and the event names the
   rule. The event also reports an incident that couldn't save what became of a read. If that read failed, its server gets no
   other read until the collector's own record, or the server, says that this one has ended. Other servers go on.
+  A rule that begins with `investigation.answer` says that a read brought something else than what was asked for, which
+  is a fault in Culprit. The question ends, the capture goes to quarantine for an operator, and the server waits as
+  after a lost read. The same follow-up rests on this server for a day.
 - Any other reason is the rule that the sample broke.
 
 A question or a diagnosis can need a sample that has left the outbox. The collector then reads it from the archive. Of a
