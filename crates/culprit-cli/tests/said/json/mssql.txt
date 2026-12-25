@@ -1795,7 +1795,7 @@ product = "SQL Server 2022"
 report_id = "20261011T121347.162Z"
 taken_at = "2026-10-11T12:13:47Z"
 tiles[].detail = "16 queries tracked over the last 5 hours."  (first of 14, 7 null, #16f3b96b)
-tiles[].fix_sql = null  (all 14)
+tiles[].fix_sql = "ALTER DATABASE [culprit_demo] SET QUERY_STORE (QUERY_CAPTURE_MODE = AUTO);"  (first of 14, 13 null, #ab1a302e)
 tiles[].items = []  (all 5)
 tiles[].items[].at = null  (all 36)
 tiles[].items[].finding_id = "heavy-query:138"  (first of 36, 25 null, #b74c4dc9)

@@ -169,6 +169,7 @@ Needs a look: 22 opportunities; the top ones account for 3 min of database time 
                     → culprit findings fixtures/mssql-demo.report.json
 
 ○ Query statistics  Query Store covers the last 5 hours: 16 queries, 13 with plans.
+                    ALTER DATABASE [culprit_demo] SET QUERY_STORE (QUERY_CAPTURE_MODE = AUTO);
 $ culprit --format text waits --file <repo>/fixtures/mssql-demo.report.json
 Where mssql-demo's database time goes · Query Store, last 5 hours
 

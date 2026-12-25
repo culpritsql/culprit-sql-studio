@@ -1496,14 +1496,7 @@ mod leak {
         let mut compare = |name: &str, snapshot: SnapshotDraft| {
             let owner = roster.require(&snapshot.server.engine).unwrap();
             let report = culprit_core::analysis::analyze_admitted(snapshot, &[], roster, owner).unwrap();
-            let mut boards = dashboards(&culprit_core::ResolvedReport::resolve(&report, roster).unwrap());
-            for tile in boards.iter_mut().flat_map(|board| board["tiles"].as_array_mut().unwrap()) {
-                // The SQL that turns the statistics on needs access to queries.
-                if tile["key"] == "statistics" {
-                    tile["fix_sql"].take();
-                }
-            }
-            let [whole, shared] = boards;
+            let [whole, shared] = dashboards(&culprit_core::ResolvedReport::resolve(&report, roster).unwrap());
             found.extend(violation(&shared.to_string()).map(|leak| format!("{name}: {leak}")));
             let changed = super::disclosure_both_sides::Comparison::default().differences(&whole, &shared);
             // An engine's own error can quote a value.
