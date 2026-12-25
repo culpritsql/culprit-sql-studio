@@ -5,6 +5,7 @@ use super::{
 use crate::evidence::NativeProjection;
 use crate::retained_synthesis::remap_integrity;
 use crate::telemetry::{MssqlAnswer, PostgresAnswer, SourceReadAnswer, SourceReadFocus};
+use culprit_protocol::DiagnosticEvidenceRef;
 mod metadata_locks;
 mod mssql;
 mod postgres;
@@ -56,6 +57,30 @@ pub fn append(
         explanation.merge_followup(followup);
     }
     Ok(())
+}
+
+/// The row of an answer that its words quote, as the kind of fact it has to be. `None` when it can't be read anymore.
+fn reopened<'a, T>(
+    result: &AnswerCapture<'a>,
+    reference: &DiagnosticEvidenceRef,
+    select: impl FnOnce(&'a crate::ObservationBody) -> Option<&'a T>,
+) -> Result<Option<&'a T>> {
+    let Some(row) = result.record(reference)? else { return Ok(None) };
+    row.operational().and_then(|point| select(&point.body)).map(Some).ok_or_else(|| locate_error!(invalid()))
+}
+
+/// An answer that carries its rows itself is explained only while each of them can still be read.
+fn while_readable<'r>(
+    result: &AnswerCapture<'_>,
+    rows: impl IntoIterator<Item = &'r DiagnosticEvidenceRef>,
+    explain: impl FnOnce() -> Explanation,
+) -> Result<Explanation> {
+    for row in rows {
+        if result.record(row)?.is_none() {
+            return Ok(Explanation::default());
+        }
+    }
+    Ok(explain())
 }
 
 fn response_rows<'a>(

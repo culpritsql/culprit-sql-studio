@@ -1,13 +1,13 @@
 use super::TelemetryRecord;
+use crate::facts::native_fact;
 use culprit_model::NativeQueryIdentity;
 use culprit_mssql::operations::transactions::MssqlCleanupTransaction;
 
 mod current_work;
+mod database_followup;
 mod execution_profile;
-mod log_rate;
 mod output_grant;
 mod query_compilation;
-mod recent_compilations;
 mod relational_input;
 mod temporary;
 mod workers;
@@ -19,32 +19,19 @@ pub type MssqlPrerequisite =
 
 impl TelemetryRecord {
     pub(in crate::telemetry::source_read) fn is_compilation_candidate(&self, query: &NativeQueryIdentity) -> bool {
-        match self {
-            TelemetryRecord::Operational(crate::Observation {
-                source,
-                body:
-                    crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
-                        crate::facts::MssqlFact::MssqlQueryCompilation(point),
-                    )),
-                ..
-            }) if source == crate::source_id::QUERY_COMPILATION => point.identity.query_id == query.query_id,
+        let TelemetryRecord::Operational(row) = self else { return true };
+        match native_fact!(&row.body, Mssql(MssqlFact::MssqlQueryCompilation)) {
+            Some(point) if row.source == crate::source_id::QUERY_COMPILATION => {
+                point.identity.query_id == query.query_id
+            }
             // Omit only known unrelated queries. A foreign family/source survives selection for refusal.
             _ => true,
         }
     }
 
     fn cleanup_boundary(&self) -> Option<&MssqlCleanupTransaction> {
-        let TelemetryRecord::Operational(crate::Observation {
-            body:
-                crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
-                    crate::facts::MssqlFact::MssqlCleanupHorizon(horizon),
-                )),
-            ..
-        }) = self
-        else {
-            return None;
-        };
-        horizon.oldest_confirmed.as_deref()
+        let TelemetryRecord::Operational(row) = self else { return None };
+        row.cleanup_boundary()?.1.oldest_confirmed.as_deref()
     }
 }
 

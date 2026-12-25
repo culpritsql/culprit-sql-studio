@@ -94,4 +94,40 @@ impl<'a> SourceReadResponse<'a> {
     pub fn points(&self) -> impl Iterator<Item = Result<(&'a DiagnosticEvidenceRef, &'a crate::Observation)>> + '_ {
         self.rows.verified().map(|row| row.and_then(Self::operational))
     }
+
+    /// The only row, as the kind of fact that the question asks for.
+    pub fn single_fact<T>(
+        &self,
+        select: impl Fn(&'a crate::ObservationBody) -> Option<&'a T>,
+    ) -> Result<(&'a DiagnosticEvidenceRef, &'a T)> {
+        self.single_point().and_then(|point| Self::fact(point, &select))
+    }
+
+    /// Every row as the kind of fact that the question asks for. A row of another kind refuses the answer.
+    pub fn facts<T: 'a>(
+        &self,
+        select: impl Fn(&'a crate::ObservationBody) -> Option<&'a T>,
+    ) -> impl Iterator<Item = Result<(&'a DiagnosticEvidenceRef, &'a T)>> {
+        self.points().map(move |point| Self::fact(point?, &select))
+    }
+
+    /// The same for an answer that holds a limited number of rows.
+    pub fn facts_up_to<T: 'a>(
+        &self,
+        most: usize,
+        select: impl Fn(&'a crate::ObservationBody) -> Option<&'a T>,
+    ) -> Result<Vec<(&'a DiagnosticEvidenceRef, &'a T)>> {
+        if self.rows.declared() as usize > most {
+            return Err(culprit_model::locate_error!(invalid()));
+        }
+        self.facts(select).collect()
+    }
+
+    fn fact<T>(
+        (reference, point): (&'a DiagnosticEvidenceRef, &'a crate::Observation),
+        select: impl Fn(&'a crate::ObservationBody) -> Option<&'a T>,
+    ) -> Result<(&'a DiagnosticEvidenceRef, &'a T)> {
+        let fact = select(&point.body).ok_or_else(|| culprit_model::locate_error!(invalid()))?;
+        Ok((reference, fact))
+    }
 }

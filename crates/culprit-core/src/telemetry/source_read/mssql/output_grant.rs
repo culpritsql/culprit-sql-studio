@@ -76,15 +76,6 @@ impl SourceReadFocus {
 
 impl<'a> SourceReadResponse<'a> {
     pub(super) fn grant_rows(&self) -> Result<Vec<(&'a DiagnosticEvidenceRef, &'a ExecutionGrantObservation)>> {
-        if self.rows.declared() as usize > MAX_REQUEST_MEMORY_OBSERVATIONS {
-            return Err(culprit_model::locate_error!(invalid()));
-        }
-        self.points()
-            .map(|row| {
-                let (receipt, point) = row?;
-                let grant = point.body.execution_grant().ok_or_else(|| culprit_model::locate_error!(invalid()))?;
-                Ok((receipt, grant))
-            })
-            .collect()
+        self.facts_up_to(MAX_REQUEST_MEMORY_OBSERVATIONS, crate::ObservationBody::execution_grant)
     }
 }

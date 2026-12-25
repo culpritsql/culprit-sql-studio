@@ -11,7 +11,7 @@ export_bindings!(EngineFact,);
 use culprit_model::i18n::ReportText;
 use std::mem::Discriminant;
 mod ask;
-pub(crate) use ask::ask;
+pub(crate) use ask::{ask, native_fact};
 pub mod clickhouse;
 mod failures;
 pub(crate) use failures::FailureHistory;

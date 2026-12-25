@@ -1,3 +1,4 @@
+use super::database_followup::{compilation, component};
 use crate::telemetry::source_read::{answer::response::SourceReadResponse, invalid};
 use crate::telemetry::{SourceReadFocus, SourceReadPrerequisite};
 use culprit_model::i18n::Message;
@@ -47,10 +48,8 @@ impl MssqlAnswer {
             Self::QueryCompilation(answer) => {
                 return answer.verify_selection(response.rows.declared(), complete, response.compilation_candidates());
             }
-            Self::RecentCompilations(answer) => {
-                return answer.verify_selection(complete, response.recorded_compilations());
-            }
-            Self::LogRate(answer) => return answer.verify_selection(complete, response.log_components()),
+            Self::RecentCompilations(answer) => return answer.verify_selection(complete, response.facts(compilation)),
+            Self::LogRate(answer) => return answer.verify_selection(complete, response.facts(component)),
             Self::TemporaryResources(answer) => {
                 return answer.verify_selection(response.rows.declared(), complete, &response.task_rows()?);
             }
