@@ -18,7 +18,7 @@ fn index(origin: IndexOrigin, without_rowid: bool, bytes: Option<f64>) -> IndexS
 fn a_whole_file_that_took_too_long_is_told_apart_from_a_failed_read() {
     let why = |error: Error| whole_file_stopped(&error).render();
     assert_eq!(
-        why(ErrorCode::Timeout.into()),
+        why(Error::new(ErrorCode::Timeout, "")),
         "reading every page stopped (the sqlite statement was cancelled or reached its execution deadline)"
     );
     assert_eq!(why(Error::new(ErrorCode::QueryFailed, "disk error")), "reading every page stopped (disk error)");

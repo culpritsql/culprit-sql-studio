@@ -1,7 +1,7 @@
 //! Each check of this package needs a scan that makes it report, or it could stop reporting unnoticed.
 
 use culprit_check_kit::{
-    SharedCheck,
+    MetricValue, SharedCheck,
     test_support::{ScanFixture, assert_reports, checks_without_a_scan, findings, severity},
 };
 use culprit_model::{Severity, UtcInstant, measurement::CounterReading, workload::LoggedFailure};

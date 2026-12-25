@@ -128,7 +128,7 @@ struct Rewritten(CollectionStop);
 #[async_trait::async_trait]
 impl WorkloadPlanner for Rewritten {
     async fn plan<R: QueryRead>(&self, _: &mut R, statement: &str, _: u32, _: bool) -> Result<String> {
-        if statement.contains("::interval") { Err(self.0.error()) } else { Err(ErrorCode::QueryFailed.into()) }
+        if statement.contains("::interval") { Err(self.0.error()) } else { Err(Error::new(ErrorCode::QueryFailed, "")) }
     }
 }
 

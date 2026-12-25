@@ -438,7 +438,7 @@ impl<'a> Questions<'a> {
             return Ok(());
         }
         if leave_unasked(outbox, sample, episode, question.followup(), issue).await? {
-            self.round.finished_one();
+            self.evidence.round.finished_one();
         }
         Ok(())
     }
