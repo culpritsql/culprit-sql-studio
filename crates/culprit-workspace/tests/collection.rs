@@ -173,6 +173,9 @@ impl CaptureSource<BuiltinCaptureFiles> for PagedStateSource {
             sources: vec![StateSourceCoverage::collected("log".into(), records)],
         }))
     }
+    fn stopped_read(&self) -> Option<culprit_model::error::StoppedRead> {
+        None
+    }
     async fn close(&mut self) -> culprit_protocol::SourceShutdown {
         assert!(!self.state.active.load(Ordering::SeqCst));
         self.state.closed.store(true, Ordering::SeqCst);
@@ -528,6 +531,9 @@ impl CaptureSource<BuiltinCaptureFiles> for TestSource {
             self.0.scenario,
             Scenario::ChangedIdentity
         )))
+    }
+    fn stopped_read(&self) -> Option<culprit_model::error::StoppedRead> {
+        None
     }
     async fn close(&mut self) -> culprit_protocol::SourceShutdown {
         assert!(!self.0.active.load(Ordering::SeqCst), "a read must relinquish ownership before closing its source");

@@ -67,6 +67,9 @@ impl CaptureSource<BuiltinCaptureFiles> for Reader {
         assert!(matches!(self.refusal, Refusal::FinalHeader));
         Ok(SourceCompletion::Verified)
     }
+    fn stopped_read(&self) -> Option<culprit_model::error::StoppedRead> {
+        None
+    }
     async fn close(&mut self) -> SourceShutdown {
         if matches!(self.refusal, Refusal::FinalHeader) {
             use std::io::Write;

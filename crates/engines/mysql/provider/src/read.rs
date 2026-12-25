@@ -46,6 +46,8 @@ pub(crate) use culprit_mysql_knowledge::reads::session::QueryRead;
 pub(crate) trait OwnedRead: QueryRead {
     fn query_count(&self) -> u32;
     fn read_metrics(&self) -> Option<ClientReadMetrics>;
+    /// Which statement ended the read. None when the session keeps no account of its statements.
+    fn stopped_read(&self) -> Option<culprit_model::error::StoppedRead>;
     async fn close(&mut self) -> SourceShutdown;
 }
 
@@ -284,6 +286,9 @@ impl OwnedRead for ReadSession {
     }
     fn read_metrics(&self) -> Option<ClientReadMetrics> {
         ReadSession::read_metrics(self)
+    }
+    fn stopped_read(&self) -> Option<culprit_model::error::StoppedRead> {
+        Some(self.accounting.stopped_read())
     }
     async fn close(&mut self) -> SourceShutdown {
         ReadSession::close(self).await

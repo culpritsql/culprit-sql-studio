@@ -3,10 +3,13 @@
 use crate::read::ReadError;
 use crate::{
     conn::Pool,
-    read::{NativeRead, ReadSession as Session},
+    read::{NativeRead, ReadSession as Session, steps::Steps},
 };
 use async_trait::async_trait;
-use culprit_model::{Result, SharedResourceKind};
+use culprit_model::{
+    Result, SharedResourceKind,
+    error::{ReadStep, StoppedRead},
+};
 #[cfg(test)]
 use culprit_mssql_knowledge::resources::history::ResourceHistoryInventory;
 use culprit_mssql_knowledge::resources::history::{ResourceHistoryHeader, ResourceHistoryPage, ResourceHistorySample};
@@ -58,10 +61,11 @@ pub(crate) fn open(
 
 struct ResourceReader<R, S: ResourceScope> {
     read: ResourceRead<R, S>,
+    steps: Steps,
 }
 impl<R: NativeRead, S: ResourceScope> ResourceReader<R, S> {
     fn new(session: R, selection: ResourceHistorySelection, scope: S) -> Self {
-        Self { read: ResourceRead::new(session, selection, scope) }
+        Self { read: ResourceRead::new(session, selection, scope), steps: Steps::default() }
     }
 }
 #[async_trait]
@@ -72,7 +76,9 @@ impl<R: NativeRead, S: ResourceScope> NativeHistoryCapture for ResourceReader<R,
     type Work = crate::SourceReadMetrics;
 
     async fn observe(&mut self) -> Result<ResourceHistoryHeader> {
-        self.read.observe().await
+        self.steps.begin(ReadStep::Describe);
+        let header = self.read.observe().await;
+        self.steps.settled(header)
     }
     fn read_metrics(&self) -> Option<Self::Work> {
         self.read.session().source_metrics()
@@ -81,12 +87,20 @@ impl<R: NativeRead, S: ResourceScope> NativeHistoryCapture for ResourceReader<R,
         self.read.session().queries()
     }
     async fn read_page(&mut self, stream: TelemetryStream, cursor: Option<&str>) -> Result<ResourceHistoryPage> {
-        self.read.read_page(stream, cursor).await
+        self.steps.begin(ReadStep::Page);
+        let page = self.read.read_page(stream, cursor).await;
+        self.steps.settled_page(page)
     }
     async fn recheck(&mut self) -> Result<bool> {
-        self.read.recheck().await
+        self.steps.begin(ReadStep::Recheck);
+        let verified = self.read.recheck().await;
+        self.steps.settled(verified)
+    }
+    fn stopped_read(&self) -> Option<StoppedRead> {
+        Some(self.steps.stopped_in_streams(self.read.session().session_end()))
     }
     async fn close(&mut self) -> SourceShutdown {
+        self.steps.stop();
         self.read.close().await
     }
 }

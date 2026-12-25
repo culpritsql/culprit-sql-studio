@@ -90,6 +90,8 @@ impl QueryRead for BorrowedQuery<'_, Client> {
 #[async_trait::async_trait]
 pub trait NativeRead: culprit_protocol::text_query::MeteredQuery {
     fn metrics(&self) -> Option<ClientReadMetrics>;
+    /// Which statement ended the read. None when the session keeps no account of its statements.
+    fn stopped_read(&self) -> Option<culprit_model::error::StoppedRead>;
     async fn close(&mut self) -> SourceShutdown;
 }
 
@@ -97,6 +99,9 @@ pub trait NativeRead: culprit_protocol::text_query::MeteredQuery {
 #[async_trait::async_trait]
 impl NativeRead for culprit_protocol::text_query::scripted::Reader {
     fn metrics(&self) -> Option<culprit_protocol::read_metrics::ClientReadMetrics> {
+        None
+    }
+    fn stopped_read(&self) -> Option<culprit_model::error::StoppedRead> {
         None
     }
     async fn close(&mut self) -> SourceShutdown {
@@ -529,6 +534,10 @@ impl NativeRead for ReadSession {
         let mut metrics = self.metrics.snapshot()?;
         metrics.connection_work = self.connection_work.as_ref().and_then(|work| work.snapshot()).map(Box::new);
         Some(metrics)
+    }
+    fn stopped_read(&self) -> Option<culprit_model::error::StoppedRead> {
+        let most = Duration::from_millis(self.budget.statement_timeout_ms.into());
+        Some(self.metrics.stopped_read(Some(most)))
     }
     async fn close(&mut self) -> SourceShutdown {
         self.closed = true;

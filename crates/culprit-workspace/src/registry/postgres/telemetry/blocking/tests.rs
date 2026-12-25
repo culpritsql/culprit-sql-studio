@@ -582,6 +582,9 @@ impl culprit_pgwire_host::read::NativeRead for ProfiledBlockingRead {
     fn metrics(&self) -> Option<culprit_protocol::read_metrics::ClientReadMetrics> {
         self.native.metrics()
     }
+    fn stopped_read(&self) -> Option<culprit_model::error::StoppedRead> {
+        self.native.stopped_read()
+    }
     async fn close(&mut self) -> SourceShutdown {
         self.native.close().await
     }

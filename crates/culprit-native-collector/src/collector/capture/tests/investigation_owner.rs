@@ -130,6 +130,9 @@ impl CaptureSource<BuiltinCaptureFiles> for FailingSource {
     async fn finish(&mut self) -> Result<SourceCompletion> {
         panic!("failed describe cannot verify a native source")
     }
+    fn stopped_read(&self) -> Option<culprit_model::error::StoppedRead> {
+        None
+    }
     async fn close(&mut self) -> SourceShutdown {
         self.boundaries.closes.fetch_add(1, Ordering::SeqCst);
         SourceShutdown::Quiescent

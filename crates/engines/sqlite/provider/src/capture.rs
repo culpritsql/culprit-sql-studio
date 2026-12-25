@@ -106,6 +106,10 @@ impl NativePagedCapture for CaptureReader {
         self.accounting.snapshot().1
     }
 
+    fn stopped_read(&self) -> Option<culprit_model::error::StoppedRead> {
+        Some(self.accounting.stopped_read())
+    }
+
     async fn close(&mut self) -> SourceShutdown {
         self.phase = CapturePhase::Finished;
         self.reader.shutdown()

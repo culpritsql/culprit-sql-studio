@@ -374,6 +374,7 @@ struct ScriptedHistory {
     expire_during_read: bool,
     expire_during_recheck: bool,
     block_read: bool,
+    account: Option<StoppedRead>,
     shutdown: SourceShutdown,
 }
 
@@ -388,6 +389,7 @@ impl ScriptedHistory {
             expire_during_read: false,
             expire_during_recheck: false,
             block_read: false,
+            account: None,
             shutdown: SourceShutdown::Quiescent,
         }
     }
@@ -438,6 +440,10 @@ impl NativeHistoryCapture for ScriptedHistory {
 
     fn read_metrics(&self) -> Option<u32> {
         Some(self.query_count())
+    }
+
+    fn stopped_read(&self) -> Option<StoppedRead> {
+        self.account.clone()
     }
 
     async fn close(&mut self) -> SourceShutdown {
@@ -493,6 +499,7 @@ struct ScriptedPaged {
     alive: Arc<AtomicBool>,
     expire_during_recheck: bool,
     block_next: bool,
+    account: Option<StoppedRead>,
     shutdown: SourceShutdown,
 }
 
@@ -506,6 +513,7 @@ impl ScriptedPaged {
             alive: Arc::new(AtomicBool::new(true)),
             expire_during_recheck: false,
             block_next: false,
+            account: None,
             shutdown: SourceShutdown::Quiescent,
         }
     }
@@ -560,6 +568,10 @@ impl NativePagedCapture for ScriptedPaged {
 
     fn read_metrics(&self) -> Option<u32> {
         Some(self.query_count())
+    }
+
+    fn stopped_read(&self) -> Option<StoppedRead> {
+        self.account.clone()
     }
 
     async fn close(&mut self) -> SourceShutdown {
@@ -1015,9 +1027,21 @@ async fn unconfirmed_shutdown_overrides_provisional_completion_across_all_source
 }
 
 #[tokio::test]
-async fn a_frozen_source_hands_on_where_its_reader_stopped() {
+async fn every_source_hands_on_where_its_reader_stopped() {
     let account = StoppedRead { step: Some(ReadStep::Page), page: Some(1), ..StoppedRead::ended() };
     for account in [None, Some(account)] {
+        let mut reader = ScriptedHistory::new([]);
+        reader.account = account.clone();
+        // The installed provider hands out its reader in a box.
+        let source = HistorySource::new(
+            Box::new(reader),
+            TestHistoryBinding { streams: &[STREAM_A], map_stopped_errors: false },
+        );
+        assert_eq!(source.stopped_read(), account);
+        let mut reader = ScriptedPaged::new([]);
+        reader.account = account.clone();
+        let source = SnapshotSource::new(reader, TestPageBinding, &TestRequest::default()).unwrap();
+        assert_eq!(source.stopped_read(), account);
         let mut reader = ScriptedFrozen::new(vec![]);
         reader.account = account.clone();
         let binding = FrozenBinding::new(TestRequest::default(), bind_frozen_pair);

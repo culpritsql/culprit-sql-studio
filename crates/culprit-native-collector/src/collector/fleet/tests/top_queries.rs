@@ -67,6 +67,9 @@ impl NativeHistoryCapture for Reader {
     fn read_metrics(&self) -> Option<Self::Work> {
         None
     }
+    fn stopped_read(&self) -> Option<culprit_model::error::StoppedRead> {
+        None
+    }
     async fn close(&mut self) -> SourceShutdown {
         self.0.close().await
     }

@@ -169,6 +169,9 @@ async fn a_session_that_ended_keeps_saying_why() {
         };
         assert_eq!(class(&ended), Some(expected));
         assert_eq!(class(&profile.check_connection(None).unwrap_err()), Some(expected));
+        let read = NativeRead::stopped_read(&reader).unwrap();
+        assert_eq!(read.statement.unwrap().template_id, culprit_model::plan::digest(b"SELECT 1"));
+        assert_eq!(read.limit, None, "no time limit ended it");
         let shutdown = if answered { SourceShutdown::Quiescent } else { SourceShutdown::Unconfirmed };
         assert_eq!(reader.close().await, shutdown);
         drop(socket);

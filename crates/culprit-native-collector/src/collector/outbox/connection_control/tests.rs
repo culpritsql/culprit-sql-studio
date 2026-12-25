@@ -188,6 +188,9 @@ impl CaptureSource<BuiltinCaptureFiles> for AttemptSource {
     async fn finish(&mut self) -> Result<SourceCompletion> {
         panic!("partial original must not claim source completion")
     }
+    fn stopped_read(&self) -> Option<culprit_model::error::StoppedRead> {
+        None
+    }
     async fn close(&mut self) -> SourceShutdown {
         self.calls.closes.fetch_add(1, Ordering::SeqCst);
         if self.case == Case::Unconfirmed { SourceShutdown::Unconfirmed } else { SourceShutdown::Quiescent }

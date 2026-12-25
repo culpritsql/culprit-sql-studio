@@ -250,6 +250,9 @@ impl CaptureSource<BuiltinCaptureFiles> for FixtureRead {
         self.fixture.state.finishes.fetch_add(1, Ordering::SeqCst);
         Ok(SourceCompletion::Verified)
     }
+    fn stopped_read(&self) -> Option<culprit_model::error::StoppedRead> {
+        None
+    }
     async fn close(&mut self) -> SourceShutdown {
         self.fixture.state.closed.store(true, Ordering::SeqCst);
         if matches!(self.fixture.case, QualificationFixtureCase::Unconfirmed) {

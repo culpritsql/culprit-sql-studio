@@ -369,3 +369,22 @@ pub(in crate::telemetry) async fn system_health(read: &CaptureRead) -> Captured 
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
     captured(read, "an instance", &source.read.session().calls)
 }
+
+#[tokio::test]
+async fn an_event_read_that_stops_names_its_part() {
+    let source =
+        |replies| fixture(FakeRead::new(replies), &subject(), FROM, UNTIL, &budget(), "unused".into(), 1433).unwrap();
+    let mut failing = source(vec![Err(crate::read::ReadError::Stopped(CollectionStop::TimedOut))]);
+    assert!(failing.observe().await.is_err());
+    let _ = failing.close().await;
+    assert_eq!(failing.stopped_read().unwrap().step, Some(ReadStep::Describe));
+    let mut premature = source(vec![]);
+    assert!(premature.read_page(TelemetryStream::DeadlockEvents, None).await.is_err());
+    let _ = premature.close().await;
+    let read = premature.stopped_read().unwrap();
+    assert_eq!((read.step, read.page), (Some(ReadStep::Page), None));
+    let mut premature = source(vec![]);
+    assert!(premature.recheck().await.is_err());
+    let _ = premature.close().await;
+    assert_eq!(premature.stopped_read().unwrap().step, Some(ReadStep::Recheck));
+}

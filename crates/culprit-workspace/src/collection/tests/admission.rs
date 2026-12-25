@@ -217,6 +217,9 @@ impl CaptureSource<BuiltinCaptureFiles> for SourceProbe {
     async fn finish(&mut self) -> Result<SourceCompletion> {
         Err(unused())
     }
+    fn stopped_read(&self) -> Option<culprit_model::error::StoppedRead> {
+        None
+    }
     async fn close(&mut self) -> SourceShutdown {
         self.0.closes.fetch_add(1, Ordering::SeqCst);
         if let Some(captures) = self.0.obstruct_manifest_on_close.lock().unwrap().as_ref() {

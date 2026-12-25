@@ -55,10 +55,9 @@ pub trait CaptureSource<D: SourceDomain>: Send {
     fn read_metrics(&self) -> Option<D::ReadMetrics> {
         None
     }
-    /// Where a read that ended early was, asked after `close`. None when the provider doesn't say.
-    fn stopped_read(&self) -> Option<StoppedRead> {
-        None
-    }
+    /// Where a read that ended early was, asked after `close`. A source that keeps no account of its read says None
+    /// itself: a default would hide that nobody ever answered.
+    fn stopped_read(&self) -> Option<StoppedRead>;
     fn query_count(&self) -> u32;
 }
 

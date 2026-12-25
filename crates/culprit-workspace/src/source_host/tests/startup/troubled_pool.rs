@@ -46,6 +46,9 @@ impl CaptureSource<BuiltinCaptureFiles> for Broken {
     async fn finish(&mut self) -> Result<SourceCompletion> {
         self.source.finish().await
     }
+    fn stopped_read(&self) -> Option<culprit_model::error::StoppedRead> {
+        None
+    }
     async fn close(&mut self) -> SourceShutdown {
         self.source.close().await
     }

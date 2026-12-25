@@ -2,7 +2,7 @@
 use crate::ReadProgress;
 use culprit_model::{
     dialect::GrammarProfile,
-    error::StoppedStatement,
+    error::{StoppedRead, StoppedStatement, TimeLimit},
     plan::{DefinitionPayload, PayloadUnavailable, digest},
 };
 use culprit_protocol::{
@@ -19,6 +19,11 @@ const UNAVAILABLE_PREVIEW_ALLOWANCE: usize = 128;
 fn ms(time: Duration) -> f64 {
     time.as_secs_f64() * 1000.0
 }
+/// A statement that ran out of time before its own limit was cut off by the limit of the whole read.
+fn reached_limit(elapsed_ms: f64, statement_timeout: Option<Duration>) -> TimeLimit {
+    if statement_timeout.is_some_and(|most| elapsed_ms >= ms(most)) { TimeLimit::Statement } else { TimeLimit::Capture }
+}
+
 #[derive(Default)]
 struct State {
     active: u32,
@@ -94,6 +99,26 @@ impl ReadMetricsRecorder {
         Some(id)
     }
     pub fn finish(&self, id: Option<&str>, elapsed: Duration, progress: &ReadProgress, outcome: &ReadTaskOutcome) {
+        self.record(id, elapsed, progress, outcome, true);
+    }
+    /// A statement that only cleans up after a read, such as a rollback. The read had ended before it.
+    pub fn finish_cleanup(
+        &self,
+        id: Option<&str>,
+        elapsed: Duration,
+        progress: &ReadProgress,
+        outcome: &ReadTaskOutcome,
+    ) {
+        self.record(id, elapsed, progress, outcome, false);
+    }
+    fn record(
+        &self,
+        id: Option<&str>,
+        elapsed: Duration,
+        progress: &ReadProgress,
+        outcome: &ReadTaskOutcome,
+        is_read: bool,
+    ) {
         let Ok(mut state) = self.state.lock() else { return };
         state.active = state.active.saturating_sub(1);
         let round_trip = state.shortest;
@@ -101,12 +126,14 @@ impl ReadMetricsRecorder {
             state.shortest = Some(round_trip.map_or(elapsed, |shortest| shortest.min(elapsed)));
         }
         let first_row_ms = progress.first_row().map(|first| ms(first.min(elapsed)));
-        state.last = id.map(|id| {
-            let round_trip_ms = round_trip.map(ms);
-            let account =
-                StoppedStatement { template_id: id.into(), elapsed_ms: ms(elapsed), first_row_ms, round_trip_ms };
-            LastStatement { account, failed: outcome.failed, asked: outcome.stop_cause }
-        });
+        if is_read {
+            state.last = id.map(|id| {
+                let round_trip_ms = round_trip.map(ms);
+                let account =
+                    StoppedStatement { template_id: id.into(), elapsed_ms: ms(elapsed), first_row_ms, round_trip_ms };
+                LastStatement { account, failed: outcome.failed, asked: outcome.stop_cause }
+            });
+        }
         let Some(metric) = id.and_then(|id| state.templates.get_mut(id)) else { return };
         metric.completed = metric.completed.saturating_add(1);
         metric.failures = metric.failures.saturating_add(u32::from(outcome.failed));
@@ -134,6 +161,13 @@ impl ReadMetricsRecorder {
     /// The last statement, if it failed, and the stop that its reader asked for. Without one the server ended it.
     pub fn stopped(&self) -> Option<(StoppedStatement, Option<CollectionStop>)> {
         self.last().filter(|last| last.failed).map(|last| (last.account, last.asked))
+    }
+    /// All that the statements themselves say about a read that ended early. Which part they were in, its caller knows.
+    pub fn stopped_read(&self, statement_timeout: Option<Duration>) -> StoppedRead {
+        let (statement, asked) = self.stopped().unzip();
+        let out_of_time = statement.as_ref().filter(|_| asked.flatten() == Some(CollectionStop::TimedOut));
+        let limit = out_of_time.map(|statement| reached_limit(statement.elapsed_ms, statement_timeout));
+        StoppedRead { statement, limit, ..StoppedRead::ended() }
     }
     /// The last statement, if it ended well. Only its reader can say that it couldn't use the answer.
     pub fn answered(&self) -> Option<StoppedStatement> {
@@ -204,3 +238,6 @@ impl ReadTaskOutcome {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

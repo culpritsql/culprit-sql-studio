@@ -96,6 +96,9 @@ impl CaptureSource<BuiltinCaptureFiles> for FailingSource {
     async fn finish(&mut self) -> Result<SourceCompletion> {
         panic!("a failed description cannot verify a native frame")
     }
+    fn stopped_read(&self) -> Option<culprit_model::error::StoppedRead> {
+        None
+    }
     async fn close(&mut self) -> SourceShutdown {
         self.calls.fetch_add(1, Ordering::SeqCst);
         if self.unconfirmed { SourceShutdown::Unconfirmed } else { SourceShutdown::Quiescent }

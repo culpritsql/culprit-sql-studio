@@ -75,7 +75,7 @@ async fn azure_answers_with_version_12_and_an_installed_server_needs_13() {
         let reader = ActivityReader::new(answering(server), options, HOST.into(), PORT);
         let mut source = WorkerReader::new(reader, WorkerReadScope::Local(expected));
         let observed = source.observe().await;
-        let asked = source.0.session().sent.iter().any(|statement| statement.contains("sys.dm_os_workers"));
+        let asked = source.capture.session().sent.iter().any(|statement| statement.contains("sys.dm_os_workers"));
         assert_eq!(asked, admitted, "{server:?}");
         match observed {
             Ok(point) => assert_eq!(point.tasks.len(), 1),
@@ -84,6 +84,22 @@ async fn azure_answers_with_version_12_and_an_installed_server_needs_13() {
             }
         }
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
+    }
+}
+
+#[tokio::test]
+async fn an_activity_read_that_stops_says_whether_it_had_its_rows() {
+    let budget = bounded_budget(&CollectionBudget::upper_limits());
+    for (failing, step, page) in [(0, ReadStep::Page, Some(1)), (10, ReadStep::Recheck, None)] {
+        let mut native = replies(3);
+        native[failing] = Err(crate::read::ReadError::Stopped(CollectionStop::TimedOut));
+        let io = FakeRead::new(native).with_generation(1);
+        let mut source = with_io(io, scope(3, false, true).await, &budget, "fixture.invalid".into(), 1433);
+        assert_eq!(source.observe().await.is_ok(), failing > 0);
+        assert!(failing == 0 || source.verify().await.is_err());
+        let _ = source.close().await;
+        let read = source.stopped_read().unwrap();
+        assert_eq!((read.step, read.page), (Some(step), page), "{failing}");
     }
 }
 

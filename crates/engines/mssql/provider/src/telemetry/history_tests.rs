@@ -348,3 +348,26 @@ async fn failed_history_retry_retires_authority_before_serving_more_pages() {
     assert_eq!(reader.query_count(), attempts, "stale metadata cannot authorize another read");
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }
+
+#[tokio::test]
+async fn a_history_that_stops_names_its_part_and_leaves_the_page_to_the_collector() {
+    use crate::read::ReadError;
+    use culprit_model::error::ReadStep;
+    let late = || Err(ReadError::Stopped(CollectionStop::TimedOut));
+    let described = description_rows().len();
+    // Each page looks at the load before it asks for its rows.
+    for (failing, step) in [(1, ReadStep::Describe), (described, ReadStep::Page), (described + 1, ReadStep::Page)] {
+        let mut replies = description_rows();
+        replies.push(Ok(vec![pressure()]));
+        replies.truncate(failing);
+        replies.push(late());
+        let session = FakeRead::new(replies);
+        let mut reader = history_reader(session, CollectionBudget::default(), "fixture.invalid".into(), 1433).unwrap();
+        if reader.observe().await.is_ok() {
+            assert!(reader.read_page(TelemetryStream::QueryRuntime, None).await.is_err());
+        }
+        let _ = reader.close().await;
+        let read = reader.stopped_read().unwrap();
+        assert_eq!((read.step, read.page), (Some(step), None), "{failing}");
+    }
+}

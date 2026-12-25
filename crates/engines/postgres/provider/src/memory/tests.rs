@@ -47,6 +47,9 @@ impl NativeRead for Reader {
     fn metrics(&self) -> Option<culprit_protocol::read_metrics::ClientReadMetrics> {
         None
     }
+    fn stopped_read(&self) -> Option<culprit_model::error::StoppedRead> {
+        None
+    }
     async fn close(&mut self) -> SourceShutdown {
         self.closed = true;
         SourceShutdown::Unconfirmed

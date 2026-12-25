@@ -67,6 +67,9 @@ impl CaptureSource<BuiltinCaptureFiles> for Source {
     async fn finish(&mut self) -> Result<SourceCompletion> {
         panic!("cancelled storage must not verify the source")
     }
+    fn stopped_read(&self) -> Option<culprit_model::error::StoppedRead> {
+        None
+    }
     async fn close(&mut self) -> SourceShutdown {
         self.0.closed.notify_one();
         SourceShutdown::Quiescent

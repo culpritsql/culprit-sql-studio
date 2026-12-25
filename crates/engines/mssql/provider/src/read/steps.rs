@@ -6,7 +6,7 @@ use culprit_model::{
     error::{ReadStep, StepTime, StoppedRead},
 };
 use culprit_mssql_knowledge::session::SqlServerSession;
-use culprit_protocol::SourceShutdown;
+use culprit_protocol::{CollectionReadFields, SourceShutdown};
 use std::time::Duration;
 use tokio::time::Instant;
 
@@ -44,11 +44,35 @@ impl Steps {
         read
     }
 
+    /// One call of the reader is over, and with it the part that it was in.
+    pub(crate) fn settled<T>(&mut self, read: Result<T>) -> Result<T> {
+        let read = self.ended(read);
+        self.complete();
+        read
+    }
+
+    /// The same for a page. One that says why its stream stopped is no error, but its part didn't reach its end either.
+    pub(crate) fn settled_page<R, C>(
+        &mut self,
+        page: Result<CollectionReadFields<R, C>>,
+    ) -> Result<CollectionReadFields<R, C>> {
+        if matches!(page, Ok(CollectionReadFields::Stopped(_))) {
+            self.stop();
+        }
+        self.settled(page)
+    }
+
     pub(crate) fn stop(&mut self) {
         if let Some((step, _)) = self.running {
             self.stopped = Some(step);
         }
         self.complete();
+    }
+
+    /// For a reader of several streams. The pages counted here are those of all streams together, so they don't name one.
+    /// The collector knows the stream that it asked for, and its page.
+    pub(crate) fn stopped_in_streams(&self, session: SessionEnd) -> StoppedRead {
+        StoppedRead { page: None, ..self.stopped_read(session) }
     }
 
     /// A connection opens with a statement, so its time is taken out of the part that needed it.
@@ -95,11 +119,8 @@ impl<R: NativeRead> Stepped<R> {
         Self { session, steps: Steps::default() }
     }
 
-    /// One call of the reader is over, and with it the part that it was in.
     pub(super) fn ended<T>(&mut self, read: Result<T>) -> Result<T> {
-        let read = self.steps.ended(read);
-        self.steps.complete();
-        read
+        self.steps.settled(read)
     }
 
     pub(super) fn stopped_read(&self) -> StoppedRead {

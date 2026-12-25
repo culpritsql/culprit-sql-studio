@@ -31,6 +31,9 @@ impl OwnedRead for Read {
     fn read_metrics(&self) -> Option<culprit_protocol::read_metrics::ClientReadMetrics> {
         None
     }
+    fn stopped_read(&self) -> Option<culprit_model::error::StoppedRead> {
+        None
+    }
     async fn close(&mut self) -> SourceShutdown {
         self.finish()
     }

@@ -2887,10 +2887,11 @@ in it.
 When the collector has a rule or failure class, the CLI reports it with the event. A storage class also carries the
 numeric OS or SQLite result code when available. An immediate local CLI error can show the system's original
 message and any known path. Running service events carry the safe diagnostic.
-When a SQL Server catalog or replication read stops, its diagnostic also has `stopped_read`: the part and the page it
-had reached, the template ID of the statement that failed with its times, never its SQL, which limit was reached (one
-statement or the whole read), the time of each part, and whether the server confirmed the end. The manifest of the
-capture has the same.
+When a read of a database stops, its diagnostic also has `stopped_read`: the part it had reached, the stream with the
+number of its page, for history the `interval` that it asked for, the template ID of the statement that failed with its
+times, never its SQL, which limit was reached (one statement or the whole read), and whether the server confirmed the
+end. SQL Server reads also give the time of each part. ClickHouse reads don't name their statement. The manifest of
+the capture has the same.
 If any SQL Server read ends because an answer can't be used, `stopped_read.refused` says why: the name of the column,
 what the reader expected there and what came instead (no such column, `NULL`, another type, a number out of range or a
 value that can't stand there), or how many rows came. It never has the value. A replication source that can't be used

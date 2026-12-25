@@ -124,6 +124,9 @@ impl CaptureSource<BuiltinCaptureFiles> for SourceDiagnostics {
     fn read_metrics(&self) -> Option<ReadWorkMetrics> {
         self.inner.read_metrics()
     }
+    fn stopped_read(&self) -> Option<culprit_model::error::StoppedRead> {
+        self.inner.stopped_read()
+    }
     async fn read_page(&mut self, stream: TelemetryStream, cursor: Option<&str>) -> Result<CollectionRead> {
         let result = self
             .inner

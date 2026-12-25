@@ -2,12 +2,15 @@
 use crate::{
     ActivityApproval,
     conn::Pool,
-    read::{NativeRead, ReadSession},
+    read::{NativeRead, ReadSession, steps::Steps},
 };
 use async_trait::async_trait;
-use culprit_model::Result;
 #[cfg(test)]
 use culprit_model::SharedResourceKind;
+use culprit_model::{
+    Result,
+    error::{ReadStep, StoppedRead},
+};
 #[cfg(test)]
 use culprit_mssql_knowledge::database_identity::profile;
 use culprit_mssql_knowledge::deadlock_history::{
@@ -73,6 +76,7 @@ pub(crate) fn open(
 
 struct EventReader<R> {
     read: EventRead<R>,
+    steps: Steps,
 }
 impl<R: NativeRead> EventReader<R> {
     fn new(
@@ -92,6 +96,7 @@ impl<R: NativeRead> EventReader<R> {
                 approval.as_ref().map(ActivityApproval::binding),
                 record_size,
             ),
+            steps: Steps::default(),
         }
     }
 }
@@ -103,7 +108,9 @@ impl<R: NativeRead> NativeHistoryCapture for EventReader<R> {
     type Work = crate::SourceReadMetrics;
 
     async fn observe(&mut self) -> Result<DeadlockHistoryHeader> {
-        self.read.observe().await
+        self.steps.begin(ReadStep::Describe);
+        let header = self.read.observe().await;
+        self.steps.settled(header)
     }
     fn read_metrics(&self) -> Option<Self::Work> {
         self.read.session().source_metrics()
@@ -115,12 +122,20 @@ impl<R: NativeRead> NativeHistoryCapture for EventReader<R> {
         self.read.check_lifetime()
     }
     async fn read_page(&mut self, stream: TelemetryStream, cursor: Option<&str>) -> Result<EventPage> {
-        self.read.read_page(stream, cursor).await
+        self.steps.begin(ReadStep::Page);
+        let page = self.read.read_page(stream, cursor).await;
+        self.steps.settled_page(page)
     }
     async fn recheck(&mut self) -> Result<bool> {
-        self.read.recheck().await
+        self.steps.begin(ReadStep::Recheck);
+        let verified = self.read.recheck().await;
+        self.steps.settled(verified)
+    }
+    fn stopped_read(&self) -> Option<StoppedRead> {
+        Some(self.steps.stopped_in_streams(self.read.session().session_end()))
     }
     async fn close(&mut self) -> SourceShutdown {
+        self.steps.stop();
         self.read.close().await
     }
 }

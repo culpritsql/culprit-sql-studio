@@ -167,6 +167,9 @@ impl CaptureSource<BuiltinCaptureFiles> for History {
     async fn finish(&mut self) -> Result<SourceCompletion> {
         Ok(SourceCompletion::QueryHistory(Box::new(self.0.query_history().unwrap().clone())))
     }
+    fn stopped_read(&self) -> Option<culprit_model::error::StoppedRead> {
+        None
+    }
     async fn close(&mut self) -> SourceShutdown {
         SourceShutdown::Quiescent
     }

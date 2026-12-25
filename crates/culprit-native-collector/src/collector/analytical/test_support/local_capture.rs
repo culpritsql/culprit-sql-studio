@@ -611,6 +611,9 @@ impl CaptureSource<BuiltinCaptureFiles> for OriginalSource {
             _ => SourceCompletion::Verified,
         })
     }
+    fn stopped_read(&self) -> Option<culprit_model::error::StoppedRead> {
+        None
+    }
     async fn close(&mut self) -> SourceShutdown {
         self.closed.store(true, Ordering::SeqCst);
         self.shutdown

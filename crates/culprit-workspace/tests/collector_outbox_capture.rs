@@ -156,6 +156,9 @@ impl NativePagedCapture for Reader {
     fn read_metrics(&self) -> Option<ReadWorkMetrics> {
         None
     }
+    fn stopped_read(&self) -> Option<culprit_model::error::StoppedRead> {
+        None
+    }
     async fn close(&mut self) -> SourceShutdown {
         self.called("close");
         if matches!(self.script.mode, Mode::ChangeBytes) {

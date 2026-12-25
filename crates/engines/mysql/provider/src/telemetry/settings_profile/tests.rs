@@ -56,6 +56,9 @@ impl OwnedRead for Stream {
     fn read_metrics(&self) -> Option<culprit_protocol::read_metrics::ClientReadMetrics> {
         self.native.read_metrics()
     }
+    fn stopped_read(&self) -> Option<culprit_model::error::StoppedRead> {
+        self.native.stopped_read()
+    }
     async fn close(&mut self) -> SourceShutdown {
         self.native.close().await
     }

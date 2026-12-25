@@ -137,6 +137,9 @@ impl ObservationReader<BuiltinCaptureFiles> for Reader {
     fn read_metrics(&self) -> Option<ReadWorkMetrics> {
         None
     }
+    fn stopped_read(&self) -> Option<culprit_model::error::StoppedRead> {
+        None
+    }
     async fn close(&mut self) -> SourceShutdown {
         self.calls.closed.fetch_add(1, Ordering::SeqCst);
         if self.failure == Some(CollectionStop::CancellationUnconfirmed) {

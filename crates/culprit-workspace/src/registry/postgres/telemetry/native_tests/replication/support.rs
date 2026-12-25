@@ -595,6 +595,9 @@ impl CaptureSource<BuiltinCaptureFiles> for ObservedSource {
         self.finishes.fetch_add(1, Ordering::SeqCst);
         self.inner.finish().await
     }
+    fn stopped_read(&self) -> Option<culprit_model::error::StoppedRead> {
+        self.inner.stopped_read()
+    }
     async fn close(&mut self) -> SourceShutdown {
         self.closes.fetch_add(1, Ordering::SeqCst);
         self.inner.close().await

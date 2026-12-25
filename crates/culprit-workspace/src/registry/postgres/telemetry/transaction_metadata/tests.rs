@@ -72,6 +72,9 @@ impl NativeRead for Scripted {
     fn metrics(&self) -> Option<culprit_protocol::read_metrics::ClientReadMetrics> {
         self.native.metrics()
     }
+    fn stopped_read(&self) -> Option<culprit_model::error::StoppedRead> {
+        self.native.stopped_read()
+    }
     async fn close(&mut self) -> SourceShutdown {
         self.closes.fetch_add(1, Ordering::SeqCst);
         self.native.close().await

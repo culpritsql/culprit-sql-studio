@@ -56,6 +56,9 @@ mod history_completion_tests {
         fn read_metrics(&self) -> Option<ReadWorkMetrics> {
             None
         }
+        fn stopped_read(&self) -> Option<culprit_model::error::StoppedRead> {
+            None
+        }
         async fn close(&mut self) -> SourceShutdown {
             SourceShutdown::Quiescent
         }
@@ -361,6 +364,9 @@ mod snapshot_tests {
             0
         }
         fn read_metrics(&self) -> Option<ReadWorkMetrics> {
+            None
+        }
+        fn stopped_read(&self) -> Option<culprit_model::error::StoppedRead> {
             None
         }
         async fn close(&mut self) -> SourceShutdown {
@@ -731,6 +737,9 @@ mod snapshot_tests {
         }
         fn read_metrics(&self) -> Option<ReadWorkMetrics> {
             self.inner.read_metrics()
+        }
+        fn stopped_read(&self) -> Option<culprit_model::error::StoppedRead> {
+            self.inner.stopped_read()
         }
         async fn close(&mut self) -> SourceShutdown {
             self.inner.close().await

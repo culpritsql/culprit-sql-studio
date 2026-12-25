@@ -131,6 +131,11 @@ impl ObservationReader<BuiltinCaptureFiles> for Reader {
         None
     }
 
+    fn stopped_read(&self) -> Option<culprit_model::error::StoppedRead> {
+        // Its driver measures no statements, so there is nothing to name.
+        None
+    }
+
     async fn close(&mut self) -> SourceShutdown {
         self.native.close().await
     }

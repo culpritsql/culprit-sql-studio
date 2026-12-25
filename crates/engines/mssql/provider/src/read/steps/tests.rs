@@ -36,6 +36,19 @@ async fn pages_are_added_up_and_the_last_one_begun_is_named() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_page_that_says_why_its_stream_stopped_is_where_the_read_stopped() {
+    type Page = CollectionReadFields<(), String>;
+    let after = |page: Page| {
+        let mut steps = Steps::default();
+        steps.begin(ReadStep::Page);
+        steps.settled_page(Ok(page)).unwrap();
+        steps.stopped_read(SessionEnd::default()).step
+    };
+    assert_eq!(after(Page::Stopped(culprit_protocol::CollectionStop::ByteLimit)), Some(ReadStep::Page));
+    assert_eq!(after(Page::Page { records: vec![], next_cursor: None }), None);
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_read_that_reached_its_end_stopped_in_no_part() {
     let mut steps = Steps::default();
     for (step, took) in [(ReadStep::Describe, 100), (ReadStep::Page, 200), (ReadStep::Recheck, 50)] {

@@ -187,6 +187,9 @@ impl CaptureSource<BuiltinCaptureFiles> for ProfileRead {
         self.verify_owner()?;
         self.source.finish().await
     }
+    fn stopped_read(&self) -> Option<culprit_model::error::StoppedRead> {
+        None
+    }
     async fn close(&mut self) -> SourceShutdown {
         let original = self.source.close().await;
         if self.native.uncertain_close.load(Ordering::SeqCst) { SourceShutdown::Unconfirmed } else { original }

@@ -55,6 +55,9 @@ impl Accounting {
         metrics.connection_work = self.connection_work.as_ref().and_then(|work| work.snapshot()).map(Box::new);
         Some(metrics)
     }
+    pub(super) fn stopped_read(&self) -> culprit_model::error::StoppedRead {
+        self.metrics.stopped_read(Some(Duration::from_millis(self.budget.statement_timeout_ms.into())))
+    }
     pub(super) fn publish(&self) {
         if let Some(observer) = &self.observation {
             observer(self.queries.load(Ordering::Acquire), self.snapshot());
@@ -106,7 +109,7 @@ impl ControlQuery {
     pub(crate) fn complete<T>(mut self, result: &mysql_async::Result<T>, rows: u64, bytes: u64) {
         self.progress.rows.store(rows, Ordering::Release);
         self.progress.bytes.store(bytes, Ordering::Release);
-        self.metrics.finish(
+        self.metrics.finish_cleanup(
             self.template.as_deref(),
             self.started.elapsed(),
             &self.progress,
@@ -123,7 +126,7 @@ impl ControlQuery {
 impl Drop for ControlQuery {
     fn drop(&mut self) {
         if !self.finished {
-            self.metrics.finish(
+            self.metrics.finish_cleanup(
                 self.template.as_deref(),
                 self.started.elapsed(),
                 &self.progress,
@@ -148,6 +151,23 @@ mod tests {
         another.acquired(None);
         assert_eq!(accounting.connection_generation(), Some(2));
         assert_eq!(accounting.queries.load(Ordering::Acquire), 0, "native handshakes are not invented SQL");
+    }
+    #[test]
+    fn the_statement_that_ran_out_of_time_stays_the_end_of_the_read_while_it_is_cancelled() {
+        use culprit_model::{error::TimeLimit, plan::digest};
+        let accounting = Accounting::new(CollectionBudget { statement_timeout_ms: 1_000, ..Default::default() });
+        for (sql, elapsed_ms, limit) in
+            [("SELECT 1", 1_000, TimeLimit::Statement), ("SELECT 2", 999, TimeLimit::Capture)]
+        {
+            let id = accounting.metrics.begin(sql);
+            let outcome = ReadTaskOutcome::stopped(culprit_protocol::CollectionStop::TimedOut);
+            accounting.metrics.finish(id.as_deref(), Duration::from_millis(elapsed_ms), &Default::default(), &outcome);
+            accounting.control_query("KILL QUERY ?").complete(&Ok::<(), mysql_async::Error>(()), 0, 0);
+            drop(accounting.control_query("KILL QUERY ?"));
+            let read = accounting.stopped_read();
+            assert_eq!(read.statement.unwrap().template_id, digest(sql.as_bytes()));
+            assert_eq!(read.limit, Some(limit));
+        }
     }
     #[test]
     fn abandoning_a_control_guard_retains_unknown_original_cause_and_unconfirmed_accounting() {

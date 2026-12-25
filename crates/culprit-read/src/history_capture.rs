@@ -1,6 +1,6 @@
 //! A native history reader holds the original source through all selected streams and the final observation.
 use crate::{PagedProgress, invalid_source};
-use culprit_model::Result;
+use culprit_model::{Result, error::StoppedRead};
 pub use culprit_protocol::HistoryBinding;
 use culprit_protocol::{CaptureSource, CollectionReadFields, SourceDomain, SourceShutdown, TelemetryStream};
 
@@ -24,6 +24,8 @@ pub trait NativeHistoryCapture: Send {
     }
     fn query_count(&self) -> u32;
     fn read_metrics(&self) -> Option<Self::Work>;
+    /// Where a read that ended early was, asked after `close`. None when the reader keeps no account of it.
+    fn stopped_read(&self) -> Option<StoppedRead>;
     async fn close(&mut self) -> SourceShutdown;
 }
 
@@ -60,6 +62,10 @@ impl<T: NativeHistoryCapture + ?Sized> NativeHistoryCapture for Box<T> {
 
     fn read_metrics(&self) -> Option<Self::Work> {
         (**self).read_metrics()
+    }
+
+    fn stopped_read(&self) -> Option<StoppedRead> {
+        (**self).stopped_read()
     }
 
     async fn close(&mut self) -> SourceShutdown {
@@ -112,6 +118,10 @@ where
 
     fn read_metrics(&self) -> Option<D::ReadMetrics> {
         self.native.read_metrics().map(Into::into)
+    }
+
+    fn stopped_read(&self) -> Option<StoppedRead> {
+        self.native.stopped_read()
     }
 
     async fn read_page(

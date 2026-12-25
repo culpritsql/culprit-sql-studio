@@ -15,9 +15,8 @@ pub trait ObservationReader<D: SourceDomain>: Send {
     async fn verify(&mut self, description: &D::Description) -> Result<bool>;
     fn query_count(&self) -> u32;
     fn read_metrics(&self) -> Option<D::ReadMetrics>;
-    fn stopped_read(&self) -> Option<StoppedRead> {
-        None
-    }
+    /// Where a read that ended early was, asked after `close`. None when the reader keeps no account of it.
+    fn stopped_read(&self) -> Option<StoppedRead>;
     async fn close(&mut self) -> SourceShutdown;
 }
 
