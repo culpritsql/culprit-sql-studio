@@ -342,6 +342,20 @@ pub enum DerivedHistoryMatch {
 }
 
 impl DerivedHistoryMatch {
+    /// The queries that are this statement, and their plans. Several that only fit aren't named, because a reader would take
+    /// each of them for the one that ran.
+    pub fn found(&self) -> (Vec<&NativeQueryIdentity>, Vec<&NativePlanIdentity>) {
+        match self {
+            Self::NoMatch { .. } | Self::Ambiguous { .. } => Default::default(),
+            Self::Family { queries, .. } => (queries.iter().collect(), Vec::new()),
+            Self::Exact { query, plans, .. } => (vec![query], plans.iter().map(|plan| &plan.identity).collect()),
+            Self::Recorded { family, .. } => (
+                family.members.iter().map(|member| &member.query).collect(),
+                family.members.iter().flat_map(|member| &member.plans).collect(),
+            ),
+        }
+    }
+
     fn evidence(&self) -> &[DiagnosticEvidenceRef] {
         match self {
             Self::NoMatch { .. } => &[],

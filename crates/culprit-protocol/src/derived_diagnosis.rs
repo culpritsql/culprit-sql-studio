@@ -8,6 +8,8 @@ use ts_rs::TS;
 
 use crate::DiagnosticCaptureRef;
 
+mod answer;
+pub use answer::{AnsweredStatement, AnsweredStatementKind, DerivedAnswer, DerivedAnswerKind};
 mod case;
 mod changes;
 mod description;

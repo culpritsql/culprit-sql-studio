@@ -2,7 +2,7 @@
 //! Details is the whole bounded, redacted typed DTO, not a destination-specific reconstruction or native fact.
 use super::*;
 use culprit_model::derived_diagnosis::DerivedClaimKind;
-use culprit_protocol::derived_diagnosis::{DerivedCase, DerivedClaim};
+use culprit_protocol::derived_diagnosis::{AnsweredStatement, DerivedAnswer, DerivedCase, DerivedClaim};
 
 mod details;
 
@@ -34,6 +34,31 @@ columns! {
 }
 
 columns! {
+    /// The same in both tables, so that one query reads incidents and findings alike.
+    Answer {
+        case_id => "CaseId": required String,
+        title => "Title": required String,
+        headline => "Headline": optional String,
+        score => "Score": required Real,
+        attribution_status => "AttributionStatus": required String,
+        confidence => "Confidence": required String,
+        confidence_reasons => "ConfidenceReasons": required JsonContainer,
+        sql => "Sql": optional String,
+        sql_kind => "SqlKind": optional String,
+        query_ids => "QueryIds": required JsonContainer,
+        plan_ids => "PlanIds": required JsonContainer,
+        shares => "Shares": required JsonContainer,
+        waiting => "Waiting": optional JsonContainer,
+        claims => "Claims": required JsonContainer,
+        participants => "Participants": required JsonContainer,
+        wait_edges => "WaitEdges": required JsonContainer,
+        shared_waits => "SharedWaits": required JsonContainer,
+        responsible_parts => "ResponsibleParts": required JsonContainer,
+        caveats => "Caveats": required JsonContainer,
+    }
+}
+
+columns! {
     Incident {
         episode_id => "EpisodeId": required String,
         controller_version => "ControllerVersion": required Long,
@@ -45,7 +70,6 @@ columns! {
         original_scope_id => "OriginalScopeId": required String,
         original_scope => "OriginalScope": required String,
         original_source => "OriginalSource": required String,
-        title => "Title": required String,
         phase => "Phase": required String,
         lifecycle => "Lifecycle": required String,
         enrichment_status => "EnrichmentStatus": required String,
@@ -57,17 +81,6 @@ columns! {
         original_interval_until => "OriginalIntervalUntil": optional Timestamp,
         original_reference => "OriginalReference": required JsonContainer,
         victim_summary => "VictimSummary": required String,
-        headline => "Headline": optional String,
-        score => "Score": required Real,
-        waiting => "Waiting": optional JsonContainer,
-        confidence => "Confidence": required String,
-        confidence_reasons => "ConfidenceReasons": required JsonContainer,
-        participants => "Participants": required JsonContainer,
-        wait_edges => "WaitEdges": required JsonContainer,
-        shared_waits => "SharedWaits": required JsonContainer,
-        responsible_parts => "ResponsibleParts": required JsonContainer,
-        attribution_status => "AttributionStatus": required String,
-        claims => "Claims": required JsonContainer,
         developer_action => "DeveloperAction": required String,
         verification => "Verification": required String,
     }
@@ -80,23 +93,13 @@ columns! {
         category => "Category": required String,
         severity => "Severity": required String,
         actionability => "Actionability": required String,
-        confidence => "Confidence": required String,
-        title => "Title": required String,
         summary => "Summary": required String,
         subject => "Subject": required JsonContainer,
         impact => "Impact": required JsonContainer,
         metrics => "Metrics": required JsonContainer,
         affected_queries => "AffectedQueries": required JsonContainer,
-        score => "Score": required Real,
-        shares => "Shares": required JsonContainer,
-        confidence_reasons => "ConfidenceReasons": required JsonContainer,
-        participants => "Participants": required JsonContainer,
-        responsible_parts => "ResponsibleParts": required JsonContainer,
-        attribution_status => "AttributionStatus": required String,
-        claims => "Claims": required JsonContainer,
         developer_action => "DeveloperAction": optional JsonContainer,
         verification => "Verification": required JsonContainer,
-        caveats => "Caveats": required JsonContainer,
         inactive => "Inactive": required Bool,
         guidance => "Guidance": required String,
         original_references => "OriginalReferences": required JsonContainer,
@@ -121,10 +124,10 @@ columns! {
 }
 
 pub fn incidents(common: &[Field]) -> Result<LogicalSchema> {
-    LogicalSchema::new("CulpritIncidentsV1", common.iter().chain(Diagnosis::FIELDS).chain(Incident::FIELDS).copied())
+    LogicalSchema::new("CulpritIncidentsV1", common.iter().chain(Diagnosis::FIELDS).chain(Incident::FIELDS).chain(Answer::FIELDS).copied())
 }
 pub fn findings(common: &[Field]) -> Result<LogicalSchema> {
-    LogicalSchema::new("CulpritFindingsV1", common.iter().chain(Diagnosis::FIELDS).chain(Finding::FIELDS).copied())
+    LogicalSchema::new("CulpritFindingsV1", common.iter().chain(Diagnosis::FIELDS).chain(Finding::FIELDS).chain(Answer::FIELDS).copied())
 }
 pub fn changes(common: &[Field]) -> Result<LogicalSchema> {
     LogicalSchema::new("CulpritChangesV1", common.iter().chain(Diagnosis::FIELDS).chain(Change::FIELDS).copied())
@@ -178,6 +181,34 @@ impl<'a> ShownClaim<'a> {
     }
 }
 
+fn append_answer(answer: &DerivedAnswer, output: &mut ProjectedRow) -> Result<()> {
+    let DerivedCase { headline, status, confidence, impact, claims, participants } = &answer.case;
+    let statement = answer.statement.as_ref();
+    let ids = |list: fn(&AnsweredStatement) -> Vec<&str>| cell(&statement.map(list).unwrap_or_default());
+    Answer {
+        case_id: cell(&answer.case_id)?,
+        title: cell(&answer.title)?,
+        headline: cell(&headline.as_deref())?,
+        score: cell(&impact.score)?,
+        attribution_status: cell(status)?,
+        confidence: cell(&confidence.level)?,
+        confidence_reasons: cell(&confidence.reasons.iter().map(|reason| reason.text()).collect::<Vec<_>>())?,
+        sql: cell(&statement.and_then(|shown| shown.sql.as_ref()))?,
+        sql_kind: cell(&statement.map(|shown| shown.kind))?,
+        query_ids: ids(|shown| shown.queries.iter().map(|query| query.query_id.as_str()).collect())?,
+        plan_ids: ids(|shown| shown.plans.iter().map(|plan| plan.plan_id.as_str()).collect())?,
+        shares: cell(&impact.shares)?,
+        waiting: cell(&impact.waiting)?,
+        claims: cell(&claims.iter().map(ShownClaim::new).collect::<Vec<_>>())?,
+        participants: cell(&participants.entries)?,
+        wait_edges: cell(&participants.edges)?,
+        shared_waits: cell(&participants.shared_waits)?,
+        responsible_parts: cell(&participants.parts)?,
+        caveats: cell(&answer.limits)?,
+    }
+    .append_to(output)
+}
+
 pub fn project_incident(
     description: &culprit_protocol::derived_diagnosis::DerivedDiagnosisDescription,
     row: &culprit_protocol::derived_diagnosis::DerivedIncident,
@@ -185,7 +216,6 @@ pub fn project_incident(
 ) -> Result<()> {
     let entry = &row.entry;
     let interval = row.original_interval.as_ref();
-    let DerivedCase { headline, status, confidence, impact, claims, participants } = &row.case;
     Incident {
         episode_id: cell(&entry.episode_id)?,
         controller_version: cell(&entry.controller_version)?,
@@ -197,7 +227,6 @@ pub fn project_incident(
         original_scope_id: cell(&entry.scope_id)?,
         original_scope: cell(&entry.scope)?,
         original_source: cell(&entry.source)?,
-        title: cell(&entry.title)?,
         phase: cell(&entry.phase)?,
         lifecycle: cell(&entry.lifecycle)?,
         enrichment_status: cell(&entry.analysis)?,
@@ -209,21 +238,11 @@ pub fn project_incident(
         original_interval_until: cell(&interval.map(|window| &window.until))?,
         original_reference: cell(&row.revision_reference)?,
         victim_summary: cell(&row.victim_summary)?,
-        headline: cell(&headline.as_deref())?,
-        score: cell(&impact.score)?,
-        waiting: cell(&impact.waiting)?,
-        confidence: cell(&confidence.level)?,
-        confidence_reasons: cell(&confidence.reasons.iter().map(|reason| reason.text()).collect::<Vec<_>>())?,
-        participants: cell(&participants.entries)?,
-        wait_edges: cell(&participants.edges)?,
-        shared_waits: cell(&participants.shared_waits)?,
-        responsible_parts: cell(&participants.parts)?,
-        attribution_status: cell(status)?,
-        claims: cell(&claims.iter().map(ShownClaim::new).collect::<Vec<_>>())?,
         developer_action: cell(&row.developer_action)?,
         verification: cell(&row.verification)?,
     }
     .append_to(output)?;
+    append_answer(&row.answer(), output)?;
     append_diagnosis(description, &row.analysis_id, &row.database, &row.display, cell(row)?, output)
 }
 
@@ -233,35 +252,25 @@ pub fn project_finding<F: culprit_protocol::derived_diagnosis::RecordedFinding>(
     output: &mut ProjectedRow,
 ) -> Result<()> {
     let finding = &row.finding;
-    let DerivedCase { headline: _, status, confidence, impact, claims, participants } = &row.case;
     Finding {
         finding_id: cell(&finding.id)?,
         check_id: cell(&finding.check)?,
         category: cell(&finding.category)?,
         severity: cell(&finding.severity)?,
         actionability: cell(&finding.actionability)?,
-        confidence: cell(&finding.confidence)?,
-        title: cell(&finding.title)?,
         summary: cell(&finding.summary)?,
         subject: cell(&finding.subject)?,
         impact: cell(&finding.impact)?,
         metrics: cell(&finding.metrics)?,
         affected_queries: cell(&finding.queries)?,
-        score: cell(&impact.score)?,
-        shares: cell(&impact.shares)?,
-        confidence_reasons: cell(&confidence.reasons.iter().map(|reason| reason.text()).collect::<Vec<_>>())?,
-        participants: cell(&participants.entries)?,
-        responsible_parts: cell(&participants.parts)?,
-        attribution_status: cell(status)?,
-        claims: cell(&claims.iter().map(ShownClaim::new).collect::<Vec<_>>())?,
         developer_action: cell(&finding.fix)?,
         verification: cell(&finding.verify)?,
-        caveats: cell(&finding.caveats)?,
         inactive: cell(&finding.inactive)?,
         guidance: cell(&row.guidance)?,
         original_references: cell(&row.inputs)?,
     }
     .append_to(output)?;
+    append_answer(&row.answer(), output)?;
     append_diagnosis(description, &row.analysis_id, &row.database, &row.display, cell(row)?, output)
 }
 

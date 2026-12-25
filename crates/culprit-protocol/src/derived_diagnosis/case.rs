@@ -97,15 +97,13 @@ impl DerivedCase {
         Self { headline: headline.map(LocalizedText::new), status, confidence, impact, claims, participants }
     }
 
-    /// The first text to show. The participants are saved in the order of their importance, and so are their statements.
+    /// The text to show first.
     pub fn first_sql(&self) -> Option<&str> {
-        let statements = self.participants.entries.iter().flat_map(|participant| &participant.statements);
-        statements
-            .filter_map(|known| match &known.statement().sql {
-                DefinitionPayload::Available { text, .. } => Some(text.as_str()),
-                DefinitionPayload::Unavailable { .. } => None,
-            })
-            .next()
+        let (_, statement) = self.first_statement()?;
+        match &statement.sql {
+            DefinitionPayload::Available { text, .. } => Some(text),
+            DefinitionPayload::Unavailable { .. } => None,
+        }
     }
 
     pub fn is_valid(&self) -> bool {
