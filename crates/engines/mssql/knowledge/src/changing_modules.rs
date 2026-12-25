@@ -3,7 +3,7 @@
 //! sys.dm_exec_sql_text, OBJECT_NAME and some others wait for a lock while an ALTER is open. A read that calls them for
 //! many rows then loses all of its rows because of one object. So such a read first asks for each object alone, without
 //! waiting, and leaves out the ones that are being changed.
-use crate::session::LOCK_WAIT_MS;
+use crate::session::LOCK_WAIT_AFTER_A_GUARD_MS;
 
 #[cfg(test)]
 mod tests;
@@ -71,8 +71,7 @@ BEGIN
 
 /// One statement that doesn't wait for a lock. While somebody changes an object that it needs, `otherwise` runs instead.
 ///
-/// Every other error leaves the batch, as it does without this part. Every way sets the wait for a lock back to what it
-/// is in every read.
+/// Every other error leaves the batch, as it does without this part. Every way sets the wait for a lock back.
 pub fn alone(statement: &str, otherwise: &str) -> String {
     format!(
         r#"SET LOCK_TIMEOUT 0;
@@ -80,10 +79,10 @@ BEGIN TRY
  {statement};
 END TRY
 BEGIN CATCH
- IF ERROR_NUMBER()<>1222 BEGIN SET LOCK_TIMEOUT {LOCK_WAIT_MS}; THROW; END;
+ IF ERROR_NUMBER()<>1222 BEGIN SET LOCK_TIMEOUT {LOCK_WAIT_AFTER_A_GUARD_MS}; THROW; END;
  {otherwise};
 END CATCH;
-SET LOCK_TIMEOUT {LOCK_WAIT_MS};
+SET LOCK_TIMEOUT {LOCK_WAIT_AFTER_A_GUARD_MS};
 "#
     )
 }

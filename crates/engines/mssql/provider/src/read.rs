@@ -31,7 +31,7 @@ use culprit_model::{
 pub(crate) use culprit_mssql_knowledge::session::SqlServerSession;
 #[cfg(any(test, feature = "native-test-support"))]
 pub(crate) use culprit_mssql_knowledge::session::one;
-use culprit_mssql_knowledge::session::stops_remaining_reads;
+use culprit_mssql_knowledge::session::{LOCK_WAIT_MS, lock_wait_ms, stops_remaining_reads};
 pub(crate) use culprit_mssql_knowledge::session::{ReadError, ReadResult};
 use culprit_protocol::{CollectionBudget, CollectionStop};
 use culprit_read::{Ended, until_ended};
@@ -92,9 +92,14 @@ impl ReadQuery {
         byte_limit: usize,
         output: Output,
         dispatch: QueryDispatch,
+        lock_wait_ms: u32,
     ) -> Self {
         let sql = match dispatch {
-            QueryDispatch::Monitoring => crate::statement_origin::monitoring_batch(sql),
+            QueryDispatch::Monitoring => {
+                let batch = crate::statement_origin::monitoring_batch(sql);
+                // Every read is a call of its own, so the session has its own wait back afterwards.
+                if lock_wait_ms == LOCK_WAIT_MS { batch } else { format!("SET LOCK_TIMEOUT {lock_wait_ms};\n{batch}") }
+            }
             #[cfg(any(test, feature = "native-test-support"))]
             QueryDispatch::OwnedApplication => sql.into(),
         };
@@ -415,7 +420,8 @@ impl ReadSession {
         let (owner, cancelled) = tokio::sync::oneshot::channel::<()>();
         // The task owns the socket until result completion or Attention acknowledgement/disconnect. Dropping the
         // caller requests cancellation instead of dropping a future while leaving SQL work running on the server.
-        let mut query = ReadQuery::new(sql, parameters, row_limit, byte_limit, output, dispatch);
+        let wait = lock_wait_ms(self.budget.statement_timeout_ms);
+        let mut query = ReadQuery::new(sql, parameters, row_limit, byte_limit, output, dispatch, wait);
         query.admission = self.admission.clone();
         query.profile = self.profile.clone();
         let transport = self.pool.transport_owner();

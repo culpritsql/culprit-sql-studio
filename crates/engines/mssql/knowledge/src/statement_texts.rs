@@ -8,7 +8,7 @@ use crate::activity::reads::visibility::MISSING_RIGHT_ERRORS;
 use crate::changing_modules;
 use crate::request_work::{decode_statement_identity, mssql_module_of_handle, mssql_text_identity};
 use crate::row::{NativeRow, integer, invalid_data, optional_boolean, optional_integer, optional_text};
-use crate::session::{LOCK_WAIT_MS, ReadError, SqlServerSession, is_lock_timeout, stops_remaining_reads};
+use crate::session::{LOCK_WAIT_AFTER_A_GUARD_MS, ReadError, SqlServerSession, is_lock_timeout, stops_remaining_reads};
 use crate::sql_parameter::SqlParameter;
 use crate::sql_time::native_time;
 use culprit_model::plan::PayloadUnavailable;
@@ -163,7 +163,7 @@ OUTER APPLY(SELECT CASE WHEN t.begins<=DATALENGTH(x.text) THEN
  CASE WHEN t.ends=-1 OR CONVERT(bigint,t.ends)+2>DATALENGTH(x.text) THEN DATALENGTH(x.text)-t.begins
  ELSE CONVERT(bigint,t.ends)-t.begins+2 END END AS bytes) part
 OPTION(MAXDOP 1,LOOP JOIN);
-SET LOCK_TIMEOUT {LOCK_WAIT_MS}"#,
+SET LOCK_TIMEOUT {LOCK_WAIT_AFTER_A_GUARD_MS}"#,
         name = changing_modules::name_in_this_database!("t.module"),
         probe = changing_modules::probe("SELECT handle FROM @text"),
         why_not = changing_modules::why_not("t.handle"),

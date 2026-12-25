@@ -126,8 +126,22 @@ impl ReadError {
 
 pub type ReadResult<T> = std::result::Result<T, ReadError>;
 
-/// How long a statement of Culprit waits for a lock.
+/// How long a statement of Culprit waits for a lock at most.
 pub const LOCK_WAIT_MS: u32 = 2_000;
+
+/// A part that doesn't wait for a lock sets the wait back to this for the rest of its batch. It is what a poll with a
+/// limit of a second has. SQL Server forgets it when the batch ends.
+pub const LOCK_WAIT_AFTER_A_GUARD_MS: u32 = 750;
+
+/// SQL Server took up to 22 ms longer than the wait that it was given. The rest is for the way back.
+const LOCK_WAIT_MARGIN_MS: u32 = 250;
+
+/// How long a statement waits for a lock if Culprit cuts it off after `limit_ms`.
+///
+/// SQL Server has to give up first. Its answer costs one statement, but a cut ends the whole read.
+pub fn lock_wait_ms(limit_ms: u32) -> u32 {
+    limit_ms.saturating_sub(LOCK_WAIT_MARGIN_MS).max(limit_ms / 2).min(LOCK_WAIT_MS)
+}
 
 /// SQL Server gave up waiting for a lock. It refused one statement, and the next ones may need other objects.
 const LOCK_TIMEOUT: u32 = 1222;

@@ -223,9 +223,9 @@ fn every_way_out_of_the_probe_sets_the_wait_for_a_lock_back() {
     let sql = query();
     let (before, probing) = sql.split_once("SET LOCK_TIMEOUT 0;").unwrap();
     assert!(!before.contains("dm_exec_sql_text"), "a text that is read before the short wait would hang");
-    let back = format!("SET LOCK_TIMEOUT {}; ", crate::session::LOCK_WAIT_MS);
+    let back = format!("SET LOCK_TIMEOUT {}; ", crate::session::LOCK_WAIT_AFTER_A_GUARD_MS);
     assert!(probing.contains(&format!("IF ERROR_NUMBER()<>1222 BEGIN {back}THROW; END;")));
-    let (_, after) = probing.rsplit_once("END;\n").unwrap();
+    let (_, after) = probing.rsplit_once("END CATCH;\n").unwrap();
     assert!(after.starts_with(back.trim_end()), "{after}");
     assert_eq!(probing.matches("THROW").count(), 1);
     assert_eq!(sql.matches("SET LOCK_TIMEOUT 0;").count(), 1);

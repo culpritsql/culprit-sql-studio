@@ -131,8 +131,8 @@ fn driver_and_server_errors() {
     );
     assert_eq!(
         server(1222, "Lock request time out period exceeded."),
-        "Database operation failed: Timed out (code 1222) | A lock wait exceeded Culprit's 2 second limit; the server is busy \
-         or something is blocking."
+        "Database operation failed: Timed out (code 1222) | Another session has locked something that this statement \
+         needs, for example to change a table or a procedure. Culprit waits only a short time for a lock. Try again later."
     );
     assert_eq!(
         server(300, "VIEW SERVER STATE permission was denied"),

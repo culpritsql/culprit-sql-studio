@@ -6561,7 +6561,7 @@
   "provider.mssql.error.database.hint": "Check the database name and that this login has a user in it.",
   "provider.mssql.error.entra_user.hint": "This Microsoft Entra identity has no user in the database. Ask an admin to run CREATE USER [you@company.com] FROM EXTERNAL PROVIDER;",
   "provider.mssql.error.firewall.hint": "Your IP address is not allowed by the server firewall. Add it under the server's networking settings.",
-  "provider.mssql.error.lock_timeout.hint": "A lock wait exceeded Culprit's 2 second limit; the server is busy or something is blocking.",
+  "provider.mssql.error.lock_timeout.hint": "Another session has locked something that this statement needs, for example to change a table or a procedure. Culprit waits only a short time for a lock. Try again later.",
   "provider.mssql.error.login.hint": "Check the user name and password, and that SQL authentication is enabled on the server.",
   "provider.mssql.error.object_reference.hint": "Check the referenced object's name and database.",
   "provider.mssql.error.permission.hint": "Grant the monitoring permission: GRANT VIEW DATABASE STATE TO [<user>]; on Azure SQL Database, or GRANT VIEW SERVER STATE TO [<login>]; on SQL Server.",

@@ -18,3 +18,14 @@ async fn a_single_row_read_and_the_coverage_of_a_source_say_which_answer_was_ref
     // A changed source still ends everything that is read from it.
     assert!(source_failure("sample".into(), CollectionStop::SourceChanged.error()).is_err());
 }
+
+/// A cut ends the whole read, and the server's own error costs one statement. So the server has to give up first.
+#[test]
+fn the_server_gives_up_on_a_lock_before_the_statement_is_cut_off() {
+    for (limit, wait) in
+        [(100, 50), (500, 250), (1_000, 750), (1_500, 1_250), (2_000, 1_750), (2_250, 2_000), (10_000, 2_000)]
+    {
+        assert_eq!(lock_wait_ms(limit), wait, "{limit}");
+    }
+    assert_eq!(lock_wait_ms(1_000), LOCK_WAIT_AFTER_A_GUARD_MS);
+}

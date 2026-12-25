@@ -76,7 +76,7 @@ fn every_statement_that_can_wait_for_a_change_goes_through_the_guard_or_is_on_th
 #[test]
 fn the_wait_for_a_lock_is_set_back_after_an_answer_after_a_change_and_before_any_other_error() {
     let batch = alone("SELECT 1", "SET @changing=1");
-    let back = format!("SET LOCK_TIMEOUT {LOCK_WAIT_MS};");
+    let back = format!("SET LOCK_TIMEOUT {LOCK_WAIT_AFTER_A_GUARD_MS};");
     assert!(batch.starts_with("SET LOCK_TIMEOUT 0;\nBEGIN TRY\n SELECT 1;\nEND TRY\n"), "{batch}");
     assert!(
         batch.contains(&format!("IF ERROR_NUMBER()<>1222 BEGIN {back} THROW; END;\n SET @changing=1;\nEND CATCH;"))
