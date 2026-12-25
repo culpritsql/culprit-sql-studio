@@ -57,23 +57,23 @@ mod tests {
         let (description, owner, row) = stored();
         let mut budget = OutputBudget::new(&(), 1_000_000, 1, 1_000_000, 0).unwrap();
         let mut rows = FindingRows::new(&description, row.database.clone(), owner.spec(), &mut budget);
-        let (case, evidence) = (|| row.case.clone(), || links(&row.inputs));
+        let (id, case, evidence) = (|| row.identity.clone(), || row.case.clone(), || links(&row.inputs));
         let original = &row.finding;
-        rows.admit(original, original.clone(), case(), evidence()).unwrap();
-        rows.admit(original, original.clone(), case(), evidence()).unwrap();
+        rows.admit(original, id(), original.clone(), case(), evidence()).unwrap();
+        rows.admit(original, id(), original.clone(), case(), evidence()).unwrap();
         let mut changed = original.clone();
         changed.summary.push_str(" independent claim");
-        assert!(rows.admit(&changed, original.clone(), case(), evidence()).is_err());
-        assert!(rows.admit(original, changed, case(), evidence()).is_err());
+        assert!(rows.admit(&changed, id(), original.clone(), case(), evidence()).is_err());
+        assert!(rows.admit(original, id(), changed, case(), evidence()).is_err());
         assert!(!row.inputs.is_empty());
-        assert!(rows.admit(original, original.clone(), case(), links(&[])).is_err());
+        assert!(rows.admit(original, id(), original.clone(), case(), links(&[])).is_err());
         let mut unsure = case();
         unsure.impact.score += 1.0;
-        assert!(rows.admit(original, original.clone(), unsure, evidence()).is_err());
+        assert!(rows.admit(original, id(), original.clone(), unsure, evidence()).is_err());
         let mut another = original.clone();
         another.id = culprit_model::FindingId::new(&original.check, "different").unwrap();
-        assert!(rows.admit(original, another.clone(), case(), evidence()).is_err());
-        assert!(rows.admit(&another, another.clone(), case(), evidence()).is_err());
+        assert!(rows.admit(original, id(), another.clone(), case(), evidence()).is_err());
+        assert!(rows.admit(&another, id(), another.clone(), case(), evidence()).is_err());
         assert_eq!(rows.finish().len(), 1);
     }
 
@@ -99,7 +99,7 @@ mod tests {
                 culprit_checks::case::of_finding(&finding, &finding.facts.base, read, None, &looked_at()).unwrap();
             let mut budget = OutputBudget::for_replay(&()).unwrap();
             let mut rows = FindingRows::new(&description, row.database.clone(), owner.spec(), &mut budget);
-            rows.admit(&finding, finding.clone(), case, links(&inputs)).unwrap();
+            rows.admit(&finding, row.identity.clone(), finding.clone(), case, links(&inputs)).unwrap();
             let saved = rows.finish().remove(0);
             assert!(saved.is_valid());
             assert_eq!(saved.case.first_whole_sql(), Some(text.as_str()));

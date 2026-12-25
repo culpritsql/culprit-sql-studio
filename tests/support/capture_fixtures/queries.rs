@@ -56,7 +56,22 @@ pub fn query_evidence() -> (CollectionDescription, Vec<TelemetryRecord>) {
     query_evidence_for(engine_ids::POSTGRES)
 }
 
+/// One SQL Server statement under the ID that Query Store gave it.
+pub fn query_store_evidence(query_id: &str) -> (CollectionDescription, Vec<TelemetryRecord>) {
+    let qualifiers = [("query_hash".into(), "00000000000000AB".into()), ("context_settings_id".into(), "3".into())];
+    let identity = NativeQueryIdentity { query_id: query_id.into(), qualifiers: qualifiers.into() };
+    query_evidence_of(engine_ids::MSSQL, identity)
+}
+
 fn query_evidence_for(engine: culprit_model::EngineId) -> (CollectionDescription, Vec<TelemetryRecord>) {
+    let qualifiers = [("userid".into(), "17".into()), ("context".into(), "native-context-2".into())];
+    query_evidence_of(engine, NativeQueryIdentity { query_id: "native-query-17".into(), qualifiers: qualifiers.into() })
+}
+
+fn query_evidence_of(
+    engine: culprit_model::EngineId,
+    identity: NativeQueryIdentity,
+) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let (sql, plan, engine_version) = if engine == engine_ids::MSSQL {
         (super::object_definitions::SQL, super::object_definitions::ESTIMATED_PLAN, "16.0.1000.6")
     } else {
@@ -71,10 +86,6 @@ fn query_evidence_for(engine: culprit_model::EngineId) -> (CollectionDescription
     let mut source = history_source(engine);
     let SourceObservation::QueryHistory(history) = &mut source.observation else { panic!() };
     history.dimensions.insert("execution_type".into(), vec!["0".into(), "3".into(), "4".into()]);
-    let identity = NativeQueryIdentity {
-        query_id: "native-query-17".into(),
-        qualifiers: [("userid".into(), "17".into()), ("context".into(), "native-context-2".into())].into(),
-    };
     let plan_identity = NativePlanIdentity {
         plan_id: "native-plan-42".into(),
         query: identity.clone(),

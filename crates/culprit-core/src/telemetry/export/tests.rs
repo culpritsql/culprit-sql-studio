@@ -6,6 +6,7 @@ use crate::telemetry::{DIAGNOSTIC_CONTROLLER_VERSION, SnapshotDataset};
 use crate::{DerivedChange, DerivedFinding};
 use culprit_model::Counter;
 use culprit_model::SourceContinuity;
+use culprit_model::cause::{CauseId, CauseIdentity, CauseSubject, SubjectId};
 use culprit_model::events::{EventKind, EventSource};
 use culprit_model::{
     Severity,
@@ -49,11 +50,13 @@ fn normalization_defenses_require_the_source_for_activity_checkpoint_and_derived
         episodes: vec![],
     };
     let check = culprit_model::CheckId::parse("fixture").unwrap();
+    let subject = SubjectId::of("fixture", &CauseSubject::Database).unwrap();
     let finding = DerivedFinding {
         advice_engine: None,
         analysis_id: incident.analysis_id.clone(),
         database: incident.database.clone(),
         display: incident.display.clone(),
+        identity: CauseIdentity { id: CauseId::of(&subject, "fixture:derived").unwrap(), subject },
         finding: Finding {
             base: culprit_model::finding::Finding {
                 id: culprit_model::FindingId::new(&check, "derived").unwrap(),

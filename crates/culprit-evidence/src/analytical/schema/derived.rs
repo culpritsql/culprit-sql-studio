@@ -91,6 +91,7 @@ columns! {
     Finding {
         finding_id => "FindingId": required String,
         check_id => "CheckId": required String,
+        subject_id => "SubjectId": required String,
         category => "Category": required String,
         severity => "Severity": required String,
         actionability => "Actionability": required String,
@@ -263,6 +264,7 @@ pub fn project_finding<F: culprit_protocol::derived_diagnosis::RecordedFinding>(
     Finding {
         finding_id: cell(&finding.id)?,
         check_id: cell(&finding.check)?,
+        subject_id: cell(&row.identity.subject)?,
         category: cell(&finding.category)?,
         severity: cell(&finding.severity)?,
         actionability: cell(&finding.actionability)?,

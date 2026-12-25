@@ -370,6 +370,7 @@ fn a_window_is_told_in_the_names_of_its_record() {
             database: incident.database.clone(),
             display: incident.display.clone(),
             advice_engine: None,
+            identity: culprit_checks::cause::identify("a database", &finding, |_| None).unwrap(),
             finding,
             inputs: vec![],
             unlinked_inputs: None,

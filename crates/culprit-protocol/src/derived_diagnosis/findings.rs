@@ -7,6 +7,7 @@ use super::{
 use crate::{DiagnosticEvidenceRef, IncidentDatabaseSelector};
 use culprit_model::{
     AdviceFragmentSet, EngineId, Profile, Result,
+    cause::CauseIdentity,
     derived_diagnosis::{DerivedDisplayContext, DerivedGuidance, valid_derived_label as label},
     error_detail::DeliveryProblem,
     finding::Finding,
@@ -36,6 +37,8 @@ pub struct DerivedFinding<F> {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub advice_engine: Option<EngineId>,
+    /// The same in every analysis that finds this again.
+    pub identity: CauseIdentity,
     pub finding: F,
     pub inputs: Vec<DiagnosticEvidenceRef>,
     /// How many more source rows the finding rests on than `inputs` has room for. Those that say most are linked.
@@ -57,6 +60,7 @@ struct DerivedFindingWire {
     database: Option<IncidentDatabaseSelector>,
     display: DerivedDisplayContext,
     advice_engine: Option<EngineId>,
+    identity: CauseIdentity,
     finding: serde_json::Value,
     inputs: Vec<DiagnosticEvidenceRef>,
     unlinked_inputs: Option<NonZeroU32>,
@@ -73,6 +77,7 @@ impl<F: RecordedFinding> TryFrom<DerivedFindingWire> for DerivedFinding<F> {
             database: wire.database,
             display: wire.display,
             advice_engine: wire.advice_engine,
+            identity: wire.identity,
             finding,
             inputs: wire.inputs,
             unlinked_inputs: wire.unlinked_inputs,

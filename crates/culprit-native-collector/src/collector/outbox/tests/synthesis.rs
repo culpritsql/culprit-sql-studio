@@ -121,6 +121,11 @@ impl Synthesizer for ControlledAnalysis {
                     .map(IncidentDatabaseSelector::from_route)
                     .transpose()?,
                 display: input.display().clone(),
+                identity: culprit_checks::cause::identify(
+                    &input.primary().source().target.telemetry_id()?,
+                    &finding,
+                    |_| None,
+                )?,
                 finding: finding.into(),
                 inputs: vec![reference],
                 unlinked_inputs: None,

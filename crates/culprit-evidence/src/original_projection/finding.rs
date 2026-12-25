@@ -4,6 +4,7 @@ use super::{OriginalProjection, invalid};
 use culprit_model::{FindingId, Profile, derived_diagnosis::DerivedGuidance};
 use culprit_model::{
     NativeQueryIdentity, Result,
+    cause::CauseIdentity,
     finding::{FindingCause, FindingFacts, QueryRef},
     locate_error,
     plan::deadlock::DeadlockGroup,
@@ -158,7 +159,14 @@ impl<'a, F: RecordedFinding + Clone> FindingRows<'a, F> {
     }
 
     /// `case` says which statement or setting it is. The rows are linked as far as there is room for them.
-    pub fn admit(&mut self, original: &F, finding: F, case: DerivedCase, mut links: FindingLinks) -> Result<()> {
+    pub fn admit(
+        &mut self,
+        original: &F,
+        identity: CauseIdentity,
+        finding: F,
+        case: DerivedCase,
+        mut links: FindingLinks,
+    ) -> Result<()> {
         if finding.id != original.id || finding.check != original.check {
             return Err(locate_error!(invalid()));
         }
@@ -167,6 +175,7 @@ impl<'a, F: RecordedFinding + Clone> FindingRows<'a, F> {
             database: self.database.clone(),
             display: self.description.display.clone(),
             advice_engine: None,
+            identity,
             finding,
             inputs: vec![],
             unlinked_inputs: Some(NonZeroU32::MAX),

@@ -88,5 +88,34 @@ impl SubjectId {
     }
 }
 
+/// Names one trouble of a subject. It's the same in each hour, for each severity, language and version of Culprit, so
+/// everything that was ever said about it can be found together.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, crate::EngineOwners)]
+#[serde(transparent)]
+#[engine_owners(api = crate)]
+pub struct CauseId(Digest);
+
+impl CauseId {
+    /// `trouble` says what is wrong with the subject, without anything that changes from one reading to the next.
+    pub fn of(subject: &SubjectId, trouble: &str) -> Result<Self> {
+        Digest::json(&("cause-1", subject, trouble))
+            .map(Self)
+            .map_err(|_| crate::Error::internal(crate::t!("collection.invalid_source")))
+    }
+
+    pub fn as_str(&self) -> &str {
+        self.0.as_str()
+    }
+}
+
+/// What a finding is about, and which trouble of it.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = crate)]
+pub struct CauseIdentity {
+    pub subject: SubjectId,
+    pub id: CauseId,
+}
+
 #[cfg(test)]
 mod tests;

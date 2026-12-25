@@ -15,6 +15,7 @@ use culprit_model::ComponentVersion;
 use culprit_model::{
     Counter, DatabaseIdentity, NativeIdentity, Severity,
     analysis_provenance::AnalysisOrigin,
+    cause::{CauseId, CauseIdentity, CauseSubject, SubjectId},
     derived_diagnosis::{
         DerivedAttributionStatus, DerivedDiagnosisCounts, DerivedDisplayContext, DerivedGuidance, DerivedInputRole,
         DerivedOutputCoverage, DerivedOutputCoverageSet, DerivedOutputGap, DerivedParticipantRole, DerivedWaitBasis,
@@ -348,7 +349,9 @@ fn from_history(
             facts: Default::default(),
         },
     };
+    let subject = SubjectId::of(&source.target.telemetry_id().unwrap(), &CauseSubject::Database).unwrap();
     let finding = DerivedFinding {
+        identity: CauseIdentity { id: CauseId::of(&subject, finding.id.as_str()).unwrap(), subject },
         advice_engine: None,
         analysis_id: description.analysis_id.clone(),
         database: database.clone(),
@@ -429,6 +432,8 @@ pub fn assert_derived_projection(values: &serde_json::Map<String, serde_json::Va
         }
         TelemetryRecord::DerivedFinding(row) => {
             assert_eq!(values["FindingId"], row.finding.id.as_str());
+            assert_eq!(values["CaseId"], row.identity.id.as_str());
+            assert_eq!(values["SubjectId"], row.identity.subject.as_str());
             assert_eq!(values["Guidance"], "historical-requires-fresh-verification");
             assert_eq!(values["AttributionStatus"], json!(row.case.status));
             assert_eq!(values["Claims"], json!([]));

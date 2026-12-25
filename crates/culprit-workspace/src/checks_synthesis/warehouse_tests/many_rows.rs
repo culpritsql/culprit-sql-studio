@@ -6,7 +6,14 @@ use culprit_protocol::derived_diagnosis::{MAX_DERIVED_REFERENCES, MAX_DERIVED_SQ
 
 /// Analyze the recorded query with so many equal parts of its hour, and with another text.
 async fn synthesized(parts: usize, text: Option<String>) -> Vec<DerivedFinding> {
-    let (source, mut rows) = crate::capture_fixtures::queries::query_evidence();
+    analyzed(crate::capture_fixtures::queries::query_evidence(), parts, text).await
+}
+
+async fn analyzed(
+    (source, mut rows): (CollectionDescription, Vec<TelemetryRecord>),
+    parts: usize,
+    text: Option<String>,
+) -> Vec<DerivedFinding> {
     let runtime = rows.iter().find_map(|row| match row {
         TelemetryRecord::QueryRuntime(runtime) => Some(runtime.clone()),
         _ => None,
@@ -35,6 +42,18 @@ async fn synthesized(parts: usize, text: Option<String>) -> Vec<DerivedFinding> 
     let again = policy(false).synthesize_captures(&capture, &[], RECORDED_AT, &display()).unwrap();
     assert_eq!(serde_json::to_value(&output).unwrap(), serde_json::to_value(&again).unwrap());
     output.findings
+}
+
+/// Query Store numbers a statement again after it was cleared. That doesn't make it another trouble.
+#[tokio::test]
+async fn a_statement_with_another_query_id_is_still_the_same_trouble() {
+    let heavy = async |query_id: &str| {
+        let findings = analyzed(crate::capture_fixtures::queries::query_store_evidence(query_id), 3, None).await;
+        findings.into_iter().find(|row| row.finding.check == "heavy-query").expect("the query's finding")
+    };
+    let (before, after) = (heavy("17").await, heavy("4711").await);
+    assert_ne!(before.finding.id, after.finding.id);
+    assert_eq!(before.identity, after.identity);
 }
 
 #[tokio::test]

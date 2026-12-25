@@ -3,6 +3,7 @@
 pub mod big_result;
 pub mod blocking;
 pub mod case;
+pub mod cause;
 pub mod chatty_query;
 pub mod connection_churn;
 pub mod deadlocks;

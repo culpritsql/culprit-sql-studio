@@ -1,0 +1,118 @@
+use super::*;
+use culprit_model::{
+    CheckId, FindingId, Severity,
+    finding::{Actionability, Category, Confidence, FindingFacts, Subject},
+};
+
+fn finding(check: &str, key: &str, kind: SubjectKind, name: &str, refs: &[CatalogObjectRef]) -> Finding {
+    let check = CheckId::parse(check).unwrap();
+    Finding {
+        id: FindingId::new(&check, key).unwrap(),
+        check,
+        category: Category::Queries,
+        severity: Severity::Low,
+        actionability: Actionability::NeedsAttention,
+        confidence: Confidence::High,
+        title: "A title".into(),
+        summary: "A summary".into(),
+        subject: Subject { kind, name: name.into() },
+        impact: Default::default(),
+        metrics: vec![],
+        queries: vec![],
+        fix: None,
+        verify: vec![],
+        verification_basis: Default::default(),
+        caveats: vec![],
+        last_seen: None,
+        inactive: false,
+        facts: FindingFacts { catalog_refs: refs.to_vec(), ..Default::default() },
+    }
+}
+
+fn statement(text: &str) -> StatementId {
+    StatementId::HashAndText { hash: "0x11".into(), schema: None, text_digest: text.into() }
+}
+
+fn native(id: &str) -> NativeQueryIdentity {
+    NativeQueryIdentity { query_id: id.into(), qualifiers: Default::default() }
+}
+
+fn about_query(
+    check: &str,
+    key: &str,
+    id: &str,
+    statement: Option<&StatementId>,
+    native: Option<&NativeQueryIdentity>,
+) -> CauseIdentity {
+    let finding = finding(check, key, SubjectKind::Query, id, &[]);
+    identify("shop", &finding, |asked| (asked == id).then_some(QueryNames { statement, native })).unwrap()
+}
+
+#[test]
+fn a_statement_keeps_its_identity_when_its_query_gets_another_id() {
+    let orders = statement("orders");
+    let first = about_query("regression", "8", "8", Some(&orders), Some(&native("8")));
+    assert_eq!(first, about_query("regression", "88", "88", Some(&orders), Some(&native("88"))));
+
+    let another = about_query("regression", "8", "8", Some(&statement("customers")), Some(&native("8")));
+    assert_ne!(first.subject, another.subject, "two texts can have the same hash");
+
+    let slow = about_query("heavy-query", "8", "8", Some(&orders), Some(&native("8")));
+    assert_eq!(first.subject, slow.subject, "both are about one statement");
+    assert_ne!(first.id, slow.id, "but it has two troubles");
+}
+
+#[test]
+fn a_statement_can_have_several_troubles_of_one_kind() {
+    let orders = statement("orders");
+    let of = |key: &str, id: &str| about_query("plan-insights", key, id, Some(&orders), None);
+    assert_eq!(of("nested-loops:query-263", "263"), of("nested-loops:query-7", "7"));
+    assert_ne!(of("nested-loops:query-263", "263").id, of("sort:query-263", "263").id);
+    assert_eq!(replace_whole("8:node-88:step-8", "8", "x"), "x:node-88:step-x");
+    assert_eq!(replace_whole("-96:-967", "-96", "x"), "x:-967");
+}
+
+#[test]
+fn a_query_without_a_known_statement_goes_by_the_id_of_its_source() {
+    let of = |native: Option<&NativeQueryIdentity>| about_query("heavy-query", "8", "8", None, native);
+    assert_eq!(of(Some(&native("a92b"))), of(Some(&native("a92b"))));
+    assert_ne!(of(Some(&native("a92b"))).id, of(Some(&native("b310"))).id);
+    assert_ne!(of(None).id, about_query("heavy-query", "9", "9", None, None).id);
+}
+
+#[test]
+fn a_table_and_its_index_are_two_subjects_and_a_table_is_the_same_for_each_check() {
+    let table = CatalogObjectRef::Table { schema: "dbo".into(), table: "orders".into() };
+    let index = CatalogObjectRef::Index { schema: "dbo".into(), table: "orders".into(), index: "ix_status".into() };
+    let of = |check: &str, kind, refs: &[CatalogObjectRef]| {
+        let found = finding(check, "dbo.orders", kind, "dbo.orders", refs);
+        identify("shop", &found, |_| unreachable!("it isn't about a query")).unwrap()
+    };
+    let scanned = of("scan-heavy", SubjectKind::Table, &[index.clone(), table.clone()]);
+    assert_eq!(scanned.subject, of("missing-index", SubjectKind::Table, std::slice::from_ref(&table)).subject);
+    let duplicate = of("duplicate-index", SubjectKind::Index, &[table, index.clone()]);
+    assert_ne!(scanned.subject, duplicate.subject);
+    assert_eq!(duplicate.subject, of("last-page-insert", SubjectKind::Index, &[index]).subject);
+}
+
+#[test]
+fn a_part_of_the_database_is_known_by_the_name_that_its_check_gives_it() {
+    let of = |scope: &str, key: &str, kind| {
+        identify(scope, &finding("tier-limit", key, kind, "shop", &[]), |_| None).unwrap()
+    };
+    let cpu = of("shop", "cpu", SubjectKind::Database);
+    let log = of("shop", "log-write", SubjectKind::Database);
+    assert_eq!(cpu.subject, log.subject);
+    assert_ne!(cpu.id, log.id);
+    assert_ne!(cpu, of("archive", "cpu", SubjectKind::Database), "two databases can have the same trouble");
+    // Nobody could read which table it is, so only the name in the ID tells it apart.
+    assert_ne!(of("shop", "a", SubjectKind::Table).id, of("shop", "b", SubjectKind::Table).id);
+}
+
+#[test]
+fn words_and_severity_change_nothing() {
+    let mut found = finding("tier-limit", "cpu", SubjectKind::Database, "shop", &[]);
+    let before = identify("shop", &found, |_| None).unwrap();
+    (found.severity, found.title, found.summary) = (Severity::High, "Ein Titel".into(), "Ein Text".into());
+    assert_eq!(identify("shop", &found, |_| None).unwrap(), before);
+}

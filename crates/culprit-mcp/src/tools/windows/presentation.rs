@@ -240,6 +240,7 @@ pub(super) fn finding(
         "placement":placement,"inputs":row.inputs.iter().take(REASONS).collect::<Vec<_>>(),
         "inputs_omitted":row.inputs.len().saturating_sub(REASONS),
         "presentation_complete":complete});
+    answer["identity"] = json!(row.identity);
     if let Some(more) = row.unlinked_inputs {
         answer["unlinked_inputs"] = json!(more);
     }

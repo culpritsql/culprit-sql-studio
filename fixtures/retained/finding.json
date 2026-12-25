@@ -109,6 +109,10 @@
       "environment": "prod",
       "database_name": null
     },
+    "identity": {
+      "subject": "782723392d8d71b5cfa0dc165473046b1f8c00f854a036fecfe03bd72c5e228c",
+      "id": "f87f64adb826a0a9caa4267f04beecdfbb492b74cabf7e93b76cb588863014d0"
+    },
     "finding": {
       "id": "controlled:subject",
       "check": "controlled",

@@ -2,6 +2,7 @@
 //! Each source binds its own evidence to the unredacted finding.
 use super::{Finding, ReportPartsBuilder, ResolvedSnapshot, Result, RetainedAccess};
 use crate::{Report, analysis::cases::with_its_case};
+use culprit_checks::cause;
 use culprit_evidence::original_projection::finding::{FindingEvidence, FindingRows};
 use culprit_model::{
     derived_diagnosis::{CollectedAnalysisLimit, CollectedAnalysisLimitation},
@@ -21,7 +22,10 @@ pub(super) struct FindingContext<'a> {
     pub evaluated: bool,
     pub evaluations: &'a mut dyn EvaluationSink,
     pub earlier: Option<&'a EarlierPages>,
+    /// For later hours to be compared with.
     pub hours: Vec<AnalyzedHour>,
+    /// The telemetry ID of the database or the server that the original is about.
+    pub scope: String,
 }
 
 impl FindingContext<'_> {
@@ -47,8 +51,12 @@ impl FindingContext<'_> {
         for finding in &report.findings {
             let FindingEvidence { text, measured, links } = evidence(finding)?;
             let public = crate::redact::redact_finding_in(finding, &snapshot)?;
+            let identity = cause::identify(&self.scope, finding, |id| {
+                let queries = &report.snapshot.workload.as_ref()?.queries;
+                queries.iter().find(|query| query.id == id).map(Into::into)
+            })?;
             let (projected, case) = with_its_case(public, text, measured, &self.looked_at)?;
-            self.rows.admit(finding, projected, case, links)?;
+            self.rows.admit(finding, identity, projected, case, links)?;
         }
         Ok(())
     }

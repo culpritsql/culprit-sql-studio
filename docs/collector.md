@@ -3323,6 +3323,12 @@ Each check is published with the capture that brings its evidence. The tables, i
 it explain what the checks find. A check that is only about them, such as `unused-index` or `config`, waits for the
 capture that has them. So an activity poll doesn't publish the same constraint again every minute.
 
+A published finding has a `CaseId` beside its `FindingId`. The finding ID can hold the ID that a source gave a query, and
+that changes when the source forgets the query and records it again. The case ID is made of the database, the subject and
+the trouble, and a query counts there as its statement. So it stays the same in every hour, severity, language and
+version, for as long as the trouble is the same. `SubjectId` names only the subject. Two checks that report
+the same table share it.
+
 After a start, the diagnoses and samples that come back from the archive need room as well. If there is too little, the
 collector archives and diagnoses what it holds and takes back the rest as room gets free. Its reads leave the room for
 one such sample. A sample that is too large even for an empty outbox stays in the archive, and the service reports the event
@@ -3825,6 +3831,7 @@ ALTER TABLE CulpritIncidentsV1
     ADD COLUMN IF NOT EXISTS Caveats String;
 ALTER TABLE CulpritFindingsV1
     ADD COLUMN IF NOT EXISTS CaseId String,
+    ADD COLUMN IF NOT EXISTS SubjectId String,
     ADD COLUMN IF NOT EXISTS Headline Nullable(String),
     ADD COLUMN IF NOT EXISTS Score Float64,
     ADD COLUMN IF NOT EXISTS AttributionStatus String,

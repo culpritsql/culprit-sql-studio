@@ -525,6 +525,9 @@ fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::derived_diagnosis::EvidenceUse::export(&config)?;
     crate::derived_diagnosis::DerivedOutputCoverage::export(&config)?;
     crate::derived_diagnosis::DerivedOutputCoverageSet::export(&config)?;
+    crate::cause::CauseId::export(&config)?;
+    crate::cause::CauseIdentity::export(&config)?;
+    crate::cause::SubjectId::export(&config)?;
     crate::derived_diagnosis::DerivedContextIssue::export(&config)?;
     crate::derived_diagnosis::DerivedCheckEvaluation::export(&config)?;
     crate::derived_diagnosis::CollectedAnalysisLimit::export(&config)?;
