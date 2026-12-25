@@ -1,0 +1,281 @@
+use super::{HeavyStatementEvidence, MOST_ROWS, can_change_incidents};
+use crate::telemetry::{
+    CollectionDescription, DiagnosticCheckpoint, DiagnosticObservationUpdate, DiagnosticOriginalRow,
+    DiagnosticRecoveryProof, DiagnosticReport, ExportedRecord, OriginalEvidence, SourceObservation, TelemetryRecord,
+    read_context,
+};
+use culprit_checks::{
+    ledger::{Ledger, hours_to_follow},
+    query_family::recorded::TEXT_RULES,
+};
+use culprit_model::{
+    CaptureIdentity, Counter, Digest, NativeIdentity, NativeQueryIdentity, Result, SourceContinuity, TelemetryInterval,
+    UtcInstant,
+    cause::CauseSubject,
+    derived_diagnosis::CollectedQueryPopulation,
+    ledger::{Covered, HourPage, LedgerKey, LedgerMeasure, LedgerValue, UtcHour},
+    runtime_measurement::{
+        NativeDefinitionReference, NativeMeasurementKey, RuntimeMeasurement, RuntimeMetric, RuntimeMetricKey,
+        RuntimeMetricUnit, StatementReferences,
+    },
+    workload::{
+        family::{StatementId, WorkExtent},
+        heavy::{HeavyStatement, HeavyWork, RecordedHour},
+        share::WorkMeasure,
+    },
+};
+use culprit_protocol::{
+    CollectionTarget, DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticEvidenceRef, DiagnosticLifecycle,
+    QueryHistoryDescription, QueryHistoryPopulationBinding, SourcePartition,
+    query_definitions::NativeDefinitionIdentity,
+};
+use std::collections::BTreeMap;
+
+const NOW: &str = "2020-01-02T00:00:00Z";
+const ORDERS: &str = "0123456789ABCDEF";
+const STOCK: &str = "FEDCBA9876543210";
+
+/// The first hour of the day has the number 0.
+fn hour_of_day(number: i64) -> UtcHour {
+    UtcHour(UtcHour::containing(&UtcInstant::parse("2020-01-01T00:00:00Z").unwrap()).0 + number)
+}
+
+fn query(id: &str, hash: &str) -> NativeQueryIdentity {
+    let qualifiers = [
+        ("context_settings_id".into(), "5".into()),
+        ("object_id".into(), "0".into()),
+        ("query_hash".into(), hash.into()),
+        ("initial_compile_at".into(), "2020-01-01T00:00:00.000000000Z".into()),
+    ];
+    NativeQueryIdentity { query_id: id.into(), qualifiers: qualifiers.into() }
+}
+
+fn heavy(number: i64, hash: &str, queries: &[&str], is_unusual: bool) -> HeavyStatement {
+    HeavyStatement {
+        statement: StatementId::HashOnly { hash: hash.into(), schema: None },
+        text_rules: TEXT_RULES,
+        hour: hour_of_day(number).start().unwrap(),
+        queries: queries.iter().map(|id| query(id, hash)).collect(),
+        work: vec![HeavyWork {
+            measure: WorkMeasure::Elapsed,
+            own_seconds: 600,
+            whole_seconds: 1_000,
+            highest_before_seconds: 10,
+            hours_read: 24,
+            is_unusual,
+        }],
+    }
+}
+
+/// One capture of an hour of the query history.
+struct Captured {
+    source: CollectionDescription,
+    input: DiagnosticCaptureRef,
+    rows: Vec<(DiagnosticEvidenceRef, TelemetryRecord)>,
+    recorded: RecordedHour,
+}
+
+/// Each row is one plan of a query, with the time of one of its ten runs.
+fn captured(number: i64, rows: &[(NativeQueryIdentity, f64)], heavy: Vec<HeavyStatement>) -> Captured {
+    let mut owner = read_context();
+    let CollectionTarget::Database(database) = &mut owner.target else { panic!("a database") };
+    database.incarnation = Some("shop-incarnation".into());
+    let at = |number| hour_of_day(number).start().unwrap();
+    (owner.observed_from, owner.observed_until) =
+        (at(number + 1).to_string(), at(number + 1).to_string().replace(":00:00", ":01:00"));
+    let source = CollectionDescription {
+        target: owner.target.clone(),
+        partition: SourcePartition::Target,
+        source: crate::source_id::QUERY_STORE.into(),
+        continuity: SourceContinuity::Unverified,
+        observation: SourceObservation::QueryHistory(QueryHistoryDescription {
+            interval: TelemetryInterval {
+                native_id: number.to_string(),
+                from: at(number).to_string(),
+                until: at(number + 1).to_string(),
+            },
+            acquisition_owner: Some(Box::new(owner)),
+            population_catalog: None,
+            population_binding: QueryHistoryPopulationBinding::Unpartitioned,
+            waits: None,
+            dimensions: Default::default(),
+            native_properties: Default::default(),
+        }),
+    };
+    let capture = CaptureIdentity { observation_id: format!("hour-{number}"), revision: None };
+    let input = DiagnosticCaptureRef {
+        capture: capture.clone(),
+        manifest_sha256: Digest::sha256(&number.to_le_bytes()).into_string(),
+        source_scope_id: source.captured_range().unwrap().scope_id,
+    };
+    let roster = culprit_portable_roster::builtin_roster();
+    let engine = crate::test_support::engine(&roster, &source.target.engine());
+    let rows = rows.iter().enumerate().map(|(index, (query, average))| {
+        let plan = (index + 1).to_string();
+        let record = TelemetryRecord::QueryRuntime(RuntimeMeasurement {
+            key: NativeMeasurementKey {
+                native: NativeIdentity::new(plan.as_str()).qualified("plan_id", plan).qualified("execution_type", "0"),
+                references: StatementReferences {
+                    query: Some(NativeDefinitionReference {
+                        native: query.native(),
+                        definition_id: Some(query.definition_id(&source).unwrap()),
+                    }),
+                    plan: None,
+                },
+                cohort: None,
+            },
+            executions: Counter::new(10),
+            metrics: vec![RuntimeMetric::average(
+                RuntimeMetricKey::Duration,
+                RuntimeMetricUnit::Milliseconds,
+                *average,
+            )],
+            page_server_reads: None,
+            first_execution_at: None,
+            last_execution_at: None,
+        });
+        let exported = ExportedRecord::new_in(&source, &capture, record.clone(), engine).unwrap();
+        let reference =
+            DiagnosticEvidenceRef::from_export(&source, &input.manifest_sha256, &exported, index as u32).unwrap();
+        (reference, record)
+    });
+    let rows = rows.collect();
+    let recorded = RecordedHour { history: CollectedQueryPopulation::Unpartitioned, hour: at(number), heavy };
+    Captured { source, input, rows, recorded }
+}
+
+impl Captured {
+    fn evidence(&self) -> Result<HeavyStatementEvidence<'_>> {
+        let rows = self.rows.iter().map(|(reference, record)| DiagnosticOriginalRow { reference, record });
+        HeavyStatementEvidence::new(&self.source, &self.input, &rows.collect::<Vec<_>>(), &self.recorded)
+    }
+
+    fn observe(&self, previous: Option<&DiagnosticCheckpoint>) -> Option<DiagnosticObservationUpdate> {
+        let hour = UtcHour::containing(&self.recorded.hour);
+        self.evidence().unwrap().observe(previous, &quiet_since_two(hour), NOW).unwrap()
+    }
+}
+
+/// Only the statement of the orders was busy, and not any more from the third hour of the day on.
+fn quiet_since_two(last: UtcHour) -> Ledger {
+    let whole =
+        LedgerKey { subject: CauseSubject::Database, by: None, measure: LedgerMeasure::Work(WorkMeasure::Elapsed) };
+    let page = |hour: i64| HourPage {
+        scope: "database-1".into(),
+        source: "history".into(),
+        hour: UtcHour(hour),
+        epoch: "first".into(),
+        text_rules: Some(TEXT_RULES),
+        read_at: UtcInstant::parse(NOW).unwrap(),
+        input: Digest::sha256(&hour.to_le_bytes()),
+        covered: Covered::whole(),
+        skipped: false,
+        measured: [whole.measure].into(),
+        entries: [(whole.clone(), LedgerValue::Sum { amount: 1_000_000.0, extent: WorkExtent::Exact })].into(),
+        left_out: BTreeMap::new(),
+        matching_calls: BTreeMap::new(),
+    };
+    Ledger::of((hour_of_day(2).0..=last.0).map(page), hours_to_follow(last))
+}
+
+/// The first hour, with the statement of the orders under two queries.
+fn opened() -> Captured {
+    let rows = [(query("3", ORDERS), 10_000.0), (query("4", ORDERS), 50_000.0), (query("5", STOCK), 90_000.0)];
+    captured(0, &rows, vec![heavy(0, ORDERS, &["4", "3"], true)])
+}
+
+fn quiet(number: i64) -> Captured {
+    captured(number, &[(query("5", STOCK), 90_000.0)], vec![])
+}
+
+#[test]
+fn the_hour_opens_one_incident_with_the_rows_of_the_statement() {
+    let hour = opened();
+    let update = hour.observe(None).unwrap();
+    let [revision] = update.revisions.as_slice() else { panic!("one incident") };
+    let episode = &revision.episode;
+    assert_eq!(episode.signal.heavy_statement(), Some(&hour.recorded.heavy[0]));
+    assert_eq!((&episode.first, &episode.first_seen_at), (&hour.rows[1].0, &hour_of_day(1).start().unwrap()));
+    let Some(DiagnosticReport::OriginalObservation { observation, peers, verdict: None }) = &episode.report else {
+        panic!("its rows")
+    };
+    assert_eq!((observation, peers.as_slice()), (&hour.rows[1].0, [hour.rows[0].0.clone()].as_slice()));
+    assert_eq!(episode.analysis, DiagnosticAnalysisStatus::Recorded);
+    let evidence = hour.evidence().unwrap();
+    assert!(evidence.starts_episode(episode).unwrap() && evidence.matches_episode(episode));
+    assert!(episode.was_seen_in_hour_of(&hour.source));
+}
+
+#[test]
+fn the_same_incident_goes_on_and_ends_after_three_quiet_hours() {
+    let first = opened().observe(None).unwrap();
+    // In this hour so much is no longer unusual, but it's still a large part.
+    let again = captured(1, &[(query("4", ORDERS), 60_000.0)], vec![heavy(1, ORDERS, &["4"], false)]);
+    let second = again.observe(Some(&first.checkpoint)).unwrap();
+    let [revision] = second.revisions.as_slice() else { panic!("one incident") };
+    assert_eq!(revision.episode.id, first.revisions[0].episode.id);
+    assert_eq!(revision.episode.signal, first.revisions[0].episode.signal);
+    assert_eq!(revision.episode.last_seen_at, hour_of_day(2).start().unwrap());
+    let evidence = again.evidence().unwrap();
+    assert!(evidence.matches_episode(&revision.episode) && !evidence.starts_episode(&revision.episode).unwrap());
+
+    assert!(quiet(3).observe(Some(&second.checkpoint)).is_none(), "two quiet hours aren't enough");
+    let last = quiet(4);
+    let ended = last.observe(Some(&second.checkpoint)).unwrap();
+    let [revision] = ended.revisions.as_slice() else { panic!("one incident") };
+    assert_eq!(revision.episode.lifecycle, DiagnosticLifecycle::Resolved);
+    let proof = revision.episode.recovery.as_ref().unwrap();
+    assert_eq!(
+        *proof,
+        DiagnosticRecoveryProof::QuietHours {
+            capture: last.input.clone(),
+            since: hour_of_day(2).start().unwrap(),
+            until: hour_of_day(5).start().unwrap(),
+        }
+    );
+    assert!(ended.checkpoint.episodes.is_empty());
+    assert!(last.evidence().unwrap().confirms_recovery(&revision.episode, proof));
+    assert!(!quiet(3).evidence().unwrap().confirms_recovery(&revision.episode, proof), "another hour");
+    assert!(!revision.episode.was_seen_in_hour_of(&last.source));
+}
+
+#[test]
+fn an_hour_that_was_read_late_changes_nothing() {
+    let later = captured(1, &[(query("4", ORDERS), 60_000.0)], vec![heavy(1, ORDERS, &["4"], true)]);
+    let known = later.observe(None).unwrap();
+    assert!(opened().observe(Some(&known.checkpoint)).is_none());
+}
+
+#[test]
+fn only_an_unusual_hour_or_an_open_incident_needs_a_look_at_the_capture() {
+    let ledger = quiet_since_two(hour_of_day(1));
+    let usual = captured(0, &[(query("3", ORDERS), 1.0)], vec![heavy(0, ORDERS, &["3"], false)]);
+    assert!(usual.observe(None).is_none());
+    assert!(!can_change_incidents(None, &usual.recorded, &ledger));
+    assert!(can_change_incidents(None, &opened().recorded, &ledger));
+    let open = opened().observe(None).unwrap().checkpoint;
+    assert!(can_change_incidents(Some(&open), &quiet(1).recorded, &ledger));
+    // An open incident of another replica doesn't count.
+    let history = CollectedQueryPopulation::Population { identity: NativeIdentity::new("2") };
+    assert!(!can_change_incidents(Some(&open), &RecordedHour { history, ..quiet(1).recorded }, &ledger));
+}
+
+#[test]
+fn a_statement_without_rows_in_the_capture_is_refused() {
+    let rows = [(query("4", STOCK), 50_000.0)];
+    assert!(captured(0, &rows, vec![heavy(0, ORDERS, &["4"], true)]).evidence().is_err(), "another hash");
+    let other_hour = captured(0, &[(query("4", ORDERS), 1.0)], vec![heavy(1, ORDERS, &["4"], true)]);
+    assert!(other_hour.evidence().is_err());
+    let mut moved = opened();
+    moved.recorded.hour = hour_of_day(1).start().unwrap();
+    assert!(moved.evidence().is_err());
+}
+
+#[test]
+fn only_the_costliest_rows_are_named() {
+    let rows: Vec<_> = (0..20).map(|number| (query("4", ORDERS), f64::from(number))).collect();
+    let hour = captured(0, &rows, vec![heavy(0, ORDERS, &["4"], true)]);
+    let named = &hour.evidence().unwrap().rows[0];
+    let costliest: Vec<_> = hour.rows.iter().rev().take(MOST_ROWS).map(|(reference, _)| reference.clone()).collect();
+    assert_eq!(*named, costliest);
+}

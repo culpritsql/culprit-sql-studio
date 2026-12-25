@@ -42,6 +42,9 @@ impl DiagnosticSignal {
             Self::OriginalObservation { condition: DiagnosticOriginalCondition::Provider { incident }, .. } => {
                 incident.native().recorded_details()
             }
+            Self::OriginalObservation { condition: DiagnosticOriginalCondition::HeavyStatement { opened }, .. } => {
+                culprit_checks::work_share::incident::details(opened)
+            }
             _ => Vec::new(),
         }
     }

@@ -29,6 +29,16 @@ pub trait NativeDiagnosticInputs: Send + Sync {
         Err(DiagnosticInputIneligibility::UnsupportedSource)
     }
 
+    /// Whether an incident can go on from one hour of this query history to the next.
+    fn query_history_namespace(
+        &self,
+        _name: &str,
+        _target: &CollectionTarget,
+        _partition: &SourcePartition,
+    ) -> Result<(), DiagnosticInputIneligibility> {
+        Err(DiagnosticInputIneligibility::UnsupportedSource)
+    }
+
     /// Requalify a retained native condition before comparing it with the saved source and measurement.
     fn replay(&self, _condition: &DiagnosticOriginalCondition, _scope: &DiagnosticScope) -> QualifiedDiagnosticInput {
         Err(DiagnosticInputIneligibility::UnsupportedSource)

@@ -27,6 +27,8 @@ impl RevisionSignal for DiagnosticSignal {
     fn recovery_basis(&self) -> RecoveryBasis<'_, ReplicationGauge> {
         if self.is_task_point() || self.original_span().is_some_and(OriginalSpan::is_point) {
             RecoveryBasis::PointOnly
+        } else if self.heavy_statement().is_some() {
+            RecoveryBasis::QuietHours
         } else if let Some(subject) = self.generation_bound_subject() {
             RecoveryBasis::Subject(subject)
         } else if let Some(trigger) = self.replication_pressure() {

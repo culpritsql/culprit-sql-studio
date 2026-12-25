@@ -106,7 +106,7 @@ fn contributes_to_episode(
     }
     let expected = scope.key()?;
     if primary.is_some()
-        || source.diagnostic_scope().and_then(|original| original.key()).is_ok_and(|key| key == expected)
+        || source.scope_like(scope).and_then(|original| original.key()).is_ok_and(|key| key == expected)
     {
         return Ok(true);
     }

@@ -3,7 +3,10 @@ use crate::telemetry::{
     DiagnosticEpisode, DiagnosticFocus, DiagnosticInvestigationIntent, DiagnosticOriginalCondition,
     DiagnosticRecoveryProof, DiagnosticReport, DiagnosticSignal, SourceReadStageState,
 };
-use culprit_checks::views::incident_history::{Guidance, NativeLinks, ReportedEpisode};
+use culprit_checks::{
+    views::incident_history::{Guidance, NativeLinks, ReportedEpisode},
+    work_share::incident,
+};
 use culprit_model::{
     i18n::{Message, MessageValue},
     message,
@@ -59,6 +62,12 @@ impl ReportedEpisode for DiagnosticEpisode {
             } else {
                 verdict.and_then(|v| v.investigation).unwrap_or_else(|| native.guidance())
             })
+        } else if let Some(opened) = self.signal.heavy_statement() {
+            if self.lifecycle == DiagnosticLifecycle::Resolved {
+                Some(incident::verification())
+            } else {
+                incident::next_step(opened)
+            }
         } else {
             self.source_reads.iter().find_map(|stage| match &stage.state {
                 SourceReadStageState::Answered { answer } => answer.history_next_step(),
@@ -69,6 +78,9 @@ impl ReportedEpisode for DiagnosticEpisode {
             Guidance { condition, next_step, signal_reasons: self.signal.recorded_details(), read_reasons: Vec::new() };
         if let Some(task) = self.signal.task_point() {
             guidance.signal_reasons.extend(task.missing_right(self.issue.as_ref()));
+        }
+        if let Some(DiagnosticRecoveryProof::QuietHours { since, until, .. }) = &self.recovery {
+            guidance.signal_reasons.push(incident::over(since, until));
         }
         if let Some(trigger) = self.signal.replication_pressure() {
             guidance.signal_reasons.push(message!("incident.trend.sustained"));

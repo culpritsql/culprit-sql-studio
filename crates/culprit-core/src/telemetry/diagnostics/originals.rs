@@ -6,9 +6,13 @@ use super::{
     TS, TelemetryRecord, invalid,
 };
 use crate::telemetry::NativeDataset;
+use culprit_checks::{ledger::hour_of, work_share::incident};
 use culprit_model::{
+    derived_diagnosis::CollectedQueryPopulation,
     i18n::{Message, MessageValue},
+    ledger::UtcHour,
     message,
+    workload::heavy::HeavyStatement,
 };
 use culprit_mssql::dataset::DatasetRules;
 use culprit_protocol::diagnostic_revision::{OriginalAcquisition, RecoveryInventory, RevisionEpisode};
@@ -114,6 +118,12 @@ pub enum DiagnosticOriginalCondition {
     PostgresFailure,
     /// Retained deadlock graph occurrence from a qualified shared or database deadlock source.
     DeadlockEvent,
+    /// A statement needed a large part of an hour, far more than it usually does. That lasts until it has been quiet for
+    /// several hours.
+    HeavyStatement {
+        /// The hour that opened it.
+        opened: Box<HeavyStatement>,
+    },
     #[serde(untagged)]
     Mssql(MssqlOriginalCondition),
 }
@@ -137,7 +147,7 @@ impl DiagnosticOriginalCondition {
             Self::Mssql(_) => Some(crate::engines::admission_ids::MSSQL),
             Self::MysqlError => Some(crate::engines::admission_ids::MYSQL),
             Self::PostgresFailure => Some(crate::engines::admission_ids::POSTGRES),
-            Self::Provider { .. } | Self::DeadlockEvent | Self::ClickHouse(_) => None,
+            Self::Provider { .. } | Self::DeadlockEvent | Self::ClickHouse(_) | Self::HeavyStatement { .. } => None,
         }
     }
 
@@ -147,6 +157,7 @@ impl DiagnosticOriginalCondition {
             Self::Provider { incident } => incident.native().title(),
             Self::ClickHouse(condition) => condition.investigation_label(),
             Self::Mssql(condition) => condition.investigation_label().unwrap_or_else(fallback),
+            Self::HeavyStatement { opened } => incident::title(opened).unwrap_or_else(fallback),
             _ => fallback(),
         }
     }
@@ -169,6 +180,7 @@ impl DiagnosticOriginalCondition {
             Self::Mssql(condition) => condition.is_valid(),
             Self::Provider { incident } => incident.native().is_valid(),
             Self::ClickHouse(condition) => condition.is_valid(),
+            Self::HeavyStatement { opened } => opened.is_valid(),
             Self::MysqlError | Self::PostgresFailure | Self::DeadlockEvent => true,
         }
     }
@@ -182,7 +194,8 @@ impl DiagnosticOriginalCondition {
         }
         match (self, key) {
             (Self::Provider { incident }, key) => incident.native().accepts_identity(key),
-            (Self::DeadlockEvent, NativeRecordIdentity::Deadlock { .. }) => true,
+            (Self::DeadlockEvent, NativeRecordIdentity::Deadlock { .. })
+            | (Self::HeavyStatement { .. }, NativeRecordIdentity::Runtime(_)) => true,
             (
                 Self::ClickHouse(_) | Self::MysqlError | Self::PostgresFailure,
                 NativeRecordIdentity::Operational { .. },
@@ -203,7 +216,9 @@ impl DiagnosticOriginalCondition {
     }
 
     pub(super) fn groups_originals(&self) -> bool {
-        self.group_namespace().is_some() || self.replication_pressure().is_some()
+        self.group_namespace().is_some()
+            || self.replication_pressure().is_some()
+            || matches!(self, Self::HeavyStatement { .. })
     }
 
     pub(super) fn group_digest(&self) -> Option<Result<String>> {
@@ -215,12 +230,17 @@ impl DiagnosticOriginalCondition {
                 trigger.database_writable,
             )));
         }
+        if let Self::HeavyStatement { opened } = self {
+            let same = ("diagnostic-heavy-statement-v1", &opened.statement, opened.text_rules);
+            return Some(culprit_protocol::capture_digest(&same));
+        }
         self.group_namespace().map(|namespace| culprit_protocol::capture_digest(&(namespace, self)))
     }
 
     pub(super) fn has_current_lifecycle(&self) -> bool {
         match self {
             Self::Mssql(condition) => condition.has_current_lifecycle(),
+            Self::HeavyStatement { .. } => true,
             Self::Provider { incident } => {
                 incident.native().recovery_policy()
                     != culprit_protocol::diagnostic_revision::IncidentRecovery::PointOnly
@@ -294,7 +314,44 @@ pub(super) fn scope(source: &CollectionDescription) -> Result<DiagnosticScope> {
     };
     scope.is_valid().then_some(scope).ok_or_else(|| culprit_model::locate_error!(invalid()))
 }
+impl CollectionDescription {
+    /// Every hour of one query history shares this scope, so an incident can last longer than one of them.
+    pub(in crate::telemetry) fn history_scope(&self, history: CollectedQueryPopulation) -> Result<DiagnosticScope> {
+        let DiagnosticScope { target, partition, source, measurement_scope, native_epoch, .. } = scope(self)?;
+        let population = DiagnosticPopulation::QueryHistory { history };
+        let scope = DiagnosticScope { target, partition, source, population, measurement_scope, native_epoch };
+        let is_valid = self.query_history().is_some() && scope.is_valid();
+        is_valid.then_some(scope).ok_or_else(|| culprit_model::locate_error!(invalid()))
+    }
+
+    /// The scope of this capture for an incident of the given one.
+    pub(crate) fn scope_like(&self, scope: &DiagnosticScope) -> Result<DiagnosticScope> {
+        match &scope.population {
+            DiagnosticPopulation::QueryHistory { history } => self.history_scope(history.clone()),
+            DiagnosticPopulation::Activity { .. } | DiagnosticPopulation::Source { .. } => self.diagnostic_scope(),
+        }
+    }
+
+    /// The hour that the recorded statements are from. `None` if they aren't all from the same one.
+    pub(in crate::telemetry) fn recorded_hour(&self) -> Option<UtcHour> {
+        hour_of(&self.query_history()?.interval)
+    }
+}
 impl DiagnosticSignal {
+    /// What opened the incident of a statement.
+    pub fn heavy_statement(&self) -> Option<&HeavyStatement> {
+        match self {
+            Self::OriginalObservation { condition: DiagnosticOriginalCondition::HeavyStatement { opened }, .. } => {
+                Some(opened)
+            }
+            _ => None,
+        }
+    }
+    /// Whether this is an incident of the same statement, as far as the same rules made both IDs.
+    pub(in crate::telemetry) fn is_about(&self, heavy: &HeavyStatement) -> bool {
+        self.heavy_statement()
+            .is_some_and(|opened| opened.statement == heavy.statement && opened.text_rules == heavy.text_rules)
+    }
     pub(super) fn generation_bound_subject(&self) -> Option<&NativeRecordIdentity> {
         match self {
             Self::OriginalObservation { condition: DiagnosticOriginalCondition::Provider { incident }, native_key }
@@ -339,9 +396,11 @@ impl DiagnosticEpisode {
         };
         condition.accepts_identity(&row.native_identity())
             && (condition.groups_originals() || native_key == &row.native_identity())
-            && source.diagnostic_scope().is_ok_and(|scope| scope.same_scope(&self.scope))
+            && source.scope_like(&self.scope).is_ok_and(|scope| scope.same_scope(&self.scope))
             && match condition {
                 DiagnosticOriginalCondition::Provider { incident } => incident.matches_point(source, row),
+                // Which statement a row belongs to is known to the analysis of the whole hour.
+                DiagnosticOriginalCondition::HeavyStatement { .. } => true,
                 _ => DiagnosticOriginalCondition::from_record(source, row).as_ref() == Some(condition),
             }
     }

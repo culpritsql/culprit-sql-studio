@@ -1,8 +1,8 @@
 //! Closed positive source conditions feed the existing journal. They never authorize a new native question.
 use super::{
     Baseline, CollectionDescription, DiagnosticCaptureRef, DiagnosticCheckpoint, DiagnosticEpisode,
-    DiagnosticObservationUpdate, DiagnosticRecoveryProof, DiagnosticSignal, ReplicationHistoryFrame, Result,
-    TelemetryRecord, invalid,
+    DiagnosticObservationUpdate, DiagnosticRecoveryProof, DiagnosticSignal, OriginalEvidence, ReplicationHistoryFrame,
+    Result, TelemetryRecord, invalid,
 };
 use crate::telemetry::DiagnosticScope;
 use crate::telemetry::diagnostics::OriginalCaptureClassifier;
@@ -170,6 +170,20 @@ impl DiagnosticOriginalEvidence {
 
     pub fn recovery_proof(&self, episode: &DiagnosticEpisode) -> Option<DiagnosticRecoveryProof> {
         self.groups.recovery_proof(&self.scope, episode.history(), |trigger| self.pressure.as_ref()?.recovery(trigger))
+    }
+}
+
+impl OriginalEvidence for DiagnosticOriginalEvidence {
+    fn starts_episode(&self, episode: &DiagnosticEpisode) -> Result<bool> {
+        Self::starts_episode(self, episode)
+    }
+
+    fn matches_episode(&self, episode: &DiagnosticEpisode) -> bool {
+        Self::matches_episode(self, episode)
+    }
+
+    fn confirms_recovery(&self, episode: &DiagnosticEpisode, proof: &DiagnosticRecoveryProof) -> bool {
+        self.recovery_proof(episode).as_ref() == Some(proof)
     }
 }
 

@@ -13,15 +13,25 @@ use culprit_protocol::{
     ActivityBlockingStatus, ActivityCondition, DiagnosticAnalysisStatus, DiagnosticCaptureRef,
     collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue},
 };
+mod heavy_statements;
 mod mssql;
 mod originals;
 mod replication_pressure;
 mod waits;
+pub use heavy_statements::{HeavyStatementEvidence, can_change_incidents};
 pub use mssql::observe_diagnostic_page_tasks;
 pub use originals::{DiagnosticOriginalEvidence, DiagnosticOriginalRow, observe_diagnostic_original};
 pub use replication_pressure::ReplicationHistoryFrame;
 pub(in crate::telemetry) use replication_pressure::{authenticates_member_interval, contains_member_interval};
 pub(in crate::telemetry) use waits::{LockWaits, lock_waits};
+
+/// What one authenticated capture says about the incidents that it opens, continues or ends.
+pub trait OriginalEvidence {
+    fn starts_episode(&self, episode: &DiagnosticEpisode) -> Result<bool>;
+    /// Whether the report of the incident is what this capture says about it.
+    fn matches_episode(&self, episode: &DiagnosticEpisode) -> bool;
+    fn confirms_recovery(&self, episode: &DiagnosticEpisode, proof: &DiagnosticRecoveryProof) -> bool;
+}
 
 pub type DiagnosticActivityRow<'a> = ReferencedObservation<'a, ActivityObservation>;
 

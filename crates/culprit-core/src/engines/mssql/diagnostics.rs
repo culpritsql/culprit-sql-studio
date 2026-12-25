@@ -43,6 +43,15 @@ impl NativeDiagnosticInputs for Mssql {
         culprit_mssql::query_store::identity::qualify_query_history_owner(name, target, partition, owner)
     }
 
+    fn query_history_namespace(
+        &self,
+        name: &str,
+        target: &culprit_protocol::CollectionTarget,
+        partition: &culprit_protocol::SourcePartition,
+    ) -> std::result::Result<(), culprit_protocol::DiagnosticInputIneligibility> {
+        culprit_mssql::query_store::identity::qualify_query_history_namespace(name, target, partition)
+    }
+
     fn replay(
         &self,
         condition: &crate::telemetry::DiagnosticOriginalCondition,

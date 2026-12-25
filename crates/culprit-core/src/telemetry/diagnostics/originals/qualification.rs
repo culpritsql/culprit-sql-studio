@@ -111,7 +111,6 @@ impl DiagnosticOriginalCondition {
     /// A retained condition keeps its original owner, measurement and process epoch.
     /// Reopening evidence still authenticates the source header and row separately.
     pub(in crate::telemetry::diagnostics) fn fits_original_scope(&self, scope: &DiagnosticScope) -> bool {
-        let DiagnosticPopulation::Source { source, .. } = &scope.population else { return false };
         let target = &scope.target;
         let partition = &scope.partition;
         let engine = target.engine();
@@ -121,6 +120,16 @@ impl DiagnosticOriginalCondition {
         {
             return false;
         }
+        let source = match (&scope.population, self) {
+            (DiagnosticPopulation::QueryHistory { .. }, Self::HeavyStatement { .. }) => {
+                let namespace = <dyn NativeDiagnosticInputs>::for_target(target, |owner| {
+                    owner.query_history_namespace(&scope.source, target, partition)
+                });
+                return namespace.is_ok() && scope.measurement_scope == MeasurementScope::Database;
+            }
+            (DiagnosticPopulation::Source { source, .. }, _) => source,
+            _ => return false,
+        };
         let qualified = match self {
             Self::Provider { incident } => {
                 let input = incident.source();
@@ -133,7 +142,7 @@ impl DiagnosticOriginalCondition {
                 <dyn NativeDiagnosticInputs>::for_target(target, |owner| owner.replay(self, scope))
             }
             Self::DeadlockEvent if FailureHistory::for_engine(&engine).is_some() => deadlock_scope(target, partition),
-            Self::DeadlockEvent => return false,
+            Self::DeadlockEvent | Self::HeavyStatement { .. } => return false,
         };
         qualified == Ok((*source, scope.measurement_scope))
     }

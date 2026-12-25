@@ -19,7 +19,7 @@ use super::{
     Result, RetainedAccess, Roster, SnapshotDataset, TelemetryRecord, invalid,
 };
 use crate::retained_synthesis::collected_evidence::native_operations::{OperationalProjection, declared_meaning};
-use culprit_model::locate_error;
+use culprit_model::{locate_error, workload::heavy::HeavyStatement};
 use culprit_protocol::{
     DiagnosticCaptureRef, DiagnosticLifecycle, derived_diagnosis::participants::DerivedParticipants,
 };
@@ -54,6 +54,7 @@ enum ReportInput<'a, 'r> {
     Native(&'r NativeDiagnosticReport),
     Provider(&'r ProviderIncident),
     Original(OriginalObservation<'a>),
+    Statement(&'r HeavyStatement),
 }
 
 enum OriginalObservation<'a> {
@@ -117,6 +118,10 @@ impl<'a> IncidentExplanations<'a> {
                     condition: DiagnosticOriginalCondition::Provider { incident },
                     ..
                 } => ReportInput::Provider(incident),
+                DiagnosticSignal::OriginalObservation {
+                    condition: DiagnosticOriginalCondition::HeavyStatement { opened },
+                    ..
+                } => ReportInput::Statement(opened),
                 _ => ReportInput::Original(OriginalObservation::select(original, position)?),
             },
         };
@@ -221,6 +226,7 @@ fn from_report<'a>(
         ReportInput::CurrentRequest => current_work(original, position, engine.owner(), engine.roster()),
         ReportInput::Native(report) => selected.explain_native(report, engine),
         ReportInput::Original(observation) => observation.explain(original, position, engine),
+        ReportInput::Statement(opened) => Ok(culprit_checks::work_share::incident::explanation(opened)),
         ReportInput::Provider(incident) => {
             let native = incident.native();
             let mut explanation =
