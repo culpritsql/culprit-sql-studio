@@ -150,6 +150,13 @@ impl DiagnosticEpisode {
                 && source.scope_like(&self.scope).is_ok_and(|scope| scope.same_scope(&self.scope))
                 && self.accepts_recovery_receipt(proof);
         }
+        if let DiagnosticRecoveryProof::HistoryReplaced { at, .. } = proof {
+            let ended = source.recorded_hour().and_then(|hour| UtcHour(hour.0 + 1).start());
+            return intent.is_none()
+                && ended.as_ref() == Some(at)
+                && source.scope_like(&self.scope).is_ok_and(|scope| scope.replaces(&self.scope))
+                && self.accepts_recovery_receipt(proof);
+        }
         if matches!(self.signal, DiagnosticSignal::OriginalObservation { .. }) {
             return intent.is_none_or(|intent| intent.shared_owner.is_none())
                 && source.diagnostic_scope().is_ok_and(|scope| {
@@ -171,7 +178,8 @@ impl DiagnosticEpisode {
         match proof {
             DiagnosticRecoveryProof::ObservedHealthySubject { .. }
             | DiagnosticRecoveryProof::ReplicationGaugeReturned { .. }
-            | DiagnosticRecoveryProof::QuietHours { .. } => false,
+            | DiagnosticRecoveryProof::QuietHours { .. }
+            | DiagnosticRecoveryProof::HistoryReplaced { .. } => false,
             DiagnosticRecoveryProof::CompleteScope { .. } => source.observation.activity().is_some_and(|snapshot| {
                 snapshot.is_valid()
                     && UtcInstant::parse(&snapshot.at).is_ok_and(|at| self.history().is_ended_by(proof, &at))

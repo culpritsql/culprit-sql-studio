@@ -334,7 +334,10 @@ impl<'a> StagedDiagnostics<'a> {
             if !episode.matches_recovery_header(proof, &capture.source, proof.capture(), intent) {
                 return Err(locate_error!(invalid(), "delivery.staged_diagnostics.recovery_proof_matches_source"));
             }
-            if matches!(proof, DiagnosticRecoveryProof::QuietHours { .. }) {
+            if matches!(
+                proof,
+                DiagnosticRecoveryProof::QuietHours { .. } | DiagnosticRecoveryProof::HistoryReplaced { .. }
+            ) {
                 continue;
             }
             if !matches!(proof, DiagnosticRecoveryProof::CompleteScope { .. }) || intent.is_some() {

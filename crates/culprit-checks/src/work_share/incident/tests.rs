@@ -123,3 +123,10 @@ fn the_advice_fits_the_largest_share() {
     assert!(said.claims == observed && said.verify.is_some());
     assert!(said.participants.is_empty(), "its rows name the statement");
 }
+
+#[test]
+fn an_incident_of_a_restored_database_says_why_it_cannot_go_on() {
+    let said = english(&replaced(&UtcInstant::parse("2030-05-06T04:00:00Z").unwrap()));
+    assert!(said.starts_with("The database was restored or created again before 2030-05-06"), "{said}");
+    assert!(said.ends_with("Its queries have new IDs since then, so this incident can't go on."), "{said}");
+}

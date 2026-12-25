@@ -2795,6 +2795,7 @@
   "check.work_share.incident.normal": "It has needed a large part of the hours since {since}, so that's its normal level by now. The incident stays open until the statement needs much less for {quiet, plural, one {# hour} other {# hours}}.",
   "check.work_share.incident.over": "It's over. From {since} to {until}, it needed no large part of any hour.",
   "check.work_share.incident.part": "A part of this hour wasn't recorded. The statement needed at least this much, and its share is one of the recorded part.",
+  "check.work_share.incident.replaced": "The database was restored or created again before {time}. Its queries have new IDs since then, so this incident can't go on.",
   "check.work_share.incident.title": "One statement had {share} {of} in an hour",
   "check.work_share.info.description": "A statement that had at least half of all recorded run time, CPU time, page reads or waits of one kind. It can need little time overall, so a list of the most expensive statements doesn't show it.",
   "check.work_share.info.title": "Statements with most of one kind of recorded work",

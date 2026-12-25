@@ -84,8 +84,14 @@ impl ReportedEpisode for DiagnosticEpisode {
             guidance.signal_reasons.extend(incident::came_back(returned));
         }
         guidance.signal_reasons.extend(self.normal_by_now());
-        if let Some(DiagnosticRecoveryProof::QuietHours { since, until, .. }) = &self.recovery {
-            guidance.signal_reasons.push(incident::over(since, until));
+        match &self.recovery {
+            Some(DiagnosticRecoveryProof::QuietHours { since, until, .. }) => {
+                guidance.signal_reasons.push(incident::over(since, until));
+            }
+            Some(DiagnosticRecoveryProof::HistoryReplaced { at, .. }) => {
+                guidance.signal_reasons.push(incident::replaced(at));
+            }
+            _ => {}
         }
         if let Some(trigger) = self.signal.replication_pressure() {
             guidance.signal_reasons.push(message!("incident.trend.sustained"));

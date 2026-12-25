@@ -358,6 +358,9 @@ impl<Source, Signal: RevisionSignal, Report, Stages> EpisodeHistory<Source, Sign
             (RecoveryBasis::QuietHours, DiagnosticRecoveryProof::QuietHours { since, .. }) => {
                 self.last_seen_at <= *since
             }
+            (RecoveryBasis::QuietHours, DiagnosticRecoveryProof::HistoryReplaced { at, .. }) => {
+                has_epoch && self.last_seen_at <= *at
+            }
             _ => false,
         }
     }

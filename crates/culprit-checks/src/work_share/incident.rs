@@ -67,6 +67,11 @@ pub fn over(since: &UtcInstant, until: &UtcInstant) -> Message {
     message!("check.work_share.incident.over", since = time(since), until = time(until))
 }
 
+/// The database was restored or made anew before this time.
+pub fn replaced(at: &UtcInstant) -> Message {
+    message!("check.work_share.incident.replaced", time = MessageValue::Timestamp(at.to_string()))
+}
+
 pub fn next_step(opened: &HeavyStatement) -> Option<Message> {
     let measure = opened.work.first()?.measure;
     Some(message!("check.work_share.fix", of = MessageValue::keyword(kind(measure))))

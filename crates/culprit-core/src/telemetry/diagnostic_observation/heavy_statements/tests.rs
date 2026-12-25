@@ -28,8 +28,8 @@ use culprit_model::{
 use culprit_protocol::{
     CollectionTarget, DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticEvidenceRef, DiagnosticLifecycle,
     QueryHistoryDescription, QueryHistoryPopulationBinding, QueryIdGeneration, SourcePartition,
-    diagnostic_revision::Recurrence,
-    query_definitions::NativeDefinitionIdentity, runtime_population::NativeRuntimePopulationCatalog,
+    diagnostic_revision::Recurrence, query_definitions::NativeDefinitionIdentity,
+    runtime_population::NativeRuntimePopulationCatalog,
 };
 use std::collections::BTreeMap;
 
@@ -267,6 +267,53 @@ fn the_same_incident_goes_on_and_ends_after_three_quiet_hours() {
     assert!(!revision.episode.was_seen_in_hour_of(&last.source));
 }
 
+#[test]
+fn a_restored_database_ends_the_incidents_of_the_one_before() {
+    let of = |id: &str, number, minutes: f64| {
+        let known = QueryIdGeneration::Known { id: id.into() };
+        captured_from(known, number, &[(query("4", ORDERS), minutes)], vec![heavy(number, ORDERS, &["4"], true)])
+    };
+    let first = of("before", 0, 60_000.0).observe(None).unwrap();
+    let before = &first.revisions[0].episode;
+    let after = of("after", 1, 70_000.0);
+    assert!(can_change_incidents(Some(&first.checkpoint), &after.recorded, &quiet_in(vec![], hour_of_day(1))));
+    let restored = after.observe(Some(&reopened(&first.checkpoint))).unwrap();
+    let closed = restored.revisions.iter().find(|revision| revision.episode.id == before.id).unwrap();
+    let proof =
+        DiagnosticRecoveryProof::HistoryReplaced { capture: after.input.clone(), at: hour_of_day(2).start().unwrap() };
+    assert_eq!(
+        (closed.episode.lifecycle, closed.episode.recovery.as_ref()),
+        (DiagnosticLifecycle::Resolved, Some(&proof))
+    );
+    assert!(closed.episode.is_valid() && closed.check_predecessor(Some(before)).is_ok());
+    assert!(after.evidence().unwrap().confirms_recovery(before, &proof));
+    assert!(before.matches_recovery_header(&proof, &after.source, &after.input, None));
+    // The same work has an incident of its own, because its queries have other IDs now.
+    let [open] = restored.checkpoint.episodes.as_slice() else { panic!("only the new one stays") };
+    assert_ne!(open.id, before.id);
+    assert_eq!((open.lifecycle, &open.recurrence), (DiagnosticLifecycle::Active, &None));
+
+    // The same database goes on as before.
+    let same = of("before", 1, 70_000.0);
+    assert!(!same.evidence().unwrap().confirms_recovery(before, &proof));
+    assert!(!before.matches_recovery_header(&proof, &same.source, &after.input, None));
+    let [revision] = &same.observe(Some(&first.checkpoint)).unwrap().revisions[..] else { panic!("one incident") };
+    assert_eq!((&revision.episode.id, revision.episode.lifecycle), (&before.id, DiagnosticLifecycle::Active));
+}
+
+#[test]
+fn an_hour_from_before_the_restore_ends_nothing_that_came_after_it() {
+    let of = |id: &str, number, heavy| {
+        captured_from(QueryIdGeneration::Known { id: id.into() }, number, &[(query("4", ORDERS), 60_000.0)], heavy)
+    };
+    let new = of("after", 5, vec![heavy(5, ORDERS, &["4"], true)]).observe(None).unwrap();
+    assert!(of("before", 1, vec![]).observe(Some(&new.checkpoint)).is_none());
+    // Without an ID of the database, nobody knows whether these are the same queries.
+    let unknown =
+        captured_from(QueryIdGeneration::Unknown { refusal: None }, 6, &[(query("4", ORDERS), 60_000.0)], vec![]);
+    assert!(unknown.evidence().is_err());
+}
+
 /// The first hour opened the incident, and the hours from the third to the fifth ended it.
 fn over() -> DiagnosticObservationUpdate {
     let first = opened().observe(None).unwrap();
@@ -412,8 +459,8 @@ fn an_incident_belongs_to_the_state_of_the_database_that_its_queries_are_from() 
     assert_eq!(again.revisions[0].episode.id, opened.id);
 
     let restored = from(known("after the restore"), 1).observe(Some(&first.checkpoint)).unwrap();
-    let [revision] = restored.revisions.as_slice() else { panic!("only the incident of the restored database") };
-    assert_ne!(revision.episode.id, opened.id, "query 4 may be another one by now");
+    let [open] = restored.checkpoint.episodes.as_slice() else { panic!("only the incident of the restored database") };
+    assert_ne!(open.id, opened.id, "query 4 may be another one by now");
 
     let nameless = from(QueryIdGeneration::Unknown { refusal: None }, 0);
     assert!(nameless.evidence().is_err(), "nobody could say which later hour is about the same query");

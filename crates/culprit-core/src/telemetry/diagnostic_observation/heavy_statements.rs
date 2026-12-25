@@ -108,6 +108,16 @@ impl<'a> HeavyStatementEvidence<'a> {
             }
         }
         batch.review_absences(|episode| {
+            if self.scope.replaces(&episode.scope) {
+                // An hour from before the restore can be read after it.
+                return (episode.last_seen_at <= self.at).then(|| Absence {
+                    recovery: Some(DiagnosticRecoveryProof::HistoryReplaced {
+                        capture: self.input.clone(),
+                        at: self.at.clone(),
+                    }),
+                    issue: None,
+                });
+            }
             let recovery = match after.get(&episode.id)? {
                 AfterHour::GoesOn | AfterHour::Undecided => return None,
                 AfterHour::Lost => None,
@@ -178,10 +188,14 @@ impl OriginalEvidence for HeavyStatementEvidence<'_> {
     }
 
     fn confirms_recovery(&self, episode: &DiagnosticEpisode, proof: &DiagnosticRecoveryProof) -> bool {
-        matches!(proof, DiagnosticRecoveryProof::QuietHours { capture, until, .. }
-            if capture == self.input && *until == self.at)
-            && episode.scope == self.scope
-            && episode.accepts_recovery(proof)
+        let (capture, at, is_of_scope) = match proof {
+            DiagnosticRecoveryProof::QuietHours { capture, until, .. } => (capture, until, episode.scope == self.scope),
+            DiagnosticRecoveryProof::HistoryReplaced { capture, at } => {
+                (capture, at, self.scope.replaces(&episode.scope))
+            }
+            _ => return false,
+        };
+        capture == self.input && *at == self.at && is_of_scope && episode.accepts_recovery(proof)
     }
 }
 

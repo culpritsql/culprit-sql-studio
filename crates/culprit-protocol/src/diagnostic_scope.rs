@@ -135,12 +135,25 @@ impl<Source: DiagnosticSource> DiagnosticScope<Source> {
             && self.source == other.source
             && self.partition.same_member(&other.partition)
     }
+    /// The same history of the same database, which was restored or made anew since the other one. What belongs to the
+    /// other one can't go on here. Without an ID on both sides, nobody knows that.
+    pub fn replaces(&self, other: &Self) -> bool {
+        matches!(self.population, DiagnosticPopulation::QueryHistory { .. })
+            && self.native_epoch.is_some()
+            && other.native_epoch.is_some()
+            && self.native_epoch != other.native_epoch
+            && self.same_but_for_epoch(other)
+    }
+
     /// Compare the typed inputs to the persisted key. Neither invalid owners nor missing source
     /// names can establish identity, even when the malformed values are identical.
     pub fn same_scope(&self, other: &Self) -> bool {
+        self.native_epoch == other.native_epoch && self.same_but_for_epoch(other)
+    }
+
+    fn same_but_for_epoch(&self, other: &Self) -> bool {
         self.source == other.source
             && self.partition == other.partition
-            && self.native_epoch == other.native_epoch
             && self.measurement_scope == other.measurement_scope
             && self.population == other.population
             && self.is_valid()
@@ -223,6 +236,24 @@ mod tests {
         assert!(history("primary").same_scope(&history("primary")));
         assert!(!history("primary").same_scope(&history("replica")));
         assert_eq!(history("primary").receipt_scope_id().unwrap(), database_scope().receipt_scope_id().unwrap());
+    }
+
+    #[test]
+    fn only_another_id_of_the_same_database_replaces_its_history() {
+        let history = |epoch: Option<&str>| DiagnosticScope {
+            population: DiagnosticPopulation::QueryHistory { history: CollectedQueryPopulation::Unpartitioned },
+            native_epoch: epoch.map(str::to_owned),
+            ..database_scope()
+        };
+        let restored = history(Some("second"));
+        assert!(restored.replaces(&history(Some("first"))));
+        assert!(!restored.replaces(&restored));
+        assert!(!restored.replaces(&history(None)) && !history(None).replaces(&restored), "nobody knows");
+        let other = DiagnosticScope { source: "waits".into(), ..history(Some("first")) };
+        assert!(!restored.replaces(&other));
+        // For anything else, another epoch is a restart of the server.
+        let live = DiagnosticScope { native_epoch: Some("second".into()), ..database_scope() };
+        assert!(!live.replaces(&database_scope()));
     }
 
     fn database_scope() -> DiagnosticScope<Kind> {

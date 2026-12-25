@@ -129,6 +129,13 @@ pub enum DiagnosticRecoveryProof {
         /// When the last of them ended.
         until: culprit_model::UtcInstant,
     },
+    /// The database was restored or made anew, so its queries have other IDs now, and nobody can follow the statement.
+    HistoryReplaced {
+        /// Of the first hour with the new IDs that was read.
+        capture: DiagnosticCaptureRef,
+        /// When this hour ended.
+        at: culprit_model::UtcInstant,
+    },
 }
 impl DiagnosticRecoveryProof {
     pub fn capture(&self) -> &DiagnosticCaptureRef {
@@ -136,7 +143,8 @@ impl DiagnosticRecoveryProof {
             Self::CompleteScope { capture }
             | Self::ObservedHealthySubject { capture, .. }
             | Self::ReplicationGaugeReturned { capture, .. }
-            | Self::QuietHours { capture, .. } => capture,
+            | Self::QuietHours { capture, .. }
+            | Self::HistoryReplaced { capture, .. } => capture,
         }
     }
     pub fn observation(&self) -> Option<&DiagnosticEvidenceRef> {
@@ -153,7 +161,9 @@ impl DiagnosticRecoveryProof {
             return false;
         }
         match self {
-            Self::CompleteScope { .. } => capture.source_scope_id == original.source_scope_id,
+            Self::CompleteScope { .. } | Self::HistoryReplaced { .. } => {
+                capture.source_scope_id == original.source_scope_id
+            }
             Self::QuietHours { since, until, .. } => {
                 capture.source_scope_id == original.source_scope_id && since < until
             }
