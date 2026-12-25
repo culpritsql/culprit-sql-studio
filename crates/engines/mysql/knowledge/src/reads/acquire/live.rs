@@ -319,6 +319,22 @@ mod tests {
         assert!(result.session_actions.is_empty());
     }
     #[test]
+    fn only_an_idle_session_in_a_transaction_shows_what_it_ran_last() {
+        let shown = |command: &str, transaction_ms: Option<f64>| {
+            let row = vec![("id", "8".into()), ("command", command.into()), ("trx_ms", transaction_ms.into())];
+            let live = LiveRows { rows: vec![Rec::from_values(row)], context: None, instrumented: false };
+            let blocking =
+                BlockingEvidence { blockers: HashMap::new(), locks: vec![], resources: HashMap::new(), notes: vec![] };
+            let latest = HashMap::from([("8".to_owned(), "SELECT 42".to_owned())]);
+            let grammar = culprit_mysql_portable::PROFILE.grammar();
+            live.project("2026-01-01T00:00:00Z".into(), blocking, latest, grammar).sessions.remove(0).sql
+        };
+        assert_eq!(shown("Sleep", Some(1_000.0)).as_deref(), Some("SELECT 42"));
+        assert_eq!(shown("Sleep", None), None, "it holds nothing");
+        assert_eq!(shown("Query", Some(1_000.0)), None, "it runs another statement now");
+    }
+
+    #[test]
     fn native_progress_and_unresolved_metadata_are_rendered_in_english() {
         assert_eq!(progress_label("altering table".into(), None, None, None), "altering table");
         assert_eq!(progress_label("altering table".into(), Some(0.0), Some(1.0), Some(2.0)), "altering table");

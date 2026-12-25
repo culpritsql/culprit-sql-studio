@@ -1031,6 +1031,38 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn the_slow_log_gives_a_statement_only_a_run_of_its_own() {
+        use crate::reads::testing::{Read, complete};
+        let run = |sql: &str| {
+            Rec::from_values(vec![
+                ("at", "2026-11-13T08:00:00Z".into()),
+                ("epoch", Value::UInt(1_794_556_800)),
+                ("ms", "12.345".into()),
+                ("lock_ms", Value::Null),
+                ("rows_examined", Value::Null),
+                ("rows_sent", Value::Null),
+                ("sql_text", sql.into()),
+            ])
+        };
+        let sample = |runs: &[&str]| {
+            let mut probe = crate::reads::acquire::probe::fixture(Flavor::Mariadb, true);
+            (probe.slow_query_log, probe.log_output) = (true, "TABLE".into());
+            let mut kept = [digest("ab", 1.0, 1.0, 1.0)];
+            kept[0].stat = recorded("ab");
+            kept[0].stat.text = "SELECT `id` FROM `orders` WHERE `id` = ?".into();
+            let logged = runs.iter().map(|sql| run(sql)).collect();
+            let mut reader = Read::with(vec![Ok(vec![]), Ok(vec![]), Ok(vec![]), Ok(logged)]);
+            let grammar = culprit_mysql_portable::PROFILE.grammar();
+            let options = SnapshotOptions::default();
+            complete(attach_samples(&mut reader, &probe, &options, &mut kept, grammar)).unwrap();
+            kept[0].sample.take()
+        };
+        let (own, other) = ("SELECT id FROM orders WHERE id = 7", "SELECT name FROM customers WHERE id = 7");
+        assert_eq!(sample(&[other, own]).as_deref(), Some(own));
+        assert_eq!(sample(&[other]), None);
+    }
+
+    #[test]
     fn consumers_that_could_not_be_read_leave_the_reason_unknown() {
         use crate::reads::testing::{Read, complete};
         let probe = crate::reads::acquire::probe::fixture(Flavor::Mariadb, true);

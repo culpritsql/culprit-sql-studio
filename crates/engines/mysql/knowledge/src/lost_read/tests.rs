@@ -159,6 +159,14 @@ fn a_record_that_doesnt_name_every_session_leaves_nothing_to_ask() {
 }
 
 #[test]
+fn an_answer_has_room_for_every_lost_connection_and_stays_short() {
+    let (sql, _, limit) = Question::new(&sessions(vec![], 1)).unwrap().read();
+    assert!(sql.ends_with(&format!("LIMIT {limit}")), "{sql}");
+    // Beside the lost ones, the connection that asks and another one.
+    assert!((RecordedSessions::MAX + 2..=64).contains(&limit), "{limit}");
+}
+
+#[test]
 fn a_question_has_as_many_parameters_as_a_record_has_sessions() {
     let (sql, parameters, _) = Question::new(&sessions(vec![name(who(7)), name(who(8))], 0)).unwrap().read();
     assert_eq!(sql.matches('?').count(), RecordedSessions::MAX);
