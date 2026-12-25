@@ -7,7 +7,7 @@ use culprit_model::{
     waits::{WaitClass, WaitStat},
     workload::StatementTemporaryWork,
 };
-use culprit_model::{Error, ErrorCode, NativeQueryIdentity};
+use culprit_model::{NativeQueryIdentity, error::SourceRefusal};
 use std::collections::BTreeSet;
 #[cfg(test)]
 pub use workload::{outcome_projection, temporary_projection};
@@ -89,7 +89,7 @@ impl Layout {
     }
     pub fn require(&self) -> Result<()> {
         if !self.digest_enabled {
-            return Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")));
+            return Err(SourceRefusal::switched_off(workload::DIGEST_CONSUMERS).into_error());
         }
         if ["SCHEMA_NAME", "DIGEST", "DIGEST_TEXT", "COUNT_STAR", "SUM_TIMER_WAIT"].iter().all(|name| self.has(name)) {
             Ok(())

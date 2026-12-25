@@ -42,9 +42,8 @@ pub async fn capture<R: QueryRead>(
     let reader = &mut held;
     if let Some(profile) = host.profile() {
         profile.verify_metadata(&before)?;
-        if !before.process_wide || !before.connection.performance_schema {
-            return Err(CollectionStop::SourceUnavailable.error());
-        }
+        before.connection.require_performance_schema()?;
+        before.require_every_session()?;
         profile.bind_native(&before.activity_context(&before)?, reader.connection_generation())?;
     }
     let frame = native::activity::observe(reader, &before, budget).await?;

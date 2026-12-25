@@ -30,7 +30,7 @@ use crate::{
 };
 use culprit_model::Result;
 use culprit_model::{
-    Error, ErrorCode, MeasurementScope, NativeIdentity, ObservationBounds, ResetMarker, StateSourceCoverage,
+    ErrorCode, MeasurementScope, NativeIdentity, ObservationBounds, ResetMarker, StateSourceCoverage,
     workload::StatementRuntimeDistribution,
 };
 use culprit_protocol::CollectionStop;
@@ -48,9 +48,7 @@ impl DatabaseQuery for RuntimeDistributions {
         budget: &CollectionBudget,
     ) -> Result<(FrozenCapture, Self::Context)> {
         let before = metadata::connection_context(reader, host.target()).await?;
-        if !before.performance_schema {
-            return Err(Error::new(ErrorCode::Unsupported, culprit_model::message!("collection.unsupported")));
-        }
+        before.require_performance_schema()?;
         let columns = statements::columns(reader).await?;
         if !["SCHEMA_NAME", "DIGEST"].iter().all(|column| columns.contains(*column)) {
             return Err(native::invalid());

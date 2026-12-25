@@ -225,6 +225,10 @@ pub fn consumers_query(stages: bool) -> &'static str {
     }
 }
 
+/// The settings behind [`ActivityConsumers::statements`], as the server calls them.
+pub const STATEMENT_CONSUMERS: &str =
+    "global_instrumentation, thread_instrumentation, events_statements_current (performance_schema.setup_consumers)";
+
 pub struct ActivityConsumers {
     pub statements: bool,
     pub stages: Option<bool>,

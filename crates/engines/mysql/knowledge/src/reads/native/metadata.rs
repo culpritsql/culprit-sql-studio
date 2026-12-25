@@ -1,7 +1,7 @@
 use super::*;
 use crate::reads::session::Value;
 use crate::reads::{Flavor, session::Target};
-use culprit_model::{DatabaseIdentity, SharedResourceIdentity};
+use culprit_model::{DatabaseIdentity, SharedResourceIdentity, error::SourceRefusal};
 
 #[derive(Clone, Debug)]
 pub struct ConnectionContext {
@@ -30,6 +30,14 @@ impl ConnectionContext {
             && self.performance_schema == other.performance_schema
             && self.read_only == other.read_only
     }
+
+    /// Without it the server keeps nothing about its sessions. MariaDB ships with it switched off.
+    pub fn require_performance_schema(&self) -> Result<()> {
+        if self.performance_schema {
+            return Ok(());
+        }
+        Err(SourceRefusal::switched_off("performance_schema").into_error())
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -42,6 +50,13 @@ pub struct Metadata {
     pub member: Option<SharedResourceIdentity>,
 }
 impl Metadata {
+    /// Without this right the server shows a login only its own sessions.
+    pub fn require_every_session(&self) -> Result<()> {
+        if self.process_wide {
+            return Ok(());
+        }
+        Err(SourceRefusal::missing_right("PROCESS").into_error())
+    }
     pub fn same_activity_source(&self, other: &Self) -> bool {
         self.connection.same_source(&other.connection)
             && self.started_second == other.started_second

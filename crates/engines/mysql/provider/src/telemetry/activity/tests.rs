@@ -317,6 +317,32 @@ async fn builtin_baseline_refuses_missing_member_unsupported_version_or_unvalida
     }
 }
 
+#[cfg(test)]
+#[tokio::test]
+async fn a_poll_that_the_server_can_not_answer_says_why_and_reads_no_session() {
+    use culprit_model::error::SourceRefusal;
+    // The reply of the server that says it, and what it says there.
+    for (index, field, value, reason) in [
+        (0, "performance_schema", 0u64, SourceRefusal::switched_off("performance_schema")),
+        (2, "process_wide", 0, SourceRefusal::missing_right("PROCESS")),
+        (0, "read_only", 1, SourceRefusal::ReadOnly),
+    ] {
+        let mut reader = reader(context("2020-01-01T06:00:00.200000Z", 1));
+        let row = reader.io.replies[index].as_mut().unwrap().remove(0);
+        reader.io.replies[index] = Ok(vec![row.with_fields(&[(field, value.into())])]);
+        if field == "performance_schema" {
+            // Then nobody asks when the server started.
+            reader.io.replies.remove(1);
+        }
+        admitted(&mut reader);
+        let refused = reader.observe().await.err().unwrap();
+        assert_eq!(refused.diagnostic().and_then(|diagnostic| diagnostic.refusal.as_ref()), Some(&reason));
+        assert_eq!(CollectionStop::from_error(&refused), CollectionStop::SourceUnavailable, "only this read rests");
+        assert!(reader.io.queries.iter().all(|(sql, _, _)| !sql.contains("FROM performance_schema.threads")));
+        assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+    }
+}
+
 #[test]
 fn native_capture_binds_database_routes_before_opening_a_session_and_keeps_instances_independent() {
     use culprit_mysql_knowledge::{

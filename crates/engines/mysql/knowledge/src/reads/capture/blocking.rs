@@ -52,6 +52,7 @@ use crate::{
 };
 use culprit_model::{
     ObservationBounds, Result,
+    error::SourceRefusal,
     identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership},
 };
 use culprit_protocol::{CollectionStop, activity::BlockingClosureStatus, request_work::RequestOrigin};
@@ -81,12 +82,11 @@ pub async fn capture<R: QueryRead>(
     if matches!(detail, Detail::MetadataLocks) {
         super::profile::check_release(before.connection.flavor, &before.connection.version)?;
     }
-    if !before.connection.performance_schema || !before.process_wide {
-        return Err(CollectionStop::SourceUnavailable.error());
-    }
     if let Some(profile) = host.profile() {
         profile.verify_metadata(&before)?;
     }
+    before.connection.require_performance_schema()?;
+    before.require_every_session()?;
     let generation =
         reader.connection_generation().filter(|id| *id > 0).ok_or_else(|| CollectionStop::SourceUnavailable.error())?;
     if opening.is_some_and(|old| old != generation) {
@@ -100,10 +100,11 @@ pub async fn capture<R: QueryRead>(
     if let Some(profile) = host.profile() {
         profile.bind_native(&initial, held.connection_generation())?;
     }
-    if !native::activity::instrumentation_enabled(&mut held).await?
-        || !native::locks::selected::instrumented(&mut held).await?
-    {
-        return Err(CollectionStop::SourceUnavailable.error());
+    if !native::activity::instrumentation_enabled(&mut held).await? {
+        return Err(SourceRefusal::switched_off(crate::activity::STATEMENT_CONSUMERS).into_error());
+    }
+    if !native::locks::selected::instrumented(&mut held).await? {
+        return Err(SourceRefusal::switched_off(crate::lock_capture::METADATA_INSTRUMENT).into_error());
     }
     if selection.execution.as_ref().is_some_and(|execution| !execution.matches_context(&initial)) {
         return Err(CollectionStop::SourceChanged.error());

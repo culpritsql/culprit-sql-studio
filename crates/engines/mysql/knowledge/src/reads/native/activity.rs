@@ -3,8 +3,8 @@ use super::*;
 use crate::reads::session::Value;
 use crate::{activity::ActivityRow, session_context::MysqlSessionContext};
 use culprit_model::{
-    ActivityKey, ActivityScopeBasis, ClientName, Counter, Error, ErrorCode, NativeActivityIdentity,
-    StateSourceCoverage, UtcInstant,
+    ActivityKey, ActivityScopeBasis, ClientName, Counter, ErrorCode, NativeActivityIdentity, StateSourceCoverage,
+    UtcInstant,
     plan::{ActivityClient, DefinitionPayload, PayloadUnavailable},
     time::canonical_time,
 };
@@ -33,9 +33,7 @@ pub async fn observe<R: QueryRead>(
     meta: &metadata::Metadata,
     budget: &CollectionBudget,
 ) -> Result<Frame> {
-    if !meta.connection.performance_schema {
-        return Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")));
-    }
+    meta.connection.require_performance_schema()?;
     let instrumented = instrumentation_enabled(reader).await?;
     let limit = budget.max_snapshot_rows as usize;
     let rows = sessions(reader, &meta.connection.database_name, limit + 1).await?;

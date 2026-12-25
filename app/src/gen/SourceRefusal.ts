@@ -8,4 +8,12 @@ export type SourceRefusal = { "kind": "unapproved-release",
 /**
  * Like the approved ones, with the name of the product.
  */
-found: string, approved: Array<string>, };
+found: string, approved: Array<string>, } | { "kind": "missing-right", 
+/**
+ * As the server calls it.
+ */
+right: string, } | { "kind": "switched-off", 
+/**
+ * As the server calls it.
+ */
+setting: string, } | { "kind": "read-only" };

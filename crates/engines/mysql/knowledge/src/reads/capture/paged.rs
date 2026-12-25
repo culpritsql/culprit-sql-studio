@@ -9,7 +9,7 @@ use crate::{
         variables::VariableSet,
     },
 };
-use culprit_model::{Error, ErrorCode, Result};
+use culprit_model::{ErrorCode, Result};
 use culprit_protocol::{CollectionBudget, SnapshotScope};
 
 mod context;
@@ -260,9 +260,7 @@ impl PagedRead {
         }
         let execution = self.bind_owner(&meta, profile, opening, reader.connection_generation())?;
         if self.declared.iter().any(|recipe| recipe.reads_digests()) {
-            if !meta.connection.performance_schema {
-                return Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")));
-            }
+            meta.connection.require_performance_schema()?;
             let layout = self.read_layout(reader).await?;
             layout.require()?;
             self.layout = Some(layout);

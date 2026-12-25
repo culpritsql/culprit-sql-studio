@@ -19,6 +19,32 @@ fn an_unapproved_release_names_the_one_found_and_the_ones_approved() {
 #[test]
 fn a_release_from_the_server_stays_one_short_line() {
     let refusal = SourceRefusal::unapproved_release(&format!("MySQL 9\n{}", "x".repeat(500)), &["MySQL 8.4"]);
-    let SourceRefusal::UnapprovedRelease { found, .. } = refusal;
+    let SourceRefusal::UnapprovedRelease { found, .. } = refusal else { panic!("{refusal:?}") };
     assert_eq!(found, format!("MySQL 9{}", "x".repeat(73)));
+}
+
+#[test]
+fn a_missing_right_a_setting_and_a_read_only_server_rest_one_read_and_not_its_server() {
+    for (refusal, code, sentence) in [
+        (
+            SourceRefusal::missing_right("PROCESS"),
+            ErrorCode::PermissionDenied,
+            "The login doesn't have the right PROCESS, which this read needs.",
+        ),
+        (
+            SourceRefusal::switched_off("performance_schema"),
+            ErrorCode::Unsupported,
+            "This read needs performance_schema to be switched on, and that isn't so on this server.",
+        ),
+        (
+            SourceRefusal::ReadOnly,
+            ErrorCode::Unsupported,
+            "Culprit doesn't make this read by itself on a read-only server. It is approved for writable ones.",
+        ),
+    ] {
+        let error = refusal.clone().into_error();
+        assert_eq!((error.code, error.message.as_str()), (code, sentence));
+        assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceUnavailable);
+        assert_eq!(error.diagnostic().unwrap().refusal, Some(refusal));
+    }
 }

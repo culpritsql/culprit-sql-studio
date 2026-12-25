@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use culprit_model::{Error, ErrorCode, Result};
+use culprit_model::{Result, error::SourceRefusal};
 use culprit_protocol::CollectionStop;
 use culprit_read::NativeProfileGuard;
 
@@ -45,7 +45,7 @@ impl NativeProfile {
         self.verify_version(metadata.connection.flavor, &metadata.connection.version)?;
         // The current built-in policy was qualified on writable databases only.
         if self.compiled_policy.is_some() && metadata.connection.read_only {
-            return Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")));
+            return Err(SourceRefusal::ReadOnly.into_error());
         }
         Ok(())
     }

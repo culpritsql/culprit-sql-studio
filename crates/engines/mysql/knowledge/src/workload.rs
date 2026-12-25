@@ -153,6 +153,10 @@ pub struct StatementConsumers {
     pub digest_enabled: bool,
 }
 
+/// The settings behind [`StatementConsumers::digest_enabled`], as the server calls them.
+pub const DIGEST_CONSUMERS: &str =
+    "global_instrumentation, thread_instrumentation, statements_digest (performance_schema.setup_consumers)";
+
 pub fn decode_statement_consumers(rows: &[impl crate::reads::NativeEvidenceRow]) -> Result<StatementConsumers> {
     let mut enabled = BTreeSet::new();
     for row in rows {

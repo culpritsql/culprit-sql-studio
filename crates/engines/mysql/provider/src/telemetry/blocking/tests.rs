@@ -379,3 +379,33 @@ pub(super) async fn metadata_request_on(version: &str) -> Fixture {
     request.budget = metadata_budget(&CollectionBudget::default());
     request
 }
+
+#[cfg(test)]
+#[tokio::test]
+async fn a_blocking_read_that_the_server_can_not_answer_names_the_right_or_the_setting() {
+    use culprit_model::error::SourceRefusal;
+    use culprit_mysql_knowledge::{activity::STATEMENT_CONSUMERS, lock_capture::METADATA_INSTRUMENT};
+    let field = |row: Result<Vec<Rec>>, name: &'static str| {
+        Ok(vec![row.unwrap().remove(0).with_fields(&[(name, Value::UInt(0))])])
+    };
+    let at = "2020-01-01T06:00:01Z";
+    let off = Ok(vec![Rec::from_values(vec![("enabled", "NO".into())])]);
+    for (index, reply, reason) in [
+        (0, field(context(at, 1), "performance_schema"), SourceRefusal::switched_off("performance_schema")),
+        (2, field(visibility(), "process_wide"), SourceRefusal::missing_right("PROCESS")),
+        (3, Ok(actor::consumers(false)), SourceRefusal::switched_off(STATEMENT_CONSUMERS)),
+        (4, off, SourceRefusal::switched_off(METADATA_INSTRUMENT)),
+    ] {
+        let mut reader = reader(&request().await);
+        reader.io.replies[index] = reply;
+        if index == 0 {
+            // With performance_schema off nobody asks when the server started.
+            reader.io.replies.remove(1);
+        }
+        let refused = reader.observe().await.err().unwrap();
+        assert_eq!(refused.diagnostic().and_then(|diagnostic| diagnostic.refusal.as_ref()), Some(&reason));
+        assert_eq!(CollectionStop::from_error(&refused), CollectionStop::SourceUnavailable, "only this read rests");
+        assert!(reader.verified.is_none());
+        assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+    }
+}

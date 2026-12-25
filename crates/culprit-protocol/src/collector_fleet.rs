@@ -452,7 +452,11 @@ pub enum DiagnosticAnalysisIssue {
 impl DiagnosticAnalysisIssue {
     /// The source refused the login itself. A failed login, a timeout or a busy server is not this.
     pub fn lacks_permission(&self) -> bool {
-        matches!(self, Self::SourceUnavailable { code: Some(ErrorCode::PermissionDenied), .. })
+        matches!(
+            self,
+            Self::SourceUnavailable { code: Some(ErrorCode::PermissionDenied), .. }
+                | Self::Refused { refusal: SourceRefusal::MissingRight { .. } }
+        )
     }
 }
 
