@@ -207,3 +207,36 @@ async fn malformed_later_original_precedes_membership_and_any_explanation_builde
         }
     }
 }
+
+#[tokio::test]
+async fn a_page_wait_without_a_report_is_told_from_its_poll() {
+    use culprit_model::{NativeIdentity, wait_resources};
+    let (source, mut rows) = captures::activity();
+    let page = wait_resources::ObservedWaitResource {
+        kind: wait_resources::WaitResourceKind::MemoryPage,
+        native: NativeIdentity::new("7:1:4144").qualified("source", "native-request-wait-resource"),
+    };
+    let TelemetryRecord::Activity(waiter) = &mut rows[0] else { panic!("expected activity") };
+    let wait = waiter.wait.as_mut().unwrap();
+    (wait.native_type, wait.identified_resources) = (Some("PAGELATCH_EX".into()), vec![page.clone()]);
+    let signal = DiagnosticSignal::Mssql(crate::telemetry::MssqlDiagnosticSignal::PageWait {
+        key: waiter.key.clone(),
+        statement_identity: waiter.statement_identity.clone(),
+        resource: page,
+    });
+    let at = source.observation.activity().unwrap().at.clone();
+    let poll = ReadOnlyFixture::capture_selected(source, rows, 1, &at, &[EvidenceFamily::ActivityObservations]).await;
+    let poll = poll.verified_original().unwrap();
+    let episode = DiagnosticEpisode::start(
+        poll.source().diagnostic_scope().unwrap(),
+        signal,
+        culprit_model::UtcInstant::parse(&at).unwrap(),
+        poll.reference(0).unwrap(),
+    )
+    .unwrap();
+    assert!(episode.report.is_none());
+    let roster = culprit_portable_roster::builtin_roster();
+    let explanation = IncidentExplanations::new(&[&poll]).for_episode_in(&episode, &roster).unwrap();
+    let told = explanation.victim_summary.expect("the poll names the wait").render();
+    assert!(told.contains("7:1:4144") && told.contains("PAGELATCH_EX"), "{told}");
+}

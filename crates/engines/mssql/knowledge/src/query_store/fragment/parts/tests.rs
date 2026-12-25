@@ -237,3 +237,15 @@ fn different_counts_never_add_up() {
     }
     assert!(!count.is_same_count(&read(QueryRuntime, &runtime_row(1_000))));
 }
+
+#[test]
+fn the_sum_starts_with_the_earlier_part() {
+    let first_at = |second: &str| [("first_execution_at", Val::Text(format!("2020-01-01T06:29:{second}Z")))];
+    let count = sum(
+        QueryRuntime,
+        [&runtime(1, "18.0000000", &first_at("16.7100000")), &runtime(2, "19.0000000", &first_at("12.3400000"))],
+    );
+    let QueryStoreFragment::QueryRuntime(row) = &count else { panic!("a runtime count") };
+    assert_eq!(row.first_execution_at.as_deref(), Some("2020-01-01T06:29:12.3400000Z"));
+    assert_eq!(row.last_execution_at.as_deref(), Some("2020-01-01T06:29:19.0000000Z"));
+}

@@ -175,3 +175,6 @@ impl<D: AcquisitionPolicy<Settings>, Settings, Profile, Request, Blocking, Scope
         Some(execution.target == *target && namespace == Some(partition))
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -50,3 +50,33 @@ fn round_trip_preserves_unknown_population_and_cannot_invent_membership_at_compl
     assert!(changed.is_valid());
     assert!(!history.accepts_completion(&changed));
 }
+
+#[test]
+fn a_read_may_say_at_its_end_only_that_the_waits_are_missing() {
+    let meaning = |name: &str| json!({ "native_name": name, "disposition": { "kind": "ignore" } });
+    let history: QueryHistoryDescription = serde_json::from_value(json!({
+        "interval": { "native_id": "period-4", "from": "2026-01-08T03:04:05Z", "until": "2026-01-08T04:04:05Z" },
+        "population_binding": { "kind": "unknown" },
+        "waits": { "capture": "enabled", "coverage": "qualified", "categories": { "3": meaning("Lock") } },
+        "dimensions": {},
+        "native_properties": {}
+    }))
+    .unwrap();
+    let completed = |change: &dyn Fn(&mut serde_json::Value)| {
+        let mut wire = serde_json::to_value(&history).unwrap();
+        change(&mut wire["waits"]);
+        let completed: QueryHistoryDescription = serde_json::from_value(wire).unwrap();
+        assert!(completed.is_valid());
+        history.accepts_completion(&completed)
+    };
+    assert!(completed(&|_| {}));
+    assert!(completed(&|waits| waits["capture"] = json!("unavailable")));
+
+    assert!(!completed(&|waits| waits["capture"] = json!("disabled")));
+    assert!(!completed(&|waits| waits["coverage"] = json!("unverified")));
+    assert!(!completed(&|waits| *waits = json!(null)));
+    assert!(!completed(&|waits| {
+        waits["capture"] = json!("unavailable");
+        waits["categories"] = json!({ "3": meaning("Lock"), "4": meaning("Latch") });
+    }));
+}

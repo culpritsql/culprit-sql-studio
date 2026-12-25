@@ -179,3 +179,6 @@ impl DiagnosticCapturePolicy for BuiltinCaptureFiles {
         focus.retains_result_record(row)
     }
 }
+
+#[cfg(test)]
+mod tests;
