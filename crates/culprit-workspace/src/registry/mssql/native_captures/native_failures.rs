@@ -11,7 +11,9 @@ use culprit_core::telemetry::*;
 use culprit_model::identity::{SharedResourceIdentity, SharedResourceKind};
 use culprit_model::{coverage::SourceState, snapshot_options::SnapshotOptions};
 use culprit_mssql::read_sources::native_failures::NATIVE_FAILURES;
-use culprit_mssql_provider::native_test_support::{receipt_directory, run_system_health_fixture, save_cost_receipt};
+use culprit_mssql_provider::native_test_support::{
+    EventFile, receipt_directory, run_system_health_fixture, save_cost_receipt,
+};
 use culprit_native_collector::collector::capture;
 use culprit_protocol::{CollectionBudget, CollectionStatus, CollectionSubject, SourceShutdown};
 use serde_json::json;
@@ -20,8 +22,41 @@ use tokio_util::sync::CancellationToken;
 #[tokio::test]
 #[ignore = "requires nonce-owned loopback SQL Server and private native receipts; non-flushing system_health read only"]
 async fn owned_system_health_native_failures_roundtrip_scan_and_outbox_without_target_flushing() {
-    // 1. Relative configured filename on stock system_health is refused cleanly without target-data fallback.
-    run_system_health_fixture("native-failures-relative-path", false, |fixture| {
+    // 1. A server that nobody configured has only a file name here. Its files are found, and what SQL Server still
+    // holds in memory stays there.
+    run_system_health_fixture("native-failures-file-name", EventFile::Name, |fixture| {
+        Box::pin(async move {
+            let db_provider = MssqlBinding(fixture.provider());
+            let roster = culprit_portable_roster::builtin_roster();
+            fixture.deadlock_in_memory().await?;
+            let written = fixture.written_buffers().await?;
+            let scan = db_provider
+                .acquire(
+                    "native-failures-file-name",
+                    &SnapshotOptions { collect_native_failures: true, ..Default::default() },
+                )
+                .await
+                .and_then(|input| input.compose(db_provider.engine(), &roster))?;
+            let outcome = scan.sources.iter().find(|entry| entry.source == NATIVE_FAILURES.id).unwrap();
+            let failures = culprit_core::facts::mssql::extended_events(&scan).unwrap_or_else(|| panic!("{outcome:?}"));
+            let deadlocks = failures
+                .observations
+                .iter()
+                .filter(|event| matches!(event.kind, MssqlExtendedEventKind::DeadlockReport { graphs } if graphs >= 1));
+            assert_eq!(deadlocks.count(), 1, "the deadlock in the file, without the one in memory");
+            assert_eq!(fixture.written_buffers().await?, written, "the scan made SQL Server write its buffers");
+            assert_eq!(outcome.state, SourceState::Partial, "the session of a stock server filters its errors");
+            let only_filtered = culprit_model::t!("provider.mssql.native_failures.partial");
+            assert_eq!(outcome.reason_text(), Some(only_filtered.as_str()), "no file was left out");
+            assert_eq!(db_provider.0.source_shutdown(), SourceShutdown::Quiescent);
+            Ok(())
+        })
+    })
+    .await
+    .unwrap();
+
+    // 2. A relative path with a folder is refused without a fallback to the data of the target.
+    run_system_health_fixture("native-failures-relative-path", EventFile::InFolder, |fixture| {
         Box::pin(async move {
             let db_provider = MssqlBinding(fixture.provider());
             let roster = culprit_portable_roster::builtin_roster();
@@ -42,8 +77,8 @@ async fn owned_system_health_native_failures_roundtrip_scan_and_outbox_without_t
     .await
     .unwrap();
 
-    // 2. Owned absolute system_health .xel file with a real planted deadlock decodes identically across scan and collector.
-    run_system_health_fixture("native-failures-system-health", true, |fixture| {
+    // 3. Owned absolute system_health .xel file with a real planted deadlock decodes identically across scan and collector.
+    run_system_health_fixture("native-failures-system-health", EventFile::Absolute, |fixture| {
         Box::pin(async move {
             let db_provider = MssqlBinding(fixture.provider());
             let roster = culprit_portable_roster::builtin_roster();

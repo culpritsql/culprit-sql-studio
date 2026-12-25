@@ -140,7 +140,7 @@ pub use crate::activity::page_targets::native_tests::worker_starvation_native::{
 
 pub use crate::conn::{configured_ca_extends_system_roots, parsed_tls_mode, parsed_tls_verification};
 pub use crate::deadlocks::system_health::owned_fixture::{
-    Fixture as SystemHealthFixture, run as run_system_health_fixture,
+    EventFile, Fixture as SystemHealthFixture, run as run_system_health_fixture,
 };
 pub use crate::indexes::{RowgroupFixture, with_rowgroup_fixture};
 pub use crate::jobs::native_tests::cdc::{Fixture as CdcFixture, PRIVATE_PAYLOAD};

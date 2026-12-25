@@ -17,6 +17,9 @@ const NATIVE_SETUP: &str = "SELECT CONVERT(nvarchar(4000),SERVERPROPERTY('ErrorL
 const STOP: &str = "IF EXISTS(SELECT 1 FROM sys.dm_xe_sessions WHERE name=N'system_health') ALTER EVENT SESSION [system_health] ON SERVER STATE=STOP;";
 const DROP_TARGET: &str = "IF EXISTS(SELECT 1 FROM sys.server_event_sessions c JOIN sys.server_event_session_targets t ON t.event_session_id=c.event_session_id WHERE c.name=N'system_health' AND t.name=N'event_file') ALTER EVENT SESSION [system_health] ON SERVER DROP TARGET package0.event_file;";
 const START: &str = "ALTER EVENT SESSION [system_health] ON SERVER STATE=START;";
+#[cfg(feature = "native-test-support")]
+const WRITTEN_BUFFERS: &str =
+    "SELECT buffer_processed_count AS written FROM sys.dm_xe_sessions WHERE name=N'system_health'";
 const TABLE: &str = "dbo.culprit_configured_deadlock_fixture";
 
 #[derive(PartialEq, Eq)]
@@ -90,6 +93,12 @@ async fn plant_deadlock(fixture: &OwnedSourceFixture) -> Result<()> {
         &format!("CREATE TABLE {TABLE}(id int NOT NULL PRIMARY KEY,n int);INSERT {TABLE} VALUES(1,0),(2,0);"),
     )
     .await?;
+    collide(fixture).await?;
+    // Only this disposable fixture's target is flushed. The configured-file collector never reads target_data or does DDL.
+    owned_batch(fixture, &format!("{STOP}{START}")).await
+}
+
+async fn collide(fixture: &OwnedSourceFixture) -> Result<()> {
     let mut first = administrative_client(fixture).await?;
     let mut second = administrative_client(fixture).await?;
     execute(&mut first, &format!("SET LOCK_TIMEOUT 10000;BEGIN TRAN;UPDATE {TABLE} SET n=1 WHERE id=1"))
@@ -107,11 +116,19 @@ async fn plant_deadlock(fixture: &OwnedSourceFixture) -> Result<()> {
     let completed =
         (first_result.is_ok() && victim(&second_result)) || (second_result.is_ok() && victim(&first_result));
     drop((first, second));
-    if !completed {
-        return Err(invalid_data());
-    }
-    // Only this disposable fixture's target is flushed. The configured-file collector never reads target_data or does DDL.
-    owned_batch(fixture, &format!("{STOP}{START}")).await
+    if completed { Ok(()) } else { Err(invalid_data()) }
+}
+
+/// How the event session names its file. SQL Server accepts all three.
+#[derive(Clone, Copy)]
+pub enum EventFile {
+    Absolute,
+    /// Only a name, as on a server that nobody configured. SQL Server puts the file into its own log folder.
+    #[cfg(feature = "native-test-support")]
+    Name,
+    /// A relative path with a folder.
+    #[cfg(feature = "native-test-support")]
+    InFolder,
 }
 
 pub struct Fixture {
@@ -165,6 +182,25 @@ impl Fixture {
         self.batch(&format!("{STOP}{START}{STOP}")).await
     }
 
+    /// Another deadlock, whose report stays in SQL Server's memory until the server flushes the session.
+    #[cfg(feature = "native-test-support")]
+    pub async fn deadlock_in_memory(&self) -> Result<()> {
+        collide(&self.admitted).await
+    }
+
+    /// How many buffers SQL Server has written out of the memory of the session since its start.
+    #[cfg(feature = "native-test-support")]
+    pub async fn written_buffers(&self) -> Result<i64> {
+        tokio::time::timeout(CONTROL_TIMEOUT, async {
+            let mut admin = self.admin().await?;
+            let rows = query(&mut admin, WRITTEN_BUFFERS).await.map_err(map_error)?;
+            let [row] = rows.as_slice() else { return Err(invalid_data()) };
+            integer(row, "written")
+        })
+        .await
+        .map_err(|_| CollectionStop::CancellationUnconfirmed.error())?
+    }
+
     pub(crate) async fn native_time(&self) -> Result<String> {
         tokio::time::timeout(CONTROL_TIMEOUT, async {
             let mut admin = self.admin().await?;
@@ -194,7 +230,7 @@ impl Fixture {
 
 pub async fn run<T>(
     name: &str,
-    absolute: bool,
+    file: EventFile,
     work: impl for<'a> FnOnce(&'a mut Fixture) -> BoxFuture<'a, Result<T>>,
 ) -> Result<T> {
     let directory = receipt_directory();
@@ -202,7 +238,13 @@ pub async fn run<T>(
     let original = OriginalTarget::read(&admitted).await?;
     let stem = format!("{}_configured_deadlock", admitted.database);
     let file_stem = format!("{}{stem}", original.directory);
-    let path = if absolute { format!("{file_stem}.xel") } else { format!("{stem}.xel") };
+    let (path, readable) = match file {
+        EventFile::Absolute => (format!("{file_stem}.xel"), true),
+        #[cfg(feature = "native-test-support")]
+        EventFile::Name => (format!("{stem}.xel"), true),
+        #[cfg(feature = "native-test-support")]
+        EventFile::InFolder => (format!("{stem}/{stem}.xel"), false),
+    };
     let mut fixture = Fixture {
         admitted,
         #[cfg(test)]
@@ -213,7 +255,7 @@ pub async fn run<T>(
     fixture.from = fixture.native_time().await?;
     let outcome = AssertUnwindSafe(async {
         fixture.batch(&original.install_sql(&path)).await?;
-        if absolute {
+        if readable {
             plant_deadlock(&fixture.admitted).await?;
         }
         work(&mut fixture).await

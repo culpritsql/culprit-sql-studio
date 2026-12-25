@@ -7,7 +7,9 @@ use culprit_model::Result;
 use culprit_model::{CaptureIdentity, time::SourceContinuity};
 use culprit_mssql_provider::{
     capture_budgets::bounded,
-    native_test_support::{SystemHealthFixture, receipt_directory, run_system_health_fixture, save_cost_receipt},
+    native_test_support::{
+        EventFile, SystemHealthFixture, receipt_directory, run_system_health_fixture, save_cost_receipt,
+    },
 };
 use culprit_protocol::{CollectionBudget, CollectionSubject, CollectionTarget, SourceShutdown, TelemetryStream};
 use culprit_read::invalid_source;
@@ -94,7 +96,11 @@ async fn capture(fixture: &SystemHealthFixture, case: Case) -> Result<Capture> {
 
 async fn run(case: Case) {
     let roster = culprit_portable_roster::builtin_roster();
-    let captured = run_system_health_fixture(case.name(), matches!(case, Case::Absolute), move |fixture| {
+    let file = match case {
+        Case::Absolute => EventFile::Absolute,
+        Case::Relative => EventFile::Name,
+    };
+    let captured = run_system_health_fixture(case.name(), file, move |fixture| {
         Box::pin(async move { capture(fixture, case).await })
     })
     .await
