@@ -244,6 +244,24 @@ impl DiagnosisRefusal {
             Self::ClockWentBack | Self::HistoryMissing => None,
         }
     }
+
+    pub fn cause(&self) -> RefusalCause {
+        RefusalCause { reason: self.reason().to_owned(), rule: self.rule().map(str::to_owned) }
+    }
+}
+
+/// What a collector counts refusals by for as long as it runs. There are only as many as Culprit has questions and
+/// rules. The incident isn't part of it, because new ones never stop coming.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct RefusalCause {
+    reason: String,
+    rule: Option<String>,
+}
+
+impl RefusalCause {
+    pub fn reason(&self) -> &str {
+        &self.reason
+    }
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]

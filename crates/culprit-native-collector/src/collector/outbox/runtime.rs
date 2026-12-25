@@ -17,17 +17,41 @@ use culprit_protocol::connection_control::AttemptPurpose;
 use culprit_protocol::connection_control::CollectorCaptureOutcome;
 use culprit_protocol::{ArchiveOutbox, ArchivedCapture, SourceShutdown};
 use culprit_protocol::{
-    CapturedRange, DiscardedQuarantine, OutboxLimits, OutboxRecovery, OutboxReplay, SourceWorkState,
-    collector_fleet::DiagnosticAttemptReceipt,
+    CapturedRange, DiagnosisRefusal, DiscardedQuarantine, OutboxLimits, OutboxRecovery, OutboxReplay, RefusalCause,
+    SourceWorkState, collector_fleet::DiagnosticAttemptReceipt,
 };
 use std::{path::Path, sync::Arc};
 
 /// The observation that analysis can't get past and what moved under it. Health reads it beside the writer.
 type StaleSlot = tokio::sync::watch::Sender<Option<(String, Option<culprit_model::error::NamedRule>)>>;
 
-/// How many samples ended without findings, by connection and reason. The rules in our code bound the reasons.
 type QuarantinedCapture = (String, Option<culprit_model::error::NamedRule>);
-pub(crate) type RefusedDiagnoses = std::collections::BTreeMap<(String, culprit_protocol::DiagnosisRefusal), u64>;
+/// What samples miss since the start, by connection and cause.
+pub(crate) type RefusedDiagnoses = std::collections::BTreeMap<(String, RefusalCause), RefusedSamples>;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct RefusedSamples {
+    pub(crate) samples: u64,
+    /// What the newest of them misses, as an example.
+    pub(crate) newest: DiagnosisRefusal,
+}
+
+fn count_refused_sample(
+    counted: &tokio::sync::watch::Sender<RefusedDiagnoses>,
+    connection: &str,
+    refusals: impl IntoIterator<Item = DiagnosisRefusal>,
+) {
+    // Several incidents of one sample can break the same rule. That is still one sample.
+    let causes =
+        refusals.into_iter().map(|refusal| (refusal.cause(), refusal)).collect::<std::collections::BTreeMap<_, _>>();
+    counted.send_modify(|counted| {
+        for (cause, newest) in causes {
+            let key = (connection.to_owned(), cause);
+            let samples = counted.get(&key).map_or(0, |before| before.samples) + 1;
+            counted.insert(key, RefusedSamples { samples, newest });
+        }
+    });
+}
 
 pub struct Outbox {
     pub(crate) files: BlockingState<Files>,
@@ -163,15 +187,24 @@ impl Outbox {
     pub(crate) fn got_past(&self, observation: &str) {
         self.stale_input.send_if_modified(|stale| stale.take_if(|(stuck, _)| stuck == observation).is_some());
     }
-    /// An input that came back from the archive has a digest in place of the connection, which tells nobody anything.
     pub(crate) fn refused_diagnosis(
         &self,
         connection: &str,
         target: &culprit_protocol::CollectionTarget,
-        refusal: culprit_protocol::DiagnosisRefusal,
+        refusal: DiagnosisRefusal,
+    ) {
+        self.refused_sample(connection, target, [refusal]);
+    }
+    /// Everything that one sample misses. An input that came back from the archive has a digest in place of the
+    /// connection, which tells nobody anything.
+    pub(crate) fn refused_sample(
+        &self,
+        connection: &str,
+        target: &culprit_protocol::CollectionTarget,
+        refusals: impl IntoIterator<Item = DiagnosisRefusal>,
     ) {
         let name = if culprit_model::valid_digest(connection) { target.name() } else { connection };
-        self.refused_diagnoses.send_modify(|refused| *refused.entry((name.to_owned(), refusal)).or_default() += 1);
+        count_refused_sample(&self.refused_diagnoses, name, refusals);
     }
     pub fn recovery_store_id(&self) -> Option<&str> {
         self.recovery_store_id.as_deref()
@@ -471,11 +504,16 @@ impl OutboxDelivery {
     pub(crate) fn refused_diagnoses(&self) -> RefusedDiagnoses {
         self.refused_diagnoses.borrow().clone()
     }
-    /// As if the analysis had just refused this one.
+    /// The newest refusal for each connection and cause, with the number of its samples.
     #[cfg(test)]
-    pub(crate) fn lose_answer(&self, connection: &str, refusal: culprit_protocol::DiagnosisRefusal) {
-        self.refused_diagnoses
-            .send_modify(|refused| *refused.entry((connection.to_owned(), refusal)).or_default() += 1);
+    pub(crate) fn newest_refusals(&self) -> std::collections::BTreeMap<(String, DiagnosisRefusal), u64> {
+        let newest = |((connection, _), counted): (_, RefusedSamples)| ((connection, counted.newest), counted.samples);
+        self.refused_diagnoses().into_iter().map(newest).collect()
+    }
+    /// As if the analysis had just left this out of one sample.
+    #[cfg(test)]
+    pub(crate) fn lose_answers(&self, connection: &str, refusals: impl IntoIterator<Item = DiagnosisRefusal>) {
+        count_refused_sample(&self.refused_diagnoses, connection, refusals);
     }
     /// The input that analysis couldn't get past in its last turn, until it does.
     pub(crate) async fn stale_input(&self) -> Result<Option<culprit_protocol::StaleInput>> {

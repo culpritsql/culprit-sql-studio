@@ -140,8 +140,8 @@ impl HealthSources {
             }
             health.outbox(&status)?;
             health.stale_input(self.outbox.stale_input().await?)?;
-            for ((connection, refusal), samples) in self.outbox.refused_diagnoses() {
-                health.refused_diagnosis(&connection, &refusal, samples)?;
+            for ((connection, _), refused) in self.outbox.refused_diagnoses() {
+                health.refused_diagnosis(&connection, &refused.newest, refused.samples)?;
             }
             lost.tell(&self.outbox, observed)?;
             health.archive_backlog(self.backlogs.archive.backlog().await?)?;

@@ -54,7 +54,7 @@ async fn a_sample_that_breaks_a_rule_changes_no_incident_and_the_next_one_is_dia
     assert_eq!(incidents(&outbox).await, open);
     let refused = ["diagnostic.commit.size", "diagnostic.history.groups"]
         .map(|rule| (("fixture".to_owned(), DiagnosisRefusal::Content { rule: Some(rule.into()) }), 1));
-    assert_eq!(outbox.delivery().refused_diagnoses(), BTreeMap::from(refused));
+    assert_eq!(outbox.delivery().newest_refusals(), BTreeMap::from(refused));
 
     assert_eq!(analyze_pending(&mut outbox, &policies, &cancellation, 9, None).await.unwrap(), 1);
     let later = incidents(&outbox).await;

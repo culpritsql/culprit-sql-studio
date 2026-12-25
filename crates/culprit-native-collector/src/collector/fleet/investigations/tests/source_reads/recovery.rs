@@ -400,7 +400,7 @@ async fn an_answer_whose_admission_was_lost_with_the_queue_ends_the_question() {
     );
     assert_eq!(ended.report, original.report);
     let refused = (("saved-source".to_owned(), DiagnosisRefusal::HistoryMissing), 1);
-    assert_eq!(cold.delivery().refused_diagnoses(), [refused].into());
+    assert_eq!(cold.delivery().newest_refusals(), [refused].into());
     assert_eq!(analyze_pending(&mut cold, &policies, &CancellationToken::new(), 10, Some(&store)).await.unwrap(), 0);
 }
 

@@ -157,7 +157,7 @@ async fn a_restored_answer_is_diagnosed_and_ends_no_process_when_its_execution_i
         }
         drain_pending(&mut cold, &policies, &CancellationToken::new(), Some(&store)).await.unwrap();
         let refused = [(("saved-source".to_owned(), DiagnosisRefusal::HistoryMissing), 1)];
-        assert_eq!(cold.delivery().refused_diagnoses(), refused.into_iter().filter(|_| gone).collect());
+        assert_eq!(cold.delivery().newest_refusals(), refused.into_iter().filter(|_| gone).collect());
         let input = cold.diagnostic_input(&result.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap();
         let state = cold.diagnostic_input_state(&input.parent, DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap();
         assert_ne!(state, crate::collector::outbox::DiagnosticInputState::Pending);

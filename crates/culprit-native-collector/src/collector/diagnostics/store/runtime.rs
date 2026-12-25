@@ -363,9 +363,7 @@ impl Outbox {
         let (connection, target) = (input.connection.clone(), input.source.target.clone());
         Ok(match self.files.run(|| move |files| files.commit_or_refuse(&input, diagnosis)).await? {
             HistoryStep::Saved(refusals) => {
-                for refusal in refusals {
-                    self.refused_diagnosis(&connection, &target, refusal);
-                }
+                self.refused_sample(&connection, &target, refusals);
                 HistoryStep::Saved(())
             }
             HistoryStep::Stale(moved) => HistoryStep::Stale(moved),

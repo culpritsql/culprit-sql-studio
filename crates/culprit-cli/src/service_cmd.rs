@@ -452,6 +452,7 @@ impl ServiceReporter for Reporter<'_> {
                 "outbox.diagnosis_refused_incident",
                 connection = connection,
                 incident = incident,
+                samples = culprit_model::format::count(samples as f64),
                 rule = refusal.rule().unwrap_or("unknown")
             ),
         });

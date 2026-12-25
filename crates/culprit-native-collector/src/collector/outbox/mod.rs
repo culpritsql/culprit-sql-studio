@@ -58,8 +58,8 @@ pub use qualification_types::{
 };
 mod room;
 mod runtime;
-pub(crate) use runtime::RefusedDiagnoses;
 pub use runtime::{CaptureLease, CapturePublication, Outbox, OutboxDelivery};
+pub(crate) use runtime::{RefusedDiagnoses, RefusedSamples};
 mod unusable;
 pub(crate) use unusable::EvidenceRead;
 pub(crate) mod saved_binding;

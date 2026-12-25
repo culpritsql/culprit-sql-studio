@@ -20,7 +20,7 @@ use culprit_model::{MeasurementScope, SourceState};
 use culprit_protocol::{
     CollectionStatus, DeliveryBacklog, DeliveryEntry, DiagnosisRefusal, FleetCollectionEvent, FleetHealthInventory,
     FleetScheduleRetry, FleetWork, MonitoringEnrollmentSummary, MonitoringGap, MonitoringGapReason, OutboxHealthStatus,
-    QuarantineCounts, StaleInput, TelemetryRange, collector_fleet::MissingIdentity,
+    QuarantineCounts, RefusalCause, StaleInput, TelemetryRange, collector_fleet::MissingIdentity,
 };
 pub use http::HealthServer;
 use std::{
@@ -65,7 +65,7 @@ struct State {
     /// Why nobody could sign in to the archive.
     archive_sign_in: Option<String>,
     stale_input: Option<StaleInput>,
-    refused_diagnoses: BTreeMap<(String, DiagnosisRefusal), u64>,
+    refused_diagnoses: BTreeMap<(String, RefusalCause), u64>,
     unusable_evidence: BTreeMap<(String, EvidenceProblem), u64>,
     undelivered: Option<Undelivered>,
     /// What the warehouse lacks for the rows, in words.
@@ -516,7 +516,7 @@ impl CollectorHealth {
     /// How many samples of this connection ended without findings, and why.
     pub fn refused_diagnosis(&self, connection: &str, refusal: &DiagnosisRefusal, samples: u64) -> Result<()> {
         self.with(|state| {
-            state.refused_diagnoses.insert((connection.to_owned(), refusal.clone()), samples);
+            state.refused_diagnoses.insert((connection.to_owned(), refusal.cause()), samples);
         })
     }
     /// One more sample of this connection can't be used, and why.
@@ -711,8 +711,8 @@ impl CollectorHealth {
         }
         // One question can break several rules. The metric doesn't name them, so they are one series.
         let mut refused = BTreeMap::<_, u64>::new();
-        for ((connection, refusal), samples) in &state.refused_diagnoses {
-            *refused.entry((connection, refusal.reason())).or_default() += samples;
+        for ((connection, cause), samples) in &state.refused_diagnoses {
+            *refused.entry((connection, cause.reason())).or_default() += samples;
         }
         for ((connection, reason), samples) in refused {
             let connection = label(connection);

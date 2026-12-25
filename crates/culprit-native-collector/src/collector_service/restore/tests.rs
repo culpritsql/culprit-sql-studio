@@ -217,7 +217,7 @@ async fn a_sample_that_no_empty_queue_has_room_for_is_named_once_and_stops_no_ot
     assert_eq!(states(&outbox, &[&large, &small]).await, [Missing, Pending]);
     let name = large.manifest().source.target.name().to_owned();
     let expected = [((name, DiagnosisRefusal::HistoryMissing), 1)].into();
-    assert_eq!(outbox.delivery().refused_diagnoses(), expected);
+    assert_eq!(outbox.delivery().newest_refusals(), expected);
     assert_eq!(before.undiagnosed().await, 2);
 }
 

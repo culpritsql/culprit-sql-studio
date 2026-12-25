@@ -66,7 +66,7 @@ async fn a_run_without_a_service_tells_what_the_analysis_lost() {
     let (backend, told, delivery) = (Backend::new(), Told::default(), outbox.delivery());
     let lose = |question: &str| {
         let refusal = DiagnosisRefusal::Question { question: question.into(), rule: None };
-        delivery.lose_answer("orders", refusal);
+        delivery.lose_answers("orders", [refusal]);
     };
     let mut runner = FleetRunner::new(&backend, &inventory, "one", &journal, &mut outbox).unwrap();
     let mut reads = 0;
