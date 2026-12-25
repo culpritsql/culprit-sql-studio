@@ -21,7 +21,7 @@ fn answering(server: Server) -> ScriptedSession {
     let native = row(server.edition());
     server.answering(vec![
         (&["@targets.nodes("], vec![participant(0, &native)]),
-        (&["sys.dm_exec_sql_text("], vec![details(42, "SELECT value FROM dbo.orders WHERE id=42")]),
+        (&["sys.dm_exec_sql_text("], vec![details(0, "SELECT value FROM dbo.orders WHERE id=42")]),
         (&["sys.dm_os_workers"], vec![server.reports(&native)]),
     ])
 }

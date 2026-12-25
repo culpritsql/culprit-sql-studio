@@ -1,6 +1,6 @@
 //! A batch that waits to be compiled for the first time. SQL Server names its text, but no statement of it yet.
 
-use super::investigation_case::{Case, GENERAL, GENERAL_ANSWER, NEIGHBOR, Told, columns};
+use super::investigation_case::{Case, GENERAL, GENERAL_ANSWER, NEIGHBOR, Told};
 use super::scripted_server::{AZURE, COMPILE_QUEUE, ENTERPRISE, Owner, Reply, Script, Server, Wait, text};
 use chrono::{DateTime, Utc};
 use culprit_mssql::activity::reads::held::fixture::details;
@@ -8,7 +8,7 @@ use culprit_mssql::request_work::compiler::reads::fixture as gateway;
 use culprit_mssql::row::NativeRow;
 use culprit_mssql::session::CLOCK;
 use culprit_mssql::sql_parameter::SqlParameter;
-use culprit_mssql_provider::native_test_support::scripted::{catalog, compilation, replace};
+use culprit_mssql_provider::native_test_support::scripted::{catalog, compilation};
 
 const BATCH: i64 = 42;
 const ADMISSION: &str = "mssql.focused-compiler-admission";
@@ -17,12 +17,7 @@ const COMPILATIONS: &str = "mssql.query-compilation";
 /// The request as SQL Server shows it, its text, and the gateway that it waits for.
 fn admission(server: &Server, _: &[SqlParameter], now: DateTime<Utc>) -> Vec<Reply> {
     let request = server.found(BATCH, now).unwrap();
-    let mut batch = details(BATCH, "SELECT total FROM dbo.orders WHERE card='4111-1111'; DELETE FROM dbo.basket");
-    for (name, value) in columns(&request) {
-        if ["session_generation", "request_generation"].contains(&name) {
-            batch = replace(&batch, &[(name, value)]);
-        }
-    }
+    let batch = details(0, "SELECT total FROM dbo.orders WHERE card='4111-1111'; DELETE FROM dbo.basket");
     vec![Ok(vec![request]), Ok(vec![batch]), Ok(vec![gateway::row()])]
 }
 

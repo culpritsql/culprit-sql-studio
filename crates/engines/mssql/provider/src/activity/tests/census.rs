@@ -40,16 +40,15 @@ async fn quiet_rows_do_not_expand_the_existing_active_request_sql_enrichment_pop
     // so it must not enter the already supported blocker/prior-batch enrichment population.
     let active = replace(&census_row(42, Some(0), "Running"), &[("blocking_session_id", Val::Int(0))]);
     let mut reader = reader(
-        vec![Ok(vec![active, census_row(55, None, "Sleeping")]), Ok(vec![details(42, "SELECT 1")])],
+        vec![Ok(vec![active, census_row(55, None, "Sleeping")]), Ok(vec![details(0, "SELECT 1")])],
         IdentityDetail::Endpoint,
     );
     let (live, _) = crate::live::collect_native_from(&mut reader, false).await.unwrap();
     assert_eq!(live.census.rows.len(), 2);
     assert_eq!(reader.query_count(), 2);
     assert_eq!(reader.session().closed, 1);
-    assert_eq!(reader.session().calls[1].sql, sql::details(false, sql::QueryPolicy::Activity));
-    assert!(!xml_parameter(&reader.session().calls[1]).contains("session=\"55\""));
-    assert!(!reader.session().calls.iter().any(|call| call.sql.contains("most_recent_sql_handle")));
+    assert_eq!(reader.session().calls[1].sql, culprit_mssql_knowledge::statement_texts::query());
+    assert!(!xml_parameter(&reader.session().calls[1]).contains("session="), "nobody asks for the last batch");
     let active = live.census.rows.iter().find(|row| row.point.key.session.id == "42").unwrap();
     assert!(active.point.key.request.is_some());
     assert_eq!(active.sql.as_deref(), Some("SELECT 1"));

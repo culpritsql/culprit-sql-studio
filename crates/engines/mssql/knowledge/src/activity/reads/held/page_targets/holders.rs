@@ -203,15 +203,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
         }
         let key = record.facts.key.clone();
         let mut frame = ActivityFrame { context: point.frame.context.clone(), records: vec![record.clone()] };
-        let status = self
-            .enrich_using_policy(
-                &mut frame,
-                &BTreeSet::from([key]),
-                false,
-                cap,
-                crate::activity::reads::held::sql::QueryPolicy::SerialMetadata,
-            )
-            .await?;
+        let status = self.enrich(&mut frame, &BTreeSet::from([key]), false, cap).await?;
         point.owner = frame.records.into_iter().next();
         Ok(match status {
             ActivityDetailStatus::Unavailable { code } => Some(code),

@@ -213,7 +213,7 @@ async fn limits_keep_request_priority_and_explicit_original_population_gaps() {
     assert!(query.contains("OR s.database_id=DB_ID()"));
     assert!(query.contains("CASE WHEN a.request_id IS NOT NULL THEN 0"));
     assert!(!query.contains("sys.dm_exec_sql_text"));
-    assert!(sql::details(true, sql::QueryPolicy::Activity).contains("c.most_recent_session_id=s.session_id"));
+    assert!(crate::statement_texts::query().contains("c.most_recent_session_id=s.session_id"));
 }
 
 #[test]

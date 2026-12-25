@@ -2,6 +2,7 @@
 use super::super::super::MssqlBinding;
 use crate::Provider;
 use culprit_model::{Environment, SessionAction, error::ErrorCode};
+use culprit_mssql::activity::reads::held::fixture::details;
 use culprit_mssql::row::{NativeRow, Val};
 use culprit_mssql_provider::native_test_support::scripted::{self, activity_metadata, replace};
 
@@ -31,22 +32,9 @@ fn live_authority() -> NativeRow {
     NativeRow::of(&columns)
 }
 
-fn details_row(id: i64, sql: &str) -> NativeRow {
-    NativeRow::of(&[
-        ("session_id", Val::Int(id)),
-        ("session_generation", Val::Text("2020-01-01T07:00:00.1533333".into())),
-        ("request_id", Val::Int(0)),
-        ("request_generation", Val::Text("2020-01-01T07:58:00.3066667".into())),
-        ("matched", Val::Int(1)),
-        ("encrypted", Val::Bool(false)),
-        ("source_bytes", Val::Int((sql.encode_utf16().count() * 2) as i64)),
-        ("payload", Val::Text(sql.into())),
-    ])
-}
-
 #[tokio::test]
 async fn production_live_binding_keeps_census_and_omits_action_authority() {
-    let replies = vec![Ok(vec![activity_metadata(42)]), Ok(vec![details_row(42, "SELECT original_statement")])];
+    let replies = vec![Ok(vec![activity_metadata(42)]), Ok(vec![details(0, "SELECT original_statement")])];
     let (driver, trace) =
         scripted::provider_in_environment("fixture.invalid", 1433, Environment::Production, Some(1), replies).unwrap();
     let (live, database) = MssqlBinding(driver).live_with_database().await.unwrap();
@@ -66,7 +54,7 @@ async fn nonproduction_live_binding_retains_verified_action_target_and_terminate
         Ok(vec![live_platform()]),
         Ok(vec![authority.clone()]),
         Ok(vec![activity_metadata(42)]),
-        Ok(vec![details_row(42, "SELECT original_statement")]),
+        Ok(vec![details(0, "SELECT original_statement")]),
         Ok(vec![authority]),
     ];
     let (driver, trace) =
@@ -103,7 +91,7 @@ async fn missing_member_or_denied_authority_keeps_live_sessions_without_action_t
                 if denied { Val::Text("91487244-730d-4b83-8e49-d482241c7288".into()) } else { Val::Null },
             )],
         );
-        replies.extend([Ok(vec![frame]), Ok(vec![details_row(42, "SELECT original_statement")])]);
+        replies.extend([Ok(vec![frame]), Ok(vec![details(0, "SELECT original_statement")])]);
         if !denied {
             replies.push(Ok(vec![unknown]));
         }
@@ -131,7 +119,7 @@ async fn foreign_database_sessions_remain_visible_without_action_targets() {
         Ok(vec![live_platform()]),
         Ok(vec![authority.clone()]),
         Ok(vec![foreign]),
-        Ok(vec![details_row(42, "SELECT foreign_context")]),
+        Ok(vec![details(0, "SELECT foreign_context")]),
         Ok(vec![authority]),
     ];
     let (driver, trace) =

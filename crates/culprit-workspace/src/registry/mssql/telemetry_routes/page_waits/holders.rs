@@ -53,7 +53,7 @@ fn task_wait_replies(rows: Vec<NativeRow>) -> Replies {
     let mut replies = successful_replies(rows);
     replies[3] = Ok(checks.clone());
     replies[5] = Ok(vec![header_row(0, 4144)]);
-    replies[6] = Ok(vec![sql_details(42, "SELECT * FROM dbo.orders WHERE value=N'private-task-canary'")]);
+    replies[6] = Ok(vec![details(0, "SELECT * FROM dbo.orders WHERE value=N'private-task-canary'")]);
     replies[8] = Ok(vec![header_row(0, 4144)]);
     replies[9] = Ok(checks);
     replies
@@ -84,7 +84,7 @@ fn holder_replies() -> Replies {
     let healthy = replies[4].as_ref().unwrap().clone();
     replies[2] = Ok(holder_point(&task, &owner));
     replies.extend([
-        Ok(vec![sql_details(43, "INSERT dbo.orders(id) VALUES(7)")]),
+        Ok(vec![details(0, "INSERT dbo.orders(id) VALUES(7)")]),
         Ok(healthy),
         Ok(vec![header_row(0, 4144)]),
         Ok(holder_point(&task, &owner)),
@@ -211,7 +211,7 @@ async fn optional_sql_permission_and_size_failures_preserve_native_actor_and_dis
         let mut replies = holder_replies();
         replies[11] = if oversized {
             let row = &replies[11].as_ref().unwrap()[0];
-            Ok(vec![replace(row, &[("source_bytes", Val::Int(1_000_000)), ("payload", Val::Null)])])
+            Ok(vec![replace(row, &[("bytes", Val::Int(1_000_000)), ("payload", Val::Null)])])
         } else {
             Err(scripted::refusal(ErrorCode::PermissionDenied, 300))
         };

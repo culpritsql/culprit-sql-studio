@@ -1,6 +1,7 @@
 //! Composed SQL Server live activity, census, replica partitioning and measured-profile tests through `MssqlBinding`.
 
 use culprit_core::telemetry::CapturedActivity;
+use culprit_mssql::activity::reads::held::fixture::details;
 use culprit_mssql::activity::session_context::MssqlIdleSessionConnection;
 
 use super::*;
@@ -139,19 +140,6 @@ fn census_row(id: i64, request: Option<i64>, native_state: &str) -> NativeRow {
     )
 }
 
-fn details(id: i64, sql: &str) -> NativeRow {
-    NativeRow::of(&[
-        ("session_id", Val::Int(id)),
-        ("session_generation", Val::Text("2020-01-01T07:00:00.1533333".into())),
-        ("request_id", Val::Int(0)),
-        ("request_generation", Val::Text("2020-01-01T07:58:00.3066667".into())),
-        ("matched", Val::Int(1)),
-        ("encrypted", Val::Bool(false)),
-        ("source_bytes", Val::Int((sql.encode_utf16().count() * 2) as i64)),
-        ("payload", Val::Text(sql.into())),
-    ])
-}
-
 fn azure_census_replies(context: NativeRow, rows: Vec<NativeRow>) -> Replies {
     vec![Ok(vec![azure_platform()]), Ok(vec![context.clone()]), Ok(rows), Ok(vec![context])]
 }
@@ -207,7 +195,7 @@ async fn bound_live_projects_current_prior_quiet_page_waits_and_detail_notes() {
         1433,
         culprit_model::Environment::Production,
         Some(1),
-        vec![Ok(vec![azure_row(42), idle_blocker]), Ok(vec![details(42, "SELECT 1")]), Ok(vec![details(55, last)])],
+        vec![Ok(vec![azure_row(42), idle_blocker]), Ok(vec![details(0, "SELECT 1"), details(1, last)])],
     )
     .unwrap();
     let live = MssqlBinding(driver).live().await.unwrap();
@@ -262,7 +250,7 @@ async fn bound_live_projects_current_prior_quiet_page_waits_and_detail_notes() {
             1433,
             culprit_model::Environment::Production,
             Some(1),
-            vec![Ok(vec![row]), Ok(vec![details(42, "SELECT id FROM dbo.orders")])],
+            vec![Ok(vec![row]), Ok(vec![details(0, "SELECT id FROM dbo.orders")])],
         )
         .unwrap();
         let live = MssqlBinding(driver).live().await.unwrap();
@@ -296,7 +284,7 @@ async fn bound_live_projects_current_prior_quiet_page_waits_and_detail_notes() {
 async fn the_live_row_names_a_blocker_exactly_when_the_census_has_one() {
     for (id, blocks) in [(-2, true), (-3, true), (-4, false), (-5, false), (-6, false)] {
         let row = replace(&azure_row(42), &[("blocking_session_id", Val::Int(id)), ("blocker_generation", Val::Null)]);
-        let replies = vec![Ok(vec![row]), Ok(vec![details(42, "SELECT id FROM dbo.orders")])];
+        let replies = vec![Ok(vec![row]), Ok(vec![details(0, "SELECT id FROM dbo.orders")])];
         let production = culprit_model::Environment::Production;
         let (driver, _) =
             scripted::provider_in_environment("fixture.invalid", 1433, production, Some(1), replies).unwrap();

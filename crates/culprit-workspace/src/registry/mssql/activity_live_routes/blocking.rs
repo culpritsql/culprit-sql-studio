@@ -13,6 +13,7 @@ use culprit_model::{
     error::ErrorCode,
     identity::DatabaseIdentity,
 };
+use culprit_mssql::activity::reads::held::fixture::details;
 use culprit_protocol::{
     CollectionBudget, CollectionSubject, DiagnosticEvidenceRef, SourceShutdown, TelemetryStream,
     activity::BlockingClosureStatus,
@@ -58,19 +59,6 @@ fn owner() -> NativeRow {
     )
 }
 
-fn details(id: i64, sql: &str) -> NativeRow {
-    NativeRow::of(&[
-        ("session_id", Val::Int(id)),
-        ("session_generation", Val::Text("2020-01-01T07:00:00.1533333".into())),
-        ("request_id", Val::Int(0)),
-        ("request_generation", Val::Text("2020-01-01T07:58:00.3066667".into())),
-        ("matched", Val::Int(1)),
-        ("encrypted", Val::Bool(false)),
-        ("source_bytes", Val::Int((sql.encode_utf16().count() * 2) as i64)),
-        ("payload", Val::Text(sql.into())),
-    ])
-}
-
 fn participant(ordinal: usize, row: &NativeRow) -> NativeRow {
     let mut values = vec![
         ("ordinal", Val::Int(ordinal as i64)),
@@ -104,7 +92,7 @@ fn blocking_replies(rows: Vec<NativeRow>, observed: bool, enrich: bool) -> Repli
     let mut result = bound();
     result.push(Ok(if rows.is_empty() { vec![blocking_authority()] } else { rows }));
     if enrich {
-        result.push(Ok(vec![details(42, "SELECT * FROM dbo.orders WHERE id=42")]));
+        result.push(Ok(vec![details(0, "SELECT * FROM dbo.orders WHERE id=42")]));
     }
     if observed {
         result.push(Ok(vec![participant(0, &waiter())]));
@@ -443,8 +431,8 @@ fn schema_replies(first: Vec<NativeRow>, last: Vec<NativeRow>) -> Replies {
     replies.push(Ok(schema_actors()));
     replies.push(Ok(first));
     replies.push(Ok(vec![
-        details(42, "SELECT id FROM dbo.orders"),
-        details(55, "ALTER TABLE dbo.orders ADD pending int NULL"),
+        details(0, "SELECT id FROM dbo.orders"),
+        details(1, "ALTER TABLE dbo.orders ADD pending int NULL"),
     ]));
     replies.push(Ok(last));
     replies.push(Ok(vec![participant(0, &schema_actors()[0])]));

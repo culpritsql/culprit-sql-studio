@@ -8,7 +8,7 @@ use crate::request_work::MssqlCurrentPlanUnavailable;
 use crate::request_work::original::{
     MssqlCurrentRequestPlan, MssqlCurrentRequestWork, MssqlCurrentRequestWorkObservation, NativeCurrentWorkRead,
 };
-use crate::row::{Val, replace};
+use crate::row::{NativeRow, Val, replace};
 use crate::session::ReadResult;
 use culprit_model::identity::{FocusedRequestBinding, FocusedRequestMembership};
 use culprit_model::{Counter, SourceState, workload::StatementOrigin};

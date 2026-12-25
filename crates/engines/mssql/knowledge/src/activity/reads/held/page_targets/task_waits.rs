@@ -202,14 +202,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
             unique.entry(record.facts.key.clone()).or_insert_with(|| record.clone());
         }
         let mut selected = ActivityFrame { context: frame.context.clone(), records: unique.into_values().collect() };
-        self.enrich_using_policy(
-            &mut selected,
-            keys,
-            false,
-            MAX_SQL_BYTES,
-            super::super::sql::QueryPolicy::SerialMetadata,
-        )
-        .await?;
+        self.enrich(&mut selected, keys, false, MAX_SQL_BYTES).await?;
         for record in &mut frame.records {
             if let Some(enriched) = selected.records.iter().find(|selected| selected.facts.key == record.facts.key) {
                 record.current_sql = enriched.current_sql.clone();

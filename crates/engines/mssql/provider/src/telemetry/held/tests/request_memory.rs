@@ -76,7 +76,7 @@ pub(super) async fn script(read: &CaptureRead, server: Server) -> Vec<Captured> 
     for (server, columns) in inventories(server) {
         let session = || {
             server.answering(vec![
-                (&["sys.dm_exec_sql_text("], vec![details(42, "SELECT * FROM dbo.orders WHERE id=42")]),
+                (&["sys.dm_exec_sql_text("], vec![details(0, "SELECT * FROM dbo.orders WHERE id=42")]),
                 (&["FROM sys.dm_exec_query_memory_grants"], vec![server.reports(&grant)]),
                 (&["sys.dm_exec_query_memory_grants"], columns.clone()),
             ])

@@ -119,7 +119,7 @@ const STILL_IDLE: &str = "s.session_id=t.session_id AND CONVERT(datetime2(7),s.l
 // can't be the handle of a later batch. SQL Server answers a kind of handle that it doesn't know with error 569, which
 // ends the read, so only the kinds that stand for a text get through. Bytes 2 to 7 of a module's handle hold its
 // database and its object, each with the lowest byte first, and two characters stand for a byte here.
-pub(crate) fn query() -> String {
+pub fn query() -> String {
     format!(
         r#"
 DECLARE /* culprit */ @wanted xml=CONVERT(xml,@P1),@refused bit=0;
@@ -189,6 +189,12 @@ pub async fn statement_texts<R: SqlServerSession>(reader: &mut R, wanted: &[Want
     let not_asked = StatementText::missing(PayloadUnavailable::NotCollected);
     let texts = wanted.iter().map(|text| asked.get(text).map_or(not_asked.clone(), |at| texts[*at].clone())).collect();
     Ok(StatementTexts { texts, failed })
+}
+
+/// The parameter of the read, for a test that runs the statement alone.
+#[cfg(any(test, feature = "native-test-support"))]
+pub fn selectors(wanted: &[WantedText]) -> String {
+    format!("<texts>{}</texts>", wanted.iter().enumerate().map(|(at, text)| text.selector(at)).collect::<String>())
 }
 
 async fn ask<R: SqlServerSession>(reader: &mut R, asked: &BTreeMap<&WantedText, usize>) -> Result<StatementTexts> {

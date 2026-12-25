@@ -177,10 +177,7 @@ async fn bound_native_shortfall_accepts_composed_reservation_advice_without_losi
             Ok(vec![owner.clone()]),
             Ok(grant_columns()),
             Ok(vec![holder, waiter]),
-            Ok(vec![
-                statement_details(42, "SELECT * FROM dbo.orders WHERE id=42"),
-                statement_details(43, "SELECT * FROM dbo.orders WHERE id=43"),
-            ]),
+            Ok(vec![details(0, "SELECT * FROM dbo.orders WHERE id=42")]),
             Ok(vec![instance_metadata()]),
             Ok(vec![instance_epoch(100)]),
             Ok(vec![owner]),

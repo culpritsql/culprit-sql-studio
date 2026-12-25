@@ -148,7 +148,7 @@ async fn run(read: &CaptureRead) -> Vec<Captured> {
             held(read, async |server| {
                 let answers: Vec<Answer> = vec![
                     (&["sys.dm_exec_query_optimizer_memory_gateways"], vec![gateways::row()]),
-                    (&["sys.dm_exec_sql_text("], vec![details(42, "SELECT * FROM dbo.orders WHERE id=42")]),
+                    (&["sys.dm_exec_sql_text("], vec![details(0, "SELECT * FROM dbo.orders WHERE id=42")]),
                     (&["sys.dm_exec_requests"], vec![server.reports(&waiter_row())]),
                 ];
                 let lookup = compiler_lookup(server, shared).await;

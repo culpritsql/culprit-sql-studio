@@ -147,7 +147,7 @@ async fn run(directory: &Path, cancellation: &CancellationToken) -> Result<()> {
         .client
         .templates
         .iter()
-        .any(|template| template.template_id == digest(sql::details(true, sql::QueryPolicy::Activity).as_bytes()))
+        .any(|template| template.template_id == digest(culprit_mssql_knowledge::statement_texts::query().as_bytes()))
     {
         return Err(invalid_data());
     }

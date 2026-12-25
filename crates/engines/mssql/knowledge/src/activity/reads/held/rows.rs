@@ -6,7 +6,7 @@ use crate::row::{RowError, boolean, integer, invalid_data, optional_count, optio
 use crate::sql_time::native_time;
 use culprit_model::plan::{ActivityClient, DefinitionPayload, PayloadUnavailable};
 use culprit_model::{ActivityKey, ActivityScopeBasis, ClientName, Engine, NativeActivityIdentity, Result};
-use culprit_protocol::activity::{ActivityCounters, ActivityWait, CodeContent};
+use culprit_protocol::activity::{ActivityCounters, ActivityWait};
 use culprit_protocol::{ActivityBlockingStatus, ActivityWaitOwner, TransactionWaitOwner, UnknownWaitOwner};
 
 pub use crate::activity::reads::fields::{age, value};
@@ -199,58 +199,5 @@ fn owner(row: &NativeRow) -> Result<Option<ActivityWaitOwner>> {
         -4 => Some(ActivityWaitOwner::Unknown { native_id: id.to_string(), reason: UnknownWaitOwner::LatchTransition }),
         -5 => Some(ActivityWaitOwner::Unknown { native_id: id.to_string(), reason: UnknownWaitOwner::UntrackedLatch }),
         _ => Some(ActivityWaitOwner::Unknown { native_id: id.to_string(), reason: UnknownWaitOwner::Other }),
-    })
-}
-pub fn detail_key(row: &NativeRow, previous: bool) -> Result<(String, Option<String>)> {
-    Ok((
-        integer(row, "session_id")?.to_string(),
-        if previous { None } else { Some(integer(row, "request_id")?.to_string()) },
-    ))
-}
-/// The name of the procedure or other module that a request without a current statement ran.
-pub fn module_name(row: &NativeRow, record: &ActivityRecord) -> Result<Option<String>> {
-    match record.facts.code.as_ref().map(|code| &code.content) {
-        Some(CodeContent::Module { .. }) if boolean(row, "matched")? => optional_text(row, "module_name"),
-        _ => Ok(None),
-    }
-}
-pub fn statement(row: &NativeRow, record: &ActivityRecord, cap: u32, previous: bool) -> Result<NativeStatement> {
-    if integer(row, "session_id")?.to_string() != record.facts.key.session.id
-        || generation(row, "session_generation")? != record.facts.key.session.generation
-    {
-        return Err(invalid_data());
-    }
-    if !previous {
-        let request = record.facts.key.request.as_ref().ok_or_else(invalid_data)?;
-        if integer(row, "request_id")?.to_string() != request.id
-            || generation(row, "request_generation")? != request.generation
-        {
-            return Err(invalid_data());
-        }
-    }
-    if !boolean(row, "matched")? {
-        return Ok(NativeStatement::Unavailable(PayloadUnavailable::Missing));
-    }
-    let bytes = optional_counter(row, "source_bytes")?
-        .map(|value| value.parse::<u64>().map_err(|_| invalid_data()))
-        .transpose()?;
-    let encrypted = match value(row, "encrypted")? {
-        Val::Null => false,
-        Val::Bool(value) => *value,
-        Val::Int(0) => false,
-        Val::Int(1) => true,
-        _ => return Err(invalid_data()),
-    };
-    Ok(if encrypted {
-        NativeStatement::Unavailable(PayloadUnavailable::Encrypted)
-    } else if bytes.is_some_and(|bytes| bytes > u64::from(cap)) {
-        NativeStatement::Unavailable(PayloadUnavailable::Oversized)
-    } else if let Some(payload) = optional_text(row, "payload")? {
-        if bytes != Some((payload.encode_utf16().count() as u64) * 2) {
-            return Err(invalid_data());
-        }
-        NativeStatement::Available(payload)
-    } else {
-        NativeStatement::Unavailable(PayloadUnavailable::Missing)
     })
 }

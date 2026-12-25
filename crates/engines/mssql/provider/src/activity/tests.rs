@@ -6,8 +6,9 @@ use culprit_mssql_knowledge::activity::live::LiveParticipant;
 use culprit_mssql_knowledge::activity::reads::held::fixture::details;
 pub(crate) use culprit_mssql_knowledge::activity::reads::held::fixture::metadata;
 use culprit_mssql_knowledge::activity::reads::held::fixture::{
-    Call, FakeRead, baseline_reader, healthy, idle, reader, replace, without_statement,
+    Call, FakeRead, baseline_reader, gone, healthy, idle, reader, replace, running, without_statement,
 };
+use culprit_mssql_knowledge::statement_texts::query;
 use culprit_protocol::activity::{ActivityPopulation, CodeContent};
 mod census;
 
@@ -22,9 +23,9 @@ fn xml_parameter(call: &Call) -> &str {
 #[tokio::test]
 async fn live_and_baseline_share_all_request_facts_without_baseline_sql_enrichment() {
     let sql = "SELECT N'private-activity-canary' FROM dbo.orders";
-    let rows = vec![metadata(42), healthy(99)];
+    let rows = vec![metadata(42), running(&healthy(99), "CD12")];
     let mut interactive =
-        reader(vec![Ok(rows.clone()), Ok(vec![details(99, "SELECT 1"), details(42, sql)])], IdentityDetail::Endpoint);
+        reader(vec![Ok(rows.clone()), Ok(vec![details(1, "SELECT 1"), details(0, sql)])], IdentityDetail::Endpoint);
     let (live, _) = crate::live::collect_native_from(&mut interactive, false).await.unwrap();
     let session = live.census.rows.iter().find(|row| row.point.key.session.id == "42").unwrap();
     assert_eq!(live.census.rows.len(), 2);
@@ -50,16 +51,14 @@ async fn live_and_baseline_share_all_request_facts_without_baseline_sql_enrichme
     assert!(exporting.session().calls[2].sql.contains("WHERE sd.name=@culprit_catalog_current_name"));
     assert!(exporting.session().calls[2].sql.contains("@culprit_catalog_current_id int=DB_ID()"));
     assert!(!exporting.session().calls.iter().any(|call| call.sql.contains("sys.dm_exec_sql_text")));
-    assert!(xml_parameter(&interactive.session().calls[1]).contains("session=\"99\""));
+    assert!(xml_parameter(&interactive.session().calls[1]).contains("ordinal=\"1\" handle=\"CD12\""));
 }
 #[tokio::test]
 async fn idle_previous_batches_are_separate_from_the_metadata_baseline() {
     let last = "UPDATE dbo.orders SET status=N'previous-batch-canary'";
     let rows = vec![metadata(42), idle(55)];
-    let mut interactive = reader(
-        vec![Ok(rows.clone()), Ok(vec![details(42, "SELECT 1")]), Ok(vec![details(55, last)])],
-        IdentityDetail::Endpoint,
-    );
+    let mut interactive =
+        reader(vec![Ok(rows.clone()), Ok(vec![details(0, "SELECT 1"), details(1, last)])], IdentityDetail::Endpoint);
     let (live, _) = crate::live::collect_native_from(&mut interactive, false).await.unwrap();
     let sleeper = live.census.rows.iter().find(|row| row.point.key.session.id == "55").unwrap();
     assert_eq!(sleeper.sql.as_deref(), Some(last));
@@ -67,7 +66,10 @@ async fn idle_previous_batches_are_separate_from_the_metadata_baseline() {
     assert_eq!(sleeper.point.elapsed_ms, None, "a prior batch has no current-request elapsed time");
     assert_eq!(sleeper.point.transaction_age_ms, Some(culprit_model::Counter::new(90_000)));
     assert_eq!(sleeper.point.session_counters.cpu_ms, Some(culprit_model::Counter::new(1000)));
-    assert_eq!(interactive.session().calls[2].sql, sql::details(true, sql::QueryPolicy::Activity));
+    assert_eq!(interactive.query_count(), 2, "one read brings the running statements and the last batches");
+    assert_eq!(interactive.session().calls[1].sql, query());
+    let began = "session=\"55\" login=\"2020-01-01T07:00:00.1533333\" began=\"2020-01-01T07:55:00.0000000\"";
+    assert!(xml_parameter(&interactive.session().calls[1]).contains(began));
     let mut exporting = baseline_reader(rows);
     let frame = crate::activity::census::capture(&mut exporting, None).await.unwrap();
     let sleeper = frame.rows.iter().find(|row| row.key.session.id == "55").unwrap();
@@ -86,7 +88,7 @@ async fn sql_handles_and_offsets_allow_statements_without_query_hashes() {
     for hash in [Val::Null, Val::Text("0000000000000000".into())] {
         let metadata = replace(&metadata(42), &[("query_hash", hash), ("command", Val::Text("WAITFOR".into()))]);
         let mut reader = reader(
-            vec![Ok(vec![metadata]), Ok(vec![details(42, "WAITFOR DELAY '00:00:10'")])],
+            vec![Ok(vec![metadata]), Ok(vec![details(0, "WAITFOR DELAY '00:00:10'")])],
             IdentityDetail::Endpoint,
         );
         let (live, _) = crate::live::collect_native_from(&mut reader, false).await.unwrap();
@@ -99,7 +101,7 @@ async fn sql_handles_and_offsets_allow_statements_without_query_hashes() {
 #[tokio::test]
 async fn null_request_counters_never_fall_back_to_session_lifetime_totals() {
     let input = replace(&metadata(42), &[("request_cpu_ms", Val::Null), ("request_logical_reads", Val::Int(0))]);
-    let mut reader = reader(vec![Ok(vec![input]), Ok(vec![details(42, "SELECT 1")])], IdentityDetail::Endpoint);
+    let mut reader = reader(vec![Ok(vec![input]), Ok(vec![details(0, "SELECT 1")])], IdentityDetail::Endpoint);
     let (live, _) = crate::live::collect_native_from(&mut reader, false).await.unwrap();
     let request = live.census.rows[0].point.request_counters.as_ref().unwrap();
     assert_eq!(request.cpu_ms, None);
@@ -172,7 +174,7 @@ async fn endpoint_projection_works_for_sql_server_without_azure_database_identit
             ("physical_incarnation", Val::Null),
         ],
     );
-    let mut reader = reader(vec![Ok(vec![row]), Ok(vec![details(42, "SELECT 1")])], IdentityDetail::Endpoint);
+    let mut reader = reader(vec![Ok(vec![row]), Ok(vec![details(0, "SELECT 1")])], IdentityDetail::Endpoint);
     let (live, _) = crate::live::collect_native_from(&mut reader, false).await.unwrap();
     assert_eq!(live.census.rows.len(), 1);
     assert_eq!(reader.session().calls[0].sql, sql::metadata(IdentityDetail::Endpoint, sql::RequestFields::COMMON));
@@ -186,8 +188,7 @@ async fn requests_without_a_statement_get_their_batch_from_one_live_read_and_non
     let batch = "SELECT id FROM app.orders; DELETE FROM app.orders";
     let compiling = |id| replace(&without_statement(&metadata(id)), &[("sql_handle", Val::Text("0200AB".into()))]);
     let rows = vec![compiling(42), compiling(43)];
-    let mut interactive =
-        reader(vec![Ok(rows.clone()), Ok(vec![details(42, batch), details(43, batch)])], IdentityDetail::Endpoint);
+    let mut interactive = reader(vec![Ok(rows.clone()), Ok(vec![details(0, batch)])], IdentityDetail::Endpoint);
     let (live, _) = crate::live::collect_native_from(&mut interactive, false).await.unwrap();
     assert_eq!(live.census.rows.len(), 2);
     for LiveParticipant { point, sql } in &live.census.rows {
@@ -201,9 +202,9 @@ async fn requests_without_a_statement_get_their_batch_from_one_live_read_and_non
     }
     assert_eq!(interactive.query_count(), 2);
     let read = &interactive.session().calls[1];
-    assert_eq!((&read.sql, read.limit), (&sql::details(false, sql::QueryPolicy::Activity), 2));
-    let most = i64::from(CollectionBudget::default().max_sql_bytes);
-    assert!(matches!(read.parameters[1], Parameter::Integer(bytes) if bytes == most));
+    assert_eq!((&read.sql, read.limit), (&query(), 2));
+    let most = CollectionBudget::default().max_sql_bytes;
+    assert!(xml_parameter(read).contains(&format!("largest=\"{most}\"")));
     let mut exporting = baseline_reader(rows);
     let frame = crate::activity::census::capture(&mut exporting, None).await.unwrap();
     assert_eq!(frame.rows.len(), 2);
@@ -241,7 +242,7 @@ async fn native_requests_without_a_statement_position_preserve_counters_without_
 #[tokio::test]
 async fn an_observed_request_wins_over_a_later_absence_probe_without_attributing_ended_sql() {
     let metadata = replace(&metadata(42), &[("no_current_request", Val::Int(1))]);
-    let ended = replace(&details(42, "SELECT N'ended-statement-canary'"), &[("matched", Val::Int(0))]);
+    let ended = gone(0);
     let mut interactive = reader(vec![Ok(vec![metadata.clone()]), Ok(vec![ended.clone()])], IdentityDetail::Endpoint);
     let (live, _) = crate::live::collect_native_from(&mut interactive, false).await.unwrap();
     assert_eq!(live.census.rows.len(), 1);
@@ -272,7 +273,7 @@ async fn page_wait_targets_share_the_request_identity_without_inventing_a_holder
             ],
         );
         let sql = "SELECT id FROM dbo.orders";
-        let mut interactive = reader(vec![Ok(vec![row.clone()]), Ok(vec![details(42, sql)])], IdentityDetail::Endpoint);
+        let mut interactive = reader(vec![Ok(vec![row.clone()]), Ok(vec![details(0, sql)])], IdentityDetail::Endpoint);
         let (live, _) = crate::live::collect_native_from(&mut interactive, false).await.unwrap();
         let participant = &live.census.rows[0];
         let wait_info = participant.point.wait.as_ref().unwrap();

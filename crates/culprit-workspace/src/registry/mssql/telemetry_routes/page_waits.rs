@@ -4,6 +4,7 @@ mod holders;
 mod writers;
 
 use super::*;
+use culprit_mssql::activity::reads::held::fixture::details;
 use std::collections::BTreeSet;
 
 const TASK_FIELDS: &[&str] = &[
@@ -235,19 +236,6 @@ pub(super) fn healthy_resources() -> NativeRow {
     ])
 }
 
-pub(super) fn sql_details(id: i64, sql: &str) -> NativeRow {
-    NativeRow::of(&[
-        ("session_id", Val::Int(id)),
-        ("session_generation", Val::Text("2020-01-01T07:00:00.1533333".into())),
-        ("request_id", Val::Int(0)),
-        ("request_generation", Val::Text("2020-01-01T07:58:00.3066667".into())),
-        ("matched", Val::Int(1)),
-        ("encrypted", Val::Bool(false)),
-        ("source_bytes", Val::Int((sql.encode_utf16().count() * 2) as i64)),
-        ("payload", Val::Text(sql.into())),
-    ])
-}
-
 pub(super) fn successful_replies(rows: Vec<NativeRow>) -> Replies {
     let participants: Vec<_> = rows.iter().enumerate().map(|(index, row)| participant_row(index, row)).collect();
     let pages: BTreeSet<i64> = rows
@@ -258,13 +246,8 @@ pub(super) fn successful_replies(rows: Vec<NativeRow>) -> Replies {
         })
         .collect();
     let headers: Vec<_> = pages.iter().enumerate().map(|(ordinal, page)| header_row(ordinal, *page)).collect();
-    let texts: Vec<_> = rows
-        .iter()
-        .map(|row| {
-            let Val::Int(id) = native_val(row, "session_id") else { panic!("session_id") };
-            sql_details(*id, "SELECT * FROM dbo.orders WHERE value=N'private-page-canary'")
-        })
-        .collect();
+    // All of these run the same statement.
+    let texts = vec![details(0, "SELECT * FROM dbo.orders WHERE value=N'private-page-canary'")];
     vec![
         Ok(vec![azure_platform()]),
         Ok(vec![page_context(5)]),

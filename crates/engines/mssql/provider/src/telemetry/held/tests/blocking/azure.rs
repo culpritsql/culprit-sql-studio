@@ -33,7 +33,7 @@ async fn capture(authority: Rec, load: Rec, after: Rec) -> (Result<BlockingRead>
         Ok(vec![authority]),
         Ok(vec![load]),
         Ok(participants()),
-        Ok(vec![details(42, "SELECT 42")]),
+        Ok(vec![details(0, "SELECT 42")]),
         Ok(vec![culprit_mssql_knowledge::activity::reads::held::page_targets::fixture::participant(0, &metadata(42))]),
         Ok(vec![after]),
     ])

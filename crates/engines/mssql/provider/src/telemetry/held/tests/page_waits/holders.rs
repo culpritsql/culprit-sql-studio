@@ -91,7 +91,7 @@ async fn optional_sql_permission_and_size_failures_preserve_native_actor_and_dis
         let mut replies = with_verify();
         replies[10] = if oversized {
             let row = &replies[10].as_ref().unwrap()[0];
-            Ok(vec![replace(row, &[("source_bytes", Val::Int(1_000_000)), ("payload", Val::Null)])])
+            Ok(vec![replace(row, &[("bytes", Val::Int(1_000_000)), ("payload", Val::Null)])])
         } else {
             Err(refusal(ErrorCode::PermissionDenied, 300))
         };
@@ -104,7 +104,7 @@ async fn optional_sql_permission_and_size_failures_preserve_native_actor_and_dis
         assert!(matches!(
             &point.before.holder.request.as_ref().unwrap().statement,
             DefinitionPayload::Unavailable { reason }
-                if *reason == if oversized { PayloadUnavailable::Oversized } else { PayloadUnavailable::SourceUnavailable }
+                if *reason == if oversized { PayloadUnavailable::Oversized } else { PayloadUnavailable::Restricted }
         ));
         assert!(source.verify().await.unwrap());
         assert_eq!(source.close().await, SourceShutdown::Quiescent);

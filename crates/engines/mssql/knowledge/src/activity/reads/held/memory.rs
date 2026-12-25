@@ -185,8 +185,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
         selected: &BTreeSet<ActivityKey>,
     ) -> Result<ActivityDetailStatus> {
         let limit = self.options.budget.max_sql_bytes.min(16 * 1024);
-        self.enrich_using_policy(&mut frame.activity, selected, false, limit, super::sql::QueryPolicy::MemoryDiagnostic)
-            .await
+        self.enrich(&mut frame.activity, selected, false, limit).await
     }
     pub async fn verify_memory_context(&mut self, initial: &crate::local_source::Context) -> Result<NativeReadContext> {
         let (current, native_context) = crate::local_source::read_again(

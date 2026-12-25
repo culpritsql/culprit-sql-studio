@@ -7,6 +7,7 @@ pub(super) mod output;
 mod profile;
 
 use super::*;
+use culprit_mssql::activity::reads::held::fixture::details;
 
 pub(super) fn grant_columns() -> Vec<NativeRow> {
     [
@@ -83,23 +84,10 @@ pub(super) fn grant_row() -> NativeRow {
     NativeRow::of(&refs)
 }
 
-pub(super) fn statement_details(id: i64, sql: &str) -> NativeRow {
-    NativeRow::of(&[
-        ("session_id", Val::Int(id)),
-        ("session_generation", Val::Text("2020-01-01T07:00:00.1533333".into())),
-        ("request_id", Val::Int(0)),
-        ("request_generation", Val::Text("2020-01-01T07:58:00.3066667".into())),
-        ("matched", Val::Int(1)),
-        ("encrypted", Val::Bool(false)),
-        ("source_bytes", Val::Int((sql.encode_utf16().count() * 2) as i64)),
-        ("payload", Val::Text(sql.into())),
-    ])
-}
-
 pub(super) fn grant_replies(rows: Vec<NativeRow>, enrich: bool) -> Replies {
     let mut values = vec![Ok(vec![azure_platform()]), Ok(vec![database_context(5)]), Ok(grant_columns()), Ok(rows)];
     if enrich {
-        values.push(Ok(vec![statement_details(42, "SELECT * FROM dbo.orders WHERE id=42")]));
+        values.push(Ok(vec![details(0, "SELECT * FROM dbo.orders WHERE id=42")]));
     }
     values.push(Ok(vec![database_context(5)]));
     values

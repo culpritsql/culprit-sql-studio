@@ -22,7 +22,7 @@ fn azure_replies(native: NativeRow, final_context: NativeRow) -> Replies {
         Ok(vec![database_context(5)]),
         Ok(grant_columns()),
         Ok(vec![native]),
-        Ok(vec![statement_details(42, "SELECT * FROM dbo.orders WHERE id=42")]),
+        Ok(vec![details(0, "SELECT * FROM dbo.orders WHERE id=42")]),
         Ok(vec![final_context]),
     ]
 }
@@ -61,7 +61,7 @@ async fn factory_options_admit_boxed_memory_with_its_original_local_owner_role_a
                 Ok(vec![owner.clone()]),
                 Ok(grant_columns()),
                 Ok(vec![native]),
-                Ok(vec![statement_details(42, "SELECT * FROM dbo.orders WHERE id=42")]),
+                Ok(vec![details(0, "SELECT * FROM dbo.orders WHERE id=42")]),
                 Ok(vec![instance_metadata()]),
                 Ok(vec![instance_epoch(100)]),
                 Ok(vec![owner]),

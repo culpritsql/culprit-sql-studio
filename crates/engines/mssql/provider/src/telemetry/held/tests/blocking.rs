@@ -181,7 +181,7 @@ pub(super) async fn script(read: &CaptureRead, server: Server) -> Captured {
     let member = [("replica_id", Val::Text("91487244-730d-4b83-8e49-d482241c7288".into()))];
     let sessions = culprit_mssql_knowledge::activity::reads::held::blocking::metadata_locks::fixture::actors();
     let sessions = sessions.iter().map(|row| server.reports(&replace(row, &member))).collect::<Vec<_>>();
-    let texts = [details(42, "SELECT id FROM dbo.orders"), details(55, "ALTER TABLE dbo.orders ADD pending int NULL")];
+    let texts = [details(0, "SELECT id FROM dbo.orders")];
     let session = || {
         server.answering(vec![
             (

@@ -172,5 +172,3 @@ pub fn census_rows(fields: RequestFields, extra_columns: &str, extra_relation: &
 "#
     )
 }
-
-pub use crate::activity::details;

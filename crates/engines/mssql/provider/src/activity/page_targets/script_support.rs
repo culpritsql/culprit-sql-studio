@@ -47,18 +47,7 @@ pub fn metadata(session: i64) -> NativeRow {
     activity_metadata(session)
 }
 
-pub fn details(id: i64, sql: &str) -> NativeRow {
-    NativeRow::of(&[
-        ("session_id", Val::Int(id)),
-        ("session_generation", Val::Text("2020-01-01T07:00:00.1533333".into())),
-        ("request_id", Val::Int(0)),
-        ("request_generation", Val::Text("2020-01-01T07:58:00.3066667".into())),
-        ("matched", Val::Int(1)),
-        ("encrypted", Val::Bool(false)),
-        ("source_bytes", Val::Int((sql.encode_utf16().count() * 2) as i64)),
-        ("payload", Val::Text(sql.into())),
-    ])
-}
+pub use culprit_mssql_knowledge::activity::reads::held::fixture::details;
 
 fn healthy_resources_rec() -> NativeRow {
     replace_native(
@@ -211,16 +200,9 @@ fn successful_rec_replies(rows: Vec<NativeRow>) -> Vec<Vec<NativeRow>> {
         .enumerate()
         .map(|(ordinal, address)| header(ordinal, i64::from(address.page)))
         .collect::<Vec<_>>();
-    // Only a request with a statement has a text to read.
-    let texts = rows
-        .iter()
-        .filter(|row| !matches!(native(row, "sql_handle"), Val::Null))
-        .map(|row| {
-            let Val::Int(id) = native(row, "session_id") else { panic!() };
-            details(*id, "SELECT * FROM dbo.orders WHERE value=N'private-page-canary'")
-        })
-        .collect::<Vec<_>>();
-    let texts = (!texts.is_empty()).then_some(texts);
+    // Only a request with a statement has a text to read. All of these run the same one.
+    let texts = rows.iter().any(|row| !matches!(native(row, "sql_handle"), Val::Null));
+    let texts = texts.then(|| vec![details(0, "SELECT * FROM dbo.orders WHERE value=N'private-page-canary'")]);
     let mut replies = vec![vec![context()], rows, participants.clone(), vec![healthy_resources_rec()], headers.clone()];
     replies.extend(texts);
     replies.extend([vec![healthy_resources_rec()], headers, participants, vec![context()]]);
@@ -247,7 +229,7 @@ pub fn task_replies(rows: Vec<NativeRow>) -> Vec<Reply> {
     core[2] = checks.clone();
     core[4] = vec![header(0, 4144)];
     core[7] = vec![header(0, 4144)];
-    core[5] = vec![details(42, "SELECT * FROM dbo.orders WHERE value=N'private-task-canary'")];
+    core[5] = vec![details(0, "SELECT * FROM dbo.orders WHERE value=N'private-task-canary'")];
     core[8] = checks;
     wrap_azure_source(core)
 }
@@ -289,12 +271,12 @@ pub fn holder_replies_of(task: NativeRow, owner: NativeRow) -> Vec<Reply> {
     core[2] = checks.clone();
     core[4] = vec![header(0, 4144)];
     core[7] = vec![header(0, 4144)];
-    core[5] = vec![details(42, "SELECT * FROM dbo.orders WHERE value=N'private-task-canary'")];
+    core[5] = vec![details(0, "SELECT * FROM dbo.orders WHERE value=N'private-task-canary'")];
     core[8] = checks;
     let healthy = core[3].clone();
     core[1] = holder_point(&task, std::slice::from_ref(&owner));
     core.extend([
-        vec![details(43, "INSERT dbo.orders(id) VALUES(7)")],
+        vec![details(0, "INSERT dbo.orders(id) VALUES(7)")],
         healthy,
         vec![header(0, 4144)],
         holder_point(&task, &[owner]),

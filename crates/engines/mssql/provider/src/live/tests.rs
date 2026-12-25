@@ -24,7 +24,7 @@ fn activity_reader(replies: Vec<crate::read::ReadResult<Vec<crate::value::Rec>>>
 async fn production_live_reads_keep_the_original_query_count_and_do_not_acquire_action_authority() {
     let mut reader = activity_reader(vec![
         Ok(vec![culprit_mssql_knowledge::activity::reads::held::fixture::metadata(42)]),
-        Ok(vec![culprit_mssql_knowledge::activity::reads::held::fixture::details(42, "SELECT original_statement")]),
+        Ok(vec![culprit_mssql_knowledge::activity::reads::held::fixture::details(0, "SELECT original_statement")]),
     ]);
     let (live, database) = collect_native_from(&mut reader, false).await.unwrap();
     assert_eq!(live.census.context.target.database(), Some(&database));
@@ -39,7 +39,7 @@ async fn nonproduction_targets_keep_the_original_native_key_and_verified_member_
         Ok(vec![platform()]),
         Ok(vec![authority()]),
         Ok(vec![culprit_mssql_knowledge::activity::reads::held::fixture::metadata(42)]),
-        Ok(vec![culprit_mssql_knowledge::activity::reads::held::fixture::details(42, "SELECT original_statement")]),
+        Ok(vec![culprit_mssql_knowledge::activity::reads::held::fixture::details(0, "SELECT original_statement")]),
         Ok(vec![authority()]),
     ]);
     let (live, database) = collect_native_from(&mut reader, true).await.unwrap();
@@ -71,7 +71,7 @@ async fn missing_member_or_denied_authority_keeps_live_positives_without_an_acti
         );
         replies.extend([
             Ok(vec![frame]),
-            Ok(vec![culprit_mssql_knowledge::activity::reads::held::fixture::details(42, "SELECT original_statement")]),
+            Ok(vec![culprit_mssql_knowledge::activity::reads::held::fixture::details(0, "SELECT original_statement")]),
         ]);
         if !denied {
             replies.push(Ok(vec![unknown]));
@@ -95,7 +95,7 @@ async fn foreign_database_sessions_remain_visible_without_borrowing_the_selected
         Ok(vec![platform()]),
         Ok(vec![authority()]),
         Ok(vec![foreign]),
-        Ok(vec![culprit_mssql_knowledge::activity::reads::held::fixture::details(42, "SELECT foreign_context")]),
+        Ok(vec![culprit_mssql_knowledge::activity::reads::held::fixture::details(0, "SELECT foreign_context")]),
         Ok(vec![authority()]),
     ]);
     let (live, _) = collect_native_from(&mut reader, true).await.unwrap();

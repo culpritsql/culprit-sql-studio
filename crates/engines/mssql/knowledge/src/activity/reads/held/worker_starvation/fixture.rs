@@ -64,7 +64,7 @@ pub fn replies(edition: i64) -> Vec<ReadResult<Vec<NativeRow>>> {
     replies.extend([
         Ok(vec![native]),
         Ok(vec![check.clone()]),
-        Ok(vec![details(42, "SELECT value FROM dbo.orders WHERE id=42")]),
+        Ok(vec![details(0, "SELECT value FROM dbo.orders WHERE id=42")]),
         Ok(vec![check]),
     ]);
     replies.extend(authority(edition));

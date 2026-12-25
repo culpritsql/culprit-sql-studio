@@ -159,8 +159,8 @@ async fn verify_metadata(fixture: &mut Fixture, pair: &ReservationPair) -> Resul
         .len();
         let enrichment_plans = assert_no_execution_grant(
             &mut client,
-            &crate::activity::sql::details(false, crate::activity::sql::QueryPolicy::MemoryDiagnostic),
-            vec![Parameter::Text(pair.point.metadata.selectors.clone()), Parameter::Integer(16 * 1024)],
+            &culprit_mssql_knowledge::statement_texts::query(),
+            vec![Parameter::Text(pair.point.metadata.selectors.clone())],
         )
         .await
         .len();

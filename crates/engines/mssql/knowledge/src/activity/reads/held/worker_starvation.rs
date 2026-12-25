@@ -66,15 +66,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
             })
             .map(|(index, _)| population.frame.records[*index].facts.key.clone())
             .collect::<BTreeSet<_>>();
-        let detail = self
-            .enrich_using_policy(
-                &mut population.frame,
-                &selected,
-                false,
-                self.options.budget.max_sql_bytes,
-                super::sql::QueryPolicy::SerialMetadata,
-            )
-            .await?;
+        let detail = self.enrich(&mut population.frame, &selected, false, self.options.budget.max_sql_bytes).await?;
         // The shared enrichment owner can preserve optional SQL failure for interactive callers. This source
         // must not dispatch checks after a native error or silently reacquire a replacement session/SET.
         if let ActivityDetailStatus::Unavailable { code } = detail {

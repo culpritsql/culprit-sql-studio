@@ -146,8 +146,7 @@ fn conflicting_request_database_locators_invalidate_both_native_statement_repres
 #[tokio::test]
 async fn unavailable_task_sql_preserves_the_native_payload_reason_instead_of_relabeling_it_missing() {
     let mut replies = replies(vec![task_row("0000000000000101", 1)]);
-    replies[SQL_TEXT] =
-        Ok(vec![replace(&details(42, ""), &[("source_bytes", Val::Int(200_000)), ("payload", Val::Null)])]);
+    replies[SQL_TEXT] = Ok(vec![replace(&details(0, ""), &[("bytes", Val::Int(200_000)), ("payload", Val::Null)])]);
     let capture =
         crate::activity::reads::held::page_targets::fixture::reader(replies).capture_page_wait_targets().await.unwrap();
     let row = &capture.snapshot.observations[0];
@@ -216,7 +215,7 @@ async fn a_shared_tempdb_task_target_never_uses_the_application_database_header_
     let mut native = crate::activity::reads::held::page_targets::fixture::reader(vec![
         Ok(vec![crate::activity::reads::held::page_targets::fixture::context()]),
         Ok(vec![row]),
-        Ok(vec![details(42, "SELECT 1")]),
+        Ok(vec![details(0, "SELECT 1")]),
         Ok(vec![crate::activity::reads::held::page_targets::fixture::context()]),
     ]);
     let capture = native.capture_page_wait_targets().await.unwrap();

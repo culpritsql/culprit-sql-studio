@@ -2,6 +2,7 @@ use super::harness::{binding, compose, denied, extend, route_probe, scan_options
 use crate::ProviderReads;
 use culprit_core::{SnapshotDraft as Snapshot, SnapshotOptIn};
 use culprit_model::{coverage::SourceState, error_detail::CollectionStop, snapshot_options::SnapshotOptions};
+use culprit_mssql::activity::reads::held::fixture::details;
 use culprit_mssql::row::{NativeRow, Val};
 use culprit_mssql_provider::native_test_support::scripted::{
     self, ScriptError, activity_memory_columns, activity_metadata, database_context, instance_epoch, instance_metadata,
@@ -57,19 +58,6 @@ fn assert_opt_in_contract(opt_in: SnapshotOptIn, default: &Snapshot, opted_in: &
             assert_eq!(outcome.state, SourceState::NotApplicable, "{opt_in:?} default state for {source}");
         }
     }
-}
-
-fn details_row(id: i64, sql: &str) -> NativeRow {
-    NativeRow::of(&[
-        ("session_id", Val::Int(id)),
-        ("session_generation", Val::Text("2020-01-01T07:00:00.1533333".into())),
-        ("request_id", Val::Int(0)),
-        ("request_generation", Val::Text("2020-01-01T07:58:00.3066667".into())),
-        ("matched", Val::Int(1)),
-        ("encrypted", Val::Bool(false)),
-        ("source_bytes", Val::Int((sql.encode_utf16().count() * 2) as i64)),
-        ("payload", Val::Text(sql.into())),
-    ])
 }
 
 fn participant_row(ordinal: usize, row: &NativeRow) -> NativeRow {
@@ -272,7 +260,7 @@ async fn opt_in_spec_matches_task_space_coverage() {
         ],
     );
     let check = participant_row(0, &task);
-    let details = details_row(42, "SELECT value FROM dbo.orders WHERE id=42");
+    let text = details(0, "SELECT value FROM dbo.orders WHERE id=42");
     let platform = scripted::azure_metadata();
     let handler: scripted::ScanHandler = Arc::new(move |sql, _params, _limit| {
         if let Some(reply) = route_probe(sql, 5, "shop") {
@@ -290,8 +278,8 @@ async fn opt_in_spec_matches_task_space_coverage() {
         if sql.contains("r.session_id AS checked_session_id") && sql.contains("FROM sys.dm_exec_requests") {
             return (Ok(vec![check.clone()]), None);
         }
-        if sql.contains("FROM @ids.nodes('/activity/row')") && sql.contains("OUTER APPLY sys.dm_exec_sql_text(") {
-            return (Ok(vec![details.clone()]), None);
+        if sql.contains("FROM @wanted.nodes('/texts/text')") && sql.contains("OUTER APPLY sys.dm_exec_sql_text(") {
+            return (Ok(vec![text.clone()]), None);
         }
         (denied(), None)
     });
@@ -408,7 +396,7 @@ async fn opt_in_spec_matches_request_memory_coverage() {
             ("resource_waiter_count", Val::Null),
         ],
     );
-    let details = details_row(42, "SELECT * FROM dbo.orders WHERE id=42");
+    let text = details(0, "SELECT * FROM dbo.orders WHERE id=42");
     let platform = scripted::azure_metadata();
     let handler: scripted::ScanHandler = Arc::new(move |sql, _params, _limit| {
         if let Some(reply) = route_probe(sql, 5, "shop") {
@@ -426,8 +414,8 @@ async fn opt_in_spec_matches_request_memory_coverage() {
         if sql.contains("FROM sys.dm_exec_query_memory_grants mg") && sql.contains("grant_requested_without_offset") {
             return (Ok(vec![grant_row.clone()]), None);
         }
-        if sql.contains("FROM @ids.nodes('/activity/row')") && sql.contains("OUTER APPLY sys.dm_exec_sql_text(") {
-            return (Ok(vec![details.clone()]), None);
+        if sql.contains("FROM @wanted.nodes('/texts/text')") && sql.contains("OUTER APPLY sys.dm_exec_sql_text(") {
+            return (Ok(vec![text.clone()]), None);
         }
         (denied(), None)
     });

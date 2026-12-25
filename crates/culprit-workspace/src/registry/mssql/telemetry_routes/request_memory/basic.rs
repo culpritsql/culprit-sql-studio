@@ -33,10 +33,7 @@ pub(super) fn memory_source(final_context: NativeRow) -> Box<TelemetrySource> {
             Ok(vec![database_context(5)]),
             Ok(grant_columns()),
             Ok(vec![grant_row(), other]),
-            Ok(vec![
-                statement_details(42, "SELECT * FROM t WHERE x=42"),
-                statement_details(43, "SELECT * FROM t WHERE x=43"),
-            ]),
+            Ok(vec![details(0, "SELECT * FROM t WHERE x=42")]),
             Ok(vec![final_context]),
         ],
         &request(),

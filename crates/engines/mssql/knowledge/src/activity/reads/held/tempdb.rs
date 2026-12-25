@@ -152,15 +152,8 @@ impl<R: SqlServerSession> ActivityReader<R> {
             .filter(|(index, check)| check.request_state(&frame.records[**index]) == RequestState::SameStatement)
             .map(|(index, _)| frame.records[*index].facts.key.clone())
             .collect();
-        let details = self
-            .enrich_using_policy(
-                &mut frame,
-                &selected,
-                false,
-                self.options.budget.max_sql_bytes.min(16 * 1024),
-                super::sql::QueryPolicy::SerialMetadata,
-            )
-            .await?;
+        let details =
+            self.enrich(&mut frame, &selected, false, self.options.budget.max_sql_bytes.min(16 * 1024)).await?;
         let after = self.task_space_checks(&frame, &indices).await?;
         attach_requests(&mut observations, frame, &before.rows, &after.rows)?;
         let (final_context, _) = self.task_space_context(Some(&initial)).await?;

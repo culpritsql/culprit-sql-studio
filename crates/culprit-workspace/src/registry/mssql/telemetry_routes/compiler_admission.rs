@@ -1,6 +1,7 @@
 //! Composed SQL Server focused compiler-admission tests driven through the installed SQL Server binding.
 
 use culprit_core::telemetry::NativeDataset;
+use culprit_mssql::activity::reads::held::fixture::details;
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::focus::CompilationAdmissionMembership;
 
@@ -35,24 +36,10 @@ fn gateway_row() -> NativeRow {
     ])
 }
 
-fn statement_details(id: i64, sql: &str) -> NativeRow {
-    NativeRow::of(&[
-        ("session_id", Val::Int(id)),
-        ("session_generation", Val::Text("2020-01-01T07:00:00.1533333".into())),
-        ("request_id", Val::Int(0)),
-        ("request_generation", Val::Text("2020-01-01T07:58:00.3066667".into())),
-        ("matched", Val::Int(1)),
-        ("encrypted", Val::Bool(false)),
-        ("source_bytes", Val::Int((sql.encode_utf16().count() * 2) as i64)),
-        ("payload", Val::Text(sql.into())),
-    ])
-}
-
 fn replies(row: NativeRow, enrich: bool, changed_final: bool) -> Replies {
     let mut replies = vec![Ok(vec![azure_platform()]), Ok(vec![database_context(5)]), Ok(vec![row])];
     if enrich {
-        replies
-            .extend([Ok(vec![statement_details(42, "SELECT * FROM dbo.orders WHERE id=42")]), Ok(vec![gateway_row()])]);
+        replies.extend([Ok(vec![details(0, "SELECT * FROM dbo.orders WHERE id=42")]), Ok(vec![gateway_row()])]);
     }
     replies.push(Ok(vec![database_context(5)]));
     let last = if changed_final {

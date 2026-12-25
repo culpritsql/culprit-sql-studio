@@ -26,8 +26,8 @@ async fn the_exact_original_and_owner_use_one_frame_guarded_current_sql_and_fina
     else {
         panic!()
     };
-    assert!(selectors.contains("session=\"42\""));
-    assert!(!selectors.contains("session=\"55\""), "idle-owner previous batches are uncollected");
+    assert!(selectors.contains(&format!("handle=\"{}\"", "AB".repeat(64))));
+    assert_eq!(selectors.matches("<text ").count(), 1, "idle-owner previous batches are uncollected");
     assert_eq!(current.session().calls[4].limit, 1);
     assert_eq!(current.session().calls[5].limit, 1);
     assert_eq!(read.frame.rows.len(), 2);
@@ -255,7 +255,7 @@ fn with_next_command(row: &NativeRow) -> NativeRow {
 fn awaiting_replies(checked: &NativeRow) -> Vec<ReadResult<Vec<NativeRow>>> {
     let mut values = bound();
     values.push(Ok(vec![awaiting_waiter(), working_owner()]));
-    values.push(Ok(vec![details(55, "UPDATE dbo.orders SET value=1 WHERE id=42")]));
+    values.push(Ok(vec![details(0, "UPDATE dbo.orders SET value=1 WHERE id=42")]));
     values.push(Ok(vec![participant(0, checked)]));
     values.extend(bound());
     values

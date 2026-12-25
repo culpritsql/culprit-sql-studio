@@ -94,17 +94,31 @@ pub fn waiter_row() -> NativeRow {
     )
 }
 
-pub fn details(id: i64, sql: &str) -> NativeRow {
+/// The text with this ordinal. Rows that run the same statement share one.
+pub fn details(ordinal: i64, sql: &str) -> NativeRow {
     NativeRow::of(&[
-        ("session_id", Val::Int(id)),
-        ("session_generation", Val::Text("2020-01-01T07:00:00.1533333".into())),
-        ("request_id", Val::Int(0)),
-        ("request_generation", Val::Text("2020-01-01T07:58:00.3066667".into())),
-        ("matched", Val::Int(1)),
+        ("ordinal", Val::Int(ordinal)),
+        ("missing", Val::Null),
         ("encrypted", Val::Bool(false)),
-        ("source_bytes", Val::Int((sql.encode_utf16().count() * 2) as i64)),
+        ("bytes", Val::Int((sql.encode_utf16().count() * 2) as i64)),
         ("payload", Val::Text(sql.into())),
+        ("module_name", Val::Null),
+        ("last_handle", Val::Null),
+        ("last_database", Val::Null),
     ])
+}
+
+/// What a text is that SQL Server no longer keeps.
+pub fn gone(ordinal: i64) -> NativeRow {
+    crate::row::replace(
+        &details(ordinal, ""),
+        &[("encrypted", Val::Null), ("bytes", Val::Null), ("payload", Val::Null)],
+    )
+}
+
+/// The same row with a statement of its own.
+pub fn running(row: &NativeRow, handle: &str) -> NativeRow {
+    crate::row::replace(row, &[("sql_handle", Val::Text(handle.into()))])
 }
 
 pub fn authority(row: &NativeRow) -> NativeRow {

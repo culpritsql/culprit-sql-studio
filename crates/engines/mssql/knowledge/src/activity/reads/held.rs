@@ -28,18 +28,18 @@ pub mod readable_secondary_recovery_fixture;
 pub mod statement_identity;
 pub mod tempdb;
 
-use crate::row::NativeRow;
 use crate::row::invalid_data;
-use crate::session::{ReadError, SqlServerSession, stops_remaining_reads};
+use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
 
 use crate::activity::MssqlActivityPoint;
+use crate::statement_texts::{StatementText, WantedText, statement_texts};
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
 use culprit_model::{ActivityKey, Error, ErrorCode, Result, StateSourceCoverage};
 use culprit_protocol::activity::{ActivityDetailStatus, ActivityWaitOwner, CodeContent, RequestCode};
 use culprit_protocol::activity::{ActivityFrameParticipant, ActivityIndex as NativeActivityIndex};
 use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 const DETAIL_METADATA_ALLOWANCE: u32 = 4096;
 pub use crate::activity::reads::{ActivityContext, IdentityDetail, page_server_reads, sql};
@@ -86,6 +86,34 @@ pub struct ActivityRecord {
 impl ActivityRecord {
     pub fn current_locator(&self) -> Option<&RequestLocator> {
         self.current_locator.as_ref()
+    }
+
+    fn wanted_text(&self, largest: u32) -> Option<WantedText> {
+        if let Some(statement) = &self.facts.statement_identity {
+            return WantedText::statement(statement, largest);
+        }
+        match &self.facts.code {
+            // The text would be the whole procedure, and nobody knows which of its statements ran.
+            Some(RequestCode { identity, content: CodeContent::Module { .. } }) => Some(WantedText::name(identity)),
+            Some(RequestCode { identity, .. }) => Some(WantedText::batch(identity, largest)),
+            None => {
+                let last = self.previous_locator.as_ref()?;
+                WantedText::last_batch(&self.facts.key.session, &last.start, &last.end, largest)
+            }
+        }
+    }
+
+    fn take_text(&mut self, answer: StatementText) {
+        let statement = match answer.text {
+            Ok(text) => NativeStatement::Available(text),
+            Err(reason) => NativeStatement::Unavailable(reason),
+        };
+        if let Some(code) = &mut self.facts.code
+            && let CodeContent::Module { object, .. } = &code.content
+        {
+            code.content = CodeContent::module(object.clone(), answer.module);
+        }
+        if self.current_locator.is_some() { self.current_sql = statement } else { self.previous_sql = statement }
     }
 
     pub fn can_identify_session(&self) -> bool {
@@ -144,6 +172,13 @@ impl ActivityFrame {
     pub fn validate(&self) -> Result<()> {
         NativeActivityIndex::new(self.records.iter().map(|record| &record.facts)).map(|_| ())
     }
+    /// What the read of the texts is given for these rows.
+    #[cfg(any(test, feature = "native-test-support"))]
+    pub fn text_selectors(&self, targets: &[usize], largest: u32) -> Result<String> {
+        let wanted = targets.iter().map(|&index| self.records[index].wanted_text(largest));
+        Ok(crate::statement_texts::selectors(&wanted.collect::<Option<Vec<_>>>().ok_or_else(invalid_data)?))
+    }
+
     pub fn keys(&self) -> BTreeSet<ActivityKey> {
         self.records.iter().map(|record| record.facts.key.clone()).collect()
     }
@@ -354,7 +389,8 @@ impl<R: SqlServerSession> ActivityReader<R> {
         }
         Ok(ActivityBaseline { frame, native_rows, coverage, restriction })
     }
-    /// The selector contains keys from this frozen frame. Earlier batches are an explicit, separate enrichment.
+    /// Adds the texts of the selected rows of this frame: of a request its statement, or the batch that SQL Server names no
+    /// statement of, and of an idle session its last batch, if the caller asks for those. One query reads all of them.
     pub async fn enrich(
         &mut self,
         frame: &mut ActivityFrame,
@@ -362,155 +398,33 @@ impl<R: SqlServerSession> ActivityReader<R> {
         previous_batches: bool,
         max_sql_bytes: u32,
     ) -> Result<ActivityDetailStatus> {
-        self.enrich_using_policy(frame, selected, previous_batches, max_sql_bytes, sql::QueryPolicy::Activity).await
-    }
-    async fn enrich_using_policy(
-        &mut self,
-        frame: &mut ActivityFrame,
-        selected: &BTreeSet<ActivityKey>,
-        previous_batches: bool,
-        max_sql_bytes: u32,
-        policy: sql::QueryPolicy,
-    ) -> Result<ActivityDetailStatus> {
-        let mut status = ActivityDetailStatus::NotNeeded;
-        for previous in [false, true] {
-            if previous && !previous_batches {
-                continue;
-            }
-            let targets: Vec<_> = frame
-                .records
-                .iter()
-                .enumerate()
-                .filter(|(_, record)| selected.contains(&record.facts.key))
-                .filter(
-                    |(_, record)| {
-                        if previous { record.previous_locator.is_some() } else { record.current_locator.is_some() }
-                    },
-                )
-                .map(|(index, _)| index)
-                .collect();
-            if targets.is_empty() {
-                continue;
-            }
-            let selectors = selectors(frame, &targets, previous)?;
-            let cap =
-                (self.options.budget.page_bytes / (targets.len() as u32)).saturating_sub(DETAIL_METADATA_ALLOWANCE) / 3;
-            let cap = cap.min(max_sql_bytes).min(self.options.budget.max_sql_bytes);
-            let sql = sql::details(previous, policy);
-            let result = self
-                .io
-                .query(&sql, vec![SqlParameter::Text(selectors), SqlParameter::Integer(i64::from(cap))], targets.len())
-                .await;
-            let detail_rows = match result {
-                Ok(rows) => rows,
-                Err(ReadError::Stopped(reason)) => return Err(reason.error()),
-                Err(ReadError::Source(error)) if stops_remaining_reads(&error) => {
-                    return Err(error);
-                }
-                Err(ReadError::Source(error)) => {
-                    mark_unavailable(frame, &targets, previous);
-                    return Ok(ActivityDetailStatus::Unavailable { code: error.code });
-                }
-            };
-            match decode_details(frame, &targets, &detail_rows, cap, previous) {
-                Ok(prepared) => {
-                    for (index, statement, module) in prepared {
-                        let record = &mut frame.records[index];
-                        if let Some(code) = &mut record.facts.code
-                            && let CodeContent::Module { object, .. } = &code.content
-                        {
-                            code.content = CodeContent::module(object.clone(), module);
-                        }
-                        if previous { record.previous_sql = statement } else { record.current_sql = statement }
-                    }
-                    status = ActivityDetailStatus::Collected;
-                }
-                Err(_) => {
-                    mark_unavailable(frame, &targets, previous);
-                    return Ok(ActivityDetailStatus::Unavailable { code: ErrorCode::QueryFailed });
-                }
-            }
+        let targets: Vec<_> = frame
+            .records
+            .iter()
+            .enumerate()
+            .filter(|(_, record)| selected.contains(&record.facts.key))
+            .filter(|(_, record)| {
+                record.current_locator.is_some() || previous_batches && record.previous_locator.is_some()
+            })
+            .map(|(index, _)| index)
+            .collect();
+        if targets.is_empty() {
+            return Ok(ActivityDetailStatus::NotNeeded);
         }
-        Ok(status)
-    }
-}
-fn mark_unavailable(frame: &mut ActivityFrame, targets: &[usize], previous: bool) {
-    for &index in targets {
-        let statement = NativeStatement::Unavailable(PayloadUnavailable::SourceUnavailable);
-        if previous {
-            frame.records[index].previous_sql = statement
-        } else {
-            frame.records[index].current_sql = statement
+        let cap =
+            (self.options.budget.page_bytes / (targets.len() as u32)).saturating_sub(DETAIL_METADATA_ALLOWANCE) / 3;
+        let cap = cap.min(max_sql_bytes).min(self.options.budget.max_sql_bytes);
+        let wanted = targets.iter().map(|&index| frame.records[index].wanted_text(cap));
+        let wanted = wanted.collect::<Option<Vec<_>>>().ok_or_else(invalid_data)?;
+        let read = statement_texts(&mut self.io, &wanted).await?;
+        for (index, answer) in targets.into_iter().zip(read.texts) {
+            frame.records[index].take_text(answer);
         }
-    }
-}
-fn decode_details(
-    frame: &ActivityFrame,
-    targets: &[usize],
-    rows: &[NativeRow],
-    cap: u32,
-    previous: bool,
-) -> Result<Vec<(usize, NativeStatement, Option<String>)>> {
-    if rows.len() != targets.len() {
-        return Err(invalid_data());
-    }
-    let mut by_id: BTreeMap<_, _> = targets
-        .iter()
-        .map(|&index| {
-            let key = &frame.records[index].facts.key;
-            ((key.session.id.clone(), key.request.as_ref().map(|request| request.id.clone())), index)
+        Ok(match read.failed {
+            Some(code) => ActivityDetailStatus::Unavailable { code },
+            None => ActivityDetailStatus::Collected,
         })
-        .collect();
-    if by_id.len() != targets.len() {
-        return Err(invalid_data());
     }
-    rows.iter()
-        .map(|row| {
-            let index = by_id.remove(&rows::detail_key(row, previous)?).ok_or_else(invalid_data)?;
-            let record = &frame.records[index];
-            let module = if previous { None } else { rows::module_name(row, record)? };
-            Ok((index, rows::statement(row, record, cap, previous)?, module))
-        })
-        .collect()
-}
-pub fn selectors(frame: &ActivityFrame, targets: &[usize], previous: bool) -> Result<String> {
-    let mut xml = String::from("<activity>");
-    for &index in targets {
-        let record = &frame.records[index];
-        if previous {
-            let key = &record.facts.key;
-            let session = key.session.id.parse::<i32>().map_err(|_| invalid_data())?;
-            let login = crate::sql_time::native_time(&key.session.generation)?;
-            let locator = record.previous_locator.as_ref().ok_or_else(invalid_data)?;
-            xml.push_str(&format!(
-                "<row session=\"{session}\" login=\"{login}\" last_start=\"{}\" last_end=\"{}\"/>",
-                locator.start, locator.end
-            ));
-        } else {
-            xml.push_str(&format!("<row {}/>", current_selector_attributes(record)?));
-        }
-    }
-    xml.push_str("</activity>");
-    Ok(xml)
-}
-
-fn current_selector_attributes(record: &ActivityRecord) -> Result<String> {
-    let key = &record.facts.key;
-    let session = key.session.id.parse::<i32>().map_err(|_| invalid_data())?;
-    let login = crate::sql_time::native_time(&key.session.generation)?;
-    let request = key.request.as_ref().ok_or_else(invalid_data)?;
-    let request_id = request.id.parse::<i32>().map_err(|_| invalid_data())?;
-    let started = crate::sql_time::native_time(&request.generation)?;
-    let locator = record.current_locator.as_ref().ok_or_else(invalid_data)?;
-    let mut attributes = format!(
-        "session=\"{session}\" login=\"{login}\" request=\"{request_id}\" started=\"{started}\" handle=\"{}\" begin=\"{}\" end=\"{}\" database=\"{}\"",
-        locator.handle, locator.start, locator.end, locator.database
-    );
-    if let Some(CodeContent::Module { object, .. }) = record.facts.code.as_ref().map(|code| &code.content) {
-        let database = object.qualifiers.get("database_id").ok_or_else(invalid_data)?;
-        attributes.push_str(&format!(" module=\"{}\" module_database=\"{database}\"", object.id));
-    }
-    Ok(attributes)
 }
 
 impl RequestLocator {

@@ -55,7 +55,9 @@ fn only_the_native_execution_grant_wait_class_authorizes_the_memory_question() {
 #[tokio::test]
 async fn the_original_generation_and_statement_are_filtered_before_sql_enrichment_without_an_extra_read() {
     let lookup = native_lookup();
-    let other = replace(&native_row(), &[("session_id", Val::Int(43)), ("grant_session_id", Val::Int(43))]);
+    let statement = || Val::Text("EF".repeat(64));
+    let changes = [("sql_handle", statement()), ("grant_sql_handle", statement()), ("grant_session_id", Val::Int(43))];
+    let other = replace(&replace(&native_row(), &changes), &[("session_id", Val::Int(43))]);
     let mut reader = reader_with_identity(replies(vec![native_row(), other], true), IdentityDetail::AzureDatabase);
     let (capture, participants) = reader.capture_grant_participants(&lookup).await.unwrap();
     assert_eq!(capture.observations.len(), 2);
@@ -68,8 +70,8 @@ async fn the_original_generation_and_statement_are_filtered_before_sql_enrichmen
     assert_eq!(capture.observations[1].statement_relationship, GrantStatementRelationship::Unresolved);
     assert_eq!(reader.query_count(), 5);
     let [SqlParameter::Text(selectors), ..] = reader.session().calls[4].parameters.as_slice() else { panic!() };
-    assert!(selectors.contains("42"));
-    assert!(!selectors.contains("43"));
+    assert!(selectors.contains(&"AB".repeat(64)));
+    assert!(!selectors.contains(&"EF".repeat(64)));
     assert!(reader.verify_memory_context(&capture.owner).await.unwrap().has_qualified_local_owner());
     assert_eq!(reader.query_count(), 6, "same query count as the original snapshot reader");
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);

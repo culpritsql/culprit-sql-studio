@@ -201,7 +201,7 @@ async fn native_grant_probe_reuses_request_generations_exact_counters_and_guarde
     assert_eq!(reader.query_count(), 6);
     for index in [2, 3, 4] {
         assert!(
-            reader.session().calls[index].sql.contains("OPTION(MAXDOP 1, LOOP JOIN)"),
+            reader.session().calls[index].sql.replace(", ", ",").contains("OPTION(MAXDOP 1,LOOP JOIN)"),
             "columns, grant rows and guarded SQL retain the diagnostic policy"
         );
     }
@@ -275,7 +275,7 @@ async fn ungranted_native_null_and_zero_keep_the_same_waiter_but_distinct_grante
             Ok(vec![context()]),
             Ok(columns()),
             Ok(vec![native]),
-            Ok(vec![details(42, "SELECT * FROM dbo.orders WHERE id=42")]),
+            Ok(vec![details(0, "SELECT * FROM dbo.orders WHERE id=42")]),
             Ok(vec![context()]),
         ]);
         let observed = async {
@@ -450,7 +450,7 @@ async fn empty_visible_native_grants_and_unavailable_optional_sql_keep_different
     assert_eq!(grant.statement_relationship, GrantStatementRelationship::Unresolved);
     assert!(matches!(
         grant.request.as_ref().unwrap().statement,
-        DefinitionPayload::Unavailable { reason: PayloadUnavailable::SourceUnavailable }
+        DefinitionPayload::Unavailable { reason: PayloadUnavailable::Restricted }
     ));
     assert_eq!(denied.close().await, SourceShutdown::Quiescent);
 }
@@ -506,7 +506,7 @@ async fn decoded_output_wait_and_shared_request_reference_keep_the_same_native_g
         Ok(vec![context()]),
         Ok(columns()),
         Ok(vec![native]),
-        Ok(vec![details(42, "SELECT * FROM dbo.orders WHERE id=42")]),
+        Ok(vec![details(0, "SELECT * FROM dbo.orders WHERE id=42")]),
         Ok(vec![context()]),
     ]);
     let captured = reader.capture_memory().await.unwrap();

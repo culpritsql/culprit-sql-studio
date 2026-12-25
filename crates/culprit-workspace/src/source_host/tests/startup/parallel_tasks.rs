@@ -15,23 +15,6 @@ const HOLDER: i64 = 43;
 const TASKS: &str = "mssql.page-wait-tasks";
 const HOLDERS: &str = "mssql.focused-page-task-holders";
 
-/// The text of a statement belongs to one request, so its row has to name the same one as the others.
-fn of_these_requests(replies: Vec<Reply>, requests: &[&NativeRow]) -> Vec<Reply> {
-    let value =
-        |row: &NativeRow, name: &str| row.columns().find(|(column, _)| *column == name).map(|(_, value)| value.clone());
-    let named = |row: NativeRow| {
-        let session = value(&row, "session_id");
-        let request = requests.iter().find(|request| session.is_some() && value(request, "session_id") == session);
-        match (request, value(&row, "payload")) {
-            (Some(request), Some(_)) => {
-                with(&row, &[("request_generation", value(request, "request_generation").unwrap())])
-            }
-            _ => row,
-        }
-    };
-    replies.into_iter().map(|reply| reply.map(|rows| rows.into_iter().map(named).collect())).collect()
-}
-
 fn waiting_task(server: &Server, now: DateTime<Utc>, waited_ms: i64) -> Option<NativeRow> {
     let task = with(&page_targets::holder_task_row(), &[("task_wait_duration_ms", Val::Int(waited_ms))]);
     server.found(COORDINATOR, now).map(|request| with(&task, &columns(&request)))
@@ -39,7 +22,7 @@ fn waiting_task(server: &Server, now: DateTime<Utc>, waited_ms: i64) -> Option<N
 
 fn tasks(server: &Server, _: &[SqlParameter], now: DateTime<Utc>) -> Vec<Reply> {
     let task = waiting_task(server, now, 4_000).unwrap();
-    of_these_requests(page_targets::task_replies(vec![task.clone()]), &[&task]).into_iter().skip(2).collect()
+    page_targets::task_replies(vec![task]).into_iter().skip(2).collect()
 }
 
 fn holders(server: &Server, _: &[SqlParameter], now: DateTime<Utc>) -> Vec<Reply> {
@@ -49,8 +32,7 @@ fn holders(server: &Server, _: &[SqlParameter], now: DateTime<Utc>) -> Vec<Reply
         &server.row(&activity_metadata(HOLDER), now),
         &[("request_generation", began.clone()), ("transaction_start", began), ("elapsed_ms", Val::Int(9_000))],
     );
-    let replies = page_targets::holder_replies_of(task.clone(), holder.clone());
-    of_these_requests(replies, &[&task, &holder]).into_iter().skip(2).collect()
+    page_targets::holder_replies_of(task, holder).into_iter().skip(2).collect()
 }
 
 const SCRIPTS: [Script; 2] = [

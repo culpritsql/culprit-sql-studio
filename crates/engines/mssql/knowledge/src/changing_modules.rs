@@ -5,6 +5,9 @@
 //! waiting, and leaves out the ones that are being changed.
 use crate::session::LOCK_WAIT_MS;
 
+#[cfg(test)]
+mod tests;
+
 /// One read asks about this many modules. Each costs about 0.05 milliseconds of CPU.
 const MOST_MODULES: u32 = 128;
 

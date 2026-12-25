@@ -50,55 +50,6 @@ pub const REQUEST_COLUMNS: &str = r#"s.session_id,CONVERT(varchar(40),CAST(s.log
   CONVERT(varchar(16),r.query_hash,2) AS query_hash,CONVERT(varchar(128),r.sql_handle,2) AS sql_handle,
   r.statement_start_offset AS statement_start,r.statement_end_offset AS statement_end,r.database_id AS request_database_id"#;
 
-// XML selectors work on databases whose compatibility level predates OPENJSON. Values are typed and validated.
-// A request without a current statement (-1) gets its whole batch. If it ran a module, the handle names the object, and
-// the row gets its name instead. sys.dm_exec_sql_text and OBJECT_NAME wait while somebody alters that object, and the
-// other rows would then lose their texts too. NOLOCK doesn't wait, so it can show a name that isn't committed yet.
-const CURRENT_SQL_BODY: &str = r#"
-DECLARE /* culprit */ @ids xml=CONVERT(xml,@P1);
-SELECT /* culprit */ i.session_id,i.session_generation,i.request_id,i.request_generation,
- CASE WHEN r.request_id IS NOT NULL AND r.sql_handle=CONVERT(varbinary(64),i.sql_handle,2)
-  AND(i.statement_start=-1 OR r.statement_start_offset=i.statement_start AND r.statement_end_offset=i.statement_end) THEN 1 ELSE 0 END AS matched,
- CASE WHEN i.module_id IS NOT NULL AND i.module_database=DB_ID() THEN(SELECT c.name+N'.'+o.name FROM sys.objects o WITH(NOLOCK)
-  JOIN sys.schemas c WITH(NOLOCK) ON c.schema_id=o.schema_id WHERE o.object_id=i.module_id) END AS module_name,
- t.encrypted,fragment.source_bytes,
- CASE WHEN fragment.source_bytes<=@P2 THEN SUBSTRING(t.text COLLATE Latin1_General_100_BIN2,i.statement_start/2+1,fragment.source_bytes/2) END AS payload
-FROM @ids.nodes('/activity/row') n(x)
-CROSS APPLY(SELECT x.value('@session[1]','int') AS session_id,x.value('@login[1]','varchar(40)') AS session_generation,
- x.value('@request[1]','int') AS request_id,x.value('@started[1]','varchar(40)') AS request_generation,
- x.value('@handle[1]','varchar(128)') AS sql_handle,x.value('@begin[1]','int') AS statement_start,
- x.value('@end[1]','int') AS statement_end,x.value('@database[1]','int') AS database_id,
- x.value('@module[1]','int') AS module_id,x.value('@module_database[1]','int') AS module_database) i
-LEFT JOIN sys.dm_exec_sessions s ON s.session_id=i.session_id AND s.login_time=CAST(CONVERT(datetime2,i.session_generation,126) AS datetime)
-LEFT JOIN sys.dm_exec_requests r ON r.session_id=s.session_id AND r.request_id=i.request_id
- AND r.start_time=CAST(CONVERT(datetime2,i.request_generation,126) AS datetime) AND r.database_id=i.database_id
-OUTER APPLY sys.dm_exec_sql_text(CASE WHEN r.sql_handle=CONVERT(varbinary(64),i.sql_handle,2)
- AND i.module_id IS NULL AND(i.statement_start=-1 OR r.statement_start_offset=i.statement_start AND r.statement_end_offset=i.statement_end) THEN r.sql_handle END) t
-OUTER APPLY(SELECT CASE WHEN i.statement_start=-1 THEN DATALENGTH(t.text)
- WHEN i.statement_start<=DATALENGTH(t.text) AND(i.statement_end=-1 OR i.statement_end>=i.statement_start) THEN
- CASE WHEN i.statement_end=-1 OR CONVERT(bigint,i.statement_end)+2>DATALENGTH(t.text) THEN DATALENGTH(t.text)-i.statement_start
- ELSE CONVERT(bigint,i.statement_end)-i.statement_start+2 END END AS source_bytes) fragment
-"#;
-
-const PREVIOUS_BATCH_BODY: &str = r#"
-DECLARE /* culprit */ @ids xml=CONVERT(xml,@P1);
-SELECT /* culprit */ i.session_id,i.session_generation,
- CASE WHEN s.session_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM sys.dm_exec_requests r WHERE r.session_id=s.session_id) THEN 1 ELSE 0 END AS matched,
- t.encrypted,DATALENGTH(t.text) AS source_bytes,CASE WHEN DATALENGTH(t.text)<=@P2 THEN t.text END AS payload
-FROM @ids.nodes('/activity/row') n(x)
-CROSS APPLY(SELECT x.value('@session[1]','int') AS session_id,x.value('@login[1]','varchar(40)') AS session_generation,
- x.value('@last_start[1]','varchar(40)') AS last_request_start,x.value('@last_end[1]','varchar(40)') AS last_request_end) i
-LEFT JOIN sys.dm_exec_sessions s ON s.session_id=i.session_id AND s.login_time=CAST(CONVERT(datetime2,i.session_generation,126) AS datetime)
- AND s.last_request_start_time=CAST(CONVERT(datetime2,i.last_request_start,126) AS datetime) AND s.last_request_end_time=CAST(CONVERT(datetime2,i.last_request_end,126) AS datetime)
-LEFT JOIN sys.dm_exec_connections c ON c.session_id=s.session_id AND c.most_recent_session_id=s.session_id AND c.parent_connection_id IS NULL
-OUTER APPLY sys.dm_exec_sql_text(CASE WHEN NOT EXISTS(SELECT 1 FROM sys.dm_exec_requests r WHERE r.session_id=s.session_id) THEN c.most_recent_sql_handle END) t
-"#;
-
-pub fn details(previous: bool, policy: QueryPolicy) -> String {
-    let body = if previous { PREVIOUS_BATCH_BODY } else { CURRENT_SQL_BODY };
-    format!("{body}{}", policy.hints())
-}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum WaitScope {
     Database,

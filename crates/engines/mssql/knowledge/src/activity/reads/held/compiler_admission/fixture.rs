@@ -6,7 +6,7 @@ pub fn replies(row: Option<NativeRow>, enrich: bool) -> Vec<crate::session::Read
     let mut replies = vec![Ok(vec![context()]), Ok(vec![row.unwrap_or_else(context)])];
     if enrich {
         replies.extend([
-            Ok(vec![details(42, "SELECT * FROM dbo.orders WHERE id=42")]),
+            Ok(vec![details(0, "SELECT * FROM dbo.orders WHERE id=42")]),
             Ok(vec![crate::request_work::compiler::reads::fixture::row()]),
         ]);
     }

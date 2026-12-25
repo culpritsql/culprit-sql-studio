@@ -97,7 +97,7 @@ async fn shared_permission_gaps_keep_observed_waits_without_running_a_header_fun
         Ok(vec![boxed_context()]),
         Ok(vec![denied.clone()]),
         Ok(vec![wait()]),
-        Ok(vec![details(42, "INSERT dbo.work VALUES(1)")]),
+        Ok(vec![details(0, "INSERT dbo.work VALUES(1)")]),
         Ok(vec![metadata()]),
         Ok(vec![epoch(100)]),
         Ok(vec![boxed_context()]),
@@ -121,7 +121,7 @@ async fn missing_tempdb_database_identity_keeps_the_application_wait_without_rea
             Ok(vec![boxed_context()]),
             Ok(vec![missing.clone()]),
             Ok(vec![wait()]),
-            Ok(vec![details(42, "INSERT dbo.work VALUES(1)")]),
+            Ok(vec![details(0, "INSERT dbo.work VALUES(1)")]),
             Ok(vec![metadata()]),
             Ok(vec![epoch(100)]),
             Ok(vec![boxed_context()]),
@@ -194,7 +194,7 @@ async fn one_scan_population_can_preserve_app_pages_and_shared_tempdb_pages_with
     scripted[4] = Ok(vec![wait(), app.clone()]);
     scripted[5] = Ok(vec![participant(0, &wait()), participant(1, &app)]);
     scripted[6] = Ok(vec![tempdb_header(0), header(1, 4145)]);
-    scripted[7] = Ok(vec![details(42, "INSERT dbo.work VALUES(1)"), details(43, "INSERT dbo.orders VALUES(1)")]);
+    scripted[7] = Ok(vec![details(0, "INSERT dbo.work VALUES(1)")]);
     scripted[8] = Ok(vec![tempdb_header(0), header(1, 4145)]);
     scripted[9] = Ok(vec![participant(0, &wait()), participant(1, &app)]);
     let mut reader = native_reader(scripted);
@@ -209,10 +209,9 @@ async fn one_scan_population_can_preserve_app_pages_and_shared_tempdb_pages_with
         captured.snapshot.observations[1].target.as_ref().unwrap().scope,
         PageTargetScope::RequestDatabase
     ));
-    assert_eq!(
-        reader.session().calls.iter().filter(|call| call.sql.contains("FROM sys.dm_exec_requests r")).count(),
-        1
-    );
+    let texts = crate::statement_texts::query();
+    let scans = reader.session().calls.iter().filter(|call| call.sql != texts);
+    assert_eq!(scans.filter(|call| call.sql.contains("FROM sys.dm_exec_requests r")).count(), 1);
     let headers =
         reader.session().calls.iter().filter(|call| call.sql.contains("FROM sys.dm_db_page_info")).collect::<Vec<_>>();
     assert_eq!(headers.len(), 2);
@@ -310,7 +309,7 @@ async fn a_shared_subject_is_not_permission_to_inspect_other_foreign_databases()
         Ok(vec![boxed_context()]),
         Ok(vec![tempdb(None)]),
         Ok(vec![foreign]),
-        Ok(vec![details(42, "INSERT dbo.work VALUES(1)")]),
+        Ok(vec![details(0, "INSERT dbo.work VALUES(1)")]),
         Ok(vec![metadata()]),
         Ok(vec![epoch(100)]),
         Ok(vec![boxed_context()]),
@@ -349,7 +348,7 @@ async fn unavailable_shared_proof_does_not_remove_readable_application_pages_fro
     scripted[4] = Ok(vec![wait(), app.clone()]);
     scripted[5] = Ok(vec![participant(1, &app)]);
     scripted[6] = Ok(vec![header(0, 4145)]);
-    scripted[7] = Ok(vec![details(42, "INSERT dbo.work VALUES(1)"), details(43, "INSERT dbo.orders VALUES(1)")]);
+    scripted[7] = Ok(vec![details(0, "INSERT dbo.work VALUES(1)")]);
     scripted[8] = Ok(vec![header(0, 4145)]);
     scripted[9] = Ok(vec![participant(1, &app)]);
     scripted[13] = Ok(vec![denied]);
@@ -415,7 +414,7 @@ async fn managed_instance_product_version_twelve_uses_observed_function_support_
         Ok(vec![waiting.clone()]),
         Ok(vec![participant(0, &waiting)]),
         Ok(vec![header(0, 4144)]),
-        Ok(vec![details(42, "INSERT dbo.orders VALUES(1)")]),
+        Ok(vec![details(0, "INSERT dbo.orders VALUES(1)")]),
         Ok(vec![header(0, 4144)]),
         Ok(vec![participant(0, &waiting)]),
         Ok(vec![platform]),
