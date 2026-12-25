@@ -162,21 +162,23 @@ fn an_hour_with_a_gap_says_at_least_so_much_once_it_is_over() {
     assert_eq!((extent(3_000), extent(3_600)), (WorkExtent::Exact, WorkExtent::AtLeast));
 }
 
-/// The history of the limits has pages of its own for the same hour. That it was read up to the end says nothing about the
-/// statements.
+/// The history of the limits has pages of its own for the same hour, and so has a file or a sequence that was read in its
+/// last second. That it was read up to the end says nothing about the statements.
 #[test]
 fn what_another_source_read_of_the_hour_does_not_end_it() {
-    let mut covered = part(0, 600);
-    covered.add(&part(1_200, 3_600));
-    let limits = HourPage {
-        source: "limits".into(),
-        text_rules: None,
-        measured: [LedgerMeasure::SecondsRead].into(),
-        ..at(99, page(1, covered, &[]))
-    };
-    let last = HourPage { covered: part(0, 600), ..work(99, 30.0, 60.0) };
-    let state = judge(vec![work(96, 1.0, 9.0), work(97, 1.0, 9.0), work(98, 1.0, 9.0), last, limits], 99);
-    assert_eq!(compared(state).0.extent, WorkExtent::Exact);
+    let mut of_limits = part(0, 600);
+    of_limits.add(&part(1_200, 3_600));
+    for (measure, covered) in [(LedgerMeasure::SecondsRead, of_limits), (LedgerMeasure::Used, part(3_599, 3_600))] {
+        let limits = HourPage {
+            source: "limits".into(),
+            text_rules: None,
+            measured: [measure].into(),
+            ..at(99, page(1, covered, &[]))
+        };
+        let last = HourPage { covered: part(0, 600), ..work(99, 30.0, 60.0) };
+        let state = judge(vec![work(96, 1.0, 9.0), work(97, 1.0, 9.0), work(98, 1.0, 9.0), last, limits], 99);
+        assert_eq!(compared(state).0.extent, WorkExtent::Exact);
+    }
 }
 
 /// The share can only fall below the limit if the hour gets more than a usual one and more than four times the work of the

@@ -19,7 +19,8 @@ use std::{
 use ts_rs::TS;
 
 /// An hour of UTC, counted from 1970.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct UtcHour(pub i64);
 
 impl UtcHour {
@@ -64,7 +65,8 @@ impl UtcHour {
 }
 
 /// A day of UTC, counted from 1970.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct UtcDay(pub i64);
 
 impl UtcDay {
@@ -530,6 +532,8 @@ pub struct EarlierPages {
     pub hours: Vec<HourPage>,
     /// The weeks before them.
     pub older: Vec<OlderHours>,
+    /// The days of which the hours are gone, for what one source reads for weeks.
+    pub days: Vec<DayPage>,
 }
 
 /// What a source read since it last started over: how much each hour had at least.

@@ -6,6 +6,7 @@ use culprit_model::{
         FindingFacts, FindingRole, Impact, IndexAdviceRole, QueryRef, Subject, SubjectKind, VerificationBasis,
     },
     i18n::MessageValue,
+    outlook::LimitReading,
     t,
 };
 
@@ -18,6 +19,7 @@ use crate::{
         RateBasis,
         requirements::{self, Requirement},
     },
+    outlook::fullest,
 };
 
 #[derive(Clone, Copy)]
@@ -169,16 +171,19 @@ pub struct Findings<T = Finding> {
     pub listed: Vec<T>,
     /// The check found these too, but its list has room for the worst only. They are not gone.
     pub unlisted: Vec<FindingId>,
+    /// What it measured of things that can become full, also of those that are nearly empty.
+    pub limits: Vec<LimitReading>,
 }
 
 impl<T> Findings<T> {
     pub fn map<U>(self, map: impl FnMut(T) -> U) -> Findings<U> {
-        Findings { listed: self.listed.into_iter().map(map).collect(), unlisted: self.unlisted }
+        Findings { listed: self.listed.into_iter().map(map).collect(), unlisted: self.unlisted, limits: self.limits }
     }
 
     pub fn extend(&mut self, other: Self) {
         self.listed.extend(other.listed);
         self.unlisted.extend(other.unlisted);
+        self.limits.extend(other.limits);
     }
 }
 
@@ -190,7 +195,7 @@ impl<T> Default for Findings<T> {
 
 impl<T> From<Vec<T>> for Findings<T> {
     fn from(listed: Vec<T>) -> Self {
-        Self { listed, unlisted: Vec::new() }
+        Self { listed, unlisted: Vec::new(), limits: Vec::new() }
     }
 }
 
@@ -349,6 +354,11 @@ pub trait Diagnosis: Send + Sync {
     fn finding_family<'a>(&'a self, _: &Self::Case<'_>) -> &'a CheckId {
         &self.declaration().id
     }
+    /// What it can say of things that can become full. Later scans compare with it, so it doesn't matter how much of the
+    /// room is used. A check that judges no limit has nothing to say.
+    fn limits(&self, _: &Scan<'_>) -> Result<Vec<LimitReading>> {
+        Ok(Vec::new())
+    }
     /// Every case, the worst first. Leave none out because there are many: [`Diagnosis::list`] does that.
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>>;
     /// The list this case competes for, if a report has room for the worst only. The kit cuts the list and keeps the
@@ -374,6 +384,7 @@ pub fn run_diagnosis_with<D: Diagnosis, Receipt>(
     if !scan.runs(diagnosis.declaration()) {
         return Ok(found);
     }
+    found.limits = fullest(diagnosis.limits(scan)?);
     let mut places = BTreeMap::new();
     for decision in diagnosis.decide(scan)? {
         if let Some(WorstCases { most, of }) = diagnosis.list(&decision.case) {

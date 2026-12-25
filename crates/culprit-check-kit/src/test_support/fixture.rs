@@ -17,7 +17,7 @@ use culprit_model::{
 };
 
 use super::profile;
-use crate::{Contributed, Contributions, Scan, SharedCheck, engine_policy::AnalysisPolicies};
+use crate::{Contributed, Contributions, Scan, SharedCheck, engine_policy::AnalysisPolicies, outlook::EarlierLevels};
 
 /// Where every table lives unless a test says otherwise.
 pub(super) const SCHEMA: &str = "app";
@@ -322,6 +322,12 @@ pub struct FixtureScan {
 impl FixtureScan {
     pub fn with_policies(mut self, policies: AnalysisPolicies) -> Self {
         self.policies = policies;
+        self
+    }
+
+    /// What was read of its limits in the hours and days before.
+    pub fn with_earlier_levels(mut self, levels: EarlierLevels) -> Self {
+        self.contributions.earlier_levels = Some(levels);
         self
     }
 

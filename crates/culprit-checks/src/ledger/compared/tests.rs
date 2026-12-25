@@ -35,7 +35,7 @@ fn verdict(ranked: &RankedStatements, measure: WorkMeasure) -> Option<(HourCompa
 }
 
 fn earlier(hours: &[HourPage]) -> EarlierPages {
-    EarlierPages { hours: hours.to_vec(), older: vec![] }
+    EarlierPages { hours: hours.to_vec(), ..Default::default() }
 }
 
 fn compared(minutes: f64, saved: &[HourPage]) -> RankedStatements {

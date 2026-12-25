@@ -232,7 +232,7 @@ impl SynthesisProjection for NativeReplay<'_> {
             evaluated: false,
             earlier: earlier_hours,
             hours: Vec::new(),
-            scope: primary.source().target.telemetry_id()?,
+            read: collected_evidence::own::read_of(primary)?,
         };
         let meaning = declared_meaning(primary.source())?;
         if primary.source().query_history().is_some() {

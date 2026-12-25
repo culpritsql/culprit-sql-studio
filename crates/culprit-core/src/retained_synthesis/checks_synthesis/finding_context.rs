@@ -2,7 +2,10 @@
 //! Each source binds its own evidence to the unredacted finding.
 use super::{Finding, ReportPartsBuilder, ResolvedSnapshot, Result, RetainedAccess};
 use crate::{Report, analysis::cases::with_its_case};
-use culprit_checks::cause;
+use culprit_checks::{
+    cause,
+    ledger::{ReadInterval, page_of_levels},
+};
 use culprit_evidence::original_projection::finding::{FindingEvidence, FindingRows};
 use culprit_model::{
     derived_diagnosis::{CollectedAnalysisLimit, CollectedAnalysisLimitation},
@@ -24,8 +27,8 @@ pub(super) struct FindingContext<'a> {
     pub earlier: Option<&'a EarlierPages>,
     /// For later hours to be compared with.
     pub hours: Vec<AnalyzedHour>,
-    /// The telemetry ID of the database or the server that the original is about.
-    pub scope: String,
+    /// The database or the server that the original is about, and when it was read.
+    pub read: ReadInterval,
 }
 
 impl FindingContext<'_> {
@@ -47,11 +50,16 @@ impl FindingContext<'_> {
             catalog_inputs,
         })?;
         self.evaluated = true;
+        if self.earlier.is_some() {
+            let limits = report.assessments.iter().flat_map(|assessment| &assessment.limits);
+            let page = page_of_levels(self.read.clone(), &limits.cloned().collect::<Vec<_>>())?;
+            self.hours.extend(page.map(AnalyzedHour::from));
+        }
         let snapshot = ResolvedSnapshot::open(&report.snapshot, self.engine.roster(), self.engine.owner())?;
         for finding in &report.findings {
             let FindingEvidence { text, measured, links } = evidence(finding)?;
             let public = crate::redact::redact_finding_in(finding, &snapshot)?;
-            let identity = cause::identify(&self.scope, finding, |id| {
+            let identity = cause::identify(&self.read.scope, finding, |id| {
                 let queries = &report.snapshot.workload.as_ref()?.queries;
                 queries.iter().find(|query| query.id == id).map(Into::into)
             })?;

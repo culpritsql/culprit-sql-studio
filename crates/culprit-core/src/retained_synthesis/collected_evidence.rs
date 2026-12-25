@@ -14,7 +14,7 @@ use culprit_evidence::original_projection::coverage::RetainedCoverage;
 use culprit_evidence::original_projection::window::history::index::{HistoryInput, QueryHistory};
 use culprit_model::derived_diagnosis::{CollectedAnalysisLimitation, CollectedQueryInput, CollectedQueryPopulation};
 use culprit_model::{
-    Digest, Environment, SourceId, UtcInstant,
+    Environment, SourceId, UtcInstant,
     analysis_provenance::AnalysisOrigin,
     ledger::EarlierPages,
     locate_error,
@@ -283,8 +283,7 @@ fn hour_of(
         source: source.source.clone(),
         query_ids: recorded.query_ids,
         recording: recorded.recording,
-        read_at: UtcInstant::parse(capture.collected_until()).map_err(|_| locate_error!(invalid()))?,
-        input: Digest::json(capture.original()).map_err(|_| locate_error!(invalid()))?,
+        ..own::read_of(capture)?
     };
     let Some(mut page) = ledger::page_of(read, ranked)? else { return Ok(None) };
     let Some(hour) = page.hour.start() else { return Ok(None) };

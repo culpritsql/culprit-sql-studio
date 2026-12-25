@@ -53,6 +53,7 @@ pub mod measurement;
 mod named_fields;
 pub mod native_counters;
 pub mod native_failures;
+pub mod outlook;
 #[cfg(not(culprit_browser_catalog))]
 pub mod period;
 pub mod plan;

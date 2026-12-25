@@ -17,6 +17,12 @@ pub struct AnalyzedHour {
     pub recorded: Option<RecordedHour>,
 }
 
+impl From<HourPage> for AnalyzedHour {
+    fn from(page: HourPage) -> Self {
+        Self { page, next: None, recorded: None }
+    }
+}
+
 /// The collector keeps it until the incidents of the statements are up to date.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]

@@ -270,6 +270,47 @@ fn a_resource_history_goes_on_from_its_own_hour_and_the_one_before_it() {
     write(&mut journal, vec![of_the_database(498), of_the_database(499), of_the_database(500), whole(500, 1.0)]);
     let mut found = journal.with_conn(|conn| to_compare(conn, &source, &[])).unwrap();
     found.hours.sort_by_key(|page| page.hour);
-    assert!(found.older.is_empty());
-    assert_eq!(found.hours, [of_the_database(499), of_the_database(500)]);
+    assert_eq!(found, EarlierPages { hours: vec![of_the_database(499), of_the_database(500)], ..Default::default() });
+}
+
+/// The saved state of a database, read ten minutes after this hour.
+fn saved_state(hour: i64) -> CollectionDescription {
+    let at = culprit_model::format::iso_from_epoch((hour * 3_600 + 600) as f64);
+    CollectionDescription {
+        observation: culprit_core::telemetry::SourceObservation::plain_snapshot(
+            culprit_protocol::StateSnapshotDescription {
+                dataset: culprit_core::telemetry::SnapshotDataset::Operational,
+                observed_from: at.clone(),
+                observed_until: at,
+                records: 0,
+                sources: Vec::new(),
+            },
+        ),
+        ..resource_history(hour)
+    }
+}
+
+#[test]
+fn a_saved_state_gets_every_hour_and_day_of_its_own_source() {
+    let root = tempfile::tempdir().unwrap();
+    let mut journal = journal(root.path());
+    let source = saved_state(24 * 500);
+    let scope = source.target.telemetry_id().unwrap();
+    let own = source.partition.logical_source_id(&source.target, &source.source).unwrap();
+    let of = |name: &str, hour| HourPage { scope: scope.clone(), source: name.into(), ..whole(hour, 1.0) };
+    let found = |journal: &Journal| journal.with_conn(|conn| to_compare(conn, &source, &[])).unwrap();
+
+    write(&mut journal, (470..500).map(|day| of("another", day * 24)).collect());
+    assert_eq!(found(&journal), EarlierPages::default(), "its own source read no limit yet");
+    for day in 470..500 {
+        write(&mut journal, vec![of(&own, day * 24)]);
+    }
+    let EarlierPages { hours, days, older } = found(&journal);
+    assert!(older.is_empty());
+    assert!(hours.iter().map(|page| &page.source).chain(days.iter().map(|page| &page.source)).all(|read| *read == own));
+    let mut read: Vec<_> =
+        hours.iter().map(|page| page.hour.in_day().0).chain(days.iter().map(|page| page.day)).collect();
+    read.sort();
+    assert_eq!(read, (470..500).map(UtcDay).collect::<Vec<_>>());
+    assert_eq!(days.len(), 30 - usize::from(rules::DAYS_WITH_HOURS));
 }

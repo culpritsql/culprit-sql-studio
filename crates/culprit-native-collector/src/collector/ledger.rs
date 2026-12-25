@@ -7,8 +7,10 @@ use crate::collector::outbox::{
 use culprit_checks::ledger::{self as rules, DAYS_KEPT, DaysBefore, HoursBefore, LedgerPages, PageSize, Saving, Taken};
 use culprit_core::telemetry::{CollectionDescription, ExportedRecord};
 use culprit_model::{
-    Result,
+    Result, UtcInstant,
+    error_detail::DeliveryProblem,
     ledger::{DayPage, EarlierPages, HourPage, UtcDay, UtcHour},
+    locate_error,
 };
 use culprit_protocol::{OutboxLimits, blocking::LongRequest};
 use std::collections::{BTreeMap, BTreeSet};
@@ -40,6 +42,9 @@ pub(crate) fn to_compare(
     if let Some(from) = source.recorded_from(rows.iter().map(|row| &row.record)) {
         return rules::read_earlier(&SavedPages(conn), own, UtcHour::containing(&from));
     }
+    if let Some(snapshot) = source.observation.snapshot() {
+        return of_same_source(conn, source, &snapshot.observed_until);
+    }
     let samples = source.observation.samples();
     let Some(window) = samples.and_then(|read| rules::hours_for_limits(read.from(), read.until())) else {
         return Ok(EarlierPages::default());
@@ -49,6 +54,23 @@ pub(crate) fn to_compare(
         Ok::<_, culprit_model::error::Error>(hours)
     })?;
     Ok(EarlierPages { hours, ..EarlierPages::default() })
+}
+
+/// Everything that a source read before about limits. Most sources know none, and then nothing is read.
+fn of_same_source(conn: &JournalRead<'_>, source: &CollectionDescription, until: &str) -> Result<EarlierPages> {
+    let scope = source.target.telemetry_id()?;
+    let own = source.partition.logical_source_id(&source.target, &source.source)?;
+    if !saved::saved_hours(conn, &scope)?.iter().any(|page| page.source == own) {
+        return Ok(EarlierPages::default());
+    }
+    let until = UtcInstant::parse(until).map_err(|_| locate_error!(DeliveryProblem::Integrity.error()))?;
+    let today = UtcHour::containing(&until).in_day().0;
+    let window = DaysBefore { before: today.earlier(-1), days: DAYS_KEPT };
+    let pages = SavedPages(conn);
+    let (mut hours, mut days) = (pages.hours(&scope, window.hours())?, pages.days(&scope, window)?);
+    hours.retain(|page| page.source == own);
+    days.retain(|page| page.source == own);
+    Ok(EarlierPages { hours, days, ..EarlierPages::default() })
 }
 
 /// The caller's transaction also saves the result that the numbers come from. The same evidence again changes nothing.

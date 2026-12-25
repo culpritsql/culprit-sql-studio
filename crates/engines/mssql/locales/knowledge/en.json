@@ -605,6 +605,7 @@
   "check.storage_capacity.title.allocated": "{name} uses {used} of {capacity} currently allocated space",
   "check.storage_capacity.title.available": "{name} uses {used} of {capacity} available allocation",
   "check.storage_capacity.title.configured": "{name} uses {used} of {capacity} configured capacity",
+  "check.storage_capacity.title.course": "{name} is full in {days}",
   "check.storage_capacity.verify": "Compare used/free allocation, growth settings and any log reuse reason in subsequent scans during representative load. Confirm writes can proceed and filesystem space remains available.",
   "check.sync_stats_refresh.fix.async_off": "Enable AUTO_UPDATE_STATISTICS_ASYNC so compiling queries use existing statistics immediately while a background worker refreshes stale histograms, and schedule off-peak UPDATE STATISTICS jobs for volatile tables.",
   "check.sync_stats_refresh.fix.async_on": "Schedule proactive off-peak UPDATE STATISTICS on high-churn tables or filtered statistics so automatic refreshes do not pile up during peak traffic.",

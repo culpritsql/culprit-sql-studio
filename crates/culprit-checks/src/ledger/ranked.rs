@@ -42,6 +42,7 @@ pub fn is_history_of(database: &str, scope: &str) -> bool {
 }
 
 /// Where an interval was read. Together with its hour it names the page.
+#[derive(Clone, Debug, PartialEq)]
 pub struct ReadInterval {
     pub scope: String,
     pub source: String,

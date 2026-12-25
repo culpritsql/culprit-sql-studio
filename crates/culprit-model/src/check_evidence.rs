@@ -69,6 +69,11 @@ pub struct CheckAssessment {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(as = "Option<Vec<crate::FindingId>>", optional)]
     pub unlisted: Vec<crate::FindingId>,
+    /// What the check measured of things that can become full. Whoever keeps the hours of a database saves it for later
+    /// analyses. It isn't part of a report.
+    #[serde(skip)]
+    #[ts(skip)]
+    pub limits: Vec<crate::outlook::LimitReading>,
 }
 
 impl CheckAssessment {
@@ -127,6 +132,7 @@ mod tests {
             reason_about: Vec::new(),
             assessed_queries: Vec::new(),
             unlisted: Vec::new(),
+            limits: Vec::new(),
         };
         let list = [
             item("a", CheckStatus::Assessed, None),
@@ -150,6 +156,7 @@ mod tests {
             reason_about: ids.iter().map(|id| crate::FindingId::parse(id).unwrap()).collect(),
             assessed_queries: Vec::new(),
             unlisted: Vec::new(),
+            limits: Vec::new(),
         };
         assert!(about(&[]).doubts("a:1"));
         assert!(about(&["a:1", "a:2"]).doubts("a:2"));
@@ -166,6 +173,7 @@ mod tests {
             reason_about: Vec::new(),
             assessed_queries: Vec::new(),
             unlisted: ids.iter().map(|id| crate::FindingId::parse(id).unwrap()).collect(),
+            limits: Vec::new(),
         };
         assert_eq!(unlisted_findings(&[unlisted(&[]), unlisted(&[])]), None);
         let said = |more: usize| Some(crate::t!("model.findings.unlisted", n = more, count = more.to_string()));

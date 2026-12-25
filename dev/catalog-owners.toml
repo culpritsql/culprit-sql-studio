@@ -1420,6 +1420,7 @@ prefixes = [
   "check.log_volume.verify.",
   "check.network_wait.",
   "check.operational_errors.",
+  "check.outlook.",
   "check.over_indexed.",
   "check.overlapping_index.",
   "check.parameter_sensitive.",

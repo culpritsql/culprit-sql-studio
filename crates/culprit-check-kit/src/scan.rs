@@ -2,8 +2,10 @@ use crate::{
     CheckDecl, SharedCheck,
     captured::Captured,
     engine_policy::{AnalysisPolicies, EngineAnalysisPolicy, PlanAnalysisPolicy},
+    outlook::{Course, EarlierLevels},
 };
 use culprit_model::finding::DashboardSignalSlot;
+use culprit_model::outlook::LimitReading;
 use culprit_model::workload::QueryStat;
 use culprit_model::{
     CheckPlans, Engine, EngineOwners, EngineRefusal, Environment, GenericSection, JobEntryRow, JobsSection, Metric,
@@ -123,6 +125,8 @@ pub struct Contributions {
     pub whole_server: Option<SharedResourceIdentity>,
     /// What a saved capture brought itself. `None` for a scan, which is about everything that it has.
     pub captured: Option<Captured>,
+    /// How full the limits of this database were before. `None` where nobody keeps the hours.
+    pub earlier_levels: Option<EarlierLevels>,
 }
 
 impl Contributions {
@@ -189,6 +193,11 @@ impl<'s> Scan<'s> {
     /// The server, pool, cluster or node that all of the evidence is about. `None` for a scan of one database.
     pub fn whole_server(&self) -> Option<&'s SharedResourceIdentity> {
         self.contributions.whole_server.as_ref()
+    }
+
+    /// Where this limit is going, or `None` where nobody keeps the hours.
+    pub fn course(&self, reading: &LimitReading) -> Option<Course> {
+        self.contributions.earlier_levels.as_ref().map(|earlier| earlier.course(reading))
     }
 
     /// What this scan's engine answers about its own evidence, if it registered a policy.

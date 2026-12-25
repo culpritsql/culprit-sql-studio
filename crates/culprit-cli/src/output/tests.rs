@@ -1808,6 +1808,7 @@ fn redacted_report_masks_summary_identities_nested_operational_fields_and_snapsh
         reason_about: Vec::new(),
         assessed_queries: vec![],
         unlisted: Vec::new(),
+        limits: Vec::new(),
     }];
 
     // Nested task_space canaries.

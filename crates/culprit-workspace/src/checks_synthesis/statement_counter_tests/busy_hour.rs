@@ -114,7 +114,7 @@ async fn the_incident_of_a_busy_hour_names_its_statement_with_the_text_from_anot
     let (hour_read, texts_read) = (counters.verified_original().unwrap(), texts.verified_original().unwrap());
     let originals = [&hour_read, &texts_read];
     let before = calm(&analyzed(&originals, &EarlierPages::default()).page);
-    let hour = analyzed(&originals, &EarlierPages { hours: before.clone(), older: vec![] });
+    let hour = analyzed(&originals, &EarlierPages { hours: before.clone(), ..Default::default() });
     let incident = opened(&hour_read, &hour, before);
     let heavy = incident.signal.heavy_statement().unwrap();
     assert_eq!(heavy.queries.len(), 2, "one statement for both users");

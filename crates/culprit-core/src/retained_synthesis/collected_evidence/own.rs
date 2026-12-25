@@ -12,9 +12,9 @@ use crate::{
     },
     waits::PressureNative,
 };
-use culprit_check_kit::evidence::limit_is_reached;
+use culprit_check_kit::{evidence::limit_is_reached, outlook::EarlierLevels};
 use culprit_checks::{
-    ledger::{ReadInterval, SeenLimits, see_limits},
+    ledger::{ReadInterval, SeenLimits, levels_before, see_limits},
     replica_lag::{Lasting, missing_confirmation},
 };
 use culprit_evidence::original_projection::{
@@ -114,6 +114,11 @@ impl<'a> Beside<'a> {
         earlier: Option<&'a EarlierPages>,
     ) -> Result<Self> {
         Ok(Self { before: preceding_replication(selection)?, history: history_beside(selection)?, earlier })
+    }
+
+    /// How full the limits were that the same source read before.
+    pub fn levels(&self, original: &NativeProjection<'_>) -> Result<Option<EarlierLevels>> {
+        self.earlier.map(|earlier| Ok(levels_before(&read_of(original)?, earlier))).transpose()
     }
 }
 
@@ -569,17 +574,8 @@ pub(crate) fn write_limits(
         }
         samples.push((moment(&sample.at)?, limits));
     }
-    let read = ReadInterval {
-        scope: source.target.telemetry_id()?,
-        // Each readable copy of a database has a history of its own.
-        source: source.partition.logical_source_id(&source.target, &source.source)?,
-        query_ids: QueryIdGeneration::InTarget,
-        recording: IntervalRecording::Throughout,
-        read_at: moment(original.collected_until())?,
-        input: Digest::json(original.original()).map_err(|_| locate_error!(invalid()))?,
-    };
-    let before = beside.earlier.map_or(&[][..], |earlier| &earlier.hours);
-    let SeenLimits { pages, lately } = see_limits(&read, &moment(header.until())?, samples, before)?;
+    let saved = beside.earlier.map_or(&[][..], |earlier| &earlier.hours);
+    let SeenLimits { pages, lately } = see_limits(&read_of(original)?, &moment(header.until())?, samples, saved)?;
     snapshot.pressure.get_or_insert_with(Pressure::default).base.limits = Some(lately);
     let complete = original.is_read_complete() && header.can_advance_history_window();
     let outcome = SourceState::Collected.recorded_outcome(SourceId::parse(&source.source)?, complete);
@@ -590,6 +586,21 @@ pub(crate) fn write_limits(
         }
     }
     Ok(pages)
+}
+
+/// Where and when a capture was read, for the pages of the ledger. What a history says of its own IDs and of its
+/// recording belongs to one interval of it.
+pub(crate) fn read_of(original: &NativeProjection<'_>) -> Result<ReadInterval> {
+    let source = original.source();
+    Ok(ReadInterval {
+        query_ids: QueryIdGeneration::InTarget,
+        recording: IntervalRecording::Throughout,
+        scope: source.target.telemetry_id()?,
+        // Each readable copy of a database has a history of its own.
+        source: source.partition.logical_source_id(&source.target, &source.source)?,
+        read_at: UtcInstant::parse(original.collected_until()).map_err(|_| locate_error!(invalid()))?,
+        input: Digest::json(original.original()).map_err(|_| locate_error!(invalid()))?,
+    })
 }
 
 /// The samples that reached the limit. A finding can also rest on what earlier captures measured, and then the newest

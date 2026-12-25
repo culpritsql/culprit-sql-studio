@@ -1,10 +1,11 @@
 //! Which numbered keys can run out: sequences near their end, and 32-bit keys of large tables.
 use super::*;
+use culprit_check_kit::outlook::{EarlierLevel, EarlierLevels};
 use culprit_check_kit::test_support::{
     ScanFixture, findings,
     profile::{PROFILE, capabilities},
 };
-use culprit_model::{Profile, finding::Finding, profile::CapabilityProfile};
+use culprit_model::{Profile, finding::Finding, ledger::UtcHour, profile::CapabilityProfile};
 
 const ANY_INTEGER: CapabilityProfile =
     CapabilityProfile { enforces_integer_column_bounds: false, ..capabilities(false) };
@@ -110,4 +111,35 @@ fn a_sequence_is_judged_without_the_tables_and_indexes() {
 
     let near = found(ScanFixture::healthy(), vec![sequence(None, "990000")], false);
     assert_eq!(near.len(), 1);
+}
+
+/// A sequence that has given out `now` of its million numbers, `per_day` of them on each of the last 30 days.
+fn growing(now: u32, per_day: u32) -> Vec<Finding> {
+    let fixture = ScanFixture::healthy().admit();
+    let noon = UtcHour::containing(&fixture.base().fields().taken_at);
+    let level = |days: u32| {
+        let last = f64::from(now) - f64::from(days * per_day);
+        EarlierLevel { at: noon.earlier(i64::from(days) * 24), last, highest: last }
+    };
+    let limit = CauseSubject::Limit { limit: "sequence".into(), of: Some("app.numbers".into()) };
+    let fixture =
+        fixture.with_earlier_levels(EarlierLevels::new(noon, [(limit, (1..=30).map(level).collect())].into()));
+    let evidence = CapacityEvidence {
+        sequences: vec![sequence(None, &now.to_string())],
+        partitions: Vec::new(),
+        index_catalog: true,
+    };
+    findings(&fixture, &SequenceCapacityDiagnosis::bind(fixture.contributed(evidence)))
+}
+
+#[test]
+fn a_sequence_is_reported_as_long_before_its_end_as_a_new_type_takes() {
+    let said = |now, per_day| growing(now, per_day).pop().map(|finding| (finding.title.clone(), finding.severity));
+    let title = |days: &str| format!("app.numbers reaches its numeric limit in {days}");
+    assert_eq!(said(600_000, 10_000), Some((title("about 40 days"), Severity::Low)));
+    assert_eq!(said(700_000, 10_000), Some((title("about 30 days"), Severity::Medium)));
+    assert_eq!(said(600_000, 4_000), None, "100 days are enough time");
+    assert_eq!(said(600_000, 0), None);
+    let summary = growing(600_000, 10_000).pop().unwrap().summary;
+    assert!(summary.ends_with("At the speed of the last 30 days, nothing is left in about 40 days."), "{summary}");
 }

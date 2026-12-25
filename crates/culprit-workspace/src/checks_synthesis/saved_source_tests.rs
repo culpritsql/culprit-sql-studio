@@ -12,7 +12,7 @@ use culprit_model::{
     SharedResourceIdentity, SharedResourceKind, StateSourceCoverage,
     check_evidence::CheckStatus,
     derived_diagnosis::{DerivedOutputCoverage, EvidenceUse},
-    ledger::EarlierPages,
+    ledger::{EarlierPages, HourPage},
     native_counters::{CounterUnit, NativeCounterSample, NativeCounterSet},
     resources::{DataIoAccounting, ResourceLimitBasis, SequenceCapacity},
     t,
@@ -21,7 +21,7 @@ use culprit_mssql::focused_recipe;
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::{
-    CollectionTarget, SampleHistoryDescription, SourcePartition,
+    AnalyzedHour, CollectionTarget, SampleHistoryDescription, SourcePartition,
     recipes::RecipeSubject,
     saved_scan::{CaptureSubject, SavedSource, ScanUse},
 };
@@ -261,6 +261,37 @@ async fn a_saved_sequence_is_reported_near_its_end_without_the_tables_and_indexe
 
     let (coverage, found) = published(mssql_sequence("5000")).await;
     assert_eq!(coverage, DerivedOutputCoverage::Evaluated);
+    assert!(found.is_empty(), "{found:?}");
+}
+
+/// What is said about the sequence today, if it gave out this many numbers on each of the last 30 days.
+async fn sequence_after_a_month(per_day: i64) -> Vec<culprit_core::Finding> {
+    let policy = policy();
+    let mut kept = EarlierPages::default();
+    let mut found = Vec::new();
+    for day in (0..=30).rev() {
+        let (source, rows) = mssql_sequence(&(1_300_000_000 - day * per_day).to_string());
+        let capture = seal_operational(source, rows).await;
+        let original = capture.verified_original().unwrap();
+        let replayed = policy.replay(&[&original], RECORDED_AT, &display(), vec![], after(&kept)).unwrap();
+        let [AnalyzedHour { page, .. }] = <[AnalyzedHour; 1]>::try_from(replayed.hours).unwrap();
+        kept.hours.push(HourPage { hour: page.hour.earlier(day * 24), ..page });
+        found = replayed.diagnosis.findings;
+    }
+    // A finding leads to the saved row that it rests on.
+    assert!(found.iter().all(|row| !row.inputs.is_empty()));
+    found.into_iter().map(|row| row.finding).collect()
+}
+
+#[tokio::test]
+async fn a_saved_sequence_is_reported_weeks_before_its_end_if_the_days_before_show_its_speed() {
+    let found = sequence_after_a_month(20_000_000).await;
+    let [finding] = found.as_slice() else { panic!("{}", found.len()) };
+    assert_eq!(finding.id.to_string(), "sequence-capacity:dbo.order_no");
+    assert_eq!(finding.title, "dbo.order_no reaches its numeric limit in about 43 days");
+    assert!(sequence_after_a_month(1_000_000).await.is_empty(), "there are years left");
+    // Nobody keeps the hours of a capture that somebody opens.
+    let (_, found) = published(mssql_sequence("1300000000")).await;
     assert!(found.is_empty(), "{found:?}");
 }
 

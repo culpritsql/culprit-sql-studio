@@ -86,7 +86,7 @@ pub fn run(fixture: &FixtureScan, check: &dyn Check) -> Run {
     let (scan, declaration) = (fixture.scan(), check.declaration());
     assert!(scan.runs(declaration), "{} is not for this engine", declaration.id);
     match check.run(&scan) {
-        Ok(Findings { listed: found, unlisted }) => {
+        Ok(Findings { listed: found, unlisted, .. }) => {
             Run { found, unlisted, looked: declaration.can_assess_absence(&scan), refused: None }
         }
         Err(refused) => Run { found: Vec::new(), unlisted: Vec::new(), looked: false, refused: Some(refused) },

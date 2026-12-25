@@ -6,13 +6,16 @@ use std::sync::LazyLock;
 use culprit_check_kit::{
     Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence, MetricEvidence, MetricValue, Scan,
     SharedCheck, Verdict, Wording, Words,
+    outlook::Course,
     partition_tail::{ExpiringPartition, expiring_partition_words},
     workload_finding::number,
 };
 use culprit_model::catalog::{ColumnInfo, IndexStat, TableStat};
+use culprit_model::cause::CauseSubject;
 use culprit_model::finding::{
     CatalogObjectRef, Category, Confidence, DashboardSignalSlot, FindingFacts, FindingRole, Subject, SubjectKind,
 };
+use culprit_model::outlook::{Goes, LimitReading};
 use culprit_model::resources::{LowSequenceHeadroom, SequenceCapacity};
 use culprit_model::snapshot::SnapshotBaseFields;
 use culprit_model::{CheckId, Engine, EngineOwners, Fix, Result, Severity, Unit, format, key, t};
@@ -54,7 +57,7 @@ impl SequenceCapacityDiagnosis {
 }
 
 pub enum NearLimit<'s> {
-    Sequence { sequence: SequenceCapacity, remaining: u128, severity: Severity },
+    Sequence { sequence: SequenceCapacity, remaining: u128, severity: Severity, course: Option<Course> },
     Partition(ExpiringPartition),
     Int32Key { table: &'s TableStat, column: &'s ColumnInfo, index: &'s IndexStat, rows: f64, severity: Severity },
 }
@@ -74,17 +77,28 @@ impl Diagnosis for SequenceCapacityDiagnosis {
         }
     }
 
+    fn limits(&self, scan: &Scan<'_>) -> Result<Vec<LimitReading>> {
+        Ok(scan.contribution(&self.evidence)?.sequences.iter().filter_map(reading).collect())
+    }
+
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
         let evidence = scan.contribution(&self.evidence)?;
         let mut cases: Vec<_> = evidence
             .sequences
             .iter()
             .filter_map(|seq| {
-                let (remaining, severity) = match seq.low_headroom()? {
-                    LowSequenceHeadroom::FewSteps(steps) => (u128::from(steps), Severity::Medium),
-                    LowSequenceHeadroom::SmallFraction(steps) => (steps, Severity::Low),
-                };
-                Some(NearLimit::Sequence { sequence: seq.clone(), remaining, severity })
+                let low = seq.low_headroom().map(|low| match low {
+                    LowSequenceHeadroom::FewSteps(_) => Severity::Medium,
+                    LowSequenceHeadroom::SmallFraction(_) => Severity::Low,
+                });
+                let course = reading(seq).and_then(|reading| {
+                    let course = scan.course(&reading)?;
+                    Some((course, course.severity(&reading)?))
+                });
+                let severity = low.max(course.map(|(_, severity)| severity))?;
+                let (remaining, _) = seq.remaining()?;
+                let course = course.map(|(course, _)| course);
+                Some(NearLimit::Sequence { sequence: seq.clone(), remaining, severity, course })
             })
             .collect();
         if !scan.engine().spec().supports_vacuum_and_not_valid_constraints() {
@@ -118,6 +132,20 @@ impl Diagnosis for SequenceCapacityDiagnosis {
 }
 
 culprit_check_kit::diagnose!(SequenceCapacityDiagnosis);
+
+/// A key needs another type, in its table and in all that refer to it. Nobody does that in a week.
+const WARN_DAYS: u16 = 90;
+
+fn reading(sequence: &SequenceCapacity) -> Option<LimitReading> {
+    let (remaining, room) = sequence.remaining()?;
+    Some(LimitReading {
+        limit: CauseSubject::Limit { limit: "sequence".into(), of: Some(sequence.name.clone()) },
+        used: room.saturating_sub(remaining) as f64,
+        room: room as f64,
+        goes: Goes::Up,
+        warn_days: WARN_DAYS,
+    })
+}
 
 /// Large tables (`>= 100M` rows) whose single-column primary key is a 32-bit signed integer (`int`, `integer`, `int4`,
 /// `serial`), when not already covered by an explicit `operations.sequences` entry.
@@ -271,10 +299,13 @@ fn decision(case: NearLimit<'_>) -> Decision<NearLimit<'_>> {
 
 fn words(case: &NearLimit<'_>) -> Words {
     let mut words = match case {
-        NearLimit::Sequence { sequence: seq, remaining, .. } => {
+        NearLimit::Sequence { sequence: seq, remaining, course, .. } => {
             let steps = format::count(*remaining as f64);
             Words {
-                title: t!("check.sequence_capacity.title", name = &seq.name, steps = &steps),
+                title: match course.and_then(Course::days) {
+                    Some(days) => t!("check.sequence_capacity.title.course", name = &seq.name, days = days),
+                    None => t!("check.sequence_capacity.title", name = &seq.name, steps = &steps),
+                },
                 summary: [
                     t!(
                         "check.sequence_capacity.summary.recorded",
@@ -288,7 +319,9 @@ fn words(case: &NearLimit<'_>) -> Words {
                     } else {
                         t!("check.sequence_capacity.summary.observed")
                     },
-                    t!("check.sequence_capacity.summary.not_a_forecast"),
+                    course
+                        .and_then(Course::sentence)
+                        .unwrap_or_else(|| t!("check.sequence_capacity.summary.not_a_forecast")),
                 ]
                 .join(" "),
                 impact_label: t!("check.sequence_capacity.impact", steps = &steps),

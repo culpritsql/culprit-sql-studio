@@ -16,6 +16,7 @@ mod failing_hour;
 mod growth;
 mod heavy_hour;
 mod incident;
+mod levels;
 mod limits;
 mod long_run;
 mod older;
@@ -37,6 +38,7 @@ pub use incident::{
     AfterHour, COMES_BACK_WITHIN, OpenIncident, after_hour, comes_back, hours_to_follow, is_normal_by_now, opening,
     whole_hour,
 };
+pub use levels::{levels_before, page_of_levels};
 pub use limits::{SeenLimits, hours_for_limits, see_limits};
 pub use long_run::{KNOWN_RUN_LEAST_MS, usual_run};
 pub use older::read_earlier;

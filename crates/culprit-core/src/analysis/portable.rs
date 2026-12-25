@@ -96,7 +96,7 @@ pub fn analyze_portable_snapshot(
             );
         }
     }
-    let mut findings = context.with_unlisted(findings);
+    let mut findings = context.with_the_rest(findings);
     findings.extend(context.extensions(extra, ids)?);
     Ok(findings)
 }

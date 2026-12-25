@@ -1,8 +1,11 @@
 use culprit_model::Counter;
 use std::collections::BTreeMap;
 
+use culprit_check_kit::outlook::{EarlierLevel, EarlierLevels};
 use culprit_check_kit::test_support::{assert_reports, findings, severity};
-use culprit_model::{Severity, file_kind::FileKind, finding::Finding, resources::FileScope};
+use culprit_model::{
+    Severity, cause::CauseSubject, file_kind::FileKind, finding::Finding, ledger::UtcHour, resources::FileScope,
+};
 
 use super::healthy;
 use crate::{
@@ -112,4 +115,39 @@ fn storage_checks_change_their_mind_at_the_stated_values() {
     assert_eq!(severity(page_latches(1_000.0, 10_000.0, Some(60_000.0))), Some(Medium));
     assert_eq!(severity(page_latches(1_000.0, 10_000.0, Some(600_000.0))), Some(High));
     assert_eq!(severity(page_latches(1_000_000.0, 10_000_000.0, None)), Some(Low), "its days are unknown");
+}
+
+/// A file or log with 60 of its 100 bytes in use, after ten days with these highest values.
+fn filling(kind: FileKind, grows: bool, highest: impl Fn(u32) -> f64) -> Vec<Finding> {
+    let fixture = healthy().admit();
+    let now = UtcHour::containing(&fixture.base().fields().taken_at);
+    let level = |days: u32| {
+        let highest = highest(days);
+        EarlierLevel { at: now.earlier(i64::from(days) * 24), last: highest, highest }
+    };
+    let limit = CauseSubject::Limit { limit: "storage".into(), of: Some("orders-file".into()) };
+    let fixture = fixture.with_earlier_levels(EarlierLevels::new(now, [(limit, (1..=10).map(level).collect())].into()));
+    let readings = file(kind, 60, grows, None);
+    findings(&fixture, &StorageCapacityDiagnosis::bind(fixture.contributed(readings)))
+}
+
+#[test]
+fn a_file_is_reported_weeks_before_it_is_full() {
+    let grows = |days: u32| 60.0 - f64::from(days) * 2.0;
+    let [finding] = &filling(FileKind::Data, false, grows)[..] else { panic!("one file") };
+    assert_eq!((finding.title.as_str(), finding.severity), ("orders is full in about 20 days", Severity::Low));
+    assert!(finding.summary.contains("At the speed of the last 10 days"), "{}", finding.summary);
+
+    assert!(filling(FileKind::Data, false, |_| 60.0).is_empty());
+    assert!(filling(FileKind::Data, true, grows).is_empty(), "nobody knows how large the disk is");
+    // One large load, and nothing since.
+    assert!(filling(FileKind::Data, false, |days| if days > 4 { 20.0 } else { 60.0 }).is_empty());
+}
+
+#[test]
+fn a_log_counts_with_the_highest_value_of_each_day() {
+    // Now it's at 60, but it was at 80 yesterday, and it's emptied every day.
+    assert!(filling(FileKind::Log, false, |_| 80.0).is_empty());
+    let [finding] = &filling(FileKind::Log, false, |days| 82.0 - f64::from(days) * 2.0)[..] else { panic!("one log") };
+    assert_eq!((finding.title.as_str(), finding.severity), ("orders is full in about 10 days", Severity::Medium));
 }

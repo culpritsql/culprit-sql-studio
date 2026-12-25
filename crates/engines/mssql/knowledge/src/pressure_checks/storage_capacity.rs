@@ -4,14 +4,17 @@ use crate::MssqlCheck;
 use std::sync::LazyLock;
 
 use super::allocation::{Allocation, AllocationReading, CAPACITY_SOURCES};
+use culprit_check_kit::outlook::Course;
 use culprit_check_kit::{
     Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence, MetricEvidence, MetricValue, Scan, Tense,
     Verdict, Wording, Words,
     evidence::requirements::{Observation, Requirement},
     workload_finding::number,
 };
+use culprit_model::cause::CauseSubject;
 use culprit_model::file_kind::FileKind;
 use culprit_model::finding::{Actionability, Category, Confidence, DashboardSignalSlot, Subject, SubjectKind};
+use culprit_model::outlook::{Goes, LimitReading};
 use culprit_model::resources::FileScope;
 use culprit_model::{Fix, Result, Severity, Unit, format, key, t};
 use culprit_model::{i18n::MessageValue, message};
@@ -50,12 +53,21 @@ impl Diagnosis for StorageCapacityDiagnosis {
         &DECLARATION
     }
 
+    fn limits(&self, scan: &Scan<'_>) -> Result<Vec<LimitReading>> {
+        Ok(scan.contribution(&self.readings)?.iter().filter_map(limit_of).collect())
+    }
+
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
         Ok(scan
             .contribution(&self.readings)?
             .iter()
             .filter_map(|reading| {
-                let occupied = reading.reading.qualify(CAPACITY_WARNING_PERCENT, CAPACITY_ATTENTION_PERCENT)?;
+                let course = limit_of(reading).and_then(|limit| {
+                    let course = scan.course(&limit)?;
+                    Some((course, course.severity(&limit)?))
+                });
+                let warning = if course.is_some() { 0 } else { CAPACITY_WARNING_PERCENT };
+                let occupied = reading.reading.qualify(warning, CAPACITY_ATTENTION_PERCENT)?;
                 let shared = reading.scope == FileScope::Server;
                 let reuse = reading.reuse_wait.as_ref().filter(|reason| reason.as_str() != "NOTHING").cloned();
                 // A nearly occupied log with autogrowth room is ordinary operation.
@@ -73,6 +85,7 @@ impl Diagnosis for StorageCapacityDiagnosis {
                     shared,
                     reuse,
                     actionable,
+                    course,
                 }))
             })
             .collect())
@@ -88,6 +101,23 @@ impl Diagnosis for StorageCapacityDiagnosis {
 
 culprit_check_kit::diagnose!(StorageCapacityDiagnosis);
 
+/// Long enough to order storage, or to agree which old rows can go.
+const WARN_DAYS: u16 = 30;
+
+fn limit_of(reading: &AllocationReading) -> Option<LimitReading> {
+    let (used, room) = reading.reading.of_room()?;
+    Some(LimitReading {
+        limit: CauseSubject::Limit { limit: "storage".into(), of: Some(reading.subject_key.clone()) },
+        used,
+        room,
+        goes: match reading.kind {
+            FileKind::Data | FileKind::Other => Goes::Up,
+            FileKind::Log | FileKind::Temp => Goes::UpAndDown,
+        },
+        warn_days: WARN_DAYS,
+    })
+}
+
 pub struct FullSpace {
     reading: AllocationReading,
     used: f64,
@@ -98,13 +128,22 @@ pub struct FullSpace {
     shared: bool,
     reuse: Option<String>,
     actionable: bool,
+    course: Option<(Course, Severity)>,
 }
 
 fn verdict(full: &FullSpace) -> Verdict {
     Verdict {
-        actionability: if full.actionable { Actionability::NeedsAttention } else { Actionability::Information },
+        actionability: if full.actionable || full.course.is_some() {
+            Actionability::NeedsAttention
+        } else {
+            Actionability::Information
+        },
         category: Category::Configuration,
-        severity: if full.actionable { Severity::Medium } else { Severity::Low },
+        severity: full.course.map_or(Severity::Low, |(_, severity)| severity).max(if full.actionable {
+            Severity::Medium
+        } else {
+            Severity::Low
+        }),
         confidence: Confidence::High,
     }
 }
@@ -160,7 +199,10 @@ fn words(full: &FullSpace) -> Words {
             message!("check.storage_capacity.title.allocated", name = name, used = used, capacity = capacity)
         }
     };
-    f.title = title.render();
+    f.title = match full.course.and_then(|(course, _)| course.days()) {
+        Some(days) => t!("check.storage_capacity.title.course", name = name, days = days),
+        None => title.render(),
+    };
     let free = full.free;
     let mut summary = vec![t!("check.storage_capacity.summary.measured", free = format::bytes(free))];
     if full.shared {
@@ -174,8 +216,11 @@ fn words(full: &FullSpace) -> Words {
         let reason = super::log_reuse::reuse_wait(reason);
         summary.push(message!("check.storage_capacity.summary.reuse", reason = reason).render());
     }
-    // Two spaces before the last sentence, as this summary has always read.
-    f.summary = format!("{} {}", summary.join(" "), t!("check.storage_capacity.summary.not_measured"));
+    summary.push(match full.course.and_then(|(course, _)| course.sentence()) {
+        Some(outlook) => outlook,
+        None => t!("check.storage_capacity.summary.not_measured"),
+    });
+    f.summary = summary.join(" ");
     f.impact_label = t!("check.storage_capacity.impact", share = format::percent(full.share));
     f.fix = Some(Fix {
         summary: if space.kind == FileKind::Log {

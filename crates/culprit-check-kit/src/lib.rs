@@ -38,6 +38,7 @@ pub mod index_findings;
 pub mod index_remedy;
 pub mod lock_advice;
 pub mod maintenance;
+pub mod outlook;
 pub mod own_checks;
 pub mod own_reports;
 pub mod own_signals;

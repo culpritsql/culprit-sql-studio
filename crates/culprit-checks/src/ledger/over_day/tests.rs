@@ -39,7 +39,7 @@ fn after(now: RankedStatements, before: impl IntoIterator<Item = (i64, RankedSta
         let page = page(&ranked).unwrap();
         HourPage { hour: page.hour.earlier(hours), ..page }
     });
-    let saved = EarlierPages { hours: pages.collect(), older: vec![] };
+    let saved = EarlierPages { hours: pages.collect(), older: vec![], days: vec![] };
     compare(&mut ranked, &mut now, &saved).unwrap();
     assert!(ranked.is_valid());
     ranked
