@@ -145,7 +145,8 @@ const AWAY: Duration = Duration::from_secs(3_600);
 /// Nobody asks a silent archive again before six minutes are over.
 const ASKED_AGAIN: Duration = Duration::from_secs(420);
 
-/// The first process ends before it asks, and its disk is lost. So only the archive has what the question is about.
+/// The first process ends right after its first polls, before it asks. The next one only delivers, and then the disk is
+/// lost. So only the archive has what the question is about.
 #[tokio::test(start_paused = true)]
 async fn a_question_waits_for_a_silent_archive_and_no_poll_waits_with_it() {
     let shop = Server::new(SHOP, vec![wait(101, "7:1:4144"); 100]);
@@ -154,13 +155,15 @@ async fn a_question_waits_for_a_silent_archive_and_no_poll_waits_with_it() {
     let count = |database: &str, of: fn(&Server) -> usize| of(&collector.servers.lock().unwrap()[database]);
     let asked = || count(SHOP, |server| server.asked(3));
     let polled = |database: &str| count(database, |server| server.censuses);
-    let diagnosed = async {
-        while collector.delivered().await.incidents(SHOP).is_empty() || polled(STORE) == 0 {
-            tokio::time::sleep(MS(50)).await;
+    let polled_once = async {
+        while log.polls.lock().unwrap().len() < 2 {
+            tokio::time::sleep(MS(20)).await;
         }
     };
-    super::shard::during(&collector.runtime, &collector.config, &log, diagnosed).await;
+    super::shard::during(&collector.runtime, &collector.config, &log, polled_once).await;
+    collector.delivers_the_rest().await;
     assert_eq!(asked(), 0, "the first process has asked already");
+    assert!(!collector.delivered().await.incidents(SHOP).is_empty(), "the archive has nothing to ask about");
     std::fs::remove_dir_all(&collector.config.state).unwrap();
 
     let polls = [polled(SHOP), polled(STORE)];
