@@ -532,6 +532,54 @@ fn less_evidence_never_makes_a_report_say_more() {
     }
 }
 
+/// Neither the order of the rows nor one more row says anything about the ones that were there.
+#[test]
+fn harmless_changes_fix_nothing() {
+    let mut problems = BTreeSet::new();
+    let mut analyzed = 0;
+    for demo in Demo::all() {
+        let lists: BTreeSet<_> = demo
+            .sources()
+            .flat_map(|source| rows_of(source).unwrap_or_default())
+            .flat_map(|path| demo.places(if *path == ".workload" { ".workload.queries" } else { path }))
+            .filter(|place| demo.scan.pointer(place).is_some_and(|rows| rows.as_array().is_some_and(|r| !r.is_empty())))
+            .collect();
+        for place in lists {
+            for one_more in [false, true] {
+                let mut scan = demo.scan.clone();
+                let rows = scan.pointer_mut(place).unwrap().as_array_mut().unwrap();
+                if one_more {
+                    let mut row = rows[0].clone();
+                    let named = ["id", "name", "file"].into_iter().find(|key| row[*key].is_string());
+                    let Some(name) = named.map(|key| &mut row[key]) else { continue };
+                    *name = json!(format!("{}-more", name.as_str().unwrap()));
+                    rows.insert(0, row);
+                } else {
+                    rows.reverse();
+                }
+                let Some(after) = analyze(scan) else {
+                    problems.insert(format!("{}: {place} can't be read, one more: {one_more}", demo.name));
+                    continue;
+                };
+                analyzed += 1;
+                let has = |report: &Report, id: &str| report.findings.iter().any(|finding| finding.id == id);
+                let gone = demo.report.findings.iter().filter(|finding| !has(&after, finding.id.as_str()));
+                for finding in gone.filter(|finding| {
+                    let queries = queries_of(finding);
+                    after.finding_absence_problem(finding.id.as_str(), finding.check.as_str(), &queries).is_none()
+                }) {
+                    problems.insert(format!("{}: {} is fixed by {place}, one more: {one_more}", demo.name, finding.id));
+                }
+                for finding in after.findings.iter().filter(|f| !one_more && !has(&demo.report, f.id.as_str())) {
+                    problems.insert(format!("{}: {} is new by {place} in reverse", demo.name, finding.id));
+                }
+            }
+        }
+    }
+    assert!(analyzed > 0);
+    assert!(problems.is_empty(), "{} of {analyzed}: {problems:#?}", problems.len());
+}
+
 #[test]
 fn every_source_a_demo_reads_has_its_rows_placed() {
     let demos = Demo::all();
