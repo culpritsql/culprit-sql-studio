@@ -60,7 +60,7 @@ fn every_recipe_of_every_engine_reaches_a_check_or_says_why_not() {
         ("mssql.cached-runtime", &[]),
         ("mssql.managed-instance-resource-history", &["tier-limit"]),
         ("mssql.pool-resource-history", &["tier-limit"]),
-        ("mssql.query-compilation", &["compilation-policy", "compile-queue"]),
+        ("mssql.query-compilation", &["compilation-policy"]),
         ("mssql.replication", &["replica-lag"]),
         ("mssql.resource-history", &["tier-limit"]),
         ("mssql.statement-grants", &["memory-grant"]),

@@ -135,7 +135,9 @@ pub(super) fn row(dataset: MssqlDataset) -> Row {
             commit_point: false,
             local: None,
             incident: None,
-            scan: ScanUse::awaits([MssqlCheck::CompilationPolicy.id(), MssqlCheck::CompileQueue.id()]),
+            // It counts finished compilations. How many requests wait to compile is in the activity captures, and
+            // those open an incident for it.
+            scan: ScanUse::awaits([MssqlCheck::CompilationPolicy.id()]),
         },
         MssqlDataset::HyperscaleLogComponents => Row {
             streams: SAMPLES,
