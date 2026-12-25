@@ -1,13 +1,17 @@
 //! What every engine that can be asked says about a read whose connection was cut. Each provider runs this against its
 //! own real server, with a login that has no extra rights.
-use culprit_process::fixture::Fixture;
 use culprit_protocol::{
     SourceShutdown,
     lost_read::{EndUnknown, ReadCheck, ReadEnd, RecordedSessions, SessionJournal},
 };
 use culprit_read::QuestionSessions;
 use std::{sync::Arc, time::Duration};
-use tokio::{io::AsyncWriteExt, net::TcpListener, sync::watch, time::Instant};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::{TcpListener, TcpStream},
+    sync::watch,
+    time::Instant,
+};
 
 /// How long the lost statement runs on the server.
 pub(crate) const STATEMENT: Duration = Duration::from_secs(8);
@@ -42,7 +46,7 @@ async fn gateway(server: u16) -> (u16, watch::Sender<bool>) {
             let (mut client, _) = listener.accept().await.unwrap();
             let mut gone = gone.clone();
             tokio::spawn(async move {
-                let mut server = tokio::net::TcpStream::connect(("127.0.0.1", server)).await.unwrap();
+                let mut server = TcpStream::connect(("127.0.0.1", server)).await.unwrap();
                 tokio::select! {
                     _ = tokio::io::copy_bidirectional(&mut client, &mut server) => return,
                     _ = gone.wait_for(|gone| *gone) => {}
@@ -102,23 +106,13 @@ async fn until_ended(ask: impl AsyncFn() -> ReadCheck) {
     assert_eq!(end, ReadEnd::Ended);
 }
 
-/// Restart the container of the owned server. Docker gives it another port, and this returns it.
-fn restart() -> u16 {
-    let docker = |arguments: [&str; 2]| {
-        // The fixture may run on another daemon, which these name.
-        let daemon = ["DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_CONFIG", "DOCKER_CERT_PATH", "DOCKER_TLS_VERIFY"];
-        let docker = daemon.into_iter().fold(Fixture::program("docker"), |docker, key| match std::env::var_os(key) {
-            Some(value) => docker.env(key, value),
-            None => docker,
-        });
-        let run = docker.args(arguments).output().unwrap();
-        assert!(run.status.success(), "{arguments:?}: {}", String::from_utf8_lossy(&run.stderr));
-        String::from_utf8(run.stdout).unwrap()
-    };
-    let container = environment("CULPRIT_SMOKE_CONTAINER");
-    docker(["restart", &container]);
-    let published = docker(["port", &container]);
-    published.lines().next().and_then(|line| line.rsplit(':').next()?.trim().parse().ok()).expect("a published port")
+/// Ask whoever owns the server's container to restart it. The answer is the port that Docker publishes it on from then on.
+async fn restart() -> u16 {
+    let owner = environment("CULPRIT_SMOKE_RESTART").parse::<u16>().unwrap();
+    let mut owner = TcpStream::connect(("127.0.0.1", owner)).await.unwrap();
+    let mut port = String::new();
+    owner.read_to_string(&mut port).await.unwrap();
+    port.parse().expect("the owner says what went wrong")
 }
 
 pub(crate) async fn a_restart_ends_a_read(
@@ -128,7 +122,7 @@ pub(crate) async fn a_restart_ends_a_read(
 ) {
     let (sessions, _) = cut(server, read).await;
     assert_eq!(ask(server, &sessions).await.end, ReadEnd::Running);
-    let server = restart();
+    let server = restart().await;
     let answered = async {
         loop {
             match ask(server, &sessions).await.end {

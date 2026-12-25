@@ -25,6 +25,7 @@ from mariadb_galera_fixture import MariaDbGalera
 from postgres_activity_cost import measure_activity_cost
 from postgres_subscription_fixture import seed_subscription_failure
 import postgres_log_rotation
+from restart_on_request import restarts_on_request
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -419,11 +420,15 @@ class Database:
         self.commands.run(["docker", "start", self.name])
         self.wait_until_ready()
 
-    def wait_until_ready(self):
+    def find_port(self):
         _, port = self.commands.run(["docker", "port", self.name, str(self.fixture.port)])
         self.port = port.strip().removeprefix("127.0.0.1:")
         if not self.port.isdigit():
             raise RuntimeError("Docker did not publish exactly one loopback port")
+        return self.port
+
+    def wait_until_ready(self):
+        self.find_port()
         deadline = time.monotonic() + STARTUP_BUDGET
         while time.monotonic() < deadline:
             self.require_running()
@@ -463,10 +468,18 @@ SELECT 1;"""
         return "SELECT 1;"
 
     def restart(self):
+        self.restart_container()
+        self.wait_until_ready()
+
+    def begin_restart(self):
+        """The server may still be starting when this returns the port. A collector finds it like that too."""
+        self.restart_container()
+        return self.find_port()
+
+    def restart_container(self):
         if not self.owns_container():
             raise RuntimeError("the owned fixture disappeared before restart")
         self.commands.run(["docker", "restart", self.name])
-        self.wait_until_ready()
 
     def configuration(self):
         if self.launch_configuration is not None:
@@ -623,7 +636,6 @@ SELECT 1;"""
     def test_environment(self):
         fixture = self.fixture
         return {"CULPRIT_KEYCHAIN": "off", "CULPRIT_LANG": "en", "CULPRIT_SMOKE_OWNER": self.owner,
-                "CULPRIT_SMOKE_CONTAINER": self.name,
                 "CULPRIT_SMOKE_ENGINE": fixture.engine, "CULPRIT_SMOKE_PORT": self.port,
                 "CULPRIT_SMOKE_DATABASE": fixture.database, "CULPRIT_SMOKE_USER": fixture.user,
                 "CULPRIT_SMOKE_PASSWORD": self.password, "CULPRIT_SMOKE_LIMITED_USER": "smoke_reader",
@@ -652,8 +664,9 @@ SELECT 1;"""
                          MSSQL_AGENT_TESTS, MSSQL_CDC_TESTS, MSSQL_MARS_CENSUS, MSSQL_STRICT_WRITER, AG_REPLICATION_TEST, AG_WORKLOAD_TEST, AG_SECONDARY_TEST,
                          MSSQL_DATABASE_COUNTER_TEST, *MSSQL_FULL_TEXT_TESTS)
         skips += [module for module in optional if module not in selection]
-        run_tests(self.commands, crate, selection, self.test_environment() | (environment or {}),
-                  library=library, skip=list(dict.fromkeys(skips)), test_features=test_features)
+        with restarts_on_request(self.begin_restart) if RESTART_TEST in selection else nullcontext({}) as restarts:
+            run_tests(self.commands, crate, selection, self.test_environment() | restarts | (environment or {}),
+                      library=library, skip=list(dict.fromkeys(skips)), test_features=test_features)
 
     def verify(self, selected_tests=None):
         if selected_tests:

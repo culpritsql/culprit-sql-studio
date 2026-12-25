@@ -37,7 +37,6 @@ tokio-util = { workspace = true, optional = true }
 tokio-postgres = { workspace = true, optional = true }
 
 [dev-dependencies]
-culprit-process = { workspace = true, features = ["test-support"] }
 tokio = { workspace = true, features = ["io-util", "net", "test-util"] }
 tokio-util.workspace = true
 culprit-postgres-knowledge = { path = "../knowledge", features = ["native-test-support"] }

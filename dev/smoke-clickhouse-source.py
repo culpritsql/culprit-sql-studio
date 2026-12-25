@@ -13,6 +13,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import urlencode
 
+from restart_on_request import restarts_on_request
 from telemetry_fixture import run_test, test_binary
 from test_workspace import launcher
 
@@ -289,6 +290,15 @@ def report_pressure_read_cost(db):
     ).stdout
     assert all(int(sample["owned_id"]) for sample in samples), samples
     print(f"Native execution-pressure reads: {json.dumps(samples)}", flush=True)
+
+
+def published_port(container):
+    return subprocess.check_output(["docker", "port", container, "8123/tcp"], text=True).strip().rsplit(":", 1)[1]
+
+
+def begin_restart(container):
+    subprocess.run(["docker", "restart", container], check=True, stdout=subprocess.DEVNULL)
+    return published_port(container)
 
 
 def verify_lost_read_question(question_test, env, password, *tests):
@@ -598,7 +608,7 @@ def verify(image, provider_test, question_test, cli):
             db.run("GRANT SELECT ON orders.* TO catalog_reader")
             for system_table in ["databases", "tables", "columns"]:
                 db.run(f"GRANT SELECT ON system.{system_table} TO catalog_reader")
-            port = subprocess.check_output(["docker", "port", db.container, "8123/tcp"], text=True).strip().rsplit(":", 1)[1]
+            port = published_port(db.container)
             env = os.environ | {"CULPRIT_TEST_CLICKHOUSE_PORT": port, "CULPRIT_TEST_CLICKHOUSE_PASSWORD": password,
                                 "CULPRIT_TEST_CLICKHOUSE_LOGGED_PLANS": str(int(recorded_plans))}
             if cli:
@@ -623,8 +633,9 @@ def verify(image, provider_test, question_test, cli):
             verify_read_behind_a_table_lock(db, question_test, env, password)
             verify_logins_with_a_fixed_lock_limit(db, question_test, env, password)
             # Last, because Docker gives the restarted container another port.
-            verify_lost_read_question(question_test, env | {"CULPRIT_SMOKE_CONTAINER": db.container}, password,
-                                      "native_tests::restarted_server_has_ended_a_cut_read")
+            with restarts_on_request(lambda: begin_restart(db.container)) as restarts:
+                verify_lost_read_question(question_test, env | restarts, password,
+                                          "native_tests::restarted_server_has_ended_a_cut_read")
         print(f"{image}: native workload, bounded follow-up, execution spills, materialized view failure, worker chain and distributed regression passed", flush=True)
 
 

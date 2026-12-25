@@ -3,6 +3,7 @@ import io
 import json
 import os
 import selectors
+import socket
 import subprocess
 from pathlib import Path
 import sys
@@ -144,6 +145,47 @@ class DisposableOwnership(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 database.restart()
             self.assertEqual(database.commands.run.call_count, 1)
+
+    def ask_for_a_restart(self, database, selection=smoke.RESTART_TEST):
+        """What a live test gets that asks its runner for a restart, and every command that the runner ran for it."""
+        answers = []
+
+        def live_test(*_, **__):
+            environment = run_tests.call_args.args[3]
+            with socket.create_connection(("127.0.0.1", int(environment["CULPRIT_SMOKE_RESTART"])), timeout=10) as runner:
+                answers.append(runner.makefile().read())
+
+        database.test_environment = Mock(return_value={})
+        with patch.object(smoke, "run_tests", side_effect=live_test) as run_tests:
+            try:
+                database.test("culprit-postgres-provider", selection)
+            finally:
+                self.commands = [call.args[0] for call in database.commands.run.call_args_list]
+        return answers
+
+    def test_a_live_test_gets_its_own_server_restarted_and_the_new_port(self):
+        database = self.database()
+        port = str(database.fixture.port)
+        replies = {"inspect": database.owner, "restart": database.name, "port": "127.0.0.1:50002"}
+        database.commands.run.side_effect = lambda args, **_: (0, replies[args[1]] + "\n")
+        self.assertEqual(self.ask_for_a_restart(database), ["50002"])
+        self.assertEqual(self.commands[1:], [["docker", "restart", database.name], ["docker", "port", database.name, port]])
+        self.assertEqual(database.port, "50002", "later tests use it as well")
+
+    def test_a_live_test_can_not_restart_the_server_of_another_run(self):
+        database = self.database(owner="another-run")
+        with self.assertRaisesRegex(RuntimeError, "ownership label"):
+            self.ask_for_a_restart(database)
+        self.assertFalse(any("restart" in command for command in self.commands))
+
+    def test_only_the_test_that_restarts_its_server_can_ask_for_it(self):
+        database = self.database()
+        with self.assertRaises(KeyError):
+            self.ask_for_a_restart(database, "read::native_tests::")
+        # And a test that never asks doesn't keep the runner waiting.
+        with patch.object(smoke, "run_tests") as run_tests:
+            database.test("culprit-postgres-provider", smoke.RESTART_TEST)
+        self.assertIn("CULPRIT_SMOKE_RESTART", run_tests.call_args.args[3])
 
     def test_extension_setup_refuses_foreign_container_before_installing_packages(self):
         database = self.database()
