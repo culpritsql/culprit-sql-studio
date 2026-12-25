@@ -9,6 +9,7 @@ import type { SessionActionRoute } from "../gen/SessionActionRoute";
 import { severityOf } from "../lib/dashboard";
 import { duration, oneLine } from "../lib/format";
 import { t } from "../lib/i18n";
+import { requestCodeLabel, requestCodeText } from "../lib/request-code";
 import { statementLabel } from "../lib/statement-label";
 import { SessionActionControls } from "./SessionActionControls";
 
@@ -162,6 +163,7 @@ function TreeRow({ node, depth, onLocate, isHead = false }: { node: BlockNode; d
   const { transaction } = node;
   const who = s ? [s.user && s.host ? `${s.user}@${s.host}` : (s.user ?? s.host), s.application].filter(Boolean).join(" · ") : (transaction ?? t("ui.blocking_chains.not_visible"));
   const waited = s?.wait_ms ?? s?.elapsed_ms ?? null;
+  const sql = s?.sql ?? (s?.code ? requestCodeText(s.code) : null);
   return (
     <>
       <div
@@ -190,7 +192,8 @@ function TreeRow({ node, depth, onLocate, isHead = false }: { node: BlockNode; d
           {node.waits_for && <span className="block-lock">{t("ui.blocking_chains.wants", { lock: node.waits_for })}</span>}
           {s?.maintenance && <span className="pill">{maintenanceLabel(s.maintenance)}</span>}
           {s?.sql_context && s.sql_context !== "current-request" && <span className="block-lock">{statementLabel(s.sql_context)}</span>}
-          {s?.sql && <span className="block-sql mono">{oneLine(s.sql)}</span>}
+          {s?.code && <span className="block-lock">{requestCodeLabel(s.code)}</span>}
+          {sql && <span className="block-sql mono">{oneLine(sql)}</span>}
         </span>
       </div>
       {node.children.map((c) => (

@@ -122,6 +122,7 @@ fn live_state(read: LiveProcessesRead, grammar: &culprit_model::GrammarProfile) 
             maintenance: culprit_model::StatementMaintenance::classify_for_grammar(&r.sql, grammar).maintenance_kind(),
             sql: Some(r.sql),
             sql_context: Some(SessionStatementContext::CurrentRequest),
+            code: None,
             elapsed_ms: Some(r.elapsed_ms),
             reads: Some(r.rows_read),
             state: "running".into(),

@@ -8,6 +8,7 @@ use culprit_protocol::{
     NativeReadContext, Session, SessionActionTarget, SessionStatementContext,
     activity::{
         ActivityCounters, ActivityFrame, ActivityFrameParticipant, ActivityIndex, ActivityWait, ActivityWaitOwner,
+        RequestCode,
     },
 };
 
@@ -70,6 +71,7 @@ impl<'a, Lock> LiveSessionInput<'a, Lock> {
             has_session_generation_authority: row
                 .has_session_generation_authority_for_profile(&culprit_mssql_portable::PROFILE),
             sql,
+            code: row.code.as_ref(),
             maintenance: (!row.idle
                 && row.key.request.is_some()
                 && row.statement_identity.is_some()
@@ -94,6 +96,7 @@ pub struct LiveSessionInput<'a, Lock> {
     pub transaction_age_ms: Option<Counter>,
     pub statement_identity: Option<&'a NativeIdentity>,
     pub has_session_generation_authority: bool,
+    pub code: Option<&'a RequestCode>,
     pub sql: Option<String>,
     pub maintenance: Option<culprit_model::MaintenanceKind>,
     pub frame_session_authoritative: bool,
@@ -144,6 +147,7 @@ impl LiveReading {
                     statement_identity: point.statement_identity.as_ref(),
                     has_session_generation_authority: point.has_session_generation_authority(),
                     sql: row.sql.clone(),
+                    code: point.code.as_ref(),
                     maintenance: point.key.request.as_ref().and_then(|_| {
                         point.statement_maintenance.and_then(culprit_model::StatementMaintenance::maintenance_kind)
                     }),
@@ -226,6 +230,7 @@ fn project_session<Lock>(facts: &LiveSessionInput<'_, Lock>, context: Option<&Na
         cpu_ms: number(counters.cpu_ms),
         reads: number(counters.logical_reads),
         sql: facts.sql.clone(),
+        code: facts.code.cloned(),
         maintenance: facts.maintenance,
     }
 }
@@ -319,6 +324,22 @@ mod tests {
         };
         assert_eq!(blocked_by("51"), None);
         assert_eq!(blocked_by("52").as_deref(), Some("52"));
+    }
+
+    #[test]
+    fn a_request_without_a_current_statement_shows_its_batch_apart_from_its_sql() {
+        use culprit_protocol::activity::{CodeContent, CodeIdentity, RequestCode};
+
+        let mut row = point("51", "shop", "worker", Some("0"), Some(500));
+        let shown = |row: &MssqlActivityPoint| {
+            let session = project_session(&LiveSessionInput::from_activity_point(row, None, true), None);
+            (session.sql, session.code)
+        };
+        assert_eq!(shown(&row), (None, None));
+        let text = DefinitionPayload::from_redacted_text("SELECT 1; SELECT 2".into());
+        let identity = CodeIdentity::new(NativeIdentity::new("02AB"));
+        row.code = Some(RequestCode { identity, content: CodeContent::Batch { text } });
+        assert_eq!(shown(&row), (None, row.code.clone()));
     }
 
     #[test]

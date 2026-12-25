@@ -1,8 +1,14 @@
+use culprit_checks::blocking::code_label;
 use culprit_core::analysis::plan_presentation::{PlanInput, redact_plan_in};
 use culprit_core::{LiveState, ResolvedReport};
 use culprit_model::disclosure::{SqlDisclosure, project_insights};
 use culprit_model::reports::advice::{AdviceGap, CleanupKind, IndexAdvice};
-use culprit_model::{Roster, Severity, format, interactive::ResultSet, plan::PlanNode, t};
+use culprit_model::{
+    Roster, Severity, format,
+    interactive::ResultSet,
+    plan::{DefinitionPayload, PlanNode},
+    t,
+};
 use culprit_plans::view::{StepShare, hottest_step_in};
 use culprit_workspace::presentation::records;
 use serde_json::{Value, json};
@@ -467,9 +473,21 @@ impl Out {
         if let Some(census) = &live.session_census {
             self.line(format_args!("{}", census.summary));
         }
+        let excerpt =
+            |sql: &str| sql.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(80).collect::<String>();
         for s in &live.sessions {
+            let work = match &s.code {
+                // The label says that the text isn't the current statement, so it is never cut.
+                Some(code) => match code.batch() {
+                    Some(DefinitionPayload::Available { text, .. }) => {
+                        format!("{} {}", code_label(code), excerpt(text))
+                    }
+                    _ => code_label(code),
+                },
+                None => s.sql.as_deref().map(excerpt).unwrap_or_default(),
+            };
             self.line(format_args!(
-                "{:>6}  {:<10} {:>9}  {}{}  {}{}",
+                "{:>6}  {:<10} {:>9}  {}{}  {}{work}",
                 s.id,
                 s.state,
                 s.elapsed_ms.map(format::duration).unwrap_or_default(),
@@ -479,13 +497,6 @@ impl Out {
                     .map(|b| format!(" {}", t!("cli.live.blocked_by", session = b)))
                     .unwrap_or_default(),
                 ended_statement_label(s).map(|label| format!("{label} · ")).unwrap_or_default(),
-                s.sql
-                    .as_deref()
-                    .map(|q| q.split_whitespace().collect::<Vec<_>>().join(" "))
-                    .unwrap_or_default()
-                    .chars()
-                    .take(80)
-                    .collect::<String>()
             ));
         }
     }

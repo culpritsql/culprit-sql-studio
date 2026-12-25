@@ -942,6 +942,7 @@ fn session(id: &str, state: &str) -> Session {
         resource_usage: None,
         progress_eligible: None,
         sql_context: None,
+        code: None,
         activity_key: None,
         action_target: None,
         id: id.into(),

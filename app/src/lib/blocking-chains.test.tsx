@@ -14,7 +14,7 @@ function markup(live: LiveState): string {
     actionsNote={live.session_actions_note}
     onInterrupt={async () => "signal-sent"}
     onLocate={() => {}}
-  />);
+  />).replaceAll("&#x27;", "'");
 }
 
 test("qualified blocker details and actions come from the projected context rather than an independent same-ID row", () => {
@@ -49,6 +49,27 @@ test("an unqualified head retains native topology without SQL, client details, i
   expect(html).not.toContain(t("ui.blocking_chains.cancel.button"));
   expect(html).not.toContain(t("ui.blocking_chains.terminate.button"));
   expect(live.sessions[0]!.sql).toBe("SELECT original_request_30");
+});
+
+test("a blocker without a current statement shows its batch or procedure, and never as its statement", () => {
+  const live = blockingEvidence();
+  const head = live.blocking!.chains[0]!.tree.context!;
+  head.sql = null;
+  const identity = { id: "HANDLE", qualifiers: { database_id: "7" } };
+  head.code = { identity, content: { kind: "batch", text: { state: "available", text: "SELECT whole_batch", sha256: "d".repeat(64), redaction_version: 1 } } };
+  let html = markup(live);
+  expect(html).toContain(t("view.session_census.code.batch"));
+  expect(html).toContain("SELECT whole_batch");
+
+  const object = { id: "10000", qualifiers: { database_id: "7" } };
+  head.code = { identity, content: { kind: "module", object, name: "app.close_day" } };
+  expect(markup(live)).toContain(t("view.session_census.code.module", { module: "app.close_day" }));
+  head.code = { identity, content: { kind: "module", object } };
+  expect(markup(live)).toContain(t("view.session_census.code.unnamed_module", { object: "10000" }));
+  head.code = { identity, content: { kind: "unknown" } };
+  html = markup(live);
+  expect(html).toContain(t("view.session_census.code.unknown"));
+  expect(html).not.toContain("whole_batch");
 });
 
 test("a transaction that blocks without a session is named, and its marker is not shown as a session", () => {

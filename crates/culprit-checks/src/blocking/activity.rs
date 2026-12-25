@@ -103,6 +103,7 @@ fn session<S: ActivitySession, L: ActivityLock>(row: &ActivityPoint<S, L>) -> Se
             DefinitionPayload::Available { text, .. } => Some(text.clone()),
             _ => None,
         },
+        code: row.code.clone(),
         maintenance: (row.is_valid()
             && !row.idle
             && row.key.request.is_some()
@@ -274,6 +275,25 @@ mod tests {
             let head = graph.chains[0].tree.context.as_ref().unwrap();
             assert_eq!((head.sql.as_deref(), head.sql_context), (sql, context));
             assert!(!graph.chains[0].headline.contains("UPDATE"), "{}", graph.chains[0].headline);
+        }
+    }
+
+    #[test]
+    fn a_blocker_without_a_current_statement_shows_its_code_and_no_statement() {
+        let batch = CodeContent::Batch { text: DefinitionPayload::from_redacted_text("SELECT 1; SELECT 2".into()) };
+        let module = CodeContent::module(NativeIdentity::new("7"), Some("dbo.close_day".into()));
+        for content in [batch, module, CodeContent::Unknown] {
+            let identity = CodeIdentity::new(NativeIdentity::new("02AB"));
+            let code = Some(RequestCode { identity, content });
+            let mut rows = waiting();
+            rows[1].statement = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Missing };
+            rows[1].statement_identity = None;
+            rows[1].code = code.clone();
+            let graph = graph(&rows);
+            let head = &graph.chains[0].tree;
+            assert_eq!((&head.context.as_ref().unwrap().sql, &head.context.as_ref().unwrap().code), (&None, &code));
+            let waiter = head.children[0].context.as_ref().unwrap();
+            assert!(waiter.sql.is_some() && waiter.code.is_none());
         }
     }
 

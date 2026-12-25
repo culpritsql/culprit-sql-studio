@@ -23,6 +23,7 @@ import { can, serverName } from "../lib/engines";
 import { bytes, count, duration, oneLine, when } from "../lib/format";
 import { useHotkeys } from "../lib/hotkeys";
 import { key, t } from "../lib/i18n";
+import { requestCodeLabel, requestCodeText } from "../lib/request-code";
 import { statementLabel } from "../lib/statement-label";
 import { waitResourceLabel } from "../lib/wait-resources";
 import { currentReport, useStore } from "../lib/store";
@@ -269,6 +270,7 @@ function SessionRow({
   /** Show (or hide) how far along its running statement is. */
   onOpen: () => void;
 }) {
+  const sql = s.sql ?? (s.code ? requestCodeText(s.code) : null) ?? "";
   return (
     <tr
       data-session={s.id}
@@ -297,9 +299,10 @@ function SessionRow({
       <td className="mono">{s.blocked_by ?? ""}</td>
       <td className="r">{s.cpu_ms != null ? duration(s.cpu_ms) : "—"}</td>
       <td className="r">{s.reads != null ? count(s.reads) : "—"}{s.resource_usage && <small className="live-counter-detail muted">{t("ui.live.resource_usage", {memory: bytes(Number(s.resource_usage.memory_bytes)), read: bytes(Number(s.resource_usage.read_bytes)), written: bytes(Number(s.resource_usage.written_bytes))})}</small>}</td>
-      <td className="sqlcell" title={s.sql ?? ""}>
+      <td className="sqlcell" title={sql}>
         {s.sql_context && <small className="live-counter-detail muted">{statementLabel(s.sql_context)}</small>}
-        {s.sql ? oneLine(s.sql) : ""}
+        {s.code && <small className="live-counter-detail muted">{requestCodeLabel(s.code)}</small>}
+        {oneLine(sql)}
       </td>
       <td className="muted">{s.application ?? ""}</td>
       {actions.length > 0 && (

@@ -13,6 +13,7 @@ import { activityPresentationKey } from "../lib/live-census";
 import { observationRows } from "../lib/observation-rows";
 import { NativeProperties, NativeReference, NativeTime, NativeValue } from "./NativeObservationFields";
 import { ObservationList } from "./ObservationList";
+import { RequestCodeDetails } from "./RequestCodeDetails";
 import { TimedText } from "./ui/When";
 
 type ParticipantReport = SectionBody<"request_memory" | "session_memory">;
@@ -117,6 +118,7 @@ function RequestMetadata({ row, entry }: { row: NonNullable<Pressure["request_me
       <summary>{t("ui.memory_participants.current_statement")}</summary>
       <pre className="observation-statement">{request.statement.text}</pre>
     </details>}
+    {row.request_association === "generation-checked" && request?.code && <RequestCodeDetails code={request.code} />}
   </>;
 }
 

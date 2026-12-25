@@ -18,6 +18,7 @@ import { observationRows } from "../../lib/observation-rows";
 import { pageWaitReferenceKey } from "../../lib/page-wait-reference";
 import { NativeReference, NativeTime, NativeValue } from "../../components/NativeObservationFields";
 import { ObservationList } from "../../components/ObservationList";
+import { RequestCodeDetails } from "../../components/RequestCodeDetails";
 import { ReadPeriod, TimedText } from "../../components/ui/When";
 
 /** Native metadata describes the wait target and affected request, never an unobserved latch owner. */
@@ -94,7 +95,7 @@ function PageWaitCard({ row, entry }: { row: PageWaitObservation; entry: PageWai
       {entry.recorded_request && <RecordedRequest key={recordedContextKey(entry.recorded_request.original)} request={entry.recorded_request} />}
       <RequestMetadata row={row} />
       {row.task_wait && <TaskWaitMetadata task={row.task_wait} />}
-      <RecheckMetadata before={row.before_check} after={row.after_check} betweenStatements={!row.task_wait && !row.statement_identity && !row.request.statement_identity} />
+      <RecheckMetadata before={row.before_check} after={row.after_check} same={sameRequest(row)} />
       <dl>
         <NativeValue label={t("ui.page_waits.resolution")} value={t(RESOLUTION[row.resolution])} />
         {linksQualified && row.statement_identity && <NativeValue label={t("ui.page_waits.statement_identity")} value={<NativeReference identity={row.statement_identity} />} />}
@@ -105,6 +106,7 @@ function PageWaitCard({ row, entry }: { row: PageWaitObservation; entry: PageWai
         <summary>{t("ui.page_waits.original_statement")}</summary>
         <pre className="observation-statement">{row.request.statement.text}</pre>
       </details>}
+      {!row.task_wait && row.request.code && <RequestCodeDetails code={row.request.code} />}
     </details>
   </article>;
 }
@@ -134,8 +136,7 @@ const RESOLUTION: Record<PageWaitResolution, string> = {
   limit: key("view.page_waits.unresolved.limit"),
 };
 
-const REQUEST_CHECK: Record<PageWaitRequestState, string> = {
-  "same-statement": key("ui.page_waits.recheck.request.same"),
+const REQUEST_CHECK: Record<Exclude<PageWaitRequestState, "same-statement">, string> = {
   missing: key("ui.page_waits.recheck.request.missing"),
   changed: key("ui.page_waits.recheck.request.changed"),
   unverified: key("ui.page_waits.recheck.request.unverified"),
@@ -147,30 +148,28 @@ const WAIT_CHECK: Record<PageWaitRelation, string> = {
   unqualified: key("ui.page_waits.recheck.wait.unqualified"),
 };
 
-/** A request that waited between two statements is the same one only while it still has no statement. */
-function requestCheck(state: PageWaitRequestState, betweenStatements: boolean): string {
-  return betweenStatements && state === "same-statement"
-    ? key("ui.page_waits.recheck.request.same_without_statement") : REQUEST_CHECK[state];
+/** What the server named when the request waited decides what it means that a check found the same request again. */
+function sameRequest({ task_wait, statement_identity, request }: PageWaitObservation): string {
+  if (task_wait || statement_identity || request.statement_identity) return key("ui.page_waits.recheck.request.same");
+  return request.code ? key("ui.page_waits.recheck.request.same_code") : key("ui.page_waits.recheck.request.same_without_statement");
 }
 
-function RecheckMetadata({ before, after, betweenStatements }: {
-  before: PageWaitRecheck | undefined; after: PageWaitRecheck | undefined; betweenStatements: boolean;
+function RecheckMetadata({ before, after, same }: {
+  before: PageWaitRecheck | undefined; after: PageWaitRecheck | undefined; same: string;
 }) {
   return <details>
     <summary>{t("ui.page_waits.rechecks")}</summary>
-    <Recheck title={t("ui.page_waits.recheck.before")} check={before} betweenStatements={betweenStatements} />
-    <Recheck title={t("ui.page_waits.recheck.after")} check={after} betweenStatements={betweenStatements} />
+    <Recheck title={t("ui.page_waits.recheck.before")} check={before} same={same} />
+    <Recheck title={t("ui.page_waits.recheck.after")} check={after} same={same} />
   </details>;
 }
 
-function Recheck({ title, check, betweenStatements }: {
-  title: string; check: PageWaitRecheck | undefined; betweenStatements: boolean;
-}) {
+function Recheck({ title, check, same }: { title: string; check: PageWaitRecheck | undefined; same: string }) {
   return <div>
     <h5>{title}</h5>
     {check ? <dl>
       <NativeTime label={t("ui.page_waits.recheck.at")} at={check.observed_at} />
-      <NativeValue label={t("ui.page_waits.recheck.request")} value={t(requestCheck(check.request, betweenStatements))} />
+      <NativeValue label={t("ui.page_waits.recheck.request")} value={t(check.request === "same-statement" ? same : REQUEST_CHECK[check.request])} />
       <NativeValue label={t("ui.page_waits.recheck.wait")} value={t(WAIT_CHECK[check.wait])} />
     </dl> : <p className="muted">{t("ui.page_waits.recheck.missing")}</p>}
   </div>;

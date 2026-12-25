@@ -224,6 +224,7 @@ impl LiveRows {
             resource_usage: None,
             progress_eligible: None,
             sql_context: sql.as_ref().map(|_| SessionStatementContext::of_statement(current.is_some())),
+            code: None,
             activity_key: None,
             action_target: self.target(r),
             blocked_by: blocking.blockers.get(&id).cloned(),

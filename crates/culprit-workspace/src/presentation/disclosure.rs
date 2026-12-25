@@ -614,6 +614,7 @@ fn live_session(session: &mut culprit_protocol::Session, policy: SqlDisclosure) 
         cpu_ms,
         reads,
         sql,
+        code,
         maintenance,
         waiting_on_lock,
     } = session;
@@ -629,6 +630,9 @@ fn live_session(session: &mut culprit_protocol::Session, policy: SqlDisclosure) 
     *database = database.as_deref().map(|name| without_secrets(name).into_owned());
     if let Some(sql) = sql {
         *sql = policy.sql(sql).into_owned();
+    }
+    if let Some(code) = code.as_mut().filter(|_| !policy.allows_original()) {
+        code.redact_for_grammar(policy.grammar());
     }
 }
 
@@ -673,6 +677,32 @@ mod tests {
         assert_eq!(named.header.title.text(), "shop-orders");
         assert_eq!(named.header.limitations, [message!("core.redact.section_omitted").into()]);
         assert!(!serde_json::to_string(&shared).unwrap().contains("Alice"));
+    }
+
+    #[test]
+    fn the_batch_of_a_request_loses_its_values_and_a_module_keeps_its_name() {
+        use culprit_model::{NativeIdentity, plan::DefinitionPayload};
+        use culprit_protocol::activity::{CodeContent, CodeIdentity, RequestCode};
+
+        let roster = culprit_portable_roster::builtin_roster();
+        let owner = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
+        let shown = |content, policy| {
+            let mut session: culprit_protocol::Session =
+                serde_json::from_value(serde_json::json!({"id": "51", "state": "running"})).unwrap();
+            session.code = Some(RequestCode { identity: CodeIdentity::new(NativeIdentity::new("02AB")), content });
+            live_session(&mut session, policy);
+            assert!(session.sql.is_none());
+            session.code.unwrap().content
+        };
+        let text = "SELECT 1; DELETE FROM orders WHERE card = 'tenant_private_literal'";
+        let batch = CodeContent::Batch { text: DefinitionPayload::from_redacted_text(text.into()) };
+        let masked = shown(batch.clone(), SqlDisclosure::redacted(owner));
+        let CodeContent::Batch { text: DefinitionPayload::Available { text, .. } } = &masked else {
+            panic!("{masked:?}")
+        };
+        assert!(text.contains("DELETE FROM orders") && !text.contains("tenant_private_literal"), "{text}");
+        let module = CodeContent::module(NativeIdentity::new("7"), Some("dbo.close_day".into()));
+        assert_eq!(shown(module.clone(), SqlDisclosure::redacted(owner)), module);
     }
 
     #[test]

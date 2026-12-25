@@ -187,6 +187,7 @@ impl SessionIndex {
             resource_usage: None,
             progress_eligible: None,
             sql_context: row.statement.as_ref().map(|_| SessionStatementContext::of_statement(active)),
+            code: None,
             activity_key: None,
             action_target: original.as_ref().and_then(|original| actions::target(original, context, node.as_deref()?)),
             id,

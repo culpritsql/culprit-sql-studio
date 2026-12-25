@@ -153,6 +153,7 @@ async fn the_source_offers_actions_only_for_qualified_rows_and_retains_the_produ
         resource_usage: None,
         progress_eligible: None,
         sql_context: None,
+        code: None,
         activity_key: None,
         id: fixture_owner().spec().live_session_id(&native_session.id, &native_session.generation),
         action_target: Some(target),

@@ -17,4 +17,4 @@ pub use output::output_blocking;
 pub(crate) use participants::with_blocking_roles;
 pub use queue::metadata_queue;
 pub(crate) use status::blocking_status;
-pub use wording::statement_label;
+pub use wording::{code_label, statement_label};

@@ -154,6 +154,24 @@ test("a request that waited between two statements is never described as the sam
     .toContain(t("ui.page_waits.recheck.request.same") + "<");
 });
 
+test("a request that was still being compiled shows its whole batch as such", () => {
+  const row = pageWait();
+  row.statement_identity = undefined;
+  row.plan_identity = undefined;
+  row.request.statement_identity = undefined;
+  row.request.statement = { state: "unavailable", reason: "missing" };
+  row.request.code = {
+    identity: { id: "BATCH-HANDLE", qualifiers: { database_id: "5" } },
+    content: { kind: "batch", text: { state: "available", text: "SELECT first_of_batch", sha256: "d".repeat(64), redaction_version: 1 } },
+  };
+  const html = renderToStaticMarkup(<PageWaitTargets evidence={pageEvidence([row])} report={pageReport([row])} />).replaceAll("&#x27;", "'");
+  expect(html).toContain(t("ui.page_waits.recheck.request.same_code"));
+  expect(html).not.toContain(t("ui.page_waits.recheck.request.same_without_statement"));
+  expect(html).toContain(t("view.session_census.code.batch"));
+  expect(html).toContain("SELECT first_of_batch");
+  expect(html).not.toContain(t("ui.page_waits.original_statement"));
+});
+
 test("changed, missing or unverified request checks preserve historical wait and independent mapping but never expose unqualified handles", () => {
   for (const state of ["changed", "missing", "unverified"] as const) {
     const row = pageWait();

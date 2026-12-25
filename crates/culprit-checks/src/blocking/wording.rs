@@ -8,7 +8,7 @@ use culprit_model::{
 };
 use culprit_protocol::{
     Session, SessionStatementContext,
-    activity::{LockWait, TransactionWaitOwner},
+    activity::{CodeContent, LockWait, RequestCode, TransactionWaitOwner},
     blocking::{BlockingClassifier, HeadKind},
 };
 
@@ -74,6 +74,18 @@ pub(super) fn transaction_name(owner: TransactionWaitOwner, native_id: &str) -> 
         TransactionWaitOwner::Prepared => t!("core.blocking.transaction.prepared"),
         TransactionWaitOwner::Orphaned => t!("core.blocking.transaction.orphaned"),
         TransactionWaitOwner::Recovery => t!("core.blocking.transaction.recovery"),
+    }
+}
+
+/// What a request without a current statement runs. Its text, if there is one, isn't part of the words.
+pub fn code_label(code: &RequestCode) -> String {
+    match &code.content {
+        CodeContent::Unknown => t!("view.session_census.code.unknown"),
+        CodeContent::Batch { .. } => t!("view.session_census.code.batch"),
+        CodeContent::Module { name: Some(name), .. } => t!("view.session_census.code.module", module = name),
+        CodeContent::Module { object, name: None } => {
+            t!("view.session_census.code.unnamed_module", object = &object.id)
+        }
     }
 }
 
@@ -158,10 +170,17 @@ pub(super) fn advice<C: BlockingClassifier + ?Sized>(
 
 #[cfg(test)]
 mod tests {
-    use super::{advice, lock_kind, lock_phrase, render_lock_kind, session_headline};
+    use super::{advice, code_label, lock_kind, lock_phrase, render_lock_kind, session_headline};
     use crate::blocking::made_up_engine::ENGINE;
-    use culprit_model::profile::{ClassifiedLockKind as Kind, LockScope as Scope};
-    use culprit_protocol::{activity::LockWait, blocking::HeadKind};
+    use culprit_model::{
+        NativeIdentity,
+        plan::DefinitionPayload,
+        profile::{ClassifiedLockKind as Kind, LockScope as Scope},
+    };
+    use culprit_protocol::{
+        activity::{CodeContent, CodeIdentity, LockWait, RequestCode},
+        blocking::HeadKind,
+    };
 
     #[test]
     fn every_lock_an_engine_can_name_reads_as_words() {
@@ -247,5 +266,22 @@ mod tests {
             assert_eq!(engine_part.is_some_and(|part| advice.contains(part)), engine_part.is_some(), "{advice}");
             assert_eq!(advice.contains("custom engine"), wait == Some("CUSTOM_READ_LOCK"), "{advice}");
         }
+    }
+
+    #[test]
+    fn code_is_never_called_the_current_statement() {
+        let label = |content| {
+            let identity = CodeIdentity::new(NativeIdentity::new("02AB"));
+            code_label(&RequestCode { identity, content })
+        };
+        let module = |name: Option<&str>| CodeContent::module(NativeIdentity::new("7"), name.map(String::from));
+        let batch = CodeContent::Batch { text: DefinitionPayload::from_redacted_text("SELECT 1".into()) };
+        assert_eq!(label(batch), "The whole batch. The current statement isn't known.");
+        assert_eq!(label(module(Some("dbo.close_day"))), "In dbo.close_day. The current statement isn't known.");
+        assert_eq!(
+            label(module(None)),
+            "In a procedure or another module with the object ID 7. The current statement isn't known."
+        );
+        assert_eq!(label(CodeContent::Unknown), "The current statement isn't known.");
     }
 }

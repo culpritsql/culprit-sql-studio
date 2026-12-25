@@ -128,6 +128,10 @@ pub struct Session {
     pub cpu_ms: Option<f64>,
     pub reads: Option<f64>,
     pub sql: Option<String>,
+    /// What the request runs when the server names no current statement of it. This text never stands in `sql`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub code: Option<crate::activity::RequestCode>,
     /// Typed maintenance classification for an active current statement, derived at ingress before SQL redaction.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]

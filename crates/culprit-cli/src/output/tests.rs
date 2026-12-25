@@ -160,6 +160,33 @@ fn live_counts_a_session_with_two_waiting_requests_once() {
 }
 
 #[test]
+fn live_says_that_a_batch_is_not_the_current_statement() {
+    use culprit_model::{NativeIdentity, plan::DefinitionPayload};
+    use culprit_protocol::activity::{CodeContent, CodeIdentity, RequestCode};
+
+    let session = |id: &str, sql: Option<&str>| serde_json::json!({ "id": id, "state": "running", "sql": sql });
+    let mut live: culprit_core::LiveState = serde_json::from_value(serde_json::json!({
+        "taken_at": "2026-01-01T12:00:00Z", "session_actions": [], "waits": [], "notes": [],
+        "sessions": [session("51", None), session("52", None), session("53", Some("SELECT 3"))],
+    }))
+    .unwrap();
+    let batch = CodeContent::Batch { text: DefinitionPayload::from_redacted_text("SELECT 1;\n SELECT 2".into()) };
+    let module = CodeContent::module(NativeIdentity::new("7"), Some("dbo.close_day".into()));
+    for (session, content) in live.sessions.iter_mut().zip([batch, module]) {
+        session.code = Some(RequestCode { identity: CodeIdentity::new(NativeIdentity::new("02AB")), content });
+    }
+    let said = lines(|out| out.live(&live)).join("\n");
+    let [batch, module, statement] = [
+        "The whole batch. The current statement isn't known. SELECT 1; SELECT 2",
+        "In dbo.close_day. The current statement isn't known.",
+        "SELECT 3",
+    ];
+    for line in [batch, module, statement] {
+        assert!(said.lines().any(|shown| shown.ends_with(&format!("  {line}"))), "{said}");
+    }
+}
+
+#[test]
 fn a_running_statement_reads_from_its_totals_down_to_its_steps() {
     use culprit_model::actual::{NodeProgress, NodeState};
 

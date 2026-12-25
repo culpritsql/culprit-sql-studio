@@ -14,7 +14,7 @@ use culprit_model::{hide_secrets, without_secrets};
 use culprit_mssql_portable::reports::focus::FocusSourceState;
 use serde_json::{Value, json};
 
-use super::statement::statement_json;
+use super::statement::{code_json, statement_json};
 mod blocking;
 mod context;
 mod engine_report;
@@ -203,6 +203,7 @@ fn participant_with_authority(
     let statement = qualified_statement
         .filter(|_| row.key.request.is_some() && session_authority)
         .map(|payload| statement_json(payload, policy));
+    let code = row.code.as_ref().filter(|_| session_authority).map(|code| code_json(code, policy));
     let mut value = match policy.is_some_and(|policy| !policy.allows_original()) {
         true => json!({
             "actor": culprit_check_kit::presentation::activity::mask_activity_key(&row.key),
@@ -215,12 +216,14 @@ fn participant_with_authority(
             "idle": row.idle,
             "session_generation_disqualified": !session_authority,
             "statement": statement,
+            "code": code,
         }),
         false => json!({
             "actor":row.key, "observed_at":observed_at, "scope":row.scope,
             "state":row.state, "command":row.command, "client":super::mask::shown_client(row.client.as_ref()),"database":row.database,
             "idle":row.idle,"session_generation_disqualified":!session_authority,
             "statement":statement,
+            "code":code,
         }),
     };
     if let Some(previous) = row.previous.as_ref().filter(|_| session_authority) {
@@ -292,14 +295,50 @@ mod tests {
     use culprit_core::{ObservationBody, facts, telemetry::TelemetryRecord};
     use culprit_model::plan::ActivityClient;
 
-    #[test]
-    fn nobody_sees_the_password_in_a_stored_clients_name() {
+    fn stored_request() -> ActivityObservation {
         let (_, records) = crate::capture_fixtures::task_space::task_space_evidence_cases().remove(0);
         let Some(TelemetryRecord::Operational(row)) = records.into_iter().next() else { panic!("no task") };
         let ObservationBody::Engine(facts::EngineFact::Mssql(facts::MssqlFact::TaskSpace(task))) = row.body else {
             panic!("no task")
         };
-        let mut request = task.request.unwrap();
+        task.request.unwrap()
+    }
+
+    #[test]
+    fn a_saved_batch_never_stands_where_the_statement_would() {
+        use culprit_model::{
+            NativeIdentity,
+            plan::{DefinitionPayload, PayloadUnavailable},
+        };
+        use culprit_protocol::activity::{CodeContent, CodeIdentity, RequestCode};
+
+        let mut request = stored_request();
+        let engine = culprit_portable_roster::engine_ids::MSSQL;
+        let shown = |request: &_| {
+            let request: &ActivityObservation = request;
+            participant_for_with(request, "2026-11-13T10:00:00Z", Some(&request.statement), &engine, None)
+        };
+        assert_eq!(shown(&request)["code"], Value::Null);
+        request.statement_identity = None;
+        request.statement = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Missing };
+        let mut with = |content| {
+            let identity = CodeIdentity::new(NativeIdentity::new("02AB"));
+            request.code = Some(RequestCode { identity, content });
+            let shown = shown(&request);
+            assert_eq!(shown["statement"]["availability"], "unavailable");
+            shown["code"].clone()
+        };
+        let text = DefinitionPayload::from_redacted_text("SELECT 1; SELECT 2".into());
+        let batch = with(CodeContent::Batch { text });
+        assert_eq!((&batch["kind"], &batch["text"]["preview"]), (&json!("batch"), &json!("SELECT 1; SELECT 2")));
+        let module = with(CodeContent::module(NativeIdentity::new("7"), Some("dbo.close_day".into())));
+        assert_eq!((&module["kind"], &module["name"]), (&json!("module"), &json!("dbo.close_day")));
+        assert_eq!(with(CodeContent::Unknown), json!({"kind": "unknown"}));
+    }
+
+    #[test]
+    fn nobody_sees_the_password_in_a_stored_clients_name() {
+        let mut request = stored_request();
         request.client = Some(ActivityClient { application: Some(stored_client()), user: None, host: None });
         let roster = culprit_portable_roster::builtin_roster();
         let engine = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
