@@ -3,7 +3,7 @@
 use super::*;
 use crate::registry::mssql::{builtin_safety, recipes};
 use crate::{NewConnection, ProviderConstructionPolicy, ProviderReadContext, ProviderRegistration, Workspace};
-use culprit_auth::{AuthenticationInput, DatabaseAuthentication, DatabaseCredential, SecretStore};
+use culprit_auth::{DatabaseCredential, DatabaseTokenProvider, DatabaseTokenRequest};
 use culprit_model::error::{ExpectedValue, FoundValue, ReadStep, RefusedAnswer};
 use culprit_model::{AuthKind, coverage::StateSourceCoverage, error_detail::CollectionStop};
 use culprit_mssql::replication::reads::{authority, azure_state};
@@ -54,18 +54,15 @@ fn read(replica: &str, state: Vec<NativeRow>) -> Vec<Vec<NativeRow>> {
     replies.into_iter().map(|rows| rows.unwrap_or_default().into_iter().map(own).collect()).collect()
 }
 
-struct SignedIn;
+/// A collector signs in without anybody at the keyboard.
+struct Unattended;
 
 #[async_trait::async_trait]
-impl DatabaseAuthentication for SignedIn {
+impl DatabaseTokenProvider for Unattended {
     fn auth_kind(&self) -> AuthKind {
         AuthKind::ENTRA
     }
-    async fn credential(
-        &self,
-        _: AuthenticationInput<'_>,
-        _: &dyn SecretStore,
-    ) -> culprit_model::Result<DatabaseCredential> {
+    async fn database_token(&self, _: DatabaseTokenRequest<'_>) -> culprit_model::Result<DatabaseCredential> {
         Ok(DatabaseCredential { token: "synthetic-test-credential".into(), username: None })
     }
 }
@@ -103,7 +100,7 @@ async fn collect(switched: Vec<Vec<NativeRow>>, times: usize) -> Vec<FleetCollec
     let workspace = Workspace::open_in(root.path().join("workspace"), roster)
         .with_provider(engine_ids::MSSQL, installed(&scripts))
         .unwrap()
-        .with_authentication_provider(Arc::new(SignedIn))
+        .with_database_tokens(Arc::new(Unattended))
         .unwrap();
     let target = |name: &str| {
         let connection = NewConnection {
