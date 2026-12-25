@@ -13,8 +13,10 @@ use culprit_model::{
     catalog::IndexStat,
     catalog_key,
     engine_access::PlanView,
+    i18n::ReportText,
     plan::{NoNativePlanFacts, NodeKind, PlanContributions, PlanIndexHint, PlanWire},
     profile::PlanProfile,
+    t,
 };
 
 const REQUEST: PlanRuleId = PlanRuleId::from_static("fixture-request");
@@ -69,14 +71,28 @@ struct Answers {
     /// The fix has no statement, and it is about an index that is there already.
     no_statement: bool,
     matches: bool,
+    /// An index that is there already has this filter, and the change says so in words of the catalog.
+    filter: Option<&'static str>,
+}
+
+/// What a change says about the index that is there already.
+fn beside(index: &str, filter: &str) -> String {
+    t!(
+        "check.missing_index.fix.lacks_range",
+        index = index,
+        seeks = "state",
+        filtered = "yes",
+        filter = filter,
+        missing = "total"
+    )
 }
 
 impl IndexChanges for Answers {
     fn definitions_unavailable(&self, _: EngineAccess) -> bool {
         self.unavailable
     }
-    fn omit_large(&self, _: &str, _: &str, _: &mut Vec<String>) -> Option<String> {
-        None
+    fn omit_large(&self, _: &str, _: &str, _: &mut Vec<String>) -> Option<Message> {
+        self.filter.map(|_| message!("view.plan_advice.lookup.unknown_columns"))
     }
     fn table_gone(&self, _: &str) -> bool {
         self.gone
@@ -87,10 +103,14 @@ impl IndexChanges for Answers {
         if self.no_statement {
             fix.sql = None;
         }
+        if let Some(filter) = self.filter {
+            fix.summary = beside("orders_by_state", filter);
+        }
         IndexFix { fix, widens: self.matches.then(|| "orders_by_state".into()), rebuilt_row: None }
     }
     fn widen(&self, definition: &IndexStat, include: &[String], _: EngineAccess) -> Option<Fix> {
-        Some(change(&format!("Widen {} with {}.", definition.name, include.join(","))))
+        let said = format!("Widen {} with {}.", definition.name, include.join(","));
+        Some(change(&self.filter.map_or(said, |filter| beside(&definition.name, filter))))
     }
 }
 
@@ -290,6 +310,29 @@ fn a_lookup_is_covered_by_the_few_columns_it_fetches() {
     assert!(covered(&case, &names[..MAX_INCLUDE]).fix_sql.is_some());
     let wide = covered(&case, &names);
     assert!(wide.fix_sql.is_none() && wide.fix.contains("projection is also wide"), "{}", wide.fix);
+}
+
+/// Someone without access to the statements reads the whole advice, but not the value in an index's filter.
+#[test]
+fn advice_from_the_catalog_can_be_shared() {
+    let case = Case { answers: Answers { filter: Some("region = 'lost'"), ..Answers::default() }, ..Case::default() };
+    let shared = |told: &PlanInsight| told.fix.message().shared(PROFILE.grammar).unwrap().render();
+    let omitted = t!("view.plan_advice.lookup.unknown_columns");
+    let wide = t!("view.plan_advice.index.wide_include");
+
+    let told = scanned(&case, "state = 7");
+    assert_eq!(told.fix.as_str(), [beside("orders_by_state", "region = 'lost'"), omitted.clone()].join(" "));
+    assert_eq!(shared(&told), [beside("orders_by_state", "region = '?'"), omitted.clone()].join(" "));
+    let told = requested(&case, MAX_INCLUDE + 1);
+    assert_eq!(shared(&told), [beside("orders_by_state", "region = '?'"), omitted.clone(), wide].join(" "));
+
+    let told = covered(&case, &["total"]);
+    let hint = t!("view.plan_advice.lookup.fix");
+    assert_eq!(
+        told.fix.as_str(),
+        [hint.clone(), omitted.clone(), beside("orders_by_state", "region = 'lost'")].join(" ")
+    );
+    assert_eq!(shared(&told), [hint, omitted, beside("orders_by_state", "region = '?'")].join(" "));
 }
 
 /// Two lookups and a request, as an engine finds them in a plan.
