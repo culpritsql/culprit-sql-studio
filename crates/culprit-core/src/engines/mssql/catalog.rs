@@ -2,29 +2,27 @@
 
 use super::Mssql;
 use crate::engines::{NativeCatalogPolicy, NativeRetainedSettings, NativeSettings, PlainSettingProjection};
+use crate::telemetry::NativeSettingsFormat;
+use culprit_protocol::{NativeReadContext, SourcePartition};
 
 impl NativeCatalogPolicy for Mssql {}
 
 impl NativeSettings for Mssql {
     fn project(
         &self,
-        format: crate::telemetry::NativeSettingsFormat,
+        format: NativeSettingsFormat,
         observation: &culprit_protocol::settings::SettingObservation,
     ) -> Option<culprit_model::catalog::Setting> {
         format.mssql_format().and_then(|_| culprit_mssql::catalog::settings::project_observation(observation))
     }
 
-    fn product_version(
-        &self,
-        format: crate::telemetry::NativeSettingsFormat,
-        version: &str,
-    ) -> Option<(&'static str, String)> {
+    fn product_version(&self, format: NativeSettingsFormat, version: &str) -> Option<(&'static str, String)> {
         Some((culprit_mssql_portable::PRIMARY_PRODUCT.id, format.mssql_format()?.normalize_version(version)?))
     }
 
     fn product_label(
         &self,
-        format: crate::telemetry::NativeSettingsFormat,
+        format: NativeSettingsFormat,
         product: &culprit_model::products::ProductDescriptor,
         version: &str,
     ) -> String {
@@ -34,8 +32,8 @@ impl NativeSettings for Mssql {
             .map_or_else(|| format!("{} {version}", product.label), str::to_owned)
     }
 
-    fn uses_execution_partition(&self) -> bool {
-        true
+    fn partition<'a>(&self, format: NativeSettingsFormat, read: &'a NativeReadContext) -> Option<&'a SourcePartition> {
+        format.mssql_format()?.partition_of(read)
     }
 
     fn claims_source(&self, source: &str) -> bool {

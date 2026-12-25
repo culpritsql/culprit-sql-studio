@@ -63,6 +63,13 @@ fn native_formats_preserve_actual_products_versions_and_do_not_fill_unobserved_s
             DatabaseProduct::from_static("mssql"),
             "Azure SQL Managed Instance",
         ),
+        (
+            NativeSettingsFormat::AzureSqlDatabaseSettings,
+            "12",
+            culprit_portable_roster::engine_ids::MSSQL,
+            DatabaseProduct::from_static("mssql"),
+            "Azure SQL Database",
+        ),
     ] {
         let context = NativeSettingsContext { format, version: raw.into() };
         assert!(context.is_valid_for(engine.clone()));
@@ -103,6 +110,7 @@ fn unknown_mixed_unbounded_or_control_character_versions_do_not_choose_a_decoder
         (NativeSettingsFormat::MssqlSettings, "12"),
         (NativeSettingsFormat::MssqlSettings, "16.0"),
         (NativeSettingsFormat::AzureSqlManagedInstanceSettings, "11"),
+        (NativeSettingsFormat::AzureSqlDatabaseSettings, "11"),
     ] {
         assert!(!NativeSettingsContext { format, version: raw.into() }.is_valid(), "{raw:?}");
     }
@@ -169,6 +177,15 @@ fn retained_settings_preserve_original_product() {
             "12",
             DatabaseProduct::from_static("mssql"),
             "Azure SQL Managed Instance",
+            "12.0",
+            "11",
+        ),
+        (
+            NativeSettingsFormat::AzureSqlDatabaseSettings,
+            culprit_portable_roster::engine_ids::MSSQL,
+            "12",
+            DatabaseProduct::from_static("mssql"),
+            "Azure SQL Database",
             "12.0",
             "11",
         ),

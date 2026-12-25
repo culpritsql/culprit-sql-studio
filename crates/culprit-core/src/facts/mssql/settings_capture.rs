@@ -5,7 +5,7 @@ use crate::{read_adapter::FrozenObservation, telemetry::*};
 use culprit_model::error::Result;
 use culprit_model::time::SourceContinuity;
 use culprit_mssql::catalog::reads::settings::capture::SettingsRequest;
-use culprit_mssql::catalog::settings::{LocalSettingsFormat, SETTINGS_CAPTURE_SOURCE, SettingsFrame};
+use culprit_mssql::catalog::settings::{SETTINGS_CAPTURE_SOURCE, SettingsFrame};
 
 impl CaptureBinding for SettingsRequest {
     type Frame = SettingsFrame;
@@ -36,10 +36,7 @@ fn bind_frame(frame: SettingsFrame) -> Result<FrozenObservation> {
     let partition = context.partition.clone();
     let observation = match frame.version {
         Some(version) => {
-            let format = match version.format() {
-                LocalSettingsFormat::ManagedInstance => NativeSettingsFormat::AzureSqlManagedInstanceSettings,
-                LocalSettingsFormat::Server => NativeSettingsFormat::MssqlSettings,
-            };
+            let format = version.format.into();
             SourceObservation::snapshot_acquisition(
                 snapshot,
                 Box::new(context),

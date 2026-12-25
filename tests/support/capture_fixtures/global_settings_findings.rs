@@ -110,7 +110,8 @@ pub fn global_settings_finding_evidence(
         },
         NativeSettingsFormat::PostgresSettings
         | NativeSettingsFormat::MssqlSettings
-        | NativeSettingsFormat::AzureSqlManagedInstanceSettings => unreachable!(),
+        | NativeSettingsFormat::AzureSqlManagedInstanceSettings
+        | NativeSettingsFormat::AzureSqlDatabaseSettings => unreachable!(),
     };
     let source = CollectionDescription {
         target: target.clone(),

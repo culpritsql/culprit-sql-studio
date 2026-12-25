@@ -4,13 +4,19 @@ use culprit_mssql::catalog::settings::LocalSettingsFormat;
 pub(in crate::telemetry::settings) const SETTINGS_ENGINE: culprit_model::EngineId =
     culprit_portable_roster::engine_ids::MSSQL;
 
+impl From<LocalSettingsFormat> for NativeSettingsFormat {
+    fn from(format: LocalSettingsFormat) -> Self {
+        match format {
+            LocalSettingsFormat::Server => Self::MssqlSettings,
+            LocalSettingsFormat::ManagedInstance => Self::AzureSqlManagedInstanceSettings,
+            LocalSettingsFormat::AzureSqlDatabase => Self::AzureSqlDatabaseSettings,
+        }
+    }
+}
+
 impl NativeSettingsFormat {
     pub(crate) fn mssql_format(self) -> Option<LocalSettingsFormat> {
-        match self {
-            Self::MssqlSettings => Some(LocalSettingsFormat::Server),
-            Self::AzureSqlManagedInstanceSettings => Some(LocalSettingsFormat::ManagedInstance),
-            Self::PostgresSettings | Self::MysqlGlobalVariables | Self::MariaDbGlobalVariables => None,
-        }
+        LocalSettingsFormat::ALL.into_iter().find(|&format| Self::from(format) == self)
     }
 }
 

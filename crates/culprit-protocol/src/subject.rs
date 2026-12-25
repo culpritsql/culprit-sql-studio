@@ -416,6 +416,20 @@ impl NativeReadContext {
             && self.partition.is_qualified()
     }
 
+    /// The read came from an instance that is known, not only from a member of some shared resource.
+    pub fn names_its_instance(&self) -> bool {
+        self.has_qualified_local_owner()
+            && matches!(&self.partition, SourcePartition::InstanceLocal { member: Some(member), .. }
+                if member.kind == SharedResourceKind::Instance)
+    }
+
+    /// A service that hides its instances. The database is known by its own incarnation.
+    pub fn names_only_its_database(&self) -> bool {
+        self.is_valid()
+            && self.partition == SourcePartition::Target
+            && self.target.database().is_some_and(|database| database.incarnation.is_some())
+    }
+
     /// Exact source-owned local database/member/generation, without requiring a globally portable namespace.
     /// The authenticated source owns the native epoch (including local recovery identity where needed).
     /// This proves neither role continuity, historical execution ownership nor authority for a new action.

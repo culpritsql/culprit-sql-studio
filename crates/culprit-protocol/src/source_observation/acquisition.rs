@@ -4,7 +4,7 @@ use crate::{
     CollectionTarget, DatasetFields, FocusedSnapshotHeader, NativeReadContext, PagedCaptureHeader,
     SnapshotCaptureHeader, SourcePartition, StateSnapshotDescription, invalid_page, subject::same_time,
 };
-use culprit_model::{Result, SharedResourceKind};
+use culprit_model::Result;
 
 impl<Dataset, Settings, Profile, Activity, Blocking, Scope, Fact: SnapshotProof<Dataset>>
     SourceObservation<
@@ -102,17 +102,15 @@ impl<D> DatasetFields<D> {
     where
         D: AcquisitionPolicy<Settings>,
     {
-        if !execution.has_qualified_local_owner()
-            || execution.target.database().is_none()
+        if execution.target.database().is_none()
             || execution.database_writable.is_none()
-            || !matches!(&execution.partition, SourcePartition::InstanceLocal { member: Some(member), .. }
-                if member.kind == SharedResourceKind::Instance)
             || !same_time(from, &execution.observed_from)
         {
             return None;
         }
         match (self, settings) {
             (Self::Settings, Some(settings)) => D::settings_partition(execution, settings),
+            _ if !execution.names_its_instance() => None,
             (Self::StatementCounters | Self::StatementDefinitions, None) => Some(&execution.partition),
             (Self::Replication, None) if D::owns_database_replication(&execution.target.engine()) => {
                 Some(&execution.partition)

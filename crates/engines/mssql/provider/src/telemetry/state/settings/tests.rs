@@ -9,7 +9,7 @@ use crate::telemetry::frozen::FrozenCapture;
 use crate::value::{Rec, Val};
 use culprit_mssql_knowledge::resources::reads::history::fixture::instance_pressure_row;
 use culprit_mssql_knowledge::{
-    catalog::reads::settings::capture::SettingsRequest,
+    catalog::{reads::settings::capture::SettingsRequest, settings::LocalSettingsFormat},
     resources::counter_capture::{CounterRead, CounterRows},
     session::Opening,
 };
@@ -433,7 +433,7 @@ async fn profiled_settings_bind_builtin_safety_emit_snapshot_acquisition_and_ref
     let mut source = fixture(reader(replies(), &bounded), &bounded, Some(approve().await));
     let frame = source.observe().await.unwrap();
     let version = frame.version.as_ref().unwrap();
-    assert!(!version.managed_instance);
+    assert_eq!(version.format, LocalSettingsFormat::Server);
     assert_eq!(version.major, 16);
     assert_eq!(frame.context.database_writable, Some(true));
     assert!(!frame.values.is_empty());
@@ -496,6 +496,7 @@ async fn profiled_azure_sql_settings_and_waits_bind_the_same_database_and_verify
     let frame = settings_src.observe().await.unwrap();
     assert_eq!(frame.context.partition, SourcePartition::Target);
     assert_eq!(frame.context.target.database().unwrap().incarnation.as_deref(), Some("logical-guid"));
+    assert_eq!(frame.version.as_ref().map(|version| version.format), Some(LocalSettingsFormat::AzureSqlDatabase));
     assert!(!frame.values.is_empty());
     assert!(settings_src.verify().await.unwrap());
     assert_eq!(settings_src.close().await, SourceShutdown::Quiescent);

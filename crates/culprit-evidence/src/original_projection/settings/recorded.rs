@@ -46,7 +46,7 @@ where
         if header.dataset != DatasetFields::Settings
             || !header.is_valid()
             || !source.has_settings_acquisition()
-            || !acquisition.has_qualified_local_owner()
+            || !(acquisition.has_qualified_local_owner() || acquisition.names_only_its_database())
             || acquisition.database_writable.is_none()
             || &acquisition.target != source.target()
             || canonical_time(&header.observed_from)? != canonical_time(&acquisition.observed_from)?
