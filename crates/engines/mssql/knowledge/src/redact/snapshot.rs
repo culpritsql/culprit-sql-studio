@@ -208,6 +208,8 @@ where
             return Err(CollectionStop::InvalidPage.error());
         };
         CacheRead { target, partition, source, sources, observations: &mut self.observations }.redact(rows, runtime)?;
+        let grammar = culprit_mssql_portable::PROFILE.grammar();
+        self.statements.values_mut().for_each(|sql| sql.redact_for_grammar(grammar));
         self.is_valid().then_some(()).ok_or_else(|| CollectionStop::InvalidPage.error())
     }
 }

@@ -75,6 +75,8 @@ deadlocks         Deadlocks
                   SQL Server, PostgreSQL, MySQL/MariaDB · Deadlocks in the last day, grouped by pattern (key lookup, opposite order, read-then-update, lock escalation, parallelism) with the fix that removes them. SQL Server reads system_health, Azure SQL Database an explicitly configured database-scoped event session, MySQL the latest InnoDB report, and PostgreSQL only keeps a counter.
 memory-grant      Recorded memory grant/use imbalance
                   SQL Server · Native cache entries whose recorded mean grant is large relative to mean use. These lifetime counters do not identify a current pressure cause.
+query-spills      Statements that keep running out of memory
+                  SQL Server · Statements that needed more memory than SQL Server had reserved for them, and wrote the rest to tempdb. Counts from five runs and 64 MB a run on average.
 memory-queue      Queries waiting in line for memory
                   SQL Server · Waiting for memory takes a real amount of time (a minute an hour or more), or queries in this database were queueing for a memory grant when the scan ran.
 compile-pressure  Instance compilation context

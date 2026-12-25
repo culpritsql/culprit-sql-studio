@@ -244,7 +244,8 @@ impl StatementGrantStatistics {
     }
 }
 
-const MIN_RECORDED_EXECUTIONS: u64 = 5;
+/// Fewer runs don't say what a statement usually does.
+pub(crate) const MIN_RECORDED_EXECUTIONS: u64 = 5;
 const MIN_AVERAGE_GRANT_KIBIBYTES: u128 = 50 * 1024;
 const LOW_USE_DENOMINATOR: u128 = 4;
 

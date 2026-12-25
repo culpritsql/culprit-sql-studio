@@ -269,7 +269,7 @@ pub(super) fn row(dataset: MssqlDataset) -> Row {
         },
         MssqlDataset::CachedRuntime => Row {
             local: Some(LocalResourceRead::Measurement),
-            scan: ScanUse::awaits([]),
+            scan: ScanUse::Read(DatabaseAnalysis::Spills),
             ..row(MssqlDataset::StatementGrants)
         },
     }

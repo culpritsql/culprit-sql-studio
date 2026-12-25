@@ -91,7 +91,7 @@ fn answers(engine: Engine) -> Vec<Answer> {
 fn every_recipe_of_every_engine_reaches_a_check_or_says_why_not() {
     // These captures could give findings, but the checks beside them don't read them yet. Connect one and remove it
     // here in the same change. No name can be added: a new capture comes with its check.
-    const AWAITS_CHECK: &[(&str, &[&str])] = &[("mssql.cached-runtime", &[]), ("yugabyte.operational", &[])];
+    const AWAITS_CHECK: &[(&str, &[&str])] = &[("yugabyte.operational", &[])];
     // The engine has a read of its own for these.
     const REGISTERED: &[&str] = &["clickhouse.operational", "sqlite.operational"];
 
@@ -165,16 +165,12 @@ async fn published((source, records): Capture) -> (DerivedOutputCoverage, Vec<St
 }
 
 #[tokio::test]
-async fn a_capture_that_no_check_reads_publishes_the_reason_or_the_awaited_checks() {
+async fn a_capture_that_no_check_reads_publishes_the_reason() {
     let capture = |dataset| {
         let sources = vec![StateSourceCoverage::collected("fixture-source".into(), 0)];
         (mssql_database_base(dataset, sources, 0), vec![])
     };
     let native = |dataset| SnapshotDataset::Native(NativeDataset::Mssql(dataset));
-
-    let (runtime, found) = published(capture(native(MssqlDataset::CachedRuntime))).await;
-    assert_eq!(runtime, DerivedOutputCoverage::AwaitsCheck { checks: vec![] });
-    assert!(found.is_empty());
 
     let (memory, found) = published(capture(native(MssqlDataset::MemoryFailures))).await;
     assert_eq!(memory, DerivedOutputCoverage::EvidenceOnly { used_for: EvidenceUse::Incidents });

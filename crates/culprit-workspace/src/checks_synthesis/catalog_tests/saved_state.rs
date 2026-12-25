@@ -14,6 +14,7 @@ use culprit_mssql::catalog::{
     missing_indexes::MssqlMissingIndexSnapshot,
     tables::{MssqlTableSizeSource, MssqlTableSnapshot},
 };
+use culprit_mssql::plan_cache::runtime::CachedRuntimeMetric;
 use culprit_mssql_portable::capture::MssqlDataset;
 
 const RECORDED_AT: &str = "2020-01-01T12:02:00Z";
@@ -242,6 +243,64 @@ async fn saved_tuning_advice_is_judged_and_a_forced_plan_only_while_query_store_
     let quiet = saved(applied, source_id::TUNING_RECOMMENDATIONS, &[]).await;
     assert_eq!(quiet.description.output_coverage.findings, DerivedOutputCoverage::Evaluated);
     assert_eq!(found(&quiet, "tuning-advice"), 0, "SQL Server already applied it");
+}
+
+/// What the plan cache counted for the statement that the saved history knows, or for one that it doesn't.
+#[tokio::test]
+async fn a_saved_statement_that_keeps_spilling_is_named_by_the_text_in_the_saved_history() {
+    let known = compilation_definition_evidence_cases().into_iter().find(|case| case.name == "matched").unwrap();
+    let (texts_source, texts) = known.definitions.unwrap();
+    let TelemetryRecord::QueryDefinition(text) = &texts[0] else { panic!("text") };
+    let hash = format!("0x{}", text.identity.qualifiers["query_hash"].trim_start_matches("0x"));
+    let target = texts_source.target.clone();
+    let texts = Fixture::with_sequence(texts_source, texts, 91).await;
+    let texts = texts.read_families(&[EvidenceFamily::QueryDefinitions]).await;
+
+    let judged = async |hash: &str, pages: Option<u64>, beside: &[&EvidenceCapture]| {
+        let counted = if pages.is_some() { 2 } else { 0 };
+        let (mut source, mut rows) =
+            crate::capture_fixtures::cached_runtime::cached_runtime_evidence_cases().remove(counted);
+        source.target = target.clone();
+        let TelemetryRecord::Operational(Observation {
+            body: ObservationBody::Engine(EngineFact::Mssql(MssqlFact::MssqlCachedRuntime(runtime))),
+            ..
+        }) = &mut rows[0]
+        else {
+            panic!("runtime")
+        };
+        runtime.context.query_hash = Some(hash.into());
+        runtime.executions = Some(Counter::new(5));
+        if let (Some(pages), Some(spilled)) = (pages, runtime.counters.get_mut(&CachedRuntimeMetric::SpilledPages)) {
+            (spilled.total, spilled.last, spilled.maximum) =
+                (Counter::new(pages), Counter::new(0), Counter::new(pages));
+        }
+        let runtime = Fixture::with_sequence(source, rows, 90).await;
+        let runtime = runtime.read_families(&[EvidenceFamily::OperationalSamples]).await;
+        let diagnosis = policy().synthesize_captures(&runtime, beside, RECORDED_AT, &display()).unwrap();
+        diagnosis.validate().unwrap();
+        assert_eq!(diagnosis.description.output_coverage.findings, DerivedOutputCoverage::Evaluated);
+        diagnosis
+    };
+    let titles = |diagnosis: &culprit_core::DerivedDiagnosis| {
+        let spills = diagnosis.findings.iter().filter(|row| row.finding.check == "query-spills");
+        spills.inspect(|row| assert_eq!(row.inputs.len(), 1)).map(|row| row.finding.title.clone()).collect::<Vec<_>>()
+    };
+    // Five runs with 64 MB each.
+    let enough = Some(5 * 8_192);
+
+    let named = judged(&hash, enough, &[&texts]).await;
+    assert!(matches!(titles(&named).as_slice(), [title] if title.contains("original_compile_input")), "{named:?}");
+    let alone = judged(&hash, enough, &[]).await;
+    assert!(matches!(titles(&alone).as_slice(), [title] if title.contains(&hash)), "{:?}", titles(&alone));
+    assert_eq!(alone.findings[0].identity, named.findings[0].identity, "the text changes no cause");
+
+    let less = judged(&hash, Some(5 * 8_192 - 1), &[&texts]).await;
+    assert!(titles(&less).is_empty());
+    let uncounted = judged(&hash, None, &[&texts]).await;
+    assert!(titles(&uncounted).is_empty());
+    let checks = &uncounted.description.finding_evaluations.checks;
+    let reason = checks.iter().find(|state| state.check == "query-spills").unwrap().reason.as_deref();
+    assert!(reason.is_some_and(|reason| reason.contains("doesn't count how much")), "{reason:?}");
 }
 
 /// Each case is one query whose compile counters were saved, and what a saved query history knows about its statement.

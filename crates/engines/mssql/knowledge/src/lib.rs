@@ -64,6 +64,7 @@ pub mod platform;
 pub mod probe;
 pub mod publication;
 pub mod publication_references;
+pub mod query_spills;
 pub mod query_store;
 pub mod read_contract;
 pub mod read_sources;

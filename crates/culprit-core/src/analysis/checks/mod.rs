@@ -199,6 +199,7 @@ check_table! {
     }
     PRESSURE {
         Mssql::MemoryGrant => pressure::MemoryGrantCheck,
+        Mssql::QuerySpills => pressure::QuerySpillsCheck,
         Mssql::MemoryQueue => pressure::MemoryQueueCheck,
         Mssql::CompilePressure => pressure::CompilePressureCheck,
         Mssql::CompileQueue => pressure::CompileQueueCheck,

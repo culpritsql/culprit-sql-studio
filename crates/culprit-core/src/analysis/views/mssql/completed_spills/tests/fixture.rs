@@ -192,6 +192,7 @@ impl Evidence {
             description: self.source.clone(),
             observations,
             read_complete: self.complete,
+            statements: Default::default(),
         }
     }
     pub fn rows(&self) -> Vec<CompletedSpillRecord<'_>> {

@@ -958,7 +958,8 @@ baseline and definition reads share one budget and deadline while retaining thei
 cannot supply missing SQL; `--with-recovery-payloads` permits bounded hydration of the original payload.
 
 `completed-spills` explains a `cached-runtime` capture using exact cache entries, plan generations and native completed
-spill counters. It does not merge entries by query hash or attribute historical spills to a current operator. Its
+spill counters. It does not merge entries by query hash or attribute historical spills to a current operator. The
+check `query-spills` adds the entries of one statement up and names it by its text, if the query history has it. Its
 optional `--definitions-range` selects `cached-definitions` or `retained-plans` object definitions, independently from
 the runtime capture. Missing SQL, partial native coverage and missing archive rows remain separate gaps.
 

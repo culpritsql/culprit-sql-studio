@@ -78,6 +78,7 @@ fn read() -> CachedRuntimeRead {
                 .unwrap(),
         },
         read_complete: true,
+        statements: Default::default(),
         description,
         observations: vec![crate::Observation::sample(
             "native-plan-cache",

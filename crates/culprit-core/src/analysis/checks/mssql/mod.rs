@@ -13,6 +13,7 @@ pub(crate) mod memory_grant;
 pub(crate) mod memory_queue;
 pub(crate) mod plan_regression;
 pub(super) mod prepared;
+pub(crate) mod query_spills;
 pub(crate) mod query_store;
 pub(crate) mod scope;
 pub(crate) mod storage_capacity;

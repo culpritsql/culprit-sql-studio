@@ -573,6 +573,7 @@ fn held_cleanup_words() {
 const INFOS: &[(&str, &str)] = &[(
     "infos",
     r#"memory-grant: Recorded memory grant/use imbalance: Native cache entries whose recorded mean grant is large relative to mean use. These lifetime counters do not identify a current pressure cause.
+query-spills: Statements that keep running out of memory: Statements that needed more memory than SQL Server had reserved for them, and wrote the rest to tempdb. Counts from five runs and 64 MB a run on average.
 memory-queue: Queries waiting in line for memory: Waiting for memory takes a real amount of time (a minute an hour or more), or queries in this database were queueing for a memory grant when the scan ran.
 compile-pressure: Instance compilation context: Shared compilation counters provide context for this database's literal query families; measured Query Store costs establish its compilation impact.
 compile-queue: Compiler admission: Requests in this database delayed by compiler admission, with recent per-query compile-memory evidence where available.

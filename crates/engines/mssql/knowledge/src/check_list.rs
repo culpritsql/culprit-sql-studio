@@ -14,6 +14,7 @@ culprit_check_kit::check_list! {
         MemoryQueue = "memory-queue",
         MissingIndex = "missing-index",
         PlanRegression = "plan-regression",
+        QuerySpills = "query-spills",
         StorageCapacity = "storage-capacity",
         SyncStatsRefresh = "sync-stats-refresh",
         TierLimit = "tier-limit",

@@ -101,6 +101,7 @@ fn data(count: usize) -> Box<Report> {
                 .unwrap(),
         },
         read_complete: true,
+        statements: Default::default(),
         description: CollectionDescription {
             target: database.into(),
             source: "private-spill-logical-source-canary".into(),

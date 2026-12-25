@@ -11,8 +11,16 @@ use crate::{
     dataset::{DatabaseAnalysis, DatasetRules, MssqlDataset},
     facts::{MssqlFact, selected::SelectedRead, snapshot::SnapshotSample},
     operations::reads::cleanup::RetainedCleanup,
-    plan_cache::{grants::StatementGrantSnapshot, runtime::read::StatementSource, summary::PlanCacheSummary},
+    plan_cache::{
+        grants::StatementGrantSnapshot,
+        runtime::read::{
+            CachedRuntimeRead, CachedRuntimeReadOrigin, RuntimeSample, StatementSource, cached_statement_read_id,
+        },
+        summary::PlanCacheSummary,
+    },
+    plan_capture::cache::CACHED_RUNTIME_READ_SOURCE,
     pressure_checks::utilization::limits_in_use,
+    query_spills,
     query_store::{
         self, RecordedMode,
         compilation::{capture::CompilationSample, saved},
@@ -26,13 +34,13 @@ use crate::{
     workload_advice::TuningAdvice,
 };
 use culprit_model::{
-    Error, Result, SourceState, StateSourceCoverage,
+    Error, LocalizedText, Result, SourceId, SourceState, StateSourceCoverage,
     catalog::{MissingIndex, Setting},
     coverage::read_outcome,
     derived_diagnosis::EvidenceUse,
     error_detail::DeliveryProblem,
     finding::FindingCause,
-    locate_error,
+    locate_error, message,
     resources::{Pressure, Replica},
 };
 use culprit_protocol::{
@@ -47,7 +55,7 @@ use culprit_protocol::{
     source_observation::CollectionSource,
     wait_semantics::{WaitCounterObservation, counters::WaitCounterRead},
 };
-use std::marker::PhantomData;
+use std::{collections::BTreeMap, marker::PhantomData};
 
 type Fact<Session, Lock, Source, Row> = MssqlFact<RequestPoint<Session, Lock>, Source, Row>;
 type Parts<Session, Lock, Source, Row> = Result<ScanParts<Fact<Session, Lock, Source, Row>, MssqlParts<Source>>>;
@@ -89,12 +97,24 @@ impl<Source, Row> ScanSource<Row> for Source where
 
 /// A host's row, as these reads take it.
 pub trait ScanRow<Fact>:
-    SavedRow + ResourceSample + SnapshotSample<NativeFact = Fact> + StorageEvidence + CompilationSample + Clone
+    SavedRow
+    + ResourceSample
+    + SnapshotSample<NativeFact = Fact>
+    + StorageEvidence
+    + CompilationSample
+    + RuntimeSample
+    + Clone
 {
 }
 
 impl<Row, Fact> ScanRow<Fact> for Row where
-    Row: SavedRow + ResourceSample + SnapshotSample<NativeFact = Fact> + StorageEvidence + CompilationSample + Clone
+    Row: SavedRow
+        + ResourceSample
+        + SnapshotSample<NativeFact = Fact>
+        + StorageEvidence
+        + CompilationSample
+        + RuntimeSample
+        + Clone
 {
 }
 
@@ -134,6 +154,7 @@ where
                     DatabaseAnalysis::Tuning => ScanRead::Facts(tuning),
                     DatabaseAnalysis::Compilations => ScanRead::WithStatements(compilations),
                     DatabaseAnalysis::MemoryGrants => ScanRead::Rows(memory_grants),
+                    DatabaseAnalysis::Spills => ScanRead::WithStatements(spills),
                 }),
             },
         }
@@ -392,6 +413,43 @@ where
         parts.about.push((grants.entry_key(row)?, position));
     }
     parts.own_pressure = Some(grants);
+    Ok(parts)
+}
+
+/// How much the cached statements wrote to tempdb for lack of memory. The texts come from the saved query history.
+fn spills<Session, Lock, Source, Row>(
+    capture: &SavedCapture<'_, Fact<Session, Lock, Source, Row>, Source, Row>,
+) -> Parts<Session, Lock, Source, Row>
+where
+    Session: RequestSession + 'static,
+    Lock: ActivityLock + 'static,
+    Source: ScanSource<Row> + 'static,
+    Row: ScanRow<Fact<Session, Lock, Source, Row>> + 'static,
+{
+    let [source] = header(capture.source)?.sources.as_slice() else { return Err(locate_error!(invalid())) };
+    let mut outcome = read_outcome(source, capture.rows.len(), capture.complete)?;
+    outcome.source = SourceId::from_static(CACHED_RUNTIME_READ_SOURCE);
+    let mut read = CachedRuntimeRead {
+        origin: CachedRuntimeReadOrigin::NativeRead { read_id: cached_statement_read_id(capture.identity)? },
+        description: capture.source.clone(),
+        observations: capture.rows().cloned().collect(),
+        read_complete: capture.complete,
+        statements: BTreeMap::new(),
+    };
+    if outcome.state == SourceState::Collected && !query_spills::counts_every_spill(&read) {
+        outcome.state = SourceState::Partial;
+        outcome.reason = Some(LocalizedText::new(message!("evidence.query_spills_counter")));
+    }
+    if let Some(saved) = capture.statements {
+        read.statements = query_spills::texts(&read, saved)?;
+    }
+    let mut parts = ScanParts::new(ScanSources::Explained(vec![outcome]));
+    parts.about = capture
+        .rows
+        .iter()
+        .filter_map(|(position, row)| Some((query_spills::statement_of(row.cached_runtime()?)?, *position)))
+        .collect();
+    parts.facts.push(MssqlFact::CachedRuntime(Box::new(read)));
     Ok(parts)
 }
 

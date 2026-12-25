@@ -14,6 +14,8 @@ const MIN_ABSENCE_DAYS: f64 = 7.0;
 const LIMIT_TIGHT_PERCENT: f64 = 80.0;
 /// From this share of its limit a resource is used up. A sample is an average, so work already waited inside it.
 pub const LIMIT_REACHED_PERCENT: f64 = 95.0;
+/// From this much in one run, work written to disk for lack of memory matters. A sort writes less at no cost.
+pub const SPILL_MATTERS_BYTES: u64 = 64 * 1024 * 1024;
 /// A shorter time doesn't say how often a limit is reached.
 pub const LIMIT_MEASURED_SECONDS: f64 = 1_800.0;
 const LIMIT_MEASURED_SHARE: f64 = 0.8;

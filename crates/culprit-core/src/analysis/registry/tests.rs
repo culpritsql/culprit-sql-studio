@@ -368,6 +368,7 @@ const ENGINES_OF_EACH_CHECK: &str = "
     integrity-check-overdue    mssql postgres mysql
     deadlocks                  mssql postgres mysql
     memory-grant               mssql
+    query-spills               mssql
     memory-queue               mssql
     compile-pressure           mssql
     compile-queue              mssql
