@@ -87,11 +87,12 @@ impl Investigations {
         if !is_baseline(job) {
             return Ok(());
         }
-        // A poll replaces what the last one knew, so a failed one leaves no route. Any other read says nothing about the
-        // route, unless it went over a different one.
+        // A finished poll replaces what the last one knew. Any other read says nothing about the route, unless it went
+        // over a different one.
         let bound = self.bindings.get(&job.target);
         let went_another_way = bound.zip(route).is_some_and(|(bound, route)| bound.revision != route);
-        if finds_route(job) || went_another_way {
+        let ended = finds_route(job) && !bound.is_some_and(|bound| bound.outlasts(result));
+        if ended || went_another_way {
             self.bindings.invalidate(&job.target);
         }
         if shared_owner_baseline(job)

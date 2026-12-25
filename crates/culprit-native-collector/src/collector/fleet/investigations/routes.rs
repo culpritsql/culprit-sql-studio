@@ -1,14 +1,14 @@
 //! Fresh native observations bind a saved route only for this runner activation.
 
 use super::refusals::{Refusals, ServerRun};
-use crate::collector::fleet::admission_state::FocusedJob;
+use crate::collector::fleet::{admission_state::FocusedJob, work::WorkResult};
 use culprit_core::telemetry::*;
-use culprit_model::Result;
 use culprit_model::locate_error;
+use culprit_model::{ErrorCode, Result};
 use culprit_model::{error_detail::CollectionStop, time::ObservationBounds};
 use culprit_protocol::{
-    CollectionBudget, CollectionTarget, DiagnosticEvidenceRef, NativeSourceReadScope, SourcePartition, TelemetryStream,
-    collector_fleet::DiagnosticAnalysisIssue,
+    CollectionBudget, CollectionStatus, CollectionTarget, DiagnosticEvidenceRef, NativeSourceReadScope,
+    SourcePartition, TelemetryStream, collector_fleet::DiagnosticAnalysisIssue,
 };
 use std::{collections::BTreeMap, sync::Mutex, time::Duration};
 
@@ -110,6 +110,26 @@ impl RouteBinding {
         let reached = |until: &str| ObservationBounds::new(at, until).is_some();
         self.answered_until.as_deref().is_some_and(reached)
             || self.source.source_read_context().is_ok_and(|context| reached(&context.observed_until))
+    }
+
+    /// Whether a poll failed without a sign that another server may answer now. Such a sign is a server that can't be
+    /// reached, that refuses the login, that runs another release or that differs from the one that this route found.
+    /// A follow-up still compares the server itself before it asks.
+    pub fn outlasts(&self, poll: &WorkResult) -> bool {
+        let CollectionStatus::Incomplete(stopped) = poll.event.status else { return false };
+        let failed_by_itself = match stopped {
+            CollectionStop::SourceChanged => false,
+            CollectionStop::SourceUnavailable => matches!(
+                poll.event.error_code,
+                Some(ErrorCode::PermissionDenied | ErrorCode::QueryFailed | ErrorCode::Timeout)
+            ),
+            _ => true,
+        };
+        failed_by_itself
+            && poll.source.as_ref().is_none_or(|found| {
+                let (bound, found) = (self.source.diagnostic_scope(), found.diagnostic_scope());
+                bound.is_ok_and(|bound| found.is_ok_and(|found| found.same_scope(&bound)))
+            })
     }
 
     pub fn budget(

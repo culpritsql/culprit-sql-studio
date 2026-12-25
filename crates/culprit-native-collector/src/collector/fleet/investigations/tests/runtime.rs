@@ -21,7 +21,7 @@ use crate::collector::outbox::DiagnosticInputState;
 use crate::collector::outbox::Outbox;
 use culprit_core::evidence::NativeRange;
 use culprit_core::telemetry::*;
-use culprit_model::{CaptureIdentity, coverage::StateSourceCoverage, error_detail::CollectionStop};
+use culprit_model::{CaptureIdentity, ErrorCode, coverage::StateSourceCoverage, error_detail::CollectionStop};
 use culprit_mssql::request_work::page_waits::{PageWaitRelation, PageWaitRequestState};
 use culprit_protocol::{
     CollectionStatus, CollectionSubject, DiagnosticAnalysisStatus, DiagnosticLifecycle, FleetCollectionEvent,
@@ -759,6 +759,7 @@ async fn another_read_ends_a_route_only_when_it_went_another_way() {
     let counters = ScheduledCollection::Snapshot { dataset: SnapshotDataset::StatementCounters };
     let activity = ScheduledCollection::Activity { policy: ActivityPolicy::default() };
     let failed = CollectionStatus::Incomplete(CollectionStop::SourceUnavailable);
+    let slow = CollectionStatus::Incomplete(CollectionStop::TimedOut);
     let mut wrong = Vec::new();
     for (collection, work) in [
         (&history, FleetWork::SkipCommitted),
@@ -769,14 +770,15 @@ async fn another_read_ends_a_route_only_when_it_went_another_way() {
         (&counters, FleetWork::Capture),
         (&activity, FleetWork::Capture),
     ] {
-        for status in [CollectionStatus::Complete, failed.clone()] {
+        for status in [CollectionStatus::Complete, failed.clone(), slow.clone()] {
             for (route, same_way) in [(Some(revision.as_str()), true), (None, true), (Some("different-route"), false)] {
                 runtime.investigations.bindings.observe(&target, &source, &revision).unwrap();
                 let (job, result) = sibling_read(&runtime, collection.clone(), work, status.clone());
                 let outbox = &mut runtime.fixture.outbox;
                 runtime.investigations.completed_baseline(&job, &result, route, outbox).await.unwrap();
-                // A poll without a usable answer says that nothing is known about the source any more.
-                let stays = same_way && !matches!(collection, ScheduledCollection::Activity { .. });
+                // A finished poll without a usable source, or one that found no server, leaves nothing to rely on.
+                let is_poll = matches!(collection, ScheduledCollection::Activity { .. });
+                let stays = same_way && (!is_poll || status == slow);
                 if runtime.investigations.bindings.get(&target).is_some() != stays {
                     wrong.push((collection.collection(), work, status.clone(), route.map(str::to_owned), stays));
                 }
@@ -784,4 +786,61 @@ async fn another_read_ends_a_route_only_when_it_went_another_way() {
         }
     }
     assert!(wrong.is_empty(), "the route has to stay where the last value is true: {wrong:#?}");
+}
+
+/// What the poll of the runtime's only target came to, when it didn't finish.
+async fn failed_poll(
+    runtime: &mut Runtime,
+    stopped: CollectionStop,
+    code: Option<ErrorCode>,
+    found: Option<CollectionDescription>,
+) {
+    let activity = ScheduledCollection::Activity { policy: ActivityPolicy::default() };
+    let (job, mut result) = sibling_read(runtime, activity, FleetWork::Capture, CollectionStatus::Incomplete(stopped));
+    result.event.error_code = code;
+    result.source = found;
+    let outbox = &mut runtime.fixture.outbox;
+    runtime.investigations.completed_baseline(&job, &result, None, outbox).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_failed_poll_ends_the_route_only_when_another_server_may_answer_now() {
+    use CollectionStop::*;
+    let mut runtime = Runtime::new().await;
+    let target = runtime.fixture.inventory.targets[0].id.clone();
+    let binding = runtime.investigations.bindings.get(&target).unwrap();
+    let (source, revision) = (binding.source.clone(), binding.revision.clone());
+    let mut restarted = source.clone();
+    let SourceObservation::Activity { snapshot, .. } = &mut restarted.observation else { panic!("an activity poll") };
+    snapshot.epoch = Some("another-start".into());
+    assert!(!restarted.diagnostic_scope().unwrap().same_scope(&source.diagnostic_scope().unwrap()));
+    for (stopped, code, found, stays) in [
+        (TimedOut, Some(ErrorCode::Timeout), None, true),
+        (RowLimit, None, Some(source.clone()), true),
+        (RowLimit, None, Some(restarted), false),
+        (Pressure, None, None, true),
+        (Cancelled, None, None, true),
+        (SourceUnavailable, Some(ErrorCode::PermissionDenied), None, true),
+        (SourceUnavailable, Some(ErrorCode::QueryFailed), None, true),
+        (SourceUnavailable, Some(ErrorCode::ConnectionFailed), None, false),
+        (SourceUnavailable, Some(ErrorCode::AuthFailed), None, false),
+        (SourceUnavailable, Some(ErrorCode::Unsupported), None, false),
+        (SourceUnavailable, None, None, false),
+        (SourceChanged, Some(ErrorCode::QueryFailed), None, false),
+    ] {
+        runtime.investigations.bindings.observe(&target, &source, &revision).unwrap();
+        failed_poll(&mut runtime, stopped, code, found.clone()).await;
+        let found = found.is_some();
+        assert_eq!(runtime.investigations.bindings.get(&target).is_some(), stays, "{stopped:?} {code:?} {found}");
+    }
+}
+
+#[tokio::test]
+async fn a_queued_question_is_still_answered_after_a_poll_that_ran_out_of_time() {
+    let mut runtime = Runtime::new().await;
+    assert!(runtime.enroll().await);
+    failed_poll(&mut runtime, CollectionStop::TimedOut, Some(ErrorCode::Timeout), None).await;
+    let job = runtime.take_focus().await;
+    let result = runtime.execute(&job).await;
+    assert!(matches!(result.outcome, Outcome::FocusedComplete { .. }));
 }
