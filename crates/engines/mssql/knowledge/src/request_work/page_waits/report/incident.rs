@@ -1,14 +1,15 @@
 //! A writer's plan describes object access. Only the independently observed
 //! holder of the original task at the same mapped target can establish a role.
 use super::super::{
-    MappedPageTarget, PageWaitRelation, PageWaitRequestState,
+    MappedPageTarget, MssqlPageTaskWait, PageWaitRelation, PageWaitRequestState,
     focus::{holders::PageTaskHolderFocus, writers::PageWaitWriterFocus},
     holders::{PageTaskHolderObservation, PageTaskHolderRelation},
     writers::{PageWaitWriterObservation, PageWriterTargetState},
 };
 use super::{holders, kind_message, object_detail, writers};
 use crate::{
-    diagnostic_signal::MssqlDiagnosticSignal, page_wait_blocking::participation,
+    diagnostic_signal::{MssqlDiagnosticSignal, TaskPoint},
+    page_wait_blocking::participation,
     request_work::participant::RequestParticipant,
 };
 use culprit_model::{
@@ -92,6 +93,33 @@ pub(in crate::request_work) fn wait_end(
     })
 }
 
+impl TaskPoint<'_> {
+    /// The tasks' own read has seen this wait, and nobody could tell who holds the page.
+    pub fn unanswered<Q>(&self, issue: Option<&DiagnosticAnalysisIssue>) -> IncidentExplanation<Q> {
+        let gone = matches!(issue, Some(DiagnosticAnalysisIssue::NativeContextGone));
+        let end = MessageValue::keyword(if gone { "unseen" } else { "open" });
+        let mut details = vec![message!("view.page_waits.unexplained.cause", end = end)];
+        details.extend(self.missing_right(issue));
+        IncidentExplanation {
+            victim_summary: waited(self.task),
+            mechanism: Some(Message::paragraph(details)),
+            action: Some(message!("view.page_waits.unexplained.action")),
+            ..IncidentExplanation::default()
+        }
+    }
+}
+
+/// Which task waited, for how long and for which page.
+fn waited(task: &MssqlPageTaskWait) -> Option<Message> {
+    Some(message!(
+        "view.page_tasks.unexplained.wait",
+        session = task.session_id.to_string(),
+        time = MessageValue::Duration(task.wait_duration_ms?.get() as f64),
+        page = MessageValue::name(&task.resource.native.id),
+        wait = task.wait_type.as_str()
+    ))
+}
+
 pub fn writers<'a, N: RequestSession, L: ActivityLock>(
     focus: &PageWaitWriterFocus<RequestPoint<N, L>>,
     context: &NativeReadContext,
@@ -143,7 +171,7 @@ where
 {
     let report = holders::explain_task_holders(focus, context, Some(observation), Some(source))?;
     let mut advice = PageAdvice::new(&report.summary, &focus.target);
-    let mut incident = IncidentExplanation::default();
+    let mut incident = IncidentExplanation { victim_summary: waited(&focus.task), ..IncidentExplanation::default() };
     for entry in report.entries {
         let qualified = entry.request_state == PageWaitRequestState::SameStatement
             && entry.wait_state == PageWaitRelation::OriginalObserved

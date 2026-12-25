@@ -4,7 +4,7 @@ pub(super) mod script;
 mod writers;
 use crate::resources::test_support::{FakeRead, replace};
 use crate::value::Val;
-use culprit_model::SourceState;
+use culprit_model::{ErrorCode, SourceState, t};
 use culprit_mssql_knowledge::activity::reads::held::page_targets::fixture::{
     context, page_wait, reader, reader_with_native, successful_replies,
 };
@@ -293,6 +293,34 @@ async fn paired_task_population_runs_in_the_same_reader_without_more_native_call
     assert!(source.verify().await.unwrap());
     assert_eq!(source.query_count(), 4);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
+}
+
+/// Only the question about the tasks of a known request needs that right. What the requests themselves show stays.
+#[tokio::test]
+async fn a_login_that_may_not_see_tasks_is_refused_only_when_nothing_else_was_found() {
+    let (original, lookup) = native_wait_lookup().await;
+    let origin = lookup.origin.as_origin();
+    let requests = vec![ActivityRequestSelector {
+        key: origin.actor.clone(),
+        statement_identity: origin.statement_identity.unwrap().clone(),
+    }];
+    let paired = || PagePopulation::Paired { original: Box::new(original.clone()), requests: requests.clone() };
+    let hidden = |row: &culprit_mssql_knowledge::row::NativeRow| replace(row, &[("task_visibility", Val::Bool(false))]);
+    let nothing = || vec![Ok(vec![context()]), Ok(vec![hidden(&context())]), Ok(vec![context()])];
+
+    let mut source = Reader::new(reader(nothing()), paired());
+    let refused = source.observe().await.err().unwrap();
+    assert_eq!(refused.code, ErrorCode::PermissionDenied);
+    assert_eq!(refused.message, t!("provider.mssql.page_tasks.visibility"));
+    assert_eq!(refused.hint, Some(t!("provider.mssql.page_tasks.permissions")));
+    assert_eq!(source.query_count(), 2);
+    assert_eq!(source.close().await, SourceShutdown::Quiescent);
+
+    let own = successful_replies(vec![hidden(&page_wait(42, "PAGELATCH_EX", "7:1:4144"))]);
+    let captured = Reader::new(reader(own), paired()).observe().await.unwrap();
+    assert_eq!(captured.snapshot.observations.len(), 1, "the request's own wait");
+    let everybody = Reader::new(reader(nothing()), PagePopulation::Database).observe().await.unwrap();
+    assert!(everybody.snapshot.observations.is_empty() && everybody.task_visibility_unavailable);
 }
 
 #[tokio::test]

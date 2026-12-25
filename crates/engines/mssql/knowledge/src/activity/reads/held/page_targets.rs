@@ -29,7 +29,7 @@ use crate::sql_parameter::SqlParameter;
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
 use culprit_model::time::canonical_time;
 use culprit_model::wait_resources::{ObservedWaitResource, WaitResourceKind};
-use culprit_model::{ActivityScopeBasis, ErrorCode, NativeIdentity, Result, SharedResourceIdentity};
+use culprit_model::{ActivityScopeBasis, Error, ErrorCode, NativeIdentity, Result, SharedResourceIdentity, t};
 
 use crate::request_work::page_waits::capture::{ActivityPageRoster, ActivityRequestSelector};
 use crate::request_work::page_waits::holders::{
@@ -232,6 +232,11 @@ impl<R: SqlServerSession> ActivityReader<R> {
         let limited = limited || selection_limited;
         let keys = candidates.iter().map(|candidate| frame.records[candidate.record].facts.key.clone()).collect();
         if candidates.is_empty() {
+            // Without the right nobody can tell a request without waiting tasks from tasks that the login can't see.
+            if admission == LookupAdmission::OriginalFocus && initial.task_visibility == Some(false) {
+                let refused = Error::new(ErrorCode::PermissionDenied, t!("provider.mssql.page_tasks.visibility"));
+                return Err(refused.with_hint(t!("provider.mssql.page_tasks.permissions")));
+            }
             return self.finish_page_capture(frame, candidates, limited, initial).await;
         }
         for candidate in &mut candidates {

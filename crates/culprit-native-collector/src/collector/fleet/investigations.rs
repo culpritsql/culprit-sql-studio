@@ -65,11 +65,7 @@ impl Investigations {
             return Ok(());
         }
         self.bindings.remember_refusal(job, now);
-        let question = journal.focused_intent(&job.key).await?.map(|intent| intent.focus);
-        let missing_right = match question {
-            Some(DiagnosticFocus::SourceRead { focus }) => focus.question.missing_right(),
-            _ => None,
-        };
+        let missing_right = journal.focused_intent(&job.key).await?.and_then(|intent| intent.focus.missing_right());
         result.event.refused_followup = Some(RefusedFollowup {
             rest_hours: (refusals::REST.as_secs() / 3600) as u32,
             missing_right: missing_right.map(|right| right.render()),

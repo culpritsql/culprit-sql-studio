@@ -270,6 +270,14 @@ impl ReportedEpisode for Episode {
             read_reasons: Vec::new(),
         }
     }
+    fn missing_right(question: &Question) -> Option<Message> {
+        (question.recipe != "needs-nothing").then(missing_right)
+    }
+}
+
+/// What a login of this engine needs for its questions.
+pub(super) fn missing_right() -> Message {
+    message!("view.incident_history.summary", count = "1")
 }
 
 fn database() -> CollectionTarget {

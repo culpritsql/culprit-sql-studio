@@ -1,7 +1,7 @@
 //! Bind the concrete native signal and source-read answers to the shared history view.
 use crate::telemetry::{
-    DiagnosticEpisode, DiagnosticOriginalCondition, DiagnosticRecoveryProof, DiagnosticReport, DiagnosticSignal,
-    SourceReadStageState,
+    DiagnosticEpisode, DiagnosticFocus, DiagnosticInvestigationIntent, DiagnosticOriginalCondition,
+    DiagnosticRecoveryProof, DiagnosticReport, DiagnosticSignal, SourceReadStageState,
 };
 use culprit_checks::views::incident_history::{Guidance, NativeLinks, ReportedEpisode};
 use culprit_model::{
@@ -33,6 +33,13 @@ impl ReportedEpisode for DiagnosticEpisode {
         }
     }
 
+    fn missing_right(intent: &DiagnosticInvestigationIntent) -> Option<Message> {
+        match &intent.focus {
+            DiagnosticFocus::SourceRead { .. } => None,
+            question => question.missing_right(),
+        }
+    }
+
     fn native_guidance(&self) -> Guidance {
         let verdict =
             self.report.as_ref().and_then(DiagnosticReport::original_verdict).and_then(|v| v.detail(&self.signal));
@@ -56,6 +63,9 @@ impl ReportedEpisode for DiagnosticEpisode {
         };
         let mut guidance =
             Guidance { condition, next_step, signal_reasons: self.signal.recorded_details(), read_reasons: Vec::new() };
+        if let Some(task) = self.signal.task_point() {
+            guidance.signal_reasons.extend(task.missing_right(self.issue.as_ref()));
+        }
         if let Some(trigger) = self.signal.replication_pressure() {
             guidance.signal_reasons.push(message!("incident.trend.sustained"));
             if let Some(DiagnosticRecoveryProof::ReplicationGaugeReturned { observed_at, point, .. }) = &self.recovery {

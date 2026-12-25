@@ -2,7 +2,7 @@
 use super::*;
 use IncidentHistoryProvenance::{AuthenticatedCapture, ImportedArtifact};
 use culprit_model::{
-    ComponentVersion, MeasurementScope,
+    ComponentVersion, ErrorCode, MeasurementScope,
     analysis_provenance::AnalysisOrigin,
     derived_diagnosis::{DerivedDisplayContext, DerivedOutputCoverage, DerivedOutputCoverageSet},
     plan::digest,
@@ -200,6 +200,21 @@ fn an_entry_gives_the_reasons_it_has() {
     assert!(!said(&reasons(&asked), earlier()) && !said(&reasons(&asked), retained()));
     let later = after(&asked, |history| history.lifecycle = DiagnosticLifecycle::Uncertain);
     assert!(said(&reasons(&later), earlier()), "an earlier revision holds the attempt");
+}
+
+/// A refused question names the right that it needs. A failure of any other kind doesn't.
+#[test]
+fn a_question_that_the_login_may_not_ask_names_the_missing_right() {
+    let named = |code| {
+        let issue = DiagnosticAnalysisIssue::SourceUnavailable { code: Some(code), stopped: None };
+        let revision = investigated(DiagnosticInvestigationOutcome::Stopped { issue });
+        let entry = imported(&revision, true).entries.remove(0);
+        entry.reasons.iter().filter(|reason| **reason == episode::missing_right().render()).count()
+    };
+    assert_eq!(named(ErrorCode::PermissionDenied), 1);
+    assert_eq!(named(ErrorCode::Timeout), 0);
+    let captured = imported(&investigated(captured()), true).entries.remove(0);
+    assert!(captured.reasons.iter().all(|reason| *reason != episode::missing_right().render()));
 }
 
 /// All evidence of a wait is listed: its first and latest sight, the worst, the recovery, the analysis and the answer.

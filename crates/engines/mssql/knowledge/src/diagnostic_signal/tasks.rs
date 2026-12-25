@@ -1,5 +1,6 @@
 //! One task point keeps the coordinator's activity authority and the independent page receipt.
 use super::MssqlDiagnosticSignal;
+use crate::focused_recipe::missing_right;
 use crate::request_work::page_waits::{
     MssqlPageTaskWait, PageWaitObservation,
     focus::{
@@ -7,10 +8,12 @@ use crate::request_work::page_waits::{
         holders::{PageTaskHolderFocus, matches_task_origin},
     },
 };
-use culprit_model::{ActivityKey, NativeIdentity, ObservationBounds};
+use culprit_model::{ActivityKey, NativeIdentity, ObservationBounds, i18n::Message};
+use culprit_mssql_portable::capture::MssqlFocusedRecipeKind;
 use culprit_protocol::{
     DiagnosticEvidenceRef,
     activity::{ACTIVITY_SESSIONS_SOURCE, ActivityFocusSource, ActivityLock, RequestPoint, RequestSession},
+    collector_fleet::DiagnosticAnalysisIssue,
     diagnostic_scope::DiagnosticScope,
 };
 
@@ -18,7 +21,7 @@ use culprit_protocol::{
 pub struct TaskPoint<'a> {
     pub parent: &'a DiagnosticEvidenceRef,
     pub page: &'a DiagnosticEvidenceRef,
-    task: &'a MssqlPageTaskWait,
+    pub task: &'a MssqlPageTaskWait,
     actor: &'a ActivityKey,
     statement: &'a NativeIdentity,
     database_writable: bool,
@@ -62,6 +65,12 @@ impl TaskPoint<'_> {
             && &row.request.key == self.actor
             && row.statement_identity.as_ref() == Some(self.statement)
             && row.task_wait.as_ref() == Some(self.task)
+    }
+
+    /// What the login lacks, if that is why nobody could tell who holds the page.
+    pub fn missing_right(&self, issue: Option<&DiagnosticAnalysisIssue>) -> Option<Message> {
+        let right = || missing_right(MssqlFocusedRecipeKind::PageTaskHolders);
+        issue.filter(|issue| issue.lacks_permission()).and_then(|_| right())
     }
 
     pub fn belongs_to<Source>(&self, scope: &DiagnosticScope<Source>) -> bool {

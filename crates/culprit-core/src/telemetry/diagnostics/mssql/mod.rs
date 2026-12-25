@@ -1,7 +1,7 @@
 //! SQL Server diagnostic state, recovery proof, and report input checks.
 use super::{CollectionDescription, DiagnosticEpisode, DiagnosticFocus, DiagnosticSignal, Result, SourceObservation};
 use crate::telemetry::{ActivityFrameEvidence, FocusedRecipeKind, MssqlDiagnosticFocus, RecipeSelector};
-use culprit_model::error_detail::DeliveryProblem;
+use culprit_model::{error_detail::DeliveryProblem, i18n::Message};
 use culprit_protocol::{PageInvestigation, PagePrerequisite};
 mod participants;
 pub use participants::ReportActivityEvidence;
@@ -37,6 +37,15 @@ impl crate::facts::EngineFact {
 }
 
 impl DiagnosticFocus {
+    /// What the login needs before the source answers this question.
+    pub fn missing_right(&self) -> Option<Message> {
+        match self {
+            Self::SourceRead { focus } => focus.question.missing_right(),
+            Self::Mssql(focus) => culprit_mssql::focused_recipe::missing_right(focus.recipe()),
+            Self::RecordedExecution { .. } | Self::Blocking { .. } | Self::CurrentRequestWork { .. } => None,
+        }
+    }
+
     pub fn page_prerequisite(&self) -> Option<super::PageFocusPrerequisite<'_>> {
         let Self::Mssql(focus) = self else { return None };
         Some(match focus {

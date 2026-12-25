@@ -134,6 +134,9 @@ impl<'a> IncidentExplanations<'a> {
             Some(selected) => from_report(selected, episode, &self.jobs, roster)?,
             None => Explanation::default(),
         };
+        if unexplained && let Some(task) = episode.signal.task_point() {
+            explanation.merge_followup(task.unanswered(episode.issue.as_ref()));
+        }
         source_answers::append(&self.originals, episode, roster, &mut explanation)?;
         if let Some((basis, position)) = self.originals.resolve(&episode.first)? {
             let owner = roster.require(&basis.source().target.engine())?;

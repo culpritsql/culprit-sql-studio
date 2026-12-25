@@ -117,6 +117,28 @@ fn native_task_holder_is_an_exact_point_request_without_contribution_or_continuo
     assert!(!serde_json::to_string(&report).unwrap().contains("private-writer-value"));
 }
 
+/// Who held the page and for how long somebody had waited for it are measured. Since when it was held isn't.
+#[test]
+fn a_named_holder_is_told_with_its_session_and_the_time_that_the_task_had_waited() {
+    let (focus, context, mut row) = fixture();
+    let waited = |row: &NativeHolderObservation| {
+        let report = explain_task_holders(&focus, &context, Some(row), Some(&source(SourceState::Partial))).unwrap();
+        report.entries.iter().map(|entry| entry.explanation.to_string()).collect::<Vec<_>>()
+    };
+    row.page.as_mut().unwrap().task_wait.as_mut().unwrap().wait_duration_ms = Some(culprit_model::Counter::new(1_500));
+    row.after_task.as_mut().unwrap().wait_duration_ms = None;
+    let [before, after] = waited(&row).try_into().unwrap();
+    assert_eq!(
+        before,
+        "A task of session 61 had waited 1.5 s for page 7:1:4144 (PAGELATCH_EX) when SQL Server named session 62 as \
+         the one that held it. SQL Server doesn't say since when it held the page."
+    );
+    assert_eq!(after, t!("view.page_holders.relation.request"), "without a measured time");
+    row.before.holder.relation = PageTaskHolderRelation::TaskOnly;
+    row.before.holder.request = None;
+    assert_eq!(waited(&row)[0], t!("view.page_holders.relation.task"));
+}
+
 #[test]
 fn an_owner_change_preserves_both_exact_generations_instead_of_summing_or_deduplicating_pids() {
     let (focus, context, mut row) = fixture();

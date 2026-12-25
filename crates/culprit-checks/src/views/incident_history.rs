@@ -25,6 +25,8 @@ use culprit_protocol::{
 pub trait ReportedEpisode: RevisionEpisode<Intent: PartialEq> {
     fn native_links(&self) -> NativeLinks<'_>;
     fn native_guidance(&self) -> Guidance;
+    /// What the login needs before the source answers this question. A source read says it at its own stage instead.
+    fn missing_right(question: &Self::Intent) -> Option<Message>;
 }
 
 pub struct NativeLinks<'a> {
@@ -343,6 +345,8 @@ fn recorded_reasons<E: ReportedEpisode>(
         ));
         if let DiagnosticInvestigationOutcome::Stopped { issue } = &event.outcome {
             reasons.push(issue_message(issue));
+            let right = issue.lacks_permission().then(|| E::missing_right(&event.intent)).flatten();
+            reasons.extend(right.filter(|right| !reasons.contains(right)));
         }
     }
     if episode.report.is_some() {

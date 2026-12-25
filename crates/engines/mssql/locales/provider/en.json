@@ -109,6 +109,8 @@
   "provider.mssql.native_failures.permissions": "Reading configured Extended Events requires VIEW SERVER STATE (VIEW SERVER PERFORMANCE STATE on SQL Server 2022+) for system_health, or VIEW DATABASE STATE (VIEW DATABASE PERFORMANCE STATE) for a database-scoped session. Culprit never starts or alters sessions.",
   "provider.mssql.native_failures.session_required": "Azure SQL Database has no built-in system_health session. Configure and start the bounded culprit_events ring-buffer session to collect database-scoped native events; Culprit never queries the internal dl session.",
   "provider.mssql.note.unparsed_plans": "{n, plural, one {{count} Query Store plan could not be parsed} other {{count} Query Store plans could not be parsed}}",
+  "provider.mssql.page_tasks.permissions": "SQL Server shows the tasks of other sessions only to a login with VIEW SERVER STATE (VIEW SERVER PERFORMANCE STATE on SQL Server 2022+). On Azure SQL Database it needs VIEW DATABASE STATE and the ##MS_ServerStateReader## role.",
+  "provider.mssql.page_tasks.visibility": "This login can't see the parallel tasks of a request.",
   "provider.mssql.page_wait_targets.limited": "The page-target inspection reached its participant or page limit; additional waits were not mapped.",
   "provider.mssql.page_wait_targets.partial": "This is a bounded, non-atomic sample of request and task waits. Other participants can be missing, and native blocking fields do not establish a generation-qualified latch owner. An exact focused follow-up checks only its original coordinator.",
   "provider.mssql.page_wait_targets.pressure": "Page inspection was deferred because the latest Azure resource sample crossed a safety threshold.",
