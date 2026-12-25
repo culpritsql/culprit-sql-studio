@@ -7,7 +7,7 @@ pub mod lexical;
 pub mod maintenance;
 mod maintenance_kind;
 
-pub use calls::CallSyntax;
+pub use calls::{CallPart, CallSyntax, CallToken, ProcedureCall};
 pub use grammar::*;
 pub use identifiers::{
     CatalogIdentifier, catalog_identifier_parts_for_grammar, identifier_token_end_for_grammar,

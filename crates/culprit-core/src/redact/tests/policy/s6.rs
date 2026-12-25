@@ -94,8 +94,15 @@ fn s6_tsql_cut_statements_never_break_out_and_implicit_boundaries_respect_except
     );
     assert_sql_clean(&mssql, "SELECT 1 ELSE secret_bare_token", &["secret_bare_token"]);
 
-    // Standalone GO drops statement state; subsequent unrecognized bare proc call is withheld.
-    assert_sql_clean(&mssql, "SELECT * FROM t\nGO\nsecret_db.dbo.sp_secret arg1", &["secret_db", "sp_secret", "arg1"]);
+    // Standalone GO drops statement state; the first statement after it can call a procedure without EXEC.
+    assert_eq!(
+        assert_sql_clean(&mssql, "SELECT * FROM t\nGO\nshop.dbo.close_day SECRET_ARG", &["SECRET_ARG"]),
+        "SELECT * FROM t\nGO\nshop.dbo.close_day ?"
+    );
+    assert_eq!(
+        assert_sql_clean(&mssql, "SELECT * FROM t; secret_db.dbo.sp_secret arg1", &["secret_db", "sp_secret", "arg1"]),
+        "SELECT * FROM t; …"
+    );
 
     // Explicit `;` resets cut state so a following template statement works.
     assert_eq!(

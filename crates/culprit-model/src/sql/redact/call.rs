@@ -1,0 +1,146 @@
+//! The call of a procedure that only its engine can read, as [`CallSyntax`] describes it. The engine says what each
+//! token is, and here it's written down. A literal and a number stay hidden, whatever the engine takes them for.
+
+use super::{
+    CutMode, MultiModeScanner, RawStep, RedactLimit, StmtItem, TemplateOutcome, Token, TokenKind, flush_statement,
+    is_batch_terminator_at, push_value_token, run_statements, update_line_start,
+};
+use crate::dialect::{CallPart, CallToken, GrammarProfile, ProcedureCall};
+
+/// The call that begins at the next token of the scanner, which still has all of them afterwards.
+pub(super) fn read(
+    scanner: &mut MultiModeScanner<'_, '_>,
+    grammar: &GrammarProfile,
+    line_start: bool,
+    first_in_batch: bool,
+) -> Result<Option<ProcedureCall>, RedactLimit> {
+    let Some(syntax) = grammar.calls else { return Ok(None) };
+    let mut tokens = Tokens { scanner, grammar, at: 0, line_start, limit: None };
+    let call = syntax.procedure_call(&mut tokens, first_in_batch);
+    tokens.limit.map_or(Ok(call), Err)
+}
+
+/// The tokens up to the end of the statement, as far as a mark shows it.
+struct Tokens<'s, 'a, 'g> {
+    scanner: &'s mut MultiModeScanner<'a, 'g>,
+    grammar: &'s GrammarProfile,
+    at: usize,
+    line_start: bool,
+    limit: Option<RedactLimit>,
+}
+
+impl<'a> Tokens<'_, 'a, '_> {
+    fn step(&mut self) -> Result<Option<CallToken<'a>>, RedactLimit> {
+        loop {
+            if is_batch_terminator_at(self.scanner, self.grammar, self.at, self.line_start)? {
+                return Ok(None);
+            }
+            let RawStep::Token(Token { kind }) = self.scanner.peek(self.at)? else { return Ok(None) };
+            let token = match kind {
+                TokenKind::Whitespace(_) | TokenKind::LineComment(_) | TokenKind::BlockComment => None,
+                TokenKind::Semicolon => return Ok(None),
+                TokenKind::Word(word) => Some(CallToken::Word(word)),
+                TokenKind::QuotedIdentifier(raw) | TokenKind::AmbiguousDoubleQuote(raw) => Some(CallToken::Quoted(raw)),
+                TokenKind::Marker(name) => Some(CallToken::Parameter(name)),
+                TokenKind::StringLiteral { .. } => Some(CallToken::Literal),
+                TokenKind::MaskedValue => Some(CallToken::Value),
+                TokenKind::Punct(mark) => Some(CallToken::Mark(mark)),
+            };
+            self.at += 1;
+            update_line_start(kind, &mut self.line_start);
+            if token.is_some() {
+                return Ok(token);
+            }
+        }
+    }
+}
+
+impl<'a> Iterator for Tokens<'_, 'a, '_> {
+    type Item = CallToken<'a>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        self.step().unwrap_or_else(|limit| {
+            self.limit = Some(limit);
+            None
+        })
+    }
+}
+
+/// Where the statement of a call is written to.
+pub(super) struct Writer<'g, 'n, 'o> {
+    pub(super) grammar: &'g GrammarProfile,
+    pub(super) is_name: &'n dyn Fn(&str) -> bool,
+    /// Whether the text is itself the literal of a call, whose own literals stay hidden.
+    pub(super) opened: bool,
+    pub(super) out: &'o mut String,
+}
+
+impl Writer<'_, '_, '_> {
+    /// Takes the tokens of the call from the scanner. A literal that is opened is written at once with what stands before
+    /// it, because its text isn't a part of the input.
+    pub(super) fn write<'a>(
+        self,
+        call: ProcedureCall,
+        scanner: &mut MultiModeScanner<'a, '_>,
+        items: &mut Vec<StmtItem<'a>>,
+        line_start: &mut bool,
+    ) -> Result<TemplateOutcome<'a>, RedactLimit> {
+        for part in call.parts {
+            let kind = loop {
+                let RawStep::Token(Token { kind }) = scanner.pop()? else { return Ok(TemplateOutcome::Withhold) };
+                update_line_start(kind, line_start);
+                if !kind.is_trivia() {
+                    break kind;
+                }
+                push_value_token(kind, false, false, items);
+            };
+            let opened = match (part, kind) {
+                (CallPart::Statement, TokenKind::StringLiteral { raw, .. }) => self.statement(raw),
+                (CallPart::Declaration, TokenKind::StringLiteral { raw, .. }) => self.declaration(raw),
+                _ => None,
+            };
+            if let Some(text) = opened {
+                flush_statement(items, self.grammar, self.is_name, self.out);
+                items.clear();
+                self.out.push_str(&text);
+                continue;
+            }
+            match (part, kind) {
+                (CallPart::Shown, TokenKind::AmbiguousDoubleQuote(raw)) => items.push(StmtItem::QuotedIdent(raw)),
+                (CallPart::Shown, _) => push_value_token(kind, false, false, items),
+                (_, TokenKind::Word(_) | TokenKind::Marker(_) | TokenKind::MaskedValue) => {
+                    items.push(StmtItem::Raw("?"));
+                }
+                _ => items.push(StmtItem::Raw("'?'")),
+            }
+        }
+        if call.complete {
+            return Ok(TemplateOutcome::ImplicitBoundary);
+        }
+        items.push(StmtItem::Trivia(" "));
+        Ok(TemplateOutcome::CutClause(CutMode::ToTerminator))
+    }
+
+    /// The statement in a literal, without its values.
+    fn statement(&self, raw: &str) -> Option<String> {
+        let (prefix, text) = quoted(raw).filter(|_| !self.opened)?;
+        let shown = run_statements(&text, self.grammar, self.is_name, true).ok()?.out;
+        Some(format!("{prefix}'{}'", shown.replace('\'', "''")))
+    }
+
+    fn declaration(&self, raw: &str) -> Option<String> {
+        let (_, text) = quoted(raw)?;
+        self.grammar.shown_parameters(&text).map(|_| raw.to_owned())
+    }
+}
+
+/// What stands before the quotes of a literal, and its text. `None` for a literal with other quotes, and for one with a
+/// backslash, which can stand for something else.
+fn quoted(raw: &str) -> Option<(&str, String)> {
+    let (prefix, rest) = raw.split_once('\'')?;
+    let text = rest.strip_suffix('\'').filter(|text| !text.contains('\\'))?;
+    Some((prefix, text.replace("''", "'")))
+}
+
+#[cfg(test)]
+mod tests;

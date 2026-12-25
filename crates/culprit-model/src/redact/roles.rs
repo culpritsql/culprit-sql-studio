@@ -435,6 +435,14 @@ mod tests {
         fn declares_parameters(&self, text: &str) -> bool {
             text == "@id int"
         }
+
+        fn procedure_call<'a>(
+            &self,
+            _tokens: &mut dyn Iterator<Item = crate::dialect::CallToken<'a>>,
+            _first_in_batch: bool,
+        ) -> Option<crate::dialect::ProcedureCall> {
+            None
+        }
     }
 
     #[test]

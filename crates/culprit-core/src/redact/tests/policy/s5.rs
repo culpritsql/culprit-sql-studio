@@ -118,10 +118,11 @@ fn s5_cut_class_and_unrecognized_leads_never_echo_secrets() {
             assert_sql_clean(&engine, sql, &[canary]);
         }
 
-        // Unrecognized first tokens are NEVER echoed: bare `…`.
+        // Unrecognized first tokens are NEVER echoed: bare `…`. In T-SQL this one calls a procedure, whose name is shown.
+        let is_call = engine == culprit_portable_roster::engine_ids::MSSQL;
         assert_eq!(
-            assert_sql_clean(&engine, "secret_db.dbo.login_user alice_admin, tok_999", &["secret_db", "alice_admin"]),
-            "…",
+            assert_sql_clean(&engine, "secret_db.dbo.login_user alice_admin, tok_999", &["alice_admin", "tok_999"]),
+            if is_call { "secret_db.dbo.login_user ?, ?" } else { "…" },
             "{engine:?}"
         );
         assert_eq!(assert_sql_clean(&engine, "alice_password_123", &["alice_password_123"]), "…", "{engine:?}");

@@ -4,7 +4,7 @@ use culprit_model::plan::DefinitionPayload;
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
-const STATEMENTS: [&str; 12] = [
+const STATEMENTS: [&str; 13] = [
     "SELECT id, total FROM orders WHERE state = 'open' AND total > 12.50 ORDER BY id",
     "select  id\n\tfrom orders -- the open ones\nwhere state in ('open', 'held', 'new')",
     "/* api:7 */ SELECT id FROM orders WHERE paid = TRUE AND note IS NULL LIMIT 10 OFFSET 20",
@@ -17,6 +17,7 @@ const STATEMENTS: [&str; 12] = [
     "SELECT id FROM orders WHERE id = $1 AND code = $$text$$ AND note = E'a\\'b'",
     "WITH recent AS (SELECT id FROM orders WHERE day > :day) SELECT count(*) FROM recent",
     "EXEC app.close_day @day = '2030-05-06', @force = 1",
+    "CALL app.close_day('2030-05-06', 1)",
 ];
 
 #[derive(Deserialize, Debug, PartialEq)]

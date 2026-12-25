@@ -980,7 +980,7 @@ pub(crate) static GRAMMAR: GrammarProfile = GrammarProfile {
     }),
     #[cfg(not(feature = "native-profile"))]
     maintenance: None,
-    redact_template_leads: &["SELECT", "WITH", "INSERT", "UPDATE", "DELETE", "REPLACE", "VALUES", "TABLE"],
+    redact_template_leads: &["SELECT", "WITH", "INSERT", "UPDATE", "DELETE", "REPLACE", "VALUES", "TABLE", "CALL"],
     redact_ddl_modifiers: &["OR REPLACE", "TEMPORARY", "UNIQUE", "FULLTEXT", "SPATIAL"],
     calls: None,
     redact_explain_forms: &[
@@ -1334,6 +1334,17 @@ mod tests {
         let ca_modes: Vec<_> = tls.modes.iter().filter(|mode| mode.uses_ca).map(|mode| mode.value.as_str()).collect();
         assert_eq!(ca_modes, ["VERIFY_CA", "VERIFY_IDENTITY"]);
         assert!(tls.mode(&tls.default_mode).unwrap().verifies_identity);
+    }
+
+    #[test]
+    fn a_call_shows_its_procedure_and_hides_the_values_in_its_brackets() {
+        for (sql, shown) in [
+            ("CALL close_day", "CALL close_day"),
+            ("CALL shop.close_day(@day, 5, 'Ada', NULL)", "CALL shop.close_day(@day, ?, '?', ?)"),
+            (r#"CALL `shop`.`Close Day`("Ada", ?); CALL b(-1)"#, r#"CALL `shop`.`Close Day`("?", ?); CALL b(-?)"#),
+        ] {
+            assert_eq!(culprit_model::sql::redact_sql_with_grammar(sql, &GRAMMAR), shown);
+        }
     }
 
     #[test]

@@ -1,6 +1,10 @@
-//! What T-SQL has in front of a statement or instead of one.
+//! How T-SQL calls a procedure and declares the parameters of a statement.
+//!
+//! `EXECUTE @result = shop.dbo.close_day 5, @note = N'late', @done = @done OUTPUT` has no brackets around its arguments,
+//! and a word without quotes is a text among them. `EXECUTE ('...')` and `sp_executesql` run the text that they get.
 
-use culprit_model::dialect::CallSyntax;
+use culprit_model::dialect::{CallPart, CallSyntax, CallToken, ProcedureCall};
+use std::iter::Peekable;
 
 pub(crate) struct TransactSql;
 
@@ -8,4 +12,153 @@ impl CallSyntax for TransactSql {
     fn declares_parameters(&self, text: &str) -> bool {
         crate::parameter_list::declares_parameters(text)
     }
+
+    /// The first statement of a batch can be a call without `EXECUTE`. A single word can be anything, so such a call
+    /// needs a second one, and nothing may stand in it that no call has.
+    fn procedure_call<'a>(
+        &self,
+        tokens: &mut dyn Iterator<Item = CallToken<'a>>,
+        first_in_batch: bool,
+    ) -> Option<ProcedureCall> {
+        let mut reader = Reader { tokens: tokens.peekable(), parts: Vec::new() };
+        let led = reader.takes_word(&["EXEC", "EXECUTE"]);
+        let another = match reader.tokens.peek()? {
+            // `EXECUTE AS USER = 'x'` goes on as somebody else.
+            CallToken::Word(word) if led => word.eq_ignore_ascii_case("AS"),
+            CallToken::Word(word) => begins_statement(word),
+            CallToken::Quoted(_) => false,
+            _ => !led,
+        };
+        if another || !led && !first_in_batch {
+            return None;
+        }
+        reader.read(led);
+        let complete = match reader.tokens.peek() {
+            None => true,
+            Some(CallToken::Word(word)) => begins_statement(word),
+            Some(_) => false,
+        };
+        (led || complete && reader.parts.len() > 1).then_some(ProcedureCall { parts: reader.parts, complete })
+    }
 }
+
+fn is_one_of(word: &str, words: &[&str]) -> bool {
+    words.iter().any(|one| one.eq_ignore_ascii_case(word))
+}
+
+fn begins_statement(word: &str) -> bool {
+    is_one_of(word, crate::filter_grammar().redact_implicit_boundary_words)
+}
+
+struct Reader<'t, 'a> {
+    tokens: Peekable<&'t mut dyn Iterator<Item = CallToken<'a>>>,
+    parts: Vec<CallPart>,
+}
+
+impl Reader<'_, '_> {
+    /// Takes as much as a call can have. What it leaves is something else.
+    fn read(&mut self, led: bool) {
+        if led && self.takes("(") {
+            return self.text_in_brackets();
+        }
+        // The variable gets the result of the procedure, or holds its name.
+        if led && self.takes_parameter() && !self.takes("=") {
+            return self.arguments(false);
+        }
+        if let Some(runs_text) = self.name() {
+            self.arguments(runs_text);
+        }
+    }
+
+    /// Takes the name with its database and schema, and says whether this procedure runs the text that it gets.
+    fn name(&mut self) -> Option<bool> {
+        loop {
+            let runs_text = match self.tokens.peek()? {
+                CallToken::Word(name) => name.eq_ignore_ascii_case("sp_executesql"),
+                CallToken::Quoted(name) => name[1..name.len() - 1].eq_ignore_ascii_case("sp_executesql"),
+                _ => return None,
+            };
+            self.take(CallPart::Shown);
+            if !self.takes(".") {
+                return Some(runs_text);
+            }
+            while self.takes(".") {}
+        }
+    }
+
+    /// The first argument of `sp_executesql` is the statement, and the second declares its parameters.
+    fn arguments(&mut self, runs_text: bool) {
+        let mut texts = [CallPart::Statement, CallPart::Declaration].into_iter().filter(|_| runs_text);
+        loop {
+            let text = texts.next().unwrap_or(CallPart::Value);
+            let done = if self.takes_parameter() { !self.takes("=") || self.value(text) } else { self.value(text) };
+            if !done {
+                return;
+            }
+            self.takes_word(&["OUTPUT", "OUT"]);
+            if !self.takes(",") {
+                return;
+            }
+        }
+    }
+
+    fn value(&mut self, text: CallPart) -> bool {
+        let signed = self.takes("-") || self.takes("+");
+        let part = match self.tokens.peek() {
+            Some(CallToken::Value) => CallPart::Value,
+            Some(CallToken::Parameter(_)) => CallPart::Shown,
+            Some(CallToken::Literal) if !signed => text,
+            Some(CallToken::Quoted(_)) if !signed => CallPart::Value,
+            Some(CallToken::Word(word)) if !signed && !begins_statement(word) => {
+                if word.eq_ignore_ascii_case("DEFAULT") { CallPart::Shown } else { CallPart::Value }
+            }
+            _ => return false,
+        };
+        self.take(part);
+        true
+    }
+
+    /// `('a statement' + @and + 'more of it')`. Only a literal at the beginning begins as a statement does. Another one
+    /// can begin in the middle of a value.
+    fn text_in_brackets(&mut self) {
+        let mut text = CallPart::Statement;
+        loop {
+            match self.tokens.peek() {
+                Some(CallToken::Literal) => self.take(text),
+                Some(CallToken::Value) => self.take(CallPart::Value),
+                Some(CallToken::Parameter(_) | CallToken::Mark("+" | ",")) => self.take(CallPart::Shown),
+                _ => break,
+            }
+            text = CallPart::Value;
+        }
+        self.takes(")");
+    }
+
+    fn takes_parameter(&mut self) -> bool {
+        self.takes_if(|token| matches!(token, CallToken::Parameter(_)))
+    }
+
+    fn takes(&mut self, mark: &str) -> bool {
+        self.takes_if(|token| matches!(token, CallToken::Mark(found) if found == mark))
+    }
+
+    fn takes_word(&mut self, words: &[&str]) -> bool {
+        self.takes_if(|token| matches!(token, CallToken::Word(word) if is_one_of(word, words)))
+    }
+
+    fn takes_if(&mut self, expected: impl Fn(CallToken<'_>) -> bool) -> bool {
+        let found = self.tokens.peek().is_some_and(|token| expected(*token));
+        if found {
+            self.take(CallPart::Shown);
+        }
+        found
+    }
+
+    fn take(&mut self, part: CallPart) {
+        self.tokens.next();
+        self.parts.push(part);
+    }
+}
+
+#[cfg(test)]
+mod tests;

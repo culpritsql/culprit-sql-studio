@@ -26,9 +26,10 @@ pub struct Recognized {
     pub ids: Vec<Option<StatementId>>,
 }
 
-/// Raise `comparison` when [`normalized`] gives a text another digest, and `REDACTION_VERSION` when taking out its values
-/// does. The hours before that are then compared by the hash alone, and nothing looks new.
-pub const TEXT_RULES: TextRules = TextRules { redaction: REDACTION_VERSION, comparison: 1 };
+/// Raise `comparison` when a text gets another digest, because of [`normalized`] or because more of the text is shown.
+/// The hours before that are then compared by the hash alone, and nothing looks new. Raise `REDACTION_VERSION` instead
+/// when a text that was saved can hold a value that is hidden now: texts with an older version aren't read any more.
+pub const TEXT_RULES: TextRules = TextRules { redaction: REDACTION_VERSION, comparison: 2 };
 
 pub fn text_digest(text: &str) -> String {
     digest(normalized(text).as_bytes())

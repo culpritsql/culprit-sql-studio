@@ -412,7 +412,7 @@ pub fn fk_type_affinity(_: &str) -> Option<&'static str> {
 }
 
 pub const REDACT_TEMPLATE_LEADS: &[&str] =
-    &["SELECT", "WITH", "INSERT", "UPDATE", "DELETE", "MERGE", "VALUES", "TABLE"];
+    &["SELECT", "WITH", "INSERT", "UPDATE", "DELETE", "MERGE", "VALUES", "TABLE", "CALL"];
 
 pub const REDACT_DDL_MODIFIERS: &[&str] = &["OR REPLACE", "TEMP", "TEMPORARY", "UNLOGGED", "GLOBAL", "LOCAL", "UNIQUE"];
 
