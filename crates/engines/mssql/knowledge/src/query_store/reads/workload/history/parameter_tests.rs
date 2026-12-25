@@ -6,6 +6,7 @@ use crate::row::{NativeRow, Val, replace};
 use crate::session::scripted::FakeRead;
 use crate::session::{ReadError, ReadResult, SqlServerSession};
 use culprit_model::SourceState;
+use culprit_model::coverage::source_outcome;
 use culprit_model::snapshot_options::SnapshotOptions;
 use culprit_protocol::{CollectionStop, SourceShutdown};
 
@@ -70,6 +71,39 @@ async fn supplementary_compiled_values_require_the_original_query_and_plan_lifet
     assert_eq!(query.plans.iter().find(|plan| plan.id == "5").unwrap().compiled.as_deref(), Some("@p = (999)"));
     assert_eq!(reader.queries(), 13);
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+}
+
+/// A finding about a plan whose parameters nobody read can't name them, and that isn't the server's doing.
+#[tokio::test]
+async fn plans_beyond_the_limit_are_counted_in_a_note_and_the_source_stays_complete() {
+    for (others, note) in [
+        (60, None),
+        (
+            61,
+            Some(
+                "The parameters that a plan was compiled with were read for 60 plans of the queries that took the most \
+                 time. They weren't read for 1 other plan, so a finding can't name them there.",
+            ),
+        ),
+    ] {
+        let summary =
+            |id: i64| replace(&second_summary(), &[("plan_id", Val::Int(id)), ("definition_plan_id", Val::Int(id))]);
+        let mut replies = complete_replies(definition_row(SQL), Some(compiled_plan(4, "2")), summary_row());
+        replies[2] = Ok(std::iter::once(summary_row()).chain((5..5 + others).map(summary)).collect());
+        let position = replies.len() - 1;
+        let read: Vec<_> = (5..65).map(|id| compiled_plan(id, "999")).collect();
+        replies.splice(position..position, [Ok(read.iter().map(length_row).collect()), Ok(read)]);
+        let mut reader = Reader::new(FakeRead::new(replies));
+        let result = from_query_store(&mut reader, &options()).await.unwrap();
+        let plans = &result.workload.queries[0].plans;
+        assert_eq!(plans.iter().filter(|plan| plan.compiled.is_some()).count(), 61);
+        let (_, _, notes, sources) = result.coverage.into_parts();
+        let notes: Vec<_> = notes.iter().map(|note| note.message.to_string()).collect();
+        let notes: Vec<_> = notes.into_iter().filter(|note| note.contains("parameters")).collect();
+        assert_eq!(notes, note.into_iter().collect::<Vec<_>>());
+        let store = source_outcome(&sources, crate::sources::QUERY_STORE.name);
+        assert!(store.is_none_or(|store| store.state == SourceState::Collected), "{store:?}");
+    }
 }
 
 #[tokio::test]
