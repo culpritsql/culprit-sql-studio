@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 mod distribution;
+pub mod family;
 mod map;
 mod measurement;
 pub use map::QueryEvidence;

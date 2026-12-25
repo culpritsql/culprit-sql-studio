@@ -1,0 +1,115 @@
+//! Which recorded queries are one statement. The engine says what its hashes and keys mean, and this decides.
+//!
+//! Two queries are one statement when they have the same hash and the same text. The hash alone isn't enough, because
+//! two texts can share one, and neither is the text, because its names can mean different tables.
+use super::normalized;
+use culprit_check_kit::recorded_statement::{RecordedStatements, StatementHash, StatementIdentity, TextKey};
+use culprit_model::{
+    TelemetryInterval,
+    plan::digest,
+    workload::family::{
+        FamilyBasis, FamilyMember, FamilyPeriod, MAX_FAMILY_MEMBERS, OmittedMembers, RecordedQuery, RecordedWork,
+        StatementFamily,
+    },
+};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// The statements of one interval. A statement with one query is a family of one, and each query is in one family, so
+/// the work of all families adds up without counting anything twice.
+///
+/// The caller passes every query of one interval, population and database incarnation once: hashes and keys say nothing
+/// about queries of another one. A query without a hash is in no family.
+pub fn families(
+    engine: &dyn RecordedStatements,
+    interval: &TelemetryInterval,
+    queries: &[RecordedQuery<'_>],
+) -> Vec<StatementFamily> {
+    let mut by_hash = BTreeMap::<StatementHash<'_>, Vec<Record<'_, '_>>>::new();
+    for query in queries {
+        let Some(identity) = engine.identify(query) else { continue };
+        let text = identity.text.map(|text| digest(normalized(text).as_bytes()));
+        by_hash.entry(identity.hash).or_default().push(Record { query, identity, text });
+    }
+    let mut families = Vec::new();
+    for (hash, mut records) in by_hash {
+        lend_texts(&mut records);
+        let (hash, tables_known) = match hash {
+            StatementHash::OfTables(hash) => (hash, true),
+            StatementHash::OfText { hash, schema } => (hash, schema.is_some()),
+        };
+        let mut by_text = BTreeMap::<Option<&str>, Vec<&Record<'_, '_>>>::new();
+        for record in &records {
+            by_text.entry(record.text.as_deref().filter(|_| tables_known)).or_default().push(record);
+        }
+        families.extend(by_text.into_iter().map(|(text, records)| family(hash, text, records, interval)));
+    }
+    families
+}
+
+struct Record<'a, 'q> {
+    query: &'a RecordedQuery<'q>,
+    identity: StatementIdentity<'q>,
+    text: Option<String>,
+}
+
+/// A query whose text is missing has the text of another one with the same key.
+fn lend_texts(records: &mut [Record<'_, '_>]) {
+    let mut texts = BTreeMap::<&str, BTreeSet<String>>::new();
+    for record in records.iter() {
+        if let (TextKey::Recorded(key), Some(text)) = (record.identity.text_key, &record.text) {
+            texts.entry(key).or_default().insert(text.clone());
+        }
+    }
+    for record in records.iter_mut().filter(|record| record.text.is_none()) {
+        let TextKey::Recorded(key) = record.identity.text_key else { continue };
+        // One key with two texts isn't the key of a text, so it proves nothing.
+        if let Some(known) = texts.get(key).filter(|known| known.len() == 1) {
+            record.text = known.first().cloned();
+        }
+    }
+}
+
+fn family(
+    hash: &str,
+    text: Option<&str>,
+    mut records: Vec<&Record<'_, '_>>,
+    interval: &TelemetryInterval,
+) -> StatementFamily {
+    let time = |record: &Record<'_, '_>| record.query.work.elapsed_ms.unwrap_or(f64::NEG_INFINITY);
+    records.sort_by(|first, second| {
+        let (one, other) = (first.query.query, second.query.query);
+        time(second)
+            .total_cmp(&time(first))
+            .then_with(|| (&one.query_id, &one.qualifiers).cmp(&(&other.query_id, &other.qualifiers)))
+    });
+    let mut recorded = BTreeMap::<_, BTreeSet<&str>>::new();
+    for (difference, value) in records.iter().flat_map(|record| &record.identity.told_apart_by) {
+        recorded.entry(*difference).or_default().insert(value);
+    }
+    let period = |work| FamilyPeriod { interval: interval.clone(), work };
+    let rest = records.split_off(records.len().min(MAX_FAMILY_MEMBERS));
+    let omitted = (!rest.is_empty()).then(|| {
+        let mut sum = RecordedWork::nothing();
+        rest.iter().for_each(|record| sum.add(&record.query.work));
+        OmittedMembers { members: u32::try_from(rest.len()).unwrap_or(u32::MAX), periods: vec![period(sum)] }
+    });
+    StatementFamily {
+        basis: if text.is_some() { FamilyBasis::VerifiedDefinition } else { FamilyBasis::QueryHashOnly },
+        query_hash: hash.to_owned(),
+        text_digest: text.map(str::to_owned),
+        differs_in: recorded.into_iter().filter(|(_, values)| values.len() > 1).map(|(kind, _)| kind).collect(),
+        members: records
+            .into_iter()
+            .map(|record| FamilyMember {
+                query: record.query.query.clone(),
+                object: record.identity.object.map(str::to_owned),
+                plans: record.query.plans.iter().map(|plan| (*plan).clone()).collect(),
+                periods: vec![period(record.query.work.clone())],
+            })
+            .collect(),
+        omitted,
+    }
+}
+
+#[cfg(test)]
+mod tests;

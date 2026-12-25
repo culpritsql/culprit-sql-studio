@@ -1,0 +1,205 @@
+//! One statement that its source recorded under several IDs, each with its own calls and time.
+//!
+//! A source can give a statement another ID for each procedure that has it, each batch that sends it, each set of
+//! connection settings or each user. Nothing in the ID says that they belong together, so a statement that costs most
+//! of an hour can look like many that cost little.
+//!
+//! These types only hold what was found. `culprit-checks` decides which queries are one statement, and asks the engine
+//! what its hashes and keys mean.
+use super::RecordedTotals;
+use crate::{
+    TelemetryInterval,
+    identity::{NativePlanIdentity, NativeQueryIdentity},
+    native_counters::MAX_EXACT_COUNT,
+    valid_digest,
+    waits::WaitSum,
+};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+use ts_rs::TS;
+
+/// A family names its costliest queries. The others stay in its sums.
+pub const MAX_FAMILY_MEMBERS: usize = 16;
+pub const MAX_FAMILY_PERIODS: usize = 24;
+
+/// One query in one interval, as its source recorded it. Nobody decided yet which statement it is.
+#[derive(Clone, Debug)]
+pub struct RecordedQuery<'a> {
+    pub query: &'a NativeQueryIdentity,
+    /// What else the source recorded with the definition.
+    pub context: &'a BTreeMap<String, String>,
+    /// `None` until the source delivered it.
+    pub text: Option<&'a str>,
+    /// Empty when the source keeps no plans.
+    pub plans: Vec<&'a NativePlanIdentity>,
+    pub work: RecordedWork,
+}
+
+/// What a source recorded of one or more statements in a period.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = crate)]
+pub struct RecordedWork {
+    pub extent: WorkExtent,
+    pub calls: f64,
+    pub elapsed_ms: Option<f64>,
+    /// The longest single run, to tell a statement that is always slow from one that sometimes is.
+    pub longest_ms: Option<f64>,
+    pub cpu_ms: Option<f64>,
+    pub totals: RecordedTotals,
+}
+
+/// Whether the source can have lost a part of the work.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, crate::EngineOwners)]
+#[serde(rename_all = "kebab-case")]
+#[engine_owners(api = crate)]
+pub enum WorkExtent {
+    Exact,
+    /// Its counters were removed or reset in the period, or that can't be ruled out.
+    AtLeast,
+}
+
+impl RecordedWork {
+    /// Nothing ran yet, so each sum starts at zero.
+    pub fn nothing() -> Self {
+        Self {
+            extent: WorkExtent::Exact,
+            calls: 0.0,
+            elapsed_ms: Some(0.0),
+            longest_ms: Some(0.0),
+            cpu_ms: Some(0.0),
+            totals: RecordedTotals::nothing(),
+        }
+    }
+
+    /// Add other work that isn't part of this one. A sum with an unknown part is unknown.
+    pub fn add(&mut self, other: &Self) {
+        let sum = |total: Option<f64>, next: Option<f64>| WaitSum::combine(total?, next?).measured();
+        self.extent = self.extent.max(other.extent);
+        self.calls += other.calls;
+        self.elapsed_ms = sum(self.elapsed_ms, other.elapsed_ms);
+        self.longest_ms = self.longest_ms.zip(other.longest_ms).map(|(first, second)| first.max(second));
+        self.cpu_ms = sum(self.cpu_ms, other.cpu_ms);
+        self.totals.add(&other.totals);
+    }
+
+    fn is_valid(&self) -> bool {
+        self.calls.fract() == 0.0
+            && (0.0..=MAX_EXACT_COUNT as f64).contains(&self.calls)
+            && [self.elapsed_ms, self.longest_ms, self.cpu_ms]
+                .into_iter()
+                .flatten()
+                .all(|ms| ms.is_finite() && ms >= 0.0)
+    }
+}
+
+/// Why these queries are one statement.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[serde(rename_all = "kebab-case")]
+#[engine_owners(api = crate)]
+pub enum FamilyBasis {
+    /// They have the same hash and the same text.
+    VerifiedDefinition,
+    /// They have the same hash, but their texts aren't known yet. They may be different statements.
+    QueryHashOnly,
+}
+
+/// Why a source gives the queries of one statement different IDs.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, crate::EngineOwners)]
+#[serde(rename_all = "kebab-case")]
+#[engine_owners(api = crate)]
+pub enum FamilyDifference {
+    /// The batch that sent the statement.
+    Batch,
+    /// The procedure, function or trigger that has it.
+    Object,
+    /// The declared types and lengths of its parameters.
+    Parameters,
+    /// The connection settings that it was compiled with.
+    Settings,
+    /// The user who ran it.
+    User,
+    /// Whether another statement called it. The time of such a call is in the time of its caller too.
+    Nesting,
+}
+
+/// A statement with one query is a family of one.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = crate)]
+pub struct StatementFamily {
+    pub basis: FamilyBasis,
+    pub query_hash: String,
+    /// Of the text without comments and line breaks.
+    pub text_digest: Option<String>,
+    pub differs_in: BTreeSet<FamilyDifference>,
+    /// The ones with the most time first.
+    pub members: Vec<FamilyMember>,
+    pub omitted: Option<OmittedMembers>,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = crate)]
+pub struct FamilyMember {
+    pub query: NativeQueryIdentity,
+    /// The procedure, function or trigger that has it.
+    pub object: Option<String>,
+    pub plans: Vec<NativePlanIdentity>,
+    pub periods: Vec<FamilyPeriod>,
+}
+
+/// The queries of the family that aren't listed.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = crate)]
+pub struct OmittedMembers {
+    pub members: u32,
+    pub periods: Vec<FamilyPeriod>,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = crate)]
+pub struct FamilyPeriod {
+    /// The source's own interval, so the same hour never counts twice.
+    pub interval: TelemetryInterval,
+    pub work: RecordedWork,
+}
+
+impl StatementFamily {
+    pub fn is_valid(&self) -> bool {
+        let mut queries = Vec::new();
+        !self.query_hash.is_empty()
+            && match self.basis {
+                FamilyBasis::VerifiedDefinition => self.text_digest.as_deref().is_some_and(valid_digest),
+                FamilyBasis::QueryHashOnly => self.text_digest.is_none(),
+            }
+            && (1..=MAX_FAMILY_MEMBERS).contains(&self.members.len())
+            && self.members.iter().all(|member| {
+                let new = !queries.contains(&&member.query);
+                queries.push(&member.query);
+                new && member.query.is_valid() && valid_periods(&member.periods)
+            })
+            && self.omitted.as_ref().is_none_or(|rest| rest.members > 0 && valid_periods(&rest.periods))
+    }
+
+    /// The work of all its queries in all its periods, also of the ones that aren't listed.
+    pub fn work(&self) -> RecordedWork {
+        let mut sum = RecordedWork::nothing();
+        let listed = self.members.iter().flat_map(|member| &member.periods);
+        for period in listed.chain(self.omitted.iter().flat_map(|rest| &rest.periods)) {
+            sum.add(&period.work);
+        }
+        sum
+    }
+}
+
+fn valid_periods(periods: &[FamilyPeriod]) -> bool {
+    let mut intervals = BTreeSet::new();
+    (1..=MAX_FAMILY_PERIODS).contains(&periods.len())
+        && periods.iter().all(|period| intervals.insert(&period.interval.native_id) && period.work.is_valid())
+}
+
+#[cfg(test)]
+mod tests;

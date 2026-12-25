@@ -41,6 +41,7 @@ pub mod plan_warnings;
 pub mod predicate_columns;
 pub mod preparation;
 pub mod query_health;
+pub mod recorded_statement;
 pub mod recorded_waits;
 pub mod replication;
 pub mod request_work;
