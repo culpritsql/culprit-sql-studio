@@ -14893,6 +14893,7 @@
   "window.reader.unanalyzed": "Collected intervals of query history without a published analysis: {intervals}. A finding can be missing here.",
   "window.reader.unavailable": "A selected original is unavailable or incomplete; no neighboring original is substituted.",
   "window.reader.unavailable_inputs": "A published analysis refers to original inputs that are currently unavailable in this archive.",
+  "window.reader.unlinked_inputs": "{n, plural, one {This finding rests on {count} more original row that has no link.} other {This finding rests on {count} more original rows that have no link.}} The links lead to the rows that matter most.",
   "window.reader.unplaced": "An original has no qualified UTC clock for this window.",
   "window.reader.unsupported": "A retained original has no supported analysis route for this window.",
   "window.reader.workload_not_requested": "Published answers are shown; full workload reconstruction is available as a separate bounded request."

@@ -1,17 +1,17 @@
-//! Preserve every available receipt for a check's named queries. A single measured
-//! contribution cannot supply the SQL of a finding about several queries.
+//! Preserve the receipts for a check's named queries, as many as one saved finding may hold. A single
+//! measured contribution cannot supply the SQL of a finding about several queries.
 use super::{OriginalProjection, invalid};
 use culprit_model::{FindingId, Profile, derived_diagnosis::DerivedGuidance};
 use culprit_model::{
     Result,
-    error_detail::DeliveryProblem,
     finding::{FindingCause, FindingFacts, QueryRef},
     locate_error,
     plan::deadlock::DeadlockGroup,
+    serialization::json_size,
 };
 use culprit_protocol::{
     DiagnosticCaptureRef, DiagnosticEvidenceRef, RetainedRecord,
-    derived_diagnosis::{DerivedQuery, MAX_DERIVED_REFERENCES},
+    derived_diagnosis::{DerivedQuery, MAX_DERIVED_RECORD_BYTES, MAX_DERIVED_REFERENCES},
 };
 use culprit_protocol::{
     IncidentDatabaseSelector,
@@ -19,32 +19,95 @@ use culprit_protocol::{
     synthesis_output_budget::OutputBudget,
 };
 use std::collections::{BTreeMap, BTreeSet};
+use std::num::NonZeroU32;
 
 pub struct FindingEvidence {
     pub query: Option<DerivedQuery>,
-    pub inputs: Vec<DiagnosticEvidenceRef>,
+    pub links: FindingLinks,
 }
 
 impl FindingEvidence {
     pub(super) fn collect(
         queries: &[QueryRef],
         sole: impl FnOnce(&QueryRef) -> Result<Option<DerivedQuery>>,
-        references: impl IntoIterator<Item = Result<DiagnosticEvidenceRef>>,
+        links: FindingLinks,
     ) -> Result<Self> {
-        let mut inputs = Vec::new();
+        let query = if let [single] = queries { sole(single)? } else { None };
+        Ok(Self { query, links })
+    }
+}
+
+/// The rows that a finding rests on. A saved finding holds at most [`MAX_DERIVED_REFERENCES`] of them. The ones
+/// that say most about it come first and the others are counted. Equal candidates always give equal links, because
+/// the links are part of the saved finding.
+#[derive(Debug, Default, PartialEq)]
+pub struct FindingLinks {
+    /// The most important row first, each with its place in the list that a reader sees.
+    ranked: Vec<(usize, DiagnosticEvidenceRef)>,
+    unlinked: usize,
+}
+
+impl FindingLinks {
+    /// Link the candidates with the lowest rank. A reader sees them in their own order.
+    pub(super) fn choose<Candidate: Ord, Rank: Ord>(
+        candidates: BTreeMap<Candidate, Rank>,
+        link: impl Fn(Candidate) -> Result<DiagnosticEvidenceRef>,
+    ) -> Result<Self> {
+        let mut ranked = candidates.into_iter().enumerate().collect::<Vec<_>>();
+        ranked.sort_by(|(_, (_, left)), (_, (_, right))| left.cmp(right));
+        let unlinked = ranked.len().saturating_sub(MAX_DERIVED_REFERENCES);
+        ranked.truncate(MAX_DERIVED_REFERENCES);
+        let link = |(place, (candidate, _))| Ok((place, link(candidate)?));
+        Ok(Self { ranked: ranked.into_iter().map(link).collect::<Result<_>>()?, unlinked })
+    }
+
+    /// Link the first of these rows. The caller names the most important ones first.
+    pub fn first(references: impl IntoIterator<Item = Result<DiagnosticEvidenceRef>>) -> Result<Self> {
+        let mut links = Self::default();
         let mut seen = BTreeSet::new();
         for reference in references {
             let reference = reference?;
             if !seen.insert(reference.key()?) {
                 continue;
             }
-            if inputs.len() == MAX_DERIVED_REFERENCES {
-                return Err(DeliveryProblem::Capacity.error());
+            if links.ranked.len() < MAX_DERIVED_REFERENCES {
+                links.ranked.push((links.ranked.len(), reference));
+            } else {
+                links.unlinked += 1;
             }
-            inputs.push(reference);
         }
-        let query = if let [single] = queries { sole(single)? } else { None };
-        Ok(Self { query, inputs })
+        Ok(links)
+    }
+
+    /// The rows that name the finding's objects are linked before all others. A reader still sees them last.
+    pub(super) fn with_objects(self, objects: Self) -> Self {
+        let measured = self.ranked.iter().map(|(place, _)| place + 1).max().unwrap_or(0);
+        let mut ranked = objects.ranked.into_iter().map(|(place, link)| (measured + place, link)).collect::<Vec<_>>();
+        ranked.extend(self.ranked);
+        let without_room = ranked.len().saturating_sub(MAX_DERIVED_REFERENCES);
+        ranked.truncate(MAX_DERIVED_REFERENCES);
+        Self { ranked, unlinked: self.unlinked + objects.unlinked + without_room }
+    }
+
+    /// Keep the most important links that fit into so many bytes of JSON.
+    fn fit(&mut self, mut bytes: usize) {
+        let links = self.ranked.len();
+        let fitting = self.ranked.iter().take_while(|(_, link)| {
+            // Each link brings its comma.
+            let left = json_size(link, bytes).ok().and_then(|size| bytes.checked_sub(size + 1));
+            bytes = left.unwrap_or(0);
+            left.is_some()
+        });
+        let fitting = fitting.count();
+        self.ranked.truncate(fitting);
+        self.unlinked += links - fitting;
+    }
+
+    /// The links in the order of the reader, and the number of rows that have none.
+    pub fn finish(mut self) -> (Vec<DiagnosticEvidenceRef>, Option<NonZeroU32>) {
+        self.ranked.sort_unstable_by_key(|(place, _)| *place);
+        let unlinked = NonZeroU32::new(self.unlinked.try_into().unwrap_or(u32::MAX));
+        (self.ranked.into_iter().map(|(_, link)| link).collect(), unlinked)
     }
 }
 
@@ -74,18 +137,25 @@ impl<'a, F: RecordedFinding + Clone> FindingRows<'a, F> {
         if finding.id != original.id || finding.check != original.check {
             return Err(locate_error!(invalid()));
         }
+        let FindingEvidence { query, mut links } = evidence;
         let mut projected = DerivedFinding {
             analysis_id: self.description.analysis_id.clone(),
             database: self.database.clone(),
             display: self.description.display.clone(),
             advice_engine: None,
             finding,
-            inputs: evidence.inputs,
-            query: evidence.query,
+            inputs: vec![],
+            unlinked_inputs: Some(NonZeroU32::MAX),
+            query,
             cause: None,
             guidance: DerivedGuidance::HistoricalRequiresFreshVerification,
         };
         projected.project_links(self.profile);
+        // A long statement leaves less room. Without its links the finding is still worth more than no answer.
+        if let Ok(size) = json_size(&projected, MAX_DERIVED_RECORD_BYTES) {
+            links.fit(MAX_DERIVED_RECORD_BYTES - size);
+        }
+        (projected.inputs, projected.unlinked_inputs) = links.finish();
         if let Some((previous, position)) = self.identities.get(&original.id) {
             if previous != original || self.rows[*position] != projected {
                 return Err(locate_error!(invalid()));
@@ -129,7 +199,7 @@ impl OperationalEvidence {
         original: &OriginalProjection<'_, D>,
         facts: &FindingFacts,
         additional: impl IntoIterator<Item = usize>,
-    ) -> Result<Vec<DiagnosticEvidenceRef>> {
+    ) -> Result<FindingLinks> {
         if original.original() != &self.capture {
             return Err(locate_error!(invalid()));
         }
@@ -143,25 +213,12 @@ impl OperationalEvidence {
                 .selected_streams()
                 .position(|selected| selected == stream)
                 .ok_or_else(|| locate_error!(invalid()))?;
-            Ok((input, row.row_ordinal(), position))
+            Ok(((input, row.row_ordinal(), position), ()))
         });
-        selected_positions(selected)?.into_iter().map(|(_, _, position)| original.reference(position)).collect()
+        // The declared input order, then native row order within each input. A delivery position selects the receipt
+        // but cannot rank it.
+        FindingLinks::choose(selected.collect::<Result<_>>()?, |(_, _, position)| original.reference(position))
     }
-}
-
-/// A finding preserves the declared input order, then native row order within
-/// each input. A delivery position selects the receipt but cannot rank it.
-pub(super) fn selected_positions<Input: Ord>(
-    positions: impl Iterator<Item = Result<(Input, u32, usize)>>,
-) -> Result<BTreeSet<(Input, u32, usize)>> {
-    let mut selected = BTreeSet::new();
-    for position in positions {
-        selected.insert(position?);
-        if selected.len() > MAX_DERIVED_REFERENCES {
-            return Err(DeliveryProblem::Capacity.error());
-        }
-    }
-    Ok(selected)
 }
 
 /// A guarded statement counter was joined to a definition from a distinct original.
@@ -193,21 +250,10 @@ impl StatementEvidence {
         FindingEvidence::collect(
             queries,
             |single| Ok(self.entries.get(&single.id).map(|(query, _)| query.clone())),
-            matched.flat_map(|(_, inputs)| inputs.iter().cloned().map(Ok)),
+            FindingLinks::first(matched.flat_map(|(_, inputs)| inputs.iter().cloned().map(Ok)))?,
         )
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{MAX_DERIVED_REFERENCES, selected_positions};
-
-    #[test]
-    fn operational_links_keep_original_order_and_never_publish_a_bounded_prefix_as_complete() {
-        let all = 0..MAX_DERIVED_REFERENCES;
-        let position = |ordinal: usize| Ok((0, ordinal as u32, MAX_DERIVED_REFERENCES - ordinal));
-        let positions = selected_positions(all.clone().rev().chain([0, 1, 0]).map(position)).unwrap();
-        assert!(positions.into_iter().map(|(_, ordinal, _)| ordinal as usize).eq(all));
-        assert!(selected_positions((0..=MAX_DERIVED_REFERENCES).map(position)).is_err());
-    }
-}
+mod tests;

@@ -18,6 +18,7 @@ use culprit_protocol::{
 };
 mod agent_steps;
 mod digest_regression;
+mod many_rows;
 mod ownership;
 mod page_latches;
 mod parameter_sensitivity;

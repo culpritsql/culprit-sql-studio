@@ -983,7 +983,8 @@ async fn statement_rosters_preserve_native_order_and_exact_user_receipts_on_reve
             };
             let evidence = selected.bind(vec![contribution]).unwrap();
             let finding = evidence.finding(&[QueryRef { id, plan_node: None, note: None }]).unwrap();
-            assert_eq!(finding.inputs, [expected[index].clone(), definitions.reference(index).unwrap()]);
+            let links = vec![expected[index].clone(), definitions.reference(index).unwrap()];
+            assert_eq!(finding.links.finish(), (links, None));
         }
         primary.rows.reverse();
     }

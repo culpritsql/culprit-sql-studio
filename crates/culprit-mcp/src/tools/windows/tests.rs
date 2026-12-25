@@ -335,6 +335,7 @@ fn a_window_is_told_in_the_names_of_its_record() {
             advice_engine: None,
             finding,
             inputs: vec![],
+            unlinked_inputs: None,
             query: None,
             cause: None,
             guidance: culprit_model::derived_diagnosis::DerivedGuidance::HistoricalRequiresFreshVerification,

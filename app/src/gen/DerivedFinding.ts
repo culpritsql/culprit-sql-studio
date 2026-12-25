@@ -13,6 +13,10 @@ export type DerivedFinding<F> = { analysis_id: string, database: IncidentDatabas
  */
 advice_engine?: Engine, finding: F, inputs: Array<DiagnosticEvidenceRef>, 
 /**
+ * How many more source rows the finding rests on than `inputs` has room for. Those that say most are linked.
+ */
+unlinked_inputs?: number, 
+/**
  * Redacted SQL of a separately established original query, never a query inferred from a label.
  */
 query: DerivedQuery | null, cause: DerivedCause | null, 

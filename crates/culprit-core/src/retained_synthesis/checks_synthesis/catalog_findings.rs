@@ -16,7 +16,7 @@ pub(super) fn project(
         &analysis.companion_inputs,
         |finding| {
             Ok(FindingEvidence {
-                inputs: analysis.provenance.references(originals, &finding.facts.catalog_refs)?,
+                links: analysis.provenance.references(originals, &finding.facts.catalog_refs)?,
                 query: None,
             })
         },

@@ -156,3 +156,14 @@ fn incompatible_or_absent_reads_do_not_create_partial_totals_or_hide_runtime() {
         }
     }
 }
+
+#[test]
+fn the_time_of_all_executions_is_known_only_with_a_duration_and_an_exact_count() {
+    let row = fragment("one", 3, 20.0);
+    assert_eq!(row.total_time_ms(), Some(60.0));
+    let exact = RuntimeMeasurement { executions: crate::Counter::new(MAX_EXACT_COUNT), ..row.clone() };
+    assert_eq!(exact.total_time_ms(), Some(MAX_EXACT_COUNT as f64 * 20.0));
+    let above = RuntimeMeasurement { executions: crate::Counter::new(MAX_EXACT_COUNT + 1), ..row.clone() };
+    assert_eq!(above.total_time_ms(), None);
+    assert_eq!(RuntimeMeasurement { metrics: vec![], ..row }.total_time_ms(), None);
+}

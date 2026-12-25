@@ -263,6 +263,7 @@ fn from_history(
         display: display.clone(),
         finding,
         inputs: vec![revision.episode.first.clone()],
+        unlinked_inputs: None,
         query: None,
         cause: None::<DerivedCause>,
         guidance: DerivedGuidance::HistoricalRequiresFreshVerification,

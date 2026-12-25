@@ -39,6 +39,7 @@
       "window.reader.unanalyzed": "52c13fcb3e0e41e1e0538ba9d16d36d6972252d655de426dc213da1b8f802dc8",
       "window.reader.unavailable": "62c3ecd39b5eb47ba327acf733a2c0dddacaa3f9c999b5c65a5d1dc16f9eeb7a",
       "window.reader.unavailable_inputs": "d61b534ec907d78c7b394122a8527948572f0493a69048b746cd3f1a0ded9903",
+      "window.reader.unlinked_inputs": "ce3e2e90b385ea0bfc33ee4332d7ff984a3b759062da214987cc574a5b2a7993",
       "window.reader.unplaced": "7ea1a44b63bd52035d932dc4223804fa7cdb7402b307ffe2bfc1a0e2a6ea57dd",
       "window.reader.unsupported": "285159accd594d0ef8531efa49ec9b0405f5161dec7fdbe4f279109b6b8dcb6b",
       "window.reader.workload_not_requested": "fd9d2181b5f7821f4f5b7f2f6bad393f4ad5d9f48d99c93a2ea16aff2dbde996"
@@ -82,6 +83,7 @@
   "window.reader.unanalyzed": "已收集但没有已发布分析的查询历史区间：{intervals}。此处可能缺少某项发现。",
   "window.reader.unavailable": "某条选定的原始记录不可用或不完整；不会使用相邻原始记录替代。",
   "window.reader.unavailable_inputs": "某项已发布分析引用的原始输入当前在此归档中不可用。",
+  "window.reader.unlinked_inputs": "{n, plural, other {此诊断项还依据另外 {count} 个原始行，但它们没有链接。}}链接指向最重要的行。",
   "window.reader.unplaced": "某条原始记录缺少适用于此窗口的有效 UTC 时钟。",
   "window.reader.unsupported": "某条已保留的原始记录在此窗口下无受支持的分析路径。",
   "window.reader.workload_not_requested": "当前仅显示已发布的诊断结果；完整工作负载重建可通过单独的限定请求获取。"

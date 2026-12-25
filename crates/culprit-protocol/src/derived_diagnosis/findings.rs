@@ -13,6 +13,7 @@ use culprit_model::{
     sql::{ProseSource, redact_prose_for_grammar},
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use std::num::NonZeroU32;
 use ts_rs::TS;
 
 /// The host binds its concrete finding facts, installed advice fragments and disclosure policy.
@@ -38,6 +39,10 @@ pub struct DerivedFinding<F> {
     pub advice_engine: Option<EngineId>,
     pub finding: F,
     pub inputs: Vec<DiagnosticEvidenceRef>,
+    /// How many more source rows the finding rests on than `inputs` has room for. Those that say most are linked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub unlinked_inputs: Option<NonZeroU32>,
     /// Redacted SQL of a separately established original query, never a query inferred from a label.
     pub query: Option<DerivedQuery>,
     pub cause: Option<DerivedCause>,
@@ -56,6 +61,7 @@ struct DerivedFindingWire {
     advice_engine: Option<EngineId>,
     finding: serde_json::Value,
     inputs: Vec<DiagnosticEvidenceRef>,
+    unlinked_inputs: Option<NonZeroU32>,
     query: Option<DerivedQuery>,
     cause: Option<DerivedCause>,
     guidance: DerivedGuidance,
@@ -72,6 +78,7 @@ impl<F: RecordedFinding> TryFrom<DerivedFindingWire> for DerivedFinding<F> {
             advice_engine: wire.advice_engine,
             finding,
             inputs: wire.inputs,
+            unlinked_inputs: wire.unlinked_inputs,
             query: wire.query,
             cause: wire.cause,
             guidance: wire.guidance,
@@ -138,6 +145,13 @@ impl<F: RecordedFinding> DerivedFinding<F> {
             .iter()
             .chain(self.query.iter().map(|query| &query.reference))
             .chain(self.cause.iter().flat_map(|cause| cause.evidence.iter()))
+    }
+
+    /// Tell every reader of the links that the list isn't complete.
+    pub fn unlinked_note(&self) -> Option<String> {
+        let more = self.unlinked_inputs?.get();
+        let count = culprit_model::format::digits(more.to_string());
+        Some(culprit_model::t!("window.reader.unlinked_inputs", n = more, count = count))
     }
 
     pub fn key(&self) -> String {

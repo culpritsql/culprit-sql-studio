@@ -13626,6 +13626,7 @@
       "window.reader.unanalyzed": "52c13fcb3e0e41e1e0538ba9d16d36d6972252d655de426dc213da1b8f802dc8",
       "window.reader.unavailable": "62c3ecd39b5eb47ba327acf733a2c0dddacaa3f9c999b5c65a5d1dc16f9eeb7a",
       "window.reader.unavailable_inputs": "d61b534ec907d78c7b394122a8527948572f0493a69048b746cd3f1a0ded9903",
+      "window.reader.unlinked_inputs": "ce3e2e90b385ea0bfc33ee4332d7ff984a3b759062da214987cc574a5b2a7993",
       "window.reader.unplaced": "7ea1a44b63bd52035d932dc4223804fa7cdb7402b307ffe2bfc1a0e2a6ea57dd",
       "window.reader.unsupported": "285159accd594d0ef8531efa49ec9b0405f5161dec7fdbe4f279109b6b8dcb6b",
       "window.reader.workload_not_requested": "fd9d2181b5f7821f4f5b7f2f6bad393f4ad5d9f48d99c93a2ea16aff2dbde996"
@@ -27250,6 +27251,7 @@
   "window.reader.unanalyzed": "Intervalles collectés de l’historique des requêtes sans analyse publiée : {intervals}. Un constat peut manquer ici.",
   "window.reader.unavailable": "Un original sélectionné est indisponible ou incomplet ; aucun original voisin ne lui est substitué.",
   "window.reader.unavailable_inputs": "Une analyse publiée référence des entrées originales actuellement indisponibles dans cette archive.",
+  "window.reader.unlinked_inputs": "{n, plural, one {Ce constat s’appuie sur {count} autre ligne d’origine qui n’a pas de lien.} other {Ce constat s’appuie sur {count} autres lignes d’origine qui n’ont pas de lien.}} Les liens mènent aux lignes les plus importantes.",
   "window.reader.unplaced": "Un original ne dispose pas d’une horloge UTC qualifiée pour cette période.",
   "window.reader.unsupported": "Un original conservé ne dispose pas de parcours d’analyse pris en charge pour cette période.",
   "window.reader.workload_not_requested": "Les réponses publiées sont affichées ; la reconstruction complète de la charge est disponible dans une demande bornée distincte."

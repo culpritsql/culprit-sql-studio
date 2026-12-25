@@ -3,9 +3,9 @@ use super::{Finding, FindingContext, Result};
 use crate::evidence::NativeProjection;
 use crate::retained_synthesis::collected_evidence::catalogs::CatalogContext;
 use crate::telemetry::TelemetryRecord;
-use culprit_evidence::original_projection::finding::{FindingEvidence, OperationalEvidence};
+use culprit_evidence::original_projection::finding::{FindingEvidence, FindingLinks, OperationalEvidence};
 use culprit_model::resources::OpenTransaction;
-use culprit_protocol::{DiagnosticEvidenceRef, derived_diagnosis::DerivedFindingScope};
+use culprit_protocol::derived_diagnosis::DerivedFindingScope;
 
 pub(super) fn supports(original: &NativeProjection<'_>) -> bool {
     crate::retained_synthesis::collected_evidence::supports_operational(original)
@@ -34,10 +34,10 @@ pub(super) fn findings(
         catalogs.inputs(),
         |finding| {
             let holder = cleanup.filter(|owner| finding.facts.cleanup_holder.as_ref() == Some(&owner.session));
-            let inputs = references(primary, finding, meaning, holder, &analysis.measured)?;
+            let links = references(primary, finding, meaning, holder, &analysis.measured)?;
             let query = meaning.map(|projection| projection.representative(primary, finding)).transpose()?.flatten();
-            let inputs = catalogs.provenance.complete_inputs(selection.all(), &finding.facts.catalog_refs, inputs)?;
-            Ok(FindingEvidence { query, inputs })
+            let links = catalogs.provenance.complete_links(selection.all(), &finding.facts.catalog_refs, links)?;
+            Ok(FindingEvidence { query, links })
         },
     )
 }
@@ -48,7 +48,7 @@ fn references(
     native: Option<&dyn crate::retained_synthesis::collected_evidence::native_operations::OperationalProjection>,
     holder: Option<&OpenTransaction>,
     measured: &OperationalEvidence,
-) -> Result<Vec<DiagnosticEvidenceRef>> {
+) -> Result<FindingLinks> {
     let positions = original.records().iter().enumerate().filter_map(|(position, row)| {
         let record = &row.row().record;
         let matches = record.operational().is_some_and(|point| {

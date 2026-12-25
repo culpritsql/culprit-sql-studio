@@ -123,6 +123,7 @@ impl Synthesizer for ControlledAnalysis {
                 display: input.display().clone(),
                 finding: finding.into(),
                 inputs: vec![reference],
+                unlinked_inputs: None,
                 query: None,
                 cause: None,
                 guidance: DerivedGuidance::HistoricalRequiresFreshVerification,

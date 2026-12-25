@@ -29,11 +29,11 @@ pub(super) fn findings(
                 checked.limitations,
                 catalogs.inputs(),
                 |finding| {
-                    let FindingEvidence { query, inputs } =
+                    let FindingEvidence { query, links } =
                         history.finding(checked.population, checked.query_inputs, &finding.queries)?;
-                    let inputs =
-                        catalogs.provenance.complete_inputs(selection.all(), &finding.facts.catalog_refs, inputs)?;
-                    Ok(FindingEvidence { query, inputs })
+                    let links =
+                        catalogs.provenance.complete_links(selection.all(), &finding.facts.catalog_refs, links)?;
+                    Ok(FindingEvidence { query, links })
                 },
             )
         },
@@ -76,15 +76,15 @@ pub fn from_record(original: &NativeProjection<'_>, position: usize) -> Result<O
 
 #[cfg(test)]
 mod tests {
-    use super::{HistoryInput, NativeRange};
+    use super::{HistoryInput, NativeRange, TelemetryRecord};
     use crate::retained_synthesis::collected_evidence::analyze_in;
     use crate::test_support::captures::{self, ReadOnlyFixture};
     use culprit_evidence::analytical::evidence::EvidenceFamily;
-    use culprit_model::finding::QueryRef;
+    use culprit_model::{finding::QueryRef, runtime_measurement::RuntimeMetricKey};
 
     #[tokio::test]
     async fn a_history_incident_links_its_measurement_and_only_the_definition_that_supplied_its_statement() {
-        use super::{DefinitionPayload, PayloadUnavailable, TelemetryRecord, from_record};
+        use super::{DefinitionPayload, PayloadUnavailable, from_record};
         use culprit_evidence::analytical::evidence::EvidenceReadBudget;
 
         let (source, rows) = captures::orders_history();
@@ -136,6 +136,70 @@ mod tests {
         assert_eq!(unlinked.sql, DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected });
     }
 
+    /// One query with a plan for each average time in milliseconds. The first plan has a second row.
+    async fn history_of_plans(averages: impl Iterator<Item = f64>) -> crate::evidence::EvidenceCapture {
+        use culprit_protocol::query_definitions::NativeDefinitionIdentity;
+        let (source, rows) = captures::orders_history();
+        let (mut sample, mut captured) = ((None, None), vec![]);
+        for row in rows {
+            match row {
+                TelemetryRecord::QueryDefinition(_) => captured.push(row),
+                TelemetryRecord::PlanDefinition(plan) => sample.0 = Some(plan),
+                TelemetryRecord::QueryRuntime(runtime) => sample.1 = Some(runtime),
+                _ => (),
+            }
+        }
+        let (Some(plan), Some(runtime)) = sample else { panic!("a plan and its runtime") };
+        for (number, average) in averages.enumerate() {
+            let (mut plan, mut runtime) = (plan.clone(), runtime.clone());
+            plan.identity.plan_id = format!("plan-{number}");
+            plan.id = plan.identity.definition_id(&source).unwrap();
+            let reference = runtime.key.references.plan.as_mut().unwrap();
+            (reference.native, reference.definition_id) = (plan.identity.native(), Some(plan.id.clone()));
+            runtime.executions = culprit_model::Counter::new(1);
+            let duration = runtime.metrics.iter_mut().find(|metric| metric.key == RuntimeMetricKey::Duration).unwrap();
+            duration.average = Some(average);
+            (duration.minimum, duration.maximum, duration.standard_deviation) = (None, None, None);
+            captured.push(TelemetryRecord::PlanDefinition(plan));
+            for part in 0..if number == 0 { 2 } else { 1 } {
+                runtime.key.native.id = format!("fragment-{number}-{part}");
+                captured.push(TelemetryRecord::QueryRuntime(runtime.clone()));
+            }
+        }
+        let families =
+            [EvidenceFamily::QueryDefinitions, EvidenceFamily::PlanDefinitions, EvidenceFamily::QueryRuntime];
+        ReadOnlyFixture::capture_selected(source, captured, 480, "2020-01-01T12:00:00Z", &families).await
+    }
+
+    #[tokio::test]
+    async fn a_finding_about_300_plans_links_the_costliest_ones_whatever_order_the_rows_arrive_in() {
+        // Each of the two rows of the first plan is cheap. Together they cost more than 60 other plans.
+        let capture = history_of_plans((0..300_u32).map(|n| if n == 0 { 30.5 } else { f64::from(n * 7 % 300) })).await;
+        let roster = culprit_portable_roster::builtin_roster();
+        let analyses = analyze_in(&capture, None, &crate::analysis::Pipeline::builtin(), &roster).unwrap();
+        let analysis = &analyses.analyses[0];
+        let query = [QueryRef { id: analysis.query_inputs[0].query_id.clone(), plan_node: None, note: None }];
+        let original = capture.verified_original().unwrap();
+        let mut reordered = original.clone();
+        reordered.rows.reverse();
+        let [answer, same] = [&original, &reordered].map(|original| {
+            let history = HistoryInput::<NativeRange>::require(original).unwrap().index(None).unwrap();
+            history.finding(&analysis.population, &analysis.query_inputs, &query).unwrap().links.finish()
+        });
+        assert_eq!(answer, same);
+        let (links, unlinked) = answer;
+        assert_eq!(unlinked.map(u32::from), Some(45));
+        assert!(links.is_sorted_by_key(|link| link.row_ordinal));
+        let times = original.records().iter().filter_map(|row| match &row.row().record {
+            TelemetryRecord::QueryRuntime(runtime) => Some((row.row_ordinal(), runtime.total_time_ms().unwrap())),
+            _ => None,
+        });
+        let mut linked = times.filter(|(row, _)| links.iter().any(|link| link.row_ordinal == *row)).collect::<Vec<_>>();
+        linked.sort_by(|left, right| left.1.total_cmp(&right.1));
+        let costs = linked.into_iter().map(|(_, time)| time).collect::<Vec<_>>();
+        assert_eq!(costs, [30.5, 30.5].into_iter().chain((46..300).map(f64::from)).collect::<Vec<_>>());
+    }
+
     #[tokio::test]
     async fn one_resolved_query_does_not_establish_a_single_origin_for_a_multi_query_finding() {
         let (source, rows) = captures::orders_history();
@@ -164,7 +228,7 @@ mod tests {
         let history = HistoryInput::<NativeRange>::require(&original).unwrap().index(None).unwrap();
         let known = history.finding(&analysis.population, &analysis.query_inputs, &finding.queries).unwrap();
         assert_eq!(known.query.unwrap().identity.query_id, query.references.query.as_ref().unwrap().native.id);
-        assert!(!known.inputs.is_empty());
+        assert_ne!(known.links, Default::default());
         let mut substituted = analysis.query_inputs.clone();
         substituted[0].measurements[0].native.id = "unrecorded-fragment".into();
         assert!(history.finding(&analysis.population, &substituted, &finding.queries).is_err());
@@ -173,7 +237,7 @@ mod tests {
         assert!(history.finding(&analysis.population, &rekeyed, &[link("another-query")]).is_err());
         finding.queries.push(link("absent-from-this-population"));
         let mixed = history.finding(&analysis.population, &analysis.query_inputs, &finding.queries).unwrap();
-        assert_eq!(mixed.inputs, known.inputs);
+        assert_eq!(mixed.links, known.links);
         assert!(mixed.query.is_none());
     }
 }

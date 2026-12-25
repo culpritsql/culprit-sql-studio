@@ -295,6 +295,13 @@ impl RuntimeSummary {
     }
 }
 
+impl<P> RuntimeMeasurement<P> {
+    /// How long all executions of this row took together, as far as the source says it.
+    pub fn total_time_ms(&self) -> Option<f64> {
+        optional_total(Some(0.0), self.metric(&RuntimeMetricKey::Duration), self.executions.get(), milliseconds)
+    }
+}
+
 fn measured_period(
     duration: &RuntimeMetric,
     executions: u64,
