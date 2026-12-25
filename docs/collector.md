@@ -1124,13 +1124,17 @@ another release is refused, and the refusal names these:
 | `postgres.maintenance-progress` | yes | yes | yes | yes | yes |
 | `postgres.current-request-work` | yes | yes | yes | yes | yes |
 | `postgres.blocking` | yes | yes | yes | yes | yes |
-| `postgres.statement-counters` | no | no | no | no | yes |
+| `postgres.statement-counters` | yes | yes | yes | yes | yes |
 | `postgres.settings` | yes | yes | yes | yes | yes |
 
-Three reads leave out older releases. `postgres.readable-secondary-recovery` needs `stats_fetch_consistency`, which came
+Two reads leave out older releases. `postgres.readable-secondary-recovery` needs `stats_fetch_consistency`, which came
 with PostgreSQL 15, and it hasn't been run on 15 to 17 yet. `postgres.transaction-metadata` needs
-`pg_stat_get_backend_subxact` from PostgreSQL 16, and `postgres.statement-counters` needs `pg_stat_statements` 1.12 from
-PostgreSQL 18.
+`pg_stat_get_backend_subxact` from PostgreSQL 16.
+
+`postgres.statement-counters` needs version 1.9, 1.10, 1.11 or 1.12 of `pg_stat_statements` with all of its columns.
+PostgreSQL 14 to 18 bring one of these, and an upgraded server that still has an older one of them is read as well.
+Versions 1.9 and 1.10 don't say since when the server has counted a statement. A statement may then have been evicted and
+come back between two captures, so Culprit doesn't compare them yet.
 
 MySQL/MariaDB Settings admission requires a writable native role; other versions or roles do not inherit it.
 A completed Settings read uses these normal-path dispatch ceilings, including session setup:

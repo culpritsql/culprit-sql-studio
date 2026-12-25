@@ -27,13 +27,16 @@ fn counter_request() -> CollectionRequest {
     }
 }
 fn metadata_row(writable: bool, at: &str, max: Option<&str>) -> Row {
-    let columns =
-        serde_json::to_string(culprit_postgres_provider::native_test_support::inspection::GUARDED_COLUMNS).unwrap();
+    metadata_of("18", "1.12", writable, at, max)
+}
+fn metadata_of(major: &str, extension: &str, writable: bool, at: &str, max: Option<&str>) -> Row {
+    let columns = culprit_postgres_provider::native_test_support::inspection::guarded_columns(extension).unwrap();
+    let columns = serde_json::to_string(&columns).unwrap();
     test_support::row(&[
-        ("build", Some("PostgreSQL 18.0")),
+        ("build", Some(&format!("PostgreSQL {major}.0"))),
         ("database_oid", Some("16384")),
         ("database", Some("shop")),
-        ("version", Some("180000")),
+        ("version", Some(&format!("{major}0000"))),
         ("block_bytes", Some("8192")),
         ("standby", Some(if writable { "f" } else { "t" })),
         ("started_at", Some(START)),
@@ -44,7 +47,7 @@ fn metadata_row(writable: bool, at: &str, max: Option<&str>) -> Row {
         ("pgss_schema", Some("public")),
         ("pgss_columns", Some(&columns)),
         ("pgss_info", Some("t")),
-        ("pgss_version", Some("1.12")),
+        ("pgss_version", Some(extension)),
         ("pgss_max_entries", max),
     ])
 }
@@ -164,6 +167,35 @@ async fn same_held_counter_reader_uses_six_charges_exact_native_entries_and_no_t
         let read = counters.read(true).unwrap();
         let read: Vec<_> = read.points().iter().map(|point| point.sample().clone()).collect();
         assert_eq!(read, [first, second]);
+    }
+}
+/// Every release that the read is approved for arrives under the built-in policy, also those that don't say since when
+/// they count an entry.
+#[tokio::test]
+async fn every_approved_release_gives_its_counters_and_an_older_one_no_start_of_an_entry() {
+    for (major, extension) in [("14", "1.9"), ("15", "1.10"), ("16", "1.10"), ("17", "1.11"), ("18", "1.12")] {
+        let request = counter_request();
+        let (mut reader, _) = counter_reader(&request, true).await;
+        let replies = &mut reader.fixture_io_mut().original.replies;
+        for (at, time) in [(0, FROM), (3, FINAL_METADATA)] {
+            replies[at] = Ok(vec![metadata_of(major, extension, true, time, Some("5000"))]);
+        }
+        let starts = matches!(major, "17" | "18");
+        if !starts {
+            let point = point("10", true);
+            let names = ["userid", "dbid", "queryid", "toplevel", "observed_at", "calls", "rows", "total_exec_time"];
+            replies[2] = Ok(vec![Row::from_fields(names.map(|name| (name.to_owned(), point.text(name))))]);
+        }
+        let mut source = bound_source(reader, &request).unwrap();
+        source.describe().await.unwrap();
+        let rows = read_stream(&mut source, TelemetryStream::OperationalSamples).await.unwrap();
+        let sample = &block(&rows[0])[0];
+        assert_eq!(sample.identity.qualifiers.contains_key("stats_since"), starts, "{major}");
+        assert_eq!(sample.reset == culprit_model::time::ResetMarker::Unknown, !starts, "{major}");
+        let sql = &source.reader().fixture_io().original.calls[2];
+        assert_eq!(sql.contains("s.stats_since"), starts, "{major}: {sql}");
+        source.finish().await.unwrap();
+        assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
 }
 #[tokio::test]

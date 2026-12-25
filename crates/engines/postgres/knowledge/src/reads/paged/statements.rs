@@ -74,7 +74,7 @@ fn metadata(version: u32) -> Metadata {
         counter_member_access: true,
         standby: false,
         replay_pause_access: ReplayPauseAccess { requested: true, state: true },
-        statements: Some(guarded_catalog()),
+        statements: Some(guarded_catalog(version)),
     }
 }
 
@@ -88,7 +88,7 @@ fn servers(page: Recipe, version: u32) -> Vec<(Metadata, Access)> {
             vec![(server, Access::Unsupported), (restricted, Access::Unsupported)]
         }
         Recipe::InstanceOperational => {
-            let older = StatementCatalog { info: false, ..guarded_catalog() };
+            let older = StatementCatalog { info: false, ..guarded_catalog(version) };
             let older = Metadata { statements: Some(older), ..server.clone() };
             [server, older]
                 .into_iter()

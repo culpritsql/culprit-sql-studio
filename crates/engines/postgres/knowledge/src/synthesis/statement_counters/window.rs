@@ -160,6 +160,8 @@ impl<'a> CounterPoint<'a> {
         let primary_rows = later.rows;
         if !primary_ctx.matches_earlier_scope(earlier_ctx)
             || self.owner.zip(later.owner).is_some_and(|(earlier, current)| earlier != current)
+            // The difference of an entry that may have come back in between isn't its whole work.
+            || self.owner.into_iter().chain(later.owner).any(|owner| !owner.knows_starts)
         {
             return Ok(None);
         }

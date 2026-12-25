@@ -52,7 +52,7 @@ pub fn quote_ident(name: &str) -> String {
 pub mod local_context {
     pub use crate::native::local_context::{Context, SameConnection, complete};
 }
-pub use crate::native::statements::GUARDED_COLUMNS;
+pub use crate::native::statements::guarded_columns;
 
 pub mod progress {
     pub fn session_pid(session: &str) -> culprit_model::Result<u32> {

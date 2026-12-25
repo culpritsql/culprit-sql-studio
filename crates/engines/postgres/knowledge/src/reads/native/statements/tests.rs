@@ -5,7 +5,10 @@ use culprit_model::{
 };
 use culprit_protocol::text_query::Row;
 
-use crate::{family::statement_selection::Selection, fixtures::statement_rows::*, statements::guarded_catalog};
+use crate::{
+    family::statement_selection::Selection, fixtures::statement_rows::*, instance::StatementCatalog,
+    statements::guarded_catalog,
+};
 #[test]
 fn native_and_scan_projection_share_exact_temporary_counts_units_and_timers() {
     let native = counters(&row(), &metadata(170_000)).unwrap();
@@ -168,33 +171,70 @@ fn invalid_native_temp_values_fail_instead_of_disappearing_or_becoming_zero() {
     }
 }
 
+/// The versions 1.9 to 1.12 of the extension, each on a server that brings it, with the number of their columns.
+const EXTENSIONS: [(u32, &str, usize); 4] =
+    [(140_000, "1.9", 33), (160_000, "1.10", 43), (170_000, "1.11", 49), (180_006, "1.12", 52)];
+
 #[test]
-fn guarded_counters_require_a_known_native_entry_bound_and_complete_supported_extension_layout() {
+fn guarded_counters_require_a_known_native_entry_bound_and_the_complete_layout_of_the_extension() {
+    for (version, extension, columns) in EXTENSIONS {
+        let mut meta = metadata(version);
+        meta.statements = Some(StatementCatalog { max_entries: Some(5000), ..guarded_catalog(version) });
+        assert!(validate_guarded_counters(&meta, 5000).is_ok(), "{extension}");
+        let known = guarded_columns(extension).unwrap();
+        assert_eq!(known.len(), columns, "{extension}");
+        for max in [None, Some(0), Some(5001), Some(u32::MAX)] {
+            let mut invalid = meta.clone();
+            invalid.statements.as_mut().unwrap().max_entries = max;
+            assert_eq!(validate_guarded_counters(&invalid, 5000).unwrap_err().code, ErrorCode::Unsupported);
+        }
+        for missing in known {
+            let mut invalid = meta.clone();
+            invalid.statements.as_mut().unwrap().columns.remove(missing);
+            assert!(validate_guarded_counters(&invalid, 5000).is_err(), "{extension} {missing}");
+        }
+        for other in [None, Some("1.8"), Some("1.13"), Some("2.12"), Some("1.x")] {
+            let mut invalid = meta.clone();
+            invalid.statements.as_mut().unwrap().extension_version = other.map(str::to_owned);
+            assert_eq!(validate_guarded_counters(&invalid, 5000).unwrap_err().code, ErrorCode::Unsupported);
+        }
+        meta.full_visibility = false;
+        assert_eq!(validate_guarded_counters(&meta, 5000).unwrap_err().code, ErrorCode::PermissionDenied);
+    }
+}
+
+/// An upgraded server keeps the old version of the extension until somebody updates it.
+#[test]
+fn a_newer_server_with_an_older_version_of_the_extension_still_has_its_counters_read() {
     let mut meta = metadata(180_006);
-    meta.statements.as_mut().unwrap().columns = GUARDED_COLUMNS.iter().map(|column| (*column).into()).collect();
+    meta.statements = Some(StatementCatalog { max_entries: Some(5000), ..guarded_catalog(140_000) });
     assert!(validate_guarded_counters(&meta, 5000).is_ok());
-    for max in [None, Some(0), Some(5001), Some(u32::MAX)] {
-        let mut invalid = meta.clone();
-        invalid.statements.as_mut().unwrap().max_entries = max;
-        assert_eq!(validate_guarded_counters(&invalid, 5000).unwrap_err().code, ErrorCode::Unsupported);
+}
+
+#[test]
+fn an_entry_says_that_its_start_is_unknown_if_and_only_if_the_extension_has_none() {
+    let [older, newer] = [160_000, 180_006].map(metadata);
+    let without = fields(
+        &["userid", "dbid", "queryid", "toplevel", "observed_at", "calls", "rows", "total_exec_time", "mean_exec_time"]
+            .map(|name| (name, row().text(name)))
+            .each_ref()
+            .map(|(name, value)| (*name, value.as_deref())),
+    );
+    let unknown = counters(&without, &older).unwrap();
+    let known = counters(&row(), &newer).unwrap();
+    assert_eq!((&unknown.reset, unknown.distributions.len()), (&ResetMarker::Unknown, 1));
+    assert!(validate_guarded_sample(&unknown, &older).is_ok());
+    assert!(validate_guarded_sample(&unknown, &newer).is_err(), "this server names the start of every entry");
+    assert!(validate_guarded_sample(&known, &newer).is_ok());
+    assert!(validate_guarded_sample(&known, &older).is_err());
+    for reset in [ResetMarker::At("2020-01-01T12:00:00.000000000Z".into()), ResetMarker::Generation("1".into())] {
+        let mut invented = unknown.clone();
+        invented.reset = reset.clone();
+        assert!(validate_guarded_sample(&invented, &older).is_err(), "{reset:?}");
     }
-    for version in [None, Some("1.11"), Some("1.13")] {
-        let mut invalid = meta.clone();
-        invalid.statements.as_mut().unwrap().extension_version = version.map(str::to_owned);
-        assert_eq!(validate_guarded_counters(&invalid, 5000).unwrap_err().code, ErrorCode::Unsupported);
-    }
-    for missing in GUARDED_COLUMNS {
-        let mut invalid = meta.clone();
-        invalid.statements.as_mut().unwrap().columns.remove(*missing);
-        assert!(validate_guarded_counters(&invalid, 5000).is_err(), "{missing}");
-    }
-    for version in [170_009, 190_000] {
-        let mut invalid = meta.clone();
-        invalid.version = version;
-        assert!(validate_guarded_counters(&invalid, 5000).is_err());
-    }
-    meta.full_visibility = false;
-    assert_eq!(validate_guarded_counters(&meta, 5000).unwrap_err().code, ErrorCode::PermissionDenied);
+    let mut invented = unknown;
+    invented.distributions[0].extrema_reset = ResetMarker::Generation("1".into());
+    assert!(validate_guarded_sample(&invented, &older).is_err());
 }
 
 #[test]
@@ -344,7 +384,7 @@ fn a_selection_uses_the_columns_that_this_server_has() {
     assert!(old.contains("(s.temp_blks_read+s.temp_blks_written)::float8 AS w4"));
     assert!(!old.contains("wal_bytes") && !old.contains("plan_time"));
 
-    meta.statements = Some(guarded_catalog());
+    meta.statements = Some(guarded_catalog(meta.version));
     let sql = survey_sql(&meta, 5_000, profile).unwrap();
     assert!(sql.contains("(s.total_exec_time+s.total_plan_time)::float8 AS w0"));
     assert!(sql.contains("(s.wal_bytes)::float8 AS w3"));

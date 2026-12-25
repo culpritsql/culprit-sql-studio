@@ -34,8 +34,7 @@ mod measured {
     pub const EVERY: Releases = &[14, 15, 16, 17, 18];
     /// `pg_stat_get_backend_subxact` came with 16.
     pub const SINCE_16: Releases = &[16, 17, 18];
-    /// The statement counters need every column of `pg_stat_statements` 1.12, which came with 18. The recovery of a
-    /// standby needs `stats_fetch_consistency` from 15, and it hasn't been run on 15 to 17 yet.
+    /// The recovery of a standby needs `stats_fetch_consistency` from 15, and it hasn't been run on 15 to 17 yet.
     pub const ONLY_18: Releases = &[18];
     /// No built-in safety policy covers the read. It needs an approval of its own on every release.
     pub const NONE: Releases = &[];
@@ -165,7 +164,7 @@ recipes! {
     "postgres.maintenance-progress", 2, Investigation, Database, [Route::MaintenanceProgress], measured::EVERY, progress::LIMIT, ALL_STATS, statements::maintenance;
     "postgres.current-request-work", 2, Investigation, Database, [Route::CurrentRequestWork], measured::EVERY, progress::CURRENT_WORK_LIMIT, ALL_STATS, statements::current_work;
     "postgres.blocking", 6, Investigation, Database, [Route::Blocking], measured::EVERY, native::activity::blocking::capture::LIMIT, ALL_STATS, statements::blocking;
-    "postgres.statement-counters", 4, Baseline, Database, [Route::Snapshot(Statements)], measured::ONLY_18, paged::STATEMENTS_LIMIT, ALL_STATS, paged::statements;
+    "postgres.statement-counters", 4, Baseline, Database, [Route::Snapshot(Statements)], measured::EVERY, paged::STATEMENTS_LIMIT, ALL_STATS, paged::statements;
     "postgres.statement-definitions", 2, Investigation, Database, [Route::Snapshot(Definitions)], measured::NONE, paged::DEFINITIONS_LIMIT, ALL_STATS, paged::statements;
     "postgres.operational", 2, Baseline, Database, [Route::Snapshot(Operational)], measured::NONE, PAGES, OPEN, paged::statements;
     "postgres.instance-operational", 1, Baseline, Shared(Instance), [Route::Snapshot(InstanceOperational)], measured::NONE, PAGES, ALL_STATS, paged::statements;

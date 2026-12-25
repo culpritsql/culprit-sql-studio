@@ -192,6 +192,31 @@ fn zero_calls_cannot_connect_statement_windows_across_native_owners() {
     }
 }
 
+/// Before version 1.11 of the extension an entry can be evicted and come back without a trace. Its difference would then
+/// look exact and be too small.
+#[test]
+fn entries_without_a_recorded_start_give_no_interval() {
+    let contexts = [context(1, 2), context(3, 4)];
+    let interval = |starts: [bool; 2]| {
+        let samples = [0, 1].map(|at| {
+            let mut sample = measured("42", 10 + at as u64, &contexts[at].observed_until);
+            if !starts[at] {
+                sample.identity.qualifiers.remove("stats_since");
+                sample.reset = ResetMarker::Unknown;
+            }
+            sample
+        });
+        let rows = samples.each_ref().map(|sample| [StatementCounterRow { position: 0, record_id: None, sample }]);
+        let [earlier, later] =
+            [0, 1].map(|at| CounterPoint::guarded(STATEMENTS, &contexts[at], &rows[at]).expect("a point of its own"));
+        earlier.interval_until(later, &Definitions::default()).unwrap().is_some()
+    };
+    assert!(interval([true, true]));
+    for starts in [[false, false], [false, true], [true, false]] {
+        assert!(!interval(starts), "{starts:?}");
+    }
+}
+
 #[test]
 fn unknown_work_stays_in_the_denominator_and_only_application_rows_get_evidence() {
     let context = context(1, 2);

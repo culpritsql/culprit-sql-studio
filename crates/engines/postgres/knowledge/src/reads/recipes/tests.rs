@@ -24,7 +24,7 @@ use crate::{
     },
     relation_locks,
     retention::{self, RetentionCoverage},
-    statements::GUARDED_COLUMNS,
+    statements::guarded_catalog,
 };
 use culprit_model::{ActivityKey, NativeIdentity};
 use culprit_protocol::{
@@ -61,7 +61,8 @@ impl Host {
 
     fn metadata(&self) -> Row {
         let flag = |set| Some(if set { "t" } else { "f" });
-        let columns = serde_json::to_string(GUARDED_COLUMNS).unwrap();
+        let counters = guarded_catalog(self.version);
+        let columns = serde_json::to_string(&counters.columns).unwrap();
         row(&[
             ("build", Some(&format!("PostgreSQL {}.0", self.version / 10_000))),
             ("database_oid", Some("16384")),
@@ -78,7 +79,7 @@ impl Host {
             ("pgss_schema", Some("public")),
             ("pgss_columns", Some(&columns)),
             ("pgss_info", flag(self.first)),
-            ("pgss_version", Some("1.12")),
+            ("pgss_version", counters.extension_version.as_deref()),
             ("pgss_max_entries", Some("5000")),
         ])
     }
