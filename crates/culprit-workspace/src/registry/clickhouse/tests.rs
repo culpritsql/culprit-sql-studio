@@ -475,7 +475,7 @@ async fn verify_interrupted_read(spec: &ConnectionSpec) {
         .unwrap_or_else(|_| panic!("never saw {expected:?} endless statements"));
     }
     let open = || ClickHouseBinding::open(spec, ProviderReadContext::unobserved()).unwrap();
-    let (interrupted, kept, watching) = (open(), open(), open());
+    let (interrupted, watching) = (open(), open());
     let leave = async {
         let endless = interrupted.run("SELECT sum(cityHash64(number)) FROM system.numbers", 1);
         tokio::select! {
@@ -484,8 +484,12 @@ async fn verify_interrupted_read(spec: &ConnectionSpec) {
         }
         until_running(&watching, 0).await;
     };
-    let ((), kept) = tokio::join!(leave, kept.run("SELECT sleep(3)", 1));
+    let ((), kept) = tokio::join!(leave, interrupted.run("SELECT sleep(3)", 1));
     assert_eq!(kept.unwrap().rows, [[serde_json::json!(0)]]);
+    // Nobody waited for the proof, so only a new provider may ask again.
+    assert_eq!(interrupted.source_shutdown(), SourceShutdown::Unconfirmed);
+    assert!(interrupted.probe().await.is_err());
+    assert!(open().probe().await.is_ok());
 }
 
 #[test]

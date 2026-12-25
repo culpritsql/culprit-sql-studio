@@ -1,5 +1,5 @@
-//! One outstanding native request per source. Only its own answer proves that it ended: losing it leaves settlement
-//! unconfirmed, and so does a request to stop it.
+//! Statements over HTTP. Only a statement's own answer proves that it ended, not a request to stop it. Without that
+//! proof the source starts no more. Statements may overlap, except in one HTTP session.
 use culprit_clickhouse_knowledge::reads::{Parameters, Session, invalid_response};
 use culprit_model::{
     Engine, Error, ErrorCode, Result, Secret,
@@ -11,7 +11,7 @@ use culprit_protocol::{
     CollectionBudget, CollectionStop, SourceShutdown, confirm_shutdown,
     connection::{ConnectionSpec, expand_home, resolve_ca_option, resolve_raw_mode, validate_certificate_options},
 };
-use culprit_read::{Ended, ReadApproval, StatementObserver, until_ended};
+use culprit_read::{Ended, ReadApproval, ReadFence, StatementObserver, until_ended};
 use ring::rand::{SecureRandom, SystemRandom};
 use std::{
     net::{IpAddr, Ipv6Addr},
@@ -68,6 +68,7 @@ pub struct Client {
     session: Option<Arc<HttpSession>>,
     approval: Option<ReadApproval>,
 }
+/// ClickHouse refuses a statement while another one runs in the same session, so its reads come one after another.
 struct HttpSession {
     id: String,
     established: AtomicBool,
@@ -87,7 +88,7 @@ struct Endpoint {
     password: Secret,
     database: String,
     agent: ureq::Agent,
-    outstanding: AtomicBool,
+    fence: ReadFence,
     server_version: OnceLock<String>,
     observer: Option<Arc<dyn StatementObserver>>,
     engine: Engine,
@@ -112,6 +113,10 @@ struct Statement {
 
 /// Whether the statement is known to have ended, and ClickHouse's answer.
 type Reply = (bool, Result<Vec<u8>>);
+
+fn shutdown_of(ended: bool) -> SourceShutdown {
+    if ended { SourceShutdown::Quiescent } else { SourceShutdown::Unconfirmed }
+}
 
 /// A zero ClickHouse execution limit would disable the server timeout.
 fn remaining(until: Instant) -> Result<Duration> {
@@ -175,7 +180,7 @@ impl Client {
                 password: password.into(),
                 database: spec.database.clone().unwrap_or_else(|| "default".into()),
                 agent,
-                outstanding: AtomicBool::new(false),
+                fence: ReadFence::default(),
                 server_version: OnceLock::new(),
                 observer,
                 engine,
@@ -237,22 +242,20 @@ impl Client {
         let until = self.deadline.map_or(own, |deadline| own.min(deadline));
         let limit = remaining(until)?;
         let statement = Statement { sql, parameters, output, id: request_id()?, until };
-        // Reserve synchronously. Dropping the future between spawning and first dispatch cannot hide native work.
-        if self.endpoint.outstanding.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire).is_err() {
-            return Err(CollectionStop::CancellationUnconfirmed.error());
-        }
+        // Nobody waits for the proof of a caller that leaves, so its own work stays unconfirmed.
+        let caller = self.endpoint.fence.start_work()?;
+        let worker = self.endpoint.fence.start_work()?;
         let (owner, cancelled) = oneshot::channel();
         let (client, language) = (self.clone(), LanguageContext::current());
         // Dropping the caller stops the statement on the server. This task stays until ClickHouse has answered.
         let task = tokio::spawn(async move {
             let (ended, reply) = language.run_async(client.settle(statement, limit, cancelled)).await;
-            if ended {
-                client.endpoint.outstanding.store(false, Ordering::Release);
-            }
+            worker.complete(shutdown_of(ended));
             (ended, reply)
         });
         let (ended, reply) = task.await.map_err(|_| CollectionStop::CancellationUnconfirmed.error())?;
         drop(owner);
+        caller.complete(shutdown_of(ended));
         if ended {
             self.check_admission()?;
         }
@@ -287,8 +290,7 @@ impl Client {
                 None => (reason, true),
             },
         };
-        let shutdown = if ended { SourceShutdown::Quiescent } else { SourceShutdown::Unconfirmed };
-        (ended, confirm_shutdown(shutdown, Err(reason.error())))
+        (ended, confirm_shutdown(shutdown_of(ended), Err(reason.error())))
     }
 
     /// Ask ClickHouse to stop exactly this statement until its answer arrives. It may not know the statement yet when
@@ -328,7 +330,7 @@ impl Client {
         let settle = self.endpoint.observer.as_ref().map(|observer| observer.statement_started(self.engine()));
         let (ended, reply) = self.request(statement);
         if let Some(settle) = settle {
-            settle(if ended { SourceShutdown::Quiescent } else { SourceShutdown::Unconfirmed });
+            settle(shutdown_of(ended));
         }
         (ended, reply)
     }
@@ -336,11 +338,7 @@ impl Client {
 
 impl Session for Client {
     fn shutdown(&self) -> SourceShutdown {
-        if self.endpoint.outstanding.load(Ordering::Acquire) {
-            SourceShutdown::Unconfirmed
-        } else {
-            SourceShutdown::Quiescent
-        }
+        self.endpoint.fence.shutdown()
     }
 
     fn profiled(&self) -> bool {

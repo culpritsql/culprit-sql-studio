@@ -245,6 +245,51 @@ async fn a_person_s_statement_has_settings_of_its_own_and_culprit_s_reads_keep_t
     }
 }
 
+#[tokio::test]
+async fn two_statements_at_once_both_answer() {
+    let (provider, _) = serve(None, |server, socket, id, request| {
+        server.wait(|seen| statements(seen).count() == 2);
+        answer(socket, id, request);
+    });
+    let sql = format!("SELECT id FROM {TABLE}");
+    let (run, plan) = tokio::join!(provider.run(&sql, 10), provider.explain(&sql, ExplainMode::Estimated));
+    assert_eq!(run.unwrap().rows, [["7"]]);
+    plan.unwrap();
+    assert_eq!(provider.source_shutdown(), SourceShutdown::Quiescent);
+}
+
+#[tokio::test]
+async fn leaving_a_statement_stops_no_other_one_and_closes_the_provider() {
+    let (provider, server) = serve(None, |server, socket, id, request| {
+        if request.contains("kept") {
+            server.wait(|seen| stops(seen).next().is_some());
+            answer(socket, id, request);
+        } else {
+            server.wait_for_stop(id);
+            refuse(socket, id, 394);
+        }
+    });
+    let both_run = {
+        let server = server.clone();
+        tokio::task::spawn_blocking(move || server.wait(|seen| statements(seen).count() == 2))
+    };
+    let (kept, left) = (format!("SELECT 'kept' FROM {TABLE}"), format!("SELECT 'left' FROM {TABLE}"));
+    let leave = async {
+        tokio::select! {
+            result = provider.run(&left, 10) => panic!("nobody stopped it yet: {result:?}"),
+            both = both_run => both.unwrap(),
+        }
+    };
+    let ((), kept) = tokio::join!(leave, provider.run(&kept, 10));
+    assert_eq!(kept.unwrap().rows, [["7"]]);
+    let error = provider.run(&left, 10).await.unwrap_err();
+    assert_eq!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed, "nobody saw the proof");
+    let seen = server.seen.lock().unwrap();
+    let left = statements(&seen).find(|request| request.contains("left")).unwrap();
+    assert!(stops(&seen).all(|stopped| stopped == parameters(left)["query_id"]));
+    assert_eq!(statements(&seen).count(), 2);
+}
+
 /// Let the wait for a confirmation pass at once.
 async fn give_up<T>(running: &tokio::task::JoinHandle<T>) {
     tokio::time::pause();
