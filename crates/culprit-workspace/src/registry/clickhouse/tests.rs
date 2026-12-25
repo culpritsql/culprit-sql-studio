@@ -1,5 +1,8 @@
 use culprit_clickhouse_knowledge::{
-    evidence::{ClickHouseIncident, ClickHouseInvestigation, ClickHouseObservation, ClickHousePressureEvent},
+    evidence::{
+        ClickHouseIncident, ClickHouseInvestigation, ClickHouseObservation, ClickHousePressureEvent,
+        ClickHouseRequestIdentity,
+    },
     health::original::ClickHouseOriginalCondition,
 };
 use culprit_model::{
@@ -10,9 +13,7 @@ use culprit_model::{
 };
 use culprit_portable_roster::{AnyNativePlan, BuiltinPlan as Plan};
 use culprit_protocol::recipes::recipe_catalog_is_valid;
-use culprit_protocol::{
-    CollectionSubject, CollectionTarget, SourceShutdown, TelemetryStream, connection::ConnectionSpec,
-};
+use culprit_protocol::{CollectionSubject, SourceShutdown, TelemetryStream, connection::ConnectionSpec};
 use std::collections::BTreeSet;
 
 use super::*;
@@ -34,10 +35,10 @@ fn a_live_read_never_says_that_nobody_waits() {
 
 #[test]
 fn every_declared_recipe_opens_its_own_read_without_native_work() {
-    use crate::capture_fixtures::{
-        clickhouse::clickhouse_incident_capture, current_request_work::clickhouse_current_request_work_evidence,
-    };
     use culprit_clickhouse_provider::{CaptureSelection, RecipeKind, declared_recipes};
+    // The saved read of one running query.
+    let saved: CollectionDescription =
+        serde_json::from_str(include_str!("../../../../../fixtures/retained/clickhouse_source.json")).unwrap();
     let descriptors = recipes::telemetry_recipes();
     assert!(recipe_catalog_is_valid(&descriptors));
     let connection = ConnectionSpec {
@@ -64,15 +65,15 @@ fn every_declared_recipe_opens_its_own_read_without_native_work() {
                 CollectionSelection::plain_snapshot(SnapshotDataset::Operational)
             }
             RecipeKind::RecordedExecution => {
-                let (source, records) = clickhouse_incident_capture();
-                let CollectionTarget::Database(target) = source.target else { panic!("a database capture") };
-                let request = records
-                    .iter()
-                    .find_map(|record| match record.clickhouse_observation() {
-                        Some(ClickHouseObservation::Failure(row)) => Some(row.request()),
-                        _ => None,
-                    })
-                    .unwrap();
+                let mut target = saved.target.database().unwrap().clone();
+                target.incarnation = Some("637839ab-45c7-4091-b729-94717b33d2e4".into());
+                let request = ClickHouseRequestIdentity {
+                    node: "node-a".into(),
+                    database: target.database.clone(),
+                    query_id: "failed-insert".into(),
+                    started_us: 1735732800000000,
+                    ended_us: 1735732802000000,
+                };
                 culprit_core::facts::clickhouse::investigation_selection(ClickHouseInvestigation {
                     target,
                     request,
@@ -80,9 +81,7 @@ fn every_declared_recipe_opens_its_own_read_without_native_work() {
                     table: None,
                 })
             }
-            RecipeKind::CurrentRequestWork => {
-                clickhouse_current_request_work_evidence().0.diagnostic_focus().unwrap().activity_selection().unwrap()
-            }
+            RecipeKind::CurrentRequestWork => saved.diagnostic_focus().unwrap().activity_selection().unwrap(),
         };
         let request = CollectionRequest { subject, selection, budget: descriptor.budget.clone() };
         assert_eq!(descriptors.iter().filter(|recipe| recipe.accepts(&request)).count(), 1, "{}", descriptor.id);
