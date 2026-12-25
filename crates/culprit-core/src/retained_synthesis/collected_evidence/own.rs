@@ -436,6 +436,7 @@ where
         sequences,
         suggested_indexes,
         upkeep,
+        deadlocks,
         facts,
         observed,
         recorded,
@@ -495,6 +496,10 @@ where
     if let Some(reading) = upkeep {
         snapshot.posture_or_insert_default()?.record(reading);
         RetainedCoverage::record_posture(&mut snapshot.sources)?;
+    }
+    if let Some(counted) = deadlocks {
+        snapshot.deadlocks = Some(counted.report);
+        measured.record_subject(culprit_checks::deadlocks::COUNTER_KEY.to_owned(), counted.row);
     }
     record_rows(selected, measured);
     for (subject, position) in about {

@@ -33,6 +33,7 @@
   "provider.postgres.deadlocks.log_lock_waits": "Turning on log_lock_waits also logs any lock wait longer than deadlock_timeout.",
   "provider.postgres.deadlocks.not_counted": "PostgreSQL counted no deadlocks in this database.",
   "provider.postgres.deadlocks.not_counted_since": "PostgreSQL counted no deadlocks in this database since statistics were reset on {date}.",
+  "provider.postgres.deadlocks.saved_details": "The counter names no statement. PostgreSQL writes who waited for whom, and the statements, only to its server log. A collector that picks up this log saves each lock cycle with the errors of the server.",
   "provider.postgres.error.not_a_pid": "'{session}' is not a pid",
   "provider.postgres.error.other_engine": "This connection is for {engine}, not PostgreSQL",
   "provider.postgres.error.probe_empty": "Probe returned nothing",

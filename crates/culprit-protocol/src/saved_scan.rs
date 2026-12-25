@@ -16,6 +16,7 @@ use culprit_model::{
     finding::FindingCause,
     ledger::LimitsInUse,
     native_counters::NativeCounterSet,
+    plan::DeadlockReport,
     posture::UpkeepReading,
     replication::NativeReplicationSample,
     resources::{DataIoAccounting, Pressure, Replica, ResourceMetricSample, SequenceCapacity, SpaceUsage},
@@ -210,6 +211,7 @@ pub struct ScanParts<Own, Recorded: OwnParts> {
     pub sequences: Option<Vec<SequenceCapacity>>,
     pub suggested_indexes: Option<Vec<MissingIndex>>,
     pub upkeep: Option<UpkeepReading>,
+    pub deadlocks: Option<CountedDeadlocks>,
     pub facts: Vec<Own>,
     /// Facts that a scan can have several of, each with the source that a live scan reads it from.
     pub observed: Vec<(&'static str, Own)>,
@@ -223,6 +225,13 @@ pub struct ScanParts<Own, Recorded: OwnParts> {
     pub about_the_server: Vec<usize>,
     /// The host keeps these for the hours to come.
     pub sampled: Option<ActiveSamples>,
+}
+
+/// Deadlocks that a server counted without saying who took part in them.
+pub struct CountedDeadlocks {
+    pub report: DeadlockReport,
+    /// The row with the counter, by its position in the capture.
+    pub row: usize,
 }
 
 /// What a server saw of the active sessions of one database when it looked at them again and again.
@@ -260,6 +269,7 @@ impl<Own, Recorded: OwnParts> ScanParts<Own, Recorded> {
             sequences: None,
             suggested_indexes: None,
             upkeep: None,
+            deadlocks: None,
             facts: Vec::new(),
             observed: Vec::new(),
             recorded: None,

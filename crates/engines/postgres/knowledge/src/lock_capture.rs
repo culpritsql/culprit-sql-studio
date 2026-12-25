@@ -1,7 +1,15 @@
 //! Describe the engine's lock recording settings without opening a connection.
 
 use culprit_check_kit::lock_advice::LockHolder;
-use culprit_model::{Profile, ServerInfo, catalog::Setting, i18n::Message, message, t};
+use culprit_model::{
+    Profile, ServerInfo,
+    catalog::Setting,
+    i18n::{Message, MessageValue},
+    message,
+    native_counters::{NativeCounterSet, counter_number},
+    plan::DeadlockReport,
+    t,
+};
 
 pub fn log_next_waits(
     server: &ServerInfo,
@@ -101,52 +109,124 @@ pub fn deadlocks_sql() -> String {
     )
 }
 
-pub fn decode_deadlock_report(
-    row: Option<&impl culprit_protocol::NativeRow>,
-    since_hours: f64,
-) -> culprit_model::plan::DeadlockReport {
+pub fn decode_deadlock_report(row: Option<&impl culprit_protocol::NativeRow>, since_hours: f64) -> DeadlockReport {
     use crate::row_helpers::{number, opt_text};
     let counted = row.and_then(|r| number(r, "deadlocks"));
     let since = row.and_then(|r| opt_text(r, "since"));
     let log_waits = row.and_then(|r| opt_text(r, "log_lock_waits")).is_some_and(|v| v == "on");
     let note = counted_note(counted, since.as_deref(), log_waits);
-    culprit_model::plan::DeadlockReport {
+    report(counted, since, since_hours, note, Some(log_waits))
+}
+
+/// The same counter in a saved capture that was read `at` this time. Whether waits are logged is known only from saved
+/// settings.
+pub fn saved_deadlocks(counters: &NativeCounterSet, log_waits: Option<bool>, at: &str) -> Option<DeadlockReport> {
+    let counter = counters.counters.iter().find(|counter| counter.key == DEADLOCKS)?;
+    let counted = counter_number(counters, DEADLOCKS)?;
+    let since = counter.reset.at().map(str::to_owned);
+    let hours = culprit_model::counter_rates::counter_span_seconds(&counter.reset, at).unwrap_or(0.0) / 3600.0;
+    let date = since.as_deref().map(|since| culprit_model::format::friendly_date_value(since, at));
+    let mut note = vec![counted_since(Some(counted), date), message!("provider.postgres.deadlocks.saved_details")];
+    if log_waits == Some(false) {
+        note.push(message!("provider.postgres.deadlocks.log_lock_waits"));
+    }
+    Some(report(Some(counted), since, hours, Message::paragraph(note), log_waits))
+}
+
+const DEADLOCKS: &str = "deadlocks";
+
+fn report(
+    counted: Option<f64>,
+    counted_since: Option<String>,
+    since_hours: f64,
+    note: Message,
+    lock_waits_logged: Option<bool>,
+) -> DeadlockReport {
+    DeadlockReport {
         scope: counted.map(|_| culprit_model::MeasurementScope::Database),
         deadlocks: Vec::new(),
-        source: "pg_stat_database".into(),
+        source: crate::operational::SESSIONS_SOURCE.into(),
         since_hours,
         counted,
-        counted_since: since,
+        counted_since,
         note: Some(note.into()),
         recent_only: false,
-        lock_waits_logged: Some(log_waits),
+        lock_waits_logged,
     }
 }
 
 /// What the deadlock counter says, where the details are, and (with `log_lock_waits` off) how to log waits too.
 pub fn counted_note(counted: Option<f64>, since: Option<&str>, log_waits: bool) -> Message {
     let date = since.map(culprit_model::format::friendly_date_today);
-    let count = |n: f64| culprit_model::format::digits(format!("{n:.0}"));
-    let mut note = vec![
-        match (counted, date) {
-            (Some(n), None) => message!("provider.postgres.deadlocks.counted", n = n, count = count(n)),
-            (Some(n), Some(date)) => {
-                message!("provider.postgres.deadlocks.counted_since", n = n, count = count(n), date = date)
-            }
-            (None, None) => message!("provider.postgres.deadlocks.not_counted"),
-            (None, Some(date)) => message!("provider.postgres.deadlocks.not_counted_since", date = date),
-        },
-        message!("provider.postgres.deadlocks.details"),
-    ];
+    let mut note = vec![counted_since(counted, date), message!("provider.postgres.deadlocks.details")];
     if !log_waits {
         note.push(message!("provider.postgres.deadlocks.log_lock_waits"));
     }
     Message::paragraph(note)
 }
 
+fn counted_since(counted: Option<f64>, date: Option<MessageValue>) -> Message {
+    let count = |n: f64| culprit_model::format::digits(format!("{n:.0}"));
+    match (counted, date) {
+        (Some(n), None) => message!("provider.postgres.deadlocks.counted", n = n, count = count(n)),
+        (Some(n), Some(date)) => {
+            message!("provider.postgres.deadlocks.counted_since", n = n, count = count(n), date = date)
+        }
+        (None, None) => message!("provider.postgres.deadlocks.not_counted"),
+        (None, Some(date)) => message!("provider.postgres.deadlocks.not_counted_since", date = date),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use culprit_model::{
+        MeasurementScope, ResetMarker,
+        identity::NativeIdentity,
+        native_counters::{CounterNature, CounterUnit, NativeCounterSample},
+    };
+
+    fn saved_counters(deadlocks: Option<u64>, reset: ResetMarker) -> NativeCounterSet {
+        let source = crate::operational::SESSIONS_SOURCE;
+        let counter = |name, value| NativeCounterSample {
+            nature: CounterNature::Cumulative,
+            reset: reset.clone(),
+            ..NativeCounterSample::gauge(name, value, CounterUnit::Count, MeasurementScope::Database, source, name)
+        };
+        NativeCounterSet {
+            ratios: Vec::new(),
+            ratio_gaps: Vec::new(),
+            identity: NativeIdentity::new(source),
+            scope: MeasurementScope::Database,
+            counters: deadlocks.map(|count| counter("deadlocks", count)).into_iter().collect(),
+            properties: Default::default(),
+        }
+    }
+
+    #[test]
+    fn a_saved_counter_says_since_when_it_counts_and_that_it_names_no_statement() {
+        let at = "2024-10-03T00:00:00Z";
+        let since = || ResetMarker::At("2024-10-01T00:00:00Z".into());
+        let found = saved_deadlocks(&saved_counters(Some(3), since()), Some(true), at).unwrap();
+        assert_eq!((found.counted, found.since_hours), (Some(3.0), 48.0));
+        assert_eq!(found.counted_since.as_deref(), Some("2024-10-01T00:00:00Z"));
+        assert_eq!((found.scope, found.lock_waits_logged), (Some(MeasurementScope::Database), Some(true)));
+        assert_eq!(
+            found.note.unwrap().text(),
+            "PostgreSQL counted 3 deadlocks in this database since statistics were reset on Oct 1, 2024. The counter \
+             names no statement. PostgreSQL writes who waited for whom, and the statements, only to its server log. A \
+             collector that picks up this log saves each lock cycle with the errors of the server."
+        );
+
+        let advice = "Turning on log_lock_waits also logs any lock wait longer than deadlock_timeout.";
+        for (log_waits, advised) in [(Some(false), true), (Some(true), false), (None, false)] {
+            let found = saved_deadlocks(&saved_counters(Some(3), ResetMarker::Unknown), log_waits, at).unwrap();
+            assert_eq!((found.counted_since, found.since_hours), (None, 0.0));
+            assert_eq!(found.lock_waits_logged, log_waits);
+            assert_eq!(found.note.unwrap().text().ends_with(advice), advised, "{log_waits:?}");
+        }
+        assert!(saved_deadlocks(&saved_counters(None, since()), None, at).is_none());
+    }
 
     // What the counter's note says, word for word.
     #[test]

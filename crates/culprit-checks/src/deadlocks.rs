@@ -58,6 +58,9 @@ enum Participants {
     Transactions(usize),
 }
 
+/// What the finding about a counter is called. No pattern has this name.
+pub const COUNTER_KEY: &str = "counter";
+
 /// PostgreSQL's deadlock counter.
 pub struct Counted<'s> {
     counted: f64,
@@ -250,7 +253,7 @@ fn decision<'s>(case: DeadlockCase<'s>, database: &str) -> Decision<DeadlockCase
                 .map_or_else(|| subject(SubjectKind::Database, database), |name| subject(SubjectKind::Table, name));
             (group_key(&p.group), subject)
         }
-        DeadlockCase::Counted(_) => ("counter".into(), subject(SubjectKind::Database, database)),
+        DeadlockCase::Counted(_) => (COUNTER_KEY.into(), subject(SubjectKind::Database, database)),
     };
     Decision {
         case,

@@ -15,6 +15,7 @@ use culprit_model::{
     ledger::{EarlierPages, HourPage},
     native_counters::{CounterUnit, NativeCounterSample, NativeCounterSet},
     resources::{DataIoAccounting, ResourceLimitBasis, SequenceCapacity},
+    runtime_measurement::MeasurementValue,
     t,
 };
 use culprit_mssql::focused_recipe;
@@ -491,6 +492,41 @@ async fn a_postgres_server_is_judged_once_and_by_name() {
         let summary = &row.finding.summary;
         assert!(summary.ends_with("This concerns every database on the server 10.0.0.5."), "{summary}");
     }
+}
+
+#[tokio::test]
+async fn a_saved_deadlock_counter_is_reported_with_its_own_row() {
+    let judged = async |deadlocks: Option<u64>| {
+        let (source, mut rows) =
+            crate::capture_fixtures::connection_outcomes::connection_outcome_evidence_cases().remove(0);
+        let TelemetryRecord::Operational(row) = &mut rows[0] else { panic!("the counters of a database") };
+        let ObservationBody::CounterSet(set) = &mut row.body else { panic!("the counters of a database") };
+        let commits = set.counters[0].clone();
+        set.counters.extend(deadlocks.map(|count| NativeCounterSample {
+            key: "deadlocks".into(),
+            native_name: "deadlocks".into(),
+            value: MeasurementValue::count(count),
+            ..commits
+        }));
+        let capture = seal_operational(source, rows).await;
+        let output = policy().synthesize_captures(&capture, &[], RECORDED_AT, &display()).unwrap();
+        output.validate().unwrap();
+        let state = output.description.finding_evaluations.checks.iter().find(|state| state.check == "deadlocks");
+        let status = state.expect("the check is asked").status;
+        let found: Vec<_> = output.findings.into_iter().filter(|row| row.finding.check == "deadlocks").collect();
+        (found, status)
+    };
+    // A counter that can be reset is no proof that nothing happened, and one that is missing even less.
+    for count in [Some(0), None] {
+        let (found, status) = judged(count).await;
+        assert_eq!((found.len(), status), (0, CheckStatus::InsufficientEvidence), "{count:?}");
+    }
+
+    let (found, _) = judged(Some(3)).await;
+    let [row] = found.as_slice() else { panic!("{}", found.len()) };
+    assert_eq!(row.finding.id.as_str(), "deadlocks:counter");
+    assert_eq!(row.inputs.len(), 1);
+    assert!(row.finding.summary.contains("The counter names no statement."), "{}", row.finding.summary);
 }
 
 #[tokio::test]

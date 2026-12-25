@@ -2,7 +2,9 @@
 
 use crate::{
     facts::PostgresFact,
+    lock_capture::saved_deadlocks,
     maintenance::{Checkpoints, FreezeAge},
+    operational::SESSIONS_SOURCE,
     reads::native::replication::project,
     replication::concerns_database,
     retention::{RetentionSnapshot, cleanup::RetentionRow},
@@ -11,7 +13,8 @@ use crate::{
 };
 use culprit_model::{
     Error, Result, SourceOutcome, StateSourceCoverage,
-    coverage::read_outcome,
+    catalog::Setting,
+    coverage::{read_outcome, sources::DEADLOCKS},
     derived_diagnosis::EvidenceUse,
     error_detail::DeliveryProblem,
     locate_error,
@@ -23,13 +26,14 @@ use culprit_protocol::{
     DatasetFields::*,
     captured_snapshot::OperationalSource,
     saved_scan::{
-        CopyFact, OwnParts, SavedCapture, SavedRow, SavedScans, SavedSource, ScanAnswer, ScanParts, ScanRead,
-        ScanSources, ScanUse,
+        CopyFact, CountedDeadlocks, OwnParts, SavedCapture, SavedRow, SavedScans, SavedSource, ScanAnswer, ScanParts,
+        ScanRead, ScanSources, ScanUse,
     },
 };
 use std::convert::Infallible;
 
 const DATABASE_AGE: &str = "pg_database";
+const LOG_LOCK_WAITS: &str = "log_lock_waits";
 const MULTIXACT_AGE: &str = "mxid_age";
 const MULTIXACT_FREEZE_MAX_AGE: &str = "autovacuum_multixact_freeze_max_age";
 
@@ -99,7 +103,7 @@ fn copy<Own>(fact: CopyFact<'_, Own>) -> Option<Replica> {
     project(row).filter(|_| concerns_database(row))
 }
 
-/// The age of the oldest MultiXact, and the connections since the last reset.
+/// The age of the oldest MultiXact, and the connections and deadlocks since the last reset.
 fn operational<Own, Source: OperationalSource<Row>, Row: SavedRow>(
     capture: &SavedCapture<'_, Own, Source, Row>,
     fact: fn(FreezeAge) -> Own,
@@ -110,12 +114,25 @@ fn operational<Own, Source: OperationalSource<Row>, Row: SavedRow>(
     if more {
         return Err(locate_error!(invalid()));
     }
-    let read = sources.iter().find(|read| read.source == DATABASE_AGE);
-    let rows = usize::from(age.is_some());
+    let read_at = &capture.source.operational_header().ok_or_else(|| locate_error!(invalid()))?.observed_until;
+    let log_waits = Setting::named(capture.settings, LOG_LOCK_WAITS).map(|setting| setting.value.trim() == "on");
+    let counted = capture.rows.iter().find_map(|&(row, saved)| {
+        let counters = saved.counters().filter(|_| saved.sample().source.as_str() == SESSIONS_SOURCE)?;
+        Some(CountedDeadlocks { report: saved_deadlocks(counters, log_waits, read_at)?, row })
+    });
+    let mut outcomes = Vec::new();
     // A live scan reads the ages of the database and of its tables under one name. The age of the database is the highest.
-    let outcome = read.map(|read| outcome_of(MULTIXACTS.name, read, rows, capture.complete)).transpose()?;
-    let mut parts = ScanParts::new(ScanSources::Explained(outcome.into_iter().collect()));
+    for (saved_as, name, rows) in [
+        (DATABASE_AGE, MULTIXACTS.name, usize::from(age.is_some())),
+        (SESSIONS_SOURCE, DEADLOCKS, usize::from(counted.is_some())),
+    ] {
+        if let Some(read) = sources.iter().find(|read| read.source == saved_as) {
+            outcomes.push(outcome_of(name, read, rows, capture.complete)?);
+        }
+    }
+    let mut parts = ScanParts::new(ScanSources::Explained(outcomes));
     parts.counts_connections = true;
+    parts.deadlocks = counted;
     let freeze_age = age.and_then(|age| {
         Some(FreezeAge {
             subject: age.properties.get(crate::connection_outcomes::DATABASE)?.clone(),
