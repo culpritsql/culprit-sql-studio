@@ -1,8 +1,10 @@
 //! A question about one table, plan or page is asked only of the dataset that can answer it.
 use super::{Fact, page_waits, rows, scopes};
 use crate::{
-    dataset::MssqlDataset, facts::pages::PageSelection, focused_recipe::MssqlFocusedRecipeKind,
-    request_work::page_waits::capture::ActivityRequestSelector,
+    dataset::MssqlDataset,
+    facts::pages::PageSelection,
+    focused_recipe::MssqlFocusedRecipeKind,
+    request_work::page_waits::capture::{ActivityRequestSelector, AskedRequests},
 };
 use culprit_model::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
 use culprit_protocol::{
@@ -13,13 +15,16 @@ use culprit_protocol::{
 };
 
 /// The requests of an earlier read whose tasks are looked up now.
-fn tasks(change: impl FnOnce(&mut culprit_protocol::NativeReadContext, &mut Vec<ActivityRequestSelector>)) -> Fact {
+fn tasks(change: impl FnOnce(&mut culprit_protocol::NativeReadContext, &mut AskedRequests)) -> Fact {
     let (focus, mut original_context, _) = page_waits::writer();
     let candidate = &focus.candidates[0];
-    let mut original_requests = vec![ActivityRequestSelector {
-        key: candidate.key.clone(),
-        statement_identity: candidate.statement_identity.clone(),
-    }];
+    let mut original_requests = AskedRequests {
+        named: vec![ActivityRequestSelector {
+            key: candidate.key.clone(),
+            statement_identity: candidate.statement_identity.clone(),
+        }],
+        left_out: 0,
+    };
     change(&mut original_context, &mut original_requests);
     Fact::PageWaitTasksSelection {
         activity: focus.waiter.participant.parent.capture_ref(),
@@ -146,7 +151,8 @@ fn the_tasks_of_earlier_requests_are_read_where_the_requests_ran() {
     assert!(valid(tasks(|_, _| {})));
     assert!(!valid(tasks(|context, _| context.database_writable = None)));
     assert!(!valid(tasks(|context, _| context.partition = SourcePartition::Target)));
-    assert!(!valid(tasks(|_, requests| requests.push(requests[0].clone()))), "the same request twice");
+    assert!(!valid(tasks(|_, requests| requests.named.push(requests.named[0].clone()))), "the same request twice");
+    assert!(!valid(tasks(|_, requests| requests.left_out = 1)), "a short list has room for that one");
     assert!(!valid(tasks(|context, _| {
         let SourcePartition::InstanceLocal { member: Some(member), .. } = &context.partition else { unreachable!() };
         context.target = culprit_protocol::CollectionTarget::Shared(member.clone());

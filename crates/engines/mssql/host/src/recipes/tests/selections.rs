@@ -2,7 +2,10 @@
 
 use culprit_core::telemetry::NativeDataset;
 use culprit_mssql::{
-    request_work::{mssql_request_statement_identity, page_waits::capture::ActivityRequestSelector},
+    request_work::{
+        mssql_request_statement_identity,
+        page_waits::capture::{ActivityRequestSelector, AskedRequests},
+    },
     resources::pool::settings::MSSQL_POOL_SETTINGS_SOURCE,
 };
 
@@ -263,10 +266,13 @@ pub(super) fn selection(selector: RecipeSelector) -> CollectionSelection {
                         observed_until: focus.original_observed_at.clone(),
                         database_writable: focus.database_writable,
                     }),
-                    vec![ActivityRequestSelector {
-                        key: focus.original.key.clone(),
-                        statement_identity: focus.statement_identity.clone().unwrap(),
-                    }],
+                    AskedRequests {
+                        named: vec![ActivityRequestSelector {
+                            key: focus.original.key.clone(),
+                            statement_identity: focus.statement_identity.clone().unwrap(),
+                        }],
+                        left_out: 0,
+                    },
                 )
             }
             Focused::PageTaskHolders => record_selection(saved::page_task_holders().0),

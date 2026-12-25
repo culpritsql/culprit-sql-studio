@@ -90,7 +90,7 @@ impl SourceReadFocus {
             | MssqlPrerequisite::ObservedCurrentRequestPlan { .. } => {
                 return self.matches_current_work_input(original_source, original_row, source, rows);
             }
-            MssqlPrerequisite::CompilationAdmission { report } => report,
+            MssqlPrerequisite::CompilationAdmission { observation } => observation,
             _ => return false,
         };
         let (Ok(original), Some(result), TelemetryRecord::Activity(actor)) =
@@ -101,7 +101,9 @@ impl SourceReadFocus {
         let Ok(execution) = SourceReadExecutionScope::from_context(self.question, &original) else { return false };
         self.matches_basis(original_source, original_row, &execution)
             && result.matches_original_request(&original_source.source, &original, actor)
-            && source.matches_compiler_report(prerequisite, rows)
+            && source
+                .compiler_report(&prerequisite.capture_ref(), rows)
+                .is_some_and(|report| report.observation == **prerequisite)
     }
 
     pub(in crate::telemetry::source_read) fn matches_mssql_original(

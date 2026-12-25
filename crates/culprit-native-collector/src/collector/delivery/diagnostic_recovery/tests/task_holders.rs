@@ -231,7 +231,7 @@ async fn a_paired_header_with_another_original_manifest_cannot_authenticate_the_
                 let rows = super::super::input_rows(&original).unwrap();
                 let activity = super::super::activity_rows(&rows).unwrap();
                 let frame = ActivityFrameEvidence::new(&fixture.original.source, &activity, true).unwrap();
-                MssqlDiagnosticFocus::page_wait_task_requests(&frame).unwrap()
+                MssqlDiagnosticFocus::page_wait_task_requests(&frame).unwrap().longest_waits()
             },
         )),
         None,
@@ -296,7 +296,7 @@ async fn cold_paired_question_authenticates_the_full_original_frame_and_rejects_
         .await
         .unwrap();
     assert!(authenticated.contains(&intent.key().unwrap()));
-    let expected_requests = MssqlDiagnosticFocus::page_wait_task_requests(&frame).unwrap();
+    let expected_requests = MssqlDiagnosticFocus::page_wait_task_requests(&frame).unwrap().longest_waits();
     let selection_bytes = serde_json::to_vec(&intent.selection().unwrap()).unwrap();
     let lineage: DiagnosticInvestigationLineage = serde_json::from_slice(
         &serde_json::to_vec(&DiagnosticInvestigationLineage::from_intent(&intent).unwrap()).unwrap(),
@@ -311,15 +311,15 @@ async fn cold_paired_question_authenticates_the_full_original_frame_and_rejects_
         };
         match change {
             "omitted" => {
-                original_requests.pop();
+                original_requests.named.pop();
             }
             "injected" => {
-                let mut extra = original_requests[0].clone();
+                let mut extra = original_requests.named[0].clone();
                 extra.key.session.id = "999".into();
-                original_requests.push(extra);
-                original_requests.sort_by(|left, right| left.key.cmp(&right.key));
+                original_requests.named.push(extra);
+                original_requests.named.sort_by(|left, right| left.key.cmp(&right.key));
             }
-            _ => original_requests.last_mut().unwrap().statement_identity.id = "another-native-token".into(),
+            _ => original_requests.named.last_mut().unwrap().statement_identity.id = "another-native-token".into(),
         }
         assert_ne!(*original_requests, expected_requests);
         assert!(changed.is_valid(), "{change}: structured but not the authenticated full roster");

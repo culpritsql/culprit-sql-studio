@@ -2,7 +2,6 @@
 
 use culprit_core::telemetry::NativeDataset;
 use culprit_model::Counter;
-use culprit_mssql::operations::compiler_receipts::CompilationAdmissionReport;
 use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
 use culprit_mssql_portable::reports::focus::{CompilationAdmissionMembership, FocusSourceState};
 
@@ -113,14 +112,14 @@ fn request() -> CollectionRequest {
                 target: original.target,
                 question: SourceReadQuestion::Mssql(MssqlQuestion::CompilationHistory),
                 prerequisite: SourceReadPrerequisite::Mssql(MssqlPrerequisite::CompilationAdmission {
-                    report: Box::new(prerequisite),
+                    observation: Box::new(prerequisite),
                 }),
             }),
             execution: Box::new(LocalResourceReadScope::from_context(&context).unwrap().into()),
         },
     }
 }
-fn prerequisite(original: &ActivityRequestFocus) -> CompilationAdmissionReport {
+fn prerequisite(original: &ActivityRequestFocus) -> DiagnosticEvidenceRef {
     let roster = culprit_portable_roster::builtin_roster();
     let waiter = CompilerWaiterObservation { observed_at: FIRST.into(), request: original.original.clone() };
     let source_name = culprit_mssql::read_sources::query_store::COMPILATION_GATEWAYS.id.to_owned();
@@ -171,11 +170,7 @@ fn prerequisite(original: &ActivityRequestFocus) -> CompilationAdmissionReport {
         roster.require(&source.target.engine()).unwrap(),
     )
     .unwrap();
-    CompilationAdmissionReport {
-        observation: DiagnosticEvidenceRef::from_export(&source, &digest(b"protocol-context-manifest"), &row, 0)
-            .unwrap(),
-        gateways: vec![],
-    }
+    DiagnosticEvidenceRef::from_export(&source, &digest(b"protocol-context-manifest"), &row, 0).unwrap()
 }
 fn source(before: NativeRow, after: NativeRow, shutdown: SourceShutdown) -> (Box<TelemetrySource>, Arc<ReadTrace>) {
     bind(Script { before, after, shutdown, ..Default::default() }, &request())

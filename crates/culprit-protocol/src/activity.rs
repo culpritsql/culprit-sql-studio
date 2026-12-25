@@ -51,8 +51,8 @@ mod evidence;
 pub use evidence::ActivityEvidence;
 mod focus;
 pub use focus::{
-    ActivityFocusSource, ActivityRequestFocus, ActivityWaitFocus, OriginalActivity, RequestPoint, RequestSession,
-    SnapshotSelectionFocus,
+    ActivityFocusSource, ActivityRequestFocus, ActivityWaitFocus, MAX_QUESTION_TEXT_BYTES, OriginalActivity,
+    RequestPoint, RequestSession, SnapshotSelectionFocus,
 };
 mod frame;
 pub use frame::{ActivityFrameEvidence, ActivityFrameRow, ActivityFrameSource};

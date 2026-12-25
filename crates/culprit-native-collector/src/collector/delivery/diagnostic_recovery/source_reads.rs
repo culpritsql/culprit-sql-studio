@@ -16,15 +16,15 @@ pub(super) async fn authenticate(
         return Err(locate_error!(invalid(), "delivery.diagnostic_source_read.intent.parent_matches"));
     }
     let Some(prerequisite) = focus.prerequisite.compilation_admission() else { return Ok(()) };
-    let advertised = store.capture_manifest(&prerequisite.observation.capture).await?;
-    verify_reference(&advertised, &prerequisite.observation)?;
+    let advertised = store.capture_manifest(&prerequisite.capture).await?;
+    verify_reference(&advertised, prerequisite)?;
     // Guard the native family before opening its body. This helper cannot recurse through another SourceRead.
     if !advertised.source.focused_compilation_admission().is_some() {
         return Err(locate_error!(invalid(), "delivery.diagnostic_source_read.prerequisite.advertised_family"));
     }
     let range = culprit_evidence::delivery::recovery::reopen(store, &advertised.range_id).await?;
     if range.manifest_digest() != advertised.digest()?
-        || capture_reference(range.manifest())? != prerequisite.observation.capture_ref()
+        || capture_reference(range.manifest())? != prerequisite.capture_ref()
     {
         return Err(locate_error!(invalid(), "delivery.diagnostic_source_read.prerequisite.reopened_capture_matches"));
     }

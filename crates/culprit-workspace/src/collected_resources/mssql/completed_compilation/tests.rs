@@ -9,7 +9,6 @@ use culprit_core::read_adapter::FrozenObservation;
 use culprit_core::telemetry::NativeDataset;
 use culprit_model::{coverage::SourceState, error::ErrorDetail};
 use culprit_model::{coverage::StateSourceCoverage, error::Result, error_detail::DeliveryProblem};
-use culprit_mssql::operations::compiler_receipts::CompilationAdmissionReport;
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_native_collector::collector::capture;
@@ -159,21 +158,12 @@ impl Fixture {
                 )
             })
             .unwrap();
-        let prerequisite = CompilationAdmissionReport {
-            observation: waiter.reference.clone(),
-            gateways: gateway
-                .rows
-                .iter()
-                .filter(|row| row.reference != waiter.reference)
-                .map(|row| row.reference.clone())
-                .collect(),
-        };
         let focus = SourceReadFocus {
             basis: Box::new(original.reference.clone()),
             target: input.source.target.clone(),
             question: SourceReadQuestion::Mssql(MssqlQuestion::CompilationHistory),
             prerequisite: SourceReadPrerequisite::Mssql(MssqlPrerequisite::CompilationAdmission {
-                report: Box::new(prerequisite),
+                observation: Box::new(waiter.reference.clone()),
             }),
         };
         let (mut source, rows) = query_compilation_evidence();

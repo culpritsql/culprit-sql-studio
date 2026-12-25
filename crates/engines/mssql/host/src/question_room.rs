@@ -5,19 +5,33 @@ use super::activity_routes::page_targets::{holder_focus, writer_focus};
 use culprit_admission::durable_fs;
 use culprit_collector::{capture_binding::ManifestWithBinding, collection_files::MAX_MANIFEST_BYTES};
 use culprit_core::telemetry::{
-    ActivityRequestFocus, CollectionManifest, CollectionRequest, DiagnosticFocus, DiagnosticInvestigationLineage,
-    MssqlDiagnosticFocus,
+    ActivityRequestFocus, CollectionManifest, CollectionRequest, CollectionSelection, CurrentExecutionPrerequisite,
+    DiagnosticFocus, DiagnosticInvestigationLineage, MssqlDiagnosticFocus, MssqlPrerequisite, SourceReadFocus,
+    SourceReadPrerequisite, SourceReadQuestion,
 };
 use culprit_model::{
-    CaptureIdentity, CaptureRevision, ClientName, Digest,
-    plan::{ActivityClient, DefinitionPayload, PayloadUnavailable},
+    CaptureIdentity, CaptureRevision, ClientName, Digest, NativeIdentity,
+    plan::{ActivityClient, DefinitionPayload},
 };
-use culprit_mssql::request_work::{
-    compiler::MAX_FOCUSED_COMPILER_GATEWAYS, page_waits::writers::MAX_PAGE_WAIT_WRITER_CANDIDATES,
+use culprit_mssql::{
+    plan_cache::runtime::CachedStatementLocator,
+    request_work::{
+        compiler::MAX_FOCUSED_COMPILER_GATEWAYS,
+        execution_profile::MssqlParallelExchangeWait,
+        page_waits::{
+            capture::{ActivityRequestSelector, AskedRequests, MAX_ASKED_REQUESTS},
+            writers::MAX_PAGE_WAIT_WRITER_CANDIDATES,
+        },
+    },
+    source_read::statement_definitions::MAX_SELECTED_STATEMENTS,
 };
+use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::{
-    CollectionStatus, CollectionStop, CollectionSubject, ReferenceCoverage,
-    activity::{AskedChain, ChainMember, MAX_ANSWER_BYTES, MAX_CHAIN_MEMBERS},
+    CollectionStatus, CollectionStop, CollectionSubject, LocalResourceReadScope, NativeReadContext, ReferenceCoverage,
+    activity::{
+        AskedChain, ChainMember, MAX_ACTIVITY_FRAME_OBSERVATIONS, MAX_ANSWER_BYTES, MAX_CHAIN_MEMBERS,
+        MAX_QUESTION_TEXT_BYTES,
+    },
 };
 use serde::Serialize;
 
@@ -33,12 +47,19 @@ fn longest() -> String {
     "字".repeat(LONGEST_NAME / 3)
 }
 
-/// The same request with every name as long as SQL Server allows. The made-up one comes from the read of a page, which
-/// shows its text. A question comes from a poll, and a poll of SQL Server records none.
+/// The same request with every name as long as SQL Server allows, and with as much text as a question takes along. A poll
+/// of SQL Server records no text, but other engines ask the same questions.
 fn widest(mut focus: ActivityRequestFocus) -> ActivityRequestFocus {
     let name = || Some(ClientName::from(longest()));
     let row = &mut focus.original;
-    row.statement = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
+    let quotes = MAX_QUESTION_TEXT_BYTES - "\"\"".len();
+    let text = "x".repeat(quotes);
+    row.statement = DefinitionPayload::Available {
+        sha256: Digest::sha256(text.as_bytes()),
+        text,
+        redaction_version: u32::MAX,
+        recompile_on_execution: Some(true),
+    };
     row.database = Some(longest());
     row.client = Some(ActivityClient { application: name(), user: name(), host: name() });
     if let Some(session) = &mut row.session_context {
@@ -50,35 +71,78 @@ fn widest(mut focus: ActivityRequestFocus) -> ActivityRequestFocus {
     focus
 }
 
-/// What the answer says beside its question, at most. None if the question can be longer than the file: it then is refused
-/// before anybody asks, and the test of its kind proves that.
-fn largest_answer(focus: &DiagnosticFocus) -> Option<usize> {
+/// What the answer says beside its question, at most.
+fn largest_answer(focus: &DiagnosticFocus) -> usize {
     let identities = |count: usize| count * 512;
     match focus {
-        DiagnosticFocus::Blocking { .. } => Some(MAX_ANSWER_BYTES),
-        DiagnosticFocus::CurrentRequestWork { .. } | DiagnosticFocus::RecordedExecution { .. } => Some(identities(2)),
+        DiagnosticFocus::Blocking { .. } => MAX_ANSWER_BYTES,
+        DiagnosticFocus::CurrentRequestWork { .. } | DiagnosticFocus::RecordedExecution { .. } => identities(2),
         DiagnosticFocus::Mssql(focus) => match focus {
             MssqlDiagnosticFocus::PageWait { .. }
             | MssqlDiagnosticFocus::PageWaitWriters { .. }
             | MssqlDiagnosticFocus::PageTaskHolders { .. }
-            | MssqlDiagnosticFocus::RequestMemory { .. } => Some(identities(4)),
-            MssqlDiagnosticFocus::CompilationAdmission { .. } => Some(identities(MAX_FOCUSED_COMPILER_GATEWAYS)),
-            // It names every waiting request of a poll.
-            MssqlDiagnosticFocus::PageWaitTasks { .. } => None,
+            | MssqlDiagnosticFocus::PageWaitTasks { .. }
+            | MssqlDiagnosticFocus::RequestMemory { .. } => identities(4),
+            MssqlDiagnosticFocus::CompilationAdmission { .. } => identities(MAX_FOCUSED_COMPILER_GATEWAYS),
         },
-        // It carries what an earlier read had found.
-        DiagnosticFocus::SourceRead { .. } => None,
+        // What it found is in the rows of the capture.
+        DiagnosticFocus::SourceRead { .. } => identities(4),
     }
+}
+
+/// How many requests of an earlier answer a source read takes along. Each kind takes one at most, beside receipts and
+/// names, and so do the kinds of the other engines. A kind that takes a list needs a limit of its own, and its largest
+/// question belongs into this test. The question about statements is one of these.
+fn requests_taken_along(earlier: &MssqlPrerequisite) -> usize {
+    match earlier {
+        MssqlPrerequisite::ObservedCurrentExecutionRequest(_) | MssqlPrerequisite::ObservedClientOutputWait { .. } => 1,
+        MssqlPrerequisite::CompilationAdmission { .. }
+        | MssqlPrerequisite::ObservedLogRateWait
+        | MssqlPrerequisite::ObservedCleanupBoundary { .. }
+        | MssqlPrerequisite::ObservedQueryHistoryFailure { .. }
+        | MssqlPrerequisite::ObservedWorkerQueue
+        | MssqlPrerequisite::ObservedStatements { .. }
+        | MssqlPrerequisite::ObservedCurrentRequestPlan { .. } => 0,
+    }
+}
+
+fn poll_of(request: &ActivityRequestFocus) -> NativeReadContext {
+    NativeReadContext {
+        target: request.target.clone(),
+        partition: request.partition.clone(),
+        observed_from: request.original_observed_at.clone(),
+        observed_until: request.original_observed_at.clone(),
+        database_writable: request.database_writable,
+    }
+}
+
+/// The names of a request of a poll at their longest.
+fn longest_selector(request: &ActivityRequestFocus) -> ActivityRequestSelector {
+    let statement = NativeIdentity::new("F".repeat(128))
+        .qualified("native_object", "sys.dm_exec_requests.sql_handle")
+        .qualified("database_id", i16::MAX.to_string())
+        .qualified("statement_start_offset", i32::MAX.to_string())
+        .qualified("statement_end_offset", i32::MAX.to_string());
+    let mut key = request.original.key.clone();
+    key.session.id = i16::MAX.to_string();
+    ActivityRequestSelector { key, statement_identity: statement }
 }
 
 fn written(value: &impl Serialize) -> usize {
     durable_fs::json_bytes(value, usize::MAX).unwrap().len()
 }
 
-/// The size of the file, written as the collector writes it. The answer repeats the question, except the chain.
-fn size_of(focus: &DiagnosticFocus) -> usize {
+/// The size of the file, written as the collector writes it. The answer repeats the question, except its lists.
+fn size_of(focus: &DiagnosticFocus, poll: &NativeReadContext) -> usize {
     let mut intent = super::saved::page_wait_investigation();
     intent.focus = focus.clone();
+    let selection = match focus {
+        DiagnosticFocus::SourceRead { focus } => {
+            let execution = LocalResourceReadScope::from_context(poll).unwrap().into();
+            CollectionSelection::SourceRead { focus: focus.clone(), execution: Box::new(execution) }
+        }
+        _ => focus.activity_selection().unwrap(),
+    };
     let manifest = CollectionManifest {
         format_version: culprit_protocol::EXPORT_FORMAT_VERSION,
         capture: CaptureIdentity {
@@ -93,7 +157,7 @@ fn size_of(focus: &DiagnosticFocus) -> usize {
         finished_at: Some("2026-11-13T11:00:00.123456789Z".into()),
         request: CollectionRequest {
             subject: CollectionSubject::Database,
-            selection: focus.activity_selection().unwrap(),
+            selection,
             budget: intent.qualification.budget().clone(),
         },
         investigation: Some(DiagnosticInvestigationLineage { intent_key: Digest::sha256(b"largest question"), intent }),
@@ -108,8 +172,12 @@ fn size_of(focus: &DiagnosticFocus) -> usize {
     };
     let manifest = written(&ManifestWithBinding { manifest: &manifest, local_saved_binding: None });
     let mut repeated = focus.clone();
-    if let DiagnosticFocus::Blocking { chain, .. } = &mut repeated {
-        *chain = AskedChain::none();
+    match &mut repeated {
+        DiagnosticFocus::Blocking { chain, .. } => *chain = AskedChain::none(),
+        DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageWaitTasks { original_requests, .. }) => {
+            original_requests.named.clear();
+        }
+        _ => (),
     }
     manifest + written(&repeated)
 }
@@ -125,6 +193,36 @@ async fn the_largest_question_of_every_kind_fits_into_the_file_of_its_capture() 
     let waiter = writers.waiter.clone();
     let everybody = std::iter::repeat_n(ChainMember::of(&participant.original), 2 * MAX_CHAIN_MEMBERS);
     let request = || Box::new(participant.clone());
+    let poll = poll_of(&participant);
+    let requests = AskedRequests {
+        named: vec![longest_selector(&participant); MAX_ASKED_REQUESTS],
+        left_out: MAX_ACTIVITY_FRAME_OBSERVATIONS as u32,
+    };
+    let earlier = MssqlPrerequisite::ObservedCurrentExecutionRequest(CurrentExecutionPrerequisite {
+        observation: Box::new(participant.parent.clone()),
+        request: request(),
+        observed_until: participant.original_observed_at.clone(),
+        exchange_wait: Some(MssqlParallelExchangeWait::Consumer),
+    });
+    assert_eq!(requests_taken_along(&earlier), 1, "no other earlier answer is larger");
+    let source_read = |question, earlier| {
+        let focus = SourceReadFocus {
+            basis: Box::new(participant.parent.clone()),
+            target: participant.target.clone(),
+            question: SourceReadQuestion::Mssql(question),
+            prerequisite: SourceReadPrerequisite::Mssql(earlier),
+        };
+        DiagnosticFocus::SourceRead { focus: Box::new(focus) }
+    };
+    let handle = || format!("0x{}", "F".repeat(128));
+    let statement = CachedStatementLocator {
+        database_id: u32::MAX,
+        plan_handle: handle(),
+        sql_handle: handle(),
+        statement_start_bytes: u32::MAX,
+        statement_end_bytes: i32::MAX,
+    };
+    let statements = MssqlPrerequisite::ObservedStatements { statements: vec![statement; MAX_SELECTED_STATEMENTS] };
     let questions = [
         DiagnosticFocus::Blocking { focus: request(), chain: AskedChain::of(everybody) },
         DiagnosticFocus::CurrentRequestWork { focus: request() },
@@ -133,10 +231,17 @@ async fn the_largest_question_of_every_kind_fits_into_the_file_of_its_capture() 
         DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageTaskHolders { focus: Box::new(holders) }),
         DiagnosticFocus::Mssql(MssqlDiagnosticFocus::RequestMemory { focus: request() }),
         DiagnosticFocus::Mssql(MssqlDiagnosticFocus::CompilationAdmission { focus: request() }),
+        DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageWaitTasks {
+            focus: request(),
+            original_context: Box::new(poll.clone()),
+            original_requests: requests,
+        }),
+        source_read(MssqlQuestion::CurrentExecutionProfile, earlier),
+        source_read(MssqlQuestion::StatementDefinitions, statements),
     ];
     let left = questions.iter().map(|question| {
-        let answer = largest_answer(question).expect("one that always fits");
-        let used = size_of(question) + answer + COSTS_AND_FILES;
+        let answer = largest_answer(question);
+        let used = size_of(question, &poll) + answer + COSTS_AND_FILES;
         (question.selector(), MAX_MANIFEST_BYTES as i64 - used as i64)
     });
     let left = left.collect::<Vec<_>>();

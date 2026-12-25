@@ -8,10 +8,14 @@ use culprit_protocol::activity::{
 };
 use culprit_protocol::{CollectionSubject, NativeReadContext, SourcePartition, request_work::NativeRequestOrigin};
 
-pub use culprit_mssql_portable::reports::page_holders::ActivityRequestSelector;
+use crate::request_work::participant::waits_for_its_workers;
+pub use culprit_mssql_portable::reports::page_holders::{ActivityRequestSelector, AskedRequests};
 
 #[cfg(any(test, feature = "native-test-support"))]
 pub mod fixture;
+
+/// How many requests one question names. It stands twice in the file of its capture, and that file has a limit.
+pub const MAX_ASKED_REQUESTS: usize = 32;
 
 pub trait ActivityPageRoster: Sized {
     fn is_valid(&self) -> bool;
@@ -29,6 +33,60 @@ impl ActivityPageRoster for ActivityRequestSelector {
             && requests.len() <= culprit_protocol::activity::MAX_ACTIVITY_FRAME_OBSERVATIONS
             && requests.iter().all(Self::is_valid)
             && requests.windows(2).all(|pair| pair[0].key < pair[1].key)
+    }
+}
+
+/// A list that a question can carry. Only a full one leaves anybody out.
+pub fn can_be_asked(requests: &AskedRequests) -> bool {
+    let named = requests.named.len();
+    ActivityRequestSelector::is_canonical(&requests.named)
+        && named <= MAX_ASKED_REQUESTS
+        && (requests.left_out == 0 || named == MAX_ASKED_REQUESTS)
+}
+
+/// The requests of a poll that a question about waiting tasks can name, the one that has waited longest first.
+pub struct RequestsOfPoll {
+    ranked: Vec<ActivityRequestSelector>,
+}
+
+impl RequestsOfPoll {
+    /// A request that waits for its own tasks goes before every other one, because only its tasks say what it waits for.
+    pub fn of<N, L>(mut requests: Vec<(&RequestPoint<N, L>, ActivityRequestSelector)>) -> Self {
+        let waited = |request: &RequestPoint<N, L>| request.wait.as_ref().and_then(|wait| wait.elapsed_ms);
+        requests.sort_by(|(left, named), (right, other)| {
+            waits_for_its_workers(right)
+                .cmp(&waits_for_its_workers(left))
+                .then_with(|| waited(right).cmp(&waited(left)))
+                .then_with(|| named.key.cmp(&other.key))
+        });
+        Self { ranked: requests.into_iter().map(|(_, named)| named).collect() }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.ranked.is_empty()
+    }
+
+    /// What a question about this request names: itself, and then as many others as there's room for.
+    pub fn asked_about(&self, request: &ActivityKey) -> AskedRequests {
+        self.asked(Some(request))
+    }
+
+    /// What a question about no request in particular names.
+    pub fn longest_waits(&self) -> AskedRequests {
+        self.asked(None)
+    }
+
+    fn asked(&self, about: Option<&ActivityKey>) -> AskedRequests {
+        let (own, others): (Vec<_>, Vec<_>) = self.ranked.iter().partition(|named| Some(&named.key) == about);
+        let mut named = own.into_iter().chain(others).take(MAX_ASKED_REQUESTS).cloned().collect::<Vec<_>>();
+        named.sort_by(|left, right| left.key.cmp(&right.key));
+        let left_out = u32::try_from(self.ranked.len() - named.len()).unwrap_or(u32::MAX);
+        AskedRequests { named, left_out }
+    }
+
+    /// Whether the list is the one that a question about one of its requests names. A selection doesn't say about which.
+    pub fn admits(&self, asked: &AskedRequests) -> bool {
+        asked.named.iter().any(|request| self.asked_about(&request.key) == *asked)
     }
 }
 
@@ -242,11 +300,11 @@ impl PageWaitFocusCheck {
 mod tests {
     use super::*;
     use crate::activity::MssqlActivityPoint;
-    use crate::test_support::page_waits::{holder, waiting};
+    use crate::test_support::page_waits::{holder, request, waiting};
     use culprit_model::DatabaseIdentity;
     use culprit_model::wait_resources::WaitResourceKind;
-    use culprit_model::{ErrorCode, NativeIdentity};
-    use culprit_protocol::CollectionStop;
+    use culprit_model::{Counter, ErrorCode, NativeIdentity};
+    use culprit_protocol::{CollectionStop, activity::ActivityWait};
 
     #[test]
     fn an_empty_page_population_keeps_its_own_clock_source_and_stop_reason() {
@@ -274,6 +332,55 @@ mod tests {
         for sources in [&[][..], &[unread], &[another]] {
             assert!(!saw_every_task(sources), "{sources:?}");
         }
+    }
+
+    #[test]
+    fn a_question_names_its_own_request_and_then_the_ones_that_wait_for_their_tasks_and_that_waited_longest() {
+        let row = |session: usize, wait: &str, ms: Option<u64>| {
+            let mut row = request(&session.to_string());
+            row.wait = Some(ActivityWait {
+                class: None,
+                native_type: Some(wait.into()),
+                elapsed_ms: ms.map(Counter::new),
+                owners: vec![],
+                resources: None,
+                identified_resources: vec![],
+            });
+            row
+        };
+        let mut rows = vec![row(60, "CXPACKET", Some(1)), row(61, "CXPACKET", None), row(62, "WRITELOG", Some(9_000))];
+        rows.extend((100..100 + MAX_ASKED_REQUESTS).map(|session| row(session, "LCK_M_S", Some(session as u64))));
+        let poll = |rows: &[MssqlActivityPoint]| {
+            let named = |row: &MssqlActivityPoint| ActivityRequestSelector {
+                key: row.key.clone(),
+                statement_identity: NativeIdentity::new("statement"),
+            };
+            RequestsOfPoll::of(rows.iter().map(|row| (row, named(row))).collect())
+        };
+        let sessions = |asked: &AskedRequests| {
+            asked.named.iter().map(|named| named.key.session.id.parse::<usize>().unwrap()).collect::<Vec<_>>()
+        };
+        let all = poll(&rows);
+        // Session 101 waited shorter than almost everybody, but the incident is about it.
+        let asked = all.asked_about(&rows[4].key);
+        assert!(can_be_asked(&asked));
+        assert_eq!(asked.left_out, 3);
+        assert!([60, 61, 62, 101].iter().all(|session| sessions(&asked).contains(session)), "{:?}", sessions(&asked));
+        assert!([100, 102, 103].iter().all(|session| !sessions(&asked).contains(session)), "{:?}", sessions(&asked));
+        assert!(all.admits(&asked));
+        assert!(all.admits(&all.longest_waits()));
+        assert!(!all.admits(&AskedRequests { left_out: 2, ..asked.clone() }));
+
+        let mut another = asked.clone();
+        let place = another.named.iter().position(|named| named.key.session.id == "104").unwrap();
+        another.named[place] = ActivityRequestSelector { key: rows[5].key.clone(), ..another.named[place].clone() };
+        another.named.sort_by(|left, right| left.key.cmp(&right.key));
+        assert!(can_be_asked(&another));
+        assert!(!all.admits(&another), "a request that waited shorter takes no place");
+
+        let few = poll(&rows[..3]);
+        assert_eq!(few.asked_about(&rows[0].key), few.asked_about(&rows[2].key));
+        assert_eq!((few.longest_waits().named.len(), few.longest_waits().left_out), (3, 0));
     }
 
     #[test]

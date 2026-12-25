@@ -21,6 +21,14 @@ pub struct CompilationAdmissionReport {
     pub gateways: Vec<DiagnosticEvidenceRef>,
 }
 
+/// A row of an answer about the compile gateways: the waiting request, or one of the gateways.
+pub fn is_compiler_receipt(reference: &DiagnosticEvidenceRef) -> bool {
+    reference.is_valid()
+        && reference.row_ordinal as usize <= MAX_FOCUSED_COMPILER_GATEWAYS
+        && matches!(&reference.native_key, NativeRecordIdentity::Operational { source, .. }
+            if source == COMPILATION_GATEWAYS.id)
+}
+
 impl CompilationAdmissionReport {
     pub fn references(&self) -> impl Iterator<Item = &DiagnosticEvidenceRef> {
         std::iter::once(&self.observation).chain(&self.gateways)

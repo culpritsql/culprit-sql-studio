@@ -92,7 +92,7 @@ use crate::{
     operations::transactions::CleanupSnapshot, query_store::compilation::capture::CompilationSnapshot,
     request_work::compiler::snapshot::CompilerAdmissionSnapshot, resources::space::read::StorageRead,
 };
-use culprit_mssql_portable::reports::page_holders::ActivityRequestSelector;
+use culprit_mssql_portable::reports::page_holders::AskedRequests;
 use culprit_protocol::activity::{ActivityLock, ActivityRequestFocus, RequestPoint, RequestSession};
 use culprit_protocol::secondary_recovery::SecondaryRecoveryPoint;
 use serde::{Deserialize, Serialize};
@@ -276,7 +276,7 @@ pub enum MssqlFact<Request, Source, Row> {
     PageWaitTasksSelection {
         activity: DiagnosticCaptureRef,
         original_context: Box<NativeReadContext>,
-        original_requests: Vec<ActivityRequestSelector>,
+        original_requests: AskedRequests,
     },
     PageWaitWritersSelection(Box<PageWaitWriterFocus<Request>>),
     PageTaskHoldersSelection(Box<PageTaskHolderFocus<Request>>),

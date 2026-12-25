@@ -362,7 +362,7 @@ impl Files {
         let paired_original = if !only_ends
             && let Some(activity) = current.source.page_wait_targets().and_then(|capture| capture.original_activity)
         {
-            Some(self.verified_page_task_activity(activity)?.0)
+            Some(self.verified_page_task_activity(activity)?)
         } else {
             None
         };

@@ -3,7 +3,7 @@
 use crate::telemetry::NativeDataset;
 
 use culprit_mssql::{
-    plan_cache::memory::CacheEntryMemoryFocus, request_work::page_waits::capture::ActivityRequestSelector,
+    plan_cache::memory::CacheEntryMemoryFocus, request_work::page_waits::capture::AskedRequests,
     resources::pool::settings::MSSQL_POOL_SETTINGS_SOURCE,
 };
 
@@ -127,7 +127,7 @@ pub fn cache_entry_memory_selection(focus: impl Into<Box<CacheEntryMemoryFocus>>
 pub fn page_wait_tasks_selection(
     activity: DiagnosticCaptureRef,
     original_context: impl Into<Box<NativeReadContext>>,
-    original_requests: Vec<ActivityRequestSelector>,
+    original_requests: AskedRequests,
 ) -> CollectionSelection {
     CollectionSelection::target_snapshot(
         SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets)),

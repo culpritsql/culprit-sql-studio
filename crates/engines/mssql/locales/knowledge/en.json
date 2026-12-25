@@ -1952,6 +1952,7 @@
   "view.page_server_reads.unavailable": "Original Hyperscale metadata did not positively expose all five page-server runtime columns. Their values are unavailable.",
   "view.page_server_reads.unknown": "Unknown",
   "view.page_server_reads.verify": "Verify any change with independently measured runtime for the same plan and population; a lower remote-page count alone does not establish lower latency.",
+  "view.page_tasks.left_out": "{finding} One question can't name every request of that moment. Requests left out: {count}.",
   "view.page_tasks.missing_right": "The collector's login can't see the parallel tasks of a request, so the pages that they waited for are unknown. The request, its statement and its own wait are known all the same.",
   "view.page_tasks.none_waited": "When the follow-up looked, none of this query's tasks waited for a page, in memory or from disk. The query may have ended by then.",
   "view.page_tasks.partly_seen": "The follow-up didn't see all tasks of this query, so it can't say how many waited for a page.",

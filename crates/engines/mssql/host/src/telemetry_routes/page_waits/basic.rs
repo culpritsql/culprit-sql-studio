@@ -5,7 +5,7 @@ use culprit_core::telemetry::SnapshotInput;
 use culprit_model::{coverage::SourceState, error_detail::CollectionStop, plan::digest};
 use culprit_mssql::request_work::page_waits::{
     PageIndexOperationRelation, PageIndexOperations, PageWaitRequestState, PageWaitResolution,
-    capture::ActivityRequestSelector,
+    capture::{ActivityRequestSelector, AskedRequests},
 };
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{
@@ -322,10 +322,13 @@ async fn paired_task_population_echoes_the_original_capture_in_the_same_reader_w
                 observed_until: focus.participant.original_observed_at.clone(),
                 database_writable: focus.participant.database_writable,
             }),
-            vec![ActivityRequestSelector {
-                key: focus.participant.original.key.clone(),
-                statement_identity: focus.participant.statement_identity.clone().unwrap(),
-            }],
+            AskedRequests {
+                named: vec![ActivityRequestSelector {
+                    key: focus.participant.original.key.clone(),
+                    statement_identity: focus.participant.statement_identity.clone().unwrap(),
+                }],
+                left_out: 0,
+            },
         ),
         budget: CollectionBudget::default(),
     };

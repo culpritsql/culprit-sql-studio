@@ -12,11 +12,10 @@ use culprit_model::{
     error::{NamedRule, RuleLocator},
     error_detail::{CollectionStop, DeliveryProblem},
 };
-use culprit_mssql_portable::reports::page_holders::ActivityRequestSelector;
 use culprit_protocol::replication_pressure::{REPLICATION_PRESSURE_CAPTURE_COUNT, ReplicationSource};
 use culprit_protocol::{
-    CollectionTarget, DiagnosisRefusal, DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext,
-    NativeRecordIdentity, TelemetryStream,
+    CollectionTarget, DiagnosisRefusal, DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeRecordIdentity,
+    TelemetryStream,
 };
 mod rows;
 pub(super) use rows::RowSelection;
@@ -512,10 +511,7 @@ impl CaptureStore {
     }
 
     /// The original frame is authenticated before native page capture. Its member/role are never filled later.
-    pub(super) fn verified_page_task_activity(
-        &mut self,
-        activity: &DiagnosticCaptureRef,
-    ) -> Judged<(DiagnosticInput, NativeReadContext, Vec<ActivityRequestSelector>)> {
+    pub(super) fn verified_page_task_activity(&mut self, activity: &DiagnosticCaptureRef) -> Judged<DiagnosticInput> {
         if !activity.is_valid() {
             return Err(rule_broken!());
         }
@@ -532,9 +528,10 @@ impl CaptureStore {
                 culprit_model::message!("collection.unsupported"),
             )));
         }
-        let requests = MssqlDiagnosticFocus::page_wait_task_requests(&frame)?;
-        let context = frame.context().clone();
-        Ok((original, context, requests))
+        if !frame.read_complete() {
+            return Err(rule_broken!());
+        }
+        Ok(original)
     }
 
     pub(super) fn verify_page_task_holder_focus(&mut self, focus: &PageTaskHolderFocus) -> Judged<()> {

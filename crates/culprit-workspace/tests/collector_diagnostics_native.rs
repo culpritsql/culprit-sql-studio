@@ -222,7 +222,7 @@ impl Harness {
                 culprit_core::facts::mssql::page_wait_tasks_selection(
                     activity.clone(),
                     Box::new(frame.context().clone()),
-                    MssqlDiagnosticFocus::page_wait_task_requests(&frame).unwrap(),
+                    MssqlDiagnosticFocus::page_wait_task_requests(&frame).unwrap().longest_waits(),
                 )
             }
             SourceObservation::Snapshot {

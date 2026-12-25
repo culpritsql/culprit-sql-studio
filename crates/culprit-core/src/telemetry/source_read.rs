@@ -4,7 +4,6 @@ use super::{
     Serialize, TS, TelemetryRecord,
 };
 use culprit_model::error_detail::CollectionStop;
-use culprit_mssql::operations::compiler_receipts::CompilationAdmissionReport;
 use culprit_protocol::{CollectionTarget, DiagnosticEvidenceRef, NativeReadContext, TelemetryStream};
 
 mod question;
@@ -100,7 +99,7 @@ impl SourceReadPrerequisite {
         source.focus().map(Some).ok_or_else(|| culprit_model::locate_error!(invalid()))
     }
 
-    pub fn compilation_admission(&self) -> Option<&CompilationAdmissionReport> {
+    pub fn compilation_admission(&self) -> Option<&DiagnosticEvidenceRef> {
         match self {
             Self::Mssql(proof) => proof.compilation_admission(),
             _ => None,
@@ -222,7 +221,7 @@ impl SourceReadFocus {
                 matches!(row, TelemetryRecord::Activity(original) if proof.request().matches_parent(source,original,&self.basis))
             }
             SourceReadPrerequisite::ObservedReadableSecondaryReader { request } => {
-                matches!(row, TelemetryRecord::Activity(original) if original.as_ref() == &request.original && request.matches_parent(source,original,&self.basis))
+                matches!(row, TelemetryRecord::Activity(original) if request.matches_parent(source,original,&self.basis))
             }
         }
     }

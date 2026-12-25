@@ -6,7 +6,7 @@ use crate::{
     dataset::MssqlDataset,
     focused_recipe::{self, MssqlFocusedRecipeKind, diagnostic::MssqlDiagnosticFocus},
     operations::full_text_populations::FullTextSelection,
-    request_work::page_waits::capture::{ActivityPageRoster, ActivityRequestSelector},
+    request_work::page_waits::capture::can_be_asked,
 };
 use culprit_protocol::{
     CollectionSubject, DatasetFields, SourcePartition,
@@ -184,7 +184,7 @@ impl<N: RequestSession, L: ActivityLock, Source, Row> SelectionTarget<RequestPoi
             Self::CacheEntryMemorySelection(focus) => focus.is_valid(),
             Self::PageWaitTasksSelection { activity, original_context, original_requests } => {
                 activity.is_valid()
-                    && ActivityRequestSelector::is_canonical(original_requests)
+                    && can_be_asked(original_requests)
                     && original_context.target.engine() == crate::ID
                     && original_context.has_qualified_local_owner()
                     && original_context.target.database().is_some()

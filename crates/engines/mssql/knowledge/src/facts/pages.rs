@@ -53,7 +53,7 @@ impl<Request, Source, Row> MssqlFact<Request, Source, Row> {
         self.selection_recipe_kind(culprit_protocol::DatasetFields::Native(dataset))?;
         match self {
             Self::PageWaitTasksSelection { activity, original_context, original_requests } => {
-                Some(PageSelection::Paired { activity, original: original_context, requests: original_requests })
+                Some(PageSelection::Paired { activity, original: original_context, requests: &original_requests.named })
             }
             Self::PageTaskHoldersSelection(focus) => Some(PageSelection::Holders(focus)),
             Self::PageWaitWritersSelection(focus) => Some(PageSelection::Writers(focus)),

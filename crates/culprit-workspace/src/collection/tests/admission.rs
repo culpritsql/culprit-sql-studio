@@ -16,7 +16,7 @@ use culprit_model::{
     plan::digest,
     valid_digest,
 };
-use culprit_mssql::request_work::page_waits::capture::ActivityRequestSelector;
+use culprit_mssql::request_work::page_waits::capture::{ActivityRequestSelector, AskedRequests};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_native_collector::collector::{
     capture::{CollectionAdmissionWindow, ReadAdmission},
@@ -343,10 +343,13 @@ async fn standalone_parent_dependent_selections_stop_before_route_authentication
                 .activity_read_context()
                 .unwrap(),
             ),
-            vec![ActivityRequestSelector {
-                key: focus.participant.original.key.clone(),
-                statement_identity: focus.participant.statement_identity.clone().unwrap(),
-            }],
+            AskedRequests {
+                named: vec![ActivityRequestSelector {
+                    key: focus.participant.original.key.clone(),
+                    statement_identity: focus.participant.statement_identity.clone().unwrap(),
+                }],
+                left_out: 0,
+            },
         ),
         CollectionSelection::Diagnostics {
             parent,

@@ -22,7 +22,7 @@ use culprit_model::{
 
 pub type NativeDiagnosticReport = culprit_mssql::diagnostic_report::MssqlDiagnosticReport;
 pub use culprit_mssql::diagnostic_signal::MssqlDiagnosticSignal;
-use culprit_mssql::request_work::page_waits::capture::ActivityRequestSelector;
+use culprit_mssql::request_work::page_waits::capture::AskedRequests;
 pub use culprit_postgres_knowledge::diagnostic_signal::PostgresDiagnosticSignal;
 use culprit_protocol::{
     ActivityCondition, CollectionTarget, NativeReadContext, NativeRecordIdentity, SourcePartition,
@@ -55,7 +55,7 @@ pub type PageSelectionPrerequisite<'a> = culprit_protocol::PagePrerequisite<
     'a,
     DiagnosticCaptureRef,
     NativeReadContext,
-    ActivityRequestSelector,
+    AskedRequests,
     PageWaitWriterFocus,
     PageTaskHolderFocus,
 >;
@@ -64,7 +64,7 @@ pub type PageFocusPrerequisite<'a> = culprit_protocol::PagePrerequisite<
     'a,
     ActivityRequestFocus,
     NativeReadContext,
-    ActivityRequestSelector,
+    AskedRequests,
     PageWaitWriterFocus,
     PageTaskHolderFocus,
 >;
@@ -521,7 +521,8 @@ impl CollectionDescription {
         let DiagnosticReport::Native(NativeDiagnosticReport::CompilationAdmission { report }) = answer else {
             return false;
         };
-        answer.is_valid() && self.matches_compiler_report(report, rows)
+        let saved = self.compiler_report(&report.observation.capture_ref(), rows);
+        answer.is_valid() && saved.is_some_and(|saved| saved.same_inputs(report))
     }
 
     /// A focused grant report retains every declared raw participant from the same authenticated input.

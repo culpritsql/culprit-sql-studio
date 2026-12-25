@@ -145,7 +145,7 @@ async fn cancelled_or_unconfirmed_history_preserves_owner_debt_and_never_enrolls
 }
 
 #[tokio::test]
-async fn flat_history_intent_obeys_existing_request_and_manifest_bytes_before_constructing_native_source() {
+async fn the_question_after_a_compile_wait_is_asked_with_every_gateway_and_a_long_proof_of_its_cost() {
     let mut fixture = fixture().await;
     let RecipeAdmission::Measured(receipt) = &mut fixture.backend.additional_recipes[0].admission else { panic!() };
     let prototype = receipt.read_metrics.templates[0].clone();
@@ -227,26 +227,25 @@ async fn flat_history_intent_obeys_existing_request_and_manifest_bytes_before_co
     let lineage = DiagnosticInvestigationLineage::from_intent(&intent).unwrap();
     assert!(
         request_bytes + serde_json::to_vec(&lineage).unwrap().len()
-            > crate::collector::collection_files::MAX_MANIFEST_BYTES,
-        "both genuine bounded prerequisites and execution/cost ownership remain in the original intent"
+            < crate::collector::collection_files::MAX_MANIFEST_BYTES,
+        "the question names one row of the earlier answer, however many gateways that answer has"
     );
     let job = runtime.take_focus().await;
     let before = runtime.native_calls();
     let result = runtime.execute(&job).await;
-    assert_ne!(result.event.status, CollectionStatus::Complete);
-    assert_eq!(&runtime.native_calls()[1..], &before[1..], "manifest refusal precedes factory open/describe");
-    assert!(
-        episode(&mut runtime)
-            .await
-            .source_read_capture(SourceReadQuestion::Mssql(MssqlQuestion::CompilationHistory))
-            .is_none()
-    );
+    assert_eq!(result.event.status, CollectionStatus::Complete);
+    assert_ne!(&runtime.native_calls()[1..], &before[1..], "the server was asked");
 }
 
 #[tokio::test]
 async fn missing_foreign_or_tampered_prerequisite_is_refused_before_reservation_and_native_construction() {
     let mut runtime = Runtime::from_fixture(fixture().await).await;
-    gateway_answer(&mut runtime).await;
+    let answered = gateway_answer(&mut runtime).await;
+    let Some(DiagnosticReport::Native(NativeDiagnosticReport::CompilationAdmission { report })) = &answered.report
+    else {
+        panic!()
+    };
+    let gateways = &report.gateways;
     assert!(runtime.enroll().await);
     let intent = runtime
         .fixture
@@ -259,41 +258,37 @@ async fn missing_foreign_or_tampered_prerequisite_is_refused_before_reservation_
         .unwrap();
     let before = runtime.native_calls();
     let entries = runtime.fixture.outbox.status(100, None).await.unwrap().entries.len();
-    for defect in ["missing-capture", "foreign-scope", "tampered-body", "swapped-positions", "out-of-range"] {
+    for defect in
+        ["missing-capture", "foreign-scope", "tampered-body", "swapped-positions", "a-gateway", "out-of-range"]
+    {
         let mut request = CollectionRequest {
             subject: intent.subject(),
             selection: intent.selection().unwrap(),
             budget: intent.qualification.budget().clone(),
         };
         let CollectionSelection::SourceRead { focus, .. } = &mut request.selection else { panic!() };
-        let SourceReadPrerequisite::Mssql(MssqlPrerequisite::CompilationAdmission { report }) = &mut focus.prerequisite
+        let SourceReadPrerequisite::Mssql(MssqlPrerequisite::CompilationAdmission { observation }) =
+            &mut focus.prerequisite
         else {
             panic!()
         };
         match defect {
             "missing-capture" => {
                 let changed = "f".repeat(32);
-                report.observation.capture.observation_id = changed.clone();
-                report.observation.batch_id = batch_id(&changed, report.observation.stream).unwrap();
-                for reference in &mut report.gateways {
-                    reference.capture.observation_id = changed.clone();
-                    reference.batch_id = batch_id(&changed, reference.stream).unwrap();
-                }
+                observation.capture.observation_id = changed.clone();
+                observation.batch_id = batch_id(&changed, observation.stream).unwrap();
             }
             "foreign-scope" => {
-                let scope = digest(b"another-authenticated-logical-scope");
-                report.observation.source_scope_id = scope.clone();
-                for reference in &mut report.gateways {
-                    reference.source_scope_id = scope.clone();
-                }
+                observation.source_scope_id = digest(b"another-authenticated-logical-scope");
             }
-            "tampered-body" => report.observation.payload_sha256 = digest(b"unrelated-canonical-body"),
+            "tampered-body" => observation.payload_sha256 = digest(b"unrelated-canonical-body"),
             "swapped-positions" => {
-                let gateway = report.gateways.first_mut().expect("the captured gateway");
-                assert_ne!(gateway.row_ordinal, report.observation.row_ordinal);
-                std::mem::swap(&mut gateway.row_ordinal, &mut report.observation.row_ordinal);
+                let gateway = gateways.first().expect("the captured gateway");
+                assert_ne!(gateway.row_ordinal, observation.row_ordinal);
+                observation.row_ordinal = gateway.row_ordinal;
             }
-            "out-of-range" => report.observation.row_ordinal = 99,
+            "a-gateway" => **observation = gateways.first().expect("the captured gateway").clone(),
+            "out-of-range" => observation.row_ordinal = 99,
             _ => unreachable!(),
         }
         if defect == "out-of-range" {

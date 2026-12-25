@@ -1,9 +1,9 @@
 //! An episode can nominate only the native question justified by its signal and report.
 //! The same borrowed evidence constrains a restored stage, before its rows are reopened.
-use super::{CompilationAdmissionReport, CurrentExecutionPrerequisite, MssqlPrerequisite, MssqlQuestion};
+use super::{CurrentExecutionPrerequisite, MssqlPrerequisite, MssqlQuestion};
 use crate::{
     diagnostic_signal::{MssqlDiagnosticSignal, original::MssqlOriginalCondition},
-    operations::transactions::MssqlCleanupTransaction,
+    operations::{compiler_receipts::CompilationAdmissionReport, transactions::MssqlCleanupTransaction},
     query_store::identity::same_query_incarnation,
 };
 use culprit_model::{ActivityKey, NativeActivityIdentity, NativeIdentity, NativeQueryIdentity};
@@ -58,11 +58,11 @@ impl<'a> ReadTrigger<'a> {
         }
     }
 
-    /// Clone the admitted report or identities only when their question was actually selected.
+    /// Clone the admitted receipt or identities only when their question was actually selected.
     pub fn nominate<Row>(self, question: MssqlQuestion) -> Option<MssqlPrerequisite<Row>> {
         Some(match (self, question) {
             (Self::Admission(report), MssqlQuestion::CompilationHistory) => {
-                MssqlPrerequisite::CompilationAdmission { report: Box::new(report.clone()) }
+                MssqlPrerequisite::CompilationAdmission { observation: Box::new(report.observation.clone()) }
             }
             (Self::History { query, query_ids }, MssqlQuestion::CompilationHistory) => {
                 MssqlPrerequisite::ObservedQueryHistoryFailure {
@@ -84,8 +84,8 @@ impl<'a> ReadTrigger<'a> {
 
     pub fn accepts<N: RequestSession, L: ActivityLock>(self, proof: &MssqlPrerequisite<RequestPoint<N, L>>) -> bool {
         match (self, proof) {
-            (Self::Admission(original), MssqlPrerequisite::CompilationAdmission { report }) => {
-                original == report.as_ref()
+            (Self::Admission(original), MssqlPrerequisite::CompilationAdmission { observation }) => {
+                original.observation == **observation
             }
             (
                 Self::History { query: original, query_ids: owner },

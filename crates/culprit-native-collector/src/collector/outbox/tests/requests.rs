@@ -16,7 +16,7 @@ use culprit_protocol::{
 };
 mod diagnostic_inputs;
 
-const ORIGINAL_SQL_BYTES: usize = 16 * 1024;
+const ORIGINAL_SQL_BYTES: usize = 3 * 1024;
 
 fn statement(bytes: usize) -> DefinitionPayload {
     let prefix = "SELECT [value] FROM [dbo].[native_request] WHERE [value] IS NOT NULL;";

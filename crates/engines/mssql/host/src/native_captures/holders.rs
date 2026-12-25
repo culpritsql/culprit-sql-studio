@@ -63,7 +63,8 @@ async fn observe_owned_holder(fixture: &mut PageFixture<'_>) -> Result<NativeHol
     let (original, mut query_count) = capture_gated_original(&mut captures).await?;
     let activity = original.capture_ref()?;
     let original_context = Box::new(original.activity_context()?);
-    let original_requests = original.with_activity_frame(MssqlDiagnosticFocus::page_wait_task_requests)?;
+    let original_requests =
+        original.with_activity_frame(MssqlDiagnosticFocus::page_wait_task_requests)?.longest_waits();
     captures.verify_retained(&original).await?;
     let selection = culprit_core::facts::mssql::page_wait_tasks_selection(
         activity.clone(),
@@ -104,7 +105,7 @@ async fn observe_owned_holder(fixture: &mut PageFixture<'_>) -> Result<NativeHol
         let mut selected = None;
         for ordinal in 0..pages.records.len() {
             let page = captured_page(&pages, ordinal)?;
-            evidence.observe_page(page, &original_requests)?;
+            evidence.observe_page(page, &original_requests.named)?;
             let focus = original_focus(&original, &pages, ordinal, page, &mut planning_outcomes)?;
             if selected.is_none() {
                 selected = focus;
@@ -135,7 +136,7 @@ async fn observe_owned_holder(fixture: &mut PageFixture<'_>) -> Result<NativeHol
             "phase": "owned-holder-qualification-summary", "native_queries": query_count,
             "native_holder_relations": outcomes, "native_positive": evidence.has_qualified_holder(),
             "native_task_waits": evidence.native_task_waits(),
-            "original_request_selectors": original_requests.len(),
+            "original_request_selectors": original_requests.named.len(),
             "native_compatibility_evidence": evidence.require_compatibility().is_ok(),
             "holder_qualification_open": !evidence.has_qualified_holder(),
             "contention_cause_proven": false, "continuous_owner_proven": false,
@@ -212,7 +213,7 @@ fn contains_all_gated_inserts(original: &Captured) -> Result<bool> {
     if !context.has_qualified_local_owner() || context.database_writable.is_none() {
         return Err(invalid("owned original Activity did not qualify its actual member/process/role"));
     }
-    let selected = original.with_activity_frame(MssqlDiagnosticFocus::page_wait_task_requests)?;
+    let selected = original.with_activity_frame(MssqlDiagnosticFocus::page_wait_task_requests)?.longest_waits().named;
     let mut counts = [0; WRITER_APPLICATIONS.len()];
     let mut identities = BTreeSet::new();
     for row in &original.records {

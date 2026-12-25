@@ -16,8 +16,8 @@ use crate::telemetry::{
     DiagnosticFocus, DiagnosticInvestigationOutcome,
 };
 use culprit_model::{DatabaseIdentity, ErrorCode};
-use culprit_mssql::request_work::page_waits::capture::ActivityPageRoster;
-use culprit_mssql::request_work::{mssql_request_statement_identity, page_waits::capture::ActivityRequestSelector};
+use culprit_mssql::request_work::mssql_request_statement_identity;
+use culprit_mssql::request_work::page_waits::capture::{AskedRequests, can_be_asked};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{DiagnosticCaptureRef, SourceWorkState, collector_fleet::MissingIdentity};
 
@@ -450,24 +450,25 @@ fn population_evidence<'a>(
 fn the_population_roster_contains_every_eligible_first_frame_request_without_statement_bodies() {
     let case = PopulationCase::new();
     let frame = population_evidence(&case.source, &case.rows);
-    let expected = MssqlDiagnosticFocus::page_wait_task_requests(&frame).unwrap();
+    let expected = MssqlDiagnosticFocus::page_wait_task_requests(&frame).unwrap().asked_about(&case.rows[0].1.key);
     let DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageWaitTasks { original_requests, .. }) = case.question(0) else {
         panic!()
     };
     assert_eq!(original_requests, expected);
-    assert_eq!(original_requests.len(), 2);
-    assert!(ActivityRequestSelector::is_canonical(&original_requests));
+    assert_eq!((original_requests.named.len(), original_requests.left_out), (2, 0));
+    assert!(can_be_asked(&original_requests));
     let text = serde_json::to_string(&original_requests).unwrap();
     assert!(!text.contains("client"));
     assert!(!text.contains("elapsed_ms"));
     assert!(!text.contains("redaction_version"));
     let mut reversed = original_requests.clone();
-    reversed.reverse();
-    assert!(!ActivityRequestSelector::is_canonical(&reversed));
-    let mut duplicate = original_requests;
-    duplicate.push(duplicate[0].clone());
-    assert!(!ActivityRequestSelector::is_canonical(&duplicate));
-    assert!(!ActivityRequestSelector::is_canonical(&[]));
+    reversed.named.reverse();
+    assert!(!can_be_asked(&reversed));
+    let mut duplicate = original_requests.clone();
+    duplicate.named.push(duplicate.named[0].clone());
+    assert!(!can_be_asked(&duplicate));
+    assert!(!can_be_asked(&AskedRequests { left_out: 1, ..original_requests }), "there was room for that one");
+    assert!(!can_be_asked(&AskedRequests { named: vec![], left_out: 0 }));
 }
 
 #[test]
@@ -485,8 +486,10 @@ fn only_native_request_database_rows_with_original_tokens_enter_the_roster() {
     .unwrap();
     row.0 =
         DiagnosticEvidenceRef::from_export(&case.source, &row.0.manifest_sha256, &exported, row.0.row_ordinal).unwrap();
-    let requests =
-        MssqlDiagnosticFocus::page_wait_task_requests(&population_evidence(&case.source, &case.rows)).unwrap();
+    let requests = MssqlDiagnosticFocus::page_wait_task_requests(&population_evidence(&case.source, &case.rows))
+        .unwrap()
+        .longest_waits()
+        .named;
     assert_eq!(requests.len(), 1);
     assert_eq!(requests[0].key, case.rows[0].1.key);
     let rows =

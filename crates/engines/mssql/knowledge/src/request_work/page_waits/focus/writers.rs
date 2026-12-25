@@ -222,7 +222,7 @@ impl<N: RequestSession, L: ActivityLock> PageWaitWriterFocus<RequestPoint<N, L>>
         frame: &ActivityFrameEvidence<'_, RequestPoint<N, L>, impl ActivityFocusSource>,
     ) -> bool
     where
-        RequestPoint<N, L>: PartialEq,
+        RequestPoint<N, L>: Clone + PartialEq,
     {
         let original = self.waiter.participant();
         self.is_valid()

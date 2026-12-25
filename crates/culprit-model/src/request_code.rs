@@ -134,8 +134,15 @@ impl RequestCode {
         }
     }
 
+    pub fn batch_mut(&mut self) -> Option<&mut DefinitionPayload> {
+        match &mut self.content {
+            CodeContent::Batch { text } => Some(text),
+            CodeContent::Unknown | CodeContent::Module { .. } => None,
+        }
+    }
+
     pub fn redact_for_grammar(&mut self, grammar: &GrammarProfile) {
-        if let CodeContent::Batch { text } = &mut self.content {
+        if let Some(text) = self.batch_mut() {
             text.redact_for_grammar(grammar);
         }
     }

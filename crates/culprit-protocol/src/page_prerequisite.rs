@@ -1,7 +1,7 @@
 //! Borrowed inputs the host asks the original-capture reader to authenticate.
 
-pub enum PagePrerequisite<'a, Activity, Context, Request, Writers, Holders> {
-    Tasks { activity: &'a Activity, context: &'a Context, requests: &'a [Request] },
+pub enum PagePrerequisite<'a, Activity, Context, Requests, Writers, Holders> {
+    Tasks { activity: &'a Activity, context: &'a Context, requests: &'a Requests },
     Writers(&'a Writers),
     Holders(&'a Holders),
 }

@@ -73,7 +73,7 @@ impl DiagnosticFocus {
         let source = frame.source();
         if !matches!(source.observation, SourceObservation::Activity { header: None, scope: None, .. })
             || frame.context() != context
-            || MssqlDiagnosticFocus::page_wait_task_requests(frame)?.as_slice() != requests
+            || MssqlDiagnosticFocus::page_wait_task_requests(frame)?.asked_about(&activity.original.key) != *requests
             || !frame.row(&activity.original.key).is_some_and(|row| {
                 row.reference.is_some_and(|reference| self.matches_parent(source, row.observation, reference))
             })

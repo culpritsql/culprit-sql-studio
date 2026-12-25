@@ -180,7 +180,7 @@ async fn bound_holder_capture_accepts_observation_and_unavailable_final_index_na
 #[tokio::test]
 async fn compatibility_requires_an_actual_original_task_without_converting_an_unresolved_holder_into_a_positive() {
     let scenario = RetainedScenario::new().await;
-    let roster = MssqlDiagnosticFocus::page_wait_task_requests(&scenario.frame(true)).unwrap();
+    let roster = MssqlDiagnosticFocus::page_wait_task_requests(&scenario.frame(true)).unwrap().longest_waits().named;
     let mut evidence = NativeHolderEvidence::default();
     assert!(evidence.require_compatibility().is_err());
     assert!(evidence.require_qualified_holder().is_err());
@@ -215,7 +215,8 @@ async fn coordinator_rows_and_physical_io_tasks_cannot_satisfy_native_page_latch
     let mut evidence = NativeHolderEvidence::default();
     for scenario in [coordinator, io] {
         assert!(scenario.page.is_valid());
-        let roster = MssqlDiagnosticFocus::page_wait_task_requests(&scenario.frame(true)).unwrap();
+        let roster =
+            MssqlDiagnosticFocus::page_wait_task_requests(&scenario.frame(true)).unwrap().longest_waits().named;
         evidence.observe_page(&scenario.page, &roster).unwrap();
     }
     assert!(evidence.require_compatibility().is_err());
@@ -231,9 +232,8 @@ async fn every_actual_qualified_point_still_requires_the_structured_pointer_and_
     assert_eq!(points, 2);
     let mut evidence = NativeHolderEvidence::default();
     let scenario = RetainedScenario::new().await;
-    evidence
-        .observe_page(&scenario.page, &MssqlDiagnosticFocus::page_wait_task_requests(&scenario.frame(true)).unwrap())
-        .unwrap();
+    let roster = MssqlDiagnosticFocus::page_wait_task_requests(&scenario.frame(true)).unwrap().longest_waits().named;
+    evidence.observe_page(&scenario.page, &roster).unwrap();
     evidence.observe_qualified_points(points);
     evidence.require_qualified_holder().unwrap();
 

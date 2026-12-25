@@ -2,7 +2,7 @@
 //!
 //! That file has a limit, because the collector reads all of it before it trusts anything. The question about a chain
 //! stands in it once and its answers once, so each of them gets a share that leaves enough for the rest.
-use super::{ChainAnswer, CodeContent};
+use super::{ChainAnswer, RequestCode};
 use culprit_model::{
     ActivityKey,
     plan::{DefinitionPayload, PayloadUnavailable},
@@ -53,10 +53,7 @@ impl Room {
 
 /// The one place in an answer that has a text.
 fn text_of(answer: &mut ChainAnswer) -> Option<&mut DefinitionPayload> {
-    let batch = answer.code.as_mut().and_then(|code| match &mut code.content {
-        CodeContent::Batch { text } => Some(text),
-        CodeContent::Unknown | CodeContent::Module { .. } => None,
-    });
+    let batch = answer.code.as_mut().and_then(RequestCode::batch_mut);
     [Some(&mut answer.statement), batch].into_iter().flatten().find(|text| text.is_available())
 }
 

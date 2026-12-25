@@ -62,7 +62,7 @@ impl DiagnosticEpisode {
         if !self.matches_page_wait_tasks_focus(&focus, context) {
             return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
         }
-        let original_requests = MssqlDiagnosticFocus::page_wait_task_requests(frame)?;
+        let original_requests = MssqlDiagnosticFocus::page_wait_task_requests(frame)?.asked_about(&focus.original.key);
         Ok(DiagnosticFocusPlan::Ready(Box::new(DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageWaitTasks {
             focus: Box::new(focus),
             original_context: Box::new(context.clone()),

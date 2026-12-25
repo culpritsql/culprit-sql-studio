@@ -41,7 +41,7 @@ NATIVE_PLAN = {
         FocusSourceState RequestMemoryMembership CompilationAdmissionMembership
         QueryRuntimeFragmentEntry QueryRuntimeFragmentReport QueryWaitFragmentEntry
         QueryWaitFragmentReport QueryRuntimeFragmentMetric
-        ActivityRequestSelector MssqlPageTaskIdentity PageTaskHolderBound PageTaskHolderExplanation
+        ActivityRequestSelector AskedRequests MssqlPageTaskIdentity PageTaskHolderBound PageTaskHolderExplanation
         PageTaskHolderRelation PageTaskHolderReport PageWaitRelation PageWaitRequestState PageWriterTargetState
         PageWaitWriterReport PageWaitWriterExplanation PageWriterRelation
         QueryStoreScope TuningExplanation TuningReport

@@ -419,7 +419,7 @@ fn page_tasks(activity: &Captured, context: &NativeReadContext) -> Result<Collec
     if requests.is_empty() {
         return Err(missing("no request waits for a page"));
     }
-    Ok(binding::page_wait_tasks_selection(activity.capture_ref()?, Box::new(context.clone()), requests))
+    Ok(binding::page_wait_tasks_selection(activity.capture_ref()?, Box::new(context.clone()), requests.longest_waits()))
 }
 
 /// The queue for workers is short-lived, so its question starts from the activity capture instead.

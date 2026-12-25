@@ -4,13 +4,9 @@ use crate::capture_fixtures::page_task_holders::PageTaskHolderCase;
 use crate::capture_fixtures::page_task_holders::page_task_holder_fixture;
 use culprit_core::telemetry::MssqlDiagnosticFocus;
 use culprit_model::{
-    coverage::StateSourceCoverage,
-    error_detail::{CollectionStop, OutboxProblem},
-    identity::NativeIdentity,
-    plan::digest,
+    coverage::StateSourceCoverage, error_detail::CollectionStop, identity::NativeIdentity, plan::digest,
 };
-use culprit_mssql::request_work::page_waits::capture::ActivityPageRoster;
-use culprit_mssql::request_work::page_waits::capture::ActivityRequestSelector;
+use culprit_mssql::request_work::page_waits::capture::{AskedRequests, MAX_ASKED_REQUESTS, can_be_asked};
 use culprit_protocol::{
     CollectionBudget, CollectionSubject, CollectionTarget, DiagnosticCaptureRef, NativeReadContext, OutboxLimits,
     SourcePartition, SourceWorkState, activity::MAX_ACTIVITY_FRAME_OBSERVATIONS,
@@ -19,7 +15,7 @@ use culprit_protocol::{
 fn request(
     activity: DiagnosticCaptureRef,
     original_context: NativeReadContext,
-    original_requests: Vec<ActivityRequestSelector>,
+    original_requests: AskedRequests,
 ) -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
@@ -85,7 +81,9 @@ fn paired_population_authenticates_actual_original_manifest_and_native_scope_bef
             &request(
                 reference,
                 input.activity_frame().unwrap().context().clone(),
-                MssqlDiagnosticFocus::page_wait_task_requests(&input.activity_frame().unwrap()).unwrap(),
+                MssqlDiagnosticFocus::page_wait_task_requests(&input.activity_frame().unwrap())
+                    .unwrap()
+                    .longest_waits(),
             ),
         ) {
             Err(error) => error,
@@ -108,7 +106,7 @@ fn paired_population_pins_its_original_before_native_start_and_keeps_the_pin_for
     let request = request(
         input.parent.clone(),
         input.activity_frame().unwrap().context().clone(),
-        MssqlDiagnosticFocus::page_wait_task_requests(&input.activity_frame().unwrap()).unwrap(),
+        MssqlDiagnosticFocus::page_wait_task_requests(&input.activity_frame().unwrap()).unwrap().longest_waits(),
     );
     let reservation = files.reserve("fixture", &request).unwrap();
     let capture = reservation.entry.identity.clone();
@@ -161,7 +159,7 @@ fn holder_native_reservation_pins_both_exact_original_captures_and_rejects_a_sub
         request(
             input.parent.clone(),
             input.activity_frame().unwrap().context().clone(),
-            MssqlDiagnosticFocus::page_wait_task_requests(&input.activity_frame().unwrap()).unwrap(),
+            MssqlDiagnosticFocus::page_wait_task_requests(&input.activity_frame().unwrap()).unwrap().longest_waits(),
         ),
         fixture.page_source,
         fixture.page_rows,
@@ -251,7 +249,7 @@ fn paired_population_cannot_substitute_original_context_even_when_every_field_is
         let request = request(
             input.parent.clone(),
             changed,
-            MssqlDiagnosticFocus::page_wait_task_requests(&input.activity_frame().unwrap()).unwrap(),
+            MssqlDiagnosticFocus::page_wait_task_requests(&input.activity_frame().unwrap()).unwrap().longest_waits(),
         );
         request.validate().unwrap();
         let before = files.journal.ids().unwrap();
@@ -271,24 +269,24 @@ fn paired_reservation_rejects_omitted_injected_or_changed_original_requests_befo
     .unwrap();
     let input = original(&mut files, None);
     let frame = input.activity_frame().unwrap();
-    let expected = MssqlDiagnosticFocus::page_wait_task_requests(&frame).unwrap();
-    assert!(expected.len() > 1, "the authentic original fixture includes multiple requests");
+    let expected = MssqlDiagnosticFocus::page_wait_task_requests(&frame).unwrap().longest_waits();
+    assert!(expected.named.len() > 1, "the authentic original fixture includes multiple requests");
     for change in ["omitted", "injected", "token", "generation"] {
         let mut requests = expected.clone();
         match change {
             "omitted" => {
-                requests.pop();
+                requests.named.pop();
             }
             "injected" => {
-                let mut extra = requests[0].clone();
+                let mut extra = requests.named[0].clone();
                 extra.key.session.id = "999".into();
-                requests.push(extra);
+                requests.named.push(extra);
             }
-            "token" => requests[0].statement_identity.id = "other-native-statement".into(),
-            _ => requests[0].key.session.generation = "other-native-generation".into(),
+            "token" => requests.named[0].statement_identity.id = "other-native-statement".into(),
+            _ => requests.named[0].key.session.generation = "other-native-generation".into(),
         }
-        requests.sort_by(|left, right| left.key.cmp(&right.key));
-        assert!(ActivityRequestSelector::is_canonical(&requests), "{change}: structurally valid is not authenticated");
+        requests.named.sort_by(|left, right| left.key.cmp(&right.key));
+        assert!(can_be_asked(&requests), "{change}: structurally valid is not authenticated");
         let before = files.journal.ids().unwrap();
         let request = request(input.parent.clone(), frame.context().clone(), requests);
         assert!(files.reserve("fixture", &request).is_err(), "{change}");
@@ -299,7 +297,7 @@ fn paired_reservation_rejects_omitted_injected_or_changed_original_requests_befo
 }
 
 #[test]
-fn an_oversized_complete_original_roster_is_refused_before_reservation_without_trimming_or_new_limits() {
+fn a_question_about_a_poll_with_too_many_requests_names_the_ones_that_waited_longest() {
     let root = tempfile::tempdir().unwrap();
     let mut files = Files::create(
         crate::collector::capture::test_capture_admission(),
@@ -310,14 +308,14 @@ fn an_oversized_complete_original_roster_is_refused_before_reservation_without_t
     let fixture = page_task_holder_fixture(PageTaskHolderCase::QualifiedBoth);
     let mut source = fixture.activity_source;
     let TelemetryRecord::Activity(actor) = &fixture.activity_rows[0] else { panic!() };
-    // One ordinary admitted page can retain this many actual requests. The controller's revision-input
-    // limit is not an Activity-frame row limit and its smaller fixture did not exercise request-byte capacity.
+    // One ordinary page of a poll can have so many requests.
     let original_rows = CollectionBudget::default().page_rows as usize;
     assert!(original_rows <= MAX_ACTIVITY_FRAME_OBSERVATIONS);
     let rows = (1..=original_rows)
         .map(|index| {
             let mut actor = actor.as_ref().clone();
             actor.key.session.id = (1000 + index).to_string();
+            actor.wait.as_mut().unwrap().elapsed_ms = Some(culprit_model::Counter::new(index as u64));
             actor.statement_identity = Some(
                 NativeIdentity::new(format!("{index:0128X}"))
                     .qualified("native_object", "sys.dm_exec_requests.sql_handle")
@@ -346,18 +344,28 @@ fn an_oversized_complete_original_roster_is_refused_before_reservation_without_t
     let input = files.diagnostic_input(&parent.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).unwrap();
     let frame = input.activity_frame().unwrap();
     let requests = MssqlDiagnosticFocus::page_wait_task_requests(&frame).unwrap();
-    assert_eq!(requests.len(), original_rows);
-    assert!(ActivityRequestSelector::is_canonical(&requests));
-    let request = request(input.parent.clone(), frame.context().clone(), requests);
-    request.validate().unwrap();
-    assert!(serde_json::to_vec(&request).unwrap().len() > crate::collector::outbox::MAX_REQUEST_BYTES);
-    let before = files.journal.ids().unwrap();
-    let error = match files.reserve("fixture", &request) {
-        Err(error) => error,
-        Ok(_) => panic!("oversized full roster cannot create native source work"),
-    };
-    assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Outbox(OutboxProblem::Capacity)));
-    assert_eq!(files.journal.ids().unwrap(), before);
+    // The incident is about the request that has waited shortest of all.
+    let own = &input.rows.iter().min_by_key(|row| row.reference.row_ordinal).unwrap().row.record;
+    let TelemetryRecord::Activity(own) = own else { panic!() };
+    let asked = requests.asked_about(&own.key);
+    assert_eq!(asked.named.len(), MAX_ASKED_REQUESTS);
+    assert_eq!(asked.left_out as usize, original_rows - MAX_ASKED_REQUESTS);
+    let first_named = original_rows - (MAX_ASKED_REQUESTS - 1);
+    let sessions = asked.named.iter().map(|request| request.key.session.id.parse::<usize>().unwrap());
+    let longest = (first_named + 1..=original_rows).map(|index| 1000 + index);
+    assert_eq!(sessions.collect::<Vec<_>>(), std::iter::once(1001).chain(longest).collect::<Vec<_>>());
+
+    let mut silent = asked.clone();
+    silent.left_out = 0;
+    let mut chosen = asked.clone();
+    chosen.named[1].key.session.id = "1002".into();
+    for (refused, why) in [(silent, "the count is part of the question"), (chosen, "another one waited longer")] {
+        let request = request(input.parent.clone(), frame.context().clone(), refused);
+        assert!(files.reserve("fixture", &request).is_err(), "{why}");
+    }
+    let request = request(input.parent.clone(), frame.context().clone(), asked);
+    assert!(serde_json::to_vec(&request).unwrap().len() < crate::collector::outbox::MAX_REQUEST_BYTES);
+    assert!(files.reserve("fixture", &request).is_ok());
     assert_eq!(
         files.diagnostic_input(&parent.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).unwrap().rows.len(),
         original_rows

@@ -90,6 +90,10 @@ impl<Row> ActivityRequestFocus<Row> {
     }
 }
 
+/// How much text goes along with a question about a request. The question stands twice in the file of its capture, and
+/// that file has a limit. The row that the question names as its parent keeps every text in full.
+pub const MAX_QUESTION_TEXT_BYTES: usize = 4 * 1024;
+
 impl<N: NativeSessionDetails, L> RequestPoint<N, L> {
     /// The digest of the statement and of the plan that this request runs, as its server names them. Requests of one
     /// database that share it do the same work. None if the server doesn't name both.
@@ -161,7 +165,7 @@ impl<N: RequestSession, L: ActivityLock> ActivityRequestFocus<RequestPoint<N, L>
             source: parent.source.to_owned(),
             epoch: epoch.clone(),
             original_observed_at: native.at.clone(),
-            original: original.clone(),
+            original: original.clone().with_a_short_text(),
             statement_identity: original.statement_identity.clone(),
         };
         if !focus.is_valid() {
@@ -245,11 +249,19 @@ impl<N: RequestSession, L: ActivityLock> ActivityRequestFocus<RequestPoint<N, L>
         frame: &super::ActivityFrameEvidence<'_, RequestPoint<N, L>, impl ActivityFocusSource>,
     ) -> bool
     where
-        RequestPoint<N, L>: PartialEq,
+        RequestPoint<N, L>: Clone + PartialEq,
     {
         frame
             .established_row(&self.original.key)
             .is_some_and(|(row, receipt)| self.matches_parent(frame.source(), row, receipt))
+    }
+
+    /// Whether the question took this row along. A long text stays behind.
+    pub fn is_about(&self, row: &RequestPoint<N, L>) -> bool
+    where
+        RequestPoint<N, L>: Clone + PartialEq,
+    {
+        row.clone().with_a_short_text() == self.original
     }
 
     /// The caller resolves the exact receipt through the outbox/recovery owner before invoking this comparison.
@@ -260,12 +272,12 @@ impl<N: RequestSession, L: ActivityLock> ActivityRequestFocus<RequestPoint<N, L>
         reference: &DiagnosticEvidenceRef,
     ) -> bool
     where
-        RequestPoint<N, L>: PartialEq,
+        RequestPoint<N, L>: Clone + PartialEq,
     {
         let (target, partition) = source.target_partition();
         self.is_valid()
             && *reference == self.parent
-            && *original == self.original
+            && self.is_about(original)
             && self.target.same_resource(target)
             && self.partition == *partition
             && source.original_activity().is_some_and(|parent| {
@@ -364,7 +376,7 @@ impl<N: RequestSession, L: ActivityLock> ActivityWaitFocus<RequestPoint<N, L>> {
         reference: &DiagnosticEvidenceRef,
     ) -> bool
     where
-        RequestPoint<N, L>: PartialEq,
+        RequestPoint<N, L>: Clone + PartialEq,
     {
         self.is_valid() && self.participant.matches_parent(source, original, reference)
     }

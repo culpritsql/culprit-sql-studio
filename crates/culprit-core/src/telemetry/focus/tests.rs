@@ -18,7 +18,7 @@ use culprit_model::{
     plan::digest,
     wait_resources::{ObservedWaitResource, WaitResourceKind},
 };
-use culprit_mssql::request_work::page_waits::capture::ActivityRequestSelector;
+use culprit_mssql::request_work::page_waits::capture::{ActivityRequestSelector, AskedRequests};
 use culprit_mssql::request_work::page_waits::{
     MssqlPageTaskWait, PageWaitRelation, PageWaitRequestState, PageWaitResolution,
 };
@@ -329,6 +329,11 @@ fn retained_request_selections_require_parent_authentication_independently_of_di
     }
 }
 
+/// The question of a poll with one request.
+fn only(request: ActivityRequestSelector) -> AskedRequests {
+    AskedRequests { named: vec![request], left_out: 0 }
+}
+
 #[test]
 fn paired_population_and_derived_diagnostics_need_their_capture_parent_without_an_activity_focus() {
     let parent = focus().participant.parent.capture_ref();
@@ -336,10 +341,10 @@ fn paired_population_and_derived_diagnostics_need_their_capture_parent_without_a
         crate::facts::mssql::page_wait_tasks_selection(
             parent.clone(),
             Box::new(super::super::native_read_context::tests::read_context()),
-            vec![ActivityRequestSelector {
+            only(ActivityRequestSelector {
                 key: focus().participant.original.key,
                 statement_identity: focus().participant.statement_identity.unwrap(),
-            }],
+            }),
         ),
         CollectionSelection::Diagnostics {
             parent,
@@ -435,10 +440,10 @@ fn page_and_task_questions_require_an_original_sql_server_request() {
         };
         assert!(context.has_qualified_local_owner());
         let tasks = DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageWaitTasks {
-            original_requests: vec![ActivityRequestSelector {
+            original_requests: only(ActivityRequestSelector {
                 key: request.original.key.clone(),
                 statement_identity: request.statement_identity.clone().unwrap(),
-            }],
+            }),
             original_context: Box::new(context),
             focus: Box::new(request.clone()),
         });
@@ -494,10 +499,10 @@ fn page_wait_tasks_require_the_original_activity_owner_and_ordered_native_clock(
                 observed_until: at.clone(),
                 database_writable: Some(true),
             }),
-            vec![ActivityRequestSelector {
+            only(ActivityRequestSelector {
                 key: participant.original.key.clone(),
                 statement_identity: participant.statement_identity.clone().unwrap(),
-            }],
+            }),
         ),
         budget: CollectionBudget::default(),
     };

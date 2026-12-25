@@ -6,7 +6,7 @@ use super::{
     statement_definitions::admits_selection,
 };
 use crate::{
-    operations::compiler_receipts::CompilationAdmissionReport,
+    operations::compiler_receipts::is_compiler_receipt,
     plan_cache::runtime::{CachedStatementContext, CachedStatementLocator},
     plan_capture::cache::CacheSelection,
     query_store::identity::{query_store_owner, query_store_query_identity_is_complete},
@@ -64,8 +64,9 @@ impl<N: RequestSession, L: ActivityLock> CurrentExecutionPrerequisite<RequestPoi
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[derive(culprit_model::EngineOwners)]
 pub enum MssqlPrerequisite<Row> {
+    /// The row of the waiting request in the earlier answer. Its capture has the gateways too.
     CompilationAdmission {
-        report: Box<CompilationAdmissionReport>,
+        observation: Box<DiagnosticEvidenceRef>,
     },
     ObservedLogRateWait,
     ObservedCleanupBoundary {
@@ -134,7 +135,7 @@ impl<N: RequestSession, L: ActivityLock> MssqlPrerequisite<RequestPoint<N, L>> {
         basis: &DiagnosticEvidenceRef,
     ) -> bool
     where
-        RequestPoint<N, L>: PartialEq,
+        RequestPoint<N, L>: Clone + PartialEq,
     {
         if source.target_partition().0.engine() != crate::ID {
             return false;
@@ -148,7 +149,7 @@ impl<N: RequestSession, L: ActivityLock> MssqlPrerequisite<RequestPoint<N, L>> {
             |class| local_request() && original.wait.as_ref().is_some_and(|wait| wait.class == Some(class));
         match self {
             Self::ObservedCurrentExecutionRequest(proof) => {
-                original == &proof.request.original && &proof.request.parent == basis
+                proof.request.is_about(original) && &proof.request.parent == basis
             }
             Self::ObservedClientOutputWait { request } => {
                 &request.target == target && request.matches_parent(source, original, basis)
@@ -175,7 +176,7 @@ impl<N: RequestSession, L: ActivityLock> MssqlPrerequisite<RequestPoint<N, L>> {
     pub fn is_valid_for(&self, question: MssqlQuestion) -> bool {
         self.question() == question
             && match self {
-                Self::CompilationAdmission { report } => report.is_valid(),
+                Self::CompilationAdmission { observation } => is_compiler_receipt(observation),
                 Self::ObservedQueryHistoryFailure { query, .. } => query_store_query_identity_is_complete(query),
                 Self::ObservedLogRateWait | Self::ObservedWorkerQueue => true,
                 Self::ObservedClientOutputWait { request } => request.output_memory_wait().is_some(),
@@ -210,23 +211,20 @@ impl<Row> MssqlPrerequisite<Row> {
         }
     }
     pub fn references(&self) -> Vec<&DiagnosticEvidenceRef> {
-        match self {
-            Self::CompilationAdmission { report } => report.references().collect(),
-            _ => self.observation().into_iter().collect(),
-        }
+        self.observation().into_iter().collect()
     }
     pub fn observation(&self) -> Option<&DiagnosticEvidenceRef> {
         match self {
-            Self::CompilationAdmission { report } => Some(&report.observation),
-            Self::ObservedCurrentRequestPlan { observation, .. }
+            Self::CompilationAdmission { observation }
+            | Self::ObservedCurrentRequestPlan { observation, .. }
             | Self::ObservedCurrentExecutionRequest(CurrentExecutionPrerequisite { observation, .. }) => {
                 Some(observation)
             }
             _ => None,
         }
     }
-    pub fn compilation_admission(&self) -> Option<&CompilationAdmissionReport> {
-        if let Self::CompilationAdmission { report } = self { Some(report) } else { None }
+    pub fn compilation_admission(&self) -> Option<&DiagnosticEvidenceRef> {
+        if let Self::CompilationAdmission { observation } = self { Some(observation) } else { None }
     }
     pub fn accepts_basis(&self, basis: &DiagnosticEvidenceRef, target: &CollectionTarget) -> bool {
         match self {

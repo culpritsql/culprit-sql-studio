@@ -36,13 +36,13 @@ impl CollectionDescription {
         Ok(CompilerCapture { snapshot, result, report })
     }
 
-    pub(in crate::telemetry) fn matches_compiler_report(
+    /// What the expected capture says about the request that waited.
+    pub(in crate::telemetry) fn compiler_report(
         &self,
-        expected: &CompilationAdmissionReport,
+        expected: &DiagnosticCaptureRef,
         rows: &[DiagnosticOriginalRow<'_>],
-    ) -> bool {
-        self.compiler_capture(&expected.observation.capture_ref(), rows)
-            .is_ok_and(|input| input.report.is_some_and(|report| report.same_inputs(expected)))
+    ) -> Option<CompilationAdmissionReport> {
+        self.compiler_capture(expected, rows).ok()?.report
     }
 }
 

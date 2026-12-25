@@ -5,14 +5,15 @@ use culprit_model::redact::public;
 use culprit_model::{
     ActivityKey, ActivityScopeBasis, Counter, NativeIdentity, StatementMaintenance,
     identity::valid_activity_label,
-    plan::{ActivityClient, DefinitionPayload},
+    plan::{ActivityClient, DefinitionPayload, PayloadUnavailable},
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use super::{
     ActivityBlockingStatus, ActivityCounters, ActivityFrameEntry, ActivityFrameParticipant, ActivityLock, ActivityWait,
-    ActivityWaitClass, ActivityWaitOwner, PreviousRequest, RequestCode, RequestWork, RunKey, RunningRequest, WorkName,
+    ActivityWaitClass, ActivityWaitOwner, MAX_QUESTION_TEXT_BYTES, PreviousRequest, RequestCode, RequestWork, RunKey,
+    RunningRequest, WorkName,
 };
 
 /// Only native sessions whose engine is fixed by their type grant unscoped generation authority.
@@ -124,6 +125,26 @@ impl<Session, Lock> ActivityPoint<Session, Lock> {
     /// The text of what the session runs now: its statement, or the whole batch if the server named no statement.
     pub fn current_text(&self) -> &DefinitionPayload {
         self.code.as_ref().and_then(RequestCode::batch).unwrap_or(&self.statement)
+    }
+
+    /// The row as a question about it names it.
+    pub(super) fn with_a_short_text(mut self) -> Self {
+        let previous = self.previous.as_mut().and_then(|request| match request {
+            PreviousRequest::Statement { text } => Some(text),
+            PreviousRequest::Code { code } => code.batch_mut(),
+        });
+        let texts = [Some(&mut self.statement), self.code.as_mut().and_then(RequestCode::batch_mut), previous];
+        let mut room = MAX_QUESTION_TEXT_BYTES;
+        for payload in texts.into_iter().flatten() {
+            let DefinitionPayload::Available { text, .. } = payload else { continue };
+            // As the file has it, because a line break or a quote takes two characters there.
+            let written = serde_json::to_string(text).map_or(usize::MAX, |text| text.len());
+            match room.checked_sub(written) {
+                Some(left) => room = left,
+                None => *payload = DefinitionPayload::Unavailable { reason: PayloadUnavailable::KeptInOriginal },
+            }
+        }
+        self
     }
 
     /// A wait from a blocking reference or another database cannot identify this request.
@@ -452,6 +473,7 @@ mod tests {
     use crate::activity::{ActivitySessionContext, CodeContent, CodeIdentity, CodePhase, NativeSessionDetails};
     use culprit_model::{NativeActivityIdentity, identity::SessionLifecycle};
 
+    #[derive(Clone, Debug, PartialEq)]
     struct StrictSession(bool);
 
     impl ActivitySession for StrictSession {
@@ -538,6 +560,36 @@ mod tests {
         }
     }
 
+    type Row = ActivityPoint<Option<Box<StrictSession>>, std::convert::Infallible>;
+
+    fn idle_row() -> Row {
+        ActivityPoint {
+            session_context: None,
+            blocking_status: ActivityBlockingStatus::Known,
+            waiting_on_lock: None,
+            key: key("2026-01-01T00:00:00"),
+            idle: true,
+            scope: ActivityScopeBasis::RequestDatabase,
+            state: "suspended".into(),
+            database: None,
+            command: None,
+            last_request_age_ms: None,
+            open_transactions: None,
+            elapsed_ms: None,
+            transaction_age_ms: None,
+            session_counters: ActivityCounters::default(),
+            request_counters: None,
+            wait: None,
+            query_hash: None,
+            statement_identity: None,
+            code: None,
+            client: None,
+            statement: DefinitionPayload::Unavailable { reason: PayloadUnavailable::Missing },
+            previous: None,
+            statement_maintenance: None,
+        }
+    }
+
     #[test]
     fn absent_session_context_does_not_grant_generation_authority_by_default() {
         let key = key("2026-01-01T00:00:00");
@@ -588,6 +640,30 @@ mod tests {
     }
 
     #[test]
+    fn a_question_takes_along_only_as_much_text_as_it_has_room_for() {
+        use culprit_model::plan::PayloadUnavailable;
+        let text = |sql: String| DefinitionPayload::from_redacted_text(sql);
+        let in_original = DefinitionPayload::Unavailable { reason: PayloadUnavailable::KeptInOriginal };
+        let half = MAX_QUESTION_TEXT_BYTES / 2;
+        let row = |statement: &DefinitionPayload, previous: &DefinitionPayload| {
+            let mut row = idle_row();
+            row.statement = statement.clone();
+            row.previous = Some(PreviousRequest::Statement { text: previous.clone() });
+            row
+        };
+        // Quotes stand around each of them in the file.
+        let short = text("x".repeat(half - 2));
+        assert_eq!(row(&short, &short).with_a_short_text(), row(&short, &short), "both fit");
+        let longer = text("x".repeat(half));
+        assert_eq!(row(&short, &longer).with_a_short_text(), row(&short, &in_original), "the first one took its room");
+        assert_eq!(row(&text("x".repeat(9 * half)), &longer).with_a_short_text(), row(&in_original, &longer));
+        let lines = text("\n".repeat(half));
+        assert_eq!(row(&lines, &short).with_a_short_text(), row(&in_original, &short), "a line break takes two");
+        let asked = row(&longer, &longer).with_a_short_text();
+        assert_eq!(asked.clone().with_a_short_text(), asked, "a question about a question's row is the same one");
+    }
+
+    #[test]
     fn a_row_has_a_statement_or_only_its_code_and_one_text() {
         use crate::StatementPayload;
         use culprit_model::plan::PayloadUnavailable;
@@ -632,31 +708,7 @@ mod tests {
         let nameless = CodeIdentity::new(NativeIdentity::new(""));
         assert!(!valid(true, None, Some(&RequestCode { identity: nameless, ..batch.clone() }), &missing));
 
-        let mut row = ActivityPoint::<Option<Box<StrictSession>>, std::convert::Infallible> {
-            session_context: None,
-            blocking_status: ActivityBlockingStatus::Known,
-            waiting_on_lock: None,
-            key: key("2026-01-01T00:00:00"),
-            idle: false,
-            scope: ActivityScopeBasis::RequestDatabase,
-            state: "suspended".into(),
-            database: None,
-            command: None,
-            last_request_age_ms: None,
-            open_transactions: None,
-            elapsed_ms: None,
-            transaction_age_ms: None,
-            session_counters: ActivityCounters::default(),
-            request_counters: None,
-            wait: None,
-            query_hash: None,
-            statement_identity: None,
-            code: Some(batch),
-            client: None,
-            statement: missing.clone(),
-            previous: None,
-            statement_maintenance: None,
-        };
+        let mut row = Row { idle: false, code: Some(batch), ..idle_row() };
         assert_eq!(row.recorded_text(), ("code/content/text", &text("the whole batch")));
         assert_eq!(row.current_text(), &text("the whole batch"));
         row.code.as_mut().unwrap().content = CodeContent::Unknown;

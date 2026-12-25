@@ -197,12 +197,12 @@ fn original_in_epoch(epoch: Option<&str>) -> Original {
                 .unwrap()
         })
         .collect::<Vec<_>>();
-    let prerequisite = Box::new(CompilationAdmissionReport {
-        observation: references[0].clone(),
-        gateways: vec![references[1].clone()],
+    let report = DiagnosticReport::Native(NativeDiagnosticReport::CompilationAdmission {
+        report: Box::new(CompilationAdmissionReport {
+            observation: references[0].clone(),
+            gateways: vec![references[1].clone()],
+        }),
     });
-    let report =
-        DiagnosticReport::Native(NativeDiagnosticReport::CompilationAdmission { report: prerequisite.clone() });
     assert!(
         result_source.matches_compiler_admission_input(
             &report,
@@ -218,7 +218,9 @@ fn original_in_epoch(epoch: Option<&str>) -> Original {
         basis: Box::new(basis),
         target: source.target.clone(),
         question: SourceReadQuestion::Mssql(MssqlQuestion::CompilationHistory),
-        prerequisite: SourceReadPrerequisite::Mssql(MssqlPrerequisite::CompilationAdmission { report: prerequisite }),
+        prerequisite: SourceReadPrerequisite::Mssql(MssqlPrerequisite::CompilationAdmission {
+            observation: Box::new(references[0].clone()),
+        }),
     };
     episode.analysis = DiagnosticAnalysisStatus::Partial;
     assert!(episode.is_valid());
@@ -869,12 +871,9 @@ fn exact_closed_gateway_prerequisite_cannot_be_missing_foreign_or_rebound_to_a_s
     let mut rebound = original.focus.clone();
     rebound.prerequisite = foreign.focus.prerequisite.clone();
     assert!(rebound.is_valid());
-    assert!(
-        foreign.prerequisite_source.matches_compiler_report(
-            rebound.prerequisite.compilation_admission().unwrap(),
-            &prerequisite_rows(&foreign)
-        )
-    );
+    let waiting = rebound.prerequisite.compilation_admission().unwrap();
+    let answer = foreign.prerequisite_source.compiler_report(&waiting.capture_ref(), &prerequisite_rows(&foreign));
+    assert_eq!(answer.unwrap().observation, *waiting);
     assert!(!rebound.matches_prerequisite_input(
         &original.source,
         &original.row,
@@ -882,11 +881,12 @@ fn exact_closed_gateway_prerequisite_cannot_be_missing_foreign_or_rebound_to_a_s
         &prerequisite_rows(&foreign)
     ));
     let mut changed = original.focus.clone();
-    let SourceReadPrerequisite::Mssql(MssqlPrerequisite::CompilationAdmission { report }) = &mut changed.prerequisite
+    let SourceReadPrerequisite::Mssql(MssqlPrerequisite::CompilationAdmission { observation }) =
+        &mut changed.prerequisite
     else {
         panic!()
     };
-    report.observation.payload_sha256 = digest(b"different-valid-digest");
+    observation.payload_sha256 = digest(b"different-valid-digest");
     assert!(changed.is_valid());
     assert!(!changed.matches_prerequisite_input(
         &original.source,

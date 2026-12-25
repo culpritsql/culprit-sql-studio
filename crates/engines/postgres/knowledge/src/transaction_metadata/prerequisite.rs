@@ -112,7 +112,7 @@ impl<N: RequestSession, L: ActivityLock> PostgresPrerequisite<RequestPoint<N, L>
         basis: &DiagnosticEvidenceRef,
     ) -> bool
     where
-        RequestPoint<N, L>: PartialEq,
+        RequestPoint<N, L>: Clone + PartialEq,
     {
         if let Some(continuation) = self.continuation() {
             return continuation.request.matches_parent(source, original, basis);

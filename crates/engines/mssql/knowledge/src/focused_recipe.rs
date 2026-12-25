@@ -32,13 +32,19 @@ pub fn missing_right(kind: MssqlFocusedRecipeKind) -> Option<Message> {
     rules(kind).missing_right.map(|render| render())
 }
 
-/// How many tasks of the query waited for a page, or that the follow-up didn't see all of them.
-fn waiting_tasks(found: Option<u32>) -> Message {
-    match found {
+/// How many tasks of the query waited for a page, or that the follow-up didn't see all of them. Then how many other
+/// requests of the poll the question had no room for.
+fn waiting_tasks(found: Option<u32>, left_out: u32) -> Message {
+    let finding = match found {
         Some(0) => message!("view.page_tasks.none_waited"),
         Some(n) => message!("view.page_tasks.waited", n = n, count = culprit_model::format::count(f64::from(n))),
         None => message!("view.page_tasks.partly_seen"),
+    };
+    if left_out == 0 {
+        return finding;
     }
+    let count = culprit_model::format::count(f64::from(left_out));
+    message!("view.page_tasks.left_out", finding = finding, count = count)
 }
 
 pub const fn rules(kind: MssqlFocusedRecipeKind) -> FocusedRules {

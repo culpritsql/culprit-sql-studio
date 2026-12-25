@@ -8,9 +8,11 @@ impl CaptureStore {
             Some(PagePrerequisite::Writers(focus)) => self.verify_page_writer_focus(focus)?,
             Some(PagePrerequisite::Holders(focus)) => self.verify_page_task_holder_focus(focus)?,
             Some(PagePrerequisite::Tasks { activity, context: original_context, requests: original_requests }) => {
-                let (original, context, requests) = self.verified_page_task_activity(&activity.parent.capture_ref())?;
-                if context != *original_context
-                    || requests != *original_requests
+                let original = self.verified_page_task_activity(&activity.parent.capture_ref())?;
+                let frame = original.activity_frame()?;
+                let requests = MssqlDiagnosticFocus::page_wait_task_requests(&frame)?;
+                if *frame.context() != *original_context
+                    || requests.asked_about(&activity.original.key) != *original_requests
                     || !original.rows.iter().any(|row| {
                         matches!(&row.row.record, TelemetryRecord::Activity(observation)
                         if intent.focus.matches_parent(&original.source, observation, &row.reference))
