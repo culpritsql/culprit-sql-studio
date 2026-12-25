@@ -60,7 +60,7 @@ impl LogRateAnswer {
     pub fn is_valid(&self) -> bool {
         self.result.follows_native_read(crate::ID, &self.basis, &self.basis_context, &self.result_context)
             && LocalResourceReadScope::from_context(&self.result_context)
-                .is_ok_and(|scope| scope.matches_context(&self.basis_context))
+                .is_ok_and(|scope| scope.matches_original_context(&self.basis_context))
             && match &self.limit {
                 LogRateLimit::NotReported => self.source_state != SourceState::Collected,
                 LogRateLimit::Component { observation, component, .. } => {

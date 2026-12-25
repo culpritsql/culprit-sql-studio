@@ -1,6 +1,6 @@
 //! The words of a compile history after a compile wait: which queries to look at first, and what stays unknown.
 use super::{RecentCompilation, RecentCompilationsAnswer};
-use crate::query_store::reads::costs::HEAVIEST_COMPILATIONS;
+use crate::{query_store::reads::costs::HEAVIEST_COMPILATIONS, source_read::unknown_role};
 use culprit_model::{
     SourceState,
     derived_diagnosis::DerivedClaimKind,
@@ -51,6 +51,7 @@ impl RecentCompilationsAnswer {
         let incomplete = self.source_state == SourceState::Partial;
         std::iter::once(message!("view.compilation.recent.not_the_holder"))
             .chain(incomplete.then(|| message!("view.compilation.recent.incomplete", n = HEAVIEST_COMPILATIONS)))
+            .chain(unknown_role(&self.basis_context, &self.result_context))
     }
 
     pub fn retained_explanation(&self) -> IncidentExplanation {

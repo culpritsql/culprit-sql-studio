@@ -1,5 +1,8 @@
 //! SQL Server source-question declaration and shared worker authority.
-use culprit_model::{i18n::Message, message};
+use culprit_model::{
+    i18n::{Message, MessageValue},
+    message,
+};
 use culprit_protocol::source_read::{
     ReadAuthority, ReadPolicy, ReadSource, SharedReadAuthority, SnapshotQuestion, SnapshotRows,
 };
@@ -33,6 +36,13 @@ pub use culprit_mssql_portable::capture::MssqlQuestion;
 pub enum QuestionDataset {
     Native(MssqlDataset),
     RetainedPlans,
+}
+
+/// The poll that found an incident doesn't always know the role of its database. After a failover the same server and
+/// process can still be there, so an answer has to say that it may be about the other role.
+fn unknown_role(original: &NativeReadContext, answer: &NativeReadContext) -> Option<Message> {
+    let writable = answer.database_writable.filter(|_| original.database_writable.is_none())?;
+    Some(message!("view.unanswered.role_before", writable = MessageValue::keyword(if writable { "yes" } else { "no" })))
 }
 
 pub const fn definition(question: MssqlQuestion) -> SnapshotQuestion<QuestionDataset> {
@@ -242,6 +252,38 @@ mod tests {
 
         original.database_writable = Some(true);
         assert!(SharedResourceReadScope::from_context(&original).is_err());
+    }
+
+    /// What was asked without the role of the original is also accepted without it, and says so.
+    #[test]
+    fn an_answer_to_a_poll_that_didnt_know_the_role_says_what_isnt_known() {
+        use crate::{read_sources::query_store::QUERY_COMPILATION, test_support::database_followup::receipts};
+        use culprit_model::{SourceState::Partial, error::Result};
+        use culprit_protocol::{LocalResourceReadScope, source_read::SnapshotReceipts};
+        type Words = fn(SnapshotReceipts) -> Result<Vec<Message>>;
+        let compiles: Words = |read| {
+            let answer = recent_compilations::RecentCompilationsAnswer::from_compilations(read, [])?;
+            Ok(answer.incident_history_words().collect())
+        };
+        let log_rate: Words = |read| {
+            let answer = log_rate::LogRateAnswer::from_components(read, [])?;
+            Ok(answer.incident_history_words().collect())
+        };
+        let sources = [QUERY_COMPILATION.id, crate::read_sources::resources::HYPERSCALE_LOG_COMPONENTS.id];
+        for (source, answered) in sources.into_iter().zip([compiles, log_rate]) {
+            for (role, asked, said) in
+                [(None, true, Some(true)), (Some(true), true, Some(false)), (Some(false), false, None)]
+            {
+                let mut read = receipts(source, Partial);
+                read.basis_context.database_writable = role;
+                let now = LocalResourceReadScope::from_context(&read.result_context).unwrap();
+                assert_eq!(now.matches_original_context(&read.basis_context), asked, "{source} {role:?}");
+                let words = answered(read).ok();
+                let is_named =
+                    |words: Vec<Message>| words.iter().any(|word| word.render().contains("didn't record this"));
+                assert_eq!(words.map(is_named), said, "{source} {role:?}");
+            }
+        }
     }
 
     #[test]

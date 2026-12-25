@@ -2,6 +2,7 @@
 use super::{QueryCompilationAnswer, QueryCompilationGap, QueryCompilationSelection};
 use crate::query_store::compilation::report::CompilationReport;
 use crate::query_store::compilation::view::CompilationCoverage;
+use crate::source_read::unknown_role;
 use culprit_model::{Result, SourceState, derived_diagnosis::DerivedClaimKind, locate_error};
 use culprit_model::{
     i18n::{Message, MessageValue},
@@ -20,6 +21,7 @@ impl QueryCompilationAnswer {
         let QueryCompilationSelection::Observed { counters, .. } = &self.selection else {
             let mut incident = IncidentExplanation::default();
             incident.limitations.extend(CompilationCoverage::source_limitation(Some(coverage)));
+            incident.limitations.extend(unknown_role(&self.basis_context, &self.result_context));
             return Ok(incident);
         };
         let entry = report
@@ -36,6 +38,7 @@ impl QueryCompilationAnswer {
         for limitation in report.limitations {
             incident.add_limitation(limitation.into_message());
         }
+        incident.limitations.extend(unknown_role(&self.basis_context, &self.result_context));
         Ok(incident)
     }
 
@@ -61,6 +64,7 @@ impl QueryCompilationAnswer {
             original_until = MessageValue::Timestamp(self.original_interval.until.clone())
         ));
         reasons.extend(CompilationCoverage::source_limitation(Some(self.source_state)));
+        reasons.extend(unknown_role(&self.basis_context, &self.result_context));
         reasons.extend(self.unresolved.iter().map(|gap| match gap {
             QueryCompilationGap::ActualExecutionPlan => message!("view.incident_history.compilation.gap.actual_plan"),
             QueryCompilationGap::RuntimeInputs => message!("view.incident_history.compilation.gap.inputs"),

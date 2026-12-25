@@ -3024,6 +3024,7 @@
   "view.unanswered.memory": "Session {session} waited{timed, select, yes { {time}} other {}} for the memory to run its query ({wait}).",
   "view.unanswered.no_blocker": "SQL Server didn't name the session that blocked it.",
   "view.unanswered.no_wait": "At that moment it wasn't waiting for anything.",
+  "view.unanswered.role_before": "{writable, select, yes {The database could be written to when this was read.} other {The database was read-only when this was read.}} The poll that found the incident didn't record this. If there was a failover in between, this answer is about the other role.",
   "view.unanswered.worker": "Session {session} waited{timed, select, yes { {time}} other {}} for a free worker thread ({wait}).",
   "view.waits.query_store.database_totals": "These are database totals from sys.dm_db_wait_stats and can't be tied to queries.",
   "view.waits.query_store.no_waits": "Query Store recorded no waits for this database's queries in the window.",

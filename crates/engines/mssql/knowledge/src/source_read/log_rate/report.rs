@@ -1,6 +1,7 @@
 //! The words of a log rate answer: what allowed the least, against the configured rate, and what to do about it.
 use super::{LogRateAnswer, LogRateLimit};
 use crate::resources::hyperscale_log_components::{HyperscaleLogComponent, role};
+use crate::source_read::unknown_role;
 use culprit_model::{
     Counter,
     derived_diagnosis::DerivedClaimKind,
@@ -75,7 +76,7 @@ impl LogRateLimit {
 }
 
 impl LogRateAnswer {
-    fn limitations(&self) -> [Message; 2] {
+    fn limitations(&self) -> impl Iterator<Item = Message> {
         [
             message!(
                 "view.hyperscale_log_components.answer.read_at",
@@ -83,6 +84,8 @@ impl LogRateAnswer {
             ),
             message!("view.hyperscale_log_components.limit.cause"),
         ]
+        .into_iter()
+        .chain(unknown_role(&self.basis_context, &self.result_context))
     }
 
     pub fn retained_explanation(&self) -> IncidentExplanation {
