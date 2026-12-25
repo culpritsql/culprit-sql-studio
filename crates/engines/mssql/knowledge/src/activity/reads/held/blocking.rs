@@ -9,7 +9,7 @@ use culprit_model::identity::{BlockingRequestState, FocusedRequestBinding, Focus
 use culprit_model::{ActivityKey, NativeActivityIdentity, ObservationBounds, Result, StateSourceCoverage};
 use culprit_protocol::activity::{
     ActivityWaitOwner, BlockingClosureDescription, BlockingClosureStatus, BlockingContextSelection, ChainAnswer,
-    MAX_ACTIVITY_LOCK_RESOURCES, MAX_BLOCKING_DEPTH, RequestWork,
+    ChainMember, MAX_ACTIVITY_LOCK_RESOURCES, MAX_BLOCKING_DEPTH, RequestWork,
 };
 use culprit_protocol::{CollectionBudget, CollectionStop, MAX_BLOCKING_LOOKUPS, MAX_BLOCKING_PARTICIPANTS};
 use std::collections::BTreeSet;
@@ -121,10 +121,10 @@ impl<R: SqlServerSession> ActivityReader<R> {
         Ok(FinalRequestCheck { state, at: Some(check.at.clone()) })
     }
 }
-fn answer_for<'a>(answers: &'a mut Vec<ChainAnswer>, key: &ActivityKey) -> &'a mut ChainAnswer {
-    let known = answers.iter().position(|answer| answer.key == *key);
+fn answer_for<'a>(answers: &'a mut Vec<ChainAnswer>, asked: &ChainMember) -> &'a mut ChainAnswer {
+    let known = answers.iter().position(|answer| answer.key == asked.key);
     let at = known.unwrap_or_else(|| {
-        answers.push(ChainAnswer::about(key.clone()));
+        answers.push(ChainAnswer::about(asked));
         answers.len() - 1
     });
     &mut answers[at]

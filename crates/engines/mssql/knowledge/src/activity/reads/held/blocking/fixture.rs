@@ -7,7 +7,7 @@ use crate::instance::fixture::{epoch, metadata as platform};
 use crate::row::{NativeRow, Val, replace};
 use crate::session::ReadResult;
 use crate::session::scripted::FakeRead;
-use culprit_protocol::activity::{ActivityFrame, ActivityWaitOwner};
+use culprit_protocol::activity::{ActivityFrame, ActivityWaitOwner, ChainMember};
 use culprit_protocol::request_work::RequestOrigin;
 use culprit_protocol::{CollectionBudget, SourceShutdown};
 
@@ -87,6 +87,11 @@ pub async fn native_lookup() -> BlockingLookup {
 /// What a poll makes of these sessions.
 pub async fn poll(sessions: Vec<NativeRow>) -> ActivityFrame<MssqlActivityPoint> {
     poll_of((3, 16, None), sessions).await
+}
+
+/// What a question about all of them says.
+pub async fn asked(sessions: Vec<NativeRow>) -> Vec<ChainMember> {
+    poll(sessions).await.rows.iter().map(ChainMember::of).collect()
 }
 
 async fn poll_of(server: Server<'_>, sessions: Vec<NativeRow>) -> ActivityFrame<MssqlActivityPoint> {

@@ -7,10 +7,12 @@ use crate::changing_modules::{alone, name_in_this_database};
 use crate::row::{NativeRow, integer, invalid_data, optional_text, text};
 use crate::session::{ReadError, stops_remaining_reads};
 use crate::sql_parameter::SqlParameter;
-use culprit_model::{ActivityKey, Result, derived_diagnosis::DerivedObjectKind, time::canonical_time};
+use culprit_model::{
+    Result, derived_diagnosis::DerivedObjectKind, time::canonical_time, wait_resources::ObservedWaitResource,
+};
 use culprit_protocol::{
     CollectionStop,
-    activity::{ChainAnswer, LockedObject, RequestPoint},
+    activity::{ChainAnswer, ChainMember, LockedObject},
 };
 use std::collections::BTreeSet;
 
@@ -57,15 +59,17 @@ impl Numbers {
 /// A lock that a session of the chain waited for when the poll saw it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WantedName {
-    key: ActivityKey,
+    asked: ChainMember,
+    resource: ObservedWaitResource,
     numbers: Numbers,
 }
 
 impl WantedName {
-    pub fn of<Session, Lock>(row: &RequestPoint<Session, Lock>) -> Option<Self> {
-        let wait = row.request_wait().filter(|_| row.waiting_on_lock == Some(true))?;
-        let numbers = wait.identified_resources.iter().find_map(|resource| Numbers::of(&resource.native.id))?;
-        Some(Self { key: row.key.clone(), numbers })
+    pub fn of(asked: &ChainMember) -> Option<Self> {
+        let wait = asked.lock_wait().filter(|_| asked.key.request.is_some())?;
+        let named = |resource: &ObservedWaitResource| Some((resource.clone(), Numbers::of(&resource.native.id)?));
+        let (resource, numbers) = wait.resources.iter().find_map(named)?;
+        Some(Self { asked: asked.clone(), resource, numbers })
     }
 }
 
@@ -105,15 +109,18 @@ fn kind(native: &str) -> DerivedObjectKind {
     }
 }
 
-fn named(row: &NativeRow) -> Result<(usize, LockedObject)> {
-    let ordinal = usize::try_from(integer(row, "ordinal")?).map_err(|_| invalid_data())?;
-    let object = LockedObject {
+fn ordinal(row: &NativeRow) -> Result<usize> {
+    usize::try_from(integer(row, "ordinal")?).map_err(|_| invalid_data())
+}
+
+fn named(row: &NativeRow, resource: &ObservedWaitResource) -> Result<LockedObject> {
+    Ok(LockedObject {
+        resource: resource.clone(),
         name: text(row, "name")?,
         index: optional_text(row, "index_name")?,
         kind: optional_text(row, "type")?.as_deref().map(kind),
         seen_at: canonical_time(&text(row, "read_at")?)?,
-    };
-    Ok((ordinal, object))
+    })
 }
 
 impl<R: SqlServerSession> ActivityReader<R> {
@@ -138,9 +145,12 @@ impl<R: SqlServerSession> ActivityReader<R> {
             Err(error) if stops_remaining_reads(&error) => return Err(error),
             Err(_) => return Ok(()),
         };
-        for (ordinal, object) in rows.iter().filter_map(|row| named(row).ok()) {
-            for lock in wanted.iter().filter(|lock| asked.get(ordinal) == Some(&lock.numbers)) {
-                super::answer_for(answers, &lock.key).waited_for = Some(object.clone());
+        for row in &rows {
+            let Some(numbers) = ordinal(row).ok().and_then(|ordinal| asked.get(ordinal)) else { continue };
+            for lock in wanted.iter().filter(|lock| lock.numbers == *numbers) {
+                if let Ok(object) = named(row, &lock.resource) {
+                    super::answer_for(answers, &lock.asked).waited_for = Some(object);
+                }
             }
         }
         Ok(())

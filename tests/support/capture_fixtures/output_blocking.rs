@@ -286,7 +286,7 @@ pub fn output_blocking_fixture(case: OutputBlockingCaseFixture) -> OutputBlockin
                 ),
             },
             Box::new(ActivityBlockingFocusResult {
-                chain: Vec::new(),
+                left_out: 0,
                 answers: Vec::new(),
                 focus: *focus,
                 binding: FocusedRequestBinding::Matched,

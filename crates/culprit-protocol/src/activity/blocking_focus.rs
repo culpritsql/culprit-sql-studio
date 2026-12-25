@@ -2,13 +2,12 @@
 //! An incomplete replay never makes a missing owner or a changed statement current.
 
 use super::{
-    ActivityFocusSource, ActivityIndex, ActivityLock, ActivityRequestFocus, BlockingClosureDescription,
-    BlockingClosureStatus, ChainAnswer, ChainMember, LockedObject, NativeSessionDetails, RequestPoint, RequestSession,
-    RequestWork, all_observed, chain::answers_question,
+    ActivityFocusSource, ActivityIndex, ActivityLock, ActivityRequestFocus, AskedChain, BlockingClosureDescription,
+    BlockingClosureStatus, ChainAnswer, LockedObject, NativeSessionDetails, RequestPoint, RequestSession, WorkKind,
+    all_observed,
+    chain::{are_valid, is_zero},
 };
-use crate::{
-    ActivitySnapshotDescription, DiagnosticEvidenceRef, NativeReadContext, request_work::FocusedRequestOutcome,
-};
+use crate::{ActivitySnapshotDescription, NativeReadContext, request_work::FocusedRequestOutcome};
 use culprit_model::{
     ActivityScopeBasis, ObservationBounds,
     error::ErrorCode,
@@ -24,11 +23,11 @@ use ts_rs::TS;
 #[engine_owners(api = culprit_model)]
 pub struct ActivityBlockingFocusResult<Row> {
     pub focus: ActivityRequestFocus<Row>,
-    /// The others of the chain that the question named.
-    #[serde(default = "Vec::new", skip_serializing_if = "Vec::is_empty")]
-    #[ts(as = "Option<Vec<ChainMember<Row>>>", optional)]
-    pub chain: Vec<ChainMember<Row>>,
-    /// What the rows of the question had named. It doesn't need the chain to be there still.
+    /// How many others of the chain the question had no room for. Those that it named stand in the request.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    #[ts(as = "Option<u32>", optional)]
+    pub left_out: u32,
+    /// What the server said about those whom the question named. It doesn't need the chain to be there still.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(as = "Option<Vec<ChainAnswer>>", optional)]
     pub answers: Vec<ChainAnswer>,
@@ -51,15 +50,15 @@ pub struct NativeBlockingRead<Row, Detail = ()> {
 }
 
 impl<Row, Detail> NativeBlockingRead<Row, Detail> {
-    pub fn receipt<Actor>(
+    pub fn receipt<N: RequestSession, L: ActivityLock>(
         &self,
-        focus: ActivityRequestFocus<Actor>,
-        chain: Vec<ChainMember<Actor>>,
-    ) -> ActivityBlockingFocusResult<Actor> {
+        focus: ActivityRequestFocus<RequestPoint<N, L>>,
+        chain: &AskedChain,
+    ) -> ActivityBlockingFocusResult<RequestPoint<N, L>> {
         ActivityBlockingFocusResult {
+            answers: focus.sort_answers(chain, self.answers.clone()),
+            left_out: chain.left_out,
             focus,
-            chain,
-            answers: self.answers.clone(),
             binding: self.outcome.binding,
             membership: self.outcome.membership,
             request_end: self.request_end,
@@ -87,19 +86,13 @@ impl<Row> ActivityBlockingFocusResult<Row> {
 }
 
 impl<N, L> ActivityBlockingFocusResult<RequestPoint<N, L>> {
-    /// The rows of the poll that the question named, and the receipt of each.
-    pub fn asked(&self) -> impl Iterator<Item = (&RequestPoint<N, L>, &DiagnosticEvidenceRef)> {
-        let own = (&self.focus.original, &self.focus.parent);
-        std::iter::once(own).chain(self.chain.iter().map(|member| (&member.original, &member.parent)))
-    }
-
-    /// What the read brought back for this row of a poll. The same session can have run something else in another poll.
+    /// What the server said about this row of a poll. The same session can have run something else in another poll.
     pub fn answer_about(&self, row: &RequestPoint<N, L>) -> Option<&ChainAnswer>
     where
         N: NativeSessionDetails,
     {
-        let was_asked = self.asked().any(|(asked, _)| asked.shows_the_same_work(row));
-        was_asked.then(|| self.answers.iter().find(|answer| answer.key == row.key))?
+        let name = Some(row.work_name()?);
+        self.answers.iter().find(|answer| answer.key == row.key && answer.ran == name)
     }
 
     /// The texts of what this row ran. The same statement has the same text, whichever session ran it.
@@ -107,19 +100,15 @@ impl<N, L> ActivityBlockingFocusResult<RequestPoint<N, L>> {
     where
         N: NativeSessionDetails,
     {
-        let work = row.work();
-        let runs_the_same = |asked: &&RequestPoint<N, L>| work != RequestWork::Unnamed && asked.work() == work;
-        let mut same = self.asked().map(|(asked, _)| asked).filter(runs_the_same);
-        self.answer_about(row).or_else(|| same.find_map(|asked| self.answer_about(asked)))
+        let name = row.work_name()?;
+        let is_shared = name.kind != WorkKind::LastRequest;
+        let mut same = self.answers.iter().filter(|answer| answer.ran.as_ref() == Some(&name));
+        self.answer_about(row).or_else(|| same.find(|_| is_shared))
     }
 
     /// The name of what somebody in the question waited for. Everybody who waits for the same thing gets it from there.
     pub fn object_behind(&self, resource: &ObservedWaitResource) -> Option<&LockedObject> {
-        let waited = |row: &RequestPoint<N, L>| {
-            row.wait.as_ref().is_some_and(|wait| wait.identified_resources.contains(resource))
-        };
-        let mut keys = self.asked().filter(|(row, _)| waited(row)).map(|(row, _)| &row.key);
-        keys.find_map(|key| self.answers.iter().find(|answer| answer.key == *key)?.waited_for.as_ref())
+        self.answers.iter().filter_map(|answer| answer.waited_for.as_ref()).find(|object| object.resource == *resource)
     }
 
     /// Whether one of those who had this lock changed the object itself. `None` if nobody listed the locks.
@@ -133,8 +122,7 @@ impl<N, L> ActivityBlockingFocusResult<RequestPoint<N, L>> {
 impl<N: RequestSession, L: ActivityLock> ActivityBlockingFocusResult<RequestPoint<N, L>> {
     pub fn is_valid_header(&self, snapshot: &ActivitySnapshotDescription) -> bool {
         self.focus.is_blocking_focus()
-            && self.focus.accepts_chain(&self.chain)
-            && answers_question(&self.answers, self.asked().map(|(row, _)| row))
+            && are_valid(&self.answers)
             && snapshot.is_valid()
             && !snapshot.coverage.complete_scope
             && self.closure.is_valid()

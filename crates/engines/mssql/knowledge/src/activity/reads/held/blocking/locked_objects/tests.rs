@@ -1,4 +1,4 @@
-use super::super::fixture::{lookup_of, owner, poll, reader, replies, waiter};
+use super::super::fixture::{asked, lookup_of, owner, reader, replies, waiter};
 use super::super::{BlockingRead, ChainEnd};
 use super::*;
 use crate::activity::blocking::BlockingLookup;
@@ -39,10 +39,10 @@ async fn follow_up(
     mode: &str,
     names: Vec<ReadResult<Vec<NativeRow>>>,
 ) -> (Result<BlockingRead>, u32) {
-    let frame = poll(sessions.clone()).await;
+    let asked = asked(sessions.clone()).await;
     let lookup = BlockingLookup {
-        ends: ChainEnd::all_in(&frame.rows.iter().collect::<Vec<_>>()),
-        locks: frame.rows.iter().filter_map(WantedName::of).collect(),
+        ends: ChainEnd::all_in(&asked),
+        locks: asked.iter().filter_map(WantedName::of).collect(),
         ..lookup_of(sessions[0].clone()).await
     };
     let mut line = recorded("8v");
@@ -97,6 +97,7 @@ async fn everybody_who_waits_for_a_procedure_that_is_being_changed_gets_its_name
         let object = about(&read, session).waited_for.as_ref().unwrap();
         assert_eq!((object.name.as_str(), object.kind), ("dbo.place_order", Some(DerivedObjectKind::Procedure)));
         assert_eq!(object.seen_at, "2026-11-13T11:00:02.123456700Z");
+        assert_eq!(object.resource.native.id, PROCEDURE.trim());
     }
     let held = about(&read, "55").held.as_ref().unwrap();
     let mode = held.mode.as_ref().unwrap();
@@ -138,10 +139,10 @@ async fn a_name_that_is_missing_costs_nothing_else() {
 #[tokio::test]
 async fn nobody_asks_for_names_without_a_lock_that_has_one() {
     let mut reader = reader(vec![], CollectionBudget::default());
-    let frame = poll(vec![waiting(42, 55, "PAGELATCH_EX", "5:1:128"), owner()]).await;
-    let none = frame.rows.iter().filter_map(WantedName::of).collect::<Vec<_>>();
-    let frame = poll(vec![waiting(42, 55, "LCK_M_SCH_S", PROCEDURE), owner()]).await;
-    let one = frame.rows.iter().filter_map(WantedName::of).collect::<Vec<_>>();
+    let page = asked(vec![waiting(42, 55, "PAGELATCH_EX", "5:1:128"), owner()]).await;
+    let procedure = asked(vec![waiting(42, 55, "LCK_M_SCH_S", PROCEDURE), owner()]).await;
+    let wanted = |asked: &[ChainMember]| asked.iter().filter_map(WantedName::of).collect::<Vec<_>>();
+    let (none, one) = (wanted(&page), wanted(&procedure));
     assert_eq!((none.len(), one.len()), (0, 1));
     let mut answers = Vec::new();
     reader.name_locked_objects(&none, false, &mut answers).await.unwrap();

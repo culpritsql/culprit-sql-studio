@@ -12,7 +12,7 @@ use ts_rs::TS;
 
 use super::{
     ActivityBlockingStatus, ActivityCounters, ActivityFrameEntry, ActivityFrameParticipant, ActivityLock, ActivityWait,
-    ActivityWaitOwner, PreviousRequest, RequestCode, RequestWork,
+    ActivityWaitOwner, PreviousRequest, RequestCode, RequestWork, WorkName,
 };
 
 /// Only native sessions whose engine is fixed by their type grant unscoped generation authority.
@@ -152,18 +152,12 @@ impl<Session, Lock> ActivityPoint<Session, Lock> {
         is_named && self.session_context.remembers_ended_work()
     }
 
-    /// Whether both rows show the same session with the same statement, or idle after the same request.
-    pub fn shows_the_same_work(&self, other: &Self) -> bool
+    /// What tells the work of this row from what the same session did before and after.
+    pub fn work_name(&self) -> Option<WorkName>
     where
         Session: ActivitySession,
     {
-        self.key == other.key
-            && match (self.work(), other.work()) {
-                (RequestWork::Unnamed, RequestWork::Unnamed) => {
-                    self.last_request().is_some() && self.last_request() == other.last_request()
-                }
-                (work, others) => work == others,
-            }
+        WorkName::of(self.work(), self.last_request())
     }
 
     pub fn work(&self) -> RequestWork<'_> {

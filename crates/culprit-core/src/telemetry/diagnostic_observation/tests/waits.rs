@@ -7,7 +7,8 @@ use culprit_checks::blocking::EarlierRead;
 use culprit_model::{Counter, EngineId, plan::DefinitionPayload};
 use culprit_portable_roster::engine_ids::{MYSQL, POSTGRES, YUGABYTE};
 use culprit_protocol::{
-    ActivityWaitOwner, DiagnosticAnalysisStatus, UnknownWaitOwner, activity::ChainAnswer,
+    ActivityWaitOwner, DiagnosticAnalysisStatus, UnknownWaitOwner,
+    activity::{ChainAnswer, ChainMember},
     collector_fleet::DiagnosticAnalysisIssue,
 };
 
@@ -265,11 +266,11 @@ fn a_new_case_with_a_known_statement_says_which_read_has_its_text() {
     let [(_, DiagnosticFocus::Blocking { focus, .. })] = first.focuses.as_slice() else { panic!("one question") };
     let answer = ChainAnswer {
         statement: DefinitionPayload::from_redacted_text("UPDATE orders SET paid = ?".into()),
-        ..ChainAnswer::about(focus.original.key.clone())
+        ..ChainAnswer::about(&ChainMember::of(&focus.original))
     };
     let (_, result, _) = crate::telemetry::blocking_fixture(true);
     let result =
-        ActivityBlockingFocusResult { focus: focus.as_ref().clone(), chain: vec![], answers: vec![answer], ..result };
+        ActivityBlockingFocusResult { focus: focus.as_ref().clone(), left_out: 0, answers: vec![answer], ..result };
     let (mut before, mut capture) = (first.checkpoint.clone(), first.checkpoint.input.clone());
     capture.capture.observation_id = "texts".into();
     let watch = before.watch.as_mut().unwrap();

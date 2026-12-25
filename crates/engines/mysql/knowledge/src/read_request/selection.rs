@@ -8,7 +8,7 @@ use crate::{
 use culprit_model::Result;
 use culprit_protocol::{
     CollectionRequestFields, CollectionSubject, DatasetFields, LocalResourceReadScope,
-    activity::{ActivityLock, ActivityRequestFocus, ChainMember, RequestPoint, RequestSession},
+    activity::{ActivityLock, ActivityRequestFocus, AskedChain, RequestPoint, RequestSession},
     collection_selection::CollectionSelection,
     source_read::{SelectedRead, SourceReadExecutionScope},
 };
@@ -74,10 +74,13 @@ impl ReadKind {
     }
 }
 
+/// A question about metadata locks names nobody but the request itself.
+static NOBODY: AskedChain = AskedChain::none();
+
 /// Acquisition and publication open the same parent and local execution pair.
 pub struct BlockingSelection<'a, Row, Focus> {
     pub focus: &'a ActivityRequestFocus<Row>,
-    pub chain: &'a [ChainMember<Row>],
+    pub chain: &'a AskedChain,
     pub metadata: Option<(&'a Focus, &'a LocalResourceReadScope)>,
 }
 
@@ -93,7 +96,7 @@ impl BlockingDetail {
             (Self::MetadataLocks, CollectionSelection::SourceRead { focus, execution }) => {
                 let SourceReadExecutionScope::Local(local) = execution.as_ref() else { return None };
                 let request = focus.metadata_lock_request()?;
-                Some(BlockingSelection { focus: request, chain: &[], metadata: Some((focus, local)) })
+                Some(BlockingSelection { focus: request, chain: &NOBODY, metadata: Some((focus, local)) })
             }
             _ => None,
         }

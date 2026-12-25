@@ -272,7 +272,7 @@ pub(crate) fn receipt(point: &Point) -> DiagnosticEvidenceRef {
 pub(crate) fn focus_on(waiter: &Point) -> ActivityBlockingFocusResult<Point> {
     let context = context();
     ActivityBlockingFocusResult {
-        chain: Vec::new(),
+        left_out: 0,
         answers: Vec::new(),
         focus: ActivityRequestFocus {
             parent: receipt(waiter),

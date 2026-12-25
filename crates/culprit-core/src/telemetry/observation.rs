@@ -3,7 +3,7 @@
 export_bindings!(CollectionDescription,);
 
 use crate::telemetry::MetadataLockContextReceipt;
-use culprit_protocol::source_observation::SampleScope;
+use culprit_protocol::{activity::AskedChain, source_observation::SampleScope};
 
 use super::{
     ActivityBlockingFocusResult, ActivityFrameEvidence, ActivityRequestFocus, CurrentRequestWorkProfile, Deserialize,
@@ -108,8 +108,9 @@ impl CollectionDescription {
 
     pub fn diagnostic_focus(&self) -> Option<DiagnosticFocus> {
         match &self.observation {
+            // The others of the chain stand only in the request.
             SourceObservation::Activity { header: Some(ActivityCaptureHeader::FocusedBlocking { result }), .. } => {
-                Some(DiagnosticFocus::Blocking { focus: Box::new(result.focus.clone()), chain: result.chain.clone() })
+                Some(DiagnosticFocus::Blocking { focus: Box::new(result.focus.clone()), chain: AskedChain::none() })
             }
             SourceObservation::Snapshot {
                 header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader { profile: Some(_), result })),

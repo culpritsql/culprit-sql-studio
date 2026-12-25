@@ -12,8 +12,9 @@ use culprit_model::{
 use culprit_protocol::{
     ActivityWaitOwner, DiagnosticEvidenceRef,
     activity::{
-        ActivityBlockingFocusResult, ActivityFrameEvidence, ActivityIndex, ActivityLock, ChainAnswer, ChainMember,
-        LockTaker, MAX_CHAIN_MEMBERS, NativeSessionDetails, PreviousRequest, RequestCode, RequestPoint, RequestWork,
+        ActivityBlockingFocusResult, ActivityFrameEvidence, ActivityIndex, ActivityLock, ActivitySession, AskedChain,
+        ChainAnswer, ChainMember, LockTaker, NativeSessionDetails, PreviousRequest, RequestCode, RequestPoint,
+        RequestWork,
     },
     blocking::{WaitNode, WaitPosition},
     derived_diagnosis::participants::{
@@ -119,10 +120,12 @@ pub fn taking_part<N: NativeSessionDetails + Clone, L: ActivityLock + Clone>(
 
 /// The others of the chain that a follow-up asks about. Those who blocked come first, because one question has room for
 /// few of them. Of those who only wait and all run the same, one is enough: its text is the text of all.
+///
+/// A server that forgets what has ended can't answer, so nobody is asked about there.
 pub fn rest_of_the_chain<N: NativeSessionDetails + Clone, L: ActivityLock + Clone>(
     seen: &SeenAt<'_, '_, RequestPoint<N, L>>,
     key: &ActivityKey,
-) -> Vec<ChainMember<RequestPoint<N, L>>> {
+) -> AskedChain {
     let waits = Waits::for_anything(seen.index, seen.sees_every_session);
     let (_, candidates) = candidates(seen, &waits, key, None);
     let mut known: Vec<_> = seen.index.by_key().get(key).map(|row| row.work()).into_iter().collect();
@@ -131,11 +134,12 @@ pub fn rest_of_the_chain<N: NativeSessionDetails + Clone, L: ActivityLock + Clon
         let Some(row) = one.row.filter(|row| row.key != *key) else { continue };
         let is_new = row.work() == RequestWork::Unnamed || !known.contains(&row.work());
         known.push(row.work());
-        let Some(parent) = seen.receipts.get(&row.key).filter(|_| one.waiters > 0 || is_new) else { continue };
-        others.push(ChainMember { parent: (*parent).clone(), original: row.clone() });
+        let forgets = row.session_context.as_ref().is_some_and(|session| !session.remembers_ended_work());
+        if !forgets && (one.waiters > 0 || is_new) {
+            others.push(ChainMember::of(row));
+        }
     }
-    others.truncate(MAX_CHAIN_MEMBERS - 1);
-    others
+    AskedChain::of(others)
 }
 
 /// The groups of a case, and everybody in it.

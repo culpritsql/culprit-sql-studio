@@ -6,12 +6,11 @@ use crate::activity::locks::MssqlObjectLockMode;
 use crate::request_work::lock_proof::{self as proof, LockHead, NotTried, ShownBy, UnknownTaker, lock_takers};
 use crate::rights;
 use culprit_model::{
-    ActivityKey, Result, derived_diagnosis::DerivedLockBasis, error::SourceRefusal,
-    wait_resources::ObservedWaitResource,
+    Result, derived_diagnosis::DerivedLockBasis, error::SourceRefusal, wait_resources::ObservedWaitResource,
 };
 use culprit_protocol::{
     CollectionStop,
-    activity::{ActivityWait, ChainAnswer, HeldLock, HeldLockMode, LockTaker, NativeSessionDetails, RequestPoint},
+    activity::{AskedWait, ChainAnswer, ChainMember, HeldLock, HeldLockMode, LockTaker},
     derived_diagnosis::participants::DerivedUnproven,
 };
 
@@ -36,54 +35,49 @@ const LOCK_KINDS: [&str; 14] = [
 /// A session that waits for nobody while others wait for a lock of it, as the poll saw it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ChainEnd {
-    key: ActivityKey,
+    asked: ChainMember,
     head: Result<LockHead, UnknownTaker>,
-    transaction: Option<String>,
     wait_type: String,
     resource: Option<ObservedWaitResource>,
     kind: Option<&'static str>,
 }
 
 impl ChainEnd {
-    pub fn all_in<N: NativeSessionDetails, L>(rows: &[&RequestPoint<N, L>]) -> Vec<Self> {
-        let lock_waits =
-            rows.iter().filter(|row| row.waiting_on_lock == Some(true)).filter_map(|row| row.wait.as_ref());
-        let lock_waits = lock_waits.collect::<Vec<_>>();
-        let waits_for_nobody = |row: &&&RequestPoint<N, L>| row.wait.as_ref().is_none_or(|wait| wait.owners.is_empty());
-        let ends = rows.iter().filter(waits_for_nobody).filter_map(|end| {
-            let is_named = |wait: &&&ActivityWait<L>| {
-                wait.owners.iter().any(|owner| owner.session().as_ref() == Some(&end.key.session))
-            };
-            let mut asked = lock_waits.iter().filter(is_named).map(|wait| Self::new(end, wait));
-            let first = asked.next()?;
+    pub fn all_in(asked: &[ChainMember]) -> Vec<Self> {
+        let lock_waits = asked.iter().filter_map(ChainMember::lock_wait).collect::<Vec<_>>();
+        let waits_for_nobody = |one: &&ChainMember| one.wait.as_ref().is_none_or(|wait| wait.owners.is_empty());
+        let ends = asked.iter().filter(waits_for_nobody).filter_map(|end| {
+            let is_named =
+                |wait: &&&AskedWait| wait.owners.iter().any(|owner| owner.session().as_ref() == Some(&end.key.session));
+            let mut waits = lock_waits.iter().filter(is_named).map(|wait| Self::new(end, wait));
+            let first = waits.next()?;
             // The others can wait for a lock that is easier to judge.
-            Some(if first.head.is_ok() { first } else { asked.find(|next| next.head.is_ok()).unwrap_or(first) })
+            Some(if first.head.is_ok() { first } else { waits.find(|next| next.head.is_ok()).unwrap_or(first) })
         });
         ends.collect()
     }
 
-    fn new<N: NativeSessionDetails, L>(end: &RequestPoint<N, L>, wait: &ActivityWait<L>) -> Self {
+    fn new(end: &ChainMember, wait: &AskedWait) -> Self {
         let wait_type = wait.native_type.clone().unwrap_or_default();
-        let observed = wait.identified_resources.first();
+        let observed = wait.resources.first();
         let resource = observed.map(|resource| resource.native.id.as_str());
-        let head = match (end.open_transaction(), resource) {
+        let head = match (end.transaction.as_deref(), resource) {
             (Some(transaction), Some(resource)) => match end.last_request() {
                 Some((began, _)) => LockHead::idle(&end.key, began, transaction, &wait_type, resource),
-                None => LockHead::new(&end.key, end.statement_identity.as_ref(), transaction, &wait_type, resource),
+                None => LockHead::new(&end.key, end.statement.as_ref(), transaction, &wait_type, resource),
             },
             _ => Err(UnknownTaker::Unclear),
         };
         let named = resource.and_then(|resource| resource.split(':').next());
         let kind = LOCK_KINDS.into_iter().find(|kind| Some(*kind) == named);
-        let transaction = end.open_transaction().map(str::to_owned);
-        Self { key: end.key.clone(), head, transaction, wait_type, resource: observed.cloned(), kind }
+        Self { asked: end.clone(), head, wait_type, resource: observed.cloned(), kind }
     }
 
     /// SQL Server was asked about the transaction that the poll had seen, so it is the same one.
     fn held(&self, seen_at: &str, mode: Option<MssqlObjectLockMode>) -> Option<HeldLock> {
         Some(HeldLock {
             seen_at: seen_at.into(),
-            transaction: self.transaction.clone()?,
+            transaction: self.asked.transaction.clone()?,
             resource: self.resource.clone()?,
             mode: mode.map(|mode| HeldLockMode {
                 changes_object: mode == MssqlObjectLockMode::SchemaModification,
@@ -169,7 +163,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
                 Err(reason) => (proof::LockTaker::Unknown(reason.clone()), None),
             };
             let has_lock = mode.is_some() || !matches!(taker, proof::LockTaker::Unknown(_));
-            let answer = super::answer_for(answers, &end.key);
+            let answer = super::answer_for(answers, &end.asked);
             answer.held = read_at.as_deref().filter(|_| has_lock).and_then(|at| end.held(at, mode));
             answer.lock = Some(end.answer(taker));
         }

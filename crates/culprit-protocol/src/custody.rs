@@ -11,7 +11,9 @@ pub(crate) mod canonical;
 pub use canonical::{DiagnosticOriginalRow, DiagnosticOriginals};
 pub(super) mod original_receipts;
 mod response;
+mod saved_manifest;
 pub use response::{RequiredRows, ResponseRows};
+pub use saved_manifest::SavedInvestigation;
 
 pub const EXPORT_FORMAT_VERSION: u32 = 97;
 pub const REPRESENTATION_VERSION: u32 = 8;
@@ -39,7 +41,7 @@ pub struct CollectedFile {
     pub sha256: Option<String>,
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
+#[derive(TS, Clone, Debug)]
 pub struct CollectionManifest<Request, Investigation, Description, ReadMetrics> {
     pub format_version: u32,
     pub capture: CaptureIdentity,
@@ -47,7 +49,6 @@ pub struct CollectionManifest<Request, Investigation, Description, ReadMetrics> 
     pub finished_at: Option<String>,
     pub request: Request,
     /// Admitted owner provenance, written before credentials or native source description are requested.
-    #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub investigation: Option<Investigation>,
     pub description: Option<Description>,
@@ -57,7 +58,6 @@ pub struct CollectionManifest<Request, Investigation, Description, ReadMetrics> 
     pub source_queries: u32,
     pub read_metrics: Option<ReadMetrics>,
     /// Where a read that ended early was. None in a complete capture.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub stopped_read: Option<culprit_model::error::StoppedRead>,
     pub directory_synced: bool,

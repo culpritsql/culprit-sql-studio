@@ -5,10 +5,10 @@ use super::super::{ActivityFrame, ActivityReader, ActivityRecord, RequestLocator
 use crate::request_work::{mssql_module, mssql_request_code};
 use crate::statement_texts::{StatementText, WantedText, statement_texts};
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
-use culprit_model::{ActivityKey, NativeIdentity, Result};
+use culprit_model::{NativeIdentity, Result};
 use culprit_protocol::CollectionStop;
 use culprit_protocol::activity::{
-    ChainAnswer, CodeContent, CodeIdentity, CodePhase, NativeSessionDetails, RequestCode, RequestPoint, RequestWork,
+    ChainAnswer, ChainMember, CodeContent, CodeIdentity, CodePhase, RequestCode, RequestWork,
 };
 
 /// Enough for 4,096 characters of a statement. An incident shows no more.
@@ -17,7 +17,7 @@ const LARGEST_TEXT: u32 = 8 * 1024;
 /// What the poll had recorded of one session of the chain.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RecordedWork {
-    pub key: ActivityKey,
+    asked: ChainMember,
     work: Work,
 }
 
@@ -35,16 +35,16 @@ enum Work {
 
 impl RecordedWork {
     /// `None` if SQL Server had named nothing that can be looked up.
-    pub fn of<Session: NativeSessionDetails, Lock>(row: &RequestPoint<Session, Lock>) -> Option<Self> {
-        let work = match row.work() {
+    pub fn of(asked: &ChainMember) -> Option<Self> {
+        let work = match asked.work() {
             RequestWork::Statement(statement) => Work::Statement(statement.clone()),
             RequestWork::Code(code) => Work::Code(code.clone()),
             RequestWork::Unnamed => {
-                let (began, ended) = row.last_request()?;
+                let (began, ended) = asked.last_request()?;
                 Work::LastBatch { began: began.into(), ended: ended.into() }
             }
         };
-        Some(Self { key: row.key.clone(), work })
+        Some(Self { asked: asked.clone(), work })
     }
 
     fn recorded(&self) -> RequestWork<'_> {
@@ -59,7 +59,7 @@ impl RecordedWork {
     fn is_shown_by(&self, row: &ActivityRecord) -> bool {
         let named = self.recorded();
         named != RequestWork::Unnamed
-            && row.facts.key == self.key
+            && row.facts.key == self.asked.key
             && row.facts.work() == named
             && row.current_sql.text().is_some()
     }
@@ -70,7 +70,9 @@ impl RecordedWork {
             // The text of a whole procedure says little about the one statement that waited.
             Work::Code(code) if self.is_module() => Some(WantedText::name(code)),
             Work::Code(code) => Some(WantedText::batch(code, LARGEST_TEXT)),
-            Work::LastBatch { began, ended } => WantedText::last_batch(&self.key.session, began, ended, LARGEST_TEXT),
+            Work::LastBatch { began, ended } => {
+                WantedText::last_batch(&self.asked.key.session, began, ended, LARGEST_TEXT)
+            }
         }
     }
 
@@ -108,7 +110,7 @@ impl RecordedWork {
                 _ => DefinitionPayload::Unavailable { reason: PayloadUnavailable::Missing },
             },
         };
-        ChainAnswer { statement, code, ..ChainAnswer::about(self.key.clone()) }
+        ChainAnswer { statement, code, ..ChainAnswer::about(&self.asked) }
     }
 }
 

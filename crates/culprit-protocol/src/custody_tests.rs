@@ -1,4 +1,7 @@
-use crate::{CollectionManifest, ExportedRecord, TelemetryRange, TelemetryStream, batch_id, canonical_time};
+use crate::{
+    CollectionManifest, ExportedRecord, SavedInvestigation, TelemetryRange, TelemetryStream, batch_id, canonical_time,
+};
+use culprit_model::Result;
 use serde_json::Value;
 
 #[test]
@@ -27,6 +30,24 @@ fn unsupported_original_versions_are_refused_before_the_native_record() {
     }
 }
 
+#[derive(Clone, Debug, PartialEq)]
+struct Proof {
+    of: String,
+    question: Value,
+}
+
+impl SavedInvestigation<Value> for Proof {
+    type Saved = String;
+
+    fn save(&self, _: &Value) -> String {
+        self.of.clone()
+    }
+
+    fn restore(of: String, request: &Value) -> Result<Self> {
+        Ok(Self { of, question: request.clone() })
+    }
+}
+
 #[test]
 fn manifest_keeps_nulls_and_omits_only_absent_investigation_provenance() {
     let bytes = concat!(
@@ -38,14 +59,16 @@ fn manifest_keeps_nulls_and_omits_only_absent_investigation_provenance() {
         r#""plans":{"required":0,"resolved":0,"unresolved":0},"unavailable_payloads":0,"#,
         r#""integrity_complete":false,"complete":false,"activity":null}}"#,
     );
-    type Manifest = CollectionManifest<Value, Value, Value, Value>;
+    type Manifest = CollectionManifest<Value, Proof, Value, Value>;
     let mut manifest: Manifest = serde_json::from_str(bytes).unwrap();
     assert!(manifest.references.is_valid());
     assert_eq!(serde_json::to_string(&manifest).unwrap(), bytes);
-    manifest.investigation = Some(serde_json::json!({ "proof": "fixture" }));
-    let expected =
-        bytes.replacen(r#""description":null"#, r#""investigation":{"proof":"fixture"},"description":null"#, 1);
+    // The request stands beside it, so the file says it once and the reader still gets the whole question.
+    let proof = Proof { of: "fixture".into(), question: manifest.request.clone() };
+    manifest.investigation = Some(proof.clone());
+    let expected = bytes.replacen(r#""description":null"#, r#""investigation":"fixture","description":null"#, 1);
     assert_eq!(serde_json::to_string(&manifest).unwrap(), expected);
+    assert_eq!(serde_json::from_str::<Manifest>(&expected).unwrap().investigation, Some(proof));
 }
 
 #[test]

@@ -11,6 +11,8 @@ mod outbox_capture;
 mod performance_routes;
 #[cfg(test)]
 mod profile_tests;
+#[cfg(all(test, feature = "collector", debug_assertions))]
+mod question_room;
 #[cfg(test)]
 mod recipe_contract_tests;
 pub(crate) mod recipes;

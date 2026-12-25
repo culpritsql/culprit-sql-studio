@@ -391,7 +391,12 @@ fn export_protocol_declarations() {
     activity::LockWait::<()>::export(&config).unwrap();
     activity::NativeBlockingOwnerContext::export(&config).unwrap();
     activity::NativeRelationLockEdge::export(&config).unwrap();
-    activity::ChainMember::<()>::export(&config).unwrap();
+    activity::AskedChain::export(&config).unwrap();
+    activity::AskedWait::export(&config).unwrap();
+    activity::ChainMember::export(&config).unwrap();
+    activity::EndedRequest::export(&config).unwrap();
+    activity::WorkKind::export(&config).unwrap();
+    activity::WorkName::export(&config).unwrap();
     activity::ChainAnswer::export(&config).unwrap();
     activity::HeldLock::export(&config).unwrap();
     activity::HeldLockMode::export(&config).unwrap();

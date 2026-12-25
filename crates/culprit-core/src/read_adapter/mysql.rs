@@ -266,7 +266,7 @@ fn bind_mysql_blocking(read: BlockingCapture, request: &CollectionRequest) -> Re
     use crate::telemetry::MetadataLockContextDescription;
     let selected = read.detail.selection(&request.selection).ok_or_else(|| CollectionStop::SourceChanged.error())?;
     let focus = selected.focus;
-    let result = read.receipt(focus.clone(), selected.chain.to_vec());
+    let result = read.receipt(focus.clone(), selected.chain);
     let culprit_protocol::activity::ActivityFrame { context, snapshot, rows } = read.frame;
     if request.budget.max_snapshot_rows != read.closure.max_participants
         || snapshot.epoch.as_deref() != Some(focus.epoch.as_str())

@@ -1,4 +1,4 @@
-use super::super::fixture::{lookup_of, owner, poll, reader, replies, waiter};
+use super::super::fixture::{asked, lookup_of, owner, reader, replies, waiter};
 use super::super::{BlockingRead, RecordedWork};
 use super::*;
 use crate::activity::blocking::BlockingLookup;
@@ -37,7 +37,7 @@ fn running(session: i64) -> NativeRow {
 }
 
 async fn ends(sessions: Vec<NativeRow>) -> Vec<ChainEnd> {
-    ChainEnd::all_in(&poll(sessions).await.rows.iter().collect::<Vec<_>>())
+    ChainEnd::all_in(&asked(sessions).await)
 }
 
 /// Nothing here needs SQL Server.
@@ -51,10 +51,10 @@ async fn without_a_query(sessions: Vec<NativeRow>) -> Vec<ChainAnswer> {
 
 /// The whole follow-up, in which every session of the poll is gone and SQL Server still knows the texts.
 async fn follow_up(sessions: Vec<NativeRow>, last: Vec<ReadResult<Vec<NativeRow>>>) -> (BlockingRead, u32) {
-    let frame = poll(sessions.clone()).await;
+    let asked = asked(sessions.clone()).await;
     let lookup = BlockingLookup {
-        recorded: frame.rows.iter().filter_map(RecordedWork::of).collect(),
-        ends: ChainEnd::all_in(&frame.rows.iter().collect::<Vec<_>>()),
+        recorded: asked.iter().filter_map(RecordedWork::of).collect(),
+        ends: ChainEnd::all_in(&asked),
         ..lookup_of(sessions[0].clone()).await
     };
     let mut values = replies(vec![], false, false);
@@ -87,7 +87,7 @@ async fn only_a_session_that_waits_for_nobody_and_holds_up_others_is_the_end_of_
         vec![waiting(42, 44, "LCK_M_X", Some(ROW)), waiting(44, 55, "LCK_M_X", Some(ROW)), owner(), running(60)];
     let found = ends(chain).await;
     let [end] = found.as_slice() else { panic!("{found:?}") };
-    assert_eq!(end.key.session.id, "55");
+    assert_eq!(end.asked.key.session.id, "55");
     assert!(end.head.is_ok());
     let on_a_page = waiting(42, 55, "PAGELATCH_EX", Some("5:1:128"));
     assert!(ends(vec![on_a_page, owner()]).await.is_empty(), "it waits for no lock");

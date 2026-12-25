@@ -23,7 +23,7 @@ pub use cases::{OpenCase, WaitCase};
 pub use earlier_texts::{EarlierRead, about_earlier_texts, earlier_texts};
 pub(crate) use focus::focused_root;
 pub use graph::analyze_graph_in;
-pub use missing_texts::about_missing_texts;
+pub use missing_texts::{about_left_out, about_missing_texts};
 pub use output::output_blocking;
 pub(crate) use participants::with_blocking_roles;
 pub use queue::metadata_queue;

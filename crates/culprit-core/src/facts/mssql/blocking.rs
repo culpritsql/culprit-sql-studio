@@ -2,12 +2,12 @@
 
 use super::capture_binding::CaptureBinding;
 use crate::{read_adapter::FrozenObservation, telemetry::*};
-use culprit_model::error::Result;
-use culprit_model::error_detail::CollectionStop;
+use culprit_model::{error::Result, error_detail::CollectionStop};
 use culprit_mssql::activity::blocking::{BlockingLookup, BlockingRead, SOURCE};
 use culprit_mssql::activity::reads::held::telemetry::participants::BlockingRequest;
+use culprit_protocol::activity::AskedChain;
 
-pub fn blocking_lookup(focus: &ActivityRequestFocus, chain: &[ChainMember]) -> Result<BlockingLookup> {
+pub fn blocking_lookup(focus: &ActivityRequestFocus, chain: &AskedChain) -> Result<BlockingLookup> {
     BlockingLookup::from_focus(focus, chain)
 }
 
@@ -15,7 +15,7 @@ fn bind_blocking(read: BlockingRead, request: &CollectionRequest) -> Result<Froz
     let CollectionSelection::Activity { focus: Some(focus), chain } = &request.selection else {
         return Err(CollectionStop::InvalidPage.error());
     };
-    let result = read.receipt(focus.as_ref().clone(), chain.clone());
+    let result = read.receipt(focus.as_ref().clone(), chain);
     let frame = read.frame;
     crate::read_adapter::blocking_frame(
         request,

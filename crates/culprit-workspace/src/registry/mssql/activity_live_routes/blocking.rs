@@ -17,7 +17,7 @@ use culprit_model::{
 use culprit_mssql::activity::reads::held::fixture::{details, with_session};
 use culprit_protocol::{
     CollectionBudget, CollectionSubject, DiagnosticEvidenceRef, SourceShutdown, TelemetryStream,
-    activity::{BlockingClosureStatus, ChainAnswer, LockTaker},
+    activity::{AskedChain, BlockingClosureStatus, ChainAnswer, ChainMember, LockTaker},
     derived_diagnosis::participants::DerivedUnproven,
 };
 use serde_json::json;
@@ -139,7 +139,7 @@ async fn blocking_focus() -> ActivityRequestFocus {
 }
 
 /// The question that a poll of these sessions leads to: about the request of session 42, and the others beside it.
-async fn chain_of(sessions: Vec<NativeRow>) -> (ActivityRequestFocus, Vec<ChainMember>) {
+async fn chain_of(sessions: Vec<NativeRow>) -> (ActivityRequestFocus, AskedChain) {
     let mut values = bound();
     values.push(Ok(sessions));
     values.extend(bound());
@@ -169,10 +169,10 @@ async fn chain_of(sessions: Vec<NativeRow>) -> (ActivityRequestFocus, Vec<ChainM
         let manifest = digest(b"scripted-blocking-manifest");
         let parent = DiagnosticEvidenceRef::from_export(&description, &manifest, &row, ordinal as u32).unwrap();
         let TelemetryRecord::Activity(original) = record else { panic!("expected activity record") };
-        ChainMember { parent, original: *original }
+        (parent, *original)
     });
-    let (asked, others): (Vec<_>, Vec<_>) = recorded.partition(|row| row.original.key.session.id == "42");
-    let [ChainMember { parent, original: current }] = <[_; 1]>::try_from(asked).unwrap();
+    let (asked, others): (Vec<_>, Vec<_>) = recorded.partition(|(_, row)| row.key.session.id == "42");
+    let [(parent, current)] = <[_; 1]>::try_from(asked).unwrap();
     let snapshot = description.observation.activity().unwrap();
     let focus = ActivityRequestFocus {
         parent,
@@ -186,7 +186,8 @@ async fn chain_of(sessions: Vec<NativeRow>) -> (ActivityRequestFocus, Vec<ChainM
         original: current,
     };
     assert!(focus.matches_parent(&description, &focus.original, &focus.parent));
-    (focus, others)
+    let chain = AskedChain::of(others.iter().map(|(_, row)| ChainMember::of(row)));
+    (focus, chain)
 }
 
 fn blocking_request(focus: ActivityRequestFocus, budget: CollectionBudget) -> CollectionRequest {

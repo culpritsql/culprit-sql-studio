@@ -106,6 +106,8 @@ pub(super) struct Server {
     since: DateTime<Utc>,
     /// One census each. Later ones find nobody waiting.
     pub(super) waits: Vec<Vec<Wait>>,
+    /// What a poll shows of every session, for a test that needs more than the usual columns.
+    pub(super) as_polled: fn(NativeRow) -> NativeRow,
     first_census: Option<DateTime<Utc>>,
     pub(super) censuses: usize,
     /// With it, every census finds requests that have only just begun to wait.
@@ -132,6 +134,7 @@ impl Server {
             edition: AZURE,
             since,
             waits,
+            as_polled: |row| row,
             first_census: None,
             censuses: 0,
             hour: None,
@@ -275,7 +278,7 @@ impl Server {
                 let waits = self.waits.get(self.censuses).map_or(&[][..], Vec::as_slice);
                 let named = self.row(&census_row(NAMED, None, "Sleeping"), now);
                 self.censuses += 1;
-                waits.iter().map(|wait| self.waiting(wait, now)).chain([named]).collect()
+                waits.iter().map(|wait| self.waiting(wait, now)).chain([named]).map(self.as_polled).collect()
             }
             3 => {
                 let [_, SqlParameter::Integer(session), _] = parameters else { panic!("{parameters:?}") };

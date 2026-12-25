@@ -1,5 +1,7 @@
 //! What a request was doing when a row recorded it: a statement, or code of which the server named no statement.
-use culprit_model::{NativeIdentity, request_code::CodeIdentity};
+use culprit_model::{Digest, NativeIdentity, request_code::CodeIdentity};
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
 /// What a request was doing when a row recorded it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -29,6 +31,40 @@ impl<'a> RequestWork<'a> {
             (Self::Unnamed, RequestWork::Unnamed) => true,
             _ => false,
         }
+    }
+}
+
+/// What a row recorded of its work, in short. Two rows with the same name ran the same.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub struct WorkName {
+    pub kind: WorkKind,
+    pub sha256: Digest,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub enum WorkKind {
+    Statement,
+    Code,
+    /// The session ran nothing. Only the same session can have ended the same request.
+    LastRequest,
+}
+
+impl WorkName {
+    /// `None` if the server named nothing, because two rows without a name can have run anything.
+    pub fn of(work: RequestWork<'_>, last_request: Option<(&str, &str)>) -> Option<Self> {
+        let (kind, sha256) = match (work, last_request) {
+            (RequestWork::Statement(statement), _) => (WorkKind::Statement, Digest::json(statement)),
+            (RequestWork::Code(code), _) => (WorkKind::Code, Digest::json(code)),
+            (RequestWork::Unnamed, Some(times)) => (WorkKind::LastRequest, Digest::json(&times)),
+            (RequestWork::Unnamed, None) => return None,
+        };
+        Some(Self { kind, sha256: sha256.ok()? })
     }
 }
 
@@ -72,5 +108,21 @@ mod tests {
     fn a_statement_is_named_before_the_code_around_it() {
         let (batch, first) = (code("AB"), statement("AB", "7"));
         assert_eq!(RequestWork::new(Some(&first), Some(&batch)), RequestWork::Statement(&first));
+    }
+
+    #[test]
+    fn two_rows_have_the_same_name_only_if_the_server_named_the_same_work() {
+        let (batch, first) = (code("AB"), statement("AB", "7"));
+        let name = |statement, code, times| WorkName::of(RequestWork::new(statement, code), times);
+        let (began, later) = (Some(("10:00", "10:01")), Some(("10:00", "10:02")));
+        let named = name(Some(&first), Some(&batch), began).unwrap();
+        assert_eq!(named.kind, WorkKind::Statement);
+        assert_eq!(name(Some(&first), None, None), Some(named.clone()), "only the statement counts");
+        let another = statement("AB", "8");
+        assert_ne!(name(Some(&another), None, None), Some(named));
+        assert_eq!(name(None, Some(&batch), began).unwrap().kind, WorkKind::Code);
+        assert_eq!(name(None, None, began).unwrap().kind, WorkKind::LastRequest);
+        assert_ne!(name(None, None, began), name(None, None, later));
+        assert_eq!(name(None, None, None), None);
     }
 }

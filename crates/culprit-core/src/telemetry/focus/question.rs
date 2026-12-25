@@ -1,5 +1,4 @@
 //! Implemented questions retain an exact original receipt; only request questions carry an Activity participant.
-use crate::telemetry::ChainMember;
 use crate::telemetry::NativeDataset;
 use crate::telemetry::RequestFocusPolicy;
 use crate::telemetry::SnapshotInput;
@@ -15,6 +14,7 @@ use crate::telemetry::{
     TelemetryRecord,
 };
 use culprit_model::{Result, i18n::Message};
+use culprit_protocol::activity::AskedChain;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
@@ -30,9 +30,9 @@ pub enum DiagnosticFocus {
     Blocking {
         focus: Box<ActivityRequestFocus>,
         /// The others of the chain, whose statements a server can name after they ended.
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        #[ts(as = "Option<Vec<ChainMember>>", optional)]
-        chain: Vec<ChainMember>,
+        #[serde(default, skip_serializing_if = "AskedChain::is_empty")]
+        #[ts(as = "Option<AskedChain>", optional)]
+        chain: AskedChain,
     },
     CurrentRequestWork {
         focus: Box<ActivityRequestFocus>,
@@ -193,10 +193,10 @@ impl DiagnosticFocus {
         let originals = match self {
             Self::SourceRead { focus } => focus.references().collect(),
             Self::Mssql(focus) => focus.references(),
-            Self::Blocking { focus, chain } => {
-                std::iter::once(&focus.parent).chain(chain.iter().map(|member| &member.parent)).collect()
+            // The others of a chain stand in the same original.
+            Self::RecordedExecution { .. } | Self::Blocking { .. } | Self::CurrentRequestWork { .. } => {
+                vec![self.parent()]
             }
-            Self::RecordedExecution { .. } | Self::CurrentRequestWork { .. } => vec![self.parent()],
         };
         originals.into_iter().filter(move |reference| {
             if seen.contains(reference) {

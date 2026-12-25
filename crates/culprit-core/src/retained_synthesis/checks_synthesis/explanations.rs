@@ -179,7 +179,13 @@ impl<'a> IncidentExplanations<'a> {
                 let (analysis, issue) = (episode.analysis, episode.issue.as_ref());
                 let missing = culprit_checks::blocking::about_missing_texts(&explanation.participants, analysis, issue);
                 let earlier = culprit_checks::blocking::about_earlier_texts(&explanation.participants);
-                earlier.into_iter().chain(missing).for_each(|sentence| explanation.add_limitation(sentence));
+                let answers = self.texts(episode.statements.as_ref())?;
+                let left_out = answers.and_then(|read| culprit_checks::blocking::about_left_out(read.result));
+                earlier
+                    .into_iter()
+                    .chain(missing)
+                    .chain(left_out)
+                    .for_each(|sentence| explanation.add_limitation(sentence));
             }
         }
         for sentence in episode.recurrence.iter().flat_map(culprit_checks::blocking::how_often) {

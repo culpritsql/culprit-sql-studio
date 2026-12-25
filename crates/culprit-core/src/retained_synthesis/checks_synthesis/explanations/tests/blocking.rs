@@ -15,7 +15,7 @@ use culprit_model::{
 use culprit_protocol::{
     ActivityBlockingStatus, ActivityCaptureHeader, ActivityCondition, ActivityWaitOwner, CollectionStop,
     DiagnosticAnalysisStatus, SourcePartition,
-    activity::ChainAnswer,
+    activity::{ChainAnswer, ChainMember},
     collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue},
     derived_diagnosis::participants::DerivedParticipant,
 };
@@ -188,7 +188,7 @@ async fn an_incident_shows_the_text_that_an_earlier_read_has_and_says_where_it_i
     let (name, hash) = (original.statement_identity.clone(), original.query_hash.clone());
     result.answers = vec![ChainAnswer {
         statement: DefinitionPayload::from_redacted_text("UPDATE orders SET paid = ?".into()),
-        ..ChainAnswer::about(original.key.clone())
+        ..ChainAnswer::about(&ChainMember::of(original))
     }];
     let (at, rows) = (snapshot.at.clone(), rows.into_iter().map(TelemetryRecord::from).collect());
     // Every poll here has the number 1.

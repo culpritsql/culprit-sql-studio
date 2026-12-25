@@ -6,7 +6,7 @@ use super::{
 use culprit_model::{NativeActivityIdentity, Result};
 use culprit_protocol::{
     CollectionStop, CollectionTarget, SourcePartition,
-    activity::{ACTIVITY_SESSIONS_SOURCE, ChainMember},
+    activity::{ACTIVITY_SESSIONS_SOURCE, AskedChain, ChainMember},
     request_work::NativeRequestOrigin,
 };
 
@@ -51,7 +51,7 @@ impl BlockingLookup {
         focus: &culprit_protocol::activity::ActivityRequestFocus<
             culprit_protocol::activity::RequestPoint<SessionCtx, Lock>,
         >,
-        chain: &[ChainMember<culprit_protocol::activity::RequestPoint<SessionCtx, Lock>>],
+        chain: &AskedChain,
     ) -> Result<Self>
     where
         SessionCtx: culprit_protocol::activity::RequestSession,
@@ -71,12 +71,12 @@ impl BlockingLookup {
             .iter()
             .flat_map(|wait| &wait.owners)
             .filter_map(culprit_protocol::ActivityWaitOwner::session);
-        let rows = std::iter::once(&focus.original).chain(chain.iter().map(|member| &member.original));
-        let rows = rows.collect::<Vec<_>>();
+        let own = std::iter::once(ChainMember::of(&focus.original));
+        let asked = own.chain(chain.members.iter().cloned()).collect::<Vec<_>>();
         Ok(Self {
-            recorded: rows.iter().filter_map(|row| RecordedWork::of(row)).collect(),
-            ends: ChainEnd::all_in(&rows),
-            locks: rows.iter().filter_map(|row| WantedName::of(row)).collect(),
+            recorded: asked.iter().filter_map(RecordedWork::of).collect(),
+            ends: ChainEnd::all_in(&asked),
+            locks: asked.iter().filter_map(WantedName::of).collect(),
             origin: focus.request_origin().into_owned(),
             epoch: focus.epoch.clone(),
             query_hash: focus.original.query_hash.clone(),

@@ -12,7 +12,8 @@ use culprit_model::{
 use culprit_protocol::{
     DiagnosticCaptureRef,
     activity::{
-        ActivityBlockingFocusResult, ActivityLock, ChainAnswer, NativeSessionDetails, RequestPoint, RequestWork,
+        ActivityBlockingFocusResult, ActivityLock, ChainAnswer, ChainMember, NativeSessionDetails, RequestPoint,
+        WorkKind, WorkName,
     },
     blocking::{EarlierTexts, PollWatch},
     derived_diagnosis::participants::{DerivedEarlierText, DerivedParticipants},
@@ -28,9 +29,8 @@ pub struct EarlierRead<'f, Row> {
 
 impl<'f, N: NativeSessionDetails, L> EarlierRead<'f, RequestPoint<N, L>> {
     pub(super) fn text_of(&self, row: &RequestPoint<N, L>) -> Option<&'f ChainAnswer> {
-        let name = name_of(row)?;
-        let mut same = self.result.asked().filter(|(asked, _)| name_of(asked) == Some(name));
-        same.find_map(|(asked, _)| self.result.answer_about(asked).filter(|answer| answer.has_text()))
+        let name = Name::of(row.work_name(), row.query_hash.as_deref())?;
+        self.result.answers.iter().find(|answer| answer.has_text() && Name::of_answer(answer).as_ref() == Some(&name))
     }
 
     pub(super) fn receipt(&self) -> DerivedEarlierText {
@@ -42,8 +42,8 @@ impl<'f, N: NativeSessionDetails, L> EarlierRead<'f, RequestPoint<N, L>> {
         if self.result.focus.parent.source_scope_id != watch.scope_id {
             return Ok(());
         }
-        let rows = self.result.asked().map(|(row, _)| row).filter(|row| self.text_of(row).is_some());
-        let statements = rows.filter_map(name_of).map(Name::digest).collect::<Result<_>>()?;
+        let with_text = self.result.answers.iter().filter(|answer| answer.has_text());
+        let statements = with_text.filter_map(Name::of_answer).map(Name::digest).collect::<Result<_>>()?;
         let read_at = UtcInstant::parse(self.read_at)?;
         watch.remember_texts(EarlierTexts { capture: self.capture.clone(), read_at, statements });
         Ok(())
@@ -60,9 +60,10 @@ pub fn earlier_texts<N: NativeSessionDetails + Clone, L: ActivityLock + Clone>(
         return Ok(None);
     }
     let others = rest_of_the_chain(seen, key);
-    let own = seen.index.by_key().get(key).copied();
-    let rows = own.into_iter().chain(others.iter().map(|member| &member.original));
-    let wanted = rows.filter_map(name_of).map(Name::digest).collect::<Result<BTreeSet<_>>>()?;
+    let own = seen.index.by_key().get(key).map(|row| ChainMember::of(row));
+    let asked = own.iter().chain(&others.members);
+    let names = asked.filter_map(|one| Name::of(one.work_name(), one.query_hash.as_deref()));
+    let wanted = names.map(Name::digest).collect::<Result<BTreeSet<_>>>()?;
     let known = |read: &EarlierTexts| read.statements.intersection(&wanted).count();
     let best = watch.texts.iter().filter(|read| known(read) > 0).max_by_key(|read| known(read));
     Ok(best.map(|read| read.capture.clone()))
@@ -77,31 +78,30 @@ pub fn about_earlier_texts(taken: &DerivedParticipants) -> Option<Message> {
 }
 
 /// What the server calls the work of a request, exact enough to say that two of them ran the same.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(PartialEq, Eq)]
 struct Name<'r> {
-    work: RequestWork<'r>,
+    work: WorkName,
     hash: Option<&'r str>,
 }
 
-/// `None` if the server didn't name the statement, or gave no hash that could show that it changed.
-fn name_of<N, L>(row: &RequestPoint<N, L>) -> Option<Name<'_>> {
-    let (work, hash) = (row.work(), row.query_hash.as_deref());
-    let is_exact = match work {
-        RequestWork::Statement(_) => hash.is_some(),
-        RequestWork::Code(_) => true,
-        RequestWork::Unnamed => false,
-    };
-    is_exact.then_some(Name { work, hash })
-}
-
-impl Name<'_> {
-    fn digest(self) -> Result<String> {
-        let (statement, code) = match self.work {
-            RequestWork::Statement(statement) => (Some(statement), None),
-            RequestWork::Code(code) => (None, Some(code)),
-            RequestWork::Unnamed => (None, None),
+impl<'r> Name<'r> {
+    /// `None` if the server didn't name the statement, or gave no hash that could show that it changed.
+    fn of(work: Option<WorkName>, hash: Option<&'r str>) -> Option<Self> {
+        let work = work?;
+        let is_exact = match work.kind {
+            WorkKind::Statement => hash.is_some(),
+            WorkKind::Code => true,
+            WorkKind::LastRequest => false,
         };
-        culprit_protocol::capture_digest(&("statement-text-v1", statement, code, self.hash))
+        is_exact.then_some(Self { work, hash })
+    }
+
+    fn of_answer(answer: &'r ChainAnswer) -> Option<Self> {
+        Self::of(answer.ran.clone(), answer.query_hash.as_deref())
+    }
+
+    fn digest(self) -> Result<String> {
+        culprit_protocol::capture_digest(&("statement-text-v2", &self.work, self.hash))
     }
 }
 

@@ -19,7 +19,8 @@ use culprit_protocol::collector_fleet::ActivityPolicy;
 use culprit_protocol::text_query::MeteredQuery as _;
 use culprit_protocol::{
     ActivityWaitOwner, CollectionBudget, CollectionStatus, CollectionSubject, DiagnosticEvidenceRef, OutboxLimits,
-    SourcePartition, SourceShutdown, activity::BlockingClosureStatus,
+    SourcePartition, SourceShutdown,
+    activity::{AskedChain, BlockingClosureStatus},
 };
 use tokio_util::sync::CancellationToken;
 
@@ -319,7 +320,7 @@ async fn original_native_maintenance_lock_wait_already_plans_the_existing_blocki
         .collect::<Vec<_>>();
     assert_eq!(episodes.len(), 1);
     let planned = update.focuses.iter().find(|(id, _)| *id == episodes[0].id).unwrap();
-    assert_eq!(planned.1, DiagnosticFocus::Blocking { focus: Box::new(focus.clone()), chain: Vec::new() });
+    assert_eq!(planned.1, DiagnosticFocus::Blocking { focus: Box::new(focus.clone()), chain: AskedChain::none() });
     let progress = maintenance(&mut outbox, &focus).await;
     let (_, result) = progress.source.observation.maintenance_progress_result().unwrap();
     assert_eq!(result.focus.as_deref(), Some(&focus));

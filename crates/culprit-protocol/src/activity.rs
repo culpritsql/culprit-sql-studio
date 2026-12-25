@@ -27,10 +27,13 @@ mod blocking_focus;
 pub use blocking::{LockWait, MAX_ACTIVITY_LOCK_RESOURCES, NativeBlockingOwnerContext, NativeRelationLockEdge};
 pub use blocking_focus::{ActivityBlockingFocusResult, NativeBlockingRead};
 mod chain;
-pub use chain::{ChainAnswer, ChainMember, HeldLock, HeldLockMode, LockTaker, LockedObject, MAX_CHAIN_MEMBERS};
+pub use chain::{
+    AskedChain, AskedWait, ChainAnswer, ChainMember, EndedRequest, HeldLock, HeldLockMode, LockTaker, LockedObject,
+    MAX_ANSWER_BYTES, MAX_CHAIN_BYTES, MAX_CHAIN_MEMBERS,
+};
 mod work;
 pub use culprit_model::request_code::{CodeContent, CodeIdentity, CodePhase, NameLookup, RequestCode};
-pub use work::RequestWork;
+pub use work::{RequestWork, WorkKind, WorkName};
 mod previous;
 pub use previous::PreviousRequest;
 mod counters;

@@ -8,7 +8,7 @@ use culprit_model::{
 };
 use culprit_protocol::{
     DiagnosticAnalysisStatus,
-    activity::RequestCode,
+    activity::{ActivityBlockingFocusResult, RequestCode},
     collector_fleet::DiagnosticAnalysisIssue,
     derived_diagnosis::participants::{DerivedParticipants, DerivedStatement},
 };
@@ -29,6 +29,11 @@ pub fn about_missing_texts(
         }
         issue => Some(message!("view.blocking.texts.unread", reason = issue_message(issue?))),
     }
+}
+
+/// One question has a limit, and an incident says so if it cost something.
+pub fn about_left_out<Row>(answers: &ActivityBlockingFocusResult<Row>) -> Option<Message> {
+    (answers.left_out > 0).then(|| message!("view.blocking.texts.left_out", count = answers.left_out))
 }
 
 /// A request that is known only by its batch has the text there. Its statement never gets one.

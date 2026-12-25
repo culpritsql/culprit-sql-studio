@@ -1,36 +1,98 @@
 //! What a follow-up asks about the others in a chain, and what it brings back.
 //!
 //! A chain is often gone before anybody can look at it again. A server that names a statement by a handle still knows its
-//! text then. So the question keeps the rows of the poll, and the answer belongs to what those rows named and never to what
-//! the same sessions run by now.
-use super::{ActivityLock, ActivityRequestFocus, CodeContent, RequestCode, RequestPoint, RequestSession};
-use crate::{
-    DiagnosticEvidenceRef, NativeRecordIdentity, TelemetryStream,
-    derived_diagnosis::{participants::DerivedUnproven, valid_derived_utc},
+//! text then. So the question says what the poll had named, and the answer belongs to that and never to what the same
+//! sessions run by now.
+//!
+//! The rows themselves stay in the poll. A question and its answer are described in one file of limited size, so both have
+//! a limit here, and what doesn't fit is counted.
+use super::{
+    ActivityLock, ActivityRequestFocus, ActivityWaitOwner, CodeContent, NativeSessionDetails, RequestCode,
+    RequestPoint, RequestSession, RequestWork, WorkKind, WorkName,
 };
+use crate::derived_diagnosis::{participants::DerivedUnproven, valid_derived_utc};
 use culprit_model::{
-    ActivityKey,
+    ActivityKey, NativeIdentity,
     derived_diagnosis::{DerivedLockBasis, DerivedObjectKind},
+    identity::valid_activity_label,
     plan::{DefinitionPayload, PayloadUnavailable},
+    request_code::CodeIdentity,
     wait_resources::ObservedWaitResource,
 };
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use ts_rs::TS;
+
+mod room;
+pub use room::{MAX_ANSWER_BYTES, MAX_CHAIN_BYTES};
 
 /// Each one costs a text. The request that the question is about is one of them.
 pub const MAX_CHAIN_MEMBERS: usize = 12;
 /// More than the longest name with its schema.
 const MAX_NAME_BYTES: usize = 1024;
 
-/// Another session of the chain, as the same poll saw it.
+/// The others of a chain, those first whose answer matters most.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub struct AskedChain {
+    pub members: Vec<ChainMember>,
+    /// How many more the question would have named if it had room for them.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    #[ts(as = "Option<u32>", optional)]
+    pub left_out: u32,
+}
+
+/// What the poll had recorded of one session, as far as the server can be asked about it.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[derive(culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model)]
-pub struct ChainMember<Row> {
-    pub parent: DiagnosticEvidenceRef,
-    pub original: Row,
+pub struct ChainMember {
+    pub key: ActivityKey,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub statement: Option<NativeIdentity>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub code: Option<CodeIdentity>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub query_hash: Option<String>,
+    /// Only for a session that ran nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub last_request: Option<EndedRequest>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub transaction: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub wait: Option<AskedWait>,
+}
+
+/// When a request began and ended, as the server writes it.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub struct EndedRequest {
+    pub began: String,
+    pub ended: String,
+}
+
+/// What a session of the chain waited for, and for whom.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub struct AskedWait {
+    /// `None` if the server didn't say whether it is a lock.
+    pub for_lock: Option<bool>,
+    pub native_type: Option<String>,
+    pub resources: Vec<ObservedWaitResource>,
+    pub owners: Vec<ActivityWaitOwner>,
 }
 
 /// What the server still knew about one row of the poll.
@@ -40,6 +102,13 @@ pub struct ChainMember<Row> {
 #[engine_owners(api = culprit_model)]
 pub struct ChainAnswer {
     pub key: ActivityKey,
+    /// What the poll had seen it run. `None` if the server had named nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub ran: Option<WorkName>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub query_hash: Option<String>,
     /// The text of the statement that ran. It is missing if the row named only a batch or a procedure, and not collected if
     /// the rows of this read show it already.
     pub statement: DefinitionPayload,
@@ -92,6 +161,8 @@ pub struct HeldLockMode {
 #[derive(culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model)]
 pub struct LockedObject {
+    /// The lock, as the poll had recorded it.
+    pub resource: ObservedWaitResource,
     pub name: String,
     pub index: Option<String>,
     pub kind: Option<DerivedObjectKind>,
@@ -130,7 +201,10 @@ impl HeldLock {
 
 impl LockedObject {
     fn is_valid(&self) -> bool {
-        is_name(&self.name) && self.index.as_deref().is_none_or(is_name) && valid_derived_utc(&self.seen_at)
+        self.resource.is_valid()
+            && is_name(&self.name)
+            && self.index.as_deref().is_none_or(is_name)
+            && valid_derived_utc(&self.seen_at)
     }
 }
 
@@ -138,11 +212,95 @@ fn is_name(text: &str) -> bool {
     !text.trim().is_empty() && text.len() <= MAX_NAME_BYTES
 }
 
+impl ChainMember {
+    pub fn of<N: NativeSessionDetails, L: ActivityLock>(row: &RequestPoint<N, L>) -> Self {
+        let ended = |(began, ended): (&str, &str)| EndedRequest { began: began.into(), ended: ended.into() };
+        Self {
+            key: row.key.clone(),
+            statement: row.statement_identity.clone(),
+            code: row.code.as_ref().map(|code| code.identity.clone()),
+            query_hash: row.query_hash.clone(),
+            last_request: row.last_request().map(ended),
+            transaction: row.open_transaction().map(str::to_owned),
+            wait: row.wait.as_ref().map(|wait| AskedWait {
+                for_lock: row.waiting_on_lock,
+                native_type: wait.native_type.clone(),
+                resources: wait.identified_resources.clone(),
+                owners: wait.owners.clone(),
+            }),
+        }
+    }
+
+    pub fn work(&self) -> RequestWork<'_> {
+        RequestWork::new(self.statement.as_ref(), self.code.as_ref())
+    }
+
+    pub fn last_request(&self) -> Option<(&str, &str)> {
+        self.last_request.as_ref().map(|request| (request.began.as_str(), request.ended.as_str()))
+    }
+
+    pub fn work_name(&self) -> Option<WorkName> {
+        WorkName::of(self.work(), self.last_request())
+    }
+
+    /// The lock that it waited for.
+    pub fn lock_wait(&self) -> Option<&AskedWait> {
+        self.wait.as_ref().filter(|wait| wait.for_lock == Some(true))
+    }
+
+    fn is_valid(&self) -> bool {
+        let is_time = |text: &str| valid_activity_label(text);
+        self.key.is_valid()
+            && self.statement.as_ref().is_none_or(NativeIdentity::is_valid)
+            && self.code.as_ref().is_none_or(CodeIdentity::is_valid)
+            && self.query_hash.as_deref().is_none_or(valid_activity_label)
+            && self.last_request().is_none_or(|(began, ended)| is_time(began) && is_time(ended))
+            && self.transaction.as_deref().is_none_or(is_name)
+            && self.wait.as_ref().is_none_or(|wait| {
+                wait.native_type.as_deref().is_none_or(is_name)
+                    && wait.resources.iter().all(ObservedWaitResource::is_valid)
+            })
+    }
+}
+
+impl AskedChain {
+    pub const fn none() -> Self {
+        Self { members: Vec::new(), left_out: 0 }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.members.is_empty() && self.left_out == 0
+    }
+
+    /// Takes the first ones for which there is room, and counts the others.
+    pub fn of(members: impl IntoIterator<Item = ChainMember>) -> Self {
+        let mut chain = Self::default();
+        let mut room = room::Room::for_chain();
+        for member in members {
+            let has_room = chain.left_out == 0 && chain.members.len() + 1 < MAX_CHAIN_MEMBERS && room.takes(&member);
+            if has_room {
+                chain.members.push(member);
+            } else {
+                chain.left_out = chain.left_out.saturating_add(1);
+            }
+        }
+        chain
+    }
+}
+
 impl ChainAnswer {
     /// Nothing is known yet.
-    pub fn about(key: ActivityKey) -> Self {
-        let statement = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
-        Self { key, statement, code: None, lock: None, held: None, waited_for: None }
+    pub fn about(member: &ChainMember) -> Self {
+        Self {
+            key: member.key.clone(),
+            ran: member.work_name(),
+            query_hash: member.query_hash.clone(),
+            statement: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
+            code: None,
+            lock: None,
+            held: None,
+            waited_for: None,
+        }
     }
 
     /// Whether it says more than the poll did: a text, the name of a procedure, or what took the lock.
@@ -164,49 +322,70 @@ impl ChainAnswer {
         self.statement.is_available() || batch.is_some_and(DefinitionPayload::is_available)
     }
 
-    fn is_valid<N: RequestSession, L>(&self, asked: &RequestPoint<N, L>) -> bool {
+    fn is_valid(&self) -> bool {
+        let ran = |kind| self.ran.as_ref().is_some_and(|ran| ran.kind == kind);
         let lock_fits = self.lock.as_ref().is_none_or(|lock| match lock {
-            LockTaker::Statement { .. } | LockTaker::ProbablyStatement => asked.statement_identity.is_some(),
-            LockTaker::LastRequest { .. } => asked.last_request().is_some(),
+            LockTaker::Statement { .. } | LockTaker::ProbablyStatement => ran(WorkKind::Statement),
+            LockTaker::LastRequest { .. } => ran(WorkKind::LastRequest),
             LockTaker::Unknown { reason } => reason.is_valid(),
         });
-        // What the server says later counts for the poll only as long as the same transaction has the lock.
         let is_proven = !matches!(self.lock, None | Some(LockTaker::Unknown { .. }));
-        let held_fits = self
-            .held
-            .as_ref()
-            .map_or(!is_proven, |held| held.is_valid() && asked.open_transaction() == Some(held.transaction.as_str()));
-        self.key == asked.key
+        self.key.is_valid()
+            && self.query_hash.as_deref().is_none_or(valid_activity_label)
             && self.statement.is_valid()
             && self.code.as_ref().is_none_or(RequestCode::is_valid)
             && lock_fits
-            && held_fits
-            && self.waited_for.as_ref().is_none_or(|object| asked.request_wait().is_some() && object.is_valid())
+            && self.held.as_ref().map_or(!is_proven, HeldLock::is_valid)
+            && self.waited_for.as_ref().is_none_or(LockedObject::is_valid)
+    }
+
+    fn is_about(&self, asked: &ChainMember) -> bool {
+        let waited_for = |lock: &ObservedWaitResource| {
+            asked.lock_wait().is_some_and(|wait| asked.key.request.is_some() && wait.resources.contains(lock))
+        };
+        self.key == asked.key
+            && self.ran == asked.work_name()
+            && self.query_hash == asked.query_hash
+            // What the server says later counts for the poll only as long as the same transaction has the lock.
+            && self.held.as_ref().is_none_or(|held| asked.transaction.as_ref() == Some(&held.transaction))
+            && self.waited_for.as_ref().is_none_or(|object| waited_for(&object.resource))
     }
 }
 
 impl<N: RequestSession, L: ActivityLock> ActivityRequestFocus<RequestPoint<N, L>> {
-    /// The poll that named the request also saw them, each of them once.
-    pub fn accepts_chain(&self, chain: &[ChainMember<RequestPoint<N, L>>]) -> bool {
+    /// The question names the request once, and each of the others once.
+    pub fn accepts_chain(&self, chain: &AskedChain) -> bool {
         let mut seen = BTreeSet::from([&self.original.key]);
-        chain.len() < MAX_CHAIN_MEMBERS
-            && chain.iter().all(|member| {
-                let ChainMember { parent, original } = member;
-                parent.is_valid()
-                    && parent.stream == TelemetryStream::ActivityObservations
-                    && parent.capture_ref() == self.parent.capture_ref()
-                    && matches!(&parent.native_key, NativeRecordIdentity::Activity(key) if *key == original.key)
-                    && original.is_valid()
-                    && seen.insert(&original.key)
-            })
+        chain.members.len() < MAX_CHAIN_MEMBERS
+            && chain.members.iter().all(|member| member.is_valid() && seen.insert(&member.key))
+            && room::Room::for_chain().takes_all(&chain.members)
+    }
+
+    /// The answers in the order of the question, without the texts for which there is no room.
+    pub(super) fn sort_answers(&self, chain: &AskedChain, answers: Vec<ChainAnswer>) -> Vec<ChainAnswer> {
+        let asked: Vec<_> =
+            std::iter::once(&self.original.key).chain(chain.members.iter().map(|one| &one.key)).collect();
+        room::share(answers, &asked)
+    }
+
+    /// Every answer is about somebody in the question, and there is one for each at most.
+    pub fn is_answered_by(&self, chain: &AskedChain, answers: &[ChainAnswer]) -> bool {
+        let own = ChainMember::of(&self.original);
+        let asked =
+            |answer: &ChainAnswer| std::iter::once(&own).chain(&chain.members).any(|member| answer.is_about(member));
+        are_valid(answers) && answers.iter().all(asked)
     }
 }
 
-/// Every answer is about a row of the question, and there is one for each at most.
-pub(super) fn answers_question<'a, N: RequestSession + 'a, L: 'a>(
-    answers: &[ChainAnswer],
-    asked: impl Iterator<Item = &'a RequestPoint<N, L>>,
-) -> bool {
-    let mut asked = asked.map(|row| (&row.key, row)).collect::<BTreeMap<_, _>>();
-    answers.iter().all(|answer| asked.remove(&answer.key).is_some_and(|row| answer.is_valid(row)))
+/// Without the question, only the answers themselves can be checked.
+pub(super) fn are_valid(answers: &[ChainAnswer]) -> bool {
+    let mut seen = BTreeSet::new();
+    answers.iter().all(|answer| answer.is_valid() && seen.insert(&answer.key)) && room::has_room_for(answers)
 }
+
+pub(super) fn is_zero(count: &u32) -> bool {
+    *count == 0
+}
+
+#[cfg(test)]
+mod tests;

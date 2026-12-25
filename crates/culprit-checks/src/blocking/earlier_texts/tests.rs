@@ -23,7 +23,7 @@ fn runs(id: &str, statement: &str, hash: Option<&str>) -> Point {
 }
 
 fn answered(row: &Point, text: DefinitionPayload) -> ChainAnswer {
-    ChainAnswer { statement: text, ..ChainAnswer::about(row.key.clone()) }
+    ChainAnswer { statement: text, ..ChainAnswer::about(&ChainMember::of(row)) }
 }
 
 fn sql(text: &str) -> DefinitionPayload {
@@ -34,8 +34,6 @@ fn sql(text: &str) -> DefinitionPayload {
 fn read(texts: &[(&Point, &str)]) -> ActivityBlockingFocusResult<Point> {
     let rows: Vec<_> = texts.iter().map(|(row, _)| (*row).clone()).collect();
     let mut result = focus_on(&rows[0]);
-    let member = |row: &Point| ChainMember { parent: receipt(row), original: row.clone() };
-    result.chain = rows[1..].iter().map(member).collect();
     result.answers = texts.iter().map(|(row, text)| answered(row, sql(text))).collect();
     result
 }

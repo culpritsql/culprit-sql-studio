@@ -5,7 +5,8 @@ use super::{
 };
 use crate::telemetry::{ActivityFrameEvidence, DiagnosticEpisode, DiagnosticSignal, FocusedRecipeKind, RecipeSelector};
 use culprit_protocol::{
-    NativeRecordIdentity, collector_diagnostics::PairedFocusRequirement, collector_fleet::MissingIdentity,
+    NativeRecordIdentity, activity::AskedChain, collector_diagnostics::PairedFocusRequirement,
+    collector_fleet::MissingIdentity,
 };
 
 impl DiagnosticEpisode {
@@ -70,7 +71,7 @@ impl DiagnosticEpisode {
         }
         Ok(DiagnosticFocusPlan::Ready(Box::new(DiagnosticFocus::Blocking {
             focus: Box::new(focus),
-            chain: Vec::new(),
+            chain: AskedChain::default(),
         })))
     }
 }

@@ -554,6 +554,16 @@ fn initial_owner_lineage_reconstructs_the_exact_intent_without_a_native_source_d
     assert_eq!(lineage.checked_intent().unwrap(), &intent);
     assert_eq!(serde_json::to_value(lineage).unwrap()["intent"], serde_json::to_value(&intent).unwrap());
 
+    // The request stands right before it in the file, so the question isn't written twice. The key still covers it.
+    let mut other_request = serde_json::to_value(&manifest).unwrap();
+    assert_eq!(other_request["investigation"]["intent"]["focus"], "as-requested");
+    let asked_at = &intent.focus.activity_participant().unwrap().original_observed_at;
+    let changed = other_request["request"].to_string().replace(asked_at.as_str(), "2026-11-14T11:00:00Z");
+    assert_ne!(changed, other_request["request"].to_string());
+    other_request["request"] = serde_json::from_str(&changed).unwrap();
+    let other_request = serde_json::from_value::<CollectionManifest>(other_request).unwrap();
+    assert!(other_request.investigation_intent().is_err());
+
     let mut missing_focus = serde_json::to_value(&manifest).unwrap();
     missing_focus["investigation"]["intent"]
         .as_object_mut()

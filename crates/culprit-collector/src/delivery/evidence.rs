@@ -9,7 +9,7 @@ use culprit_model::locate_error;
 use culprit_model::plan::digest;
 use culprit_protocol::{
     CaptureFileDomain, CaptureFileManifest, CollectionStatus, EXPORT_FORMAT_VERSION, ExportedRecord,
-    ManifestInvestigation, RetainedRecord,
+    ManifestInvestigation, RetainedRecord, SavedInvestigation,
 };
 use serde::de::DeserializeOwned;
 use std::{
@@ -46,7 +46,7 @@ impl<D: RangeDomain> PreparedRange<D> {
         F: CaptureFileDomain<Description = D::Source, Investigation = D::Investigation, ReadMetrics = D::ReadMetrics>,
         D::Source: culprit_model::EngineOwners<culprit_model::EngineId>,
         F::Request: DeserializeOwned,
-        F::Investigation: ManifestInvestigation<F::Request, F::Description>,
+        F::Investigation: ManifestInvestigation<F::Request, F::Description> + SavedInvestigation<F::Request>,
     {
         contract.validate()?;
         if manifest.format_version != EXPORT_FORMAT_VERSION {

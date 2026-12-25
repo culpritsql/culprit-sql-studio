@@ -1,4 +1,4 @@
-use super::super::fixture::{lookup_of, owner, poll, reader, replies, waiter};
+use super::super::fixture::{asked, lookup_of, owner, reader, replies, waiter};
 use super::*;
 use crate::activity::blocking::BlockingLookup;
 use crate::activity::reads::held::fixture::without_statement;
@@ -10,7 +10,7 @@ use culprit_model::identity::FocusedRequestBinding;
 use culprit_protocol::{CollectionBudget, SourceShutdown};
 
 async fn asking_about(sessions: Vec<NativeRow>) -> BlockingLookup {
-    let recorded = poll(sessions.clone()).await.rows.iter().filter_map(RecordedWork::of).collect();
+    let recorded = asked(sessions.clone()).await.iter().filter_map(RecordedWork::of).collect();
     BlockingLookup { recorded, ..lookup_of(sessions[0].clone()).await }
 }
 
@@ -38,7 +38,7 @@ fn with_answers(
 }
 
 /// The texts are the last thing that the read asks for.
-fn asked(reader: &ActivityReader<FakeRead>) -> &str {
+fn wanted_by(reader: &ActivityReader<FakeRead>) -> &str {
     let SqlParameter::Text(asked) = &reader.session().calls.last().unwrap().parameters[0] else { panic!("handles") };
     asked
 }
@@ -84,7 +84,7 @@ async fn a_statement_that_changed_since_the_poll_is_looked_up_by_the_name_that_t
     let read = current.capture_focused_blocking_with_profile(&lookup, None).await.unwrap();
     assert_eq!(read.outcome.binding, FocusedRequestBinding::ParticipantChanged);
     assert!(text_of(&read.answers[0].statement).contains("dbo.first"));
-    let asked = asked(&current);
+    let asked = wanted_by(&current);
     assert!(asked.contains("begin=\"0\"") && !asked.contains("begin=\"2\""), "{asked}");
     assert_eq!(current.close().await, SourceShutdown::Quiescent);
 }
@@ -113,7 +113,7 @@ async fn a_procedure_that_is_being_changed_gives_its_name_and_says_why_it_has_no
         let Some(RequestCode { content: CodeContent::Module { name, .. }, .. }) = &answer.code else { panic!() };
         assert_eq!(name.as_deref(), Some("dbo.close_day"));
         assert!(answer.is_known());
-        let asked = asked(&current);
+        let asked = wanted_by(&current);
         assert_eq!(!asked.contains("largest=\"0\""), asks_for_a_text, "{asked}");
         assert_eq!(current.close().await, SourceShutdown::Quiescent);
     }

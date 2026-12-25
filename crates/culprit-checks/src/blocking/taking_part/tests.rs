@@ -12,7 +12,9 @@ use culprit_model::{
 };
 use culprit_protocol::{
     UnknownWaitOwner,
-    activity::{ChainAnswer, CodeContent, CodeIdentity, CodePhase, HeldLock, HeldLockMode, LockedObject},
+    activity::{
+        ChainAnswer, CodeContent, CodeIdentity, CodePhase, HeldLock, HeldLockMode, LockedObject, MAX_CHAIN_MEMBERS,
+    },
     derived_diagnosis::participants::{DerivedParticipantStatement, DerivedUnproven},
 };
 
@@ -252,8 +254,6 @@ fn without_text(mut row: Point) -> Point {
 /// The first row is the one that the question is about. Every answer is a text.
 fn asked(rows: &[Point], answers: &[(&Point, &str)]) -> ActivityBlockingFocusResult<Point> {
     let mut result = focus_on(&rows[0]);
-    let member = |row: &Point| ChainMember { parent: receipt(row), original: row.clone() };
-    result.chain = rows[1..].iter().map(member).collect();
     let answer = |(row, text): &(&Point, &str)| {
         let text = DefinitionPayload::from_redacted_text((*text).to_string());
         let missing = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Missing };
@@ -263,7 +263,7 @@ fn asked(rows: &[Point], answers: &[(&Point, &str)]) -> ActivityBlockingFocusRes
             phase: CodePhase::Unknown,
         };
         let (statement, code) = if row.idle { (missing, Some(batch(text))) } else { (text, None) };
-        ChainAnswer { statement, code, ..ChainAnswer::about(row.key.clone()) }
+        ChainAnswer { statement, code, ..ChainAnswer::about(&ChainMember::of(row)) }
     };
     result.answers = answers.iter().map(answer).collect();
     result
@@ -334,16 +334,17 @@ fn named(rows: &[Point], held: Option<(&str, bool)>) -> DerivedParticipants {
     let end = rows.last().unwrap();
     let mut result = asked(rows, &[]);
     let waited_for = Some(LockedObject {
+        resource: rows[0].wait.as_ref().unwrap().identified_resources[0].clone(),
         name: "shop.place_order".into(),
         index: None,
         kind: Some(DerivedObjectKind::Procedure),
         seen_at: "2026-11-13T11:00:02Z".into(),
     });
-    result.answers.push(ChainAnswer { waited_for, ..ChainAnswer::about(rows[0].key.clone()) });
+    result.answers.push(ChainAnswer { waited_for, ..ChainAnswer::about(&ChainMember::of(&rows[0])) });
     if let Some((native, changes_object)) = held {
         let mode = Some(HeldLockMode { native: native.into(), changes_object });
         let held = Some(HeldLock { mode, ..held_in("9001") });
-        result.answers.push(ChainAnswer { held, ..ChainAnswer::about(end.key.clone()) });
+        result.answers.push(ChainAnswer { held, ..ChainAnswer::about(&ChainMember::of(end)) });
     }
     let taken = read_with(rows, &result);
     assert!(taken.is_valid());
@@ -465,10 +466,12 @@ fn a_head_that_goes_on_between_the_poll_and_the_read_is_named_without_a_confirme
 fn a_question_names_the_blockers_first_and_has_room_for_twelve() {
     let mut rows = chain();
     rows.extend((70..90).map(|id| behind(&id.to_string(), session("62"), 100)));
-    let members = seen(&rows, true, |seen| rest_of_the_chain(&seen, &rows[0].key));
-    let ids: Vec<_> = members.iter().map(|member| member.original.key.session.id.as_str()).collect();
+    let chain = seen(&rows, true, |seen| rest_of_the_chain(&seen, &rows[0].key));
+    let ids: Vec<_> = chain.members.iter().map(|member| member.key.session.id.as_str()).collect();
     assert_eq!((ids.len(), &ids[..3]), (MAX_CHAIN_MEMBERS - 1, &["51", "62", "61"][..]));
-    assert!(members.iter().all(|member| member.parent == receipt(&member.original)));
+    assert_eq!(chain.left_out as usize, rows.len() - MAX_CHAIN_MEMBERS, "everybody is named or counted");
+    let recorded = |member: &ChainMember| rows.iter().any(|row| ChainMember::of(row) == *member);
+    assert!(chain.members.iter().all(recorded), "the poll still shows what the question says of them");
 }
 
 #[test]
@@ -482,8 +485,8 @@ fn a_question_asks_only_once_about_waiters_that_run_the_same() {
     rows.extend((70..90).map(same));
     rows.push(behind("95", session("62"), 1));
     let ids = |rows: &[Point]| {
-        let members = seen(rows, true, |seen| rest_of_the_chain(&seen, &rows[0].key));
-        members.into_iter().map(|member| member.original.key.session.id).collect::<Vec<_>>()
+        let chain = seen(rows, true, |seen| rest_of_the_chain(&seen, &rows[0].key));
+        chain.members.into_iter().map(|member| member.key.session.id).collect::<Vec<_>>()
     };
     assert_eq!(ids(&rows), ["51", "62", "61", "70", "95"]);
     rows[0].statement_identity = Some(NativeIdentity::new("the same update"));
@@ -498,8 +501,7 @@ fn one_text_serves_everybody_who_ran_the_same_statement() {
         row
     };
     let rows = [same("60"), same("61"), without_text(behind("62", session("51"), 800)), idle_session("51")];
-    let mut result = asked(&rows, &[(&rows[0], "UPDATE orders")]);
-    result.chain.retain(|member| member.original.key != rows[1].key);
+    let result = asked(&rows, &[(&rows[0], "UPDATE orders")]);
     let taken = read_with(&rows, &result);
     assert_eq!((shown(&taken, "60"), shown(&taken, "61")), (Some("UPDATE orders"), Some("UPDATE orders")));
     assert_eq!((shown(&taken, "62"), shown(&taken, "51")), (None, None), "they ran something else, or nothing");

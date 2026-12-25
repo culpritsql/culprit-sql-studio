@@ -2,7 +2,7 @@
 //! An explicit partition is only meaningful for a focused lookup.
 use crate::{
     DatasetFields, DiagnosticCaptureRef, SourcePartition, TelemetryCollection,
-    activity::{ActivityRequestFocus, ActivityWaitFocus, ChainMember, SnapshotSelectionFocus},
+    activity::{ActivityRequestFocus, ActivityWaitFocus, AskedChain, SnapshotSelectionFocus},
     source_read::{ReadQuestion, SelectedRead},
 };
 use culprit_model::CaptureIdentity;
@@ -56,9 +56,9 @@ pub enum CollectionSelection<D, Row, Target, Focus, Execution> {
         #[ts(optional)]
         focus: Option<Box<ActivityRequestFocus<Row>>>,
         /// The others of a chain, whose statements the read also brings.
-        #[serde(default = "Vec::new", skip_serializing_if = "Vec::is_empty")]
-        #[ts(as = "Option<Vec<ChainMember<Row>>>", optional)]
-        chain: Vec<ChainMember<Row>>,
+        #[serde(default, skip_serializing_if = "AskedChain::is_empty")]
+        #[ts(as = "Option<AskedChain>", optional)]
+        chain: AskedChain,
     },
     Snapshot {
         dataset: DatasetFields<D>,
@@ -85,14 +85,14 @@ pub enum CollectionSelection<D, Row, Target, Focus, Execution> {
 
 impl<D, Row, Target, Focus, Execution> CollectionSelection<D, Row, Target, Focus, Execution> {
     pub const fn plain_activity() -> Self {
-        Self::Activity { focus: None, chain: Vec::new() }
+        Self::Activity { focus: None, chain: AskedChain::none() }
     }
 
     pub fn focused_blocking(focus: impl Into<Box<ActivityRequestFocus<Row>>>) -> Self {
-        Self::blocking_chain(focus, Vec::new())
+        Self::blocking_chain(focus, AskedChain::default())
     }
 
-    pub fn blocking_chain(focus: impl Into<Box<ActivityRequestFocus<Row>>>, chain: Vec<ChainMember<Row>>) -> Self {
+    pub fn blocking_chain(focus: impl Into<Box<ActivityRequestFocus<Row>>>, chain: AskedChain) -> Self {
         Self::Activity { focus: Some(focus.into()), chain }
     }
 
