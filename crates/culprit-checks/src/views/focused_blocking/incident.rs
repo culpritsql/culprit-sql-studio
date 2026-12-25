@@ -1,7 +1,7 @@
 //! Choose the most specific wording justified by the original waiter. The owner
 //! interprets a lock only when a single direct edge connects that waiter and head.
 use super::FocusedClosure;
-use crate::blocking::{focused_root, taking_part, with_blocking_roles};
+use crate::blocking::{around_the_waiter, focused_root};
 use culprit_model::{
     ActivityKey, Profile, Result,
     i18n::{Message, MessageValue},
@@ -11,7 +11,7 @@ use culprit_model::{
 use culprit_protocol::{
     activity::{ActivityLock, LockWait, NativeSessionDetails, RequestPoint},
     blocking::BlockingChain,
-    derived_diagnosis::{CachedStatementEvidence, DerivedIncidentQuery, explanation::IncidentExplanation},
+    derived_diagnosis::explanation::IncidentExplanation,
     reports::{
         blocking::{BlockingReport, MetadataQueueReport, OutputBlockingReport},
         maintenance_progress_report::MaintenanceProgressEntry,
@@ -25,15 +25,15 @@ type Report<Lock, Command, Wait, Resource, Candidate, Relation> = BlockingReport
     OutputBlockingReport<Relation>,
 >;
 
-impl<S: NativeSessionDetails + Clone + serde::Serialize, L: ActivityLock + Clone, Source>
+impl<S: NativeSessionDetails + Clone, L: ActivityLock + Clone, Source>
     FocusedClosure<'_, '_, RequestPoint<S, L>, Source>
 {
-    pub fn incident<Cached: CachedStatementEvidence, Command, Wait, Resource, Candidate, Relation>(
+    pub fn incident<Command, Wait, Resource, Candidate, Relation>(
         self,
         report: Report<L, Command, Wait, Resource, Candidate, Relation>,
         profile: &Profile,
         native_guidance: impl FnOnce(&ActivityKey, &str, &LockWait<L>) -> Option<(Message, Message)>,
-    ) -> Result<IncidentExplanation<DerivedIncidentQuery<S, Cached>>> {
+    ) -> Result<IncidentExplanation> {
         let waiter = &self.result.focus.original.key;
         let mut explanation = if let Some(words) = specialized(waiter, &report.output_retention, &report.metadata_queue)
         {
@@ -61,18 +61,13 @@ impl<S: NativeSessionDetails + Clone + serde::Serialize, L: ActivityLock + Clone
             answer
         };
         if let Some(progress) = report.maintenance_progress {
-            explanation.merge_followup(IncidentExplanation::words(
-                &progress.explanation,
-                &progress.investigation,
-                &progress.verify,
-            ));
+            explanation.append_words(&progress.explanation, &progress.investigation, &progress.verify);
         }
         explanation.add_limits(report.limitations);
         explanation.add_limits(report.metadata_queue.limitations);
         explanation.add_limits(report.output_retention.limitations);
-        explanation.participants = taking_part(&self.frame.into(), waiter, None)?;
-        let queue = &report.metadata_queue.evidence;
-        with_blocking_roles(explanation, self.frame.into(), self.result, &report.relationships, queue)
+        explanation.participants = around_the_waiter(self.frame, self.result, &report.metadata_queue.evidence)?;
+        Ok(explanation)
     }
 }
 
@@ -91,11 +86,7 @@ fn specialized<'a, Resource, Candidate, Relation>(
     queue.explanations.iter().find(|words| words.key == case.key)
 }
 
-fn explain_idle_transaction<L, Q>(
-    chain: &BlockingChain<L>,
-    profile: &Profile,
-    explanation: &mut IncidentExplanation<Q>,
-) {
+fn explain_idle_transaction<L>(chain: &BlockingChain<L>, profile: &Profile, explanation: &mut IncidentExplanation) {
     let (has_age, duration) = match chain.transaction_ms.filter(|ms| ms.is_finite() && *ms >= 0.0) {
         Some(ms) => ("yes", MessageValue::Duration(ms)),
         None => ("no", MessageValue::Text(String::new())),

@@ -131,7 +131,7 @@ $NHeadBasis(asof) | where $NConfiguredInterpretation(Analyzer,RulesVersion) and 
 .create-or-alter function $NIncidentWindow(window_from:datetime,window_until:datetime,asof:datetime) {
 $NHeads(asof) | where window_from >= $FROM and window_from < window_until and window_until <= asof
 | where (OriginalObservedFrom < window_until and OriginalObservedUntil >= window_from) or (OriginalIntervalFrom < window_until and OriginalIntervalUntil >= window_from) or (OriginalRecordedAt >= window_from and OriginalRecordedAt < window_until)
-| project ResourceId,ConnectionAlias,DatabaseName,DatabaseNameKnown=HasDatabaseName,Environment,EnvironmentKnown=HasEnvironment,Title,Lifecycle,EnrichmentStatus,VictimSummary,AffectedQueries,CulpritQueries,CandidateQueries,AttributionStatus,Mechanism,MechanismKnown=HasMechanism,DeveloperAction,Verification,Caller,
+| project ResourceId,ConnectionAlias,DatabaseName,DatabaseNameKnown=HasDatabaseName,Environment,EnvironmentKnown=HasEnvironment,Title,Lifecycle,EnrichmentStatus,VictimSummary,AttributionStatus,Participants,WaitEdges,SharedWaits,ResponsibleParts,Mechanism,MechanismKnown=HasMechanism,DeveloperAction,Verification,
     OriginalRecordedAt,OriginalObservedFrom,OriginalObservedUntil,OriginalIntervalFrom,OriginalIntervalUntil,OriginalScope,OriginalScopeId,OriginalSource,TargetId,EpisodeId,ControllerVersion,Revision,RevisionId,
     Details,InterpretationRecordedAt=RecordedAt,RulesVersion,Analyzer,InputReadComplete,OutputCoverage,OutputLimitations,ContextIssues
 }
@@ -146,7 +146,7 @@ $NIncidentWindow(window_from,window_until,asof) | join kind=leftsemi Matches on 
 $NIncidentRows(asof) | where window_from >= $FROM and window_from < window_until and window_until <= asof and ($ANALYZER_MATCH) and RulesVersion == $RULES
 | where OriginalRecordedAt >= window_from and OriginalRecordedAt < window_until
 | project ResourceId,ConnectionAlias,DatabaseName,DatabaseNameKnown=HasDatabaseName,Title,Lifecycle,EnrichmentStatus,OriginalRecordedAt,OriginalObservedFrom,OriginalObservedUntil,OriginalScope,OriginalScopeId,OriginalSource,TargetId,EpisodeId,ControllerVersion,Revision,RevisionId,
-    VictimSummary,AffectedQueries,CulpritQueries,CandidateQueries,AttributionStatus,Mechanism,MechanismKnown=HasMechanism,DeveloperAction,Verification,Caller,Details,InterpretationRecordedAt=RecordedAt,RulesVersion,Analyzer,InputReadComplete,OutputCoverage,OutputLimitations,ContextIssues
+    VictimSummary,AttributionStatus,Participants,WaitEdges,SharedWaits,ResponsibleParts,Mechanism,MechanismKnown=HasMechanism,DeveloperAction,Verification,Details,InterpretationRecordedAt=RecordedAt,RulesVersion,Analyzer,InputReadComplete,OutputCoverage,OutputLimitations,ContextIssues
 }
 
 .create-or-alter function $NIncidentHistory(resource:string,window_from:datetime,window_until:datetime,asof:datetime) {
@@ -188,7 +188,7 @@ let First=$NConsistentOriginals(asof) | where Revision == todecimal(1) and Origi
 $NHeads(asof) | where window_from >= $FROM and window_from < window_until and window_until <= asof and Lifecycle == "active" and InputReadComplete and tostring(OutputCoverage.incidents.state) == "evaluated"
 | join kind=leftsemi CompleteResources on ResourceId
 | join kind=inner First on ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion
-| project ResourceId,EpisodeId,ControllerVersion,OriginalScopeId,OriginalSource,TargetId,FirstRecordedObservation,ConnectionAlias,DatabaseName,Title,Lifecycle,EnrichmentStatus,VictimSummary,AffectedQueries,CulpritQueries,CandidateQueries,AttributionStatus,Mechanism,MechanismKnown=HasMechanism,DeveloperAction,Verification,Caller,
+| project ResourceId,EpisodeId,ControllerVersion,OriginalScopeId,OriginalSource,TargetId,FirstRecordedObservation,ConnectionAlias,DatabaseName,Title,Lifecycle,EnrichmentStatus,VictimSummary,AttributionStatus,Participants,WaitEdges,SharedWaits,ResponsibleParts,Mechanism,MechanismKnown=HasMechanism,DeveloperAction,Verification,
     OriginalRecordedAt,OriginalObservedFrom,OriginalObservedUntil,OriginalIntervalFrom,OriginalIntervalUntil,Revision,RevisionId,InterpretationRecordedAt=RecordedAt,OutputLimitations,ContextIssues
 }
 

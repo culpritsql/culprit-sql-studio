@@ -6,7 +6,10 @@ use culprit_model::{
     MeasurementScope, UtcInstant,
     cause::CauseSubject,
     coverage::StateSourceCoverage,
-    derived_diagnosis::{DerivedAttributionStatus, DerivedContextIssue, DerivedDisplayContext, DerivedOutputCoverage},
+    derived_diagnosis::{
+        DerivedAttributionStatus, DerivedContextIssue, DerivedDisplayContext, DerivedOutputCoverage,
+        DerivedParticipantRole as Role,
+    },
     error::{ErrorDetail, Result},
     error_detail::DeliveryProblem,
     events::EventSource,
@@ -31,6 +34,7 @@ mod relational_inputs;
 mod replication_growth;
 mod tempdb_resources;
 mod timescale_policies;
+use super::case_reading::{Ran, TakingPart};
 use super::test_support::CaptureFinding;
 use super::*;
 use culprit_core::evidence::CommittedRange;
@@ -456,8 +460,7 @@ async fn retained_revision_projects_incident_history_without_an_outbox_or_curren
     assert_eq!(output.incidents.len(), 1);
     assert_eq!(output.description.output_coverage.incidents, DerivedOutputCoverage::Evaluated);
     assert_eq!(output.incidents[0].entry.original.as_ref(), Some(&output.incidents[0].revision_reference));
-    assert!(output.incidents[0].affected_queries.is_empty());
-    assert!(output.incidents[0].culprit_queries.is_empty());
+    assert!(output.incidents[0].participants.is_empty());
     assert_eq!(output.incidents[0].attribution_status, DerivedAttributionStatus::Unestablished);
     assert_eq!(warehouse.work(), before);
     output.validate().unwrap();
@@ -616,10 +619,28 @@ async fn archived_membership_failures_explain_the_native_verdict_and_recovery_wi
         let report = explanations::IncidentExplanations::new(&[&original])
             .for_episode_in(&episode, crate::fixture_admission::fixture_roster())
             .unwrap();
-        let native = incident.native();
+        assert!(report.blames_no_statement());
+        let (native, report) = (incident.native(), report.explanation);
         assert_eq!(report.mechanism, Some(native.title()));
         assert_eq!(report.action, Some(native.guidance()));
         assert_eq!(report.verify, Some(native.verification()));
-        assert!(report.culprits.is_empty());
     }
+}
+
+/// The same request was slow and may be responsible: its statement waited, and the plan that was kept for it has the
+/// problem. Nobody else took part.
+#[cfg(feature = "mssql")]
+fn its_own_plan_is_a_candidate(incident: &DerivedIncident) {
+    use culprit_protocol::derived_diagnosis::participants::{
+        DerivedParticipantStatement as Statement, DerivedStatementSupport,
+    };
+    let [request] = incident.participants.entries.as_slice() else { panic!("{:?}", incident.participants) };
+    assert!(request.is(Role::Affected) && request.is(Role::Contributor));
+    assert!(request.statements.iter().any(|known| matches!(known, Statement::Suffered { .. })));
+    let reasons = request.statements.iter().find_map(|known| match known {
+        Statement::Supported { statement, support } if statement.sql.is_available() => Some(support.as_slice()),
+        _ => None,
+    });
+    assert_eq!(reasons, Some([DerivedStatementSupport::OwnPlan].as_slice()));
+    assert!(!request.is_responsible(), "a plan that was kept later is no proof of the one that ran");
 }

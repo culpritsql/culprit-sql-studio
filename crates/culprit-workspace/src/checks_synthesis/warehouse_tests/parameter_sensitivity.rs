@@ -492,13 +492,8 @@ async fn small_to_large_and_large_to_small_cached_scalar_plans_reach_gold_as_can
     let lookup_out = synthesize_scalar_episode(ScalarCase::CachedLookup, 8_850_000).await;
     lookup_out.validate().unwrap();
     let [incident] = lookup_out.incidents.as_slice() else { panic!() };
-    assert_eq!(incident.affected_queries.len(), 1);
-    assert!(incident.culprit_queries.is_empty(), "retained scalar reuse never becomes an exclusive culprit");
     assert_eq!(incident.attribution_status, DerivedAttributionStatus::CandidatesOnly);
-    assert!(matches!(&incident.affected_queries[0].identity, Some(DerivedQueryIdentity::Activity { .. })));
-    let [candidate] = incident.candidate_queries.as_slice() else { panic!() };
-    assert!(matches!(&candidate.identity, Some(DerivedQueryIdentity::CachedStatement(_))));
-    assert!(candidate.causal_role.is_none());
+    its_own_plan_is_a_candidate(incident);
     let mech = incident.mechanism.as_deref().expect("parameterized lookup mechanism");
     assert!(mech.contains(&t!("insight.parameter_lookup.limit")));
     assert!(!incident.developer_action.contains(&t!("insight.parameter_lookup.verify")));
@@ -512,9 +507,8 @@ async fn small_to_large_and_large_to_small_cached_scalar_plans_reach_gold_as_can
     let scan_out = synthesize_scalar_episode(ScalarCase::SelectiveScan, 8_850_010).await;
     scan_out.validate().unwrap();
     let [scan_inc] = scan_out.incidents.as_slice() else { panic!() };
-    assert!(scan_inc.culprit_queries.is_empty());
     assert_eq!(scan_inc.attribution_status, DerivedAttributionStatus::CandidatesOnly);
-    assert_eq!(scan_inc.candidate_queries.len(), 1);
+    its_own_plan_is_a_candidate(scan_inc);
     assert!(scan_inc.mechanism.as_deref().unwrap().contains("Clustered Index Scan"));
     assert!(scan_inc.developer_action.contains(&t!("insight.parameter_context.fix")));
     assert!(!scan_inc.developer_action.contains("INCLUDE"), "large-to-small scan never invents a lookup INCLUDE fix");
@@ -545,8 +539,7 @@ async fn healthy_psp_variants_covering_access_and_equal_integers_never_manufactu
         let out = synthesize_scalar_episode(case, 8_850_100 + idx as u64 * 10).await;
         out.validate().unwrap();
         let [incident] = out.incidents.as_slice() else { panic!() };
-        assert!(incident.culprit_queries.is_empty(), "{case:?}");
-        assert!(incident.candidate_queries.is_empty(), "healthy/equal/unqualified {case:?} adds no candidate");
+        assert!(incident.others().is_empty(), "healthy/equal/unqualified {case:?} adds no candidate");
         assert_eq!(incident.attribution_status, DerivedAttributionStatus::Unestablished, "{case:?}");
     }
 
@@ -645,7 +638,7 @@ async fn a_reopened_compilation_response_proves_its_own_counters_selection_and_c
             .for_episode_in(&episode, crate::fixture_admission::fixture_roster())
     };
 
-    assert!(replay(observed.clone()).unwrap().mechanism.is_some());
+    assert!(replay(observed.clone()).unwrap().explanation.mechanism.is_some());
     let mut altered = observed.clone();
     let QueryCompilationSelection::Observed { counters, .. } = &mut altered.selection else { panic!() };
     counters.compilations = Counter::new(counters.compilations.get() * 10);
@@ -677,8 +670,8 @@ async fn recycled_incarnations_vanished_plans_and_compilation_followups_preserve
         let out = synthesize_scalar_episode(case, 8_850_400 + idx as u64 * 10).await;
         out.validate().unwrap();
         let [incident] = out.incidents.as_slice() else { panic!() };
-        assert_eq!(incident.affected_queries.len(), 1, "resolved/transient incident preserves original victim");
-        assert!(incident.candidate_queries.is_empty() && incident.culprit_queries.is_empty());
+        assert!(incident.only(Role::Affected).sql().is_some(), "resolved/transient incident preserves original victim");
+        assert!(incident.others().is_empty());
         assert!(incident.entry.reasons.iter().any(|text| text.as_str() == expected_reason));
     }
 
@@ -815,8 +808,8 @@ async fn recycled_incarnations_vanished_plans_and_compilation_followups_preserve
             policy(false).synthesize_captures(&diag_cap, &[&full_history, &comp_cap], RECORDED_AT, &display()).unwrap();
         out.validate().unwrap();
         let [incident] = out.incidents.as_slice() else { panic!() };
-        assert_eq!(incident.affected_queries.len(), 1);
-        assert!(incident.culprit_queries.is_empty() && incident.candidate_queries.is_empty(), "{case:?}");
+        assert_eq!(incident.with(Role::Affected).len(), 1);
+        assert!(incident.others().is_empty(), "{case:?}");
         assert!(incident.original_interval.is_some());
         if matches!(case, QueryCompilationFollowupCase::Exact | QueryCompilationFollowupCase::Partial) {
             assert!(incident.mechanism.is_some(), "{case:?}");

@@ -11,28 +11,31 @@ use super::{holders, kind_message, object_detail, writers};
 use crate::{
     diagnostic_signal::{MssqlDiagnosticSignal, TaskPoint},
     page_wait_blocking::participation,
-    request_work::participant::RequestParticipant,
 };
 use culprit_model::{
     Engine, Result, SourceOutcome,
-    derived_diagnosis::DerivedCausalRoleKind,
+    derived_diagnosis::{DerivedParticipantRole as Role, DerivedWaitBasis},
     i18n::{Message, MessageValue, ReportText},
     locate_error, message,
     wait_resources::WaitResourceKind,
 };
 use culprit_mssql_portable::reports::page_writers::PageWriterRelation;
 use culprit_protocol::{
-    DiagnosticLifecycle, NativeReadContext,
+    DiagnosticEvidenceRef, DiagnosticLifecycle, NativeReadContext,
     activity::{ActivityFrameEvidence, ActivityLock, NativeSessionDetails, RequestPoint, RequestSession, RequestWork},
     collector_fleet::DiagnosticAnalysisIssue,
-    derived_diagnosis::explanation::IncidentExplanation,
+    derived_diagnosis::{
+        explanation::IncidentExplanation,
+        participants::{
+            DerivedParticipant, DerivedStatementProof, DerivedStatementSupport, DerivedWaitBlocker, DerivedWaitEdge,
+            DerivedWaitResource,
+        },
+    },
 };
 use serde::Serialize;
 
-type PageIncident<'a, N, L> = IncidentExplanation<RequestParticipant<'a, RequestPoint<N, L>>>;
-
 /// A retained waiting request explains the sampled page. It does not by itself establish an owner.
-pub fn waiter<Q>(report: super::PageWaitReport, key: &str) -> IncidentExplanation<Q> {
+pub fn waiter(report: super::PageWaitReport, key: &str) -> IncidentExplanation {
     let mut explanation = report
         .entries
         .iter()
@@ -44,13 +47,13 @@ pub fn waiter<Q>(report: super::PageWaitReport, key: &str) -> IncidentExplanatio
 }
 
 /// Only the activity poll has seen this wait. It names who waited for what, and never a cause.
-pub fn unexplained<Q, N: NativeSessionDetails, L: ActivityLock, Source>(
+pub fn unexplained<N: NativeSessionDetails, L: ActivityLock, Source>(
     frame: &ActivityFrameEvidence<'_, RequestPoint<N, L>, Source>,
     waiter: &RequestPoint<N, L>,
     signal: &MssqlDiagnosticSignal,
     lifecycle: DiagnosticLifecycle,
     issue: Option<&DiagnosticAnalysisIssue>,
-) -> Result<IncidentExplanation<Q>> {
+) -> Result<IncidentExplanation> {
     let MssqlDiagnosticSignal::PageWait { resource, .. } = signal else { return Ok(IncidentExplanation::default()) };
     let blocking = participation(frame, &waiter.key, false)?;
     let mut details = vec![];
@@ -109,7 +112,7 @@ pub(in crate::request_work) fn wait_end(
 
 impl TaskPoint<'_> {
     /// The tasks' own read has seen this wait, and nobody could tell who holds the page.
-    pub fn unanswered<Q>(&self, issue: Option<&DiagnosticAnalysisIssue>) -> IncidentExplanation<Q> {
+    pub fn unanswered(&self, issue: Option<&DiagnosticAnalysisIssue>) -> IncidentExplanation {
         let gone = matches!(issue, Some(DiagnosticAnalysisIssue::NativeContextGone));
         let end = MessageValue::keyword(if gone { "unseen" } else { "open" });
         let mut details: Vec<_> = space_page_words(&self.task.resource.native.id).into_iter().collect();
@@ -138,13 +141,15 @@ fn waited(task: &MssqlPageTaskWait) -> Option<Message> {
     ))
 }
 
-pub fn writers<'a, N: RequestSession, L: ActivityLock>(
+/// That a plan writes to the object of the page makes its statement a candidate. Who had the page isn't known from it.
+pub fn writers<N: RequestSession, L: ActivityLock>(
     focus: &PageWaitWriterFocus<RequestPoint<N, L>>,
     context: &NativeReadContext,
-    observation: &'a PageWaitWriterObservation<RequestPoint<N, L>>,
+    observation: &PageWaitWriterObservation<RequestPoint<N, L>>,
     source: &SourceOutcome,
     owner: Engine,
-) -> Result<PageIncident<'a, N, L>>
+    receipt: &DiagnosticEvidenceRef,
+) -> Result<IncidentExplanation>
 where
     PageWaitWriterFocus<RequestPoint<N, L>>: Serialize,
 {
@@ -156,64 +161,126 @@ where
     let mut advice = PageAdvice::new(&report.summary, &report.original_target);
     let mut incident = IncidentExplanation::default();
     for (entry, native) in report.entries.into_iter().zip(&observation.candidates) {
-        advice.include(
-            entry.relation == PageWriterRelation::TargetObjectWrite,
-            entry.explanation,
-            entry.investigation,
-            entry.verify,
-        );
-        if let Some(sql) = entry.sql {
-            let request = native
-                .request
-                .as_ref()
-                .filter(|request| {
-                    native.parent == entry.parent
-                        && request.key == entry.request
-                        && request.statement_identity.as_ref() == Some(&entry.statement)
-                })
-                .ok_or_else(|| locate_error!(super::invalid()))?;
-            incident.candidates.push(RequestParticipant::Statement { request, sql });
+        let writes = entry.relation == PageWriterRelation::TargetObjectWrite;
+        advice.include(writes, entry.explanation, entry.investigation, entry.verify);
+        // Without a text, the report has refused the request.
+        if entry.sql.is_none() {
+            continue;
+        }
+        let request = native
+            .request
+            .as_ref()
+            .filter(|request| {
+                native.parent == entry.parent
+                    && request.key == entry.request
+                    && request.statement_identity.as_ref() == Some(&entry.statement)
+            })
+            .ok_or_else(|| locate_error!(super::invalid()))?;
+        let seen = |role| {
+            DerivedParticipant::from_activity(request, [role], &observation.observed_until, None, receipt.clone())
+        };
+        incident.participants.add(if writes {
+            seen(Role::Contributor).supported(&DerivedStatementSupport::WritesBlockedObject)
+        } else {
+            seen(Role::Context)
+        })?;
+    }
+    Ok(advice.finish(incident, report.limitations))
+}
+
+/// SQL Server names the task that has the page. A page is held only while a statement works on it, so the statement is
+/// responsible as well, if both looks saw it in that request. After a single look the request can have moved on to it.
+pub fn holders<N: RequestSession, L: ActivityLock>(
+    focus: &PageTaskHolderFocus<RequestPoint<N, L>>,
+    context: &NativeReadContext,
+    observation: &PageTaskHolderObservation<RequestPoint<N, L>>,
+    source: &SourceOutcome,
+    receipt: &DiagnosticEvidenceRef,
+) -> Result<IncidentExplanation>
+where
+    PageTaskHolderFocus<RequestPoint<N, L>>: Serialize,
+{
+    let report = holders::explain_task_holders(focus, context, Some(observation), Some(source))?;
+    let is_mapped = report.target_state == Some(PageWriterTargetState::CurrentMapped);
+    let is_named = |entry: &holders::PageTaskHolderExplanation| {
+        entry.request_state == PageWaitRequestState::SameStatement
+            && entry.wait_state == PageWaitRelation::OriginalObserved
+            && entry.relation == PageTaskHolderRelation::QualifiedRequest
+    };
+    let is_settled = is_mapped && report.entries.iter().all(is_named) && names_one_statement(observation);
+    let mut advice = PageAdvice::new(&report.summary, &focus.target);
+    let mut incident = IncidentExplanation { victim_summary: waited(&focus.task), ..IncidentExplanation::default() };
+    let origin = &focus.participant;
+    let waits = [Role::Affected];
+    let at = &origin.original_observed_at;
+    let waiter = DerivedParticipant::from_activity(&origin.original, waits, at, None, origin.parent.clone());
+    let waiter = incident.participants.add(waiter)?;
+    for entry in report.entries {
+        let named = is_named(&entry);
+        advice.include(named, entry.explanation, entry.investigation, entry.verify);
+        let (point, task) = match entry.bound {
+            holders::PageTaskHolderBound::Before => {
+                (&observation.before, observation.page.as_ref().and_then(|page| page.task_wait.as_ref()))
+            }
+            holders::PageTaskHolderBound::After => (&observation.after, observation.after_task.as_ref()),
+        };
+        let holds = named && is_mapped;
+        let Some(request) = point.holder.request.as_deref() else {
+            if holds {
+                return Err(locate_error!(super::invalid()));
+            }
+            continue;
+        };
+        if request.key == origin.original.key {
+            continue;
+        }
+        let role = if holds { Role::Holder } else { Role::Context };
+        let mut seen = DerivedParticipant::from_activity(request, [role], &point.observed_at, None, receipt.clone());
+        if is_settled {
+            seen = seen.responsible(&DerivedStatementProof::RunningTask, std::slice::from_ref(receipt))?;
+        }
+        let holder = incident.participants.add(seen)?;
+        if let Some(task) = task.filter(|_| holds) {
+            incident.participants.connect(page_wait(&waiter, holder, task, &focus.target, receipt))?;
         }
     }
     Ok(advice.finish(incident, report.limitations))
 }
 
-pub fn holders<'a, N: RequestSession, L: ActivityLock>(
-    focus: &PageTaskHolderFocus<RequestPoint<N, L>>,
-    context: &NativeReadContext,
-    observation: &'a PageTaskHolderObservation<RequestPoint<N, L>>,
-    source: &SourceOutcome,
-) -> Result<PageIncident<'a, N, L>>
-where
-    PageTaskHolderFocus<RequestPoint<N, L>>: Serialize,
-{
-    let report = holders::explain_task_holders(focus, context, Some(observation), Some(source))?;
-    let mut advice = PageAdvice::new(&report.summary, &focus.target);
-    let mut incident = IncidentExplanation { victim_summary: waited(&focus.task), ..IncidentExplanation::default() };
-    for entry in report.entries {
-        let qualified = entry.request_state == PageWaitRequestState::SameStatement
-            && entry.wait_state == PageWaitRelation::OriginalObserved
-            && entry.relation == PageTaskHolderRelation::QualifiedRequest;
-        advice.include(qualified, entry.explanation, entry.investigation, entry.verify);
-        let point = match entry.bound {
-            holders::PageTaskHolderBound::Before => &observation.before,
-            holders::PageTaskHolderBound::After => &observation.after,
-        };
-        let request = point.holder.request.as_deref().filter(|r| Some(&r.key) == entry.request.as_ref());
-        if qualified && report.target_state == Some(PageWriterTargetState::CurrentMapped) {
-            incident.culprits.push(RequestParticipant::Actor {
-                request: request.ok_or_else(|| locate_error!(super::invalid()))?,
-                role: DerivedCausalRoleKind::NativeReportedTaskHolder,
-            });
-        }
-        if let (Some(_), Some(statement), Some(sql)) = (entry.request, entry.statement_identity, entry.statement) {
-            let request = request
-                .filter(|r| r.statement_identity.as_ref() == Some(&statement))
-                .ok_or_else(|| locate_error!(super::invalid()))?;
-            incident.candidates.push(RequestParticipant::Statement { request, sql });
-        }
+/// Whether both looks found the same statement of the same request.
+fn names_one_statement<N, L>(observation: &PageTaskHolderObservation<RequestPoint<N, L>>) -> bool {
+    let [before, after] = [&observation.before, &observation.after].map(|point| point.holder.request.as_ref());
+    before.zip(after).is_some_and(|(before, after)| {
+        before.key == after.key
+            && before.statement_identity.is_some()
+            && before.statement_identity == after.statement_identity
+    })
+}
+
+fn page_wait(
+    waiter: &str,
+    holder: String,
+    task: &MssqlPageTaskWait,
+    target: &MappedPageTarget,
+    receipt: &DiagnosticEvidenceRef,
+) -> DerivedWaitEdge {
+    let object = target.object.as_ref();
+    DerivedWaitEdge {
+        waiter: waiter.into(),
+        blocker: DerivedWaitBlocker::Participant { id: holder },
+        observed_at: task.observed_at.clone(),
+        wait_type: Some(task.wait_type.clone()),
+        mode: None,
+        held_mode: None,
+        resource: Some(DerivedWaitResource::Identified { resource: task.resource.clone() }),
+        object: object.map(|object| format!("{}.{}", object.schema, object.name)),
+        object_kind: None,
+        being_changed: None,
+        index: object.and_then(|object| object.index_name.clone()),
+        elapsed_ms: task.wait_duration_ms,
+        basis: DerivedWaitBasis::EngineReported,
+        evidence: vec![receipt.clone()],
     }
-    Ok(advice.finish(incident, report.limitations))
 }
 
 /// Preserve all explanations. Once a target writer or qualified task is known,
@@ -260,7 +327,7 @@ impl PageAdvice {
         }
     }
 
-    fn finish<Q>(self, mut incident: IncidentExplanation<Q>, limits: Vec<ReportText>) -> IncidentExplanation<Q> {
+    fn finish(self, mut incident: IncidentExplanation, limits: Vec<ReportText>) -> IncidentExplanation {
         incident.mechanism = Some(Message::sequence(self.mechanisms, "\n\n"));
         incident.action = (!self.actions.is_empty()).then(|| Message::sequence(self.actions, "\n\n"));
         incident.verify = (!self.verifications.is_empty()).then(|| Message::sequence(self.verifications, "\n\n"));

@@ -1,5 +1,5 @@
 use super::*;
-use crate::blocking::made_up_engine::{receipt, request};
+use crate::blocking::made_up_engine::event_receipt;
 use culprit_check_kit::test_support::profile::engine;
 
 const AT: Option<&str> = Some("2026-10-11T11:00:00Z");
@@ -40,7 +40,7 @@ fn two_updates(at: Option<&str>) -> Deadlock {
 }
 
 fn of(graph: &Deadlock) -> DerivedParticipants {
-    let taken = taking_part(graph, engine(), &receipt(&request("1"))).unwrap();
+    let taken = taking_part(graph, engine(), &event_receipt()).unwrap();
     assert!(taken.is_valid());
     taken
 }

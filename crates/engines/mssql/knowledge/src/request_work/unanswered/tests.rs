@@ -105,8 +105,7 @@ fn explained_with(
     let source = ActivitySource::read(&context, &context.observed_from, rows.len());
     let receipts = receipts(&source, rows);
     let frame = frame(&source, rows, &receipts, complete);
-    let explanation: IncidentExplanation<()> =
-        explain(trouble, lifecycle, issue, &frame, place, request, answers).unwrap();
+    let explanation: IncidentExplanation = explain(trouble, lifecycle, issue, &frame, place, request, answers).unwrap();
     let text = |message: Option<Message>| message.map(|message| message.render());
     Words {
         victim: text(explanation.victim_summary).unwrap_or_default(),
@@ -286,7 +285,7 @@ fn a_poll_that_was_cut_off_says_how_many_sessions_it_shows() {
         let receipts = receipts(source, &rows);
         let frame = frame(source, &rows, &receipts, true);
         let place = behind(node(&blocker, WaitPosition::LastKnown));
-        let explanation: IncidentExplanation<()> =
+        let explanation: IncidentExplanation =
             explain(trouble, DiagnosticLifecycle::Active, None, &frame, &place, &rows[row], None).unwrap();
         explanation.mechanism.unwrap().render()
     };

@@ -121,6 +121,8 @@ mod explanations {
 }
 
 #[cfg(test)]
+pub(crate) mod case_reading;
+#[cfg(test)]
 mod catalog_tests;
 #[cfg(test)]
 mod causal_tests;

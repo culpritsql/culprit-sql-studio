@@ -11,6 +11,7 @@ use chrono::{DateTime, Utc};
 use culprit_mssql::activity::reads::held::current_request_work_fixture as current_work;
 use culprit_mssql::row::{NativeRow, Val};
 use culprit_mssql::sql_parameter::SqlParameter;
+use serde_json::Value;
 use std::collections::BTreeMap;
 
 const SHOP: &str = "shop";
@@ -108,8 +109,8 @@ fn read(revision: &Row) -> String {
     let texts = ["Title", "VictimSummary", "Mechanism", "DeveloperAction"].map(|name| revision[name].as_str());
     let reasons = parsed(revision, "Details")["entry"]["reasons"].clone();
     let reasons = reasons.as_array().unwrap().iter().map(|reason| reason.as_str().unwrap().to_owned());
-    let queries = ["AffectedQueries", "CulpritQueries", "CandidateQueries"].map(|name| string(revision, name));
-    let told = texts.into_iter().flatten().chain(queries).map(str::to_owned);
+    let who = ["Participants", "WaitEdges", "SharedWaits", "ResponsibleParts"].map(|name| string(revision, name));
+    let told = texts.into_iter().flatten().chain(who).map(str::to_owned);
     told.chain(reasons).collect::<Vec<_>>().join("\n")
 }
 
@@ -120,8 +121,11 @@ fn incidents<'a>(delivered: &'a Delivered, database: &str) -> Vec<(i64, Vec<&'a 
         incidents.entry(string(row, "EpisodeId")).or_default().push(row);
     }
     let session = |row: &Row| {
-        let affected = parsed(row, "AffectedQueries")[0]["caller"]["evidence"]["native_key"].clone();
-        affected["data"]["session"]["id"].as_str().unwrap().parse().unwrap()
+        let participants = parsed(row, "Participants");
+        let affected = |one: &&Value| one["roles"].as_array().unwrap().contains(&"affected".into());
+        let affected: Vec<_> = participants.as_array().unwrap().iter().filter(affected).collect();
+        let [affected] = affected[..] else { panic!("{participants}") };
+        affected["actor"]["data"]["session"]["id"].as_str().unwrap().parse().unwrap()
     };
     let last_first = |mut rows: Vec<&'a Row>| {
         rows.sort_by_key(|row| std::cmp::Reverse(string(row, "Revision").parse::<u32>().unwrap()));

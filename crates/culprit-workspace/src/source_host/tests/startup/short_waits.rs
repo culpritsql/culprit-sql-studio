@@ -68,6 +68,19 @@ impl Recorded {
     }
 }
 
+/// The session that the server named is shown. Nothing says that it, or what it ran, was the cause.
+fn blames_nothing(revision: &Row) -> bool {
+    let participants = parsed(revision, "Participants");
+    let blames = |one: &Value| {
+        let known = one["statements"].as_array().unwrap().iter().map(|statement| statement["kind"].as_str().unwrap());
+        let mut roles = one["roles"].as_array().unwrap().iter().map(|role| role.as_str().unwrap());
+        roles.any(|role| matches!(role, "head-blocker" | "holder" | "contributor"))
+            || known.into_iter().any(|kind| matches!(kind, "supported" | "responsible"))
+            || !one["narrowed"].as_array().unwrap().is_empty()
+    };
+    !participants.as_array().unwrap().iter().any(blames) && parsed(revision, "ResponsibleParts") == json!([])
+}
+
 /// One unbroken chain that ended, with the affected request behind every revision and nobody to blame.
 pub(super) fn settled<'a>(delivered: &'a Delivered, revisions: &[&Row]) -> &'a Row {
     let mut previous = Value::Null;
@@ -79,7 +92,7 @@ pub(super) fn settled<'a>(delivered: &'a Delivered, revisions: &[&Row]) -> &'a R
         let affected = delivered.affected(revision).expect("a revision names nobody");
         assert_eq!(*waited.get_or_insert(affected), affected, "the affected request changed");
         assert_eq!(string(revision, "AttributionStatus"), "unestablished");
-        assert_eq!((parsed(revision, "CulpritQueries"), parsed(revision, "CandidateQueries")), (json!([]), json!([])));
+        assert!(blames_nothing(revision), "{}", string(revision, "Participants"));
         assert!(!string(revision, "Details").contains("were not retained locally"));
     }
     assert_eq!(string(revisions.last().unwrap(), "Lifecycle"), "resolved");

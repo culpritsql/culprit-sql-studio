@@ -42,7 +42,7 @@ pub(crate) fn incident_in(
     primary: &DiagnosticEvidenceRef,
     actor: &ActivityObservation,
     owner: culprit_model::Engine,
-) -> Result<Option<IncidentExplanation<crate::DerivedIncidentQuery>>> {
+) -> Result<Option<IncidentExplanation>> {
     let policy = CommitPolicy::new(EngineAccess::admitted(owner));
     if commit_pipeline::stage(actor, |native| policy.waits.commit_stage(native)).is_none() {
         return Ok(None);

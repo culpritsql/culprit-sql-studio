@@ -52,7 +52,7 @@ impl RecentCompilationsAnswer {
             .chain(incomplete.then(|| message!("view.compilation.recent.incomplete", n = HEAVIEST_COMPILATIONS)))
     }
 
-    pub fn retained_explanation<Q>(&self) -> IncidentExplanation<Q> {
+    pub fn retained_explanation(&self) -> IncidentExplanation {
         let mut incident = IncidentExplanation {
             mechanism: Some(Message::paragraph(self.mechanism())),
             ..IncidentExplanation::default()

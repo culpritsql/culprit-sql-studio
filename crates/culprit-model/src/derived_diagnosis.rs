@@ -1,10 +1,10 @@
-//! Portable derived-diagnosis leaf types, coverage states, and causal-role wording.
+//! Portable derived-diagnosis leaf types and coverage states.
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::{
-    Capability, CheckId, CheckStatus, LocalizedText,
+    Capability, CheckId, CheckStatus,
     runtime_measurement::{NativeMeasurementKey, StatementReferences},
 };
 
@@ -509,51 +509,6 @@ pub enum DerivedPlanLink {
     Running,
     /// The query used it at some time. Nothing says that it did then.
     Historical,
-}
-
-/// The established native role is narrower than an exclusive cause or the statement that acquired a resource.
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[derive(crate::EngineOwners)]
-#[engine_owners(api = crate)]
-pub enum DerivedCausalRoleKind {
-    NativeBlockingOwner,
-    NativePendingRelationLockGatekeeper,
-    NativeGrantedRelationLockHolder,
-    NativeReportedTaskHolder,
-    AdmissionReservationContributor,
-    AssignedWorkerContributor,
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[serde(deny_unknown_fields)]
-#[derive(crate::EngineOwners)]
-#[engine_owners(api = crate)]
-pub struct DerivedCausalRole {
-    pub kind: DerivedCausalRoleKind,
-    pub explanation: LocalizedText,
-}
-
-impl DerivedCausalRole {
-    pub fn new(kind: DerivedCausalRoleKind) -> Self {
-        let explanation = match kind {
-            DerivedCausalRoleKind::NativeBlockingOwner => crate::message!("view.synthesis.cause.blocking_owner"),
-            DerivedCausalRoleKind::NativePendingRelationLockGatekeeper => {
-                crate::message!("view.synthesis.cause.pending_relation_gate")
-            }
-            DerivedCausalRoleKind::NativeGrantedRelationLockHolder => {
-                crate::message!("view.synthesis.cause.granted_relation_holder")
-            }
-            DerivedCausalRoleKind::NativeReportedTaskHolder => crate::message!("view.synthesis.cause.task_holder"),
-            DerivedCausalRoleKind::AssignedWorkerContributor => {
-                crate::message!("view.worker_starvation.cause.assignment")
-            }
-            DerivedCausalRoleKind::AdmissionReservationContributor => {
-                crate::message!("view.synthesis.cause.grant_contributor")
-            }
-        };
-        Self { kind, explanation: LocalizedText::new(explanation) }
-    }
 }
 
 #[cfg(test)]

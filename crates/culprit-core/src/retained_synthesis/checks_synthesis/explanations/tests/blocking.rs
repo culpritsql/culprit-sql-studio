@@ -1,15 +1,16 @@
 //! A poll with blocked sessions, from the original rows to the words of the incident.
 use super::super::{Explanation, IncidentExplanations};
 use crate::{
-    evidence::EvidenceCapture,
+    evidence::{EvidenceCapture, NativeProjection},
     telemetry::{ActivityObservation, DiagnosticEpisode, DiagnosticSignal, SourceObservation, TelemetryRecord},
     test_support::captures::{self, ReadOnlyFixture},
 };
+use culprit_checks::case::JudgedExplanation;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_model::{
     ActivityKey, Counter, NativeActivityIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind,
     UtcInstant,
-    derived_diagnosis::DerivedParticipantRole,
+    derived_diagnosis::{DerivedAttributionStatus, DerivedParticipantRole},
     plan::{DefinitionPayload, PayloadUnavailable},
 };
 use culprit_protocol::{
@@ -17,7 +18,7 @@ use culprit_protocol::{
     DiagnosticAnalysisStatus, SourcePartition,
     activity::{ChainAnswer, ChainMember},
     collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue},
-    derived_diagnosis::participants::DerivedParticipant,
+    derived_diagnosis::participants::{DerivedActor, DerivedParticipant, DerivedStatementIdentity},
 };
 
 /// Session 61 waits for session 64, which runs nothing and has a transaction open. Session 63 can stand between them.
@@ -57,7 +58,11 @@ async fn poll_with(between: bool, change: impl Fn(&mut ActivityObservation)) -> 
     let waits_for = |row: &mut ActivityObservation, session: &NativeActivityIdentity| {
         let (id, generation) = (session.id.clone(), Some(session.generation.clone()));
         row.blocking_status = ActivityBlockingStatus::Known;
-        row.wait.as_mut().unwrap().owners = vec![ActivityWaitOwner::Session { id, generation }];
+        let wait = row.wait.as_mut().unwrap();
+        // An open transaction holds locks. A page in memory would be free as soon as the session runs nothing.
+        wait.native_type = Some("LCK_M_X".into());
+        wait.identified_resources.clear();
+        wait.owners = vec![ActivityWaitOwner::Session { id, generation }];
     };
     waits_for(waiter, if between { &middle.key.session } else { &blocker.key.session });
     if between {
@@ -69,8 +74,15 @@ async fn poll_with(between: bool, change: impl Fn(&mut ActivityObservation)) -> 
 
 /// The incident that the row at this position opened.
 fn incident(poll: &EvidenceCapture, position: usize, condition: ActivityCondition) -> Explanation {
-    let policy = ActivityPolicy::default();
-    explained(poll, position, |key| DiagnosticSignal::Activity { key, condition, policy }, None)
+    judged(poll, position, condition).explanation
+}
+
+fn judged(poll: &EvidenceCapture, position: usize, condition: ActivityCondition) -> JudgedExplanation {
+    judged_after(None, poll, position, activity(condition), None)
+}
+
+fn activity(condition: ActivityCondition) -> impl FnOnce(ActivityKey) -> DiagnosticSignal {
+    move |key| DiagnosticSignal::Activity { key, condition, policy: ActivityPolicy::default() }
 }
 
 fn explained(
@@ -79,24 +91,20 @@ fn explained(
     signal: impl FnOnce(ActivityKey) -> DiagnosticSignal,
     unread: Option<DiagnosticAnalysisIssue>,
 ) -> Explanation {
-    explained_after(None, poll, position, signal, unread)
+    judged_after(None, poll, position, signal, unread).explanation
 }
 
 /// The same, and an earlier read has the texts.
-fn explained_after(
+fn judged_after(
     earlier: Option<&EvidenceCapture>,
     poll: &EvidenceCapture,
     position: usize,
     signal: impl FnOnce(ActivityKey) -> DiagnosticSignal,
     unread: Option<DiagnosticAnalysisIssue>,
-) -> Explanation {
+) -> JudgedExplanation {
     let earlier = earlier.map(|read| read.verified_original().unwrap());
     let poll = poll.verified_original().unwrap();
-    let TelemetryRecord::Activity(row) = &poll.records()[position].row().record else { panic!("expected activity") };
-    let signal = signal(row.key.clone());
-    let opened = UtcInstant::parse(&poll.source().observation.activity().unwrap().at).unwrap();
-    let scope = poll.source().diagnostic_scope().unwrap();
-    let mut episode = DiagnosticEpisode::start(scope, signal, opened, poll.reference(position).unwrap()).unwrap();
+    let mut episode = opened(&poll, position, signal);
     if unread.is_some() {
         episode.analysis = DiagnosticAnalysisStatus::Deferred;
         episode.issue = unread;
@@ -105,6 +113,18 @@ fn explained_after(
     let roster = culprit_portable_roster::builtin_roster();
     let captures: Vec<_> = std::iter::once(&poll).chain(&earlier).collect();
     IncidentExplanations::new(&captures).for_episode_in(&episode, &roster).unwrap()
+}
+
+fn opened(
+    poll: &NativeProjection<'_>,
+    position: usize,
+    signal: impl FnOnce(ActivityKey) -> DiagnosticSignal,
+) -> DiagnosticEpisode {
+    let TelemetryRecord::Activity(row) = &poll.records()[position].row().record else { panic!("expected activity") };
+    let signal = signal(row.key.clone());
+    let opened = UtcInstant::parse(&poll.source().observation.activity().unwrap().at).unwrap();
+    let scope = poll.source().diagnostic_scope().unwrap();
+    DiagnosticEpisode::start(scope, signal, opened, poll.reference(position).unwrap()).unwrap()
 }
 
 #[tokio::test]
@@ -139,8 +159,9 @@ async fn a_blocked_blocker_leads_to_the_session_where_the_chain_begins() {
 /// No later question was answered, so all of it comes from the poll that opened the incident.
 #[tokio::test]
 async fn the_first_poll_alone_names_everybody_in_the_chain_and_who_waited_for_whom() {
-    let said = incident(&idle_transaction(true).await, 0, ActivityCondition::Blocked);
-    let taken = &said.participants;
+    let JudgedExplanation { explanation, verdict } =
+        judged(&idle_transaction(true).await, 0, ActivityCondition::Blocked);
+    let taken = &explanation.participants;
     let with = |role: DerivedParticipantRole| -> Vec<&str> {
         taken.entries.iter().filter(|one| one.is(role)).map(DerivedParticipant::id).collect()
     };
@@ -149,7 +170,38 @@ async fn the_first_poll_alone_names_everybody_in_the_chain_and_who_waited_for_wh
     assert_eq!(with(DerivedParticipantRole::Affected).len(), 2);
     let edges: Vec<_> = taken.edges.iter().map(|edge| (edge.waiter.as_str(), edge.blocker_id().unwrap())).collect();
     assert_eq!(edges, [("61", "63"), ("63", "64")]);
-    assert!(taken.is_valid() && said.culprits.is_empty(), "nobody is blamed by a chain alone");
+    assert!(taken.is_valid());
+    assert_eq!(
+        verdict.status,
+        DerivedAttributionStatus::ActorOnly,
+        "the session is known, and none of its statements is blamed"
+    );
+}
+
+/// The rows of a poll can arrive in any order. Each session keeps its own statement, its own client and its own row.
+#[tokio::test]
+async fn reordered_rows_keep_the_statement_and_the_client_of_each_session() {
+    let poll = idle_transaction(true).await;
+    let original = poll.verified_original().unwrap();
+    let mut reordered = original.clone();
+    reordered.rows.reverse();
+    let roster = culprit_portable_roster::builtin_roster();
+    for position in [0, 1] {
+        let row = original.records()[position].row().record.activity_observation().unwrap();
+        let episode = opened(&original, position, activity(ActivityCondition::Blocked));
+        let said = IncidentExplanations::new(&[&reordered]).for_episode_in(&episode, &roster).unwrap().explanation;
+        let its_own = Some(DerivedActor::Activity(row.key.clone()));
+        let entry = said.participants.entries.iter().find(|entry| entry.actor == its_own).unwrap();
+        let [known] = &entry.statements[..] else { panic!("{entry:?}") };
+        let identity = row.statement_identity.clone().map(DerivedStatementIdentity::Native);
+        assert_eq!((&known.statement().identity, &known.statement().sql), (&identity, &row.statement));
+        assert_eq!(entry.client, row.client);
+        assert!(entry.sightings.iter().all(|seen| seen.evidence == episode.first));
+    }
+    // The row that opened the incident isn't there.
+    let first = opened(&original, 0, activity(ActivityCondition::Blocked));
+    reordered.rows.pop();
+    assert!(IncidentExplanations::new(&[&reordered]).for_episode_in(&first, &roster).is_err());
 }
 
 /// The read of the texts can wait, be refused because of the load, or be cut off. None of that costs the chain.
@@ -203,7 +255,7 @@ async fn an_incident_shows_the_text_that_an_earlier_read_has_and_says_where_it_i
         .await;
         let lock_wait = |key| DiagnosticSignal::LockWait { key, head: None };
         let queued = Some(DiagnosticAnalysisIssue::Queued);
-        let said = explained_after(Some(&read), &named, 0, lock_wait, queued);
+        let said = judged_after(Some(&read), &named, 0, lock_wait, queued).explanation;
         let statement = said.participants.get("61").unwrap().statements[0].statement();
         assert_eq!(statement.sql.is_available(), known);
         assert_eq!(statement.text_from.as_ref().map(|read| read.read_at.is_empty()), known.then_some(false));

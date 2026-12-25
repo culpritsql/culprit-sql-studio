@@ -3,13 +3,15 @@ use crate::metadata_locks::queue::MetadataQueueCandidate;
 use crate::source_question::MetadataLockContextAnswer;
 use culprit_model::i18n::ReportText;
 use culprit_model::reports::blocking_explanations::BlockingExplanation;
-use culprit_model::{Result, error_detail::DeliveryProblem, format, t};
+use culprit_model::{
+    Result, derived_diagnosis::DerivedParticipantRole as Role, error_detail::DeliveryProblem, format, t,
+};
 use culprit_model::{i18n::Message, message};
 use culprit_protocol::{
     NativeRecordIdentity,
     activity::{ActivityFrameEvidence, ActivityLock, NativeSessionDetails, RequestPoint},
     blocking::queue::MetadataQueueEvidence,
-    derived_diagnosis::{DerivedIncidentQuery, explanation::IncidentExplanation},
+    derived_diagnosis::{explanation::IncidentExplanation, participants::DerivedParticipant},
     reports::blocking::MetadataQueueReport,
 };
 
@@ -49,11 +51,11 @@ impl culprit_check_kit::lock_advice::MetadataTicket for MetadataQueueCandidate {
 impl<Resource: PartialEq> MetadataLockContextAnswer<MetadataQueueEvidence<Resource, MetadataQueueCandidate>> {
     /// A pending ticket or a granted holder adds context, never a proved blocker.
     /// Walk the authenticated source order, independent of how the graph grouped the actors.
-    pub fn retained_explanation<Session: NativeSessionDetails + Clone, Lock: ActivityLock, Source, Cached>(
+    pub fn retained_explanation<Session: NativeSessionDetails + Clone, Lock: ActivityLock, Source>(
         &self,
         report: MetadataQueueReport<Resource, MetadataQueueCandidate>,
         frame: &ActivityFrameEvidence<'_, RequestPoint<Session, Lock>, Source>,
-    ) -> Result<IncidentExplanation<DerivedIncidentQuery<Session, Cached>>> {
+    ) -> Result<IncidentExplanation> {
         if !self.is_valid()
             || !frame.read_complete()
             || self.evidence != report.evidence
@@ -61,20 +63,23 @@ impl<Resource: PartialEq> MetadataLockContextAnswer<MetadataQueueEvidence<Resour
         {
             return Err(DeliveryProblem::Integrity.error());
         }
-        let mut incident = IncidentExplanation::default();
-        incident.add_limits(report.limitations);
-        let Some(case) = report.evidence.candidates.first() else { return Ok(incident) };
+        let Some(case) = report.evidence.candidates.first() else {
+            let mut incident = IncidentExplanation::default();
+            incident.add_limits(report.limitations);
+            return Ok(incident);
+        };
         let words = report
             .explanations
             .iter()
             .find(|words| words.key == case.key)
             .ok_or_else(|| DeliveryProblem::Integrity.error())?;
-        incident.merge_followup(IncidentExplanation::with_victim(
+        let mut incident = IncidentExplanation::with_victim(
             &words.victim_summary,
             &words.mechanism,
             &words.investigation,
             &words.verify,
-        ));
+        );
+        incident.add_limits(report.limitations);
         let participants = case.participants().map(|entry| &entry.actor).collect::<std::collections::BTreeSet<_>>();
         for receipt in &self.observations {
             let NativeRecordIdentity::Activity(actor) = &receipt.native_key else {
@@ -87,14 +92,16 @@ impl<Resource: PartialEq> MetadataLockContextAnswer<MetadataQueueEvidence<Resour
             if !frame.has_session_generation_authority(&actor.session) {
                 continue;
             }
-            let destination = if actor == &case.affected {
-                &mut incident.affected
+            let role = if actor == &case.affected {
+                Role::Affected
             } else if participants.contains(actor) {
-                &mut incident.candidates
+                Role::Context
             } else {
                 continue;
             };
-            destination.push(DerivedIncidentQuery::from_qualified_request(row.observation, receipt.clone()));
+            let at = &frame.native().at;
+            let seen = DerivedParticipant::from_activity(row.observation, [role], at, None, receipt.clone());
+            incident.participants.add(seen)?;
         }
         Ok(incident)
     }

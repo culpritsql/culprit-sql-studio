@@ -55,14 +55,14 @@ columns! {
         original_interval_until => "OriginalIntervalUntil": optional Timestamp,
         original_reference => "OriginalReference": required JsonContainer,
         victim_summary => "VictimSummary": required String,
-        affected_queries => "AffectedQueries": required JsonContainer,
-        culprit_queries => "CulpritQueries": required JsonContainer,
-        candidate_queries => "CandidateQueries": required JsonContainer,
+        participants => "Participants": required JsonContainer,
+        wait_edges => "WaitEdges": required JsonContainer,
+        shared_waits => "SharedWaits": required JsonContainer,
+        responsible_parts => "ResponsibleParts": required JsonContainer,
         attribution_status => "AttributionStatus": required String,
         mechanism => "Mechanism": optional String,
         developer_action => "DeveloperAction": required String,
         verification => "Verification": required String,
-        caller => "Caller": optional JsonContainer,
     }
 }
 
@@ -153,9 +153,9 @@ fn append_diagnosis(
     .append_to(output)
 }
 
-pub fn project_incident<S: serde::Serialize, C: serde::Serialize>(
+pub fn project_incident(
     description: &culprit_protocol::derived_diagnosis::DerivedDiagnosisDescription,
-    row: &culprit_protocol::derived_diagnosis::DerivedIncident<S, C>,
+    row: &culprit_protocol::derived_diagnosis::DerivedIncident,
     output: &mut ProjectedRow,
 ) -> Result<()> {
     let entry = &row.entry;
@@ -183,14 +183,14 @@ pub fn project_incident<S: serde::Serialize, C: serde::Serialize>(
         original_interval_until: cell(&interval.map(|window| &window.until))?,
         original_reference: cell(&row.revision_reference)?,
         victim_summary: cell(&row.victim_summary)?,
-        affected_queries: cell(&row.affected_queries)?,
-        culprit_queries: cell(&row.culprit_queries)?,
-        candidate_queries: cell(&row.candidate_queries)?,
+        participants: cell(&row.participants.entries)?,
+        wait_edges: cell(&row.participants.edges)?,
+        shared_waits: cell(&row.participants.shared_waits)?,
+        responsible_parts: cell(&row.participants.parts)?,
         attribution_status: cell(&row.attribution_status)?,
         mechanism: cell(&row.mechanism)?,
         developer_action: cell(&row.developer_action)?,
         verification: cell(&row.verification)?,
-        caller: cell(&row.caller)?,
     }
     .append_to(output)?;
     append_diagnosis(description, &row.analysis_id, &row.database, &row.display, cell(row)?, output)
@@ -394,23 +394,20 @@ mod tests {
             None,
             culprit_model::message!("view.synthesis.verify"),
         );
-        let row: DerivedIncident<(), ()> = DerivedIncident {
+        let row = DerivedIncident {
             analysis_id: description.analysis_id.clone(),
+            engine: EngineId::from_static("fixture-first"),
             database: Some(IncidentDatabaseSelector::from_route(&db).unwrap()),
             display,
             entry,
             original_interval: None,
             revision_reference: reference,
             victim_summary: messages.victim_summary.render(),
-            affected_queries: vec![],
-            culprit_queries: vec![],
-            candidate_queries: vec![],
             participants: Default::default(),
             attribution_status: DerivedAttributionStatus::Unestablished,
             mechanism: None,
             developer_action: messages.developer_action.render(),
             verification: messages.verification.render(),
-            caller: None,
             messages,
         };
         let details = serde_json::to_value(&row).unwrap();

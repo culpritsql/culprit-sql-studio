@@ -37,7 +37,7 @@ async fn nearer_changed_process_or_acquisition_member_withholds_the_older_agreea
         let output = project(&selected, vec![]).unwrap();
         output.validate().unwrap();
         let incident = &output.incidents[0];
-        assert!(incident.culprit_queries.is_empty() && incident.candidate_queries.is_empty());
+        assert!(incident.others().is_empty());
         assert_eq!(incident.attribution_status, DerivedAttributionStatus::Unestablished);
         assert!(
             !incident

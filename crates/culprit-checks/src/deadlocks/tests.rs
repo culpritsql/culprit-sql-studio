@@ -182,13 +182,13 @@ fn a_fix_without_sql_offers_the_next_one_that_has_it() {
 /// Whatever can't be saved with an incident is left out where it is saved, and named there.
 #[test]
 fn a_session_with_a_very_long_statement_stays_in_its_incident() {
-    use crate::blocking::made_up_engine::{receipt, request};
     let long = format!("SELECT {}", "x".repeat(100_000));
     let mut graph = graph(AT, &[&long, "SELECT y", " "]);
     graph.processes[0].victim = true;
     let owner = culprit_check_kit::test_support::profile::engine();
-    let incident = incident::retained::<(), ()>(graph, owner, receipt(&request("1"))).unwrap();
-    let sessions = [incident.affected.len(), incident.candidates.len()];
-    assert_eq!(sessions, [1, 1], "the third session has no text");
-    assert_eq!(incident.participants.entries.len(), 3, "and it took part");
+    let receipt = crate::blocking::made_up_engine::event_receipt();
+    let incident = incident::retained(graph, owner, &receipt).unwrap();
+    let took_part = &incident.participants.entries;
+    let with_statement = took_part.iter().filter(|session| !session.statements.is_empty()).count();
+    assert_eq!((took_part.len(), with_statement), (3, 2), "the third session has no text, and it took part");
 }

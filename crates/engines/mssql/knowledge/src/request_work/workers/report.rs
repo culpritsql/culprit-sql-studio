@@ -14,7 +14,8 @@ use ts_rs::TS;
 use super::{WorkerContributionKind, WorkerStarvationEvidence};
 
 /// Bounded Gold query detail; the entire native point remains retained and independently readable.
-pub const MAX_PRESENTED_WORKER_ACTORS: usize = (culprit_protocol::derived_diagnosis::MAX_DERIVED_QUERIES - 1) / 4;
+pub const MAX_PRESENTED_WORKER_ACTORS: usize =
+    (culprit_protocol::derived_diagnosis::participants::MAX_PARTICIPANTS - 1) / 4;
 
 /// The same source-free explanation is used by durable incident history and every Gold consumer.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]

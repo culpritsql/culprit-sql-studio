@@ -14,15 +14,18 @@ use culprit_model::{
     limits::OperationGuard,
     plan::digest,
 };
-use culprit_mysql_knowledge::session_context::MysqlSessionContext;
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::derived_diagnosis::DerivedFindingEvaluations;
 use culprit_protocol::query_definitions::NativeDefinitionIdentity;
 use culprit_protocol::{
     ActivityPopulation, CollectionBudget, CollectionStatus, CollectionSubject, CollectionTarget, DiagnosticCaptureRef,
-    IncidentDatabaseSelector, OutboxCaptureState, OutboxLimits, SourceShutdown, SourceWorkState, TelemetryStream,
+    DiagnosticEvidenceRef, IncidentDatabaseSelector, OutboxCaptureState, OutboxLimits, SourceShutdown, SourceWorkState,
+    TelemetryStream,
     collector_fleet::ActivityPolicy,
-    derived_diagnosis::{DerivedDiagnosisDescription, DerivedInputReference},
+    derived_diagnosis::{
+        DerivedDiagnosisDescription, DerivedInputReference,
+        participants::{DerivedParticipant, DerivedParticipants},
+    },
 };
 
 #[derive(Clone, Debug)]
@@ -212,11 +215,12 @@ async fn scoped_worker_rejects_a_foreign_analyzer_reply_before_reserving_output(
     }
 }
 
-struct IncidentCallerAnalysis {
-    mismatched: bool,
+/// Says who waited, and names the server's engine or another one.
+struct AffectedSession {
+    engine: culprit_model::EngineId,
 }
 
-impl Synthesizer for IncidentCallerAnalysis {
+impl Synthesizer for AffectedSession {
     fn analyzer(&self) -> ComponentVersion {
         QueueAnalysis { seen: Arc::default(), cancel: None }.analyzer()
     }
@@ -233,16 +237,8 @@ impl Synthesizer for IncidentCallerAnalysis {
         };
         let [activity] = input.context() else { panic!("expected the authenticated activity original") };
         let TelemetryRecord::Activity(observation) = &activity.records()[0].record else { panic!("activity") };
-        let mut caller = DerivedCaller::from_activity(observation, &activity.reference(0)?)?.unwrap();
-        if self.mismatched {
-            caller.session_context.as_mut().unwrap().native =
-                Some(Box::new(SessionNativeContext::Mysql(MysqlSessionContext {
-                    default_database: Some("orders".into()),
-                    request_schema: None,
-                    thread_type: None,
-                    thread_name: None,
-                })));
-        }
+        let mut participants = DerivedParticipants::default();
+        participants.add(affected(observation, activity.reference(0)?))?;
         let TelemetryRecord::Operational(row) = &primary.records()[0].record else { panic!("revision") };
         let culprit_core::ObservationBody::DiagnosticRevision(revision) = &row.body else { panic!("revision") };
         let reference = primary.reference(0)?;
@@ -266,30 +262,18 @@ impl Synthesizer for IncidentCallerAnalysis {
         description.analysis_id = description.expected_analysis_id()?;
         output.incidents.push(DerivedIncident {
             analysis_id: description.analysis_id.clone(),
+            engine: self.engine.clone(),
             database: primary.source().target.database().map(IncidentDatabaseSelector::from_route).transpose()?,
             display: description.display.clone(),
             entry,
             original_interval: None,
             revision_reference: reference,
             victim_summary: messages.victim_summary.render(),
-            affected_queries: vec![DerivedIncidentQuery {
-                causal_role: None,
-                identity: Some(DerivedQueryIdentity::Activity {
-                    actor: observation.key.clone(),
-                    statement: observation.statement_identity.clone(),
-                }),
-                sql: observation.statement.clone(),
-                caller: Some(caller.clone()),
-                evidence: vec![caller.evidence.clone()],
-            }],
-            culprit_queries: vec![],
-            candidate_queries: vec![],
-            participants: Default::default(),
+            participants,
             attribution_status: DerivedAttributionStatus::Unestablished,
             mechanism: None,
             developer_action: messages.developer_action.render(),
             verification: messages.verification.render(),
-            caller: Some(caller),
             messages,
         });
         output.validate()?;
@@ -297,8 +281,16 @@ impl Synthesizer for IncidentCallerAnalysis {
     }
 }
 
+fn affected(
+    observation: &culprit_core::telemetry::ActivityObservation,
+    evidence: DiagnosticEvidenceRef,
+) -> DerivedParticipant {
+    let role = culprit_model::derived_diagnosis::DerivedParticipantRole::Affected;
+    DerivedParticipant::from_activity(observation, [role], "2020-01-01T12:00:00Z", Some(false), evidence)
+}
+
 #[tokio::test]
-async fn scoped_worker_binds_incident_callers_to_authenticated_activity() {
+async fn an_incident_is_saved_only_with_the_engine_that_its_evidence_was_read_from() {
     use crate::capture_fixtures::blocking::blocking_evidence_with_backend_context;
     use culprit_model::EngineRefusal;
 
@@ -311,9 +303,9 @@ async fn scoped_worker_binds_incident_callers_to_authenticated_activity() {
             culprit_portable_roster::builtin_roster()
         };
         let budget = CompletedCaptureBudget::default();
+        let engine = if mismatched { engine_ids::MYSQL } else { engine_ids::POSTGRES };
         let worker =
-            AutomaticSynthesis::new_in(Arc::new(IncidentCallerAnalysis { mismatched }), budget, Arc::new(roster))
-                .unwrap();
+            AutomaticSynthesis::new_in(Arc::new(AffectedSession { engine }), budget, Arc::new(roster)).unwrap();
         install(&mut outbox, &worker).await;
 
         let (mut source, mut rows) = blocking_evidence_with_backend_context();
@@ -329,6 +321,11 @@ async fn scoped_worker_binds_incident_callers_to_authenticated_activity() {
         observation.wait = None;
         observation.waiting_on_lock = Some(false);
         observation.elapsed_ms = Some(culprit_model::Counter::new(120_000));
+        observation.client = Some(culprit_model::plan::ActivityClient {
+            application: Some("nightly-import".into()),
+            user: Some("orders_job".into()),
+            host: Some("worker-7".into()),
+        });
         let native = captured_fixture(&mut outbox, source, rows).await;
         let native_ref = original(&root, &native);
         assert!(matches!(turn(&outbox, &worker).await, SynthesisTurn::Committed { .. }));
@@ -336,8 +333,8 @@ async fn scoped_worker_binds_incident_callers_to_authenticated_activity() {
         let input = outbox.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap().unwrap();
         let [row] = input.rows.as_slice() else { panic!("expected one native input row") };
         let TelemetryRecord::Activity(observation) = &row.row.record else { panic!("activity") };
-        let expected = DerivedCaller::from_activity(observation, &row.reference).unwrap().unwrap();
-        assert_eq!(expected.evidence.capture_ref(), native_ref);
+        let expected = affected(observation, row.reference.clone());
+        assert_eq!(row.reference.capture_ref(), native_ref);
         let at = "2020-01-01T12:00:03Z";
         let observed = observe_diagnostic_activity(
             &input.source,
@@ -366,7 +363,7 @@ async fn scoped_worker_binds_incident_callers_to_authenticated_activity() {
         let state = turn(&outbox, &worker).await;
         if mismatched {
             let SynthesisTurn::Failed { primary, code } = state else {
-                panic!("expected a context refusal: {state:?}")
+                panic!("expected a refusal of the other engine: {state:?}")
             };
             assert_eq!(primary.capture, diagnostic);
             assert_eq!(code, culprit_model::Error::from(EngineRefusal::InvalidSource).code);
@@ -387,8 +384,9 @@ async fn scoped_worker_binds_incident_callers_to_authenticated_activity() {
                 .unwrap();
             let row: ExportedRecord = serde_json::from_str(&body).unwrap();
             let TelemetryRecord::DerivedIncident(incident) = row.record else { panic!("expected the sealed incident") };
-            assert_eq!(incident.caller.as_ref(), Some(&expected));
-            assert_eq!(incident.affected_queries[0].caller.as_ref(), Some(&expected));
+            let [saved] = incident.participants.entries.as_slice() else { panic!("one session") };
+            assert_eq!((&saved.actor, &saved.sightings), (&expected.actor, &expected.sightings));
+            assert_eq!((&saved.client, &saved.statements), (&expected.client, &expected.statements));
         }
     }
 }

@@ -1,3 +1,4 @@
+import type { DerivedParticipant } from "../gen/DerivedParticipant";
 import type { DiagnosticEvidenceRef } from "../gen/DiagnosticEvidenceRef";
 import type { DefinitionPayload } from "../gen/DefinitionPayload";
 import type { PublishedResourceSelector } from "../gen/PublishedResourceSelector";
@@ -15,6 +16,16 @@ function sameData(left: unknown, right: unknown): boolean {
   if (Array.isArray(left) || Array.isArray(right)) return Array.isArray(left) && Array.isArray(right) && left.length === right.length && left.every((value, index) => sameData(value, right[index]));
   const a = left as Record<string, unknown>, b = right as Record<string, unknown>, keys = Object.keys(a);
   return keys.length === Object.keys(b).length && keys.every((key) => Object.hasOwn(b, key) && sameData(a[key], b[key]));
+}
+/** Every row that a participant of a case rests on, the rows that saw it first. */
+export function participantOriginals({ sightings, evidence, statements }: DerivedParticipant): DiagnosticEvidenceRef[] {
+  const reasons = statements.flatMap((known) => {
+    const proof = known.kind === "responsible" ? known.statement.evidence
+      : known.kind === "supported" ? known.support.flatMap((reason) => "evidence" in reason ? reason.evidence : []) : [];
+    const { history } = known.kind === "responsible" ? known.statement.statement : known.statement;
+    return [...proof, ...(history && "evidence" in history ? history.evidence : [])];
+  });
+  return [...sightings.map((seen) => seen.evidence), ...evidence, ...reasons];
 }
 export function selectedOriginals({ references }: ArtifactSelection): DiagnosticEvidenceRef[] {
   return references.filter((value, index, all) => all.findIndex((other) => sameData(value, other)) === index);

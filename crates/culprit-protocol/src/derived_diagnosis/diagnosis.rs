@@ -1,9 +1,6 @@
 //! One derived reply binds each row to the saved analysis, its original receipts
 //! and its declared family counts. The host chooses only the native record types.
-use super::{
-    CachedStatementEvidence, DerivedChange, DerivedDiagnosisDescription, DerivedFinding, DerivedIncident,
-    RecordedFinding,
-};
+use super::{DerivedChange, DerivedDiagnosisDescription, DerivedFinding, DerivedIncident, RecordedFinding};
 use crate::DiagnosticEvidenceRef;
 use culprit_model::{
     Result, derived_diagnosis::DerivedDiagnosisCounts, error_detail::DeliveryProblem, reports::jobs::NativeJobIdentity,
@@ -13,20 +10,15 @@ use std::collections::BTreeSet;
 use ts_rs::TS;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[serde(
-    deny_unknown_fields,
-    bound(
-        deserialize = "Session: Deserialize<'de> + Serialize, Cached: Deserialize<'de> + CachedStatementEvidence, F: RecordedFinding, Identity: Deserialize<'de>"
-    )
-)]
-pub struct DerivedDiagnosis<Session, Cached, F, Identity> {
+#[serde(deny_unknown_fields, bound(deserialize = "F: RecordedFinding, Identity: Deserialize<'de>"))]
+pub struct DerivedDiagnosis<F, Identity> {
     pub description: DerivedDiagnosisDescription,
-    pub incidents: Vec<DerivedIncident<Session, Cached>>,
+    pub incidents: Vec<DerivedIncident>,
     pub findings: Vec<DerivedFinding<F>>,
     pub changes: Vec<DerivedChange<Identity>>,
 }
 
-impl<Session, Cached, F, Identity> DerivedDiagnosis<Session, Cached, F, Identity> {
+impl<F, Identity> DerivedDiagnosis<F, Identity> {
     pub fn empty(description: DerivedDiagnosisDescription) -> Self {
         Self { description, incidents: vec![], findings: vec![], changes: vec![] }
     }
@@ -42,7 +34,7 @@ impl<Session, Cached, F, Identity> DerivedDiagnosis<Session, Cached, F, Identity
     /// The canonical writer publishes incidents, findings, then changes.
     pub fn into_records<Row>(self) -> impl Iterator<Item = Row>
     where
-        Row: From<DerivedIncident<Session, Cached>> + From<DerivedFinding<F>> + From<DerivedChange<Identity>>,
+        Row: From<DerivedIncident> + From<DerivedFinding<F>> + From<DerivedChange<Identity>>,
     {
         self.incidents
             .into_iter()
@@ -52,9 +44,7 @@ impl<Session, Cached, F, Identity> DerivedDiagnosis<Session, Cached, F, Identity
     }
 }
 
-impl<Session: Serialize, Cached: CachedStatementEvidence, F: RecordedFinding, Identity: NativeJobIdentity>
-    DerivedDiagnosis<Session, Cached, F, Identity>
-{
+impl<F: RecordedFinding, Identity: NativeJobIdentity> DerivedDiagnosis<F, Identity> {
     /// The reader must still authenticate each receipt against its selected original.
     pub fn referenced_evidence(&self) -> impl Iterator<Item = &DiagnosticEvidenceRef> {
         self.incidents

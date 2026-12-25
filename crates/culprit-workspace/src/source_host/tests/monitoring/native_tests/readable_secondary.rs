@@ -4,8 +4,9 @@ use culprit_core::telemetry::RequestFocusPolicy;
 use culprit_postgres_knowledge::secondary_recovery::{PostgresRecoveryConflictKind, RecoveryConflictChange};
 
 use super::*;
+use crate::checks_synthesis::case_reading::TakingPart;
 use culprit_model::{
-    derived_diagnosis::DerivedCausalRoleKind,
+    derived_diagnosis::DerivedParticipantRole as Role,
     error_detail::CollectionStop,
     identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership},
 };
@@ -289,16 +290,10 @@ async fn prove(fixture: &mut ReadableSecondaryFixture) {
     }
 }
 fn verify_gold(incident: &DerivedIncident, victim: &ActivityObservation, readers: &[RecoveryReaderEvidence]) {
-    assert!(incident.affected_queries.iter().any(|query|matches!(&query.identity,Some(DerivedQueryIdentity::Activity{actor,statement}) if actor==&victim.key&&statement==&victim.statement_identity)));
-    if readers.is_empty() {
-        assert!(incident.culprit_queries.is_empty());
-    } else {
-        assert_eq!(incident.culprit_queries.len(), 1);
-        let owner = &incident.culprit_queries[0];
-        assert_eq!(owner.causal_role.as_ref().unwrap().kind, DerivedCausalRoleKind::NativeGrantedRelationLockHolder);
-        assert!(!owner.sql.is_available());
-    }
-    assert!(!incident.candidate_queries.is_empty());
+    assert!(incident.with(Role::Affected).into_iter().any(|one| synthesis::ran(one, victim)));
+    assert_eq!(incident.with(Role::Holder).len(), usize::from(!readers.is_empty()));
+    assert!(incident.blames_no_statement(), "what a reader runs now isn't the statement that took the lock");
+    assert!(!incident.others().is_empty(), "the readers on the secondary are shown");
     assert!(incident.mechanism.is_some());
     assert!(!incident.developer_action.is_empty() && !incident.verification.is_empty());
 }

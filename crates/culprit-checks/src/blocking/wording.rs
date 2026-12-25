@@ -68,12 +68,14 @@ pub fn statement_label(context: SessionStatementContext) -> Message {
 }
 
 /// What a transaction without a session is called. Only an active one has an ID that says which it is.
-pub(super) fn transaction_name(owner: TransactionWaitOwner, native_id: &str) -> String {
+pub(crate) fn transaction_name(owner: TransactionWaitOwner, native_id: &str) -> Message {
     match owner {
-        TransactionWaitOwner::Active => t!("core.blocking.transaction.active", id = native_id),
-        TransactionWaitOwner::Prepared => t!("core.blocking.transaction.prepared"),
-        TransactionWaitOwner::Orphaned => t!("core.blocking.transaction.orphaned"),
-        TransactionWaitOwner::Recovery => t!("core.blocking.transaction.recovery"),
+        TransactionWaitOwner::Active => {
+            message!("core.blocking.transaction.active", id = MessageValue::name(native_id))
+        }
+        TransactionWaitOwner::Prepared => message!("core.blocking.transaction.prepared"),
+        TransactionWaitOwner::Orphaned => message!("core.blocking.transaction.orphaned"),
+        TransactionWaitOwner::Recovery => message!("core.blocking.transaction.recovery"),
     }
 }
 

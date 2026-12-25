@@ -1,9 +1,11 @@
 use super::*;
-use crate::blocking::made_up_engine::{
-    Point, after_request, focus_on, idle_session, in_transaction, index, receipt, request, session_owner, text_of,
-    waits_on,
+use crate::{
+    blocking::made_up_engine::{
+        Point, after_request, focus_on, idle_session, in_transaction, index, receipt, request, session_owner, text_of,
+        waits_on,
+    },
+    case::Case as WholeCase,
 };
-use crate::case::Case as WholeCase;
 use culprit_model::{
     NativeIdentity,
     derived_diagnosis::{DerivedAttributionStatus as Status, DerivedLockBasis, DerivedObjectKind},
@@ -147,6 +149,25 @@ fn a_blocker_without_a_row_says_whether_the_read_found_its_session() {
     assert_eq!(read(&rows, true, &rows[0].key, None).get("51").unwrap().unseen, None);
 }
 
+/// A lock stays with its transaction. A page doesn't, so a session that runs nothing can't have it.
+#[test]
+fn a_session_that_runs_nothing_is_named_for_a_page_and_not_taken_for_its_holder() {
+    let page = |id: &str| on_page(behind(id, session("51"), 10), "2:1:128", "PAGE_SHARED");
+    let lock = behind("61", session("51"), 10);
+    for (waiters, named, role) in [
+        (vec![page("60")], idle_session("51"), Role::Context),
+        (vec![page("60"), page("61")], idle_session("51"), Role::Context),
+        (vec![page("60")], request("51"), Role::HeadBlocker),
+        (vec![page("60"), lock.clone()], idle_session("51"), Role::HeadBlocker),
+        (vec![lock], idle_session("51"), Role::HeadBlocker),
+    ] {
+        let rows: Vec<_> = waiters.into_iter().chain([named]).collect();
+        let taken = read(&rows, true, &rows[0].key, None);
+        assert_eq!(taken.get("51").unwrap().roles, [role].into(), "{rows:?}");
+        assert_eq!(taken.edges.len(), rows.len() - 1, "whom the server named is still told");
+    }
+}
+
 /// Others wait for the page too, and no wait connects them.
 #[test]
 fn everybody_who_waits_for_the_page_takes_part_and_nobody_else() {
@@ -231,7 +252,7 @@ fn a_transaction_that_began_before_its_request_says_so() {
 
 /// The poll of an engine that names no blocker, and the later question that does.
 #[test]
-fn a_later_read_counts_only_if_the_first_one_named_no_blocker() {
+fn a_blocker_that_only_one_of_two_readings_names_is_in_the_case_whichever_came_first() {
     let waits = |owners: Vec<ActivityWaitOwner>| {
         let mut row = request("60");
         waits_on(&mut row, owners);
@@ -239,11 +260,13 @@ fn a_later_read_counts_only_if_the_first_one_named_no_blocker() {
         read(&rows, true, &rows[0].key, None)
     };
     let (nameless, named) = (waits(vec![]), waits(vec![session("51")]));
-    let chosen = |first: &DerivedParticipants, later: &DerivedParticipants| {
-        first_that_names_a_blocker(first.clone(), later.clone()).edges.len()
+    let edges = |readings: [&DerivedParticipants; 2]| {
+        let mut case = WholeCase::default();
+        readings.into_iter().for_each(|reading| case.merge(reading.clone()).unwrap());
+        case.judge().participants.edges.len()
     };
-    assert_eq!((chosen(&nameless, &named), chosen(&named, &nameless), chosen(&nameless, &nameless)), (1, 1, 0));
-    assert_eq!(first_that_names_a_blocker(DerivedParticipants::default(), nameless.clone()), nameless);
+    assert_eq!((edges([&nameless, &named]), edges([&named, &nameless])), (1, 1));
+    assert_eq!((edges([&nameless, &nameless]), edges([&named, &named])), (0, 1));
 }
 
 fn without_text(mut row: Point) -> Point {

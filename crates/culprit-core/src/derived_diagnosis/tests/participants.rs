@@ -1,17 +1,17 @@
 //! A saved incident carries its participants with their receipts, and shows no value of the customer.
 use super::{DerivedIncident, description, incident, reference};
 use culprit_model::{
-    ActivityKey, NativeIdentity,
-    derived_diagnosis::{DerivedAttributionStatus, DerivedParticipantRole},
+    ActivityKey, NativeIdentity, SharedResourceIdentity, SharedResourceKind,
+    derived_diagnosis::{DerivedAttributionStatus, DerivedParticipantRole, DerivedSessionState},
     identity::NativeActivityIdentity,
-    plan::{ActivityClient, DefinitionPayload},
+    plan::{ActivityClient, DefinitionPayload, digest},
     redact::REDACTED_PLACEHOLDER,
 };
 use culprit_protocol::{
     activity::{CodeContent, CodeIdentity, CodePhase, RequestCode},
     derived_diagnosis::participants::{
         DerivedActor, DerivedHistoryMatch, DerivedNarrowing, DerivedParticipant, DerivedParticipantStatement,
-        DerivedStatement, DerivedStatementIdentity, DerivedUnproven,
+        DerivedSighting, DerivedSightingWait, DerivedStatement, DerivedStatementIdentity, DerivedUnproven,
     },
 };
 
@@ -71,6 +71,52 @@ fn a_saved_incident_keeps_its_participants_and_claims_no_more_than_they_support(
     assert!(row.is_valid());
 }
 
+/// One row of the server has one content and one place. Two receipts that disagree can't both be right.
+#[test]
+fn a_saved_incident_refuses_two_receipts_that_contradict_each_other() {
+    let first = reference("original");
+    let citing = |second| {
+        let mut row = with(holder());
+        row.participants.entries[0].evidence.push(second);
+        row
+    };
+    assert!(citing(reference("later")).is_valid(), "a record may recur across distinct captures");
+
+    let mut changed_body = first.clone();
+    changed_body.payload_sha256 = digest(b"changed payload");
+    let mut moved_row = first;
+    moved_row.row_ordinal = 1;
+    let mut conflicting_capture = moved_row.clone();
+    conflicting_capture.record_id = digest(b"another record");
+    conflicting_capture.manifest_sha256 = digest(b"another manifest");
+    for second in [changed_body, moved_row, conflicting_capture] {
+        assert!(second.is_valid());
+        assert!(!citing(second).is_valid());
+    }
+}
+
+/// Everybody on the server shares its workers, so the session can work in another database than the incident's.
+#[test]
+fn a_participant_of_a_shared_resource_keeps_the_member_that_it_ran_on() {
+    let member = SharedResourceIdentity {
+        engine: culprit_portable_roster::engine_ids::MSSQL,
+        kind: SharedResourceKind::Instance,
+        namespace: NativeIdentity::new("native-server"),
+        native: NativeIdentity::new("native-instance"),
+    };
+    let on = |member_id: String| {
+        let mut row = with(holder());
+        let actor = &mut row.participants.entries[0].actor;
+        let Some(DerivedActor::Activity(key)) = actor.take() else { unreachable!() };
+        *actor = Some(DerivedActor::Shared { member_id, member_kind: member.kind, key });
+        row
+    };
+    let row = on(member.telemetry_id().unwrap());
+    assert!(row.is_valid());
+    assert_eq!(serde_json::from_value::<DerivedIncident>(serde_json::to_value(&row).unwrap()).unwrap(), row);
+    assert!(!on(String::new()).is_valid(), "a session number means nothing without its server");
+}
+
 #[test]
 fn a_participant_can_only_rest_on_what_the_analysis_read() {
     assert!(with(holder()).fits_description(&description()));
@@ -122,4 +168,49 @@ fn a_reader_sees_neither_a_value_nor_a_password_of_a_participant() {
     row.redact_for_grammar(roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().grammar()).unwrap();
     assert!(!serde_json::to_string(&row).unwrap().contains("private-canary"));
     assert!(row.is_valid());
+}
+
+/// Nobody could read its SQL. What it waited for and whose session it is are all there is to say, and all of it stays.
+#[test]
+fn a_session_without_sql_is_saved_with_its_client_and_what_it_waited_for() {
+    let named = |id: &str| NativeActivityIdentity { id: id.into(), generation: "g1".into() };
+    let key = ActivityKey { session: named("73"), request: Some(named("0")), transaction: None };
+    let mut waiting = DerivedParticipant::new(Some(DerivedActor::Activity(key)), [DerivedParticipantRole::Affected]);
+    waiting.client = Some(ActivityClient {
+        application: Some("orders-worker".into()),
+        user: Some("orders_app".into()),
+        host: Some("orders-host".into()),
+    });
+    waiting.sightings.push(DerivedSighting {
+        observed_at: "2020-01-01T12:00:00Z".into(),
+        waited: Some(true),
+        state: Some(DerivedSessionState::Waiting),
+        native_state: None,
+        command: None,
+        database: None,
+        elapsed_ms: None,
+        last_request_started_ms: None,
+        last_request_ended_ms: None,
+        logged_in_ms: None,
+        wait: Some(DerivedSightingWait {
+            wait_type: Some("LCK_M_X".into()),
+            resources: vec![],
+            elapsed_ms: Some(culprit_model::Counter::new(900)),
+        }),
+        transaction: None,
+        evidence: reference("original"),
+    });
+    let mut row = with(waiting);
+    row.attribution_status = DerivedAttributionStatus::Unestablished;
+    let roster = culprit_portable_roster::builtin_roster();
+    let grammar = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().grammar();
+    row.redact_for_grammar(grammar).unwrap();
+    row.refresh_for_reader().unwrap();
+    assert!(row.is_valid());
+    let [saved] = row.participants.entries.as_slice() else { panic!("one session") };
+    assert!(saved.statements.is_empty());
+    let saved = serde_json::to_string(saved).unwrap();
+    for shown in ["73", "orders-worker", "orders_app", "orders-host", "LCK_M_X", "900"] {
+        assert!(saved.contains(shown), "{shown}: {saved}");
+    }
 }

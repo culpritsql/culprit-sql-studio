@@ -287,9 +287,8 @@ async fn internal_sort_hash_user_temp_later_waitfor_and_unchecked_task_generatio
     let internal = synthesize_tempdb_followup(TaskFollowupCase::InternalSortHashSpool, 8_910_000).await;
     internal.validate().unwrap();
     let [inc] = internal.incidents.as_slice() else { panic!() };
-    assert!(inc.culprit_queries.is_empty());
     assert_eq!(inc.attribution_status, DerivedAttributionStatus::CandidatesOnly);
-    assert_eq!(inc.candidate_queries.len(), 1);
+    assert!(inc.only(Role::Contributor).is_supported());
     assert!(inc.mechanism.as_deref().unwrap().contains(&t!("view.task_space.activity.internal")));
     assert!(inc.developer_action.contains(&t!("view.task_space.investigate.internal")));
 
@@ -297,11 +296,10 @@ async fn internal_sort_hash_user_temp_later_waitfor_and_unchecked_task_generatio
     let waitfor = synthesize_tempdb_followup(TaskFollowupCase::UserTempObjectsLaterWaitfor, 8_910_010).await;
     waitfor.validate().unwrap();
     let [wf_inc] = waitfor.incidents.as_slice() else { panic!() };
-    assert!(wf_inc.culprit_queries.is_empty(), "current WAITFOR SQL must never be blamed as the allocator");
     assert_eq!(wf_inc.attribution_status, DerivedAttributionStatus::CandidatesOnly);
-    let [wf_cand] = wf_inc.candidate_queries.as_slice() else { panic!() };
-    assert!(wf_cand.causal_role.is_none());
-    let DefinitionPayload::Available { text, .. } = &wf_cand.sql else { panic!() };
+    let wf_cand = wf_inc.only(Role::Contributor);
+    assert!(!wf_cand.is_responsible(), "current WAITFOR SQL must never be blamed as the allocator");
+    let Some(DefinitionPayload::Available { text, .. }) = wf_cand.sql() else { panic!() };
     assert!(text.contains("WAITFOR"));
     assert!(wf_inc.mechanism.as_deref().unwrap().contains(&t!("view.task_space.activity.user")));
     assert!(wf_inc.mechanism.as_deref().unwrap().contains(&t!("view.task_space.context.checked")));
@@ -341,7 +339,7 @@ async fn internal_sort_hash_user_temp_later_waitfor_and_unchecked_task_generatio
         let out = synthesize_tempdb_followup(case, 8_910_100 + idx as u64 * 10).await;
         out.validate().unwrap();
         let [incident] = out.incidents.as_slice() else { panic!() };
-        assert!(incident.culprit_queries.is_empty() && incident.candidate_queries.is_empty(), "{case:?}");
+        assert!(incident.others().is_empty(), "{case:?}");
         assert_eq!(incident.attribution_status, DerivedAttributionStatus::Unestablished, "{case:?}");
         assert!(incident.mechanism.as_deref().unwrap().contains(&expected_text), "{case:?}");
         assert!(incident.entry.reasons.iter().any(|text| text.as_str() == expected_limit), "{case:?}");
@@ -383,7 +381,7 @@ async fn concurrent_modest_reservations_workload_group_tempdb_governance_and_mai
         )
         .unwrap();
         if idx == 0 {
-            assert_eq!(explanation.candidates.len(), 1);
+            explanation.only(Role::Contributor);
             assert!(
                 explanation
                     .action
@@ -394,7 +392,8 @@ async fn concurrent_modest_reservations_workload_group_tempdb_governance_and_mai
                     .contains(&t!("view.request_memory.demand.larger_investigation"))
             );
         } else {
-            assert_eq!(explanation.candidates.len(), 3, "all three concurrent modest consumers remain candidates");
+            let consumers = explanation.with(Role::Contributor);
+            assert_eq!(consumers.len(), 3, "all three concurrent modest consumers are named");
             assert!(
                 explanation
                     .action
@@ -485,8 +484,8 @@ async fn concurrent_modest_reservations_workload_group_tempdb_governance_and_mai
         })
         .unwrap();
     let maint_exp = explanations::mssql::request_memory(&maint_orig, maint_waiter, owner, &roster).unwrap();
-    assert_eq!(maint_exp.candidates.len(), 1);
-    let DefinitionPayload::Available { text, .. } = &maint_exp.candidates[0].sql else { panic!() };
+    let maintenance = maint_exp.only(Role::Contributor);
+    let Some(DefinitionPayload::Available { text, .. }) = maintenance.sql() else { panic!("{maintenance:?}") };
     assert!(text.contains("ALTER INDEX"));
 }
 
@@ -571,7 +570,7 @@ async fn tempdb_data_vs_log_xtp_metadata_memory_adr_pvs_and_shared_allocation_ma
     let shared_orig = shared_cap.verified_original().unwrap();
     let page_exp =
         explanations::original_observation_in(&shared_orig, 0, crate::fixture_admission::fixture_roster()).unwrap();
-    assert!(page_exp.culprits.is_empty());
+    assert!(page_exp.blames_no_statement() && page_exp.others().is_empty());
     let page_view =
         crate::collected_resources::page_waits_in(&shared_cap, None, &culprit_portable_roster::builtin_roster())
             .unwrap();

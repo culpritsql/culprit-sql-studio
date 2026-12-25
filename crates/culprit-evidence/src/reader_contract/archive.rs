@@ -10,8 +10,8 @@ use culprit_protocol::{
     DiagnosticEvidenceRef, ExportedRecord, IncidentDatabaseSelector, PublishedResourceWindow, WarehouseIncidentReplies,
     WindowNativeClock, WindowRowPlacement,
     derived_diagnosis::{
-        CachedStatementEvidence, DerivedDiagnosisDescription, DerivedFinding, DerivedIncident, DerivedQueryIdentity,
-        RecordedFinding,
+        DerivedCase, DerivedDiagnosisDescription, DerivedFinding, DerivedIncident, RecordedFinding,
+        participants::DerivedActor,
     },
     reports::incident_history_report::{IncidentHistoryEntry, IncidentHistoryReport},
 };
@@ -32,11 +32,14 @@ pub struct WindowArtifactChoice<'a> {
 
 impl<'a> WindowArtifactChoice<'a> {
     pub fn query(title: &'a str, references: &'a [DiagnosticEvidenceRef], sql: &'a DefinitionPayload) -> Self {
-        let sql_sha256 = match sql {
-            DefinitionPayload::Available { sha256, .. } => Some(sha256.as_str()),
-            DefinitionPayload::Unavailable { .. } => None,
-        };
-        Self { title, references: references.iter().collect(), sql_sha256 }
+        Self { title, references: references.iter().collect(), sql_sha256: sql_sha256(sql) }
+    }
+}
+
+fn sql_sha256(sql: &DefinitionPayload) -> Option<&str> {
+    match sql {
+        DefinitionPayload::Available { sha256, .. } => Some(sha256),
+        DefinitionPayload::Unavailable { .. } => None,
     }
 }
 
@@ -68,10 +71,7 @@ pub trait ArchivedIncident: Clone + PartialEq + Serialize + EngineOwners<EngineI
     fn artifacts<'a>(&'a self, choices: &mut Vec<WindowArtifactChoice<'a>>);
 }
 
-impl<Session: Serialize, Cached: CachedStatementEvidence> ArchivedIncident for DerivedIncident<Session, Cached>
-where
-    Self: Clone + PartialEq + Serialize + EngineOwners<EngineId> + Send + Sync,
-{
+impl ArchivedIncident for DerivedIncident {
     fn analysis_id(&self) -> &str {
         &self.analysis_id
     }
@@ -95,20 +95,29 @@ where
         DerivedIncident::fits_description(self, description)
     }
     fn shared_member(&self) -> Option<(SharedResourceKind, &str)> {
-        self.culprit_queries.iter().chain(&self.affected_queries).chain(&self.candidate_queries).find_map(|query| {
-            match &query.identity {
-                Some(DerivedQueryIdentity::SharedActivity { member_id, member_kind, .. }) => {
-                    Some((*member_kind, member_id.as_str()))
-                }
-                _ => None,
-            }
+        self.participants.entries.iter().find_map(|participant| match &participant.actor {
+            Some(DerivedActor::Shared { member_id, member_kind, .. }) => Some((*member_kind, member_id.as_str())),
+            Some(DerivedActor::Activity(_) | DerivedActor::WaitOwner(_)) | None => None,
         })
     }
 
     fn artifacts<'a>(&'a self, choices: &mut Vec<WindowArtifactChoice<'a>>) {
-        for query in self.queries() {
-            if !query.evidence.is_empty() {
-                choices.push(WindowArtifactChoice::query(&self.entry.title, &query.evidence, &query.sql));
+        for participant in &self.participants.entries {
+            let mut references: Vec<&DiagnosticEvidenceRef> = Vec::new();
+            for receipt in participant.receipts() {
+                if !references.contains(&receipt) {
+                    references.push(receipt);
+                }
+            }
+            // One that ran several statements is offered once for each of them, because a reader asks for one text.
+            let texts = participant.statements.iter().map(|known| sql_sha256(&known.statement().sql));
+            let texts = if participant.statements.is_empty() { vec![None] } else { texts.collect() };
+            for sql_sha256 in texts {
+                choices.push(WindowArtifactChoice {
+                    title: &self.entry.title,
+                    references: references.clone(),
+                    sql_sha256,
+                });
             }
         }
     }

@@ -540,8 +540,6 @@ fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::derived_diagnosis::DerivedWaitBasis::export(&config)?;
     crate::derived_diagnosis::DerivedLockBasis::export(&config)?;
     crate::derived_diagnosis::DerivedPlanLink::export(&config)?;
-    crate::derived_diagnosis::DerivedCausalRoleKind::export(&config)?;
-    crate::derived_diagnosis::DerivedCausalRole::export(&config)?;
     crate::blocking::MetadataQueueIssue::export(&config)?;
     crate::blocking::MetadataQueueHolder::export(&config)?;
     crate::blocking::MetadataQueueAffected::export(&config)?;

@@ -1,9 +1,10 @@
 //! Which waits belong to a commit, and which rows of a read may say where it waits.
 use super::*;
 use crate::views::activity_fixture::{Point, Source, quiet, receipts, recorded, replaced, running, source, waiting};
-use culprit_model::NativeActivityIdentity;
+use culprit_model::{NativeActivityIdentity, derived_diagnosis::DerivedParticipantRole as Role};
 use culprit_protocol::{
-    derived_diagnosis::explanation::IncidentExplanation,
+    batch_id,
+    derived_diagnosis::participants::DerivedParticipantStatement,
     reports::commit_pipeline::{CommitPipelineIncrease, CommitPipelineOriginal, CommitPipelineProducerActor},
 };
 
@@ -184,7 +185,7 @@ fn a_report_keeps_a_limited_number_of_facts() {
 
 /// The session that wrote the log is named only when it is idle and still the same one.
 #[test]
-fn an_idle_session_that_wrote_log_is_a_candidate() {
+fn an_idle_session_that_wrote_log_contributed_and_its_last_batch_is_only_context() {
     let explained = |producer: Point, change: fn(&mut CommitPipelineReport<()>, &mut CommitPipelineProducerActor)| {
         let (source, rows) = (source(3), [committing("7"), producer, quiet("9")]);
         let receipts = receipts(&source, &rows);
@@ -192,17 +193,27 @@ fn an_idle_session_that_wrote_log_is_a_candidate() {
         let mut report = Primary::from_frame(&frame, &receipts[0]).unwrap().report(flushes).unwrap();
         render(&mut report, |_: &()| unreachable!());
         let mut actor = CommitPipelineProducerActor { actor: rows[1].key.clone(), reference: receipts[1].clone() };
+        let mut before = receipts[1].clone();
+        before.capture.observation_id = "an earlier poll".into();
+        before.batch_id = batch_id("an earlier poll", before.stream).unwrap();
         change(&mut report, &mut actor);
         report.increases.push(CommitPipelineIncrease::TransactionLogBytes {
             session: rows[1].key.session.clone(),
             transaction: NativeActivityIdentity { id: "1".into(), generation: "1".into() },
-            before: Box::new(receipts[1].clone()),
+            before: Box::new(before),
             after: Box::new(receipts[1].clone()),
             bytes: "1000".into(),
             actor: Some(Box::new(actor)),
         });
-        let explanation: Result<IncidentExplanation<_>> = incident::<_, _, _, ()>(report, &frame);
-        explanation.ok().map(|explanation| (explanation.affected.len(), explanation.candidates.len()))
+        let taken = incident(report, &frame).ok()?.participants;
+        let of = |role| taken.entries.iter().filter(|entry| entry.is(role)).count();
+        assert!(taken.entries.iter().all(|entry| entry.statements.iter().all(|statement| {
+            matches!(
+                statement,
+                DerivedParticipantStatement::Suffered { .. } | DerivedParticipantStatement::Previous { .. }
+            )
+        })));
+        Some((of(Role::Affected), of(Role::Contributor)))
     };
     assert_eq!(explained(quiet("8"), |_, _| ()), Some((1, 1)));
     assert_eq!(explained(running("8"), |_, _| ()), None, "it runs something else by now");

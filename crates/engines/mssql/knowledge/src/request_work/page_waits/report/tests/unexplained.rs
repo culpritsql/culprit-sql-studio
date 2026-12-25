@@ -29,7 +29,7 @@ fn explained(waiter: MssqlActivityPoint) -> String {
     let rows = [waiter];
     let receipts = receipts(&source, &rows);
     let frame = frame(&source, &rows, &receipts, true);
-    let explanation: IncidentExplanation<()> =
+    let explanation: IncidentExplanation =
         unexplained(&frame, &rows[0], &signal, DiagnosticLifecycle::Active, None).unwrap();
     explanation.mechanism.unwrap().render()
 }
@@ -51,7 +51,7 @@ fn a_task_without_an_answer_says_what_it_waited_for_and_which_permission_is_miss
     focus.task.wait_duration_ms = Some(Counter::new(1_500));
     let signal = MssqlDiagnosticSignal::from_task(&focus).unwrap();
     let told = |issue: Option<DiagnosticAnalysisIssue>| {
-        let explanation: IncidentExplanation<()> = signal.task_point().unwrap().unanswered(issue.as_ref());
+        let explanation: IncidentExplanation = signal.task_point().unwrap().unanswered(issue.as_ref());
         (explanation.victim_summary.unwrap().render(), explanation.mechanism.unwrap().render())
     };
     let refused = |code| DiagnosticAnalysisIssue::SourceUnavailable { code: Some(code), stopped: None };
@@ -85,7 +85,7 @@ fn a_page_that_records_free_space_is_named_for_a_request_and_for_a_task() {
         waiter.wait.as_mut().unwrap().identified_resources[0].native.id = page.into();
         let MssqlDiagnosticSignal::PageTaskWait { task, .. } = &mut signal else { panic!() };
         task.resource.native.id = page.into();
-        let of_task: IncidentExplanation<()> = signal.task_point().unwrap().unanswered(None);
+        let of_task: IncidentExplanation = signal.task_point().unwrap().unanswered(None);
         for told in [explained(waiter.clone()), of_task.mechanism.unwrap().render()] {
             assert_eq!(told.contains("belongs to no table"), words.is_some(), "{page}: {told}");
             assert!(words.is_none_or(|words| told.contains(&format!("{words} page"))), "{page}: {told}");

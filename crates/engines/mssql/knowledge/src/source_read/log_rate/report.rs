@@ -84,7 +84,7 @@ impl LogRateAnswer {
         ]
     }
 
-    pub fn retained_explanation<Q>(&self) -> IncidentExplanation<Q> {
+    pub fn retained_explanation(&self) -> IncidentExplanation {
         let mut incident = IncidentExplanation::from_messages(
             Message::paragraph(self.limit.mechanism()),
             self.limit.action(),

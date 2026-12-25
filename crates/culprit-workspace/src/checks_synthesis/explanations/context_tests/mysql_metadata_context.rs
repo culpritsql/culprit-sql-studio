@@ -90,7 +90,7 @@ async fn scenario(
     (basis, result, episode, answer)
 }
 #[tokio::test]
-async fn canonical_both_flavor_tickets_publish_affected_and_candidate_native_callers_without_a_proved_sandwich() {
+async fn canonical_both_flavor_tickets_show_everybody_with_a_ticket_without_a_proved_sandwich() {
     for (index, case) in [Case::Mysql, Case::Mariadb, Case::MixedTickets, Case::MissingSql, Case::UnknownTransaction]
         .into_iter()
         .enumerate()
@@ -101,9 +101,10 @@ async fn canonical_both_flavor_tickets_publish_affected_and_candidate_native_cal
         let incident = &output.incidents[0];
         assert!(answer.is_valid());
         assert_eq!(answer.evidence.candidates.len(), 1);
-        assert!(incident.culprit_queries.is_empty());
-        assert_eq!(incident.attribution_status, DerivedAttributionStatus::CandidatesOnly);
-        assert_eq!(incident.candidate_queries.len(), 2);
+        assert_eq!(incident.attribution_status, DerivedAttributionStatus::Unestablished);
+        assert!(incident.blames_no_statement());
+        let others = incident.with(Role::Context);
+        assert_eq!((others.len(), incident.others().len()), (2, 2));
         let case = &answer.evidence.candidates[0];
         let expected = answer
             .observations
@@ -113,21 +114,12 @@ async fn canonical_both_flavor_tickets_publish_affected_and_candidate_native_cal
                 if case.pending_exclusive.iter().chain(&case.granted_holders).any(|entry| &entry.actor == actor))
             })
             .collect::<Vec<_>>();
-        let observed = incident.candidate_queries.iter().map(|query| {
-            let [reference] = query.evidence.as_slice() else { panic!() };
-            assert_eq!(query.caller.as_ref().map(|caller| &caller.evidence), Some(reference));
-            assert!(matches!((&query.identity, &reference.native_key),
-                (Some(DerivedQueryIdentity::Activity { actor, .. }), culprit_protocol::NativeRecordIdentity::Activity(owner))
-                if actor == owner));
-            reference
-        }).collect::<Vec<_>>();
+        assert!(others.iter().all(|other| other.client.is_some()));
+        let mut observed = others.iter().flat_map(|other| other.receipts()).collect::<Vec<_>>();
+        observed.sort_by_key(|reference| expected.iter().position(|cited| cited == reference));
         assert_eq!(observed, expected);
-        assert!(incident.candidate_queries.iter().all(|query| query.causal_role.is_none() && query.caller.is_some()));
-        assert!(incident.affected_queries.iter().any(
-            |query| matches!(&query.identity,Some(DerivedQueryIdentity::Activity {actor,..}) if actor.session.id=="701")
-        ));
-        let sleeping=incident.candidate_queries.iter().find(|query|matches!(&query.identity,Some(DerivedQueryIdentity::Activity {actor,..}) if actor.session.id=="703")).unwrap();
-        assert!(!sleeping.sql.is_available());
+        assert_eq!(incident.only(Role::Affected).session_id().as_deref(), Some("701"));
+        assert!(incident.session("703").sql().is_none(), "it was asleep");
         assert!(!incident.developer_action.is_empty());
         assert!(!incident.verification.is_empty());
         assert!(!serde_json::to_string(&output).unwrap().contains("mdl-private-canary"));
@@ -153,9 +145,8 @@ async fn canonical_partial_changed_ended_unknown_or_other_object_context_cannot_
         let output = project(&[&history, &basis, &result], vec![]).unwrap();
         let incident = &output.incidents[0];
         assert!(answer.evidence.candidates.is_empty());
-        assert!(incident.culprit_queries.is_empty());
-        assert!(incident.candidate_queries.is_empty());
-        assert!(!incident.affected_queries.is_empty());
+        assert!(incident.others().is_empty());
+        assert_eq!(incident.with(Role::Affected).len(), 1);
         assert!(!incident.entry.reasons.is_empty());
     }
 }
@@ -171,7 +162,7 @@ async fn reopened_metadata_context_requires_every_original_actor_without_the_bas
         answer.observations.pop().unwrap();
         assert!(answer.is_valid());
     });
-    assert!(authentic.candidates.is_empty() && authentic.culprits.is_empty());
+    assert!(authentic.others().is_empty());
 }
 
 #[tokio::test]
@@ -312,9 +303,8 @@ async fn a_recorded_answer_without_its_selected_native_cohort_keeps_history_and_
     let history = history(episode, 984_002).await;
     let output = project(&[&history, &basis], vec![]).unwrap();
     let incident = &output.incidents[0];
-    assert!(incident.culprit_queries.is_empty());
-    assert!(incident.candidate_queries.is_empty());
-    assert!(!incident.affected_queries.is_empty());
+    assert!(incident.others().is_empty());
+    assert_eq!(incident.with(Role::Affected).len(), 1);
     assert!(
         incident
             .entry
@@ -327,14 +317,14 @@ async fn a_recorded_answer_without_its_selected_native_cohort_keeps_history_and_
 #[tokio::test]
 async fn mysql_and_mariadb_permission_unavailable_and_three_ticket_cohorts_never_manufacture_a_proved_queue() {
     // Even with three same-table tickets across both MySQL and MariaDB flavors, the absent pending-blocker edge
-    // keeps culprits empty (CandidatesOnly) and never claims a proved three-actor sandwich or lock escalation.
+    // keeps the cause open and never claims a proved three-actor sandwich or lock escalation.
     for (idx, case) in [Case::Mysql, Case::Mariadb].into_iter().enumerate() {
         let (basis, result, episode, answer) = scenario(case, 985_000 + (idx as u64) * 10).await;
         let history = history(episode.clone(), 985_002 + (idx as u64) * 10).await;
         let output = project(&[&history, &basis, &result], vec![]).unwrap();
         let [incident] = output.incidents.as_slice() else { panic!() };
-        assert!(incident.culprit_queries.is_empty());
-        assert_eq!(incident.attribution_status, DerivedAttributionStatus::CandidatesOnly);
+        assert_eq!(incident.attribution_status, DerivedAttributionStatus::Unestablished);
+        assert!(incident.blames_no_statement());
         assert!(
             answer.evidence.issues.contains(&culprit_model::blocking::MetadataQueueIssue::PendingBlockerNotExposed)
         );
@@ -382,9 +372,8 @@ async fn mysql_and_mariadb_permission_unavailable_and_three_ticket_cohorts_never
     let deferred_hist = history(deferred, 985_042).await;
     let deferred_out = project(&[&deferred_hist, &basis], vec![]).unwrap();
     let [deferred_inc] = deferred_out.incidents.as_slice() else { panic!() };
-    assert_eq!(deferred_inc.affected_queries.len(), 1);
-    assert!(deferred_inc.culprit_queries.is_empty());
-    assert!(deferred_inc.candidate_queries.is_empty());
+    assert_eq!(deferred_inc.with(Role::Affected).len(), 1);
+    assert!(deferred_inc.others().is_empty());
     assert_eq!(deferred_inc.attribution_status, DerivedAttributionStatus::Unestablished);
 }
 

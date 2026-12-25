@@ -38,8 +38,6 @@ use culprit_protocol::{
     EvaluationSink, IncidentDatabaseSelector, ProjectedEvidence, ProjectedFindings, ReplayOrigin, ReplaySource,
     SynthesisProjection, synthesis_output_budget::OutputBudget,
 };
-#[cfg(test)]
-mod incident_queries;
 mod incidents;
 pub mod queries;
 
@@ -47,7 +45,8 @@ pub mod queries;
 // Revision 31 explains a page wait from the poll that recorded it, also when no follow-up could look at it.
 // Revision 34 publishes why no check looked for findings in a capture.
 // Revision 33 takes the statement of a repeated Query Store failure from the newest capture of its hour that has it.
-pub const BUILTIN_RULES_VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), "/retained-diagnosis-34");
+// Revision 35 puts everybody who took part into one case and decides once what is known about the responsible statement.
+pub const BUILTIN_RULES_VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), "/retained-diagnosis-35");
 
 pub struct ChecksSynthesizer {
     pipeline: Arc<culprit_core::analysis::Pipeline>,
@@ -159,8 +158,6 @@ pub struct NativeReplay<'a> {
 }
 
 impl SynthesisProjection for NativeReplay<'_> {
-    type Session = SessionNativeContext;
-    type Cached = culprit_mssql::plan_cache::runtime::CachedStatementContext;
     type Finding = crate::Finding;
     type JobIdentity = crate::JobExecutionIdentity;
 

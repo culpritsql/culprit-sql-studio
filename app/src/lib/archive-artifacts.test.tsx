@@ -1,12 +1,17 @@
 import { expect, test } from "bun:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { artifactRequest, matchesArtifactRequest, selectedOriginals } from "./archive-artifacts";
+import { artifactRequest, matchesArtifactRequest, selectedOriginals, participantOriginals } from "./archive-artifacts";
 import { ArchiveArtifacts } from "../views/archives/ArchiveArtifacts";
 import { warehouseArtifactCase } from "../test/warehouse-artifacts";
 import { warehouseIncidentCase } from "../test/warehouse-incidents";
 const resource = { namespace_id: "a".repeat(64), database: "b".repeat(64) };
-function selection() { const query = warehouseIncidentCase().report.incidents[0]!.affected_queries[0]!; return { references: query.evidence, sql: query.sql }; }
+function selection() {
+  const waiter = warehouseIncidentCase().report.incidents[0]!.participants.entries[0]!;
+  const known = waiter.statements[0]!;
+  if (known.kind !== "suffered") throw new Error("Expected the statement that waited");
+  return { references: participantOriginals(waiter), sql: known.statement.sql };
+}
 test("artifact selection preserves original roles and makes complete recovery authorization explicit without a native route", () => {
   const query = artifactRequest(resource, selection()); expect(query.references).toEqual(selection().references);
   expect(query.full_payloads).toBe(true); expect(query.text).toEqual({ kind: "complete" });
@@ -42,4 +47,20 @@ test("full original SQL remains complete escaped text with concise expandable ev
   expect(html).toContain(body.payload.text.slice(-80).replaceAll("<", "&lt;").replaceAll(">", "&gt;"));
   expect(html).not.toContain("<script>"); expect(html).not.toContain(report.records[0]!.reference.manifest_sha256);
   expect(html).toContain("<details>"); expect(html).not.toContain("/record/data/statement");
+});
+
+test("a participant offers every row that it rests on: what saw it, who named it, and what a proof cites", () => {
+  const participant = warehouseIncidentCase().report.incidents[0]!.participants.entries[0]!;
+  const row = (row_ordinal: number) => ({ ...participant.evidence[0]!, row_ordinal });
+  const known = participant.statements[0]!;
+  if (known.kind !== "suffered") throw new Error("Expected the statement that waited");
+  const { statement } = known;
+  participant.sightings = [{ observed_at: "2026-11-22T10:00:00Z", waited: null, state: null, native_state: null, command: null, database: null, elapsed_ms: null, last_request_started_ms: null, last_request_ended_ms: null, logged_in_ms: null, wait: null, transaction: null, evidence: row(1) }];
+  participant.evidence = [row(2)];
+  participant.statements = [
+    { kind: "supported", statement, support: [{ kind: "own-transaction" }, { kind: "seen-on-object", observed_at: "2026-11-22T10:00:00Z", evidence: [row(3)] }] },
+    { kind: "responsible", statement: { statement: { ...statement, history: { kind: "family", queries: [{ query_id: "7", qualifiers: {} }], evidence: [row(5)] } }, proof: { kind: "queued-request" }, evidence: [row(4)] } },
+    { kind: "current", statement: { ...statement, history: { kind: "no-match", captures: [] } } },
+  ];
+  expect(participantOriginals(participant).map((reference) => reference.row_ordinal)).toEqual([1, 2, 3, 4, 5]);
 });

@@ -2,19 +2,15 @@
 use super::{CollectionSource, SourceObservation};
 use crate::{
     IncidentDatabaseSelector,
-    derived_diagnosis::{CachedStatementEvidence, DerivedChange, DerivedFinding, DerivedIncident, RecordedFinding},
+    derived_diagnosis::{DerivedChange, DerivedFinding, DerivedIncident, RecordedFinding},
     invalid_page,
 };
 use culprit_model::{Result, locate_error, reports::jobs::NativeJobIdentity};
-use serde::Serialize;
 
 impl<Dataset, Settings, Profile, Request, Blocking, Scope, Fact>
     SourceObservation<Dataset, Settings, Profile, Request, Blocking, Scope, Fact>
 {
-    pub fn require_incident<Session: Serialize, Cached: CachedStatementEvidence>(
-        source: &impl CollectionSource<Observation = Self>,
-        row: &DerivedIncident<Session, Cached>,
-    ) -> Result<()> {
+    pub fn require_incident(source: &impl CollectionSource<Observation = Self>, row: &DerivedIncident) -> Result<()> {
         let Self::DerivedDiagnosis(header) = source.observation() else {
             return Err(locate_error!(invalid_page(), "telemetry.export.derived_incident_source_is_derived_diagnosis"));
         };

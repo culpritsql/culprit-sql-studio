@@ -22,11 +22,10 @@ const AT: &str = "2026-10-11T11:00:00Z";
 /// The incident of a deadlock as it is written to the warehouse, the archive and every export.
 fn published(graph: Deadlock, engine: &EngineId) -> String {
     let owner = culprit_portable_roster::builtin_roster().require(engine).unwrap();
-    let explained = culprit_checks::deadlocks::incident::retained(graph, owner, reference("original")).unwrap();
+    let explained = culprit_checks::deadlocks::incident::retained(graph, owner, &reference("original")).unwrap();
     let mut row = incident();
     row.messages.mechanism = explained.mechanism;
     row.mechanism = row.messages.mechanism.as_ref().map(culprit_model::i18n::Message::render);
-    row.affected_queries = explained.affected;
     row.participants = explained.participants;
     assert!(!row.participants.edges.is_empty());
     row.redact_for_grammar(owner.grammar()).unwrap();

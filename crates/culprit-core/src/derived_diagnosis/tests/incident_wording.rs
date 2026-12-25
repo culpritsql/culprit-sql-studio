@@ -1,9 +1,8 @@
 //! A saved diagnosis is authenticated before a reader selects a language or disclosure level.
-use super::{DerivedCaller, DerivedIncident, DerivedIncidentQuery, capture, incident};
+use super::{DerivedIncident, capture, incident};
 use culprit_model::{
     i18n::{Message, MessageValue, scope},
     message,
-    plan::{ActivityClient, DefinitionPayload, PayloadUnavailable},
 };
 use culprit_protocol::derived_diagnosis::messages::DerivedIncidentMessages;
 use culprit_protocol::reports::incident_history_report::IncidentHistoryEvidence;
@@ -69,8 +68,9 @@ fn added_context_requires_selected_receipts_before_deduplication_and_preserves_h
             ..Default::default()
         }
         .finish(
+            saved.attribution_status,
+            saved.engine.clone(),
             original.clone(),
-            Vec::new(),
             &super::description(),
             saved.database.clone(),
             saved.original_interval.clone(),
@@ -206,32 +206,6 @@ fn a_reader_can_choose_a_language_without_rewriting_archived_evidence() {
             assert_ne!(read.entry.title, original.entry.title);
         }
     });
-}
-
-#[test]
-fn nobody_reads_the_password_in_the_name_of_a_caller() {
-    let client = || ActivityClient {
-        application: serde_json::from_value("App=orders;Pwd=pa55".into()).unwrap(),
-        user: Some("reader".into()),
-        host: None,
-    };
-    let evidence = super::reference("original");
-    let query = DerivedIncidentQuery::from_event(
-        DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
-        Some(client()),
-        evidence.clone(),
-    );
-    let mut row = recorded();
-    row.caller = Some(DerivedCaller { client: Some(client()), session_context: None, evidence });
-    row.candidate_queries = vec![query.clone()];
-    row.candidate_queries[0].caller = row.caller.clone();
-    let mut read = row.clone();
-    read.refresh_for_reader().unwrap();
-    for caller in [query.caller, read.caller, read.candidate_queries.remove(0).caller] {
-        let client = caller.unwrap().client.unwrap();
-        assert_eq!(client.application.as_deref(), Some("App=orders;Pwd=…"));
-        assert_eq!(client.user.as_deref(), Some("reader"));
-    }
 }
 
 #[test]

@@ -16,8 +16,16 @@ use culprit_model::{
 use culprit_protocol::{CollectionStop, NativeReadContext};
 
 use super::{MAX_TASK_SPACE_OBSERVATIONS, TaskRequestContext, TaskSpaceObservation};
-use crate::request_work::participant::{RequestObservation, RequestParticipant};
-use culprit_protocol::derived_diagnosis::explanation::IncidentExplanation;
+use crate::request_work::participant::RequestObservation;
+use culprit_model::derived_diagnosis::DerivedParticipantRole as Role;
+use culprit_protocol::{
+    DiagnosticEvidenceRef,
+    activity::{ActivityLock, NativeSessionDetails, RequestPoint},
+    derived_diagnosis::{
+        explanation::IncidentExplanation,
+        participants::{DerivedParticipant, DerivedStatementSupport},
+    },
+};
 
 pub use culprit_mssql_portable::reports::task_space::{
     TaskAllocationActivity, TaskSpaceCurrentRequest, TaskSpaceExplanation, TaskSpaceReport,
@@ -30,9 +38,7 @@ pub trait TaskSpaceRequest: RequestObservation {
     fn client(&self) -> Option<&ActivityClient>;
 }
 
-impl<N: culprit_protocol::activity::NativeSessionDetails, L: culprit_protocol::activity::ActivityLock> TaskSpaceRequest
-    for culprit_protocol::activity::RequestPoint<N, L>
-{
+impl<N: NativeSessionDetails, L: ActivityLock> TaskSpaceRequest for RequestPoint<N, L> {
     fn client(&self) -> Option<&ActivityClient> {
         self.client.as_ref()
     }
@@ -140,10 +146,7 @@ pub fn explain<R: TaskSpaceRequest>(
 impl<R: TaskSpaceRequest> TaskSpaceObservation<R> {
     /// Use the statement from the full-population interpreter. A task row alone
     /// cannot authorize joined SQL or overrule a refused peer session.
-    pub(crate) fn reported_task<'a>(
-        &self,
-        report: &'a TaskSpaceReport,
-    ) -> Result<(&'a TaskSpaceExplanation, Option<RequestParticipant<'_, R>>)> {
+    fn reported_task<'a>(&self, report: &'a TaskSpaceReport) -> Result<(&'a TaskSpaceExplanation, Option<&R>)> {
         let key = self.key()?;
         let entry = report
             .entries
@@ -158,15 +161,44 @@ impl<R: TaskSpaceRequest> TaskSpaceObservation<R> {
             .as_ref()
             .filter(|request| request.key() == &checked.request)
             .ok_or_else(|| locate_error!(invalid()))?;
-        Ok((entry, Some(RequestParticipant::Statement { request, sql: checked.statement.clone() })))
+        Ok((entry, Some(request)))
+    }
+}
+
+impl<N: NativeSessionDetails, L: ActivityLock> TaskSpaceObservation<RequestPoint<N, L>> {
+    pub fn retained_incident(
+        &self,
+        report: TaskSpaceReport,
+        receipt: &DiagnosticEvidenceRef,
+    ) -> Result<IncidentExplanation> {
+        let (entry, _) = self.reported_task(&report)?;
+        let mut answer = IncidentExplanation::words(&entry.explanation, &entry.investigation, &entry.verify);
+        if let Some(task) = self.participant(&report, receipt)? {
+            answer.participants.add(task)?;
+        }
+        answer.add_limits(report.limitations);
+        Ok(answer)
     }
 
-    pub fn retained_incident(&self, report: TaskSpaceReport) -> Result<IncidentExplanation<RequestParticipant<'_, R>>> {
-        let (entry, request) = self.reported_task(&report)?;
-        let mut answer = IncidentExplanation::words(&entry.explanation, &entry.investigation, &entry.verify);
-        answer.add_limits(report.limitations);
-        answer.candidates.extend(request);
-        Ok(answer)
+    /// The request behind the task, if the read could check it. It contributed only if its task took pages at all.
+    pub(crate) fn participant(
+        &self,
+        report: &TaskSpaceReport,
+        receipt: &DiagnosticEvidenceRef,
+    ) -> Result<Option<DerivedParticipant>> {
+        let (entry, request) = self.reported_task(report)?;
+        Ok(request.map(|request| {
+            let seen =
+                |role| DerivedParticipant::from_activity(request, [role], &self.observed_at, None, receipt.clone());
+            match entry.activity {
+                TaskAllocationActivity::UserObjects
+                | TaskAllocationActivity::InternalObjects
+                | TaskAllocationActivity::Mixed => {
+                    seen(Role::Contributor).supported(&DerivedStatementSupport::HeldScarceResource)
+                }
+                TaskAllocationActivity::NoRecordedActivity | TaskAllocationActivity::Unknown => seen(Role::Context),
+            }
+        }))
     }
 }
 

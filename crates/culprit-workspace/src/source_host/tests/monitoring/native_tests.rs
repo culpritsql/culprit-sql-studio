@@ -306,8 +306,7 @@ async fn prove(fixture: &mut MaintenanceFixture, recover_at_default_cadence: boo
                 "episode_id":incident.entry.episode_id,"revision_id":incident.entry.revision_id,
                 "revision":incident.entry.revision,"lifecycle":incident.entry.lifecycle,
                 "revision_reference":incident.revision_reference,"attribution_status":incident.attribution_status,
-                "affected":incident.affected_queries.iter().map(|query|&query.identity).collect::<Vec<_>>(),
-                "culprit_roles":incident.culprit_queries.iter().map(|query|&query.causal_role).collect::<Vec<_>>(),
+                "participants":incident.participants.entries.iter().map(|one|(&one.actor,&one.roles)).collect::<Vec<_>>(),
             })
         })
         .collect::<Vec<_>>();

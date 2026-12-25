@@ -1,0 +1,275 @@
+import type { DerivedAttributionStatus } from "../gen/DerivedAttributionStatus";
+import type { DerivedHistoryMatch } from "../gen/DerivedHistoryMatch";
+import type { DerivedLockBasis } from "../gen/DerivedLockBasis";
+import type { DerivedNarrowing } from "../gen/DerivedNarrowing";
+import type { DerivedParticipant } from "../gen/DerivedParticipant";
+import type { DerivedParticipantRole } from "../gen/DerivedParticipantRole";
+import type { DerivedParticipants } from "../gen/DerivedParticipants";
+import type { DerivedParticipantStatement } from "../gen/DerivedParticipantStatement";
+import type { DerivedPartKind } from "../gen/DerivedPartKind";
+import type { DerivedSessionState } from "../gen/DerivedSessionState";
+import type { DerivedSharedWait } from "../gen/DerivedSharedWait";
+import type { DerivedSighting } from "../gen/DerivedSighting";
+import type { DerivedStatementProof } from "../gen/DerivedStatementProof";
+import type { DerivedStatementSupport } from "../gen/DerivedStatementSupport";
+import type { DerivedUnproven } from "../gen/DerivedUnproven";
+import type { DerivedWaitEdge } from "../gen/DerivedWaitEdge";
+import type { ResponsiblePart } from "../gen/ResponsiblePart";
+import type { TransactionWaitOwner } from "../gen/TransactionWaitOwner";
+import { nativeTextPreview } from "../components/NativeObservationFields";
+import { count, duration } from "./format";
+import { key, t } from "./i18n";
+
+// The same messages as in the command line and the tools (`culprit_checks::case::words`). Nothing is decided here: every
+// kind of the saved case has its sentence, and a new kind doesn't compile without one.
+
+const name = (value: string) => nativeTextPreview(value, 500);
+const waited = (ms: string) => duration(Number(ms));
+
+const STATUS: Record<DerivedAttributionStatus, string> = {
+  unestablished: key("view.case.status.unestablished"),
+  "actor-only": key("view.case.status.actor_only"),
+  "candidates-only": key("view.case.status.candidates_only"),
+  narrowed: key("view.case.status.narrowed"),
+  "part-confirmed": key("view.case.status.part_confirmed"),
+  "statement-confirmed": key("view.case.status.statement_confirmed"),
+};
+const ROLE: Record<DerivedParticipantRole, string> = {
+  affected: key("view.case.role.affected"),
+  "intermediate-blocker": key("view.case.role.intermediate_blocker"),
+  "head-blocker": key("view.case.role.head_blocker"),
+  "last-known-blocker": key("view.case.role.last_known_blocker"),
+  holder: key("view.case.role.holder"),
+  contributor: key("view.case.role.contributor"),
+  context: key("view.case.role.context"),
+};
+const UNSEEN: Record<NonNullable<DerivedParticipant["unseen"]>, string> = {
+  "not-visible": key("view.case.unseen.not_visible"),
+  "not-listed": key("view.case.unseen.not_listed"),
+};
+const STATE: Record<DerivedSessionState, string> = {
+  running: key("view.case.seen.running"),
+  waiting: key("view.case.seen.waiting"),
+  committing: key("view.case.seen.committing"),
+  "transaction-request": key("view.case.seen.transaction_request"),
+  idle: key("view.case.seen.idle"),
+  "idle-in-transaction": key("view.case.seen.idle_in_transaction"),
+};
+const TRANSACTION: Record<TransactionWaitOwner, string> = {
+  active: key("core.blocking.transaction.active"),
+  prepared: key("core.blocking.transaction.prepared"),
+  orphaned: key("core.blocking.transaction.orphaned"),
+  recovery: key("core.blocking.transaction.recovery"),
+};
+const STATEMENT: Record<DerivedParticipantStatement["kind"], string> = {
+  suffered: key("view.case.statement.suffered"),
+  current: key("view.case.statement.current"),
+  previous: key("view.case.statement.previous"),
+  supported: key("view.case.statement.supported"),
+  responsible: key("view.case.statement.responsible"),
+};
+const SUPPORT: Record<Exclude<DerivedStatementSupport["kind"], "in-last-request">, string> = {
+  "writes-blocked-object": key("view.case.support.writes_blocked_object"),
+  "own-transaction": key("view.case.support.own_transaction"),
+  "seen-on-object": key("view.case.support.seen_on_object"),
+  "held-scarce-resource": key("view.case.support.held_scarce_resource"),
+  "own-plan": key("view.case.support.own_plan"),
+};
+const PROOF: Record<Exclude<DerivedStatementProof["kind"], "statement-transaction">, string> = {
+  "measured-work": key("view.case.proof.measured_work"),
+  "queued-request": key("view.case.proof.queued_request"),
+  "running-task": key("view.case.proof.running_task"),
+  "statement-reservation": key("view.case.proof.statement_reservation"),
+};
+const LOCK: Record<DerivedLockBasis, string> = {
+  "server-listed": key("view.case.proof.listed_lock"),
+  "concluded-from-transaction": key("view.case.proof.concluded_lock"),
+};
+const LAST_REQUEST: Record<DerivedLockBasis, string> = {
+  "server-listed": key("view.case.support.last_request_listed"),
+  "concluded-from-transaction": key("view.case.support.last_request_concluded"),
+};
+const UNPROVEN: Record<Exclude<DerivedUnproven["kind"], "refused" | "read-stopped">, string> = {
+  "statement-changed": key("view.case.unproven.statement_changed"),
+  ended: key("view.case.unproven.ended"),
+  "wait-ended": key("view.case.unproven.wait_ended"),
+  "earlier-statements": key("view.case.unproven.earlier_statements"),
+  "not-of-the-statement": key("view.case.unproven.not_of_the_statement"),
+  "another-holder-possible": key("view.case.unproven.another_holder_possible"),
+  "no-current-statement": key("view.case.unproven.no_current_statement"),
+  indistinguishable: key("view.case.unproven.indistinguishable"),
+  "queued-behind-another": key("view.case.unproven.queued_behind_another"),
+  "answer-incomplete": key("view.case.unproven.answer_incomplete"),
+  "not-asked": key("view.case.unproven.not_asked"),
+  "untested-lock": key("view.case.unproven.untested_lock"),
+  "untested-situation": key("view.case.unproven.untested_situation"),
+};
+const PART: Record<DerivedPartKind, string> = {
+  job: key("view.case.part.job"),
+  setting: key("view.case.part.setting"),
+  "schema-change": key("view.case.part.schema_change"),
+  maintenance: key("view.case.part.maintenance"),
+  "service-limit": key("view.case.part.service_limit"),
+};
+
+export function caseStatus(status: DerivedAttributionStatus): string {
+  return t(STATUS[status]);
+}
+
+export function participantName({ actor }: DerivedParticipant): string {
+  switch (actor?.kind) {
+    case undefined:
+      return t("view.case.who.measured");
+    case "activity":
+      return t("view.case.who.session", { id: name(actor.data.session.id) });
+    case "shared":
+      return t("view.case.who.shared", { id: name(actor.data.key.session.id) });
+    case "wait-owner":
+      return actor.data.kind === "transaction" ? t(TRANSACTION[actor.data.owner], { id: name(actor.data.native_id) })
+        : t("view.case.who.session", { id: name(actor.data.kind === "session" ? actor.data.id : actor.data.native_id) });
+  }
+}
+
+export function partInCase({ roles, unseen }: DerivedParticipant): string {
+  return [...roles.map((role) => t(ROLE[role])), ...(unseen ? [t(UNSEEN[unseen])] : [])].join(" ");
+}
+
+export function sightingWords(seen: DerivedSighting): string {
+  const words = [t(seen.state ? STATE[seen.state] : "view.case.seen.unknown", { at: seen.observed_at })];
+  if (seen.database != null) words.push(t("view.case.seen.database", { database: name(seen.database) }));
+  if (seen.wait?.wait_type != null) {
+    const wait_type = name(seen.wait.wait_type);
+    words.push(seen.wait.elapsed_ms == null ? t("view.case.seen.wait", { wait_type })
+      : t("view.case.seen.wait_for", { wait_type, elapsed: waited(seen.wait.elapsed_ms) }));
+  }
+  for (const resource of seen.wait?.resources ?? []) {
+    words.push(t("view.case.seen.resource", { resource: name(resource.native.id) }));
+  }
+  return words.join(" ");
+}
+
+function supportWords(reason: DerivedStatementSupport): string {
+  if (reason.kind === "in-last-request") return t(LAST_REQUEST[reason.basis]);
+  return t(SUPPORT[reason.kind], reason.kind === "seen-on-object" ? { at: reason.observed_at } : {});
+}
+
+export function statementWords(known: DerivedParticipantStatement): string {
+  const words = [t(STATEMENT[known.kind])];
+  if (known.kind === "supported") {
+    words.push(...known.support.map(supportWords));
+  } else if (known.kind === "responsible") {
+    const { proof } = known.statement;
+    words.push(t(proof.kind === "statement-transaction" ? LOCK[proof.basis] : PROOF[proof.kind]));
+  }
+  return words.join(" ");
+}
+
+export function historyWords(found: DerivedHistoryMatch): string {
+  const listed = (queries: { query_id: string }[]) => queries.map((query) => name(query.query_id)).join(", ");
+  switch (found.kind) {
+    case "no-match":
+      return t("view.case.history.none");
+    case "ambiguous":
+      return t("view.case.history.ambiguous", { queries: listed(found.queries) });
+    case "family":
+      return t("view.case.history.family", { queries: listed(found.queries) });
+    case "exact":
+      return [
+        t("view.case.history.query", { query: name(found.query.query_id) }),
+        ...found.plans.map(({ identity, link }) => t(link === "running" ? "view.case.history.plan_running" : "view.case.history.plan_historical", { plan: name(identity.plan_id) })),
+      ].join(" ");
+  }
+}
+
+export function narrowedWords({ object, checked }: DerivedNarrowing): string {
+  return t("view.case.narrowed", { object: name(object), n: checked, count: count(checked) });
+}
+
+export function unprovenWords(reason: DerivedUnproven): string {
+  switch (reason.kind) {
+    case "refused":
+      return t("view.case.unproven.refused", { reason: refusalWords(reason.refusal) });
+    case "read-stopped":
+      return t("view.case.unproven.read_stopped", { reason: stopWords(reason.stop) });
+    default:
+      return t(UNPROVEN[reason.kind], "native_kind" in reason ? { kind: name(reason.native_kind) } : {});
+  }
+}
+
+function refusalWords(refusal: Extract<DerivedUnproven, { kind: "refused" }>["refusal"]): string {
+  switch (refusal.kind) {
+    case "unapproved-release":
+      return t("collection.read_refused.release", { found: name(refusal.found), approved: refusal.approved.map(name).join(", ") });
+    case "missing-right":
+      return t("collection.read_refused.right", { right: name(refusal.right) });
+    case "switched-off":
+      return t("collection.read_refused.switched_off", { setting: name(refusal.setting) });
+    case "read-only":
+      return t("collection.read_refused.read_only");
+  }
+}
+
+function stopWords(stop: Extract<DerivedUnproven, { kind: "read-stopped" }>["stop"]): string {
+  switch (stop) {
+    case "timed-out":
+      return t("model.limits.timeout");
+    case "cancellation-unconfirmed":
+      return t("collection.cancellation_unconfirmed");
+    case "source-not-ready":
+      return t("collection.source_not_ready");
+    case "admission-expired":
+      return t("collection.admission_expired");
+    default:
+      return t("collection.source_stopped");
+  }
+}
+
+function nameOf(id: string, { entries }: DerivedParticipants): string {
+  const participant = entries.find((entry) => entry.id === id);
+  return participant ? participantName(participant) : name(id);
+}
+
+export function waitWords(edge: DerivedWaitEdge, participants: DerivedParticipants): string {
+  const waiter = nameOf(edge.waiter, participants);
+  const elapsed = edge.elapsed_ms == null ? null : waited(edge.elapsed_ms);
+  const words = [];
+  if (edge.blocker.kind === "participant") {
+    const blocker = nameOf(edge.blocker.id, participants);
+    words.push(elapsed == null ? t("view.case.wait.named", { waiter, blocker }) : t("view.case.wait.named_for", { waiter, blocker, elapsed }));
+  } else {
+    words.push(elapsed == null ? t("view.case.wait.unknown", { waiter }) : t("view.case.wait.unknown_for", { waiter, elapsed }));
+  }
+  if (edge.wait_type != null) words.push(t("view.case.wait.type", { wait_type: name(edge.wait_type) }));
+  if (edge.object != null) {
+    const object = name(edge.object);
+    words.push(edge.index == null ? t("view.case.wait.object", { object }) : t("view.case.wait.index", { object, index: name(edge.index) }));
+  }
+  const mode = edge.mode == null ? null : name(edge.mode);
+  const held = edge.held_mode == null ? null : name(edge.held_mode);
+  if (mode != null) words.push(held == null ? t("view.case.wait.mode", { mode }) : t("view.case.wait.modes", { mode, held }));
+  else if (held != null) words.push(t("view.case.wait.held", { held }));
+  return words.join(" ");
+}
+
+export function sharedWaitWords(wait: DerivedSharedWait): string {
+  const n = wait.by_type.reduce((sum, type) => sum + type.waiters, 0);
+  const args = { n, count: count(n), resource: name(wait.resource.native.id), at: wait.observed_at };
+  return wait.object == null ? t("view.case.shared_wait.resource", args) : t("view.case.shared_wait.object", { ...args, object: name(wait.object) });
+}
+
+export function partWords(part: ResponsiblePart, participants: DerivedParticipants): string {
+  const words = [t(PART[part.kind], { name: name(part.name) })];
+  if (part.value != null) words.push(t("view.case.part.value", { value: name(part.value) }));
+  if (part.object != null) words.push(t("view.case.part.object", { object: name(part.object) }));
+  switch (part.proof.kind) {
+    case "engine-reported":
+      words.push(t("view.case.part.engine_reported"));
+      break;
+    case "reached-limit":
+      words.push(t("view.case.part.reached_limit"));
+      break;
+    case "ran-as-participant":
+      words.push(t("view.case.part.ran_as", { who: nameOf(part.proof.participant, participants) }));
+  }
+  return words.join(" ");
+}

@@ -2,8 +2,6 @@
 use culprit_model::{Result, error_detail::DeliveryProblem, serialization::json_size};
 use serde::Serialize;
 
-pub mod incident_queries;
-
 /// Reserve future decimal growth on the actual wire shape, including zero and omitted counts.
 fn count_growth(count: u32) -> usize {
     (u32::MAX.ilog10() - count.checked_ilog10().unwrap_or_default()) as usize

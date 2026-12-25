@@ -127,31 +127,24 @@ async fn captures_from_fixture(
     let recorded = history(episode, sequence + 3).await;
     (basis, work, captured, recorded)
 }
+/// The request that was slow, with its client and SQL, seen first in the activity and then in its profile.
+fn is_the_profiled_request(incident: &DerivedIncident, basis: &EvidenceCapture, profile: &EvidenceCapture) {
+    let request = incident.only(Role::Affected);
+    assert!(request.client.is_some() && request.statements.iter().any(|known| known.statement().sql.is_available()));
+    assert!(request.sightings.iter().any(|seen| seen.evidence.capture == *basis.capture()));
+    assert!(request.receipts().any(|receipt| receipt.capture == *profile.capture()));
+}
 #[tokio::test]
-async fn canonical_profile_uses_one_pure_gold_owner_and_keeps_affected_candidate_and_unknown_culprits_distinct() {
+async fn canonical_profile_uses_one_pure_gold_owner_and_adds_its_text_and_row_to_the_affected_request() {
     let (basis, work, profile, history) = captures(ExecutionProfileCase::Observed, 890_001).await;
     let diagnosis = project(&[&history, &basis, &work, &profile], vec![]).unwrap();
     diagnosis.validate().unwrap();
     let incident = &diagnosis.incidents[0];
-    assert!(!incident.affected_queries.is_empty());
-    assert!(incident.affected_queries.iter().all(|query| query.causal_role.is_none()));
+    is_the_profiled_request(incident, &basis, &profile);
     assert!(
-        incident
-            .candidate_queries
-            .iter()
-            .any(|query| matches!(query.identity, Some(DerivedQueryIdentity::Activity { .. }))
-                && query.sql.is_available())
-    );
-    assert!(
-        incident.culprit_queries.is_empty(),
+        incident.others().is_empty() && incident.blames_no_statement(),
         "a profiled victim/task wait or uneven row count does not identify harmful SQL or a blocker generation"
     );
-    let candidate = incident
-        .candidate_queries
-        .iter()
-        .find(|query| matches!(query.identity, Some(DerivedQueryIdentity::Activity { .. })))
-        .unwrap();
-    assert!(candidate.caller.as_ref().is_some_and(|caller| caller.evidence.capture == *basis.capture()));
     assert!(incident.mechanism.as_ref().unwrap().contains("9007199254740993"));
     assert!(incident.mechanism.as_ref().unwrap().contains("PAGEIOLATCH_SH"));
     assert!(!incident.developer_action.is_empty() && !incident.verification.is_empty());
@@ -160,8 +153,8 @@ async fn canonical_profile_uses_one_pure_gold_owner_and_keeps_affected_candidate
     assert_eq!(read, diagnosis);
 }
 #[tokio::test]
-async fn missing_profile_body_changed_actor_and_unavailable_profiling_cannot_borrow_a_culprit_or_silently_become_complete()
- {
+async fn missing_profile_body_changed_actor_and_unavailable_profiling_cannot_blame_anyone_or_silently_become_complete()
+{
     for case in [
         ExecutionProfileCase::ChangedRequest,
         ExecutionProfileCase::Unavailable,
@@ -171,7 +164,7 @@ async fn missing_profile_body_changed_actor_and_unavailable_profiling_cannot_bor
         let (basis, work, profile, history) = captures(case, 890_011).await;
         let diagnosis = project(&[&history, &basis, &work, &profile], vec![]).unwrap();
         diagnosis.validate().unwrap();
-        assert!(diagnosis.incidents[0].culprit_queries.is_empty());
+        assert!(diagnosis.incidents[0].others().is_empty());
         if matches!(
             case,
             ExecutionProfileCase::ChangedRequest | ExecutionProfileCase::Unavailable | ExecutionProfileCase::Empty
@@ -186,7 +179,7 @@ async fn missing_profile_body_changed_actor_and_unavailable_profiling_cannot_bor
             );
         }
         let missing = project(&[&history, &basis, &work], vec![]).unwrap();
-        assert!(missing.incidents[0].culprit_queries.is_empty());
+        assert!(missing.incidents[0].others().is_empty());
         assert!(
             !missing.incidents[0].mechanism.as_ref().is_some_and(|text| text.contains("9007199254740993")),
             "serialized answer counts cannot replace a missing original profile"

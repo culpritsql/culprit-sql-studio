@@ -355,23 +355,14 @@ fn verify_gold(
     diagnosis.validate().unwrap();
     let [incident] = diagnosis.incidents.as_slice() else { panic!("one authentic collateral-victim incident") };
     assert_eq!(incident.entry.lifecycle, lifecycle);
-    assert_eq!(incident.affected_queries.len(), 1);
+    assert_eq!(incident.with(Role::Affected).len(), 1);
     let proof = &evidence.cases[0];
-    let owner = incident
-        .culprit_queries
-        .iter()
-        .find(|query| query.identity == Some(DerivedQueryIdentity::NativeWaitOwner(proof.owner.owner.clone())))
-        .unwrap();
-    assert!(!owner.sql.is_available(), "current output SQL is not the acquiring statement");
-    assert!(owner.evidence.iter().any(|reference| reference.capture == focused.manifest.capture));
-    assert!(
-        owner.caller.as_ref().is_some_and(|caller| caller
-            .client
-            .as_ref()
-            .and_then(|client| client.application.as_deref())
-            == Some("fixture-output-consumer"))
-    );
-    assert!(incident.candidate_queries.iter().any(|query| query.sql.is_available() && query.causal_role.is_none()));
+    let owner = incident.only(Role::HeadBlocker);
+    assert_eq!(owner.session_id(), proof.owner.owner.session().map(|session| session.id));
+    assert!(owner.receipts().any(|reference| reference.capture == focused.manifest.capture));
+    assert_eq!(owner.client.as_ref().unwrap().application.as_deref(), Some("fixture-output-consumer"));
+    assert!(owner.statements.iter().any(|known| known.statement().sql.is_available()));
+    assert!(incident.blames_no_statement(), "current output SQL is not the acquiring statement");
     assert!(incident.mechanism.is_some());
     assert!(!incident.developer_action.is_empty() && !incident.verification.is_empty());
     assert!(incident.developer_action.contains(&t!("view.output_blocking.action")));

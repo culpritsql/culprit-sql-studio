@@ -20,9 +20,7 @@ impl crate::telemetry::catalog::BoundPlan<'_> {
         source: &crate::telemetry::CollectionDescription,
         answer: &culprit_mssql::source_read::relational_input::RelationalInputAnswer,
         roster: &culprit_model::Roster,
-    ) -> culprit_model::Result<
-        culprit_protocol::derived_diagnosis::explanation::IncidentExplanation<crate::DerivedIncidentQuery>,
-    > {
+    ) -> culprit_model::Result<culprit_protocol::derived_diagnosis::explanation::IncidentExplanation> {
         let (crate::telemetry::catalog::BoundPlan::Statement(statement), entry) =
             super::cached_plans::captured_plan(source, definition, roster)?
         else {

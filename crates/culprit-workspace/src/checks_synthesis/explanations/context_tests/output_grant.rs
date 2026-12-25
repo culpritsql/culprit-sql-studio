@@ -14,7 +14,7 @@ use culprit_mssql_portable::reports::memory::OutputGrantRetentionStatus;
 use culprit_protocol::{
     ActivityCondition, CollectionTarget, DiagnosticCaptureRef, DiagnosticLifecycle, SourcePartition, SourceReadHeader,
     collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue},
-    derived_diagnosis::MAX_DERIVED_QUERIES,
+    derived_diagnosis::participants::MAX_PARTICIPANTS,
 };
 fn grant_focus(episode: &DiagnosticEpisode) -> SourceReadFocus {
     episode.source_read_focus(SourceReadQuestion::Mssql(MssqlQuestion::OutputGrantRetention)).unwrap().unwrap()
@@ -169,16 +169,10 @@ async fn canonical_output_wait_plus_same_request_positive_reservation_reuses_the
         assert_eq!(report.status, OutputGrantRetentionStatus::Observed);
         assert!(report.memory.entries.iter().any(|entry| entry.mechanism
             == Some(culprit_model::reports::memory_participants::MemoryParticipantMechanism::ReservationDuringClientOutputWait)));
-        assert_eq!(incident.affected_queries.len(), 1);
-        assert!(incident.caller.is_some());
-        assert!(incident.culprit_queries.is_empty());
-        assert_eq!(incident.candidate_queries.len(), usize::from(case == Case::Peer));
-        assert!(
-            incident
-                .candidate_queries
-                .iter()
-                .all(|query| query.causal_role.is_none() && query.identity != incident.affected_queries[0].identity)
-        );
+        assert!(incident.only(Role::Affected).client.is_some());
+        assert!(incident.blames_no_statement());
+        assert_eq!(incident.others().len(), usize::from(case == Case::Peer));
+        assert_eq!(incident.with(Role::Context).len(), usize::from(case == Case::Peer));
         assert!(!serde_json::to_string(&output).unwrap().contains("output-private-canary"));
         assert!(incident.mechanism.is_some());
         assert!(!incident.developer_action.is_empty());
@@ -195,14 +189,14 @@ async fn canonical_output_wait_plus_same_request_positive_reservation_reuses_the
     }
 }
 #[tokio::test]
-async fn an_output_wait_peer_needs_a_measured_reservation_and_its_own_statement_proof() {
+async fn an_output_wait_peer_needs_a_measured_reservation_and_is_not_blamed_for_it() {
     use culprit_mssql_portable::reports::admission::GrantStatementRelationship::{
         ObservedCurrentStatement, Unresolved,
     };
 
     for (index, (relationship, granted, expected)) in [
         (ObservedCurrentStatement, Some("1024"), true),
-        (Unresolved, Some("1024"), false),
+        (Unresolved, Some("1024"), true),
         (ObservedCurrentStatement, Some("0"), false),
         (ObservedCurrentStatement, None, false),
     ]
@@ -234,12 +228,11 @@ async fn an_output_wait_peer_needs_a_measured_reservation_and_its_own_statement_
         output.validate().unwrap();
         let [incident] = output.incidents.as_slice() else { panic!("output wait incident") };
         assert!(incident.mechanism.is_some());
-        assert_eq!(incident.affected_queries.len(), 1);
-        assert!(incident.culprit_queries.is_empty());
-        assert_eq!(incident.candidate_queries.len(), usize::from(expected), "{relationship:?} {granted:?}");
+        assert_eq!(incident.with(Role::Affected).len(), 1);
+        assert!(incident.blames_no_statement());
+        assert_eq!(incident.others().len(), usize::from(expected), "{relationship:?} {granted:?}");
         if expected {
-            assert_eq!(incident.candidate_queries[0].evidence, vec![receipt]);
-            assert!(incident.candidate_queries[0].causal_role.is_none());
+            assert!(incident.only(Role::Context).receipts().all(|cited| *cited == receipt));
         }
     }
 }
@@ -255,9 +248,8 @@ async fn changed_wait_zero_null_or_missing_reservation_retains_the_original_symp
         let revisions = history(episode, 921_002 + index as u64 * 10).await;
         let output = project(&[&revisions, &basis, &result], vec![]).unwrap();
         let incident = &output.incidents[0];
-        assert_eq!(incident.affected_queries.len(), 1);
-        assert!(incident.culprit_queries.is_empty());
-        assert!(incident.candidate_queries.is_empty());
+        assert_eq!(incident.with(Role::Affected).len(), 1);
+        assert!(incident.others().is_empty());
         assert!(
             incident
                 .entry
@@ -418,7 +410,7 @@ async fn native_memory_acquisition_context_remains_distinct_from_logical_snapsho
 #[tokio::test]
 async fn a_complete_large_native_reservation_roster_publishes_a_bounded_incident_without_changing_its_evidence_or_cause()
  {
-    let peers = MAX_DERIVED_QUERIES + 8;
+    let peers = MAX_PARTICIPANTS + 8;
     let (basis, result, episode, answer) = scenario_with_peer_count(Case::Peer, 924_000, peers).await;
     assert!(result.is_read_complete());
     assert_eq!(result.records().len(), peers + 1);
@@ -431,10 +423,10 @@ async fn a_complete_large_native_reservation_roster_publishes_a_bounded_incident
     let output = project(&[&revisions, &basis, &result], vec![]).unwrap();
     output.validate().unwrap();
     let [incident] = output.incidents.as_slice() else { panic!() };
-    assert_eq!(incident.affected_queries.len(), 1);
-    assert!(incident.culprit_queries.is_empty());
-    assert_eq!(incident.candidate_queries.len(), MAX_DERIVED_QUERIES - 1);
-    assert_eq!(incident.attribution_status, DerivedAttributionStatus::CandidatesOnly);
+    assert_eq!(incident.with(Role::Affected).len(), 1);
+    assert_eq!(incident.with(Role::Context).len(), MAX_PARTICIPANTS - 1);
+    assert_eq!(incident.participants.omitted_entries, 9);
+    assert_eq!(incident.attribution_status, DerivedAttributionStatus::Unestablished);
     assert_eq!(
         incident.mechanism.as_deref(),
         Some(full_report.summary.as_str()),
@@ -442,7 +434,7 @@ async fn a_complete_large_native_reservation_roster_publishes_a_bounded_incident
     );
     assert!(
         incident.entry.reasons.iter().any(|reason| reason
-            == &t!("view.synthesis.limit.query_details", affected = "0", culprits = "0", candidates = "9"))
+            == &t!("view.synthesis.limit.participants", participants = "9", waits = "0", resources = "0"))
     );
     let original = result.verified_original().unwrap();
     assert!(output.description.contains_capture_for(&original.reference(peers).unwrap()));
@@ -459,7 +451,7 @@ async fn a_complete_large_native_reservation_roster_publishes_a_bounded_incident
         "the shared history contract retains the whole follow-up capture without copying every peer link"
     );
     assert!(incident.entry.evidence.len() < peers, "history links stay independent of the peer roster size");
-    assert!(incident.candidate_queries.iter().all(|query| query.causal_role.is_none()));
+    assert!(incident.blames_no_statement());
     assert_eq!(serde_json::to_vec(&result.source()).unwrap(), original_body);
     assert_eq!(
         serde_json::to_vec(&project(&[&revisions, &basis, &result], vec![]).unwrap()).unwrap(),
@@ -469,22 +461,22 @@ async fn a_complete_large_native_reservation_roster_publishes_a_bounded_incident
 
 #[tokio::test]
 async fn a_reservation_roster_at_the_combined_gold_boundary_keeps_all_details_without_claiming_omission() {
-    let peers = MAX_DERIVED_QUERIES - 1;
+    let peers = MAX_PARTICIPANTS - 1;
     let (basis, result, episode, _) = scenario_with_peer_count(Case::Peer, 924_010, peers).await;
     let revisions = history(episode, 924_012).await;
     let output = project(&[&revisions, &basis, &result], vec![]).unwrap();
     output.validate().unwrap();
     let incident = &output.incidents[0];
-    assert_eq!(incident.affected_queries.len() + incident.candidate_queries.len(), MAX_DERIVED_QUERIES);
-    assert_eq!(incident.candidate_queries.len(), peers);
-    let omitted = t!("view.synthesis.limit.query_details", affected = "0", culprits = "0", candidates = "0");
+    assert_eq!(incident.participants.entries.len(), MAX_PARTICIPANTS);
+    assert_eq!(incident.with(Role::Context).len(), peers);
+    let omitted = t!("view.synthesis.limit.participants", participants = "0", waits = "0", resources = "0");
     assert!(!incident.entry.reasons.iter().any(|text| text.as_str() == omitted));
 }
 
 #[tokio::test]
 async fn drain_resolution_cancelled_followup_and_zero_client_inference_hold_in_gold() {
     // 1. Answered output-grant episode that subsequently drains and resolves preserves historical grant retention
-    // mechanism, affected query, and caller context while marking lifecycle Resolved.
+    // mechanism, affected request, and its client while marking lifecycle Resolved.
     let (basis, result, answered_ep, _) = scenario(Case::Held, 925_000).await;
     let answered_hist = history(answered_ep.clone(), 925_002).await;
     let mut empty_src = basis.source().clone();
@@ -528,8 +520,8 @@ async fn drain_resolution_cancelled_followup_and_zero_client_inference_hold_in_g
     resolved_out.validate().unwrap();
     let resolved_inc =
         resolved_out.incidents.iter().find(|i| i.entry.lifecycle == DiagnosticLifecycle::Resolved).unwrap();
-    assert_eq!(resolved_inc.affected_queries.len(), 1);
-    assert!(resolved_inc.culprit_queries.is_empty());
+    assert_eq!(resolved_inc.with(Role::Affected).len(), 1);
+    assert!(resolved_inc.blames_no_statement());
     assert!(resolved_inc.mechanism.is_some());
     let prose = format!(
         "{}\n{}\n{}",
@@ -587,8 +579,8 @@ async fn drain_resolution_cancelled_followup_and_zero_client_inference_hold_in_g
     failed_out.validate().unwrap();
     let [failed_inc] = failed_out.incidents.as_slice() else { panic!() };
     assert_ne!(failed_inc.entry.lifecycle, DiagnosticLifecycle::Resolved);
-    assert_eq!(failed_inc.affected_queries.len(), 1);
-    assert!(failed_inc.culprit_queries.is_empty());
+    assert_eq!(failed_inc.with(Role::Affected).len(), 1);
+    assert!(failed_inc.blames_no_statement());
 }
 
 #[tokio::test]

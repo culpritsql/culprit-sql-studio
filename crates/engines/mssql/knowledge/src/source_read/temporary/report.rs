@@ -10,7 +10,6 @@ use culprit_model::{
 };
 use culprit_protocol::activity::{ActivityLock, NativeSessionDetails, RequestPoint};
 use culprit_protocol::derived_diagnosis::explanation::IncidentExplanation;
-use culprit_protocol::derived_diagnosis::{CachedStatementEvidence, DerivedIncidentQuery};
 
 const MAX_RETAINED_TASK_EXPLANATIONS: usize = 8;
 
@@ -54,11 +53,11 @@ impl TemporaryResourceAnswer {
 
     /// Each selected point is an independently authenticated row from this answer.
     /// A sparse read may omit a candidate, but cannot supply an unchecked request.
-    pub fn retained_explanation<N: NativeSessionDetails + Clone, L: ActivityLock, Cached: CachedStatementEvidence>(
+    pub fn retained_explanation<N: NativeSessionDetails, L: ActivityLock>(
         &self,
         report: TaskSpaceReport,
         tasks: &[Task<'_, RequestPoint<N, L>>],
-    ) -> Result<IncidentExplanation<DerivedIncidentQuery<N, Cached>>> {
+    ) -> Result<IncidentExplanation> {
         let mut answer = IncidentExplanation::default();
         for &(receipt, task) in tasks {
             if !self.checked_task_contexts.contains(receipt)
@@ -66,9 +65,8 @@ impl TemporaryResourceAnswer {
             {
                 return Err(DeliveryProblem::Integrity.error());
             }
-            let (_, request) = task.reported_task(&report)?;
-            let request = request.ok_or_else(|| DeliveryProblem::Integrity.error())?;
-            answer.candidates.push(request.bind(receipt)?);
+            let task = task.participant(&report, receipt)?.ok_or_else(|| DeliveryProblem::Integrity.error())?;
+            answer.participants.add(task)?;
         }
         let mut mechanisms = Vec::new();
         let mut actions = Vec::new();

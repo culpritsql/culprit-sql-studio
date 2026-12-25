@@ -28,10 +28,10 @@ impl AgentOriginal<'_> {
 }
 
 impl FailedSteps<'_> {
-    pub fn annotate<Q>(
+    pub fn annotate(
         &self,
         position: usize,
-        answer: &mut IncidentExplanation<Q>,
+        answer: &mut IncidentExplanation,
         reference: impl FnOnce(usize) -> Result<DiagnosticEvidenceRef>,
     ) -> Result<()> {
         let Some(step) = self.0.get(&position) else { return Ok(()) };

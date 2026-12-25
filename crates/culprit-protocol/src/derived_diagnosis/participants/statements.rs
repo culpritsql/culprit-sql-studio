@@ -4,7 +4,9 @@ use super::{MAX_NARROWED_STATEMENTS, bounded, redaction::keep_name, resources::c
 use crate::{
     DiagnosticCaptureRef, DiagnosticEvidenceRef,
     activity::{ActivitySession, CodeContent, NativeSessionDetails, PreviousRequest, RequestCode, RequestPoint},
-    derived_diagnosis::validation::{leave_long_sql_in_original, valid_receipts, valid_sql_payload},
+    derived_diagnosis::validation::{
+        has_its_definition, leave_long_sql_in_original, valid_receipts, valid_sql_payload,
+    },
 };
 use culprit_model::{
     NativeIdentity, NativePlanIdentity, NativeQueryIdentity, Result,
@@ -221,6 +223,14 @@ impl DerivedStatement {
             && self.observed_at.as_deref().is_none_or(super::utc)
             && self.history.as_ref().is_none_or(DerivedHistoryMatch::is_valid)
             && self.text_from.as_ref().is_none_or(|read| read.capture.is_valid() && super::utc(&read.read_at))
+            && match (&self.identity, &self.history) {
+                // Only the query history knows it, so the query and the text are the ones that were found there.
+                (
+                    Some(DerivedStatementIdentity::QueryHistory(query)),
+                    Some(DerivedHistoryMatch::Exact { query: found, evidence, .. }),
+                ) => query == found && has_its_definition(&self.sql, evidence),
+                _ => true,
+            }
     }
 }
 
@@ -326,7 +336,8 @@ pub struct DerivedHistoryPlan {
 #[derive(culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model)]
 pub enum DerivedStatementSupport {
-    /// Others wait for its open transaction, and the plan it runs writes to the object they wait for.
+    /// The plan it runs writes to the object that the others wait for: they wait for its open transaction, or for a page
+    /// of that object.
     WritesBlockedObject,
     /// The server opened its transaction for this one statement. Whether something else of the session has the lock, such as
     /// an open cursor, isn't known.
@@ -335,14 +346,16 @@ pub enum DerivedStatementSupport {
     InLastRequest { basis: DerivedLockBasis },
     /// The same transaction was seen with it on that object earlier.
     SeenOnObject { observed_at: String, evidence: Vec<DiagnosticEvidenceRef> },
-    /// It held part of the memory or the workers that ran short.
+    /// It held part of what ran short, such as memory, workers or temporary space.
     HeldScarceResource,
+    /// The plan that the server kept for it shows the problem that the case describes.
+    OwnPlan,
 }
 
 impl DerivedStatementSupport {
     fn redact(&mut self) {
         match self {
-            Self::WritesBlockedObject | Self::OwnTransaction | Self::HeldScarceResource => {}
+            Self::WritesBlockedObject | Self::OwnTransaction | Self::HeldScarceResource | Self::OwnPlan => {}
             Self::InLastRequest { basis } => public(basis),
             Self::SeenOnObject { observed_at, evidence } => public((observed_at, evidence)),
         }
@@ -353,7 +366,8 @@ impl DerivedStatementSupport {
             Self::WritesBlockedObject
             | Self::OwnTransaction
             | Self::InLastRequest { .. }
-            | Self::HeldScarceResource => true,
+            | Self::HeldScarceResource
+            | Self::OwnPlan => true,
             Self::SeenOnObject { observed_at, evidence } => super::utc(observed_at) && cited(evidence),
         }
     }
@@ -464,9 +478,11 @@ pub enum DerivedUnproven {
     AnswerIncomplete,
     /// More sessions blocked others than one look takes.
     NotAsked,
-    /// Nobody tried on a real server whether the proof is right for this kind of lock.
+    /// Nobody tried on a real server whether the proof is right for this kind of lock. The kind comes only from the server's
+    /// own column for it. A lock's name or description can hold what an application chose, and no later check can tell.
     UntestedLock { native_kind: String },
-    /// Nobody checked on a real server what it shows in this situation, such as several requests in one session.
+    /// Nobody checked on a real server what it shows in this situation, such as several requests in one session. The words
+    /// come from the server's own column too, or from its owner here.
     UntestedSituation { native_kind: String },
     /// The look was skipped, or it didn't finish.
     ReadStopped { stop: CollectionStop },

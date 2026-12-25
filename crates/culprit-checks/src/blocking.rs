@@ -25,7 +25,7 @@ pub(crate) use focus::focused_root;
 pub use graph::analyze_graph_in;
 pub use missing_texts::{about_left_out, about_missing_texts};
 pub use output::output_blocking;
-pub(crate) use participants::with_blocking_roles;
+pub(crate) use participants::around_the_waiter;
 pub use queue::metadata_queue;
 pub use recurring::{
     SharedWait, asks_again, how_often, is_over, is_same_trouble, nobody_waits_for, seen_again, shared_waits, watched,
@@ -33,7 +33,8 @@ pub use recurring::{
 pub use seen::seen_in_hour;
 pub(crate) use status::blocking_status;
 pub(crate) use taking_part::largest_that_fits;
-pub use taking_part::{SeenAt, first_that_names_a_blocker, rest_of_the_chain, taking_part};
+pub use taking_part::{SeenAt, rest_of_the_chain, taking_part};
 pub use waits::{Waits, longest_of_each, stopped_waiting, waits_for_lock};
+pub(crate) use wording::transaction_name;
 pub use wording::{code_note, statement_label};
 pub use worth::{Candidate, Waiting, Worth, worth_a_case, worth_opening};

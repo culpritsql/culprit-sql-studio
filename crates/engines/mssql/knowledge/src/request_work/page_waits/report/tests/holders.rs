@@ -1,6 +1,5 @@
 //! The task that holds the page a parallel worker waits for.
 use super::{source, writers};
-use crate::activity::MssqlActivityPoint;
 use crate::request_work::page_waits::{
     MssqlPageTaskWait, PageWaitRelation, PageWaitRequestState,
     focus::holders::PageTaskHolderFocus,
@@ -8,17 +7,25 @@ use crate::request_work::page_waits::{
         MssqlPageTaskHolder, MssqlPageTaskHolderPoint, MssqlPageTaskIdentity, NativeHolderObservation,
         PageTaskHolderRelation, PageTaskHolderTargetCheck,
     },
-    report::holders::explain_task_holders,
+    report::{holders::explain_task_holders, incident},
     writers::PageWriterTargetState,
 };
+use crate::{activity::MssqlActivityPoint, test_support::page_waits::reference};
 use culprit_model::{
     NativeIdentity, SourceState,
+    derived_diagnosis::DerivedParticipantRole as Role,
     plan::{DefinitionPayload, PayloadUnavailable},
     t,
     wait_resources::{ObservedWaitResource, WaitResourceKind},
 };
 use culprit_mssql_portable::reports::page_holders::PageTaskHolderBound;
-use culprit_protocol::{NativeReadContext, NativeRecordIdentity};
+use culprit_protocol::{
+    NativeReadContext, NativeRecordIdentity,
+    derived_diagnosis::{
+        explanation::IncidentExplanation,
+        participants::{DerivedParticipant, DerivedParticipantStatement, DerivedStatementProof},
+    },
+};
 
 fn fixture() -> (PageTaskHolderFocus<MssqlActivityPoint>, NativeReadContext, NativeHolderObservation) {
     let (writer, mut context, value) = writers::fixture();
@@ -99,6 +106,71 @@ fn fixture() -> (PageTaskHolderFocus<MssqlActivityPoint>, NativeReadContext, Nat
     (focus, context, row)
 }
 
+fn explained(
+    focus: &PageTaskHolderFocus<MssqlActivityPoint>,
+    context: &NativeReadContext,
+    row: &NativeHolderObservation,
+) -> IncidentExplanation {
+    let read = NativeRecordIdentity::Operational { source: "page-holders".into(), key: focus.key().unwrap() };
+    incident::holders(focus, context, row, &source(SourceState::Partial), &reference(read, 0)).unwrap()
+}
+
+fn holders(incident: &IncidentExplanation) -> Vec<&DerivedParticipant> {
+    incident.participants.entries.iter().filter(|entry| entry.is(Role::Holder)).collect()
+}
+
+fn is_responsible(entry: &DerivedParticipant) -> bool {
+    entry.statements.iter().any(|known| match known {
+        DerivedParticipantStatement::Responsible { statement } => {
+            *statement.proof() == DerivedStatementProof::RunningTask
+        }
+        _ => false,
+    })
+}
+
+/// A page is held only while a statement works on it. So one statement at both looks is proven, and nothing less is. Each
+/// look says for itself whom it saw, and the case joins them.
+#[test]
+fn a_statement_is_responsible_only_if_both_looks_found_it_with_the_page() {
+    let (focus, context, row) = fixture();
+    let incident = explained(&focus, &context, &row);
+    let [before, after] = holders(&incident)[..] else { panic!("{incident:?}") };
+    assert!(is_responsible(before) && is_responsible(after) && before.actor == after.actor);
+    assert_eq!(incident.participants.entries.len(), 3, "the request that waited, and who had the page at each look");
+
+    let mut seen_once = row.clone();
+    seen_once.before.holder.relation = PageTaskHolderRelation::TaskOnly;
+    seen_once.before.holder.request = None;
+    let mut next_statement = row.clone();
+    let request = next_statement.after.holder.request.as_mut().unwrap();
+    request.statement_identity = Some(NativeIdentity::new("next").qualified("statement_start_offset", "0"));
+    for (changed, looks) in [(seen_once, 1), (next_statement, 2)] {
+        let incident = explained(&focus, &context, &changed);
+        let holders = holders(&incident);
+        assert_eq!(holders.len(), looks);
+        assert!(holders.iter().all(|holder| !is_responsible(holder) && !holder.statements.is_empty()));
+    }
+
+    let incident = explained(&focus, &context, &without_a_mapped_page(row));
+    assert!(holders(&incident).is_empty(), "nothing says any more which object the page belongs to");
+    assert_eq!(incident.participants.entries.len(), 2, "the session is shown nevertheless");
+}
+
+/// The second look names the task that has the page, and the first one found neither the page nor its holder.
+fn without_a_mapped_page(mut row: NativeHolderObservation) -> NativeHolderObservation {
+    row.page = None;
+    row.final_target = None;
+    row.before.wait = PageWaitRelation::NoLongerObserved;
+    row.before.holder = MssqlPageTaskHolder {
+        relation: PageTaskHolderRelation::Unavailable,
+        matching_owner_rows: 0,
+        task: None,
+        request: None,
+    };
+    row.target_state = PageWriterTargetState::Unavailable;
+    row
+}
+
 #[test]
 fn native_task_holder_is_an_exact_point_request_without_contribution_or_continuous_ownership() {
     let (focus, context, row) = fixture();
@@ -144,20 +216,13 @@ fn an_owner_change_preserves_both_exact_generations_instead_of_summing_or_dedupl
     let (focus, context, mut row) = fixture();
     row.after.holder.request.as_mut().unwrap().key.request.as_mut().unwrap().generation = "native-request-2".into();
     let report = explain_task_holders(&focus, &context, Some(&row), Some(&source(SourceState::Partial))).unwrap();
-    let incident = crate::request_work::page_waits::report::incident::holders(
-        &focus,
-        &context,
-        &row,
-        &source(SourceState::Partial),
-    )
-    .unwrap();
-    assert_eq!(incident.culprits.len(), 2);
-    for (actor, entry) in incident.culprits.iter().zip(&report.entries) {
-        let crate::request_work::participant::RequestParticipant::Actor { request, role } = actor else {
-            panic!("a current statement cannot establish task ownership")
-        };
-        assert_eq!(*role, culprit_model::derived_diagnosis::DerivedCausalRoleKind::NativeReportedTaskHolder);
-        assert_eq!(Some(&request.key), entry.request.as_ref());
+    let incident = explained(&focus, &context, &row);
+    let holders = holders(&incident);
+    assert_eq!(holders.len(), 2);
+    for (holder, entry) in holders.iter().zip(&report.entries) {
+        assert_eq!(holder.actor.as_ref().and_then(|actor| actor.key()), entry.request.as_ref());
+        assert!(!is_responsible(holder), "each look found another request, so neither statement is proven");
+        assert!(incident.participants.edges.iter().any(|edge| edge.blocker_id() == Some(holder.id())));
     }
     assert_eq!(report.summary, t!("view.page_holders.summary.different"));
     assert_ne!(report.entries[0].request, report.entries[1].request);
@@ -219,17 +284,8 @@ fn foreign_source_scope_or_mutated_pointer_cannot_become_a_holder_report() {
 
 #[test]
 fn a_positive_final_task_without_an_initial_mapping_cannot_be_reported_as_a_disappeared_wait() {
-    let (focus, context, mut row) = fixture();
-    row.page = None;
-    row.final_target = None;
-    row.before.wait = PageWaitRelation::NoLongerObserved;
-    row.before.holder = MssqlPageTaskHolder {
-        relation: PageTaskHolderRelation::Unavailable,
-        matching_owner_rows: 0,
-        task: None,
-        request: None,
-    };
-    row.target_state = PageWriterTargetState::Unavailable;
+    let (focus, context, row) = fixture();
+    let mut row = without_a_mapped_page(row);
     let report = explain_task_holders(&focus, &context, Some(&row), Some(&source(SourceState::Partial))).unwrap();
     assert_eq!(report.summary, t!("view.page_holders.summary.mapping_unavailable"));
     assert_eq!(report.entries[1].relation, PageTaskHolderRelation::QualifiedRequest);

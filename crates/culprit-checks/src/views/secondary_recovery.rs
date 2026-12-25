@@ -2,19 +2,17 @@
 //! and the request's current SQL are separate observations.
 use culprit_model::{
     Result, SourceState,
-    derived_diagnosis::DerivedCausalRoleKind,
+    derived_diagnosis::DerivedParticipantRole as Role,
     error_detail::DeliveryProblem,
     i18n::{Message, ReportText},
     identity::BlockingRequestState,
     message,
 };
 use culprit_protocol::{
-    ActivityWaitOwner, DiagnosticEvidenceRef,
+    DiagnosticEvidenceRef,
     activity::{ActivityRequestFocus, RequestPoint},
-    derived_diagnosis::{
-        CachedStatementEvidence, DerivedIncidentQuery, DerivedQueryIdentity, explanation::IncidentExplanation,
-    },
-    secondary_recovery::{ReadableSecondaryRecoveryReport, RecoveryReaderRole, RecoveryWindow},
+    derived_diagnosis::{explanation::IncidentExplanation, participants::DerivedParticipant},
+    secondary_recovery::{ReadableSecondaryRecoveryReport, RecoveryWindow},
 };
 
 /// A read may have a confirmed header but no readable response row.
@@ -59,43 +57,33 @@ pub fn answer_reasons(retained: bool) -> Vec<Message> {
     ]
 }
 
-/// The source owner authenticated both points. Only the original request may
-/// contribute candidate SQL, and only while membership was actually observed.
+/// The source owner authenticated both points. The reader is the original request, and its SQL is only what it ran then.
 pub struct Reader<'a, Row> {
     pub observation: &'a DiagnosticEvidenceRef,
     pub window: RecoveryWindow<'a, ActivityRequestFocus<Row>>,
 }
 
-pub fn incident<Change, Session: Clone, Lock, Cached: CachedStatementEvidence>(
+pub fn incident<Change, Session: Clone, Lock>(
     report: ReadableSecondaryRecoveryReport<Change>,
     reader: Option<Reader<'_, RequestPoint<Session, Lock>>>,
-) -> Result<IncidentExplanation<DerivedIncidentQuery<Session, Cached>>> {
+) -> Result<IncidentExplanation> {
     let mut explanation = IncidentExplanation::words(&report.summary, &report.investigation, &report.verify);
     explanation.add_limits(report.limitations);
-    if report.readers.is_empty() && reader.is_none() {
-        return Ok(explanation);
+    let holds = !report.readers.is_empty();
+    let Some(reader) = reader else {
+        return if holds { Err(DeliveryProblem::Integrity.error()) } else { Ok(explanation) };
+    };
+    if report.readers.iter().any(|evidence| evidence.session != *reader.window.session()) {
+        return Err(DeliveryProblem::Integrity.error());
     }
-    let reader = reader.ok_or_else(|| DeliveryProblem::Integrity.error())?;
-    let focus = reader.window.focus();
-    for evidence in report.readers {
-        let role = match evidence.role {
-            RecoveryReaderRole::GrantedRelationHolder => DerivedCausalRoleKind::NativeGrantedRelationLockHolder,
-            RecoveryReaderRole::NativeRedoBlocker => DerivedCausalRoleKind::NativeBlockingOwner,
-        };
-        explanation.culprits.push(DerivedIncidentQuery::actor(
-            vec![reader.observation.clone(), focus.parent.clone()],
-            DerivedQueryIdentity::NativeWaitOwner(ActivityWaitOwner::Session {
-                id: evidence.session.id,
-                generation: Some(evidence.session.generation),
-            }),
-            role,
-            None,
-        )?);
-    }
-    if reader.window.observed() {
-        explanation
-            .candidates
-            .push(DerivedIncidentQuery::from_qualified_request(&focus.original, focus.parent.clone()));
+    if holds || reader.window.observed() {
+        let focus = reader.window.focus();
+        let role = if holds { Role::Holder } else { Role::Context };
+        let at = &focus.original_observed_at;
+        let mut participant =
+            DerivedParticipant::from_activity(&focus.original, [role], at, None, focus.parent.clone());
+        participant.evidence.push(reader.observation.clone());
+        explanation.participants.add(participant)?;
     }
     Ok(explanation)
 }

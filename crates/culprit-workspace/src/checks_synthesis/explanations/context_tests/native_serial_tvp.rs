@@ -119,8 +119,7 @@ async fn prove(fixture: &mut SerialInputFixture<'_>, cancellation: &Cancellation
         "owned serial TVP positive Gold: {}",
         json!({
             "attribution":positive.incidents.first().map(|incident|incident.attribution_status),
-            "candidates":positive.incidents.first().map(|incident|incident.candidate_queries.len()),
-            "culprits":positive.incidents.first().map(|incident|incident.culprit_queries.len()),
+            "participants":positive.incidents.first().map(|incident|incident.participants.entries.len()),
         })
     );
     verify_gold(&positive, &basis, &profiled, &participant, &answer)?;
@@ -401,24 +400,22 @@ fn verify_gold(
 ) -> Result<()> {
     result.validate()?;
     let [incident] = result.incidents.as_slice() else { return Err(invalid()) };
-    if incident.attribution_status != DerivedAttributionStatus::CandidatesOnly
-        || !incident.culprit_queries.is_empty()
-        || incident.affected_queries.is_empty()
-        || incident.candidate_queries.is_empty()
+    if incident.attribution_status != DerivedAttributionStatus::Unestablished
+        || !incident.blames_no_statement()
         || incident.mechanism.is_none()
         || incident.developer_action.is_empty()
         || incident.verification.is_empty()
     {
         return Err(invalid());
     }
-    let selected = incident.candidate_queries.iter().find(|query|matches!(&query.identity,Some(DerivedQueryIdentity::Activity{actor,..}) if actor==&focus.original.key)).ok_or_else(invalid)?;
-    if selected.causal_role.is_some()
-        || !selected.sql.is_available()
-        || !selected.evidence.contains(&profile.reference(0)?)
-        || selected.caller.as_ref().is_none_or(|caller| {
-            caller.evidence.capture != basis.manifest.capture
-                || caller.client.as_ref().and_then(|client| client.application.as_deref()) != Some(APPLICATION)
-        })
+    let profiled = profile.reference(0)?;
+    let affected = incident.with(Role::Affected);
+    let is_it = |entry: &&&DerivedParticipant| entry.actor == Some(DerivedActor::Activity(focus.original.key.clone()));
+    let selected = affected.iter().find(is_it).ok_or_else(invalid)?;
+    if !selected.statements.iter().any(|known| known.statement().sql.is_available())
+        || !selected.receipts().any(|receipt| *receipt == profiled)
+        || !selected.sightings.iter().any(|seen| seen.evidence.capture == basis.manifest.capture)
+        || selected.client.as_ref().and_then(|client| client.application.as_deref()) != Some(APPLICATION)
     {
         return Err(invalid());
     }
@@ -452,9 +449,14 @@ fn verify_ended_gold(result: &DerivedDiagnosis, positive: &Captured) -> Result<(
     result.validate()?;
     let [incident] = result.incidents.as_slice() else { return Err(invalid()) };
     if incident.entry.lifecycle == DiagnosticLifecycle::Resolved
-        || !incident.culprit_queries.is_empty()
+        || !incident.others().is_empty()
         || incident.attribution_status != DerivedAttributionStatus::Unestablished
-        || incident.candidate_queries.iter().any(|query| query.evidence.contains(&positive.reference(0).unwrap()))
+        || incident
+            .participants
+            .entries
+            .iter()
+            .flat_map(DerivedParticipant::receipts)
+            .any(|receipt| *receipt == positive.reference(0).unwrap())
     {
         return Err(invalid());
     }

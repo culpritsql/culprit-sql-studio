@@ -1,10 +1,14 @@
+use super::case_reading::{Ran, TakingPart};
 use super::test_support::CaptureFinding;
 use super::*;
 use culprit_core::SnapshotDraft;
 use culprit_model::{
     check_evidence::CheckStatus,
     coverage::StateSourceCoverage,
-    derived_diagnosis::{DerivedAttributionStatus, DerivedContextIssue, DerivedOutputCoverage, DerivedOutputGap},
+    derived_diagnosis::{
+        DerivedAttributionStatus, DerivedContextIssue, DerivedOutputCoverage, DerivedOutputGap,
+        DerivedParticipantRole as Role,
+    },
     error::{ErrorDetail, Result},
     error_detail::DeliveryProblem,
     plan::ActivityClient,
@@ -15,7 +19,9 @@ use culprit_native_collector::collector::outbox::CompletedCaptureBudget;
 use culprit_native_collector::collector::synthesis::SynthesisRequest;
 #[cfg(test)]
 use culprit_portable_roster::engine_ids;
-use culprit_protocol::{DiagnosticCaptureRef, DiagnosticLifecycle, TelemetryStream};
+use culprit_protocol::{
+    DiagnosticCaptureRef, DiagnosticLifecycle, TelemetryStream, derived_diagnosis::participants::DerivedActor,
+};
 
 use culprit_model::limits::OperationGuard;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -135,9 +141,7 @@ async fn resolved_and_pending_revisions_keep_canonical_history_and_unknown_unope
         );
         assert_eq!(incident.entry.original.as_ref(), Some(&incident.revision_reference));
         assert!(!incident.entry.evidence.is_empty());
-        assert!(incident.affected_queries.is_empty());
-        assert!(incident.culprit_queries.is_empty());
-        assert!(incident.caller.is_none());
+        assert!(incident.participants.is_empty());
         assert_eq!(incident.attribution_status, DerivedAttributionStatus::Unestablished);
         assert!(matches!(output.description.output_coverage.changes, DerivedOutputCoverage::ContextUnavailable { .. }));
         assert_eq!(output.description.output_coverage.incidents, DerivedOutputCoverage::Evaluated);
@@ -151,14 +155,16 @@ async fn original_affected_query_is_not_relabelled_as_culprit_and_native_clocks_
     };
     let output = run(&fixture, vec![header.parent.clone()], synthesizer()).await.unwrap();
     let incident = &output.incidents[0];
-    assert_eq!(incident.affected_queries.len(), 1);
-    assert!(incident.affected_queries.iter().all(|query| query.causal_role.is_none()));
-    assert!(matches!(incident.affected_queries[0].identity, Some(DerivedQueryIdentity::Activity { .. })));
-    assert!(incident.culprit_queries.is_empty());
+    let affected = incident.only(Role::Affected);
+    assert!(matches!(affected.actor, Some(DerivedActor::Activity(_))) && affected.sql().is_some());
+    // It named the session that it waits for. The poll didn't list that one, so nothing else is known about it.
+    let [named] = incident.others()[..] else { panic!("{:?}", incident.participants) };
+    assert_eq!(named.session_id().as_deref(), Some("62"));
+    assert!(named.statements.is_empty() && incident.blames_no_statement());
     assert_eq!(incident.attribution_status, DerivedAttributionStatus::Unestablished);
     assert!(incident.original_interval.is_none());
     assert_eq!(incident.entry.original.as_ref(), Some(&incident.revision_reference));
-    assert!(output.description.contains_capture_for(&incident.affected_queries[0].evidence[0]));
+    assert!(output.description.contains_capture_for(&affected.sightings[0].evidence));
     assert!(
         chrono::DateTime::parse_from_rfc3339(&output.description.recorded_at).unwrap()
             >= chrono::DateTime::parse_from_rfc3339(&output.description.observed_until).unwrap()
@@ -266,13 +272,11 @@ async fn unqualified_task_point_has_no_caller_or_allocating_query_but_checked_ch
                     let explanation =
                         explanations::original_observation_in(&view, 0, crate::fixture_admission::fixture_roster())?;
                     if qualified {
-                        assert_eq!(explanation.candidates.len(), 1);
-                        let caller = explanation.candidates[0].caller.as_ref().unwrap();
-                        assert!(caller.is_valid());
-                        assert_eq!(caller.client.as_ref().unwrap().user.as_deref(), Some("native-user"));
-                        assert_eq!(caller.evidence.stream, TelemetryStream::OperationalSamples);
+                        let [seen] = explanation.participants.entries.as_slice() else { panic!("one session") };
+                        assert_eq!(seen.client.as_ref().unwrap().user.as_deref(), Some("native-user"));
+                        assert_eq!(seen.sightings[0].evidence.stream, TelemetryStream::OperationalSamples);
                     } else {
-                        assert!(explanation.candidates.is_empty());
+                        assert!(explanation.participants.is_empty());
                     }
                     Ok(())
                 },
@@ -357,8 +361,7 @@ async fn missing_context_adds_plain_reasons_without_changing_native_lifecycle_or
                 assert!(
                     output.incidents[0].entry.reasons.contains(&DerivedContextIssue::MissingOriginal.message().into())
                 );
-                assert!(output.incidents[0].affected_queries.is_empty());
-                assert!(output.incidents[0].culprit_queries.is_empty());
+                assert!(output.incidents[0].participants.is_empty());
                 assert_eq!(output.description.limitations().len(), 4);
                 Ok(())
             },

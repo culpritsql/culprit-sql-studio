@@ -32,14 +32,10 @@ impl AuthenticatedRows {
         let mut bound = Vec::with_capacity(incidents.len());
         for incident in incidents {
             let owner = self.owner(&incident.revision_reference)?;
-            // A contextual caller speaks the revision's native format only if its own evidence
-            // was captured under that owner. The opaque references cannot establish this alone.
-            for caller in incident.callers() {
-                if caller.session_context.as_deref().is_some_and(|context| context.native.is_some())
-                    && self.owner(&caller.evidence)? != owner
-                {
-                    return Err(EngineRefusal::InvalidSource.into());
-                }
+            // Whoever reads the saved incident has only its own word for the engine. The references are opaque, so what
+            // they were read from has to confirm it.
+            if incident.engine != owner {
+                return Err(EngineRefusal::InvalidSource.into());
             }
             bound.push(IncidentWithOwner { owner, incident });
         }

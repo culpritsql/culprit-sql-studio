@@ -4,7 +4,7 @@ use culprit_model::Counter;
 use culprit_mysql_knowledge::session_context::MysqlSessionContext;
 use culprit_postgres_knowledge::family::activity_point::BackendSample;
 
-use super::{ChecksSynthesizer, EvidenceCapture, EvidenceFamily, settings_source};
+use super::{ChecksSynthesizer, EvidenceCapture, EvidenceFamily, Role, TakingPart, settings_source};
 use crate::capture_fixtures::ReadOnlyFixture;
 use culprit_core::telemetry::*;
 use culprit_model::Roster;
@@ -405,9 +405,7 @@ async fn incident_contributors_must_share_the_scope_and_the_rows_typed_owner() {
                 );
             } else {
                 let result = reply.unwrap();
-                let query = &result.incidents[0].affected_queries[0];
-                let caller = query.caller.as_ref().unwrap().session_context.as_ref().unwrap();
-                assert!(matches!(caller.native.as_deref(), Some(SessionNativeContext::Postgres(_))));
+                assert!(result.incidents[0].only(Role::Affected).actor.is_some());
             }
         }
     }

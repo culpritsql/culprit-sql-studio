@@ -92,7 +92,7 @@ fn human_window_preserves_unknown_coverage_qualified_roles_escaping_and_the_boun
         t!("window.reader.no_answers"),
         t!("window.reader.more"),
         t!("window.reader.workload_not_requested"),
-        t!("incident.cli.culprit_unknown"),
+        t!("view.case.status.candidates_only"),
     ] {
         assert!(human.contains(&reason), "{reason}");
     }

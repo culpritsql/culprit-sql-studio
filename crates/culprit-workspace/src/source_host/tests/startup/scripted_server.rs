@@ -538,14 +538,19 @@ impl Delivered {
         incidents
     }
 
-    /// The recorded wait that this revision names as affected. The same columns have to agree as in the warehouse.
+    /// The recorded wait that this revision is about. Others can wait for the same thing, and only this one is what the
+    /// incident began with. The same columns have to agree as in the warehouse.
     pub(super) fn affected(&self, revision: &Row) -> Option<&Row> {
-        let affected = parsed(revision, "AffectedQueries");
-        let [query] = affected.as_array().unwrap().as_slice() else {
-            assert!(affected.as_array().unwrap().is_empty(), "{affected}");
+        let participants = parsed(revision, "Participants");
+        let participants = participants.as_array().unwrap();
+        if participants.is_empty() {
             return None;
-        };
-        let [link] = query["evidence"].as_array().unwrap().as_slice() else { panic!("{query}") };
+        }
+        let first = parsed(revision, "Details")["entry"]["evidence"][0]["reference"].clone();
+        let saw = |one: &&Value| one["sightings"].as_array().unwrap().iter().any(|seen| seen["evidence"] == first);
+        let own = participants.iter().find(saw).unwrap_or_else(|| panic!("nobody is behind {first}"));
+        assert!(own["roles"].as_array().unwrap().contains(&"affected".into()), "{own}");
+        let link = &first;
         assert_eq!(link["stream"], "activity-observations");
         let (capture, manifest) = (&link["capture"], &link["manifest_sha256"]);
         let inputs = parsed(revision, "InputReferences");

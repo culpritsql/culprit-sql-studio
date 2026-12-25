@@ -53,22 +53,17 @@ async fn the_answer_names_the_idle_session_that_changed_the_row() {
     let diagnosis = project(&[&history, &basis, &captured], vec![]).unwrap();
     diagnosis.validate().unwrap();
     let [incident] = diagnosis.incidents.as_slice() else { panic!() };
-    assert_eq!(incident.attribution_status, DerivedAttributionStatus::ActorOnly);
-    let [affected] = incident.affected_queries.as_slice() else { panic!() };
-    assert!(
-        matches!(&affected.identity, Some(DerivedQueryIdentity::Activity { actor, .. }) if actor.session.id == "1")
-    );
-    let [culprit] = incident.culprit_queries.as_slice() else { panic!() };
-    assert!(
-        matches!(&culprit.identity, Some(DerivedQueryIdentity::NativeWaitOwner(owner)) if owner.session().unwrap().id == "2")
-    );
-    assert!(!culprit.sql.is_available(), "its last statement is context, not what locked the row");
+    assert_eq!(incident.case.status, DerivedAttributionStatus::ActorOnly);
+    assert_eq!(incident.only(Role::Affected).session_id().as_deref(), Some("1"));
+    let [idle] = incident.others()[..] else { panic!("{:?}", incident.case.participants) };
+    assert_eq!(idle.session_id().as_deref(), Some("2"));
+    assert!(incident.blames_no_statement(), "its last statement is context, not what locked the row");
     let holder = captured.records().iter().find_map(|row| match &row.row().record {
         TelemetryRecord::Activity(actor) if actor.key.session.id == "2" => Some(actor),
         _ => None,
     });
     assert_eq!(holder.unwrap().key.transaction.as_deref(), Some("420"));
-    assert!(incident.mechanism.is_some());
+    assert!(!incident.claimed().is_empty());
     assert!(!incident.developer_action.is_empty() && !incident.verification.is_empty());
     let published = serde_json::to_string(&diagnosis).unwrap();
     assert!(!published.contains("private"), "a value of the application's statement");
@@ -80,10 +75,7 @@ async fn the_wait_stays_a_case_if_nobody_holds_the_row_anymore() {
     let history = history_revision(answer, 990_202).await;
     let diagnosis = project(&[&history, &basis, &captured], vec![]).unwrap();
     let [incident] = diagnosis.incidents.as_slice() else { panic!() };
-    assert!(incident.culprit_queries.is_empty() && incident.candidate_queries.is_empty());
-    let [affected] = incident.affected_queries.as_slice() else { panic!() };
-    assert!(
-        matches!(&affected.identity, Some(DerivedQueryIdentity::Activity { actor, .. }) if actor.session.id == "1")
-    );
+    assert!(incident.others().is_empty(), "{:?}", incident.case.participants);
+    assert_eq!(incident.only(Role::Affected).session_id().as_deref(), Some("1"));
     assert!(!incident.entry.reasons.is_empty());
 }

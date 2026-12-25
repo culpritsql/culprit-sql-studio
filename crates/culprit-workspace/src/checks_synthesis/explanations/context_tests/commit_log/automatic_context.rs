@@ -3,11 +3,7 @@
 use super::*;
 use culprit_model::limits::OperationGuard;
 use culprit_model::plan::digest;
-use culprit_model::{
-    CaptureIdentity,
-    derived_diagnosis::{DerivedCausalRoleKind, DerivedContextIssue},
-    t,
-};
+use culprit_model::{CaptureIdentity, derived_diagnosis::DerivedContextIssue, t};
 use culprit_native_collector::collector::{
     analytical::test_support::LocalCaptureFixture,
     outbox::{CompletedCaptureBudget, DiagnosticInput, DiagnosticUpdate, Outbox},
@@ -163,13 +159,13 @@ async fn automatic_log_context_reaches_real_gold_with_candidates_and_an_independ
             assert!(description.inputs.iter().any(|input| &input.capture == file));
         }
         let incident = incidents.iter().find(|incident| Some(&incident.entry.episode_id) == episode.as_ref()).unwrap();
-        assert_eq!(incident.affected_queries.len(), 1, "{case:?}");
+        assert_eq!(incident.with(Role::Affected).len(), 1, "{case:?}");
         assert!(!incident.victim_summary.is_empty());
         assert!(incident.mechanism.as_deref().unwrap().contains("flush"));
         assert!(!incident.developer_action.is_empty());
         assert!(!incident.verification.is_empty());
-        assert!(incident.culprit_queries.is_empty());
-        assert_eq!(incident.candidate_queries.len(), if case == Case::Exact { 1 } else { 0 });
+        assert!(incident.blames_no_statement());
+        assert_eq!(incident.with(Role::Contributor).len(), if case == Case::Exact { 1 } else { 0 });
         assert!(description.context_issues.contains(&DerivedContextIssue::IndependentPointRole));
         assert!(
             incident.entry.reasons.iter().any(|text| text.as_str() == t!("view.commit_pipeline.limit.growth")),
@@ -193,9 +189,8 @@ async fn automatic_partial_log_context_keeps_original_gaps_without_a_producer_or
     let output = Box::pin(materialize(fixture.outbox.as_mut().unwrap(), &automatic, 6, &revision)).await;
     let (_, incidents) = gold(&mut fixture, &output).await;
     let incident = incidents.iter().find(|incident| Some(&incident.entry.episode_id) == episode.as_ref()).unwrap();
-    assert_eq!(incident.affected_queries.len(), 1);
-    assert!(incident.candidate_queries.is_empty());
-    assert!(incident.culprit_queries.is_empty());
+    assert_eq!(incident.with(Role::Affected).len(), 1);
+    assert!(incident.others().is_empty());
     assert!(!incident.entry.reasons.is_empty());
 }
 
@@ -257,18 +252,13 @@ async fn automatic_output_lock_gold_follows_exact_focused_ancestry_and_never_bla
         let output = Box::pin(materialize(outbox, &automatic, 4, &revision)).await;
         let (description, incidents) = gold(&mut fixture, &output).await;
         let incident = incidents.iter().find(|incident| incident.entry.episode_id == episode).unwrap();
-        assert_eq!(incident.affected_queries.len(), 1, "{case:?}");
+        assert_eq!(incident.with(Role::Affected).len(), 1, "{case:?}");
         assert!(
             description.inputs.len() >= 3,
             "original victim, actual focused result and immutable revision are retained"
         );
-        assert!(
-            incident.culprit_queries.iter().any(|query| query
-                .causal_role
-                .as_ref()
-                .is_some_and(|role| role.kind == DerivedCausalRoleKind::NativeBlockingOwner)),
-            "{case:?}"
-        );
+        assert_eq!(incident.with(Role::HeadBlocker).len(), 1, "{case:?}");
+        assert!(incident.blames_no_statement(), "{case:?}");
         if let Some((mechanism, action, verify)) = expected {
             assert_eq!(incident.mechanism.as_deref(), Some(mechanism.as_str()), "{case:?}");
             assert_eq!(incident.developer_action, action.as_str());

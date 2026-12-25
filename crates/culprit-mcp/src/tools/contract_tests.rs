@@ -32,7 +32,7 @@ fn broken_definition() -> Tool {
 const PRIVATE: &str = "private-argument-canary-7461";
 
 fn valid_arguments(tool: &Tool, host: &Host) -> JsonObject {
-    let reference = &report(&host.database()).incidents[0].affected_queries[0].evidence[0];
+    let reference = &report(&host.database()).incidents[0].participants.entries[0].evidence[0];
     let examples = json!({
         "connection": PRIVATE, "a": PRIVATE, "b": PRIVATE, "text": PRIVATE, "session": "41", "by": "reads",
         "sql": format!("SELECT '{PRIVATE}'"), "with_indexes": [format!("CREATE INDEX ix ON shop.orders({PRIVATE})")],
@@ -2241,7 +2241,7 @@ fn with_advertised_field(tool: &Tool, host: &Host, key: &str) -> JsonObject {
             }
         }
         "continuation" => {
-            let reference = &report(&host.database()).incidents[0].affected_queries[0].evidence[0];
+            let reference = &report(&host.database()).incidents[0].participants.entries[0].evidence[0];
             json!({"binding":digest,"reference_key":reference.key().unwrap(),"capture_key":reference.capture_ref().key().unwrap(),
                 "location":"/record/sql","payload_sha256":digest,"chunk_chars":1,"next_character":0})
         }

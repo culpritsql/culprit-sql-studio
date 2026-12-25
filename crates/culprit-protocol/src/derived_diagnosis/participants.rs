@@ -11,7 +11,7 @@ use super::{
     validation::{leave_long_sql_in_original, valid_receipts},
 };
 use crate::{
-    ActivityWaitOwner, DiagnosticCaptureRef, DiagnosticEvidenceRef, UnknownWaitOwner,
+    ActivityWaitOwner, DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeRecordIdentity, UnknownWaitOwner,
     activity::{NativeSessionDetails, RequestPoint},
 };
 use culprit_model::{
@@ -363,6 +363,26 @@ impl DerivedParticipant {
         participant
     }
 
+    /// What an event, a measurement or the query history tells of a statement that failed, waited or was slow. None of them
+    /// names a session.
+    pub fn without_session(
+        statement: DerivedStatement,
+        client: Option<ActivityClient>,
+        evidence: DiagnosticEvidenceRef,
+    ) -> Self {
+        let mut participant = Self::new(None, [Role::Affected]).reported_by(client, evidence);
+        participant.statements.push(DerivedParticipantStatement::Suffered { statement });
+        participant
+    }
+
+    /// The client that a row names, without the passwords that it can have in its name.
+    pub fn reported_by(mut self, client: Option<ActivityClient>, evidence: DiagnosticEvidenceRef) -> Self {
+        self.client = client;
+        self.evidence.push(evidence);
+        self.hide_secrets();
+        self
+    }
+
     /// Gives a reason why the statement that it ran at that moment may be responsible. What waited, or ran before, keeps the
     /// meaning it has.
     pub fn supported(mut self, support: &DerivedStatementSupport) -> Self {
@@ -443,6 +463,15 @@ impl DerivedParticipant {
             && matches!(self.actor, Some(DerivedActor::WaitOwner(ActivityWaitOwner::Session { .. })))
     }
 
+    /// Whether the row can be one of this session and this request. Only a row of the activity names them.
+    fn is_in(&self, row: &DiagnosticEvidenceRef) -> bool {
+        let NativeRecordIdentity::Activity(key) = &row.native_key else { return true };
+        self.actor.as_ref().is_some_and(|actor| {
+            actor.session().as_ref() == Some(&key.session)
+                && actor.request().zip(key.request.as_ref()).is_none_or(|(own, seen)| own == seen)
+        })
+    }
+
     fn hide_secrets(&mut self) {
         if let Some(client) = &mut self.client {
             client.hide_secrets();
@@ -456,7 +485,7 @@ impl DerivedParticipant {
         !self.roles.is_empty()
             && !(self.is(Role::HeadBlocker) && self.is(Role::LastKnownBlocker))
             && self.actor.as_ref().is_none_or(DerivedActor::is_valid)
-            && self.sightings.iter().all(DerivedSighting::is_valid)
+            && self.sightings.iter().all(|seen| seen.is_valid() && self.is_in(&seen.evidence))
             && (self.unseen.is_none() || self.is_only_named())
             && self.statements.iter().all(DerivedParticipantStatement::is_valid)
             && self.narrowed.iter().all(DerivedNarrowing::is_valid)

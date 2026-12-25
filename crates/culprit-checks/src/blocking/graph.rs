@@ -133,7 +133,7 @@ impl<'a, Native: Clone> Graph<'a, Native> {
         let (session, transaction) = match owner {
             Some(ActivityWaitOwner::Session { id, .. }) => (id.as_str(), None),
             Some(ActivityWaitOwner::Transaction { native_id, owner }) => {
-                (native_id.as_str(), Some(transaction_name(*owner, native_id)))
+                (native_id.as_str(), Some(transaction_name(*owner, native_id).render()))
             }
             Some(ActivityWaitOwner::Unknown { native_id, .. }) => (native_id.as_str(), None),
             None => (id, None),

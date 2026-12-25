@@ -3,16 +3,16 @@
 //! Gold synthesis:
 //! 1. Arm 1 (`Subtransaction` wait): real `PREPARE TRANSACTION` holds the oldest `CleanupHorizon::Data` XID,
 //!    a logical slot holds `catalog_xmin` (`Catalog` only), a newer `REPEATABLE READ` session holds `backend_xmin`,
-//!    and a 66-savepoint backend overflows `pg_stat_get_backend_subxact` -> Gold reports `CandidatesOnly` for the
-//!    overflowing backend, records `pg_prepared_xacts` as the oldest `Data` retainer, and never blames the newer
+//!    and a 66-savepoint backend overflows `pg_stat_get_backend_subxact` -> Gold names the overflowing backend
+//!    as a `Contributor`, records `pg_prepared_xacts` as the oldest `Data` retainer, and never blames the newer
 //!    `REPEATABLE READ` session or claims ORM/exclusive cause.
 //! 2. Arm 2 (`COMMIT PREPARED` intervention): releasing the prepared transaction shifts `oldest_observed(Data)`
-//!    to the live `REPEATABLE READ` session -> Gold surfaces the session-only candidate (`!sql.is_available()`)
+//!    to the live `REPEATABLE READ` session -> Gold surfaces that session without a statement
 //!    with `view.transaction_metadata.xmin_session.action`.
 //! 3. Arm 3 (`MultiXact` wait + real concurrent `FOR KEY SHARE` / `FOR SHARE` row locks): two authenticated
 //!    same-reset `PostgresProvider` `TransactionMetadata` points bracket real MultiXact creation -> Gold surfaces
 //!    `PostgresSlruChange::Observed` on `multixact_offset` / `multixact_member` with `view.transaction_metadata.multixact.{mechanism,action}`
-//!    and zero culprits, then resolves cleanly after actor retirement (`records == 0`).
+//!    and blames no statement, then resolves cleanly after actor retirement (`records == 0`).
 
 use culprit_core::telemetry::{EngineSignal, PostgresDiagnosticSignal};
 use culprit_postgres_knowledge::transaction_metadata::{
@@ -126,21 +126,21 @@ async fn prove(fixture: &mut TransactionMetadataInterventionFixture) {
     let arm1_ret = retained(arm1_desc, arm1_records, 998_501).await;
     let arm1_gold = Box::pin(evaluate_single_point(&sub_basis, &arm1_ret, &sub_ep, &sub_focus, 998_502)).await;
     let [arm1_inc] = arm1_gold.incidents.as_slice() else { panic!() };
-    assert!(arm1_inc.culprit_queries.is_empty());
-    assert_eq!(arm1_inc.attribution_status, DerivedAttributionStatus::CandidatesOnly);
+    let contributor = |incident: &DerivedIncident, session: &NativeActivityIdentity| {
+        let is_it = |entry: &DerivedParticipant| {
+            entry.is(Role::Contributor)
+                && entry.actor.as_ref().and_then(DerivedActor::session).as_ref() == Some(session)
+        };
+        incident.participants.entries.iter().find(|entry| is_it(entry)).cloned()
+    };
+    assert!(arm1_inc.blames_no_statement());
+    assert_eq!(arm1_inc.attribution_status, DerivedAttributionStatus::ActorOnly);
+    let overflowed = contributor(arm1_inc, &fixture.overflow_identity)
+        .expect("66-savepoint overflowing backend is retained with its SQL and client");
+    assert!(overflowed.sql().is_some());
+    assert_eq!(overflowed.client.as_ref().unwrap().application.as_deref(), Some(TXMETA_OVERFLOW_APP));
     assert!(
-        arm1_inc.candidate_queries.iter().any(|c| {
-            matches!(&c.identity, Some(DerivedQueryIdentity::Activity { actor, .. }) if actor.session == fixture.overflow_identity)
-                && c.sql.is_available()
-                && c.caller.as_ref().and_then(|cl| cl.client.as_ref()).and_then(|cl| cl.application.as_deref())
-                    == Some(TXMETA_OVERFLOW_APP)
-        }),
-        "66-savepoint overflowing backend is retained as a candidate with SQL and caller context"
-    );
-    assert!(
-        !arm1_inc.candidate_queries.iter().any(|c| {
-            matches!(&c.identity, Some(DerivedQueryIdentity::Activity { actor, .. }) if actor.session == fixture.retainer_identity)
-        }),
+        contributor(arm1_inc, &fixture.retainer_identity).is_none(),
         "younger session retainer must not be blamed while pg_prepared_xacts holds the older Data horizon"
     );
     assert!(arm1_inc.entry.reasons.iter().any(|r| r.contains("pg_prepared_xacts")));
@@ -172,22 +172,13 @@ async fn prove(fixture: &mut TransactionMetadataInterventionFixture) {
     let arm2_ret = retained(arm2_desc, arm2_records, 998_510).await;
     let arm2_gold = Box::pin(evaluate_single_point(&arm2_basis, &arm2_ret, &arm2_ep, &arm2_focus, 998_511)).await;
     let [arm2_inc] = arm2_gold.incidents.as_slice() else { panic!() };
-    assert!(arm2_inc.culprit_queries.is_empty());
-    assert_eq!(arm2_inc.attribution_status, DerivedAttributionStatus::CandidatesOnly);
+    assert!(arm2_inc.blames_no_statement());
+    assert_eq!(arm2_inc.attribution_status, DerivedAttributionStatus::ActorOnly);
     assert!(!arm2_inc.entry.reasons.iter().any(|r| r.contains("pg_prepared_xacts")));
-    let retainer_cand = arm2_inc
-        .candidate_queries
-        .iter()
-        .find(|c| {
-            matches!(&c.identity, Some(DerivedQueryIdentity::Activity { actor, .. })
-                if actor.session == fixture.retainer_identity && actor.request.is_none())
-        })
-        .expect("after COMMIT PREPARED, live session retainer becomes the oldest Data horizon candidate");
-    assert!(!retainer_cand.sql.is_available(), "previous/current SQL is never invented as acquiring statement");
-    assert_eq!(
-        retainer_cand.caller.as_ref().and_then(|cl| cl.client.as_ref()).and_then(|cl| cl.application.as_deref()),
-        Some(TXMETA_RETAINER_APP)
-    );
+    let retainer = contributor(arm2_inc, &fixture.retainer_identity)
+        .expect("after COMMIT PREPARED, live session retainer holds the oldest Data horizon");
+    assert!(retainer.statements.is_empty(), "previous/current SQL is never invented as acquiring statement");
+    assert_eq!(retainer.client.as_ref().unwrap().application.as_deref(), Some(TXMETA_RETAINER_APP));
     assert!(arm2_inc.developer_action.contains(&t!("view.transaction_metadata.xmin_session.action")));
 
     // Arm 2b (Intervention A2): pure read-only REPEATABLE READ `backend_xmin` (`backend_xid IS NULL`) is the UNIQUE Data horizon!
@@ -216,22 +207,14 @@ async fn prove(fixture: &mut TransactionMetadataInterventionFixture) {
     let arm2b_ret = retained(arm2b_desc, arm2b_records, 998_514).await;
     let arm2b_gold = Box::pin(evaluate_single_point(&arm2b_basis, &arm2b_ret, &arm2b_ep, &arm2b_focus, 998_515)).await;
     let [arm2b_inc] = arm2b_gold.incidents.as_slice() else { panic!() };
-    assert!(arm2b_inc.culprit_queries.is_empty());
-    assert_eq!(arm2b_inc.attribution_status, DerivedAttributionStatus::CandidatesOnly);
-    assert_eq!(
-        arm2b_inc.candidate_queries.len(),
-        1,
-        "unique REPEATABLE READ backend_xmin retainer is the sole candidate"
-    );
+    assert!(arm2b_inc.blames_no_statement());
+    assert_eq!(arm2b_inc.attribution_status, DerivedAttributionStatus::ActorOnly);
+    assert_eq!(arm2b_inc.others().len(), 1, "unique REPEATABLE READ backend_xmin retainer is the only one named");
     assert!(arm2b_inc.entry.reasons.iter().any(|r| r.contains("backend_xmin")));
     assert!(arm2b_inc.developer_action.contains(&t!("view.transaction_metadata.xmin_session.action")));
     assert!(
-        arm2b_inc.candidate_queries.iter().any(|c| {
-            matches!(&c.identity, Some(DerivedQueryIdentity::Activity { actor, .. })
-                if actor.session == fixture.retainer_identity && actor.request.is_none())
-                && !c.sql.is_available()
-        }),
-        "read-only REPEATABLE READ backend_xmin session is surfaced as a session-only candidate without invented SQL"
+        contributor(arm2b_inc, &fixture.retainer_identity).is_some_and(|entry| entry.statements.is_empty()),
+        "read-only REPEATABLE READ backend_xmin session is surfaced without invented SQL"
     );
 
     // Arm 3 (Intervention B): Clear retainer + slot, then bracket real concurrent FOR KEY SHARE / FOR SHARE MultiXact burst!
@@ -283,15 +266,13 @@ async fn prove(fixture: &mut TransactionMetadataInterventionFixture) {
         mx_report.slru_changes
     );
     let [mx_inc] = mx_gold.incidents.as_slice() else { panic!() };
-    assert!(mx_inc.culprit_queries.is_empty());
+    assert!(mx_inc.blames_no_statement());
     assert!(
-        !mx_inc.candidate_queries.iter().any(|c| {
-            matches!(&c.identity, Some(DerivedQueryIdentity::Activity { actor, .. })
-                if actor.session == fixture.retainer_identity || actor.session == fixture.overflow_identity)
-        }),
+        contributor(mx_inc, &fixture.retainer_identity).is_none()
+            && contributor(mx_inc, &fixture.overflow_identity).is_none(),
         "retired retainer and overflow sessions must be absent in Arm 3"
     );
-    assert!(mx_inc.candidate_queries.iter().all(|c| !c.sql.is_available()));
+    assert!(mx_inc.others().iter().all(|other| other.sql().is_none()));
     assert!(mx_inc.mechanism.as_deref().unwrap().contains(&t!("view.transaction_metadata.multixact.mechanism")));
     assert!(mx_inc.developer_action.contains(&t!("view.transaction_metadata.multixact.action")));
 
@@ -369,7 +350,7 @@ async fn prove(fixture: &mut TransactionMetadataInterventionFixture) {
     .unwrap();
     resolved_gold.validate().unwrap();
     assert_eq!(resolved_gold.incidents[0].entry.lifecycle, DiagnosticLifecycle::Resolved);
-    assert!(resolved_gold.incidents[0].culprit_queries.is_empty());
+    assert!(resolved_gold.incidents[0].blames_no_statement());
 
     owned::write_automatic_receipt(
         "transaction-metadata",

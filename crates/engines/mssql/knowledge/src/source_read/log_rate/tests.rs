@@ -45,7 +45,7 @@ fn said(answer: &LogRateAnswer) -> (Vec<String>, String) {
     let mut words = answer.incident_history_words().map(|message| message.render()).collect::<Vec<_>>();
     let when = words.split_off(words.len() - 2).remove(0);
     assert!(when.starts_with("The limits were read at 2020-01-01"), "{when}");
-    (words, answer.retained_explanation::<()>().action.unwrap().render())
+    (words, answer.retained_explanation().action.unwrap().render())
 }
 
 #[test]

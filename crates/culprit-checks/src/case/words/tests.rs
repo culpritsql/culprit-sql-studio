@@ -1,0 +1,376 @@
+use super::*;
+use crate::blocking::made_up_engine::{self, Point, request};
+use culprit_model::{
+    ActivityKey, NativeIdentity, NativePlanIdentity, SharedResourceKind,
+    derived_diagnosis::{DerivedTransactionStart, DerivedWaitBasis},
+    error::{DeclaredRight, SourceRefusal},
+    error_detail::CollectionStop,
+    identity::NativeActivityIdentity,
+    plan::{DefinitionPayload, digest},
+    wait_resources::{ObservedWaitResource, WaitResourceKind},
+};
+use culprit_protocol::{
+    DiagnosticEvidenceRef, TransactionWaitOwner, UnknownWaitOwner,
+    derived_diagnosis::participants::{
+        DerivedHistoryPlan, DerivedSightingWait, DerivedStatement, DerivedStatementIdentity, DerivedTransaction,
+        DerivedWaitCount, ResponsibleStatement,
+    },
+};
+use std::collections::BTreeSet;
+
+const AT: &str = "2026-11-13T11:00:00Z";
+
+fn key(id: &str) -> ActivityKey {
+    ActivityKey {
+        session: NativeActivityIdentity { id: id.into(), generation: format!("login-{id}") },
+        request: None,
+        transaction: None,
+    }
+}
+
+fn receipt() -> DiagnosticEvidenceRef {
+    receipt_of("61")
+}
+
+/// A row names one session, so each session has a row of its own.
+fn receipt_of(id: &str) -> DiagnosticEvidenceRef {
+    made_up_engine::receipt(&Point { key: key(id), ..request(id) })
+}
+
+fn said(messages: &[Message]) -> String {
+    messages.iter().map(Message::render).collect::<Vec<_>>().join(" ")
+}
+
+/// Every meaning has a sentence of its own, and no name is missing in it.
+fn all_differ(sentences: impl IntoIterator<Item = Message>) -> Vec<String> {
+    let all: Vec<String> = sentences.into_iter().map(|sentence| sentence.render()).collect();
+    assert_eq!(all.iter().collect::<BTreeSet<_>>().len(), all.len(), "{all:#?}");
+    assert!(all.iter().all(|text| !text.is_empty() && !text.contains(['{', '}'])), "{all:#?}");
+    all
+}
+
+fn query(id: &str) -> NativeQueryIdentity {
+    NativeQueryIdentity { query_id: id.into(), qualifiers: Default::default() }
+}
+
+fn page(id: &str) -> ObservedWaitResource {
+    ObservedWaitResource { kind: WaitResourceKind::MemoryPage, native: NativeIdentity::new(id) }
+}
+
+#[test]
+fn every_status_and_every_role_has_a_sentence_of_its_own() {
+    let statuses = all_differ(
+        [
+            Status::Unestablished,
+            Status::ActorOnly,
+            Status::CandidatesOnly,
+            Status::Narrowed,
+            Status::PartConfirmed,
+            Status::StatementConfirmed,
+        ]
+        .map(status),
+    );
+    assert_eq!(statuses[5], "The responsible statement is known.");
+    let roles = [
+        Role::Affected,
+        Role::IntermediateBlocker,
+        Role::HeadBlocker,
+        Role::LastKnownBlocker,
+        Role::Holder,
+        Role::Contributor,
+        Role::Context,
+    ];
+    all_differ(roles.map(role_message));
+    let mut both = DerivedParticipant::new(None, [Role::Affected, Role::Holder]);
+    assert_eq!(said(&part_in_case(&both)), "It waited, failed or was slow. It had what the others needed.");
+    all_differ([DerivedUnseen::NotVisible, DerivedUnseen::NotListed].map(|reason| {
+        both.unseen = Some(reason);
+        let words = part_in_case(&both);
+        assert_eq!(words.len(), 3);
+        words[2].clone()
+    }));
+}
+
+#[test]
+fn a_participant_is_called_by_what_the_server_knows_of_it() {
+    let called = |actor| who(&DerivedParticipant::new(actor, [Role::Affected])).render();
+    let owner = |owner| called(Some(DerivedActor::WaitOwner(owner)));
+    let transaction = |kind| owner(ActivityWaitOwner::Transaction { native_id: "902".into(), owner: kind });
+    assert_eq!(called(Some(DerivedActor::Activity(key("61")))), "Session 61");
+    assert_eq!(owner(ActivityWaitOwner::Session { id: "62".into(), generation: None }), "Session 62");
+    assert_eq!(transaction(TransactionWaitOwner::Active), "Transaction 902");
+    assert_eq!(transaction(TransactionWaitOwner::Prepared), "Prepared transaction");
+    let shared = DerivedActor::Shared {
+        member_id: digest(b"server"),
+        member_kind: SharedResourceKind::Instance,
+        key: key("63"),
+    };
+    let shared = called(Some(shared));
+    assert!(shared.contains("63") && shared.contains("whole server"), "{shared}");
+    assert!(!called(None).contains("Session"));
+}
+
+#[test]
+fn a_statement_says_what_its_sql_may_be_used_for() {
+    let ran = DerivedStatement {
+        observed_at: Some(AT.into()),
+        ..DerivedStatement::new(DefinitionPayload::from_redacted_text("SELECT total FROM orders".into()))
+    };
+    let supported = |reason: DerivedStatementSupport| {
+        said(&statement(&Statement::Supported { statement: ran.clone(), support: vec![reason] }))
+    };
+    let supports = [
+        DerivedStatementSupport::WritesBlockedObject,
+        DerivedStatementSupport::OwnTransaction,
+        DerivedStatementSupport::InLastRequest { basis: DerivedLockBasis::ServerListed },
+        DerivedStatementSupport::InLastRequest { basis: DerivedLockBasis::ConcludedFromTransaction },
+        DerivedStatementSupport::SeenOnObject { observed_at: AT.into(), evidence: vec![receipt()] },
+        DerivedStatementSupport::HeldScarceResource,
+        DerivedStatementSupport::OwnPlan,
+    ];
+    let supports = all_differ(supports.map(|reason| Message::from(supported(reason))));
+    assert!(supports.iter().all(|text| text.starts_with("This statement may be responsible. ")), "{supports:#?}");
+    assert!(supports[4].contains(AT));
+
+    let responsible = |proof: DerivedStatementProof| {
+        let identity = DerivedStatementIdentity::Native(NativeIdentity::new("0xab"));
+        let statement = ResponsibleStatement::new(identity, ran.clone(), proof, vec![receipt()]).unwrap();
+        said(&super::statement(&Statement::Responsible { statement }))
+    };
+    let proofs = [
+        DerivedStatementProof::MeasuredWork,
+        DerivedStatementProof::QueuedRequest,
+        DerivedStatementProof::RunningTask,
+        DerivedStatementProof::StatementReservation,
+        DerivedStatementProof::StatementTransaction { basis: DerivedLockBasis::ServerListed },
+        DerivedStatementProof::StatementTransaction { basis: DerivedLockBasis::ConcludedFromTransaction },
+    ];
+    let proofs = all_differ(proofs.map(|proof| Message::from(responsible(proof))));
+    assert!(proofs.iter().all(|text| text.starts_with("This statement is responsible. ")), "{proofs:#?}");
+
+    let context = [
+        Statement::Suffered { statement: ran.clone() },
+        Statement::Current { statement: ran.clone() },
+        Statement::Previous { statement: ran },
+    ];
+    let context = all_differ(context.iter().map(|known| Message::from(said(&statement(known)))));
+    assert!(context.iter().all(|text| !text.contains("is responsible")), "{context:#?}");
+}
+
+#[test]
+fn every_reason_for_an_unproven_statement_has_a_sentence_of_its_own() {
+    let reasons = [
+        DerivedUnproven::StatementChanged,
+        DerivedUnproven::Ended,
+        DerivedUnproven::WaitEnded,
+        DerivedUnproven::EarlierStatements,
+        DerivedUnproven::NotOfTheStatement,
+        DerivedUnproven::AnotherHolderPossible,
+        DerivedUnproven::NoCurrentStatement,
+        DerivedUnproven::Indistinguishable,
+        DerivedUnproven::Refused {
+            refusal: SourceRefusal::missing_right(&[DeclaredRight::everywhere("VIEW DATABASE STATE")]),
+        },
+        DerivedUnproven::QueuedBehindAnother,
+        DerivedUnproven::AnswerIncomplete,
+        DerivedUnproven::NotAsked,
+        DerivedUnproven::UntestedLock { native_kind: "METADATA".into() },
+        DerivedUnproven::UntestedSituation { native_kind: "several requests".into() },
+        DerivedUnproven::ReadStopped { stop: CollectionStop::TimedOut },
+    ];
+    let said = all_differ(reasons.iter().map(unproven));
+    assert!(said[8].contains("VIEW DATABASE STATE"), "the right that would confirm it: {}", said[8]);
+    assert!(said[12].contains("METADATA") && said[13].contains("several requests"));
+    let few = |checked| {
+        let object = "sales.orders".into();
+        let known = DerivedNarrowing { object, statements: vec![], checked, shown_by: None, evidence: vec![] };
+        narrowed(&known).render()
+    };
+    assert!(few(1).contains("sales.orders") && few(1).ends_with("1 statement was checked."), "{}", few(1));
+    assert!(few(2).ends_with("2 statements were checked."), "{}", few(2));
+}
+
+#[test]
+fn the_query_history_says_how_sure_a_match_is() {
+    let evidence = vec![receipt()];
+    let plan = |id: &str, link| DerivedHistoryPlan {
+        identity: NativePlanIdentity { plan_id: id.into(), query: query("812"), qualifiers: Default::default() },
+        plan_hash: None,
+        link,
+    };
+    let plans = vec![plan("31", DerivedPlanLink::Running), plan("32", DerivedPlanLink::Historical)];
+    let found = [
+        DerivedHistoryMatch::NoMatch { captures: vec![] },
+        DerivedHistoryMatch::Ambiguous {
+            queries: vec![query("811"), query("812")],
+            omitted_queries: 0,
+            evidence: evidence.clone(),
+        },
+        DerivedHistoryMatch::Family {
+            queries: vec![query("811"), query("812")],
+            omitted_queries: 0,
+            evidence: evidence.clone(),
+        },
+        DerivedHistoryMatch::Exact { query: query("812"), plans, evidence },
+    ];
+    let said = all_differ(found.iter().map(|found| Message::from(said(&in_history(found)))));
+    assert!(said[1].contains("811 and 812") && said[2].contains("811 and 812"), "{said:#?}");
+    assert!(said[3].starts_with("It is query 812 of the query history. It was running with plan 31. "), "{}", said[3]);
+    assert!(said[3].contains("plan 32 for it. Whether it ran with that plan"), "{}", said[3]);
+}
+
+#[test]
+fn a_moment_names_the_state_the_database_and_what_was_waited_for() {
+    let mut seen = DerivedSighting {
+        observed_at: AT.into(),
+        waited: None,
+        state: None,
+        native_state: None,
+        command: None,
+        database: None,
+        elapsed_ms: None,
+        last_request_started_ms: None,
+        last_request_ended_ms: None,
+        logged_in_ms: None,
+        wait: None,
+        transaction: Some(DerivedTransaction {
+            began: Some(DerivedTransactionStart::BeforeRequest),
+            ..Default::default()
+        }),
+        evidence: receipt(),
+    };
+    let states = [
+        None,
+        Some(DerivedSessionState::Running),
+        Some(DerivedSessionState::Waiting),
+        Some(DerivedSessionState::Committing),
+        Some(DerivedSessionState::TransactionRequest),
+        Some(DerivedSessionState::Idle),
+        Some(DerivedSessionState::IdleInTransaction),
+    ];
+    let said_of = |seen: &DerivedSighting| said(&sighting(seen));
+    let states = all_differ(states.map(|state| {
+        seen.state = state;
+        Message::from(said_of(&seen))
+    }));
+    assert!(states.iter().all(|text| text.contains(AT)));
+    seen.database = Some("shop".into());
+    seen.wait = Some(DerivedSightingWait {
+        wait_type: Some("PAGE_LATCH".into()),
+        resources: vec![page("2:1:128")],
+        elapsed_ms: Some(Counter::new(4_200)),
+    });
+    let text = said_of(&seen);
+    for shown in ["database shop", "PAGE_LATCH", "2:1:128", "4.2"] {
+        assert!(text.contains(shown), "{shown} is missing in {text}");
+    }
+    seen.wait.as_mut().unwrap().elapsed_ms = None;
+    assert!(said_of(&seen).contains("PAGE_LATCH") && !said_of(&seen).contains("4.2"));
+    seen.wait.as_mut().unwrap().wait_type = None;
+    assert!(said_of(&seen).contains("2:1:128") && !said_of(&seen).contains("PAGE_LATCH"));
+}
+
+#[test]
+fn a_wait_names_both_ends_and_says_if_the_server_does_not_know_one() {
+    let mut case = DerivedParticipants::default();
+    for (id, role) in [("61", Role::HeadBlocker), ("75", Role::Affected)] {
+        let mut entry = DerivedParticipant::new(Some(DerivedActor::Activity(key(id))), [role]);
+        entry.evidence.push(receipt_of(id));
+        case.add(entry).unwrap();
+    }
+    let mut edge = DerivedWaitEdge {
+        waiter: "75".into(),
+        blocker: DerivedWaitBlocker::Participant { id: "61".into() },
+        observed_at: AT.into(),
+        wait_type: None,
+        mode: None,
+        held_mode: None,
+        resource: None,
+        object: None,
+        object_kind: None,
+        being_changed: None,
+        index: None,
+        elapsed_ms: Some(Counter::new(9_000)),
+        basis: DerivedWaitBasis::EngineReported,
+        evidence: vec![receipt_of("75")],
+    };
+    let text = |edge: &DerivedWaitEdge| said(&wait(edge, &case));
+    assert!(text(&edge).starts_with("Session 75 had waited 9") && text(&edge).ends_with("for Session 61."));
+    edge.elapsed_ms = None;
+    assert_eq!(text(&edge), "Session 75 waited for Session 61.");
+    let known = edge.clone();
+    edge.blocker = DerivedWaitBlocker::Unknown { native_id: "-5".into(), reason: UnknownWaitOwner::UntrackedLatch };
+    assert_eq!(text(&edge), "Session 75 waited, and the server doesn't know who had what it needed.");
+    edge.elapsed_ms = Some(Counter::new(9_000));
+    assert!(text(&edge).contains("had waited 9") && !text(&edge).contains("-5"));
+
+    let with = |change: fn(&mut DerivedWaitEdge)| {
+        let mut edge = known.clone();
+        change(&mut edge);
+        text(&edge)
+    };
+    let object = |edge: &mut DerivedWaitEdge| edge.object = Some("sales.orders".into());
+    let details = all_differ(
+        [
+            with(object),
+            with(|edge| {
+                edge.object = Some("sales.orders".into());
+                edge.index = Some("by_day".into());
+            }),
+            with(|edge| edge.wait_type = Some("ROW_LOCK".into())),
+            with(|edge| edge.mode = Some("U".into())),
+            with(|edge| edge.held_mode = Some("X".into())),
+            with(|edge| (edge.mode, edge.held_mode) = (Some("U".into()), Some("X".into()))),
+        ]
+        .map(Message::from),
+    );
+    assert!(details[1].contains("index by_day of sales.orders"), "{}", details[1]);
+    assert!(details[5].contains("asked for U while X was held"), "{}", details[5]);
+}
+
+#[test]
+fn many_waits_for_one_thing_are_counted_together() {
+    let count = |wait_type: &str, waiters| DerivedWaitCount { wait_type: wait_type.into(), waiters };
+    let mut wait = DerivedSharedWait {
+        observed_at: AT.into(),
+        resource: page("2:1:128"),
+        object: None,
+        object_kind: None,
+        being_changed: None,
+        object_seen_at: None,
+        by_type: vec![count("SHARED", 30), count("EXCLUSIVE", 10)],
+        longest_ms: None,
+        evidence: vec![receipt()],
+    };
+    let text = shared_wait(&wait).render();
+    assert!(text.contains("40 requests waited") && text.contains("2:1:128"), "{text}");
+    wait.object = Some("sales.orders".into());
+    assert!(shared_wait(&wait).render().contains("sales.orders"));
+    wait.by_type = vec![count("SHARED", 1)];
+    assert!(shared_wait(&wait).render().contains("1 request waited"));
+}
+
+#[test]
+fn what_is_responsible_without_being_a_statement_is_named_with_its_proof() {
+    let mut case = DerivedParticipants::default();
+    let mut worker = DerivedParticipant::new(Some(DerivedActor::Activity(key("61"))), [Role::Holder]);
+    worker.evidence.push(receipt());
+    case.add(worker).unwrap();
+    let part = |kind, proof| ResponsiblePart::new(kind, "nightly", proof, vec![receipt()]).unwrap();
+    let kinds = [
+        DerivedPartKind::Job,
+        DerivedPartKind::Setting,
+        DerivedPartKind::SchemaChange,
+        DerivedPartKind::Maintenance,
+        DerivedPartKind::ServiceLimit,
+    ];
+    let text = |part: &ResponsiblePart| said(&responsible_part(part, &case));
+    let kinds = all_differ(kinds.map(|kind| Message::from(text(&part(kind, DerivedPartProof::EngineReported)))));
+    assert!(kinds.iter().all(|text| text.contains("nightly")));
+    let limit = part(DerivedPartKind::ServiceLimit, DerivedPartProof::ReachedLimit).at("100").unwrap();
+    assert!(text(&limit).contains("It was 100 at that time."), "{}", text(&limit));
+    assert!(text(&limit).ends_with("it had reached what it allows."), "{}", text(&limit));
+    let job = DerivedPartProof::RanAsParticipant { participant: "61".into() };
+    let job = part(DerivedPartKind::Job, job).on("sales.orders").unwrap();
+    assert!(text(&job).ends_with("It concerned sales.orders. Session 61 worked for it."), "{}", text(&job));
+}

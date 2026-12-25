@@ -66,7 +66,7 @@ fn the_queries_that_needed_the_most_compile_memory_are_named() {
         ]
     );
     assert!(words.last().unwrap().contains("doesn't show which one held the memory"), "{words:?}");
-    assert!(answer.retained_explanation::<()>().action.is_some());
+    assert!(answer.retained_explanation().action.is_some());
 }
 
 #[test]
@@ -97,14 +97,14 @@ fn an_unknown_size_isnt_shown_as_a_small_one() {
 
 #[test]
 fn an_empty_answer_is_only_an_answer_when_query_store_was_recording() {
-    let nothing = answered(&[], SourceState::Empty).unwrap().retained_explanation::<()>();
+    let nothing = answered(&[], SourceState::Empty).unwrap().retained_explanation();
     assert_eq!(
         nothing.mechanism.unwrap().render(),
         "Nothing was compiled in the hour before the read, as far as Query Store recorded it."
     );
     assert!(nothing.action.is_none() && nothing.verify.is_none());
 
-    let unknown = answered(&[], SourceState::Unavailable).unwrap().retained_explanation::<()>();
+    let unknown = answered(&[], SourceState::Unavailable).unwrap().retained_explanation();
     let said = unknown.mechanism.unwrap().render();
     assert!(said.contains("wasn't recording") && !said.contains("Nothing was compiled"), "{said}");
     assert!(unknown.action.unwrap().render().contains("sys.database_query_store_options") && unknown.verify.is_none());

@@ -4,6 +4,7 @@ use culprit_model::reports::jobs::NativeJobIdentity;
 
 use culprit_postgres_knowledge::timescale::jobs::evidence::TIMESCALE_JOB_RUNS_SOURCE;
 
+use super::case_reading::{Ran, TakingPart, judged};
 use super::*;
 use crate::collected_evidence::RetainedEvidenceFixture as Fixture;
 use culprit_core::SnapshotDraft;
@@ -12,14 +13,14 @@ use culprit_model::plan::digest;
 use culprit_model::{
     ActivityScopeBasis, JobExecutionLabelOrigin, JobExecutionStatus,
     coverage::SourceState,
-    derived_diagnosis::{DerivedAttributionStatus, DerivedDisplayContext, DerivedOutputCoverage},
+    derived_diagnosis::{
+        DerivedAttributionStatus, DerivedDisplayContext, DerivedOutputCoverage, DerivedParticipantRole,
+    },
     events::EventKind,
     plan::ActivityClient,
     reports::jobs::JobExecutionPlacement,
 };
-use culprit_protocol::{
-    ActivityWaitOwner, NativeRecordIdentity, TelemetryStream, derived_diagnosis::DerivedChangeEvaluation,
-};
+use culprit_protocol::{NativeRecordIdentity, TelemetryStream, derived_diagnosis::DerivedChangeEvaluation};
 
 use crate::capture_fixtures::job_executions::JobExecutionCase as Case;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
@@ -521,20 +522,15 @@ async fn sql_agent_tsql_step_caller_correlates_blocking_query_without_blaming_un
     let blocking_capture = blocking_fixture.read_families(&[EvidenceFamily::ActivityObservations]).await;
     let original = blocking_capture.verified_original().unwrap();
     let explanation = explanations::blocking_in(&original, crate::fixture_admission::fixture_roster()).unwrap();
-    assert_eq!(explanation.attribution_status(), DerivedAttributionStatus::ActorOnly);
-    assert_eq!(explanation.culprits.len(), 1);
-    let culprit = &explanation.culprits[0];
+    assert_eq!(judged(&explanation).verdict.status, DerivedAttributionStatus::ActorOnly);
+    let head = explanation.only(DerivedParticipantRole::HeadBlocker);
+    assert_eq!(head.session_id().as_deref(), Some("43"));
     assert_eq!(
-        culprit.caller.as_ref().and_then(|caller| {
-            culprit_core::telemetry::SessionNativeContext::reported_agent_step(
-                &culprit_portable_roster::engine_ids::MSSQL,
-                caller,
-            )
-        }),
+        culprit_core::telemetry::SessionNativeContext::reported_agent_step(
+            &culprit_portable_roster::engine_ids::MSSQL,
+            head.client.as_ref().unwrap(),
+        ),
         Some(ReportedMssqlAgentStep { job_id: "10111213-2021-3031-4041-505152535455".into(), step_id: "2".into() })
-    );
-    assert!(
-        matches!(&culprit.identity, Some(DerivedQueryIdentity::NativeWaitOwner(ActivityWaitOwner::Session { id, .. })) if id == "43" && id != "2147483647")
     );
 
     // An unrelated concurrent active Agent job (`aaaaaaaa-1111-2222-3333-bbbbbbbbbbbb` != `10111213-...`) stays a

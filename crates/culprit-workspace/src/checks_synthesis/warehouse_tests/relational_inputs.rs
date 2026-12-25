@@ -23,6 +23,7 @@ use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::EvidenceGapReason;
 use culprit_protocol::{
     DiagnosticAnalysisStatus, DiagnosticEvidenceRef, DiagnosticLifecycle, SourcePartition, SourceReadHeader,
+    derived_diagnosis::participants::{DerivedParticipantStatement, DerivedStatementSupport},
 };
 
 struct Captures {
@@ -266,8 +267,12 @@ async fn a_reopened_matching_plan_cannot_be_reported_missing_or_replaced_without
             .for_episode_in(episode, crate::fixture_admission::fixture_roster())
     };
     let valid = replay(&revision.episode).unwrap();
-    assert_eq!(valid.candidates.len(), 1);
-    assert_eq!(valid.candidates[0].evidence[0], reference(&c.result, 0));
+    let request = valid.only(Role::Contributor);
+    let [DerivedParticipantStatement::Supported { support, .. }] = request.statements.as_slice() else {
+        panic!("{request:?}")
+    };
+    assert_eq!(support, &[DerivedStatementSupport::OwnPlan]);
+    assert_eq!(request.evidence[0], reference(&c.result, 0));
     let mut accepted = Vec::new();
     for changed in [RelationalInputSelection::NotObserved, RelationalInputSelection::IncarnationChanged] {
         let mut saved = revision.episode.clone();
@@ -292,13 +297,8 @@ async fn exact_tvp_answer_uses_existing_native_insights_and_keeps_original_victi
     let before = c.warehouses.iter().map(Warehouse::work).collect::<Vec<_>>();
     let output = run(&c).unwrap();
     let [incident] = output.incidents.as_slice() else { panic!() };
-    assert_eq!(incident.affected_queries.len(), 1);
-    assert!(incident.culprit_queries.is_empty());
     assert_eq!(incident.attribution_status, DerivedAttributionStatus::CandidatesOnly);
-    assert!(matches!(&incident.affected_queries[0].identity, Some(DerivedQueryIdentity::Activity { .. })));
-    let [candidate] = incident.candidate_queries.as_slice() else { panic!() };
-    assert!(matches!(&candidate.identity, Some(DerivedQueryIdentity::CachedStatement(_))));
-    assert!(candidate.caller.is_none() && candidate.causal_role.is_none());
+    its_own_plan_is_a_candidate(incident);
     assert!(incident.mechanism.as_ref().unwrap().contains(&t!("view.relational_input_question.retained_context")));
     assert!(incident.entry.reasons.iter().any(|text| text.as_str() == t!("view.relational_input_question.gap.plan")));
     assert_eq!(c.warehouses.iter().map(Warehouse::work).collect::<Vec<_>>(), before);
@@ -313,7 +313,7 @@ async fn missing_binding_or_estimated_type_never_creates_a_harmful_reuse_or_culp
         let c = captures(case).await;
         let output = run(&c).unwrap_or_else(|error| panic!("legitimate retained context {case:?}: {error:?}"));
         let [incident] = output.incidents.as_slice() else { panic!() };
-        assert!(incident.culprit_queries.is_empty());
+        assert!(!incident.only(Role::Affected).is_responsible());
         assert!(
             incident
                 .entry
@@ -322,7 +322,7 @@ async fn missing_binding_or_estimated_type_never_creates_a_harmful_reuse_or_culp
                 .any(|text| text.as_str() == t!("view.relational_input_question.execution_limit"))
         );
         if case == TvpLoopCase::MissingBinding || !cfg!(feature = "mssql") {
-            assert!(incident.candidate_queries.is_empty());
+            assert!(incident.others().is_empty());
         }
         assert!(
             incident.entry.reasons.iter().any(|text| text.as_str() == t!("view.relational_input_question.gap.values"))
@@ -620,7 +620,7 @@ async fn tvp_vs_local_table_variable_accurate_estimates_skew_and_large_to_small_
         let out = run(&c).unwrap();
         out.validate().unwrap();
         let [inc] = out.incidents.as_slice() else { panic!() };
-        assert!(inc.culprit_queries.is_empty());
+        assert!(!inc.only(Role::Affected).is_responsible());
         if matches!(case, TvpLoopCase::AccurateEstimate | TvpLoopCase::HealthyCountedInput) {
             assert!(!inc.developer_action.contains(&t!("insight.misestimate.fix.tvp", table = "@Rows")), "{case:?}");
         } else {
@@ -747,7 +747,7 @@ async fn competing_implicit_conversion_other_table_spill_reused_handles_and_reso
     .await;
     comp_out.validate().unwrap();
     let [comp_inc] = comp_out.incidents.as_slice() else { panic!() };
-    assert!(comp_inc.culprit_queries.is_empty());
+    assert!(!comp_inc.only(Role::Affected).is_responsible());
     // Competing spill and dbo.Items misestimate are surfaced while @Rows is NOT given false TVP misestimate blame.
     assert!(!comp_inc.developer_action.contains(&t!("insight.misestimate.fix.tvp", table = "@Rows")));
     assert!(comp_inc.developer_action.contains(&t!("insight.misestimate.fix.mssql", table = "Items")));
@@ -771,7 +771,7 @@ async fn competing_implicit_conversion_other_table_spill_reused_handles_and_reso
     )
     .await;
     let [reused_inc] = reused_out.incidents.as_slice() else { panic!() };
-    assert!(reused_inc.candidate_queries.is_empty() && reused_inc.culprit_queries.is_empty());
+    assert!(reused_inc.others().is_empty());
     assert!(reused_inc.entry.reasons.iter().any(|text| text.as_str() == t!("view.relational_input_question.changed")));
 
     // 3. Resolved TVP episode preserves original victim, retained plan candidate, and TVP mechanism after recovery.
@@ -805,8 +805,6 @@ async fn competing_implicit_conversion_other_table_spill_reused_handles_and_reso
     resolved_out.validate().unwrap();
     let [res_inc] = resolved_out.incidents.as_slice() else { panic!() };
     assert_eq!(res_inc.entry.lifecycle, DiagnosticLifecycle::Resolved);
-    assert_eq!(res_inc.affected_queries.len(), 1);
-    assert_eq!(res_inc.candidate_queries.len(), 1);
-    assert!(res_inc.culprit_queries.is_empty());
+    its_own_plan_is_a_candidate(res_inc);
     assert!(res_inc.developer_action.contains(&t!("insight.misestimate.fix.tvp", table = "@Rows")));
 }

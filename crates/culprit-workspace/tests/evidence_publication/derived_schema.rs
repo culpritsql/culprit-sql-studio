@@ -3,7 +3,16 @@ use culprit_core::evidence::Envelope;
 use culprit_core::telemetry::{ExportedRecord, SourceObservation};
 use culprit_evidence::analytical::{catalog::LogicalCatalog, schema::ProjectedRow};
 use culprit_evidence::delivery::recovery::reopen;
-use culprit_protocol::TelemetryStream;
+use culprit_model::{
+    ActivityKey,
+    derived_diagnosis::{DerivedParticipantRole, DerivedSessionState},
+    identity::NativeActivityIdentity,
+    plan::ActivityClient,
+};
+use culprit_protocol::derived_diagnosis::participants::{
+    DerivedActor, DerivedParticipant, DerivedSighting, DerivedSightingWait, DerivedStatement,
+};
+use culprit_protocol::{NativeRecordIdentity, TelemetryStream};
 use serde_json::{Value, json};
 
 #[test]
@@ -102,14 +111,14 @@ fn every_derived_table_requires_the_common_developer_contract_and_does_not_modif
     let schema = catalog.get(TelemetryStream::DerivedIncidents).unwrap();
     for name in [
         "VictimSummary",
-        "AffectedQueries",
-        "CulpritQueries",
-        "CandidateQueries",
         "AttributionStatus",
+        "Participants",
+        "WaitEdges",
+        "SharedWaits",
+        "ResponsibleParts",
         "Mechanism",
         "DeveloperAction",
         "Verification",
-        "Caller",
         "OriginalReference",
         "InputReferences",
         "Details",
@@ -141,7 +150,7 @@ fn authenticated_unresolved_revision_exposes_unopened_ancestry_without_claiming_
     output.findings.clear();
     output.changes.clear();
     output.incidents[0].analysis_id = output.description.analysis_id.clone();
-    output.incidents[0].affected_queries.clear();
+    output.incidents[0].participants = Default::default();
     assert!(!output.description.contains_capture_for(&original));
     assert!(output.validate().is_ok());
     source.observation = SourceObservation::DerivedDiagnosis(Box::new(output.description.clone()));
@@ -156,18 +165,73 @@ fn authenticated_unresolved_revision_exposes_unopened_ancestry_without_claiming_
     let culprit_core::telemetry::TelemetryRecord::DerivedIncident(incident) = row.record else { panic!() };
     assert_eq!(incident.entry.original, Some(revision.clone()));
     assert_eq!(incident.entry.evidence[0].reference, Some(original.clone()));
-    assert!(incident.affected_queries.is_empty());
-    assert!(incident.culprit_queries.is_empty());
-    output.incidents[0].affected_queries.push(culprit_core::DerivedIncidentQuery {
-        causal_role: None,
-        identity: None,
-        sql: culprit_model::plan::DefinitionPayload::Unavailable {
-            reason: culprit_model::plan::PayloadUnavailable::NotCollected,
-        },
-        caller: None,
-        evidence: vec![original],
+    assert!(incident.participants.is_empty());
+    let unread = culprit_model::plan::DefinitionPayload::Unavailable {
+        reason: culprit_model::plan::PayloadUnavailable::NotCollected,
+    };
+    let affected = |receipt| DerivedParticipant::without_session(DerivedStatement::new(unread.clone()), None, receipt);
+    let participants = &mut output.incidents[0].participants;
+    participants.add(affected(revision)).unwrap();
+    assert!(output.validate().is_ok());
+    output.incidents[0].participants.add(affected(original)).unwrap();
+    assert!(output.validate().is_err(), "what shows a participant must be one of the captures that were read");
+}
+
+/// Both stores write the row that this schema encodes, so what is missing here is missing in each of them.
+#[tokio::test]
+async fn a_session_without_sql_reaches_the_row_of_a_store_with_its_client_and_what_it_waited_for() {
+    let (source, mut output) = crate::capture_fixtures::derived_diagnoses::derived_diagnosis_output(false, false);
+    let incident = &mut output.incidents[0];
+    let mut evidence = incident.participants.entries[0].evidence[0].clone();
+    let named = |id: &str| NativeActivityIdentity { id: id.into(), generation: "g1".into() };
+    let key = ActivityKey { session: named("73"), request: Some(named("0")), transaction: None };
+    evidence.native_key = NativeRecordIdentity::Activity(key.clone());
+    let mut waiting = DerivedParticipant::new(Some(DerivedActor::Activity(key)), [DerivedParticipantRole::Affected]);
+    waiting.client = Some(ActivityClient {
+        application: Some("orders-worker".into()),
+        user: Some("orders_app".into()),
+        host: Some("orders-host".into()),
     });
-    assert!(output.validate().is_err(), "actually attributed query evidence must still be a selected input capture");
+    waiting.sightings.push(DerivedSighting {
+        observed_at: "2020-01-01T12:00:00Z".into(),
+        waited: Some(true),
+        state: Some(DerivedSessionState::Waiting),
+        native_state: None,
+        command: None,
+        database: None,
+        elapsed_ms: None,
+        last_request_started_ms: None,
+        last_request_ended_ms: None,
+        logged_in_ms: None,
+        wait: Some(DerivedSightingWait { wait_type: Some("LCK_M_X".into()), resources: vec![], elapsed_ms: None }),
+        transaction: None,
+        evidence,
+    });
+    incident.participants = Default::default();
+    incident.participants.add(waiting).unwrap();
+    output.validate().unwrap();
+
+    let catalog = LogicalCatalog::new().unwrap();
+    let records: Vec<_> = output.into_records::<culprit_core::telemetry::TelemetryRecord>().collect();
+    let recovery = crate::capture_fixtures::Recovery::capture(
+        "logical:gold",
+        catalog.digest(),
+        source.clone(),
+        records.clone(),
+        1,
+    );
+    let range = reopen(&recovery, &recovery.manifest.range_id).await.unwrap();
+    let engine = culprit_portable_roster::builtin_roster();
+    let engine = engine.require(&source.target.engine()).unwrap();
+    let row = ExportedRecord::new_in(&source, &range.manifest().capture, records[0].clone(), engine).unwrap();
+    let schema = catalog.get(TelemetryStream::DerivedIncidents).unwrap();
+    let projected =
+        schema.project(&Envelope::committed(&range, &row.batch_id).unwrap().input(1, &row).unwrap()).unwrap();
+    let encoded: Value = serde_json::from_slice(&schema.encode(&projected).unwrap()).unwrap();
+    let participants = encoded["Participants"].as_str().unwrap();
+    for shown in ["73", "orders-worker", "orders_app", "orders-host", "LCK_M_X", "\"statements\":[]"] {
+        assert!(participants.contains(shown), "{shown}: {participants}");
+    }
 }
 
 #[test]

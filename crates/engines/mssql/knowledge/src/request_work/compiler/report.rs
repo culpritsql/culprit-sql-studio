@@ -4,9 +4,14 @@ use culprit_model::i18n::ReportText;
 use culprit_model::message;
 use culprit_model::{ActivityKey, Error, Result, SourceOutcome, format, locate_error, t};
 
-use super::{CompilerGatewayFacts, focus::CompilerEvidence, snapshot::valid_rows};
+use super::{CompilerGatewayFacts, CompilerWaiterObservation, focus::CompilerEvidence, snapshot::valid_rows};
 use crate::{operations::compiler_receipts::CompilerInput, request_work::participant::RequestObservation};
-use culprit_protocol::{NativeReadContext, activity::CodeContent, derived_diagnosis::explanation::IncidentExplanation};
+use culprit_model::derived_diagnosis::DerivedParticipantRole as Role;
+use culprit_protocol::{
+    DiagnosticEvidenceRef, NativeReadContext,
+    activity::{ActivityLock, CodeContent, NativeSessionDetails, RequestPoint},
+    derived_diagnosis::{explanation::IncidentExplanation, participants::DerivedParticipant},
+};
 
 pub use culprit_mssql_portable::reports::admission::{
     CompilerAdmissionReport, CompilerGatewayExplanation, CompilerWaiterExplanation,
@@ -55,7 +60,12 @@ pub fn from_observations<'a, Row: CompilerEvidence + 'a>(
 }
 
 /// Gateways describe shared limits. Only the exact affected waiter can supply an incident.
-pub fn incident<Q>(report: CompilerAdmissionReport, key: &str) -> IncidentExplanation<Q> {
+pub fn incident<N: NativeSessionDetails, L: ActivityLock>(
+    report: CompilerAdmissionReport,
+    key: &str,
+    waiter: Option<&CompilerWaiterObservation<RequestPoint<N, L>>>,
+    receipt: &DiagnosticEvidenceRef,
+) -> Result<IncidentExplanation> {
     let mut answer = report
         .waiters
         .iter()
@@ -63,7 +73,11 @@ pub fn incident<Q>(report: CompilerAdmissionReport, key: &str) -> IncidentExplan
         .map(|entry| IncidentExplanation::words(&entry.explanation, &entry.investigation, &entry.verify))
         .unwrap_or_default();
     answer.add_limits(report.limitations);
-    answer
+    if let Some(waiter) = waiter {
+        let (role, at) = ([Role::Affected], &waiter.observed_at);
+        answer.participants.add(DerivedParticipant::from_activity(&waiter.request, role, at, None, receipt.clone()))?;
+    }
+    Ok(answer)
 }
 
 enum CompilerAdmissionRow<'a> {

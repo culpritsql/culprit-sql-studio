@@ -89,7 +89,9 @@ Plans welcome card to introduce incident investigation, show the supported store
 An open archive has one toolbar: its time range, one primary action, and Remove. A typed form selects
 the warehouse, original-evidence location and independent credentials. Select a published database observation,
 then a UTC time to inspect retained incident evidence and history. Acquisition bounds and native clocks stay
-distinct. Coverage and query details start folded; affected queries, culprits and candidates remain separate.
+distinct. An incident says how far its cause is known, then lists who and what took part. Each participant keeps its
+client, what it waited for, and its statements with a sentence that says what the SQL may be used for: a statement that a
+blocking session ran at that moment is never shown as the cause. Coverage and participants start folded.
 
 A pinned window is compared with another one. A finding counts as new or gone only when every published analysis of the
 other window was read and no collected query history in it is without an analysis. Otherwise the finding may still be in

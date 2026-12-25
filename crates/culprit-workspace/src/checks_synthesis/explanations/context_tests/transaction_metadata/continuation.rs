@@ -9,7 +9,9 @@ use crate::capture_fixtures::transaction_metadata::continuation::{
 use culprit_core::evidence::EvidenceCapture;
 use culprit_model::{coverage::StateSourceCoverage, derived_diagnosis::DerivedAttributionStatus};
 use culprit_postgres_portable::capture::PostgresQuestion;
-use culprit_protocol::{DiagnosticLifecycle, collector_fleet::ActivityPolicy, derived_diagnosis::MAX_DERIVED_QUERIES};
+use culprit_protocol::{
+    DiagnosticLifecycle, collector_fleet::ActivityPolicy, derived_diagnosis::participants::MAX_PARTICIPANTS,
+};
 struct Captures {
     basis: EvidenceCapture,
     first: EvidenceCapture,
@@ -98,22 +100,21 @@ async fn captures(case: Continued, sequence: u64) -> Captures {
     assert_eq!(revision.episode.source_reads.iter().count(), 2);
     Captures { basis, first, fresh, second, revision }
 }
-fn assert_first_context(fixture: &Captures, incident: &DerivedIncident, expected_candidates: usize) {
+fn assert_first_context(fixture: &Captures, incident: &DerivedIncident, expected_overflows: usize) {
     let first = fixture.first.verified_original().unwrap().reference(0).unwrap();
-    assert_eq!(incident.affected_queries.len(), 1);
-    assert_eq!(incident.candidate_queries.len(), expected_candidates);
-    assert!(incident.culprit_queries.is_empty());
-    assert_eq!(incident.attribution_status, DerivedAttributionStatus::CandidatesOnly);
-    assert!(incident.candidate_queries.iter().all(|candidate| candidate.causal_role.is_none()
-        && candidate.evidence == vec![first.clone()]
-        && candidate.caller.as_ref().is_none_or(|caller| caller.evidence == first)));
+    assert_eq!(incident.with(Role::Affected).len(), 1);
+    let overflowed = incident.with(Role::Contributor);
+    assert_eq!((overflowed.len(), incident.others().len()), (expected_overflows, expected_overflows));
+    assert!(incident.blames_no_statement());
+    assert_eq!(incident.attribution_status, DerivedAttributionStatus::ActorOnly);
+    assert!(overflowed.iter().all(|backend| backend.receipts().all(|cited| *cited == first)));
     assert!(incident.entry.evidence.iter().any(|evidence| evidence.reference.as_ref() == Some(&first)));
     assert!(incident.entry.reasons.iter().any(|reason| reason.contains("1234")));
     assert!(!incident.entry.reasons.iter().any(|reason| reason.contains("9999")));
-    assert!(incident.affected_queries.len() + incident.candidate_queries.len() <= MAX_DERIVED_QUERIES);
+    assert!(incident.participants.entries.len() <= MAX_PARTICIPANTS);
 }
 #[tokio::test]
-async fn same_incident_counter_continuation_preserves_initial_candidates_xmin_and_caller_without_a_second_roster() {
+async fn same_incident_counter_continuation_preserves_who_overflowed_first_and_xmin_without_a_second_roster() {
     for (index, case) in [Continued::Continued, Continued::MultiXact, Continued::OtherActors, Continued::WideRoster]
         .into_iter()
         .enumerate()
@@ -135,7 +136,7 @@ async fn same_incident_counter_continuation_preserves_initial_candidates_xmin_an
         );
         assert!(
             output.findings.is_empty(),
-            "cluster-shared deltas and overflow candidates establish no exclusive cause"
+            "cluster-shared deltas and overflowed backends establish no exclusive cause"
         );
     }
 }

@@ -1,15 +1,14 @@
 //! Owned 2-node SQL Server 2022 Always On AG readable-secondary redo-blocking native acceptance:
 //! 1. Phase 1 (load control): active long-running reader on the readable secondary (`Updateability = READ_ONLY`)
 //!    with NO pending DDL redo -> `SourceRead(ReadableSecondaryRecovery)` observes `readers.is_empty()` and Gold
-//!    keeps `CandidatesOnly` with zero culprits.
+//!    keeps `Unestablished` with the reader as context.
 //! 2. Phase 2 (positive AG redo block): `ALTER TABLE` on the async-commit primary blocks secondary redo
 //!    (`DB STARTUP` / `PARALLEL REDO TASK`) on `LCK_M_SCH_M` behind the exact secondary reader session ->
 //!    `SourceRead(ReadableSecondaryRecovery)` (`14` dispatches, `Quiescent`) proves `RecoveryReaderRole::NativeRedoBlocker`
-//!    and Gold emits `DerivedAttributionStatus::ActorOnly` (`NativeWaitOwner::Session`, `NativeBlockingOwner`,
-//!    `!sql.is_available()`).
+//!    and Gold emits `DerivedAttributionStatus::ActorOnly` (the reader is the `Holder`, and no statement is blamed).
 //! 3. Phase 3 (intervention & resolution): draining and retiring the secondary reader immediately unblocks redo
 //!    (`redo_col` visible on secondary) -> ended `ReadableSecondaryRecovery` (`NotObserved`) + post-recovery
-//!    `Activity` -> canonical reopen -> `DiagnosticLifecycle::Resolved` Gold retaining the native culprit and action.
+//!    `Activity` -> canonical reopen -> `DiagnosticLifecycle::Resolved` Gold retaining the reader and action.
 
 use super::*;
 use crate::registry::mssql::fixture_source::{FixtureSource, capture_request};
@@ -17,11 +16,8 @@ use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::NativeProjection;
 use culprit_model::limits::OperationGuard;
 use culprit_model::{
-    NativeActivityIdentity,
-    derived_diagnosis::{DerivedAttributionStatus, DerivedCausalRole, DerivedCausalRoleKind},
-    error::Result,
-    identity::FocusedRequestMembership,
-    t,
+    NativeActivityIdentity, derived_diagnosis::DerivedAttributionStatus, error::Result,
+    identity::FocusedRequestMembership, t,
 };
 use culprit_mssql_provider::native_test_support::{self, AG_REDO_STREAM_ROWS, AgRedoBlockingFixture, SourceEndpoint};
 use culprit_native_collector::collector::{
@@ -87,7 +83,7 @@ async fn prove(fixture: &mut AgRedoBlockingFixture, cancellation: &CancellationT
     let refs = reopened.captures().collect::<Vec<_>>();
     let [r_basis, r_no_redo, r_blocked, r_ended, r_recovered] = refs.as_slice() else { panic!() };
 
-    // 1. Non-conflicting secondary reader control -> zero culprits, CandidatesOnly.
+    // 1. Non-conflicting secondary reader control -> nobody holds up the recovery.
     let (no_redo_ans, no_redo_obs, _) = build_recovery_answer(r_basis, r_no_redo, &focus, &reader_id)?;
     let no_redo_report =
         culprit_core::analysis::readable_secondary_recovery::explain(&no_redo_ans, Some(&no_redo_obs))?;
@@ -106,10 +102,10 @@ async fn prove(fixture: &mut AgRedoBlockingFixture, cancellation: &CancellationT
     let no_redo_gold = synthesize(&reopened, &[&no_redo_hist], &[r_basis, r_no_redo])?;
     no_redo_gold.validate()?;
     let [no_redo_inc] = no_redo_gold.incidents.as_slice() else { panic!() };
-    assert!(no_redo_inc.culprit_queries.is_empty());
-    assert_eq!(no_redo_inc.attribution_status, DerivedAttributionStatus::CandidatesOnly);
+    assert!(no_redo_inc.with(Role::Holder).is_empty());
+    assert_eq!(no_redo_inc.attribution_status, DerivedAttributionStatus::Unestablished);
 
-    // 2. Blocked AG redo positive -> NativeRedoBlocker culprit (`!sql.is_available()`), Established.
+    // 2. Blocked AG redo positive -> the reader holds up the recovery, and none of its SQL is blamed.
     let (blocked_ans, blocked_obs, _) = build_recovery_answer(r_basis, r_blocked, &focus, &reader_id)?;
     let blocked_report =
         culprit_core::analysis::readable_secondary_recovery::explain(&blocked_ans, Some(&blocked_obs))?;
@@ -133,18 +129,10 @@ async fn prove(fixture: &mut AgRedoBlockingFixture, cancellation: &CancellationT
     active_gold.validate()?;
     let [active_inc] = active_gold.incidents.as_slice() else { panic!() };
     assert_eq!(active_inc.attribution_status, DerivedAttributionStatus::ActorOnly);
-    assert_eq!(active_inc.affected_queries.len(), 1);
-    assert_eq!(active_inc.culprit_queries.len(), 1);
-    let culprit = &active_inc.culprit_queries[0];
-    assert_eq!(culprit.causal_role, Some(DerivedCausalRole::new(DerivedCausalRoleKind::NativeBlockingOwner)));
-    assert!(!culprit.sql.is_available(), "current reader SQL is never claimed as the lock-acquiring statement");
-    assert_eq!(
-        culprit.identity,
-        Some(DerivedQueryIdentity::NativeWaitOwner(ActivityWaitOwner::Session {
-            id: reader_id.id.clone(),
-            generation: Some(reader_id.generation.clone()),
-        }))
-    );
+    assert_eq!(active_inc.with(Role::Affected).len(), 1);
+    let reader = active_inc.only(Role::Holder);
+    assert_eq!(reader.actor.as_ref().and_then(DerivedActor::session).as_ref(), Some(&reader_id));
+    assert!(active_inc.blames_no_statement(), "current reader SQL is never claimed as the lock-acquiring statement");
 
     // 3. Ended ReadableSecondaryRecovery + Resolved Gold after drain & redo completion.
     let (ended_ans, ended_obs, ended_pt) = build_recovery_answer(r_basis, r_ended, &focus, &reader_id)?;
@@ -159,8 +147,8 @@ async fn prove(fixture: &mut AgRedoBlockingFixture, cancellation: &CancellationT
     let [resolved_inc] = resolved_gold.incidents.as_slice() else { panic!() };
     assert_eq!(resolved_inc.entry.lifecycle, DiagnosticLifecycle::Resolved);
     assert_eq!(resolved_inc.attribution_status, DerivedAttributionStatus::ActorOnly);
-    assert_eq!(resolved_inc.culprit_queries.len(), 1);
-    assert!(!resolved_inc.culprit_queries[0].sql.is_available());
+    assert_eq!(resolved_inc.with(Role::Holder).len(), 1);
+    assert!(resolved_inc.blames_no_statement());
 
     native_test_support::save_ag_redo_blocking_receipt(&json!({
         "drained_rows": drained_rows,

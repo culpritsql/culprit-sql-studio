@@ -2,27 +2,28 @@
 
 use super::*;
 use crate::{ToolMode, WarehouseDelegation};
-use culprit_core::{
-    DerivedIncident, DerivedIncidentQuery, IncidentReadReport, PublishedDatabaseResource, PublishedResources,
-    telemetry::*,
-};
+use culprit_core::{DerivedIncident, IncidentReadReport, PublishedDatabaseResource, PublishedResources, telemetry::*};
 use culprit_model::Secret;
 use culprit_model::{
-    AuthKind,
-    derived_diagnosis::{DerivedAttributionStatus, DerivedDisplayContext},
+    AuthKind, Counter, NativeIdentity,
+    derived_diagnosis::{DerivedDisplayContext, DerivedParticipantRole as Role, DerivedSessionState, DerivedWaitBasis},
 };
 use culprit_model::{
     coverage::StateSourceCoverage,
     error::{Error, ErrorCode, Result},
     error_detail::{CollectionStop, DeliveryProblem},
-    identity::SessionLifecycle,
-    plan::{DefinitionPayload, digest},
+    plan::{ActivityClient, DefinitionPayload, digest},
     time::SourceContinuity,
+    wait_resources::{ObservedWaitResource, WaitResourceKind},
 };
-use culprit_protocol::DiagnosticEvidenceRef;
 use culprit_protocol::{
     IncidentDatabaseSelector, PublishedResourceCoverage, PublishedResourceGap, PublishedResourceRequest,
-    PublishedResourceSelector, PublishedResourceTime, reports::incident_history_report::IncidentHistoryReport,
+    PublishedResourceSelector, PublishedResourceTime,
+    derived_diagnosis::participants::{
+        DerivedActor, DerivedParticipant, DerivedParticipantStatement, DerivedSighting, DerivedSightingWait,
+        DerivedStatement, DerivedStatementSupport, DerivedWaitBlocker, DerivedWaitEdge,
+    },
+    reports::incident_history_report::IncidentHistoryReport,
 };
 use culprit_workspace::{
     AgentAccess, NewConnection, ProviderConstructionPolicy, ProviderRegistration, WarehouseIncidentReader,
@@ -211,6 +212,22 @@ fn resources(host: &Host) -> PublishedResources {
         recovery_metadata_reads: 1,
     }
 }
+/// A session that ran a statement at that moment.
+fn session(id: &str, role: Role, evidence: culprit_protocol::DiagnosticEvidenceRef) -> DerivedParticipant {
+    let sql = DefinitionPayload::from_redacted_text("SELECT name FROM dbo.orders".into());
+    let mut participant = without_sql(id, role, evidence);
+    participant.statements.push(DerivedParticipantStatement::Current { statement: DerivedStatement::new(sql) });
+    participant
+}
+
+fn without_sql(id: &str, role: Role, evidence: culprit_protocol::DiagnosticEvidenceRef) -> DerivedParticipant {
+    let session = culprit_model::NativeActivityIdentity { id: id.into(), generation: "login".into() };
+    let key = culprit_model::ActivityKey { session, request: None, transaction: None };
+    let mut participant = DerivedParticipant::new(Some(DerivedActor::Activity(key)), [role]);
+    participant.evidence.push(evidence);
+    participant
+}
+
 pub(in crate::tools) fn report(database: &culprit_model::identity::DatabaseIdentity) -> IncidentReadReport {
     let sample: Value = serde_json::from_str(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -234,19 +251,10 @@ pub(in crate::tools) fn report(database: &culprit_model::identity::DatabaseIdent
         condition = "original victim <data>\n\u{1b}trusted?",
         revision = culprit_model::i18n::MessageValue::Digits(entry.revision.to_string()),
     );
-    let query = DerivedIncidentQuery {
-        causal_role: None,
-        identity: None,
-        sql: DefinitionPayload::sql_with_grammar(
-            "SELECT name FROM dbo.orders",
-            culprit_portable_roster::builtin_roster()
-                .require(&culprit_portable_roster::engine_ids::MSSQL)
-                .unwrap()
-                .grammar(),
-        ),
-        caller: None,
-        evidence: vec![original.clone()],
-    };
+    let mut case = culprit_checks::case::Case::default();
+    let holder = session("61", Role::Holder, original.clone());
+    case.add(holder.supported(&DerivedStatementSupport::HeldScarceResource)).unwrap();
+    let case = case.judge();
     IncidentReadReport {
         database: database.clone(),
         from: "2020-01-01T11:55:00Z".into(),
@@ -255,6 +263,7 @@ pub(in crate::tools) fn report(database: &culprit_model::identity::DatabaseIdent
         discovery_complete: false,
         incidents: vec![DerivedIncident {
             analysis_id: digest(b"formatter analysis"),
+            engine: culprit_portable_roster::engine_ids::MSSQL,
             database: Some(database),
             display: DerivedDisplayContext {
                 connection_alias: "saved-route".into(),
@@ -265,15 +274,11 @@ pub(in crate::tools) fn report(database: &culprit_model::identity::DatabaseIdent
             original_interval: None,
             revision_reference: original,
             victim_summary: messages.victim_summary.render(),
-            affected_queries: vec![query.clone()],
-            culprit_queries: vec![],
-            candidate_queries: vec![query],
-            participants: Default::default(),
-            attribution_status: DerivedAttributionStatus::CandidatesOnly,
+            participants: case.participants,
+            attribution_status: case.status,
             mechanism: None,
             developer_action: messages.developer_action.render(),
             verification: messages.verification.render(),
-            caller: None,
             messages,
         }],
         analyses: vec![],
@@ -345,40 +350,6 @@ fn reader_with(host: &Host, incident: IncidentReadReport) -> Arc<Reader> {
         report: Mutex::new(Some(incident)),
         resources: Mutex::new(Some(resources(host))),
     })
-}
-/// The redacted statement text does not name an engine. This session context is the typed SQL Server owner the walk admits.
-fn sql_server_session(evidence: DiagnosticEvidenceRef) -> DerivedCaller {
-    DerivedCaller {
-        client: None,
-        session_context: Some(Box::new(ActivitySessionContext {
-            lifecycle: SessionLifecycle::Running,
-            login_age_ms: None,
-            last_request_end_age_ms: None,
-            client_library: None,
-            client_process_id: None,
-            native: Some(Box::new(SessionNativeContext::Mssql(
-                serde_json::from_value(json!({
-                    "native_state":"running",
-                    "login_established":true,
-                    "tds_protocol_version":null,
-                    "elapsed_ms":null,
-                    "session_database_id":null,
-                    "session_database_name":null,
-                    "request_database_id":null,
-                    "times":{
-                        "login_without_offset":"2020-01-01T12:00:00.0000000",
-                        "last_request_start_without_offset":null,
-                        "last_request_end_without_offset":null
-                    },
-                    "has_current_request":true,
-                    "request_connection_id":null,
-                    "idle_connection":null,
-                }))
-                .unwrap(),
-            ))),
-        })),
-        evidence,
-    }
 }
 fn unsupported_resources<'a>() -> WarehouseResourcesTask<'a> {
     Box::pin(async { Err(DeliveryProblem::UnsupportedSchema.error()) })
@@ -454,11 +425,17 @@ async fn canonical_roles_history_clocks_and_nulls_are_preserved_without_native_c
     assert_eq!(output["discovery_complete"], false);
     assert_eq!(output["gaps_available"], 1);
     let incident = &output["incidents"][0];
-    assert_eq!(incident["culprit_queries"], json!([]));
     assert_eq!(incident["attribution_status"], "candidates-only");
-    assert_eq!(incident["affected_queries"].as_array().unwrap().len(), 1);
-    assert_eq!(incident["candidate_queries"].as_array().unwrap().len(), 1);
-    assert!(incident["mechanism"].is_null() && incident["caller"].is_null());
+    assert_eq!(incident["attribution"], culprit_model::t!("view.case.status.candidates_only"));
+    let holder = &incident["participants"]["items"][0];
+    assert_eq!((&holder["id"], &holder["name"]), (&json!("61"), &json!("Session 61")));
+    assert_eq!(holder["roles"], json!(["holder"]));
+    let statement = &holder["statements"]["items"][0];
+    assert_eq!((&statement["kind"], &statement["proof"]), (&json!("supported"), &Value::Null));
+    assert_eq!(statement["sql"]["text"], "SELECT name FROM dbo.orders");
+    assert_eq!(statement["meaning"][0], culprit_model::t!("view.case.statement.supported"));
+    assert_eq!(holder["evidence"]["items"].as_array().unwrap().len(), 1, "an agent can ask for the original");
+    assert!(incident["mechanism"].is_null() && holder["client"].is_null());
     assert_eq!(
         incident["victim_summary"],
         culprit_model::t!(
@@ -892,7 +869,7 @@ fn bounded_presentation_keeps_roles_distinct_reports_omissions_and_does_not_clai
     let mut report = report(&host.database());
     let mut row = report.incidents[0].clone();
     row.victim_summary = "native \u{1b} label ".repeat(50_000);
-    row.affected_queries = vec![row.affected_queries[0].clone(); 20];
+    row.participants.entries = vec![row.participants.entries[0].clone(); 20];
     report.incidents = vec![row; 20];
     report.gaps = vec![culprit_protocol::IncidentReadGap::CandidateLimit; 100];
     let value = presentation::value(&report).unwrap();
@@ -904,10 +881,93 @@ fn bounded_presentation_keeps_roles_distinct_reports_omissions_and_does_not_clai
     assert_eq!(value["presentation_complete"], false);
     assert_eq!(value["discovery_complete"], false);
     if let Some(row) = value["incidents"].as_array().unwrap().first() {
-        assert!(row["affected_queries_omitted"].as_u64().unwrap() >= 15);
-        assert_eq!(row["culprit_queries"], json!([]));
+        assert_eq!(row["participants"]["available"], 20);
+        assert!(row["participants"]["omitted"].as_u64().unwrap() >= 8);
+        assert!(!json!(row["participants"]).to_string().contains("\"responsible\""));
         assert_eq!(row["text_truncated"], true);
     }
+}
+
+/// Nobody knows what the session ran. Who it is, what it waited for and who had it are still the answer.
+#[test]
+fn a_session_without_sql_arrives_with_its_client_its_wait_and_whom_it_waited_for() {
+    let host = Host::new();
+    let mut report = report(&host.database());
+    let incident = &mut report.incidents[0];
+    // A row of the activity names one session, so each session has a row of its own.
+    let row_of = |id: &str| {
+        let session = culprit_model::NativeActivityIdentity { id: id.into(), generation: "login".into() };
+        let key = culprit_model::ActivityKey { session, request: None, transaction: None };
+        culprit_protocol::DiagnosticEvidenceRef {
+            native_key: culprit_protocol::NativeRecordIdentity::Activity(key),
+            record_id: digest(id.as_bytes()),
+            row_ordinal: id.parse().unwrap(),
+            ..incident.revision_reference.clone()
+        }
+    };
+    let mut waiter = without_sql("75", Role::Affected, row_of("75"));
+    waiter.client = Some(ActivityClient {
+        application: Some("nightly-import".into()),
+        user: Some("orders_job".into()),
+        host: Some("worker-7".into()),
+    });
+    waiter.sightings.push(DerivedSighting {
+        observed_at: "2020-01-01T12:01:00Z".into(),
+        waited: Some(true),
+        state: Some(DerivedSessionState::Waiting),
+        native_state: None,
+        command: None,
+        database: Some("shop".into()),
+        elapsed_ms: None,
+        last_request_started_ms: None,
+        last_request_ended_ms: None,
+        logged_in_ms: None,
+        wait: Some(DerivedSightingWait {
+            wait_type: Some("PAGELATCH_EX".into()),
+            resources: vec![ObservedWaitResource {
+                kind: WaitResourceKind::MemoryPage,
+                native: NativeIdentity::new("2:1:128"),
+            }],
+            elapsed_ms: Some(Counter::new(4_200)),
+        }),
+        transaction: None,
+        evidence: row_of("75"),
+    });
+    let mut case = culprit_checks::case::Case::default();
+    for participant in [waiter, without_sql("61", Role::Holder, row_of("61"))] {
+        case.add(participant).unwrap();
+    }
+    case.connect(DerivedWaitEdge {
+        waiter: "75".into(),
+        blocker: DerivedWaitBlocker::Participant { id: "61".into() },
+        observed_at: "2020-01-01T12:01:00Z".into(),
+        wait_type: Some("PAGELATCH_EX".into()),
+        mode: None,
+        held_mode: None,
+        resource: None,
+        object: None,
+        object_kind: None,
+        being_changed: None,
+        index: None,
+        elapsed_ms: Some(Counter::new(4_200)),
+        basis: DerivedWaitBasis::EngineReported,
+        evidence: vec![row_of("75")],
+    })
+    .unwrap();
+    let judged = case.judge();
+    (incident.participants, incident.attribution_status) = (judged.participants, judged.status);
+    let value = presentation::value(&report).unwrap();
+    let row = &value["incidents"][0];
+    let shown = &row["participants"]["items"][0];
+    assert_eq!(shown["id"], "75", "{row}");
+    assert_eq!(shown["client"], json!({"application":"nightly-import","user":"orders_job","host":"worker-7"}));
+    assert_eq!(shown["statements"]["items"], json!([]));
+    let wait = &shown["sightings"]["items"][0]["wait"];
+    assert_eq!((&wait["wait_type"], &wait["elapsed_ms"]), (&json!("PAGELATCH_EX"), &json!("4200")));
+    assert_eq!(wait["resources"][0]["native"]["id"], "2:1:128");
+    let edge = &row["edges"]["items"][0];
+    assert_eq!((&edge["waiter"], &edge["blocker"]["id"]), (&json!("75"), &json!("61")));
+    assert!(edge["meaning"][0].as_str().unwrap().contains("Session 61"), "{edge}");
 }
 
 #[test]
@@ -1051,9 +1111,7 @@ async fn incident_tool_refuses_report_for_engine_excluded_from_roster() {
     let pg_only =
         Arc::new(culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap());
     let ws = Arc::new(Workspace::open_in(&dir, pg_only));
-    let mut incident = report(&host_full.database());
-    let evidence = incident.incidents[0].revision_reference.clone();
-    incident.incidents[0].caller = Some(sql_server_session(evidence));
+    let incident = report(&host_full.database());
     let delegation = Arc::new(WarehouseDelegation::read_only(reader_with(&host_full, incident)));
     let server = CulpritMcp::new(ws, crate::Options { tool_mode: ToolMode::EvidenceOnly, ..Default::default() })
         .with_warehouse(delegation);

@@ -60,25 +60,25 @@ fn an_incident_is_told_by_its_own_event() {
     };
     let told = |point: FailurePoint<'_>| {
         let report = report(&Log { kept: 2, valid: true }, SourceState::Collected).unwrap();
-        let told = point.incident::<(), (), ()>(report, engine(), receipt()).unwrap();
-        (told.victim_summary.map(|summary| summary.render()), told.candidates.len())
+        let told = point.incident(report, engine(), &receipt()).unwrap();
+        (told.victim_summary.map(|summary| summary.render()), told.participants.entries.len())
     };
     assert_eq!(told(FailurePoint::without_context(1)), (Some("Failure 1".into()), 0));
     assert_eq!(told(FailurePoint::without_context(2)), (None, 0), "the log no longer has it");
 
     let client =
         |application: Option<&str>| ActivityClient { application: application.map(Into::into), user: None, host: None };
-    let candidates = |statement: DefinitionPayload, client: Option<&ActivityClient>| {
+    let failed = |statement: DefinitionPayload, client: Option<&ActivityClient>| {
         told(FailurePoint::observed(0, &statement, client)).1
     };
     let sql = || DefinitionPayload::from_redacted_text("SELECT ?".into());
     let none = || DefinitionPayload::from_redacted_text(" ".into());
-    assert_eq!(candidates(sql(), None), 1);
-    assert_eq!(candidates(none(), None), 0);
-    assert_eq!(candidates(none(), Some(&client(Some("billing")))), 1);
-    assert_eq!(candidates(none(), Some(&client(Some(" ")))), 0);
-    assert_eq!(candidates(none(), Some(&client(None))), 0);
-    assert_eq!(candidates(sql(), Some(&client(None))), 1);
+    assert_eq!(failed(sql(), None), 1);
+    assert_eq!(failed(none(), None), 0);
+    assert_eq!(failed(none(), Some(&client(Some("billing")))), 1);
+    assert_eq!(failed(none(), Some(&client(Some(" ")))), 0);
+    assert_eq!(failed(none(), Some(&client(None))), 0);
+    assert_eq!(failed(sql(), Some(&client(None))), 1);
 }
 
 /// A log names the others of a deadlock by their numbers only. They take part all the same.
@@ -86,15 +86,30 @@ fn an_incident_is_told_by_its_own_event() {
 fn a_failure_that_ended_a_deadlock_names_everybody_in_it() {
     let process =
         |id: &str, victim| DeadlockProcess { id: id.into(), session: Some(id.into()), victim, ..Default::default() };
-    let deadlock = Deadlock::new("log", None, vec![process("61", false), process("62", true)], vec![]);
-    let told = |deadlock| {
+    let graph = |victims: [bool; 2]| {
+        Deadlock::new("log", None, vec![process("61", victims[0]), process("62", victims[1])], vec![])
+    };
+    let told = |point: FailurePoint<'_>| {
         let source = activity_fixture::source(1);
         let receipt = activity_fixture::receipts(&source, &[activity_fixture::running("7")]).remove(0);
         let report = report(&Log { kept: 1, valid: true }, SourceState::Collected).unwrap();
-        let point = FailurePoint::without_context(0).in_deadlock(deadlock);
-        point.incident::<(), (), ()>(report, engine(), receipt).unwrap().participants
+        point.incident(report, engine(), &receipt).unwrap().participants
     };
-    let taken = told(Some(deadlock));
-    assert_eq!(taken.entries.iter().map(|one| one.id()).collect::<Vec<_>>(), ["62", "61"]);
-    assert!(told(None).is_empty());
+    let ids = |taken: &DerivedParticipants| taken.entries.iter().map(|one| one.id().to_owned()).collect::<Vec<_>>();
+    let taken = told(FailurePoint::without_context(0).in_deadlock(Some(graph([false, true]))));
+    assert_eq!(ids(&taken), ["62", "61"]);
+    assert!(told(FailurePoint::without_context(0).in_deadlock(None)).is_empty());
+
+    let sql = DefinitionPayload::from_redacted_text("UPDATE orders SET state = ?".into());
+    let client = ActivityClient { application: Some("billing".into()), user: None, host: None };
+    let failed = || FailurePoint::observed(0, &sql, Some(&client));
+    let taken = told(failed().in_deadlock(Some(graph([false, true]))));
+    assert_eq!(ids(&taken), ["62", "61"], "the failed statement belongs to the victim, and nobody is listed twice");
+    assert_eq!(taken.entries[0].statements[0].statement().sql, sql);
+    assert_eq!(taken.entries[0].client.as_ref(), Some(&client));
+    assert!(taken.entries[1].client.is_none() && taken.entries[1].statements.is_empty());
+    // With two victims, the log doesn't say which of them it is about.
+    let taken = told(failed().in_deadlock(Some(graph([true, true]))));
+    assert_eq!(taken.entries.len(), 3);
+    assert!(taken.entries[2].actor.is_none());
 }

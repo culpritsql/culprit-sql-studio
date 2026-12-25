@@ -6,26 +6,25 @@ use crate::telemetry::{ActivityObservation, NativeDataset, NativeDiagnosticRepor
 use culprit_check_kit::incident_limit::Trouble;
 use culprit_checks::{
     blocking::{EarlierRead, SeenAt},
+    case::{CaseExplanation, JudgedExplanation},
     views::retained_failures::FailurePoint,
 };
 use culprit_protocol::DeadlockEvent;
-use culprit_protocol::synthesis_output_budget::incident_queries::deduplicate;
 
 pub(crate) mod job_history;
 pub mod mssql;
 use super::IncidentReferences;
+use super::queries;
 use super::{
-    DerivedIncidentQuery, DiagnosticEpisode, DiagnosticOriginalCondition, DiagnosticReport, DiagnosticSignal, Engine,
-    Result, RetainedAccess, Roster, SnapshotDataset, TelemetryRecord, invalid,
+    DiagnosticEpisode, DiagnosticOriginalCondition, DiagnosticReport, DiagnosticSignal, Engine, Result, RetainedAccess,
+    Roster, SnapshotDataset, TelemetryRecord, invalid,
 };
 use crate::retained_synthesis::collected_evidence::native_operations::{OperationalProjection, declared_meaning};
 use culprit_model::{locate_error, workload::heavy::HeavyStatement};
+pub use culprit_protocol::derived_diagnosis::explanation::IncidentExplanation as Explanation;
 use culprit_protocol::{
     DiagnosticCaptureRef, DiagnosticLifecycle, derived_diagnosis::participants::DerivedParticipants,
 };
-
-/// The host supplies the query identity union used by the registered engine interpreters.
-pub type Explanation = culprit_protocol::derived_diagnosis::explanation::IncidentExplanation<DerivedIncidentQuery>;
 
 /// What a server said about the sessions of a chain.
 type Answers = culprit_protocol::activity::ActivityBlockingFocusResult<ActivityObservation>;
@@ -82,7 +81,7 @@ impl<'a> IncidentExplanations<'a> {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub fn for_episode_in(&self, episode: &DiagnosticEpisode, roster: &Roster) -> Result<Explanation> {
+    pub fn for_episode_in(&self, episode: &DiagnosticEpisode, roster: &Roster) -> Result<JudgedExplanation> {
         for (focus, answer) in episode.source_reads.answers() {
             source_answers::verify_answer(&self.originals, focus, answer)?;
         }
@@ -99,7 +98,7 @@ impl<'a> IncidentExplanations<'a> {
         &self,
         replay: &super::NativeReplay<'_>,
         episode: &DiagnosticEpisode,
-    ) -> Result<Explanation> {
+    ) -> Result<JudgedExplanation> {
         self.explain(episode, self.select_report(episode)?, replay.engine.roster())
     }
 
@@ -142,67 +141,78 @@ impl<'a> IncidentExplanations<'a> {
         episode: &DiagnosticEpisode,
         report: Option<SelectedReport<'a, '_>>,
         roster: &Roster,
-    ) -> Result<Explanation> {
+    ) -> Result<JudgedExplanation> {
         #[cfg(test)]
         self.explanation_started.get_or_init(|| ());
         let unexplained = report.is_none();
-        let mut explanation = match report {
-            Some(selected) => from_report(selected, episode, &self.jobs, roster)?,
-            None => Explanation::default(),
-        };
-        if unexplained && let Some(task) = episode.signal.task_point() {
-            explanation.merge_followup(task.unanswered(episode.issue.as_ref()));
+        let mut case = CaseExplanation::default();
+        // Whoever was there when it opened keeps its place. Every later answer adds to it.
+        case.add(self.opening(episode)?)?;
+        if let Some(selected) = report {
+            case.add(from_report(selected, episode, &self.jobs, roster)?)?;
         }
-        source_answers::append(&self.originals, episode, roster, &mut explanation)?;
+        if unexplained && let Some(task) = episode.signal.task_point() {
+            case.add(task.unanswered(episode.issue.as_ref()))?;
+        }
+        source_answers::append(&self.originals, episode, roster, &mut case)?;
         if let Some((basis, position)) = self.originals.resolve(&episode.first)? {
             let owner = roster.require(&basis.source().target.engine())?;
             if let TelemetryRecord::Activity(actor) = &basis.records()[position].row().record {
                 if unexplained {
                     let poll = activity::recorded(basis)?;
                     let mut recorded = Self::recorded_request(&poll, actor, episode, self.answers(episode)?, owner)?;
-                    if explanation.mechanism.is_some() {
+                    if case.has_mechanism() {
                         // An answer about the whole database gave the cause. It doesn't name the request that waited.
                         recorded = Explanation { victim_summary: recorded.victim_summary, ..Explanation::default() };
                     }
-                    explanation.merge_followup(recorded);
+                    case.add(recorded)?;
                 }
                 if let Some(code) = &actor.code {
-                    explanation.append_mechanism_message(culprit_checks::blocking::code_note(code));
+                    case.append_mechanism_message(culprit_checks::blocking::code_note(code));
                 }
                 if let Some(commit) =
                     crate::analysis::commit_pipeline::incident_in(self.originals.all(), &episode.first, actor, owner)?
                 {
-                    explanation.merge_followup(commit);
+                    case.add(commit)?;
                 }
             }
         }
-        if let Some(first) = self.first_reading(episode)? {
-            explanation.participants =
-                culprit_checks::blocking::first_that_names_a_blocker(first, explanation.participants);
-            if matches!(episode.signal, DiagnosticSignal::LockWait { .. }) {
-                let (analysis, issue) = (episode.analysis, episode.issue.as_ref());
-                let missing = culprit_checks::blocking::about_missing_texts(&explanation.participants, analysis, issue);
-                let earlier = culprit_checks::blocking::about_earlier_texts(&explanation.participants);
-                let left_out = self.answers(episode)?.and_then(culprit_checks::blocking::about_left_out);
-                earlier
-                    .into_iter()
-                    .chain(missing)
-                    .chain(left_out)
-                    .for_each(|sentence| explanation.add_limitation(sentence));
-            }
+        if matches!(episode.signal, DiagnosticSignal::LockWait { .. }) {
+            let taken = case.participants();
+            let missing =
+                culprit_checks::blocking::about_missing_texts(taken, episode.analysis, episode.issue.as_ref());
+            let earlier = culprit_checks::blocking::about_earlier_texts(taken);
+            let left_out = self.answers(episode)?.and_then(culprit_checks::blocking::about_left_out);
+            let sentences = earlier.into_iter().chain(missing).chain(left_out);
+            sentences.for_each(|sentence| case.add_limitation(sentence));
         }
         for sentence in episode.recurrence.iter().flat_map(culprit_checks::blocking::how_often) {
-            explanation.append_mechanism_message(sentence);
+            case.append_mechanism_message(sentence);
         }
-        deduplicate(&mut explanation.candidates)?;
-        Ok(explanation)
+        Ok(case.judge())
     }
 
-    /// Everybody whom the poll saw that opened the incident. It is there also if every later question found nothing.
+    /// What was there when the incident opened, also if every later question found nothing: everybody whom the poll saw,
+    /// or the statement that was measured.
+    fn opening(&self, episode: &DiagnosticEpisode) -> Result<Explanation> {
+        let mut opening = Explanation::default();
+        if let Some(seen) = self.first_reading(episode)? {
+            opening.participants = seen;
+        } else if let Some(measured) = queries::of_incident(&self.originals, episode)? {
+            opening.participants.add(measured)?;
+        }
+        Ok(opening)
+    }
+
     fn first_reading(&self, episode: &DiagnosticEpisode) -> Result<Option<DerivedParticipants>> {
+        // An incident about one task starts at its page. The request belongs to the poll that the page was read for, and
+        // no later request can stand in for it.
         let opened = episode.signal.task_point().map_or(&episode.first, |point| point.parent);
         let Some((poll, position)) = self.originals.resolve(opened)? else { return Ok(None) };
         let TelemetryRecord::Activity(actor) = &poll.records()[position].row().record else { return Ok(None) };
+        if episode.signal.activity_key() != Some(&actor.key) {
+            return Err(locate_error!(invalid()));
+        }
         let recorded = activity::recorded(poll)?;
         let frame = recorded.frame()?;
         let resource = episode.signal.contended_resource();
@@ -372,7 +382,7 @@ impl<'a> OriginalObservation<'a> {
         match self {
             Self::Deadlock(event) => {
                 let graph = original.source().retained_deadlocks(engine.owner())?.graph(event)?;
-                culprit_checks::deadlocks::incident::retained(graph, engine.owner(), original.reference(position)?)
+                culprit_checks::deadlocks::incident::retained(graph, engine.owner(), &original.reference(position)?)
             }
             Self::Cleanup => {
                 let report = crate::retained_synthesis::collected_resources::cleanup::from_original(original)?;
@@ -380,7 +390,7 @@ impl<'a> OriginalObservation<'a> {
             }
             Self::Failure(point) => {
                 let report = crate::retained_synthesis::collected_resources::native_failures_from_original(original)?;
-                point.incident(report, engine.owner(), original.reference(position)?)
+                point.incident(report, engine.owner(), &original.reference(position)?)
             }
             Self::Operational(owner) => Ok(owner.explain_original(original, position)?.unwrap_or_default()),
             Self::Native(dataset) => {

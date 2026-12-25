@@ -32,7 +32,7 @@ use culprit_model::wait_resources::WaitResourceKind;
 use culprit_model::{
     NativeActivityIdentity,
     coverage::StateSourceCoverage,
-    derived_diagnosis::{DerivedAttributionStatus, DerivedCausalRoleKind},
+    derived_diagnosis::DerivedAttributionStatus,
     identity::{DatabaseIdentity, NativeIdentity},
     key,
     plan::DefinitionPayload,
@@ -46,6 +46,7 @@ use culprit_protocol::{
     ActivityCondition, DiagnosticAnalysisStatus, DiagnosticEvidenceRef, DiagnosticLifecycle, SourcePartition,
     activity::ActivityCounters,
     collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue},
+    derived_diagnosis::participants::DerivedParticipant,
 };
 
 fn reference(capture: &EvidenceCapture, position: usize) -> DiagnosticEvidenceRef {
@@ -582,13 +583,12 @@ async fn synthesize_holders(case: PageTaskHolderCase, seq: u64) -> DerivedDiagno
 #[tokio::test]
 async fn sequential_leaf_inserts_multiple_writers_and_non_rightmost_or_non_leaf_targets_discriminate_cleanly_in_gold() {
     // 1. Sequential rightmost-leaf INSERT contention identifies index, end-of-leaf 0:0, and sequential-key candidate advice
-    // while keeping the unrelated SELECT read-only and never promoting writers to culprits.
+    // while keeping the unrelated SELECT read-only and never saying that a writer is responsible.
     let hot_out = synthesize_writers(PageWriterCase::EndOfLeafInsert, |_, _| {}, false, 9_100_000).await;
     let [hot_inc] = hot_out.incidents.as_slice() else { panic!() };
-    assert!(hot_inc.culprit_queries.is_empty());
     assert_eq!(hot_inc.attribution_status, DerivedAttributionStatus::CandidatesOnly);
-    assert_eq!(hot_inc.affected_queries.len(), 1);
-    assert_eq!(hot_inc.candidate_queries.len(), 2);
+    assert!(hot_inc.only(Role::Affected).sql().is_some());
+    assert!(hot_inc.only(Role::Contributor).is_supported() && !hot_inc.only(Role::Context).is_supported());
     let hot_mech = hot_inc.mechanism.as_deref().unwrap();
     assert!(hot_mech.contains(&t!(
         "view.page_waits.target.index",
@@ -623,14 +623,14 @@ async fn sequential_leaf_inserts_multiple_writers_and_non_rightmost_or_non_leaf_
     for case in [PageWriterCase::ReadOnly, PageWriterCase::OtherTarget] {
         let out = synthesize_writers(case, |_, _| {}, false, 9_100_020 + (case as u64) * 10).await;
         let [inc] = out.incidents.as_slice() else { panic!() };
-        assert!(inc.culprit_queries.is_empty());
+        assert!(inc.with(Role::Contributor).is_empty() && inc.blames_no_statement(), "{case:?}");
         assert!(!inc.developer_action.contains(&t!("view.page_writers.investigate.target")));
         assert!(!inc.developer_action.contains(&t!("view.page_writers.insert_hotspot.investigate")));
         assert!(inc.developer_action.contains(&t!("view.page_writers.investigate.other")));
     }
 
     // 3b. Two distinct INSERT patterns plus an unrelated expensive SELECT keep both writers as TargetObjectWrite candidates,
-    // keep the SELECT read-only, and never promote either writer to an exclusive culprit.
+    // keep the SELECT read-only, and never say that either writer is responsible.
     {
         let mut fixture = page_writer_fixture(PageWriterCase::EndOfLeafInsert);
         let second_sql = "INSERT INTO dbo.orders(customer_id, source_channel) VALUES (9264, N'batch')";
@@ -819,21 +819,13 @@ async fn sequential_leaf_inserts_multiple_writers_and_non_rightmost_or_non_leaf_
             .unwrap();
         out.validate().unwrap();
         let [inc] = out.incidents.as_slice() else { panic!() };
-        assert!(inc.culprit_queries.is_empty());
-        assert_eq!(inc.candidate_queries.len(), 3);
-        assert!(inc.candidate_queries.iter().all(|q| q.causal_role.is_none()));
-        let insert_candidates = inc
-            .candidate_queries
-            .iter()
-            .filter(|q| matches!(&q.sql, DefinitionPayload::Available { text, .. } if text.starts_with("INSERT")))
-            .count();
-        let select_candidates = inc
-            .candidate_queries
-            .iter()
-            .filter(|q| matches!(&q.sql, DefinitionPayload::Available { text, .. } if text.starts_with("SELECT")))
-            .count();
-        assert_eq!(insert_candidates, 2);
-        assert_eq!(select_candidates, 1);
+        let starts_with = |one: &&DerivedParticipant, verb: &str| matches!(one.sql(), Some(DefinitionPayload::Available { text, .. }) if text.starts_with(verb));
+        let writers = inc.with(Role::Contributor);
+        assert_eq!(writers.len(), 2);
+        assert!(writers.iter().all(|one| one.is_supported() && starts_with(one, "INSERT")));
+        let reader = inc.only(Role::Context);
+        assert!(!reader.is_supported() && starts_with(&reader, "SELECT"));
+        assert!(!inc.participants.entries.iter().any(Ran::is_responsible));
         assert!(inc.developer_action.contains(&t!("view.page_writers.insert_hotspot.investigate")));
         assert!(!inc.developer_action.contains(&t!("view.page_writers.investigate.other")));
     }
@@ -929,7 +921,7 @@ async fn allocation_pages_physical_io_shared_tempdb_and_reused_or_unmapped_targe
     {
         let out = synthesize_writers(case, |_, _| {}, false, 9_100_300 + (idx as u64) * 10).await;
         let [inc] = out.incidents.as_slice() else { panic!() };
-        assert!(inc.candidate_queries.is_empty() && inc.culprit_queries.is_empty(), "{case:?}");
+        assert!(inc.others().is_empty(), "{case:?}");
         assert!(!inc.developer_action.contains(&t!("view.page_writers.insert_hotspot.investigate")));
     }
 
@@ -955,8 +947,8 @@ async fn allocation_pages_physical_io_shared_tempdb_and_reused_or_unmapped_targe
         )
         .await;
         let [inc] = out.incidents.as_slice() else { panic!() };
-        assert_eq!(inc.affected_queries.len(), 1);
-        assert!(inc.culprit_queries.is_empty());
+        assert_eq!(inc.with(Role::Affected).len(), 1);
+        assert!(inc.others().is_empty());
         assert!(inc.developer_action.contains(&t!("view.page_waits.investigation.unresolved")));
     }
 
@@ -993,20 +985,15 @@ async fn allocation_pages_physical_io_shared_tempdb_and_reused_or_unmapped_targe
 
 #[tokio::test]
 async fn direct_task_holders_resolved_episodes_and_non_mssql_provider_waits_never_manufacture_unsupported_owners() {
-    // 1. Direct task holder at both bounds establishes NativeReportedTaskHolder; TaskOnly, Sentinel, ChangedPage, ChangedRequest do not.
+    // 1. A direct task holder at both bounds is responsible with the statement it ran; TaskOnly, Sentinel, ChangedPage and ChangedRequest name no holder.
     let both_out = synthesize_holders(PageTaskHolderCase::QualifiedBoth, 9_100_500).await;
     let [both_inc] = both_out.incidents.as_slice() else { panic!() };
-    assert_eq!(both_inc.culprit_queries.len(), 1);
-    assert_eq!(both_inc.candidate_queries.len(), 1);
-    assert_eq!(both_inc.attribution_status, DerivedAttributionStatus::ActorOnly);
-    assert_eq!(
-        both_inc.culprit_queries[0].causal_role.as_ref().unwrap().kind,
-        DerivedCausalRoleKind::NativeReportedTaskHolder
-    );
+    assert_eq!(both_inc.attribution_status, DerivedAttributionStatus::StatementConfirmed);
+    assert!(both_inc.only(Role::Holder).is_responsible());
     assert!(both_inc.developer_action.contains(&t!("view.page_holders.investigate.request")));
     assert!(both_inc.verification.contains(&t!("view.page_holders.verify")));
 
-    for (idx, (case, expect_empty_candidates)) in [
+    for (idx, (case, expect_nobody_else)) in [
         (PageTaskHolderCase::TaskOnly, true),
         (PageTaskHolderCase::Sentinel, true),
         (PageTaskHolderCase::ChangedPage, false),
@@ -1018,10 +1005,10 @@ async fn direct_task_holders_resolved_episodes_and_non_mssql_provider_waits_neve
     {
         let out = synthesize_holders(case, 9_100_520 + (idx as u64) * 10).await;
         let [inc] = out.incidents.as_slice() else { panic!() };
-        assert!(inc.culprit_queries.is_empty(), "{case:?}");
-        assert_ne!(inc.attribution_status, DerivedAttributionStatus::ActorOnly, "{case:?}");
-        if expect_empty_candidates {
-            assert!(inc.candidate_queries.is_empty(), "{case:?}");
+        assert!(inc.with(Role::Holder).is_empty(), "{case:?}");
+        assert_eq!(inc.attribution_status, DerivedAttributionStatus::Unestablished, "{case:?}");
+        if expect_nobody_else {
+            assert!(inc.others().is_empty(), "{case:?}");
         }
     }
 
@@ -1039,14 +1026,14 @@ async fn direct_task_holders_resolved_episodes_and_non_mssql_provider_waits_neve
     let res_pending = synthesize_focused_page(|_| {}, PageIncident::Resolved, 9_100_600).await;
     let [res_inc] = res_pending.incidents.as_slice() else { panic!() };
     assert_eq!(res_inc.entry.lifecycle, DiagnosticLifecycle::Resolved);
-    assert_eq!(res_inc.affected_queries.len(), 1);
-    assert!(res_inc.culprit_queries.is_empty());
+    assert!(res_inc.only(Role::Affected).sql().is_some());
+    assert!(res_inc.others().is_empty());
 
     let res_writers = synthesize_writers(PageWriterCase::EndOfLeafInsert, |_, _| {}, true, 9_100_620).await;
     let [res_w_inc] = res_writers.incidents.as_slice() else { panic!() };
     assert_eq!(res_w_inc.entry.lifecycle, DiagnosticLifecycle::Resolved);
-    assert_eq!(res_w_inc.candidate_queries.len(), 2);
-    assert!(res_w_inc.culprit_queries.is_empty());
+    assert!(res_w_inc.only(Role::Contributor).is_supported());
+    assert!(res_w_inc.with(Role::Holder).is_empty());
 
     // 3. PostgreSQL LWLock/BufferPin, MySQL wait/synch/mutex, and Yugabyte DocDB waits preserve native wait without inventing SQL Server hot-page owners.
     for (idx, (engine, wait_type)) in [
@@ -1116,7 +1103,7 @@ async fn direct_task_holders_resolved_episodes_and_non_mssql_provider_waits_neve
         let out = policy(false).synthesize_captures(&diag, &[&cap], RECORDED_AT, &display()).unwrap();
         out.validate().unwrap();
         let [inc] = out.incidents.as_slice() else { panic!() };
-        assert_eq!(inc.affected_queries.len(), 1);
-        assert!(inc.culprit_queries.is_empty() && inc.candidate_queries.is_empty(), "{engine:?}");
+        assert_eq!(inc.with(Role::Affected).len(), 1);
+        assert!(inc.others().is_empty(), "{engine:?}");
     }
 }

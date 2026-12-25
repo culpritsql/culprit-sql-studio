@@ -24,14 +24,14 @@ fn gold_outputs_are_deployed_through_the_same_catalog_without_native_current_or_
     }
     for field in [
         "VictimSummary",
-        "AffectedQueries",
-        "CulpritQueries",
-        "CandidateQueries",
+        "Participants",
+        "WaitEdges",
+        "SharedWaits",
+        "ResponsibleParts",
         "AttributionStatus",
         "Mechanism",
         "DeveloperAction",
         "Verification",
-        "Caller",
         "OriginalReference",
         "InputReferences",
     ] {

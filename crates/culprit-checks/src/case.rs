@@ -19,10 +19,13 @@ use culprit_protocol::{
 };
 
 mod attribution;
+mod explanation;
 mod limits;
 mod merge;
 #[cfg(test)]
 mod tests;
+pub mod words;
+pub use explanation::{CaseExplanation, JudgedExplanation};
 
 /// One case while its evidence is put together.
 #[derive(Clone, Debug, Default, PartialEq)]

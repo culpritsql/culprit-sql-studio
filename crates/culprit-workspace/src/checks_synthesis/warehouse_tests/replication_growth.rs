@@ -352,9 +352,10 @@ async fn a_stopped_receiver_replays_its_sources_gtid_refusal_and_recovery_option
     let answer = explanations::IncidentExplanations::new(originals)
         .for_episode_in(&episode, crate::fixture_admission::fixture_roster())
         .unwrap();
+    assert!(answer.blames_no_statement());
+    let answer = answer.explanation;
     let mechanism = answer.mechanism.unwrap().render();
     assert!(mechanism.contains("orders") && mechanism.contains("purged binary logs"));
     assert!(answer.action.unwrap().render().contains("another source"));
-    assert!(answer.culprits.is_empty());
     assert_eq!(warehouse.work(), work);
 }

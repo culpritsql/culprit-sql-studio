@@ -43,7 +43,7 @@ pub fn verification() -> Message {
     message!("check.work_share.verify")
 }
 
-pub fn explanation<Query>(opened: &HeavyStatement) -> IncidentExplanation<Query> {
+pub fn explanation(opened: &HeavyStatement) -> IncidentExplanation {
     IncidentExplanation {
         victim_summary: title(opened),
         mechanism: Some(Message::sequence(details(opened), " ")),

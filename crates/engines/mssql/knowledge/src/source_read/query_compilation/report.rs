@@ -12,11 +12,11 @@ use culprit_protocol::{CollectionStop, derived_diagnosis::explanation::IncidentE
 impl QueryCompilationAnswer {
     /// Reuse the qualified report for the exact saved incarnation. A missing or
     /// recycled query contributes only the read's independently observed limits.
-    pub fn retained_explanation<Q>(
+    pub fn retained_explanation(
         &self,
         report: CompilationReport,
         coverage: SourceState,
-    ) -> Result<IncidentExplanation<Q>> {
+    ) -> Result<IncidentExplanation> {
         let QueryCompilationSelection::Observed { counters, .. } = &self.selection else {
             let mut incident = IncidentExplanation::default();
             incident.limitations.extend(CompilationCoverage::source_limitation(Some(coverage)));

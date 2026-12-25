@@ -10,7 +10,7 @@ async function openQuery(page: import("@playwright/test").Page, artifactPlan?: P
   await installArchiveApi(page, { artifactPlan }); await openArchives(page); await selectArchive(page); await selectArchiveResource(page);
   const root = page.locator(".archives"); await root.getByRole("button", { name: english["ui.archives.investigate"], exact: true }).click();
   const incident = root.getByRole("region", { name: english["ui.archives.incident"], exact: true }).first();
-  await incident.locator("summary").filter({ hasText: english["ui.archives.affected"] }).click();
+  await incident.locator("summary").filter({ hasText: english["ui.archives.participants"] }).click();
   return incident.getByRole("button", { name: english["artifact.ui.open"], exact: true }).first();
 }
 test("full query artifact click uses returned originals and renders complete safe text without source work", async ({ page }) => {

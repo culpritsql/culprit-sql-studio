@@ -6,7 +6,7 @@ use super::{
 };
 use culprit_model::{
     Result,
-    derived_diagnosis::{DerivedLockBasis, DerivedPlanLink},
+    derived_diagnosis::{DerivedLockBasis, DerivedPlanLink, DerivedWaitBasis},
     plan::DefinitionPayload,
 };
 use culprit_protocol::{
@@ -153,7 +153,7 @@ fn is_same_actor(one: &DerivedActor, other: &DerivedActor) -> bool {
     let transaction = |actor: &DerivedActor| actor.key().and_then(|key| key.transaction.clone());
     one.session().is_some()
         && one.session() == other.session()
-        && member(one) == member(other)
+        && agree(&member(one), &member(other))
         && agree(&one.request(), &other.request())
         && agree(&transaction(one), &transaction(other))
 }
@@ -166,9 +166,10 @@ fn member(actor: &DerivedActor) -> Option<&str> {
     }
 }
 
-/// How much it says: only a session, or its row, or its request.
+/// How much it says: only a session, or its row, or its request, and on which server it was read.
 fn detail(entry: &DerivedParticipant) -> u8 {
-    entry.actor.as_ref().map_or(0, |actor| 1 + u8::from(actor.key().is_some()) + u8::from(actor.request().is_some()))
+    let Some(actor) = &entry.actor else { return 0 };
+    1 + u8::from(actor.key().is_some()) + 2 * u8::from(actor.request().is_some()) + u8::from(member(actor).is_some())
 }
 
 /// Whether the two readings disagree: about who was the head, or about one and the same moment.
@@ -299,7 +300,8 @@ fn strength(statement: &Statement) -> u8 {
     }
 }
 
-/// The same statement, with nothing that contradicts it. What waited stays apart from what may be responsible.
+/// The same statement, with nothing that contradicts it. What waited stays apart from what may be responsible. When each
+/// reading saw it is said beside the session, so one that runs for an hour is listed once.
 fn is_same_statement(known: &Statement, later: &Statement) -> bool {
     if known == later {
         return true;
@@ -309,9 +311,11 @@ fn is_same_statement(known: &Statement, later: &Statement) -> bool {
         (Statement::Responsible { statement }, Statement::Responsible { statement: other }) => {
             both_proofs(statement.proof(), other.proof()).is_some()
         }
-        (Statement::Suffered { .. }, Statement::Suffered { .. })
-        | (Statement::Current { .. }, Statement::Current { .. })
-        | (Statement::Previous { .. }, Statement::Previous { .. }) => one.observed_at == other.observed_at,
+        (
+            Statement::Suffered { .. } | Statement::Current { .. },
+            Statement::Suffered { .. } | Statement::Current { .. },
+        )
+        | (Statement::Previous { .. }, Statement::Previous { .. }) => true,
         (Statement::Suffered { .. }, _) | (_, Statement::Suffered { .. }) => false,
         _ => strength(known) + strength(later) > 0,
     };
@@ -356,7 +360,10 @@ fn found_another(one: &History, other: &History) -> bool {
 
 /// The stronger of the two, with everything that the other one knows.
 fn joined(known: Statement, later: Statement) -> Result<Statement> {
-    let (stronger, weaker) = if strength(&later) > strength(&known) { (later, known) } else { (known, later) };
+    // What waited at one moment is more than what ran at another.
+    let waited = matches!((&known, &later), (Statement::Current { .. }, Statement::Suffered { .. }));
+    let (stronger, weaker) =
+        if waited || strength(&later) > strength(&known) { (later, known) } else { (known, later) };
     let more = weaker.statement().clone();
     Ok(match stronger {
         Statement::Suffered { statement } => Statement::Suffered { statement: with_details(statement, more) },
@@ -393,7 +400,9 @@ fn with_details(mut known: DerivedStatement, later: DerivedStatement) -> Derived
     fill(&mut known.history_name, later.history_name);
     fill(&mut known.object, later.object);
     fill(&mut known.observed_at, later.observed_at);
-    if !known.sql.is_available() && later.sql.is_available() {
+    // A text that was read for this case is worth more than the same one from an earlier read.
+    let is_better = !known.sql.is_available() || (known.text_from.is_some() && later.text_from.is_none());
+    if is_better && later.sql.is_available() {
         (known.sql, known.text_from) = (later.sql, later.text_from);
     }
     match (&mut known.history, later.history) {
@@ -441,11 +450,11 @@ fn strengthen(known: &mut History, later: History) {
     }
 }
 
+/// How it is known doesn't matter: the server can name the blocker of a wait whose two locks were read as well.
 fn is_same_edge(one: &DerivedWaitEdge, other: &DerivedWaitEdge) -> bool {
     one.waiter == other.waiter
         && one.blocker == other.blocker
         && one.observed_at == other.observed_at
-        && one.basis == other.basis
         && agree(&one.wait_type, &other.wait_type)
         && agree(&one.mode, &other.mode)
         && agree(&one.held_mode, &other.held_mode)
@@ -457,6 +466,9 @@ fn is_same_edge(one: &DerivedWaitEdge, other: &DerivedWaitEdge) -> bool {
 }
 
 fn absorb_edge(known: &mut DerivedWaitEdge, later: DerivedWaitEdge) {
+    if later.basis == DerivedWaitBasis::LockPair {
+        known.basis = later.basis;
+    }
     fill(&mut known.wait_type, later.wait_type);
     fill(&mut known.mode, later.mode);
     fill(&mut known.held_mode, later.held_mode);

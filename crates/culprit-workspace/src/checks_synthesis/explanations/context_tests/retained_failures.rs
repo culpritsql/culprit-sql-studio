@@ -79,7 +79,7 @@ async fn history_many(episodes: Vec<DiagnosticEpisode>, sequence: u64) -> Eviden
 }
 
 #[tokio::test]
-async fn retained_oom_originals_project_memory_failure_mechanisms_to_gold_without_inventing_culprit_queries() {
+async fn retained_oom_originals_project_memory_failure_mechanisms_to_gold_without_inventing_participants() {
     for (sequence, case) in [(940_001, Case::Memory), (940_003, Case::MemoryPool)] {
         let (source, records) = diagnostic_original_evidence(case);
         let basis = retained(source, records, sequence).await;
@@ -108,9 +108,7 @@ async fn retained_oom_originals_project_memory_failure_mechanisms_to_gold_withou
             );
             let names_pool = incident.mechanism.as_ref().unwrap().contains("in the elastic pool fixture-native-pool");
             assert_eq!(names_pool, case == Case::MemoryPool);
-            assert!(incident.affected_queries.is_empty());
-            assert!(incident.culprit_queries.is_empty());
-            assert!(incident.candidate_queries.is_empty());
+            assert!(incident.participants.is_empty());
             assert_eq!(incident.attribution_status, DerivedAttributionStatus::Unestablished);
             for limitation in &expected.limitations {
                 assert!(incident.entry.reasons.contains(limitation), "missing OOM limitation: {limitation}");
@@ -121,7 +119,7 @@ async fn retained_oom_originals_project_memory_failure_mechanisms_to_gold_withou
 
 #[tokio::test]
 async fn retained_native_failures_across_mssql_postgres_and_mysql_project_to_gold_without_false_timeout_or_ownership() {
-    for (sequence, case, expected_count, has_candidates) in [
+    for (sequence, case, expected_count, names_the_failed) in [
         (941_010u64, Case::MysqlError, 4usize, false),
         (941_020u64, Case::PostgresFailure, 2usize, true),
         (941_030u64, Case::MssqlExtendedEvent, 3usize, true),
@@ -152,26 +150,21 @@ async fn retained_native_failures_across_mssql_postgres_and_mysql_project_to_gol
                 "{case:?}: {}",
                 incident.victim_summary
             );
-            assert!(incident.affected_queries.is_empty(), "{case:?}");
-            assert!(incident.culprit_queries.is_empty(), "{case:?}");
-            if has_candidates {
-                assert_eq!(incident.attribution_status, DerivedAttributionStatus::CandidatesOnly, "{case:?}");
-                assert_eq!(incident.candidate_queries.len(), 1, "{case:?}");
-                assert!(incident.candidate_queries[0].identity.is_none(), "no session generation is invented");
-                assert!(incident.candidate_queries[0].causal_role.is_none());
+            assert_eq!(incident.attribution_status, DerivedAttributionStatus::Unestablished, "{case:?}");
+            assert!(incident.blames_no_statement(), "{case:?}");
+            let others = incident.others();
+            assert!(others.iter().all(|other| other.session_id().is_some()), "only a deadlock names another session");
+            assert!(others.is_empty() || case == Case::PostgresFailure, "{case:?}: {others:?}");
+            if names_the_failed {
+                let failed = incident.only(Role::Affected);
+                let identified = failed.actor.as_ref().is_some_and(DerivedActor::is_identified);
+                assert!(!identified, "no session generation is invented");
                 if matches!(case, Case::MssqlExtendedEvent | Case::MssqlDatabaseExtendedEvent) {
-                    assert_eq!(
-                        incident.candidate_queries[0]
-                            .caller
-                            .as_ref()
-                            .and_then(|caller| caller.client.as_ref())
-                            .and_then(|client| client.application.as_deref()),
-                        Some("native-client-label")
-                    );
+                    let application = failed.client.as_ref().and_then(|client| client.application.as_deref());
+                    assert_eq!(application, Some("native-client-label"));
                 }
             } else {
-                assert_eq!(incident.attribution_status, DerivedAttributionStatus::Unestablished, "{case:?}");
-                assert!(incident.candidate_queries.is_empty(), "{case:?}");
+                assert!(incident.participants.is_empty(), "{case:?}");
             }
             for limitation in &expected.limitations {
                 assert!(incident.entry.reasons.contains(limitation), "{case:?}: missing {limitation}");
@@ -196,7 +189,7 @@ async fn retained_native_failures_across_mssql_postgres_and_mysql_project_to_gol
 }
 
 #[tokio::test]
-async fn blank_native_event_text_cannot_supply_a_candidate_but_an_observed_client_keeps_its_exact_receipt() {
+async fn blank_native_event_text_cannot_name_who_failed_but_an_observed_client_keeps_its_exact_receipt() {
     use culprit_core::facts::{EngineFact, MssqlFact};
     use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
 
@@ -226,12 +219,10 @@ async fn blank_native_event_text_cannot_supply_a_candidate_but_an_observed_clien
     let output = project(&[&revisions, &basis], vec![]).unwrap();
     output.validate().unwrap();
     assert_eq!(output.incidents.len(), 3);
-    let mut candidates = output.incidents.iter().flat_map(|incident| &incident.candidate_queries);
-    let candidate = candidates.next().expect("the labelled client is still observed");
-    assert!(candidates.next().is_none(), "blank event labels and statements cannot identify candidates");
-    assert_eq!(candidate.evidence.as_slice(), std::slice::from_ref(&client_event));
-    assert!(!candidate.sql.is_available());
-    let caller = candidate.caller.as_ref().unwrap();
-    assert_eq!(caller.evidence, client_event);
-    assert_eq!(caller.client.as_ref().unwrap().application.as_deref(), Some("native-client-label"));
+    let mut named = output.incidents.iter().flat_map(|incident| &incident.participants.entries);
+    let failed = named.next().expect("the labelled client is still observed");
+    assert!(named.next().is_none(), "blank event labels and statements cannot identify who failed");
+    assert_eq!(failed.receipts().collect::<Vec<_>>(), [&client_event]);
+    assert!(failed.sql().is_none());
+    assert_eq!(failed.client.as_ref().unwrap().application.as_deref(), Some("native-client-label"));
 }

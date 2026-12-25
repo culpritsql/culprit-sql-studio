@@ -2,8 +2,7 @@
 //! workers waiting. A request that waits itself is a victim.
 use super::*;
 use crate::{
-    activity::{MssqlActivityPoint, session_context::MssqlSessionContext},
-    plan_cache::runtime::CachedStatementContext,
+    activity::MssqlActivityPoint,
     request_work::workers::{MssqlWorkerTask, MssqlWorkerWait, NativeWorkerStarvationPoint, worker_point_key},
     source_read::WORKER_QUEUE_SOURCE,
     test_support::{
@@ -16,8 +15,6 @@ use culprit_protocol::{NativeReadContext, NativeRecordIdentity, source_read::Sna
 use serde_json::json;
 
 const LOGIN: &str = "2020-01-01T07:00:00.1533333";
-
-type Incident = IncidentExplanation<DerivedIncidentQuery<MssqlSessionContext, CachedStatementContext>>;
 
 /// A server whose scheduler 0 has a queue. Every session added runs one request.
 struct Server(NativeWorkerStarvationPoint);
@@ -76,7 +73,7 @@ impl Server {
         self
     }
 
-    fn explain(&self) -> Incident {
+    fn explain(&self) -> IncidentExplanation {
         let point = &self.0;
         assert!(point.is_valid());
         let key = worker_point_key(&point.context, &point.observed_at).unwrap();
@@ -105,13 +102,9 @@ fn lock_wait(owner: &str) -> Option<serde_json::Value> {
     }))
 }
 
-fn sessions(queries: &[DerivedIncidentQuery<MssqlSessionContext, CachedStatementContext>]) -> Vec<String> {
-    let session = |query: &DerivedIncidentQuery<_, _>| match query.identity.as_ref().unwrap() {
-        DerivedQueryIdentity::SharedActivity { actor, .. } => actor.session.id.clone(),
-        DerivedQueryIdentity::NativeWaitOwner(owner) => format!("lock of {}", owner.session().unwrap().id),
-        _ => panic!("a worker incident names requests and lock owners"),
-    };
-    queries.iter().map(session).collect()
+fn sessions(incident: &IncidentExplanation, role: Role) -> Vec<String> {
+    let taking_part = incident.participants.entries.iter().filter(|entry| entry.is(role));
+    taking_part.map(|entry| entry.actor.as_ref().unwrap().session().unwrap().id).collect()
 }
 
 #[test]
@@ -119,13 +112,16 @@ fn one_lock_owner_is_named_once_however_many_requests_it_holds_up() {
     let mut server = Server::new();
     server.session("43", lock_wait("44")).session("44", None).session("45", lock_wait("44"));
     let incident = server.worker(43, 0, Some(44)).worker(45, 0, Some(44)).explain();
-    assert_eq!(sessions(&incident.culprits), ["lock of 44"]);
+    assert_eq!(sessions(&incident, Role::Holder), ["44"]);
+    let waits = incident.participants.edges.iter().map(|edge| edge.waiter.as_str()).collect::<Vec<_>>();
+    assert_eq!(waits.len(), 2, "each of the two waits for it");
+    assert!(sessions(&incident, Role::Contributor).is_empty(), "whoever waits for a lock is no cause of its own");
 }
 
 #[test]
 fn workers_on_a_scheduler_without_a_queue_are_no_cause() {
     let incident =
         Server::new().session("42", None).session("45", None).worker(42, 0, None).worker(45, 1, None).explain();
-    assert_eq!(sessions(&incident.candidates), ["42", "45"]);
-    assert_eq!(sessions(&incident.culprits), ["42"]);
+    assert_eq!(sessions(&incident, Role::Contributor), ["42"]);
+    assert_eq!(sessions(&incident, Role::Context), ["45"]);
 }

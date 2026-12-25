@@ -107,8 +107,8 @@ pub trait ReplaySource {
 }
 
 use crate::derived_diagnosis::{
-    CachedStatementEvidence, DerivedChange, DerivedChangeEvaluation, DerivedDiagnosisDescription, DerivedFinding,
-    DerivedFindingScope, DerivedIncident, RecordedFinding,
+    DerivedChange, DerivedChangeEvaluation, DerivedDiagnosisDescription, DerivedFinding, DerivedFindingScope,
+    DerivedIncident, RecordedFinding,
 };
 use crate::synthesis_output_budget::OutputBudget;
 use culprit_model::derived_diagnosis::{CollectedAnalysisLimit, DerivedContextIssue, DerivedOutputGap, EvidenceUse};
@@ -147,7 +147,7 @@ pub enum ProjectedFindings<Finding> {
 /// A family that ran and returned no rows is different from one without a usable source.
 /// Change coverage comes from the ordered change evaluations, even when no events occurred.
 pub struct ProjectedEvidence<P: SynthesisProjection> {
-    pub incidents: Option<Vec<DerivedIncident<P::Session, P::Cached>>>,
+    pub incidents: Option<Vec<DerivedIncident>>,
     pub findings: ProjectedFindings<DerivedFinding<P::Finding>>,
     pub changes: Vec<DerivedChange<P::JobIdentity>>,
     /// What is known of closed hours, for later ones to be compared with and for the incidents of their statements. It's
@@ -158,8 +158,6 @@ pub struct ProjectedEvidence<P: SynthesisProjection> {
 /// A native interpretation supplies its concrete records. Synthesis owns the header,
 /// coverage, counts and final validation of the assembled reply.
 pub trait SynthesisProjection: Sized {
-    type Session: Serialize;
-    type Cached: CachedStatementEvidence;
     type Finding: RecordedFinding;
     type JobIdentity: NativeJobIdentity;
 

@@ -17,10 +17,7 @@ pub use culprit_protocol::CaptureSource;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-pub use crate::derived_diagnosis::{
-    DerivedCaller, DerivedChange, DerivedDiagnosis, DerivedFinding, DerivedIncident, DerivedIncidentQuery,
-    DerivedQueryIdentity,
-};
+pub use crate::derived_diagnosis::{DerivedChange, DerivedDiagnosis, DerivedFinding, DerivedIncident};
 pub use crate::observation::{Observation, ObservationBody};
 use culprit_model::error::{Error, Result};
 use culprit_protocol::{CollectionReadFields, SourceCompletionFields, TelemetryStream, own_rows::RowFits};

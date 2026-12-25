@@ -8,11 +8,11 @@ use culprit_protocol::{
 };
 use std::collections::HashMap;
 
-pub fn incident<Row: RetainedRecord, Q>(
+pub fn incident<Row: RetainedRecord>(
     original: &OriginalProjection<'_, Row>,
     position: usize,
     report: CleanupReport,
-) -> Result<IncidentExplanation<Q>> {
+) -> Result<IncidentExplanation> {
     let point = original.records().get(position).ok_or_else(|| locate_error!(invalid()))?;
     let NativeRecordIdentity::Operational { source, key } = point.row().record.native_identity() else {
         return Err(locate_error!(invalid()));
@@ -39,11 +39,7 @@ pub fn incident<Row: RetainedRecord, Q>(
         let index =
             positions.remove(&key).filter(|&index| index != position).ok_or_else(|| locate_error!(invalid()))?;
         let reference = original.reference(index)?;
-        answer.merge_followup(IncidentExplanation::words(
-            &sibling.explanation,
-            &sibling.investigation,
-            &sibling.verify,
-        ));
+        answer.append_words(&sibling.explanation, &sibling.investigation, &sibling.verify);
         answer.context_evidence.push(IncidentHistoryEvidence {
             label: sibling.title.clone(),
             capture: reference.capture_ref(),

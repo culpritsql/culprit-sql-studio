@@ -1,4 +1,4 @@
-use super::{Case, Role, Statement, Status};
+use super::{Case, CaseExplanation, JudgedExplanation, Role, Statement, Status};
 use crate::blocking::made_up_engine::{self, Point, request};
 use culprit_model::{
     ActivityKey, Counter, NativeIdentity, NativePlanIdentity, NativeQueryIdentity, SharedResourceKind,
@@ -6,18 +6,22 @@ use culprit_model::{
         DerivedLockBasis, DerivedPartKind, DerivedPlanLink, DerivedSessionState, DerivedTransactionStart,
         DerivedUnseen, DerivedWaitBasis,
     },
+    i18n::{Message, ReportText},
     plan::{DefinitionPayload, PayloadUnavailable, digest},
     wait_resources::{ObservedWaitResource, WaitResourceKind},
 };
 use culprit_protocol::{
     ActivityWaitOwner, DiagnosticEvidenceRef, TransactionWaitOwner,
     activity::{CodeContent, CodeIdentity, CodePhase, RequestCode},
-    derived_diagnosis::participants::{
-        DerivedActor, DerivedHistoryMatch, DerivedHistoryPlan, DerivedNarrowing, DerivedPartProof, DerivedParticipant,
-        DerivedParticipants, DerivedSharedWait, DerivedSighting, DerivedSightingWait, DerivedStatement,
-        DerivedStatementIdentity, DerivedStatementProof, DerivedStatementSupport, DerivedTransaction, DerivedUnproven,
-        DerivedWaitBlocker, DerivedWaitCount, DerivedWaitEdge, DerivedWaitResource, ResponsiblePart,
-        ResponsibleStatement,
+    derived_diagnosis::{
+        explanation::IncidentExplanation,
+        participants::{
+            DerivedActor, DerivedHistoryMatch, DerivedHistoryPlan, DerivedNarrowing, DerivedPartProof,
+            DerivedParticipant, DerivedParticipants, DerivedSharedWait, DerivedSighting, DerivedSightingWait,
+            DerivedStatement, DerivedStatementIdentity, DerivedStatementProof, DerivedStatementSupport,
+            DerivedTransaction, DerivedUnproven, DerivedWaitBlocker, DerivedWaitCount, DerivedWaitEdge,
+            DerivedWaitResource, MAX_PARTICIPANTS, ResponsiblePart, ResponsibleStatement,
+        },
     },
 };
 
@@ -49,6 +53,15 @@ fn seen(session: &str, role: Role, at: &str, waited: Option<bool>) -> DerivedPar
 
 fn head(session: &str) -> DerivedParticipant {
     seen(session, Role::HeadBlocker, FIRST, Some(false))
+}
+
+/// The same as `head`, for another request or another login under the same number.
+fn head_of(key: ActivityKey) -> DerivedParticipant {
+    let row = Point { key, ..row("61") };
+    let mut entry = head("61");
+    entry.sightings[0].evidence = made_up_engine::receipt(&row);
+    entry.actor = Some(DerivedActor::Activity(row.key));
+    entry
 }
 
 fn affected(session: &str) -> DerivedParticipant {
@@ -283,14 +296,9 @@ fn a_part_that_two_readings_found_is_one_part_with_all_that_is_known_of_it() {
 
 #[test]
 fn a_part_follows_its_worker_into_the_case_that_it_joins() {
-    let other = |session: &str| {
-        let mut key = request::<std::convert::Infallible>(session).key;
-        key.request.as_mut().unwrap().id = "2".into();
-        let mut entry = head(session);
-        entry.actor = Some(DerivedActor::Activity(key));
-        entry
-    };
-    let mut later = case([other("61")]);
+    let mut key = row("61").key;
+    key.request.as_mut().unwrap().id = "2".into();
+    let mut later = case([head_of(key)]);
     later.blame(job_of("61")).unwrap();
     let mut first = case([head("61")]);
     merged(&mut first, later);
@@ -325,12 +333,11 @@ fn a_wait_that_two_readings_saw_is_listed_once() {
     assert_eq!((joined.mode.as_deref(), joined.object.as_deref()), (Some("write"), Some("orders")));
     assert_eq!(joined.index.as_deref(), Some("by_id"));
     assert_eq!(joined.elapsed_ms, Some(Counter::new(9)));
-    let changes: [fn(&mut DerivedWaitEdge); 8] = [
+    let changes: [fn(&mut DerivedWaitEdge); 7] = [
         |edge| edge.observed_at = LATER.into(),
         |edge| edge.wait_type = Some("PAGE".into()),
         |edge| edge.mode = Some("read".into()),
         |edge| edge.object = Some("stock".into()),
-        |edge| edge.basis = DerivedWaitBasis::LockPair,
         |edge| edge.index = Some("by_state".into()),
         |edge| edge.resource = Some(DerivedWaitResource::Lock { lock: "TABLE".into() }),
         |edge| edge.held_mode = Some("write".into()),
@@ -344,6 +351,18 @@ fn a_wait_that_two_readings_saw_is_listed_once() {
         let mut case = full.clone();
         case.connect(other).unwrap();
         assert_eq!(case.participants.edges.len(), 2, "{at}");
+    }
+    for order in [
+        [DerivedWaitBasis::EngineReported, DerivedWaitBasis::LockPair],
+        [DerivedWaitBasis::LockPair, DerivedWaitBasis::EngineReported],
+    ] {
+        let mut case = Case { participants: full.participants.clone(), ..Case::default() };
+        case.participants.edges.clear();
+        for basis in order {
+            case.connect(DerivedWaitEdge { basis, ..full.participants.edges[0].clone() }).unwrap();
+        }
+        let bases: Vec<_> = case.participants.edges.iter().map(|edge| edge.basis).collect();
+        assert_eq!(bases, [DerivedWaitBasis::LockPair], "both locks were read, whoever said so first");
     }
     let wait = DerivedSharedWait {
         observed_at: FIRST.into(),
@@ -425,6 +444,25 @@ fn a_statement_that_changed_between_two_looks_stays_context() {
 }
 
 #[test]
+fn a_statement_that_still_runs_at_the_next_look_is_listed_once() {
+    let ran = |role, at| case([seen("61", role, at, None)]);
+    let still_runs = [
+        (Role::Context, Role::Context, false),
+        (Role::Affected, Role::Affected, true),
+        (Role::Affected, Role::Context, true),
+        (Role::Context, Role::Affected, true),
+    ];
+    for (first, later, waited) in still_runs {
+        let mut known = ran(first, FIRST);
+        assert!(merged(&mut known, ran(later, LATER)).is_empty());
+        let session = &known.participants.entries[0];
+        assert_eq!(session.sightings.len(), 2, "who looks at the times still sees both");
+        let [statement] = session.statements.as_slice() else { panic!("{:?}", session.statements) };
+        assert_eq!(matches!(statement, Statement::Suffered { .. }), waited, "{first:?} {later:?}");
+    }
+}
+
+#[test]
 fn two_readings_that_disagree_are_both_kept_and_named() {
     let mut first = case([head("61"), affected("75")]);
     let mut later = case([
@@ -496,7 +534,7 @@ fn a_reading_of_the_same_moment_fills_what_the_first_did_not_know() {
         logged_in_ms: None,
         wait: None,
         transaction: None,
-        evidence: receipt("76"),
+        evidence: DiagnosticEvidenceRef { record_id: digest(b"second row"), row_ordinal: 1, ..receipt("75") },
         ..sighting()
     };
     let hollow = DerivedSighting {
@@ -668,20 +706,26 @@ fn another_generation_request_or_server_is_another_participant() {
     let other = |change: fn(&mut ActivityKey)| {
         let mut key = row("61").key;
         change(&mut key);
-        let mut entry = head("61");
-        entry.actor = Some(DerivedActor::Activity(key));
-        entry
+        head_of(key)
     };
     let count = |entry: DerivedParticipant| case([known.clone(), entry]).participants.entries.len();
     assert_eq!(count(other(|_| {})), 1);
     assert_eq!(count(other(|key| key.session.generation = "g2".into())), 2);
     assert_eq!(count(other(|key| key.request.as_mut().unwrap().id = "2".into())), 2);
     assert_eq!(count(other(|key| key.request = None)), 1);
-    let mut shared = head("61");
-    let member_id = digest(b"member");
-    let actor = DerivedActor::Shared { member_id, member_kind: SharedResourceKind::Instance, key: row("61").key };
-    shared.actor = Some(actor);
-    assert_eq!(count(shared), 2);
+    // Whoever was also read for the whole server is still one session. Two servers have two.
+    let on = |member: &[u8]| {
+        let member_id = digest(member);
+        let actor = DerivedActor::Shared { member_id, member_kind: SharedResourceKind::Instance, key: row("61").key };
+        let mut entry = head("61");
+        entry.actor = Some(actor);
+        entry
+    };
+    for order in [[on(b"member"), known.clone()], [known.clone(), on(b"member")]] {
+        let joined = case(order).participants.entries;
+        assert!(matches!(joined.as_slice(), [one] if matches!(one.actor, Some(DerivedActor::Shared { .. }))));
+    }
+    assert_eq!(case([on(b"member"), on(b"another")]).participants.entries.len(), 2);
 
     let two = case([known, other(|key| key.request.as_mut().unwrap().id = "2".into())]);
     assert_eq!(two.participants.entries.iter().map(DerivedParticipant::id).collect::<Vec<_>>(), ["61", "61/2"]);
@@ -863,6 +907,11 @@ fn a_crowd_is_cut_to_32_and_keeps_the_way_from_the_head_to_who_waited_longest() 
     let said = large.limit().unwrap().render();
     assert!(said.contains("70") && large.participants.is_valid(), "{said}");
     assert_eq!((large.participants.entries.len(), large.participants.edges.len()), (32, 31));
+    let first =
+        |case: &Case| case.participants.entries[..4].iter().map(|entry| entry.id().to_owned()).collect::<Vec<_>>();
+    assert_eq!(first(&large), ["1099", "61", "70", "1098"], "who matters most comes first");
+    assert_eq!(first(&exact), ["1029", "61", "70", "1028"], "also if nothing has to go");
+    assert_eq!(large.participants.edges[1].waiter, "70");
     assert_eq!((large.participants.omitted_entries, large.participants.omitted_edges), (70, 70));
     for kept in ["61", "70", "1099", "1070"] {
         assert!(large.participants.get(kept).is_some(), "{kept}");
@@ -983,4 +1032,52 @@ fn a_judged_case_says_whom_its_readings_disagree_about_and_can_carry_its_status(
     let [said] = &judged.limitations[..] else { panic!("{:?}", judged.limitations) };
     assert!(said.render().contains("about 61."), "{}", said.render());
     assert!(judged.participants.allows(judged.status) && judged.participants.is_valid());
+}
+
+/// Every answer of a case adds what it says and whom it saw. The status comes from all of them together.
+#[test]
+fn an_explanation_joins_the_words_and_the_participants_of_its_answers() {
+    let say = |text: &str| ReportText::display_only(text).message();
+    let answer = |words: &str, taken: Case| IncidentExplanation {
+        victim_summary: Some(say(&format!("Who {words}"))),
+        mechanism: Some(say(&format!("Why {words}"))),
+        action: Some(say(&format!("Do {words}"))),
+        verify: Some(say(&format!("Check {words}"))),
+        limitations: vec![say("Shared limit"), say(&format!("Limit {words}"))],
+        context_evidence: Vec::new(),
+        participants: taken.participants,
+    };
+    let mut told = CaseExplanation::default();
+    assert!(!told.has_mechanism());
+    told.add(answer("first", case([affected("75")]))).unwrap();
+    assert!(told.has_mechanism());
+    assert_eq!(told.clone().judge().status, Status::Unestablished);
+    told.add(answer("second", case([head("61"), affected("75")]))).unwrap();
+    told.append_mechanism_message(say("Why at last"));
+    told.add_limitation(say("Shared limit"));
+    let JudgedExplanation { explanation, status } = told.judge();
+    assert_eq!(status, Status::ActorOnly);
+    let ids: Vec<_> = explanation.participants.entries.iter().map(DerivedParticipant::id).collect();
+    assert_eq!(ids, ["75", "61"], "one session in two answers is one participant");
+    let said = [&explanation.victim_summary, &explanation.mechanism, &explanation.action, &explanation.verify]
+        .map(|message| message.as_ref().unwrap().render());
+    for (text, words) in said.iter().zip(["Who", "Why", "Do", "Check"]) {
+        let places = ["first", "second"].map(|answer| text.find(&format!("{words} {answer}")));
+        assert!(places[0].is_some() && places[0] < places[1], "{text}");
+    }
+    assert!(said[1].ends_with("Why at last"));
+    let limits: Vec<_> = explanation.limitations.iter().map(Message::render).collect();
+    assert_eq!(limits, ["Shared limit", "Limit first", "Limit second"]);
+}
+
+#[test]
+fn an_explanation_carries_the_limits_of_its_case() {
+    let mut told = CaseExplanation::default();
+    let many = (0..MAX_PARTICIPANTS + 3).map(|id| affected(&(100 + id).to_string()));
+    let mut participants = DerivedParticipants::default();
+    many.for_each(|entry| drop(participants.add(entry).unwrap()));
+    told.add(IncidentExplanation { participants, ..Default::default() }).unwrap();
+    let judged = told.judge().explanation;
+    assert_eq!(judged.participants.entries.len(), MAX_PARTICIPANTS);
+    assert_eq!((judged.participants.omitted_entries, judged.limitations.len()), (3, 1));
 }

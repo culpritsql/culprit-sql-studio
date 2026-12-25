@@ -98,10 +98,7 @@ pub use crate::commit_pipeline::{CommitPipelineFact, CommitPipelineReport};
 pub use crate::connection_outcomes::ConnectionOutcomeSnapshot;
 pub use crate::coverage::source_id;
 pub use crate::dashboard::DashboardLive;
-pub use crate::derived_diagnosis::{
-    DerivedCaller, DerivedChange, DerivedDiagnosis, DerivedFinding, DerivedIncident, DerivedIncidentQuery,
-    DerivedQueryIdentity,
-};
+pub use crate::derived_diagnosis::{DerivedChange, DerivedDiagnosis, DerivedFinding, DerivedIncident};
 pub type ChangeEvent = culprit_model::events::ChangeEvent<crate::JobExecutionIdentity>;
 pub use crate::facts::EngineFact;
 pub use crate::finding_facts::FindingFacts;

@@ -15,6 +15,7 @@ use culprit_mssql_portable::reports::backup::{
     MssqlAzureSqlBackup, MssqlBackupHistoryProfile, MssqlBackupHistoryScope, MssqlBackupRecord, MssqlBackupType,
 };
 
+use super::case_reading::{Ran, TakingPart};
 use super::*;
 use crate::collected_evidence::RetainedEvidenceFixture as Fixture;
 use culprit_core::evidence::EvidenceCapture;
@@ -25,7 +26,9 @@ use culprit_model::{
     CaptureIdentity, CaptureRevision, FileKind, MeasurementScope, Severity,
     check_evidence::CheckStatus,
     coverage::{SourceState, StateSourceCoverage},
-    derived_diagnosis::{DerivedAttributionStatus, DerivedDisplayContext, DerivedGuidance, DerivedOutputCoverage},
+    derived_diagnosis::{
+        DerivedAttributionStatus, DerivedDisplayContext, DerivedGuidance, DerivedOutputCoverage, DerivedParticipantRole,
+    },
     error::ErrorCode,
     identity::{DatabaseIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind},
     native_counters::{CounterUnit, NativeCounterSample},
@@ -1116,9 +1119,9 @@ fn shared_and_database_deadlock_captures_project_both_gold_incidents_and_databas
     let incident = &incident_gold.incidents[0];
     assert!(incident.victim_summary.contains("dbo.Orders"), "{}", incident.victim_summary);
     assert!(incident.mechanism.as_deref().is_some_and(|m| m.contains("IX_Orders_CustomerId")));
-    assert_eq!(incident.affected_queries.len(), 1);
-    assert_eq!(incident.candidate_queries.len(), 1);
-    assert_eq!(incident.attribution_status, DerivedAttributionStatus::CandidatesOnly);
+    assert!(incident.only(DerivedParticipantRole::Affected).sql().is_some());
+    assert_eq!(incident.with(DerivedParticipantRole::IntermediateBlocker).len(), 2, "each held what the other needed");
+    assert_eq!(incident.attribution_status, DerivedAttributionStatus::Unestablished);
 
     let (base_db, _) = crate::capture_fixtures::cleanup::cleanup_evidence(CleanupCase::LocalLoggedGenerator);
     let db_source = CollectionDescription {
@@ -1709,13 +1712,12 @@ fn retained_deadlock_synthesis_classifies_once_and_strips_database_qualifiers() 
         .is_err()
     );
     let reference = db_basis.reference(0).unwrap();
-    assert_eq!(incident_explanation.affected.len(), 1);
-    assert_eq!(incident_explanation.candidates.len(), 1);
-    assert!(incident_explanation.culprits.is_empty());
-    for participant in incident_explanation.affected.iter().chain(&incident_explanation.candidates) {
-        assert_eq!(participant.evidence.as_slice(), std::slice::from_ref(&reference));
-        assert!(participant.sql.is_available());
-        assert!(participant.causal_role.is_none());
+    let [victim, other] = incident_explanation.participants.entries.as_slice() else { panic!("two took part") };
+    assert!(victim.is(DerivedParticipantRole::Affected) && !other.is(DerivedParticipantRole::Affected));
+    assert!(incident_explanation.blames_no_statement());
+    for participant in [victim, other] {
+        assert!(participant.receipts().count() > 0 && participant.receipts().all(|receipt| *receipt == reference));
+        assert!(participant.sql().is_some());
     }
     let victim_summary =
         incident_explanation.victim_summary.as_ref().map(|message| message.render()).unwrap_or_default();
@@ -1730,11 +1732,6 @@ fn retained_deadlock_synthesis_classifies_once_and_strips_database_qualifiers() 
         let limitation = limitation.render();
         assert!(!limitation.contains(canary_db), "incident explanation limitation leaked db: {limitation}");
     }
-    let queries_json = serde_json::to_string(&(
-        &incident_explanation.affected,
-        &incident_explanation.candidates,
-        &incident_explanation.culprits,
-    ))
-    .unwrap();
-    assert!(!queries_json.contains(canary_db), "incident explanation queries leaked db: {queries_json}");
+    let taking_part = serde_json::to_string(&incident_explanation.participants).unwrap();
+    assert!(!taking_part.contains(canary_db), "incident explanation participants leaked db: {taking_part}");
 }

@@ -29,49 +29,47 @@ test("UTC around input rejects offset-free native labels, invalid dates and acci
   for (const value of ["2026-02-30T10:23", "2026-11-22 10:23", "2026-11-22T10:23+02:00", "native-last-request"]) expect(archiveUtcInput(value)).toBeNull();
   expect(archiveTimeInput("2026-11-22T12:23:17+02:00")).toBe("2026-11-22T10:23");
 });
-test("the same incident fields preserve affected/culprit/candidate roles, caller qualification, context gaps and resolved history", () => {
+test("an incident says how far the cause is known, who took part, and who waited for whom", () => {
   const value = warehouseIncidentCase();
   const incident = value.report.incidents[0]!;
   expect(incident.entry.original).toBeNull();
   expect(incident.revision_reference.stream).toBe("operational-samples");
   expect(incident.revision_reference.native_key).toEqual({ kind: "operational", data: { source: "culprit-diagnostics", key: incident.entry.revision_id } });
-  expect(incident.culprit_queries[0]!.sql).toEqual({ state: "unavailable", reason: "not-collected" });
-  expect(incident.culprit_queries[0]!.identity?.kind).toBe("native-wait-owner");
-  expect(incident.affected_queries[0]!.causal_role).toBeNull();
-  expect(incident.candidate_queries[0]!.causal_role).toBeNull();
   const html = renderToStaticMarkup(<ArchiveIncident value={value} />);
-  for (const key of ["ui.archives.affected", "ui.archives.culprits", "ui.archives.candidates", "ui.archives.mechanism", "ui.archives.action", "ui.archives.verification", "ui.archives.caller_limit", "ui.archives.partial"]) expect(html).toContain(t(key));
-  expect(html).toContain("SELECT affected"); expect(html).toContain("SELECT candidate"); expect(html).toContain("Presentation-only blocking-owner role; acquiring SQL is unavailable");
-  expect(html).toContain(t("ui.archives.sql_unknown"));
+  for (const key of ["view.case.status.candidates_only", "ui.archives.participants", "ui.archives.waits", "ui.archives.mechanism", "ui.archives.action", "ui.archives.verification", "ui.archives.caller_limit", "ui.archives.partial"]) expect(html).toContain(t(key));
+  for (const words of ["view.case.statement.suffered", "view.case.statement.supported", "view.case.support.held_scarce_resource"]) expect(html).toContain(t(words));
+  expect(html).not.toContain(t("view.case.statement.responsible"));
+  expect(html).toContain("SELECT affected"); expect(html).toContain("SELECT candidate");
+  expect(html).toContain(t("view.case.wait.named_for", { waiter: "Session presentation-waiter", elapsed: "4.2 s", blocker: "Session presentation-blocker" }));
   expect(html).toContain("Original schema context unavailable"); expect(html).toContain(value.report.incidents[0]!.entry.phase);
   expect(html).toContain("database-user"); expect(html).not.toContain("<img"); expect(html).not.toContain("<script>"); expect(html).toContain("&lt;script&gt;"); expect(html).toContain("&lt;img");
   expect(html).not.toContain("interrupt_session"); expect(html).not.toContain("Kill session");
   expect(html).not.toMatch(/<details[^>]*\bopen(?:=|\s|>)/);
-  value.report.incidents[0]!.culprit_queries = []; value.report.incidents[0]!.mechanism = null;
-  const unknown = renderToStaticMarkup(<ArchiveIncident value={value} />); expect(unknown).toContain(t("ui.archives.culprit_unknown")); expect(unknown).toContain(t("ui.archives.mechanism_unknown"));
+  incident.participants = { ...incident.participants, entries: [], edges: [] }; incident.attribution_status = "unestablished"; incident.mechanism = null;
+  const unknown = renderToStaticMarkup(<ArchiveIncident value={value} />); expect(unknown).toContain(t("view.case.status.unestablished").replaceAll("'", "&#x27;")); expect(unknown).toContain(t("ui.archives.mechanism_unknown"));
 });
 
-test("shared native worker identities retain foreign or unknown database labels and escape them as text", () => {
+test("a session without SQL still shows its client and what it waited for", () => {
   const value = warehouseIncidentCase();
-  const query = value.report.incidents[0]!.candidate_queries[0]!;
-  query.identity = { kind: "shared-activity", data: {
-    member_id: "a".repeat(64), member_kind: "instance",
-    actor: { session: { id: "42", generation: "native-login" }, request: { id: "0", generation: "native-request" }, transaction: null },
-    statement: null, database: "foreign <script>database</script>",
-  } };
-  const html = renderToStaticMarkup(<ArchiveIncident value={structuredClone(value)} />);
-  expect(html).toContain("foreign &lt;script&gt;database&lt;/script&gt;"); expect(html).not.toContain("<script>");
-  query.identity.data.database = null;
-  const unknown = renderToStaticMarkup(<ArchiveIncident value={value} />);
-  expect(unknown).toContain(t("view.synthesis.shared_database_unknown"));
+  const incident = value.report.incidents[0]!;
+  const waiter = incident.participants.entries[0]!;
+  waiter.statements = [];
+  waiter.client = { application: "nightly-import", user: "orders_job", host: "worker-7" };
+  waiter.sightings = [{ observed_at: "2026-11-22T10:00:00Z", waited: true, state: "waiting", native_state: null, command: null, database: "shop <script>", elapsed_ms: null, last_request_started_ms: null, last_request_ended_ms: null, logged_in_ms: null,
+    wait: { wait_type: "PAGELATCH_EX", resources: [{ kind: "memory-page", native: { id: "2:1:128", qualifiers: {} } }], elapsed_ms: "4200" }, transaction: null, evidence: waiter.evidence[0]! }];
+  incident.participants = { ...incident.participants, entries: [waiter], edges: [] };
+  const html = renderToStaticMarkup(<ArchiveIncident value={value} onArtifacts={() => {}} />);
+  for (const shown of ["Session presentation-waiter", "nightly-import", "orders_job", "worker-7", "shop &lt;script&gt;", "PAGELATCH_EX", "2:1:128", "4.2"]) expect(html).toContain(shown);
+  expect(html).toContain(t("artifact.ui.open"));
 });
 
-test("an affected statement family displays its native identifier when the archive has no SQL text", () => {
+test("a request without a current statement shows its procedure and says that the statement isn't known", () => {
   const value = warehouseIncidentCase();
-  const query = value.report.incidents[0]!.affected_queries[0]!;
-  query.identity = { kind: "statement-counters", data: { query_id: "digest<42>", qualifiers: { schema: "shop" } } };
-  query.sql = { state: "unavailable", reason: "not-collected" };
+  const known = value.report.incidents[0]!.participants.entries[0]!.statements[0]!;
+  if (known.kind !== "suffered") throw new Error("Expected the statement that waited");
+  known.statement.sql = { state: "unavailable", reason: "not-collected" };
+  known.statement.code = { identity: { handle: "0x03", database_id: null }, phase: "ended", content: { kind: "module", object: { id: "42", qualifiers: {} }, name: "sales.close_day" } } as unknown as NonNullable<typeof known.statement.code>;
+  known.statement.history = { kind: "exact", query: { query_id: "812<b>", qualifiers: {} }, plans: [{ identity: { plan_id: "31", query: { query_id: "812<b>", qualifiers: {} }, qualifiers: {} }, plan_hash: null, link: "running" }], evidence: [] };
   const html = renderToStaticMarkup(<ArchiveIncident value={value} />);
-  expect(html).toContain(t("ui.archives.query_identifier"));
-  expect(html).toContain("digest&lt;42&gt;");
+  expect(html).toContain("sales.close_day"); expect(html).toContain("query 812&lt;b&gt; of the query history"); expect(html).toContain("plan 31");
 });

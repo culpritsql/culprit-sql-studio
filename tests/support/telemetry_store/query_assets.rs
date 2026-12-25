@@ -122,13 +122,13 @@ fn episode_heads_precede_window_and_rules_selection_and_alerts_join_first_origin
     );
     for field in [
         "VictimSummary",
-        "AffectedQueries",
-        "CulpritQueries",
-        "CandidateQueries",
+        "Participants",
+        "WaitEdges",
+        "SharedWaits",
+        "ResponsibleParts",
         "Mechanism",
         "DeveloperAction",
         "Verification",
-        "Caller",
     ] {
         assert!(text.contains(field));
     }
@@ -225,7 +225,7 @@ fn operator_namespace_queries_keep_exact_source_populations_and_do_not_promote_e
     let events = definition(&assets.commands, "PilotDeadlockWindow");
     assert!(events.contains("EventAt") && events.contains("ResourceKind") && events.contains("LogicalSourceId"));
     assert!(
-        !events.contains("AffectedQueries") && !events.contains("CulpritQueries"),
+        !events.contains("Participants") && !events.contains("AttributionStatus"),
         "native counts are not query attribution"
     );
 }

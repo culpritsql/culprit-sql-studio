@@ -166,8 +166,8 @@ async fn owned_batched_commits_materially_reduce_same_reset_shared_wal_sync_work
             "{label}"
         );
         let [inc] = gold.incidents.as_slice() else { panic!("{label}") };
-        assert_eq!(inc.affected_queries.len(), 1, "{label}");
-        assert!(inc.culprit_queries.is_empty() && inc.candidate_queries.is_empty(), "{label}");
+        assert_eq!(inc.with(Role::Affected).len(), 1, "{label}");
+        assert!(inc.others().is_empty(), "{label}");
         assert_eq!(inc.attribution_status, DerivedAttributionStatus::Unestablished, "{label}");
         assert!(
             inc.entry.reasons.iter().any(|reason| reason == &t!("view.commit_pipeline.interval.limit.shared")),

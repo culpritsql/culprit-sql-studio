@@ -44,22 +44,18 @@ pub fn leave_long_sql_in_original(sql: &mut DefinitionPayload) {
     }
 }
 
-/// A runtime row carries identities only. The statement payload, if supplied,
-/// belongs to one query-definition row from that exact capture.
-pub fn valid_history_statement(sql: &DefinitionPayload, evidence: &[DiagnosticEvidenceRef]) -> bool {
-    let Some((runtime, remaining)) = evidence.split_first() else { return false };
-    if !matches!(runtime.native_key, NativeRecordIdentity::Runtime(_)) {
-        return false;
+/// A measurement of the query history names a query and has no text of its own. A text belongs to it only with the row
+/// that defines the query, out of the same capture.
+pub fn has_its_definition(sql: &DefinitionPayload, evidence: &[DiagnosticEvidenceRef]) -> bool {
+    let is_definition = |receipt: &&DiagnosticEvidenceRef| matches!(&receipt.native_key, NativeRecordIdentity::QueryDefinition(id) if id == &receipt.record_id);
+    let defines = |measured: &DiagnosticEvidenceRef| {
+        evidence.iter().filter(is_definition).any(|definition| definition.belongs_to(&measured.capture_ref()))
+    };
+    let mut measured = evidence.iter().filter(|receipt| matches!(receipt.native_key, NativeRecordIdentity::Runtime(_)));
+    if matches!(sql, DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected }) {
+        return measured.next().is_some();
     }
-    match remaining {
-        [] => matches!(sql, DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected }),
-        [definition] => {
-            definition.belongs_to(&runtime.capture_ref())
-                && matches!(&definition.native_key,
-                    NativeRecordIdentity::QueryDefinition(id) if id == &definition.record_id)
-        }
-        _ => false,
-    }
+    measured.any(defines)
 }
 
 impl DerivedQuery {

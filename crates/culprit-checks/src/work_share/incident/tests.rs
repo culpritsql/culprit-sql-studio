@@ -66,8 +66,8 @@ fn the_advice_fits_the_largest_share() {
     let time = opened(vec![work(WorkMeasure::Elapsed, 900, 1_000, 60)]);
     assert!(english(&next_step(&locks).unwrap()).contains("which statements change the same rows"));
     assert!(english(&next_step(&time).unwrap()).contains("time of one run"));
-    let said: IncidentExplanation<()> = explanation(&time);
+    let said = explanation(&time);
     assert_eq!((said.victim_summary, said.action), (title(&time), next_step(&time)));
     assert!(said.mechanism.is_some() && said.verify.is_some());
-    assert!(said.culprits.is_empty() && said.candidates.is_empty(), "its rows name the statement");
+    assert!(said.participants.is_empty(), "its rows name the statement");
 }

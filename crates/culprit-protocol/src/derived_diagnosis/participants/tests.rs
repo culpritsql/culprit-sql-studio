@@ -1,6 +1,5 @@
 use super::*;
 use crate::derived_diagnosis::{DerivedDiagnosisDescription, DerivedInputReference};
-use crate::synthesis_output_budget::incident_queries::attribution;
 use crate::{
     NativeRecordIdentity, TelemetryStream,
     activity::{
@@ -70,6 +69,16 @@ fn receipt(name: &str) -> DiagnosticEvidenceRef {
     };
     assert!(receipt.is_valid());
     receipt
+}
+
+/// A row that is about no session.
+fn sample() -> DiagnosticEvidenceRef {
+    let mut row = receipt("61");
+    row.stream = TelemetryStream::OperationalSamples;
+    row.batch_id = batch_id(&row.capture.observation_id, row.stream).unwrap();
+    row.native_key = NativeRecordIdentity::Operational { source: "grants".into(), key: digest(b"grant") };
+    assert!(row.is_valid());
+    row
 }
 
 fn page() -> ObservedWaitResource {
@@ -290,10 +299,10 @@ fn an_affected_session_suffered_its_statement() {
 fn each_participant_gets_an_id_of_its_own() {
     let request = |id: &str| {
         let mut entry = head("61");
-        entry.actor = Some(DerivedActor::Activity(ActivityKey {
-            request: Some(NativeActivityIdentity { id: id.into(), generation: "g1".into() }),
-            ..key("61")
-        }));
+        let of = Some(NativeActivityIdentity { id: id.into(), generation: "g1".into() });
+        let key = ActivityKey { request: of, ..key("61") };
+        entry.sightings[0].evidence.native_key = NativeRecordIdentity::Activity(key.clone());
+        entry.actor = Some(DerivedActor::Activity(key));
         entry
     };
     let mut recorded = DerivedParticipant::new(None, [Role::Contributor]);
@@ -320,6 +329,32 @@ fn a_participant_needs_a_role_and_a_receipt_and_cannot_be_both_ends_of_a_guess()
     assert!(add(cited(&[Role::HeadBlocker])).is_ok());
     assert!(add(cited(&[Role::LastKnownBlocker])).is_ok());
     assert!(add(cited(&[Role::HeadBlocker, Role::LastKnownBlocker])).is_err());
+}
+
+/// Otherwise a saved case could put what one session did on another one.
+#[test]
+fn a_row_of_another_session_or_request_shows_nobody_else() {
+    let shown_by = |receipt: DiagnosticEvidenceRef, actor: Option<DerivedActor>| {
+        let mut entry = head("61");
+        entry.sightings[0].evidence = receipt;
+        entry.actor = actor;
+        DerivedParticipants::default().add(entry).is_ok()
+    };
+    let own = || Some(DerivedActor::Activity(key("61")));
+    assert!(shown_by(receipt("61"), own()));
+    assert!(!shown_by(receipt("75"), own()));
+    assert!(!shown_by(receipt("61"), None));
+    let row_of = |request: Option<&str>| {
+        let mut row = receipt("61");
+        let request = request.map(|id| NativeActivityIdentity { id: id.into(), generation: "g1".into() });
+        row.native_key = NativeRecordIdentity::Activity(ActivityKey { request, ..key("61") });
+        row
+    };
+    assert!(shown_by(row_of(Some("0")), own()));
+    assert!(!shown_by(row_of(Some("1")), own()));
+    assert!(shown_by(row_of(None), own()), "a row of the session alone contradicts none of its requests");
+    // A row of another kind names no session, so there is nothing to compare.
+    assert!(shown_by(sample(), own()));
 }
 
 #[test]
@@ -689,9 +724,9 @@ fn a_status_needs_somebody_who_can_carry_it() {
     let bystanders = case([affected("75"), seen("80", Role::Context, FIRST, None)]);
     assert_eq!(can_carry(&bystanders), [Status::Unestablished]);
     assert_eq!(can_carry(&case([head("61")])), [Status::Unestablished, Status::ActorOnly]);
-    let mut unknown = head("61");
     let owner = ActivityWaitOwner::Session { id: "61".into(), generation: None };
-    unknown.actor = Some(DerivedActor::WaitOwner(owner));
+    let mut unknown = DerivedParticipant::new(Some(DerivedActor::WaitOwner(owner)), [Role::HeadBlocker]);
+    unknown.evidence.push(sample());
     assert_eq!(can_carry(&case([unknown])), [Status::Unestablished]);
     let candidate = case([with(head("61"), supported("s"))]);
     assert_eq!(can_carry(&candidate), [Status::Unestablished, Status::ActorOnly, Status::CandidatesOnly]);
@@ -718,13 +753,6 @@ fn passwords_in_client_names_are_hidden() {
     assert!(serde_json::to_string(&case).unwrap().contains("hunter2"));
     case.hide_secrets();
     assert!(!serde_json::to_string(&case).unwrap().contains("hunter2"));
-}
-
-#[test]
-fn a_query_in_the_old_lists_says_only_who_it_was() {
-    assert_eq!(attribution::<()>(&[], &[]), Status::Unestablished);
-    assert_eq!(attribution(&[], &[()]), Status::CandidatesOnly);
-    assert_eq!(attribution(&[()], &[()]), Status::ActorOnly);
 }
 
 #[test]

@@ -5,7 +5,7 @@ use crate::{
     request_work::page_waits::{
         NativePageWait, PageWaitRequestState,
         focus::writers::PageWaitWriterFocus,
-        report::writers::explain_writers,
+        report::{incident, writers::explain_writers},
         writers::{
             MssqlPageWriteAccess, MssqlPageWritePlanProof, NativeWriterObservation, PageWaitWriterCandidate,
             PageWaitWriterRequest, PageWriteOperation, PageWriterTargetState,
@@ -19,6 +19,7 @@ use crate::{
 };
 use culprit_model::{
     NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceState,
+    derived_diagnosis::DerivedParticipantRole as Role,
     identity::SessionLifecycle,
     plan::{DefinitionPayload, PayloadUnavailable, digest},
     t,
@@ -28,6 +29,7 @@ use culprit_mssql_portable::{PLAN_POLICY, PROFILE, reports::page_writers::PageWr
 use culprit_protocol::{
     NativeReadContext, NativeRecordIdentity, SourcePartition,
     activity::{ACTIVITY_SESSIONS_SOURCE, ActivityRequestFocus, ActivitySessionContext, ActivityWaitFocus},
+    derived_diagnosis::participants::{DerivedParticipantStatement as Statement, DerivedStatementSupport},
 };
 mod insert_hotspot;
 
@@ -335,22 +337,23 @@ fn a_negative_mars_peer_withdraws_query_and_operator_links_for_only_its_exact_se
                 .unwrap();
         assert!(report.entries[1].sql.is_none());
         assert!(report.entries[1].client.is_none());
-        let incident = crate::request_work::page_waits::report::incident::writers(
+        let read = NativeRecordIdentity::Operational { source: "page-writers".into(), key: focus.key().unwrap() };
+        let incident = incident::writers(
             &focus,
             &context,
             &row,
             &source(SourceState::Partial),
             access().resolved(),
+            &reference(read, 0),
         )
         .unwrap();
-        assert!(incident.culprits.is_empty());
-        assert_eq!(incident.candidates.len(), usize::from(peer_session != "62"));
-        if let Some(candidate) = incident.candidates.first() {
-            let crate::request_work::participant::RequestParticipant::Statement { request, sql } = candidate else {
-                panic!("write access cannot establish a holder")
-            };
-            assert_eq!(request.key, focus.candidates[0].key);
-            assert_eq!(Some(sql), report.entries[0].sql.as_ref());
+        assert_eq!(incident.participants.entries.len(), usize::from(peer_session != "62"));
+        if let Some(writer) = incident.participants.entries.first() {
+            assert_eq!(writer.roles, [Role::Contributor].into(), "write access cannot establish a holder");
+            assert_eq!(writer.actor.as_ref().and_then(|actor| actor.key()), Some(&focus.candidates[0].key));
+            let [Statement::Supported { statement, support }] = &writer.statements[..] else { panic!("{writer:?}") };
+            assert_eq!(Some(&statement.sql), report.entries[0].sql.as_ref());
+            assert_eq!(support[..], [DerivedStatementSupport::WritesBlockedObject]);
         }
         let entry = &report.entries[0];
         if peer_session == "62" {

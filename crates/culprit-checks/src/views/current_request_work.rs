@@ -74,7 +74,7 @@ pub fn report(
     })
 }
 
-pub fn incident<Q>(report: CurrentRequestWorkReport, key: &str) -> IncidentExplanation<Q> {
+pub fn incident(report: CurrentRequestWorkReport, key: &str) -> IncidentExplanation {
     let mut explanation = report
         .entries
         .iter()

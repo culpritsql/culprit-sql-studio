@@ -210,8 +210,18 @@ Window filters use explicit original UTC capture/interval/controller-recorded bo
 first/last labels or synthesis arrival. Time selects candidates; it never establishes a cause. Findings and changes
 retain independent original populations, scopes, windows and interpretations; they are not pooled into database
 rates or a single cross-capture finding lifetime. Full typed Details accompanies the convenient developer fields.
-Victims, candidates and queries with a proven native causal role remain separate. Missing mechanism, caller, query
-text or fix remains unavailable; string presence columns preserve native-null semantics in ADX.
+Missing mechanism, client, query text or fix remains unavailable; string presence columns preserve native-null
+semantics in ADX.
+
+`AttributionStatus` says how far the cause of an incident is known: `unestablished`, `actor-only`, `candidates-only`,
+`narrowed`, `part-confirmed` or `statement-confirmed`. Four columns hold the case:
+
+| Column | What it holds |
+|---|---|
+| `Participants` | Each session, transaction or measured statement, the most important first: its roles, its client, what each reading saw of it, and its statements. A statement of the kind `responsible` has a proof. One of the kind `supported` has a reason and may be responsible. `suffered`, `current` and `previous` only say what ran |
+| `WaitEdges` | Who waited for whom, how long, for which kind of lock and on which object |
+| `SharedWaits` | How many requests waited for one page or lock at one moment, by wait type |
+| `ResponsibleParts` | What is responsible without being a statement: a job, a setting, a schema change, maintenance or a limit |
 
 ## Alerts over recorded answers
 

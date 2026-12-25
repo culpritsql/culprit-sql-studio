@@ -47,8 +47,8 @@ operate on that sample, not a complete fleet or time-window query. Use the ordin
 helpers or Culprit's paged warehouse workflow for a selected resource. No untrusted resource text is interpolated
 into the dashboard's SQL. Native resource/source/member generations remain separate.
 
-Incident tables keep victim summary, distinct affected/candidate/culprit queries, attribution status, mechanism,
-developer action, verification and DB-supplied caller claims. Missing fields stay unavailable. Native deadlock
+Incident tables keep victim summary, attribution status, participants with their clients and statements, the waits
+between them, mechanism, developer action and verification. Missing fields stay unavailable. Native deadlock
 counts are graph metadata, not query attribution or a Culprit cause/action; use the original graph and incident
 analysis for those. Findings use the recorded `high` severity, actionable state and inactive flag; they are not
 promoted to a new outage. Changes retain native time labels and comparison bounds; proximity is not causality.

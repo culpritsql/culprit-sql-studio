@@ -2,9 +2,10 @@
 
 use super::archive::{ArchivedCapture, NativeArchive};
 use super::*;
+use crate::checks_synthesis::case_reading::TakingPart;
 use culprit_model::{
     CaptureIdentity, NativeActivityIdentity,
-    derived_diagnosis::{DerivedAttributionStatus, DerivedCausalRoleKind},
+    derived_diagnosis::{DerivedAttributionStatus, DerivedParticipantRole as Role},
     error::Result,
     error_detail::DeliveryProblem,
     plan::digest,
@@ -14,8 +15,11 @@ use culprit_native_collector::collector::synthesis::{
     AutomaticSynthesis, Synthesis, SynthesisInput, SynthesisTurn, Synthesizer,
 };
 use culprit_protocol::{
-    ActivityWaitOwner, CollectionStatus, DiagnosticCaptureRef, DiagnosticEvidenceRef, MAX_DERIVED_OUTPUT_BYTES,
-    derived_diagnosis::DerivedDiagnosisDescription,
+    CollectionStatus, DiagnosticCaptureRef, DiagnosticEvidenceRef, MAX_DERIVED_OUTPUT_BYTES,
+    derived_diagnosis::{
+        DerivedDiagnosisDescription,
+        participants::{DerivedActor, DerivedParticipant, DerivedStatementIdentity},
+    },
 };
 use std::sync::Mutex;
 
@@ -237,6 +241,13 @@ fn verify_stored(stored: &ArchivedCapture, expected: &DerivedDigests) -> Result<
     Ok(())
 }
 
+/// Whether it is this request, with the statement that it ran.
+pub(in crate::source_host::tests::monitoring) fn ran(one: &DerivedParticipant, request: &ActivityObservation) -> bool {
+    let statement = request.statement_identity.clone().map(DerivedStatementIdentity::Native);
+    one.actor.as_ref().and_then(DerivedActor::key) == Some(&request.key)
+        && one.statements.iter().any(|known| known.statement().identity == statement)
+}
+
 pub(in crate::source_host::tests::monitoring) fn verify_incident(
     incident: &DerivedIncident,
     episode: &DiagnosticEpisode,
@@ -252,21 +263,14 @@ pub(in crate::source_host::tests::monitoring) fn verify_incident(
     assert_eq!(&incident.revision_reference, revision);
     assert_eq!(incident.entry.original.as_ref(), Some(revision));
     assert!(incident.entry.evidence.iter().any(|item| item.reference.as_ref() == Some(&episode.first)));
-    assert_eq!(incident.affected_queries.len(), 1);
-    assert!(
-        matches!(&incident.affected_queries[0].identity,Some(DerivedQueryIdentity::Activity{actor,statement}) if actor==&victim.key && statement==&victim.statement_identity)
-    );
-    assert!(incident.affected_queries[0].causal_role.is_none());
-    assert!(incident.affected_queries[0].evidence.contains(&episode.first));
+    let affected = incident.only(Role::Affected);
+    assert!(ran(affected, victim));
+    assert!(affected.receipts().any(|receipt| *receipt == episode.first));
     assert_eq!(incident.attribution_status, DerivedAttributionStatus::ActorOnly);
-    assert_eq!(incident.culprit_queries.len(), 1);
-    let culprit = &incident.culprit_queries[0];
-    assert_eq!(culprit.causal_role.as_ref().unwrap().kind, DerivedCausalRoleKind::NativeBlockingOwner);
-    assert!(
-        matches!(&culprit.identity,Some(DerivedQueryIdentity::NativeWaitOwner(ActivityWaitOwner::Session{id,generation:Some(generation)})) if id==&owner.id && generation==&owner.generation)
-    );
-    assert!(!culprit.sql.is_available(), "an idle owner's previous SQL never becomes acquiring-query proof");
-    assert!(culprit.evidence.iter().any(|reference| reference.capture == *focused));
+    let blocker = incident.only(Role::HeadBlocker);
+    assert_eq!(blocker.actor.as_ref().and_then(DerivedActor::session).as_ref(), Some(owner));
+    assert!(incident.blames_no_statement(), "an idle owner's previous SQL never becomes acquiring-query proof");
+    assert!(blocker.receipts().any(|receipt| receipt.capture == *focused));
     assert!(!incident.victim_summary.is_empty());
     assert!(incident.mechanism.is_some());
     assert!(!incident.developer_action.is_empty() && !incident.verification.is_empty());

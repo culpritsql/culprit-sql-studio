@@ -42,7 +42,7 @@ async fn scenario(case: Case, sequence: u64) -> (EvidenceCapture, EvidenceCaptur
     (basis, captured, answered)
 }
 #[tokio::test]
-async fn canonical_output_blocking_keeps_native_session_culprits_and_contextual_sql_separate_for_both_native_contracts()
+async fn canonical_output_blocking_names_the_session_that_blocks_and_blames_none_of_its_sql_for_both_native_contracts()
 {
     for (index, case) in [Case::Mssql, Case::MissingSql, Case::PgRelation, Case::PgSessionOnly].into_iter().enumerate()
     {
@@ -76,24 +76,13 @@ async fn canonical_output_blocking_keeps_native_session_culprits_and_contextual_
         let diagnosis = project(&[&history, &basis, &result], vec![]).unwrap();
         diagnosis.validate().unwrap();
         let [incident] = diagnosis.incidents.as_slice() else { panic!() };
-        assert_eq!(incident.affected_queries.len(), 1);
-        assert!(
-            incident
-                .culprit_queries
-                .iter()
-                .any(|query| query.identity == Some(DerivedQueryIdentity::NativeWaitOwner(proof.owner.owner.clone())))
-        );
-        assert!(incident.culprit_queries.iter().all(|query| !query.sql.is_available()));
-        assert!(incident.culprit_queries.iter().any(|query| {
-            query
-                .caller
-                .as_ref()
-                .and_then(|caller| caller.client.as_ref())
-                .and_then(|client| client.application.as_deref())
-                == Some("db-reported-output-owner")
-        }));
+        assert_eq!(incident.with(Role::Affected).len(), 1);
+        let head = incident.only(Role::HeadBlocker);
+        assert_eq!(head.session_id(), proof.owner.owner.session().map(|session| session.id));
+        assert!(incident.blames_no_statement());
+        assert_eq!(head.client.as_ref().unwrap().application.as_deref(), Some("db-reported-output-owner"));
         if case == Case::MissingSql {
-            assert!(incident.candidate_queries.is_empty());
+            assert!(head.statements.iter().all(|known| !known.statement().sql.is_available()));
         }
         assert!(incident.mechanism.is_some());
         assert!(!incident.developer_action.is_empty() && !incident.verification.is_empty());
@@ -245,7 +234,7 @@ async fn resolution_retires_work_but_preserves_the_exact_historical_output_depen
     let current =
         diagnosis.incidents.iter().find(|incident| incident.entry.lifecycle == DiagnosticLifecycle::Resolved).unwrap();
     assert!(current.mechanism.is_some());
-    assert!(!current.culprit_queries.is_empty());
+    assert!(!current.with(Role::HeadBlocker).is_empty());
     assert!(current.entry.reasons.iter().any(|text| text.as_str() == t!("view.output_blocking.limit.point")));
 }
 

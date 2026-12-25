@@ -18,13 +18,15 @@ impl Case {
         json_size(&self.participants, MAX_PARTICIPANT_BYTES).is_ok()
     }
 
-    /// Makes the case small enough to be saved, and says what it left out.
+    /// Puts who matters most first, so that a reader who shows only a part leaves out the end. Then makes the case small
+    /// enough to be saved, and says what it left out.
     pub(super) fn limit(&mut self) -> Option<Message> {
         let mut order: Vec<_> =
             self.participants.entries.iter().map(|entry| (self.rank(entry), entry.id().to_owned())).collect();
         order.sort_by_key(|(rank, _)| *rank);
         let mut order: Vec<String> = order.into_iter().map(|(_, id)| id).collect();
         self.keep(&mut order, MAX_PARTICIPANTS);
+        self.participants.entries.sort_by_key(|entry| order.iter().position(|id| id == entry.id()));
         self.keep_edges(&order);
         self.keep_shared_waits();
         let texts = self.participants.entries.iter_mut().flat_map(DerivedParticipant::texts_mut);
@@ -99,9 +101,6 @@ impl Case {
     fn keep_edges(&mut self, order: &[String]) {
         let case = &mut self.participants;
         let before = case.edges.len();
-        if before <= MAX_WAIT_EDGES {
-            return;
-        }
         let place = |id: &str| order.iter().position(|kept| kept == id);
         let rank = |edge: &DerivedWaitEdge| place(&edge.waiter).max(edge.blocker_id().and_then(place));
         case.edges.sort_by_key(rank);

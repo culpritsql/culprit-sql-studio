@@ -268,6 +268,17 @@ pub(crate) fn receipt(point: &Point) -> DiagnosticEvidenceRef {
     }
 }
 
+/// The row of an event, such as a deadlock. It names no session of its own.
+pub(crate) fn event_receipt() -> DiagnosticEvidenceRef {
+    let stream = TelemetryStream::OperationalSamples;
+    DiagnosticEvidenceRef {
+        native_key: NativeRecordIdentity::Operational { source: "events".into(), key: "1".into() },
+        batch_id: batch_id("made-up", stream).unwrap(),
+        stream,
+        ..receipt(&request("1"))
+    }
+}
+
 /// The settled answer to "who blocks this request?".
 pub(crate) fn focus_on(waiter: &Point) -> ActivityBlockingFocusResult<Point> {
     let context = context();

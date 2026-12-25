@@ -5,7 +5,7 @@ use crate::capture_fixtures::{
     fixture,
 };
 use culprit_core::{
-    ChangeEvent, DerivedChange, DerivedDiagnosis, DerivedFinding, DerivedIncident, DerivedIncidentQuery,
+    ChangeEvent, DerivedChange, DerivedDiagnosis, DerivedFinding, DerivedIncident,
     evidence::{EvidenceCapture, NativeRange},
     finding::Finding,
 };
@@ -32,7 +32,10 @@ use culprit_protocol::{
 };
 use culprit_protocol::{
     IncidentDatabaseSelector,
-    derived_diagnosis::{DerivedCause, DerivedDiagnosisDescription, DerivedInputReference},
+    derived_diagnosis::{
+        DerivedCause, DerivedDiagnosisDescription, DerivedInputReference,
+        participants::{DerivedParticipant, DerivedParticipants, DerivedStatement},
+    },
 };
 
 pub fn derived_diagnosis_output(shared: bool, partial: bool) -> (CollectionDescription, DerivedDiagnosis) {
@@ -205,32 +208,27 @@ fn from_history(
         None,
         culprit_model::message!("view.synthesis.verify"),
     );
+    let engine = source.target.engine();
+    let suffered = DerivedStatement::new(DefinitionPayload::sql_with_grammar(
+        "SELECT 'private-gold-canary'",
+        roster.require(&engine).unwrap().grammar(),
+    ));
+    let mut participants = DerivedParticipants::default();
+    participants.add(DerivedParticipant::without_session(suffered, None, revision.episode.first.clone())).unwrap();
     let incident = DerivedIncident {
         analysis_id: description.analysis_id.clone(),
+        engine,
         database: database.clone(),
         display: display.clone(),
         entry,
         original_interval: None,
         revision_reference,
         victim_summary: messages.victim_summary.render(),
-        affected_queries: vec![DerivedIncidentQuery {
-            causal_role: None,
-            identity: None,
-            sql: DefinitionPayload::sql_with_grammar(
-                "SELECT 'private-gold-canary'",
-                roster.require(&source.target.engine()).unwrap().grammar(),
-            ),
-            caller: None,
-            evidence: vec![revision.episode.first.clone()],
-        }],
-        culprit_queries: vec![],
-        candidate_queries: vec![],
-        participants: Default::default(),
+        participants,
         attribution_status: DerivedAttributionStatus::Unestablished,
         mechanism: None,
         developer_action: messages.developer_action.render(),
         verification: messages.verification.render(),
-        caller: None,
         messages,
     };
     let check = culprit_model::CheckId::parse("controlled").unwrap();
@@ -320,9 +318,10 @@ pub fn assert_derived_projection(values: &serde_json::Map<String, serde_json::Va
             assert_eq!(values["EpisodeId"], row.entry.episode_id);
             assert_eq!(values["VictimSummary"], row.victim_summary);
             assert_eq!(values["AttributionStatus"], "unestablished");
-            assert_eq!(values["CulpritQueries"], json!([]));
-            assert_eq!(values["AffectedQueries"], json!(row.affected_queries));
-            assert_eq!(values["Caller"], Value::Null);
+            assert_eq!(values["Participants"], json!(row.participants.entries));
+            assert_eq!(values["WaitEdges"], json!([]));
+            assert_eq!(values["SharedWaits"], json!([]));
+            assert_eq!(values["ResponsibleParts"], json!([]));
             assert_eq!(values["Lifecycle"], json!(row.entry.lifecycle));
             assert_eq!(values["EnrichmentStatus"], json!(row.entry.analysis));
             assert_eq!(values["OriginalReference"], json!(row.revision_reference));

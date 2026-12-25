@@ -339,25 +339,28 @@ fn verify_gold(
     let [incident] = output.incidents.as_slice() else {
         return Err(invalid());
     };
-    if !incident.culprit_queries.is_empty()
-        || incident.affected_queries.is_empty()
+    if !incident.blames_no_statement()
+        || incident.with(Role::Affected).is_empty()
+        || incident.attribution_status != DerivedAttributionStatus::Unestablished
         || incident.entry.lifecycle == DiagnosticLifecycle::Resolved
     {
         return Err(invalid());
     }
     if positive {
-        if incident.attribution_status != DerivedAttributionStatus::CandidatesOnly
-            || incident.candidate_queries.len() < 2
+        if incident.with(Role::Context).len() < 2
             || incident.mechanism.is_none()
             || incident.developer_action.is_empty()
             || incident.verification.is_empty()
         {
             return Err(invalid());
         }
-        if !incident.affected_queries.iter().any(|query| {
-            query.sql.is_available()
-                && query.caller.is_some()
-                && query.evidence.iter().any(|reference| reference.capture == selected.manifest.capture)
+        let is_selected = |entry: &DerivedParticipant| {
+            entry.receipts().any(|reference| reference.capture == selected.manifest.capture)
+        };
+        if !incident.with(Role::Affected).iter().any(|entry| {
+            entry.client.is_some()
+                && is_selected(entry)
+                && entry.statements.iter().any(|known| known.statement().sql.is_available())
         }) {
             return Err(invalid());
         }
@@ -367,20 +370,15 @@ fn verify_gold(
             .iter()
             .flat_map(|case| case.pending_exclusive.iter().chain(&case.granted_holders))
         {
-            let query=incident.candidate_queries.iter().find(|query|matches!(&query.identity,Some(DerivedQueryIdentity::Activity {actor:key,..}) if key==&actor.actor)).ok_or_else(invalid)?;
-            if query.causal_role.is_some()
-                || query
-                    .caller
-                    .as_ref()
-                    .is_none_or(|caller| caller.client.as_ref().and_then(|client| client.user.as_ref()).is_none())
-                || !query.evidence.iter().any(|reference| reference.capture == selected.manifest.capture)
-            {
+            let its_row =
+                |entry: &&DerivedParticipant| entry.actor == Some(DerivedActor::Activity(actor.actor.clone()));
+            let others = incident.with(Role::Context);
+            let entry = others.into_iter().find(its_row).ok_or_else(invalid)?;
+            if entry.client.as_ref().and_then(|client| client.user.as_ref()).is_none() || !is_selected(entry) {
                 return Err(invalid());
             }
         }
-    } else if incident.attribution_status != DerivedAttributionStatus::Unestablished
-        || !incident.candidate_queries.is_empty()
-    {
+    } else if !incident.others().is_empty() {
         return Err(invalid());
     }
     if !incident

@@ -1,8 +1,6 @@
 //! Which holder of query memory is blamed for a request that waits for it.
 use super::*;
 use crate::{
-    activity::session_context::MssqlSessionContext,
-    plan_cache::runtime::CachedStatementContext,
     request_work::memory::{ExecutionGrantState, NativeExecutionGrant},
     test_support::{
         page_waits::reference,
@@ -10,9 +8,10 @@ use crate::{
     },
 };
 use culprit_model::NativeIdentity;
-use culprit_protocol::{NativeRecordIdentity, activity::ActivityWait, derived_diagnosis::DerivedQueryIdentity};
-
-type Incident = IncidentExplanation<DerivedIncidentQuery<MssqlSessionContext, CachedStatementContext>>;
+use culprit_mssql_portable::reports::admission::GrantStatementRelationship;
+use culprit_protocol::{
+    NativeRecordIdentity, activity::ActivityWait, derived_diagnosis::participants::DerivedParticipantStatement,
+};
 
 fn grant(session: &str, state: ExecutionGrantState) -> NativeExecutionGrant {
     let mut row: NativeExecutionGrant = observation(session, state);
@@ -29,7 +28,7 @@ fn grant(session: &str, state: ExecutionGrantState) -> NativeExecutionGrant {
     row
 }
 
-fn explain(affected: &NativeExecutionGrant, rows: &[NativeExecutionGrant]) -> Incident {
+fn explain(affected: &NativeExecutionGrant, rows: &[NativeExecutionGrant]) -> IncidentExplanation {
     let receipt = |(row, ordinal): (&NativeExecutionGrant, u32)| {
         let key = NativeRecordIdentity::Operational { source: row.source.clone(), key: row.key().unwrap() };
         reference(key, ordinal)
@@ -40,18 +39,13 @@ fn explain(affected: &NativeExecutionGrant, rows: &[NativeExecutionGrant]) -> In
     reservations(&affected.key().unwrap(), &context(), &coverage, true, &recorded, access()).unwrap()
 }
 
-fn sessions(queries: &[DerivedIncidentQuery<MssqlSessionContext, CachedStatementContext>]) -> Vec<&str> {
-    queries
-        .iter()
-        .map(|query| match query.identity.as_ref().unwrap() {
-            DerivedQueryIdentity::Activity { actor, .. } => actor.session.id.as_str(),
-            _ => panic!("a memory incident names requests"),
-        })
-        .collect()
+fn sessions(incident: &IncidentExplanation, role: Role) -> Vec<&str> {
+    let taking_part = incident.participants.entries.iter().filter(|entry| entry.is(role));
+    taking_part.map(|entry| entry.actor.as_ref().unwrap().key().unwrap().session.id.as_str()).collect()
 }
 
 #[test]
-fn only_the_holder_whose_client_reads_slowly_is_blamed_and_every_holder_is_listed() {
+fn only_the_session_whose_client_reads_slowly_keeps_the_memory_and_every_other_one_is_listed() {
     let waiter = grant("41", ExecutionGrantState::Waiting);
     let mut slow_client = grant("42", ExecutionGrantState::Granted);
     slow_client.request.as_mut().unwrap().wait = Some(ActivityWait {
@@ -64,6 +58,28 @@ fn only_the_holder_whose_client_reads_slowly_is_blamed_and_every_holder_is_liste
     });
     let running = grant("43", ExecutionGrantState::Granted);
     let incident = explain(&waiter, &[waiter.clone(), slow_client, running]);
-    assert_eq!(sessions(&incident.culprits), ["42"]);
-    assert_eq!(sessions(&incident.candidates), ["42", "43"]);
+    assert_eq!(sessions(&incident, Role::Holder), ["42"]);
+    assert_eq!(sessions(&incident, Role::Contributor), ["42", "43"]);
+}
+
+/// The memory belongs to the request. Its current statement is a candidate only if the server gave the memory to it.
+#[test]
+fn a_statement_is_a_candidate_only_if_the_memory_was_reserved_for_it() {
+    let waiter = grant("41", ExecutionGrantState::Waiting);
+    for (relationship, is_candidate) in
+        [(GrantStatementRelationship::ObservedCurrentStatement, true), (GrantStatementRelationship::Unresolved, false)]
+    {
+        let mut running = grant("43", ExecutionGrantState::Granted);
+        running.statement_relationship = relationship;
+        let incident = explain(&waiter, &[waiter.clone(), running]);
+        let [entry] = &incident.participants.entries[..] else { panic!("{incident:?}") };
+        let supported = |known: &DerivedParticipantStatement| match known {
+            DerivedParticipantStatement::Supported { support, .. } => {
+                support[..] == [DerivedStatementSupport::HeldScarceResource]
+            }
+            _ => false,
+        };
+        assert!(entry.is(Role::Contributor) && !entry.statements.is_empty());
+        assert_eq!(entry.statements.iter().any(supported), is_candidate, "{relationship:?}");
+    }
 }

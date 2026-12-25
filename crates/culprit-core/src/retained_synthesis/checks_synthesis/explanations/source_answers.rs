@@ -5,6 +5,7 @@ use super::{
 use crate::evidence::NativeProjection;
 use crate::retained_synthesis::remap_integrity;
 use crate::telemetry::{MssqlAnswer, PostgresAnswer, SourceReadAnswer, SourceReadFocus};
+use culprit_checks::case::CaseExplanation;
 use culprit_protocol::DiagnosticEvidenceRef;
 mod metadata_locks;
 mod mssql;
@@ -22,7 +23,7 @@ pub fn append(
     originals: &IncidentReferences<'_>,
     episode: &DiagnosticEpisode,
     roster: &Roster,
-    explanation: &mut Explanation,
+    case: &mut CaseExplanation,
 ) -> Result<()> {
     for (focus, answer) in episode.source_reads.initial_answers() {
         let Some(selected) = select_originals(originals, focus, answer)? else {
@@ -30,7 +31,7 @@ pub fn append(
                 .incidents()
                 .missing_read_limitation(answer)
             {
-                explanation.limitations.push(limitation);
+                case.add_limitation(limitation);
             }
             continue;
         };
@@ -54,7 +55,7 @@ pub fn append(
                 readable_secondary_recovery::explain(selected.result, value)
             }
         }?;
-        explanation.merge_followup(followup);
+        case.add(followup)?;
     }
     Ok(())
 }

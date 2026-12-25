@@ -16,7 +16,7 @@ use crate::{
 };
 use culprit_model::{
     Error, Result,
-    derived_diagnosis::{CollectedQueryInput, CollectedQueryPopulation},
+    derived_diagnosis::{CollectedQueryInput, CollectedQueryPopulation, DerivedPlanLink},
     error_detail::DeliveryProblem,
     finding::QueryRef,
     identity::{DatabaseIdentity, NativeIdentity},
@@ -26,7 +26,12 @@ use culprit_model::{
 };
 use culprit_protocol::{
     CollectionTarget, DiagnosticEvidenceRef,
-    derived_diagnosis::{DerivedIncidentQuery, DerivedQuery, DerivedQueryIdentity},
+    derived_diagnosis::{
+        DerivedQuery,
+        participants::{
+            DerivedHistoryMatch, DerivedHistoryPlan, DerivedParticipant, DerivedStatement, DerivedStatementIdentity,
+        },
+    },
     query_definitions::{DefinitionSource, PlanDefinition, QueryDefinition, StatementReferencesExt},
 };
 use std::{
@@ -199,15 +204,13 @@ impl<'a, D: HistoryDomain> QueryHistory<'a, D> {
         definition.plan.is_available().then(|| self.original().reference(position)).transpose()
     }
 
-    /// Only the runtime owns the measured identities. A selected definition may
-    /// additionally supply its statement, accompanied by that exact row's receipt.
-    pub fn incident_query<Session, Cached>(
-        &self,
-        position: usize,
-    ) -> Result<Option<DerivedIncidentQuery<Session, Cached>>> {
+    /// The statement that a row measured. Only that row says which query and plan it was. A selected definition may add the
+    /// text, accompanied by its own receipt.
+    pub fn measured_statement(&self, position: usize) -> Result<Option<DerivedParticipant>> {
         let references = &self.runtime(position)?.key.references;
         let Some(query) = references.query_identity() else { return Ok(None) };
-        let mut evidence = vec![self.original().reference(position)?];
+        let measured = self.original().reference(position)?;
+        let mut evidence = vec![measured.clone()];
         let sql = match self.link(references)? {
             Some(definition) => {
                 evidence.push(definition.reference);
@@ -215,13 +218,17 @@ impl<'a, D: HistoryDomain> QueryHistory<'a, D> {
             }
             None => DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
         };
-        Ok(Some(DerivedIncidentQuery {
-            causal_role: None,
-            identity: Some(DerivedQueryIdentity::QueryHistory { query, plan: references.plan_identity() }),
-            sql,
-            caller: None,
-            evidence,
-        }))
+        let plan = references.plan_identity();
+        let plans = plan
+            .map(|identity| DerivedHistoryPlan { identity, plan_hash: None, link: DerivedPlanLink::Historical })
+            .into_iter()
+            .collect();
+        let statement = DerivedStatement {
+            identity: Some(DerivedStatementIdentity::QueryHistory(query.clone())),
+            history: Some(DerivedHistoryMatch::Exact { query, plans, evidence }),
+            ..DerivedStatement::new(sql)
+        };
+        Ok(Some(DerivedParticipant::without_session(statement, None, measured)))
     }
 
     pub fn finding(

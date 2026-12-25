@@ -65,10 +65,10 @@ impl<'a> TimescaleOriginal<'a> {
 }
 
 impl TimescalePolicyCatalog<'_> {
-    pub fn annotate_failed_run<Q>(
+    pub fn annotate_failed_run(
         &self,
         row: &impl SchedulerRow,
-        out: &mut IncidentExplanation<Q>,
+        out: &mut IncidentExplanation,
         reference: impl Fn(usize) -> Result<DiagnosticEvidenceRef>,
     ) -> Result<()> {
         let Some(SchedulerIncident::JobFailed { run, .. }) = self.original.incident(row) else { return Ok(()) };
@@ -98,9 +98,9 @@ impl TimescalePolicyCatalog<'_> {
 }
 
 impl Aggregate<'_> {
-    fn attach_pending<Q>(
+    fn attach_pending(
         &self,
-        out: &mut IncidentExplanation<Q>,
+        out: &mut IncidentExplanation,
         reference: impl FnOnce(usize) -> Result<DiagnosticEvidenceRef>,
     ) -> Result<()> {
         let Some(state) = &self.point.materialization else { return Ok(()) };
@@ -125,7 +125,7 @@ impl Aggregate<'_> {
 }
 
 impl Definition<'_> {
-    fn attach<Q>(&self, out: &mut IncidentExplanation<Q>, receipt: DiagnosticEvidenceRef) {
+    fn attach(&self, out: &mut IncidentExplanation, receipt: DiagnosticEvidenceRef) {
         let state = self.state;
         let detail = match &state.hypertable {
             Some(table) => message!(

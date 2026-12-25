@@ -27,7 +27,7 @@ pub enum Trouble<'a> {
 
 /// `lifecycle` and `issue` say whether the cause can still become known. `place` is where the request, or the session
 /// that blocked others, stood in this poll. `answers` are what SQL Server still said about them when the wait was over.
-pub fn explain<Q, N: NativeSessionDetails, L: ActivityLock, Source>(
+pub fn explain<N: NativeSessionDetails, L: ActivityLock, Source>(
     trouble: Trouble<'_>,
     lifecycle: DiagnosticLifecycle,
     issue: Option<&DiagnosticAnalysisIssue>,
@@ -35,7 +35,7 @@ pub fn explain<Q, N: NativeSessionDetails, L: ActivityLock, Source>(
     place: &Place<'_, N, L>,
     request: &RequestPoint<N, L>,
     answers: Option<&Answers<N, L>>,
-) -> Result<IncidentExplanation<Q>> {
+) -> Result<IncidentExplanation> {
     let sought = match trouble {
         Trouble::Wait(MssqlDiagnosticSignal::RequestMemory { .. }) => Sought::Memory,
         Trouble::Wait(MssqlDiagnosticSignal::CompilationAdmission { .. }) => Sought::Compilation,
@@ -101,11 +101,11 @@ fn about_lock<N, L>(request: &RequestPoint<N, L>, answers: &Answers<N, L>) -> Op
 }
 
 /// The session needed nothing. Others waited for it, because it left a transaction open and ran nothing.
-fn idle_blocker<Q, N: NativeSessionDetails, L: ActivityLock, Source>(
+fn idle_blocker<N: NativeSessionDetails, L: ActivityLock, Source>(
     frame: &ActivityFrameEvidence<'_, RequestPoint<N, L>, Source>,
     place: &Place<'_, N, L>,
     blocker: &RequestPoint<N, L>,
-) -> IncidentExplanation<Q> {
+) -> IncidentExplanation {
     let session = blocker.key.session.id.as_str();
     let details = std::iter::once(open_transaction(blocker))
         .chain(client(session, blocker.client.as_ref()))
@@ -159,14 +159,14 @@ enum Sought {
 }
 
 impl Sought {
-    fn words<Q, N, L>(
+    fn words<N, L>(
         self,
         end: MessageValue,
         place: &Place<'_, N, L>,
         request: &RequestPoint<N, L>,
         others: Option<Message>,
         cause: Option<Message>,
-    ) -> IncidentExplanation<Q> {
+    ) -> IncidentExplanation {
         let who = client(&request.key.session.id, request.client.as_ref());
         let affected: Vec<_> = self.waited(request).into_iter().chain(who).chain(others).collect();
         let victim_summary = (!affected.is_empty()).then(|| Message::paragraph(affected));

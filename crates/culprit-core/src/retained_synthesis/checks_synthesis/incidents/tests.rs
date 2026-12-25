@@ -1,5 +1,6 @@
-use super::{DiagnosticEpisode, IncidentReferences, NativeProjection, affected};
+use super::{DiagnosticEpisode, IncidentReferences, NativeProjection, explanations::IncidentExplanations};
 use crate::evidence::EvidenceCapture;
+use crate::retained_synthesis::checks_synthesis::queries;
 use crate::telemetry::{
     CollectionDescription, DiagnosticOriginalRow, RuntimeMeasurement, SourceObservation, TelemetryRecord,
     observe_diagnostic_original, read_context,
@@ -17,6 +18,7 @@ use culprit_model::{
 };
 use culprit_protocol::{
     CollectionTarget, QueryHistoryDescription, QueryHistoryPopulationBinding, SourcePartition,
+    derived_diagnosis::participants::{DerivedParticipant, DerivedParticipants},
     query_definitions::{NativeDefinitionIdentity, PlanDefinition, QueryDefinition},
 };
 
@@ -155,11 +157,15 @@ fn shown(
     episode: &DiagnosticEpisode,
     from: &NativeProjection<'_>,
 ) -> DefinitionPayload {
-    let affected = affected(&IncidentReferences::new(local), episode).unwrap();
-    let [query] = affected.as_slice() else { panic!("one affected statement, not {}", affected.len()) };
-    assert!(query.is_valid());
-    assert_eq!(query.evidence[0], from.reference(failure(from)).unwrap());
-    query.sql.clone()
+    let failed = measured(local, episode).expect("one failed statement");
+    assert!(DerivedParticipants::default().add(failed.clone()).is_ok());
+    assert_eq!(failed.evidence[0], from.reference(failure(from)).unwrap());
+    let [failed] = failed.statements.as_slice() else { panic!("one statement") };
+    failed.statement().sql.clone()
+}
+
+fn measured(local: &[&NativeProjection<'_>], episode: &DiagnosticEpisode) -> Option<DerivedParticipant> {
+    queries::of_incident(&IncidentReferences::new(local), episode).unwrap()
 }
 
 #[tokio::test]
@@ -172,7 +178,7 @@ async fn the_statement_is_not_lost_in_later_versions_when_the_first_capture_of_t
     assert_eq!(shown(&[&second], &versions[1], &second), text());
     assert_eq!(shown(&[&third], &versions[2], &third), text());
     // Nothing is left of the hour, so nothing can be said.
-    assert!(affected(&IncidentReferences::new(&[]), &versions[2]).unwrap().is_empty());
+    assert!(measured(&[], &versions[2]).is_none());
 }
 
 #[tokio::test]
@@ -214,7 +220,7 @@ async fn the_same_plan_id_with_another_compilation_never_supplies_the_statement(
     episode.latest = other.reference(failure(&other)).unwrap();
     assert_eq!(episode.latest.native_key, episode.first.native_key);
     assert_eq!(shown(&[&first, &other], &episode, &first), missing(NotCollected));
-    assert!(affected(&IncidentReferences::new(&[&other]), &episode).unwrap().is_empty());
+    assert!(measured(&[&other], &episode).is_none());
 }
 
 /// A request can go on to its next statement. What it runs later isn't what it ran when the incident began.
@@ -241,7 +247,11 @@ async fn a_later_poll_of_the_same_request_never_supplies_the_statement() {
     )
     .unwrap();
     episode.latest = later.reference(0).unwrap();
-    let statement = |local: &[&NativeProjection<'_>]| affected(&IncidentReferences::new(local), &episode).unwrap();
-    assert_eq!(statement(&[&first, &later])[0].evidence, [episode.first.clone()]);
-    assert!(statement(&[&later]).is_empty());
+    let roster = culprit_portable_roster::builtin_roster();
+    let taking_part = |local: &[&NativeProjection<'_>]| {
+        IncidentExplanations::new(local).for_episode_in(&episode, &roster).unwrap().explanation.participants
+    };
+    let both = taking_part(&[&first, &later]);
+    assert!(!both.is_empty() && both.evidence().all(|receipt| receipt.capture == episode.first.capture));
+    assert!(taking_part(&[&later]).is_empty());
 }

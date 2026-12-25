@@ -6,6 +6,7 @@ use culprit_model::{
     snapshot_options::SnapshotOptions,
 };
 use culprit_portable_roster::BuiltinPlan as Plan;
+use culprit_protocol::derived_diagnosis::participants::{DerivedParticipant, DerivedStatement};
 use culprit_workspace::reports::fixtures::ReportFixture;
 use std::sync::{Mutex, mpsc};
 
@@ -1051,18 +1052,13 @@ struct SweepWarehouse {
 impl SweepWarehouse {
     fn new(plan_canary: &str) -> Self {
         use culprit_core::telemetry::{SnapshotDataset, TelemetryCollection};
-        use culprit_core::{
-            DerivedIncident, DerivedIncidentQuery, IncidentReadReport, PublishedDatabaseResource, PublishedResources,
-        };
+        use culprit_core::{DerivedIncident, IncidentReadReport, PublishedDatabaseResource, PublishedResources};
         use culprit_model::{
             coverage::StateSourceCoverage,
             plan::{DefinitionPayload, digest},
             time::SourceContinuity,
         };
-        use culprit_model::{
-            derived_diagnosis::{DerivedAttributionStatus, DerivedDisplayContext},
-            plan::NodeKind,
-        };
+        use culprit_model::{derived_diagnosis::DerivedDisplayContext, plan::NodeKind};
         use culprit_protocol::{
             IncidentDatabaseSelector, IncidentReadGap, PublishedResourceCoverage, PublishedResourceGap,
             PublishedResourcePosition, PublishedResourceTime, WarehouseFleetFreshness, WarehouseFleetReport,
@@ -1125,17 +1121,11 @@ impl SweepWarehouse {
         entry.original = Some(ref_a.clone());
         let mut ref_b = ref_a.clone();
         ref_b.manifest_sha256 = "b".repeat(64);
-        let mssql_grammar = culprit_portable_roster::builtin_roster()
-            .require(&culprit_portable_roster::engine_ids::MSSQL)
-            .unwrap()
-            .grammar();
-        let query = DerivedIncidentQuery {
-            causal_role: None,
-            identity: None,
-            sql: DefinitionPayload::sql_with_grammar("SELECT name FROM dbo.orders", mssql_grammar),
-            caller: None,
-            evidence: vec![ref_a.clone()],
-        };
+        let statement =
+            DerivedStatement::new(DefinitionPayload::from_redacted_text("SELECT name FROM dbo.orders".into()));
+        let mut case = culprit_checks::case::Case::default();
+        case.add(DerivedParticipant::without_session(statement, None, ref_a.clone())).unwrap();
+        let case = case.judge();
         let messages: culprit_protocol::derived_diagnosis::messages::DerivedIncidentMessages = serde_json::from_str(
             include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/incident-history.sample.messages.json")),
         )
@@ -1148,6 +1138,7 @@ impl SweepWarehouse {
             discovery_complete: false,
             incidents: vec![DerivedIncident {
                 analysis_id: digest(b"sweep formatter analysis"),
+                engine: culprit_portable_roster::engine_ids::MSSQL,
                 database: Some(selector.database.clone()),
                 display: DerivedDisplayContext {
                     connection_alias: "saved-route".into(),
@@ -1158,15 +1149,11 @@ impl SweepWarehouse {
                 original_interval: None,
                 revision_reference: ref_a.clone(),
                 victim_summary: messages.victim_summary.render(),
-                affected_queries: vec![query.clone()],
-                culprit_queries: vec![],
-                candidate_queries: vec![query],
-                participants: Default::default(),
-                attribution_status: DerivedAttributionStatus::CandidatesOnly,
+                participants: case.participants,
+                attribution_status: case.status,
                 mechanism: None,
                 developer_action: messages.developer_action.render(),
                 verification: messages.verification.render(),
-                caller: None,
                 messages,
             }],
             analyses: vec![],

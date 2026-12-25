@@ -106,8 +106,8 @@ async fn prove(fixture: &mut OutputRetentionFixture<'_>, cancellation: &Cancella
     let grant_gold = synthesize(&reopened, &[&grant_hist], &[r_basis, r_grant])?;
     grant_gold.validate()?;
     let [grant_inc] = grant_gold.incidents.as_slice() else { panic!() };
-    assert_eq!(grant_inc.affected_queries.len(), 1);
-    assert!(grant_inc.culprit_queries.is_empty());
+    assert_eq!(grant_inc.with(Role::Affected).len(), 1);
+    assert!(grant_inc.blames_no_statement());
     assert!(grant_inc.mechanism.is_some());
 
     let resolved_output_rev = resolve_episode(r_recovered, &answered_output_ep, &policy)?;
@@ -178,9 +178,9 @@ async fn prove(fixture: &mut OutputRetentionFixture<'_>, cancellation: &Cancella
     let lock_gold = synthesize(&reopened, &[&lock_hist], &[r_basis, r_block])?;
     lock_gold.validate()?;
     let [lock_inc] = lock_gold.incidents.as_slice() else { panic!() };
-    assert_eq!(lock_inc.affected_queries.len(), 1);
-    assert!(!lock_inc.culprit_queries.is_empty());
-    assert!(lock_inc.culprit_queries.iter().all(|q| !q.sql.is_available()));
+    assert_eq!(lock_inc.with(Role::Affected).len(), 1);
+    assert_eq!(lock_inc.with(Role::HeadBlocker).len(), 1);
+    assert!(lock_inc.blames_no_statement());
 
     let resolved_lock_rev = resolve_episode(r_recovered, &answered_lock_rev.episode, &policy)?;
     let lock_res_hist = history_revision(resolved_lock_rev, 996_111).await;

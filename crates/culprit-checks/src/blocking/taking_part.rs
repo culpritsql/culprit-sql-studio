@@ -7,7 +7,7 @@ use culprit_model::{
     ActivityKey, Counter, Result,
     derived_diagnosis::{DerivedParticipantRole as Role, DerivedTransactionStart, DerivedUnseen, DerivedWaitBasis},
     plan::DefinitionPayload,
-    wait_resources::ObservedWaitResource,
+    wait_resources::{ObservedWaitResource, WaitResourceKind},
 };
 use culprit_protocol::{
     ActivityWaitOwner, DiagnosticEvidenceRef,
@@ -173,13 +173,6 @@ pub(crate) fn largest_that_fits(listing: impl Fn(usize) -> Result<DerivedPartici
     listed.find(|taken| taken.as_ref().map_or(true, DerivedParticipants::is_valid)).unwrap_or_else(|| listing(1))
 }
 
-/// The first poll and a later read of one request each show one moment. The first one counts, unless only the later one
-/// names somebody whom others waited for.
-pub fn first_that_names_a_blocker(first: DerivedParticipants, later: DerivedParticipants) -> DerivedParticipants {
-    let names = |taken: &DerivedParticipants| taken.edges.iter().any(|edge| edge.blocker_id().is_some());
-    if first.is_empty() || !names(&first) && names(&later) { later } else { first }
-}
-
 struct Case<'c, 'f, 'a, N, L> {
     seen: &'c SeenAt<'f, 'a, RequestPoint<N, L>>,
     groups: Vec<&'c WaitGroup<'a, RequestPoint<N, L>>>,
@@ -214,6 +207,7 @@ fn parties<'a, N: NativeSessionDetails, L: ActivityLock>(
         if node.waiters > 0 {
             let affected = only_row.filter(|row| waiting.iter().any(|one| one.key == row.key) && is_own_request(row));
             let position = match node.position {
+                _ if has_let_go_of_its_page(node, group) => Role::Context,
                 WaitPosition::Waits => Role::IntermediateBlocker,
                 WaitPosition::End => Role::HeadBlocker,
                 WaitPosition::LastKnown => Role::LastKnownBlocker,
@@ -235,6 +229,21 @@ fn parties<'a, N: NativeSessionDetails, L: ActivityLock>(
         }
     }
     found
+}
+
+/// A page in memory belongs to a session only while a statement works on it. If the session that the server names runs
+/// nothing, it doesn't have the page any more, and nothing says who does.
+fn has_let_go_of_its_page<N, L>(
+    node: &WaitNode<'_, RequestPoint<N, L>>,
+    group: &WaitGroup<'_, RequestPoint<N, L>>,
+) -> bool {
+    let waits_for_a_page = |row: &RequestPoint<N, L>| {
+        let resources = row.wait.as_ref().map(|wait| wait.identified_resources.as_slice()).unwrap_or_default();
+        !resources.is_empty() && resources.iter().all(|resource| resource.kind == WaitResourceKind::MemoryPage)
+    };
+    !node.rows.is_empty()
+        && node.rows.iter().all(|row| row.key.request.is_none())
+        && group.edges.iter().filter(|edge| edge.owner == Some(&node.party)).all(|edge| waits_for_a_page(edge.waiter))
 }
 
 fn waited(position: WaitPosition) -> Option<bool> {

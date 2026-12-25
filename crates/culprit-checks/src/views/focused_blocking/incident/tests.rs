@@ -128,7 +128,7 @@ fn an_idle_transaction_is_told_with_its_age() {
                 children: Vec::new(),
             },
         };
-        let mut explanation = IncidentExplanation::<()>::default();
+        let mut explanation = IncidentExplanation::default();
         explain_idle_transaction(&chain, &PROFILE, &mut explanation);
         explanation.victim_summary.unwrap().render()
     };

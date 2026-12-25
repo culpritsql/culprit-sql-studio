@@ -22,8 +22,6 @@ pub use incidents::DerivedIncident;
 pub mod messages;
 pub mod participants;
 pub use participants::DerivedParticipants;
-mod queries;
-pub use queries::{CachedStatementEvidence, DerivedCaller, DerivedIncidentQuery, DerivedQueryIdentity};
 pub mod validation;
 pub use changes::DerivedChange;
 pub use description::DerivedDiagnosisDescription;
@@ -34,7 +32,6 @@ pub const MAX_DERIVED_ROWS: usize = 4096;
 /// Bounds one redacted analytical row before the canonical destination envelope is added.
 pub const MAX_DERIVED_RECORD_BYTES: usize = 256 * 1024;
 pub const MAX_DERIVED_SQL_BYTES: usize = 64 * 1024;
-pub const MAX_DERIVED_QUERIES: usize = 32;
 pub const MAX_DERIVED_EVALUATION_BYTES: usize = 32 * 1024;
 pub const MAX_DERIVED_CHECK_STATES: usize = 512;
 

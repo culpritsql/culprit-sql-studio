@@ -18,12 +18,8 @@ use culprit_protocol::{
     synthesis_output_budget::OutputBudget,
 };
 
-pub type SynthesisOutput<P> = DerivedDiagnosis<
-    <P as SynthesisProjection>::Session,
-    <P as SynthesisProjection>::Cached,
-    <P as SynthesisProjection>::Finding,
-    <P as SynthesisProjection>::JobIdentity,
->;
+pub type SynthesisOutput<P> =
+    DerivedDiagnosis<<P as SynthesisProjection>::Finding, <P as SynthesisProjection>::JobIdentity>;
 
 /// The diagnosis, and what a later one has to know of these originals.
 pub struct Replayed<P: SynthesisProjection> {

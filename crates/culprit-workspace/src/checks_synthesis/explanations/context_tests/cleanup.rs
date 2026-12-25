@@ -143,10 +143,7 @@ async fn cleanup_originals_project_shared_cleanup_report_to_gold_without_inventi
         assert_eq!(incident.developer_action, expected_entry.investigation.as_str());
         assert!(incident.developer_action.contains(&expected_action), "{case:?}");
         assert_eq!(incident.verification, expected_entry.verify.as_str());
-        assert!(incident.affected_queries.is_empty());
-        assert!(incident.culprit_queries.is_empty());
-        assert!(incident.candidate_queries.is_empty());
-        assert!(incident.caller.is_none());
+        assert!(incident.participants.is_empty());
         assert_eq!(incident.attribution_status, DerivedAttributionStatus::Unestablished);
         for limitation in &expected_report.limitations {
             assert!(incident.entry.reasons.contains(limitation), "{case:?}: missing limitation {limitation}");
@@ -274,8 +271,7 @@ async fn cleanup_original_retains_sibling_pvs_skip_mechanisms_and_resolved_histo
     assert!(incident.verification.contains(&t!("view.cleanup.transaction.verify")));
     assert!(incident.verification.contains(&t!("view.cleanup.pvs.verify")));
     assert!(incident.entry.evidence.iter().any(|evidence| evidence.reference.as_ref() == Some(&pvs_reference)));
-    assert!(incident.culprit_queries.is_empty());
-    assert!(incident.affected_queries.is_empty());
+    assert!(incident.participants.is_empty());
 
     let missing = project(&[&revisions], vec![DerivedContextIssue::MissingOriginal]).unwrap();
     assert_eq!(missing.incidents[0].entry.lifecycle, DiagnosticLifecycle::Resolved);
@@ -298,9 +294,10 @@ async fn cleanup_original_combined_with_task_space_followup_retains_cleanup_mech
     );
     assert!(incident.developer_action.contains(&t!("view.cleanup.transaction.investigate_snapshot")));
     assert_eq!(incident.verification, t!("view.cleanup.transaction.verify"));
-    assert_eq!(incident.candidate_queries.len(), 2);
-    assert!(incident.culprit_queries.is_empty());
-    assert!(incident.affected_queries.is_empty());
+    assert_eq!(incident.participants.entries.len(), 1, "both tasks are of one request");
+    assert!(incident.participants.entries.iter().any(Ran::is_supported));
+    assert!(!incident.participants.entries.iter().any(Ran::is_responsible));
+    assert!(incident.with(Role::Affected).is_empty());
     assert_eq!(incident.attribution_status, DerivedAttributionStatus::CandidatesOnly);
     assert!(incident.entry.reasons.iter().any(|text| text.as_str() == t!("view.cleanup.limit.ownership")));
 }

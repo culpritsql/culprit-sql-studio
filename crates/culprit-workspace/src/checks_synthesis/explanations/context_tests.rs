@@ -5,7 +5,9 @@ use culprit_model::Counter;
 use culprit_model::plan::digest;
 use culprit_model::{
     coverage::SourceState,
-    derived_diagnosis::{DerivedAttributionStatus, DerivedContextIssue, DerivedDisplayContext},
+    derived_diagnosis::{
+        DerivedAttributionStatus, DerivedContextIssue, DerivedDisplayContext, DerivedParticipantRole as Role,
+    },
     error::Result,
     identity::{NativeIdentity, SessionLifecycle},
     plan::ActivityClient,
@@ -18,13 +20,17 @@ use culprit_mssql::{
 };
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_mysql_knowledge::request_work::MysqlStageObservation;
-use culprit_protocol::{DiagnosticAnalysisStatus, SourcePartition, TelemetryStream};
+use culprit_protocol::{
+    DiagnosticAnalysisStatus, SourcePartition, TelemetryStream,
+    derived_diagnosis::participants::{DerivedActor, DerivedParticipant},
+};
 mod cleanup;
 mod commit_log;
 mod readable_secondary_recovery;
 mod retained_failures;
 mod transaction_metadata;
 use super::*;
+use crate::checks_synthesis::case_reading::{Ran, TakingPart, judged};
 use crate::collected_evidence::RetainedEvidenceFixture as Fixture;
 use culprit_core::evidence::EvidenceCapture;
 
@@ -65,7 +71,7 @@ fn assert_reopened_response(
     mut saved: DiagnosticEpisode,
     result: &EvidenceCapture,
     alter: impl FnOnce(&mut SourceReadAnswer),
-) -> culprit_core::retained_synthesis::checks_synthesis::explanations::Explanation {
+) -> culprit_checks::case::JudgedExplanation {
     let original = result.verified_original().unwrap();
     let replay = |episode: &DiagnosticEpisode| {
         IncidentExplanations::new(&[&original]).for_episode_in(episode, crate::fixture_admission::fixture_roster())
@@ -96,14 +102,10 @@ fn native_caller(request: &mut ActivityObservation) {
         native: None,
     }));
 }
-fn assert_native_caller(query: &DerivedIncidentQuery) {
-    let caller = query.caller.as_ref().unwrap();
-    assert!(caller.is_valid());
-    assert_eq!(caller.client.as_ref().unwrap().application.as_deref(), Some("db-reported-application"));
-    let session = caller.session_context.as_ref().unwrap();
-    assert_eq!(session.client_library.as_deref(), Some("db-reported-library"));
-    assert!(session.native.is_none(), "an unknown native session database stays unknown");
-    assert!(query.evidence.contains(&caller.evidence));
+fn assert_native_caller(participant: &DerivedParticipant) {
+    assert_eq!(participant.client.as_ref().unwrap().application.as_deref(), Some("db-reported-application"));
+    assert_eq!(participant.client_library.as_deref(), Some("db-reported-library"));
+    assert!(matches!(participant.actor, Some(DerivedActor::Activity(_))));
 }
 
 fn operational_original(capture: &EvidenceCapture) -> Result<culprit_core::telemetry::CapturedOperationalRead> {
@@ -338,20 +340,16 @@ async fn task_point_incident_uses_its_authenticated_activity_parent_for_the_vict
     let revisions = history(episode, 850_003).await;
     let output = project(&[&revisions, &activity, &pages], vec![]).unwrap();
     let incident = &output.incidents[0];
-    assert_eq!(incident.affected_queries.len(), 1);
-    let affected = &incident.affected_queries[0];
-    assert_eq!(affected.evidence, vec![parent]);
-    assert!(matches!(&affected.identity, Some(DerivedQueryIdentity::Activity { actor, .. }) if actor==&waiter.key));
+    let affected = incident.only(Role::Affected);
+    assert_eq!(affected.receipts().collect::<Vec<_>>(), [&parent]);
+    assert_eq!(affected.actor, Some(DerivedActor::Activity(waiter.key.clone())));
     assert_native_caller(affected);
-    assert!(affected.causal_role.is_none());
-    assert!(incident.culprit_queries.is_empty());
+    assert!(incident.others().is_empty());
     assert_eq!(incident.attribution_status, DerivedAttributionStatus::Unestablished);
-    assert!(incident.caller.is_some());
     let wrong_revision = history(wrong_episode, 850_004).await;
     assert!(project(&[&wrong_revision, &activity, &pages], vec![]).is_err());
     let missing = project(&[&revisions, &pages], vec![DerivedContextIssue::MissingOriginal]).unwrap();
-    assert!(missing.incidents[0].affected_queries.is_empty());
-    assert!(missing.incidents[0].caller.is_none());
+    assert!(missing.incidents[0].participants.is_empty());
     let TelemetryRecord::Activity(changed) = &mut changed_records[0] else { panic!() };
     changed.key.session.generation = "a-different-native-login".into();
     let changed = retained(changed_source, changed_records, 850_001).await;
@@ -491,20 +489,18 @@ async fn completed_tempdb_answer_retains_only_its_exact_checked_native_requests_
         let revisions = history(answered(episode, answer), 860_003).await;
         let output = project(&[&revisions, &basis, &result], vec![]).unwrap();
         let incident = &output.incidents[0];
-        assert_eq!(incident.candidate_queries.len(), checked.len());
-        assert!(incident.affected_queries.is_empty(), "an old cleanup boundary does not identify a victim query");
-        assert!(incident.culprit_queries.is_empty(), "task counters never prove an allocating culprit");
+        let [participant] = incident.participants.entries.as_slice() else { panic!("both tasks are of one request") };
+        assert!(incident.with(Role::Affected).is_empty(), "an old cleanup boundary does not identify a victim query");
         assert_eq!(incident.attribution_status, DerivedAttributionStatus::CandidatesOnly);
-        for query in &incident.candidate_queries {
-            assert!(query.causal_role.is_none());
-            assert_eq!(query.evidence.len(), 1);
-            assert!(checked.contains(&query.evidence[0]));
-            assert_native_caller(query);
-            assert!(matches!(query.identity, Some(DerivedQueryIdentity::Activity { statement: Some(_), .. })));
-        }
+        assert!(!participant.is_responsible(), "task counters never prove which statement took the pages");
+        let receipts = participant.receipts().collect::<Vec<_>>();
+        assert!(checked.iter().all(|task| receipts.contains(&task)), "{receipts:?}");
+        assert!(receipts.iter().all(|receipt| checked.contains(receipt)), "{receipts:?}");
+        assert_native_caller(participant);
+        assert!(participant.statements.iter().all(|known| known.statement().identity.is_some()));
         assert_eq!(incident.entry.analysis, DiagnosticAnalysisStatus::Recorded);
         let missing = project(&[&revisions, &basis], vec![DerivedContextIssue::MissingOriginal]).unwrap();
-        assert!(missing.incidents[0].candidate_queries.is_empty());
+        assert!(missing.incidents[0].participants.is_empty());
         assert_eq!(missing.incidents[0].attribution_status, DerivedAttributionStatus::Unestablished);
         assert!(!missing.incidents[0].entry.reasons.is_empty());
     }
@@ -539,7 +535,7 @@ async fn reopened_task_allocations_and_checked_requests_do_not_depend_on_the_cle
         let saved = answered(episode.clone(), answer);
         IncidentExplanations::new(&[&original]).for_episode_in(&saved, crate::fixture_admission::fixture_roster())
     };
-    assert_eq!(replay(answer.clone()).unwrap().candidates.len(), 2);
+    assert_eq!(replay(answer.clone()).unwrap().taking_part().entries.len(), 1, "both tasks are of one request");
 
     let mut omitted = answer.clone();
     omitted.checked_task_context_count -= 1;
@@ -613,10 +609,10 @@ async fn a_missing_first_task_row_does_not_hide_an_independently_authenticated_c
     let output = project(&[&revisions, &basis, &partial], vec![]).unwrap();
     assert!(!output.description.input_read_complete);
     let incident = &output.incidents[0];
-    assert_eq!(incident.candidate_queries.len(), 1);
-    assert_eq!(incident.candidate_queries[0].evidence, vec![checked[1].clone()]);
-    assert_native_caller(&incident.candidate_queries[0]);
-    assert!(incident.culprit_queries.is_empty());
+    let [visible] = incident.participants.entries.as_slice() else { panic!("{:?}", incident.participants) };
+    assert_eq!(visible.receipts().collect::<Vec<_>>(), [&checked[1]]);
+    assert_native_caller(visible);
+    assert!(!visible.is_responsible());
 
     // The visible peer's allocation is still conclusive even if another row is missing.
     use culprit_mssql::source_read::temporary::{TemporaryResourceContribution, TemporaryResourceMechanism};
@@ -656,12 +652,12 @@ async fn request_memory_candidates_preserve_native_session_context_without_bypas
             &roster,
         )
         .unwrap();
-        assert_eq!(explanation.candidates.len(), expected, "{case:?}");
-        for query in &explanation.candidates {
-            assert_native_caller(query);
-            assert!(query.causal_role.is_none());
+        let contributors = explanation.with(Role::Contributor);
+        assert_eq!(contributors.len(), expected, "{case:?}");
+        for contributor in contributors {
+            assert_native_caller(contributor);
+            assert!(contributor.is_supported());
         }
-        assert!(explanation.culprits.iter().all(|query| query.causal_role.is_some()));
     }
 }
 
@@ -686,16 +682,17 @@ async fn holder_candidates_retain_the_same_native_caller_but_task_only_points_do
         }
         let captured = retained(source, records, 880_001).await;
         let original = captured.verified_original().unwrap();
-        let explanation = holders(&original, 0).unwrap();
-        assert_eq!(explanation.candidates.len(), expected);
-        assert_eq!(explanation.culprits.len(), expected);
-        for query in &explanation.candidates {
-            assert_native_caller(query);
-            assert!(query.causal_role.is_none());
-        }
-        for culprit in &explanation.culprits {
-            assert_native_caller(culprit);
-            assert!(!culprit.sql.is_available());
+        // Each of the two looks names whom it found. The case joins them.
+        let case_of_both = judged(&holders(&original, 0).unwrap());
+        let holders = case_of_both.with(Role::Holder);
+        assert_eq!(holders.len(), expected);
+        assert_eq!(case_of_both.others().len(), expected);
+        for holder in holders {
+            assert_native_caller(holder);
+            assert!(
+                holder.is_responsible(),
+                "SQL Server named the task, and the page is held only while its statement works"
+            );
         }
     }
 }
@@ -727,29 +724,27 @@ async fn selected_writers_keep_native_caller_context_as_candidates_even_when_tar
             culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap(),
         )
         .unwrap();
-        assert_eq!(explanation.candidates.len(), if case == PageWriterCase::TargetWriter { 2 } else { 0 });
-        assert!(explanation.culprits.is_empty(), "selected object/index writes are not page-latch ownership");
-        for query in &explanation.candidates {
-            assert_native_caller(query);
-            assert!(query.causal_role.is_none());
+        let entries = &explanation.participants.entries;
+        assert_eq!(entries.len(), if case == PageWriterCase::TargetWriter { 2 } else { 0 });
+        for participant in entries {
+            assert_native_caller(participant);
+            assert!(!participant.is_responsible(), "selected object/index writes are not page-latch ownership");
         }
     }
 }
 
 #[tokio::test]
-async fn compiler_admission_keeps_canonical_ownership_limits_without_naming_gateway_rows_as_culprits() {
+async fn compiler_admission_keeps_canonical_ownership_limits_without_naming_gateway_rows() {
     let (source, records) = crate::capture_fixtures::investigations::compiler_admission::compiler_admission_evidence();
     let captured = retained(source, records, 900_001).await;
     let original = captured.verified_original().unwrap();
     assert!(compilation(&original, original.records().len()).is_err());
     let explanation = compilation(&original, 0).unwrap();
-    let [waiter] = explanation.candidates.as_slice() else { panic!("the request that waited is the only candidate") };
-    assert_eq!(waiter.evidence, [original.reference(0).unwrap()]);
-    assert!(waiter.sql.is_available());
-    assert!(waiter.causal_role.is_none());
+    let [waiter] = explanation.participants.entries.as_slice() else { panic!("only the request that waited") };
+    assert_eq!(waiter.receipts().collect::<Vec<_>>(), [&original.reference(0).unwrap()]);
+    assert!(waiter.is(Role::Affected) && waiter.sql().is_some());
     let gateway = compilation(&original, 1).unwrap();
-    assert!(gateway.candidates.is_empty() && gateway.culprits.is_empty());
-    assert!(explanation.culprits.is_empty());
+    assert!(gateway.participants.is_empty());
     assert!(explanation.limitations.contains(&culprit_model::message!("view.compiler_admission.limit.ownership")));
     assert!(explanation.limitations.contains(&culprit_model::message!("view.compiler_admission.limit.clock")));
     assert!(explanation.mechanism.is_some());
@@ -785,9 +780,8 @@ async fn current_request_work_preserves_native_coverage_limits_without_inventing
     let explanation = current_work(&original, 0, owner, &roster).unwrap();
     assert!(!report.limitations.is_empty());
     assert_eq!(explanation.limitations, report.limitations.iter().map(|text| text.message()).collect::<Vec<_>>());
-    assert!(explanation.candidates.is_empty());
-    assert!(explanation.culprits.is_empty());
-    assert_eq!(explanation.attribution_status(), DerivedAttributionStatus::Unestablished);
+    assert!(explanation.participants.is_empty());
+    assert_eq!(judged(&explanation).verdict.status, DerivedAttributionStatus::Unestablished);
 }
 
 #[tokio::test]
@@ -813,7 +807,7 @@ async fn archived_long_request_uses_the_timer_of_its_own_disk_temporary_stage() 
     let measured =
         t!("view.current_request_work.stage.disk_temp_timed", elapsed = culprit_model::format::duration(250.0));
     assert!(explanation.mechanism.unwrap().render().contains(&measured));
-    assert!(explanation.culprits.is_empty());
+    assert!(explanation.participants.is_empty());
 }
 
 mod execution_profiles;

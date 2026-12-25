@@ -159,22 +159,16 @@ async fn prove(fixture: &mut WorkerStarvationFixture<'_>, cancellation: &Cancell
     let active_gold = synthesize(&reopened, &[&active_hist], &[r_basis, r_worker])?;
     active_gold.validate()?;
     let [active_inc] = active_gold.incidents.as_slice() else { panic!() };
-    assert_eq!(active_inc.attribution_status, DerivedAttributionStatus::CandidatesOnly);
+    assert_eq!(active_inc.attribution_status, DerivedAttributionStatus::Unestablished);
+    let others = active_inc.others();
     assert!(
-        active_inc.culprit_queries.is_empty(),
-        "once the transient queue drains before census, sustained holders remain candidates rather than false culprits"
+        others.iter().all(|other| other.roles == [Role::Context].into()),
+        "once the transient queue drains before census, sustained holders are shown and not blamed"
     );
-    assert!(!active_inc.candidate_queries.is_empty());
-    assert!(active_inc.candidate_queries.iter().any(|q| {
-        q.causal_role.is_none()
-            && q.caller.as_ref().and_then(|c| c.client.as_ref()).and_then(|cl| cl.application.as_deref())
-                == Some(WORKER_PARALLEL_APP)
-    }));
-    assert!(active_inc.candidate_queries.iter().any(|q| {
-        q.causal_role.is_none()
-            && q.caller.as_ref().and_then(|c| c.client.as_ref()).and_then(|cl| cl.application.as_deref())
-                == Some(WORKER_LOCK_WAITER_APP)
-    }));
+    for name in [WORKER_PARALLEL_APP, WORKER_LOCK_WAITER_APP] {
+        let is_it = |client: &ActivityClient| client.application.as_deref() == Some(name);
+        assert!(others.iter().any(|other| other.client.as_ref().is_some_and(is_it)), "{name}");
+    }
     assert!(active_inc.mechanism.as_ref().unwrap().contains(report.summary.as_str()));
     assert!(active_inc.entry.reasons.iter().any(|reason| reason == &t!("view.worker_starvation.units")));
 
@@ -196,7 +190,7 @@ async fn prove(fixture: &mut WorkerStarvationFixture<'_>, cancellation: &Cancell
     stopped_gold.validate()?;
     let [stopped_inc] = stopped_gold.incidents.as_slice() else { panic!() };
     assert_eq!(stopped_inc.entry.lifecycle, DiagnosticLifecycle::Uncertain);
-    assert!(stopped_inc.culprit_queries.is_empty() && stopped_inc.candidate_queries.is_empty());
+    assert!(stopped_inc.others().is_empty());
     assert!(
         stopped_inc
             .entry

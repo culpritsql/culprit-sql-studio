@@ -51,7 +51,7 @@ Two complete replication captures within an hour can show growth in retained Pos
 
 | Table | Contents |
 |---|---|
-| `CulpritIncidentsV1` | Recorded incident updates, victim summary, affected and culprit queries, candidates, mechanism, developer action and verification |
+| `CulpritIncidentsV1` | Recorded incident updates, victim summary, who and what took part with which SQL, who waited for whom, how far the cause is known, mechanism, developer action and verification |
 | `CulpritFindingsV1` | Ranked findings from supported original query history or Settings captures, with exact input references and explicit check coverage |
 | `CulpritChangesV1` | The shared change-event contract; unavailable comparisons remain explicit in output coverage |
 
@@ -107,8 +107,8 @@ the operating-system keychain. Archive metadata is saved separately in `warehous
 
 Choose a published database observation and a UTC time to inspect its retained incidents and revision history.
 Optional acquisition bounds narrow resource discovery; they do not replace independently recorded native clocks.
-The view keeps affected queries, evidenced culprits, candidates, database-reported callers, actions and verification
-separate. Coverage details start folded. Missing or incomplete evidence remains explicit. Reads use the same
+The view shows who and what took part, with the client that the database reported, their statements and who waited for
+whom. It says of each statement what it may be used for. Coverage details start folded. Missing or incomplete evidence remains explicit. Reads use the same
 bounded evidence service as CLI and MCP and never fall back to a production connection.
 
 ### Browser archive viewer

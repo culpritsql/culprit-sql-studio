@@ -131,7 +131,8 @@ async fn a_throttled_log_write_names_the_component_that_allowed_the_least() {
         .transition_source_read(&focus, SourceReadStageState::Answered { answer: Box::new(answer) })
         .unwrap();
     let roster = culprit_portable_roster::builtin_roster();
-    let explanation = IncidentExplanations::new(&[&poll, &read]).for_episode_in(&answered, &roster).unwrap();
+    let explanation =
+        IncidentExplanations::new(&[&poll, &read]).for_episode_in(&answered, &roster).unwrap().explanation;
     let mechanism = explanation.mechanism.expect("the component's limit").render();
     assert!(mechanism.contains("allows 12.0 MB/s of new log") && mechanism.contains("100 MB/s"), "{mechanism}");
     assert!(!mechanism.contains("not known"), "{mechanism}");
@@ -139,7 +140,7 @@ async fn a_throttled_log_write_names_the_component_that_allowed_the_least() {
     let victim = explanation.victim_summary.expect("the request that waited").render();
     assert!(victim.contains("how fast the database may write its log (LOG_RATE_GOVERNOR)"), "{victim}");
 
-    let open = IncidentExplanations::new(&[&poll]).for_episode_in(&episode, &roster).unwrap();
+    let open = IncidentExplanations::new(&[&poll]).for_episode_in(&episode, &roster).unwrap().explanation;
     assert_eq!(open.victim_summary.unwrap().render(), victim);
     let mechanism = open.mechanism.unwrap().render();
     assert!(mechanism.starts_with("The cause of this wait is not known yet."), "{mechanism}");
