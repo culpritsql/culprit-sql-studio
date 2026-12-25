@@ -4,6 +4,8 @@ use super::*;
 use culprit_model::MeasurementScope;
 
 const IN_TIME: u64 = 75;
+/// How many databases each pool has.
+const POOLS: [&[usize]; 6] = [&[1], &[2], &[3], &[1, 1, 1, 1, 1], &[2, 2, 1], &[3, 3]];
 
 /// Databases with an activity and a deadlock poll every minute, as many in each pool as `pools` says.
 fn databases(pools: &[usize]) -> FleetInventory {
@@ -28,8 +30,10 @@ fn is_activity(work: &Work) -> bool {
 
 #[derive(Default)]
 struct Beside {
-    /// The longest time from the end of a poll to the first question about what it found.
-    question: u64,
+    /// The time from the end of a poll to the question about what it found, for the first question after a start.
+    first_question: Option<u64>,
+    /// The longest such time of all later questions.
+    later_question: u64,
     /// The longest time from one start of an activity poll to its next, and the same for the deadlock polls.
     gaps: [u64; 2],
     asked: u64,
@@ -63,7 +67,12 @@ fn replay(pools: &[usize], [poll_takes, question_takes]: [u64; 2], finds_every: 
         match work {
             Work::Focused(question) => {
                 let (_, found) = open.as_mut().expect("a lock wait");
-                seen.question = seen.question.max(found.take().map_or(0, |found| now - found));
+                let waited = found.take().map_or(0, |found| now - found);
+                if seen.first_question.is_none() {
+                    seen.first_question = Some(waited);
+                } else {
+                    seen.later_question = seen.later_question.max(waited);
+                }
                 now += question_takes;
                 if refused {
                     refusals += 1;
@@ -112,18 +121,36 @@ fn replay(pools: &[usize], [poll_takes, question_takes]: [u64; 2], finds_every: 
     seen
 }
 
+/// Nobody knows yet how long such a question takes, so its whole time limit counts. If a poll could then be too late,
+/// the polls that are due go first.
 #[test]
-fn the_first_question_about_a_lock_wait_starts_within_ten_seconds_of_its_poll() {
-    for pools in [&[1][..], &[2], &[3], &[1, 1, 1, 1, 1], &[2, 2, 1], &[3, 3]] {
+fn the_first_question_after_a_start_may_wait_for_the_polls_that_are_due() {
+    for pools in POOLS {
         for poll_takes in [1, 2] {
             let seen = two_hours(pools, poll_takes, 2);
-            let gap = seen.longest_gap();
-            println!("{pools:?} databases, polls of {poll_takes} s: question after {} s, gap {gap} s", seen.question);
-            assert!(seen.asked > 15);
-            assert!(seen.question <= 10, "{pools:?}: {} s after the poll", seen.question);
+            let (waited, gap) = (seen.first_question.expect("a question"), seen.longest_gap());
+            println!("{pools:?} databases, polls of {poll_takes} s: first question after {waited} s, gap {gap} s");
+            assert!(waited < 60, "{pools:?}: {waited} s after the poll, so its database was polled again before");
             assert!(gap <= IN_TIME, "{pools:?}: {gap} s without a poll");
         }
     }
+}
+
+#[test]
+fn every_later_question_about_a_lock_wait_starts_within_ten_seconds_of_its_poll() {
+    let mut longest = 0;
+    for pools in POOLS {
+        for poll_takes in [1, 2] {
+            let seen = two_hours(pools, poll_takes, 2);
+            let (waited, gap) = (seen.later_question, seen.longest_gap());
+            println!("{pools:?} databases, polls of {poll_takes} s: later questions after {waited} s, gap {gap} s");
+            longest = longest.max(waited);
+            assert!(seen.asked > 15);
+            assert!(gap <= IN_TIME, "{pools:?}: {gap} s without a poll");
+        }
+    }
+    println!("the longest time that a later question waited: {longest} s");
+    assert!(longest <= 10, "{longest} s after the poll");
 }
 
 /// The questions here may take 12 seconds with their start and their end. One that has taken all of them could make a poll
@@ -131,10 +158,15 @@ fn the_first_question_about_a_lock_wait_starts_within_ten_seconds_of_its_poll() 
 #[test]
 fn a_question_that_would_make_a_poll_too_late_waits_for_the_polls() {
     for pools in [&[2][..], &[3]] {
-        let seen = two_hours(pools, 1, 12);
-        let gap = seen.longest_gap();
-        println!("{pools:?} databases, questions of 12 s: after {} s, longest gap {gap} s", seen.question);
-        assert!(gap <= IN_TIME, "{pools:?}: {gap} s without a poll");
+        for poll_takes in [1, 2] {
+            let seen = two_hours(pools, poll_takes, 12);
+            let gap = seen.longest_gap();
+            println!(
+                "{pools:?} databases, polls of {poll_takes} s, questions of 12 s: after {} s, longest gap {gap} s",
+                seen.later_question
+            );
+            assert!(gap <= IN_TIME, "{pools:?}: {gap} s without a poll");
+        }
     }
 }
 
@@ -160,7 +192,7 @@ fn new_lock_waits_that_are_all_refused_cost_a_deadlock_poll_one_rest_at_most() {
 }
 
 /// What starts first after the second activity poll of a database, which finds these lock waits. The deadlock poll is due
-/// by then.
+/// by then. The first poll has found one too, so the collector knows how long such a question takes.
 fn after_the_second_poll(
     fleet: &FleetInventory,
     waits: impl Fn(u64) -> Vec<FocusedJob>,
@@ -168,13 +200,27 @@ fn after_the_second_poll(
     prepare: impl FnOnce(&mut Scheduler),
 ) -> Vec<Work> {
     let (mut scheduler, mut state) = initialize(fleet);
-    let (mut now, mut polled) = (0, 0);
+    let (mut now, mut polled, mut was_asked) = (0, 0, false);
     while polled < 2 {
         now += scheduler.wait(seconds(now)).as_secs_f64().ceil() as u64;
-        let work = reserve(&mut scheduler, &mut state, now);
-        finish(&mut scheduler, &mut state, now, Outcome::Complete);
-        polled += u32::from(is_activity(&work) && matches!(work, Work::Scheduled(poll) if poll.target == "0"));
+        match reserve(&mut scheduler, &mut state, now) {
+            Work::Focused(question) => {
+                was_asked = true;
+                let outcome = Outcome::FocusedComplete { result: result(&question.key) };
+                finish(&mut scheduler, &mut state, now, outcome);
+            }
+            work => {
+                finish(&mut scheduler, &mut state, now, Outcome::Complete);
+                if is_activity(&work) && matches!(work, Work::Scheduled(poll) if poll.target == "0") {
+                    polled += 1;
+                    if polled == 1 {
+                        enqueue(&mut scheduler, &mut state, lock_wait(fleet, "earlier", now), now);
+                    }
+                }
+            }
+        }
     }
+    assert!(was_asked, "nobody knows how long a question takes");
     for question in waits(now) {
         enqueue(&mut scheduler, &mut state, question, now);
     }
