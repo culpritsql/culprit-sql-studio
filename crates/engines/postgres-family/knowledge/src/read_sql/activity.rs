@@ -564,6 +564,20 @@ mod tests {
         }
     }
 
+    /// No poll may take more than 10,000 rows. So one row more, the usual sign that there are others, can't arrive.
+    #[test]
+    fn a_full_poll_at_the_highest_limit_counts_as_cut_off() {
+        let limited = |limit: usize, rows: usize| {
+            let sessions = (0..rows).map(|_| actor(NOW, Some("7"), "active")).collect();
+            let grammar = culprit_yugabyte_portable::PROFILE.grammar();
+            ready(acquire("42", grammar, limit, |_| std::future::ready(Ok(sessions)))).unwrap().limited
+        };
+        assert!(limited(10_000, 10_000));
+        assert!(!limited(10_000, 9_999));
+        assert!(!limited(9_999, 9_999), "one row more would have told");
+        assert!(limited(9_999, 10_000));
+    }
+
     #[test]
     fn a_lock_wait_says_how_long_it_lasts_and_one_that_just_began_stays_unknown() {
         for (started, expected) in [(Some("1400"), Some(1_400)), (Some("0"), Some(0)), (None, None)] {

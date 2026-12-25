@@ -381,6 +381,20 @@ mod tests {
         }
     }
 
+    /// Both came with PostgreSQL 14.
+    #[test]
+    fn a_poll_asks_for_statement_ids_and_for_the_start_of_lock_waits_from_version_14_on() {
+        let asks = |version| {
+            let sql = poll_sql(version, 501);
+            (sql.contains("a.query_id::text AS query_id"), sql.contains("waitstart"))
+        };
+        assert_eq!(asks(139_999), (false, false));
+        assert_eq!(asks(140_000), (true, true));
+        let owners =
+            |version| blocking_owner_context_sql(version, &[7].into()).contains("a.query_id::text AS query_id");
+        assert!(!owners(139_999) && owners(140_000));
+    }
+
     #[test]
     fn active_waits_filters_active_backends_splits_wait_events_defaults_cpu_and_sorts_by_tasks() {
         let sessions = vec![

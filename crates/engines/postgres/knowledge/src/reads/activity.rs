@@ -99,3 +99,6 @@ pub async fn capture<R: QueryRead>(
     };
     Ok(ActivityFrame { context, snapshot, rows: observations })
 }
+
+#[cfg(test)]
+mod tests;
