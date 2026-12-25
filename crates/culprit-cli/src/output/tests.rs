@@ -667,6 +667,56 @@ fn cli_error_diagnostics_render_a_typed_retry_delay() {
 }
 
 #[test]
+fn a_read_that_ended_early_says_where_it_was_and_what_took_the_time() {
+    use culprit_model::error::{ReadStep, StepTime, StoppedRead, StoppedStatement, TimeLimit};
+    let statement = StoppedStatement {
+        template_id: "sample-template".into(),
+        elapsed_ms: 1_000.0,
+        first_row_ms: None,
+        round_trip_ms: Some(20.0),
+    };
+    let read = StoppedRead {
+        step: Some(ReadStep::Page),
+        page: Some(2),
+        statement: Some(statement.clone()),
+        limit: Some(TimeLimit::Statement),
+        stop_confirmed: true,
+        steps: vec![
+            StepTime { step: ReadStep::Describe, elapsed_ms: 400.0 },
+            StepTime { step: ReadStep::Page, elapsed_ms: 1_200.0 },
+        ],
+    };
+    let lines = |read| {
+        diagnostic_lines(Error::internal("unchanged").with_stopped_read(Some(read)).diagnostic()).collect::<Vec<_>>()
+    };
+    assert_eq!(
+        lines(read.clone()),
+        [
+            "The read stopped at page 2.",
+            "One statement reached its time limit.",
+            "Statement sample-template ran for 1.0 s and sent no row.",
+            "Time for each part: database and load 400 ms · pages 1.2 s",
+            "The server has confirmed that the read is over.",
+        ]
+    );
+    let statement = StoppedStatement { first_row_ms: Some(30.0), ..statement };
+    let late = StoppedRead { limit: Some(TimeLimit::Capture), statement: Some(statement), ..read.clone() };
+    assert_eq!(
+        lines(late)[1..3],
+        [
+            "The whole read reached its time limit.",
+            "Statement sample-template ran for 1.0 s. Its first row came after 30 ms.",
+        ]
+    );
+    // Without a word from the provider only what the collector saw itself is left.
+    let silent = StoppedRead { stop_confirmed: false, ..StoppedRead::at_limit(TimeLimit::Capture) };
+    assert_eq!(
+        lines(silent),
+        ["The whole read reached its time limit.", "The server hasn't confirmed that the read is over."]
+    );
+}
+
+#[test]
 fn cli_storage_diagnostics_use_the_admitted_namespace_display() {
     let (kind, native) = StorageCode::classify_local_journal(13).unwrap();
     let error = Error::internal("unchanged").with_class(FailureClass::Io { kind, code: Some(native) });
