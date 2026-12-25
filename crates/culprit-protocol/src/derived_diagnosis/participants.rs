@@ -21,7 +21,7 @@ use culprit_model::{
     error_detail::DeliveryProblem,
     identity::{NativeActivityIdentity, SharedResourceKind},
     locate_error,
-    plan::ActivityClient,
+    plan::{ActivityClient, DefinitionPayload},
     valid_digest,
     wait_resources::ObservedWaitResource,
 };
@@ -35,11 +35,11 @@ mod statements;
 #[cfg(test)]
 mod tests;
 
-pub use limits::{MAX_PARTICIPANT_BYTES, MAX_PARTICIPANTS, MAX_SHARED_WAITS, MAX_WAIT_EDGES};
+pub use limits::{MAX_NARROWED_STATEMENTS, MAX_PARTICIPANT_BYTES, MAX_PARTICIPANTS, MAX_SHARED_WAITS, MAX_WAIT_EDGES};
 pub use parts::{DerivedPartProof, ResponsiblePart};
 pub use statements::{
-    DerivedHistoryMatch, DerivedHistoryPlan, DerivedParticipantStatement, DerivedStatement, DerivedStatementIdentity,
-    DerivedStatementProof, DerivedStatementSupport, DerivedTransactionBasis, ResponsibleStatement,
+    DerivedHistoryMatch, DerivedHistoryPlan, DerivedNarrowing, DerivedParticipantStatement, DerivedStatement,
+    DerivedStatementIdentity, DerivedStatementProof, DerivedStatementSupport, DerivedUnproven, ResponsibleStatement,
 };
 
 /// The description of a resource can have thousands of characters.
@@ -78,6 +78,10 @@ pub struct DerivedParticipant {
     /// What each reading saw of it. Empty if others only named it.
     pub sightings: Vec<DerivedSighting>,
     pub statements: Vec<DerivedParticipantStatement>,
+    /// For an object that others waited for, the few statements that can have taken its lock.
+    pub narrowed: Vec<DerivedNarrowing>,
+    /// Why none of its statements could be proven, if somebody tried.
+    pub unproven: Option<DerivedUnproven>,
     pub client: Option<ActivityClient>,
     pub client_library: Option<ClientName>,
     pub client_process_id: Option<String>,
@@ -117,6 +121,11 @@ pub struct DerivedSighting {
     pub database: Option<String>,
     /// How long its request had run.
     pub elapsed_ms: Option<Counter>,
+    /// How long ago the request before the current one had started, or the last one of a session that runs nothing.
+    pub last_request_started_ms: Option<Counter>,
+    /// How long ago its last request had ended. For a session that runs nothing, that is how long it has been idle.
+    pub last_request_ended_ms: Option<Counter>,
+    pub logged_in_ms: Option<Counter>,
     /// What it waited for, with or without somebody who held it.
     pub wait: Option<DerivedSightingWait>,
     pub transaction: Option<DerivedTransaction>,
@@ -266,6 +275,8 @@ impl DerivedParticipant {
             roles: roles.into_iter().collect(),
             sightings: Vec::new(),
             statements: Vec::new(),
+            narrowed: Vec::new(),
+            unproven: None,
             client: None,
             client_library: None,
             client_process_id: None,
@@ -307,6 +318,9 @@ impl DerivedParticipant {
             command: text(row.command.as_ref()),
             database: text(row.database.as_ref()),
             elapsed_ms: row.elapsed_ms,
+            last_request_started_ms: row.last_request_age_ms,
+            last_request_ended_ms: row.session_context.as_ref().and_then(|session| session.last_request_end_age_ms),
+            logged_in_ms: row.session_context.as_ref().and_then(|session| session.login_age_ms),
             wait: row.request_wait().map(|wait| DerivedSightingWait {
                 wait_type: text(wait.native_type.as_ref()),
                 resources: wait.identified_resources.clone(),
@@ -344,6 +358,21 @@ impl DerivedParticipant {
             .map(|sighting| &sighting.evidence)
             .chain(&self.evidence)
             .chain(self.statements.iter().flat_map(DerivedParticipantStatement::evidence))
+            .chain(self.narrowed.iter().flat_map(DerivedNarrowing::receipts))
+    }
+
+    /// Every text of a statement or a batch, as far as they were read.
+    pub fn texts_mut(&mut self) -> impl Iterator<Item = &mut DefinitionPayload> {
+        let narrowed = self.narrowed.iter_mut().flat_map(|narrowing| &mut narrowing.statements);
+        self.statements
+            .iter_mut()
+            .flat_map(DerivedParticipantStatement::texts_mut)
+            .chain(narrowed.flat_map(DerivedStatement::texts_mut))
+    }
+
+    fn known_statements(&self) -> impl Iterator<Item = &DerivedStatement> {
+        let narrowed = self.narrowed.iter().flat_map(|narrowing| &narrowing.statements);
+        self.statements.iter().map(DerivedParticipantStatement::statement).chain(narrowed)
     }
 
     fn hide_secrets(&mut self) {
@@ -361,6 +390,8 @@ impl DerivedParticipant {
             && self.actor.as_ref().is_none_or(DerivedActor::is_valid)
             && self.sightings.iter().all(DerivedSighting::is_valid)
             && self.statements.iter().all(DerivedParticipantStatement::is_valid)
+            && self.narrowed.iter().all(DerivedNarrowing::is_valid)
+            && self.unproven.as_ref().is_none_or(DerivedUnproven::is_valid)
             && self.client.as_ref().is_none_or(ActivityClient::is_valid)
             && self.client_library.as_deref().is_none_or(|library| library.len() <= MAX_TEXT_BYTES)
             && self.client_process_id.as_deref().is_none_or(bounded)
@@ -424,8 +455,7 @@ impl DerivedParticipants {
 
     /// Adds a participant under an ID of its own, which the edges use. A text that is too long stays in its row.
     pub fn add(&mut self, mut participant: DerivedParticipant) -> Result<String> {
-        let texts = participant.statements.iter_mut().flat_map(DerivedParticipantStatement::texts_mut);
-        texts.for_each(leave_long_sql_in_original);
+        participant.texts_mut().for_each(leave_long_sql_in_original);
         if !participant.is_valid() {
             return Err(invalid());
         }
@@ -489,6 +519,7 @@ impl DerivedParticipants {
             Status::CandidatesOnly => {
                 statements.any(|statement| matches!(statement, DerivedParticipantStatement::Supported { .. }))
             }
+            Status::Narrowed => self.entries.iter().any(|entry| !entry.narrowed.is_empty()),
             Status::PartConfirmed => !self.parts.is_empty(),
             Status::StatementConfirmed => {
                 statements.any(|statement| matches!(statement, DerivedParticipantStatement::Responsible { .. }))
@@ -528,8 +559,8 @@ impl DerivedParticipants {
 
     /// The captures in which a statement was looked for and not found.
     pub fn searched(&self) -> impl Iterator<Item = &DiagnosticCaptureRef> {
-        self.entries.iter().flat_map(|entry| &entry.statements).flat_map(|statement| {
-            match &statement.statement().history {
+        self.entries.iter().flat_map(DerivedParticipant::known_statements).flat_map(|statement| {
+            match &statement.history {
                 Some(DerivedHistoryMatch::NoMatch { captures }) => captures.as_slice(),
                 _ => &[],
             }
@@ -537,8 +568,10 @@ impl DerivedParticipants {
     }
 
     pub fn redact_for_grammar(&mut self, grammar: &GrammarProfile) {
-        for statement in self.entries.iter_mut().flat_map(|entry| &mut entry.statements) {
-            statement.texts_mut().for_each(|text| text.redact_for_grammar(grammar));
+        for entry in &mut self.entries {
+            entry.texts_mut().for_each(|text| text.redact_for_grammar(grammar));
+            entry.narrowed.iter_mut().for_each(|narrowing| narrowing.keep_name(grammar));
+            entry.unproven.iter_mut().for_each(DerivedUnproven::keep_words);
         }
         self.hide_secrets();
     }

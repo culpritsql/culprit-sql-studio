@@ -1,14 +1,20 @@
 //! What is known of a participant's statement. Its kind says what the text may be used for: the current SQL of a
 //! session that blocks is context, and only a proof of its own makes a statement responsible.
-use super::bounded;
+use super::{MAX_NARROWED_STATEMENTS, bounded};
 use crate::{
     DiagnosticCaptureRef, DiagnosticEvidenceRef,
-    activity::{CodeContent, CodeIdentity, RequestCode, RequestPoint},
+    activity::{CodeContent, RequestCode, RequestPoint},
     derived_diagnosis::validation::{leave_long_sql_in_original, valid_receipts, valid_sql_payload},
 };
 use culprit_model::{
-    NativeIdentity, NativePlanIdentity, NativeQueryIdentity, Result, derived_diagnosis::DerivedPlanLink,
-    error_detail::DeliveryProblem, locate_error, plan::DefinitionPayload,
+    NativeIdentity, NativePlanIdentity, NativeQueryIdentity, Result,
+    derived_diagnosis::{DerivedLockBasis, DerivedPlanLink},
+    dialect::grammar::GrammarProfile,
+    error::SourceRefusal,
+    error_detail::{CollectionStop, DeliveryProblem},
+    locate_error,
+    plan::{DefinitionPayload, sanitize_deadlock_identifier},
+    redact::{REDACTED_PLACEHOLDER, is_state_word, public},
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -52,7 +58,7 @@ impl DerivedParticipantStatement {
     }
 
     /// The statement and the batch around it, as far as they were read.
-    pub(super) fn texts_mut(&mut self) -> impl Iterator<Item = &mut DefinitionPayload> {
+    pub fn texts_mut(&mut self) -> impl Iterator<Item = &mut DefinitionPayload> {
         let statement = match self {
             Self::Suffered { statement }
             | Self::Current { statement }
@@ -127,7 +133,7 @@ impl DerivedStatement {
         }
     }
 
-    fn texts_mut(&mut self) -> impl Iterator<Item = &mut DefinitionPayload> {
+    pub fn texts_mut(&mut self) -> impl Iterator<Item = &mut DefinitionPayload> {
         let batch = self.code.as_mut().and_then(|code| match &mut code.content {
             CodeContent::Batch { text } => Some(text),
             CodeContent::Unknown | CodeContent::Module { .. } => None,
@@ -245,8 +251,9 @@ pub struct DerivedHistoryPlan {
 pub enum DerivedStatementSupport {
     /// Others wait for its open transaction, and the plan it runs writes to the object they wait for.
     WritesBlockedObject,
-    /// It is one of this many statements of the transaction that can have touched the object.
-    OneOfSeveralOnObject { statements: u32 },
+    /// The server opened its transaction for this one statement. Whether something else of the session has the lock, such as
+    /// an open cursor, isn't known.
+    OwnTransaction,
     /// The same transaction was seen with it on that object earlier.
     SeenOnObject { observed_at: String, evidence: Vec<DiagnosticEvidenceRef> },
     /// It held part of the memory or the workers that ran short.
@@ -256,8 +263,7 @@ pub enum DerivedStatementSupport {
 impl DerivedStatementSupport {
     fn is_valid(&self) -> bool {
         match self {
-            Self::WritesBlockedObject | Self::HeldScarceResource => true,
-            Self::OneOfSeveralOnObject { statements } => *statements > 1,
+            Self::WritesBlockedObject | Self::OwnTransaction | Self::HeldScarceResource => true,
             Self::SeenOnObject { observed_at, evidence } => super::utc(observed_at) && cited(evidence),
         }
     }
@@ -277,16 +283,8 @@ pub enum DerivedStatementProof {
     RunningTask,
     /// The memory or the workers were reserved for it.
     StatementReservation,
-    /// The transaction that holds the lock lives only as long as this one statement.
-    StatementTransaction { basis: DerivedTransactionBasis },
-    /// Of all statements of the transaction, only this one can have touched the locked object.
-    OnlyStatementOnObject {
-        resource: String,
-        object: String,
-        code: CodeIdentity,
-        statements_checked: u32,
-        basis: DerivedTransactionBasis,
-    },
+    /// The server opened the transaction for this one statement, nothing else ran in it, and it has what the others wait for.
+    StatementTransaction { basis: DerivedLockBasis },
 }
 
 impl DerivedStatementProof {
@@ -296,13 +294,119 @@ impl DerivedStatementProof {
     }
 }
 
-/// How a server shows which statements a transaction ran. Each engine's owner adds its own way after it was measured on a
-/// real server. There is none yet, so nobody can claim a proof that needs one.
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
+/// The statements of a transaction that touch the object by their text and their plan. That is more than a loose candidate,
+/// and it is no confirmation: which of them it is rests on how the SQL was read, not on a fact of the server.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
 #[derive(culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model)]
-pub enum DerivedTransactionBasis {}
+pub struct DerivedNarrowing {
+    pub object: String,
+    /// With a single one, it is the only statement of the transaction that touches the object.
+    pub statements: Vec<DerivedStatement>,
+    /// How many statements of the transaction were looked at to find these.
+    pub checked: u32,
+    /// How the server shows that the lock came from the request to which these belong. `None` if it doesn't.
+    pub shown_by: Option<DerivedLockBasis>,
+    pub evidence: Vec<DiagnosticEvidenceRef>,
+}
+
+impl DerivedNarrowing {
+    /// What is no name of an object can be anything.
+    pub(super) fn keep_name(&mut self, grammar: &GrammarProfile) {
+        if sanitize_deadlock_identifier(&self.object, grammar).is_none() {
+            self.object = REDACTED_PLACEHOLDER.into();
+        }
+    }
+
+    pub(super) fn receipts(&self) -> impl Iterator<Item = &DiagnosticEvidenceRef> {
+        let history = self.statements.iter().filter_map(|statement| statement.history.as_ref());
+        self.evidence.iter().chain(history.flat_map(DerivedHistoryMatch::evidence))
+    }
+
+    pub(super) fn is_valid(&self) -> bool {
+        bounded(&self.object)
+            && (1..=MAX_NARROWED_STATEMENTS).contains(&self.statements.len())
+            && self.checked as usize >= self.statements.len()
+            && self.statements.iter().all(DerivedStatement::is_valid)
+            && cited(&self.evidence)
+    }
+}
+
+/// Why nobody can say which statement is responsible.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub enum DerivedUnproven {
+    /// The session already ran something else when it was looked at.
+    StatementChanged,
+    /// The session or its transaction had ended before anybody looked.
+    Ended,
+    /// Nobody waited for it any more when it was looked at.
+    WaitEnded,
+    /// The transaction had run other statements before, and any of them can be it.
+    EarlierStatements,
+    /// The server shows that the lock belongs to something else, such as a cursor or the session itself, or to the statement
+    /// around the one that ran.
+    NotOfTheStatement,
+    /// The session has something else that can hold the lock, such as an open cursor. Nothing shows that it does.
+    AnotherHolderPossible,
+    /// The server names no statement that the session ran.
+    NoCurrentStatement,
+    /// Several statements can be it, and too little is known of them to name a few.
+    Indistinguishable,
+    /// The server doesn't let this login look, or it doesn't keep what the look needs.
+    Refused { refusal: SourceRefusal },
+    /// None of its locks conflicts with what the other one asked for. Somebody ahead of it in the queue can be the reason.
+    QueuedBehindAnother,
+    /// The server answered without a value that the proof needs.
+    AnswerIncomplete,
+    /// More sessions blocked others than one look takes.
+    NotAsked,
+    /// Nobody tried on a real server whether the proof is right for this kind of lock.
+    UntestedLock { native_kind: String },
+    /// Nobody checked on a real server what it shows in this situation, such as several requests in one session.
+    UntestedSituation { native_kind: String },
+    /// The look was skipped, or it didn't finish.
+    ReadStopped { stop: CollectionStop },
+}
+
+impl DerivedUnproven {
+    /// The server's word for a kind stays. Anything else in its place can come from the data, such as the key of a lock.
+    pub(super) fn keep_words(&mut self) {
+        match self {
+            Self::UntestedLock { native_kind } | Self::UntestedSituation { native_kind } => {
+                if !is_state_word(native_kind) {
+                    *native_kind = REDACTED_PLACEHOLDER.into();
+                }
+            }
+            // The names of a right, a setting or a release, and causes of our own.
+            Self::Refused { refusal } => public(refusal),
+            Self::ReadStopped { stop } => public(stop),
+            Self::StatementChanged
+            | Self::Ended
+            | Self::WaitEnded
+            | Self::EarlierStatements
+            | Self::NotOfTheStatement
+            | Self::AnotherHolderPossible
+            | Self::NoCurrentStatement
+            | Self::Indistinguishable
+            | Self::QueuedBehindAnother
+            | Self::AnswerIncomplete
+            | Self::NotAsked => {}
+        }
+    }
+
+    pub(super) fn is_valid(&self) -> bool {
+        match self {
+            Self::UntestedLock { native_kind } | Self::UntestedSituation { native_kind } => bounded(native_kind),
+            Self::Refused { refusal: SourceRefusal::MissingRight { right } } => bounded(right),
+            Self::Refused { refusal: SourceRefusal::SwitchedOff { setting } } => bounded(setting),
+            _ => true,
+        }
+    }
+}
 
 /// A statement that evidence links to the cause. Reading a stored one passes the same check as making one.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
@@ -343,8 +447,14 @@ impl ResponsibleStatement {
         Self { statement, proof, evidence }.checked()
     }
 
+    pub fn statement(&self) -> &DerivedStatement {
+        &self.statement
+    }
     pub fn proof(&self) -> &DerivedStatementProof {
         &self.proof
+    }
+    pub fn evidence(&self) -> &[DiagnosticEvidenceRef] {
+        &self.evidence
     }
 
     fn is_valid(&self) -> bool {

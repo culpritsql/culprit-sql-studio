@@ -312,6 +312,8 @@ pub enum DerivedAttributionStatus {
     ActorOnly,
     /// Statements that may be responsible, each with a reason. None of them is confirmed.
     CandidatesOnly,
+    /// By text and plan, only 1 to 16 named statements can have taken the lock. The server doesn't say that one of them did.
+    Narrowed,
     /// What is responsible is known, and it is no statement: a job, a setting, a change, maintenance or a limit.
     PartConfirmed,
     /// Evidence links a statement itself to the cause. It doesn't say that nothing else took part.
@@ -380,6 +382,18 @@ pub enum DerivedTransactionStart {
     DuringRequest,
 }
 
+/// How it is known that a statement has the lock.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "kebab-case")]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub enum DerivedLockBasis {
+    /// The server listed the lock with its owner.
+    ServerListed,
+    /// Nobody read the list of locks. What the waiter asked for and the state of the transaction leave nothing else.
+    ConcludedFromTransaction,
+}
+
 /// How it is known that one participant waited for another.
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
@@ -446,5 +460,32 @@ impl DerivedCausalRole {
             }
         };
         Self { kind, explanation: LocalizedText::new(explanation) }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::DerivedAttributionStatus::{self, *};
+
+    /// Saved rows are compared by this order, so a new status needs its place here.
+    fn place(status: DerivedAttributionStatus) -> usize {
+        match status {
+            Unestablished => 0,
+            ActorOnly => 1,
+            CandidatesOnly => 2,
+            Narrowed => 3,
+            PartConfirmed => 4,
+            StatementConfirmed => 5,
+        }
+    }
+
+    #[test]
+    fn each_status_says_more_than_the_one_before() {
+        let all = [StatementConfirmed, Narrowed, Unestablished, PartConfirmed, ActorOnly, CandidatesOnly];
+        for one in all {
+            for other in all {
+                assert_eq!(one.cmp(&other), place(one).cmp(&place(other)), "{one:?} and {other:?}");
+            }
+        }
     }
 }

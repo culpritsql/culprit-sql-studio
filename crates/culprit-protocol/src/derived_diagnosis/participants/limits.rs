@@ -5,6 +5,8 @@ use culprit_model::serialization::json_size;
 pub const MAX_PARTICIPANTS: usize = 32;
 pub const MAX_WAIT_EDGES: usize = 64;
 pub const MAX_SHARED_WAITS: usize = 16;
+/// More of them no longer say where to look.
+pub const MAX_NARROWED_STATEMENTS: usize = 16;
 /// Half of what one saved incident may have.
 pub const MAX_PARTICIPANT_BYTES: usize = 128 * 1024;
 

@@ -176,7 +176,8 @@ MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
     DerivedDiagnosisCounts DerivedOutputGap DerivedOutputCoverage DerivedOutputCoverageSet
     DerivedContextIssue DerivedCheckEvaluation DerivedInputRole DerivedCatalogTime DerivedCatalogProvenance
     DerivedDisplayContext DerivedGuidance DerivedAttributionStatus DerivedCausalRoleKind DerivedCausalRole
-    DerivedParticipantRole DerivedPartKind DerivedSessionState DerivedTransactionStart DerivedWaitBasis DerivedPlanLink
+    DerivedParticipantRole DerivedPartKind DerivedSessionState DerivedTransactionStart DerivedWaitBasis DerivedLockBasis
+    DerivedPlanLink
     MetadataQueueIssue MetadataQueueHolder MetadataQueueAffected MetadataQueueStatus MetadataQueueCandidateActor
     OutputBlockingIssue OutputBlockingStatus
 """.split())
@@ -284,7 +285,7 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     DerivedParticipants DerivedParticipant DerivedActor DerivedSighting DerivedSightingWait DerivedTransaction DerivedWaitEdge
     DerivedWaitBlocker DerivedSharedWait DerivedWaitCount DerivedParticipantStatement DerivedStatement
     DerivedStatementIdentity DerivedHistoryMatch DerivedHistoryPlan DerivedStatementSupport DerivedStatementProof
-    DerivedTransactionBasis ResponsibleStatement ResponsiblePart DerivedPartProof
+    DerivedNarrowing DerivedUnproven ResponsibleStatement ResponsiblePart DerivedPartProof
     DerivedIncident
     SourceReadExecutionScope
     DerivedFinding

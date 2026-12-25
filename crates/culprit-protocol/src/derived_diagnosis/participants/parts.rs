@@ -89,6 +89,15 @@ impl ResponsiblePart {
     pub fn name(&self) -> &str {
         &self.name
     }
+    pub fn identity(&self) -> Option<&NativeIdentity> {
+        self.identity.as_ref()
+    }
+    pub fn object(&self) -> Option<&str> {
+        self.object.as_deref()
+    }
+    pub fn value(&self) -> Option<&str> {
+        self.value.as_deref()
+    }
     pub fn proof(&self) -> &DerivedPartProof {
         &self.proof
     }

@@ -3,14 +3,16 @@ use crate::derived_diagnosis::{DerivedDiagnosisDescription, DerivedInputReferenc
 use crate::synthesis_output_budget::incident_queries::attribution;
 use crate::{
     NativeRecordIdentity, TelemetryStream,
-    activity::{ActivityWait, CodeContent, CodeIdentity, RequestCode},
+    activity::{ActivitySessionContext, ActivityWait, CodeContent, CodeIdentity, RequestCode},
     batch_id,
     custody::REPRESENTATION_VERSION,
 };
 use culprit_model::{
     ActivityScopeBasis, NativeIdentity, NativePlanIdentity, NativeQueryIdentity,
     derived_diagnosis::{DerivedPartKind, DerivedPlanLink},
-    identity::{CaptureIdentity, CaptureRevision},
+    error::SourceRefusal,
+    error_detail::CollectionStop,
+    identity::{CaptureIdentity, CaptureRevision, SessionLifecycle},
     plan::{DefinitionPayload, PayloadUnavailable, digest},
 };
 use std::convert::Infallible;
@@ -184,6 +186,28 @@ fn an_idle_head_shows_its_last_statement_as_context() {
 }
 
 #[test]
+fn a_reading_says_how_long_a_session_has_been_idle_and_logged_in() {
+    let session = ActivitySessionContext {
+        lifecycle: SessionLifecycle::Idle,
+        login_age_ms: Some(Counter::new(9_000)),
+        last_request_end_age_ms: Some(Counter::new(700)),
+        client_library: None,
+        client_process_id: None,
+        native: None,
+    };
+    let times = |row: &Row| {
+        let seen = DerivedParticipant::from_activity(row, [Role::HeadBlocker], FIRST, Some(false), receipt("61"));
+        let seen = &seen.sightings[0];
+        [seen.last_request_started_ms, seen.last_request_ended_ms, seen.logged_in_ms]
+    };
+    let started = Some(Counter::new(800));
+    let session_context = Some(Box::new(session));
+    let known = Row { idle: true, last_request_age_ms: started, session_context, ..row("61") };
+    assert_eq!(times(&known), [started, Some(Counter::new(700)), Some(Counter::new(9_000))]);
+    assert_eq!(times(&row("61")), [None; 3]);
+}
+
+#[test]
 fn an_affected_session_suffered_its_statement() {
     let waiting = Row {
         wait: Some(ActivityWait {
@@ -260,9 +284,6 @@ fn a_candidate_needs_a_reason_and_running_is_none() {
     };
     let add = |support| DerivedParticipants::default().add(with(head("61"), with_support(support)));
     assert!(add(vec![]).is_err());
-    let several = |statements| vec![DerivedStatementSupport::OneOfSeveralOnObject { statements }];
-    assert!(add(several(1)).is_err());
-    assert!(add(several(2)).is_ok());
     let on_object = |observed_at: &str, evidence| {
         vec![DerivedStatementSupport::SeenOnObject { observed_at: observed_at.into(), evidence }]
     };
@@ -289,7 +310,7 @@ fn a_proof_without_a_statement_identity_or_a_receipt_cannot_be_made_or_read() {
         assert!(serde_json::from_value::<ResponsibleStatement>(broken).is_err(), "{path}");
     }
     let mut claimed = stored;
-    claimed["proof"] = serde_json::json!({"kind": "statement-transaction", "basis": "autocommit"});
+    claimed["proof"] = serde_json::json!({"kind": "it-ran-at-that-time"});
     assert!(serde_json::from_value::<ResponsibleStatement>(claimed).is_err());
 }
 
@@ -489,6 +510,72 @@ fn a_text_that_is_too_long_stays_in_its_row_and_costs_nobody_the_case() {
     }
 }
 
+fn narrowing(statements: usize) -> DerivedNarrowing {
+    let statement = |at: usize| DerivedStatement {
+        identity: Some(native(&at.to_string())),
+        ..DerivedStatement::new(sql("UPDATE a SET b = ?"))
+    };
+    DerivedNarrowing {
+        object: "orders".into(),
+        statements: (0..statements).map(statement).collect(),
+        checked: 17,
+        shown_by: None,
+        evidence: vec![receipt("61")],
+    }
+}
+
+#[test]
+fn a_narrowing_has_one_to_sixteen_statements_an_object_and_a_receipt() {
+    let add = |narrowing| {
+        let entry = DerivedParticipant { narrowed: vec![narrowing], ..head("61") };
+        DerivedParticipants::default().add(entry)
+    };
+    for (statements, fits) in [(0, false), (1, true), (16, true), (17, false)] {
+        assert_eq!(add(narrowing(statements)).is_ok(), fits, "{statements}");
+    }
+    assert!(add(DerivedNarrowing { object: String::new(), ..narrowing(2) }).is_err());
+    assert!(add(DerivedNarrowing { evidence: vec![], ..narrowing(2) }).is_err());
+    assert!(add(DerivedNarrowing { checked: 1, ..narrowing(2) }).is_err());
+    assert!(add(DerivedNarrowing { checked: 2, ..narrowing(2) }).is_ok());
+    let mut unnamed = narrowing(2);
+    unnamed.statements[1].query_hash = Some(String::new());
+    assert!(add(unnamed).is_err());
+}
+
+#[test]
+fn what_a_narrowing_cites_and_searched_counts_like_that_of_any_other_statement() {
+    let mut grouped = narrowing(2);
+    let captures = vec![receipt("a").capture_ref()];
+    grouped.statements[0].history = Some(DerivedHistoryMatch::NoMatch { captures: captures.clone() });
+    grouped.statements[1].history = Some(exact("41", "7", DerivedPlanLink::Historical));
+    grouped.evidence = vec![receipt("b")];
+    let case = case([DerivedParticipant { narrowed: vec![grouped], ..head("61") }]);
+    assert_eq!(case.searched().cloned().collect::<Vec<_>>(), captures);
+    for name in ["b", "7"] {
+        assert!(case.evidence().any(|known| *known == receipt(name)), "{name}");
+    }
+}
+
+#[test]
+fn a_missing_proof_has_a_reason_that_can_be_stored() {
+    let read = |unproven: DerivedUnproven| {
+        let mut case = DerivedParticipants::default();
+        case.add(DerivedParticipant { unproven: Some(unproven), ..head("61") })
+            .map(|_| assert_eq!(read_back(&case), case))
+    };
+    assert!(read(DerivedUnproven::ReadStopped { stop: CollectionStop::Pressure }).is_ok());
+    assert!(read(DerivedUnproven::UntestedLock { native_kind: "KEY RANGE".into() }).is_ok());
+    assert!(read(DerivedUnproven::UntestedLock { native_kind: String::new() }).is_err());
+    assert!(read(DerivedUnproven::UntestedSituation { native_kind: "TWO REQUESTS".into() }).is_ok());
+    assert!(read(DerivedUnproven::UntestedSituation { native_kind: String::new() }).is_err());
+    let refused = |refusal| read(DerivedUnproven::Refused { refusal });
+    assert!(refused(SourceRefusal::missing_right("SEE LOCKS")).is_ok());
+    assert!(refused(SourceRefusal::missing_right("")).is_err());
+    assert!(refused(SourceRefusal::switched_off("lock_history")).is_ok());
+    assert!(refused(SourceRefusal::switched_off("")).is_err());
+    assert!(refused(SourceRefusal::ReadOnly).is_ok());
+}
+
 #[test]
 fn a_status_needs_somebody_who_can_carry_it() {
     let can_carry = |case: &DerivedParticipants| {
@@ -496,6 +583,7 @@ fn a_status_needs_somebody_who_can_carry_it() {
             Status::Unestablished,
             Status::ActorOnly,
             Status::CandidatesOnly,
+            Status::Narrowed,
             Status::PartConfirmed,
             Status::StatementConfirmed,
         ]
@@ -514,6 +602,8 @@ fn a_status_needs_somebody_who_can_carry_it() {
     assert_eq!(can_carry(&case([unknown])), [Status::Unestablished]);
     let candidate = case([with(head("61"), supported("s"))]);
     assert_eq!(can_carry(&candidate), [Status::Unestablished, Status::ActorOnly, Status::CandidatesOnly]);
+    let grouped = case([DerivedParticipant { narrowed: vec![narrowing(1)], ..head("61") }]);
+    assert_eq!(can_carry(&grouped), [Status::Unestablished, Status::ActorOnly, Status::Narrowed]);
     let proven = case([with(head("61"), responsible(native("s"), DerivedStatementProof::RunningTask))]);
     assert_eq!(can_carry(&proven), [Status::Unestablished, Status::ActorOnly, Status::StatementConfirmed]);
     let mut limited = DerivedParticipants::default();

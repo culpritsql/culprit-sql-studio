@@ -38,7 +38,7 @@ pub fn valid_sql_payload(payload: &DefinitionPayload) -> bool {
 
 /// A longer statement stays in the original row that is linked beside it, and what is saved says so. Refusing it would
 /// cost every other finding and incident of the same analysis.
-pub(crate) fn leave_long_sql_in_original(sql: &mut DefinitionPayload) {
+pub fn leave_long_sql_in_original(sql: &mut DefinitionPayload) {
     if matches!(sql, DefinitionPayload::Available { text, .. } if text.len() > MAX_DERIVED_SQL_BYTES) {
         *sql = DefinitionPayload::Unavailable { reason: PayloadUnavailable::KeptInOriginal };
     }

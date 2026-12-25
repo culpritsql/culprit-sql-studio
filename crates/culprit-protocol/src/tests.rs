@@ -755,7 +755,8 @@ fn export_protocol_declarations() {
     derived_diagnosis::participants::DerivedHistoryPlan::export(&config).unwrap();
     derived_diagnosis::participants::DerivedStatementSupport::export(&config).unwrap();
     derived_diagnosis::participants::DerivedStatementProof::export(&config).unwrap();
-    derived_diagnosis::participants::DerivedTransactionBasis::export(&config).unwrap();
+    derived_diagnosis::participants::DerivedNarrowing::export(&config).unwrap();
+    derived_diagnosis::participants::DerivedUnproven::export(&config).unwrap();
     derived_diagnosis::participants::ResponsibleStatement::export(&config).unwrap();
     derived_diagnosis::participants::ResponsiblePart::export(&config).unwrap();
     derived_diagnosis::participants::DerivedPartProof::export(&config).unwrap();

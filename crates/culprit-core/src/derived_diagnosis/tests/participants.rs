@@ -5,12 +5,13 @@ use culprit_model::{
     derived_diagnosis::{DerivedAttributionStatus, DerivedParticipantRole},
     identity::NativeActivityIdentity,
     plan::{ActivityClient, DefinitionPayload},
+    redact::REDACTED_PLACEHOLDER,
 };
 use culprit_protocol::{
     activity::{CodeContent, CodeIdentity, RequestCode},
     derived_diagnosis::participants::{
-        DerivedActor, DerivedHistoryMatch, DerivedParticipant, DerivedParticipantStatement, DerivedStatement,
-        DerivedStatementIdentity,
+        DerivedActor, DerivedHistoryMatch, DerivedNarrowing, DerivedParticipant, DerivedParticipantStatement,
+        DerivedStatement, DerivedStatementIdentity, DerivedUnproven,
     },
 };
 
@@ -31,6 +32,16 @@ fn holder() -> DerivedParticipant {
             ..DerivedStatement::new(DefinitionPayload::from_redacted_text("SELECT N'private-canary'".into()))
         },
     });
+    holder
+}
+
+/// Neither what is no name of an object nor what is no word for a kind belongs into its place.
+fn narrowed(object: &str, native_kind: &str) -> DerivedParticipant {
+    let mut holder = holder();
+    let statements = holder.statements.drain(..).map(|statement| statement.statement().clone()).collect();
+    let evidence = vec![reference("original")];
+    holder.narrowed.push(DerivedNarrowing { object: object.into(), statements, checked: 1, shown_by: None, evidence });
+    holder.unproven = Some(DerivedUnproven::UntestedLock { native_kind: native_kind.into() });
     holder
 }
 
@@ -72,6 +83,27 @@ fn a_participant_can_only_rest_on_what_the_analysis_read() {
     statement.history = Some(DerivedHistoryMatch::NoMatch { captures: vec![reference("another").capture_ref()] });
     let row = with(searched);
     assert!(row.is_valid() && !row.fits_description(&description()));
+}
+
+#[test]
+fn a_shared_case_shows_no_value_of_the_few_statements_that_can_have_the_lock() {
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
+    let grammar = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().grammar();
+    let shared = |object: &str, native_kind: &str| {
+        let mut row = with(narrowed(object, native_kind));
+        assert!(serde_json::to_string(&row).unwrap().contains("private-canary"));
+        row.redact_for_grammar(grammar).unwrap();
+        assert!(row.is_valid());
+        assert!(!serde_json::to_string(&row).unwrap().contains("private-canary"));
+        let entry = &row.participants.entries[0];
+        let statement = &entry.narrowed[0].statements[0];
+        assert!(statement.sql.is_available() && statement.code.as_ref().unwrap().batch().unwrap().is_available());
+        (entry.narrowed[0].object.clone(), entry.unproven.clone().unwrap())
+    };
+    let kind = |native_kind: &str| DerivedUnproven::UntestedLock { native_kind: native_kind.into() };
+    assert_eq!(shared("dbo.orders", "KEY RANGE"), ("dbo.orders".into(), kind("KEY RANGE")));
+    let hidden = (REDACTED_PLACEHOLDER.into(), kind(REDACTED_PLACEHOLDER));
+    assert_eq!(shared("= 'private-canary'", "KEY: 7:1 (private-canary)"), hidden);
 }
 
 #[test]
