@@ -110,10 +110,13 @@ fn node_line(node: &BlockNode, out: &Out, policy: SqlDisclosure, depth: usize) -
         })
         .unwrap_or_default();
     let maintenance = s.and_then(|s| s.maintenance).map(culprit_model::MaintenanceKind::label).unwrap_or_default();
-    let sql = single_line(s.and_then(|s| s.sql.as_deref()), policy, BLOCKING_SQL_CHARS);
-    let ended = s.and_then(crate::output::ended_statement_label).unwrap_or_default();
-    let detail =
-        [state, lock, who, maintenance, ended].into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join(" · ");
+    let (words, sql) = s.map(crate::output::session_work).unwrap_or_default();
+    let sql = single_line(sql, policy, BLOCKING_SQL_CHARS);
+    let detail = [state, lock, who, maintenance, words.unwrap_or_default()]
+        .into_iter()
+        .filter(|p| !p.is_empty())
+        .collect::<Vec<_>>()
+        .join(" · ");
     let name = node.transaction.as_ref().unwrap_or(&node.session);
     format!("{prefix}{}  {}  {}", out.bold(name), detail, out.dim(&sql))
 }
@@ -384,6 +387,30 @@ mod tests {
             assert!(line.contains(words) && line.contains("original_head"), "{line}");
         }
         assert!(!line(Some(SessionStatementContext::CurrentRequest)).contains("not necessarily"));
+    }
+
+    #[test]
+    fn a_blocker_without_a_current_statement_shows_its_batch_or_its_procedure() {
+        use culprit_model::{NativeIdentity, plan::DefinitionPayload};
+        use culprit_protocol::activity::{CodeContent, CodeIdentity, CodePhase, RequestCode};
+        let mut live = blocking_live(&[]);
+        let tree = &mut live.blocking.as_mut().unwrap().chains[0].tree;
+        let batch = DefinitionPayload::from_redacted_text("UPDATE stock SET n = 1;\nDELETE FROM basket".into());
+        for (phase, content, shown) in [
+            (CodePhase::Compiling, CodeContent::Batch { text: batch }, ["still compiling", "DELETE FROM basket"]),
+            (
+                CodePhase::Ended,
+                CodeContent::module(NativeIdentity::new("7"), Some("dbo.close_day".into()), None),
+                ["had ended", "The request was in dbo.close_day."],
+            ),
+        ] {
+            let context = tree.context.as_mut().unwrap();
+            context.sql = None;
+            let identity = CodeIdentity::new(NativeIdentity::new("02AB"));
+            context.code = Some(RequestCode { identity, content, phase });
+            let line = node_line(tree, &Out::new(Format::Json), test_policy(), 0);
+            assert!(shown.into_iter().all(|words| line.contains(words)), "{line}");
+        }
     }
 
     #[test]

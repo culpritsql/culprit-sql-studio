@@ -16,12 +16,21 @@ use serde_json::{Value, json};
 use super::{BLUE, BOLD, DIM, Format, GREEN, Out, RED, YELLOW, bar, kb, plan_kind};
 use std::fmt::Write as _;
 
-/// What the SQL beside an idle session is. The SQL of a running one needs no words.
-pub(crate) fn ended_statement_label(session: &culprit_protocol::Session) -> Option<String> {
-    session
+/// The SQL of a session, and words for one that isn't what the session runs now: the last statement of an idle session,
+/// or the whole batch of a request without a current statement.
+pub(crate) fn session_work(session: &culprit_protocol::Session) -> (Option<String>, Option<&str>) {
+    if let Some(code) = &session.code {
+        let text = match code.batch() {
+            Some(DefinitionPayload::Available { text, .. }) => Some(text.as_str()),
+            _ => None,
+        };
+        return (Some(code_note(code).render()), text);
+    }
+    let words = session
         .sql_context
         .filter(|context| *context != culprit_protocol::SessionStatementContext::CurrentRequest)
-        .map(|context| culprit_checks::blocking::statement_label(context).render())
+        .map(|context| culprit_checks::blocking::statement_label(context).render());
+    (words, session.sql.as_deref())
 }
 
 pub(super) fn query_progress_json(
@@ -476,18 +485,10 @@ impl Out {
         let excerpt =
             |sql: &str| sql.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(80).collect::<String>();
         for s in &live.sessions {
-            let work = match &s.code {
-                // The label says that the text isn't the current statement, so it is never cut.
-                Some(code) => match code.batch() {
-                    Some(DefinitionPayload::Available { text, .. }) => {
-                        format!("{} {}", code_note(code).render(), excerpt(text))
-                    }
-                    _ => code_note(code).render(),
-                },
-                None => s.sql.as_deref().map(excerpt).unwrap_or_default(),
-            };
+            let (words, sql) = session_work(s);
+            let work = words.into_iter().chain(sql.map(excerpt)).collect::<Vec<_>>().join(" · ");
             self.line(format_args!(
-                "{:>6}  {:<10} {:>9}  {}{}  {}{work}",
+                "{:>6}  {:<10} {:>9}  {}{}  {work}",
                 s.id,
                 s.state,
                 s.elapsed_ms.map(format::duration).unwrap_or_default(),
@@ -496,7 +497,6 @@ impl Out {
                     .as_deref()
                     .map(|b| format!(" {}", t!("cli.live.blocked_by", session = b)))
                     .unwrap_or_default(),
-                ended_statement_label(s).map(|label| format!("{label} · ")).unwrap_or_default(),
             ));
         }
     }

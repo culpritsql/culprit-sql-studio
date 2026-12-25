@@ -31,6 +31,7 @@ pub fn progress(progress: &QueryProgress) -> Result<Value> {
 }
 
 /// What a reader needs of a session to follow it: not what identifies it to the database, nor what may be done to it.
+/// `sql_context` says whether the SQL still runs. `code` is there when the server named no current statement.
 const SESSION: &[&str] = &[
     "id",
     "state",
@@ -43,6 +44,9 @@ const SESSION: &[&str] = &[
     "elapsed_ms",
     "transaction_ms",
     "sql",
+    "sql_context",
+    "code.phase",
+    "code.content",
     "maintenance",
 ];
 const CHAIN: &[&str] = &[

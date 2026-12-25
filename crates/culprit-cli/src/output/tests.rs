@@ -179,7 +179,7 @@ fn live_says_that_a_batch_is_not_the_current_statement() {
     }
     let said = lines(|out| out.live(&live)).join("\n");
     let [batch, module, statement] = [
-        "The current statement isn't known. Any SQL shown for the request is its whole batch. SELECT 1; SELECT 2",
+        "The current statement isn't known. Any SQL shown for the request is its whole batch. · SELECT 1; SELECT 2",
         "The last statement of this request had ended, but the request itself hadn't. The request was in dbo.close_day.",
         "SELECT 3",
     ];
