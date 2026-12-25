@@ -39,8 +39,8 @@ fn open(
     request.subject.require_database()?;
     let mut request = request.clone();
     request.budget = Route::Blocking.bounded(&request.budget);
-    let (guard, required_major) = ReadProfile::into_reader(profile);
-    let reader = driver.read_focused(selected(&request)?, request.budget.clone(), guard, required_major);
+    let (guard, approved) = ReadProfile::into_reader(profile);
+    let reader = driver.read_focused(selected(&request)?, request.budget.clone(), guard, approved);
     Ok(Box::new(FrozenSource::bind(Box::new(reader), bind_postgres_blocking, &request)?))
 }
 fn selected(request: &CollectionRequest) -> Result<BlockingRequest> {
@@ -95,14 +95,14 @@ async fn capture_with_profile<R: NativeRead>(
         budget: &request.budget,
         grammar,
     };
-    let (guard, required_major) = ReadProfile::into_reader(profile.cloned());
+    let (guard, approved) = ReadProfile::into_reader(profile.cloned());
     let read = native_capture::capture(
         reader,
         host,
         port,
         selection,
         guard.as_ref().map(|guard| guard as &dyn culprit_protocol::text_query::ReadBinding),
-        required_major,
+        approved,
     )
     .await?;
     culprit_core::read_adapter::bind_postgres_blocking(read, request)

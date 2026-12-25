@@ -14,6 +14,8 @@ use super::{
 };
 
 pub const MAX_RECOVERY_PROCESSES: usize = 1;
+/// Before 15 the server has no `stats_fetch_consistency`, which says whether a counter and its reset belong together.
+pub(crate) const MIN_RECOVERY_VERSION: u32 = 150_000;
 
 fn bounded_name(value: &str, limit: usize) -> bool {
     !value.is_empty() && value.len() <= limit && !value.chars().any(char::is_control)
@@ -175,7 +177,7 @@ impl<Conflicts: RecoveryConflicts, Replay: RecoveryReplay> PostgresRecoveryEndpo
             return None;
         }
         let version = self.replay.facts()?.properties.get("server_version_num")?.parse::<u32>().ok()?;
-        (version / 10000 == 18)
+        (version >= MIN_RECOVERY_VERSION)
             .then(|| postgres_activity_epoch(&self.database_oid, &self.postmaster_started_at, version))
     }
     pub fn is_valid(&self) -> bool {

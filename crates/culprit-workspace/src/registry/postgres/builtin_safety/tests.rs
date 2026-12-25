@@ -3,7 +3,7 @@ use culprit_model::plan::digest;
 use culprit_postgres_provider::recipes::REGISTRATIONS;
 
 fn guarded() -> Vec<&'static str> {
-    REGISTRATIONS.iter().filter(|read| read.guarded).map(|read| read.id).collect()
+    REGISTRATIONS.iter().filter(|read| read.is_guarded()).map(|read| read.id).collect()
 }
 
 #[test]
@@ -21,9 +21,10 @@ fn only_the_exact_reader_policies_are_source_validated_and_neither_is_measured()
         assert!(recipe.is_valid());
         assert!(verify(policy).unwrap());
         assert!(guarded().contains(&recipe.id.as_str()), "{}", recipe.id);
-        assert!(verify_native(policy, 180006).is_ok());
-        for version in [170009, 190000] {
-            assert!(verify_native(policy, version).is_err());
+        let read = REGISTRATIONS.iter().find(|read| read.id == recipe.id).unwrap();
+        for major in 13..=19 {
+            let approved = verify_native(policy, major * 10_000 + 6).is_ok();
+            assert_eq!(approved, read.approved.contains(&major), "{} on {major}", recipe.id);
         }
         for fault in ["template", "component", "budget", "selector", "version", "recipe"] {
             let mut changed = policy.as_ref().clone();
@@ -63,7 +64,7 @@ fn no_pair_of_postgres_readers_can_borrow_each_others_approval() {
         .collect::<Vec<_>>();
     assert_eq!(policies.len(), guarded().len());
     for first in &policies {
-        assert_eq!(first.version, 2);
+        assert_eq!(first.version, 3);
         for second in &policies {
             if first.recipe_id == second.recipe_id {
                 continue;

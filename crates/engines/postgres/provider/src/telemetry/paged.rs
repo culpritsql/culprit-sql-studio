@@ -7,6 +7,7 @@ use culprit_postgres_knowledge::{
     reads::{
         native,
         paged::{PageObservation, PageRequest, PageStatement},
+        recipes::Releases,
     },
     settings::cohort::PostgresSettingsContext,
 };
@@ -38,7 +39,7 @@ impl PostgresSnapshotReader {
         subject: CollectionSubject,
         budget: CollectionBudget,
         profile: Option<NativeProfileGuard>,
-        required_major: Option<u32>,
+        approved: Option<Releases>,
     ) -> Self {
         let io = ReadSession::new(connector.clone(), budget.clone());
         let io = match &profile {
@@ -53,7 +54,7 @@ impl PostgresSnapshotReader {
             recipe,
             subject,
             budget,
-            required_major,
+            approved,
         };
         Self::with_request(io, request, profile)
     }
@@ -81,7 +82,7 @@ impl<R> PostgresSnapshotReader<R> {
             recipe,
             subject,
             budget,
-            required_major: None,
+            approved: None,
         };
         Self::with_request(io, request, profile)
     }

@@ -58,8 +58,8 @@ fn open(
     let mut request = request.clone();
     request.budget = Route::ReadableSecondaryRecovery.bounded(&request.budget);
     request.budget.validate()?;
-    let (guard, required_major) = ReadProfile::into_reader(profile);
-    let reader = driver.read_focused(selected(&request)?, request.budget.clone(), guard, required_major);
+    let (guard, approved) = ReadProfile::into_reader(profile);
+    let reader = driver.read_focused(selected(&request)?, request.budget.clone(), guard, approved);
     Ok(Box::new(FrozenSource::bind(Box::new(reader), bind_postgres_recovery, &request)?))
 }
 fn selected(request: &CollectionRequest) -> Result<RecoveryRequest> {

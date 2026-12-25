@@ -11,6 +11,7 @@ use crate::{
     memory,
     reads::{
         fixture_owner,
+        focused::ReadEndpoint,
         native::{
             activity::{blocking::capture as locks, decode_row},
             jobs,
@@ -171,7 +172,7 @@ impl Session {
                 ("native_values", Some(&coverage(self.host.standby))),
             ])],
             _ if sql.contains("timescaledb_information") && sql.contains("view_oid") => self.host.job_views(),
-            _ if sql.contains("pg_recovery_process") => recovery_rows(),
+            _ if sql.contains("pg_recovery_process") => recovery_rows(version),
             _ if sql.contains("pg_stat_progress") || sql.contains("query_bytes") || sql.contains("snapshot_rows") => {
                 vec![]
             }
@@ -208,7 +209,7 @@ fn session(pid: &str, version: u32) -> Row {
     ])
 }
 
-fn recovery_rows() -> Vec<Row> {
+fn recovery_rows(version: u32) -> Vec<Row> {
     let raw = |source, id, values: serde_json::Value| {
         row(&[("native_source", Some(source)), ("native_id", Some(id)), ("native_values", Some(&values.to_string()))])
     };
@@ -225,7 +226,7 @@ fn recovery_rows() -> Vec<Row> {
             "pg_recovery",
             "local",
             serde_json::json!({
-                "kind":"standby","name":"this server","server_version_num":"180000","read_database_oid":"16384",
+                "kind":"standby","name":"this server","server_version_num":version.to_string(),"read_database_oid":"16384",
                 "read_standby":true,"observed_at":AT,"full_visibility":true,"receive_lsn":"0/2000",
                 "replay_lsn":"0/1000","behind":"4096","receiver":"streaming","streaming_configured":true,"delay_s":"0"
             }),
@@ -312,7 +313,8 @@ async fn run(read: &Registration, session: &mut Session, host: Host) -> Result<(
                 statement: &seen.statement,
                 continuation: None,
             };
-            Box::pin(transaction::capture(session, HOST, PORT, selection, &budget, grammar)).await.map(drop)
+            let endpoint = ReadEndpoint { host: HOST.into(), port: PORT, grammar, budget, approved: Ok(None) };
+            Box::pin(transaction::capture(session, selection, &endpoint)).await.map(drop)
         }
         Route::Snapshot(recipe) => {
             let subject = match read.subject {
@@ -320,8 +322,7 @@ async fn run(read: &Registration, session: &mut Session, host: Host) -> Result<(
                 Shared(_) => CollectionSubject::Shared { resource: decode_instance(&member("127.0.0.1"))?.identity },
             };
             let owner = fixture_owner();
-            let request =
-                PageRequest { owner, subject, required_major: None, budget, recipe, host: HOST.into(), port: PORT };
+            let request = PageRequest { owner, subject, approved: None, budget, recipe, host: HOST.into(), port: PORT };
             let metadata = request.metadata(session).await?;
             let (_, statement, observation) = request.describe(session, metadata, profile).await?;
             session.sent.push(statement.sql);
@@ -370,6 +371,8 @@ async fn every_read_sends_exactly_the_statements_of_its_row() {
                 let unsent: Vec<_> = declared.difference(&sent).collect();
                 assert!(unsent.is_empty(), "{} never sends {version} a statement of its row: {unsent:#?}", read.id);
             }
+            let approved = read.approved.contains(&(version / 10_000));
+            assert!(finished_here || !approved, "{} is approved for {version} and doesn't finish there", read.id);
             finished |= finished_here;
         }
         assert!(finished, "{} finishes on no server, so its row is not proven", read.id);
@@ -380,7 +383,7 @@ async fn every_read_sends_exactly_the_statements_of_its_row() {
 fn each_capture_keeps_its_queries_and_its_deadline() {
     for read in REGISTRATIONS {
         assert_eq!(read.route.declared().id, read.id);
-        assert_eq!(read.guarded_templates().is_ok(), read.guarded, "{}", read.id);
+        assert_eq!(read.guarded_templates().is_ok(), read.is_guarded(), "{}", read.id);
         read.limit.validate().unwrap();
         let queries = match read.route {
             Route::Activity | Route::Snapshot(Settings | Statements | Definitions) => 6,
@@ -403,12 +406,16 @@ fn each_capture_keeps_its_queries_and_its_deadline() {
 }
 
 #[test]
-fn only_the_approved_release_is_read_and_another_one_is_named() {
+fn only_an_approved_release_is_read_and_another_one_is_named() {
     assert!(check_release(None, 150_004).is_ok());
-    assert!(check_release(Some(18), 180_006).is_ok());
-    let refused = check_release(Some(18), 170_002).unwrap_err();
-    let expected = SourceRefusal::unapproved_release("PostgreSQL 17", &["PostgreSQL 18"]);
-    assert_eq!(refused.diagnostic().unwrap().refusal, Some(expected));
+    for version in [160_000, 179_999] {
+        assert!(check_release(Some(&[16, 17]), version).is_ok(), "{version}");
+    }
+    for (version, found) in [(159_999, "PostgreSQL 15"), (180_006, "PostgreSQL 18")] {
+        let refused = check_release(Some(&[16, 17]), version).unwrap_err();
+        let expected = SourceRefusal::unapproved_release(found, &["PostgreSQL 16", "PostgreSQL 17"]);
+        assert_eq!(refused.diagnostic().unwrap().refusal, Some(expected));
+    }
 }
 
 #[test]
@@ -426,4 +433,30 @@ fn a_row_names_the_right_that_opens_what_its_statements_read() {
         }
     }
     assert!(wrong.is_empty(), "read, rights of its row, rights of its statements: {wrong:#?}");
+}
+
+#[test]
+fn a_read_without_a_policy_is_approved_for_no_release() {
+    assert_eq!(approved("postgres.transaction-metadata"), &[16, 17, 18]);
+    for read in ["postgres.tables", "postgres.unknown"] {
+        assert!(approved(read).is_empty(), "{read}");
+    }
+}
+
+/// `docs/collector.md` names the releases of each read, in the same words as the refusal of another one.
+#[test]
+fn the_docs_name_the_releases_that_each_read_is_approved_for() {
+    let reads: Vec<_> = REGISTRATIONS.iter().filter(|read| read.is_guarded()).collect();
+    let releases: BTreeSet<u32> = reads.iter().flat_map(|read| read.approved).copied().collect();
+    let line = |cells: Vec<String>| format!("| {} |\n", cells.join(" | "));
+    let mut table = line(
+        std::iter::once("Read".to_owned()).chain(releases.iter().map(|major| format!("PostgreSQL {major}"))).collect(),
+    );
+    table.push_str(&format!("|---|{}\n", "---|".repeat(releases.len())));
+    for read in reads {
+        let approved = releases.iter().map(|major| if read.approved.contains(major) { "yes" } else { "no" }.to_owned());
+        table.push_str(&line(std::iter::once(format!("`{}`", read.id)).chain(approved).collect()));
+    }
+    let docs = include_str!("../../../../../../../docs/collector.md");
+    assert!(docs.contains(&table), "docs/collector.md needs this table:\n{table}");
 }

@@ -4,7 +4,7 @@ use super::{
         local_context::{self, Context},
         metadata,
     },
-    recipes::{TELEMETRY, check_release},
+    recipes::{Releases, TELEMETRY, check_release},
 };
 use crate::{
     family::activity_point::{BackendPoint, acquire},
@@ -31,13 +31,13 @@ pub async fn capture<R: QueryRead>(
     port: u16,
     budget: &CollectionBudget,
     profile: Option<&dyn ReadBinding>,
-    required_major: Option<u32>,
+    approved: Option<Releases>,
 ) -> Result<ActivityFrame<BackendPoint>> {
     if let Some(profile) = profile {
         profile.ensure_active()?;
     }
     let before = metadata::activity(reader, host, port).await?;
-    check_release(required_major, before.version)?;
+    check_release(approved, before.version)?;
     if before.version < 120_000 {
         return Err(Error::new(ErrorCode::Unsupported, t!("collection.unsupported")));
     }

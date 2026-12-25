@@ -1102,8 +1102,28 @@ are enrolled. A bounded safety policy is distinct from measured native CPU, I/O 
 unqualified, retired, conflicting or unavailable profiles remain coverage gaps; a small fixture or a returned-row
 cap never promotes one. The same policy applies to every provider, including injected registrations.
 
-The current built-in Standard baselines include Activity and Settings on PostgreSQL 18, MySQL 8.4 and MariaDB
-11.8. MySQL/MariaDB Settings admission requires a writable native role; other versions or roles do not inherit it.
+The current built-in Standard baselines include Activity and Settings on MySQL 8.4 and MariaDB 11.8, and on the
+releases of PostgreSQL in the table below. A read that the collector starts by itself goes only to the releases that it
+was run on: it was complete there, it named the same rows as on the others, and its cost was measured. A server of
+another release is refused, and the refusal names these:
+
+| Read | PostgreSQL 14 | PostgreSQL 15 | PostgreSQL 16 | PostgreSQL 17 | PostgreSQL 18 |
+|---|---|---|---|---|---|
+| `postgres.readable-secondary-recovery` | no | no | no | no | yes |
+| `postgres.transaction-metadata` | no | no | yes | yes | yes |
+| `postgres.activity` | yes | yes | yes | yes | yes |
+| `postgres.maintenance-progress` | yes | yes | yes | yes | yes |
+| `postgres.current-request-work` | yes | yes | yes | yes | yes |
+| `postgres.blocking` | yes | yes | yes | yes | yes |
+| `postgres.statement-counters` | no | no | no | no | yes |
+| `postgres.settings` | yes | yes | yes | yes | yes |
+
+Three reads leave out older releases. `postgres.readable-secondary-recovery` needs `stats_fetch_consistency`, which came
+with PostgreSQL 15, and it hasn't been run on 15 to 17 yet. `postgres.transaction-metadata` needs
+`pg_stat_get_backend_subxact` from PostgreSQL 16, and `postgres.statement-counters` needs `pg_stat_statements` 1.12 from
+PostgreSQL 18.
+
+MySQL/MariaDB Settings admission requires a writable native role; other versions or roles do not inherit it.
 A completed Settings read uses these normal-path dispatch ceilings, including session setup:
 
 | Settings profile | Native dispatch ledger | Statement / total timeout |

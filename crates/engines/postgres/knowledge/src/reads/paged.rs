@@ -8,7 +8,7 @@ use super::{
         self,
         metadata::{self, Metadata},
     },
-    recipes::{TELEMETRY, TESTED_MAJOR, check_release},
+    recipes::{Releases, Route, TELEMETRY, check_release},
 };
 use crate::paged_capture::{PageHeader, PageRead as Recipe, PageRow};
 use crate::settings::cohort::PostgresSettingsContext;
@@ -23,7 +23,7 @@ pub(super) use statements::statements;
 pub struct PageRequest {
     pub owner: Engine,
     pub subject: CollectionSubject,
-    pub required_major: Option<u32>,
+    pub approved: Option<Releases>,
     pub budget: CollectionBudget,
     pub recipe: Recipe,
     pub host: String,
@@ -73,6 +73,15 @@ pub(super) const SETTINGS_LIMIT: CollectionBudget = CollectionBudget {
     ..TELEMETRY
 };
 
+/// The read whose releases a profile for this page may use. The definitions come from the view of the counters.
+fn measured_with(page: Recipe) -> Option<Recipe> {
+    match page {
+        Recipe::Settings => Some(Recipe::Settings),
+        Recipe::Statements | Recipe::Definitions => Some(Recipe::Statements),
+        _ => None,
+    }
+}
+
 // Opening and closing identity checks around the ordinary four-statement snapshot.
 const OWNER_BRACKETED_SNAPSHOT_QUERIES: u32 = 6;
 
@@ -93,15 +102,12 @@ impl PageRequest {
     }
 
     fn verify_profile_native(&self, metadata: &Metadata) -> Result<()> {
-        check_release(Some(TESTED_MAJOR), metadata.version)?;
-        match self.recipe {
-            Recipe::Settings => (),
-            Recipe::Statements | Recipe::Definitions => {
-                native::statements::validate_guarded_counters(metadata, MAX_NATIVE_ENTRIES)?
-            }
-            _ => return Err(native::invalid()),
+        let measured = Route::Snapshot(measured_with(self.recipe).ok_or_else(native::invalid)?).declared().approved;
+        check_release(Some(measured), metadata.version)?;
+        if !matches!(self.recipe, Recipe::Settings) {
+            native::statements::validate_guarded_counters(metadata, MAX_NATIVE_ENTRIES)?;
         }
-        check_release(self.required_major, metadata.version)
+        check_release(self.approved, metadata.version)
     }
 
     fn brackets_owner(&self, meta: &Metadata) -> bool {

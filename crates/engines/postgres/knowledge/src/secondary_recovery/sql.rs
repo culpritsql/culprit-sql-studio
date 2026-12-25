@@ -1,5 +1,5 @@
 //! The selected standby read reuses the replication projection and authentic request generation.
-use super::{MAX_RECOVERY_PROCESSES, MAX_RECOVERY_RELATION_EDGES};
+use super::{MAX_RECOVERY_PROCESSES, MAX_RECOVERY_RELATION_EDGES, MIN_RECOVERY_VERSION};
 use crate::{
     family::{activity::generation_timestamp, iso_micros as iso},
     replication::{self, ReplayPauseAccess},
@@ -18,7 +18,7 @@ pub fn recovery_query(
     pause: ReplayPauseAccess,
     actor: &ActivityKey,
 ) -> Result<(String, Vec<String>)> {
-    if version / 10000 != 18 || !standby {
+    if version < MIN_RECOVERY_VERSION || !standby {
         return Err(invalid());
     }
     let database =
@@ -112,6 +112,7 @@ mod tests {
         assert!(!sql.contains("pg_catalog.pg_is_wal_replay_paused()"));
         assert!(!sql.contains("pg_catalog.pg_stat_replication"));
         assert!(recovery_query(180_000, false, "16384", pause, &actor).is_err());
-        assert!(recovery_query(170_000, true, "16384", pause, &actor).is_err());
+        assert!(recovery_query(150_000, true, "16384", pause, &actor).is_ok());
+        assert!(recovery_query(149_999, true, "16384", pause, &actor).is_err());
     }
 }

@@ -34,7 +34,7 @@ pub(crate) fn profile_source(
         return Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")));
     }
     let profile = ReadProfile::bind(request, admission)?;
-    let reader = driver.read_activity(request.budget.clone(), Some(profile.guard), profile.required_major?);
+    let reader = driver.read_activity(request.budget.clone(), Some(profile.guard), profile.approved?);
     frozen(reader, request)
 }
 fn frozen<R: culprit_pgwire_host::NativeRead + 'static>(

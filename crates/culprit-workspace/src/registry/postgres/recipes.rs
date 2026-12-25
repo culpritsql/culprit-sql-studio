@@ -84,8 +84,8 @@ pub(super) fn snapshot_source_with_profile(
     recipe: Recipe,
     profile: Option<ReadProfile>,
 ) -> Result<Box<TelemetrySource>> {
-    let (guard, required_major) = ReadProfile::into_reader(profile);
-    let reader = driver.read_pages(recipe, request.subject.clone(), request.budget.clone(), guard, required_major?);
+    let (guard, approved) = ReadProfile::into_reader(profile);
+    let reader = driver.read_pages(recipe, request.subject.clone(), request.budget.clone(), guard, approved?);
     Ok(Box::new(bound_source(reader, request)?))
 }
 
@@ -122,7 +122,7 @@ pub(crate) fn profile_selectors() -> Vec<RecipeSelector> {
         .collect()
 }
 fn guarded_baseline(registration: &Registration) -> bool {
-    registration.purpose == RecipePurpose::Baseline && registration.guarded
+    registration.purpose == RecipePurpose::Baseline && registration.is_guarded()
 }
 pub(crate) fn is_guarded_baseline(request: &CollectionRequest) -> bool {
     REGISTRATIONS.iter().any(|registration| guarded_baseline(registration) && accepts(registration, request))

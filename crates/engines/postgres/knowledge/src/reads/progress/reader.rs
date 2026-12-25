@@ -1,9 +1,12 @@
 //! One bounded owner brackets actor, native progress and metadata. Missing rows never prove completion.
 use super::{copy, maintenance};
-use crate::reads::native::{
-    self,
-    local_context::{self, Context},
-    metadata,
+use crate::reads::{
+    native::{
+        self,
+        local_context::{self, Context},
+        metadata,
+    },
+    recipes::{Releases, check_release},
 };
 use crate::{
     family::activity_point::{self, BackendPoint},
@@ -79,6 +82,19 @@ impl NativeProgress {
     }
 }
 
+/// The server to ask. An approval covers only these releases of it.
+#[derive(Clone, Copy)]
+pub struct Endpoint<'a> {
+    pub host: &'a str,
+    pub port: u16,
+    pub approved: Option<Releases>,
+}
+impl<'a> From<(&'a str, u16)> for Endpoint<'a> {
+    fn from((host, port): (&'a str, u16)) -> Self {
+        Self { host, port, approved: None }
+    }
+}
+
 struct Actor {
     facts: BackendPoint,
     sql: Option<String>,
@@ -86,20 +102,21 @@ struct Actor {
 
 pub async fn capture<R: QueryRead>(
     reader: &mut R,
-    endpoint: (&str, u16),
+    endpoint: impl Into<Endpoint<'_>>,
     pid: u32,
     original: Option<RequestOrigin<'_>>,
     budget: &CollectionBudget,
     mode: Mode,
     grammar: &culprit_model::GrammarProfile,
 ) -> Result<ProgressRead> {
-    let (host, port) = endpoint;
+    let Endpoint { host, port, approved } = endpoint.into();
     if original.is_some_and(|focus| {
         focus.target.engine() != culprit_postgres_portable::ID || focus.actor.session.id != pid.to_string()
     }) {
         return Err(native::invalid());
     }
     let before = metadata::activity(reader, host, port).await?;
+    check_release(approved, before.version)?;
     // backend_type is the native evidence separating this manual/client profile from autovacuum workers.
     if before.version < 100_000 {
         return Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")));

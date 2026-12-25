@@ -3,6 +3,7 @@ use super::native::{
     activity::blocking::capture as blocking, readable_secondary_recovery::acquire as recovery,
     transaction_metadata as transaction,
 };
+use super::recipes::Releases;
 use crate::{backend_activity::BlockingRead, secondary_recovery::RecoveryRead, transaction_metadata::TransactionRead};
 use culprit_model::{ActivityKey, GrammarProfile, NativeIdentity, Result};
 use culprit_protocol::{
@@ -32,7 +33,7 @@ pub struct ReadEndpoint {
     pub port: u16,
     pub grammar: &'static GrammarProfile,
     pub budget: CollectionBudget,
-    pub required_major: Result<Option<u32>>,
+    pub approved: Result<Option<Releases>>,
 }
 
 #[async_trait::async_trait]
@@ -64,7 +65,7 @@ impl FocusedQuestion for BlockingRequest {
             budget: &endpoint.budget,
             grammar: endpoint.grammar,
         };
-        blocking::capture(io, &endpoint.host, endpoint.port, selection, profile, endpoint.required_major.clone()).await
+        blocking::capture(io, &endpoint.host, endpoint.port, selection, profile, endpoint.approved.clone()).await
     }
     fn context(frame: &BlockingRead) -> &NativeReadContext {
         &frame.frame.context
@@ -85,7 +86,7 @@ impl FocusedQuestion for RecoveryRequest {
             original: self.origin.as_origin(),
             budget: &endpoint.budget,
         };
-        recovery::capture(io, &endpoint.host, endpoint.port, selection, profile, endpoint.required_major.clone()).await
+        recovery::capture(io, &endpoint.host, endpoint.port, selection, profile, endpoint.approved.clone()).await
     }
     fn context(frame: &RecoveryRead) -> &NativeReadContext {
         &frame.context
@@ -107,7 +108,7 @@ impl FocusedQuestion for TransactionRequest {
             statement: &self.statement,
             continuation: self.continuation.as_ref().map(|(at, class)| (at.as_str(), *class)),
         };
-        transaction::capture(io, &endpoint.host, endpoint.port, selection, &endpoint.budget, endpoint.grammar).await
+        transaction::capture(io, selection, endpoint).await
     }
     fn context(frame: &TransactionRead) -> &NativeReadContext {
         &frame.context

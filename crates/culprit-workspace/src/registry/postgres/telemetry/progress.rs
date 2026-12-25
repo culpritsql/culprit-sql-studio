@@ -23,13 +23,13 @@ pub(crate) fn profile_source(
     if expected != request.budget {
         return Err(invalid());
     }
-    open(driver, request, Some(admission.open_guard(request)?))
+    open(driver, request, Some(ReadProfile::bind(request, admission)?))
 }
 
 fn open(
     driver: &PostgresProvider,
     request: &CollectionRequest,
-    profile: Option<culprit_read::NativeProfileGuard>,
+    profile: Option<ReadProfile>,
 ) -> Result<Box<TelemetrySource>> {
     request.validate()?;
     request.subject.require_database()?;
@@ -40,9 +40,10 @@ fn open(
         FocusedProgress::CurrentWork => Route::CurrentRequestWork.bounded(&request.budget),
         FocusedProgress::Maintenance => Route::MaintenanceProgress.bounded(&request.budget),
     };
-    let reader = driver.read_progress(mode, origin, request.budget.clone(), profile.clone())?;
+    let (guard, approved) = ReadProfile::into_reader(profile);
+    let reader = driver.read_progress(mode, origin, request.budget.clone(), guard.clone(), approved?)?;
     let frozen = FrozenSource::bind(Box::new(reader), bind_postgres_focused_frame, &request)?;
-    Ok(bind_profiled_source(frozen, profile))
+    Ok(bind_profiled_source(frozen, guard))
 }
 
 #[cfg(test)]

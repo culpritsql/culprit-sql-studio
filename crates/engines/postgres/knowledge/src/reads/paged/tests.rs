@@ -13,7 +13,7 @@ fn header(recipe: Recipe, meta: &Metadata) -> PageHeader {
         host: "localhost".into(),
         port: 5432,
         recipe,
-        required_major: None,
+        approved: None,
     }
     .header(meta, meta.database.clone().into(), None)
     .unwrap()

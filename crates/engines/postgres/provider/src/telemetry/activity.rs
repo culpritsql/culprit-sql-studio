@@ -1,7 +1,10 @@
 //! Hold the PostgreSQL session until the final witness, metrics and shutdown are accounted for.
 use culprit_model::Result;
 use culprit_pgwire_host::{Connector, NativeRead, ReadSession};
-use culprit_postgres_knowledge::{family::activity_point::BackendPoint, reads::activity::capture};
+use culprit_postgres_knowledge::{
+    family::activity_point::BackendPoint,
+    reads::{activity::capture, recipes::Releases},
+};
 use culprit_protocol::read_metrics::ClientReadMetrics;
 use culprit_protocol::{
     CollectionBudget, NativeReadContext, SourceShutdown, activity::ActivityFrame, text_query::ReadBinding,
@@ -14,7 +17,7 @@ pub struct ActivityReader<R = ReadSession> {
     port: u16,
     budget: CollectionBudget,
     profile: Option<NativeProfileGuard>,
-    required_major: Option<u32>,
+    approved: Option<Releases>,
     observed: Option<(NativeReadContext, Option<u64>)>,
 }
 impl ActivityReader {
@@ -22,7 +25,7 @@ impl ActivityReader {
         connector: Connector,
         budget: CollectionBudget,
         profile: Option<NativeProfileGuard>,
-        required_major: Option<u32>,
+        approved: Option<Releases>,
     ) -> Self {
         let host = connector.host.clone();
         let port = connector.port;
@@ -30,21 +33,13 @@ impl ActivityReader {
         if let Some(guard) = &profile {
             io = io.with_profile(guard.clone());
         }
-        Self { io, host, port, budget, profile, required_major, observed: None }
+        Self { io, host, port, budget, profile, approved, observed: None }
     }
 }
 #[cfg(any(test, feature = "native-test-support"))]
 impl<R> ActivityReader<R> {
     pub fn fixture(io: R, budget: CollectionBudget) -> Self {
-        Self {
-            io,
-            host: "fixture.invalid".into(),
-            port: 9,
-            budget,
-            profile: None,
-            required_major: None,
-            observed: None,
-        }
+        Self { io, host: "fixture.invalid".into(), port: 9, budget, profile: None, approved: None, observed: None }
     }
 }
 #[async_trait::async_trait]
@@ -54,7 +49,7 @@ impl<R: NativeRead> NativeFrozenCapture for ActivityReader<R> {
     async fn observe(&mut self) -> Result<Self::Frame> {
         self.observed = None;
         let binding = self.profile.as_ref().map(|guard| guard as &dyn ReadBinding);
-        let frame = capture(&mut self.io, &self.host, self.port, &self.budget, binding, self.required_major).await?;
+        let frame = capture(&mut self.io, &self.host, self.port, &self.budget, binding, self.approved).await?;
         self.observed = Some((frame.context.clone(), self.io.connection_generation()));
         Ok(frame)
     }

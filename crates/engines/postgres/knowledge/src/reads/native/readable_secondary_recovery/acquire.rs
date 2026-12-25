@@ -5,7 +5,7 @@ use crate::reads::native::{
     local_context::{self, Context, SameConnection},
     metadata::{self, Metadata},
 };
-use crate::reads::recipes::{TELEMETRY, TESTED_MAJOR, check_release};
+use crate::reads::recipes::{Releases, Route, TELEMETRY, check_release};
 use crate::secondary_recovery::RecoveryRead;
 use culprit_model::{
     Error, ErrorCode, Result,
@@ -56,7 +56,7 @@ pub async fn capture<R: QueryRead>(
     port: u16,
     selection: RecoverySelection<'_>,
     profile: Option<&dyn ReadBinding>,
-    required_major: Result<Option<u32>>,
+    approved: Result<Option<Releases>>,
 ) -> Result<RecoveryRead> {
     let RecoverySelection { execution, original, budget } = selection;
     if let Some(profile) = profile {
@@ -64,8 +64,8 @@ pub async fn capture<R: QueryRead>(
     }
     let opening = reader.connection_generation();
     let meta = Box::new(Box::pin(metadata::activity(reader, host, port)).await?);
-    check_release(required_major?, meta.version)?;
-    check_release(Some(TESTED_MAJOR), meta.version)?;
+    check_release(approved?, meta.version)?;
+    check_release(Some(Route::ReadableSecondaryRecovery.declared().approved), meta.version)?;
     if !meta.standby {
         return Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")));
     }

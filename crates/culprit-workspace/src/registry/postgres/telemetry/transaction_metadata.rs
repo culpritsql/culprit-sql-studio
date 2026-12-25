@@ -6,9 +6,9 @@ use culprit_core::read_adapter::FrozenObservation;
 use culprit_core::read_adapter::bind_postgres_transaction;
 use culprit_model::{ActivityKey, error::Result, identity::NativeIdentity};
 use culprit_postgres_portable::capture::PostgresQuestion;
-#[cfg(test)]
-use culprit_postgres_provider::capture::FocusedReader;
 use culprit_postgres_provider::capture::TransactionRequest;
+#[cfg(test)]
+use culprit_postgres_provider::capture::{FocusedReader, ReadEndpoint};
 use culprit_read::{FrozenSource, bind_profiled_source};
 
 pub(in crate::registry::postgres) fn source(
@@ -25,20 +25,21 @@ pub(in crate::registry::postgres) fn profile_source(
     if Route::TransactionMetadata.bounded(&request.budget) != request.budget {
         return Err(invalid());
     }
-    open(driver, request, Some(admission.open_guard(request)?))
+    open(driver, request, Some(ReadProfile::bind(request, admission)?))
 }
 fn open(
     driver: &PostgresProvider,
     request: &CollectionRequest,
-    profile: Option<culprit_read::NativeProfileGuard>,
+    profile: Option<ReadProfile>,
 ) -> Result<Box<TelemetrySource>> {
     request.validate()?;
     request.subject.require_database()?;
     let mut request = request.clone();
     request.budget = Route::TransactionMetadata.bounded(&request.budget);
-    let reader = driver.read_focused(selected(&request)?, request.budget.clone(), profile.clone(), Ok(None));
+    let (guard, approved) = ReadProfile::into_reader(profile);
+    let reader = driver.read_focused(selected(&request)?, request.budget.clone(), guard.clone(), approved);
     let frozen = FrozenSource::bind(Box::new(reader), bind_postgres_transaction, &request)?;
-    Ok(bind_profiled_source(frozen, profile))
+    Ok(bind_profiled_source(frozen, guard))
 }
 fn question(request: &CollectionRequest) -> Result<(&SourceReadFocus, &SourceReadExecutionScope)> {
     let CollectionSelection::SourceRead { focus, execution } = &request.selection else {
@@ -86,7 +87,7 @@ async fn capture_with_grammar<R: NativeRead>(
     host: &str,
     port: u16,
     request: &CollectionRequest,
-    grammar: &culprit_model::dialect::grammar::GrammarProfile,
+    grammar: &'static culprit_model::dialect::grammar::GrammarProfile,
 ) -> Result<FrozenObservation> {
     let (focus, execution) = question(request)?;
     let (key, statement) = participant(focus)?;
@@ -100,8 +101,9 @@ async fn capture_with_grammar<R: NativeRead>(
         _ => None,
     };
     let selection = inspection::transaction::TransactionSelection { execution, key, statement, continuation };
-    let read =
-        Box::pin(inspection::transaction::capture(reader, host, port, selection, &request.budget, grammar)).await?;
+    let endpoint =
+        ReadEndpoint { host: host.into(), port, grammar, budget: request.budget.clone(), approved: Ok(None) };
+    let read = Box::pin(inspection::transaction::capture(reader, selection, &endpoint)).await?;
     culprit_core::read_adapter::bind_postgres_transaction(read, request)
 }
 #[cfg(test)]

@@ -20,16 +20,37 @@ pub(super) mod statements;
 #[cfg(test)]
 mod tests;
 
-/// The release that the built-in safety policy covers.
-pub const TESTED_MAJOR: u32 = 18;
+/// Major releases of PostgreSQL, the oldest first.
+pub type Releases = &'static [u32];
+
+/// The releases that a read was run on: it was complete there, it named the same rows as on the others here, and its cost
+/// was measured. Any other release is refused, and the refusal names these.
+mod measured {
+    use super::Releases;
+
+    pub const EVERY: Releases = &[14, 15, 16, 17, 18];
+    /// `pg_stat_get_backend_subxact` came with 16.
+    pub const SINCE_16: Releases = &[16, 17, 18];
+    /// The statement counters need every column of `pg_stat_statements` 1.12, which came with 18. The recovery of a
+    /// standby needs `stats_fetch_consistency` from 15, and it hasn't been run on 15 to 17 yet.
+    pub const ONLY_18: Releases = &[18];
+    /// No built-in safety policy covers the read. It needs an approval of its own on every release.
+    pub const NONE: Releases = &[];
+}
+
+/// The releases on which the built-in safety policy covers the read with this ID. An unknown read is covered on none.
+pub fn approved(recipe: &str) -> Releases {
+    REGISTRATIONS.iter().find(|read| read.id == recipe).map_or(measured::NONE, |read| read.approved)
+}
 
 /// Refuse a server of another release than the approval covers. Without an approval every supported one is read.
-pub(super) fn check_release(approved_major: Option<u32>, version: u32) -> Result<()> {
+pub(super) fn check_release(approved: Option<Releases>, version: u32) -> Result<()> {
     let major = version / 10_000;
-    match approved_major {
-        Some(approved) if approved != major => {
-            let approved = format!("PostgreSQL {approved}");
-            Err(SourceRefusal::unapproved_release(&format!("PostgreSQL {major}"), &[&approved]).into_error())
+    match approved {
+        Some(approved) if !approved.contains(&major) => {
+            let approved: Vec<_> = approved.iter().map(|major| format!("PostgreSQL {major}")).collect();
+            let approved: Vec<_> = approved.iter().map(String::as_str).collect();
+            Err(SourceRefusal::unapproved_release(&format!("PostgreSQL {major}"), &approved).into_error())
         }
         _ => Ok(()),
     }
@@ -65,8 +86,8 @@ pub struct Registration {
     pub purpose: RecipePurpose,
     pub subject: RecipeSubject,
     pub route: Route,
-    /// Whether the built-in safety policy signs the statements of this read.
-    pub guarded: bool,
+    /// The releases on which the built-in safety policy covers this read. It signs the statements of each of them.
+    pub approved: Releases,
     /// The most that one capture may cost. A caller can only ask for less.
     pub limit: CollectionBudget,
     /// What the login needs. A refusal names it.
@@ -81,12 +102,24 @@ impl Registration {
         (self.statements)(self, version)
     }
 
+    /// Whether the built-in safety policy covers this read on some release.
+    pub fn is_guarded(&self) -> bool {
+        !self.approved.is_empty()
+    }
+
     /// What the built-in safety policy signs: the statements, and the settings that one of them may name.
     pub fn guarded_templates(&self) -> Result<Vec<String>> {
-        if !self.guarded {
+        if !self.is_guarded() {
             return Err(native::invalid());
         }
-        let mut templates = self.statements(TESTED_MAJOR * 10_000)?;
+        let mut templates = Vec::new();
+        for major in self.approved {
+            for statement in self.statements(major * 10_000)? {
+                if !templates.contains(&statement) {
+                    templates.push(statement);
+                }
+            }
+        }
         if matches!(self.route, Route::Snapshot(Settings)) {
             templates.extend(crate::settings::SELECTED.names().map(str::to_owned));
         }
@@ -95,22 +128,22 @@ impl Registration {
 }
 
 macro_rules! recipes {
-    (@row $id:literal, $version:literal, $purpose:ident, $subject:expr, [$($route:tt)+], $guarded:literal, $limit:expr, $rights:expr, $statements:expr) => {
+    (@row $id:literal, $version:literal, $purpose:ident, $subject:expr, [$($route:tt)+], $approved:expr, $limit:expr, $rights:expr, $statements:expr) => {
         Registration {
             id: $id, version: $version, purpose: RecipePurpose::$purpose, subject: $subject, route: $($route)+,
-            guarded: $guarded, limit: $limit, rights: $rights, statements: $statements,
+            approved: $approved, limit: $limit, rights: $rights, statements: $statements,
         }
     };
-    ($($id:literal, $version:literal, $purpose:ident, $subject:expr, [$($route:tt)+] $(or [$($also:tt)+])?, $guarded:literal, $limit:expr, $rights:expr, $statements:expr;)+) => {
+    ($($id:literal, $version:literal, $purpose:ident, $subject:expr, [$($route:tt)+] $(or [$($also:tt)+])?, $approved:expr, $limit:expr, $rights:expr, $statements:expr;)+) => {
         pub const REGISTRATIONS: &[Registration] =
-            &[$(recipes!(@row $id, $version, $purpose, $subject, [$($route)+], $guarded, $limit, $rights, $statements)),+];
+            &[$(recipes!(@row $id, $version, $purpose, $subject, [$($route)+], $approved, $limit, $rights, $statements)),+];
 
         impl Route {
             /// The row of this read. A read without one does not compile.
             pub fn declared(self) -> &'static Registration {
                 match self {
                     $($($route)+ $(| $($also)+)? => const {
-                        &recipes!(@row $id, $version, $purpose, $subject, [$($route)+], $guarded, $limit, $rights, $statements)
+                        &recipes!(@row $id, $version, $purpose, $subject, [$($route)+], $approved, $limit, $rights, $statements)
                     }),+
                 }
             }
@@ -120,34 +153,34 @@ macro_rules! recipes {
 
 const PAGES: CollectionBudget = CollectionBudget::upper_limits();
 
-// Recipe ID and version, purpose, subject, read, whether the built-in safety policy covers it, budget, rights, statements.
+// Recipe ID and version, purpose, subject, read, the releases that the built-in safety policy covers, budget, rights, statements.
 recipes! {
-    "postgres.readable-secondary-recovery", 1, Investigation, Database, [Route::ReadableSecondaryRecovery], true, native::readable_secondary_recovery::acquire::LIMIT, ALL_STATS, statements::recovery;
-    "postgres.transaction-metadata", 2, Investigation, Database, [Route::TransactionMetadata], true, native::transaction_metadata::LIMIT, ALL_STATS, statements::transactions;
-    "postgres.timescale-jobs", 5, Investigation, Database, [Route::Jobs], false, native::jobs::LIMIT, native::jobs::RIGHTS, native::jobs::statements;
-    "postgres.activity", 5, Baseline, Database, [Route::Activity], true, activity::LIMIT, ALL_STATS, statements::activity;
-    "postgres.maintenance-progress", 2, Investigation, Database, [Route::MaintenanceProgress], true, progress::LIMIT, ALL_STATS, statements::maintenance;
-    "postgres.current-request-work", 2, Investigation, Database, [Route::CurrentRequestWork], true, progress::CURRENT_WORK_LIMIT, ALL_STATS, statements::current_work;
-    "postgres.blocking", 5, Investigation, Database, [Route::Blocking], true, native::activity::blocking::capture::LIMIT, ALL_STATS, statements::blocking;
-    "postgres.statement-counters", 3, Baseline, Database, [Route::Snapshot(Statements)], true, paged::STATEMENTS_LIMIT, ALL_STATS, paged::statements;
-    "postgres.statement-definitions", 2, Investigation, Database, [Route::Snapshot(Definitions)], false, paged::DEFINITIONS_LIMIT, ALL_STATS, paged::statements;
-    "postgres.operational", 2, Baseline, Database, [Route::Snapshot(Operational)], false, PAGES, OPEN, paged::statements;
-    "postgres.instance-operational", 1, Baseline, Shared(Instance), [Route::Snapshot(InstanceOperational)], false, PAGES, ALL_STATS, paged::statements;
-    "postgres.settings", 2, Baseline, Database, [Route::Snapshot(Settings)], true, paged::SETTINGS_LIMIT, OPEN, paged::statements;
-    "postgres.tables", 3, Baseline, Database, [Route::Snapshot(Tables)], false, PAGES, OPEN, paged::statements;
-    "postgres.indexes", 1, Baseline, Database, [Route::Snapshot(Indexes)], false, PAGES, OPEN, paged::statements;
-    "postgres.replication", 1, Baseline, Database, [Route::Snapshot(Replication)], false, PAGES, ALL_STATS, paged::statements;
-    "postgres.sequences", 1, Baseline, Database, [Route::Snapshot(Sequences)], false, PAGES, TABLES, paged::statements;
-    "postgres.cleanup", 1, Baseline, Database, [Route::Snapshot(Cleanup)], false, PAGES, ALL_STATS, paged::statements;
-    "postgres.columns", 1, Investigation, Database, [Route::Snapshot(Catalog(Kind::Columns))], false, PAGES, OPEN, paged::statements;
-    "postgres.foreign-keys", 1, Investigation, Database, [Route::Snapshot(Catalog(Kind::ForeignKeys))], false, PAGES, OPEN, paged::statements;
+    "postgres.readable-secondary-recovery", 1, Investigation, Database, [Route::ReadableSecondaryRecovery], measured::ONLY_18, native::readable_secondary_recovery::acquire::LIMIT, ALL_STATS, statements::recovery;
+    "postgres.transaction-metadata", 2, Investigation, Database, [Route::TransactionMetadata], measured::SINCE_16, native::transaction_metadata::LIMIT, ALL_STATS, statements::transactions;
+    "postgres.timescale-jobs", 5, Investigation, Database, [Route::Jobs], measured::NONE, native::jobs::LIMIT, native::jobs::RIGHTS, native::jobs::statements;
+    "postgres.activity", 5, Baseline, Database, [Route::Activity], measured::EVERY, activity::LIMIT, ALL_STATS, statements::activity;
+    "postgres.maintenance-progress", 2, Investigation, Database, [Route::MaintenanceProgress], measured::EVERY, progress::LIMIT, ALL_STATS, statements::maintenance;
+    "postgres.current-request-work", 2, Investigation, Database, [Route::CurrentRequestWork], measured::EVERY, progress::CURRENT_WORK_LIMIT, ALL_STATS, statements::current_work;
+    "postgres.blocking", 5, Investigation, Database, [Route::Blocking], measured::EVERY, native::activity::blocking::capture::LIMIT, ALL_STATS, statements::blocking;
+    "postgres.statement-counters", 3, Baseline, Database, [Route::Snapshot(Statements)], measured::ONLY_18, paged::STATEMENTS_LIMIT, ALL_STATS, paged::statements;
+    "postgres.statement-definitions", 2, Investigation, Database, [Route::Snapshot(Definitions)], measured::NONE, paged::DEFINITIONS_LIMIT, ALL_STATS, paged::statements;
+    "postgres.operational", 2, Baseline, Database, [Route::Snapshot(Operational)], measured::NONE, PAGES, OPEN, paged::statements;
+    "postgres.instance-operational", 1, Baseline, Shared(Instance), [Route::Snapshot(InstanceOperational)], measured::NONE, PAGES, ALL_STATS, paged::statements;
+    "postgres.settings", 2, Baseline, Database, [Route::Snapshot(Settings)], measured::EVERY, paged::SETTINGS_LIMIT, OPEN, paged::statements;
+    "postgres.tables", 3, Baseline, Database, [Route::Snapshot(Tables)], measured::NONE, PAGES, OPEN, paged::statements;
+    "postgres.indexes", 1, Baseline, Database, [Route::Snapshot(Indexes)], measured::NONE, PAGES, OPEN, paged::statements;
+    "postgres.replication", 1, Baseline, Database, [Route::Snapshot(Replication)], measured::NONE, PAGES, ALL_STATS, paged::statements;
+    "postgres.sequences", 1, Baseline, Database, [Route::Snapshot(Sequences)], measured::NONE, PAGES, TABLES, paged::statements;
+    "postgres.cleanup", 1, Baseline, Database, [Route::Snapshot(Cleanup)], measured::NONE, PAGES, ALL_STATS, paged::statements;
+    "postgres.columns", 1, Investigation, Database, [Route::Snapshot(Catalog(Kind::Columns))], measured::NONE, PAGES, OPEN, paged::statements;
+    "postgres.foreign-keys", 1, Investigation, Database, [Route::Snapshot(Catalog(Kind::ForeignKeys))], measured::NONE, PAGES, OPEN, paged::statements;
     // Only a scan asks for the unvalidated constraints alone.
     "postgres.check-constraints", 1, Investigation, Database, [Route::Snapshot(Catalog(Kind::Checks))]
-        or [Route::Snapshot(Catalog(Kind::UnvalidatedChecks | Kind::UnvalidatedConstraints))], false, PAGES, OPEN, paged::statements;
-    "postgres.objects", 2, Investigation, Database, [Route::Snapshot(Catalog(Kind::Objects))], false, PAGES, OPEN, paged::statements;
-    "postgres.triggers", 1, Investigation, Database, [Route::Snapshot(Catalog(Kind::Triggers))], false, PAGES, OPEN, paged::statements;
-    "postgres.partitions", 2, Investigation, Database, [Route::Snapshot(Catalog(Kind::Partitions))], false, PAGES, OPEN, paged::statements;
-    "postgres.statistics", 1, Investigation, Database, [Route::Snapshot(Catalog(Kind::Statistics))], false, PAGES, TABLES, paged::statements;
+        or [Route::Snapshot(Catalog(Kind::UnvalidatedChecks | Kind::UnvalidatedConstraints))], measured::NONE, PAGES, OPEN, paged::statements;
+    "postgres.objects", 2, Investigation, Database, [Route::Snapshot(Catalog(Kind::Objects))], measured::NONE, PAGES, OPEN, paged::statements;
+    "postgres.triggers", 1, Investigation, Database, [Route::Snapshot(Catalog(Kind::Triggers))], measured::NONE, PAGES, OPEN, paged::statements;
+    "postgres.partitions", 2, Investigation, Database, [Route::Snapshot(Catalog(Kind::Partitions))], measured::NONE, PAGES, OPEN, paged::statements;
+    "postgres.statistics", 1, Investigation, Database, [Route::Snapshot(Catalog(Kind::Statistics))], measured::NONE, PAGES, TABLES, paged::statements;
 }
 
 /// What the login needs for the read with this ID.

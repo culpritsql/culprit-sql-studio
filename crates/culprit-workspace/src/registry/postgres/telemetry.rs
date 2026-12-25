@@ -9,12 +9,12 @@ use culprit_core::read_adapter::PostgresPageBinding;
 use culprit_core::telemetry::*;
 use culprit_model::error::{Error, ErrorCode, Result};
 use culprit_model::{error_detail::CollectionStop, identity::SharedResourceKind};
-use culprit_read::SnapshotSource;
+use culprit_read::{NativeProfileGuard, SnapshotSource};
 
 use culprit_postgres_provider::{
     PostgresProvider,
     capture::{ActivityReader, FocusedProgress, PostgresSnapshotReader, SnapshotIo},
-    recipes::Route,
+    recipes::{Releases, Route},
 };
 pub(super) mod activity;
 pub(super) mod blocking;
@@ -81,24 +81,19 @@ pub(crate) fn safety_source(
 /// Snapshot readers require the verdict on open. Focused readers own its refusal during describe.
 #[derive(Clone)]
 pub(super) struct ReadProfile {
-    guard: culprit_read::NativeProfileGuard,
-    required_major: Result<Option<u32>>,
+    guard: NativeProfileGuard,
+    approved: Result<Option<Releases>>,
 }
 
 impl ReadProfile {
     pub(super) fn bind(request: &CollectionRequest, admission: &SourceProfileAdmission) -> Result<Self> {
         let guard = admission.open_guard(request)?;
-        let required_major = admission.builtin_policy().map(super::builtin_safety::validated_major).transpose();
-        Ok(Self { guard, required_major })
+        let approved = admission.builtin_policy().map(super::builtin_safety::approved_releases).transpose();
+        Ok(Self { guard, approved })
     }
 
-    pub(super) fn into_reader(
-        profile: Option<Self>,
-    ) -> (Option<culprit_read::NativeProfileGuard>, Result<Option<u32>>) {
-        match profile {
-            Some(profile) => (Some(profile.guard), profile.required_major),
-            None => (None, Ok(None)),
-        }
+    pub(super) fn into_reader(profile: Option<Self>) -> (Option<NativeProfileGuard>, Result<Option<Releases>>) {
+        profile.map_or((None, Ok(None)), |profile| (Some(profile.guard), profile.approved))
     }
 }
 

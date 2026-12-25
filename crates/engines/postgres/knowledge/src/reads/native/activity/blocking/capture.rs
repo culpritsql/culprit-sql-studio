@@ -5,7 +5,7 @@ use crate::reads::native::{
     local_context::{self, Context},
     metadata::{self, Metadata},
 };
-use crate::reads::recipes::{TELEMETRY, check_release};
+use crate::reads::recipes::{Releases, TELEMETRY, check_release};
 use culprit_model::{
     Error, ErrorCode, GrammarProfile, MeasurementScope, Result, StateSourceCoverage,
     identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership},
@@ -37,7 +37,7 @@ pub async fn capture<R: culprit_protocol::text_query::MeteredQuery>(
     port: u16,
     selection: BlockingSelection<'_>,
     profile: Option<&dyn ReadBinding>,
-    required_major: Result<Option<u32>>,
+    approved: Result<Option<Releases>>,
 ) -> Result<BlockingRead> {
     if let Some(profile) = profile {
         profile.ensure_active()?;
@@ -45,7 +45,7 @@ pub async fn capture<R: culprit_protocol::text_query::MeteredQuery>(
     let BlockingSelection { origin: focus, original_database_oid, budget, grammar } = selection;
     let pid = pid(&focus.actor.session.id)?;
     let before = metadata::activity(reader, host, port).await?;
-    check_release(required_major?, before.version)?;
+    check_release(approved?, before.version)?;
     if before.version < 120_000 {
         return Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")));
     }

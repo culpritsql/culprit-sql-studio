@@ -118,9 +118,8 @@ fn with_profile(
     request: &CollectionRequest,
     profile: Option<ReadProfile>,
 ) -> FrozenSource<BuiltinCaptureFiles> {
-    let (guard, required_major) = ReadProfile::into_reader(profile);
-    let reader =
-        FocusedReader::from_fixture(io, selected(request).unwrap(), request.budget.clone(), guard, required_major);
+    let (guard, approved) = ReadProfile::into_reader(profile);
+    let reader = FocusedReader::from_fixture(io, selected(request).unwrap(), request.budget.clone(), guard, approved);
     FrozenSource::bind(Box::new(reader), bind_postgres_recovery, request).unwrap()
 }
 #[tokio::test]

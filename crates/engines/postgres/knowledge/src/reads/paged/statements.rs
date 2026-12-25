@@ -4,7 +4,7 @@ use crate::{
     family::catalog::statistics_visibility_sql,
     instance::{self, Metadata, MetadataCatalogs, StatementCatalog},
     memory::{self, Access},
-    reads::recipes::{Registration, Route, TESTED_MAJOR, statements::DATABASE_OID},
+    reads::recipes::{Registration, Route, statements::DATABASE_OID},
     replication::ReplayPauseAccess,
     statements::guarded_catalog,
 };
@@ -40,13 +40,11 @@ pub(in crate::reads) fn statements(read: &Registration, version: u32) -> Result<
     Ok(statements)
 }
 
-/// The release that the safety policy covers also names its instance around the reads that a profile can admit.
+/// A release that the safety policy covers also names its instance around the reads that a profile can admit.
 fn names_instance(page: Recipe, version: u32) -> bool {
-    match page {
-        Recipe::Replication | Recipe::InstanceOperational => true,
-        Recipe::Settings | Recipe::Statements | Recipe::Definitions => version / 10_000 == TESTED_MAJOR,
-        _ => false,
-    }
+    matches!(page, Recipe::Replication | Recipe::InstanceOperational)
+        || super::measured_with(page)
+            .is_some_and(|page| Route::Snapshot(page).declared().approved.contains(&(version / 10_000)))
 }
 
 /// One server for each text that the page can take.

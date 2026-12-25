@@ -27,7 +27,7 @@ async fn capture_with_profile<R: QueryRead>(
     request: &CollectionRequest,
     profile: Option<&ReadProfile>,
 ) -> Result<FrozenObservation> {
-    let (guard, required_major) = ReadProfile::into_reader(profile.cloned());
+    let (guard, approved) = ReadProfile::into_reader(profile.cloned());
     bind_postgres_activity(
         culprit_postgres_provider::native_test_support::inspection::capture_activity(
             io,
@@ -35,7 +35,7 @@ async fn capture_with_profile<R: QueryRead>(
             port,
             &request.budget,
             guard.as_ref().map(|guard| guard as &dyn culprit_protocol::text_query::ReadBinding),
-            required_major?,
+            approved?,
         )
         .await?,
         request,
