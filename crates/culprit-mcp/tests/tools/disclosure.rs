@@ -434,7 +434,7 @@ async fn query_discloses_only_the_permitted_statement_and_compiled_values() {
     let mut original = success(&s, "query", args.clone()).await;
     assert_base_response(&original, "a2d54cf6b5cd32a94f876f95e683400654f18bc86f787e8d508c27fa526a61a0");
     let mut exact = args.clone();
-    exact["report_id"] = json!(f.ws.reports().history(CONNECTION).unwrap()[0].id);
+    exact["report_id"] = json!(f.ws.reports().history(CONNECTION).unwrap().reports[0].id);
     assert_eq!(success(&s, "query", exact).await, original);
     let row = &mut original["query"];
     assert_eq!(row["text"], SQL);
@@ -2516,7 +2516,7 @@ async fn dashboard_on_stats_fails_closed_when_saved_report_is_corrupt() {
     let f = fixture_with_factory("dashboard-corrupt-report", Some(factory));
     f.ws.set_agent_access(CONNECTION, AgentAccess::Stats).unwrap();
     let dir = f.ws.reports().directory(CONNECTION).unwrap();
-    let report_id = f.ws.reports().history(CONNECTION).unwrap()[0].id.clone();
+    let report_id = f.ws.reports().history(CONNECTION).unwrap().reports[0].id.clone();
     let path = dir.join(format!("{report_id}.json"));
     *path_slot.lock().unwrap() = Some(path.clone());
 

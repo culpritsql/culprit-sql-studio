@@ -379,7 +379,7 @@ impl AgentConnectionMetadata {
         }
     }
 
-    pub fn latest_scan(&self, workspace: &Workspace) -> Option<crate::ReportSummary> {
+    pub fn latest_scan(&self, workspace: &Workspace) -> Result<Option<crate::ReportSummary>> {
         crate::reports::latest_summary(&workspace.paths.reports_dir(&self.id), None)
     }
 }

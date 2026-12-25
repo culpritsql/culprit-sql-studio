@@ -525,7 +525,7 @@ impl Workspace {
         let route = connection.route()?;
         let directory = self.paths.reports_dir(&route.stored.id);
         connections.require_current_route(&route)?;
-        let Some(summary) = self::reports::latest_summary(&directory, None) else {
+        let Some(summary) = self::reports::latest_summary(&directory, None)? else {
             connections.require_current_route(&route)?;
             return Ok(None);
         };

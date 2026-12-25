@@ -13,8 +13,8 @@ use std::{
 mod inputs;
 #[cfg(test)]
 mod tests;
-use inputs::{Baseline, ReadFailure, ReadResult};
-pub(super) use inputs::{pointer, summary};
+use inputs::{Baseline, ReadResult};
+pub(super) use inputs::{ReadFailure, pointer, present, summary};
 
 const HISTORY_NOTE: &str = "saved-history";
 
@@ -92,7 +92,7 @@ impl<'a> SavedHistory<'a> {
 
     fn ids(&self) -> &[String] {
         self.ids.get_or_init(|| {
-            super::try_report_ids(self.dir).unwrap_or_else(|_| {
+            super::report_ids(self.dir).unwrap_or_else(|_| {
                 let _ = self.record::<()>(Err(ReadFailure::Unreadable));
                 Vec::new()
             })

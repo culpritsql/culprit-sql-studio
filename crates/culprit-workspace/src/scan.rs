@@ -102,6 +102,7 @@ impl<'a> Scan<'a> {
         let dir = self.dir.clone();
         // What the database dated itself since the previous scan (schema, settings), for the change timeline.
         let summary_dir = dir.clone();
+        let mut auxiliary_notes = Vec::new();
         let selectors = std::iter::once(&requested)
             .chain(populations.iter())
             .map(|snapshot| snapshot.options.as_ref().and_then(|options| options.workload_population.clone()))
@@ -109,12 +110,16 @@ impl<'a> Scan<'a> {
         let previous = self
             .blocking
             .run(move || {
-                selectors
+                Ok(selectors
                     .iter()
                     .map(|population| reports::latest_selected_summary(&summary_dir, None, population.as_ref()))
-                    .collect::<Result<Vec<_>>>()
+                    .collect::<Vec<_>>())
             })
-            .await?;
+            .await?
+            .into_iter()
+            // This scan replaces a pointer it can't read. Until then it has nothing to compare with, and says why.
+            .map(|previous| auxiliary_read("previous-scan", previous, &mut auxiliary_notes).map(Option::flatten))
+            .collect::<Result<Vec<_>>>()?;
         let since = previous
             .iter()
             .map(|previous| UtcInstant::parse(&previous.as_ref()?.taken_at).ok())
@@ -136,7 +141,6 @@ impl<'a> Scan<'a> {
                 provider.recorded_changes_in(&since, culprit_model::engine_access::EngineAccess::admitted(self.engine))
             )
         );
-        let mut auxiliary_notes = Vec::new();
         let deadlocks = auxiliary_read("deadlocks", deadlocks, &mut auxiliary_notes)?;
         crate::ensure_source_quiet(provider)?;
         let recorded = auxiliary_read("changes", recorded, &mut auxiliary_notes)?.unwrap_or_default();
@@ -513,7 +517,7 @@ mod tests {
         };
 
         assert!(scan.finish(workspace.connections().durable_routes(), route,).await.is_err());
-        assert_eq!(reports::report_ids(&dir), ["20261110T080000Z"]);
+        assert_eq!(reports::report_ids(&dir).unwrap(), ["20261110T080000Z"]);
     }
 
     #[test]

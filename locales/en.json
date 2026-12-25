@@ -4862,6 +4862,8 @@
   "engine.reports.snapshot_format": "This snapshot uses format {found}, and this version of Culprit reads format {expected}",
   "engine.reports.summary": "{file} is a scan summary, not a report",
   "engine.reports.summary_hint": "Pass the connection's name to use its latest scan, or a report file (`<snapshot id>.json`) from the same folder.",
+  "engine.reports.unreadable_summary": "{file} can't be read, so Culprit can't tell which scan is the latest.",
+  "engine.reports.unreadable_summary_hint": "Scan the connection again. The new scan is then the latest.",
   "engine.saved.bad_name": "A saved query needs a name of 1 to {max} characters",
   "engine.saved.exists": "A saved query named '{name}' already exists",
   "engine.saved.exists_hint": "Pick another name, or open that query and save over it.",

@@ -117,7 +117,7 @@ pub(super) fn read_candidates(
     current: Option<&Snapshot>,
     roster: &culprit_model::Roster,
 ) -> culprit_model::error::Result<EventHistory> {
-    let ids = reports::try_report_ids(dir)?;
+    let ids = reports::report_ids(dir)?;
     let mut out = Vec::new();
     let mut inputs = Vec::new();
     let mut full_reads = 0;

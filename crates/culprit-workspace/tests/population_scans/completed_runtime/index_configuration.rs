@@ -168,6 +168,6 @@ async fn unconfirmed_scan_and_cancelled_original_never_attach_catalog_configurat
         .await;
         assert!(result.is_err(), "{cause}");
         assert_eq!(state.active.load(Ordering::SeqCst), 0);
-        assert!(workspace.reports().history("shop").unwrap().is_empty());
+        assert!(workspace.reports().history("shop").unwrap().reports.is_empty());
     }
 }

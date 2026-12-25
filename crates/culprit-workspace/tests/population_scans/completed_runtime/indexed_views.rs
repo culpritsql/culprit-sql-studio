@@ -121,6 +121,6 @@ async fn cancelled_or_unconfirmed_scan_cannot_persist_a_view_original_or_native_
         .await;
         assert!(result.is_err(), "{cause}");
         assert_eq!(state.active.load(Ordering::SeqCst), 0);
-        assert!(workspace.reports().history("shop").unwrap().is_empty());
+        assert!(workspace.reports().history("shop").unwrap().reports.is_empty());
     }
 }

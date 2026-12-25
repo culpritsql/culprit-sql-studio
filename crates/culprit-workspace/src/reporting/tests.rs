@@ -76,6 +76,15 @@ fn default_digest_keeps_its_anchor_and_baseline_across_interleaved_selected_scan
     assert_eq!(digest.taken_at, latest.snapshot.taken_at);
     assert_eq!(digest.since.unwrap().taken_at, "2026-11-01T10:00:00Z");
     assert!(digest.measurement.unwrap().population.is_none());
+
+    // Without the newest summary an older scan would pass for today's.
+    let (newest, _) = save(&paths, "2026-11-01T14:00:00Z", None);
+    let summary = newest.with_extension("summary.json");
+    std::fs::write(&summary, "{").unwrap();
+    let error = service
+        .digest(crate::DigestOptions { name: Some("shop"), report: None, since: None, top: 5, top_queries: 5 })
+        .unwrap_err();
+    assert!(error.message.contains(&summary.display().to_string()), "{}", error.message);
 }
 
 #[test]
@@ -1143,6 +1152,6 @@ fn duplicate_saved_id_blocks_named_report_readers_and_history() {
     std::fs::write(&cfg, good).unwrap();
     assert!(service.latest("shop", Default::default()).unwrap().is_some());
     assert!(service.at("shop", &report.snapshot.id).is_ok());
-    assert_eq!(service.history("shop").unwrap().len(), 1);
+    assert_eq!(service.history("shop").unwrap().reports.len(), 1);
     assert_eq!(service.directory("shop").unwrap(), paths.reports_dir("shop"));
 }

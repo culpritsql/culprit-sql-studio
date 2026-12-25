@@ -64,7 +64,7 @@ async fn another_registered_analysis_cannot_reuse_the_same_saved_receipt() {
     let failure = attach(&workspace, "shop", ScanAttachment::CHANGE_FEED, local).await.unwrap_err();
     assert_eq!(failure.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::InvalidContract)));
     assert_eq!(state.factories.load(Ordering::SeqCst), 0);
-    assert!(workspace.reports().history("shop").unwrap().is_empty());
+    assert!(workspace.reports().history("shop").unwrap().reports.is_empty());
 }
 
 #[tokio::test]

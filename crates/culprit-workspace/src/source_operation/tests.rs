@@ -1478,7 +1478,7 @@ async fn scan_does_not_open_a_replacement_while_queued() {
     let result = observation.finish_call(scan.await).into_result();
     assert_eq!(state.factories.load(Ordering::SeqCst), 0, "replacement provider opened");
     assert!(result.is_err());
-    assert!(ws.reports().history(&replacement.name).unwrap().is_empty());
+    assert!(ws.reports().history(&replacement.name).unwrap().reports.is_empty());
 }
 
 #[tokio::test]
@@ -1976,9 +1976,9 @@ async fn linking_a_discovered_log_supplies_the_scan_successor_but_a_later_edit_r
         let history = ws.reports().history("orders").unwrap();
         if concurrent_edit {
             assert!(result.is_err());
-            assert!(history.is_empty());
+            assert!(history.reports.is_empty());
         } else {
-            assert_eq!(history[0].id, result.unwrap().snapshot.id);
+            assert_eq!(history.reports[0].id, result.unwrap().snapshot.id);
             ws.connections().require_current_route(&successor).unwrap();
         }
     }
@@ -2053,7 +2053,7 @@ async fn revoking_access_during_analysis_does_not_publish_a_report() {
         "scan",
     );
     assert_eq!(state.factories.load(Ordering::Relaxed), 1);
-    assert!(crate::reports::report_ids(&directory).is_empty());
+    assert!(crate::reports::report_ids(&directory).unwrap().is_empty());
     assert!(!directory.exists());
 }
 
@@ -2099,7 +2099,7 @@ async fn captured_tool_reads_refuse_changed_and_reassigned_rows() {
         assert_same_refusal(source.deadlocks(24.0).await.err().unwrap(), &hidden, "deadlocks");
         assert_same_refusal(source.query_progress("1").await.err().unwrap(), &hidden, "query_progress");
         assert_eq!(state.factories.load(Ordering::Acquire), 0);
-        assert!(ws.reports().history("pilot").unwrap().is_empty());
+        assert!(ws.reports().history("pilot").unwrap().reports.is_empty());
     }
 }
 

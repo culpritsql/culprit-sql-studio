@@ -417,15 +417,7 @@ impl Out {
         }
         for &(c, owner) in list {
             let env = environment_word(c.environment);
-            let last = c
-                .last_report
-                .as_ref()
-                .map(|r| {
-                    let when = age(&r.taken_at).unwrap_or_else(|| r.taken_at.clone());
-                    let n = r.opportunities;
-                    t!("cli.connections.scanned", n = n, count = n.to_string(), when = when)
-                })
-                .unwrap_or_else(|| t!("cli.connections.never_scanned"));
+            let last = last_scan(c);
             self.line(format_args!(
                 "{}  {:<11}  {}  {}",
                 self.paint(BOLD, &format!("{:<20}", c.name)),
@@ -1090,6 +1082,19 @@ fn markdown_report_with(report: &Report, findings: &[&Finding]) -> String {
         out.push_str(&section.markdown());
     }
     out
+}
+
+/// When a connection was last scanned and what that found. "Never" only when nothing says otherwise.
+pub(crate) fn last_scan(connection: &ConnectionInfo) -> String {
+    match (&connection.last_report, &connection.last_report_error) {
+        (Some(report), _) => {
+            let when = age(&report.taken_at).unwrap_or_else(|| report.taken_at.clone());
+            let n = report.opportunities;
+            t!("cli.connections.scanned", n = n, count = n.to_string(), when = when)
+        }
+        (None, Some(why)) => why.clone(),
+        (None, None) => t!("cli.connections.never_scanned"),
+    }
 }
 
 /// Use the admitted owner's branding for the recorded server product when it distinguishes one.

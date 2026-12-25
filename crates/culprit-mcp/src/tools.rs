@@ -1208,13 +1208,13 @@ impl CulpritMcp {
             let engine = self.roster().require(&c.engine)?;
             let policy = crate::disclosure::for_current_grant(engine, &c);
             let row = Disclosed::under(policy, |policy| {
-                Ok(json!({
+                let mut row = json!({
                     "name": c.name,
                     "engine": c.engine,
                     "environment": c.environment,
                     "database": c.database.as_deref().map(|name| without_secrets(name).into_owned()),
                     "agent_access": c.agent_access,
-                    "latest_scan": latest.map(|r| json!({
+                    "latest_scan": latest.as_ref().ok().and_then(Option::as_ref).map(|r| json!({
                         "taken_at": r.taken_at,
                         "product": r.product.as_deref().map(culprit_model::without_secrets),
                         "opportunities": r.opportunities,
@@ -1223,7 +1223,13 @@ impl CulpritMcp {
                             crate::locks::sentence(text, r.no_workload_message.as_ref(), policy)
                         }),
                     })),
-                }))
+                });
+                // Without this, `null` would say that nobody ever scanned it.
+                if let Err(error) = &latest {
+                    let why = crate::locks::sentence(&error.message, Some(&error.message_source()), policy);
+                    row["latest_scan_error"] = json!(why);
+                }
+                Ok(row)
             })?;
             connections.push(row);
         }

@@ -18,6 +18,10 @@ preference_scope: string, engine: Engine, environment: Environment, host: string
  */
 has_secret: boolean, display: string, last_report: ReportSummary | null, 
 /**
+ * Why `last_report` is missing although a scan may be there: its summary can't be read.
+ */
+last_report_error?: string, 
+/**
  * What coding agents may do with this connection through `culprit mcp`.
  */
 agent_access: AgentAccess, 

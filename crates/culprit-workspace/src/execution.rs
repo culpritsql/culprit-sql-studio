@@ -1338,6 +1338,7 @@ mod tests {
             has_secret: true,
             display: String::new(),
             last_report: None,
+            last_report_error: None,
             agent_access: Default::default(),
             query_log: None,
             ssh: None,

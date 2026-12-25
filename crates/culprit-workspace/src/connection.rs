@@ -463,6 +463,7 @@ impl Connections<'_> {
     ) -> ConnectionInfo {
         let spec = stored.spec();
         let display = connstr::describe_in(&spec, is_file_route(&spec, engine));
+        let last_report = reports::latest_for_connection(&self.paths.reports_dir(&stored.id), stored, None, None);
         ConnectionInfo {
             save_warning: None,
             preference_scope: stored.preference_scope(),
@@ -478,9 +479,8 @@ impl Connections<'_> {
             has_secret: stored.auth == AuthKind::PASSWORD
                 && (stored.password_env.is_some() || stored.password_account.is_some()),
             display,
-            last_report: reports::latest_for_connection(&self.paths.reports_dir(&stored.id), stored, None, None)
-                .ok()
-                .flatten(),
+            last_report_error: last_report.as_ref().err().map(|error| error.message.clone()),
+            last_report: last_report.unwrap_or_default(),
             agent_access: stored.agent.unwrap_or_default(),
             query_log: stored.query_log.clone(),
             ssh: stored.ssh.clone(),

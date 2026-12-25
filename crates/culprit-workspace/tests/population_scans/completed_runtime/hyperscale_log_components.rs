@@ -183,7 +183,7 @@ async fn unproven_or_contradictory_current_database_cannot_receive_historical_co
         );
         assert_eq!(state.active.load(Ordering::SeqCst), 0);
         assert!(state.analyzed.lock().unwrap().is_empty());
-        assert!(workspace.reports().history("shop").unwrap().is_empty());
+        assert!(workspace.reports().history("shop").unwrap().reports.is_empty());
     }
 }
 #[tokio::test]
@@ -257,7 +257,7 @@ async fn component_capture_tamper_connection_cancel_and_local_bounds_refuse_befo
             "{failure}"
         );
         assert_eq!(state.factories.load(Ordering::SeqCst), 0);
-        assert!(workspace.reports().history("shop").unwrap().is_empty());
+        assert!(workspace.reports().history("shop").unwrap().reports.is_empty());
     }
 }
 #[tokio::test]
@@ -279,5 +279,5 @@ async fn unconfirmed_native_scan_cannot_publish_the_independent_component_origin
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed);
     assert_eq!(state.active.load(Ordering::SeqCst), 0);
     assert!(state.analyzed.lock().unwrap().is_empty());
-    assert!(workspace.reports().history("shop").unwrap().is_empty());
+    assert!(workspace.reports().history("shop").unwrap().reports.is_empty());
 }

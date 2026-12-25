@@ -333,14 +333,9 @@ fn is_report_file(path: &Path) -> bool {
     path.file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_suffix(".json")).is_some_and(valid_report_id)
 }
 
-/// Snapshot ids of every saved report, oldest first.
-pub(crate) fn report_ids(dir: &Path) -> Vec<String> {
-    try_report_ids(dir).unwrap_or_default()
-}
-
-/// A missing directory is normal before the first scan. A failed enumeration
-/// cannot establish that a requested timeline is empty.
-pub(crate) fn try_report_ids(dir: &Path) -> Result<Vec<String>> {
+/// Snapshot ids of every saved report, oldest first. A missing directory is normal before the first scan. One that
+/// can't be read doesn't show that there is no report.
+pub(crate) fn report_ids(dir: &Path) -> Result<Vec<String>> {
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -395,8 +390,16 @@ pub(crate) fn id_epoch(id: &str) -> Option<f64> {
     Some(locator_time(id)?.timestamp() as f64)
 }
 
-pub fn latest_summary(dir: &Path, window_minutes: Option<u32>) -> Option<ReportSummary> {
-    read_summary(&summary_path(dir, window_minutes))
+/// When a scan was taken, as its ID says it.
+pub(crate) fn id_instant(id: &str) -> Option<String> {
+    Some(locator_time(id)?.to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true))
+}
+
+/// The newest scan, or the newest with a window. `None` when there is none, or when another version saved it. A file
+/// that is there and can't be read is an error, because it doesn't show that nothing was scanned.
+pub fn latest_summary(dir: &Path, window_minutes: Option<u32>) -> Result<Option<ReportSummary>> {
+    let path = summary_path(dir, window_minutes);
+    history::present(&path, history::summary(&path))
 }
 
 pub(crate) fn latest_selected_summary(
@@ -423,14 +426,9 @@ pub(crate) fn latest_plan_summary(directory: &Path) -> Result<Option<ReportSumma
     Ok(Some(summary))
 }
 
-/// A summary this version wrote, of a report it reads; `None` for one another version left behind.
-fn read_summary(path: &Path) -> Option<ReportSummary> {
-    history::summary(path).ok()
-}
-
 /// The most recent report, or the most recent one taken with a given window (in minutes).
 pub fn latest(dir: &Path, window_minutes: Option<u32>) -> Result<Option<Report>> {
-    let Some(summary) = latest_summary(dir, window_minutes) else {
+    let Some(summary) = latest_summary(dir, window_minutes)? else {
         return Ok(None);
     };
     load(&report_path(dir, &summary.id)?).map(Some)
@@ -672,6 +670,11 @@ fn invalid_file(message: culprit_model::i18n::Message) -> Error {
     Error::invalid(message).with_class(FailureClass::Io { kind: IoFailure::Corrupt, code: None })
 }
 
+fn unreadable_summary(path: &Path) -> Error {
+    invalid_file(culprit_model::message!("engine.reports.unreadable_summary", file = path.display().to_string()))
+        .with_hint(culprit_model::message!("engine.reports.unreadable_summary_hint"))
+}
+
 fn not_a_report(path: &Path, why: culprit_model::i18n::Message) -> Error {
     invalid_file(culprit_model::message!("engine.reports.not_a_report", file = path.display().to_string(), why = why))
 }
@@ -902,21 +905,39 @@ pub fn validate_analysis_file(path: &Path) -> Result<()> {
     load_analysis_input(path).map(drop)
 }
 
-pub fn list(dir: &Path) -> Result<Vec<ReportSummary>> {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return Ok(Vec::new());
-    };
-    let mut out: Vec<ReportSummary> = entries
-        .filter_map(|e| e.ok())
-        .map(|e| e.path())
-        .filter(|p| is_report_file(p))
-        .filter_map(|p| {
-            let id = p.file_stem()?.to_str()?;
-            read_summary(&p.with_extension("summary.json")).filter(|s| s.id == id)
-        })
-        .collect();
-    out.sort_by_cached_key(|summary| std::cmp::Reverse(scan_time(&summary.taken_at, Some(&summary.id))));
-    Ok(out)
+/// The saved scans of a connection, newest first, as their summaries tell them.
+#[derive(Clone, Debug, Default)]
+pub struct SavedReports {
+    pub reports: Vec<ReportSummary>,
+    /// Saved scans without a summary that can be read. They are there, and the list can't say what they found.
+    pub unlisted: Vec<String>,
+}
+
+impl SavedReports {
+    /// The newest scan of the whole workload. When its summary can't be read an older one never takes its place.
+    pub(crate) fn newest(&self, dir: &Path) -> Result<Option<&ReportSummary>> {
+        let listed = self.reports.iter().find(|summary| summary.workload_population.is_none());
+        match self.unlisted.iter().rev().find(|id| !id.contains("-population-")) {
+            Some(id) if listed.is_none_or(|summary| locator_time(id) > locator_time(&summary.id)) => {
+                Err(unreadable_summary(&report_path(dir, id)?.with_extension("summary.json")))
+            }
+            _ => Ok(listed),
+        }
+    }
+}
+
+pub fn list(dir: &Path) -> Result<SavedReports> {
+    let mut saved = SavedReports::default();
+    for id in report_ids(dir)? {
+        match history::summary(&report_path(dir, &id)?.with_extension("summary.json")) {
+            Ok(summary) if summary.id == id => saved.reports.push(summary),
+            // Another version saved it.
+            Err(history::ReadFailure::Incompatible) => {}
+            Ok(_) | Err(_) => saved.unlisted.push(id),
+        }
+    }
+    saved.reports.sort_by_cached_key(|summary| std::cmp::Reverse(scan_time(&summary.taken_at, Some(&summary.id))));
+    Ok(saved)
 }
 
 #[cfg(test)]
@@ -1205,7 +1226,7 @@ mod tests {
             scope(language, || {
                 let expected =
                     culprit_core::analysis::analyze_admitted(snapshot.clone(), &[], &roster, engine).unwrap().summary;
-                let summary = latest_summary(&dir, None).unwrap();
+                let summary = latest_summary(&dir, None).unwrap().unwrap();
                 assert_eq!(summary.headline, expected.headline);
                 assert_eq!(summary.takeaway, expected.takeaway);
                 assert_eq!(summary.opportunities, expected.opportunities);
@@ -1254,7 +1275,7 @@ mod tests {
         });
         for language in ["en", "fr", "de"] {
             scope(language, || {
-                let summary = latest_summary(&dir, None).unwrap();
+                let summary = latest_summary(&dir, None).unwrap().unwrap();
                 assert_eq!(
                     summary.no_workload,
                     Some(culprit_model::t!("provider.postgres.capability.statements.not_installed"))
@@ -1304,8 +1325,8 @@ mod tests {
             save(&dir, &report).unwrap();
             assert_eq!(latest_selected_summary(&dir, Some(60), Some(population)).unwrap().unwrap().id, id);
         }
-        assert_eq!(latest_summary(&dir, None).unwrap().id, default.snapshot.id);
-        assert_eq!(latest_summary(&dir, Some(60)).unwrap().id, default.snapshot.id);
+        assert_eq!(latest_summary(&dir, None).unwrap().unwrap().id, default.snapshot.id);
+        assert_eq!(latest_summary(&dir, Some(60)).unwrap().unwrap().id, default.snapshot.id);
         assert_eq!(latest_selected_summary(&dir, Some(60), Some(&first)).unwrap().unwrap().id, "20261101T110000.000Z");
         assert!(latest_selected_summary(&dir, Some(360), Some(&first)).unwrap().is_none());
         assert!(
@@ -1359,8 +1380,8 @@ mod tests {
         for window in [None, Some(60)] {
             assert_eq!(latest_selected_summary(root.path(), window, Some(&population)).unwrap().unwrap().id, newer_id);
         }
-        assert!(latest_summary(root.path(), None).is_none());
-        assert_eq!(list(root.path()).unwrap().len(), 2);
+        assert!(latest_summary(root.path(), None).unwrap().is_none());
+        assert_eq!(list(root.path()).unwrap().reports.len(), 2);
     }
 
     /// A connection scanned by another version keeps that version's files: its reports aren't read, so they are passed
@@ -1371,7 +1392,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         let report = fixture_report("20261021T100000.000Z", 60);
         save(&dir, &report).unwrap();
-        assert_eq!(latest_summary(&dir, None).map(|s| s.format), Some(culprit_core::SNAPSHOT_FORMAT));
+        assert_eq!(latest_summary(&dir, None).unwrap().map(|s| s.format), Some(culprit_core::SNAPSHOT_FORMAT));
         let summaries = [
             dir.join("latest.json"),
             dir.join("latest-1h.json"),
@@ -1382,15 +1403,71 @@ mod tests {
             older.as_object_mut().unwrap().remove("format");
             fs::write(path, serde_json::to_vec(&older).unwrap()).unwrap();
         }
-        assert!(latest_summary(&dir, None).is_none());
-        assert!(latest_summary(&dir, Some(60)).is_none());
-        assert!(list(&dir).unwrap().is_empty());
+        assert!(latest_summary(&dir, None).unwrap().is_none());
+        assert!(latest_summary(&dir, Some(60)).unwrap().is_none());
+        let saved = list(&dir).unwrap();
+        assert!(saved.reports.is_empty() && saved.unlisted.is_empty());
         assert!(latest(&dir, None).unwrap().is_none());
         // The next scan this version saves is the latest again.
         save(&dir, &fixture_report("20261021T110000.000Z", 60)).unwrap();
-        assert_eq!(latest_summary(&dir, Some(60)).map(|s| s.id), Some("20261021T110000.000Z".to_string()));
-        assert_eq!(list(&dir).unwrap().len(), 1);
+        assert_eq!(latest_summary(&dir, Some(60)).unwrap().map(|s| s.id), Some("20261021T110000.000Z".to_string()));
+        assert_eq!(list(&dir).unwrap().reports.len(), 1);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_summary_that_cannot_be_read_never_looks_like_a_connection_without_scans() {
+        let home = tempfile::tempdir().unwrap();
+        let dir = home.path().join("reports");
+        assert!(list(&dir).unwrap().reports.is_empty());
+        assert!(latest_summary(&dir, None).unwrap().is_none());
+        let ids = ["20261021T100000.000Z", "20261021T110000.000Z", "20261021T120000.000Z", "20261021T130000.000Z"];
+        for id in ids {
+            save(&dir, &fixture_report(id, 60)).unwrap();
+        }
+        fs::write(dir.join(format!("{}.summary.json", ids[1])), "{").unwrap();
+        fs::remove_file(dir.join(format!("{}.summary.json", ids[2]))).unwrap();
+        fs::copy(dir.join("latest.json"), dir.join(format!("{}.summary.json", ids[0]))).unwrap();
+        let saved = list(&dir).unwrap();
+        assert_eq!(saved.reports.iter().map(|summary| summary.id.as_str()).collect::<Vec<_>>(), [ids[3]]);
+        assert_eq!(saved.unlisted, ids[..3], "one summary tells about another scan, one is damaged, one is gone");
+
+        for (file, window) in [("latest.json", None), ("latest-1h.json", Some(60))] {
+            let file = dir.join(file);
+            fs::write(&file, "{").unwrap();
+            for error in [
+                latest_summary(&dir, window).unwrap_err(),
+                latest(&dir, window).unwrap_err(),
+                latest_selected_summary(&dir, window, None).unwrap_err(),
+            ] {
+                let said = format!("{} can't be read, so Culprit can't tell which scan is the latest.", file.display());
+                assert_eq!(error.message, said);
+                assert_eq!(error.hint.as_deref(), Some("Scan the connection again. The new scan is then the latest."));
+            }
+        }
+        save(&dir, &fixture_report("20261021T140000.000Z", 60)).unwrap();
+        for window in [None, Some(60)] {
+            assert_eq!(latest_summary(&dir, window).unwrap().unwrap().id, "20261021T140000.000Z");
+        }
+
+        // An older scan never stands in for the newest one.
+        assert_eq!(list(&dir).unwrap().newest(&dir).unwrap().unwrap().id, "20261021T140000.000Z");
+        let summary = dir.join("20261021T140000.000Z.summary.json");
+        fs::write(&summary, "{").unwrap();
+        let error = list(&dir).unwrap().newest(&dir).map(|newest| newest.unwrap().id.clone()).unwrap_err();
+        assert!(error.message.starts_with(&summary.display().to_string()), "{}", error.message);
+        let only = SavedReports { reports: Vec::new(), unlisted: vec!["imported".into()] };
+        assert!(only.newest(&dir).is_err());
+        // A scan of one execution group isn't the whole workload.
+        let group = format!("20261021T140000.000Z-population-{}", culprit_model::plan::digest(b"group"));
+        let only = SavedReports { reports: Vec::new(), unlisted: vec![group] };
+        assert!(only.newest(&dir).unwrap().is_none());
+
+        // A folder that can't be read is an error too.
+        let file = home.path().join("file");
+        fs::write(&file, "").unwrap();
+        assert!(report_ids(&file).is_err());
+        assert!(list(&file).is_err());
     }
 
     #[test]
@@ -1399,18 +1476,20 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         let report = fixture_report("20261021T100000.000Z", 60);
         save(&dir, &report).unwrap();
-        assert_eq!(report_ids(&dir), vec![report.snapshot.id.clone()]);
+        assert_eq!(report_ids(&dir).unwrap(), vec![report.snapshot.id.clone()]);
         let path = dir.join(format!("{}.json", report.snapshot.id));
-        let header = list(&dir).unwrap();
+        let header = list(&dir).unwrap().reports;
         assert_eq!(header[0].window_minutes, Some(60));
         // The report itself isn't read for its row.
         let mut value = serde_json::to_value(display(&report)).unwrap();
         value["findings"] = serde_json::json!("Not a typed finding array");
         fs::write(&path, serde_json::to_vec(&value).unwrap()).unwrap();
-        assert_eq!(list(&dir).unwrap()[0].id, header[0].id);
+        assert_eq!(list(&dir).unwrap().reports[0].id, header[0].id);
         // Without its summary, a report has no row.
         fs::remove_file(dir.join(format!("{}.summary.json", report.snapshot.id))).unwrap();
-        assert!(list(&dir).unwrap().is_empty());
+        let saved = list(&dir).unwrap();
+        assert!(saved.reports.is_empty());
+        assert_eq!(saved.unlisted, [report.snapshot.id.clone()]);
         fs::remove_dir_all(dir).unwrap();
     }
 
@@ -1449,7 +1528,7 @@ mod tests {
 
             let file = dir.join("latest.json");
             fs::write(&file, serde_json::to_vec(&pointer).unwrap()).unwrap();
-            assert!(latest_summary(&dir, None).is_none());
+            assert!(latest_summary(&dir, None).is_err());
             assert!(latest_plan_summary(&dir).is_err());
             fs::remove_file(file).unwrap();
         }
@@ -1491,7 +1570,7 @@ mod tests {
         save(&dir, &report).unwrap();
         fs::write(dir.join("marks.json"), b"{}").unwrap();
         fs::write(dir.join("cloud.json"), b"{}").unwrap();
-        assert_eq!(report_ids(&dir), vec![report.snapshot.id.clone()]);
+        assert_eq!(report_ids(&dir).unwrap(), vec![report.snapshot.id.clone()]);
         fs::remove_dir_all(dir).unwrap();
     }
 
@@ -1613,7 +1692,7 @@ mod tests {
         save(&dir, &fixture_report("20261013T083000Z", 360)).unwrap();
         assert_eq!(id(None), "20261013T090000Z");
         assert_eq!(id(Some(360)), "20261013T090000Z");
-        let summary = latest_summary(&dir, Some(360)).expect("6h summary");
+        let summary = latest_summary(&dir, Some(360)).unwrap().expect("6h summary");
         assert_eq!(summary.window_minutes, Some(360));
         fs::remove_dir_all(&dir).ok();
     }
@@ -1639,7 +1718,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         let assert_latest = |expected: &str| {
             for window in [None, Some(60)] {
-                assert_eq!(latest_summary(&dir, window).unwrap().id, expected);
+                assert_eq!(latest_summary(&dir, window).unwrap().unwrap().id, expected);
                 assert_eq!(latest(&dir, window).unwrap().unwrap().snapshot.id, expected);
             }
         };
@@ -1648,8 +1727,8 @@ mod tests {
         save(&dir, &fixture_report("20261021T100000.500Z", 60)).unwrap();
         save(&dir, &fixture_report("20261021T100000.250Z", 60)).unwrap();
         assert_latest("20261021T100000.500Z");
-        assert_eq!(report_ids(&dir), ["20261021T100000Z", "20261021T100000.250Z", "20261021T100000.500Z"]);
-        assert_eq!(list(&dir).unwrap()[0].id, "20261021T100000.500Z");
+        assert_eq!(report_ids(&dir).unwrap(), ["20261021T100000Z", "20261021T100000.250Z", "20261021T100000.500Z"]);
+        assert_eq!(list(&dir).unwrap().reports[0].id, "20261021T100000.500Z");
 
         let mut newer = fixture_report("release-10", 60);
         newer.snapshot.taken_at = "2026-10-21T12:00:01+02:00".into();

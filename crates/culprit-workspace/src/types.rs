@@ -31,6 +31,10 @@ pub struct ConnectionInfo {
     pub has_secret: bool,
     pub display: String,
     pub last_report: Option<ReportSummary>,
+    /// Why `last_report` is missing although a scan may be there: its summary can't be read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub last_report_error: Option<String>,
     /// What coding agents may do with this connection through `culprit mcp`.
     pub agent_access: AgentAccess,
     /// The application's query log scans read the statements from when the database keeps none (SQLite).

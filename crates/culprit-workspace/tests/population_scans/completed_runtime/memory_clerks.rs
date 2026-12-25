@@ -146,7 +146,7 @@ async fn original_journal_connection_is_checked_before_a_scan_provider_is_constr
         .is_err()
     );
     assert_eq!(state.factories.load(Ordering::SeqCst), 0);
-    assert!(workspace.reports().history("shop").unwrap().is_empty());
+    assert!(workspace.reports().history("shop").unwrap().reports.is_empty());
 }
 
 async fn assert_retired_original_refused(
@@ -180,7 +180,7 @@ async fn assert_retired_original_refused(
     assert!(scan.is_err());
     assert_eq!(state.factories.load(Ordering::SeqCst), 0);
     assert_eq!(state.acquisitions.load(Ordering::SeqCst), 0);
-    assert!(workspace.reports().history("shop").unwrap().is_empty());
+    assert!(workspace.reports().history("shop").unwrap().reports.is_empty());
 }
 
 #[tokio::test]
@@ -286,7 +286,7 @@ async fn existing_captured_or_live_clerk_evidence_is_not_overwritten_or_merged()
         );
         assert_eq!(state.active.load(Ordering::SeqCst), 0);
         assert!(state.analyzed.lock().unwrap().is_empty());
-        assert!(workspace.reports().history("shop").unwrap().is_empty());
+        assert!(workspace.reports().history("shop").unwrap().reports.is_empty());
     }
 }
 
@@ -318,7 +318,7 @@ async fn corrupt_cancelled_or_oversized_clerk_reads_refuse_before_native_work() 
             "{refusal}"
         );
         assert_eq!(state.factories.load(Ordering::SeqCst), 0, "{refusal}");
-        assert!(workspace.reports().history("shop").unwrap().is_empty());
+        assert!(workspace.reports().history("shop").unwrap().reports.is_empty());
     }
 }
 
@@ -341,7 +341,7 @@ async fn unconfirmed_native_shutdown_cannot_publish_independent_clerk_input() {
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed);
     assert_eq!(state.active.load(Ordering::SeqCst), 0);
     assert!(state.analyzed.lock().unwrap().is_empty());
-    assert!(workspace.reports().history("shop").unwrap().is_empty());
+    assert!(workspace.reports().history("shop").unwrap().reports.is_empty());
 }
 
 struct WrongAnalysis(Mutex<Option<LocalCapturedAnalysis>>);

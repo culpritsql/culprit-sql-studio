@@ -1374,6 +1374,35 @@ async fn saved_and_shared_scans_reread_the_current_accounting_without_the_source
 }
 
 #[tokio::test]
+async fn a_damaged_latest_summary_is_named_in_the_list_and_the_next_scan_replaces_it() {
+    let home = tempfile::tempdir().unwrap();
+    let ws = saved(home.path(), &Arc::new(State::default()));
+    let scan = async || {
+        let owner = ws.begin_provider_read(ProviderReadKind::Scan).unwrap();
+        let result = ws.scan("pilot", &SnapshotOptions::default(), owner.operation().unwrap()).await;
+        owner.finish_call(result).into_result().unwrap()
+    };
+    let noted =
+        |report: &culprit_core::Report| report.snapshot.notes.iter().any(|note| note.collector == "previous-scan");
+    let first = scan().await;
+    assert!(!noted(&first));
+    let latest = ws.reports().directory("pilot").unwrap().join("latest.json");
+    std::fs::write(&latest, "{").unwrap();
+    let row = ws.connections().get("pilot").unwrap();
+    assert!(row.last_report.is_none());
+    assert!(row.last_report_error.unwrap().contains(&latest.display().to_string()));
+    assert!(ws.reports().latest_snapshot("pilot").is_err());
+
+    let report = scan().await;
+    assert!(noted(&report));
+    let row = ws.connections().get("pilot").unwrap();
+    assert_eq!(row.last_report.unwrap().id, report.snapshot.id);
+    assert_eq!(row.last_report_error, None);
+    let next = scan().await;
+    assert!(!noted(&next));
+}
+
+#[tokio::test]
 async fn projected_scans_keep_original_failures_but_hide_receipts_after_publication_refusal() {
     let home = tempfile::tempdir().unwrap();
     let state = Arc::new(State::default());
@@ -1437,7 +1466,7 @@ async fn unwinding_the_actual_provider_future_keeps_native_debt_without_publishi
     assert!(attempt.into_result().is_err());
     assert!(ws.collection_admission_status().await.unwrap().source_quiescence_required);
     assert_eq!(state.factories.load(Ordering::SeqCst), 1);
-    assert!(ws.reports().history("pilot").unwrap().is_empty());
+    assert!(ws.reports().history("pilot").unwrap().reports.is_empty());
 }
 
 #[tokio::test]
@@ -1464,7 +1493,7 @@ async fn successful_scan_acquisition_with_failed_journal_finalization_has_no_ori
         ws.collection_admission_status().await.unwrap().source_quiescence_required,
         "failed journal confirmation retains durable debt"
     );
-    assert!(ws.reports().history("pilot").unwrap().is_empty());
+    assert!(ws.reports().history("pilot").unwrap().reports.is_empty());
     let projected = project_scan_attempt(attempt).unwrap();
     let culprit_core::ObservedScanAttempt::FinalizationFailed { original_failure, error, acquisition } = projected
     else {
@@ -1477,5 +1506,5 @@ async fn successful_scan_acquisition_with_failed_journal_finalization_has_no_ori
     };
     assert_eq!(evidence.original_failure, None);
     assert_eq!(evidence.finalization_failure.as_ref().unwrap().stop, Some(CollectionStop::StorageFailed));
-    assert!(ws.reports().history("pilot").unwrap().is_empty());
+    assert!(ws.reports().history("pilot").unwrap().reports.is_empty());
 }

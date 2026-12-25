@@ -310,7 +310,7 @@ async fn ordinary_scan_analyzes_all_groups_once_and_keeps_the_default_cache_inde
         assert_eq!(selected.snapshot.options.as_ref().unwrap().workload_population, Some(NativeIdentity::new(id)));
         assert_eq!(selected.snapshot.workload.as_ref().unwrap().population, Some(NativeIdentity::new(id)));
     }
-    assert_eq!(workspace.reports().history("shop").unwrap().len(), 3);
+    assert_eq!(workspace.reports().history("shop").unwrap().reports.len(), 3);
     assert_eq!(state.acquisitions.load(Ordering::SeqCst), 1, "cache rereads cannot open a source");
 }
 
@@ -336,7 +336,7 @@ async fn explicit_selection_acquires_and_publishes_only_the_requested_group() {
             .unwrap()
             .is_none()
     );
-    assert_eq!(workspace.reports().history("shop").unwrap().len(), 1);
+    assert_eq!(workspace.reports().history("shop").unwrap().reports.len(), 1);
     assert_eq!(*state.analyzed.lock().unwrap(), [Some(NativeIdentity::new("7"))]);
 }
 
@@ -364,7 +364,7 @@ async fn invalid_batch_membership_is_rejected_before_auxiliary_reads_analysis_or
         assert_eq!(state.deadlocks.load(Ordering::SeqCst), 0);
         assert_eq!(state.events.load(Ordering::SeqCst), 0);
         assert!(state.analyzed.lock().unwrap().is_empty());
-        assert!(workspace.reports().history("shop").unwrap().is_empty());
+        assert!(workspace.reports().history("shop").unwrap().reports.is_empty());
         assert_eq!(state.active.load(Ordering::SeqCst), 0);
     }
 }
@@ -386,7 +386,7 @@ async fn foreign_population_owner_is_rejected_before_auxiliary_reads_or_publicat
     assert_eq!(state.deadlocks.load(Ordering::SeqCst), 0);
     assert_eq!(state.events.load(Ordering::SeqCst), 0);
     assert!(state.analyzed.lock().unwrap().is_empty());
-    assert!(workspace.reports().history("shop").unwrap().is_empty());
+    assert!(workspace.reports().history("shop").unwrap().reports.is_empty());
     assert_eq!(state.active.load(Ordering::SeqCst), 0);
 }
 
@@ -401,7 +401,7 @@ async fn unconfirmed_native_shutdown_cannot_publish_any_population() {
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed);
     assert!(state.analyzed.lock().unwrap().is_empty());
     assert!(workspace.reports().latest("shop", Default::default()).unwrap().is_none());
-    assert!(workspace.reports().history("shop").unwrap().is_empty());
+    assert!(workspace.reports().history("shop").unwrap().reports.is_empty());
     assert_eq!(state.active.load(Ordering::SeqCst), 0);
 }
 

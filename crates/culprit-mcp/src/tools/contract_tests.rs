@@ -2349,6 +2349,27 @@ async fn round_four_publication_panic_preserves_the_written_mark() {
 }
 
 #[tokio::test]
+async fn list_connections_says_when_the_latest_scan_cannot_be_read() {
+    let host = Host::new();
+    let server = host.standard_server_with_warehouse();
+    add_shop(&server);
+    let row = async || {
+        body(&server.handle("contract", "list_connections", Default::default()).await)["connections"][0].clone()
+    };
+    let never = row().await;
+    assert!(never["latest_scan"].is_null() && never.get("latest_scan_error").is_none());
+
+    let directory = server.ws.reports().directory("shop").unwrap();
+    std::fs::create_dir_all(&directory).unwrap();
+    let latest = directory.join("latest.json");
+    std::fs::write(&latest, "{").unwrap();
+    let damaged = row().await;
+    assert!(damaged["latest_scan"].is_null());
+    let said = format!("{} can't be read, so Culprit can't tell which scan is the latest.", latest.display());
+    assert_eq!(damaged["latest_scan_error"], said);
+}
+
+#[tokio::test]
 async fn list_connections_publishes_all_rows_from_one_final_grant_snapshot() {
     use culprit_core::Report;
     use culprit_model::AuthKind;

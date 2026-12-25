@@ -753,7 +753,7 @@ async fn malformed_saved_plan_keeps_its_value_out_of_the_stats_response_and_audi
     let f = fixture("saved-plan-shape");
     f.ws.set_agent_access("replay-demo", AgentAccess::Stats).unwrap();
     let dir = f.ws.reports().directory("replay-demo").unwrap();
-    let id = reports::latest_summary(&dir, None).unwrap().id;
+    let id = reports::latest_summary(&dir, None).unwrap().unwrap().id;
     let path = dir.join(format!("{id}.json"));
     let mut stored: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     stored.as_object_mut().unwrap().remove("_culprit_store");
