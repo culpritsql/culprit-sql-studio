@@ -48,7 +48,7 @@ fn a_finding_links_up_to_256_rows_and_counts_the_others() {
 
 #[test]
 fn the_costliest_rows_are_linked_and_a_reader_sees_them_in_their_own_order() {
-    let cost = |row: u32| (row % 100 != 0).then_some(row);
+    let cost = |row: u32| (!row.is_multiple_of(100)).then_some(row);
     let (rows, unlinked) = seen(choose((0..MAX + 44).map(|row| (row, Reverse(cost(row))))));
     // The three rows without a known cost go first, and then the 41 cheapest ones.
     assert_eq!(unlinked, Some(44));

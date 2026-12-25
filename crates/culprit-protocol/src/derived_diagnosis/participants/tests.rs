@@ -478,20 +478,16 @@ fn a_case_has_a_fixed_size() {
     };
     assert!(waits(MAX_WAIT_EDGES).is_valid() && !waits(MAX_WAIT_EDGES + 1).is_valid());
     let shared = |waits: usize| {
-        let mut case = DerivedParticipants::default();
-        case.shared_waits = vec![
-            DerivedSharedWait {
-                observed_at: FIRST.into(),
-                resource: "page 7".into(),
-                object: None,
-                object_seen_at: None,
-                by_type: vec![DerivedWaitCount { wait_type: "shared".into(), waiters: 2 }],
-                longest_ms: None,
-                evidence: vec![receipt("75")],
-            };
-            waits
-        ];
-        case
+        let wait = DerivedSharedWait {
+            observed_at: FIRST.into(),
+            resource: "page 7".into(),
+            object: None,
+            object_seen_at: None,
+            by_type: vec![DerivedWaitCount { wait_type: "shared".into(), waiters: 2 }],
+            longest_ms: None,
+            evidence: vec![receipt("75")],
+        };
+        DerivedParticipants { shared_waits: vec![wait; waits], ..Default::default() }
     };
     assert!(shared(MAX_SHARED_WAITS).is_valid() && !shared(MAX_SHARED_WAITS + 1).is_valid());
 

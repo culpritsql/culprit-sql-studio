@@ -108,12 +108,12 @@ impl<'a> RetainedCleanup<'a> {
         Ok(read)
     }
 
-    pub fn from_rows<Request: 'a, Source: 'a, Point: 'a, Row: 'a>(
+    pub fn from_rows<Request: 'a, Source: 'a, Point: 'a, Row>(
         source: &impl CleanupSource<Row>,
         rows: impl IntoIterator<Item = &'a Row>,
     ) -> Result<Self>
     where
-        Row: ResourceSample + SnapshotSample<NativeFact = MssqlFact<Request, Source, Point>>,
+        Row: ResourceSample + SnapshotSample<NativeFact = MssqlFact<Request, Source, Point>> + 'a,
     {
         let (target, partition) = source.target_partition();
         let snapshot = source.operational_header().ok_or_else(|| DeliveryProblem::Integrity.error())?;

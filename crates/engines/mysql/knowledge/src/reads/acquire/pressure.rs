@@ -121,17 +121,11 @@ async fn instrumented(conn: &mut impl QueryRead, on: Option<bool>) -> Option<Has
     if on != Some(true) {
         return None;
     }
-    match wait_totals(conn).await {
-        Ok(totals) => Some(totals),
-        Err(_) => None,
-    }
+    wait_totals(conn).await.ok()
 }
 
 async fn sampled_status(conn: &mut impl QueryRead) -> Option<HashMap<String, f64>> {
-    match status(conn).await {
-        Ok(counters) => Some(counters),
-        Err(_) => None,
-    }
+    status(conn).await.ok()
 }
 
 /// Readings of performance_schema's wait totals `seconds` apart, with the process list sampled once a second in

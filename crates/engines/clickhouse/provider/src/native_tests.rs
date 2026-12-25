@@ -79,7 +79,7 @@ async fn list_of_columns_never_lets_a_change_in_while_a_table_is_locked() {
     let limit = Duration::from_secs(4);
     let budget = CollectionBudget { statement_timeout_ms: 4_000, ..Default::default() };
     let client = provider.client.with_budget(&budget, None).unwrap();
-    let parameters = vec![("row_limit".into(), "100".into())];
+    let parameters = vec![("row_limit", "100".into())];
     let started = Instant::now();
     let columns = client.query(Columns::READ.statements[0], parameters).await;
     let error = columns.map(|answer| answer.len()).expect_err("the table is locked");
@@ -104,7 +104,7 @@ async fn login_whose_profile_fixes_the_lock_limit_still_reads() {
     server_version(&provider.client).await.unwrap();
     let client = provider.client.with_budget(&CollectionBudget::default(), None).unwrap();
     for _ in 0..2 {
-        let parameters = vec![("row_limit".into(), "100".into())];
+        let parameters = vec![("row_limit", "100".into())];
         client.query(Columns::READ.statements[0], parameters).await.unwrap();
     }
     assert_eq!(provider.source_shutdown(), SourceShutdown::Quiescent);

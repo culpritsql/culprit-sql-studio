@@ -231,7 +231,7 @@ impl<'a, Row, Pages: RuntimePageStatistics> NativeRows<'a, Row, Pages> {
                 self.runtime
                     .iter()
                     .map(|(_, row)| Measurement::Runtime(*row))
-                    .chain(self.waits.iter().map(|(_, wait)| Measurement::Wait(*wait))),
+                    .chain(self.waits.iter().map(|(_, wait)| Measurement::Wait(wait))),
                 &resolve,
                 reads.units,
                 |rows| waits.recorded(rows),

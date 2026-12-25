@@ -27,6 +27,9 @@ fn file(name: &str, kind: FileKind) -> FileIo {
     }
 }
 
+/// What is changed in a file, and how.
+type Change = (&'static str, fn(&mut FileIo));
+
 fn changed(change: impl Fn(&mut FileIo)) -> FileIo {
     let mut file = file("data-a", FileKind::Data);
     change(&mut file);
@@ -37,7 +40,7 @@ fn changed(change: impl Fn(&mut FileIo)) -> FileIo {
 fn a_subject_is_the_files_of_one_kind_and_neither_which_they_are_nor_how_they_are_counted() {
     let subject = |file: &FileIo| storage_subject(file, StorageIdentities::new("orders")).unwrap();
     let data = subject(&changed(|_| {}));
-    let same: [(&str, fn(&mut FileIo)); 5] = [
+    let same: [Change; 5] = [
         ("another file", |file| file.name = "data-b".into()),
         ("a restart", |file| file.stats_reset = Some("2026-10-11T12:00:00Z".into())),
         ("an unknown start", |file| file.stats_reset = None),
@@ -47,7 +50,7 @@ fn a_subject_is_the_files_of_one_kind_and_neither_which_they_are_nor_how_they_ar
     for (what, change) in same {
         assert_eq!(subject(&changed(change)), data, "{what}");
     }
-    let other: [(&str, fn(&mut FileIo)); 4] = [
+    let other: [Change; 4] = [
         ("kind", |file| file.kind = FileKind::Log),
         ("database", |file| file.database = Some("billing".into())),
         ("scope", |file| file.scope = Some(FileScope::Server)),

@@ -164,7 +164,8 @@ async fn a_server_is_asked_for_its_name_only_after_another_process_answered() {
     let named = || Ok(vec![row("server", NAME)]);
     let unnamed = || RecordedBackend { server: None, ..lost(7) };
     let other = Some(unknown(EndUnknown::OtherProcess));
-    let cases: [(_, _, fn() -> Result<Vec<Row>>, _, _); 6] = [
+    type Answer = fn() -> Result<Vec<Row>>;
+    let cases: [(_, _, Answer, _, _); 6] = [
         (lost(7), Some(backend(1)), named, false, Some(ReadEnd::Ended)),
         (lost(7), Some(restarted()), named, true, Some(ReadEnd::Ended)),
         (lost(7), Some(restarted()), refused, true, other),

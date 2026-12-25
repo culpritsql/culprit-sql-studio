@@ -37,6 +37,10 @@ pub async fn read<R: SqlServerSession>(
 ) -> Result<selection::Part> {
     read_for_scope(reader, edition, selection, limit, false).await.map(|(part, _)| part)
 }
+
+/// How a row of one kind of replication becomes a sample.
+type Decode = fn(&NativeRow) -> Result<OwnedSample, RowError>;
+
 async fn read_for_scope<R: SqlServerSession>(
     reader: &mut R,
     edition: i64,
@@ -45,7 +49,7 @@ async fn read_for_scope<R: SqlServerSession>(
     local_only: bool,
 ) -> Result<(selection::Part, Option<String>)> {
     let limit = limit.min(MAX_REPLICAS);
-    let (sql, decode): (String, fn(&NativeRow) -> Result<OwnedSample, RowError>) = match selection {
+    let (sql, decode): (String, Decode) = match selection {
         Selection::GeoLinks => (GEO.into(), geo_link),
         Selection::Hyperscale | Selection::AzureLocalState => return Err(invalid_data()), // Requires the independent held Context.
         Selection::AvailabilityGroup => {

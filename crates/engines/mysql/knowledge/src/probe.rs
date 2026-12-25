@@ -282,6 +282,7 @@ pub fn detect_platform(host: &str, basedir: &str, comment: &str, is_aurora: Opti
     None
 }
 
+/// The caller adds what it couldn't read.
 pub fn decode_probe(
     row: &impl ScanRow,
     database: String,
@@ -290,7 +291,6 @@ pub fn decode_probe(
     platform: Option<Platform>,
     userstat: Option<bool>,
     innodb_read_only: Result<bool>,
-    unread: Vec<(Source, Error)>,
 ) -> Probe {
     let version = row.string("version");
     let comment = row.string("comment");
@@ -311,7 +311,7 @@ pub fn decode_probe(
         platform,
         performance_schema: row.flag("ps"),
         read_only: if row.flag("read_only") { Ok(true) } else { innodb_read_only },
-        unread,
+        unread: Vec::new(),
     }
 }
 

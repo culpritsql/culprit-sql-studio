@@ -45,7 +45,7 @@ pub async fn probe(conn: &mut impl crate::reads::session::QueryRead, target: Tar
         if_offered(query_one(conn, declared::INNODB_READ_ONLY_SQL).await)
             .map(|row| row.is_some_and(|row| row.flag("v")))
     };
-    Ok(declared::decode_probe(
+    let probe = declared::decode_probe(
         &row,
         database,
         size.and_then(|r| r.number("size")),
@@ -53,8 +53,8 @@ pub async fn probe(conn: &mut impl crate::reads::session::QueryRead, target: Tar
         platform,
         userstat,
         innodb_read_only,
-        unread,
-    ))
+    );
+    Ok(Probe { unread, ..probe })
 }
 
 fn or_gap<T>(unread: &mut Vec<(Source, Error)>, source: Source, read: Result<Option<T>>) -> Option<T> {

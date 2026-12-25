@@ -128,11 +128,7 @@ impl Recent {
                 return Err(invalid());
             }
             queries += 1;
-            heaviest.push(RecentCompilation {
-                observation: observation.clone(),
-                counters,
-                memory: native.memory.clone(),
-            });
+            heaviest.push(RecentCompilation { observation: observation.clone(), counters, memory: native.memory });
         }
         // The sort keeps the order of the read among queries that took as much.
         heaviest.sort_by(|left, right| last_memory(right).total_cmp(&last_memory(left)));
