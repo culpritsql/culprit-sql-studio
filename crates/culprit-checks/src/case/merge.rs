@@ -214,6 +214,9 @@ fn absorb(known: &mut DerivedParticipant, later: DerivedParticipant) -> Result<b
             None => known.narrowed.push(narrowing),
         }
     }
+    // A reading that shows it answers why no other one did.
+    let is_shown = !known.sightings.is_empty() || !matches!(known.actor, Some(DerivedActor::WaitOwner(_)));
+    known.unseen = known.unseen.or(later.unseen).filter(|_| !is_shown);
     known.unproven = later.unproven.or(known.unproven.take()).filter(|_| !is_proven(known));
     fill(&mut known.client, later.client);
     fill(&mut known.client_library, later.client_library);
@@ -442,6 +445,7 @@ fn is_same_edge(one: &DerivedWaitEdge, other: &DerivedWaitEdge) -> bool {
         && agree(&one.held_mode, &other.held_mode)
         && agree(&one.resource, &other.resource)
         && agree(&one.object, &other.object)
+        && agree(&one.index, &other.index)
 }
 
 fn absorb_edge(known: &mut DerivedWaitEdge, later: DerivedWaitEdge) {
@@ -450,6 +454,7 @@ fn absorb_edge(known: &mut DerivedWaitEdge, later: DerivedWaitEdge) {
     fill(&mut known.held_mode, later.held_mode);
     fill(&mut known.resource, later.resource);
     fill(&mut known.object, later.object);
+    fill(&mut known.index, later.index);
     known.elapsed_ms = known.elapsed_ms.max(later.elapsed_ms);
     add_receipts(&mut known.evidence, &later.evidence);
 }

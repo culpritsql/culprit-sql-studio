@@ -4,7 +4,7 @@ use culprit_model::{
     ActivityKey, Counter, NativeIdentity, NativePlanIdentity, NativeQueryIdentity, SharedResourceKind,
     derived_diagnosis::{
         DerivedLockBasis, DerivedPartKind, DerivedPlanLink, DerivedSessionState, DerivedTransactionStart,
-        DerivedWaitBasis,
+        DerivedUnseen, DerivedWaitBasis,
     },
     plan::{DefinitionPayload, PayloadUnavailable, digest},
     wait_resources::{ObservedWaitResource, WaitResourceKind},
@@ -16,7 +16,8 @@ use culprit_protocol::{
         DerivedActor, DerivedHistoryMatch, DerivedHistoryPlan, DerivedNarrowing, DerivedPartProof, DerivedParticipant,
         DerivedParticipants, DerivedSharedWait, DerivedSighting, DerivedSightingWait, DerivedStatement,
         DerivedStatementIdentity, DerivedStatementProof, DerivedStatementSupport, DerivedTransaction, DerivedUnproven,
-        DerivedWaitBlocker, DerivedWaitCount, DerivedWaitEdge, ResponsiblePart, ResponsibleStatement,
+        DerivedWaitBlocker, DerivedWaitCount, DerivedWaitEdge, DerivedWaitResource, ResponsiblePart,
+        ResponsibleStatement,
     },
 };
 
@@ -64,6 +65,7 @@ fn edge(waiter: &str, blocker: &str, elapsed_ms: u64) -> DerivedWaitEdge {
         held_mode: None,
         resource: None,
         object: None,
+        index: None,
         elapsed_ms: Some(Counter::new(elapsed_ms)),
         basis: DerivedWaitBasis::EngineReported,
         evidence: vec![receipt(waiter)],
@@ -294,25 +296,45 @@ fn a_part_follows_its_worker_into_the_case_that_it_joins() {
     assert!(first.participants.is_valid());
 }
 
+/// The first reading only heard of the session from others, and says why. That reason ends with the first row of it.
+#[test]
+fn a_session_that_a_later_reading_shows_was_not_unseen() {
+    let key = row("61").key;
+    let owner = ActivityWaitOwner::Session { id: key.session.id.clone(), generation: Some(key.session.generation) };
+    let mut named = DerivedParticipant::new(Some(DerivedActor::WaitOwner(owner)), [Role::LastKnownBlocker]);
+    named.unseen = Some(DerivedUnseen::NotListed);
+    named.evidence.push(receipt("75"));
+    let mut case = case([named.clone()]);
+    let unseen = |case: &Case| case.participants.entries[0].unseen;
+    case.add(named).unwrap();
+    assert_eq!((case.participants.entries.len(), unseen(&case)), (1, Some(DerivedUnseen::NotListed)));
+    case.add(head("61")).unwrap();
+    assert_eq!((case.participants.entries.len(), unseen(&case)), (1, None));
+    assert!(case.participants.is_valid());
+}
+
 #[test]
 fn a_wait_that_two_readings_saw_is_listed_once() {
     let mut case = case([head("61"), affected("75")]);
     case.connect(DerivedWaitEdge { mode: Some("write".into()), ..edge("75", "61", 5) }).unwrap();
-    case.connect(DerivedWaitEdge { object: Some("orders".into()), ..edge("75", "61", 9) }).unwrap();
+    let object = DerivedWaitEdge { object: Some("orders".into()), ..edge("75", "61", 9) };
+    case.connect(DerivedWaitEdge { index: Some("by_id".into()), ..object }).unwrap();
     let [joined] = &case.participants.edges[..] else { panic!("{:?}", case.participants.edges) };
     assert_eq!((joined.mode.as_deref(), joined.object.as_deref()), (Some("write"), Some("orders")));
+    assert_eq!(joined.index.as_deref(), Some("by_id"));
     assert_eq!(joined.elapsed_ms, Some(Counter::new(9)));
-    let changes: [fn(&mut DerivedWaitEdge); 7] = [
+    let changes: [fn(&mut DerivedWaitEdge); 8] = [
         |edge| edge.observed_at = LATER.into(),
         |edge| edge.wait_type = Some("PAGE".into()),
         |edge| edge.mode = Some("read".into()),
         |edge| edge.object = Some("stock".into()),
         |edge| edge.basis = DerivedWaitBasis::LockPair,
-        |edge| edge.resource = Some("row 2".into()),
+        |edge| edge.index = Some("by_state".into()),
+        |edge| edge.resource = Some(DerivedWaitResource::Lock { lock: "TABLE".into() }),
         |edge| edge.held_mode = Some("write".into()),
     ];
     let mut full = case.clone();
-    full.participants.edges[0].resource = Some("row 1".into());
+    full.participants.edges[0].resource = Some(DerivedWaitResource::Lock { lock: "ROW".into() });
     full.participants.edges[0].held_mode = Some("read".into());
     for (at, change) in changes.into_iter().enumerate() {
         let mut other = full.participants.edges[0].clone();
@@ -323,7 +345,7 @@ fn a_wait_that_two_readings_saw_is_listed_once() {
     }
     let wait = DerivedSharedWait {
         observed_at: FIRST.into(),
-        resource: "page 7".into(),
+        resource: page("7"),
         object: None,
         object_seen_at: None,
         by_type: vec![DerivedWaitCount { wait_type: "shared".into(), waiters: 11 }],
@@ -841,7 +863,7 @@ fn edges_are_cut_to_64_and_the_way_to_the_head_stays() {
     let waits = |edges: u64| {
         let mut case = crowd(1);
         for at in 0..edges - 2 {
-            let resource = Some(format!("row {at}"));
+            let resource = Some(DerivedWaitResource::Identified { resource: page(&at.to_string()) });
             case.connect(DerivedWaitEdge { resource, observed_at: LATER.into(), ..edge("1000", "70", 1) }).unwrap();
         }
         assert_eq!(case.participants.edges.len() as u64, edges);
@@ -863,7 +885,7 @@ fn shared_waits_are_cut_to_16_and_the_largest_stay() {
         let by_type = vec![DerivedWaitCount { wait_type: "shared".into(), waiters }];
         case.share(DerivedSharedWait {
             observed_at: FIRST.into(),
-            resource: format!("page {waiters}"),
+            resource: page(&waiters.to_string()),
             object: None,
             object_seen_at: None,
             by_type,
@@ -876,8 +898,8 @@ fn shared_waits_are_cut_to_16_and_the_largest_stay() {
     assert!(case.limit().is_some());
     assert!(case.participants.is_valid());
     assert_eq!(case.participants.shared_waits.len(), 16);
-    assert_eq!(case.participants.shared_waits[0].resource, "page 17");
-    assert!(case.participants.shared_waits.iter().all(|wait| wait.resource != "page 1"));
+    assert_eq!(case.participants.shared_waits[0].resource, page("17"));
+    assert!(case.participants.shared_waits.iter().all(|wait| wait.resource != page("1")));
 }
 
 #[test]

@@ -1,6 +1,6 @@
 //! What is known of a participant's statement. Its kind says what the text may be used for: the current SQL of a
 //! session that blocks is context, and only a proof of its own makes a statement responsible.
-use super::{MAX_NARROWED_STATEMENTS, bounded};
+use super::{MAX_NARROWED_STATEMENTS, bounded, redaction::keep_name, resources::close_words};
 use crate::{
     DiagnosticCaptureRef, DiagnosticEvidenceRef,
     activity::{CodeContent, PreviousRequest, RequestCode, RequestPoint},
@@ -14,7 +14,7 @@ use culprit_model::{
     error_detail::{CollectionStop, DeliveryProblem},
     locate_error,
     plan::{DefinitionPayload, sanitize_deadlock_identifier},
-    redact::{REDACTED_PLACEHOLDER, is_state_word, public},
+    redact::{REDACTED_PLACEHOLDER, public},
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -54,6 +54,24 @@ impl DerivedParticipantStatement {
             | Self::Previous { statement }
             | Self::Supported { statement, .. } => statement,
             Self::Responsible { statement } => &statement.statement,
+        }
+    }
+
+    pub(super) fn redact(&mut self, grammar: &GrammarProfile) {
+        match self {
+            Self::Suffered { statement } | Self::Current { statement } | Self::Previous { statement } => {
+                statement.redact(grammar);
+            }
+            Self::Supported { statement, support } => {
+                statement.redact(grammar);
+                support.iter_mut().for_each(DerivedStatementSupport::redact);
+            }
+            Self::Responsible { statement } => {
+                let ResponsibleStatement { statement, proof, evidence } = statement;
+                public(evidence);
+                statement.redact(grammar);
+                proof.redact();
+            }
         }
     }
 
@@ -136,6 +154,13 @@ impl DerivedStatement {
             observed_at: Some(observed_at.into()),
             ..Self::new(sql.clone())
         }
+    }
+
+    fn redact(&mut self, grammar: &GrammarProfile) {
+        self.texts_mut().for_each(|text| text.redact_for_grammar(grammar));
+        let Self { identity, code, query_hash, object, sql, observed_at, history } = self;
+        public((identity, code, query_hash, sql, observed_at, history));
+        keep_name(object, grammar);
     }
 
     pub fn texts_mut(&mut self) -> impl Iterator<Item = &mut DefinitionPayload> {
@@ -266,6 +291,13 @@ pub enum DerivedStatementSupport {
 }
 
 impl DerivedStatementSupport {
+    fn redact(&mut self) {
+        match self {
+            Self::WritesBlockedObject | Self::OwnTransaction | Self::HeldScarceResource => {}
+            Self::SeenOnObject { observed_at, evidence } => public((observed_at, evidence)),
+        }
+    }
+
     fn is_valid(&self) -> bool {
         match self {
             Self::WritesBlockedObject | Self::OwnTransaction | Self::HeldScarceResource => true,
@@ -293,6 +325,13 @@ pub enum DerivedStatementProof {
 }
 
 impl DerivedStatementProof {
+    fn redact(&mut self) {
+        match self {
+            Self::MeasuredWork | Self::QueuedRequest | Self::RunningTask | Self::StatementReservation => {}
+            Self::StatementTransaction { basis } => public(basis),
+        }
+    }
+
     /// Only a statement that ran has a request, a task, a reservation or a transaction.
     fn fits_identity(&self, identity: &DerivedStatementIdentity) -> bool {
         matches!(self, Self::MeasuredWork) || matches!(identity, DerivedStatementIdentity::Native(_))
@@ -317,10 +356,13 @@ pub struct DerivedNarrowing {
 }
 
 impl DerivedNarrowing {
-    /// What is no name of an object can be anything.
-    pub(super) fn keep_name(&mut self, grammar: &GrammarProfile) {
-        if sanitize_deadlock_identifier(&self.object, grammar).is_none() {
-            self.object = REDACTED_PLACEHOLDER.into();
+    pub(super) fn redact(&mut self, grammar: &GrammarProfile) {
+        let Self { object, statements, checked, shown_by, evidence } = self;
+        public((checked, shown_by, evidence));
+        statements.iter_mut().for_each(|statement| statement.redact(grammar));
+        // What is no name of an object can be anything.
+        if sanitize_deadlock_identifier(object, grammar).is_none() {
+            *object = REDACTED_PLACEHOLDER.into();
         }
     }
 
@@ -379,13 +421,9 @@ pub enum DerivedUnproven {
 
 impl DerivedUnproven {
     /// The server's word for a kind stays. Anything else in its place can come from the data, such as the key of a lock.
-    pub(super) fn keep_words(&mut self) {
+    pub(super) fn redact(&mut self) {
         match self {
-            Self::UntestedLock { native_kind } | Self::UntestedSituation { native_kind } => {
-                if !is_state_word(native_kind) {
-                    *native_kind = REDACTED_PLACEHOLDER.into();
-                }
-            }
+            Self::UntestedLock { native_kind } | Self::UntestedSituation { native_kind } => close_words(native_kind),
             // The names of a right, a setting or a release, and causes of our own.
             Self::Refused { refusal } => public(refusal),
             Self::ReadStopped { stop } => public(stop),

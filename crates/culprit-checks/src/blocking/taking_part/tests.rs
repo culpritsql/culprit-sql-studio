@@ -114,7 +114,7 @@ fn eighteen_sessions_behind_one_that_no_login_sees_keep_it_as_the_blocker() {
     assert_eq!((blocker.id(), blocker.unseen), ("1200", Some(DerivedUnseen::NotVisible)));
     assert!(blocker.sightings.is_empty() && blocker.statements.is_empty());
     let [shared] = taken.shared_waits.as_slice() else { panic!("one page") };
-    assert_eq!((shared.resource.as_str(), shared.longest_ms), ("2:1:128", Some(Counter::new(77))));
+    assert_eq!((shared.resource.native.id.as_str(), shared.longest_ms), ("2:1:128", Some(Counter::new(77))));
     let counted: Vec<_> = shared.by_type.iter().map(|one| (one.wait_type.as_str(), one.waiters)).collect();
     assert_eq!(counted, [("PAGE_EXCLUSIVE", 15), ("PAGE_SHARED", 3)]);
 }

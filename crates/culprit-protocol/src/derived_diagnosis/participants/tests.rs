@@ -47,6 +47,11 @@ fn receipt(name: &str) -> DiagnosticEvidenceRef {
     receipt
 }
 
+fn page() -> ObservedWaitResource {
+    let kind = culprit_model::wait_resources::WaitResourceKind::MemoryPage;
+    ObservedWaitResource { kind, native: NativeIdentity::new("2:1:128") }
+}
+
 fn sql(text: &str) -> DefinitionPayload {
     DefinitionPayload::from_redacted_text(text.into())
 }
@@ -101,6 +106,7 @@ fn edge(waiter: &str, blocker: &str, elapsed_ms: u64) -> DerivedWaitEdge {
         held_mode: None,
         resource: None,
         object: None,
+        index: None,
         elapsed_ms: Some(Counter::new(elapsed_ms)),
         basis: DerivedWaitBasis::EngineReported,
         evidence: vec![receipt(waiter)],
@@ -363,7 +369,7 @@ fn a_shared_wait_counts_everyone_even_without_a_participant() {
     let count = |wait_type: &str, waiters| DerivedWaitCount { wait_type: wait_type.into(), waiters };
     let wait = |by_type| DerivedSharedWait {
         observed_at: FIRST.into(),
-        resource: "page 7".into(),
+        resource: page(),
         object: None,
         object_seen_at: None,
         by_type,
@@ -480,7 +486,7 @@ fn a_case_has_a_fixed_size() {
     let shared = |waits: usize| {
         let wait = DerivedSharedWait {
             observed_at: FIRST.into(),
-            resource: "page 7".into(),
+            resource: page(),
             object: None,
             object_seen_at: None,
             by_type: vec![DerivedWaitCount { wait_type: "shared".into(), waiters: 2 }],

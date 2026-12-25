@@ -747,6 +747,7 @@ fn export_protocol_declarations() {
     derived_diagnosis::participants::DerivedSightingWait::export(&config).unwrap();
     derived_diagnosis::participants::DerivedTransaction::export(&config).unwrap();
     derived_diagnosis::participants::DerivedWaitEdge::export(&config).unwrap();
+    derived_diagnosis::participants::DerivedWaitResource::export(&config).unwrap();
     derived_diagnosis::participants::DerivedWaitBlocker::export(&config).unwrap();
     derived_diagnosis::participants::DerivedSharedWait::export(&config).unwrap();
     derived_diagnosis::participants::DerivedWaitCount::export(&config).unwrap();

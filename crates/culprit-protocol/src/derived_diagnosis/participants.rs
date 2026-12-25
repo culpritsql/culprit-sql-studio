@@ -17,7 +17,6 @@ use culprit_model::{
         DerivedAttributionStatus as Status, DerivedParticipantRole as Role, DerivedSessionState,
         DerivedTransactionStart, DerivedUnseen, DerivedWaitBasis,
     },
-    dialect::grammar::GrammarProfile,
     error_detail::DeliveryProblem,
     identity::{NativeActivityIdentity, SharedResourceKind},
     locate_error,
@@ -31,12 +30,15 @@ use ts_rs::TS;
 
 mod limits;
 mod parts;
+mod redaction;
+mod resources;
 mod statements;
 #[cfg(test)]
 mod tests;
 
 pub use limits::{MAX_NARROWED_STATEMENTS, MAX_PARTICIPANT_BYTES, MAX_PARTICIPANTS, MAX_SHARED_WAITS, MAX_WAIT_EDGES};
 pub use parts::{DerivedPartProof, ResponsiblePart};
+pub use resources::DerivedWaitResource;
 pub use statements::{
     DerivedHistoryMatch, DerivedHistoryPlan, DerivedNarrowing, DerivedParticipantStatement, DerivedStatement,
     DerivedStatementIdentity, DerivedStatementProof, DerivedStatementSupport, DerivedUnproven, ResponsibleStatement,
@@ -170,8 +172,10 @@ pub struct DerivedWaitEdge {
     pub mode: Option<String>,
     /// Only a reading of the locks knows it. It is never concluded from the mode that was asked for.
     pub held_mode: Option<String>,
-    pub resource: Option<String>,
+    pub resource: Option<DerivedWaitResource>,
+    /// The table, and the index if the lock is on one.
     pub object: Option<String>,
+    pub index: Option<String>,
     pub elapsed_ms: Option<Counter>,
     pub basis: DerivedWaitBasis,
     pub evidence: Vec<DiagnosticEvidenceRef>,
@@ -199,7 +203,7 @@ pub enum DerivedWaitBlocker {
 #[engine_owners(api = culprit_model)]
 pub struct DerivedSharedWait {
     pub observed_at: String,
-    pub resource: String,
+    pub resource: ObservedWaitResource,
     pub object: Option<String>,
     /// When the object had this resource. Another one can have it at another time.
     pub object_seen_at: Option<String>,
@@ -429,10 +433,11 @@ impl DerivedSighting {
 impl DerivedWaitEdge {
     fn is_valid(&self) -> bool {
         utc(&self.observed_at)
-            && [&self.wait_type, &self.mode, &self.held_mode, &self.resource, &self.object]
+            && [&self.wait_type, &self.mode, &self.held_mode, &self.object, &self.index]
                 .into_iter()
                 .flatten()
                 .all(|value| bounded(value))
+            && self.resource.as_ref().is_none_or(DerivedWaitResource::is_valid)
             && statements::cited(&self.evidence)
     }
 
@@ -448,7 +453,7 @@ impl DerivedWaitEdge {
 impl DerivedSharedWait {
     fn is_valid(&self) -> bool {
         utc(&self.observed_at)
-            && bounded(&self.resource)
+            && self.resource.is_valid()
             && self.object.as_deref().is_none_or(bounded)
             && self.object_seen_at.as_deref().is_none_or(utc)
             && !self.by_type.is_empty()
@@ -578,15 +583,6 @@ impl DerivedParticipants {
                 _ => &[],
             }
         })
-    }
-
-    pub fn redact_for_grammar(&mut self, grammar: &GrammarProfile) {
-        for entry in &mut self.entries {
-            entry.texts_mut().for_each(|text| text.redact_for_grammar(grammar));
-            entry.narrowed.iter_mut().for_each(|narrowing| narrowing.keep_name(grammar));
-            entry.unproven.iter_mut().for_each(DerivedUnproven::keep_words);
-        }
-        self.hide_secrets();
     }
 
     pub fn hide_secrets(&mut self) {

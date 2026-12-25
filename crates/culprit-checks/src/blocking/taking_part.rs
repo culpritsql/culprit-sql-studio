@@ -13,7 +13,7 @@ use culprit_protocol::{
     blocking::{WaitNode, WaitPosition},
     derived_diagnosis::participants::{
         DerivedActor, DerivedParticipant, DerivedParticipants, DerivedSharedWait, DerivedWaitBlocker, DerivedWaitCount,
-        DerivedWaitEdge, MAX_PARTICIPANTS, MAX_SHARED_WAITS, MAX_WAIT_EDGES,
+        DerivedWaitEdge, DerivedWaitResource, MAX_PARTICIPANTS, MAX_SHARED_WAITS, MAX_WAIT_EDGES,
     },
 };
 use std::cmp::Reverse;
@@ -275,8 +275,8 @@ impl<N: NativeSessionDetails + Clone, L: ActivityLock> Case<'_, '_, '_, N, L> {
         let locks = wait.and_then(|wait| wait.resources.as_deref()).unwrap_or_default();
         let lock = if let [only] = locks { Some(only) } else { None };
         let resource = match wait.map(|wait| wait.identified_resources.as_slice()) {
-            Some([only]) => Some(&only.native.id),
-            _ => lock.and_then(|lock| lock.resource.as_ref()),
+            Some([only]) => Some(DerivedWaitResource::Identified { resource: only.clone() }),
+            _ => lock.and_then(|lock| lock.resource.clone()).map(|lock| DerivedWaitResource::Lock { lock }),
         };
         DerivedWaitEdge {
             waiter,
@@ -285,8 +285,9 @@ impl<N: NativeSessionDetails + Clone, L: ActivityLock> Case<'_, '_, '_, N, L> {
             wait_type: wait.and_then(|wait| wait.native_type.clone()),
             mode: lock.and_then(|lock| lock.mode.clone()),
             held_mode: None,
-            resource: resource.cloned(),
+            resource,
             object: lock.and_then(|lock| lock.object.clone()),
+            index: lock.and_then(|lock| lock.index.clone()),
             elapsed_ms: wait.and_then(|wait| wait.elapsed_ms),
             basis: DerivedWaitBasis::EngineReported,
             evidence: vec![receipt],
@@ -320,7 +321,7 @@ impl<N: NativeSessionDetails + Clone, L: ActivityLock> Case<'_, '_, '_, N, L> {
             let counted = |(wait_type, waiters): (&str, u32)| DerivedWaitCount { wait_type: wait_type.into(), waiters };
             taken.share(DerivedSharedWait {
                 observed_at: self.seen.at.into(),
-                resource: resource.native.id.clone(),
+                resource: resource.clone(),
                 object: None,
                 object_seen_at: None,
                 by_type: by_type.into_iter().map(counted).collect(),

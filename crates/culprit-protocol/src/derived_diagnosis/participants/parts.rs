@@ -1,8 +1,9 @@
 //! What is responsible without being a statement or a session. It needs a proof as much as a statement does.
-use super::{bounded, statements::cited};
+use super::{bounded, redaction::keep_name, statements::cited};
 use crate::DiagnosticEvidenceRef;
 use culprit_model::{
-    NativeIdentity, Result, derived_diagnosis::DerivedPartKind, error_detail::DeliveryProblem, locate_error,
+    NativeIdentity, Result, derived_diagnosis::DerivedPartKind, dialect::grammar::GrammarProfile,
+    error_detail::DeliveryProblem, hide_secrets, locate_error, redact::public,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -81,6 +82,18 @@ impl ResponsiblePart {
 
     pub fn at(self, value: impl Into<String>) -> Result<Self> {
         Self { value: Some(value.into()), ..self }.checked()
+    }
+
+    /// The value of a setting or a limit is shown like its name, without a password that somebody put into it.
+    pub(super) fn redact(&mut self, grammar: &GrammarProfile) {
+        let Self { kind, name, identity, object, value, proof, evidence } = self;
+        public((kind, identity, evidence));
+        match proof {
+            DerivedPartProof::EngineReported | DerivedPartProof::ReachedLimit => {}
+            DerivedPartProof::RanAsParticipant { participant } => public(participant),
+        }
+        hide_secrets(std::iter::once(name).chain(value));
+        keep_name(object, grammar);
     }
 
     pub fn kind(&self) -> DerivedPartKind {
