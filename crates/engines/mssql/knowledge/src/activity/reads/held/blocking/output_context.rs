@@ -20,21 +20,15 @@ INSERT @output_sessions SELECT oc.x.value('@id[1]','int'),
 pub fn query(
     focus: &BlockingLookup,
     identity: super::super::IdentityDetail,
-    availability: super::super::page_server_reads::Availability,
+    fields: super::super::sql::RequestFields,
 ) -> Result<(String, String)> {
-    Ok((statement(identity, availability), cohort(focus)?))
+    Ok((statement(identity, fields), cohort(focus)?))
 }
 
-pub(crate) fn statement(
-    identity: super::super::IdentityDetail,
-    availability: super::super::page_server_reads::Availability,
-) -> String {
+pub(crate) fn statement(identity: super::super::IdentityDetail, fields: super::super::sql::RequestFields) -> String {
     use crate::activity::{BLOCKING_OUTPUT_COLUMNS, BLOCKING_OUTPUT_RELATION};
-    let rows = super::super::sql::metadata_rows(
-        availability,
-        &format!(",{BLOCKING_OUTPUT_COLUMNS}"),
-        BLOCKING_OUTPUT_RELATION,
-    );
+    let rows =
+        super::super::sql::metadata_rows(fields, &format!(",{BLOCKING_OUTPUT_COLUMNS}"), BLOCKING_OUTPUT_RELATION);
     format!(
         "{}DECLARE /* culprit */ @output_cohort xml=CONVERT(xml,@P3), @output_population_visible bit=CASE WHEN HAS_PERMS_BY_NAME(NULL,NULL,'VIEW SERVER PERFORMANCE STATE')=1 THEN 1 ELSE 0 END;\n{}{}",
         super::super::sql::FRAME_CLOCK,

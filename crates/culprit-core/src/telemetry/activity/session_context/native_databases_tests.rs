@@ -337,6 +337,8 @@ fn session_generation_authority_refuses_absent_context_absent_native_unknown_eng
             has_current_request: true,
             request_connection_id: None,
             idle_connection: None,
+            request: None,
+            transaction: None,
         }))),
     }));
     assert!(!mssql_row.has_session_generation_authority());

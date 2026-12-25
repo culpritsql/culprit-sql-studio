@@ -29,7 +29,9 @@ pub async fn read_initial<R: SqlServerSession>(
     let result =
         crate::local_source::read_initial(&mut reader.io, &reader.host, reader.port, reader.options.identity, detail)
             .await?;
-    reader.request_page_server_read_capability = result.0.activity.request_page_server_read_capability;
+    let observed = &result.0.activity;
+    reader.request_page_server_read_capability = observed.request_page_server_read_capability;
+    reader.statement_names = crate::activity::reads::session_context::has_statement_names(observed.major);
     Ok(result)
 }
 pub async fn read_again<R: SqlServerSession>(

@@ -179,8 +179,19 @@ pub struct ActivityReader<R> {
     port: u16,
     observed: bool,
     request_page_server_read_capability: page_server_reads::Availability,
+    /// Unknown before the source is read, and then the poll doesn't ask for them.
+    statement_names: bool,
     census_scope: census_scope::CensusScope,
 }
+impl<R> ActivityReader<R> {
+    fn request_fields(&self) -> sql::RequestFields {
+        sql::RequestFields {
+            page_server_reads: self.request_page_server_read_capability,
+            statement_names: self.statement_names,
+        }
+    }
+}
+
 impl<R: SqlServerSession> ActivityReader<R> {
     pub fn new(io: R, options: ReadOptions, host: String, port: u16) -> Self {
         Self {
@@ -190,6 +201,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
             port,
             observed: false,
             request_page_server_read_capability: page_server_reads::Availability::Unknown,
+            statement_names: false,
             census_scope: census_scope::CensusScope::Database,
         }
     }
@@ -226,8 +238,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
         self.io.close().await
     }
     pub async fn observe_census_baseline(&mut self) -> Result<ActivityBaseline> {
-        let sql =
-            sql::census_metadata(self.options.identity, self.request_page_server_read_capability, &self.census_scope);
+        let sql = sql::census_metadata(self.options.identity, self.request_fields(), &self.census_scope);
         self.read_baseline_frame(
             &sql,
             vec![
@@ -238,7 +249,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
         .await
     }
     pub async fn observe_baseline(&mut self) -> Result<ActivityBaseline> {
-        let sql = sql::metadata(self.options.identity, self.request_page_server_read_capability);
+        let sql = sql::metadata(self.options.identity, self.request_fields());
         self.observe_metadata(&sql).await
     }
     async fn observe_blocking_baseline(
@@ -252,8 +263,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
                 .map_err(crate::session::ReadError::into_error)?;
             return self.observe_baseline().await;
         }
-        let (sql, cohort) =
-            blocking::output_context::query(focus, self.options.identity, self.request_page_server_read_capability)?;
+        let (sql, cohort) = blocking::output_context::query(focus, self.options.identity, self.request_fields())?;
         self.read_baseline_frame(
             &sql,
             vec![
@@ -524,8 +534,8 @@ impl<R> ActivityReader<R> {
     pub fn map_fixture_session(self, transform: impl FnOnce(R) -> R) -> Self {
         Self { io: transform(self.io), ..self }
     }
-    pub fn fixture_page_server_capability(&self) -> page_server_reads::Availability {
-        self.request_page_server_read_capability
+    pub fn fixture_request_fields(&self) -> sql::RequestFields {
+        self.request_fields()
     }
 }
 

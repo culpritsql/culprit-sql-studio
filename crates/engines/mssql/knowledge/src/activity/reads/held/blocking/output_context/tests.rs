@@ -4,7 +4,7 @@ use crate::activity::locks::MssqlActivityLock;
 use crate::activity::reads::held::IdentityDetail;
 use crate::activity::reads::held::blocking::fixture::{native_lookup, reader, replies, waiter};
 use crate::activity::reads::held::fixture::metadata;
-use crate::activity::reads::held::page_server_reads::Availability;
+use crate::activity::reads::sql::{self, RequestFields};
 use crate::row::{NativeRow, Val, replace};
 use culprit_protocol::{CollectionBudget, SourceShutdown};
 
@@ -61,7 +61,7 @@ fn blocking_session_point(rows: &[MssqlActivityPoint]) -> &MssqlBlockingSessionP
 #[tokio::test]
 async fn one_batched_original_cohort_precedes_count_and_preserves_the_ordinary_metadata_projection() {
     let lookup = native_lookup().await;
-    let (sql, cohort) = query(&lookup, IdentityDetail::Endpoint, Availability::NotApplicable).unwrap();
+    let (sql, cohort) = query(&lookup, IdentityDetail::Endpoint, RequestFields::COMMON).unwrap();
     assert_eq!(sql.matches("JOIN sys.dm_exec_requests orr").count(), 1);
     assert_eq!(sql.matches("@output_cohort.nodes('/cohort/session')").count(), 1);
     let (unpacking, metadata) = sql.split_once("oc(x);\n").unwrap();
@@ -78,7 +78,7 @@ async fn one_batched_original_cohort_precedes_count_and_preserves_the_ordinary_m
     for owner in &lookup.owner_sessions {
         assert!(cohort.contains(&format!("id=\"{}\"", owner.id)));
     }
-    let ordinary = crate::activity::reads::held::sql::metadata(IdentityDetail::Endpoint, Availability::NotApplicable);
+    let ordinary = sql::metadata(IdentityDetail::Endpoint, RequestFields::COMMON);
     assert!(!ordinary.contains("output_cohort"));
     assert!(!ordinary.contains("output_owner_"));
 }

@@ -342,10 +342,7 @@ async fn selected_database_reader_keeps_the_existing_native_template_and_fixed_s
     let baseline = owner.observe_baseline().await.unwrap();
     baseline.into_complete().unwrap();
     assert_eq!(owner.session().calls.len(), 1);
-    assert_eq!(
-        owner.session().calls[0].sql,
-        sql::metadata(IdentityDetail::Endpoint, page_server_reads::Availability::Unknown)
-    );
+    assert_eq!(owner.session().calls[0].sql, sql::metadata(IdentityDetail::Endpoint, sql::RequestFields::COMMON));
     assert!(
         matches!(&owner.session().calls[0].parameters[1], SqlParameter::Integer(value) if *value == CURRENT_DATABASE_SCOPE)
     );
@@ -356,7 +353,7 @@ async fn selected_database_reader_keeps_the_existing_native_template_and_fixed_s
 #[test]
 fn current_activity_frames_keep_current_dmv_filters_and_select_catalog_context_by_original_name() {
     for identity in [IdentityDetail::Endpoint, IdentityDetail::AzureDatabase] {
-        let native = sql::metadata(identity, page_server_reads::Availability::Unknown);
+        let native = sql::metadata(identity, sql::RequestFields::COMMON);
         assert_eq!(native.matches(crate::database_identity::catalog::BINDING).count(), 1);
         assert!(native.contains("FROM sys.databases WHERE name=@culprit_catalog_current_name) AS compatibility_level"));
         assert!(native.contains("FROM (SELECT @culprit_catalog_current_name AS database_name) d"));

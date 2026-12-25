@@ -175,10 +175,7 @@ async fn endpoint_projection_works_for_sql_server_without_azure_database_identit
     let mut reader = reader(vec![Ok(vec![row]), Ok(vec![details(42, "SELECT 1")])], IdentityDetail::Endpoint);
     let (live, _) = crate::live::collect_native_from(&mut reader, false).await.unwrap();
     assert_eq!(live.census.rows.len(), 1);
-    assert_eq!(
-        reader.session().calls[0].sql,
-        sql::metadata(IdentityDetail::Endpoint, page_server_reads::Availability::Unknown)
-    );
+    assert_eq!(reader.session().calls[0].sql, sql::metadata(IdentityDetail::Endpoint, sql::RequestFields::COMMON));
     assert_eq!(reader.query_count(), 2);
 }
 

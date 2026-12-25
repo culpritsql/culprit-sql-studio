@@ -99,6 +99,12 @@ fn census_row(id: i64, request: Option<i64>, native_state: &str) -> NativeRow {
             ("host_process_id", Val::Int(0)),
             ("client_version", Val::Null),
             ("session_elapsed_ms", Val::Int(123_456)),
+            ("request_transaction_id", Val::Int(123)),
+            ("request_nest_level", Val::Int(0)),
+            ("request_statement_handle", Val::Null),
+            ("request_statement_context", Val::Null),
+            ("request_plan_hash", Val::Null),
+            ("transaction_opened_by_user", Val::Bool(true)),
             (
                 "request_connection_id",
                 if request.is_some() { Val::Text("a8a44410-5033-4db1-9e90-79354ab31702".into()) } else { Val::Null },

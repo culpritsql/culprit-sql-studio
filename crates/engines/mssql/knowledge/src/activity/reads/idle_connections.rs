@@ -1,5 +1,4 @@
 //! Optional census-only connection context. The ordinary Live/incident frame is unchanged.
-use super::page_server_reads::Availability;
 use super::{IdentityDetail, sql};
 use crate::activity::session_context::MssqlIdleSessionConnection;
 use crate::row::{NativeRow, invalid_data, optional_boolean, optional_text};
@@ -30,9 +29,9 @@ const RELATION: &str = r#"
    AND COALESCE(roles.has_request,0)=0
 "#;
 
-pub fn query(identity: IdentityDetail, availability: Availability, database_scope: bool) -> String {
+pub fn query(identity: IdentityDetail, fields: sql::RequestFields, database_scope: bool) -> String {
     let select = |columns, relation| {
-        let rows = sql::census_rows(availability, columns, relation, database_scope);
+        let rows = sql::census_rows(fields, columns, relation, database_scope);
         sql::request_frame_select_with_context(&rows, identity, sql::QueryPolicy::Activity, "")
     };
     // Azure SQL never admits the instance-wide connection population. Keep the

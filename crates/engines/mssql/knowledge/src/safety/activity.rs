@@ -23,18 +23,27 @@ fn projections(build: impl Fn(IdentityDetail, Availability) -> String) -> Vec<St
 }
 
 pub(crate) fn census(admission: Admission) -> Vec<String> {
-    page_requests(admission, |identity, availability| sql::census_query(identity, availability, true))
+    request_fields(page_servers(admission))
+        .map(|fields| sql::census_query(IdentityDetail::Endpoint, fields, true))
+        .collect()
 }
 
 pub(crate) fn instance_census() -> Vec<String> {
-    vec![sql::census_query(IdentityDetail::Endpoint, Availability::NotApplicable, false)]
+    request_fields(&[Availability::NotApplicable])
+        .map(|fields| sql::census_query(IdentityDetail::Endpoint, fields, false))
+        .collect()
 }
 
 /// Only an instance shows the output of its other sessions and its schema locks.
 pub(crate) fn blocking(admission: Admission) -> Vec<String> {
-    let mut statements = page_requests(admission, sql::metadata);
+    let mut statements: Vec<_> = request_fields(page_servers(admission))
+        .map(|fields| sql::metadata(IdentityDetail::Endpoint, fields))
+        .chain(
+            request_fields(&[Availability::NotApplicable])
+                .map(|fields| blocking::output_context::statement(IdentityDetail::Endpoint, fields)),
+        )
+        .collect();
     statements.extend([
-        blocking::output_context::statement(IdentityDetail::Endpoint, Availability::NotApplicable),
         blocking::metadata_locks::sql::query(),
         crate::resources::reads::sql::DATABASE.latest(),
         participants::participants_sql(),
@@ -82,6 +91,13 @@ fn page_servers(admission: Admission) -> &'static [Availability] {
         }
         _ => &[Availability::NotApplicable],
     }
+}
+
+/// SQL Server 2012 is asked without the names that Query Store gives a running statement.
+fn request_fields(page_servers: &[Availability]) -> impl Iterator<Item = sql::RequestFields> + '_ {
+    page_servers.iter().flat_map(|&page_server_reads| {
+        [true, false].map(|statement_names| sql::RequestFields { page_server_reads, statement_names })
+    })
 }
 
 pub(crate) fn compiler(admission: Admission) -> Vec<String> {

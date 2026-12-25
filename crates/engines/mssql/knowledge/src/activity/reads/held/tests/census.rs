@@ -1,8 +1,10 @@
 use crate::activity::MssqlActivityPoint;
 use crate::activity::reads::held::fixture::{baseline_reader, census_row, reader, replace};
 use crate::activity::reads::held::rows;
-use crate::activity::reads::{IdentityDetail, page_server_reads, sql};
-use crate::activity::session_context::MssqlIdleSessionConnection;
+use crate::activity::reads::{IdentityDetail, sql};
+use crate::activity::session_context::{
+    MssqlIdleSessionConnection, MssqlRequestExecution, MssqlSessionContext, MssqlSessionTransaction,
+};
 use crate::row::{NativeRow, Val};
 use crate::sql_parameter::SqlParameter;
 use culprit_protocol::activity::ActivityIndex as NativeActivityIndex;
@@ -41,6 +43,121 @@ async fn mars_retains_each_exact_current_request_connection_without_a_representa
         .collect::<BTreeSet<_>>();
     assert_eq!(ids.len(), 2);
     assert!(NativeActivityIndex::new(rows.iter()).is_ok());
+}
+
+fn native(row: &NativeRow) -> MssqlSessionContext {
+    let record = rows::record(row).unwrap().unwrap();
+    *record.facts.session_context.unwrap().native.unwrap()
+}
+
+#[test]
+fn a_running_request_keeps_its_transaction_and_what_names_its_statement() {
+    let row = replace(
+        &census_row(42, Some(0), "Running"),
+        &[
+            ("request_transaction_id", Val::Int(9_007_199_254_740_993)),
+            ("transaction_id", Val::Int(9_007_199_254_740_993)),
+            ("transaction_start", Val::Text("2020-01-01T07:58:30.1233333".into())),
+            ("transaction_opened_by_user", Val::Bool(false)),
+            ("request_nest_level", Val::Int(2)),
+            ("request_statement_handle", Val::Text("0900AB".into())),
+            ("request_statement_context", Val::Int(7)),
+            ("request_plan_hash", Val::Text("0123456789ABCDEF".into())),
+        ],
+    );
+    let read = native(&row);
+    assert_eq!(
+        read.request,
+        Some(MssqlRequestExecution {
+            transaction_id: Some("9007199254740993".into()),
+            nest_level: Some("2".into()),
+            statement_handle: Some("0900AB".into()),
+            statement_context: Some("7".into()),
+            plan_hash: Some("0123456789ABCDEF".into()),
+        })
+    );
+    assert_eq!(
+        read.transaction,
+        Some(MssqlSessionTransaction {
+            id: "9007199254740993".into(),
+            began_without_offset: Some("2020-01-01T07:58:30.1233333".into()),
+            opened_by_user: Some(false),
+        })
+    );
+}
+
+#[test]
+fn a_request_without_a_named_statement_or_an_open_transaction_says_neither() {
+    // WAITFOR has no handle, and a SELECT without BEGIN TRANSACTION isn't in sys.dm_tran_session_transactions.
+    let row = replace(
+        &census_row(42, Some(0), "Running"),
+        &[("transaction_id", Val::Null), ("transaction_start", Val::Null), ("transaction_opened_by_user", Val::Null)],
+    );
+    let read = native(&row);
+    let request = read.request.unwrap();
+    assert_eq!(request.transaction_id.as_deref(), Some("123"));
+    assert!(request.statement_handle.is_none() && request.statement_context.is_none() && request.plan_hash.is_none());
+    assert!(read.transaction.is_none());
+}
+
+#[test]
+fn an_idle_session_keeps_its_open_transaction_and_has_no_request() {
+    let row = replace(
+        &census_row(55, None, "Sleeping"),
+        &[
+            ("open_transaction_count", Val::Int(1)),
+            ("transaction_id", Val::Int(77)),
+            ("transaction_start", Val::Text("2020-01-01T07:30:00".into())),
+            ("transaction_opened_by_user", Val::Bool(true)),
+        ],
+    );
+    let read = native(&row);
+    assert!(read.request.is_none());
+    assert_eq!(read.transaction.as_ref().map(|open| (open.id.as_str(), open.opened_by_user)), Some(("77", Some(true))));
+}
+
+/// The initial read of the source decides which columns the poll may ask for.
+async fn poll_of(major: i64) -> (String, bool) {
+    let version = |row: &NativeRow| replace(row, &[("major", Val::Int(major))]);
+    let platform = replace(&crate::instance::fixture::metadata(), &[("major", Val::Text(major.to_string()))]);
+    let source = version(&crate::activity::reads::held::database_context::fixture::row(3));
+    let sample = version(&replace(&census_row(42, Some(0), "Running"), &[("edition", Val::Int(3))]));
+    let replies =
+        vec![Ok(vec![platform]), Ok(vec![crate::instance::fixture::epoch(100)]), Ok(vec![source]), Ok(vec![sample])];
+    let mut reader = reader(replies, IdentityDetail::Endpoint);
+    let context = crate::activity::reads::held::database_context::initial(&mut reader).await.unwrap();
+    assert_eq!(i64::from(context.activity.major), major);
+    let baseline = reader.observe_census_baseline().await.unwrap();
+    (reader.session().calls.last().unwrap().sql.clone(), baseline.frame.records.len() == 1)
+}
+
+#[tokio::test]
+async fn an_old_server_is_never_asked_for_columns_that_it_lacks() {
+    let (query, sampled) = poll_of(11).await;
+    assert!(sampled);
+    assert!(!query.contains("r.statement_sql_handle") && !query.contains("r.statement_context_id"), "{query}");
+    assert!(query.contains("CAST(NULL AS varchar(128)) AS request_statement_handle"));
+    assert!(query.contains("r.transaction_id AS request_transaction_id"));
+    for major in [12, 16] {
+        let (query, sampled) = poll_of(major).await;
+        assert!(sampled);
+        assert!(query.contains("CONVERT(varchar(128),r.statement_sql_handle,2) AS request_statement_handle"));
+        assert!(query.contains("r.statement_context_id AS request_statement_context"));
+    }
+}
+
+#[test]
+fn a_request_with_an_impossible_identity_is_refused() {
+    for (column, value) in [
+        ("request_transaction_id", Val::Int(-1)),
+        ("request_statement_handle", Val::Text("0900ab".into())),
+        ("request_statement_handle", Val::Text("AB".repeat(65))),
+        ("request_plan_hash", Val::Text("0123456789ABCDEF01".into())),
+        ("transaction_opened_by_user", Val::Text("yes".into())),
+    ] {
+        let row = replace(&census_row(42, Some(0), "Running"), &[(column, value)]);
+        assert!(rows::record(&row).is_err(), "{column}");
+    }
 }
 
 #[tokio::test]
@@ -119,7 +236,7 @@ fn current_request_database_context_survives_an_unavailable_sql_locator_and_diff
         assert_eq!(native.session_database_name.as_deref(), Some("session-default"));
         assert_eq!(native.request_database_id.as_deref(), expected);
     }
-    let sql = sql::metadata(IdentityDetail::Endpoint, page_server_reads::Availability::Unknown);
+    let sql = sql::metadata(IdentityDetail::Endpoint, sql::RequestFields::COMMON);
     assert!(sql.contains("s.database_id AS session_database_id"));
     assert!(sql.contains("CASE WHEN s.database_id>0 THEN DB_NAME(s.database_id) END AS session_database_name"));
     assert!(sql.contains("r.database_id AS request_database_id"));
@@ -191,7 +308,7 @@ async fn explicit_census_adds_idle_primary_connection_without_changing_live_or_r
     assert_eq!(source.query_count(), 3);
     let query = sql::census_metadata(
         IdentityDetail::Endpoint,
-        page_server_reads::Availability::Unknown,
+        sql::RequestFields::COMMON,
         &crate::activity::reads::held::census_scope::CensusScope::Database,
     );
     assert!(query.contains("IF @idle_connection_scope=1 AND @idle_connection_visibility=1"));
@@ -207,7 +324,7 @@ async fn explicit_census_adds_idle_primary_connection_without_changing_live_or_r
         "foreign-database current requests must withhold idle identity"
     );
     assert!(!query.contains("COALESCE(r.connection_id"));
-    let ordinary = sql::metadata(IdentityDetail::Endpoint, page_server_reads::Availability::Unknown);
+    let ordinary = sql::metadata(IdentityDetail::Endpoint, sql::RequestFields::COMMON);
     assert!(!ordinary.contains("idle_connection") && !ordinary.contains("sys.dm_exec_connections"));
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
@@ -280,7 +397,7 @@ fn selected_database_request_absence_does_not_authorize_idle_connection_with_a_f
     assert!(connection(&row.facts).is_none());
     let query = sql::census_metadata(
         IdentityDetail::AzureDatabase,
-        page_server_reads::Availability::Unknown,
+        sql::RequestFields::COMMON,
         &crate::activity::reads::held::census_scope::CensusScope::Database,
     );
     assert!(query.contains("IS_SRVROLEMEMBER('##MS_ServerStateReader##')"));

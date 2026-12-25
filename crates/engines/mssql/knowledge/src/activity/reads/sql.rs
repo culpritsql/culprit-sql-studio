@@ -80,6 +80,18 @@ pub fn request_frame_select_with_context(
     frame_select_with_context(rows, identity, policy, &context)
 }
 
+/// The fields of sys.dm_exec_requests that not every server has.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct RequestFields {
+    pub page_server_reads: Availability,
+    /// What Query Store calls the running statement.
+    pub statement_names: bool,
+}
+impl RequestFields {
+    /// Every server has the other fields.
+    pub const COMMON: Self = Self { page_server_reads: Availability::Unknown, statement_names: false };
+}
+
 /// One request projection and decoder own generations, waits, application context and guarded SQL locators.
 use crate::activity::REQUEST_COLUMNS;
 
@@ -91,34 +103,29 @@ pub fn request_columns(availability: Availability) -> String {
     )
 }
 
-pub fn metadata(identity: IdentityDetail, availability: Availability) -> String {
-    let rows = metadata_rows(availability, "", "");
+pub fn metadata(identity: IdentityDetail, fields: RequestFields) -> String {
+    let rows = metadata_rows(fields, "", "");
     request_frame_query(&rows, identity, QueryPolicy::Activity)
 }
 
 pub fn census_metadata(
     identity: IdentityDetail,
-    availability: Availability,
+    fields: RequestFields,
     scope: &super::census_scope::CensusScope,
 ) -> String {
-    census_query(identity, availability, scope.is_database())
+    census_query(identity, fields, scope.is_database())
 }
 
-pub(crate) fn census_query(identity: IdentityDetail, availability: Availability, database_scope: bool) -> String {
-    super::idle_connections::query(identity, availability, database_scope)
+pub(crate) fn census_query(identity: IdentityDetail, fields: RequestFields, database_scope: bool) -> String {
+    super::idle_connections::query(identity, fields, database_scope)
 }
 
-pub fn metadata_rows(availability: Availability, extra_columns: &str, extra_relation: &str) -> String {
-    census_rows(availability, extra_columns, extra_relation, true)
+pub fn metadata_rows(fields: RequestFields, extra_columns: &str, extra_relation: &str) -> String {
+    census_rows(fields, extra_columns, extra_relation, true)
 }
 
-pub fn census_rows(
-    availability: Availability,
-    extra_columns: &str,
-    extra_relation: &str,
-    database_scope: bool,
-) -> String {
-    let columns = request_columns(availability);
+pub fn census_rows(fields: RequestFields, extra_columns: &str, extra_relation: &str, database_scope: bool) -> String {
+    let columns = request_columns(fields.page_server_reads);
     let scope_basis = if database_scope {
         "CASE WHEN r.request_id IS NOT NULL THEN CASE WHEN r.database_id=DB_ID() THEN 1
    WHEN roles.blocks_database=1 THEN 4 ELSE 5 END
@@ -130,7 +137,7 @@ pub fn census_rows(
     // Enumerate each DMV once per projection. A correlated TOP or nested loop can
     // rescan all transactions or requests for every sleeping session in the pool.
     // Keep every MARS request but only the earliest in-scope transaction per session.
-    let session_context = format!("{}{extra_columns}", super::session_context::COLUMNS);
+    let session_context = format!("{}{extra_columns}", super::session_context::columns(fields.statement_names));
     format!(
         r#"SELECT {columns},{session_context},
   COALESCE(roles.blocks_request,0) AS reported_blocker,
@@ -150,7 +157,8 @@ pub fn census_rows(
  LEFT MERGE JOIN sys.dm_exec_requests r ON r.session_id=s.session_id AND (@P2=0 OR r.database_id=DB_ID())
  LEFT MERGE JOIN sys.dm_exec_sessions b ON b.session_id=r.blocking_session_id
  LEFT MERGE JOIN (
-  SELECT st.session_id,st.transaction_id,at.transaction_begin_time AS transaction_start,dt.database_id,
+  SELECT st.session_id,st.transaction_id,st.is_user_transaction,at.transaction_begin_time AS transaction_start,
+   dt.database_id,
    ROW_NUMBER() OVER (PARTITION BY st.session_id
     ORDER BY at.transaction_begin_time,st.transaction_id,dt.database_id) AS ordinal
   FROM sys.dm_tran_session_transactions st

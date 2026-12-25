@@ -134,8 +134,7 @@ async fn run(directory: &Path, cancellation: &CancellationToken) -> Result<()> {
         return Err(CollectionStop::CancellationUnconfirmed.error());
     }
     let metrics = reader.session().source_metrics().ok_or_else(invalid_data)?;
-    let metadata_template =
-        digest(sql::metadata(IdentityDetail::Endpoint, reader.fixture_page_server_capability()).as_bytes());
+    let metadata_template = digest(sql::metadata(IdentityDetail::Endpoint, reader.fixture_request_fields()).as_bytes());
     if !metrics.client.templates.iter().any(|template| {
         template.template_id == metadata_template
             && template.completed_tasks == 1

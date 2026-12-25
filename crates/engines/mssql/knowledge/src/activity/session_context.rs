@@ -10,6 +10,8 @@ use ts_rs::TS;
 pub mod census;
 
 const MAX_NATIVE_DATABASE_NAME_BYTES: usize = 512;
+const MAX_HANDLE_BYTES: usize = 64;
+const PLAN_HASH_BYTES: usize = 8;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -50,6 +52,49 @@ pub struct MssqlSessionContext {
     /// A separately observed primary connection for this idle session, never a current-request identity.
     #[serde(deserialize_with = "Option::deserialize")]
     pub idle_connection: Option<MssqlIdleSessionConnection>,
+    /// `None` for a session without a current request, and for a read that didn't ask.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub request: Option<MssqlRequestExecution>,
+    /// The oldest transaction that the session has open where the read looked. A request of a session with several
+    /// (MARS) can run in another one, which [`MssqlRequestExecution::transaction_id`] names.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub transaction: Option<MssqlSessionTransaction>,
+}
+
+/// What SQL Server names a running request by, apart from its text. The next read of the same session can show another
+/// statement, and these names tell.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub struct MssqlRequestExecution {
+    /// The transaction that the current statement runs in.
+    pub transaction_id: Option<String>,
+    /// 0 for a statement of the batch itself, and more for one in a procedure, a trigger or sp_executesql.
+    pub nest_level: Option<String>,
+    /// Query Store's handle of the current statement. SQL Server names none while Query Store is off and for a
+    /// statement that Query Store doesn't record, such as WAITFOR, and SQL Server 2012 never does. So a missing handle
+    /// doesn't say that Query Store lacks the statement.
+    pub statement_handle: Option<String>,
+    /// Query Store's ID of the settings that the statement was compiled with.
+    pub statement_context: Option<String>,
+    pub plan_hash: Option<String>,
+}
+
+/// A transaction that a session has open.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub struct MssqlSessionTransaction {
+    pub id: String,
+    pub began_without_offset: Option<String>,
+    /// Whether the session opened it with BEGIN TRANSACTION or as an implicit transaction. Every other one belongs to one
+    /// outermost statement and ends with it. The statement that a poll sees can be another one that this one runs, in a
+    /// trigger, a function or INSERT … EXEC.
+    pub opened_by_user: Option<bool>,
 }
 impl MssqlSessionContext {
     pub fn redact_for_sharing(&mut self) {
@@ -82,6 +127,8 @@ impl MssqlSessionContext {
             && self.database_context_is_valid(key.request.is_some())
             && context.client_process_id.as_deref().is_none_or(native_integer_code)
             && self.times.is_valid()
+            && self.request.as_ref().is_none_or(|request| key.request.is_some() && request.is_valid())
+            && self.transaction.as_ref().is_none_or(MssqlSessionTransaction::is_valid)
             && self.times.login_without_offset == key.session.generation
             && self.login_established
                 == MssqlSessionContext::login_is_established(&self.times.login_without_offset, lifecycle)
@@ -125,6 +172,23 @@ impl MssqlSessionContext {
     pub fn login_is_established(login_without_offset: &str, lifecycle: SessionLifecycle) -> bool {
         culprit_mssql_portable::is_established_login_time(login_without_offset)
             && !matches!(lifecycle, SessionLifecycle::PoolResetPrelogin | SessionLifecycle::Connecting)
+    }
+}
+
+impl MssqlRequestExecution {
+    fn is_valid(&self) -> bool {
+        [&self.transaction_id, &self.nest_level, &self.statement_context]
+            .into_iter()
+            .flatten()
+            .all(|id| native_count(id))
+            && self.statement_handle.as_deref().is_none_or(|handle| native_hex(handle, MAX_HANDLE_BYTES))
+            && self.plan_hash.as_deref().is_none_or(|hash| native_hex(hash, PLAN_HASH_BYTES))
+    }
+}
+
+impl MssqlSessionTransaction {
+    fn is_valid(&self) -> bool {
+        native_count(&self.id) && self.began_without_offset.as_deref().is_none_or(native_local_time)
     }
 }
 
@@ -173,6 +237,17 @@ fn native_connection_token(value: &str) -> bool {
 
 fn native_database_id(value: &str) -> bool {
     value.parse::<i16>().is_ok_and(|native| native >= 0 && native.to_string() == value)
+}
+
+fn native_count(value: &str) -> bool {
+    value.parse::<i64>().is_ok_and(|native| native >= 0 && native.to_string() == value)
+}
+
+fn native_hex(value: &str, most_bytes: usize) -> bool {
+    !value.is_empty()
+        && value.len() <= most_bytes * 2
+        && value.len().is_multiple_of(2)
+        && value.bytes().all(|byte| byte.is_ascii_digit() || (b'A'..=b'F').contains(&byte))
 }
 
 fn native_integer_code(value: &str) -> bool {
@@ -283,6 +358,8 @@ mod tests {
                 has_current_request: false,
                 request_connection_id: None,
                 idle_connection: None,
+                request: None,
+                transaction: None,
             })),
         }
     }
