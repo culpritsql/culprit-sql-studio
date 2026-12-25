@@ -24,9 +24,15 @@ fn code(handle: &str, database: u32) -> Option<NativeIdentity> {
     )
 }
 
+/// The text that a handle stands for. A handle begins with 02 if SQL Server keeps a plan for that text, and with 01 if it
+/// doesn't, for example for ALTER TABLE, BEGIN TRANSACTION and EXEC. Zeros stand for no text.
+pub fn mssql_text_identity(handle: &str, database: u32) -> Option<CodeIdentity> {
+    code(handle, database).map(CodeIdentity::new)
+}
+
 /// SQL Server names the text of a request without a statement in it while it compiles a batch for the first time, and
-/// after the last statement of a procedure. While a call begins, it gives a handle that begins with 00 or 01 and stands
-/// for no text yet.
+/// after the last statement of a procedure. While a call begins, it gives a handle that begins with 00 or 01, and soon
+/// another one. So such a handle can't recognize the request again.
 pub fn mssql_request_code_identity(handle: &str, database: u32) -> Option<CodeIdentity> {
     let begins = handle.starts_with("00") || handle.starts_with("01");
     code(handle, database).filter(|_| !begins).map(CodeIdentity::new)
@@ -44,19 +50,25 @@ pub fn mssql_request_code(handle: &str, database: u32) -> Option<RequestCode> {
     Some(RequestCode { identity: mssql_request_code_identity(handle, database)?, content })
 }
 
-/// Two bytes in, the database takes two bytes and the object four, both with the lowest byte first.
-fn module(handle: &str) -> Option<NativeIdentity> {
+/// The database and the object ID of the procedure, function or trigger that a handle stands for. Two bytes in, the
+/// database takes two bytes and the object four, both with the lowest byte first.
+pub fn mssql_module_of_handle(handle: &str) -> Option<(u32, u32)> {
+    if !handle.starts_with("03") {
+        return None;
+    }
     let number = |bytes: std::ops::Range<usize>| {
         bytes.rev().try_fold(0_u32, |number, byte| {
             Some(number << 8 | u32::from(u8::from_str_radix(handle.get(2 * byte..2 * byte + 2)?, 16).ok()?))
         })
     };
     let (database, object) = (number(2..4)?, number(4..8)?);
-    (database > 0 && (1..=i32::MAX as u32).contains(&object)).then(|| {
-        NativeIdentity::new(object.to_string())
-            .qualified("native_object", "sys.objects.object_id")
-            .qualified("database_id", database.to_string())
-    })
+    (database > 0 && (1..=i32::MAX as u32).contains(&object)).then_some((database, object))
+}
+
+fn module(handle: &str) -> Option<NativeIdentity> {
+    let (database, object) = mssql_module_of_handle(handle)?;
+    let object = NativeIdentity::new(object.to_string()).qualified("native_object", "sys.objects.object_id");
+    Some(object.qualified("database_id", database.to_string()))
 }
 
 pub fn mssql_request_statement_identity(handle: &str, start: u32, end: i32, database: u32) -> Option<NativeIdentity> {

@@ -7,6 +7,7 @@ use culprit_model::{
 };
 use culprit_mssql_knowledge::{
     activity::reads::visibility::is_missing_right, capture_recipes::rights, lost_read::SessionIdentity,
+    session::LOCK_WAIT_MS,
 };
 use culprit_protocol::connection::{
     ConnectionEndpoint, ConnectionSpec, ConnectionTransport, requires_verified_tls, resolve_ca_option,
@@ -79,7 +80,8 @@ const MAX_IDLE: usize = 4;
 /// The session then tells who it is, so that its end can be proven if the connection is lost.
 pub(crate) static STATS_SESSION_SETUP: LazyLock<String> = LazyLock::new(|| {
     format!(
-        "SET LOCK_TIMEOUT 2000; SET DEADLOCK_PRIORITY LOW; SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;\n{}",
+        "SET LOCK_TIMEOUT {LOCK_WAIT_MS}; SET DEADLOCK_PRIORITY LOW; \
+         SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;\n{}",
         culprit_mssql_knowledge::lost_read::IDENTIFY.as_str()
     )
 });

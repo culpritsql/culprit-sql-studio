@@ -18,6 +18,7 @@ pub mod backup_history;
 #[cfg(feature = "native-reads")]
 pub mod capture_recipes;
 pub mod catalog;
+pub mod changing_modules;
 mod check_list;
 pub mod columnstore_rowgroups;
 pub mod commit_evidence;
@@ -83,6 +84,7 @@ pub mod sql_time;
 pub mod stale_statistics;
 pub mod statement_family;
 pub mod statement_origin;
+pub mod statement_texts;
 pub mod storage_file_census;
 pub mod subject;
 pub mod suspect_pages;

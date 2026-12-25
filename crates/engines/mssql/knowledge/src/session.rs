@@ -126,10 +126,13 @@ impl ReadError {
 
 pub type ReadResult<T> = std::result::Result<T, ReadError>;
 
+/// How long a statement of Culprit waits for a lock.
+pub const LOCK_WAIT_MS: u32 = 2_000;
+
 /// SQL Server gave up waiting for a lock. It refused one statement, and the next ones may need other objects.
 const LOCK_TIMEOUT: u32 = 1222;
 
-fn is_lock_timeout(error: &Error) -> bool {
+pub fn is_lock_timeout(error: &Error) -> bool {
     let code = error.diagnostic().and_then(|diagnostic| diagnostic.native_code());
     code == Some(culprit_model::error::DatabaseCode::Number(LOCK_TIMEOUT))
 }

@@ -1,0 +1,246 @@
+//! The texts of statements and batches that an earlier read named by their handles.
+//!
+//! A handle stands for the same text as long as SQL Server keeps it. So the text belongs to the statement that the
+//! earlier read saw, also when the session has moved on since.
+//!
+//! Only an idle session has no handle in an earlier read. Its last batch is asked for by the times of its last request.
+use crate::activity::reads::visibility::MISSING_RIGHT_ERRORS;
+use crate::changing_modules;
+use crate::request_work::{decode_statement_identity, mssql_module_of_handle, mssql_text_identity};
+use crate::row::{NativeRow, integer, invalid_data, optional_boolean, optional_integer, optional_text};
+use crate::session::{LOCK_WAIT_MS, ReadError, SqlServerSession, is_lock_timeout, stops_remaining_reads};
+use crate::sql_parameter::SqlParameter;
+use crate::sql_time::native_time;
+use culprit_model::plan::PayloadUnavailable;
+use culprit_model::{ErrorCode, NativeActivityIdentity, NativeIdentity, Result};
+use culprit_protocol::activity::CodeIdentity;
+use std::collections::BTreeMap;
+
+#[cfg(test)]
+mod tests;
+
+/// One read asks for this many different texts.
+pub const MAX_TEXTS: usize = 128;
+
+/// How long the read waits for the lock of a module that somebody began to change after the read had asked about it. The
+/// second try then leaves that module out. Together they end early enough for a poll of a busy server.
+const SHORT_LOCK_WAIT_MS: u32 = 100;
+
+/// A text, and the most bytes of it that the caller takes. SQL Server counts two bytes for most characters.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct WantedText {
+    source: Source,
+    start: u32,
+    end: i32,
+    largest: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Source {
+    Handle(String),
+    LastBatch { session: i16, login: String, began: String, ended: String },
+}
+
+impl WantedText {
+    pub fn statement(statement: &NativeIdentity, largest: u32) -> Option<Self> {
+        let locator = decode_statement_identity(statement)?;
+        let source = Source::Handle(locator.handle.to_owned());
+        Some(Self { source, start: locator.start, end: locator.end, largest })
+    }
+
+    /// The whole text that the client sent, or the whole procedure.
+    pub fn batch(code: &CodeIdentity, largest: u32) -> Self {
+        Self { source: Source::Handle(code.handle().to_owned()), start: 0, end: -1, largest }
+    }
+
+    /// The last batch of an idle session, or the procedure that it called. The two times are those of its last request.
+    /// If it has begun another one since, the text is missing.
+    pub fn last_batch(session: &NativeActivityIdentity, began: &str, ended: &str, largest: u32) -> Option<Self> {
+        let source = Source::LastBatch {
+            session: session.id.parse().ok()?,
+            login: native_time(&session.generation).ok()?,
+            began: native_time(began).ok()?,
+            ended: native_time(ended).ok()?,
+        };
+        Some(Self { source, start: 0, end: -1, largest })
+    }
+
+    /// The name of the procedure that runs, and whether somebody changes it. SQL Server named no statement in it.
+    pub fn name(code: &CodeIdentity) -> Self {
+        Self::batch(code, 0)
+    }
+
+    fn selector(&self, ordinal: usize) -> String {
+        let Self { source, start, end, largest } = self;
+        let source = match source {
+            Source::Handle(handle) => {
+                let module = mssql_module_of_handle(handle)
+                    .map(|(database, object)| format!(" module_database=\"{database}\" module=\"{object}\""));
+                format!("handle=\"{handle}\"{}", module.unwrap_or_default())
+            }
+            Source::LastBatch { session, login, began, ended } => {
+                format!("session=\"{session}\" login=\"{login}\" began=\"{began}\" ended=\"{ended}\"")
+            }
+        };
+        format!("<text ordinal=\"{ordinal}\" {source} begin=\"{start}\" end=\"{end}\" largest=\"{largest}\"/>")
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StatementText {
+    pub text: std::result::Result<String, PayloadUnavailable>,
+    /// Schema and name of the procedure, function or trigger that the text belongs to, if it is in the database that
+    /// the session reads. While somebody changes it, this can be a name that isn't committed yet.
+    pub module: Option<String>,
+    /// Which batch or procedure it was, if the caller asked for the last one of a session.
+    pub code: Option<CodeIdentity>,
+}
+
+impl StatementText {
+    fn missing(reason: PayloadUnavailable) -> Self {
+        Self { text: Err(reason), module: None, code: None }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct StatementTexts {
+    /// One for each wanted text, in the same order.
+    pub texts: Vec<StatementText>,
+    /// Why SQL Server answered for none of them. The session can go on.
+    pub failed: Option<ErrorCode>,
+}
+
+/// A session that is still idle after the same request. `t` is a row of `@text`.
+const STILL_IDLE: &str = "s.session_id=t.session_id AND CONVERT(datetime2(7),s.login_time)=t.login_time
+ AND CONVERT(datetime2(7),s.last_request_start_time)=t.began AND CONVERT(datetime2(7),s.last_request_end_time)=t.ended
+ AND NOT EXISTS(SELECT 1 FROM sys.dm_exec_requests r WHERE r.session_id=s.session_id)";
+
+// The handle of a last batch is read first, and at the end the session must still be idle after the same request. So it
+// can't be the handle of a later batch. SQL Server answers a kind of handle that it doesn't know with error 569, which
+// ends the read, so only the kinds that stand for a text get through. Bytes 2 to 7 of a module's handle hold its
+// database and its object, each with the lowest byte first, and two characters stand for a byte here.
+pub(crate) fn query() -> String {
+    format!(
+        r#"
+DECLARE /* culprit */ @wanted xml=CONVERT(xml,@P1),@refused bit=0;
+DECLARE @text table(ordinal int PRIMARY KEY,handle varchar(130),begins int,ends int,largest int,module_database int,
+ module int,session_id smallint,login_time datetime2(7),began datetime2(7),ended datetime2(7),database_id int);
+INSERT @text SELECT n.value('@ordinal[1]','int'),n.value('@handle[1]','varchar(130)'),n.value('@begin[1]','int'),
+ n.value('@end[1]','int'),n.value('@largest[1]','int'),n.value('@module_database[1]','int'),n.value('@module[1]','int'),
+ n.value('@session[1]','smallint'),CONVERT(datetime2(7),n.value('@login[1]','varchar(40)'),126),
+ CONVERT(datetime2(7),n.value('@began[1]','varchar(40)'),126),
+ CONVERT(datetime2(7),n.value('@ended[1]','varchar(40)'),126),NULL FROM @wanted.nodes('/texts/text') w(n);
+IF EXISTS(SELECT 1 FROM @text WHERE session_id IS NOT NULL)
+BEGIN
+ BEGIN TRY
+  UPDATE t SET handle=CONVERT(varchar(130),last.handle,2),database_id=last.database_id FROM @text t
+   CROSS APPLY(SELECT TOP (1) c.most_recent_sql_handle AS handle,s.database_id FROM sys.dm_exec_sessions s
+   JOIN sys.dm_exec_connections c ON c.session_id=s.session_id AND c.most_recent_session_id=s.session_id
+   AND c.parent_connection_id IS NULL AND c.most_recent_sql_handle>=0x01 AND c.most_recent_sql_handle<0x04
+   WHERE {STILL_IDLE}) last OPTION(MAXDOP 1,LOOP JOIN);
+ END TRY
+ BEGIN CATCH
+  IF ERROR_NUMBER() NOT IN({MISSING_RIGHT_ERRORS}) THROW;
+  SET @refused=1;
+ END CATCH;
+ UPDATE @text SET module_database=CONVERT(int,CONVERT(binary(2),SUBSTRING(handle,7,2)+SUBSTRING(handle,5,2),2)),
+  module=CONVERT(int,CONVERT(binary(4),SUBSTRING(handle,15,2)+SUBSTRING(handle,13,2)+SUBSTRING(handle,11,2)
+  +SUBSTRING(handle,9,2),2)) WHERE session_id IS NOT NULL AND handle LIKE '03%';
+END;
+{probe}SET LOCK_TIMEOUT {SHORT_LOCK_WAIT_MS};
+SELECT /* culprit */ t.ordinal,CASE WHEN t.session_id IS NULL OR idle.still=1 THEN
+ ISNULL({why_not},CASE WHEN t.largest=0 THEN 'not-collected' END)
+ WHEN @refused=1 THEN 'restricted' ELSE 'missing' END AS missing,
+ x.encrypted,part.bytes,
+ CASE WHEN idle.still=1 THEN t.handle END AS last_handle,t.database_id AS last_database,
+ CASE WHEN t.module_database=DB_ID() THEN(SELECT c.name+N'.'+o.name FROM sys.objects o
+ JOIN sys.schemas c ON c.schema_id=o.schema_id WHERE o.object_id=t.module) END AS module_name,
+ CASE WHEN part.bytes<=t.largest THEN
+ SUBSTRING(x.text COLLATE Latin1_General_100_BIN2,t.begins/2+1,part.bytes/2) END AS payload
+FROM @text t
+OUTER APPLY(SELECT 1 AS still FROM sys.dm_exec_sessions s WHERE t.handle IS NOT NULL AND {STILL_IDLE}) idle
+OUTER APPLY sys.dm_exec_sql_text(CASE WHEN t.largest>0 AND {readable} THEN CONVERT(varbinary(64),t.handle,2) END) x
+OUTER APPLY(SELECT CASE WHEN t.begins<=DATALENGTH(x.text) THEN
+ CASE WHEN t.ends=-1 OR CONVERT(bigint,t.ends)+2>DATALENGTH(x.text) THEN DATALENGTH(x.text)-t.begins
+ ELSE CONVERT(bigint,t.ends)-t.begins+2 END END AS bytes) part
+OPTION(MAXDOP 1,LOOP JOIN);
+SET LOCK_TIMEOUT {LOCK_WAIT_MS}"#,
+        probe = changing_modules::probe("SELECT handle FROM @text"),
+        why_not = changing_modules::why_not("t.handle"),
+        readable = changing_modules::readable("t.handle"),
+    )
+}
+
+/// One query for all of them, and one answer for each, in the same order. An error means that the session can't go on.
+/// The texts can hold customer data. The caller masks them before anything keeps them.
+///
+/// The names come from sys.objects and sys.schemas, which don't wait in a session that reads uncommitted rows, as every
+/// read of Culprit does. OBJECT_NAME would.
+pub async fn statement_texts<R: SqlServerSession>(reader: &mut R, wanted: &[WantedText]) -> Result<StatementTexts> {
+    let mut asked = BTreeMap::new();
+    for text in wanted {
+        let next = asked.len();
+        if next < MAX_TEXTS {
+            asked.entry(text).or_insert(next);
+        }
+    }
+    let StatementTexts { texts, failed } =
+        if asked.is_empty() { StatementTexts::default() } else { ask(reader, &asked).await? };
+    let not_asked = StatementText::missing(PayloadUnavailable::NotCollected);
+    let texts = wanted.iter().map(|text| asked.get(text).map_or(not_asked.clone(), |at| texts[*at].clone())).collect();
+    Ok(StatementTexts { texts, failed })
+}
+
+async fn ask<R: SqlServerSession>(reader: &mut R, asked: &BTreeMap<&WantedText, usize>) -> Result<StatementTexts> {
+    let selectors = asked.iter().map(|(text, ordinal)| text.selector(*ordinal)).collect::<String>();
+    let parameters = vec![SqlParameter::Text(format!("<texts>{selectors}</texts>"))];
+    let mut result = reader.query(&query(), parameters.clone(), asked.len()).await.map_err(ReadError::into_error);
+    // Somebody began to change a module after the read had asked about it. The second try sees that.
+    if result.as_ref().is_err_and(is_lock_timeout) {
+        result = reader.query(&query(), parameters, asked.len()).await.map_err(ReadError::into_error);
+    }
+    let rows = match result {
+        Ok(rows) => rows,
+        Err(error) if stops_remaining_reads(&error) => return Err(error),
+        Err(error) => {
+            let right = error.code == ErrorCode::PermissionDenied;
+            let reason = if right { PayloadUnavailable::Restricted } else { PayloadUnavailable::SourceUnavailable };
+            let texts = vec![StatementText::missing(reason); asked.len()];
+            return Ok(StatementTexts { texts, failed: Some(error.code) });
+        }
+    };
+    let mut answers = vec![StatementText::missing(PayloadUnavailable::SourceUnavailable); asked.len()];
+    for row in &rows {
+        // One row that can't be read leaves the other texts as they are.
+        if let Ok((ordinal, answer)) = answer(row)
+            && let Some(slot) = answers.get_mut(ordinal)
+        {
+            *slot = answer;
+        }
+    }
+    Ok(StatementTexts { texts: answers, failed: None })
+}
+
+fn answer(row: &NativeRow) -> Result<(usize, StatementText)> {
+    let ordinal = usize::try_from(integer(row, "ordinal")?).map_err(|_| invalid_data())?;
+    let bytes = optional_integer(row, "bytes")?;
+    let text = match (optional_text(row, "missing")?.as_deref(), optional_text(row, "payload")?) {
+        (Some("being-changed"), _) => Err(PayloadUnavailable::BeingChanged),
+        (Some("not-collected"), _) => Err(PayloadUnavailable::NotCollected),
+        (Some("restricted"), _) => Err(PayloadUnavailable::Restricted),
+        (Some("missing"), _) => Err(PayloadUnavailable::Missing),
+        (Some(_), _) => return Err(invalid_data()),
+        _ if optional_boolean(row, "encrypted")? == Some(true) => Err(PayloadUnavailable::Encrypted),
+        (None, Some(text)) if bytes == i64::try_from(text.encode_utf16().count() * 2).ok() => Ok(text),
+        (None, Some(_)) => return Err(invalid_data()),
+        (None, None) if bytes.is_some() => Err(PayloadUnavailable::Oversized),
+        (None, None) => Err(PayloadUnavailable::Missing),
+    };
+    let code = match (optional_text(row, "last_handle")?, optional_integer(row, "last_database")?) {
+        (Some(handle), Some(database)) => {
+            mssql_text_identity(&handle, u32::try_from(database).map_err(|_| invalid_data())?)
+        }
+        _ => None,
+    };
+    Ok((ordinal, StatementText { text, module: optional_text(row, "module_name")?, code }))
+}
