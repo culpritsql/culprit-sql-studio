@@ -1,6 +1,6 @@
 //! The host supplies check preparation and report assembly after retained inputs have been bound.
 use crate::{Report, SnapshotDraft as Snapshot};
-use culprit_check_kit::Contributions;
+use culprit_check_kit::{Contributions, recorded_statement::RecordedStatements};
 use culprit_model::{Capability, Engine, Result, Roster};
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -11,6 +11,7 @@ pub trait ReportPartsBuilder: Send + Sync {
     fn archive_placeholder_sources(&self, _owner: Engine) -> &'static [&'static str] {
         &[]
     }
+    fn recorded_statements(&self, owner: Engine) -> Option<&'static dyn RecordedStatements>;
     fn required_capabilities(&self, roster: &Roster) -> BTreeSet<Capability>;
     fn build(&self, input: ReportInput<'_>) -> Result<Report>;
 }
@@ -19,6 +20,10 @@ pub trait ReportPartsBuilder: Send + Sync {
 impl ReportPartsBuilder for culprit_core::analysis::Pipeline {
     fn archive_placeholder_sources(&self, owner: Engine) -> &'static [&'static str] {
         crate::native_spec(owner).scan().sources().archive
+    }
+
+    fn recorded_statements(&self, owner: Engine) -> Option<&'static dyn RecordedStatements> {
+        self.policies().recorded_statements(owner)
     }
 
     fn required_capabilities(&self, roster: &Roster) -> BTreeSet<Capability> {
@@ -37,6 +42,10 @@ impl ReportPartsBuilder for culprit_core::analysis::Pipeline {
 impl<T: ReportPartsBuilder + ?Sized> ReportPartsBuilder for Arc<T> {
     fn archive_placeholder_sources(&self, owner: Engine) -> &'static [&'static str] {
         (**self).archive_placeholder_sources(owner)
+    }
+
+    fn recorded_statements(&self, owner: Engine) -> Option<&'static dyn RecordedStatements> {
+        (**self).recorded_statements(owner)
     }
 
     fn required_capabilities(&self, roster: &Roster) -> BTreeSet<Capability> {

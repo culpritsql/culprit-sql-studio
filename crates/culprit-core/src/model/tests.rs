@@ -203,6 +203,7 @@ fn how_often_never_extrapolates_a_short_window() {
         total_time_ms: 0.0,
         total_cpu_ms: None,
         recorded_totals: None,
+        contributors: None,
         total_executions: 0.0,
         query_count: 0.0,
         queries: vec![],

@@ -6,7 +6,7 @@ use super::{
 use crate::{
     NativeIdentity, WaitClass,
     runtime_measurement::{NativeDefinitionReference, NativeMeasurementKey},
-    workload::{RecordedTotals, RecordedWaits},
+    workload::{RecordedTotals, RecordedWaits, family::WorkExtent},
 };
 use std::convert::Infallible;
 
@@ -276,4 +276,44 @@ fn a_sum_that_loses_a_part_is_unknown() {
     let mut totals = unassigned(1e16);
     totals.add(&unassigned(1.0));
     assert_eq!(totals.waits, None);
+}
+
+#[test]
+fn the_work_of_a_period_has_its_longest_run_only_when_every_part_measured_it() {
+    let work = |rows: &[RuntimeMeasurement<Infallible>]| {
+        CapturedTotals::from_measurements(&interval(), rows, READ_UNITS, |_| Ok(None)).unwrap().unwrap().work()
+    };
+    let rows = [fragment("slow", 2, 30.0), fragment("fast", 3, 10.0), fragment("idle", 0, 90.0)];
+    let both = work(&rows).unwrap();
+    assert_eq!((both.calls, both.elapsed_ms, both.longest_ms), (5.0, Some(90.0), Some(32.0)));
+    assert_eq!((both.extent, both.cpu_ms), (WorkExtent::Exact, None));
+
+    let mut unmeasured = rows.clone();
+    unmeasured[1].metrics[0].maximum = None;
+    let one_unknown = work(&unmeasured).unwrap();
+    assert_eq!((one_unknown.elapsed_ms, one_unknown.longest_ms), (Some(90.0), None));
+
+    let largest = fragment("most that can be counted", MAX_EXACT_COUNT, 1.0);
+    assert_eq!(work(&[largest.clone()]).unwrap().calls, MAX_EXACT_COUNT as f64);
+    assert_eq!(work(&[largest, fragment("one more", 1, 1.0)]), None);
+}
+
+#[test]
+fn the_longest_run_of_two_periods_is_the_longer_one() {
+    let period = |mean_ms| {
+        CapturedTotals::from_measurements(&interval(), [&fragment("one", 1, mean_ms)], READ_UNITS, |_| Ok(None))
+            .unwrap()
+            .unwrap()
+    };
+    for (first, second) in [(5.0, 9.0), (9.0, 5.0)] {
+        let mut both = period(first);
+        both.merge_disjoint(period(second)).unwrap();
+        assert_eq!(both.work().unwrap().longest_ms, Some(11.0));
+    }
+    let mut unknown = fragment("one", 1, 5.0);
+    unknown.metrics[0].maximum = None;
+    let mut both = period(5.0);
+    let unmeasured = CapturedTotals::from_measurements(&interval(), [&unknown], READ_UNITS, |_| Ok(None));
+    both.merge_disjoint(unmeasured.unwrap().unwrap()).unwrap();
+    assert_eq!(both.work().unwrap().longest_ms, None);
 }

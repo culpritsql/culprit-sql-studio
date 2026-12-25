@@ -10,7 +10,11 @@ use culprit_model::{
     identity::{NativeIdentity, NativePlanIdentity, NativeQueryIdentity, SharedResourceIdentity, SharedResourceKind},
     plan::{DefinitionPayload, PayloadUnavailable, REDACTION_VERSION},
     time::SourceContinuity,
-    workload::StatementOrigin,
+    workload::{
+        StatementOrigin,
+        family::{FamilyBasis, FamilyMember, RecordedPeriod, RecordedWork, StatementFamily},
+        share::RankedStatements,
+    },
 };
 use culprit_model::{identity::DatabaseIdentity, time::ResetMarker};
 use culprit_mssql::{
@@ -184,6 +188,30 @@ fn new_native_lookup_references_and_private_read_contexts_cannot_escape_in_share
     let query_id = query.id.clone();
     query.native_identity = Some(native_query);
     query.native_plan_identity = Some(native_plan.clone());
+    let hour = RecordedPeriod {
+        interval: culprit_model::TelemetryInterval {
+            native_id: "71".into(),
+            from: "2026-11-01T04:00:00Z".into(),
+            until: "2026-11-01T05:00:00Z".into(),
+        },
+        work: RecordedWork::nothing(),
+    };
+    let ranked = StatementFamily {
+        basis: FamilyBasis::QueryHashOnly,
+        query_hash: "F1".into(),
+        text_digest: None,
+        differs_in: Default::default(),
+        also_in_callers: false,
+        members: vec![FamilyMember {
+            query: query.native_identity.clone().unwrap(),
+            object: None,
+            plans: vec![native_plan.clone()],
+            periods: vec![hour.clone()],
+        }],
+        omitted: None,
+    };
+    let contributors = RankedStatements { whole: vec![hour], statements: vec![ranked], omitted: None };
+    assert!(contributors.is_valid());
     query.plans.push(PlanVariant {
         native_identity: Some(native_plan),
         id: "variant".into(),
@@ -215,6 +243,7 @@ fn new_native_lookup_references_and_private_read_contexts_cannot_escape_in_share
     let pressure = snapshot.pressure.get_or_insert_default();
     pressure.native.grants = vec![read.clone()];
     pressure.native.request_memory = Some(requests.clone());
+    snapshot.workload.as_mut().unwrap().contributors = Some(contributors);
     assert!(
         serde_json::to_string(&snapshot).unwrap().contains("NEW-PRIVATE"),
         "the fixture must exercise the new leak surfaces"
@@ -223,6 +252,7 @@ fn new_native_lookup_references_and_private_read_contexts_cannot_escape_in_share
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
     let serialized = serde_json::to_value(&shared).unwrap();
     assert!(!serialized.to_string().contains("NEW-PRIVATE-statement-value"));
+    assert!(serialized["workload"].get("contributors").is_none());
     let query = shared.queries().iter().find(|query| query.id == query_id).unwrap();
     assert!(query.native_identity.is_none() && query.native_plan_identity.is_none());
     assert!(query.plans.iter().all(|plan| plan.native_identity.is_none()));

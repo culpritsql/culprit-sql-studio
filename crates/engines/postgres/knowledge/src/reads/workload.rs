@@ -98,6 +98,7 @@ async fn collect_with_base(
             total_time_ms: total_ms,
             total_cpu_ms: None,
             recorded_totals: None,
+            contributors: None,
             total_executions: total_calls,
             query_count: count,
             queries,

@@ -37,6 +37,7 @@ impl<P, C, V, W> Workload<P, C, V, W> {
             total_executions: self.total_executions,
             query_count: self.query_count,
             recorded_totals: self.recorded_totals,
+            contributors: self.contributors,
             queries,
             timeline: self.timeline,
             untracked_time_ms: self.untracked_time_ms,

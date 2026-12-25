@@ -398,6 +398,7 @@ impl Aggregator {
             total_time_ms,
             total_cpu_ms: None,
             recorded_totals: None,
+            contributors: None,
             total_executions,
             query_count,
             queries,

@@ -18,6 +18,7 @@ use culprit_model::{
     native_counters::NativeCounterSet,
     plan::digest,
     time::SourceContinuity,
+    workload::{family::RecordedInterval, share::RankedStatements},
 };
 use culprit_mssql::{
     backup_history::SOURCE as MSSQL_BACKUP_HISTORY_SOURCE,
@@ -238,11 +239,11 @@ async fn history_qualifies_one_page_reader_before_any_population_is_prepared() {
     let owner = roster.require(&capture.source().target.engine()).unwrap();
     let foreign = roster.engines().find(|engine| *engine != owner).unwrap();
     let (_, _, lookups, _) = culprit_model::lookup_observer::observe_policy(|| {
-        assert!(history.prepare(foreign, |_| panic!("foreign owner reached the parser")).is_err());
+        assert!(history.prepare(foreign, |_| panic!("foreign owner reached the parser"), |_| None).is_err());
     });
     assert_eq!(lookups, 0);
     let (prepared, _, lookups, _) = culprit_model::lookup_observer::observe_policy(|| {
-        history.prepare(owner, |_| Ok(None)).unwrap().collect::<Result<Vec<_>>>().unwrap()
+        history.prepare(owner, |_| Ok(None), |_| None).unwrap().collect::<Result<Vec<_>>>().unwrap()
     });
     assert!(!prepared.is_empty());
     assert_eq!(lookups, 1);
@@ -256,7 +257,9 @@ async fn a_closed_hour_carries_the_totals_that_a_share_of_its_waits_needs() {
         let original = capture.verified_original().unwrap();
         let history = super::HistoryInput::<NativeRange>::require(&original).unwrap().index(None).unwrap();
         let owner = roster.require(&capture.source().target.engine()).unwrap();
-        let [prepared] = &history.prepare(owner, |_| Ok(None)).unwrap().collect::<Result<Vec<_>>>().unwrap()[..] else {
+        let [prepared] =
+            &history.prepare(owner, |_| Ok(None), |_| None).unwrap().collect::<Result<Vec<_>>>().unwrap()[..]
+        else {
             panic!("one population")
         };
         prepared.workload.as_ref().unwrap().recorded_totals.clone().unwrap()
@@ -279,6 +282,40 @@ async fn a_closed_hour_carries_the_totals_that_a_share_of_its_waits_needs() {
     // Without the waits of the hour, the other totals stay.
     let unread = totals(source, rows, &runtime).await;
     assert_eq!(unread, culprit_model::workload::RecordedTotals { waits: None, ..whole });
+}
+
+#[tokio::test]
+async fn a_closed_hour_hands_every_query_with_its_plans_and_waits_to_the_ranking() {
+    let capture = orders_history_capture().await;
+    let original = capture.verified_original().unwrap();
+    let history = super::HistoryInput::<NativeRange>::require(&original).unwrap().index(None).unwrap();
+    let roster = culprit_portable_roster::builtin_roster();
+    let owner = roster.require(&capture.source().target.engine()).unwrap();
+    let ranked = |answer: Option<RankedStatements>| {
+        let seen = std::cell::RefCell::new(Vec::new());
+        let rank = |interval: RecordedInterval<'_>| {
+            let [query] = &interval.queries[..] else { panic!("one query") };
+            assert!(interval.undescribed.is_empty());
+            assert_eq!(query.work, interval.whole.work);
+            let plans: Vec<_> = query.plans.iter().map(|plan| plan.plan_id.clone()).collect();
+            seen.borrow_mut().push((query.query.query_id.clone(), plans, query.work.clone()));
+            answer.clone()
+        };
+        let [prepared] = &history.prepare(owner, |_| Ok(None), rank).unwrap().collect::<Result<Vec<_>>>().unwrap()[..]
+        else {
+            panic!("one population")
+        };
+        (seen.take(), prepared.workload.as_ref().unwrap().contributors.clone())
+    };
+    let (seen, unranked) = ranked(None);
+    let [(query, plans, work)] = &seen[..] else { panic!("asked once") };
+    assert_eq!((query.as_str(), work.calls), ("17", 50.0));
+    assert_eq!(plans, &["47", "8"]);
+    assert_eq!(work.totals.waits.as_ref().unwrap().known_ms, [(culprit_model::WaitClass::Lock, 30.0)].into());
+    assert_eq!(unranked, None);
+
+    let answer = RankedStatements { whole: vec![], statements: vec![], omitted: None };
+    assert_eq!(ranked(Some(answer.clone())).1, Some(answer));
 }
 
 #[tokio::test]

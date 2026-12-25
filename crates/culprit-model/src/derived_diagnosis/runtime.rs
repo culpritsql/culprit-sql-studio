@@ -13,7 +13,10 @@ use crate::{
         MeasurementValue, RuntimeMeasurement, RuntimeMetric, RuntimeMetricKey, RuntimeMetricUnit,
         RuntimePageStatistics, StatementReferences,
     },
-    workload::{RecordedTotals, RecordedWaits, StatementOrigin, StatementTemporaryWork},
+    workload::{
+        RecordedTotals, RecordedWaits, StatementOrigin, StatementTemporaryWork,
+        family::{RecordedWork, WorkExtent},
+    },
 };
 use std::collections::BTreeSet;
 
@@ -23,6 +26,7 @@ pub struct CapturedTotals {
     executions: u128,
     time_ms: Option<f64>,
     cpu_ms: Option<f64>,
+    longest_ms: Option<f64>,
     /// Waits are recorded on their own, so [`Self::with_waits`] supplies them.
     recorded: RecordedTotals,
     queries: BTreeSet<String>,
@@ -49,8 +53,14 @@ impl CapturedTotals {
             return Ok(None);
         }
         let recorded = RecordedTotals { waits: None, ..RecordedTotals::nothing() };
-        let mut totals =
-            Self { executions: 0, time_ms: Some(0.0), cpu_ms: Some(0.0), recorded, queries: BTreeSet::new() };
+        let mut totals = Self {
+            executions: 0,
+            time_ms: Some(0.0),
+            cpu_ms: Some(0.0),
+            longest_ms: Some(0.0),
+            recorded,
+            queries: BTreeSet::new(),
+        };
         for row in rows {
             if origin(&row.key.references)?.is_some_and(StatementOrigin::excludes_application_work) {
                 continue;
@@ -68,6 +78,7 @@ impl CapturedTotals {
             }
             totals.time_ms = optional_total(totals.time_ms, row.metric(&RuntimeMetricKey::Duration), n, milliseconds);
             totals.cpu_ms = optional_total(totals.cpu_ms, row.metric(&RuntimeMetricKey::CpuTime), n, milliseconds);
+            totals.longest_ms = longest(totals.longest_ms, row.metric(&RuntimeMetricKey::Duration));
             let recorded = &mut totals.recorded;
             let pages = |value, unit| reads.count(value, unit);
             let (logical, physical) =
@@ -108,6 +119,18 @@ impl CapturedTotals {
         })
     }
 
+    /// The same as the work of these statements. `None` when there were too many runs to count exactly.
+    pub fn work(&self) -> Option<RecordedWork> {
+        (self.executions <= u128::from(MAX_EXACT_COUNT)).then(|| RecordedWork {
+            extent: WorkExtent::Exact,
+            calls: self.executions as f64,
+            elapsed_ms: self.time_ms,
+            longest_ms: self.longest_ms,
+            cpu_ms: self.cpu_ms,
+            totals: self.recorded.clone(),
+        })
+    }
+
     /// Call only after exact native-window compatibility and disjoint-interval admission.
     pub fn merge_disjoint(&mut self, other: Self) -> Result<()> {
         self.executions = self
@@ -116,6 +139,7 @@ impl CapturedTotals {
             .ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?;
         self.time_ms = finite_sum(self.time_ms, other.time_ms);
         self.cpu_ms = finite_sum(self.cpu_ms, other.cpu_ms);
+        self.longest_ms = self.longest_ms.zip(other.longest_ms).map(|(own, other)| own.max(other));
         self.recorded.add(&other.recorded);
         self.queries.extend(other.queries);
         Ok(())
@@ -353,6 +377,12 @@ fn optional_total(
     let metric = metric?;
     let value = total? + convert(metric.average?, metric.unit)? * n as f64;
     value.is_finite().then_some(value)
+}
+
+fn longest(so_far: Option<f64>, duration: Option<&RuntimeMetric>) -> Option<f64> {
+    let duration = duration?;
+    let run = duration.unit.milliseconds(duration.maximum.as_ref()?.exact_real()?)?;
+    Some(so_far?.max(run))
 }
 
 fn valid_bounds<P>(row: &RuntimeMeasurement<P>, interval: &TelemetryInterval) -> Result<bool> {

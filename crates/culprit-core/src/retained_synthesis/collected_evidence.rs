@@ -3,13 +3,16 @@
 use crate::evidence::EvidenceCapture;
 use crate::evidence::{NativeProjection, NativeRange};
 use crate::{SNAPSHOT_FORMAT, SnapshotDraft as Snapshot, Workload, collected_analysis::*};
+use culprit_checks::query_ranking::rank_statements;
 use culprit_evidence::original_projection::analysis::{
     AnalysisBudget, MAX_RETAINED_ANALYSIS_BYTES, apply_executable_fix_policy, report_limitations,
 };
 use culprit_evidence::original_projection::coverage::RetainedCoverage;
 use culprit_evidence::original_projection::window::history::index::{HistoryInput, QueryHistory};
 use culprit_model::derived_diagnosis::{CollectedAnalysisLimitation, CollectedQueryInput, CollectedQueryPopulation};
-use culprit_model::{Environment, analysis_provenance::AnalysisOrigin, locate_error};
+use culprit_model::{
+    Environment, analysis_provenance::AnalysisOrigin, locate_error, workload::family::RecordedInterval,
+};
 use culprit_model::{Result, Roster, derived_diagnosis::runtime::CapturedTotals, error_detail::DeliveryProblem};
 use culprit_protocol::derived_diagnosis::DerivedFindingScope;
 
@@ -161,8 +164,10 @@ fn analyze_populations(
     policy.catalogs.require_primary(capture)?;
     let engine = RetainedAccess::resolve(roster, capture.source().target.engine())?;
     let parse = RetainedAccess::plan_parser(roster);
+    let statements = policy.pipeline.recorded_statements(engine.owner());
+    let rank = move |interval: RecordedInterval<'_>| Some(rank_statements(statements?, interval));
     Ok(history
-        .prepare(engine.owner(), move |text| parse(engine.owner(), text))?
+        .prepare(engine.owner(), move |text| parse(engine.owner(), text), rank)?
         .map(move |prepared| finish_population(capture, history.database(), prepared?, &policy, engine, &mut inspect)))
 }
 

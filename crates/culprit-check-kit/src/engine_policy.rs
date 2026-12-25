@@ -14,6 +14,7 @@ use crate::connection_churn::ConnectionChurnRule;
 use crate::index_remedy::{ExistingIndexAdvice, ExistingIndexChange};
 use crate::plan_catalog::PlanCatalog;
 use crate::plan_rule_labels::{InsightRule, PORTABLE_RULES, RuleLabel};
+use crate::recorded_statement::RecordedStatements;
 use crate::statistics::{StatisticsAssessment, StatisticsCatalog};
 
 pub type ExplainForeignKeyIndex = fn(query_count: usize, query: &str, child: &str, index: &str) -> String;
@@ -115,6 +116,9 @@ pub struct EngineAnalysisPolicy {
     /// How the engine judges new connections, if it runs that check.
     pub connection_churn: Option<&'static ConnectionChurnRule>,
     pub statements: StatementPolicy,
+    /// How to tell which queries of a recorded interval are the same statement. `None` when Culprit reads no history from
+    /// the engine that says so.
+    pub recorded_statements: Option<&'static dyn RecordedStatements>,
     pub large_value_advice: Option<&'static NativeTableAdvice>,
     pub assess_statistics: fn(StatisticsCatalog<'_>) -> StatisticsAssessment,
     pub foreign_key_words: ForeignKeyWords,
@@ -136,6 +140,7 @@ impl EngineAnalysisPolicy {
             opt_in_checks: &[],
             connection_churn: None,
             statements: StatementPolicy::EMPTY,
+            recorded_statements: None,
             large_value_advice: None,
             assess_statistics: |_| StatisticsAssessment::default(),
             foreign_key_words: ForeignKeyWords::NONE,
@@ -216,6 +221,10 @@ impl AnalysisPolicies {
 
     pub fn statements_for(&self, engine: Engine) -> StatementPolicy {
         self.entries.get(engine.id().as_str()).map_or(StatementPolicy::EMPTY, |entry| entry.statements)
+    }
+
+    pub fn recorded_statements(&self, engine: Engine) -> Option<&'static dyn RecordedStatements> {
+        self.entries.get(engine.id().as_str())?.recorded_statements
     }
 
     pub fn large_value_advice(&self, engine: Engine) -> Option<&'static NativeTableAdvice> {
@@ -411,6 +420,7 @@ mod tests {
         let policies = AnalysisPolicies::new([&SEVENTH_POLICY]).unwrap();
         assert!(policies.statements_for(admitted).failures.is_none());
         assert!(policies.large_value_advice(admitted).is_none());
+        assert!(policies.recorded_statements(admitted).is_none());
         assert!(policies.large_value_advice(base_engine).is_none());
         assert!(!(policies.statements_for(admitted).read_versioning_disabled)(&[]));
         assert!(policies.statements_for(base_engine).failures.is_none());

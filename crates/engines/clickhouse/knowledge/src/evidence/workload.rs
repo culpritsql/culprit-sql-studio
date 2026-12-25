@@ -61,6 +61,7 @@ impl ClickHousePopulation {
             total_time_ms: self.elapsed_ms as f64,
             total_cpu_ms: None,
             recorded_totals: None,
+            contributors: None,
             total_executions: self.executions as f64,
             query_count: self.families as f64,
             queries,

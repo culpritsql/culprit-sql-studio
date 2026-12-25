@@ -358,6 +358,7 @@ fn interval_workload<R: SqlServerSession>(
         total_time_ms: totals.time_ms,
         total_cpu_ms: Some(totals.cpu_ms),
         recorded_totals: None,
+        contributors: None,
         total_executions: totals.executions,
         query_count: totals.query_count,
         queries,

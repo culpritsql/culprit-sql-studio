@@ -38,6 +38,16 @@ fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::resources::FileSize::export(&config)?;
     crate::resources::FileSizeLimit::export(&config)?;
     crate::workload::StatementOrigin::export(&config)?;
+    crate::workload::family::FamilyBasis::export(&config)?;
+    crate::workload::family::FamilyDifference::export(&config)?;
+    crate::workload::family::FamilyMember::export(&config)?;
+    crate::workload::family::OmittedMembers::export(&config)?;
+    crate::workload::family::RecordedPeriod::export(&config)?;
+    crate::workload::family::RecordedWork::export(&config)?;
+    crate::workload::family::StatementFamily::export(&config)?;
+    crate::workload::family::WorkExtent::export(&config)?;
+    crate::workload::share::OmittedStatements::export(&config)?;
+    crate::workload::share::RankedStatements::export(&config)?;
     crate::workload::StatementTemporaryWork::export(&config)?;
     crate::workload::ParallelWorkerCounts::export(&config)?;
     crate::workload::StatementWorkBaseline::export(&config)?;

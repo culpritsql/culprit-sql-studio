@@ -157,6 +157,7 @@ pub(super) async fn collect_workload(
             total_executions,
             query_count,
             recorded_totals: None,
+            contributors: None,
             queries,
             timeline: None,
             untracked_time_ms,

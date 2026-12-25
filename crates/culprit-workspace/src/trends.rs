@@ -43,6 +43,7 @@ fn workload(reset: &str, queries: Vec<QueryStat>) -> Workload {
         total_time_ms: queries.iter().map(|q| q.total_time_ms).sum(),
         total_cpu_ms: None,
         recorded_totals: None,
+        contributors: None,
         total_executions: queries.iter().map(|q| q.executions).sum(),
         query_count: queries.len() as f64,
         queries,

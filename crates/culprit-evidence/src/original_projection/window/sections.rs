@@ -63,7 +63,7 @@ impl<'a, D: HistoryDomain, Context> WindowPart<'a, D, Context> {
             return Err(locate_error!(invalid()));
         }
         let capture = Rc::new(WindowSource { history: query, catalog, from, until });
-        for prepared in capture.history.prepare(capture.catalog.engine, parse)? {
+        for prepared in capture.history.prepare(capture.catalog.engine, parse, |_| None)? {
             let prepared = prepared?;
             if prepared.population == CollectedQueryPopulation::Unknown {
                 gaps.push(CollectedWindowGap::UnknownPopulation { original: receipt.clone() });

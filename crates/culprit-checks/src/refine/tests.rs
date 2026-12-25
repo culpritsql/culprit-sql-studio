@@ -177,6 +177,7 @@ fn statement_fixture() -> (ServerInfo, TableStat, Workload) {
         total_time_ms: 100.0,
         total_cpu_ms: None,
         recorded_totals: None,
+        contributors: None,
         total_executions: 1.0,
         query_count: 1.0,
         queries: vec![query],

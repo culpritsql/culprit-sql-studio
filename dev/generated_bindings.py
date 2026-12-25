@@ -137,7 +137,9 @@ MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
     CountBaseline SizeBaseline Counter AuthKind Environment ScanRequestSummary PopulationIntent ComponentVersion
     NativeCatalogCounters NativeCatalogDefinition CatalogExpression PartitionExpiryFacts TableStorage StatisticsInfo ColumnInfo ForeignKey MissingIndex Setting QueryFamily ConstraintIssue ColumnHistogram
     ConstraintKind RequestEvidence NodeProgress NodeState Timeline TimelineSource NoRemoteReads PlanVariant QueryTrend Spread
-    StatementCost StatementActivity RecordedTotals RecordedWaits CounterSet CounterScope PlanHistoryKind PeriodStats
+    StatementCost StatementActivity RecordedTotals RecordedWaits
+    FamilyBasis FamilyDifference FamilyMember OmittedMembers RecordedPeriod RecordedWork StatementFamily
+    WorkExtent OmittedStatements RankedStatements CounterSet CounterScope PlanHistoryKind PeriodStats
     CheckInfo LockedCheck DashboardSignalSlot IndexAdviceRole PortableFinding PortableFindingFacts FindingMessages
     RetainedFailureExplanation
     LocalizedText ReportText GenericSection SectionHeader SectionProvenance SectionStatus SectionSource SectionReason

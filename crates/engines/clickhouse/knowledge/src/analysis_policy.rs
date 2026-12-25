@@ -12,6 +12,7 @@ pub static ANALYSIS_POLICY: EngineAnalysisPolicy = EngineAnalysisPolicy {
     opt_in_checks: &[SharedCheck::ChattyQuery],
     connection_churn: None,
     statements: StatementPolicy::EMPTY,
+    recorded_statements: None,
     large_value_advice: None,
     assess_statistics: |_| Default::default(),
     foreign_key_words: ForeignKeyWords::NONE,

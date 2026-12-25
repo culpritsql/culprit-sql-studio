@@ -148,6 +148,12 @@ mod tests {
     fn a_host_report_builder_cannot_substitute_a_different_observation() {
         struct ReplaceId(culprit_core::analysis::Pipeline);
         impl ReportPartsBuilder for ReplaceId {
+            fn recorded_statements(
+                &self,
+                owner: culprit_model::Engine,
+            ) -> Option<&'static dyn culprit_check_kit::recorded_statement::RecordedStatements> {
+                self.0.recorded_statements(owner)
+            }
             fn required_capabilities(&self, roster: &Roster) -> std::collections::BTreeSet<culprit_model::Capability> {
                 self.0.required_capabilities(roster)
             }

@@ -86,6 +86,11 @@ pub struct Workload<P = PortablePlan, C = QueryCosts, V = PlanVariant, W = WaitS
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub recorded_totals: Option<RecordedTotals>,
+    /// The statements that did most of the recorded work, each with all of its queries. `None` when the source doesn't
+    /// say which queries are the same statement, or for several intervals: each one is ranked on its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub contributors: Option<share::RankedStatements>,
     pub queries: Vec<QueryStat<P, C, V, W>>,
     /// Database time across the window, oldest first. `None` when the source keeps no history and Culprit has no
     /// earlier scans of this connection to compare with.

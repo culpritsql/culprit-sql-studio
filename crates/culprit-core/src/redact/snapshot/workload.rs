@@ -49,6 +49,7 @@ impl SnapshotShare<'_> {
             total_executions,
             query_count,
             recorded_totals,
+            contributors,
             queries,
             timeline,
             untracked_time_ms,
@@ -64,6 +65,8 @@ impl SnapshotShare<'_> {
         public((kind, windowed, log, window_start, window_end, window_hours, total_time_ms, total_cpu_ms));
         public((total_executions, query_count, timeline, untracked_time_ms, hourly_time_ms, min_logged_ms));
         public((recorded_totals, eviction_rounds));
+        // It names each query and plan by the native identity that a shared copy leaves out below.
+        *contributors = None;
         if let Some(population) = population {
             redact_native_identity(population);
         }

@@ -20,6 +20,7 @@ pub static ANALYSIS_POLICY: EngineAnalysisPolicy = EngineAnalysisPolicy {
     ],
     connection_churn: None,
     statements: StatementPolicy::EMPTY,
+    recorded_statements: None,
     large_value_advice: None,
     assess_statistics: |_| Default::default(),
     foreign_key_words: crate::foreign_key_words::FOREIGN_KEYS,

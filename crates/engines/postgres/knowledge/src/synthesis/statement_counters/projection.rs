@@ -114,6 +114,7 @@ pub(super) fn project_population(
             total_time_ms: totals.time_ms,
             total_cpu_ms: None,
             recorded_totals: None,
+            contributors: None,
             total_executions: totals.executions as f64,
             query_count: totals.active_entries as f64,
             queries,
