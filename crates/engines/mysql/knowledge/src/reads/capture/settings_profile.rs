@@ -23,8 +23,12 @@ pub fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
 
 use crate::reads::native::metadata::Metadata;
 use culprit_model::Result;
-pub fn verify_metadata(metadata: &Metadata, profile: Option<&dyn super::profile::CaptureProfile>) -> Result<()> {
-    super::profile::check_release(metadata.connection.flavor, &metadata.connection.version)?;
+pub fn verify_metadata(
+    metadata: &Metadata,
+    approved: super::profile::Releases,
+    profile: Option<&dyn super::profile::CaptureProfile>,
+) -> Result<()> {
+    super::profile::check_release(approved, metadata.connection.flavor, &metadata.connection.version)?;
     if let Some(profile) = profile {
         profile.verify_metadata(metadata)?;
     }

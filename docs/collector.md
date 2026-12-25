@@ -1202,13 +1202,25 @@ PostgreSQL 14 to 18 bring one of these, and an upgraded server that still has an
 Versions 1.9 and 1.10 don't say since when the server has counted a statement. It may then have been evicted and come
 back between two reads, so its work in between is at least the difference.
 
-MySQL/MariaDB Settings admission requires a writable native role; other versions or roles do not inherit it.
+| Read | MySQL 8.0 | MySQL 8.4 | MariaDB 10.6 from 10.6.19 | MariaDB 10.11 from 10.11.9 | MariaDB 11.8 |
+|---|---|---|---|---|---|
+| `mysql.activity` | yes | yes | yes | yes | yes |
+| `mysql.blocking` | yes | yes | yes | yes | yes |
+| `mysql.metadata-lock-context` | yes | yes | yes | yes | yes |
+| `mysql.deadlock-history` | yes | yes | yes | yes | yes |
+| `mysql.settings` | yes | yes | yes | yes | yes |
+| `mysql.current-request-work` | yes | yes | yes | yes | yes |
+
+Earlier versions of MariaDB 10.6 and 10.11 don't have `server_uid`, which tells one server from another, so they are
+refused.
+
+MySQL/MariaDB Settings admission requires a writable native role.
 A completed Settings read uses these normal-path dispatch ceilings, including session setup:
 
 | Settings profile | Native dispatch ledger | Statement / total timeout |
 |---|---|---|
-| PostgreSQL 18 | 6: setup 1, initial metadata/member 2, allowlisted settings 1, final metadata/member 2 | 1 second / 5 seconds |
-| MySQL 8.4 / MariaDB 11.8 | 18: setup 7, initial metadata 5, global variables 1, final metadata 5 | 1 second / 5 seconds |
+| PostgreSQL | 6: setup 1, initial metadata/member 2, allowlisted settings 1, final metadata/member 2 | 1 second / 5 seconds |
+| MySQL / MariaDB | 18: setup 7, initial metadata 5, global variables 1, final metadata 5 | 1 second / 5 seconds |
 
 PREPARE and EXECUTE are charged separately where used. Stricter caller limits still apply, and emergency cancellation
 or connection-retirement work is reported separately from a successful source ledger. These are limits on admitted
@@ -2315,8 +2327,8 @@ An unconfirmed shutdown keeps its source debt and scheduler obligation. The ware
 identifiers, outcomes and recovery references while omitting private source targets, original SQL and qualification SQL.
 `InvestigationContext` is included in analytical rows and `CulpritPublishedRangesV1`, including successful empty captures.
 
-PostgreSQL 18 Activity and focused blocking have source-owned built-in safety policies for their exact supported
-native profiles. They can run automatically without an operator-created cost receipt. Their query ceilings include
+PostgreSQL Activity and focused blocking have source-owned built-in safety policies for the releases in the table
+above. They can run automatically without an operator-created cost receipt. Their query ceilings include
 setup: six for Activity and 25 for focused blocking. Stricter caller limits and the original resource cooldown
 still apply. These policies establish bounded admission, rather than measured production overhead. Other recipes
 retain their declared measured or unqualified status; the presence of a recipe never enables it automatically.
@@ -2519,7 +2531,7 @@ shared resource gap. Catalogs and definitions belong in slower profiles. These a
 production overhead guarantees. Native fixture tests exercise capture, cancellation, restart/replay and ADX
 projection; production load qualification and the live ADX round trip remain separate.
 
-MySQL 8.4 and MariaDB 11.8 Standard Settings read an allowlist from `SHOW GLOBAL VARIABLES` and use the same
+MySQL and MariaDB Standard Settings read an allowlist from `SHOW GLOBAL VARIABLES` and use the same
 checked conversion and `ConfigCheck` as scans. Global values keep server scope even though acquisition uses a
 selected database. Captured product/version chooses the native format; default hints are identified as catalog
 values, not a native default verdict. Missing values remain unknown, and saved values or pending-restart state are

@@ -211,10 +211,11 @@ impl MysqlProvider {
         budget: &culprit_protocol::CollectionBudget,
         profile: MysqlNativeProfile,
     ) -> Result<MysqlNativeSource> {
-        if !selection.permits_profile() {
+        let approved = selection.approved();
+        if approved.is_empty() {
             return Err(culprit_protocol::CollectionStop::InvalidPage.error());
         }
-        let connector = Arc::new(self.connector.with_profile(profile));
+        let connector = Arc::new(self.connector.with_profile(profile.approved_for(approved)));
         telemetry::open_capture(connector, selection, budget)
     }
 

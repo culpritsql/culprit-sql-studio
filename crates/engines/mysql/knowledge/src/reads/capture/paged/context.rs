@@ -1,5 +1,6 @@
 //! The same observed member, native connection and layout must survive the entire read.
-use super::{MysqlSettingsFrame, PagedRead, Recipe};
+use super::{MysqlSettingsFrame, MysqlSnapshotKind, PagedRead, Recipe};
+use crate::read_request::ReadKind;
 use crate::reads::{
     capture::{
         profile::{CaptureHost, CaptureProfile},
@@ -75,7 +76,8 @@ impl PagedRead {
             if !matches!(self.declared.as_ref(), [Recipe::Settings]) {
                 return Err(native::invalid());
             }
-            settings_profile::verify_metadata(meta, Some(profile))?;
+            let approved = ReadKind::Snapshot(MysqlSnapshotKind::Settings).declared().approved;
+            settings_profile::verify_metadata(meta, approved, Some(profile))?;
         } else if !self.binds_instance_owner() || meta.member.is_none() || current.is_none() {
             return Ok(None);
         }

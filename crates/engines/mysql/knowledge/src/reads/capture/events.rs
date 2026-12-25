@@ -1,6 +1,10 @@
-use super::{database::DatabaseQuery, profile::CaptureHost};
+use super::{
+    database::DatabaseQuery,
+    profile::{CaptureHost, Releases},
+};
 use crate::{
     frozen_capture::FrozenCapture,
+    read_request::ReadKind,
     reads::{
         acquire::{deadlocks, native_plan},
         native::{self, metadata, metadata::Metadata},
@@ -16,6 +20,10 @@ const MAX_DEADLOCK_ROWS: u32 = 16;
 const MAX_DEADLOCK_QUERIES: u32 = 25;
 const MAX_PAGE_BYTES: u32 = 512 * 1024;
 const MAX_TOTAL_BYTES: u32 = 4 * 1024 * 1024;
+
+fn approved() -> Releases {
+    ReadKind::DeadlockHistory.declared().approved
+}
 
 pub fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
     let mut budget = requested.clone();
@@ -95,7 +103,7 @@ impl DatabaseQuery for DeadlockHistory {
         host.check_profile()?;
         let meta = metadata::read(reader, host.target()).await?;
         if host.profile().is_some() {
-            super::settings_profile::verify_metadata(&meta, host.profile())?;
+            super::settings_profile::verify_metadata(&meta, approved(), host.profile())?;
         }
         let rows = reader.read(deadlocks::LATEST_SQL, vec![], 2).await?;
         if rows.len() != 1 {
@@ -137,7 +145,7 @@ impl DatabaseQuery for DeadlockHistory {
         host.check_profile()?;
         let after = metadata::read(reader, host.target()).await?;
         if host.profile().is_some() {
-            super::settings_profile::verify_metadata(&after, host.profile())?;
+            super::settings_profile::verify_metadata(&after, approved(), host.profile())?;
         }
         Ok(before.same_source(&after))
     }

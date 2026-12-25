@@ -88,7 +88,7 @@ pub fn admit_mysql_profile_declaration<G>(
         .iter()
         .find(|declaration| {
             declaration.id == policy.recipe_id
-                && declaration.guarded
+                && declaration.is_guarded()
                 && &mysql_read_selector(declaration.kind) == selector
         })
         .ok_or_else(|| CollectionStop::InvalidPage.error())?;

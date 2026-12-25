@@ -35,7 +35,8 @@ use culprit_protocol::{
 use std::{collections::BTreeSet, sync::Arc};
 
 const AT: &str = request::POINT;
-const VERSIONS: [&str; 4] = ["8.4.6", "11.8.9-MariaDB", "5.7.44", "10.6.18-MariaDB"];
+const VERSIONS: [&str; 7] =
+    ["8.4.6", "11.8.9-MariaDB", "5.7.44", "10.6.18-MariaDB", "8.0.46", "10.6.24-MariaDB", "10.11.15-MariaDB"];
 
 #[derive(Clone, Copy, Default)]
 struct Host {
@@ -362,7 +363,7 @@ fn every_read_sends_exactly_the_statements_of_its_row() {
         let mut finished = false;
         for version in VERSIONS {
             let (mut declared, mut sent, mut complete_here) = (BTreeSet::new(), BTreeSet::new(), false);
-            for host in Host::cases(version).into_iter().filter(|host| read.guarded || !host.profiled) {
+            for host in Host::cases(version).into_iter().filter(|host| read.is_guarded() || !host.profiled) {
                 let mut session = Session { host, sent: vec![] };
                 let result = complete(run(read, &mut session, &host));
                 let row = read.statements(host.server()).unwrap().iter().map(|sql| shape(sql)).collect::<BTreeSet<_>>();
@@ -377,6 +378,8 @@ fn every_read_sends_exactly_the_statements_of_its_row() {
                 let unsent = declared.difference(&sent).collect::<Vec<_>>();
                 assert!(unsent.is_empty(), "{} never sends {unsent:?} to {version}", read.id);
             }
+            let approved = check_release(read.approved, Flavor::of_version(version), version).is_ok();
+            assert!(complete_here || !approved, "{} is approved for {version} and doesn't finish there", read.id);
             finished |= complete_here;
         }
         assert!(finished, "{} completed on no server, so its row is not proven", read.id);
@@ -389,7 +392,7 @@ fn each_row_belongs_to_the_kind_that_names_it() {
     assert_eq!(ids.len(), DECLARED.len());
     for read in DECLARED {
         assert_eq!(read.kind.declared().id, read.id);
-        assert_eq!(read.guarded_templates().is_ok(), read.guarded, "{}", read.id);
+        assert_eq!(read.guarded_templates().is_ok(), read.is_guarded(), "{}", read.id);
     }
 }
 
@@ -456,7 +459,7 @@ fn a_row_names_the_right_that_opens_what_its_statements_read() {
     let mut wrong = vec![];
     for read in DECLARED {
         for version in VERSIONS {
-            let server = Server { flavor: Flavor::of_version(version), version, profiled: read.guarded };
+            let server = Server { flavor: Flavor::of_version(version), version, profiled: read.is_guarded() };
             let platform = match server.flavor {
                 Flavor::Mysql => rights::MYSQL,
                 Flavor::Mariadb => rights::MARIADB,
@@ -479,4 +482,22 @@ fn a_row_names_the_right_that_opens_what_its_statements_read() {
         }
     }
     assert!(wrong.is_empty(), "read, server, rights of its row, rights of its statements: {wrong:#?}");
+}
+
+/// `docs/collector.md` names the releases of each read, in the same words as the refusal of another one.
+#[test]
+fn the_docs_name_the_releases_that_each_read_is_approved_for() {
+    let mut table = format!("| Read | {} |\n", names(measured::EVERY).join(" | "));
+    table.push_str(&format!("|---|{}\n", "---|".repeat(measured::EVERY.len())));
+    for read in DECLARED.iter().filter(|read| read.is_guarded()) {
+        assert!(read.approved.iter().all(|release| measured::EVERY.contains(release)), "{}", read.id);
+        let approved = measured::EVERY.iter().map(|release| if read.approved.contains(release) { "yes" } else { "no" });
+        table.push_str(&format!("| `{}` | {} |\n", read.id, approved.collect::<Vec<_>>().join(" | ")));
+    }
+    let docs = include_str!("../../../../../../../../docs/collector.md");
+    assert!(docs.contains(&table), "docs/collector.md needs this table:\n{table}");
+}
+
+fn names(releases: Releases) -> Vec<String> {
+    releases.iter().map(ToString::to_string).collect()
 }

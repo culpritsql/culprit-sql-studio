@@ -82,7 +82,8 @@ pub async fn capture<R: QueryRead>(
     let opening = reader.connection_generation();
     let before = Box::new(Box::pin(metadata::activity(reader, host.target())).await?);
     if matches!(detail, Detail::MetadataLocks) {
-        super::profile::check_release(before.connection.flavor, &before.connection.version)?;
+        let approved = selection.kind().declared().approved;
+        super::profile::check_release(approved, before.connection.flavor, &before.connection.version)?;
     }
     if let Some(profile) = host.profile() {
         profile.verify_metadata(&before)?;

@@ -17,7 +17,7 @@ use culprit_protocol::{
 };
 
 fn guarded(recipe: &RecipeDescriptor) -> bool {
-    DECLARED.iter().any(|read| read.id == recipe.id && read.guarded)
+    DECLARED.iter().any(|read| read.id == recipe.id && read.is_guarded())
 }
 
 fn declarations() -> Vec<RecipeDescriptor> {
@@ -407,7 +407,7 @@ fn exact_source_policies_preserve_unknown_cost_and_refuse_foreign_or_wider_autho
         .iter()
         .filter(|recipe| matches!(recipe.admission, RecipeAdmission::BuiltinSafety(_)))
         .collect::<Vec<_>>();
-    assert_eq!(selected.len(), DECLARED.iter().filter(|read| read.guarded).count());
+    assert_eq!(selected.len(), DECLARED.iter().filter(|read| read.is_guarded()).count());
     for recipe in selected {
         assert!(guarded(recipe), "{}", recipe.id);
         let RecipeAdmission::BuiltinSafety(policy) = &recipe.admission else { panic!() };
@@ -474,7 +474,7 @@ fn each_guarded_recipe_verifies_only_its_own_compiled_statements_and_driver() {
             assert!(!guarded(recipe));
         }
     }
-    assert_eq!(signatures.len(), DECLARED.iter().filter(|read| read.guarded).count());
+    assert_eq!(signatures.len(), DECLARED.iter().filter(|read| read.is_guarded()).count());
     assert!(missing.iter().all(|recipe| matches!(recipe.admission, RecipeAdmission::Unqualified)));
     assert!(
         malformed

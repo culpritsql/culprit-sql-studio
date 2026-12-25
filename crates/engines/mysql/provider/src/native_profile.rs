@@ -14,11 +14,17 @@ type CompiledPolicyCheck = Arc<dyn Fn() -> Result<bool> + Send + Sync>;
 pub struct NativeProfile {
     pub(crate) guard: NativeProfileGuard,
     compiled_policy: Option<CompiledPolicyCheck>,
+    approved: Releases,
 }
 
 impl NativeProfile {
     pub(crate) fn new(guard: NativeProfileGuard, compiled_policy: Option<CompiledPolicyCheck>) -> Self {
-        Self { guard, compiled_policy }
+        Self { guard, compiled_policy, approved: measured::NONE }
+    }
+
+    /// The releases that the policy covers for the read that this profile admits.
+    pub(crate) fn approved_for(self, approved: Releases) -> Self {
+        Self { approved, ..self }
     }
 
     pub fn builtin(guard: NativeProfileGuard, verify: impl Fn() -> Result<bool> + Send + Sync + 'static) -> Self {
@@ -36,7 +42,7 @@ impl NativeProfile {
 
     pub(crate) fn verify_version(&self, flavor: Flavor, version: &str) -> Result<()> {
         if self.compiled_policy.is_some() {
-            check_release(flavor, version)?;
+            check_release(self.approved, flavor, version)?;
         }
         self.verify_compiled_policy()
     }
@@ -52,7 +58,9 @@ impl NativeProfile {
 }
 
 use crate::connect::Connector;
-use culprit_mysql_knowledge::reads::capture::profile::{CaptureHost, CaptureProfile, check_release};
+use culprit_mysql_knowledge::reads::capture::profile::{
+    CaptureHost, CaptureProfile, Releases, check_release, measured,
+};
 use culprit_protocol::NativeReadContext;
 
 impl CaptureProfile for NativeProfile {
@@ -104,7 +112,12 @@ mod tests {
                 move || Ok(checked.fetch_add(1, Ordering::Relaxed) == 0)
             })),
         );
-        let refused = profile.verify_version(Flavor::Mysql, "8.0.40").unwrap_err();
+        assert!(
+            profile.verify_version(Flavor::Mysql, "8.4.0").is_err(),
+            "a profile covers no release before its read is known"
+        );
+        let profile = profile.approved_for(measured::EVERY);
+        let refused = profile.verify_version(Flavor::Mysql, "9.1.0").unwrap_err();
         assert_eq!(CollectionStop::from_error(&refused), CollectionStop::SourceUnavailable);
         assert!(refused.diagnostic().unwrap().refusal.is_some());
         assert_eq!(checked.load(Ordering::Relaxed), 0);

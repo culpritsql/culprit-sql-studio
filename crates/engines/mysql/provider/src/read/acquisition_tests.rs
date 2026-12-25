@@ -98,6 +98,7 @@ async fn a_session_that_ended_keeps_saying_why() {
     ] {
         let server = Server::start(behavior).await;
         let profile = culprit_read::NativeProfileGuard::new(Arc::new(Approved));
+        let approved = culprit_mysql_knowledge::reads::capture::profile::measured::EVERY;
         let connector = Connector::new(&ConnectionSpec {
             engine: Some(culprit_mysql_knowledge::ID),
             host: "127.0.0.1".into(),
@@ -107,7 +108,7 @@ async fn a_session_that_ended_keeps_saying_why() {
             ..Default::default()
         })
         .unwrap()
-        .with_profile(crate::MysqlNativeProfile::new(profile.clone(), None));
+        .with_profile(crate::MysqlNativeProfile::new(profile.clone(), None).approved_for(approved));
         let budget = CollectionBudget { statement_timeout_ms: 500, ..Default::default() };
         let mut reader = ReadSession::new(Arc::new(connector), budget, Scope::Server);
         profile.check_connection(Some(1)).unwrap();

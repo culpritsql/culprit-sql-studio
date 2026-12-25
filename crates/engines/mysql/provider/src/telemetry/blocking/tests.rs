@@ -4,6 +4,8 @@ use crate::{native::activity::test_support as actor, read::test_support::Read};
 #[cfg(test)]
 use culprit_model::{Counter, plan::DefinitionPayload};
 #[cfg(test)]
+use culprit_mysql_knowledge::reads::capture::profile::measured;
+#[cfg(test)]
 use culprit_protocol::{
     CollectionReadFields,
     activity::{ActivityBlockingStatus, ActivityWaitOwner, PreviousRequest},
@@ -568,7 +570,9 @@ async fn source_owned_admission_binds_compiled_profile_and_refuses_a_foreign_epo
             active: active.clone(),
             allows_context: move |context: &NativeReadContext| scope.matches_context(context),
         }));
-        native.connector = Arc::new(native.connector.with_profile(NativeProfile::builtin(guard, || Ok(true))));
+        native.connector = Arc::new(
+            native.connector.with_profile(NativeProfile::builtin(guard, || Ok(true)).approved_for(measured::EVERY)),
+        );
         if admitted {
             let capture = observe_blocking(&mut native).await.unwrap();
             assert_eq!(capture.frame.rows.len(), 2);
@@ -590,7 +594,9 @@ async fn source_owned_admission_binds_compiled_profile_and_refuses_a_foreign_epo
         allows_context: |_: &NativeReadContext| panic!("retired authority must not reach native verification"),
     }));
     let mut native = reader(&request);
-    native.connector = Arc::new(native.connector.with_profile(NativeProfile::builtin(guard, || Ok(true))));
+    native.connector = Arc::new(
+        native.connector.with_profile(NativeProfile::builtin(guard, || Ok(true)).approved_for(measured::EVERY)),
+    );
     assert!(native.observe().await.is_err());
     assert_eq!(native.query_count(), 7, "the only charges are the fixture's already accounted setup");
     assert_eq!(native.close().await, SourceShutdown::Quiescent);
