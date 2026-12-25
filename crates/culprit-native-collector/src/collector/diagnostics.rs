@@ -45,7 +45,7 @@ use culprit_protocol::{CollectionSubject, collector_fleet::ActivityPolicy};
 use culprit_protocol::{
     DiagnosisRefusal, DiagnosticCheckpoint, DiagnosticEvidenceRef, TelemetryStream, capture_digest,
 };
-use std::time::Duration;
+use std::{collections::BTreeSet, time::Duration};
 use tokio_util::sync::CancellationToken;
 
 const RECOVERY_READ_TIMEOUT: Duration = Duration::from_secs(30);
@@ -393,8 +393,58 @@ fn rule_of(error: &Error) -> Option<String> {
 }
 
 /// Finish an input that can't be analyzed. No incident is added or ends, and a question that this input was to answer
-/// ends without an answer.
+/// ends without an answer. An incident that can't take even that stays as it was.
 fn refuse(input: &DiagnosticInput, refusal: DiagnosisRefusal, at: &str) -> Result<Diagnosis> {
+    let question = input.investigation_intent()?.and_then(|intent| {
+        let episode = input.checkpoint.as_ref()?.episodes.iter().find(|episode| episode.id == intent.episode_id)?;
+        Some((intent, episode))
+    });
+    let ended = question.map(|(intent, episode)| match refusal {
+        DiagnosisRefusal::HistoryMissing => episode.lose_history(intent, at),
+        _ => episode.leave_unanswered(intent, &input.parent, at),
+    });
+    let mut refusals = BTreeSet::from([refusal]);
+    let ended = match ended.transpose() {
+        Ok(ended) => ended.flatten(),
+        Err(error) => {
+            refusals.extend(question_stays(input, &error)?);
+            None
+        }
+    };
+    finish_input(input, refusals, ended, at)
+}
+
+/// What is left of a diagnosis that the history refused with this error: the end of the question, or else only the end
+/// of the input. None if there was nothing more to leave out.
+fn with_less(input: &DiagnosticInput, tried: Diagnosis, error: &Error) -> Result<Option<Diagnosis>> {
+    let Diagnosis { update, mut refusals } = tried;
+    let at = update.analyzed_at.as_str();
+    if !refusals.iter().any(DiagnosisRefusal::loses_sample) {
+        return refuse(input, broken_rule(error), at).map(Some);
+    }
+    if update.revisions.is_empty() {
+        return Ok(None);
+    }
+    refusals.extend(question_stays(input, error)?);
+    finish_input(input, refusals, None, at).map(Some)
+}
+
+/// The incident of the question that this input was to answer couldn't take that the question is over.
+fn question_stays(input: &DiagnosticInput, error: &Error) -> Result<Option<DiagnosisRefusal>> {
+    let refused = |intent: &DiagnosticInvestigationIntent| DiagnosisRefusal::Incident {
+        incident: intent.episode_id.clone(),
+        rule: rule_of(error),
+    };
+    Ok(input.investigation_intent()?.map(refused))
+}
+
+/// The incidents stay as they were, except for the one whose question ends.
+fn finish_input(
+    input: &DiagnosticInput,
+    refusals: BTreeSet<DiagnosisRefusal>,
+    ended: Option<DiagnosticRevision>,
+    at: &str,
+) -> Result<Diagnosis> {
     let mut checkpoint = DiagnosticCheckpoint {
         controller_version: input.controller_version,
         target: input.controller_target()?.clone(),
@@ -402,27 +452,20 @@ fn refuse(input: &DiagnosticInput, refusal: DiagnosisRefusal, at: &str) -> Resul
         watch: input.checkpoint.as_ref().and_then(|checkpoint| checkpoint.watch.clone()),
         episodes: input.checkpoint.as_ref().map(|checkpoint| checkpoint.episodes.clone()).unwrap_or_default(),
     };
-    let mut revisions = Vec::new();
-    if let Some(intent) = input.investigation_intent()?
-        && let Some(episode) = checkpoint.episodes.iter_mut().find(|episode| episode.id == intent.episode_id)
-        && let Some(revision) = match refusal {
-            DiagnosisRefusal::HistoryMissing => episode.lose_history(intent, at)?,
-            _ => episode.leave_unanswered(intent, &input.parent, at)?,
-        }
-    {
-        *episode = revision.episode.clone();
-        revisions.push(revision);
+    for revision in &ended {
+        let episode = checkpoint.episodes.iter_mut().find(|episode| episode.id == revision.episode.id);
+        *episode.ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))? = revision.episode.clone();
     }
     checkpoint.episodes.retain(DiagnosticEpisode::retained_in_checkpoint);
     let update = DiagnosticUpdate {
-        step_id: capture_digest(&("diagnosis-refused-v1", &input.parent, &refusal, &input.checkpoint))?,
+        step_id: capture_digest(&("diagnosis-refused-v1", &input.parent, &refusals, &input.checkpoint))?,
         analyzed_at: culprit_model::UtcInstant::parse(at)
             .map_err(|_| locate_error!(CollectionStop::InvalidPage.error()))?,
-        revisions,
+        revisions: ended.into_iter().collect(),
         historical_episodes: Vec::new(),
         checkpoint,
     };
-    Ok(Diagnosis { update, refusals: [refusal].into() })
+    Ok(Diagnosis { update, refusals })
 }
 
 enum FollowUp {

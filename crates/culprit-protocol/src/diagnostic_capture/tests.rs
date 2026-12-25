@@ -169,3 +169,17 @@ fn checkpoint_assembly_requires_each_part_and_rechecks_episode_ownership_and_uni
     other.episodes[0].retained = false;
     assert!(DiagnosticCheckpointPart::assemble(vec![first, other]).is_err());
 }
+
+#[test]
+fn only_a_refusal_of_the_content_the_clock_or_the_history_loses_the_whole_sample() {
+    let (rule, name) = (None, String::from("one"));
+    for (refusal, loses_sample) in [
+        (DiagnosisRefusal::ClockWentBack, true),
+        (DiagnosisRefusal::HistoryMissing, true),
+        (DiagnosisRefusal::Content { rule: rule.clone() }, true),
+        (DiagnosisRefusal::Question { question: name.clone(), rule: rule.clone() }, false),
+        (DiagnosisRefusal::Incident { incident: name, rule }, false),
+    ] {
+        assert_eq!(refusal.loses_sample(), loses_sample, "{refusal:?}");
+    }
+}

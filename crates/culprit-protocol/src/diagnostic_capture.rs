@@ -256,6 +256,14 @@ impl DiagnosisRefusal {
         }
     }
 
+    /// Nothing of the sample was used. Any other refusal costs only one question or the next step of one incident.
+    pub fn loses_sample(&self) -> bool {
+        match self {
+            Self::ClockWentBack | Self::HistoryMissing | Self::Content { .. } => true,
+            Self::Question { .. } | Self::Incident { .. } => false,
+        }
+    }
+
     pub fn cause(&self) -> RefusalCause {
         RefusalCause { reason: self.reason().to_owned(), rule: self.rule().map(str::to_owned) }
     }

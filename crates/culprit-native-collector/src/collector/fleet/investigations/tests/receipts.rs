@@ -5,10 +5,10 @@ use super::{
     support::{Backend, Harness},
 };
 use crate::collector::{
-    diagnostics::Planted,
+    diagnostics::{Planted, analyze_pending},
     fleet::{
         FleetBackend, FleetCaptureOutcome, FleetJournal, FleetMetadataResult, FleetRunner, FleetSourceAdmission,
-        PlannedWait, UnsettledRead, UnsettledReads, settle_outbox, test_support,
+        PlannedWait, UnsettledRead, UnsettledReads, scheduler::Outcome, settle_outbox, test_support,
     },
     outbox::{Outbox, UnsettledCapture},
 };
@@ -17,7 +17,7 @@ use culprit_core::telemetry::*;
 use culprit_model::{ComponentVersion, Result, error_detail::CollectionStop};
 use culprit_protocol::{
     CollectionBudget, CollectionStatus, CollectionSubject, DiagnosisRefusal, FleetCollectionEvent, SourceWorkState,
-    collector_fleet::{IntervalDiscoveryPage, IntervalDiscoveryRequest},
+    collector_fleet::{DiagnosticAnalysisIssue, IntervalDiscoveryPage, IntervalDiscoveryRequest},
     lost_read::ReadEnd,
 };
 use std::{collections::VecDeque, sync::Mutex, time::Duration};
@@ -64,6 +64,51 @@ async fn a_failed_read_without_a_receipt_is_unconfirmed_until_its_source_is_sett
             // No record names this read any more.
             assert!(settle_outbox(&runtime.fixture.backend, outbox).await.unwrap().reads.is_empty());
             assert_eq!(outbox.status(1, None).await.unwrap().unconfirmed_sources, 0, "{case}");
+        }
+    }
+}
+
+/// The answer is a sample of its own. It ends without findings, and only its question ends with it.
+#[tokio::test]
+async fn an_answer_that_its_incident_refuses_is_lost_alone() {
+    let gone = Some(DiagnosticAnalysisIssue::EvidenceUnavailable);
+    for reason in REASONS {
+        for even_its_end in [false, true] {
+            let case = format!("{reason:?} {even_its_end}");
+            let mut runtime = Runtime::new().await;
+            assert!(runtime.enroll().await);
+            let job = runtime.take_focus().await;
+            let answered = runtime.execute(&job).await;
+            assert!(matches!(answered.outcome, Outcome::FocusedComplete { .. }));
+            runtime.finish(answered.outcome).await;
+            let before = runtime.issues().await;
+            let ends = move |change: &DiagnosticRevision| change.episode.issue == gone;
+            runtime.fixture.plant(move |change| (even_its_end || !ends(change)).then_some(reason)).await;
+
+            let (policies, cancellation) = (runtime.policies(), CancellationToken::new());
+            for analyzed in [1, 0] {
+                let outbox = &mut runtime.fixture.outbox;
+                assert_eq!(
+                    analyze_pending(outbox, &policies, &cancellation, 9, None).await.unwrap(),
+                    analyzed,
+                    "{case}"
+                );
+            }
+            let after = runtime.issues().await;
+            let expected = if even_its_end { before[0].1.clone() } else { gone };
+            assert_eq!(after, [(before[0].0.clone(), expected)], "{case}");
+            let rule = Some("diagnostic.commit.planted".to_owned());
+            let mut lost = vec![DiagnosisRefusal::Content { rule: rule.clone() }];
+            if even_its_end {
+                lost.push(DiagnosisRefusal::Incident { incident: before[0].0.clone(), rule });
+            }
+            let counted = runtime.fixture.outbox.delivery().newest_refusals();
+            assert_eq!(counted.into_keys().map(|(_, refusal)| refusal).collect::<Vec<_>>(), lost, "{case}");
+
+            let read = runtime.native_calls();
+            runtime.reconcile().await;
+            runtime.follow_read().await;
+            assert_eq!(runtime.native_calls(), read, "{case}");
         }
     }
 }

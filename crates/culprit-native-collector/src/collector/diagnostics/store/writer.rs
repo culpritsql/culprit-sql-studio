@@ -15,7 +15,7 @@ use culprit_protocol::{
     diagnostic_revision::RevisionEvidence,
 };
 mod originals;
-use crate::collector::diagnostics::{broken_rule, refuse};
+use crate::collector::diagnostics::{broken_rule, with_less};
 use culprit_core::collector_diagnostics::Diagnosis;
 use culprit_protocol::{DiagnosisRefusal, DiagnosticEvidenceRef};
 use originals::CommitOriginals;
@@ -130,26 +130,24 @@ impl Files {
         }
     }
 
-    /// A diagnosis over a fixed limit would be over it at every try, so its input ends without findings instead.
+    /// A diagnosis that breaks a rule or is over a fixed limit fails at every try, so its input ends without findings
+    /// instead. Damage to what is saved still ends the run.
     pub(crate) fn commit_or_refuse(
         &mut self,
         input: &DiagnosticInput,
         mut diagnosis: Diagnosis,
     ) -> Result<HistoryStep<BTreeSet<DiagnosisRefusal>>> {
         let mut tried = self.commit_with_room(input, &mut diagnosis)?;
-        if let Commit::Refused(error) = &tried {
-            let at = diagnosis.update.analyzed_at;
-            diagnosis = refuse(input, broken_rule(error), at.as_str())?;
+        loop {
+            let error = match tried {
+                Commit::Step(HistoryStep::Saved(_)) => return Ok(HistoryStep::Saved(diagnosis.refusals)),
+                Commit::Step(HistoryStep::Stale(moved)) => return Ok(HistoryStep::Stale(moved)),
+                Commit::Refused(error) | Commit::Broken(error) => error,
+            };
+            let Some(less) = with_less(input, diagnosis, &error)? else { return Err(error) };
+            diagnosis = less;
             tried = self.commit(input, &diagnosis)?;
         }
-        let step = match tried {
-            Commit::Step(step) => step,
-            Commit::Refused(error) | Commit::Broken(error) => return Err(error),
-        };
-        Ok(match step {
-            HistoryStep::Saved(_) => HistoryStep::Saved(diagnosis.refusals),
-            HistoryStep::Stale(moved) => HistoryStep::Stale(moved),
-        })
     }
 
     /// What a question changes in one incident. Over a fixed limit nothing is saved: the incident stays as it was, and
@@ -184,7 +182,10 @@ impl Files {
         let existing = self
             .journal
             .with_conn(|conn| stored::existing_step(conn, &input.parent.capture.observation_id, &update.step_id))?;
-        let replay_digest = replay_digest(update)?;
+        let replay_digest = match replay_digest(update) {
+            Err(error) => return Ok(Commit::Broken(error)),
+            Ok(digest) => digest,
+        };
         let retry = if let Some(stored) = existing {
             if !valid_digest(&stored.update_digest) || stored.update_digest != replay_digest {
                 return Err(locate_error!(DeliveryProblem::Conflict.error(), "diagnostic.commit.replay_digest"));
@@ -350,9 +351,11 @@ impl Files {
         }
         let transition =
             super::journal::validate_transition(current.checkpoint.as_ref(), update).map_err(Rejected::Rule)?;
-        // Without the evidence behind the question there is nothing to verify it against. It only ends.
+        // Without the evidence behind the question there is nothing to verify it against. It only ends. An input that
+        // changes no incident because it was refused uses nothing of its question.
         let history_missing = diagnosis.refusals.contains(&DiagnosisRefusal::HistoryMissing);
-        let intent = current.investigation_intent()?.filter(|_| !history_missing);
+        let only_ends = update.revisions.is_empty() && diagnosis.refusals.iter().any(DiagnosisRefusal::loses_sample);
+        let intent = current.investigation_intent()?.filter(|_| !history_missing && !only_ends);
         if let Some(intent) = intent {
             self.verify_investigation_intent(intent)?;
         }

@@ -2,7 +2,7 @@
 use super::*;
 use crate::collector::{
     capture::test_capture_admission,
-    diagnostics::{DiagnosticPolicies, analyze, analyze_pending, save},
+    diagnostics::{DiagnosticPolicies, Planted, analyze, analyze_pending, save},
     outbox::Outbox,
 };
 use culprit_collector::diagnostics::DiagnosticTurn;
@@ -60,6 +60,52 @@ async fn a_sample_that_breaks_a_rule_changes_no_incident_and_the_next_one_is_dia
     let later = incidents(&outbox).await;
     assert_eq!(later.len(), open.len());
     assert!(later.iter().zip(&open).all(|(later, open)| later.id == open.id && later.last_seen_at > open.last_seen_at));
+}
+
+/// The same for a diagnosis that breaks a rule of the history itself, whichever of its incidents it is about.
+#[tokio::test]
+async fn a_diagnosis_that_the_history_refuses_ends_its_sample_and_nothing_else() {
+    for refused in [Planted::BrokenRule, Planted::TooLarge] {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("outbox");
+        let mut files = Files::create(test_capture_admission(), &path, OutboxLimits::default()).unwrap();
+        for second in [0, 2] {
+            baseline(&mut files, vec![activity("42")], true, second);
+        }
+        drop(files);
+        let mut outbox = Outbox::open(test_capture_admission(), &path).unwrap();
+        outbox.recover().await.unwrap();
+        let plant = |refused: Option<Planted>| {
+            move || {
+                move |files: &mut Files| {
+                    files.planted = Some(Box::new(move |_| refused));
+                    Ok(())
+                }
+            }
+        };
+        let subject = CollectionSubject::Database;
+        let policies = DiagnosticPolicies::for_activity("fixture", subject, ActivityPolicy::default()).unwrap();
+        let cancellation = CancellationToken::new();
+        outbox.files.run(plant(Some(refused))).await.unwrap();
+        assert_eq!(analyze_pending(&mut outbox, &policies, &cancellation, 1, None).await.unwrap(), 1);
+        let rule = Some("diagnostic.commit.planted".to_owned());
+        let counted = BTreeMap::from([(("fixture".to_owned(), DiagnosisRefusal::Content { rule }), 1)]);
+        assert_eq!(outbox.delivery().newest_refusals(), counted);
+        let incidents = async |outbox: &Outbox| {
+            let page = outbox.diagnostic_checkpoints(DIAGNOSTIC_CONTROLLER_VERSION, None, 2).await.unwrap();
+            page.checkpoints.into_iter().flat_map(|checkpoint| checkpoint.episodes).count()
+        };
+        assert_eq!(incidents(&outbox).await, 0);
+
+        outbox.files.run(plant(None)).await.unwrap();
+        assert_eq!(
+            analyze_pending(&mut outbox, &policies, &cancellation, 9, None).await.unwrap(),
+            1,
+            "only the next one"
+        );
+        assert_eq!(incidents(&outbox).await, 1);
+        assert_eq!(outbox.delivery().newest_refusals(), counted);
+    }
 }
 
 /// Only a change that is wrong itself may be left out. A file that isn't what was saved ends the run.
