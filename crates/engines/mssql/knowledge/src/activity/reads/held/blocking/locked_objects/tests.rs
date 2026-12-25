@@ -90,6 +90,16 @@ fn a_lock_names_a_table_or_the_rows_of_one_and_nothing_that_an_application_wrote
     }
 }
 
+#[test]
+fn a_name_that_is_missing_can_be_looked_up_in_the_database_of_the_lock() {
+    let command = |resource: &str| Numbers::of(resource).unwrap().lookup().command;
+    assert_eq!(command("OBJECT: 5:245575913:0"), "SELECT OBJECT_NAME(245575913, 5)");
+    assert_eq!(
+        command("KEY: 5:72057594043432960 (8194443284a0)"),
+        "SELECT OBJECT_NAME(object_id) FROM sys.partitions WHERE hobt_id=72057594043432960 AND DB_ID()=5"
+    );
+}
+
 /// Twenty sessions call a procedure while somebody has its ALTER open. Only the first of them names that session.
 #[tokio::test]
 async fn everybody_who_waits_for_a_procedure_that_is_being_changed_gets_its_name_from_one_query() {
@@ -120,6 +130,7 @@ async fn a_lock_on_rows_names_the_table_and_the_index_and_changes_neither() {
     let object = about(&read, "42").waited_for.as_ref().unwrap();
     assert_eq!((object.name.as_str(), object.index.as_deref()), ("dbo.orders", Some("by_customer")));
     assert_eq!(object.kind, Some(DerivedObjectKind::Table));
+    assert!(about(&read, "42").object_lookup.is_none(), "nobody has to look it up");
     let mode = about(&read, "55").held.as_ref().unwrap().mode.as_ref().unwrap();
     assert_eq!((mode.native.as_str(), mode.changes_object), ("X", false));
 }
@@ -138,6 +149,9 @@ async fn a_name_that_is_missing_costs_nothing_else() {
         let read = read.unwrap();
         assert_eq!(queries, 9);
         assert!(read.answers.iter().all(|answer| answer.waited_for.is_none()));
+        let lookup = about(&read, "42").object_lookup.as_ref().unwrap();
+        assert_eq!(lookup.command, "SELECT OBJECT_NAME(245575913, 5)");
+        assert_eq!((lookup.permission.as_str(), &about(&read, "55").object_lookup), ("VIEW DEFINITION", &None));
         assert!(about(&read, "55").held.is_some());
     }
 }
@@ -152,9 +166,10 @@ async fn nobody_asks_for_names_without_a_lock_that_has_one() {
     assert_eq!((none.len(), one.len()), (0, 1));
     let mut answers = Vec::new();
     reader.name_locked_objects(&none, None, &mut answers).await.unwrap();
+    assert!(answers.is_empty());
     let gone = Some(MissingReason::NotInTime);
     assert_eq!(reader.name_locked_objects(&one, gone, &mut answers).await.unwrap(), gone);
-    assert!(answers.is_empty());
+    assert!(answers.iter().all(|answer| answer.waited_for.is_none() && answer.object_lookup.is_some()));
     assert_eq!((reader.close().await, reader.query_count()), (SourceShutdown::Quiescent, 0));
 }
 

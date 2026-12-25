@@ -8,7 +8,7 @@ use culprit_model::{
 };
 use culprit_protocol::{
     Session, SessionStatementContext,
-    activity::{CodeContent, CodePhase, LockWait, RequestCode, TransactionWaitOwner},
+    activity::{CodeContent, CodePhase, LockWait, NameLookup, RequestCode, TransactionWaitOwner},
     blocking::{BlockingClassifier, HeadKind},
 };
 
@@ -95,16 +95,19 @@ pub fn code_note(code: &RequestCode) -> Message {
         }
         CodeContent::Module { object, name: None, lookup } => {
             words.push(message!("view.request_code.unnamed_module", object = MessageValue::name(&object.id)));
-            words.extend(lookup.as_ref().map(|lookup| {
-                message!(
-                    "view.request_code.lookup",
-                    command = MessageValue::name(&lookup.command),
-                    permission = MessageValue::name(&lookup.permission)
-                )
-            }));
+            words.extend(lookup.as_ref().map(how_to_find_the_name));
         }
     }
     Message::paragraph(words)
+}
+
+/// Follows a sentence that says whose name is missing.
+pub(super) fn how_to_find_the_name(lookup: &NameLookup) -> Message {
+    message!(
+        "view.request_code.lookup",
+        command = MessageValue::name(&lookup.command),
+        permission = MessageValue::name(&lookup.permission)
+    )
 }
 
 /// The SQL verb a session is executing ("SELECT", "UPDATE"), read from the command label or leading SQL keyword.

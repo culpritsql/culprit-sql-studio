@@ -44,6 +44,7 @@ fn answer() -> ChainAnswer {
         lock: None,
         held: None,
         waited_for: None,
+        object_lookup: None,
     }
 }
 

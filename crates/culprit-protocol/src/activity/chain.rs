@@ -7,7 +7,7 @@
 //! The rows themselves stay in the poll. A question and its answer are described in one file of limited size, so both have
 //! a limit here, and what doesn't fit is counted.
 use super::{
-    ActivityLock, ActivityRequestFocus, ActivityWaitOwner, NativeSessionDetails, RequestCode, RequestPoint,
+    ActivityLock, ActivityRequestFocus, ActivityWaitOwner, NameLookup, NativeSessionDetails, RequestCode, RequestPoint,
     RequestSession, RequestWork, WorkKind, WorkName,
 };
 use crate::derived_diagnosis::{participants::DerivedUnproven, valid_derived_utc};
@@ -128,6 +128,10 @@ pub struct ChainAnswer {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub waited_for: Option<LockedObject>,
+    /// How a person finds that name if it's missing. A login may not see it, and the server doesn't say so.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub object_lookup: Option<NameLookup>,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
@@ -303,6 +307,7 @@ impl ChainAnswer {
             lock: None,
             held: None,
             waited_for: None,
+            object_lookup: None,
         }
     }
 
@@ -344,6 +349,7 @@ impl ChainAnswer {
             && lock_fits
             && self.held.as_ref().map_or(!self.names_lock_taker(), HeldLock::is_valid)
             && self.waited_for.as_ref().is_none_or(LockedObject::is_valid)
+            && self.object_lookup.as_ref().is_none_or(|lookup| self.waited_for.is_none() && lookup.is_valid())
     }
 
     fn is_about(&self, asked: &ChainMember) -> bool {
@@ -356,6 +362,7 @@ impl ChainAnswer {
             // What the server says later counts for the poll only as long as the same transaction has the lock.
             && self.held.as_ref().is_none_or(|held| asked.transaction.as_ref() == Some(&held.transaction))
             && self.waited_for.as_ref().is_none_or(|object| waited_for(&object.resource))
+            && (self.object_lookup.is_none() || asked.lock_wait().is_some_and(|_| asked.key.request.is_some()))
     }
 }
 

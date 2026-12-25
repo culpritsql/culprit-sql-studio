@@ -4,13 +4,14 @@
 //! reads. The numbers of another database need a function that waits while somebody changes the object.
 use super::super::{ActivityReader, SqlServerSession};
 use crate::changing_modules::{alone, name_in_this_database};
+use crate::request_work::name_lookup;
 use crate::row::{NativeRow, integer, invalid_data, optional_text, text};
 use crate::session::{ReadError, missing_reason};
 use crate::sql_parameter::SqlParameter;
 use culprit_model::{
     Result, derived_diagnosis::DerivedObjectKind, time::canonical_time, wait_resources::ObservedWaitResource,
 };
-use culprit_protocol::activity::{ChainAnswer, ChainMember, LockedObject, MissingReason};
+use culprit_protocol::activity::{ChainAnswer, ChainMember, LockedObject, MissingReason, NameLookup};
 use std::collections::BTreeSet;
 
 /// The numbers in the name of a lock that say which object it is on.
@@ -50,6 +51,17 @@ impl Numbers {
             Entity::Rows(id) => format!("rows=\"{id}\""),
         };
         format!("<lock ordinal=\"{ordinal}\" database=\"{}\" {entity}/>", self.database)
+    }
+
+    fn lookup(self) -> NameLookup {
+        let Self { database, entity } = self;
+        name_lookup(match entity {
+            Entity::Object(id) => format!("SELECT OBJECT_NAME({id}, {database})"),
+            // The number of these rows means something in their own database only.
+            Entity::Rows(id) => {
+                format!("SELECT OBJECT_NAME(object_id) FROM sys.partitions WHERE hobt_id={id} AND DB_ID()={database}")
+            }
+        })
     }
 }
 
@@ -127,7 +139,7 @@ fn named(row: &NativeRow, resource: &ObservedWaitResource) -> Result<LockedObjec
 
 impl<R: SqlServerSession> ActivityReader<R> {
     /// One query for all of them, each object once, and none if nobody waited for a lock with a name, or if the session
-    /// has `gone`. Returns why the names are missing.
+    /// has `gone`. Returns why the names are missing. An answer without its name says how to find it.
     pub(super) async fn name_locked_objects(
         &mut self,
         wanted: &[WantedName],
@@ -135,24 +147,33 @@ impl<R: SqlServerSession> ActivityReader<R> {
         answers: &mut Vec<ChainAnswer>,
     ) -> Result<Option<MissingReason>> {
         let asked = wanted.iter().map(|lock| lock.numbers).collect::<BTreeSet<_>>().into_iter().collect::<Vec<_>>();
-        if asked.is_empty() || gone.is_some() {
-            return Ok(gone.filter(|_| !asked.is_empty()));
+        if asked.is_empty() {
+            return Ok(None);
         }
-        let selectors = asked.iter().enumerate().map(|(at, lock)| lock.selector(at)).collect::<String>();
-        let parameters = vec![SqlParameter::Text(format!("<locks>{selectors}</locks>"))];
-        let rows = match self.io.query(&query(), parameters, asked.len()).await.map_err(ReadError::into_error) {
-            Ok(rows) => rows,
-            Err(error) => return missing_reason(error).map(Some),
+        let (names, missing) = match gone {
+            Some(reason) => (Vec::new(), Some(reason)),
+            None => match self.names_of(&asked).await {
+                Ok(names) => (names, None),
+                Err(error) => (Vec::new(), Some(missing_reason(error)?)),
+            },
         };
-        for row in &rows {
-            let Some(numbers) = ordinal(row).ok().and_then(|ordinal| asked.get(ordinal)) else { continue };
-            for lock in wanted.iter().filter(|lock| lock.numbers == *numbers) {
-                if let Ok(object) = named(row, &lock.resource) {
-                    super::answer_for(answers, &lock.asked).waited_for = Some(object);
-                }
+        for lock in wanted {
+            let name = names.iter().find(|(ordinal, _)| asked.get(*ordinal) == Some(&lock.numbers));
+            let answer = super::answer_for(answers, &lock.asked);
+            match name.and_then(|(_, row)| named(row, &lock.resource).ok()) {
+                Some(object) => answer.waited_for = Some(object),
+                None => answer.object_lookup = Some(lock.numbers.lookup()),
             }
         }
-        Ok(None)
+        Ok(missing)
+    }
+
+    /// A row for each name that the login may see, with the position of its lock.
+    async fn names_of(&mut self, asked: &[Numbers]) -> Result<Vec<(usize, NativeRow)>> {
+        let selectors = asked.iter().enumerate().map(|(at, lock)| lock.selector(at)).collect::<String>();
+        let parameters = vec![SqlParameter::Text(format!("<locks>{selectors}</locks>"))];
+        let rows = self.io.query(&query(), parameters, asked.len()).await.map_err(ReadError::into_error)?;
+        Ok(rows.into_iter().filter_map(|row| Some((ordinal(&row).ok()?, row))).collect())
     }
 }
 

@@ -6,8 +6,14 @@ use crate::blocking::{
     },
     taking_part,
 };
-use culprit_model::ErrorCode;
-use culprit_protocol::{CollectionStop, activity::ActivityBlockingFocusResult};
+use culprit_model::{
+    ErrorCode, NativeIdentity,
+    wait_resources::{ObservedWaitResource, WaitResourceKind},
+};
+use culprit_protocol::{
+    CollectionStop,
+    activity::{ActivityBlockingFocusResult, ChainAnswer, ChainMember, LockedObject, NameLookup},
+};
 use std::collections::BTreeMap;
 
 /// One session waits for another one that runs nothing.
@@ -114,4 +120,35 @@ fn each_part_that_did_not_come_has_its_reason_and_the_texts_are_not_missed_twice
         "The SQL of these statements wasn't read. This follow-up ran out of time before it had everything."
     );
     assert_eq!(locks, "Culprit's question about the locks of these sessions ran out of time.");
+}
+
+#[test]
+fn a_locked_object_without_a_name_says_how_a_person_finds_it() {
+    let [blocker, waiter]: [Point; 2] = [idle_session("51"), request("60")];
+    let about = |row: &Point| ChainAnswer::about(&ChainMember::of(row));
+    let mut read = focus_on(&waiter);
+    read.answers = vec![about(&blocker), about(&waiter)];
+    let nothing = read.clone();
+    let lookup = NameLookup { command: "NAME OF 7".into(), permission: "SEE NAMES".into() };
+    read.answers[1].object_lookup = Some(lookup);
+    let mut named = nothing.clone();
+    named.answers[1].waited_for = Some(LockedObject {
+        resource: ObservedWaitResource { kind: WaitResourceKind::DataLock, native: NativeIdentity::new("7") },
+        name: "shop.orders".into(),
+        index: None,
+        kind: None,
+        seen_at: "2026-11-13T11:00:02Z".into(),
+    });
+    let capture = receipt(&waiter).capture_ref();
+    let said = |results: &[&ActivityBlockingFocusResult<Point>]| {
+        let reads: Vec<_> = results.iter().map(|result| chain_read(result, &[], &capture)).collect();
+        about_unnamed_object(reads.as_slice().into()).map(|message| message.render())
+    };
+    assert_eq!(said(&[&nothing]), None);
+    assert_eq!(
+        said(&[&read]).unwrap(),
+        "The name of the object that session 60 waited for wasn't read. \
+         NAME OF 7 shows it to a login with the right SEE NAMES."
+    );
+    assert_eq!(said(&[&read, &named]), None, "a later answer had the name");
 }

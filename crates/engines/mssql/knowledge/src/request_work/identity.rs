@@ -74,13 +74,15 @@ pub fn mssql_code_phase(code: &RequestCode, command: Option<&str>, wait: Option<
     if ended { CodePhase::Ended } else { CodePhase::Unknown }
 }
 
-/// OBJECT_NAME shows the name of a module only to a login that may see its definition.
 pub fn mssql_module(object: NativeIdentity, name: Option<String>) -> CodeContent {
-    let lookup = object.qualifiers.get("database_id").map(|database| NameLookup {
-        command: format!("SELECT OBJECT_NAME({}, {database})", object.id),
-        permission: "VIEW DEFINITION".into(),
-    });
+    let database = object.qualifiers.get("database_id");
+    let lookup = database.map(|database| name_lookup(format!("SELECT OBJECT_NAME({}, {database})", object.id)));
     CodeContent::module(object, name, lookup)
+}
+
+/// SQL Server shows the name of an object only to a login that may see its definition. To another one it shows nothing.
+pub fn name_lookup(command: String) -> NameLookup {
+    NameLookup { command, permission: "VIEW DEFINITION".into() }
 }
 
 /// The database and the object ID of the procedure, function or trigger that a handle stands for. Two bytes in, the

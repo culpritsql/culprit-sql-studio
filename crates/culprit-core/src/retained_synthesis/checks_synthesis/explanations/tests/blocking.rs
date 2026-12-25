@@ -15,10 +15,11 @@ use culprit_model::{
 };
 use culprit_protocol::{
     ActivityBlockingStatus, ActivityCaptureHeader, ActivityCondition, ActivityWaitOwner, CollectionStop,
-    DiagnosticAnalysisStatus, SourcePartition,
-    activity::{ChainAnswer, ChainMember},
+    DiagnosticAnalysisStatus, DiagnosticCaptureRef, SourcePartition,
+    activity::{ChainAnswer, ChainMember, NameLookup},
     collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue},
     derived_diagnosis::participants::{DerivedActor, DerivedParticipant, DerivedStatementIdentity},
+    diagnostic_revision::{AnsweredPart, AnsweredSession, KeptAnswer},
 };
 
 /// Session 61 waits for session 64, which runs nothing and has a transaction open. Session 63 can stand between them.
@@ -78,7 +79,7 @@ fn incident(poll: &EvidenceCapture, position: usize, condition: ActivityConditio
 }
 
 fn judged(poll: &EvidenceCapture, position: usize, condition: ActivityCondition) -> JudgedExplanation {
-    judged_after(None, poll, position, activity(condition), None)
+    judged_with(None, poll, position, activity(condition), None)
 }
 
 fn activity(condition: ActivityCondition) -> impl FnOnce(ActivityKey) -> DiagnosticSignal {
@@ -91,27 +92,31 @@ fn explained(
     signal: impl FnOnce(ActivityKey) -> DiagnosticSignal,
     unread: Option<DiagnosticAnalysisIssue>,
 ) -> Explanation {
-    judged_after(None, poll, position, signal, unread).explanation
+    judged_with(None, poll, position, signal, unread).explanation
 }
 
-/// The same, and an earlier read has the texts.
-fn judged_after(
-    earlier: Option<&EvidenceCapture>,
+/// How an incident keeps a read of the texts: as one of its own, or as an earlier one.
+type Keep = fn(&mut DiagnosticEpisode, DiagnosticCaptureRef);
+
+fn judged_with(
+    texts: Option<(&EvidenceCapture, Keep)>,
     poll: &EvidenceCapture,
     position: usize,
     signal: impl FnOnce(ActivityKey) -> DiagnosticSignal,
     unread: Option<DiagnosticAnalysisIssue>,
 ) -> JudgedExplanation {
-    let earlier = earlier.map(|read| read.verified_original().unwrap());
+    let texts = texts.map(|(read, keep)| (read.verified_original().unwrap(), keep));
     let poll = poll.verified_original().unwrap();
     let mut episode = opened(&poll, position, signal);
     if unread.is_some() {
         episode.analysis = DiagnosticAnalysisStatus::Deferred;
         episode.issue = unread;
     }
-    episode.earlier_texts = earlier.as_ref().map(|read| read.reference(0).unwrap().capture_ref());
+    if let Some((read, keep)) = &texts {
+        keep(&mut episode, read.reference(0).unwrap().capture_ref());
+    }
     let roster = culprit_portable_roster::builtin_roster();
-    let captures: Vec<_> = std::iter::once(&poll).chain(&earlier).collect();
+    let captures: Vec<_> = std::iter::once(&poll).chain(texts.iter().map(|(read, _)| read)).collect();
     IncidentExplanations::new(&captures).for_episode_in(&episode, &roster).unwrap()
 }
 
@@ -225,9 +230,8 @@ async fn an_incident_without_the_texts_keeps_its_chain_and_says_what_is_missing(
     assert!(!said.limitations.iter().any(|limit| limit.render().contains("SQL of these")), "nothing is missing");
 }
 
-/// The question about this incident is still on its way. An earlier incident had the same statement.
-#[tokio::test]
-async fn an_incident_shows_the_text_that_an_earlier_read_has_and_says_where_it_is_from() {
+/// A read of the texts with one answer about the request that it was asked for.
+async fn read_of_texts(answer: impl FnOnce(&mut ActivityObservation) -> ChainAnswer) -> EvidenceCapture {
     let (mut source, _, rows) = crate::telemetry::blocking_fixture(true);
     let SourceObservation::Activity {
         snapshot, header: Some(ActivityCaptureHeader::FocusedBlocking { result }), ..
@@ -235,16 +239,24 @@ async fn an_incident_shows_the_text_that_an_earlier_read_has_and_says_where_it_i
     else {
         panic!("a read of blocked sessions")
     };
-    let original = &mut result.focus.original;
-    original.query_hash = Some("AB12".into());
-    let (name, hash) = (original.statement_identity.clone(), original.query_hash.clone());
-    result.answers = vec![ChainAnswer {
-        statement: DefinitionPayload::from_redacted_text("UPDATE orders SET paid = ?".into()),
-        ..ChainAnswer::about(&ChainMember::of(original))
-    }];
+    result.answers = vec![answer(&mut result.focus.original)];
     let (at, rows) = (snapshot.at.clone(), rows.into_iter().map(TelemetryRecord::from).collect());
     // Every poll here has the number 1.
-    let read = ReadOnlyFixture::capture_selected(source, rows, 2, &at, &[EvidenceFamily::ActivityObservations]).await;
+    ReadOnlyFixture::capture_selected(source, rows, 2, &at, &[EvidenceFamily::ActivityObservations]).await
+}
+
+/// The question about this incident is still on its way. An earlier incident had the same statement.
+#[tokio::test]
+async fn an_incident_shows_the_text_that_an_earlier_read_has_and_says_where_it_is_from() {
+    let mut named = None;
+    let read = read_of_texts(|original| {
+        original.query_hash = Some("AB12".into());
+        named = Some((original.statement_identity.clone(), original.query_hash.clone()));
+        let statement = DefinitionPayload::from_redacted_text("UPDATE orders SET paid = ?".into());
+        ChainAnswer { statement, ..ChainAnswer::about(&ChainMember::of(original)) }
+    })
+    .await;
+    let (name, hash) = named.unwrap();
     for (hash, known) in [(hash, true), (Some("CD34".to_owned()), false)] {
         let named = poll_with(true, |row| {
             row.statement = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
@@ -255,11 +267,30 @@ async fn an_incident_shows_the_text_that_an_earlier_read_has_and_says_where_it_i
         .await;
         let lock_wait = |key| DiagnosticSignal::LockWait { key, head: None };
         let queued = Some(DiagnosticAnalysisIssue::Queued);
-        let said = judged_after(Some(&read), &named, 0, lock_wait, queued).explanation;
+        let earlier: Keep = |episode, capture| episode.earlier_texts = Some(capture);
+        let said = judged_with(Some((&read, earlier)), &named, 0, lock_wait, queued).explanation;
         let statement = said.participants.get("61").unwrap().statements[0].statement();
         assert_eq!(statement.sql.is_available(), known);
         assert_eq!(statement.text_from.as_ref().map(|read| read.read_at.is_empty()), known.then_some(false));
         let limits: Vec<_> = said.limitations.iter().map(|limit| limit.render()).collect();
         assert_eq!(limits.iter().any(|limit| limit.contains("the same name and the same hash")), known, "{limits:?}");
     }
+}
+
+#[tokio::test]
+async fn an_incident_says_how_to_find_the_name_of_the_locked_object() {
+    let read = read_of_texts(|original| {
+        let lookup = NameLookup { command: "SELECT OBJECT_NAME(7, 5)".into(), permission: "VIEW DEFINITION".into() };
+        ChainAnswer { object_lookup: Some(lookup), ..ChainAnswer::about(&ChainMember::of(original)) }
+    })
+    .await;
+    let own: Keep = |episode, capture| {
+        let session = episode.signal.activity_key().unwrap().session.clone();
+        let adds = vec![AnsweredSession { session, parts: [AnsweredPart::Text].into() }];
+        episode.answers.push(KeptAnswer { capture, adds, has_text_of_a_blocker: false });
+    };
+    let lock_wait = |key| DiagnosticSignal::LockWait { key, head: None };
+    let said = judged_with(Some((&read, own)), &poll(false, true).await, 0, lock_wait, None).explanation;
+    let limits: Vec<_> = said.limitations.iter().map(|limit| limit.render()).collect();
+    assert!(limits.iter().any(|limit| limit.contains("SELECT OBJECT_NAME(7, 5)")), "{limits:?}");
 }

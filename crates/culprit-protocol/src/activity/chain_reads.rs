@@ -3,12 +3,13 @@
 //! Each of them looked at another moment. So an answer stays with the read that gave it, and two of them never become one:
 //! who took a lock is proven only for the moment of the read that saw it.
 use super::{
-    ActivityBlockingFocusResult, AnswerPart, ChainAnswer, HeldLock, LockedObject, MissingPart, NativeSessionDetails,
-    PreviousRequest, RequestCode, RequestPoint, WorkKind,
+    ActivityBlockingFocusResult, AnswerPart, ChainAnswer, HeldLock, LockedObject, MissingPart, NameLookup,
+    NativeSessionDetails, PreviousRequest, RequestCode, RequestPoint, WorkKind,
 };
 use crate::DiagnosticCaptureRef;
 use culprit_model::{
-    identity::FocusedRequestMembership, plan::DefinitionPayload, wait_resources::ObservedWaitResource,
+    NativeActivityIdentity, identity::FocusedRequestMembership, plan::DefinitionPayload,
+    wait_resources::ObservedWaitResource,
 };
 
 /// One follow-up, when it was taken, and its receipt.
@@ -154,6 +155,16 @@ impl<'f, Row> ChainReads<'f, Row> {
     /// The name of what somebody in the question waited for. Everybody who waits for the same thing gets it from there.
     pub fn object_behind(self, resource: &ObservedWaitResource) -> Option<&'f LockedObject> {
         self.answers().filter_map(|answer| answer.waited_for.as_ref()).find(|object| object.resource == *resource)
+    }
+
+    /// How a person finds the name of what this session waited for, if no read brought it. One is enough for a chain: the
+    /// first in it is the one that the case is about.
+    pub fn unnamed_object(self) -> Option<(&'f NativeActivityIdentity, &'f NameLookup)> {
+        let is_named = |about: &ChainAnswer| {
+            self.answers().any(|answer| answer.key.session == about.key.session && answer.waited_for.is_some())
+        };
+        let mut unnamed = self.answers().filter(|answer| answer.object_lookup.is_some() && !is_named(answer));
+        unnamed.find_map(|answer| Some((&answer.key.session, answer.object_lookup.as_ref()?)))
     }
 
     /// Whether one of those who had this lock changed the object itself. `None` if nobody listed the locks.

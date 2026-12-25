@@ -1,5 +1,6 @@
-//! What an incident says about the SQL of a chain that nobody has read. The poll records who waits for whom, and the
-//! texts come with a read of their own, so a server that has no room for that one costs only the texts.
+//! What an incident says about the SQL and the names of a chain that nobody has read. The poll records who waits for
+//! whom, and the texts come with a read of their own, so a server that has no room for that one costs only the texts.
+use super::wording::how_to_find_the_name;
 use crate::views::incident_history::issue_message;
 use culprit_model::{
     i18n::{Message, MessageValue},
@@ -28,6 +29,7 @@ pub fn about_gaps<Row>(
         .into_iter()
         .chain(about_left_out(reads.left_out()))
         .chain(missing.into_iter().map(about_missing_part))
+        .chain(about_unnamed_object(reads))
         .collect()
 }
 
@@ -66,6 +68,13 @@ fn about_missing_part(MissingPart { part, reason }: &MissingPart) -> Message {
         reason if reason.lacks_a_right() => message!("view.blocking.missing.denied", part = part),
         MissingReason::Refused { .. } => message!("view.blocking.missing.refused", part = part),
     }
+}
+
+/// `None` if everything that somebody waited for has its name, or if nobody can look it up.
+fn about_unnamed_object<Row>(reads: ChainReads<'_, Row>) -> Option<Message> {
+    let (session, lookup) = reads.unnamed_object()?;
+    let unnamed = message!("view.blocking.texts.unnamed", session = MessageValue::name(&session.id));
+    Some(Message::paragraph(vec![unnamed, how_to_find_the_name(lookup)]))
 }
 
 /// A request that is known only by its batch has the text there. Its statement never gets one.

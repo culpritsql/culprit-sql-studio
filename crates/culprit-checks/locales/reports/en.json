@@ -275,6 +275,7 @@
   "view.blocking.texts.coming": "The SQL of these statements is on its way.",
   "view.blocking.texts.earlier": "The SQL comes from an earlier read, at {at}. The server gave both statements the same name and the same hash, so it's the same statement and not only a similar one.",
   "view.blocking.texts.left_out": "The chain is longer than one question can ask about. Sessions left out: {count}.",
+  "view.blocking.texts.unnamed": "The name of the object that session {session} waited for wasn't read.",
   "view.blocking.texts.unread": "The SQL of these statements wasn't read. {reason}",
   "view.blocking.title": "Captured blocking",
   "view.blocking.verify": "Use another explicitly selected, generation-checked observation to verify the relationship. A later missing row or changed request alone does not establish that the original incident recovered.",

@@ -89,6 +89,12 @@ pub struct NameLookup {
     pub permission: String,
 }
 
+impl NameLookup {
+    pub fn is_valid(&self) -> bool {
+        is_shown(&self.command) && is_shown(&self.permission)
+    }
+}
+
 fn is_shown(name: &str) -> bool {
     !name.is_empty() && name.len() <= MAX_MODULE_NAME_BYTES && !name.chars().any(char::is_control)
 }
@@ -110,9 +116,7 @@ impl RequestCode {
                 CodeContent::Module { object, name, lookup } => {
                     object.is_valid()
                         && name.as_deref().is_none_or(is_shown)
-                        && lookup.as_ref().is_none_or(|lookup| {
-                            name.is_none() && is_shown(&lookup.command) && is_shown(&lookup.permission)
-                        })
+                        && lookup.as_ref().is_none_or(|lookup| name.is_none() && lookup.is_valid())
                 }
             }
     }
