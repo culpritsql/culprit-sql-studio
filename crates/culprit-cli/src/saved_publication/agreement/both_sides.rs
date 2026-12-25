@@ -21,12 +21,14 @@ use std::sync::Arc;
 const ONLY_HERE: [&str; 5] = ["dashboard", "index_advice", "query_plan", "plan_insights", "analyze_capture"];
 
 /// Where an answer says when or in which copy it was made. Each question is asked twice.
-const ONCE: [(&str, &str); 5] = [
+const ONCE: [(&str, &str); 6] = [
     ("mark", "/id"),
     ("mark", "/created_at"),
     ("analyze_capture", "/collected_from"),
     ("analyze_capture", "/collected_until"),
     ("analyze_capture", "/original"),
+    // The saved file holds these moments, and a moment can have fewer digits.
+    ("analyze_capture", "/local_verification_bytes"),
 ];
 
 /// What an agent without access to the statements doesn't get, each with its reason. A sentence may lose a value, but
