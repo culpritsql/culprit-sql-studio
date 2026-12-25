@@ -9,7 +9,6 @@ use crate::collector::fleet::{
     scheduler::{FocusRetry, Outcome},
     work::WorkResult,
 };
-use culprit_collector_host::fleet::refusals::may_ask_again;
 use culprit_core::telemetry::{CollectionDescription, DiagnosticInvestigationOutcome};
 use culprit_model::{ErrorCode, error::SourceRefusal};
 use culprit_protocol::{SourceWorkState, collector_fleet::DiagnosticAnalysisIssue};
@@ -30,7 +29,7 @@ pub(super) fn rest(issue: &DiagnosticAnalysisIssue) -> Duration {
 
 /// How an attempt without an answer goes into its incident.
 pub(super) fn without_answer(issue: DiagnosticAnalysisIssue) -> DiagnosticInvestigationOutcome {
-    if may_ask_again(&issue) {
+    if issue.may_be_asked_again() {
         DiagnosticInvestigationOutcome::Refused { issue }
     } else {
         DiagnosticInvestigationOutcome::Stopped { issue }

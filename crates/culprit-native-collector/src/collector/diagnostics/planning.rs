@@ -2,7 +2,6 @@
 
 use super::*;
 use crate::collector::outbox::DiagnosticInputRow;
-use culprit_collector_host::fleet::refusals::may_ask_again;
 use culprit_core::telemetry::{EngineSignal, MssqlDiagnosticSignal};
 use culprit_model::locate_error;
 use culprit_model::{ActivityKey, error_detail::CollectionStop, plan::digest};
@@ -28,7 +27,7 @@ pub(crate) fn outlasts_polls(issue: &DiagnosticAnalysisIssue) -> bool {
         | Issue::SourceChanged
         | Issue::Unsupported
         | Issue::EvidenceUnavailable => true,
-        Issue::Refused { .. } | Issue::SourceUnavailable { .. } => may_ask_again(issue),
+        Issue::Refused { .. } | Issue::SourceUnavailable { .. } => issue.may_be_asked_again(),
         Issue::Queued
         | Issue::NoGapBetweenPolls
         | Issue::NotPlanned { .. }

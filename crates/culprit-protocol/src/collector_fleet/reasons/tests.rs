@@ -1,5 +1,5 @@
-use super::*;
-use culprit_model::error::SourceRefusal;
+use crate::collector_fleet::DiagnosticAnalysisIssue;
+use culprit_model::{ErrorCode, error::SourceRefusal};
 
 #[test]
 fn only_a_question_that_the_server_refused_may_be_asked_again() {
@@ -10,7 +10,7 @@ fn only_a_question_that_the_server_refused_may_be_asked_again() {
         failed(Some(ErrorCode::Unsupported)),
         Issue::Refused { refusal: SourceRefusal::ReadOnly },
     ] {
-        assert!(may_ask_again(&refused), "{refused:?}");
+        assert!(refused.may_be_asked_again(), "{refused:?}");
     }
     for ended in [
         failed(None),
@@ -21,6 +21,6 @@ fn only_a_question_that_the_server_refused_may_be_asked_again() {
         Issue::SourceChanged,
         Issue::Interrupted,
     ] {
-        assert!(!may_ask_again(&ended), "{ended:?}");
+        assert!(!ended.may_be_asked_again(), "{ended:?}");
     }
 }

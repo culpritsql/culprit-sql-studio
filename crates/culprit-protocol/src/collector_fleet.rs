@@ -12,6 +12,8 @@ use crate::{
     MAX_HISTORY_WINDOW_SECONDS, SourcePartition,
 };
 
+mod reasons;
+
 pub const MIN_ACTIVITY_POLL_SECONDS: u32 = 60;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]

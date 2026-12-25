@@ -4,7 +4,6 @@ use crate::failure::journal_failure;
 use crate::fleet::admission_state::{
     FocusMutation, FocusState, FocusStatus, MAX_FOCUSED_JOBS, ScheduleClock, ScheduleUpdate,
 };
-use crate::fleet::refusals::may_ask_again;
 use culprit_model::{error_detail::DeliveryProblem, locate_error, valid_digest};
 use culprit_protocol::{
     DiagnosticCaptureRef, MAX_DIAGNOSTIC_EPISODES, SourceWorkState, collector_fleet::DiagnosticAnalysisIssue,
@@ -165,7 +164,7 @@ impl<D: ScheduleDomain> Files<D> {
             (None, Some(receipt)) => Ok(Some(match &receipt.settlement {
                 FocusedSettlement::Completed { .. } => FocusedStage::Completed,
                 FocusedSettlement::Cancelled { reason } => {
-                    FocusedStage::Cancelled { key: receipt.key, refused: may_ask_again(reason) }
+                    FocusedStage::Cancelled { key: receipt.key, refused: reason.may_be_asked_again() }
                 }
             })),
             (None, None) => Ok(None),
@@ -223,7 +222,7 @@ impl<D: ScheduleDomain> Files<D> {
         if let Some(receipt) = receipt(&transaction, &identity.episode_stage_key)? {
             let permits_another = match &receipt.settlement {
                 FocusedSettlement::Completed { .. } => false,
-                FocusedSettlement::Cancelled { reason } => receipt.key != *key || may_ask_again(reason),
+                FocusedSettlement::Cancelled { reason } => receipt.key != *key || reason.may_be_asked_again(),
             };
             if !permits_another
                 || receipt.episode_id != identity.episode_id

@@ -2,5 +2,4 @@
 pub mod admission_state;
 pub mod enrollment;
 pub mod journal;
-pub mod refusals;
 pub mod scheduler;
