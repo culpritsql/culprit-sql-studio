@@ -164,3 +164,23 @@ macro_rules! own_reports {
         }
     };
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::ScanFixture;
+    use culprit_model::{SourceId, SourceState};
+
+    #[test]
+    fn a_report_learns_how_its_own_source_ended() {
+        let scan = ScanFixture::healthy().admit();
+        let outcome = |name: &str, state| SourceOutcome { source: SourceId::parse(name).unwrap(), state, reason: None };
+        let sources = [outcome("first", SourceState::Collected), outcome("second", SourceState::Partial)];
+        let server = &scan.base().fields().server;
+        let context = ReportContext { server, identity: None, taken_at: "", sources: &sources };
+        let state = |id| context.source(id).map(|outcome| outcome.state);
+        assert_eq!(state("first"), Some(SourceState::Collected));
+        assert_eq!(state("second"), Some(SourceState::Partial));
+        assert_eq!(state("third"), None);
+    }
+}

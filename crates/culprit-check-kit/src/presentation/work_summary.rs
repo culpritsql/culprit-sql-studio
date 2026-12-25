@@ -85,3 +85,21 @@ pub fn append_native_sources(text: &mut String, sources: &[SourceOutcome]) {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_long_field_is_cut_and_the_next_one_stays() {
+        let text = |length: usize| {
+            let mut text = String::new();
+            let fields = vec!["x".repeat(length), "memory".into()];
+            append_native_work_entries(&mut text, [("title", fields)].into_iter());
+            text
+        };
+        let whole = "x".repeat(1_024);
+        assert!(text(1_024).ends_with(&format!("{whole}\nmemory")));
+        assert!(text(1_025).ends_with(&format!("{whole}…\nmemory")));
+    }
+}

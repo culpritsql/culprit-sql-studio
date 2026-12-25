@@ -112,6 +112,37 @@ mod tests {
     };
 
     use super::*;
+    use crate::test_support::profile;
+
+    /// A statement with this many characters.
+    fn statement(length: usize) -> String {
+        format!("SELECT {}", "x".repeat(length - 7))
+    }
+
+    #[test]
+    fn a_person_reads_a_statement_whole_or_not_at_all() {
+        assert_eq!(sql_excerpt(&statement(100)), statement(100));
+        assert_eq!(sql_excerpt(&statement(101)), culprit_model::REDACTED_PLACEHOLDER);
+    }
+
+    #[test]
+    fn a_program_learns_whether_it_has_the_whole_statement() {
+        let policy = SqlDisclosure::redacted(profile::engine());
+        for (length, truncated) in [(512, false), (513, true)] {
+            let payload = DefinitionPayload::from_redacted_text(statement(length));
+            for answer in [public_json(&payload), public_json_with(&payload, policy)] {
+                assert_eq!(answer["preview_truncated"], truncated, "{length}");
+                assert_eq!(answer["preview"] == statement(length), !truncated, "{length}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_text_that_was_cut_says_so_within_its_limit() {
+        assert_eq!(bounded_text("abc", 3), "abc");
+        assert_eq!(bounded_text("abcd", 3), "ab…");
+        assert_eq!(bounded_text("abcd", 0), "");
+    }
 
     #[test]
     fn an_sql_excerpt_can_be_copied_as_it_is() {

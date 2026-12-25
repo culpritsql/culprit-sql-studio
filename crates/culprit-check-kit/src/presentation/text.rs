@@ -35,6 +35,14 @@ pub fn compact_label(text: &str, max_chars: usize) -> String {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn a_brief_report_has_three_titles_of_160_characters_at_most() {
+        let long = "x".repeat(161);
+        let mut text = String::new();
+        super::append_brief_titles(&mut text, [long.as_str(), "second", "third", "fourth"].into_iter());
+        assert_eq!(text, format!("\n• {}\n• second\n• third", &long[..160]));
+    }
+
+    #[test]
     fn clipping_collapses_whitespace_and_marks_the_cut() {
         assert_eq!(super::compact_label("SELECT  a,\n  b\tFROM t", 100), "SELECT a, b FROM t");
         assert_eq!(super::compact_label("abcdef", 3), "abc…");
