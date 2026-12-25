@@ -438,7 +438,7 @@ async fn a_top_query_whose_body_is_unavailable_says_why_and_all_others_still_arr
         (Absent::Oversized, PayloadUnavailable::Oversized),
         (Absent::Missing, PayloadUnavailable::Missing),
         (Absent::Evicted, PayloadUnavailable::NotCollected),
-        (Absent::TooSlow, PayloadUnavailable::NotCollected),
+        (Absent::TooSlow, PayloadUnavailable::NotInTime),
     ] {
         let (plan, query) = (*plans.next().unwrap(), *queries.next().unwrap());
         database.absent_plans.insert(plan.1, absent);
@@ -458,7 +458,10 @@ async fn a_top_query_whose_body_is_unavailable_says_why_and_all_others_still_arr
     // each has arrived once.
     let asked = seen.asked();
     for definition in &all {
-        let refused = !matches!(lacking.get(definition), None | Some(PayloadUnavailable::NotCollected));
+        let refused = !matches!(
+            lacking.get(definition),
+            None | Some(PayloadUnavailable::NotCollected | PayloadUnavailable::NotInTime)
+        );
         assert_eq!(asked.contains(definition), !refused, "{definition:?}");
         let received = seen.received.iter().filter(|received| *received == definition).count();
         assert_eq!(received, usize::from(!lacking.contains_key(definition)), "{definition:?}");
