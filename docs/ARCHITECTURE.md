@@ -357,8 +357,9 @@ Pagination contracts: [AWS CLI](https://docs.aws.amazon.com/cli/latest/userguide
 
 ## 1. Sources: what a provider reads
 
-[Workspace's provider traits](../crates/culprit-workspace/src/provider.rs) separate observation, interaction and
-background collection. Pass the smallest interface the caller needs.
+[The provider contract](../crates/culprit-provider-contract/src/provider.rs) separates observation, interaction and
+background collection. Pass the smallest interface the caller needs. The package holds the traits and their data. It
+names no engine and decides nothing.
 
 | Interface | What the caller can do |
 |---|---|
@@ -366,7 +367,7 @@ background collection. Pass the smallest interface the caller needs.
 | `Provider: ProviderReads` | Add live sessions, explanations, query execution, bounded previews and session actions. [Workspace](../crates/culprit-workspace/src/registry.rs) installs the complete provider behind a single factory. |
 | `TelemetryProvider` | Open a bounded source for a logical `TelemetryCollection` and discover resources and intervals. An interactive provider opts in through `Provider::as_telemetry`. |
 
-Every [provider adapter](../crates/culprit-workspace/src/provider.rs) implements `source_shutdown`.
+Every [provider adapter](../crates/culprit-provider-contract/src/provider.rs) implements `source_shutdown`.
 A stateless adapter returns `culprit_protocol::SourceShutdown::Quiescent`. An adapter that retains
 a session, worker or pending cancellation returns `Unconfirmed` until that work has settled.
 An uncertain shutdown ends the operation and blocks replacement work until quiescence is confirmed. For lock details, a successful empty read means the provider observed no waiting

@@ -94,6 +94,7 @@ culprit-plans.workspace = true
 culprit-protocol.workspace = true
 culprit-cloud.workspace = true
 culprit-admission.workspace = true
+culprit-provider-contract.workspace = true
 culprit-read.workspace = true
 culprit-pgwire-host = { workspace = true, optional = true }
 culprit-auth.workspace = true

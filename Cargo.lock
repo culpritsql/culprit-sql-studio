@@ -1793,6 +1793,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "culprit-provider-contract"
+version = "0.7.3"
+dependencies = [
+ "async-trait",
+ "culprit-core",
+ "culprit-model",
+ "culprit-portable-roster",
+ "culprit-protocol",
+ "culprit-read",
+]
+
+[[package]]
 name = "culprit-querylog"
 version = "0.7.3"
 dependencies = [
@@ -1991,6 +2003,7 @@ dependencies = [
  "culprit-postgres-provider",
  "culprit-process",
  "culprit-protocol",
+ "culprit-provider-contract",
  "culprit-querylog",
  "culprit-read",
  "culprit-sqlite-portable",

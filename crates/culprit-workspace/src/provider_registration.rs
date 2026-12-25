@@ -38,15 +38,7 @@ pub type RecipeQualificationIssuer = Arc<
         + Sync,
 >;
 
-pub type BuiltinSafetyVerifier =
-    Arc<dyn Fn(&culprit_core::telemetry::BuiltinRecipeSafety) -> Result<bool> + Send + Sync>;
-
-/// The normal observed path never invokes an unverified/eager constructor. Configuration work is client-only.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ProviderConstructionPolicy {
-    Unverified,
-    DeferredNativeWork,
-}
+pub use culprit_provider_contract::{BuiltinSafetyVerifier, ProviderConstructionPolicy};
 
 #[derive(Clone)]
 pub struct ProviderRegistration {

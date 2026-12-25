@@ -428,11 +428,16 @@ READER_ADAPTER_PREFIXES = ("culprit-store-", "culprit-blob-", "culprit-auth-")
 NATIVE_APPLICATIONS = frozenset({"culprit-app", "culprit-cli", "culprit-mcp"})
 
 
+# The traits that an engine's adapter implements, and the plain record it hands to Workspace.
+PROVIDER_CONTRACT = "culprit-provider-contract"
+
+
 def verify_direct_owner_dependencies(workspace, knowledge_rules):
     allowed_consumers = {package: consumers for _, package, _, consumers in knowledge_rules}
     # Native paging and connection lifecycle belong to live readers. Cancellation
     # alone must never make evidence, notifications or storage import those readers.
-    allowed_consumers["culprit-read"] = SOURCES | {"culprit-workspace", NATIVE_COLLECTOR, "culprit-pgwire", PGWIRE_HOST, DRIVER_STREAM}
+    allowed_consumers["culprit-read"] = SOURCES | {PROVIDER_CONTRACT, "culprit-workspace", NATIVE_COLLECTOR, "culprit-pgwire", PGWIRE_HOST, DRIVER_STREAM}
+    allowed_consumers[PROVIDER_CONTRACT] = {"culprit-workspace"}
     allowed_consumers[DRIVER_STREAM] = STREAM_CONSUMERS
     allowed_consumers["culprit-workspace"] = NATIVE_APPLICATIONS
     allowed_consumers[KNOWLEDGE_ROSTER] = {"culprit-core"}

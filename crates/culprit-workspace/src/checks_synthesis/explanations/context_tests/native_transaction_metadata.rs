@@ -20,8 +20,8 @@ use culprit_postgres_knowledge::transaction_metadata::{
 };
 
 use super::*;
+use crate::ProviderReads;
 use crate::capture_fixtures::transaction_metadata::seen_by_the_poll_before;
-use crate::provider::ProviderReads;
 use crate::registry::postgres::PostgresBinding;
 use crate::{TelemetryProvider, TelemetryRequest};
 use culprit_core::evidence::EvidenceCapture;

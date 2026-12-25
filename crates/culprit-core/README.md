@@ -18,6 +18,6 @@ Workspace binds settled driver results to Core. Native reports combine portable 
 ## Main entry points
 
 - [Model](src/model/mod.rs): snapshots, sessions and workload types.
-- [Workspace provider contract](../culprit-workspace/src/provider.rs) defines operations a database adapter can offer.
+- [The provider contract](../culprit-provider-contract/src/provider.rs) defines operations a database adapter can offer.
 - [Native registry](src/engines/native/registry.rs) pairs each native owner with its analysis policy.
 - [Telemetry contracts](src/telemetry/mod.rs): identities, observations and delivery evidence.

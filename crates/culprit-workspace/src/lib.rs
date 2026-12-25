@@ -71,7 +71,6 @@ pub mod presentation;
 mod private_fs;
 mod program;
 mod progress_presentation;
-pub mod provider;
 mod provider_observation;
 mod provider_registration;
 mod query_log;
@@ -118,7 +117,7 @@ use culprit_model::{
     snapshot_options::SnapshotOptions,
 };
 use culprit_protocol::connection::ConnectionSpec;
-pub use provider::{
+pub use culprit_provider_contract::{
     Provider, ProviderReads, ServerStatement, SourceProfileAdmission, TelemetryProvider, TelemetryRequest,
 };
 pub use provider_observation::{
