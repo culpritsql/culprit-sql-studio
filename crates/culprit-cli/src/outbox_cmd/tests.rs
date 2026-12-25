@@ -138,8 +138,8 @@ fn the_status_names_every_capture_that_waits_for_an_operator_and_why() {
     let quarantined = capture_quarantine_line("aabb", None);
     let unconfirmed = "Capture aabb of orders: its database work isn't confirmed to have stopped.".to_owned();
     let (failed, stopped) = (OutboxCaptureState::Quarantined, OutboxCaptureState::Interrupted);
-    assert_eq!(lines(failed, SourceWorkState::Quiescent), [quarantined.clone()]);
-    assert_eq!(lines(stopped, SourceWorkState::Unconfirmed), [unconfirmed.clone()]);
+    assert_eq!(lines(failed, SourceWorkState::Quiescent), std::slice::from_ref(&quarantined));
+    assert_eq!(lines(stopped, SourceWorkState::Unconfirmed), std::slice::from_ref(&unconfirmed));
     assert_eq!(lines(failed, SourceWorkState::Unconfirmed), [quarantined, unconfirmed]);
     assert_eq!(lines(stopped, SourceWorkState::Quiescent), [""; 0]);
 }

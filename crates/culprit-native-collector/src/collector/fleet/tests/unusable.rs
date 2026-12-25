@@ -112,11 +112,13 @@ async fn a_run_says_once_for_each_database_what_earlier_runs_left() {
 
     let left = "UPDATE captures SET state='\"quarantined\"' WHERE connection='first';
                 UPDATE captures SET source_work='\"unconfirmed\"' WHERE connection='second'";
-    let change = |files: &mut Files| {
-        files.journal.test_conn().execute_batch(left).unwrap();
-        Ok(())
+    let change = || {
+        move |files: &mut crate::collector::outbox::Files| {
+            files.journal.test_conn().execute_batch(left).unwrap();
+            Ok(())
+        }
     };
-    delivery.files.run(|| change).await.unwrap();
+    delivery.files.run(change).await.unwrap();
     let mut reads = 0;
     let report = |_: &culprit_protocol::FleetCollectionEvent| {
         reads += 1;

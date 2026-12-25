@@ -1,7 +1,7 @@
 //! Each check of this package needs a scan that makes it report, or it could stop reporting unnoticed.
 
 use culprit_check_kit::{
-    MetricValue, SharedCheck,
+    SharedCheck,
     test_support::{ScanFixture, assert_reports, checks_without_a_scan, findings, severity},
 };
 use culprit_model::{Severity, UtcInstant, measurement::CounterReading, workload::LoggedFailure};
@@ -76,13 +76,13 @@ fn rows_that_break_a_foreign_key_report() {
     // Two metrics for each key: how many rows it has, and which.
     let shown = |keys: Vec<BrokenForeignKey>| {
         let found = broken(Some(keys)).remove(0);
-        found.metrics.into_iter().map(|metric| metric.value).collect::<Vec<_>>()
+        found.metrics.into_iter().map(|metric| metric.text).collect::<Vec<_>>()
     };
     assert_eq!(shown(vec![key.clone(); 5]).len(), 10);
     assert_eq!(shown(vec![key.clone(); 6]).len(), 10, "the fix asks SQLite for the others");
-    let row_ids = |rows| shown(vec![BrokenForeignKey { rows, ..key.clone() }]).pop();
-    assert_eq!(row_ids(1), Some(MetricValue::Text("7".into())));
-    assert_eq!(row_ids(2), Some(MetricValue::Text("7, …".into())), "one of two");
+    let row_ids = |rows| shown(vec![BrokenForeignKey { rows, ..key.clone() }]).pop().flatten();
+    assert_eq!(row_ids(1).as_deref(), Some("7"));
+    assert_eq!(row_ids(2).as_deref(), Some("7, …"), "one of two");
 
     assert_eq!(severity(broken(Some(vec![]))), None, "every row has its parent");
     assert_eq!(severity(broken(None)), None, "nobody looked");
