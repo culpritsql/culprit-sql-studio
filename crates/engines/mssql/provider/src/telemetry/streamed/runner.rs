@@ -1,5 +1,5 @@
 //! Keep stream delivery and measurement on the session that described the source.
-use crate::read::{NativeStreamRead, ReadError, invalid_data};
+use crate::read::{NativeStreamRead, ReadError, invalid_data, steps::Steps};
 use culprit_model::{
     Result,
     error::{ReadStep, StoppedRead},
@@ -9,7 +9,6 @@ use culprit_protocol::{SnapshotRecheck, SourceShutdown};
 use culprit_read::{NativePagedCapture, ReadBatch};
 use std::{convert::Infallible, time::Instant};
 
-use super::steps::Steps;
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Stage {
     Pending,

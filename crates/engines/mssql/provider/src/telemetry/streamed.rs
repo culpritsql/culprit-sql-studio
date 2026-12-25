@@ -1,6 +1,5 @@
 //! Open a declared stream on one session, which it keeps until its final scope check and shutdown.
 mod runner;
-mod steps;
 #[cfg(any(test, feature = "native-test-support"))]
 use crate::read::{NativeRead, Parameter, ReadError};
 use crate::{

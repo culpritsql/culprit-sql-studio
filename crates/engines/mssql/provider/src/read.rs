@@ -14,6 +14,7 @@ pub(crate) mod qualification;
 #[cfg(test)]
 mod refusal_tests;
 pub(crate) mod session_work;
+pub(crate) mod steps;
 use output::Output;
 pub(crate) use output::ReadBatch;
 use std::{sync::Arc, time::Duration};

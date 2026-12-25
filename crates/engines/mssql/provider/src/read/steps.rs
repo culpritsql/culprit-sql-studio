@@ -8,7 +8,7 @@ use std::time::Duration;
 use tokio::time::Instant;
 
 #[derive(Default)]
-pub(super) struct Steps {
+pub(crate) struct Steps {
     taken: Vec<(ReadStep, Duration)>,
     running: Option<(ReadStep, Instant)>,
     pages: u32,
@@ -17,12 +17,12 @@ pub(super) struct Steps {
 }
 
 impl Steps {
-    pub(super) fn begin(&mut self, step: ReadStep) {
+    pub(crate) fn begin(&mut self, step: ReadStep) {
         self.pages += u32::from(step == ReadStep::Page);
         self.running = Some((step, Instant::now()));
     }
 
-    pub(super) fn complete(&mut self) {
+    pub(crate) fn complete(&mut self) {
         let Some((step, began)) = self.running.take() else { return };
         match self.taken.iter_mut().find(|(known, _)| *known == step) {
             Some((_, took)) => *took += began.elapsed(),
@@ -31,14 +31,14 @@ impl Steps {
     }
 
     /// The clock of the running part ends with its error. Neither storing it nor stopping the server counts.
-    pub(super) fn ended<T>(&mut self, read: Result<T>) -> Result<T> {
+    pub(crate) fn ended<T>(&mut self, read: Result<T>) -> Result<T> {
         if read.is_err() {
             self.stop();
         }
         read
     }
 
-    pub(super) fn stop(&mut self) {
+    pub(crate) fn stop(&mut self) {
         if let Some((step, _)) = self.running {
             self.stopped = Some(step);
         }
@@ -46,7 +46,7 @@ impl Steps {
     }
 
     /// A connection opens with a statement, so its time is taken out of the part that needed it.
-    pub(super) fn stopped_read(&self, session: SessionEnd) -> StoppedRead {
+    pub(crate) fn stopped_read(&self, session: SessionEnd) -> StoppedRead {
         let SessionEnd { statement, limit, connecting, connected } = session;
         let (mut steps, mut stopped) = (self.taken.clone(), self.stopped);
         if let Some(took) = connecting {
