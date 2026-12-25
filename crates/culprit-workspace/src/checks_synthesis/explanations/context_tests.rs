@@ -706,7 +706,12 @@ async fn compiler_admission_keeps_canonical_ownership_limits_without_naming_gate
     let original = captured.verified_original().unwrap();
     assert!(compilation(&original, original.records().len()).is_err());
     let explanation = compilation(&original, 0).unwrap();
-    assert!(explanation.candidates.is_empty());
+    let [waiter] = explanation.candidates.as_slice() else { panic!("the request that waited is the only candidate") };
+    assert_eq!(waiter.evidence, [original.reference(0).unwrap()]);
+    assert!(waiter.sql.is_available());
+    assert!(waiter.causal_role.is_none());
+    let gateway = compilation(&original, 1).unwrap();
+    assert!(gateway.candidates.is_empty() && gateway.culprits.is_empty());
     assert!(explanation.culprits.is_empty());
     assert!(explanation.limitations.contains(&culprit_model::message!("view.compiler_admission.limit.ownership")));
     assert!(explanation.limitations.contains(&culprit_model::message!("view.compiler_admission.limit.clock")));

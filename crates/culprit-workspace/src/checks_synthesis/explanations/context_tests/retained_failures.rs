@@ -91,12 +91,20 @@ async fn retained_oom_originals_project_memory_failure_mechanisms_to_gold_withou
         output.validate().unwrap();
         assert_eq!(output.incidents.len(), 2);
         for incident in &output.incidents {
-            assert!(expected.entries.iter().any(|entry| {
-                incident.victim_summary == entry.title.as_str()
-                    && incident.mechanism.as_deref() == Some(entry.explanation.as_str())
-                    && incident.developer_action == entry.investigation.as_str()
-                    && incident.verification == entry.verify.as_str()
-            }));
+            let told = [
+                incident.victim_summary.as_str(),
+                incident.mechanism.as_deref().unwrap(),
+                &incident.developer_action,
+                &incident.verification,
+            ];
+            let reported = expected.entries.iter().map(|entry| {
+                [&entry.title, &entry.explanation, &entry.investigation, &entry.verify].map(|text| text.as_str())
+            });
+            assert!(
+                reported.clone().any(|entry| entry == told),
+                "{told:#?} isn't one of {:#?}",
+                reported.collect::<Vec<_>>()
+            );
             let names_pool = incident.mechanism.as_ref().unwrap().contains("in the elastic pool fixture-native-pool");
             assert_eq!(names_pool, case == Case::MemoryPool);
             assert!(incident.affected_queries.is_empty());
