@@ -64,13 +64,7 @@ pub(crate) fn snapshot_read<'a>(
 
 impl SnapshotJobsRead<'_> {
     pub(crate) fn explain(self) -> Result<JobsReport> {
-        let namespace_unknown = match self.namespace {
-            culprit_model::time::Comparison::Compatible => false,
-            culprit_model::time::Comparison::Incompatible(culprit_model::time::ComparisonReason::UnknownIdentity) => {
-                true
-            }
-            _ => return Err(locate_error!(invalid())),
-        };
+        let namespace_unknown = self.namespace.unknown_unless_refused().ok_or_else(|| locate_error!(invalid()))?;
         let mut report = explain_admitted(self.read, MAX_JOB_EXECUTION_ENTRIES, self.engine, self.roster)?;
         if namespace_unknown {
             for entry in &mut report.entries {

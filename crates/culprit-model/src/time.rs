@@ -84,6 +84,16 @@ impl Comparison {
     pub fn reason(&self) -> Option<&ComparisonReason> {
         if let Self::Incompatible(reason) = self { Some(reason) } else { None }
     }
+
+    /// Evidence that came with a scan can be shown if nobody knows whether it is about the same database, as long as
+    /// the report says so: `Some(true)`. `None` refuses evidence that is known to be about another one.
+    pub fn unknown_unless_refused(&self) -> Option<bool> {
+        match self {
+            Self::Compatible => Some(false),
+            Self::Incompatible(ComparisonReason::UnknownIdentity) => Some(true),
+            Self::Incompatible(_) => None,
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]

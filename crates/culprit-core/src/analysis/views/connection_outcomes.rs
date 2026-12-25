@@ -10,16 +10,13 @@ pub fn explain_snapshot(snapshot: &crate::SnapshotDraft) -> Result<Option<Connec
     else {
         return Ok(None);
     };
-    match snapshot.compare_target_namespace(&read.target) {
-        culprit_model::time::Comparison::Compatible => explain(read, true).map(Some),
-        culprit_model::time::Comparison::Incompatible(culprit_model::time::ComparisonReason::UnknownIdentity) => {
-            explain(read, true).map(|mut report| {
-                report.limitations.push(t!("view.observations.limit.namespace"));
-                Some(report)
-            })
-        }
-        _ => Err(locate_error!(culprit_model::error::Error::invalid(t!("view.connection_outcomes.invalid")))),
+    let invalid = || locate_error!(culprit_model::error::Error::invalid(t!("view.connection_outcomes.invalid")));
+    let unknown = snapshot.compare_target_namespace(&read.target).unknown_unless_refused().ok_or_else(invalid)?;
+    let mut report = explain(read, true)?;
+    if unknown {
+        report.limitations.push(t!("view.observations.limit.namespace"));
     }
+    Ok(Some(report))
 }
 
 pub(crate) fn explain_recorded(input: crate::evidence::OperationalRows<'_>) -> Result<ConnectionOutcomeReport> {
