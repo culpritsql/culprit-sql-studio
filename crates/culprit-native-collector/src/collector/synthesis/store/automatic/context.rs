@@ -11,6 +11,9 @@ use culprit_protocol::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
+/// How many entries are looked at, for all captures of one analysis together.
+const MAX_CANDIDATES: usize = 64;
+
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct ContextPlan {
@@ -214,7 +217,7 @@ impl Files {
             .collect::<Vec<_>>();
         let exact_ancestry = selection.context.len();
         let mut hints = Vec::new();
-        let mut unknown_scope = false;
+        let (mut unknown_scope, mut dropped) = (false, false);
         let mut point_hints = Vec::new();
         let mut point_issues = Vec::new();
         for anchor in anchors {
@@ -227,7 +230,7 @@ impl Files {
                 }
             }
             for (hint, binding) in points.hints {
-                if point_hints.len() >= crate::collector::synthesis::MAX_SYNTHESIS_RETAINED_HEADS as usize {
+                if point_hints.len() >= MAX_CANDIDATES {
                     point_issues.push(SynthesisContextIssue::ContextLimit);
                     break;
                 }
@@ -237,9 +240,10 @@ impl Files {
             }
             match self.journal.with_conn(|conn| catalog::select(conn, anchor))? {
                 catalog::CatalogSelection::UnknownScope => unknown_scope = true,
-                catalog::CatalogSelection::Known(found) => {
-                    for hint in found {
-                        if hints.len() >= crate::collector::synthesis::MAX_SYNTHESIS_RETAINED_HEADS as usize {
+                catalog::CatalogSelection::Known { catalogs, dropped: gone } => {
+                    dropped |= gone;
+                    for hint in catalogs {
+                        if hints.len() >= MAX_CANDIDATES {
                             break;
                         }
                         if !hints.iter().any(|before: &catalog::CatalogHint| before.capture == hint.capture) {
@@ -290,7 +294,9 @@ impl Files {
             }
             selection.context.push(capture);
         }
-        if selection.catalogs.is_empty() && left_out.is_empty() {
+        if dropped {
+            selection.issue(SynthesisContextIssue::CatalogDropped);
+        } else if selection.catalogs.is_empty() && left_out.is_empty() {
             selection.issue(SynthesisContextIssue::CatalogNotRetainedAsOf);
         }
         let plan = ContextPlan {

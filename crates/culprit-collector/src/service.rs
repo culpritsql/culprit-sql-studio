@@ -8,7 +8,7 @@ use culprit_protocol::{
     FleetScheduleRetry, HeldCaptures, MonitoringEnrollmentSummary, MonitoringGap, QuarantineCounts, RangeDomain,
     RecoveredQuarantine, TelemetryStream,
 };
-use std::{path::PathBuf, time::Duration};
+use std::{collections::BTreeMap, path::PathBuf, time::Duration};
 use tokio_util::sync::CancellationToken;
 
 /// The two independent delivery journals whose quarantines remain visible at startup.
@@ -91,6 +91,11 @@ pub trait ServiceReporter: Sync {
     }
     /// What earlier runs left of this connection waits for an operator. Told once, when a run starts.
     fn captures_held(&self, _connection: &str, _held: HeldCaptures) -> Result<()> {
+        Ok(())
+    }
+    /// So many kinds of saved capture are missing for each connection because the outbox needed the room. Checks that
+    /// need them have no answer until the next one is saved.
+    fn outbox_context_dropped(&self, _kinds: &BTreeMap<String, u32>) -> Result<()> {
         Ok(())
     }
     /// An operator gave these up while no collector was running. Each is reported once.

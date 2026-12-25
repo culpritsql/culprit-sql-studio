@@ -21,6 +21,7 @@ fn empty_outbox() -> OutboxStatus {
         unfinished: 0,
         connection_controls_pending: 0,
         charged_bytes: 0,
+        dropped_context: Default::default(),
         entries: vec![],
         next_cursor: None,
     }

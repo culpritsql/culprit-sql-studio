@@ -72,6 +72,7 @@ pub(super) fn select(conn: &JournalRead<'_>, primary: &SynthesisCapture) -> Resu
     let Some(scope_key) = scope(primary.source())? else { return Ok(CatalogSelection::UnknownScope) };
     let as_of = culprit_model::parse_utc_instant(primary.collected_from()).map_err(|_| locate_error!(integrity()))?;
     let candidates = heads::select(conn, &scope_key)?;
+    let dropped = !heads::dropped(conn, &scope_key)?.is_empty();
     let mut selected = Vec::new();
     let mut families = std::collections::BTreeMap::<String, u32>::new();
     for hint in candidates {
@@ -94,14 +95,21 @@ pub(super) fn select(conn: &JournalRead<'_>, primary: &SynthesisCapture) -> Resu
             continue;
         }
         *count += 1;
-        selected.push(CatalogHint { capture, source, from, until, family: retained_family });
+        selected.push((*count, CatalogHint { capture, source, from, until, family: retained_family }));
     }
-    Ok(CatalogSelection::Known(selected))
+    // The newest of each kind first, so an older version takes no place that another kind needs.
+    selected.sort_by_key(|(version, _)| *version);
+    let catalogs = selected.into_iter().map(|(_, hint)| hint).collect();
+    Ok(CatalogSelection::Known { catalogs, dropped })
 }
 
 pub(super) enum CatalogSelection {
     UnknownScope,
-    Known(Vec<CatalogHint>),
+    Known {
+        catalogs: Vec<CatalogHint>,
+        /// Whether another kind has no entry because the queue needed its room.
+        dropped: bool,
+    },
 }
 pub(super) type CatalogHint = heads::Hint;
 

@@ -208,6 +208,11 @@ fn unconfirmed_text(captures: u32) -> String {
     culprit_model::t!("outbox.unconfirmed", count = culprit_model::format::count(f64::from(captures)))
 }
 
+fn dropped_context_text(connection: &str, kinds: u32) -> String {
+    let count = culprit_model::format::count(f64::from(kinds));
+    culprit_model::t!("outbox.context_dropped", connection = connection, count = count)
+}
+
 fn print_notice(notice: &SourceNotice, out: &Out) -> Result<()> {
     match notice {
         SourceNotice::Wait(wait) => print_wait(wait, out),
@@ -567,6 +572,15 @@ impl ServiceReporter for Reporter<'_> {
             Ok(())
         }
     }
+    fn outbox_context_dropped(&self, kinds: &BTreeMap<String, u32>) -> Result<()> {
+        if self.out.format() == Format::Json {
+            return self.out.event(serde_json::json!({"kind":"outbox-context-dropped","kinds":kinds}));
+        }
+        for (connection, kinds) in kinds {
+            self.out.warning(&dropped_context_text(connection, *kinds));
+        }
+        Ok(())
+    }
     fn collection(&self, event: &FleetCollectionEvent) -> Result<()> {
         if event.refused_followup.as_ref().is_some_and(|refused| refused.repeated) {
             return Ok(());
@@ -906,22 +920,26 @@ mod tests {
         let full = culprit_model::error_detail::OutboxProblem::CapturesFull.error();
         reporter.outbox_full(&full, HeldCaptures { unconfirmed: 2, quarantined: 3 }).unwrap();
         reporter.outbox_unconfirmed(2).unwrap();
+        reporter.outbox_context_dropped(&[("shop".to_owned(), 3)].into()).unwrap();
         let lasted = std::time::Duration::from_secs(600);
         reporter.archive(Some(ArchiveOutage { lasted, collecting: true, sign_in: None })).unwrap();
         reporter.archive(None).unwrap();
         let signed_out = ArchiveOutage { lasted, collecting: false, sign_in: Some("no token".into()) };
         reporter.archive(Some(signed_out.clone())).unwrap();
         let records = read_events(output);
-        assert_eq!(records.len(), 5);
-        assert_eq!((&records[4]["collecting"], &records[4]["sign_in"]), (&false.into(), &"no token".into()));
+        assert_eq!(records.len(), 6);
+        assert_eq!((&records[5]["collecting"], &records[5]["sign_in"]), (&false.into(), &"no token".into()));
         assert!(archive_outage(&signed_out).contains("can't sign in to the archive"));
         assert!(archive_outage(&signed_out).ends_with("no token"));
-        assert_eq!(records[2], serde_json::json!({"kind":"archive-unreachable","seconds":600,"collecting":true}));
-        assert_eq!(records[3], serde_json::json!({"kind":"archive-reachable"}));
+        assert_eq!(records[2], serde_json::json!({"kind":"outbox-context-dropped","kinds":{"shop":3}}));
+        assert_eq!(records[3], serde_json::json!({"kind":"archive-unreachable","seconds":600,"collecting":true}));
+        assert_eq!(records[4], serde_json::json!({"kind":"archive-reachable"}));
         assert_eq!(records[0]["kind"], "outbox-full");
         assert_eq!((&records[0]["unconfirmed"], &records[0]["quarantined"]), (&2.into(), &3.into()));
         assert_eq!(records[0]["detail"], serde_json::json!(full.detail));
         assert_eq!(records[1], serde_json::json!({"kind":"outbox-unconfirmed","captures":2}));
+        let text = dropped_context_text("shop", 3);
+        assert!(text.contains("`shop`") && text.contains(": 3.") && text.contains("raise the `limits`"), "{text}");
         let text = unconfirmed_text(2);
         assert!(text.contains(": 2.") && text.contains("`culprit collect admission acknowledge OBSERVATION"), "{text}");
     }

@@ -5,6 +5,7 @@ use culprit_model::{
     error::ErrorDiagnostic,
 };
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use ts_rs::TS;
 
 use crate::{CollectionStatus, QuarantineCounts, TelemetryRange};
@@ -53,6 +54,8 @@ pub struct OutboxHealthSample {
     pub unconfirmed_sources: u32,
     pub unfinished: u32,
     pub quarantine_rules: QuarantineCounts,
+    /// For each connection, how many kinds of saved capture its analyses miss because the outbox needed the room.
+    pub dropped_context: BTreeMap<String, u32>,
 }
 
 pub trait OutboxHealthStatus {

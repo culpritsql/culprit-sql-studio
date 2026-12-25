@@ -118,6 +118,7 @@
   "outbox.bytes_full": "The telemetry outbox has reached its byte limit.",
   "outbox.capacity": "This entry exceeds a fixed limit of the telemetry outbox.",
   "outbox.captures_full": "The telemetry outbox has reached its capture limit.",
+  "outbox.context_dropped": "Kinds of saved capture that analyses of `{connection}` miss because the telemetry outbox needed the room: {count}. Checks that need them have no answer until the next one is saved. If this goes on, raise the `limits` of the outbox.",
   "outbox.damaged": "{file} in the telemetry outbox is damaged, so the collector stops. To go on without this capture, run `culprit collect outbox discard` for {observation} with `--quarantined`, then start the collector again.",
   "outbox.diagnosis_refused_clock": "The server clock of {connection} went back. This sample stays in the archive but changes no incident. Ongoing incidents continue once the clock has caught up.",
   "outbox.diagnosis_refused_content": "A sample of {connection} could not be analyzed (rule {rule}). It stays in the archive without a diagnosis.",

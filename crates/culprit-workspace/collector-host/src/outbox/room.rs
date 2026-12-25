@@ -26,8 +26,14 @@ impl Space {
     pub fn for_read(budget: &CollectionBudget) -> Self {
         Self::capture(u64::from(budget.total_bytes) + CAPTURE_ALLOWANCE + MAX_REQUEST_BYTES as u64)
     }
-    const fn and(self, other: Self) -> Self {
+    pub(super) const fn and(self, other: Self) -> Self {
         self.and_each(1, other)
+    }
+    pub(super) const fn without(self, other: Self) -> Self {
+        Self { captures: self.captures.saturating_sub(other.captures), bytes: self.bytes.saturating_sub(other.bytes) }
+    }
+    pub(super) const fn fits_in(self, room: Self) -> bool {
+        self.captures <= room.captures && self.bytes <= room.bytes
     }
     // A sum that overflows is over every limit, which is what the caller has to learn.
     const fn and_each(self, count: u32, other: Self) -> Self {
@@ -139,6 +145,11 @@ impl QueueRoom {
     /// Whether as much again would still fit. Only then the queue keeps more than its unfinished work needs.
     pub fn is_ample(&self) -> bool {
         self.fits(Entrant::Background, self.used).is_ok()
+    }
+
+    /// The same once these captures have left.
+    pub fn is_ample_without(&self, leaving: Space) -> bool {
+        Self { used: self.used.without(leaving), ..self.clone() }.is_ample()
     }
 
     /// Whether these limits still let the queue finish what it holds. Everything else leaves as soon as the archive has

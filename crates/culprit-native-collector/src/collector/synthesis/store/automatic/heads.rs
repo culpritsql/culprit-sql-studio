@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::collector::outbox::records::heads as stored;
+pub(super) use crate::collector::outbox::records::heads::dropped;
 use crate::collector::outbox::repository::{CaptureTx, JournalRead};
 use crate::collector::synthesis::MAX_SYNTHESIS_RETAINED_VERSIONS;
 use culprit_model::locate_error;

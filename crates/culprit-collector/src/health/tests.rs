@@ -59,9 +59,30 @@ pub(super) fn status(debts: u32) -> culprit_protocol::OutboxStatus<()> {
         unfinished: 0,
         connection_controls_pending: 0,
         charged_bytes: 0,
+        dropped_context: Default::default(),
         entries: vec![],
         next_cursor: None,
     }
+}
+
+#[test]
+fn each_connection_whose_saved_captures_had_to_go_for_room_has_a_line_until_none_is_missing() {
+    let health = health();
+    let lines = |dropped: &[(&str, u32)]| {
+        let mut status = status(0);
+        status.dropped_context = dropped.iter().map(|(connection, kinds)| ((*connection).to_owned(), *kinds)).collect();
+        health.outbox(&status).unwrap();
+        let metrics = String::from_utf8(health.reply().unwrap().metrics).unwrap();
+        metrics.lines().filter(|line| line.contains("dropped_context")).map(str::to_owned).collect::<Vec<_>>()
+    };
+    assert_eq!(
+        lines(&[("orders", 1), ("shop", 3)]),
+        [
+            "culprit_collector_outbox_dropped_context{connection=\"orders\"} 1",
+            "culprit_collector_outbox_dropped_context{connection=\"shop\"} 3"
+        ]
+    );
+    assert!(lines(&[]).is_empty());
 }
 
 #[test]

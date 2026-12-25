@@ -13,7 +13,7 @@ use culprit_protocol::{
     DeliveryEntry, DiagnosisRefusal, FleetCollectionEvent, FleetScheduleRetry, HeldCaptures,
     MonitoringEnrollmentSummary, MonitoringGap,
 };
-use std::{sync::Arc, time::Duration};
+use std::{collections::BTreeMap, sync::Arc, time::Duration};
 use tokio_util::sync::CancellationToken;
 
 const HEALTH_REFRESH_INTERVAL: Duration = Duration::from_secs(5);
@@ -71,6 +71,9 @@ impl ServiceReporter for ObservedReporter<'_> {
     fn captures_held(&self, connection: &str, held: HeldCaptures) -> Result<()> {
         self.delegate.captures_held(connection, held)
     }
+    fn outbox_context_dropped(&self, kinds: &BTreeMap<String, u32>) -> Result<()> {
+        self.delegate.outbox_context_dropped(kinds)
+    }
     fn collection(&self, event: &FleetCollectionEvent) -> Result<()> {
         let gap = self.health.collection(event)?;
         self.delegate.collection(event)?;
@@ -118,6 +121,7 @@ impl HealthSources {
         let health = observed.health;
         let (mut reported, mut unconfirmed) = (None::<(_, tokio::time::Instant)>, 0);
         let (mut archive, mut lost) = (ArchiveNotice::default(), LostAnswers::default());
+        let mut dropped = BTreeMap::new();
         while !cancellation.is_cancelled() {
             let silence = self.recovery.silence();
             let outage = silence.map(|silence| ArchiveOutage {
@@ -131,6 +135,12 @@ impl HealthSources {
                 observed.outbox_unconfirmed(status.unconfirmed_sources)?;
             }
             unconfirmed = status.unconfirmed_sources;
+            if status.dropped_context != dropped {
+                if !status.dropped_context.is_empty() {
+                    observed.outbox_context_dropped(&status.dropped_context)?;
+                }
+                dropped.clone_from(&status.dropped_context);
+            }
             let refusal = self.outbox.refusal();
             health.outbox_refusal(refusal.as_ref())?;
             if let Some(error) = refusal {

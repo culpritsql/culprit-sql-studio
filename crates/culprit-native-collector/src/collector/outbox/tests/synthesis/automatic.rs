@@ -744,6 +744,56 @@ async fn a_catalog_over_the_allowance_is_named_and_left_out_and_the_smaller_ones
 }
 
 #[tokio::test]
+async fn an_analysis_and_the_status_name_a_catalog_that_the_queue_had_no_room_for_until_the_next_one_is_saved() {
+    use crate::capture_fixtures::{
+        index_configuration::{IndexConfigurationCase, index_configuration_evidence},
+        table_temporal::TableTemporalCase,
+    };
+    let temp = tempfile::tempdir().unwrap();
+    let (root, mut outbox) = box_at(&temp);
+    let seen = Arc::new(Mutex::new(vec![]));
+    let observer = automatic(seen.clone(), None);
+    install(&mut outbox, &observer).await;
+    let (tables, rows) = catalog_with_native_incarnation(TableTemporalCase::Partial);
+    let mut history = source();
+    history.target = tables.target.clone();
+    captured_fixture(&mut outbox, tables.clone(), rows.clone()).await;
+    assert!(matches!(turn(&outbox, &observer).await, SynthesisTurn::Committed { .. }));
+    // A third of the queue in one entry is more than all entries together may hold.
+    let grow =
+        "UPDATE synthesis_context_heads SET bytes=(SELECT json_extract(limits_json,'$.max_bytes')/3 FROM metadata)";
+    let grown = outbox.files.run(|| move |files| Ok(files.journal.test_conn().execute(grow, []).unwrap())).await;
+    assert_eq!(grown.unwrap(), 1);
+    let (mut indexes, index_rows) = index_configuration_evidence(IndexConfigurationCase::Mixed);
+    indexes.target = tables.target.clone();
+    let indexes = captured_fixture(&mut outbox, indexes, index_rows).await;
+    let without = captured_fixture(&mut outbox, history.clone(), history_rows(&history)).await;
+    assert_eq!(outbox.status(1, None).await.unwrap().dropped_context, [("fixture".to_owned(), 1)].into());
+    for _ in 0..2 {
+        assert!(matches!(turn(&outbox, &observer).await, SynthesisTurn::Committed { .. }));
+    }
+    let again = captured_fixture(&mut outbox, tables, rows).await;
+    let with = captured_fixture(&mut outbox, history.clone(), history_rows(&history)).await;
+    assert!(outbox.status(1, None).await.unwrap().dropped_context.is_empty());
+    for _ in 0..2 {
+        assert!(matches!(turn(&outbox, &observer).await, SynthesisTurn::Committed { .. }));
+    }
+
+    let seen = seen.lock().unwrap();
+    let analysis = |manifest: &CollectionManifest| {
+        let found = seen.iter().find(|seen| seen.primary.capture == manifest.capture).unwrap();
+        (found.context.clone(), found.issues.clone())
+    };
+    let (context, issues) = analysis(&without);
+    assert_eq!(context, [original(&root, &indexes)]);
+    assert_eq!(issues, [SynthesisContextIssue::CatalogDropped]);
+    assert_eq!(issues[0].derived_issue(), culprit_model::derived_diagnosis::DerivedContextIssue::CatalogDropped);
+    let (context, issues) = analysis(&with);
+    assert_eq!(context, [original(&root, &again), original(&root, &indexes)]);
+    assert!(issues.is_empty(), "{issues:?}");
+}
+
+#[tokio::test]
 async fn newer_catalogs_and_changed_native_database_generations_are_not_substituted_for_missing_context() {
     use crate::capture_fixtures::table_temporal::TableTemporalCase;
     let temp = tempfile::tempdir().unwrap();

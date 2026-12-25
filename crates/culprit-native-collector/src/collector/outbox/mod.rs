@@ -679,10 +679,15 @@ impl Files {
         let limits = self.journal.limits();
         self.journal.with_conn(|conn| queue_room(conn, limits, self.store.poll))
     }
-    /// What may leave now, oldest first. The originals of open incidents only leave when the queue needs their room.
+    /// What may leave now, oldest first. The originals of open incidents, and what later analyses would read beside
+    /// their own capture, only leave when the queue needs their room.
     pub(crate) fn next_eviction(&mut self, limit: u32) -> Result<Vec<culprit_protocol::ArchivedCapture>> {
-        if !self.room()?.is_ample() {
-            self.journal.with_tx(records::diagnostics::release_open_incidents)?;
+        let room = self.room()?;
+        if !room.is_ample() {
+            self.journal.with_tx(|tx| {
+                records::diagnostics::release_open_incidents(tx)?;
+                records::heads::make_room(tx, &room, limit)
+            })?;
         }
         self.journal.next_eviction(limit)
     }

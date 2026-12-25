@@ -765,6 +765,11 @@ impl CollectorHealth {
             ] {
                 writeln!(body, "culprit_collector_outbox_{name} {count}").map_err(|_| locate_error!(metric_error()))?;
             }
+            for (connection, kinds) in &outbox.dropped_context {
+                let connection = label(connection);
+                writeln!(body, "culprit_collector_outbox_dropped_context{{connection=\"{connection}\"}} {kinds}")
+                    .map_err(|_| locate_error!(metric_error()))?;
+            }
         }
         readiness::write_metrics(&mut body, &reasons)?;
         Ok(HealthReply { ready: readiness::is_ready(&reasons), metrics: body.into_bytes() })

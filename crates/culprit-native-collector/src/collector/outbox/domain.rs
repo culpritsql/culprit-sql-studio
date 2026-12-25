@@ -68,6 +68,7 @@ pub(super) fn status(inventory: repository::Inventory<NativeCaptures>) -> Outbox
         unfinished: inventory.unfinished,
         connection_controls_pending: inventory.connection_controls_pending,
         charged_bytes: inventory.charged_bytes,
+        dropped_context: inventory.dropped_context,
         entries: inventory.entries.into_iter().map(entry).collect(),
         next_cursor: inventory.next_cursor,
     }

@@ -303,13 +303,13 @@ async fn later_retained_points_do_not_rewrite_an_already_frozen_missing_context(
 }
 
 #[tokio::test]
-async fn retained_native_points_and_catalogs_share_one_unchanged_head_and_pin_allowance() {
+async fn one_database_keeps_a_bounded_number_of_native_point_kinds_and_their_pins() {
     let temporary = tempfile::tempdir().unwrap();
     let (_, mut outbox) = box_at(&temporary);
     let observer = automatic(Arc::new(Mutex::new(vec![])), None);
     install(&mut outbox, &observer).await;
     let point = commit_pipeline_fixture(Case::Exact).originals.remove(1);
-    let cap = crate::collector::synthesis::MAX_SYNTHESIS_RETAINED_HEADS;
+    let cap = u32::try_from(crate::collector::synthesis::MAX_SYNTHESIS_RETAINED_KINDS).unwrap();
     assert_eq!(cap, 64);
     for index in 0..=cap {
         let mut source = point.source.clone();

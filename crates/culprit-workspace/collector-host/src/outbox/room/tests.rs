@@ -157,4 +157,9 @@ fn a_queue_is_ample_while_as_much_again_fits_beside_everything_that_it_owes() {
     assert!(queue(exact).is_ample());
     assert!(!queue(Space { captures: exact.captures - 1, ..exact }).is_ample());
     assert!(!queue(Space { bytes: exact.bytes - 1, ..exact }).is_ample());
+
+    let short = queue(Space { captures: exact.captures - 1, bytes: exact.bytes - 1 });
+    assert!(!short.is_ample_without(Space { captures: 1, bytes: 0 }), "the bytes are still missing");
+    assert!(!short.is_ample_without(Space { captures: 0, bytes: 1 }), "the slot is still missing");
+    assert!(short.is_ample_without(Space { captures: 1, bytes: 1 }));
 }

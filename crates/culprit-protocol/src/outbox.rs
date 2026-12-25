@@ -1,6 +1,7 @@
 //! Portable outbox limits, lifecycle, replay and recovery status.
 use culprit_model::CaptureIdentity;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use ts_rs::TS;
 
 const MIN_OUTBOX_BYTES: u64 = 1024 * 1024;
@@ -125,6 +126,8 @@ pub struct OutboxStatus<Req> {
     pub connection_controls_pending: u32,
     #[ts(type = "number")]
     pub charged_bytes: u64,
+    /// For each connection, how many kinds of saved capture its analyses miss because the outbox needed the room.
+    pub dropped_context: BTreeMap<String, u32>,
     pub entries: Vec<OutboxEntry<Req>>,
     pub next_cursor: Option<String>,
 }
@@ -175,6 +178,7 @@ impl<Req> crate::OutboxHealthStatus for OutboxStatus<Req> {
             unconfirmed_sources: self.unconfirmed_sources,
             unfinished: self.unfinished,
             quarantine_rules: self.quarantine_rules.clone(),
+            dropped_context: self.dropped_context.clone(),
         }
     }
 }
