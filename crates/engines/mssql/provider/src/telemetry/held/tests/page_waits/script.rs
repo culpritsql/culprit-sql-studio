@@ -132,9 +132,17 @@ pub(in crate::telemetry::held::tests) async fn population(read: &CaptureRead, se
                     key: page.request.key.clone(),
                     statement_identity: page.request.statement_identity.clone().unwrap(),
                 });
-                let requests = requests.collect();
-                let request = PagePopulation::Paired { original: Box::new(original.context), requests };
-                captures.push(capture(read, request, answers(), sources).await);
+                let requests: Vec<_> = requests.collect();
+                let request = || PagePopulation::Paired {
+                    original: Box::new(original.context.clone()),
+                    requests: requests.clone(),
+                };
+                captures.push(capture(read, request(), answers(), sources).await);
+                // Without the right to see tasks, the requests are asked for alone.
+                if matches!(waiting, Waiting::Request) {
+                    let refusing = ScriptedSession { refuses: Some("sys.dm_os_waiting_tasks"), ..answers() };
+                    captures.push(capture(read, request(), refusing, sources).await);
+                }
             }
         }
         _ if shared => {

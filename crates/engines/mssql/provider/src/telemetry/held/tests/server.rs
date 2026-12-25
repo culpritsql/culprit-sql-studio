@@ -4,13 +4,14 @@ use crate::instance::test_support::{epoch, metadata};
 use crate::read::{NativeRead, NativeStreamRead, ReadBatch, ReadError, ReadResult};
 use crate::resources::test_support::replace;
 use crate::value::{Rec, Val};
+use culprit_model::ErrorCode;
 use culprit_mssql_knowledge::plan_cache::reads::grants::fixture::platform;
 use culprit_mssql_knowledge::{
     activity::reads::page_server_reads::Availability,
     instance::AUTHORITY_CHECKS,
     local_source::{self, Detail},
     safety::Admission,
-    session::SqlServerSession,
+    session::{SqlServerSession, scripted::refusal},
     sql_parameter::SqlParameter,
 };
 use culprit_protocol::CollectionStop;
@@ -121,6 +122,7 @@ impl Server {
         ScriptedSession {
             server: self,
             answers,
+            refuses: None,
             query_limit: u32::MAX,
             sent: Vec::new(),
             stream: Vec::new(),
@@ -134,6 +136,8 @@ pub(in crate::telemetry) type Answer = (&'static [&'static str], Vec<Rec>);
 pub(in crate::telemetry) struct ScriptedSession {
     pub(super) server: Server,
     answers: Vec<Answer>,
+    /// The login lacks the right for every statement with this part.
+    pub(super) refuses: Option<&'static str>,
     pub(in crate::telemetry) query_limit: u32,
     pub(in crate::telemetry) sent: Vec<String>,
     stream: Vec<Rec>,
@@ -171,6 +175,9 @@ impl SqlServerSession for ScriptedSession {
         self.sent.push(sql.to_owned());
         if let Some(row) = self.server.proves(sql) {
             return Ok(vec![row]);
+        }
+        if self.refuses.is_some_and(|part| sql.contains(part)) {
+            return Err(refusal(ErrorCode::PermissionDenied, 300));
         }
         let asked = parameters.iter().fold(sql.to_owned(), |asked, parameter| match parameter {
             SqlParameter::Text(text) => asked + "\n" + text,
