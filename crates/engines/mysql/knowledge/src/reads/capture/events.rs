@@ -121,6 +121,8 @@ impl DatabaseQuery for DeadlockHistory {
             observed_at: after.connection.at,
             retained_from: None,
             history_complete: false,
+            read_until: None,
+            next: None,
             unavailable_error: None,
         };
 

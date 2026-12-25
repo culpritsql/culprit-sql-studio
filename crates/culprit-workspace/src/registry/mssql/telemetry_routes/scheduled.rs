@@ -97,7 +97,7 @@ fn request(recipe: &RecipeDescriptor, subject: RecipeSubject) -> CollectionReque
                 CollectionSelection::QueryHistory { from, until: "2020-01-01T07:00:00Z".into() }
             }
             TelemetryCollection::ResourceHistory => CollectionSelection::ResourceHistory { from, until },
-            TelemetryCollection::DeadlockHistory => CollectionSelection::DeadlockHistory { from, until },
+            TelemetryCollection::DeadlockHistory => CollectionSelection::DeadlockHistory { from, until, after: None },
             TelemetryCollection::Activity => CollectionSelection::plain_activity(),
             TelemetryCollection::Snapshot(dataset) => CollectionSelection::plain_snapshot(dataset),
             other => panic!("the collector doesn't schedule {other:?}"),

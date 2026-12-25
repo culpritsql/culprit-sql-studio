@@ -13,6 +13,7 @@ use crate::backup_history;
 use crate::catalog::capture::{CatalogRead, INDEX_OPERATIONS_SOURCE};
 use crate::catalog::reads::{columnstore_rowgroups, full_text_populations, missing_indexes, table_memory};
 use crate::dataset::MssqlDataset;
+use crate::deadlock_history::reads::{database, system_health};
 use crate::focused_recipe::{self, MssqlFocusedRecipeKind};
 use crate::local_point;
 use crate::local_source::Detail;
@@ -97,7 +98,10 @@ pub enum Selects {
     /// What a server retained over a window.
     QueryHistory,
     ResourceHistory,
-    DeadlockHistory,
+    /// Its events reach the source at most this long after they happened.
+    DeadlockHistory {
+        late_by_seconds: u32,
+    },
 }
 
 /// The native request that answers a recipe. Workspace opens each one, and recipes can share it.
@@ -151,6 +155,11 @@ impl CaptureRead {
     /// on the actual source before any of its evidence can be published.
     pub fn advertised_on(&self, edition: i64) -> bool {
         self.editions.is_empty() || self.editions.contains(&edition)
+    }
+
+    /// How long after it happened an event can still reach the source of this read.
+    pub fn late_by_seconds(&self) -> u32 {
+        if let Selects::DeadlockHistory { late_by_seconds } = self.selects { late_by_seconds } else { 0 }
     }
 
     const fn runs_on_shared_resource(&self) -> bool {
@@ -248,7 +257,7 @@ pub const DECLARED: &[CaptureRead] = &[
         id: "mssql.deadlock-history",
         version: 4,
         purpose: RecipePurpose::Baseline,
-        selects: Selects::DeadlockHistory,
+        selects: Selects::DeadlockHistory { late_by_seconds: database::LATE_BY_SECONDS },
         subjects: &[RecipeSubject::Database],
         editions: &[],
         sources: &[culprit_model::coverage::sources::DEADLOCKS],
@@ -264,9 +273,9 @@ pub const DECLARED: &[CaptureRead] = &[
     },
     CaptureRead {
         id: "mssql.system-health-deadlocks",
-        version: 3,
+        version: 4,
         purpose: RecipePurpose::Baseline,
-        selects: Selects::DeadlockHistory,
+        selects: Selects::DeadlockHistory { late_by_seconds: system_health::LATE_BY_SECONDS },
         subjects: &[RecipeSubject::Shared(SharedResourceKind::Instance)],
         editions: platform::INSTANCE_RESOURCE_EDITIONS,
         sources: &[culprit_model::coverage::sources::DEADLOCKS],

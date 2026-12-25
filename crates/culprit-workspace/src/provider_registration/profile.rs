@@ -33,6 +33,7 @@ fn a_measured_profile_cannot_authorize_a_changed_recipe_with_the_same_receipt() 
     let mut recipe = RecipeDescriptor {
         id: receipt.recipe_id.clone(),
         version: receipt.recipe_version,
+        late_by_seconds: 0,
         purpose: receipt.purpose,
         selector: receipt.selector.clone(),
         subjects: vec![culprit_protocol::recipes::RecipeSubject::Database],

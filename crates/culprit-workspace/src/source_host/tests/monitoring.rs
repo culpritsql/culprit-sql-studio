@@ -941,6 +941,18 @@ fn standard_builtin_mssql_enrollment_needs_no_operator_receipt_and_never_constru
             "mssql.system-health-deadlocks",
         ]
     );
+    // The recipe says how late its events can be, so each poll covers that time once more.
+    let covered_twice = |target: &str| {
+        let targets = &with_instance.inventory.as_ref().unwrap().targets;
+        let schedules = targets.iter().filter(|it| it.id == target).flat_map(|it| &it.schedules);
+        let seconds = schedules.filter_map(|schedule| match schedule.collection {
+            ScheduledCollection::DeadlockHistory { overlap_seconds, .. } => Some(overlap_seconds),
+            _ => None,
+        });
+        seconds.collect::<Vec<_>>()
+    };
+    assert_eq!(covered_twice("fixture-instance"), [180]);
+    assert_eq!(covered_twice(&config.inventory.targets[0].id), [0]);
 
     let mut pool = config.inventory.targets[0].clone();
     pool.id = "fixture-pool".into();

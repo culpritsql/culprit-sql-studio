@@ -253,6 +253,7 @@ fn probe_recipe() -> culprit_core::telemetry::RecipeDescriptor {
     culprit_core::telemetry::RecipeDescriptor {
         id: PROBE_RECIPE.into(),
         version: 1,
+        late_by_seconds: 0,
         purpose: culprit_protocol::RecipePurpose::Baseline,
         selector: culprit_core::telemetry::RecipeSelector::Collection(baseline_request().selection.collection()),
         subjects: vec![culprit_protocol::recipes::RecipeSubject::Database],

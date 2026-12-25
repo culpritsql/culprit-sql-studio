@@ -41,6 +41,7 @@ pub(super) fn telemetry_recipes() -> Vec<RecipeDescriptor> {
             let mut recipe = RecipeDescriptor {
                 id: declared.id.into(),
                 version: declared.version,
+                late_by_seconds: 0,
                 purpose,
                 selector,
                 subjects: vec![subject],

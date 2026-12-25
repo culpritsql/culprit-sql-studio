@@ -612,7 +612,7 @@ mod tests {
         for selection in [
             CollectionSelection::QueryHistory { from: from.into(), until: until.into() },
             CollectionSelection::ResourceHistory { from: from.into(), until: until.into() },
-            CollectionSelection::DeadlockHistory { from: from.into(), until: until.into() },
+            CollectionSelection::DeadlockHistory { from: from.into(), until: until.into(), after: None },
         ] {
             assert_eq!(interval(selection), Some(ReadInterval { from: from.into(), until: until.into() }));
         }

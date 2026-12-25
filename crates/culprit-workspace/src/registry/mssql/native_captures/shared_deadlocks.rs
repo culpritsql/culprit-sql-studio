@@ -40,38 +40,46 @@ struct Capture {
     queries: u32,
     constructor_queries: u32,
     emitter_control: Option<&'static str>,
+    /// How many deadlocks the next poll found, in files to which nothing was added.
+    found_again: Option<usize>,
+}
+
+async fn read(source: &mut TelemetrySource) -> Result<(CollectionDescription, Vec<TelemetryRecord>)> {
+    let description = source.describe().await?;
+    let mut records = Vec::new();
+    let mut cursor = None;
+    loop {
+        let CollectionRead::Page { records: page, next_cursor } =
+            source.read_page(TelemetryStream::DeadlockEvents, cursor.as_deref()).await?
+        else {
+            return Err(invalid_source());
+        };
+        records.extend(page);
+        cursor = next_cursor;
+        if cursor.is_none() {
+            return Ok((description, records));
+        }
+    }
 }
 
 async fn capture(fixture: &SystemHealthFixture, case: Case) -> Result<Capture> {
     let (provider, instance, until) = fixture.shared_history_origin().await?;
     let end = culprit_model::parse_utc_instant(&until).map_err(|_| invalid_source())?;
-    let requested = CollectionRequest {
+    let mut requested = CollectionRequest {
         subject: CollectionSubject::Shared { resource: instance },
         selection: CollectionSelection::DeadlockHistory {
             from: (end - chrono::Duration::minutes(1)).to_rfc3339(),
             until,
+            after: None,
         },
         budget: bounded("mssql.system-health-deadlocks", &CollectionBudget::default()),
     };
-    let mut source = MssqlBinding(provider).telemetry_source(TelemetryRequest::Ordinary(&requested))?;
+    let provider = MssqlBinding(provider);
+    let mut source = provider.telemetry_source(TelemetryRequest::Ordinary(&requested))?;
     let constructor_queries = source.query_count();
     let mut emitter_control = None;
     let observed = AssertUnwindSafe(async {
-        let description = source.describe().await?;
-        let mut records = Vec::new();
-        let mut cursor = None;
-        loop {
-            let CollectionRead::Page { records: page, next_cursor } =
-                source.read_page(TelemetryStream::DeadlockEvents, cursor.as_deref()).await?
-            else {
-                return Err(invalid_source());
-            };
-            records.extend(page);
-            cursor = next_cursor;
-            if cursor.is_none() {
-                break;
-            }
-        }
+        let (description, records) = read(source.as_mut()).await?;
         if !matches!(case, Case::InFolder) {
             fixture.cycle_and_stop_emitter().await?;
             emitter_control = Some("stop-start-stop-acknowledged");
@@ -87,7 +95,18 @@ async fn capture(fixture: &SystemHealthFixture, case: Case) -> Result<Capture> {
         Ok(result) => result,
         Err(panic) => std::panic::resume_unwind(panic),
     };
+    let mut found_again = None;
+    if let (Ok((description, ..)), CollectionSelection::DeadlockHistory { after, .. }) =
+        (&observed, &mut requested.selection)
+    {
+        *after = description.observation.events().and_then(|events| events.next.clone());
+        let mut source = provider.telemetry_source(TelemetryRequest::Ordinary(&requested))?;
+        let next = read(source.as_mut()).await;
+        assert_eq!(source.close().await, SourceShutdown::Quiescent);
+        found_again = Some(next?.1.len());
+    }
     Ok(Capture {
+        found_again,
         observed,
         shutdown,
         metrics: source.read_metrics(),
@@ -117,7 +136,7 @@ async fn run(case: Case) {
         "records":captured.observed.as_ref().ok().map(|observed|&observed.1),
         "error":captured.observed.as_ref().err().map(|error|error.code),
         "fixture_native_owner_preparation_queries":2,"administrative_fixture_setup_in_source_metrics":false,
-        "production_admission":"unqualified","native_cpu_io_cost_qualified":false,"server_file_scan_work_bounded":false,
+        "production_admission":"unqualified","native_cpu_io_cost_qualified":false,"found_again":captured.found_again,
     });
     save_cost_receipt(&receipt_directory(), case.name(), &receipt)
         .expect("retain source outcome privately after settlement and restoration");
@@ -130,7 +149,8 @@ async fn run(case: Case) {
     match case {
         Case::Absolute | Case::Name => {
             // Reader dispatches and the separately reserved connection SET slot have different owners.
-            assert_eq!(captured.queries, 8);
+            assert_eq!(captured.queries, 7);
+            assert_eq!(captured.found_again, Some(0), "the next poll goes on behind the deadlock");
             assert_eq!(
                 bounded("mssql.system-health-deadlocks", &CollectionBudget::default()).max_queries,
                 captured.queries + 1

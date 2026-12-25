@@ -94,13 +94,12 @@ fn bind_descriptor(registration: &Registration) -> RecipeDescriptor {
     RecipeDescriptor {
         id: registration.id.into(),
         version: registration.version,
+        late_by_seconds: 0,
         purpose: registration.purpose,
         selector: selector.clone(),
         subjects: vec![registration.subject],
         budget: registration.limit.clone(),
-        admission: builtin_safety::policy(registration, selector)
-            .map(|policy| RecipeAdmission::BuiltinSafety(Box::new(policy)))
-            .unwrap_or(RecipeAdmission::Unqualified),
+        admission: RecipeAdmission::builtin(builtin_safety::policy(registration, selector)),
     }
 }
 fn accepts(registration: &Registration, request: &CollectionRequest) -> bool {

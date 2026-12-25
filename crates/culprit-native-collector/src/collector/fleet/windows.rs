@@ -81,7 +81,7 @@ pub(super) fn request(
             if matches!(schedule.collection, ScheduledCollection::ResourceHistory { .. }) {
                 CollectionSelection::ResourceHistory { from, until }
             } else {
-                CollectionSelection::DeadlockHistory { from, until }
+                CollectionSelection::DeadlockHistory { from, until, after: checkpoint.events.clone() }
             }
         }
         ScheduledCollection::QueryHistory { .. } => return Err(locate_error!(state_failed())),

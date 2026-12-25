@@ -103,6 +103,11 @@ pub enum RecipeAdmission<S, Scope, Work> {
 }
 
 impl<S: RecipeSelection> RecipeAdmission<S, S::Scope, S::Work> {
+    /// Without a policy of its engine, nobody has said that the cost of a recipe is acceptable.
+    pub fn builtin(policy: Option<BuiltinRecipeSafety<S>>) -> Self {
+        policy.map_or(Self::Unqualified, |policy| Self::BuiltinSafety(Box::new(policy)))
+    }
+
     pub fn matches_component(&self, component: &culprit_model::ComponentVersion) -> bool {
         match self {
             Self::Unqualified => false,
@@ -117,6 +122,8 @@ impl<S: RecipeSelection> RecipeAdmission<S, S::Scope, S::Work> {
 pub struct RecipeDescriptor<S, Scope, Work> {
     pub id: String,
     pub version: u32,
+    /// How long after it happened an event can still reach the source. Each window of events covers this time once more.
+    pub late_by_seconds: u32,
     pub purpose: RecipePurpose,
     pub selector: S,
     pub subjects: Vec<RecipeSubject>,

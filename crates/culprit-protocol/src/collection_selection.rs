@@ -50,6 +50,10 @@ pub enum CollectionSelection<D, Row, Target, Focus, Execution> {
     DeadlockHistory {
         from: String,
         until: String,
+        /// Where the read before this one said that it goes on.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        after: Option<String>,
     },
     Activity {
         #[serde(skip_serializing_if = "Option::is_none")]

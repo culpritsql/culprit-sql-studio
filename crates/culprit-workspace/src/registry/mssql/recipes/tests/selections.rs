@@ -228,7 +228,7 @@ pub(super) fn selection(selector: RecipeSelector) -> CollectionSelection {
             CollectionSelection::ResourceHistory { from, until }
         }
         RecipeSelector::Collection(TelemetryCollection::DeadlockHistory) => {
-            CollectionSelection::DeadlockHistory { from, until }
+            CollectionSelection::DeadlockHistory { from, until, after: None }
         }
         RecipeSelector::Collection(TelemetryCollection::Activity) => CollectionSelection::plain_activity(),
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(

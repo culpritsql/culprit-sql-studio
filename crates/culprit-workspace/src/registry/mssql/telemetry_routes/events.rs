@@ -38,6 +38,7 @@ fn db_request() -> CollectionRequest {
         selection: CollectionSelection::DeadlockHistory {
             from: "2020-01-01T06:00:00Z".into(),
             until: "2020-01-01T06:01:00Z".into(),
+            after: None,
         },
         budget: CollectionBudget { page_rows: 1, ..Default::default() },
     }
@@ -56,6 +57,7 @@ fn shared_request() -> CollectionRequest {
         selection: CollectionSelection::DeadlockHistory {
             from: "2020-01-01T06:00:00Z".into(),
             until: "2020-01-01T06:01:00Z".into(),
+            after: None,
         },
         budget: CollectionBudget { page_rows: 1, ..Default::default() },
     }
@@ -169,12 +171,24 @@ fn shared_event_xml(at: &str) -> String {
 }
 
 fn file_row(at: &str, xml: &str) -> NativeRow {
+    let file = || Val::Text("/var/opt/mssql/log/system_health_0_134388425128000000.xel".into());
     NativeRow::of(&[
-        ("file_name", Val::Text("/var/opt/mssql/log/system_health_0_134388425128000000.xel".into())),
+        ("end_path", file()),
+        ("end_offset", Val::Int(512)),
+        ("missing_until", Val::Null),
+        ("event_path", file()),
+        ("event_start", Val::Null),
+        ("file_name", file()),
         ("file_offset", Val::Int(512)),
         ("at", Val::Text(at.into())),
+        ("event_bytes", Val::Int(xml.encode_utf16().count() as i64 * 2)),
         ("event_xml", Val::Text(xml.into())),
     ])
+}
+
+/// The files were read to their end, and there was no deadlock.
+fn no_file_row() -> NativeRow {
+    replace(&file_row("", ""), &[("event_path", Val::Null)])
 }
 
 fn shared_rows() -> Vec<NativeRow> {
@@ -184,18 +198,12 @@ fn shared_rows() -> Vec<NativeRow> {
     vec![file_row(at, &named), file_row("2020-01-01T06:00:01.1234568Z", &unnamed)]
 }
 
-fn shared_replies(
-    events: Vec<NativeRow>,
-    verified: Vec<NativeRow>,
-    final_configuration: Vec<NativeRow>,
-    final_instance: NativeRow,
-) -> Replies {
+fn shared_replies(events: Vec<NativeRow>, final_configuration: Vec<NativeRow>, final_instance: NativeRow) -> Replies {
     vec![
         Ok(vec![instance_metadata()]),
         Ok(vec![instance_epoch(100)]),
         Ok(vec![shared_configuration()]),
         Ok(events),
-        Ok(verified),
         Ok(final_configuration),
         Ok(vec![replace(&final_instance, &[("observed_at", Val::Text("2020-01-01T06:03:00Z".into()))])]),
         Ok(vec![instance_epoch(100)]),
@@ -264,7 +272,7 @@ pub(super) fn approved_database_replies(physical: &str, created: &str, event: St
 #[cfg(feature = "collector")]
 pub(super) fn quiet_replies(shared: bool) -> Replies {
     if shared {
-        shared_replies(vec![], vec![], vec![shared_configuration()], instance_metadata())
+        shared_replies(vec![no_file_row()], vec![shared_configuration()], instance_metadata())
     } else {
         approved_database_replies("physical", "2020-01-01T05:00:00.6133333", db_event(1))
     }
@@ -375,11 +383,8 @@ async fn unconfigured_database_session_records_unavailable_coverage_under_standa
 #[tokio::test]
 async fn shared_original_source_keeps_named_other_and_unresolved_graphs_without_a_database_owner_or_complete_history() {
     let rows = shared_rows();
-    let (mut source, trace) = source(
-        shared_replies(rows.clone(), rows, vec![shared_configuration()], instance_metadata()),
-        &shared_request(),
-        None,
-    );
+    let (mut source, trace) =
+        source(shared_replies(rows, vec![shared_configuration()], instance_metadata()), &shared_request(), None);
     assert_eq!(source.query_count(), 0);
     let description = source.describe().await.unwrap();
     let records = drain_stream(source.as_mut(), TelemetryStream::DeadlockEvents).await;
@@ -405,11 +410,36 @@ async fn shared_original_source_keeps_named_other_and_unresolved_graphs_without_
     )));
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
-    assert_eq!(source.query_count(), 8);
+    assert_eq!(source.query_count(), 7);
     assert!(trace.calls().iter().all(|call| !call.sql.contains("sys.dm_xe_sessions")));
     assert_eq!(trace.close_count(), 1);
     assert!(trace.calls().iter().all(|call| !call.sql.contains("dm_xe_session_targets")));
     assert!(trace.calls().iter().all(|call| !call.sql.contains("dm_xe_database_session_targets")));
+}
+
+/// A window covers the end of the last one once more, because SQL Server writes some deadlocks late.
+#[tokio::test]
+async fn a_deadlock_in_two_windows_is_reported_once_and_has_one_id_if_the_collector_forgot_the_first() {
+    let read = async |until: &str, position: Option<String>| {
+        let mut request = shared_request();
+        let CollectionSelection::DeadlockHistory { until: end, after, .. } = &mut request.selection else { panic!() };
+        (*end, *after) = (until.into(), position);
+        let replies = shared_replies(shared_rows(), vec![shared_configuration()], instance_metadata());
+        let (mut source, _) = source(replies, &request, None);
+        let description = source.describe().await.unwrap();
+        let next = description.observation.events().unwrap().next.clone();
+        let records = drain_stream(source.as_mut(), TelemetryStream::DeadlockEvents).await;
+        assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
+        let ids = records.into_iter().map(|record| export_roundtrip(&description, until, record).record_id.unwrap());
+        (ids.collect::<Vec<_>>(), next)
+    };
+    let (first, position) = read("2020-01-01T06:01:00Z", None).await;
+    assert_eq!(first.len(), 2);
+    let (second, _) = read("2020-01-01T06:01:50Z", position).await;
+    assert_eq!(second, <[String; 0]>::default());
+    // Both warehouses keep one row for each of these IDs.
+    let (forgotten, _) = read("2020-01-01T06:01:50Z", None).await;
+    assert_eq!(forgotten, first);
 }
 
 #[test]

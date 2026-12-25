@@ -73,7 +73,7 @@ mod tests {
         let upper = CollectionBudget::upper_limits();
         let declared = |id| native::DECLARED.iter().find(|read| read.id == id).unwrap();
         for (recipe, expected_native_queries) in [
-            (declared("mssql.system-health-deadlocks"), 8),
+            (declared("mssql.system-health-deadlocks"), 7),
             (declared("mssql.deadlock-history"), 12),
             (declared("mssql.tables"), 34),
             (declared("mssql.indexes"), 34),

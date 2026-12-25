@@ -6,10 +6,10 @@ use culprit_model::{Error, ErrorCode, Result, t};
 /// order of time. If a server doesn't list them, one pattern stands for all of them: the same events for more work.
 pub(crate) const FILES: &str = r"@log nvarchar(260)=CONVERT(nvarchar(260),SERVERPROPERTY(N'ErrorLogFileName'));
 DECLARE @folder nvarchar(260)=CASE WHEN @P2=N'' THEN LEFT(@log,LEN(@log)-PATINDEX(N'%[\/]%',REVERSE(@log))+1) ELSE @P2 END;
-DECLARE @files TABLE(path nvarchar(260) PRIMARY KEY,bytes bigint);
-BEGIN TRY INSERT @files EXEC sys.sp_executesql N'SELECT /* culprit */ full_filesystem_path,size_in_bytes FROM sys.dm_os_enumerate_filesystem(@folder,@name)',
+DECLARE @files TABLE(path nvarchar(260) PRIMARY KEY,bytes bigint,written datetime2);
+BEGIN TRY INSERT @files EXEC sys.sp_executesql N'SELECT /* culprit */ full_filesystem_path,size_in_bytes,last_write_time FROM sys.dm_os_enumerate_filesystem(@folder,@name)',
  N'@folder nvarchar(260),@name nvarchar(260)',@folder,@P3; END TRY BEGIN CATCH END CATCH;
-IF NOT EXISTS(SELECT * FROM @files) INSERT @files VALUES(@P2+@P3,NULL);";
+IF NOT EXISTS(SELECT * FROM @files) INSERT @files VALUES(@P2+@P3,NULL,NULL);";
 
 /// The names of the files that SQL Server makes from the configured one.
 pub(crate) fn configured_pattern(path: &str) -> Result<String> {

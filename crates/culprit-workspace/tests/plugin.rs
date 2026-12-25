@@ -43,6 +43,7 @@ fn a_runtime_provider_lists_its_own_recipes_without_a_compiled_provider_or_facto
     let declaration = RecipeDescriptor {
         id: "external.focused-page".into(),
         version: 1,
+        late_by_seconds: 0,
         purpose: RecipePurpose::Investigation,
         selector: RecipeSelector::Focused(FocusedRecipeKind::Mssql(
             culprit_mssql_portable::capture::MssqlFocusedRecipeKind::PageWait,

@@ -42,6 +42,7 @@ fn settings_read() -> RecipeDescriptor {
     RecipeDescriptor {
         id: "seventh.settings".into(),
         version: 1,
+        late_by_seconds: 0,
         purpose: RecipePurpose::Baseline,
         selector: RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Settings)),
         subjects: vec![RecipeSubject::Database],

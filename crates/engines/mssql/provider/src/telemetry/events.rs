@@ -38,6 +38,7 @@ impl DeadlockSelection {
         subject: &CollectionSubject,
         from: &str,
         until: &str,
+        after: Option<&str>,
         budget: &CollectionBudget,
         profiled: bool,
     ) -> Result<Self> {
@@ -48,7 +49,7 @@ impl DeadlockSelection {
             shared_budget(budget)
         };
         let bounded = crate::capture_budgets::approved(profiled, budget, bounded)?;
-        EventRequest::new(subject, from, until, bounded).map(Self)
+        EventRequest::new(subject, from, until, after, bounded).map(Self)
     }
 }
 pub type DeadlockCapture = Box<
@@ -168,8 +169,22 @@ fn fixture_with_approval<R: NativeRead>(
     port: u16,
     approval: Option<ActivityApproval>,
 ) -> Result<EventReader<R>> {
-    let selection = DeadlockSelection::new(subject, from, until, budget, approval.is_some())?;
+    let selection = DeadlockSelection::new(subject, from, until, None, budget, approval.is_some())?;
     Ok(EventReader::new(io, selection, host, port, approval, record_size))
+}
+
+/// Go on from the position that an earlier answer named.
+#[cfg(test)]
+fn fixture_after<R: NativeRead>(
+    io: R,
+    subject: &CollectionSubject,
+    from: &str,
+    until: &str,
+    after: Option<&str>,
+    budget: &CollectionBudget,
+) -> Result<EventReader<R>> {
+    let selection = DeadlockSelection::new(subject, from, until, after, budget, false)?;
+    Ok(EventReader::new(io, selection, "unused".into(), 1433, None, record_size))
 }
 
 #[cfg(test)]
@@ -356,7 +371,9 @@ pub(super) mod tests {
             )
             .unwrap();
             let header = source.observe().await.unwrap();
-            assert!(!header.history.history_complete && header.history.retained_from.is_none());
+            assert!(!header.history.history_complete);
+            let left = Some("2020-01-01T06:00:30.153333300Z");
+            assert_eq!(header.history.retained_from.as_deref(), left, "the ring overwrote what happened before it");
             let EventPage::Page { records, .. } =
                 source.read_page(TelemetryStream::DeadlockEvents, None).await.unwrap()
             else {
@@ -502,15 +519,7 @@ pub(super) mod tests {
         io.shutdown = SourceShutdown::Unconfirmed;
         let mut source =
             fixture(io, &CollectionSubject::Database, FROM, UNTIL, &budget(), "host".into(), 1433).unwrap();
-        source.observe().await.unwrap();
-        assert!(
-            tokio::time::timeout(
-                std::time::Duration::from_millis(10),
-                source.read_page(TelemetryStream::DeadlockEvents, None),
-            )
-            .await
-            .is_err()
-        );
+        assert!(tokio::time::timeout(std::time::Duration::from_millis(10), source.observe()).await.is_err());
         assert_eq!(source.read.session().calls.len(), 6);
         assert_eq!(source.read.session().closed, 0);
         assert_eq!(source.close().await, SourceShutdown::Unconfirmed);

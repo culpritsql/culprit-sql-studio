@@ -218,7 +218,7 @@ impl OnceArgs {
                     match name {
                         "query-history" => CollectionSelection::QueryHistory { from, until },
                         "resource-history" => CollectionSelection::ResourceHistory { from, until },
-                        _ => CollectionSelection::DeadlockHistory { from, until },
+                        _ => CollectionSelection::DeadlockHistory { from, until, after: None },
                     }
                 }
                 "activity" => {

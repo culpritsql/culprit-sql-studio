@@ -81,6 +81,7 @@ impl QualificationFixture {
             recipe: RecipeDescriptor {
                 id: "fixture.native-compilation".into(),
                 version: 1,
+                late_by_seconds: 0,
                 purpose: RecipePurpose::Investigation,
                 selector: SourceReadQuestion::Mssql(MssqlQuestion::CompilationHistory).selector(),
                 subjects: vec![RecipeSubject::Database],

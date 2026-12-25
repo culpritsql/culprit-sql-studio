@@ -54,6 +54,7 @@ fn bind_descriptor(registration: &Registration) -> RecipeDescriptor {
     RecipeDescriptor {
         id: registration.id.into(),
         version: registration.version,
+        late_by_seconds: 0,
         purpose: registration.purpose,
         selector: selector(registration.route),
         subjects: vec![RecipeSubject::Database],

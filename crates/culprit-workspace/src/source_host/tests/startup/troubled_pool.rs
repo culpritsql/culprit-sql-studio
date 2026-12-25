@@ -172,7 +172,7 @@ async fn a_broken_read_and_a_busy_server_delay_no_poll_that_they_do_not_concern(
         }
         let window = match &request.selection {
             CollectionSelection::ResourceHistory { from, until } => Some(("resources", from, until)),
-            CollectionSelection::DeadlockHistory { from, until } => Some(("deadlocks", from, until)),
+            CollectionSelection::DeadlockHistory { from, until, .. } => Some(("deadlocks", from, until)),
             _ => None,
         };
         if let Some((history, from, until)) = window {

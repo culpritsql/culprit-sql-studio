@@ -168,6 +168,7 @@ async fn declaration_only_holder_recipe_defers_the_exact_question_without_native
     let recipe = RecipeDescriptor {
         id: "fixture.task-holders".into(),
         version: 1,
+        late_by_seconds: 0,
         purpose: RecipePurpose::Investigation,
         selector: RecipeSelector::Focused(FocusedRecipeKind::Mssql(
             culprit_mssql_portable::capture::MssqlFocusedRecipeKind::PageTaskHolders,

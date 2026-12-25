@@ -14,6 +14,7 @@ async fn sealed_native_mdl_original_enrolls_an_independent_cost_deferred_questio
     let recipe = |id: &str, selector| RecipeDescriptor {
         id: id.into(),
         version: 1,
+        late_by_seconds: 0,
         purpose: RecipePurpose::Investigation,
         selector,
         subjects: vec![RecipeSubject::Database],

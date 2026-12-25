@@ -42,6 +42,8 @@ pub struct Checkpoint {
     pub(super) retained: Option<Retained>,
     /// Where the next capture of a large catalog goes on. Absent when it starts at the beginning.
     pub(super) catalog: Option<CatalogPosition>,
+    /// Where the source of events said that the next read goes on.
+    pub(super) events: Option<String>,
     pub(super) history: Option<history::Scan>,
     pub(super) recent: history::Reconciliations,
     pub(super) reach: history::Reach,
@@ -407,6 +409,7 @@ pub(super) fn parse_time(value: &str) -> Result<DateTime<Utc>> {
 mod tests {
     mod catalogs;
     mod checkpoints;
+    mod events;
     mod expiry;
 
     use culprit_model::{

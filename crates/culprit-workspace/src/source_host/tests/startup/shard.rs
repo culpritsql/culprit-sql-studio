@@ -448,13 +448,15 @@ impl Reads {
                     row.database = Some(database.into());
                 }
             }
-            CollectionSelection::DeadlockHistory { from, until } => {
+            CollectionSelection::DeadlockHistory { from, until, .. } => {
                 source.observation = SourceObservation::event_history(EventHistoryDescription {
                     from: from.clone(),
                     until: until.clone(),
                     observed_at: at(0),
                     retained_from: None,
                     history_complete: false,
+                    read_until: None,
+                    next: None,
                     unavailable_error: None,
                 });
             }

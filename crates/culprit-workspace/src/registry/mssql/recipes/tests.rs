@@ -46,7 +46,7 @@ fn registered_source_versions_include_native_acquisition_policy_revisions() {
             ("mssql.managed-instance-resource-history", 2),
             ("mssql.pool-resource-history", 2),
             ("mssql.deadlock-history", 4),
-            ("mssql.system-health-deadlocks", 3),
+            ("mssql.system-health-deadlocks", 4),
             ("mssql.activity", 11),
             ("mssql.blocking", 6),
             ("mssql.page-wait-targets", 5),
@@ -260,7 +260,7 @@ fn configured_system_health_declares_bounded_shared_baseline_safety_with_finite_
     assert_eq!(recipe.subjects, [RecipeSubject::Shared(SharedResourceKind::Instance)]);
     assert_eq!(recipe.purpose, RecipePurpose::Baseline);
     assert!(matches!(recipe.admission, RecipeAdmission::BuiltinSafety(_)));
-    assert_eq!(recipe.budget.max_queries, 9, "eight reader queries and one possible session SET batch");
+    assert_eq!(recipe.budget.max_queries, 8, "seven reader queries and one possible session SET batch");
     assert_eq!(recipe.budget.max_snapshot_rows, 50);
     assert_eq!(recipe.budget.statement_timeout_ms, 1000);
     assert_eq!(recipe.budget.total_timeout_ms, 15000);
@@ -405,6 +405,7 @@ async fn native_resource_discovery_derives_its_routes_from_registrations_and_obs
                     TelemetryCollection::DeadlockHistory => CollectionSelection::DeadlockHistory {
                         from: "2020-01-01T06:00:00Z".into(),
                         until: "2020-01-01T07:00:00Z".into(),
+                        after: None,
                     },
                     _ => panic!("registered instance snapshots"),
                 },

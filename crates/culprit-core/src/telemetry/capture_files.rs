@@ -32,7 +32,7 @@ impl SourceDomain for BuiltinCaptureFiles {
         match &request.selection {
             CollectionSelection::QueryHistory { from, until }
             | CollectionSelection::ResourceHistory { from, until }
-            | CollectionSelection::DeadlockHistory { from, until } => {
+            | CollectionSelection::DeadlockHistory { from, until, .. } => {
                 Some(ReadInterval { from: from.clone(), until: until.clone() })
             }
             CollectionSelection::Activity { .. }

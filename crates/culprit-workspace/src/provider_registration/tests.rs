@@ -19,6 +19,7 @@ fn recipe(id: &str) -> RecipeDescriptor {
     RecipeDescriptor {
         id: id.into(),
         version: 1,
+        late_by_seconds: 0,
         purpose: RecipePurpose::Baseline,
         selector: RecipeSelector::Collection(TelemetryCollection::Activity),
         subjects: vec![RecipeSubject::Database],

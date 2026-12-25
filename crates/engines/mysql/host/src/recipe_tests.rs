@@ -72,6 +72,7 @@ fn request(recipe: &RecipeDescriptor) -> CollectionRequest {
         RecipeSelector::Collection(TelemetryCollection::DeadlockHistory) => CollectionSelection::DeadlockHistory {
             from: "2020-01-01T00:00:00Z".into(),
             until: "2020-01-01T01:00:00Z".into(),
+            after: None,
         },
         RecipeSelector::Collection(TelemetryCollection::Snapshot(dataset)) => {
             CollectionSelection::plain_snapshot(*dataset)

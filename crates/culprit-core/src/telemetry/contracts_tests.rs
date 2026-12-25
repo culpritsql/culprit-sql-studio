@@ -432,6 +432,8 @@ fn export_checks_history_instants_before_native_history_membership() {
                 observed_at: "2020-01-01T01:00:00Z".into(),
                 retained_from: None,
                 history_complete: false,
+                read_until: None,
+                next: None,
                 unavailable_error: None,
             },
             scope: None,

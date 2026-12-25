@@ -373,7 +373,7 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
                     assert!(self.focus_failure.is_some(), "this server only plays a read that fails");
                     self.activity.clone()
                 }
-                CollectionSelection::DeadlockHistory { from, until } => {
+                CollectionSelection::DeadlockHistory { from, until, .. } => {
                     let mut source = self.activity.source.clone();
                     source.observation = SourceObservation::event_history(EventHistoryDescription {
                         from: from.clone(),
@@ -381,6 +381,8 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
                         observed_at: until.clone(),
                         retained_from: None,
                         history_complete: false,
+                        read_until: None,
+                        next: None,
                         unavailable_error: None,
                     });
                     Frame { source, records: Vec::new() }

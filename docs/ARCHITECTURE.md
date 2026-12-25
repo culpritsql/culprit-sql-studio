@@ -593,7 +593,9 @@ Deadlock history uses one bounded native event reader and the existing graph par
 event digests and fractional timestamps identify exported events independently of redaction or retry. Interactive
 system_health reads can merge the ring buffer for freshness; Azure export reads an explicitly configured, bounded
 database-scoped deadlock ring buffer through the same native reader and
-rechecks exact event membership before completing a capture. Unknown retention remains explicit; a complete bounded
+rechecks exact event membership before completing a capture. The files of system_health only grow, so their export goes on
+from the last position and rechecks the server and the configuration instead. A recipe declares how late its events can
+reach the source, and the schedule covers that time once more. Unknown retention remains explicit; a complete bounded
 read never proves that no earlier events were lost.
 
 [SQL Server resource evidence](../crates/engines/mssql/knowledge/src/resources) belongs to Knowledge. Retained history, selected timestamp windows and

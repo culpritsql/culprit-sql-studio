@@ -464,3 +464,12 @@ fn the_freshness_queries_name_only_columns_that_the_tables_have() {
         assert!(unknown.is_empty(), "{name}: {unknown:?}");
     }
 }
+
+/// A collector that lost its journal reads the last hour again.
+#[test]
+fn a_deadlock_that_was_captured_twice_is_one_row() {
+    let assets = configured(binding()).unwrap();
+    let rows =
+        assets.commands.iter().find(|command| command.contains("function CulpritDeadlocksV1NamespaceRows(")).unwrap();
+    assert!(rows.contains("HeadSequence=max(CaptureSequence) by SourceId, RecordId"), "{rows}");
+}

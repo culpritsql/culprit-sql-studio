@@ -320,9 +320,10 @@ impl Enrollment {
             RecipeSelector::Collection(TelemetryCollection::ResourceHistory) => {
                 ScheduledCollection::ResourceHistory { window_seconds: RESOURCE_WINDOW_SECONDS, overlap_seconds: 0 }
             }
-            RecipeSelector::Collection(TelemetryCollection::DeadlockHistory) => {
-                ScheduledCollection::DeadlockHistory { window_seconds: HISTORY_WINDOW_SECONDS, overlap_seconds: 0 }
-            }
+            RecipeSelector::Collection(TelemetryCollection::DeadlockHistory) => ScheduledCollection::DeadlockHistory {
+                window_seconds: HISTORY_WINDOW_SECONDS,
+                overlap_seconds: recipe.late_by_seconds,
+            },
             RecipeSelector::Collection(TelemetryCollection::QueryHistory) => {
                 // A single lane reads recently closed intervals, and after an outage those of the last day.
                 ScheduledCollection::QueryHistory {

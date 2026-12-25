@@ -3,6 +3,7 @@
 //! reads saved .xdl files; XML with a DTD is refused, so entities never resolve.
 
 pub mod capture;
+pub mod continued;
 use culprit_model::i18n::{LocalizedText, Message, MessageValue};
 use culprit_model::plan::deadlock::{Deadlock, DeadlockReport};
 use culprit_model::{MeasurementScope, Result, message, t};
@@ -97,7 +98,8 @@ pub fn system_health_files() -> String {
 
 /// Retained deadlocks in the last `since_hours`. SQL Server needs one system_health file, configured by its name
 /// or by its full path; Azure SQL Database uses its explicit database event session. Unavailable configuration remains
-/// a note and unknown scope, without a runtime-target or server ring fallback. Neither source proves a complete retention horizon.
+/// a note and unknown scope, without a runtime-target or server ring fallback. Neither source proves a complete
+/// retention horizon.
 pub async fn recent<R: SqlServerSession>(io: &mut R, since_hours: f64) -> Result<DeadlockReport> {
     const MIN_RECENT_HOURS: f64 = 1.0;
     const MAX_RECENT_HOURS: f64 = 24.0 * 30.0;

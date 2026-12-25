@@ -189,6 +189,7 @@ fn policies() -> DiagnosticPolicies {
             vec![RecipeDescriptor {
                 id: "postgres.blocking".into(),
                 version: 1,
+                late_by_seconds: 0,
                 purpose: RecipePurpose::Investigation,
                 selector: RecipeSelector::Focused(FocusedRecipeKind::Blocking),
                 subjects: vec![RecipeSubject::Database],

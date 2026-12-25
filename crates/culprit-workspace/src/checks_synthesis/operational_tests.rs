@@ -870,6 +870,8 @@ pub(super) fn complete_deadlock_history(until: &str) -> RetainedCaptureBuffer {
             observed_at: "2020-01-01T12:00:00Z".into(),
             retained_from: Some(from.into()),
             history_complete: true,
+            read_until: None,
+            next: None,
             unavailable_error: None,
         }),
     };
@@ -1038,6 +1040,8 @@ fn shared_and_database_deadlock_captures_project_both_gold_incidents_and_databas
             observed_at: "2020-01-01T12:00:01Z".into(),
             retained_from: None,
             history_complete: false,
+            read_until: None,
+            next: None,
             unavailable_error: None,
         }),
     };
@@ -1130,6 +1134,8 @@ fn shared_and_database_deadlock_captures_project_both_gold_incidents_and_databas
             observed_at: "2020-01-01T12:00:01Z".into(),
             retained_from: None,
             history_complete: false,
+            read_until: None,
+            next: None,
             unavailable_error: None,
         }),
     };
@@ -1620,6 +1626,8 @@ fn retained_deadlock_synthesis_classifies_once_and_strips_database_qualifiers() 
             observed_at: "2020-01-01T12:00:01Z".into(),
             retained_from: None,
             history_complete: false,
+            read_until: None,
+            next: None,
             unavailable_error: None,
         }),
     };

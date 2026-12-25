@@ -22,7 +22,7 @@ impl Registration {
         let selector = match read.selects {
             Selects::QueryHistory => RecipeSelector::Collection(TelemetryCollection::QueryHistory),
             Selects::ResourceHistory => RecipeSelector::Collection(TelemetryCollection::ResourceHistory),
-            Selects::DeadlockHistory => RecipeSelector::Collection(TelemetryCollection::DeadlockHistory),
+            Selects::DeadlockHistory { .. } => RecipeSelector::Collection(TelemetryCollection::DeadlockHistory),
             Selects::Dataset(dataset) => RecipeSelector::Collection(TelemetryCollection::Snapshot(installed(dataset))),
             Selects::Source(dataset, source) => {
                 RecipeSelector::source(TelemetryCollection::Snapshot(installed(dataset)), source)
@@ -40,12 +40,11 @@ impl Registration {
         RecipeDescriptor {
             id: self.read.id.into(),
             version: self.read.version,
+            late_by_seconds: self.read.late_by_seconds(),
             purpose: self.read.purpose,
             selector: self.selector.clone(),
             subjects: self.read.subjects.to_vec(),
-            admission: builtin_safety::policy(self.read, self.selector.clone(), &budget)
-                .map(|policy| RecipeAdmission::BuiltinSafety(Box::new(policy)))
-                .unwrap_or(RecipeAdmission::Unqualified),
+            admission: RecipeAdmission::builtin(builtin_safety::policy(self.read, self.selector.clone(), &budget)),
             budget,
         }
     }
@@ -111,10 +110,10 @@ pub(super) fn collections_for(resource: &SharedResourceIdentity, edition: i64) -
 
 pub(super) fn deadlock_selection(request: &CollectionRequest, profiled: bool) -> Result<DeadlockSelection> {
     request.validate()?;
-    let CollectionSelection::DeadlockHistory { from, until } = &request.selection else {
+    let CollectionSelection::DeadlockHistory { from, until, after } = &request.selection else {
         return Err(culprit_read::invalid_source());
     };
-    DeadlockSelection::new(&request.subject, from, until, &request.budget, profiled)
+    DeadlockSelection::new(&request.subject, from, until, after.as_deref(), &request.budget, profiled)
 }
 
 pub(super) fn managed_instance_selection(request: &CollectionRequest) -> Result<ManagedInstanceSelection> {

@@ -161,6 +161,7 @@ fn scenario() -> Scenario {
     let recipe = RecipeDescriptor {
         id: receipt.recipe_id.clone(),
         version: receipt.recipe_version,
+        late_by_seconds: 0,
         purpose: RecipePurpose::Investigation,
         selector: RecipeSelector::Focused(FocusedRecipeKind::Mssql(
             culprit_mssql_portable::capture::MssqlFocusedRecipeKind::PageWait,

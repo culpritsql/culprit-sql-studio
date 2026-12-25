@@ -20,6 +20,7 @@ impl ReadDeclaration {
         let mut recipe = RecipeDescriptor {
             id: self.id.into(),
             version: self.version,
+            late_by_seconds: 0,
             purpose: self.purpose,
             selector: bind(self.kind),
             subjects: vec![self.kind.subject()],

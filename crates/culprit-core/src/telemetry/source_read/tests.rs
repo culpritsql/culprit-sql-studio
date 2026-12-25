@@ -618,6 +618,7 @@ fn recipe(original: &Original) -> (RecipeDescriptor, culprit_model::ComponentVer
         RecipeDescriptor {
             id: receipt.recipe_id.clone(),
             version: receipt.recipe_version,
+            late_by_seconds: 0,
             purpose: RecipePurpose::Investigation,
             selector: receipt.selector.clone(),
             subjects: vec![RecipeSubject::Database],

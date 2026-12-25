@@ -83,7 +83,8 @@ fn request_refusals_distinguish_source_snapshot_and_history_rules() {
         native_properties: Default::default(),
     }));
     let query_history = request(CollectionSelection::QueryHistory { from: FROM.into(), until: UNTIL.into() });
-    let deadlocks = request(CollectionSelection::DeadlockHistory { from: FROM.into(), until: UNTIL.into() });
+    let deadlocks =
+        request(CollectionSelection::DeadlockHistory { from: FROM.into(), until: UNTIL.into(), after: None });
     let different_window =
         request(CollectionSelection::QueryHistory { from: FROM.into(), until: "2020-01-01T02:00:00Z".into() });
     let mut bad_interval = history.clone();
@@ -285,9 +286,12 @@ fn history_reports_invalid_native_windows_and_retains_defensive_source_checks() 
         observed_at: UNTIL.into(),
         retained_from: None,
         history_complete: false,
+        read_until: None,
+        next: None,
         unavailable_error: None,
     };
-    let deadlock_request = request(CollectionSelection::DeadlockHistory { from: FROM.into(), until: UNTIL.into() });
+    let deadlock_request =
+        request(CollectionSelection::DeadlockHistory { from: FROM.into(), until: UNTIL.into(), after: None });
     let event_source = source(SourceObservation::EventHistory { history: events.clone(), scope: None });
     assert!(event_source.matches_request(&deadlock_request).is_ok());
     let bad_events = source(SourceObservation::EventHistory {

@@ -15,6 +15,7 @@ fn recipe() -> RecipeDescriptor {
     RecipeDescriptor {
         id: "fixture.focused-page-wait".into(),
         version: 1,
+        late_by_seconds: 0,
         purpose: RecipePurpose::Investigation,
         selector: RecipeSelector::Focused(FocusedRecipeKind::Mssql(
             culprit_mssql_portable::capture::MssqlFocusedRecipeKind::PageWait,

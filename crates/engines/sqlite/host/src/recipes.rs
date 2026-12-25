@@ -9,6 +9,7 @@ fn descriptor(read: &Read) -> RecipeDescriptor {
     RecipeDescriptor {
         id: read.id.into(),
         version: read.version,
+        late_by_seconds: 0,
         purpose: read.purpose,
         selector: RecipeSelector::Collection(TelemetryCollection::Snapshot(read.dataset.recorded())),
         subjects: vec![RecipeSubject::Database],

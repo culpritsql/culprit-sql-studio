@@ -1,10 +1,11 @@
 //! Nonflushing configured-file collection. Metadata witnesses describe the read owner at its boundaries,
 //! never an older event's process/session generation or an uninterrupted retention horizon.
-use super::native;
-use super::native::Event;
+use super::continued::{self, Limits};
+use super::native::{self, Covered, Event};
 use crate::row::{integer, invalid_data, optional_integer, optional_text, text};
 use crate::session::{ReadError, SqlServerSession};
 use crate::{event_files, instance};
+use chrono::{DateTime, Utc};
 use culprit_model::Result;
 use culprit_model::plan::digest;
 use culprit_model::time::canonical_time;
@@ -13,10 +14,9 @@ use culprit_model::time::canonical_time;
 pub mod fixture;
 
 const MAX_CONFIGURED_PATH_BYTES: i64 = 8_000;
-const MAX_SAFE_FILE_SIZE_MB: i64 = 10;
-const MAX_SAFE_ROLLOVER_FILES: i64 = 10;
-const MAX_SAFE_TOTAL_FILE_MB: i64 = 50;
-const DEFAULT_ROLLOVER_FILES: i64 = 4;
+/// SQL Server writes the events of `system_health` into the file after two minutes at the latest. The third minute is
+/// for a server that is slow to do it.
+pub const LATE_BY_SECONDS: u32 = 180;
 
 // https://learn.microsoft.com/en-us/sql/relational-databases/system-dynamic-management-objects/sys-dm-xe-session-targets-transact-sql
 // Persistent catalog configuration remains readable when the emitter is stopped. It does not read target_data.
@@ -46,8 +46,6 @@ pub struct ConfiguredTarget {
     at: String,
     configuration_fingerprint: String,
     pattern: String,
-    max_file_size_mb: Option<i64>,
-    max_rollover_files: Option<i64>,
 }
 
 impl ConfiguredTarget {
@@ -87,22 +85,7 @@ impl ConfiguredTarget {
             ))
             .map_err(|_| invalid_data())?,
         );
-        Ok(Self { at, configuration_fingerprint, pattern, max_file_size_mb, max_rollover_files })
-    }
-
-    /// Pre-verify bounded `.xel` target footprint before touching `sys.fn_xe_file_target_read_file`.
-    pub fn ensure_bounded_footprint(&self) -> Result<()> {
-        let Some(size_mb) = self.max_file_size_mb else {
-            return Err(culprit_protocol::CollectionStop::ByteLimit.error());
-        };
-        let rollover = self.max_rollover_files.unwrap_or(DEFAULT_ROLLOVER_FILES);
-        if !(1..=MAX_SAFE_FILE_SIZE_MB).contains(&size_mb)
-            || !(1..=MAX_SAFE_ROLLOVER_FILES).contains(&rollover)
-            || size_mb.checked_mul(rollover).is_none_or(|total| total > MAX_SAFE_TOTAL_FILE_MB)
-        {
-            return Err(culprit_protocol::CollectionStop::ByteLimit.error());
-        }
-        Ok(())
+        Ok(Self { at, configuration_fingerprint, pattern })
     }
 
     pub fn observed_at(&self) -> &str {
@@ -124,17 +107,6 @@ impl ConfiguredTarget {
             .map_err(|_| invalid_data())
     }
 
-    pub async fn events<R: SqlServerSession>(
-        &self,
-        io: &mut R,
-        from: &str,
-        until: &str,
-        limit: usize,
-        newest_first: bool,
-    ) -> Result<Vec<Event>> {
-        self.events_with_parser(io, from, until, limit, newest_first).await.map_err(|failure| failure.error)
-    }
-
     pub async fn events_with_parser<R: SqlServerSession>(
         &self,
         io: &mut R,
@@ -144,8 +116,20 @@ impl ConfiguredTarget {
         newest_first: bool,
     ) -> native::EventRead<Vec<Event>> {
         // TOP/row caps, byte limits and timeouts fence returned data/client retention. They do not bound
-        // server file scanning or sorting across rollover files; the recipe remains Unqualified.
+        // server file scanning or sorting across rollover files, so only a person's own request reads this way.
         native::read_file(io, &self.pattern, from, until, limit, newest_first).await
+    }
+
+    /// The deadlocks since the last read, from the two newest files at most.
+    pub(super) async fn new_events<R: SqlServerSession>(
+        &self,
+        io: &mut R,
+        epoch: &str,
+        after: Option<&str>,
+        window: (DateTime<Utc>, DateTime<Utc>),
+        limits: Limits,
+    ) -> Result<Covered> {
+        continued::read(io, &continued::Request { pattern: &self.pattern, epoch, after, window, limits }).await
     }
 }
 

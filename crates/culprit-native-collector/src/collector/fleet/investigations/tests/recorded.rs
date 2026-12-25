@@ -38,6 +38,7 @@ async fn incident_beside(archive: Option<&Fence>) -> (Runtime, DiagnosticEvidenc
     let mut recipe = RecipeDescriptor {
         id: "fixture.recorded-execution".into(),
         version: 1,
+        late_by_seconds: 0,
         purpose: RecipePurpose::Investigation,
         selector: RecipeSelector::Focused(FocusedRecipeKind::RecordedExecution),
         subjects: vec![RecipeSubject::Database],

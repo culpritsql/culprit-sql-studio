@@ -17,6 +17,14 @@ pub struct EventHistoryDescription {
     pub observed_at: String,
     /// Earliest guaranteed retained timestamp. An earliest returned event does not establish this value.
     pub retained_from: Option<String>,
+    /// Set when the read stopped early: only what happened before this instant has been read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub read_until: Option<String>,
+    /// Where the next read of this source goes on. Only the source itself can interpret it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub next: Option<String>,
     /// False unless the native source establishes continuity throughout the requested history.
     pub history_complete: bool,
     /// Native event source unavailable during this window (for example an unconfigured database XE session);
@@ -36,9 +44,13 @@ impl EventHistoryDescription {
         let until = parse_utc_instant(&self.until).ok()?;
         let observed_at = parse_utc_instant(&self.observed_at).ok()?;
         let retained_from = self.retained_from.as_deref().map(parse_utc_instant).transpose().ok()?;
+        let read_until = self.read_until.as_deref().map(parse_utc_instant).transpose().ok()?;
         if from >= until
             || until > observed_at
-            || self.unavailable_error.is_some() && (self.history_complete || retained_from.is_some())
+            || read_until.is_some_and(|read| read < from || read >= until || self.history_complete)
+            || self.next.as_deref().is_some_and(|next| !valid_position(next))
+            || self.unavailable_error.is_some()
+                && (self.history_complete || retained_from.is_some() || read_until.is_some())
             || self.history_complete && retained_from.is_none_or(|retained| retained > from)
         {
             return None;
@@ -51,6 +63,13 @@ impl EventHistoryDescription {
             (Ok(from), Ok(at), Ok(until)) if from <= at && at < until)
     }
 }
+/// The limit of a position in a source of events. It belongs to every request that goes on from there.
+const MAX_POSITION_BYTES: usize = 64 * 1024;
+
+pub(crate) fn valid_position(position: &str) -> bool {
+    !position.is_empty() && position.len() <= MAX_POSITION_BYTES
+}
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model)]
 pub struct DeadlockEvent {
@@ -106,6 +125,8 @@ mod tests {
             observed_at: "2026-03-04T12:01:01Z".into(),
             retained_from: Some("2026-03-04T12:00:00Z".into()),
             history_complete: true,
+            read_until: None,
+            next: None,
             unavailable_error: None,
         };
         assert_eq!(history.duration(), Some(Duration::from_nanos(1)));
@@ -126,6 +147,8 @@ mod tests {
             observed_at: "2026-03-04T12:01:01Z".into(),
             retained_from: None,
             history_complete: false,
+            read_until: None,
+            next: None,
             unavailable_error: None,
         };
         assert!(history.is_valid());
@@ -140,5 +163,28 @@ mod tests {
         history.history_complete = false;
         history.retained_from = None;
         assert!(history.is_valid());
+    }
+
+    #[test]
+    fn a_read_that_stopped_early_ends_inside_its_window_and_names_where_the_next_one_goes_on() {
+        let stopped = |at: &str| EventHistoryDescription {
+            from: "2026-03-04T12:00:00Z".into(),
+            until: "2026-03-04T12:01:00Z".into(),
+            observed_at: "2026-03-04T12:01:01Z".into(),
+            retained_from: None,
+            history_complete: false,
+            read_until: Some(at.into()),
+            next: Some("position".into()),
+            unavailable_error: None,
+        };
+        let history = stopped("2026-03-04T12:00:30Z");
+        assert!(history.is_valid());
+        for outside in ["2026-03-04T11:59:59Z", "2026-03-04T12:01:00Z", "later"] {
+            assert!(!stopped(outside).is_valid(), "{outside}");
+        }
+        for next in [String::new(), "p".repeat(MAX_POSITION_BYTES + 1)] {
+            assert!(!EventHistoryDescription { next: Some(next), ..history.clone() }.is_valid());
+        }
+        assert!(!EventHistoryDescription { unavailable_error: Some(ErrorCode::Unsupported), ..history }.is_valid());
     }
 }

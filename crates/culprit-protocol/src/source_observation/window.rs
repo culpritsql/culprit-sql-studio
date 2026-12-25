@@ -91,6 +91,8 @@ mod tests {
             observed_at: "2020-01-02T12:00:00Z".into(),
             history_complete: false,
             retained_from: None,
+            read_until: None,
+            next: None,
             unavailable_error: None,
         };
         let events = Envelope::EventHistory(&history);

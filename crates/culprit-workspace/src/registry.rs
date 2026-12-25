@@ -376,7 +376,7 @@ mod tests {
             TelemetryCollection::Snapshot(dataset) => CollectionSelection::plain_snapshot(*dataset),
             TelemetryCollection::QueryHistory => CollectionSelection::QueryHistory { from, until },
             TelemetryCollection::ResourceHistory => CollectionSelection::ResourceHistory { from, until },
-            TelemetryCollection::DeadlockHistory => CollectionSelection::DeadlockHistory { from, until },
+            TelemetryCollection::DeadlockHistory => CollectionSelection::DeadlockHistory { from, until, after: None },
             other => panic!("the default schedule doesn't collect {other:?}"),
         }
     }

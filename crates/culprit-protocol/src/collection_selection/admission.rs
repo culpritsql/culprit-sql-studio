@@ -5,6 +5,7 @@ use crate::{
     CollectionRequestFields, CollectionSubject, DatasetFields, NativeDatasetRules, RequestBinding, SourcePartition,
     TelemetryCollection,
     activity::{ActivityLock, ActivityRequestFocus, RequestPoint, RequestSession, SnapshotSelectionFocus},
+    event_history::valid_position,
     history_bounds, invalid_page,
     source_read::{ReadQuestion, SelectedRead, SharedReadAuthority, SourceReadExecutionScope},
     valid_key,
@@ -45,7 +46,7 @@ impl<D, Row, Target, Focus, Execution> CollectionRequestFields<CollectionSelecti
         match &self.selection {
             CollectionSelection::QueryHistory { from, until }
             | CollectionSelection::ResourceHistory { from, until }
-            | CollectionSelection::DeadlockHistory { from, until } => history_bounds(from, until),
+            | CollectionSelection::DeadlockHistory { from, until, .. } => history_bounds(from, until),
             _ => Err(Error::invalid(t!("collection.invalid_interval"))),
         }
     }
@@ -136,6 +137,7 @@ where
                 parent.is_valid() && *controller_version > 0 && valid_digest(step_id)
             }
             CollectionSelection::DerivedDiagnosis { analysis_id } => valid_digest(analysis_id),
+            CollectionSelection::DeadlockHistory { after: Some(position), .. } if !valid_position(position) => false,
             CollectionSelection::QueryHistory { .. }
             | CollectionSelection::ResourceHistory { .. }
             | CollectionSelection::DeadlockHistory { .. } => return self.bounds().map(drop),

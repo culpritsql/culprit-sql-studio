@@ -190,3 +190,12 @@ fn every_view_is_installed_after_the_ones_that_it_reads() {
         }
     }
 }
+
+/// A collector that lost its journal reads the last hour again.
+#[test]
+fn a_deadlock_that_was_captured_twice_is_one_row() {
+    let assets = configured(binding()).unwrap();
+    let rows =
+        assets.commands.iter().find(|command| command.contains("VIEW CulpritDeadlocksV1NamespaceRows ")).unwrap();
+    assert!(rows.contains("max(CaptureSequence) OVER (PARTITION BY SourceId,RecordId) AS HeadSequence"), "{rows}");
+}

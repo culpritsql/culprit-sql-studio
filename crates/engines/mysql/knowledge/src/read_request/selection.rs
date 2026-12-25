@@ -36,7 +36,7 @@ impl ReadKind {
         let selection = &request.selection;
         match (self, selection) {
             (Self::Activity, CollectionSelection::Activity { focus: None, .. }) => Ok(CaptureSelection::Activity),
-            (Self::DeadlockHistory, CollectionSelection::DeadlockHistory { from, until }) => {
+            (Self::DeadlockHistory, CollectionSelection::DeadlockHistory { from, until, after: None }) => {
                 Ok(CaptureSelection::DeadlockHistory { from: from.clone(), until: until.clone() })
             }
             (Self::Blocking, _) => BlockingDetail::Blocking.selection(selection).ok_or_else(invalid)?.capture(),

@@ -44,7 +44,7 @@ pub(super) fn cleanup(requested: &CollectionBudget) -> CollectionBudget {
 
 const EVENT_PAGE_ROWS: u32 = 50;
 const INSTANCE_EVENT_ROWS: u32 = 50;
-const SHARED_READER_QUERIES: u32 = 8;
+const SHARED_READER_QUERIES: u32 = 7;
 const DATABASE_READER_QUERIES: u32 = 12;
 const SHARED_TOTAL_BYTES: u32 = 16 * 1024 * 1024;
 const SHARED_STATEMENT_TIMEOUT_MS: u32 = 1_000;

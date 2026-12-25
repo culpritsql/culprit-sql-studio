@@ -283,6 +283,7 @@ async fn a_shared_page_question_keeps_its_native_limit_instead_of_acquiring_unqu
     fixture.backend.additional_recipes.push(RecipeDescriptor {
         id: "fixture.shared-page-writers-unavailable".into(),
         version: 1,
+        late_by_seconds: 0,
         purpose: RecipePurpose::Investigation,
         selector: RecipeSelector::Focused(FocusedRecipeKind::Mssql(
             culprit_mssql_portable::capture::MssqlFocusedRecipeKind::PageWaitWriters,

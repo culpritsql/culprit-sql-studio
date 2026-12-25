@@ -250,7 +250,10 @@ async fn question(
             return Ok((subject, CollectionSelection::QueryHistory { from: window(0)?, until: window(1)? }));
         }
         RecipeSelector::Collection(TelemetryCollection::DeadlockHistory) => {
-            return Ok((subject, CollectionSelection::DeadlockHistory { from: window(0)?, until: window(1)? }));
+            return Ok((
+                subject,
+                CollectionSelection::DeadlockHistory { from: window(0)?, until: window(1)?, after: None },
+            ));
         }
         _ => {}
     }
