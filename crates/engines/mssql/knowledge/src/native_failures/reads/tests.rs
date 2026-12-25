@@ -35,7 +35,8 @@ async fn same_buffer_file_offset_and_identical_events_stay_distinct_and_mid_buff
     // Limit = 3 cuts right inside buffer offset 1024 (row 2 and row 3 share offset 1024).
     let mut io = FakeRead::new(vec![Ok(vec![config.clone()]), Ok(rows.clone())]);
     let target = SystemHealthEventTarget::read(&mut io).await.unwrap();
-    let mid_buffer = target.read_incremental(&mut io, None, 3).await.unwrap();
+    let before = XelBufferWatermark { file_name: file_a.into(), file_offset: 0 };
+    let mid_buffer = target.read_incremental(&mut io, Some(&before), 3).await.unwrap();
     assert_eq!(mid_buffer.observations.len(), 3);
     assert_ne!(mid_buffer.observations[0].position, mid_buffer.observations[1].position);
     assert_eq!(
@@ -52,11 +53,12 @@ async fn same_buffer_file_offset_and_identical_events_stay_distinct_and_mid_buff
         Some(XelBufferWatermark { file_name: file_a.into(), file_offset: 512 }),
         "never advance initial_offset to buffer 1024 before all of buffer 1024 has been read"
     );
-    assert!(!io.calls[1].sql.contains("ORDER BY"), "live file reads must not sort across rollover files");
+    assert!(!io.calls[1].sql.contains("ORDER BY"), "a read that goes on needs the order of the files");
     assert!(io.calls.iter().all(|call| !call.sql.contains("dm_xe_session_targets")));
 
     // Complete read of all 4 rows advances watermark to 1024 and marks unfiltered full event set complete.
-    let mut io_full = FakeRead::new(vec![Ok(rows)]);
+    let newest_first: Vec<_> = rows.into_iter().rev().collect();
+    let mut io_full = FakeRead::new(vec![Ok(newest_first)]);
     let complete = target.read_incremental(&mut io_full, None, 10).await.unwrap();
     assert_eq!(complete.observations.len(), 4);
     assert!(!complete.truncated && !complete.partial_buffer && !complete.has_row_gap);
@@ -69,6 +71,45 @@ async fn same_buffer_file_offset_and_identical_events_stay_distinct_and_mid_buff
     let predicated_target = SystemHealthEventTarget::read(&mut io_pred).await.unwrap();
     let empty_predicated = predicated_target.read_incremental(&mut io_pred, None, 10).await.unwrap();
     assert!(!empty_predicated.complete_scope, "filtered system_health must never claim complete absence");
+}
+
+#[tokio::test]
+async fn a_full_answer_keeps_the_newest_failures_and_leaves_out_the_oldest() {
+    let file = "/var/opt/mssql/log/system_health_0_100.xel";
+    let row = |offset: i64, second: u32| {
+        let at = format!("2026-10-11T12:00:0{second}.0000000Z");
+        xel_row(file, offset, &at, &error_xml(&at, 701, 17, false))
+    };
+    let buffer = |file_offset| Some(XelBufferWatermark { file_name: file.into(), file_offset });
+    // The server sends the newest first: here three events in the buffer 1024 and two in the buffer 512.
+    let sent = [row(1024, 5), row(1024, 4), row(1024, 3), row(512, 2), row(512, 1)];
+    for (limit, seconds, truncated, partial_buffer, watermark) in [
+        (2, vec![4, 5], true, true, None),
+        (3, vec![3, 4, 5], true, false, buffer(1024)),
+        (4, vec![2, 3, 4, 5], true, true, buffer(1024)),
+        (5, vec![1, 2, 3, 4, 5], false, false, buffer(1024)),
+    ] {
+        let mut io = FakeRead::new(vec![Ok(vec![sys_health_config()]), Ok(sent[..sent.len().min(limit + 1)].to_vec())]);
+        let target = SystemHealthEventTarget::read(&mut io).await.unwrap();
+        let batch = target.read_incremental(&mut io, None, limit).await.unwrap();
+        let kept: Vec<_> = batch.observations.iter().map(|event| event.timestamp.clone().unwrap()).collect();
+        let expected: Vec<_> = seconds.iter().map(|second| format!("2026-10-11T12:00:0{second}.0000000Z")).collect();
+        assert_eq!(kept, expected, "{limit}");
+        assert_eq!((batch.truncated, batch.partial_buffer), (truncated, partial_buffer), "{limit}");
+        assert_eq!((batch.complete_scope, batch.completed_watermark), (!truncated, watermark), "{limit}");
+    }
+}
+
+#[test]
+fn each_kind_of_failure_is_asked_for_by_its_own_name() {
+    let sql = system_health_events_sql(false);
+    for name in ["error_reported", "attention", "xml_deadlock_report"] {
+        assert_eq!(sql.matches(&format!("WHERE object_name=N'{name}'")).count(), 1, "{sql}");
+    }
+    // For a list of names SQL Server decodes every event of every file, and 50 MB of them already took longer than the
+    // second that the read has.
+    assert!(!sql.contains(" IN ("), "{sql}");
+    assert!(sql.contains("ORDER BY x.file_name DESC,x.file_offset DESC,x.timestamp_utc DESC"), "{sql}");
 }
 
 #[tokio::test]

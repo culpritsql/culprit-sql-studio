@@ -5,7 +5,7 @@ use crate::native_failures::extended_events::{
     ExtendedEventsFrame, MssqlExtendedEventObservation, MssqlExtendedEventsSnapshot,
 };
 use crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE;
-use crate::row::{integer, invalid_data, optional_integer, optional_text, text};
+use crate::row::{NativeRow, integer, invalid_data, optional_integer, optional_text, text};
 use crate::session::FrozenRequest;
 use crate::session::Opening;
 use crate::session::{ReadError, SqlServerSession};
@@ -60,17 +60,33 @@ LEFT JOIN sys.server_event_session_fields ro ON ro.event_session_id=c.event_sess
 WHERE c.name=N'system_health' AND target.name=N'event_file' AND target.package=N'package0'
 OPTION(MAXDOP 1,LOOP JOIN)"#;
 
-// Sequential native buffer/file order without ORDER BY avoids scanning and sorting every rollover file.
+/// SQL Server decodes every event of every file for a list of names, but only the matching ones for a single name: 41 ms
+/// instead of 627 ms of CPU for 61 MB of files. The newest events come first, because a full answer is cut at its end.
+/// A read that goes on after a buffer keeps the order of the files instead, so that it can go on once more.
 pub fn system_health_events_sql(has_watermark: bool) -> String {
-    let resume = if has_watermark { "@P4,@P5" } else { "NULL,NULL" };
+    let events = if has_watermark {
+        "sys.fn_xe_file_target_read_file(@P3,NULL,@P4,@P5) x
+WHERE x.object_name IN (N'error_reported',N'attention',N'xml_deadlock_report')"
+            .to_owned()
+    } else {
+        let named = ["error_reported", "attention", "xml_deadlock_report"].map(|name| {
+            format!(
+                "SELECT file_name,file_offset,timestamp_utc,event_data
+ FROM sys.fn_xe_file_target_read_file(@P3,NULL,NULL,NULL) WHERE object_name=N'{name}'"
+            )
+        });
+        format!(
+            "({}) x\nORDER BY x.file_name DESC,x.file_offset DESC,x.timestamp_utc DESC",
+            named.join("\n UNION ALL ")
+        )
+    };
     format!(
         r#"SELECT TOP (@P1) /* culprit */
  x.file_name,x.file_offset,
  CONVERT(varchar(40),CAST(x.timestamp_utc AS datetime2(7)),127)+'Z' AS timestamp_utc,
  DATALENGTH(CAST(x.event_data AS nvarchar(max))) AS event_bytes,
  CASE WHEN DATALENGTH(CAST(x.event_data AS nvarchar(max)))<=@P2 THEN CAST(x.event_data AS nvarchar(max)) END AS event_xml
-FROM sys.fn_xe_file_target_read_file(@P3,NULL,{resume}) x
-WHERE x.object_name IN (N'error_reported',N'attention',N'xml_deadlock_report')
+FROM {events}
 OPTION(MAXDOP 1)"#
     )
 }
@@ -239,42 +255,30 @@ impl SystemHealthEventTarget {
             parameters.push(SqlParameter::Text(watermark.file_name.clone()));
             parameters.push(SqlParameter::Integer(watermark.file_offset));
         }
-        let rows = io
+        let mut rows = io
             .query(&system_health_events_sql(watermark.is_some()), parameters, limit + 1)
             .await
             .map_err(source_error)?;
-        let truncated = rows.len() > limit;
-        let mut raw_buffers = Vec::with_capacity(rows.len());
-        for row in &rows {
-            let file_name = text(row, "file_name")?;
-            let file_offset = integer(row, "file_offset")?;
+        let buffer = |row: &NativeRow| {
+            let (file_name, file_offset) = (text(row, "file_name")?, integer(row, "file_offset")?);
             if file_name.is_empty() || file_offset < 0 {
                 return Err(invalid_data());
             }
-            raw_buffers.push((file_name, file_offset));
-        }
-        let kept_len = rows.len().min(limit);
-        let partial_buffer = truncated && kept_len > 0 && raw_buffers[kept_len - 1] == raw_buffers[kept_len];
-        let completed_watermark = if partial_buffer {
-            let incomplete = &raw_buffers[kept_len];
-            raw_buffers[..kept_len]
-                .iter()
-                .rev()
-                .find(|buffer| *buffer != incomplete)
-                .map(|(file_name, file_offset)| XelBufferWatermark {
-                    file_name: file_name.clone(),
-                    file_offset: *file_offset,
-                })
-                .or_else(|| watermark.cloned())
-        } else if let Some((file_name, file_offset)) = raw_buffers[..kept_len].last() {
-            Some(XelBufferWatermark { file_name: file_name.clone(), file_offset: *file_offset })
-        } else {
-            watermark.cloned()
+            Ok(XelBufferWatermark { file_name, file_offset })
         };
+        let left_out = rows.split_off(rows.len().min(limit)).first().map(buffer).transpose()?;
+        if watermark.is_none() {
+            rows.reverse();
+        }
+        let buffers = rows.iter().map(buffer).collect::<Result<Vec<_>>>()?;
+        let truncated = left_out.is_some();
+        let partial_buffer = left_out.as_ref().is_some_and(|cut| buffers.contains(cut));
+        let completed_watermark =
+            buffers.into_iter().rev().find(|read| Some(read) != left_out.as_ref()).or_else(|| watermark.cloned());
 
         let mut observations = Vec::new();
         let mut has_row_gap = false;
-        for row in &rows[..kept_len] {
+        for row in &rows {
             let event_bytes = optional_integer(row, "event_bytes")?.ok_or_else(invalid_data)?;
             if event_bytes < 0 {
                 return Err(invalid_data());

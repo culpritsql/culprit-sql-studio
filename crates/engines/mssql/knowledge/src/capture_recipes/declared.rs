@@ -966,7 +966,7 @@ pub const DECLARED: &[CaptureRead] = &[
     },
     CaptureRead {
         id: "mssql.native-failures",
-        version: 1,
+        version: 2,
         purpose: RecipePurpose::Investigation,
         selects: Selects::Dataset(DatasetFields::NativeFailures),
         subjects: &[RecipeSubject::Shared(SharedResourceKind::Instance)],
