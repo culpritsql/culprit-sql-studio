@@ -382,12 +382,12 @@ error: Name a connection, or pass --file with a saved deadlock
 [exit 1]
 $ culprit --format text deadlocks x --since soon
 [stderr]
-error: Can't read `[redacted]` as a time span
+error: Can't read `soon` as a time span
 hint: Use 90m, 24h or 7d.
 [exit 1]
 $ culprit --format text deadlocks x --since 3w
 [stderr]
-error: Unknown time unit `[redacted]`
+error: Unknown time unit `w`
 hint: Use 90m, 24h or 7d.
 [exit 1]
 $ culprit --format text deadlocks x --since 0h
@@ -478,13 +478,13 @@ hint: SARIF is available for lint-sql, drift, scan, findings and analyze; use --
 [exit 1]
 $ culprit --format text --lang xx plan show nowhere
 [stderr]
-culprit: no language [redacted] (known: en, de, es, fr, pt-BR, ru, ja, zh-Hans, ko); writing English
+culprit: no language xx (known: en, de, es, fr, pt-BR, ru, ja, zh-Hans, ko); writing English
 error: No file 'nowhere'
 hint: Pass a plan file, `-` for stdin, or <connection>:<query_id>[:<plan_id>]
 [exit 1]
 $ culprit --format text changes x --recent soon
 [stderr]
-error: invalid value '[redacted]' for '--recent <RECENT>': Can't read `[redacted]` as a time span. Use 90m, 24h or 7d.
+error: invalid value 'soon' for '--recent <RECENT>': Can't read `soon` as a time span. Use 90m, 24h or 7d.
 
 For more information, try '--help'.
 [exit 2]

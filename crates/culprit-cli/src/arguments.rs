@@ -1,5 +1,6 @@
 //! Project parser diagnostics before Clap writes to either stream. Flags, usage and valid choices
-//! come from our command definitions. Rejected tokens, free-form suggestions and parser sources do not.
+//! come from our command definitions. Rejected tokens, free-form suggestions and parser sources do not. Only a mistyped
+//! time span is shown again: without it nobody sees what was wrong.
 use clap::{
     CommandFactory,
     builder::{PossibleValue, PossibleValuesParser, TypedValueParser},
@@ -59,6 +60,17 @@ impl std::fmt::Display for ValidationMessage {
 }
 impl Error for ValidationMessage {}
 
+/// Says which time span was typed.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct TimeSpanMessage(String);
+
+impl std::fmt::Display for TimeSpanMessage {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.write_str(&self.0)
+    }
+}
+impl Error for TimeSpanMessage {}
+
 pub(crate) fn public_error(mut error: clap::Error) -> clap::Error {
     use ContextKind as Context;
     let kind = error.kind();
@@ -66,6 +78,9 @@ pub(crate) fn public_error(mut error: clap::Error) -> clap::Error {
         kind,
         ErrorKind::DisplayHelp | ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand | ErrorKind::DisplayVersion
     ) {
+        return error;
+    }
+    if kind == ErrorKind::ValueValidation && error.source().is_some_and(|source| source.is::<TimeSpanMessage>()) {
         return error;
     }
     let hidden = || ContextValue::String(REDACTED_PLACEHOLDER.into());
@@ -129,9 +144,9 @@ pub(crate) fn parse_workload_population(
     if identity.is_valid() { Ok(identity) } else { Err(ValidationMessage(t!("cli.scan.workload_population_invalid"))) }
 }
 
-pub(crate) fn parse_hours(text: &str) -> Result<f64, ValidationMessage> {
+pub(crate) fn parse_hours(text: &str) -> Result<f64, TimeSpanMessage> {
     crate::locks::parse_since(text).map_err(|error| {
-        ValidationMessage(match error.hint {
+        TimeSpanMessage(match error.hint {
             Some(hint) => format!("{}. {hint}", error.message),
             None => error.message,
         })
@@ -231,6 +246,19 @@ mod tests {
             panic!()
         };
         assert_eq!(saved.as_deref(), Some(sql));
+    }
+
+    #[test]
+    fn a_mistyped_time_span_is_shown_and_any_other_rejected_value_is_not() {
+        let said = |args: &[&str]| public_error(Cli::try_parse_from(args).err().unwrap()).to_string();
+        let error = said(&["culprit", "changes", "shop", "--recent", "soon"]);
+        assert!(error.contains("'soon' for '--recent <RECENT>': Can't read `soon` as a time span. Use"), "{error}");
+        for args in
+            [["culprit", "scan", "shop", "--window", "soon"], ["culprit", "changes", "shop", "--min-runs", "soon"]]
+        {
+            let error = said(&args);
+            assert!(error.contains(args[3]) && !error.contains("soon"), "{error}");
+        }
     }
 
     #[test]

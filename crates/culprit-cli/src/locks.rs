@@ -29,21 +29,22 @@ pub struct DeadlocksArgs {
     pub file: Option<PathBuf>,
 }
 
-/// `90m`, `24h`, `7d`, or a bare number of hours, bounded to 90 days.
+/// `90m`, `24h`, `7d`, or a bare number of hours, bounded to 90 days. Only an argument of the command gets here, so an
+/// error says what was typed.
 pub fn parse_since(text: &str) -> Result<f64> {
     use culprit_workspace::window::SinceParseError;
 
-    let hidden = culprit_model::REDACTED_PLACEHOLDER;
     culprit_workspace::window::parse_since_hours(text).map_err(|error| match error {
         SinceParseError::Unreadable => {
-            Error::invalid(t!("cli.since.unreadable", text = hidden)).with_hint(t!("cli.since.hint"))
+            Error::invalid(t!("cli.since.unreadable", text = text)).with_hint(t!("cli.since.hint"))
         }
         SinceParseError::UnknownUnit => {
-            Error::invalid(t!("cli.since.unit", unit = hidden)).with_hint(t!("cli.since.hint"))
+            let unit = text.trim().trim_start_matches(|c: char| !c.is_ascii_alphabetic());
+            Error::invalid(t!("cli.since.unit", unit = unit)).with_hint(t!("cli.since.hint"))
         }
         SinceParseError::NotPositive => Error::invalid(t!("cli.since.positive")),
         SinceParseError::TooLong => {
-            Error::invalid(t!("model.window_input.too_long", text = hidden)).with_hint(t!("cli.since.hint"))
+            Error::invalid(t!("model.window_input.too_long", text = text)).with_hint(t!("cli.since.hint"))
         }
     })
 }
@@ -425,8 +426,14 @@ mod tests {
         assert_eq!(parse_since("90m").unwrap(), 1.5);
         assert_eq!(parse_since("7d").unwrap(), 168.0);
         assert_eq!(parse_since("6").unwrap(), 6.0);
-        assert!(parse_since("soon").is_err());
-        assert!(parse_since("0h").is_err());
+        for (typed, said) in [
+            ("soon", "Can't read `soon` as a time span"),
+            (" 3 Weeks", "Unknown time unit `Weeks`"),
+            ("91d", "\"91d\" is longer than the 90 days a scan reads at most."),
+            ("0h", "The time span must be positive"),
+        ] {
+            assert_eq!(parse_since(typed).unwrap_err().message, said);
+        }
         assert_eq!(parse_since("90d").unwrap(), 2160.0);
         for rejected in ["0m", "-1h", "NaN", "91d", "999999d", "1e100d"] {
             assert!(parse_since(rejected).is_err(), "since={rejected}");

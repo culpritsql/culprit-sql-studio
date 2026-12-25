@@ -505,10 +505,7 @@ fn entrypoint(cli: Cli, roster: std::sync::Arc<culprit_model::Roster>) -> ExitCo
             None => {
                 // A language Culprit doesn't have: English, with a word on stderr (the output itself stays clean).
                 let known: Vec<String> = culprit_model::i18n::languages().iter().map(|l| l.code.clone()).collect();
-                eprintln!(
-                    "{}",
-                    t!("cli.no_language", code = culprit_model::REDACTED_PLACEHOLDER, known = known.join(", "))
-                );
+                eprintln!("{}", t!("cli.no_language", code = code, known = known.join(", ")));
                 culprit_model::i18n::LanguageContext::english()
             }
         },

@@ -15,7 +15,7 @@ fn rejected_arguments_hide_input_and_keep_the_command_syntax_and_catalog_guidanc
         (&["scan", PRIVATE, "--window"], &["--window"]),
         (&["scan", PRIVATE, "--window", PRIVATE], &["--window", "90m"]),
         (&["scan", PRIVATE, "--window-days", PRIVATE], &["--window-days", "90m"]),
-        (&["changes", PRIVATE, "--recent", PRIVATE], &["--recent", "24h"]),
+        (&["changes", PRIVATE, "--recent", "soon"], &["--recent", "24h", "`soon`"]),
         (&["explain", PRIVATE, "--file", PRIVATE, "--sql", PRIVATE], &["--file", "--sql"]),
     ];
     for &(args, expected) in cases {
@@ -54,12 +54,11 @@ fn public_help_and_version_do_not_echo_environment_values() {
 }
 
 #[test]
-fn language_fallback_and_lookback_validation_hide_the_original_text() {
-    let h = home("private-inputs");
-    let out =
-        cli(&h).args(["--format", "text", "--lang", PRIVATE, "deadlocks", "x", "--since", PRIVATE]).output().unwrap();
+fn an_unknown_language_and_a_mistyped_time_span_are_shown_as_typed() {
+    let h = home("typed-inputs");
+    let out = cli(&h).args(["--format", "text", "--lang", "xx", "deadlocks", "x", "--since", "soon"]).output().unwrap();
     assert_eq!(out.status.code(), Some(1));
     let err = String::from_utf8(out.stderr).unwrap();
-    assert!(!err.contains(PRIVATE), "{err}");
-    assert!(err.contains("90m") && err.contains("en"), "{err}");
+    assert!(err.contains("no language xx (known: en,"), "{err}");
+    assert!(err.contains("Can't read `soon` as a time span") && err.contains("90m"), "{err}");
 }
