@@ -24,6 +24,10 @@ impl contract::RecordedFinding for Finding {
     fn redact_for_profile(&self, profile: &culprit_model::Profile) -> Result<Self> {
         crate::redact::redact_finding_for_profile(self, profile)
     }
+
+    fn make_room(&mut self, fits: &dyn Fn(&Self) -> bool) {
+        culprit_checks::work_share::room::make_room(self, fits);
+    }
 }
 
 /// Native session data and statement handles are the only host-specific query fields.

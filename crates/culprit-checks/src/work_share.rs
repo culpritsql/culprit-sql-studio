@@ -1,6 +1,7 @@
 //! A statement that did most of one kind of recorded work, such as the waits for locks. Its share of the time doesn't
 //! show that, because it can have needed very little time.
 pub mod incident;
+pub mod room;
 
 use crate::query_family::followed::subject_key;
 use std::sync::LazyLock;
@@ -76,6 +77,7 @@ pub fn facts(workload: &Workload, statement: &StatementFamily) -> Option<Box<Fin
         statement: statement.clone(),
         shares: main_shares(ranked, statement),
         call_pattern: ranked.call_pattern(statement).cloned(),
+        omitted_plans: 0,
     }))
 }
 

@@ -11,13 +11,14 @@ use culprit_model::{
     error_detail::DeliveryProblem,
     events::EventSource,
     ledger::{AnalyzedHour, EarlierPages, HourPage, LedgerMeasure, UtcHour},
-    time::canonical_time,
+    plan::DefinitionPayload,
+    time::{SourceContinuity, canonical_time},
     workload::share::{EarlierHours, HourCompared, WorkMeasure},
 };
 use culprit_protocol::settings::{SettingDefaultSource, SettingNature, SettingObservation};
 use culprit_protocol::{
     CollectionTarget, MAX_SYNTHESIS_CAPTURES as MAX_DERIVED_CAPTURES, SourcePartition, TelemetryStream,
-    derived_diagnosis::DerivedChangeEvaluation,
+    derived_diagnosis::{DERIVED_DIAGNOSIS_SOURCE, DerivedChangeEvaluation},
 };
 mod agent_steps;
 mod digest_regression;
@@ -308,6 +309,52 @@ async fn a_finding_says_how_much_the_hours_before_had() {
     let expected = EarlierHours { compared: HourCompared::Usual, hours: 24, read: 3, highest: 5_000.0, last: None };
     assert_eq!((earlier, same), (Some(expected), hours));
     assert_eq!(replay(Some(&EarlierPages::default())).0.unwrap().compared, HourCompared::TooFewHours);
+}
+
+#[tokio::test]
+async fn a_statement_arrives_in_the_warehouse_with_its_ids_and_without_the_values_of_its_text() {
+    let (source, mut rows) = recorded_hour();
+    let text = "SELECT value FROM orders WHERE state = 9264 AND note = 'fixture-private-literal'";
+    for row in &mut rows {
+        if let TelemetryRecord::QueryDefinition(query) = row {
+            query.source_text_bytes = Some(text.len().to_string());
+            query.sql = DefinitionPayload::from_redacted_text(text.into());
+        }
+    }
+    let capture = ReadOnlyFixture::capture_selected(source, rows, 302, "2020-01-01T12:00:00Z", QUERY_FAMILIES).await;
+    let output = policy(false).synthesize_captures(&capture, &[], RECORDED_AT, &display()).unwrap();
+    let CollectionDescription { target, partition, .. } = capture.source().clone();
+    let derived = CollectionDescription {
+        target,
+        partition,
+        source: DERIVED_DIAGNOSIS_SOURCE.into(),
+        observation: SourceObservation::DerivedDiagnosis(Box::new(output.description.clone())),
+        continuity: SourceContinuity::Unverified,
+    };
+    let published = output.findings.clone();
+    let records: Vec<TelemetryRecord> = output.into_records().collect();
+    let warehouse = Warehouse::open(ReadOnlyFixture::capture(derived, records).await, false).await;
+    let read = warehouse.read(&[EvidenceFamily::DerivedFindings]).await;
+    assert!(read.is_read_complete(), "{:?}", read.gaps());
+    let rows = read.records().iter().map(|row| &row.row().record);
+    let arrived: Vec<_> = rows
+        .map(|row| match row {
+            TelemetryRecord::DerivedFinding(finding) => finding.as_ref().clone(),
+            _ => panic!("only findings were read"),
+        })
+        .collect();
+    assert_eq!(arrived, published);
+    let recorded = arrived.iter().find_map(|row| row.finding.facts.recorded_statement.as_deref()).unwrap();
+    let [member] = &recorded.statement.members[..] else { panic!("{recorded:?}") };
+    assert_eq!(
+        (member.query.query_id.as_str(), member.plans[0].plan_id.as_str()),
+        ("native-query-17", "native-plan-42")
+    );
+    assert!(recorded.shares.iter().any(|share| share.measure == WorkMeasure::Elapsed && share.own == 5_000.0));
+    let wire = serde_json::to_string(&arrived).unwrap();
+    for value in ["fixture-private-literal", "= 9264"] {
+        assert!(text.contains(value) && !wire.contains(value), "{value}");
+    }
 }
 
 #[tokio::test]

@@ -5,12 +5,15 @@
 use super::normalized;
 use culprit_check_kit::recorded_statement::{CallLevel, RecordedStatements, StatementHash, StatementIdentity, TextKey};
 use culprit_model::{
-    TelemetryInterval,
+    TelemetryInterval, UtcInstant,
     ledger::TextRules,
     plan::{REDACTION_VERSION, digest},
-    workload::family::{
-        FamilyBasis, FamilyDifference, FamilyMember, MAX_FAMILY_MEMBERS, OmittedMembers, RecordedPeriod, RecordedQuery,
-        StatementFamily, StatementId,
+    workload::{
+        family::{
+            FamilyBasis, FamilyDifference, FamilyMember, MAX_FAMILY_MEMBERS, OmittedMembers, RecordedPeriod,
+            RecordedQuery, StatementFamily, StatementId,
+        },
+        share::WorkMeasure,
     },
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap, hash_map::Entry};
@@ -155,24 +158,42 @@ fn family(
 
 /// The queries with the most time stay in the list. The others stay in the sums of their hours.
 pub fn list_main_members(family: &mut StatementFamily) {
-    family.members.sort_by(|first, second| {
-        let (one, other) = (&first.query, &second.query);
-        time_of(second)
-            .total_cmp(&time_of(first))
-            .then_with(|| (&one.query_id, &one.qualifiers).cmp(&(&other.query_id, &other.qualifiers)))
-    });
-    let rest = family.members.split_off(family.members.len().min(MAX_FAMILY_MEMBERS));
+    list_at_most(MAX_FAMILY_MEMBERS, family, WorkMeasure::Elapsed);
+}
+
+/// So many queries stay in the list, the ones that did most of this work. The others stay in the sums of their hours,
+/// with those that weren't in the list before.
+pub fn list_at_most(most: usize, family: &mut StatementFamily, work: WorkMeasure) {
+    sort_by_work(&mut family.members, work);
+    let rest = family.members.split_off(family.members.len().min(most));
+    sort_by_work(&mut family.members, WorkMeasure::Elapsed);
     if rest.is_empty() {
         return;
     }
     let members = u32::try_from(rest.len()).unwrap_or(u32::MAX);
-    let periods = add_up(rest.into_iter().flat_map(|member| member.periods));
-    family.omitted = Some(OmittedMembers { members, periods });
+    let periods = rest.into_iter().flat_map(|member| member.periods);
+    family.omitted = Some(match family.omitted.take() {
+        None => OmittedMembers { members, periods: add_up(periods) },
+        Some(before) => {
+            let mut periods = add_up(before.periods.into_iter().chain(periods));
+            periods.sort_by_cached_key(|period| UtcInstant::parse(&period.interval.from).ok());
+            OmittedMembers { members: members.saturating_add(before.members), periods }
+        }
+    });
 }
 
-/// An unknown time comes after every known one.
-fn time_of(member: &FamilyMember) -> f64 {
-    let sum = member.periods.iter().map(|period| period.work.elapsed_ms).sum::<Option<f64>>();
+fn sort_by_work(members: &mut [FamilyMember], work: WorkMeasure) {
+    members.sort_by(|first, second| {
+        let (one, other) = (&first.query, &second.query);
+        amount_of(second, work)
+            .total_cmp(&amount_of(first, work))
+            .then_with(|| (&one.query_id, &one.qualifiers).cmp(&(&other.query_id, &other.qualifiers)))
+    });
+}
+
+/// An unknown amount comes after every known one.
+fn amount_of(member: &FamilyMember, work: WorkMeasure) -> f64 {
+    let sum = member.periods.iter().map(|period| period.work.amount(work)).sum::<Option<f64>>();
     sum.unwrap_or(f64::NEG_INFINITY)
 }
 

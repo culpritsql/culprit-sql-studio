@@ -21,6 +21,9 @@ use culprit_protocol::{
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
 
+/// The SQL of the finding and its links need the other half.
+const MAX_FINDING_BYTES: usize = MAX_DERIVED_RECORD_BYTES / 2;
+
 pub struct FindingEvidence {
     pub query: Option<DerivedQuery>,
     pub links: FindingLinks,
@@ -133,10 +136,11 @@ impl<'a, F: RecordedFinding + Clone> FindingRows<'a, F> {
         Self { description, database, profile, budget, identities: BTreeMap::new(), rows: Vec::new() }
     }
 
-    pub fn admit(&mut self, original: &F, finding: F, evidence: FindingEvidence) -> Result<()> {
+    pub fn admit(&mut self, original: &F, mut finding: F, evidence: FindingEvidence) -> Result<()> {
         if finding.id != original.id || finding.check != original.check {
             return Err(locate_error!(invalid()));
         }
+        finding.make_room(&|finding| json_size(finding, MAX_FINDING_BYTES).is_ok());
         let FindingEvidence { query, mut links } = evidence;
         let mut projected = DerivedFinding {
             analysis_id: self.description.analysis_id.clone(),

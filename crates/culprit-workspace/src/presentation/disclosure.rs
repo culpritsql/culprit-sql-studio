@@ -1240,6 +1240,49 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_shared_finding_names_the_queries_of_its_statement_and_hides_the_values_of_its_text() {
+        let roster = culprit_portable_roster::builtin_roster();
+        let mut report: Report =
+            serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.report.json")).unwrap();
+        let query = serde_json::json!({"query_id": "2041", "qualifiers": {"query_hash": "0A"}});
+        let hour = serde_json::json!({
+            "interval": {"native_id": "71", "from": "2030-05-06T04:00:00Z", "until": "2030-05-06T05:00:00Z"},
+            "intervals": 1,
+            "work": culprit_model::workload::family::RecordedWork::nothing(),
+        });
+        let recorded: culprit_model::finding::FindingStatement = serde_json::from_value(serde_json::json!({
+            "statement": {
+                "id": {"kind": "hash-only", "hash": "0A", "schema": null},
+                "basis": "query-hash-only",
+                "text_digest": null,
+                "differs_in": [],
+                "also_in_callers": false,
+                "members": [{
+                    "query": query,
+                    "object": "app.save_order",
+                    "plans": [{"plan_id": "3307", "query": query, "qualifiers": {}}],
+                    "periods": [hour],
+                }],
+                "omitted": null,
+            },
+            "shares": [],
+            "call_pattern": null,
+            "omitted_plans": 0,
+        }))
+        .unwrap();
+        let finding = report.findings.iter_mut().find(|finding| !finding.queries.is_empty()).unwrap();
+        finding.facts.recorded_statement = Some(Box::new(recorded.clone()));
+        let (id, query) = (finding.id.clone(), finding.queries[0].id.clone());
+        let text = "UPDATE app.orders SET note = 'private-note' WHERE id = 7";
+        let queries = &mut report.snapshot.workload.as_mut().unwrap().queries;
+        queries.iter_mut().find(|other| other.id == query).unwrap().text = text.into();
+        let shared = super::report(&crate::resolve_report(&report, &roster).unwrap()).unwrap();
+        let finding = shared.findings.iter().find(|finding| finding.id == id).unwrap();
+        assert_eq!(finding.facts.recorded_statement.as_deref(), Some(&recorded));
+        assert!(!serde_json::to_string(&shared).unwrap().contains("private-note"));
+    }
+
     /// What a new scan says about a fix is our own wording, so an agent reads what the person who asked reads.
     #[test]
     fn a_shared_verification_says_what_changed() {

@@ -23,6 +23,8 @@ pub trait RecordedFinding:
     type Facts;
     fn advice_fragments(engine: &str) -> Option<AdviceFragmentSet>;
     fn redact_for_profile(&self, profile: &Profile) -> Result<Self>;
+    /// Leave out the least important entries of its lists until it `fits`, and let the finding say so.
+    fn make_room(&mut self, fits: &dyn Fn(&Self) -> bool);
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]

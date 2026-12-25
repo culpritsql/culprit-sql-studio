@@ -176,8 +176,6 @@ fn redact_finding_with_grammars(
     let mut f = finding.clone();
     // A standalone finding has no shared snapshot against which to rebuild its private read/row reference.
     f.facts.statement_grant = None;
-    // The source's own query and plan IDs belong to the statement, and a shared copy has no source to look them up in.
-    f.facts.recorded_statement = None;
     let known_error = |error: &str| public_error_label(profile, error);
     culprit_checks::finding_names::redact_finding_fields(
         &mut f.base,

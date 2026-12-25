@@ -634,6 +634,8 @@ pub struct FindingStatement {
     pub shares: Vec<crate::workload::share::RecordedShare>,
     /// `None` also when nobody compared the hours.
     pub call_pattern: Option<crate::workload::share::CallPattern>,
+    /// So many plans of the listed queries aren't in their lists, because a saved finding has no room for them.
+    pub omitted_plans: u32,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
