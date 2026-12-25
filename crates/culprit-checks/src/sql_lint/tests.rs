@@ -354,7 +354,7 @@ const fn make_grammar(
         maintenance: Some(&MaintenanceGrammar { classify_non_create: |_| Ok(None), create_index: None }),
         redact_template_leads: &[],
         redact_ddl_modifiers: &[],
-        declares_parameters: None,
+        calls: None,
         redact_explain_forms: &[],
         redact_explain_paren_options: &[],
         redact_known_non_template_leads: &[],

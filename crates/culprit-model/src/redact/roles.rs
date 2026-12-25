@@ -429,10 +429,18 @@ mod tests {
         }
     }
 
+    struct OnlyId;
+
+    impl crate::dialect::CallSyntax for OnlyId {
+        fn declares_parameters(&self, text: &str) -> bool {
+            text == "@id int"
+        }
+    }
+
     #[test]
     fn declared_parameters_are_shown_whole_or_not_at_all() {
         let mut grammar = test_grammar();
-        grammar.declares_parameters = Some(|text| text == "@id int");
+        grammar.calls = Some(&OnlyId);
         for role in PARAMETERS {
             for declared in ["@id int", "`@id int`"] {
                 assert_eq!(shown_argument(role, declared, &TEST_GRAMMAR), None, "this engine declares none");

@@ -2,7 +2,7 @@
 
 use crate::i18n::Message;
 
-use super::maintenance_kind::MaintenanceKind;
+use super::{calls::CallSyntax, maintenance_kind::MaintenanceKind};
 
 /// The native syntax that hands an updated counter value back to the caller.
 #[derive(Clone, Copy)]
@@ -74,10 +74,9 @@ pub struct GrammarProfile {
     pub redact_template_leads: &'static [&'static str],
     /// Closed per-grammar modifier keywords allowed between `CREATE`/`ALTER`/`DROP` and a template DDL kind (S5).
     pub redact_ddl_modifiers: &'static [&'static str],
-    /// Whether a whole text is the parameters of a statement as this engine declares them, with names and types only.
-    /// Where one is declared, `(@name type, ...)` can also stand before a template statement (S5). `None` for an engine
-    /// that keeps no such text.
-    pub declares_parameters: Option<fn(&str) -> bool>,
+    /// What this engine has in front of a statement or instead of one. Where it's declared, `(@name type, ...)` can also
+    /// stand before a template statement (S5). `None` for an engine that keeps no such text.
+    pub calls: Option<&'static dyn CallSyntax>,
     /// Closed per-grammar `EXPLAIN` option sequences admitted before a template statement (S5).
     pub redact_explain_forms: &'static [&'static [&'static str]],
     /// Closed option keywords permitted inside parenthesized `EXPLAIN (...)` (uppercase ASCII) (S5).
@@ -255,7 +254,7 @@ impl GrammarProfile {
     /// Declared parameters as a shared copy shows them. It's all or nothing: they are no expression, so the masking of SQL
     /// would take a value for a name.
     pub fn shown_parameters<'a>(&self, declared: &'a str) -> Option<&'a str> {
-        self.declares_parameters?(declared).then_some(declared)
+        self.calls?.declares_parameters(declared).then_some(declared)
     }
 
     pub fn starts_unicode_quote(&self, tail: &str) -> bool {

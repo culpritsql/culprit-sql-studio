@@ -982,7 +982,7 @@ pub(crate) static GRAMMAR: GrammarProfile = GrammarProfile {
     maintenance: None,
     redact_template_leads: &["SELECT", "WITH", "INSERT", "UPDATE", "DELETE", "REPLACE", "VALUES", "TABLE"],
     redact_ddl_modifiers: &["OR REPLACE", "TEMPORARY", "UNIQUE", "FULLTEXT", "SPATIAL"],
-    declares_parameters: None,
+    calls: None,
     redact_explain_forms: &[
         &["FORMAT", "=", "JSON"],
         &["FORMAT", "=", "TREE"],

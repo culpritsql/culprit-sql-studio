@@ -270,7 +270,7 @@ pub static GRAMMAR: GrammarProfile = GrammarProfile {
     maintenance: None,
     redact_template_leads: &["SELECT", "WITH", "INSERT", "UPDATE", "DELETE", "MERGE", "VALUES"],
     redact_ddl_modifiers: &["UNIQUE", "CLUSTERED", "NONCLUSTERED", "COLUMNSTORE", "SPATIAL", "XML", "PRIMARY"],
-    declares_parameters: Some(crate::parameter_list::declares_parameters),
+    calls: Some(&crate::calls::TransactSql),
     redact_explain_forms: &[],
     redact_explain_paren_options: &[],
     redact_known_non_template_leads: &[

@@ -996,7 +996,7 @@ fn classify_statement<'a>(
     };
 
     // Optional parameter declaration header (`(@P1 int, @P2 nvarchar(4000))SELECT ...`) for grammars that declare it.
-    if grammar.declares_parameters.is_some()
+    if grammar.calls.is_some()
         && matches!(first_tok.kind, TokenKind::Punct("("))
         && matches!(
             scanner.peek_non_trivia_from(1, 0)?,
@@ -3233,7 +3233,7 @@ mod tests {
             maintenance: None,
             redact_template_leads: &["SELECT", "WITH", "INSERT", "UPDATE", "DELETE", "MERGE", "VALUES", "TABLE"],
             redact_ddl_modifiers: &["UNIQUE"],
-            declares_parameters: None,
+            calls: None,
             redact_explain_forms: &[&[]],
             redact_explain_paren_options: &[],
             redact_known_non_template_leads: &[&["SET"], &["EXPLAIN"]],

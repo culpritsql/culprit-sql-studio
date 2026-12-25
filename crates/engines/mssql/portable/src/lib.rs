@@ -5,6 +5,7 @@ use culprit_model::EngineId;
 pub mod advice_fragments;
 #[cfg(feature = "native-profile")]
 mod brief_rules;
+mod calls;
 mod captured_parameters;
 mod dialect;
 mod parameter_list;

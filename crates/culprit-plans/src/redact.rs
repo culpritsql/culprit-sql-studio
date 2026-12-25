@@ -557,7 +557,7 @@ mod tests {
         maintenance: None,
         redact_template_leads: &["SELECT", "WITH", "INSERT", "UPDATE", "DELETE", "MERGE", "REPLACE", "VALUES", "TABLE"],
         redact_ddl_modifiers: &["UNIQUE"],
-        declares_parameters: None,
+        calls: None,
         redact_explain_forms: &[&[]],
         redact_explain_paren_options: &[],
         redact_known_non_template_leads: &[&["EXPLAIN"], &["SET"]],
