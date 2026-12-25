@@ -64,6 +64,7 @@ fn recorded(query: NativeQueryIdentity) -> RecordedHour {
         whole_seconds: 1_000,
         highest_before_seconds: 20,
         hours_read: 24,
+        last: None,
         is_unusual: true,
     };
     let heavy = HeavyStatement {

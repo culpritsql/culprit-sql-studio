@@ -1,5 +1,5 @@
 //! What the incident of a statement says about the hour that opened it. Each share comes with both of its times.
-use super::kind;
+use super::{kind, last_like_it};
 use culprit_model::{
     UtcInstant,
     i18n::{Message, MessageValue},
@@ -21,9 +21,11 @@ pub fn title(opened: &HeavyStatement) -> Option<Message> {
     ))
 }
 
-/// What it had of each kind of work, and whether that is normal for it.
+/// What it had of each kind of work, whether that is normal for it, and when it was last like this.
 pub fn details(opened: &HeavyStatement) -> Vec<Message> {
-    opened.work.iter().flat_map(|work| [hour(opened, work), before(work)]).collect()
+    let details =
+        |work: &HeavyWork| [hour(opened, work), before(work)].into_iter().chain(work.last.as_ref().map(last_like_it));
+    opened.work.iter().flat_map(details).collect()
 }
 
 /// The quiet hours that ended it.

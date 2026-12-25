@@ -24,6 +24,27 @@ fn after_quiet_hours(last: HourPage) -> HeavyHourState {
     judge(vec![work(96, 1.0, 100.0), work(97, 1.0, 100.0), work(98, 1.0, 100.0), last], 99)
 }
 
+/// An hour with one minute of 100 in each of the 24 hours before it, and with what is known of older ones.
+fn after_a_day(hour: i64, minutes: f64, older: &[(i64, f64)]) -> HeavyHourState {
+    let pages = (hour - 24..hour).map(|hour| work(hour, 1.0, 100.0)).chain([work(hour, minutes, 100.0)]);
+    let older = older.iter().map(|&(hour, minutes)| (UtcHour(hour), minutes * MINUTE)).collect();
+    let limit = HeavyHour::LIMIT;
+    let ledger = open(pages.collect(), limit.window(UtcHour(hour))).with_older([(own_key(&id(), WAIT), older)].into());
+    limit.judge(&ledger, &id(), WAIT)
+}
+
+/// Whether it opens an incident, and when it was last like this.
+fn last(state: HeavyHourState) -> (bool, Option<UtcHour>) {
+    let is_incident = state.is_incident();
+    let HeavyHourState::Heavy { earlier, .. } = state else { panic!("{state:?}") };
+    assert!(earlier.is_valid(), "{earlier:?}");
+    (is_incident, earlier.last.as_ref().map(UtcHour::containing))
+}
+
+fn hour_at(time: &str) -> i64 {
+    UtcHour::containing(&culprit_model::UtcInstant::parse(time).unwrap()).0
+}
+
 fn opened(state: HeavyHourState) -> bool {
     state.is_incident()
 }
@@ -37,8 +58,9 @@ fn compared(state: HeavyHourState) -> (HourOfWork, HourCompared, u16) {
 fn a_quarter_of_the_hour_that_was_never_so_much_before_is_an_incident() {
     let state = after_quiet_hours(work(99, 6.0, 24.0));
     let expected = HourOfWork { own_ms: 6.0 * MINUTE, whole_ms: 24.0 * MINUTE };
-    assert!(matches!(state, HeavyHourState::Heavy { work, earlier } if work == expected && earlier.highest == MINUTE));
-    assert_eq!(compared(state), (expected, HourCompared::Unusual, 3));
+    let HeavyHourState::Heavy { earlier, .. } = &state else { panic!("{state:?}") };
+    assert_eq!((earlier.highest, &earlier.last), (MINUTE, &None));
+    assert_eq!(compared(state.clone()), (expected, HourCompared::Unusual, 3));
     assert!(opened(state));
 }
 
@@ -227,6 +249,62 @@ fn the_largest_part_of_the_hour_comes_first() {
     let measures: Vec<_> = heavy.iter().map(|work| (work.measure, work.own_seconds, work.is_unusual)).collect();
     assert_eq!(measures, [(WorkMeasure::Elapsed, 3_000, false), (WAIT, 1_200, false)]);
     assert!(HeavyHour::LIMIT.heavy_work(&ledger, &with_text("SELECT 2")).is_empty());
+}
+
+#[test]
+fn a_weekly_job_is_an_incident_only_the_first_time() {
+    let second = hour_at("2030-05-13T23:00:00Z");
+    let first = second - 7 * 24;
+    assert_eq!(last(after_a_day(first, 40.0, &[])), (true, None));
+    assert_eq!(last(after_a_day(second, 40.0, &[(first, 40.0)])), (false, Some(UtcHour(first))));
+    // The clock changed, and it started when the next day had begun.
+    assert_eq!(last(after_a_day(second + 1, 40.0, &[(first, 40.0)])), (false, Some(UtcHour(first))));
+}
+
+#[test]
+fn a_job_at_the_end_of_the_month_is_no_incident() {
+    let (may, june) = (hour_at("2030-05-31T22:00:00Z"), hour_at("2030-06-30T22:00:00Z"));
+    assert_eq!(last(after_a_day(june, 40.0, &[(may, 40.0)])), (false, Some(UtcHour(may))));
+}
+
+#[test]
+fn a_problem_that_comes_back_after_ten_days_is_an_incident_that_names_the_last_time() {
+    let now = hour_at("2030-05-16T10:00:00Z");
+    let earlier = [(now - 20 * 24, 60.0), (now - 10 * 24, 40.0), (now - 9 * 24, 20.0)];
+    assert_eq!(last(after_a_day(now, 40.0, &earlier)), (true, Some(UtcHour(now - 10 * 24))));
+}
+
+#[test]
+fn twice_as_much_as_on_its_schedule_is_an_incident() {
+    let now = hour_at("2030-05-16T10:00:00Z");
+    let week_ago = now - 7 * 24;
+    assert_eq!(last(after_a_day(now, 40.0, &[(week_ago, 20.1)])), (false, Some(UtcHour(week_ago))));
+    assert_eq!(last(after_a_day(now, 40.0, &[(week_ago, 20.0)])), (true, None));
+    // An hour off its schedule had more, but that says nothing about the job.
+    let more = [(week_ago, 20.0), (now - 3 * 24, 40.0)];
+    assert_eq!(last(after_a_day(now, 40.0, &more)), (true, Some(UtcHour(now - 3 * 24))));
+}
+
+#[test]
+fn of_two_runs_of_a_job_the_last_one_is_named() {
+    let now = hour_at("2030-05-22T10:00:00Z");
+    let runs = [(now - 14 * 24, 40.0), (now - 7 * 24, 40.0), (now - 3 * 24, 40.0)];
+    assert_eq!(last(after_a_day(now, 40.0, &runs)), (false, Some(UtcHour(now - 7 * 24))));
+}
+
+#[test]
+fn only_what_is_unusual_needs_an_earlier_time() {
+    let now = hour_at("2030-05-16T10:00:00Z");
+    let limit = HeavyHour::LIMIT;
+    let judged = |pages: Vec<HourPage>| {
+        let older = [(own_key(&id(), WAIT), vec![(UtcHour(now - 7 * 24), 40.0 * MINUTE)])];
+        let ledger = open(pages, limit.window(UtcHour(now))).with_older(older.into());
+        let state = limit.judge(&ledger, &id(), WAIT);
+        (compared(state.clone()).1, last(state).1)
+    };
+    assert_eq!(judged(vec![work(now, 40.0, 60.0)]), (HourCompared::TooFewHours, None));
+    let high = (now - 24..=now).map(|hour| work(hour, 40.0, 60.0)).collect();
+    assert_eq!(judged(high), (HourCompared::Usual, None));
 }
 
 #[test]

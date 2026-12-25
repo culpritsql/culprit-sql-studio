@@ -5,7 +5,7 @@ use crate::Report;
 use culprit_evidence::original_projection::finding::{FindingEvidence, FindingRows};
 use culprit_model::{
     derived_diagnosis::{CollectedAnalysisLimit, CollectedAnalysisLimitation},
-    ledger::{AnalyzedHour, HourPage},
+    ledger::{AnalyzedHour, EarlierPages},
 };
 use culprit_protocol::{AssessedChecks, EvaluationSink, derived_diagnosis::DerivedFindingScope};
 
@@ -15,7 +15,7 @@ pub(super) struct FindingContext<'a> {
     pub rows: FindingRows<'a, Finding>,
     pub evaluated: bool,
     pub evaluations: &'a mut dyn EvaluationSink,
-    pub earlier: Option<&'a [HourPage]>,
+    pub earlier: Option<&'a EarlierPages>,
     pub hours: Vec<AnalyzedHour>,
 }
 

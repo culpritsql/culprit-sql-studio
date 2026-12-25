@@ -62,6 +62,7 @@ fn heavy(number: i64, hash: &str, queries: &[&str], is_unusual: bool) -> HeavySt
             whole_seconds: 1_000,
             highest_before_seconds: 10,
             hours_read: 24,
+            last: None,
             is_unusual,
         }],
     }

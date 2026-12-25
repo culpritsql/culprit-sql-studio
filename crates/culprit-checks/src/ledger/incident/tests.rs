@@ -21,6 +21,7 @@ fn heavy(hour: i64, measure: WorkMeasure, is_unusual: bool) -> HeavyStatement {
             whole_seconds: 400,
             highest_before_seconds: 0,
             hours_read: 24,
+            last: None,
             is_unusual,
         }],
     }
@@ -40,7 +41,7 @@ fn after(opened: &HeavyStatement, hour: i64, now: &[HeavyStatement], ledger: &Le
 #[test]
 fn only_work_that_is_not_normal_opens_an_incident() {
     let mut both = heavy(100, WAIT, true);
-    both.work.push(HeavyWork { measure: WorkMeasure::Elapsed, is_unusual: false, ..both.work[0] });
+    both.work.push(HeavyWork { measure: WorkMeasure::Elapsed, is_unusual: false, ..both.work[0].clone() });
     assert_eq!(opening(&both, &quiet([])), Some(heavy(100, WAIT, true)));
     assert_eq!(opening(&heavy(100, WAIT, false), &quiet([])), None);
 }

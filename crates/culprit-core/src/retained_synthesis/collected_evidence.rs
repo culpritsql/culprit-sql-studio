@@ -13,7 +13,7 @@ use culprit_model::derived_diagnosis::{CollectedAnalysisLimitation, CollectedQue
 use culprit_model::{
     Digest, Environment, UtcInstant,
     analysis_provenance::AnalysisOrigin,
-    ledger::{AnalyzedHour, HourPage},
+    ledger::{AnalyzedHour, EarlierPages},
     locate_error,
     workload::{family::RecordedInterval, heavy::RecordedHour},
 };
@@ -132,7 +132,7 @@ pub(super) fn analyze_history<'policy>(
     analysis_key: &'policy str,
     pipeline: &'policy dyn crate::retained_synthesis::report_parts::ReportPartsBuilder,
     catalogs: &'policy catalogs::CatalogContext,
-    earlier: Option<&'policy [HourPage]>,
+    earlier: Option<&'policy EarlierPages>,
     roster: &Roster,
     inspect: impl FnMut(CheckedPopulation<'_>) -> Result<()>,
 ) -> Result<impl Iterator<Item = Result<CollectedQueryAnalysisResult>>> {
@@ -325,5 +325,5 @@ struct AnalysisPolicy<'a> {
     origin: culprit_model::analysis_provenance::AnalysisOrigin,
     catalogs: &'a catalogs::CatalogContext,
     /// What was read of the hours before. `None` where nobody keeps it.
-    earlier: Option<&'a [HourPage]>,
+    earlier: Option<&'a EarlierPages>,
 }

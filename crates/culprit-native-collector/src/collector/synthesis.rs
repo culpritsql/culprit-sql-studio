@@ -9,7 +9,7 @@ use culprit_model::locate_error;
 use culprit_model::{
     derived_diagnosis::DerivedDisplayContext,
     error_detail::DeliveryProblem,
-    ledger::{AnalyzedHour, HourPage},
+    ledger::{AnalyzedHour, EarlierPages},
     time::canonical_time,
 };
 use culprit_protocol::{DiagnosticCaptureRef, MAX_SYNTHESIS_CAPTURES as MAX_DERIVED_CAPTURES};
@@ -48,7 +48,7 @@ pub struct SynthesisInput {
     recorded_at: String,
     display: DerivedDisplayContext,
     context_issues: Vec<SynthesisContextIssue>,
-    earlier_hours: Vec<HourPage>,
+    earlier: EarlierPages,
 }
 
 impl SynthesisInput {
@@ -75,17 +75,17 @@ impl SynthesisInput {
             recorded_at: canonical_time(&recorded_at)?,
             display,
             context_issues,
-            earlier_hours: Vec::new(),
+            earlier: EarlierPages::default(),
         };
         validate_capture_references(&input.captures().map(SynthesisCapture::original).collect::<Vec<_>>())?;
         Ok(input)
     }
-    pub(crate) fn with_earlier_hours(self, earlier_hours: Vec<HourPage>) -> Self {
-        Self { earlier_hours, ..self }
+    pub(crate) fn with_earlier(self, earlier: EarlierPages) -> Self {
+        Self { earlier, ..self }
     }
     /// What the collector read of the hours before the primary, and of its own hour.
-    pub fn earlier_hours(&self) -> &[HourPage] {
-        &self.earlier_hours
+    pub fn earlier(&self) -> &EarlierPages {
+        &self.earlier
     }
     pub fn context_issues(&self) -> &[SynthesisContextIssue] {
         &self.context_issues

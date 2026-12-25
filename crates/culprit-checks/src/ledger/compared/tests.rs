@@ -1,7 +1,7 @@
 use super::{super::ranked::tests::*, *};
 use culprit_model::{
     cause::CauseSubject,
-    ledger::{Covered, LedgerMeasure},
+    ledger::{Covered, LedgerMeasure, OlderHours},
     workload::share::{HourCompared, WorkMeasure},
 };
 
@@ -31,7 +31,15 @@ fn verdict(ranked: &RankedStatements, measure: WorkMeasure) -> Option<(HourCompa
     Some((compared.earlier.compared, compared.earlier.read, compared.is_incident))
 }
 
+fn earlier(hours: &[HourPage]) -> EarlierPages {
+    EarlierPages { hours: hours.to_vec(), older: vec![] }
+}
+
 fn compared(minutes: f64, saved: &[HourPage]) -> RankedStatements {
+    compared_with(minutes, &earlier(saved))
+}
+
+fn compared_with(minutes: f64, saved: &EarlierPages) -> RankedStatements {
     let mut ranked = waited(minutes);
     let page = page(&ranked).unwrap();
     compare(&mut ranked, &page, saved).unwrap();
@@ -57,7 +65,7 @@ fn only_a_large_part_is_compared() {
         let mut ranked = waited(6.0);
         ranked.whole[0].work.elapsed_ms = Some(500.0 / own);
         let page = page(&ranked).unwrap();
-        compare(&mut ranked, &page, &[]).unwrap();
+        compare(&mut ranked, &page, &earlier(&[])).unwrap();
         verdict(&ranked, WorkMeasure::Elapsed).is_some()
     };
     assert!(part(0.25) && !part(0.24));
@@ -92,22 +100,31 @@ fn a_part_of_an_hour_is_compared_once_the_rest_was_read() {
     let (first, mut second) = halves("2030-05-06T04:30:00Z", "2030-05-06T04:30:00Z");
     let three = vec![before(1), before(2), before(3)];
     let mut early = first.clone();
-    compare(&mut early, &page(&first).unwrap(), &three).unwrap();
+    compare(&mut early, &page(&first).unwrap(), &earlier(&three)).unwrap();
     assert_eq!(early.compared, []);
     let mut saved = three;
     saved.push(HourPage { input: culprit_model::Digest::sha256(b"first half"), ..page(&first).unwrap() });
     let late = page(&second).unwrap();
-    compare(&mut second, &late, &saved).unwrap();
+    compare(&mut second, &late, &earlier(&saved)).unwrap();
     assert_eq!(verdict(&second, WAIT), Some((HourCompared::Unusual, 3, true)), "six minutes in the whole hour");
 }
 
 #[test]
-fn an_interval_is_compared_with_the_day_before_it() {
-    let interval = |from: &str| TelemetryInterval { native_id: "71".into(), from: from.into(), until: UNTIL.into() };
-    let window = hours_to_compare(&interval("2030-05-06T04:30:00Z")).unwrap();
-    let hour = page(&waited(1.0)).unwrap().hour;
-    assert_eq!((window.before, window.hours), (UtcHour(hour.0 + 1), 25));
-    assert_eq!(hours_to_compare(&interval("yesterday")), None);
+fn only_the_weeks_of_the_same_history_say_when_it_was_last_like_this() {
+    let three = [before(1), before(2), before(3)];
+    let older = |change: fn(&mut OlderHours)| {
+        let page = before(7 * 24);
+        let amounts = page.entries.keys().map(|key| (key.clone(), vec![(page.hour, 6.0 * MINUTE)])).collect();
+        let mut older = OlderHours { scope: page.scope, source: page.source, epoch: page.epoch, amounts };
+        change(&mut older);
+        let saved = EarlierPages { older: vec![older], ..earlier(&three) };
+        verdict(&compared_with(6.0, &saved), WAIT)
+    };
+    assert_eq!(older(|_| ()), Some((HourCompared::Scheduled, 3, false)));
+    let unusual = Some((HourCompared::Unusual, 3, true));
+    assert_eq!(older(|older| older.scope.push_str("/secondary")), unusual);
+    assert_eq!(older(|older| older.source = "polls".into()), unusual);
+    assert_eq!(older(|older| older.epoch = "zero".into()), unusual);
 }
 
 #[test]
@@ -142,7 +159,7 @@ fn hours_with_equal_calls(ranked: &RankedStatements, change: impl FnOnce(&mut Ve
     change(&mut saved);
     let mut ranked = ranked.clone();
     let page = page(&ranked).unwrap();
-    compare(&mut ranked, &page, &saved).unwrap();
+    compare(&mut ranked, &page, &earlier(&saved)).unwrap();
     assert!(ranked.is_valid());
     ranked.call_patterns.first().map(|pattern| pattern.hours)
 }
@@ -176,7 +193,7 @@ fn a_statement_with_a_large_part_of_the_hour_is_named_with_its_queries() {
     let heavy = |minutes| {
         let mut ranked = waited(minutes);
         let page = page(&ranked).unwrap();
-        compare(&mut ranked, &page, &three).unwrap()
+        compare(&mut ranked, &page, &earlier(&three)).unwrap()
     };
     let [statement] = &heavy(6.0)[..] else { panic!("one statement") };
     let queries: Vec<_> = statement.queries.iter().map(|query| query.query_id.as_str()).collect();

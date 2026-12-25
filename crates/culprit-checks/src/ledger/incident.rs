@@ -18,7 +18,7 @@ pub fn hours_to_follow(hour: UtcHour) -> HoursBefore {
 /// What an incident says about the hour that opened it. `None` if so much work is normal for the statement, if nobody
 /// knows that yet, or if later hours say that it's over already.
 pub fn opening(heavy: &HeavyStatement, ledger: &Ledger) -> Option<HeavyStatement> {
-    let work: Vec<HeavyWork> = heavy.work.iter().filter(|work| work.is_unusual).copied().collect();
+    let work: Vec<HeavyWork> = heavy.work.iter().filter(|work| work.is_unusual).cloned().collect();
     if work.is_empty() {
         return None;
     }

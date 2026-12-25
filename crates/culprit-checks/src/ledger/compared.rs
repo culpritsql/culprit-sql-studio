@@ -9,21 +9,15 @@ use crate::{
 };
 use culprit_model::{
     Digest, Result, TelemetryInterval, UtcInstant,
-    ledger::{HourPage, LedgerKey, Reading, UtcHour},
+    cause::CauseSubject,
+    ledger::{EarlierPages, HourPage, LedgerKey, Reading, UtcHour},
     workload::{
         family::StatementFamily,
         heavy::HeavyStatement,
         share::{CallPattern, RankedStatements},
     },
 };
-use std::collections::{BTreeMap, btree_map::Entry};
-
-/// The hours that have to be known to compare an interval. The last one is its own hour, because another part of it can
-/// have been read before.
-pub fn hours_to_compare(interval: &TelemetryInterval) -> Option<HoursBefore> {
-    let from = UtcInstant::parse(&interval.from).ok()?;
-    Some(HeavyHour::LIMIT.window(UtcHour::containing(&from)))
-}
+use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 
 /// Whether the queries of a statement ran equally often, hour after hour. An hour in which some runs weren't counted
 /// says nothing about that.
@@ -74,19 +68,23 @@ pub(crate) fn of_window(intervals: &[RankedStatements]) -> Result<Ledger> {
     Ok(Ledger::of(pages.into_values(), hours.unwrap_or(HoursBefore { before: UtcHour(0), hours: 0 })))
 }
 
-/// `page` has the numbers of these statements. `saved` is what was read before, also about other histories. The result
-/// has the statements that needed a large part of the hour.
-pub fn compare(ranked: &mut RankedStatements, page: &HourPage, saved: &[HourPage]) -> Result<Vec<HeavyStatement>> {
+/// `page` has the numbers of these statements. The result has the statements that needed a large part of the hour.
+pub fn compare(ranked: &mut RankedStatements, page: &HourPage, saved: &EarlierPages) -> Result<Vec<HeavyStatement>> {
     let limit = HeavyHour::LIMIT;
-    let same = saved.iter().filter(|other| other.scope == page.scope && other.source == page.source);
-    let mut pages: Vec<_> = same.cloned().collect();
+    let is_same = |scope: &str, source: &str| *scope == page.scope && *source == page.source;
+    let mut pages: Vec<_> = saved.hours.iter().filter(|other| is_same(&other.scope, &other.source)).cloned().collect();
+    let subject = |statement: &StatementFamily| CauseSubject::Statement { id: statement.id.clone() };
+    let subjects: BTreeSet<_> = ranked.statements.iter().map(subject).collect();
+    let older = saved.older.iter().filter(|other| is_same(&other.scope, &other.source) && other.epoch == page.epoch);
+    let older = older.flat_map(|other| &other.amounts).filter(|(key, _)| subjects.contains(&key.subject));
+    let older = older.map(|(key, amounts)| (key.clone(), amounts.clone())).collect();
     match pages.iter_mut().find(|other| other.hour == page.hour) {
         Some(part) => {
             take(part, page.clone());
         }
         None => pages.push(page.clone()),
     }
-    let ledger = Ledger::of(pages, limit.window(page.hour));
+    let ledger = Ledger::of(pages, limit.window(page.hour)).with_older(older);
     let (mut compared, mut call_patterns, mut heavy) = (Vec::new(), Vec::new(), Vec::new());
     for statement in &ranked.statements {
         let is_large = |measure| ranked.share(statement, measure).is_some_and(|share| share.ratio() >= limit.share);

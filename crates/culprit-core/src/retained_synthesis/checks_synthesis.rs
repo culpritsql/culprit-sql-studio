@@ -6,7 +6,7 @@ use crate::retained_synthesis::RetainedAccess;
 use crate::{Finding, ResolvedSnapshot, telemetry::*};
 use culprit_model::derived_diagnosis::DerivedContextIssue;
 use culprit_model::{ComponentVersion, Engine, error::Error, finding::SubjectKind, locate_error};
-use culprit_model::{Result, Roster, error_detail::DeliveryProblem, ledger::HourPage};
+use culprit_model::{Result, Roster, error_detail::DeliveryProblem, ledger::EarlierPages};
 use culprit_protocol::derived_diagnosis::{DerivedChangeEvaluation, DerivedDiagnosisDescription};
 
 use crate::retained_synthesis::collected_evidence::settings::SettingsProjection;
@@ -85,7 +85,7 @@ impl ChecksSynthesizer {
         &'a self,
         selection: SelectedOriginals<'a, TelemetryRecord>,
         roster: &'a Roster,
-        earlier: Option<&'a [HourPage]>,
+        earlier: Option<&'a EarlierPages>,
     ) -> Result<NativeReplay<'a>> {
         let primary = selection.primary();
         let originals = selection.all();
@@ -155,7 +155,7 @@ pub struct NativeReplay<'a> {
     catalogs: CatalogContext,
     changes: ChangePlan<'a, TelemetryRecord, crate::JobExecutionIdentity>,
     change_issues: Vec<DerivedContextIssue>,
-    earlier: Option<&'a [HourPage]>,
+    earlier: Option<&'a EarlierPages>,
 }
 
 impl SynthesisProjection for NativeReplay<'_> {

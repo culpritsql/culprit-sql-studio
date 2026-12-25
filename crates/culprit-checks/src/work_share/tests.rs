@@ -130,7 +130,7 @@ fn a_read_of_what_the_server_does_is_left_out() {
 #[test]
 fn a_finding_says_whether_so_much_is_normal_for_the_statement() {
     let locks_after = |compared, read, highest| {
-        let earlier = EarlierHours { compared, hours: 24, read, highest };
+        let earlier = EarlierHours { compared, hours: 24, read, highest, last: None };
         let lock = WorkMeasure::Wait { class: WaitClass::Lock };
         let [finding] = &found(locks().compared(lock, earlier))[..] else { panic!("one finding") };
         assert!(!finding.summary.contains("weren't compared"), "{}", finding.summary);
@@ -159,8 +159,26 @@ fn a_finding_says_whether_so_much_is_normal_for_the_statement() {
 }
 
 #[test]
+fn a_finding_names_the_last_time_and_tells_a_job_from_a_problem() {
+    let summary = |compared, highest| {
+        let last = Some(UtcInstant::parse("2030-04-26T11:00:00Z").unwrap());
+        let earlier = EarlierHours { compared, hours: 24, read: 24, highest, last };
+        let lock = WorkMeasure::Wait { class: WaitClass::Lock };
+        let [finding] = &found(locks().compared(lock, earlier))[..] else { panic!("one finding") };
+        let last = "It last had about as much in the hour that started at 2030-04-26";
+        assert!(finding.summary.contains(last), "{}", finding.summary);
+        finding.summary.clone()
+    };
+    let came_back = summary(HourCompared::Unusual, 0.0);
+    assert!(came_back.contains("it had none of this. It last had"), "nothing new: {came_back}");
+    assert!(summary(HourCompared::Unusual, 900.0).contains("far more than before"));
+    let planned = summary(HourCompared::Scheduled, 900.0);
+    assert!(planned.contains("looks like a planned job"), "{planned}");
+}
+
+#[test]
 fn hours_of_another_kind_of_work_say_nothing_about_this_one() {
-    let earlier = EarlierHours { compared: HourCompared::Unusual, hours: 24, read: 24, highest: 1.0 };
+    let earlier = EarlierHours { compared: HourCompared::Unusual, hours: 24, read: 24, highest: 1.0, last: None };
     let [finding] = &found(locks().compared(WorkMeasure::Elapsed, earlier))[..] else { panic!("one finding") };
     assert!(finding.summary.contains("Earlier hours weren't compared"), "{}", finding.summary);
 }

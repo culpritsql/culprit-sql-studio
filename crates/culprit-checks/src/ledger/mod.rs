@@ -12,16 +12,19 @@ mod compared;
 mod growth;
 mod heavy_hour;
 mod incident;
+mod older;
 mod pages;
 mod ranked;
 mod reading;
 mod room;
+mod schedule;
 
+pub use compared::compare;
 pub(crate) use compared::{call_pattern_of, of_window};
-pub use compared::{compare, hours_to_compare};
 pub use growth::Growth;
 pub use heavy_hour::{HEAVY_HOUR_MS, HeavyHour, HeavyHourState, HourOfWork, incident_measures};
 pub use incident::{AfterHour, after_hour, hours_to_follow, opening};
+pub use older::read_earlier;
 pub use pages::{Taken, day, take};
 pub use ranked::{ReadInterval, hour_of, is_history_of, page_of, scope};
 pub use room::{PageSize, Saving, next_saving, subjects, thin};
@@ -80,6 +83,8 @@ pub struct Ledger {
     window: HoursBefore,
     /// By source and hour.
     pages: BTreeMap<String, BTreeMap<UtcHour, HourPage>>,
+    /// How much the hours before the window had, if that was read too.
+    older: BTreeMap<LedgerKey, Vec<(UtcHour, f64)>>,
 }
 
 impl Ledger {
@@ -93,7 +98,12 @@ impl Ledger {
         for page in read {
             pages.entry(page.source.clone()).or_default().insert(page.hour, page);
         }
-        Self { window, pages }
+        Self { window, pages, older: BTreeMap::new() }
+    }
+
+    /// Only of the same source, and since it last started over.
+    fn with_older(self, older: BTreeMap<LedgerKey, Vec<(UtcHour, f64)>>) -> Self {
+        Self { older, ..self }
     }
 
     /// Every hour of the window with what is known about it, the oldest first. A missing hour is never left out.

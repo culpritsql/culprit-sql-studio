@@ -37,7 +37,7 @@ pub struct HeavyStatement {
 }
 
 /// One kind of time that the statement needed, in whole seconds.
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
 #[serde(deny_unknown_fields)]
 #[engine_owners(api = crate)]
 pub struct HeavyWork {
@@ -49,7 +49,9 @@ pub struct HeavyWork {
     pub highest_before_seconds: u32,
     /// So many hours before it were read as a whole.
     pub hours_read: u16,
-    /// It's far more than in any of them, and enough of them were read to say so.
+    /// When it last needed about as much before these hours. `None` if nobody saw that.
+    pub last: Option<UtcInstant>,
+    /// It's far more than in any of them, enough of them were read to say so, and it's no job on a schedule.
     pub is_unusual: bool,
 }
 
@@ -61,6 +63,7 @@ impl HeavyWork {
             whole_seconds: seconds(whole_ms),
             highest_before_seconds: seconds(earlier.highest),
             hours_read: earlier.read,
+            last: earlier.last,
             is_unusual: earlier.compared == HourCompared::Unusual,
         }
     }

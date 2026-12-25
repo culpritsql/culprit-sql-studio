@@ -12,9 +12,11 @@ use culprit_check_kit::{
     workload_finding::{number, times},
 };
 use culprit_model::{
-    Fix, Result, Severity, Unit,
+    Fix, Result, Severity, Unit, UtcInstant,
     finding::{Actionability, Category, Confidence, FindingFacts, FindingStatement, QueryRef, Subject, SubjectKind},
-    format, key, t,
+    format,
+    i18n::{Message, MessageValue},
+    key, message, t,
     waits::WaitClass,
     workload::{
         QueryStat, Workload,
@@ -344,17 +346,28 @@ fn query_name(member: &FamilyMember) -> String {
 
 /// Whether so much is normal for the statement. `None` when nobody compared it.
 fn earlier_hours(share: &RecordedShare) -> Option<String> {
-    let earlier = share.earlier?;
+    let earlier = share.earlier.as_ref()?;
     let (hours, read) = (earlier.hours, earlier.read);
     let highest = amount(share.measure, earlier.highest);
-    Some(match earlier.compared {
-        HourCompared::Unusual if earlier.highest <= 0.0 => t!("check.work_share.summary.new", hours = hours),
+    let compared = match earlier.compared {
+        HourCompared::Unusual if earlier.highest <= 0.0 && earlier.last.is_none() => {
+            t!("check.work_share.summary.new", hours = hours)
+        }
+        HourCompared::Unusual if earlier.highest <= 0.0 => t!("check.work_share.summary.none_before", hours = hours),
         HourCompared::Unusual => {
             t!("check.work_share.summary.unusual", highest = highest, hours = hours, read = read)
         }
+        HourCompared::Scheduled => t!("check.work_share.summary.scheduled", hours = hours),
         HourCompared::Usual => t!("check.work_share.summary.usual", highest = highest, hours = hours, read = read),
         HourCompared::TooFewHours => t!("check.work_share.summary.too_few_hours", hours = hours, read = read),
-    })
+    };
+    let last = earlier.last.as_ref().map(|last| last_like_it(last).render());
+    Some(std::iter::once(compared).chain(last).collect::<Vec<_>>().join(" "))
+}
+
+/// When it had about as much before the hours that it was compared with.
+fn last_like_it(last: &UtcInstant) -> Message {
+    message!("check.work_share.last", time = MessageValue::Timestamp(last.to_string()))
 }
 
 fn difference_words(difference: FamilyDifference) -> String {

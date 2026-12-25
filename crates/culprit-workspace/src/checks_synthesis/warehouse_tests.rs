@@ -10,7 +10,7 @@ use culprit_model::{
     error::{ErrorDetail, Result},
     error_detail::DeliveryProblem,
     events::EventSource,
-    ledger::{AnalyzedHour, HourPage, LedgerMeasure, UtcHour},
+    ledger::{AnalyzedHour, EarlierPages, HourPage, LedgerMeasure, UtcHour},
     time::canonical_time,
     workload::share::{EarlierHours, HourCompared, WorkMeasure},
 };
@@ -291,24 +291,23 @@ async fn a_finding_says_how_much_the_hours_before_had() {
     let capture = ReadOnlyFixture::capture_selected(source, rows, 302, "2020-01-01T12:00:00Z", QUERY_FAMILIES).await;
     let original = capture.verified_original().unwrap();
     let policy = policy(false);
-    let replay = |earlier: Option<&[HourPage]>| {
+    let replay = |earlier: Option<&EarlierPages>| {
         let (originals, display) = ([&original], display());
         let replayed = policy.replay(&originals, RECORDED_AT, &display, vec![], earlier).unwrap();
         let mut findings = replayed.diagnosis.findings.iter().map(|row| &row.finding);
         let recorded = findings.find_map(|finding| finding.facts.recorded_statement.clone()).unwrap();
         let time = recorded.shares.iter().find(|share| share.measure == WorkMeasure::Elapsed).unwrap();
-        (time.earlier, replayed.hours)
+        (time.earlier.clone(), replayed.hours)
     };
     let (unasked, hours) = replay(None);
     assert_eq!(unasked, None);
-    let before: Vec<_> = {
-        let page = &hours[0].page;
-        (1..=3).map(|before| HourPage { hour: page.hour.earlier(before), ..page.clone() }).collect()
-    };
+    let page = &hours[0].page;
+    let before = (1..=3).map(|before| HourPage { hour: page.hour.earlier(before), ..page.clone() }).collect();
+    let before = EarlierPages { hours: before, older: vec![] };
     let (earlier, same) = replay(Some(&before));
-    let expected = EarlierHours { compared: HourCompared::Usual, hours: 24, read: 3, highest: 5_000.0 };
+    let expected = EarlierHours { compared: HourCompared::Usual, hours: 24, read: 3, highest: 5_000.0, last: None };
     assert_eq!((earlier, same), (Some(expected), hours));
-    assert_eq!(replay(Some(&[])).0.unwrap().compared, HourCompared::TooFewHours);
+    assert_eq!(replay(Some(&EarlierPages::default())).0.unwrap().compared, HourCompared::TooFewHours);
 }
 
 #[tokio::test]

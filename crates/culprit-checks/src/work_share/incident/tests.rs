@@ -3,7 +3,15 @@ use crate::query_family::recorded::TEXT_RULES;
 use culprit_model::{NativeQueryIdentity, UtcInstant, WaitClass, workload::family::StatementId};
 
 fn work(measure: WorkMeasure, own_seconds: u32, whole_seconds: u32, highest_before_seconds: u32) -> HeavyWork {
-    HeavyWork { measure, own_seconds, whole_seconds, highest_before_seconds, hours_read: 20, is_unusual: true }
+    HeavyWork {
+        measure,
+        own_seconds,
+        whole_seconds,
+        highest_before_seconds,
+        hours_read: 20,
+        last: None,
+        is_unusual: true,
+    }
 }
 
 fn opened(work: Vec<HeavyWork>) -> HeavyStatement {
@@ -33,6 +41,16 @@ fn it_says_the_share_with_both_times_and_what_was_normal() {
     assert_eq!(before, "In the hours before, it had at most 1 min in one hour. Culprit read 20 of these hours.");
     assert!(elapsed.contains("30% of all recorded run time"), "{elapsed}");
     assert_eq!(new, "In the 20 hours before that Culprit read, it had almost none of this.");
+}
+
+#[test]
+fn work_that_came_back_names_the_last_time() {
+    let mut opened =
+        opened(vec![work(WorkMeasure::Elapsed, 900, 1_000, 0), work(WorkMeasure::Elapsed, 900, 1_000, 60)]);
+    opened.work[1].last = Some(UtcInstant::parse("2030-04-26T11:00:00Z").unwrap());
+    let said: Vec<_> = details(&opened).iter().map(english).collect();
+    assert_eq!(said.len(), 5);
+    assert!(said[4].starts_with("It last had about as much in the hour that started at 2030-04-26"), "{}", said[4]);
 }
 
 #[test]

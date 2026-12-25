@@ -2,7 +2,7 @@
 //!
 //! The statement that costs most of an hour is always a finding. It's an incident only if that isn't normal for it:
 //! every database has a most expensive statement, in every hour.
-use super::{Growth, HoursBefore, Ledger};
+use super::{Growth, HoursBefore, Ledger, schedule::is_same_schedule};
 use culprit_model::{
     cause::CauseSubject,
     ledger::{LedgerKey, LedgerMeasure, Reading, UtcHour},
@@ -31,7 +31,7 @@ pub struct HeavyHour {
 }
 
 /// What one hour of a statement was like. It's a finding in every case.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum HeavyHourState {
     /// It had enough of the hour. Only if that isn't normal for it, it's worth an incident.
     Heavy {
@@ -78,28 +78,48 @@ impl HeavyHour {
 
     /// The hour is the last one of the ledger's window.
     pub fn judge(self, ledger: &Ledger, statement: &StatementId, measure: WorkMeasure) -> HeavyHourState {
-        let mut own: Vec<_> = readings(ledger, own_key(statement, measure)).collect();
-        let whole = readings(ledger, whole_key(measure)).next_back();
-        let (Some(now), Some(whole)) = (own.pop(), whole) else { return HeavyHourState::Unknown };
+        let key = own_key(statement, measure);
+        let (now, whole) = (last_hour(ledger, &key), last_hour(ledger, &whole_key(measure)));
+        let (Some(now), Some(whole)) = (now, whole) else { return HeavyHourState::Unknown };
         let work = match self.weigh(now, whole) {
             Weight::Heavy(work) => work,
             Weight::Light => return HeavyHourState::Light,
             Weight::Unknown => return HeavyHourState::Unknown,
         };
-        let earlier = self.growth.compare(now, own.into_iter());
+        let earlier = self.earlier(ledger, &key);
         earlier.map_or(HeavyHourState::Unknown, |earlier| HeavyHourState::Heavy { work, earlier })
+    }
+
+    /// What the hours before the ledger's last one say about it. A job that runs once a week or once a month is far above
+    /// all of these hours, although nobody has to look at it. Only its schedule tells it from a problem that comes back.
+    fn earlier(self, ledger: &Ledger, key: &LedgerKey) -> Option<EarlierHours> {
+        let mut hours: Vec<_> = ledger.hours(key).collect();
+        let (hour, now) = hours.pop()?;
+        let mut earlier = self.growth.compare(now, hours.into_iter().map(|(_, reading)| reading))?;
+        if earlier.compared != HourCompared::Unusual {
+            return Some(earlier);
+        }
+        let now = now.proven()?;
+        let older = ledger.older.get(key).into_iter().flatten();
+        let like_it = older.filter(|(_, amount)| self.growth.is_like(now, *amount)).map(|(earlier, _)| *earlier);
+        let planned = like_it.clone().filter(|&earlier| is_same_schedule(earlier, hour)).max();
+        if planned.is_some() {
+            earlier.compared = HourCompared::Scheduled;
+        }
+        earlier.last = planned.or_else(|| like_it.max()).and_then(UtcHour::start);
+        Some(earlier)
     }
 
     /// Whether so much is normal for the statement. That can be said of every kind of work, also of one that never
     /// opens an incident alone. `None` unless the whole hour was read, which is the last one of the ledger's window.
     pub fn compare(self, ledger: &Ledger, statement: &StatementId, measure: WorkMeasure) -> Option<ComparedStatement> {
-        let mut own: Vec<_> = readings(ledger, own_key(statement, measure)).collect();
-        let now = own.pop().filter(|now| now.is_whole())?;
+        let key = own_key(statement, measure);
+        last_hour(ledger, &key).filter(|now| now.is_whole())?;
         let can_open = incident_measures().any(|one| one == measure);
         Some(ComparedStatement {
             statement: statement.clone(),
             measure,
-            earlier: self.growth.compare(now, own.into_iter())?,
+            earlier: self.earlier(ledger, &key)?,
             is_incident: can_open && self.judge(ledger, statement, measure).is_incident(),
         })
     }
@@ -184,8 +204,8 @@ fn whole_key(measure: WorkMeasure) -> LedgerKey {
     LedgerKey { subject: CauseSubject::Database, by: None, measure: LedgerMeasure::Work(measure) }
 }
 
-fn readings(ledger: &Ledger, key: LedgerKey) -> impl DoubleEndedIterator<Item = Reading> + use<> {
-    ledger.hours(&key).map(|(_, reading)| reading).collect::<Vec<_>>().into_iter()
+fn last_hour(ledger: &Ledger, key: &LedgerKey) -> Option<Reading> {
+    ledger.hours(key).next_back().map(|(_, reading)| reading)
 }
 
 #[cfg(test)]

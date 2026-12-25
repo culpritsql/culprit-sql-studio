@@ -145,6 +145,22 @@ that header. A browser's `Origin`, when present, must match a configured public 
 origin for the received `Host`, including the effective port. The viewer ignores forwarded host and protocol
 headers. API clients should send `Content-Type: application/json` on every POST.
 
+### A statement that needs much more than usual
+
+Each hour of Query Store is ranked by itself, without a live sample. The statements with a large share of the run time or
+of one kind of wait are findings. One of them opens an incident only if all of this is true for one complete hour:
+
+- It had at least 25% of the recorded run time or waits of that kind, and at least 6 minutes of it.
+- That is at least twice as much as in its highest hour of the 24 hours before. Culprit must have read three of them, or
+  all 24 for a statement that had none of it.
+- It isn't a planned job. A job comes at the same time, so Culprit looks for about as much work one to four weeks before,
+  on the same day of the month before, and for the last day of a month on the last day of the month before. It allows two
+  hours more or less. Any other earlier time doesn't stop the incident, and the incident names it.
+
+There is one incident for each statement for as long as it goes on. It is over after three complete hours in which the
+statement was below the share or the 6 minutes. An hour that wasn't read says nothing. For the comparison, the collector
+keeps the numbers of each hour for 11 days and those of each day for 35 days, without any statement text.
+
 ### Sustained replication pressure
 
 Culprit compares three consecutive scheduled replication captures from the same native owner. It opens one incident for the affected PostgreSQL slot or sender, MySQL or MariaDB channel, Group Replication member queue, or Galera member queue when both later measurements exceed the baseline by at least 64 MiB of WAL, 30 seconds of unconfigured channel lag, or 100 queued transactions, respectively. A plateau above that threshold keeps the incident active. Each comparison requires complete coverage, consistent roles and nonoverlapping capture windows at most an hour apart.

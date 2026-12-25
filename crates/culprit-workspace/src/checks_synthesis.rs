@@ -9,7 +9,7 @@ use culprit_model::{
     ComponentVersion, Roster,
     derived_diagnosis::{DerivedContextIssue, DerivedDisplayContext},
     error::Result,
-    ledger::HourPage,
+    ledger::EarlierPages,
 };
 #[cfg(feature = "collector")]
 use culprit_native_collector::collector::synthesis::{Synthesis, SynthesisCapture, SynthesisInput, Synthesizer};
@@ -62,7 +62,7 @@ impl ChecksSynthesizer {
         recorded_at: &'a str,
         display: &'a DerivedDisplayContext,
         context_issues: Vec<DerivedContextIssue>,
-        earlier: Option<&'a [HourPage]>,
+        earlier: Option<&'a EarlierPages>,
     ) -> Result<synthesis::Replayed<NativeReplay<'a>>> {
         synthesis::analyze_originals_in(
             synthesis::SynthesisRequest {
@@ -105,7 +105,7 @@ impl Synthesizer for ChecksSynthesizer {
         synthesis::replay_captures_in(input.primary(), &context, SynthesisCapture::verified_original, |originals| {
             let issues = input.derived_context_issues();
             let synthesis::Replayed { diagnosis, hours } =
-                self.replay(originals, input.recorded_at(), input.display(), issues, Some(input.earlier_hours()))?;
+                self.replay(originals, input.recorded_at(), input.display(), issues, Some(input.earlier()))?;
             Ok(Synthesis { diagnosis, hours })
         })
     }

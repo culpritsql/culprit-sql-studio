@@ -6,7 +6,9 @@ use culprit_model::{
     Digest, UtcInstant,
     cause::CauseSubject,
     derived_diagnosis::CollectedQueryPopulation,
-    ledger::{AnalyzedHour, Covered, HourPage, LedgerKey, LedgerMeasure, LedgerValue, NotRead, Reading, UtcHour},
+    ledger::{
+        AnalyzedHour, Covered, EarlierPages, HourPage, LedgerKey, LedgerMeasure, LedgerValue, NotRead, Reading, UtcHour,
+    },
     workload::{family::WorkExtent, heavy::RecordedHour, share::WorkMeasure},
 };
 use std::collections::BTreeMap;
@@ -14,7 +16,7 @@ use std::collections::BTreeMap;
 /// Finds 300 ms of work in the same hour of every original, and keeps which hours it got to compare with.
 struct HourAnalysis {
     queue: QueueAnalysis,
-    earlier: Arc<Mutex<Vec<Vec<HourPage>>>>,
+    earlier: Arc<Mutex<Vec<EarlierPages>>>,
 }
 
 const ELAPSED: LedgerMeasure = LedgerMeasure::Work(WorkMeasure::Elapsed);
@@ -36,7 +38,7 @@ impl Synthesizer for HourAnalysis {
         self.queue.rules_version()
     }
     fn synthesize(&self, input: &SynthesisInput) -> Result<Synthesis> {
-        self.earlier.lock().unwrap().push(input.earlier_hours().to_vec());
+        self.earlier.lock().unwrap().push(input.earlier().clone());
         let original = input.primary();
         let page = HourPage {
             scope: original.source().target.telemetry_id()?,
@@ -67,7 +69,7 @@ fn analysis() -> AutomaticSynthesis {
     analysis_with(Arc::default())
 }
 
-fn analysis_with(earlier: Arc<Mutex<Vec<Vec<HourPage>>>>) -> AutomaticSynthesis {
+fn analysis_with(earlier: Arc<Mutex<Vec<EarlierPages>>>) -> AutomaticSynthesis {
     let analysis = HourAnalysis { queue: QueueAnalysis { seen: Arc::default(), cancel: None }, earlier };
     AutomaticSynthesis::new(Arc::new(analysis), CompletedCaptureBudget::default()).unwrap()
 }
@@ -164,9 +166,9 @@ async fn an_analysis_gets_what_was_read_before_it() {
     }
     let earlier = earlier.lock().unwrap();
     let [nothing, first] = &earlier[..] else { panic!("two analyses") };
-    assert_eq!(nothing, &[]);
+    assert_eq!(nothing, &EarlierPages::default());
     assert_eq!(
-        first.iter().map(|page| (page.hour, page.entries[&database()].size())).collect::<Vec<_>>(),
+        first.hours.iter().map(|page| (page.hour, page.entries[&database()].size())).collect::<Vec<_>>(),
         [(hour(), 300.0)]
     );
 }

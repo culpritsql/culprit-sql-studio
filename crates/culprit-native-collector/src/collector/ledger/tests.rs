@@ -142,7 +142,12 @@ fn an_interval_is_compared_with_every_history_of_its_own_database() {
     let scopes = [database.clone(), format!("{database}/secondary"), format!("{database}2")];
     write(&mut journal, scopes.iter().flat_map(|scope| [0, 24, 25].map(|hours| page(scope.clone(), hours))).collect());
     let pages = journal.with_conn(|conn| to_compare(conn, &source)).unwrap();
-    let found: BTreeSet<_> = pages.into_iter().map(|page| (page.scope, own.0 - page.hour.0)).collect();
+    let found: BTreeSet<_> = pages.hours.into_iter().map(|page| (page.scope, own.0 - page.hour.0)).collect();
     let expected = scopes[..2].iter().flat_map(|scope| [0, 24].map(|hours| (scope.clone(), hours)));
     assert_eq!(found, expected.collect());
+    // Of the hours before that day, it only gets how much each of them had.
+    let older: Vec<_> = pages.older.iter().map(|older| &older.scope).collect();
+    assert_eq!(older, scopes[..2].iter().collect::<Vec<_>>());
+    let amounts = pages.older.iter().flat_map(|older| older.amounts.values().flatten());
+    assert!(amounts.clone().count() > 0 && amounts.into_iter().all(|(hour, _)| *hour == own.earlier(25)));
 }

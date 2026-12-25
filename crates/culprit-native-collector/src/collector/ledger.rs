@@ -8,7 +8,7 @@ use culprit_checks::ledger::{self as rules, DAYS_KEPT, DaysBefore, HoursBefore, 
 use culprit_core::telemetry::CollectionDescription;
 use culprit_model::{
     Result,
-    ledger::{DayPage, HourPage, UtcDay, UtcHour},
+    ledger::{DayPage, EarlierPages, HourPage, UtcDay, UtcHour},
 };
 use culprit_protocol::OutboxLimits;
 use std::collections::{BTreeMap, BTreeSet};
@@ -29,16 +29,12 @@ impl LedgerPages for SavedPages<'_> {
 }
 
 /// What is known of the hours that this original's interval is compared with, from each history of its database.
-pub(crate) fn to_compare(conn: &JournalRead<'_>, source: &CollectionDescription) -> Result<Vec<HourPage>> {
-    let Some(window) = source.query_history().and_then(|history| rules::hours_to_compare(&history.interval)) else {
-        return Ok(Vec::new());
-    };
+pub(crate) fn to_compare(conn: &JournalRead<'_>, source: &CollectionDescription) -> Result<EarlierPages> {
+    let Some(history) = source.query_history() else { return Ok(EarlierPages::default()) };
     let database = source.target.telemetry_id()?;
-    let mut pages = Vec::new();
-    for scope in saved::scope_names(conn)?.iter().filter(|scope| rules::is_history_of(&database, scope)) {
-        pages.extend(SavedPages(conn).hours(scope, window)?);
-    }
-    Ok(pages)
+    let scopes = saved::scope_names(conn)?;
+    let own = scopes.iter().map(String::as_str).filter(|scope| rules::is_history_of(&database, scope));
+    rules::read_earlier(&SavedPages(conn), own, &history.interval)
 }
 
 /// The caller's transaction also saves the result that the numbers come from. The same evidence again changes nothing.

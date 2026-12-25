@@ -2,7 +2,7 @@ use super::*;
 use crate::WaitClass;
 
 fn work(measure: WorkMeasure, own_ms: f64, whole_ms: f64) -> HeavyWork {
-    let earlier = EarlierHours { compared: HourCompared::Unusual, hours: 24, read: 20, highest: 61_999.0 };
+    let earlier = EarlierHours { compared: HourCompared::Unusual, hours: 24, read: 20, highest: 61_999.0, last: None };
     HeavyWork::new(measure, own_ms, whole_ms, earlier)
 }
 
@@ -24,8 +24,12 @@ fn times_are_kept_in_whole_seconds() {
         (400, 800, 61, 20)
     );
     assert_eq!((work.ratio(), work.is_unusual), (0.5, true));
-    let usual = EarlierHours { compared: HourCompared::Usual, hours: 24, read: 20, highest: 0.0 };
-    assert!(!HeavyWork::new(WorkMeasure::Elapsed, 1_000.0, 1_000.0, usual).is_unusual);
+    let usual = EarlierHours { compared: HourCompared::Usual, hours: 24, read: 20, highest: 0.0, last: None };
+    assert!(!HeavyWork::new(WorkMeasure::Elapsed, 1_000.0, 1_000.0, usual.clone()).is_unusual);
+    let last = UtcInstant::parse("2030-04-29T04:00:00Z").ok();
+    let planned = EarlierHours { compared: HourCompared::Scheduled, last: last.clone(), ..usual };
+    let work = HeavyWork::new(WorkMeasure::Elapsed, 1_000.0, 1_000.0, planned);
+    assert_eq!((work.is_unusual, work.last), (false, last));
 }
 
 #[test]
@@ -38,7 +42,7 @@ fn it_needs_a_query_and_at_least_one_kind_of_time() {
     };
     assert!(refused(|heavy| heavy.queries.clear()));
     assert!(refused(|heavy| heavy.work.clear()));
-    assert!(refused(|heavy| heavy.work.push(heavy.work[0])), "each kind once");
+    assert!(refused(|heavy| heavy.work.push(heavy.work[0].clone())), "each kind once");
     assert!(refused(|heavy| heavy.work[0].measure = WorkMeasure::Calls), "calls aren't a time");
     assert!(refused(|heavy| heavy.work[0].own_seconds = 0));
     assert!(refused(|heavy| heavy.work[0].own_seconds = heavy.work[0].whole_seconds + 1));

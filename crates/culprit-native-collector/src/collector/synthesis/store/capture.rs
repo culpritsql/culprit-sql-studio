@@ -147,7 +147,7 @@ impl Files {
         // The queue analyzes the originals in their order, and their hours are saved only with their results. So a second
         // attempt compares with the same hours and gives the same result.
         let earlier = self.journal.with_conn(|conn| ledger::to_compare(conn, input.primary().source()))?;
-        let input = input.with_earlier_hours(earlier);
+        let input = input.with_earlier(earlier);
         let analyzer = synthesizer.analyzer();
         let rules_version = synthesizer.rules_version().to_owned();
         let Synthesis { diagnosis, hours } = culprit_model::i18n::scope("en", || synthesizer.synthesize(&input))?;

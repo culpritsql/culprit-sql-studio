@@ -1,7 +1,7 @@
 //! How much of all recorded work one statement has, with both amounts. The percentage alone would hide a large part of
 //! very little.
 use super::family::{MAX_FAMILY_PERIODS, RecordedPeriod, RecordedWork, StatementFamily, StatementId, WorkExtent};
-use crate::{NativeQueryIdentity, TelemetryInterval, Unit, WaitClass, time::ObservationBounds};
+use crate::{NativeQueryIdentity, TelemetryInterval, Unit, UtcInstant, WaitClass, time::ObservationBounds};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use ts_rs::TS;
@@ -84,7 +84,7 @@ pub struct RecordedShare {
 }
 
 /// How much a statement did in the hours before an hour, as far as Culprit read them.
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, crate::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
 #[serde(deny_unknown_fields)]
 #[engine_owners(api = crate)]
 pub struct EarlierHours {
@@ -94,6 +94,8 @@ pub struct EarlierHours {
     pub read: u16,
     /// The most that it can have done in one of them.
     pub highest: f64,
+    /// When it last did about as much before these hours, or when its schedule last did. `None` if nobody saw that.
+    pub last: Option<UtcInstant>,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, crate::EngineOwners)]
@@ -102,6 +104,8 @@ pub struct EarlierHours {
 pub enum HourCompared {
     /// Far more than in any of them.
     Unusual,
+    /// Far more than in any of them, but it did about as much at the same time a few weeks or a month before.
+    Scheduled,
     /// Not far more, or it isn't certain that it was.
     Usual,
     /// Too few of them were read to know what is normal.
@@ -110,7 +114,12 @@ pub enum HourCompared {
 
 impl EarlierHours {
     pub fn is_valid(&self) -> bool {
-        self.read <= self.hours && self.highest.is_finite() && self.highest >= 0.0
+        let is_dated = match self.compared {
+            HourCompared::Unusual => true,
+            HourCompared::Scheduled => self.last.is_some(),
+            HourCompared::Usual | HourCompared::TooFewHours => self.last.is_none(),
+        };
+        self.read <= self.hours && self.highest.is_finite() && self.highest >= 0.0 && is_dated
     }
 }
 
@@ -149,7 +158,7 @@ impl RecordedShare {
             && self.whole > 0.0
             && (1..=self.expected_periods).contains(&self.periods)
             && self.calls.is_none_or(|calls| calls.is_finite() && calls >= 0.0)
-            && self.earlier.is_none_or(|earlier| earlier.is_valid())
+            && self.earlier.as_ref().is_none_or(EarlierHours::is_valid)
             && ObservationBounds::new(&self.from, &self.until).is_some_and(|bounds| bounds.has_positive_duration())
     }
 
@@ -242,7 +251,7 @@ impl RankedStatements {
                 .compared
                 .iter()
                 .find(|compared| compared.statement == statement.id && compared.measure == measure)
-                .map(|compared| compared.earlier),
+                .map(|compared| compared.earlier.clone()),
         };
         share.is_valid().then_some(share)
     }
