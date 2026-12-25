@@ -279,8 +279,11 @@ pub fn holder_task_row() -> NativeRow {
 }
 
 pub fn holder_replies() -> Vec<Reply> {
-    let task = holder_task_row();
-    let owner = activity_metadata(43);
+    holder_replies_of(holder_task_row(), activity_metadata(43))
+}
+
+/// The task that waits, and the request that the server names as the holder of its page.
+pub fn holder_replies_of(task: NativeRow, owner: NativeRow) -> Vec<Reply> {
     let checks = vec![checked_task_rec(0, &task)];
     let mut core = successful_rec_replies(vec![task.clone()]);
     core[2] = checks.clone();

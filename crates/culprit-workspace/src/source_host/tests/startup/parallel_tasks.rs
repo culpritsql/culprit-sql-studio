@@ -1,0 +1,140 @@
+//! A parallel request whose worker waits for a page that another request holds.
+
+use super::investigation_case::{Case, GENERAL, GENERAL_ANSWER, NEIGHBOR, Told, columns};
+use super::scripted_server::{Owner, Reply, Right, Script, Server, Wait, native, text, with};
+use chrono::{DateTime, TimeDelta, Utc};
+use culprit_mssql::row::{NativeRow, Val};
+use culprit_mssql::sql_parameter::SqlParameter;
+use culprit_mssql_provider::native_test_support::scripted::{activity_metadata, page_targets};
+
+/// The request whose workers do the work while it waits for them.
+const COORDINATOR: i64 = 42;
+/// The request that holds the page.
+const HOLDER: i64 = 43;
+const TASKS: &str = "mssql.page-wait-tasks";
+const HOLDERS: &str = "mssql.focused-page-task-holders";
+
+/// The text of a statement belongs to one request, so its row has to name the same one as the others.
+fn of_these_requests(replies: Vec<Reply>, requests: &[&NativeRow]) -> Vec<Reply> {
+    let value =
+        |row: &NativeRow, name: &str| row.columns().find(|(column, _)| *column == name).map(|(_, value)| value.clone());
+    let named = |row: NativeRow| {
+        let session = value(&row, "session_id");
+        let request = requests.iter().find(|request| session.is_some() && value(request, "session_id") == session);
+        match (request, value(&row, "payload")) {
+            (Some(request), Some(_)) => {
+                with(&row, &[("request_generation", value(request, "request_generation").unwrap())])
+            }
+            _ => row,
+        }
+    };
+    replies.into_iter().map(|reply| reply.map(|rows| rows.into_iter().map(named).collect())).collect()
+}
+
+fn waiting_task(server: &Server, now: DateTime<Utc>, waited_ms: i64) -> Option<NativeRow> {
+    let task = with(&page_targets::holder_task_row(), &[("task_wait_duration_ms", Val::Int(waited_ms))]);
+    server.found(COORDINATOR, now).map(|request| with(&task, &columns(&request)))
+}
+
+fn tasks(server: &Server, _: &[SqlParameter], now: DateTime<Utc>) -> Vec<Reply> {
+    let task = waiting_task(server, now, 4_000).unwrap();
+    of_these_requests(page_targets::task_replies(vec![task.clone()]), &[&task]).into_iter().skip(2).collect()
+}
+
+fn holders(server: &Server, _: &[SqlParameter], now: DateTime<Utc>) -> Vec<Reply> {
+    let task = waiting_task(server, now, 6_000).unwrap();
+    let began = text(native(now - TimeDelta::seconds(9)));
+    let holder = with(
+        &server.row(&activity_metadata(HOLDER), now),
+        &[("request_generation", began.clone()), ("transaction_start", began), ("elapsed_ms", Val::Int(9_000))],
+    );
+    let replies = page_targets::holder_replies_of(task.clone(), holder.clone());
+    of_these_requests(replies, &[&task, &holder]).into_iter().skip(2).collect()
+}
+
+const SCRIPTS: [Script; 2] = [
+    Script {
+        recipe: TASKS,
+        asks: |sql| sql.contains("sys.dm_os_waiting_tasks") && !sql.contains("holder_task_address"),
+        answers: tasks,
+    },
+    Script { recipe: HOLDERS, asks: |sql| sql.contains("holder_task_address"), answers: holders },
+];
+
+const LONG_RUNNING: &str = "Long-running request";
+const TASK_WAIT: &str = "Native task-page wait";
+const WAITED: &str = "A task of session 42 waited 4.0 s for page 7:1:4144 in memory (PAGELATCH_EX).";
+
+/// A request whose workers wait for a page while it waits for them.
+fn case() -> Case {
+    let trigger = Wait {
+        session: COORDINATOR,
+        kind: "CXCONSUMER",
+        page: "",
+        ms: 65_000,
+        has_statement: true,
+        owner: Owner::Nobody,
+    };
+    let holder = vec![
+        WAITED,
+        "A task of session 42 had waited 6.0 s for page 7:1:4144 (PAGELATCH_EX) when SQL Server named session 43 as the \
+         one that held it. SQL Server doesn't say since when it held the page.",
+        "This does not establish the statement that acquired the latch or its share of the wait.",
+        "INSERT dbo.orders(id) VALUES(?)",
+        "app_user",
+    ];
+    Case {
+        trigger,
+        scripts: SCRIPTS.to_vec(),
+        lacks: None,
+        names_right: None,
+        stops_after: None,
+        asked: vec![TASKS, HOLDERS, GENERAL, GENERAL],
+        statements: 41,
+        told: vec![
+            Told { title: LONG_RUNNING, session: COORDINATOR, says: vec![GENERAL_ANSWER], said: vec![] },
+            Told { title: LONG_RUNNING, session: NEIGHBOR, says: vec![GENERAL_ANSWER], said: vec![] },
+            Told { title: TASK_WAIT, session: COORDINATOR, says: holder, said: vec![] },
+        ],
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_parallel_request_gets_its_general_answer_its_tasks_and_the_holder_of_their_page() {
+    let asked = case().holds().await;
+    let at = |question| asked.iter().find(|(recipe, _)| *recipe == question).unwrap().1;
+    let until_holder = at(HOLDERS) - at(TASKS);
+    assert!(until_holder > TimeDelta::zero() && until_holder < TimeDelta::seconds(15), "{asked:?}");
+}
+
+/// The process ends when it has the tasks. The next one still asks who held their page, and asks nothing twice.
+#[tokio::test(start_paused = true)]
+async fn a_restart_between_the_tasks_and_the_holder_of_their_page_loses_nothing() {
+    Case { stops_after: Some(TASKS), ..case() }.holds().await;
+}
+
+/// The one read that needs the right ends, and its answer names it. Everything else arrives.
+#[tokio::test(start_paused = true)]
+async fn a_login_that_may_not_see_tasks_still_gets_every_general_answer() {
+    let mut denied = case();
+    denied.lacks = Some(Right::SeeTasks);
+    denied.names_right = Some("VIEW SERVER STATE");
+    denied.scripts[0].answers = |_, _, _| vec![Ok(vec![page_targets::context()])];
+    denied.asked = vec![TASKS, GENERAL, GENERAL];
+    denied.statements = 15;
+    denied.told.pop();
+    denied.told[0].said.push("VIEW SERVER STATE");
+    denied.holds().await;
+}
+
+/// The wait of the task is a fact without its page, and it names the right that the next question needs.
+#[tokio::test(start_paused = true)]
+async fn a_login_that_may_not_see_pages_still_learns_that_a_task_waited() {
+    let mut denied = case();
+    denied.lacks = Some(Right::SeePages);
+    denied.scripts[0].answers = |server, _, now| vec![Ok(vec![waiting_task(server, now, 4_000).unwrap()])];
+    denied.asked = vec![TASKS, GENERAL, GENERAL];
+    denied.statements = 17;
+    denied.told[2].says = vec![WAITED, "VIEW DATABASE STATE"];
+    denied.holds().await;
+}

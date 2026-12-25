@@ -14,8 +14,12 @@ mod first_hour;
 #[cfg(feature = "mssql")]
 mod first_minutes;
 mod full_queue;
+#[cfg(all(feature = "mssql", debug_assertions))]
+mod investigation_case;
 mod late_rows;
 mod lost_history;
+#[cfg(all(feature = "mssql", debug_assertions))]
+mod parallel_tasks;
 #[cfg(all(feature = "mssql", debug_assertions))]
 mod scripted_server;
 mod server_clock;

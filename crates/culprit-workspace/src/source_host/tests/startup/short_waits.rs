@@ -3,7 +3,6 @@
 use super::scripted_server::{
     CUSTOMER_TEXT, Collector, Delivered, LASTING_MS, NAMED, Owner, Row, Server, Wait, parsed, string,
 };
-use super::*;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 

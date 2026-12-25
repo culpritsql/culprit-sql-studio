@@ -654,6 +654,9 @@ pub(super) struct Samples {
     pub(super) outages: Mutex<Vec<Option<ArchiveOutage>>>,
     /// The limit that new work waits for.
     pub(super) full: Mutex<Vec<OutboxProblem>>,
+    /// The right that each refused follow-up needs, for a test whose login lacks one. Without a list, every sample has
+    /// to be complete.
+    pub(super) missing_rights: Mutex<Option<Vec<String>>>,
 }
 
 impl ServiceReporter for Samples {
@@ -661,7 +664,11 @@ impl ServiceReporter for Samples {
         if found_no_slot(event) {
             return Ok(());
         }
-        assert_eq!(event.status, CollectionStatus::Complete, "{:?}", event.diagnostic);
+        if let (Some(rights), Some(refused)) = (&mut *self.missing_rights.lock().unwrap(), &event.refused_followup) {
+            rights.push(refused.missing_right.clone().unwrap());
+            return Ok(());
+        }
+        assert_eq!(event.status, CollectionStatus::Complete, "{}: {:?}", event.schedule, event.diagnostic);
         let sample = (Instant::now(), event.capture.as_ref().unwrap().observation_id.clone());
         self.taken.lock().unwrap().entry(event.connection.clone()).or_default().push(sample);
         Ok(())

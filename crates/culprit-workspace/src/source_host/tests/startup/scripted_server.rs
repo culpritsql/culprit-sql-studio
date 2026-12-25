@@ -14,7 +14,7 @@ use culprit_evidence::delivery::recovery::{TypedRecoveryRecords, reopen};
 use culprit_mssql::activity::reads::held::fixture::{awaiting_command, census_row};
 use culprit_mssql::row::{NativeRow, Val};
 use culprit_mssql::sql_parameter::SqlParameter;
-use culprit_mssql_provider::native_test_support::scripted::{self, page_targets};
+use culprit_mssql_provider::native_test_support::scripted::{self, ScriptError, page_targets};
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::{CollectionTarget, RecipePurpose, TelemetryStream};
 use serde_json::{Map, Value};
@@ -29,15 +29,15 @@ pub(super) const LASTING_MS: i64 = 5_000;
 pub(super) const CUSTOMER_TEXT: &str = "UPDATE orders SET card = '4111-1111'";
 
 /// The server's own clock is two hours ahead of UTC.
-fn native(at: DateTime<Utc>) -> String {
+pub(super) fn native(at: DateTime<Utc>) -> String {
     (at + TimeDelta::hours(2)).format("%Y-%m-%dT%H:%M:%S%.6f").to_string()
 }
 
-fn text(value: impl Into<String>) -> Val {
+pub(super) fn text(value: impl Into<String>) -> Val {
     Val::Text(value.into())
 }
 
-fn with(row: &NativeRow, extra: &[(&str, Val)]) -> NativeRow {
+pub(super) fn with(row: &NativeRow, extra: &[(&str, Val)]) -> NativeRow {
     let mut columns = row.columns().map(|(name, value)| (name, value.clone())).collect::<Vec<_>>();
     columns.retain(|(name, _)| extra.iter().all(|(changed, _)| changed != name));
     columns.extend_from_slice(extra);
@@ -65,6 +65,29 @@ pub(super) struct Wait {
     pub(super) owner: Owner,
 }
 
+/// A right that a login can lack. SQL Server then shows less, and says so in a column of its answer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Right {
+    /// To see the tasks of other sessions.
+    SeeTasks,
+    /// To see what a page belongs to.
+    SeePages,
+}
+
+/// One answer of the server, or its refusal.
+pub(super) type Reply = std::result::Result<Vec<NativeRow>, ScriptError>;
+
+/// What the server answers to one investigation. A poll that finds a fitting request is what starts it.
+#[derive(Clone, Copy)]
+pub(super) struct Script {
+    /// The recipe. A test counts by it how often somebody asked.
+    pub(super) recipe: &'static str,
+    /// Tells the statement that looks for the subject from every other one.
+    pub(super) asks: fn(&str) -> bool,
+    /// The answer to that statement, and then one for each further statement of the same read.
+    pub(super) answers: fn(&Server, &[SqlParameter], DateTime<Utc>) -> Vec<Reply>,
+}
+
 /// What the scripted server answers, and what it was asked.
 pub(super) struct Server {
     database: String,
@@ -76,7 +99,11 @@ pub(super) struct Server {
     /// With it, every census finds requests that have only just begun to wait.
     pub(super) hour: Option<ClosingHour>,
     /// The rest of what a follow-up reads about a request that still waits.
-    followup: VecDeque<Vec<NativeRow>>,
+    followup: VecDeque<Reply>,
+    pub(super) scripts: Vec<Script>,
+    pub(super) lacks: Option<Right>,
+    /// Each scripted investigation that somebody asked, and when.
+    pub(super) investigated: Vec<(&'static str, DateTime<Utc>)>,
     pub(super) statements: Vec<(String, usize)>,
 }
 
@@ -92,11 +119,14 @@ impl Server {
             censuses: 0,
             hour: None,
             followup,
+            scripts: vec![],
+            lacks: None,
+            investigated: vec![],
             statements,
         }
     }
 
-    fn row(&self, row: &NativeRow, now: DateTime<Utc>) -> NativeRow {
+    pub(super) fn row(&self, row: &NativeRow, now: DateTime<Utc>) -> NativeRow {
         let mut changed = vec![
             ("observed_at", text(now.format("%Y-%m-%dT%H:%M:%S%.6fZ").to_string())),
             ("native_observed_at", text(native(now))),
@@ -118,7 +148,18 @@ impl Server {
                 changed.push((name, text(format!("{name} of {}", self.database))));
             }
         }
+        let hidden = self.lacks.map(|right| match right {
+            Right::SeeTasks => ("task_visibility", Val::Bool(false)),
+            Right::SeePages => ("page_permission", Val::Int(0)),
+        });
+        changed.extend(hidden.filter(|(name, _)| has(name)));
         with(row, &changed)
+    }
+
+    /// A request that the last poll found, as the server shows it now.
+    pub(super) fn found(&self, session: i64, now: DateTime<Utc>) -> Option<NativeRow> {
+        let last = self.waits.get(self.censuses.checked_sub(1)?)?;
+        last.iter().find(|wait| wait.session == session).map(|wait| self.waiting(wait, now))
     }
 
     fn waiting(&self, wait: &Wait, now: DateTime<Utc>) -> NativeRow {
@@ -144,7 +185,7 @@ impl Server {
                 ("transaction_start", began),
                 ("elapsed_ms", ms.clone()),
                 ("wait_type", text(wait.kind)),
-                ("wait_resource", text(wait.page)),
+                ("wait_resource", if wait.page.is_empty() { Val::Null } else { text(wait.page) }),
                 ("wait_ms", ms),
                 ("blocking_session_id", Val::Int(owner)),
                 ("blocker_generation", login.map_or(Val::Null, |login| text(native(login)))),
@@ -153,27 +194,41 @@ impl Server {
         )
     }
 
-    /// The number of parameters tells the statements apart.
-    fn answer(&mut self, sql: &str, parameters: &[SqlParameter]) -> Vec<NativeRow> {
+    fn answer(&mut self, sql: &str, parameters: &[SqlParameter]) -> Reply {
         let now = clock::now();
         self.statements.push((sql.into(), parameters.len()));
-        if let Some(rows) = self.followup.pop_front() {
-            return rows.iter().map(|row| self.row(row, now)).collect();
+        if self.followup.is_empty()
+            && let Some(script) = self.scripts.iter().copied().find(|script| (script.asks)(sql))
+        {
+            self.investigated.push((script.recipe, now));
+            self.followup = (script.answers)(self, parameters, now).into();
         }
+        if let Some(reply) = self.followup.pop_front() {
+            if reply.is_err() {
+                // A refused statement ends its read.
+                self.followup.clear();
+            }
+            return reply.map(|rows| rows.iter().map(|row| self.row(row, now)).collect());
+        }
+        Ok(self.unscripted(sql, parameters, now))
+    }
+
+    /// The number of parameters tells these statements apart.
+    fn unscripted(&mut self, sql: &str, parameters: &[SqlParameter], now: DateTime<Utc>) -> Vec<NativeRow> {
         if let Some(rows) = self.hour.as_ref().and_then(|hour| hour.answer(sql, parameters, now)) {
             return rows;
         }
         let context = self.row(&scripted::database_context(5), now);
         match parameters.len() {
             0 => vec![self.row(&scripted::azure_metadata(), now)],
-            1 => vec![with(
-                &context,
-                &[
+            1 => {
+                let rights = [
                     ("page_info_available", Val::Int(1)),
                     ("page_permission", Val::Int(1)),
                     ("task_visibility", Val::Bool(true)),
-                ],
-            )],
+                ];
+                vec![self.row(&with(&context, &rights), now)]
+            }
             2 => {
                 if self.hour.is_some() {
                     self.first_census = None;
@@ -194,8 +249,8 @@ impl Server {
                 let waiting = self.waiting(wait, now);
                 let columns = waiting.columns().map(|(name, value)| (name, value.clone())).collect::<Vec<_>>();
                 let row = with(&page_targets::page_wait(wait.session, wait.kind, wait.page), &columns);
-                let mut replies = page_targets::coordinator_replies(vec![row]).into_iter().map(|rows| rows.unwrap());
-                let focused = replies.nth(2).unwrap();
+                let mut replies = page_targets::coordinator_replies(vec![row]).into_iter();
+                let focused = replies.nth(2).unwrap().unwrap();
                 self.followup = replies.collect();
                 focused
             }
@@ -231,7 +286,7 @@ fn installed(servers: &Servers) -> ProviderRegistration {
     let factory = move |connection: &culprit_protocol::connection::ConnectionSpec, _: crate::ProviderReadContext| {
         let (servers, database) = (servers.clone(), connection.database.clone().unwrap());
         let answer: scripted::ScanHandler = Arc::new(move |sql, parameters, _| {
-            (Ok(servers.lock().unwrap().get_mut(&database).unwrap().answer(sql, parameters)), None)
+            (servers.lock().unwrap().get_mut(&database).unwrap().answer(sql, parameters), None)
         });
         Ok(crate::registry::bind_mssql(scripted::scan_provider("fixture.invalid", 1433, answer)?))
     };
@@ -262,7 +317,7 @@ pub(super) struct Collector {
     pub(super) local: OpenAdapters<Workspace>,
     pub(super) servers: Servers,
     pub(super) warehouse: Warehouse,
-    log: Samples,
+    pub(super) log: Samples,
     _root: tempfile::TempDir,
 }
 
@@ -308,8 +363,21 @@ impl Collector {
 
     /// Stops as soon as the collector has this many polls of every database.
     pub(super) async fn polls(&self, times: usize) {
-        let answered = || self.servers.lock().unwrap().values().all(|server| server.censuses >= times);
         let accepted = || self.log.taken.lock().unwrap().values().map(Vec::len).sum::<usize>();
+        self.process(|servers| servers.values().all(|server| server.censuses >= times), accepted).await;
+    }
+
+    /// Stops as soon as the collector has the answer of this database to this question.
+    pub(super) async fn has_answer(&self, database: &str, recipe: &str) {
+        let asked = |servers: &BTreeMap<String, Server>| {
+            servers[database].investigated.iter().any(|(asked, _)| *asked == recipe)
+        };
+        self.process(asked, || self.log.taken.lock().unwrap().get(database).map_or(0, Vec::len)).await;
+    }
+
+    /// One process, from its start until it has one sample more than when this became true.
+    async fn process(&self, reached: impl Fn(&BTreeMap<String, Server>) -> bool, accepted: impl Fn() -> usize) {
+        let answered = || reached(&self.servers.lock().unwrap());
         let script = async {
             while !answered() {
                 tokio::time::sleep(Duration::from_millis(50)).await;
