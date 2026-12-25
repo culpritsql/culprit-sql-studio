@@ -30,6 +30,8 @@ pub struct RetainedPlan {
     pub source_utf16_bytes: Option<usize>,
     pub executions: Counter,
     pub last_start_without_offset: Option<String>,
+    /// The same moment, converted by the server when it is asked for one plan.
+    pub last_start_at: Option<culprit_model::UtcInstant>,
 }
 pub struct Read {
     pub setting_on: Option<bool>,
@@ -88,6 +90,9 @@ pub async fn read<R: SqlServerSession>(
             }
             plan.query = Some(query);
             plan.native_plan = Some(native_plan);
+            plan.last_start_at = optional_text(row, "last_start_at")?
+                .map(|at| culprit_model::UtcInstant::parse(&at).map_err(|_| invalid_data()))
+                .transpose()?;
             Some(plan)
         }
         _ => return Err(invalid_data()),
@@ -172,13 +177,14 @@ pub fn decode(
         last_start_without_offset: optional_text(row, "last_start_without_offset")?
             .map(|at| crate::sql_time::native_time(&at))
             .transpose()?,
+        last_start_at: None,
     };
     Ok(plan)
 }
 pub fn sql() -> String {
     let projection = projection(cached_statements::context_columns(), "st", "st.encrypted", "@P3");
     format!(
-        r#"SELECT TOP(1) {projection},{query_identity},{plan_identity}
+        r#"SELECT TOP(1) {projection},{last_start} AS last_start_at,{query_identity},{plan_identity}
 {relation}
 JOIN sys.query_store_query q ON q.query_hash=qs.query_hash AND q.context_settings_id=qs.statement_context_id
 JOIN sys.query_store_query_text qt ON qt.query_text_id=q.query_text_id AND qt.statement_sql_handle=qs.statement_sql_handle
@@ -187,6 +193,7 @@ OUTER APPLY sys.dm_exec_query_plan_stats(qs.plan_handle) ps
 {current_types_relation}
 WHERE {database} AND q.object_id=COALESCE(st.objectid,0) AND q.query_id=@P1 AND (@P2=-1 OR p.plan_id=@P2)
 ORDER BY qs.last_execution_time DESC,qs.creation_time DESC,qs.statement_start_offset OPTION(MAXDOP 1)"#,
+        last_start = crate::sql_time::utc_local_iso("qs.last_execution_time"),
         query_identity = crate::query_store::reads::catalog_sql::RETAINED_QUERY_IDENTITY_COLUMNS,
         plan_identity = crate::query_store::reads::catalog_sql::RETAINED_PLAN_IDENTITY_COLUMNS,
         relation = cached_statements::relation(),

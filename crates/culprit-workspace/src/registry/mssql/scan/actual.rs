@@ -108,7 +108,7 @@ fn with_page_counter(row: &NativeRow, capability: i64, value: Val) -> NativeRow 
 }
 
 #[tokio::test]
-async fn retained_runtime_rows_do_not_expose_last_run_at_in_actual_summary() {
+async fn the_summary_of_a_kept_plan_says_when_it_last_ran() {
     let roster = culprit_portable_roster::builtin_roster();
     let authority = |at: &str| {
         replace(
@@ -134,6 +134,7 @@ async fn retained_runtime_rows_do_not_expose_last_run_at_in_actual_summary() {
     let binding_proof = native::binding_row(base.clone());
     let mut cols = base.columns().map(|(k, v)| (k, v.clone())).collect::<Vec<_>>();
     cols.extend([
+        ("last_start_at", Val::Text("2020-01-01T08:01:00Z".into())),
         ("query_store_query_id", Val::Int(3)),
         ("query_store_context_settings_id", Val::Int(5)),
         ("query_store_object_id", Val::Int(0)),
@@ -164,12 +165,8 @@ async fn retained_runtime_rows_do_not_expose_last_run_at_in_actual_summary() {
     let retained = MssqlBinding(driver).last_actual_plan(&request).await.unwrap();
     assert_eq!(retained.plan.kind, PlanKind::Actual);
     assert_eq!(retained.plan.root.act_rows, Some(10000.0));
-    assert!(
-        culprit_model::actual::actual_summary_in(PlanView::resolve(&retained.plan, &roster).unwrap())
-            .unwrap()
-            .last_run_at
-            .is_none()
-    );
+    let summary = culprit_model::actual::actual_summary_in(PlanView::resolve(&retained.plan, &roster).unwrap());
+    assert_eq!(summary.unwrap().last_run_at.as_deref(), Some("2020-01-01T08:01:00Z"));
     assert_eq!(trace.calls().len(), 7);
     assert_eq!(trace.close_count(), 1);
 }

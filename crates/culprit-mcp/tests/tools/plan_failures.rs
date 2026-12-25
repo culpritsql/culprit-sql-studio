@@ -423,6 +423,7 @@ async fn sql_server_last_actual_plan_errors_are_safe_with_stats_access() {
                 ("module_object_id", Null),
                 ("module_number", Null),
                 ("last_start_without_offset", Text("2020-01-01T08:00:00.003")),
+                ("last_start_at", Text("2020-01-01T06:00:00Z")),
                 ("query_store_query_id", Int(7)),
                 ("query_store_definition_plan_id", Int(9)),
                 ("query_store_context_settings_id", Int(1)),

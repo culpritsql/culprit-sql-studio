@@ -19,5 +19,6 @@ pub fn retained_row() -> retained::RetainedPlan {
         payload: crate::query_store::reads::payload::Payload::Text(xml.into()),
         executions: Counter::new(9_007_199_254_740_993),
         last_start_without_offset: Some("2020-01-01T10:01:00.0070000".into()),
+        last_start_at: Some(culprit_model::UtcInstant::parse("2020-01-01T08:01:00Z").unwrap()),
     }
 }
