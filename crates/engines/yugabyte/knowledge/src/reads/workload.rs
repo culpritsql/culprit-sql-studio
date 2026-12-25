@@ -375,10 +375,15 @@ async fn metric_settings(
         );
         return Instruments { storage: probe.metrics, rpc: probe.rpc_metrics };
     }
-    let Some(relation) = crate::reads::global::configured(session, "pg_settings", profile).await.ok().flatten() else {
-        coverage
-            .partial(&sources::COSTS, culprit_model::message!("provider.yugabyte.coverage.costs_need_global_settings"));
-        return Instruments::default();
+    let relation = match crate::reads::global::configured(session, "pg_settings", profile).await {
+        Ok(Some(relation)) => relation,
+        Ok(None) | Err(_) => {
+            coverage.partial(
+                &sources::COSTS,
+                culprit_model::message!("provider.yugabyte.coverage.costs_need_global_settings"),
+            );
+            return Instruments::default();
+        }
     };
     let before = session.notices();
     let expected = crate::reads::global::nodes_from(session).await;

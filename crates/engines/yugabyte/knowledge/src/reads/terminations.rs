@@ -81,8 +81,8 @@ pub async fn read_from(
         events.push(QueryTermination { query_id, node, started_at, ended_at, reason: event.reason });
     }
     let nodes = if let Some(inventory) = inventory {
-        match inventory.ok().zip(global::nodes_from(session).await.ok()) {
-            Some((a, b)) if a == b && seen.is_subset(&a) => a,
+        match (inventory, global::nodes_from(session).await) {
+            (Ok(a), Ok(b)) if a == b && seen.is_subset(&a) => a,
             _ => {
                 partial = true;
                 seen

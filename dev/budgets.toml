@@ -79,13 +79,9 @@ one-engine-questions = 70
 one-engine-settings = 157
 # Reads in the engine packages and in culprit-cloud whose error is dropped. An engine records it with `Coverage::read_rows`
 # or `Coverage::read_value`, so that the report says what is missing. A value that no required source stands for gets a
-# source of its own. In culprit-cloud there is none: a failed read is an error, a warning or a note. The ones left:
-# - Most leave their value unknown, but the report doesn't say that a read failed. Nearly all are MySQL's.
-# - Three in MySQL answer in place of the read, and need an unknown state first: a failed `innodb_read_only` counts as
-#   off (probe.rs), our own sessions as one (pressure.rs), and the statement consumers as on (workload.rs).
-# - Three name the gap themselves: digest_status.rs in MySQL, terminations.rs and workload.rs in YugabyteDB.
-# - One isn't a read: MySQL's driver waits a limited time for a cancelled statement to end.
-swallowed-reads = 32
+# source of its own. In culprit-cloud a failed read is an error, a warning or a note. The one left isn't a read: MySQL's
+# driver waits a limited time for a cancelled statement to end (cancellation.rs).
+swallowed-reads = 1
 
 # Places that take the value out of a `Secret` or copy one, for each package. A package that isn't listed has none. Only
 # where a value was taken out can it be printed or written, so read each new place.
