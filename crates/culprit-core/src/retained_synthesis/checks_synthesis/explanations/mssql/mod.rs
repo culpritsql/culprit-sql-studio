@@ -192,7 +192,7 @@ impl IncidentSample<'_> {
             Self::MemoryFailure(failure) => {
                 let report = crate::retained_synthesis::collected_resources::memory_failures_from_original(original)?;
                 let point = culprit_checks::views::retained_failures::FailurePoint::without_context(failure);
-                Ok(point.incident(report, original.reference(position)?))
+                point.incident(report, access.owner(), original.reference(position)?)
             }
             Self::NoExplanation => Ok(Explanation::default()),
         }

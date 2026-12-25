@@ -34,6 +34,7 @@ use culprit_protocol::{
 };
 
 mod incident_wording;
+mod locks;
 mod participants;
 
 fn capture(id: &str) -> DiagnosticCaptureRef {

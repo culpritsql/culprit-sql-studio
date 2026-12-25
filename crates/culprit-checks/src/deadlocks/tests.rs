@@ -182,28 +182,13 @@ fn a_fix_without_sql_offers_the_next_one_that_has_it() {
 /// Whatever can't be saved with an incident is left out where it is saved, and named there.
 #[test]
 fn a_session_with_a_very_long_statement_stays_in_its_incident() {
-    use culprit_model::{CaptureIdentity, plan::digest};
-    use culprit_protocol::{
-        DiagnosticEvidenceRef, NativeRecordIdentity, REPRESENTATION_VERSION, TelemetryStream, batch_id,
-    };
-    let stream = TelemetryStream::OperationalSamples;
-    let receipt = DiagnosticEvidenceRef {
-        capture: CaptureIdentity { observation_id: "graph".into(), revision: None },
-        manifest_sha256: digest(b"manifest"),
-        source_scope_id: digest(b"scope"),
-        stream,
-        native_key: NativeRecordIdentity::Operational { source: "deadlocks".into(), key: "graph".into() },
-        batch_id: batch_id("graph", stream).unwrap(),
-        record_id: digest(b"record"),
-        payload_sha256: digest(b"payload"),
-        representation_version: REPRESENTATION_VERSION,
-        row_ordinal: 0,
-    };
+    use crate::blocking::made_up_engine::{receipt, request};
     let long = format!("SELECT {}", "x".repeat(100_000));
     let mut graph = graph(AT, &[&long, "SELECT y", " "]);
     graph.processes[0].victim = true;
     let owner = culprit_check_kit::test_support::profile::engine();
-    let incident = incident::retained::<(), ()>(graph, owner, receipt).unwrap();
+    let incident = incident::retained::<(), ()>(graph, owner, receipt(&request("1"))).unwrap();
     let sessions = [incident.affected.len(), incident.candidates.len()];
     assert_eq!(sessions, [1, 1], "the third session has no text");
+    assert_eq!(incident.participants.entries.len(), 3, "and it took part");
 }

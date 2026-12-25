@@ -8,7 +8,8 @@ impl EngineFact {
             return Some(FailurePoint::observed(event.position, &event.statement, event.client.as_ref()));
         }
         if let Some(event) = self.postgres_failure_point() {
-            return Some(FailurePoint::observed(event.position, &event.statement, None));
+            let point = FailurePoint::observed(event.position, &event.statement, None);
+            return Some(point.in_deadlock(event.deadlock_graph()));
         }
         self.mysql_failure_point().map(|event| FailurePoint::without_context(event.position))
     }

@@ -332,7 +332,7 @@ impl<'a> OriginalObservation<'a> {
             }
             Self::Failure(point) => {
                 let report = crate::retained_synthesis::collected_resources::native_failures_from_original(original)?;
-                Ok(point.incident(report, original.reference(position)?))
+                point.incident(report, engine.owner(), original.reference(position)?)
             }
             Self::Operational(owner) => Ok(owner.explain_original(original, position)?.unwrap_or_default()),
             Self::Native(dataset) => {

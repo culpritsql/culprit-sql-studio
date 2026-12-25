@@ -90,6 +90,11 @@ fn one_population_preserves_input_order_and_replays_both_task_points_without_ano
     let task = second.page.task_wait.as_mut().unwrap();
     task.task_address = "0000000000000052".into();
     task.execution_context_id += 1;
+    // Everybody who waits for one page is one case.
+    task.resource.native.id = "5:1:43".into();
+    second.page.resource = task.resource.clone();
+    second.page.observed_address.as_mut().unwrap().page_id = 43;
+    second.page.target.as_mut().unwrap().header.page_id = 43;
     for (ordinal, scenario) in [&mut first, &mut second].into_iter().enumerate() {
         let SourceObservation::Snapshot { snapshot, .. } = &mut scenario.page_source.observation else {
             panic!("expected a task population");

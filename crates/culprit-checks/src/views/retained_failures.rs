@@ -1,8 +1,8 @@
 //! Coverage and reporting shared by retained native log families.
 use culprit_check_kit::sections::{SectionTitle, failures::NativeFailureBuffer};
 use culprit_model::{
-    Error, Result, SourceOutcome, format, locate_error, message,
-    plan::{ActivityClient, DefinitionPayload},
+    Engine, Error, Result, SourceOutcome, format, locate_error, message,
+    plan::{ActivityClient, DefinitionPayload, deadlock::Deadlock},
     t,
 };
 use culprit_protocol::{
@@ -44,6 +44,7 @@ pub fn explain<Source>(
 pub struct FailurePoint<'a> {
     position: u32,
     action: Option<FailureAction<'a>>,
+    deadlock: Option<Deadlock>,
 }
 
 struct FailureAction<'a> {
@@ -53,24 +54,33 @@ struct FailureAction<'a> {
 
 impl<'a> FailurePoint<'a> {
     pub fn without_context(position: u32) -> Self {
-        Self { position, action: None }
+        Self { position, action: None, deadlock: None }
     }
 
     pub fn observed(position: u32, statement: &'a DefinitionPayload, client: Option<&'a ActivityClient>) -> Self {
-        Self { position, action: Some(FailureAction { statement, client }) }
+        Self { position, action: Some(FailureAction { statement, client }), deadlock: None }
+    }
+
+    /// The failure ended a deadlock, and the server reported who took part in it.
+    pub fn in_deadlock(self, deadlock: Option<Deadlock>) -> Self {
+        Self { deadlock, ..self }
     }
 
     pub fn incident<Source, Session, Cached>(
         self,
         report: RetainedFailureReport<Source>,
+        owner: Engine,
         receipt: DiagnosticEvidenceRef,
-    ) -> IncidentExplanation<DerivedIncidentQuery<Session, Cached>> {
+    ) -> Result<IncidentExplanation<DerivedIncidentQuery<Session, Cached>>> {
         let Some(entry) = report.entries.iter().find(|entry| entry.position == self.position) else {
-            return IncidentExplanation::default();
+            return Ok(IncidentExplanation::default());
         };
         let mut explanation =
             IncidentExplanation::with_victim(&entry.title, &entry.explanation, &entry.investigation, &entry.verify);
         explanation.add_limits(report.limitations);
+        if let Some(graph) = &self.deadlock {
+            explanation.participants = crate::deadlocks::taking_part(graph, owner, &receipt)?;
+        }
         if let Some(action) = self.action.and_then(FailureAction::candidate) {
             explanation.candidates.push(DerivedIncidentQuery::from_event(
                 action.statement.clone(),
@@ -78,7 +88,7 @@ impl<'a> FailurePoint<'a> {
                 receipt,
             ));
         }
-        explanation
+        Ok(explanation)
     }
 }
 

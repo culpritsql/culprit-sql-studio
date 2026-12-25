@@ -18,11 +18,13 @@ pub fn retained<Session: serde::Serialize, Cached: serde::Serialize>(
     receipt: DiagnosticEvidenceRef,
 ) -> Result<IncidentExplanation<DerivedIncidentQuery<Session, Cached>>> {
     let action = advice(&graph, owner)?;
+    let participants = super::taking_part(&graph, owner, &receipt)?;
     let mut incident = IncidentExplanation {
         victim_summary: graph.messages.headline,
         mechanism: graph.messages.explanation,
         action,
         verify: Some(message!("check.deadlocks.verify.graph")),
+        participants,
         ..Default::default()
     };
     for process in &graph.processes {

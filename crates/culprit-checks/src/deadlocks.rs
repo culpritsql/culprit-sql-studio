@@ -4,6 +4,8 @@ use std::sync::LazyLock;
 use std::collections::BTreeMap;
 
 pub mod incident;
+mod taking_part;
+pub use taking_part::taking_part;
 
 use culprit_check_kit::{
     Applicability, CheckDecl, Decision, Diagnosis, ImpactEvidence, MetricEvidence, MetricValue, Scan, ScoreBasis,

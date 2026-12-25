@@ -1,7 +1,10 @@
 use super::*;
 use crate::views::activity_fixture;
 use culprit_check_kit::sections::failures::{FailureSource, entry};
-use culprit_model::{SourceId, SourceState, i18n::ReportText, sections::RetainedFailureExplanation};
+use culprit_check_kit::test_support::profile::engine;
+use culprit_model::{
+    SourceId, SourceState, i18n::ReportText, plan::deadlock::DeadlockProcess, sections::RetainedFailureExplanation,
+};
 
 /// A log that kept the last failures, the newest at position 0.
 struct Log {
@@ -57,7 +60,7 @@ fn an_incident_is_told_by_its_own_event() {
     };
     let told = |point: FailurePoint<'_>| {
         let report = report(&Log { kept: 2, valid: true }, SourceState::Collected).unwrap();
-        let told = point.incident::<(), (), ()>(report, receipt());
+        let told = point.incident::<(), (), ()>(report, engine(), receipt()).unwrap();
         (told.victim_summary.map(|summary| summary.render()), told.candidates.len())
     };
     assert_eq!(told(FailurePoint::without_context(1)), (Some("Failure 1".into()), 0));
@@ -76,4 +79,22 @@ fn an_incident_is_told_by_its_own_event() {
     assert_eq!(candidates(none(), Some(&client(Some(" ")))), 0);
     assert_eq!(candidates(none(), Some(&client(None))), 0);
     assert_eq!(candidates(sql(), Some(&client(None))), 1);
+}
+
+/// A log names the others of a deadlock by their numbers only. They take part all the same.
+#[test]
+fn a_failure_that_ended_a_deadlock_names_everybody_in_it() {
+    let process =
+        |id: &str, victim| DeadlockProcess { id: id.into(), session: Some(id.into()), victim, ..Default::default() };
+    let deadlock = Deadlock::new("log", None, vec![process("61", false), process("62", true)], vec![]);
+    let told = |deadlock| {
+        let source = activity_fixture::source(1);
+        let receipt = activity_fixture::receipts(&source, &[activity_fixture::running("7")]).remove(0);
+        let report = report(&Log { kept: 1, valid: true }, SourceState::Collected).unwrap();
+        let point = FailurePoint::without_context(0).in_deadlock(deadlock);
+        point.incident::<(), (), ()>(report, engine(), receipt).unwrap().participants
+    };
+    let taken = told(Some(deadlock));
+    assert_eq!(taken.entries.iter().map(|one| one.id()).collect::<Vec<_>>(), ["62", "61"]);
+    assert!(told(None).is_empty());
 }

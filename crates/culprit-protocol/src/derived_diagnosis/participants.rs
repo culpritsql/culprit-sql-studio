@@ -590,7 +590,8 @@ impl DerivedParticipants {
     }
 }
 
-fn text(value: Option<&String>) -> Option<String> {
+/// A name or a state. An empty one says nothing, and one that is too long stays in its row.
+pub fn text(value: Option<&String>) -> Option<String> {
     value.filter(|value| bounded(value)).cloned()
 }
 

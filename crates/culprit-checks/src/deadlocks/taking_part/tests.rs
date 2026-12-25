@@ -1,0 +1,132 @@
+use super::*;
+use crate::blocking::made_up_engine::{receipt, request};
+use culprit_check_kit::test_support::profile::engine;
+
+const AT: Option<&str> = Some("2026-10-11T11:00:00Z");
+
+fn process(id: &str, statement: Option<&str>) -> DeadlockProcess {
+    DeadlockProcess {
+        id: format!("process{id}"),
+        session: Some(id.into()),
+        statement: statement.map(Into::into),
+        login: Some(format!("login{id}").into()),
+        database: Some("shop".into()),
+        ..Default::default()
+    }
+}
+
+fn lock(process: &str, mode: Option<&str>) -> LockHolder {
+    LockHolder { process: format!("process{process}"), mode: mode.map(Into::into) }
+}
+
+/// `waiter` wanted what `holder` had.
+fn wanted(table: &str, waiter: &str, holder: &str) -> DeadlockResource {
+    DeadlockResource {
+        id: format!("lock-{table}"),
+        kind: "keylock".into(),
+        object: Some(table.into()),
+        index: Some("by_id".into()),
+        holders: vec![lock(holder, Some("X"))],
+        waiters: vec![lock(waiter, Some("U"))],
+    }
+}
+
+fn two_updates(at: Option<&str>) -> Deadlock {
+    let mut victim = process("62", Some("UPDATE shop.orders SET state = 1"));
+    victim.victim = true;
+    let processes = vec![process("61", None), victim];
+    let resources = vec![wanted("shop.orders", "62", "61"), wanted("shop.items", "61", "62")];
+    Deadlock::new("fixture", at.map(Into::into), processes, resources)
+}
+
+fn of(graph: &Deadlock) -> DerivedParticipants {
+    let taken = taking_part(graph, engine(), &receipt(&request("1"))).unwrap();
+    assert!(taken.is_valid());
+    taken
+}
+
+fn edges(taken: &DerivedParticipants) -> Vec<(&str, Option<&str>)> {
+    taken.edges.iter().map(|edge| (edge.waiter.as_str(), edge.blocker_id())).collect()
+}
+
+#[test]
+fn both_sessions_and_both_locks_are_named_and_nobody_is_the_head() {
+    let taken = of(&two_updates(AT));
+    let [victim, other] = taken.entries.as_slice() else { panic!("two sessions") };
+    assert_eq!((victim.id(), other.id()), ("62", "61"));
+    assert!(victim.is(Role::Affected) && !other.is(Role::Affected));
+    assert!(taken.entries.iter().all(|one| one.is(Role::IntermediateBlocker) && !one.is(Role::HeadBlocker)));
+    assert!(matches!(victim.statements.as_slice(), [DerivedParticipantStatement::Suffered { .. }]));
+    assert_eq!(other.client.as_ref().unwrap().user.as_deref(), Some("login61"));
+    assert_eq!(other.sightings[0].database.as_deref(), Some("shop"));
+    assert_eq!(edges(&taken), [("62", Some("61")), ("61", Some("62"))]);
+    let edge = &taken.edges[0];
+    assert_eq!((edge.mode.as_deref(), edge.held_mode.as_deref()), (Some("U"), Some("X")));
+    assert_eq!((edge.object.as_deref(), edge.index.as_deref()), (Some("shop.orders"), Some("by_id")));
+    let place = |edge: &DerivedWaitEdge| match &edge.resource {
+        Some(DerivedWaitResource::GraphLock { lock, place }) => (lock.clone(), *place),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(taken.edges.iter().map(place).collect::<Vec<_>>(), [("keylock".into(), 1), ("keylock".into(), 2)]);
+    assert_eq!(edge.basis, DerivedWaitBasis::LockPair);
+}
+
+/// PostgreSQL's log has only the statement of the session that it rolled back.
+#[test]
+fn a_session_without_its_statement_takes_part_and_a_missing_lock_mode_stays_unknown() {
+    let mut graph = two_updates(AT);
+    graph.resources[0].holders[0].mode = None;
+    let taken = of(&graph);
+    assert!(taken.get("61").unwrap().statements.is_empty());
+    let edge = &taken.edges[0];
+    assert_eq!((edge.held_mode.as_deref(), edge.basis), (None, DerivedWaitBasis::EngineReported));
+}
+
+/// The statement that waited isn't the one that took the lock.
+#[test]
+fn the_statement_of_the_other_session_is_only_what_it_ran_then() {
+    let mut graph = two_updates(AT);
+    graph.processes[0].statement = Some("UPDATE shop.items SET state = 1".into());
+    let taken = of(&graph);
+    let statements = &taken.get("61").unwrap().statements;
+    assert!(matches!(statements.as_slice(), [DerivedParticipantStatement::Current { .. }]));
+}
+
+#[test]
+fn the_processes_of_one_parallel_query_are_one_session_that_held_up_nobody_else() {
+    let mut graph = two_updates(AT);
+    for process in &mut graph.processes {
+        process.session = Some("70".into());
+    }
+    let taken = of(&graph);
+    let [only] = taken.entries.as_slice() else { panic!("one session") };
+    assert_eq!((only.id(), only.roles.iter().copied().collect::<Vec<_>>()), ("70", vec![Role::Affected]));
+    assert_eq!((only.statements.len(), edges(&taken).len(), taken.omitted_edges), (1, 0, 0));
+}
+
+#[test]
+fn a_deadlock_at_an_unknown_time_names_the_sessions_and_says_that_waits_are_missing() {
+    let taken = of(&two_updates(None));
+    assert_eq!((taken.entries.len(), taken.edges.len(), taken.omitted_edges), (2, 0, 2));
+    assert!(taken.entries.iter().all(|one| one.sightings.is_empty() && !one.evidence.is_empty()));
+}
+
+#[test]
+fn a_lock_of_a_process_that_the_server_does_not_describe_is_counted() {
+    let mut graph = two_updates(AT);
+    graph.resources.push(wanted("shop.items", "61", "99"));
+    let taken = of(&graph);
+    assert_eq!((taken.entries.len(), taken.edges.len(), taken.omitted_edges), (2, 2, 1));
+}
+
+#[test]
+fn a_large_deadlock_keeps_the_victim_and_counts_the_rest() {
+    let mut graph = two_updates(AT);
+    graph.processes = (100..150).map(|id| process(&id.to_string(), None)).collect();
+    graph.processes[49].victim = true;
+    graph.resources = vec![wanted("shop.orders", "149", "100"), wanted("shop.items", "100", "148")];
+    let taken = of(&graph);
+    assert_eq!(taken.entries[0].id(), "149");
+    assert_eq!((taken.entries.len(), taken.omitted_entries), (32, 18));
+    assert_eq!((edges(&taken).as_slice(), taken.omitted_edges), ([("149", Some("100"))].as_slice(), 1));
+}

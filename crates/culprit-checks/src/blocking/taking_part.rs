@@ -63,9 +63,13 @@ pub fn taking_part<N: NativeSessionDetails + Clone, L: ActivityLock>(
     candidates.extend(alone.into_iter().map(Candidate::alone));
     candidates.sort_by_key(|one| (one.rank(key), Reverse(one.waiters), Reverse(one.waited()), one.label()));
     let case = Case { seen, groups, candidates };
-    // Long texts can use up the space of a case before their number does.
-    let mut listed = (1..=MAX_PARTICIPANTS).rev().step_by(3).map(|most| case.listing(most));
-    listed.find(|taken| taken.as_ref().map_or(true, DerivedParticipants::is_valid)).unwrap_or_else(|| case.listing(1))
+    largest_that_fits(|most| case.listing(most))
+}
+
+/// Long texts can use up the space of a case before the number of its participants does.
+pub(crate) fn largest_that_fits(listing: impl Fn(usize) -> Result<DerivedParticipants>) -> Result<DerivedParticipants> {
+    let mut listed = (1..=MAX_PARTICIPANTS).rev().step_by(3).map(&listing);
+    listed.find(|taken| taken.as_ref().map_or(true, DerivedParticipants::is_valid)).unwrap_or_else(|| listing(1))
 }
 
 /// The first poll and a later read of one request each show one moment. The first one counts, unless only the later one
