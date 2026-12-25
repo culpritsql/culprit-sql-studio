@@ -1,8 +1,8 @@
 //! Before the collector asks about an incident it reads its evidence again and records what it is about to do. On a slow
 //! disk that takes longer than a read may wait for its start. The question is asked all the same, and only once. The same
-//! is true if only the archive has the evidence, and the archive is away.
+//! is true if only the archive has the evidence, and the archive is away. After a lost disk it isn't asked at all.
 
-use super::scripted_server::{Collector, Owner, Server, Wait, string};
+use super::scripted_server::{Collector, Owner, Server, Wait, parsed, string};
 use super::shard::Accepted;
 use super::*;
 use culprit_admission::disk::slow::{self, Disk};
@@ -238,4 +238,59 @@ async fn a_question_waits_for_a_silent_archive_and_no_poll_waits_with_it() {
     assert_eq!(log.asked(), ["mssql.focused-page-wait"]);
     let questions = log.questions.lock().unwrap();
     assert!(questions.iter().all(|(status, _)| *status == CollectionStatus::Complete), "{questions:?}");
+}
+
+/// The archive has the original, but not which connection recorded it. So nobody may ask the server about it. The incident
+/// says that once, and nobody tries again until a poll sees the wait itself.
+#[tokio::test(start_paused = true)]
+async fn after_a_lost_disk_a_question_is_asked_once_a_poll_sees_the_wait_again() {
+    const POLLS_WITHOUT: usize = 8;
+    let (collector, log) = stopped_before_its_question().await;
+    std::fs::remove_dir_all(&collector.config.state).unwrap();
+    let polled = || polled(&collector, SHOP);
+    let again = polled() + POLLS_WITHOUT;
+    let script = async {
+        while polled() < again {
+            tokio::time::sleep(MS(20)).await;
+        }
+        assert_eq!(log.asked(), [""; 0], "somebody tried without the proof");
+        for later in collector.servers.lock().unwrap().get_mut(SHOP).unwrap().waits.iter_mut().skip(again) {
+            *later = wait(101, PAGE);
+        }
+        let changed = Instant::now();
+        while log.asked().is_empty() && changed.elapsed() < LONGEST_RUN {
+            tokio::time::sleep(MS(20)).await;
+        }
+        let asked = changed.elapsed();
+        let until = polled() + LATER_POLLS;
+        while polled() < until {
+            tokio::time::sleep(MS(20)).await;
+        }
+        asked
+    };
+    let asked = super::shard::during(&collector.runtime, &collector.config, &log, script).await;
+    println!("asked {asked:?} after the wait was back");
+    // The next poll comes within its period, and the question right after it.
+    assert!(asked <= ON_TIME, "{asked:?}");
+    assert_eq!(log.asked(), ["mssql.focused-page-wait"]);
+    let answers = log.questions.lock().unwrap().clone();
+    assert!(answers.iter().all(|(status, _)| *status == CollectionStatus::Complete), "{answers:?}");
+
+    collector.delivers_the_rest().await;
+    let delivered = collector.delivered().await;
+    let incidents = delivered.incidents(SHOP);
+    let [(_, revisions)] = &incidents.iter().collect::<Vec<_>>()[..] else { panic!("one page, {incidents:#?}") };
+    let entries = revisions.iter().map(|row| parsed(row, "Details")["entry"].clone()).collect::<Vec<_>>();
+    let says = entries.iter().map(|entry| entry["issue"]["kind"].as_str().unwrap_or_default()).collect::<Vec<_>>();
+    println!("{says:?}, {:?}", entries.iter().map(|entry| &entry["analysis"]).collect::<Vec<_>>());
+    let unproven = says.iter().filter(|kind| **kind == "connection-unproven").count();
+    // Each poll may write one revision, and the search for the question one in all.
+    assert!((1..=POLLS_WITHOUT).contains(&unproven), "{says:?}");
+    let first = says.iter().position(|kind| *kind == "connection-unproven").unwrap();
+    assert!(
+        says[first..first + unproven].iter().all(|kind| *kind == "connection-unproven"),
+        "it was taken back: {says:?}"
+    );
+    // The page's own question has its answer. What the request would write can't be asked, because it has no statement.
+    assert_eq!(*says.last().unwrap(), "evidence-unavailable", "{says:?}");
 }
